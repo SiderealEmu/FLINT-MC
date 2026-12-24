@@ -14,6 +14,7 @@ mod entity;
 pub mod items;
 mod play;
 mod recipes;
+mod registries;
 pub mod rsa_key;
 mod said;
 mod screens;
@@ -55,7 +56,7 @@ const VERSIONS: &[(i32, &[&str])] = &[
 ];
 
 /// The oldest that is finished.
-const OLDEST: i32 = V1_21;
+const OLDEST: i32 = 763;
 
 /// The oldest protocol that may join, by the settings (`java.oldest_version`).
 pub fn oldest(setting: &str) -> i32 {
@@ -122,6 +123,8 @@ pub struct Older {
     book: [u8; 8],
     /// The stonecutter that is open, and what lies in it.
     cutter: Option<(i32, crate::game::ItemStack)>,
+    /// What 1.20.1 is told once it plays.
+    held: Vec<(i32, Vec<u8>)>,
 }
 
 /// `Older::keep`.
@@ -171,6 +174,7 @@ impl Older {
             spectates: false,
             book: [0; 8],
             cutter: None,
+            held: Vec::new(),
         }))
     }
 
@@ -241,12 +245,15 @@ impl Older {
 
     fn turned_out(&mut self, id: i32, data: &[u8]) -> DResult<Vec<Vec<u8>>> {
         let phase = self.out;
+        if self.v < V1_20_2 && phase == Phase::Configuration {
+            return self.configure_playing(id, data);
+        }
         let there = self.t.outgoing(phase, id);
         // (Some packets become others: those are turned though they have no number.)
         let becomes = phase == Phase::Play && matches!(id, cb::ADD_ENTITY_MOTION | cb::ENTITY_POSITION_SYNC | cb::SET_CURSOR_ITEM | cb::SET_PLAYER_INVENTORY | cb::RECIPE_BOOK_ADD | cb::RECIPE_BOOK_REMOVE | cb::RECIPE_BOOK_SETTINGS | cb::RESET_SCORE);
         if there.is_none() && !becomes {
             self.unknown(id);
-            return Ok(Vec::new());
+            return Ok(std::mem::take(&mut self.more));
         }
         let mut p = Turn::new(self.t, data, there.unwrap_or(0));
         let sent = match phase {
@@ -264,6 +271,9 @@ impl Older {
         let mut l = Vec::with_capacity(1 + more.len());
         l.push(p.w);
         l.extend(more);
+        if phase == Phase::Play && id == cb::LOGIN && !self.held.is_empty() {
+            l.extend(self.held_back()?);
+        }
         Ok(l)
     }
 
@@ -294,6 +304,11 @@ impl Older {
                 }
                 p.r.rest();
                 self.out = Phase::Configuration;
+                if p.v < V1_20_2 {
+                    // (It says nothing: it plays already.)
+                    self.inn = Phase::Configuration;
+                    self.waiting.push_back((crate::java::packets::sb::LOGIN_ACKNOWLEDGED, Vec::new()));
+                }
             }
             _ => {}
         }

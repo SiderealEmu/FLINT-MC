@@ -4,9 +4,9 @@
 //! an older world has to be opened with an older Minecraft first.
 
 mod blocks;
-mod entities;
+pub(crate) mod entities;
 pub mod folder;
-mod items;
+pub(crate) mod items;
 mod level;
 mod steps;
 #[cfg(test)]

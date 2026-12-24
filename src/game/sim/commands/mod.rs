@@ -578,7 +578,7 @@ impl Sim {
         if !self.plugin_player_command(id, line) {
             return;
         }
-        if self.try_plugin_command(Some(id), line) || self.try_cross_save(Origin::Player(id), line) || self.try_backup(Origin::Player(id), line) || self.try_replays(Origin::Player(id), line) {
+        if self.try_plugin_command(Some(id), line) || self.try_cross_save(Origin::Player(id), line) || self.try_backup(Origin::Player(id), line) || self.try_history(Origin::Player(id), line) || self.try_replays(Origin::Player(id), line) {
             return;
         }
         self.settle_tickets();
@@ -592,7 +592,7 @@ impl Sim {
         let src = self.server_source(if rcon { Origin::Rcon } else { Origin::Console });
         self.cmd.out.clear();
         self.cmd.failed = false;
-        if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) || self.try_backup(src.origin, line) || self.try_replays(src.origin, line) {
+        if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) || self.try_backup(src.origin, line) || self.try_history(src.origin, line) || self.try_replays(src.origin, line) {
             return std::mem::take(&mut self.cmd.out);
         }
         self.settle_tickets();
