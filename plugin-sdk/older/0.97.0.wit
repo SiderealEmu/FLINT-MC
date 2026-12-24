@@ -125,26 +125,6 @@ interface types {
         name: option<string>,
         item: option<item-stack>,
     }
-    variant lead-end { entity(s32), fence(block-pos) }
-    record mob-state {
-        owner: option<string>,
-        tame: bool,
-        sitting: bool,
-        baby: bool,
-        grows-in: option<u32>,
-        rests: u32,
-        in-love: u32,
-        lead: option<lead-end>,
-        angry-at: option<string>,
-        thinks: bool,
-        stays: bool,
-        saddle: option<item-stack>,
-        body: option<item-stack>,
-    }
-    enum bolt-cause {
-        weather,
-        enchantment,
-    }
     record server-info {
         version: string,
         java-version: string,
@@ -1713,7 +1693,7 @@ interface types {
     }
 }
 interface server {
-    use types.{mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
     log: func(level: log-level, message: string);
     get-server-info: func() -> server-info;
     plugins: func() -> list<plugin-info>;
@@ -1899,16 +1879,6 @@ interface server {
     damage: func(entity: s32, amount: f32, attacker: option<s32>) -> bool;
     entity-data: func(id: s32) -> option<string>;
     merge-entity-data: func(id: s32, data: string) -> result<_, string>;
-    get-mob: func(id: s32) -> option<mob-state>;
-    set-owner: func(id: s32, player: option<string>) -> result<_, string>;
-    set-sitting: func(id: s32, sitting: bool) -> result<_, string>;
-    set-baby: func(id: s32, grows-in: option<u32>) -> result<_, string>;
-    set-in-love: func(id: s32, ticks: u32, by: option<s32>) -> result<_, string>;
-    set-lead: func(id: s32, to: option<lead-end>) -> result<_, string>;
-    set-thinks: func(id: s32, thinks: bool) -> result<_, string>;
-    set-stays: func(id: s32, stays: bool) -> result<_, string>;
-    set-saddle: func(id: s32, item: option<item-stack>) -> result<_, string>;
-    set-body-gear: func(id: s32, item: option<item-stack>) -> result<_, string>;
     walk-to: func(id: s32, to: vec3, speed: f64) -> result<bool, string>;
     is-walking: func(id: s32) -> bool;
     stop-walking: func(id: s32);
@@ -2094,7 +2064,7 @@ interface server {
     ask: func(who: string, question: string, details: string) -> result<option<string>, string>;
 }
 interface events {
-    use types.{lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
     on-login: func(name: string, uuid: string, edition: edition, address: option<string>) -> login-outcome;
     on-join: func(player: player) -> outcome;
     on-quit: func(player: player) -> outcome;
@@ -2165,8 +2135,6 @@ interface events {
     on-entity-damage: func(entity: entity, amount: f32, cause: string, attacker: option<s32>) -> damage-outcome;
     on-entity-death: func(entity: entity, killer: option<s32>) -> outcome;
     on-tame: func(player: player, entity: entity) -> outcome;
-    on-lead: func(player: player, entity: entity, to: option<lead-end>) -> outcome;
-    on-lightning: func(at: location, cause: bolt-cause, by: option<entity>) -> outcome;
     on-transform: func(mob: entity, into: string) -> outcome;
     on-item-despawn: func(item: entity) -> outcome;
     on-breed: func(player: option<player>, parent: entity, other: entity, child: option<entity>) -> outcome;
