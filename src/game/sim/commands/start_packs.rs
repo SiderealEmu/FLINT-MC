@@ -57,7 +57,9 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
     let Gathered { files, patches, structures, tags } = gather(&found, &selected)?;
     crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures, false);
     start_files::install(files, patches);
-    packtags::install_early(tags);
+    start_files::install_tags(tags);
+    // (A plugin may have asked for a tag before its packs were there.)
+    crate::data::items::tags_changed();
     Ok(notes)
 }
 
@@ -186,7 +188,9 @@ pub(super) fn report(errors: &BTreeMap<&str, Vec<String>>) -> String {
 /// Check that Flint can use every file the packs brought, before the world opens. Terrain
 /// made from half a pack would stay in the world for good, so a file that cannot be read
 /// stops the server like it stops vanilla.
+/// Blocks and items are all known now, those of plugins too, so their tags are worked out first.
 pub fn check() -> Result<(), String> {
+    packtags::build_early();
     if !start_files::any() {
         return Ok(());
     }

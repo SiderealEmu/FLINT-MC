@@ -102,6 +102,11 @@ pub fn early_tag(path: &str) -> Option<Option<Arc<Value>>> {
     TAGS.read().get(path).cloned()
 }
 
+/// The paths of all those tags.
+pub fn early_tags() -> Vec<String> {
+    TAGS.read().keys().cloned().collect()
+}
+
 /// Put the packs' files in place, once, before anything reads the game's data. `patches`:
 /// see `patches`.
 pub fn install(files: Files, patches: BTreeMap<String, Vec<Value>>) {

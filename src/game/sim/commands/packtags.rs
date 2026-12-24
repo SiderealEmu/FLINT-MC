@@ -398,15 +398,14 @@ fn of_blocks_and_items<'a>(files: impl Iterator<Item = &'a String>) -> Vec<(&'st
 }
 
 /// Before the world opens: its first chunks are made (a new world's spawn is looked for) while
-/// the packs' other files are still being read.
-pub(super) fn install_early(tags: crate::data::start_files::Files) {
-    let extra = of_blocks_and_items(tags.keys());
-    crate::data::start_files::install_tags(tags);
+/// the packs' other files are still being read. (Not before plugins have added their blocks:
+/// the block registry is built the first time anything asks for it.)
+pub(super) fn build_early() {
+    let extra = of_blocks_and_items(crate::data::start_files::early_tags().iter());
     if !extra.is_empty() {
         items::rebuild_tags(true, &extra);
+        items::tags_changed();
     }
-    // (A plugin may have asked for a tag before its packs were there.)
-    items::tags_changed();
 }
 
 /// Put an overlay in place: the tag files, the block and item tags built from them, and no

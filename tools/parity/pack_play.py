@@ -438,7 +438,7 @@ def main():
                 if not set.intersection(*(set(d) for d in theirs)):
                     break
             steady = set.intersection(*(set(d) for d in theirs))
-            LOOSE.update(k for k in found if k.startswith("scores of ") and len(mine[k]) > 1)
+            LOOSE.update(k for k in found if k.startswith(("scores of ", "storage ")) and len(mine[k]) > 1)
             kept = {k: theirs[-1][k] for k in steady if not (len(mine[k]) > 1 and masked(theirs[-1][k][1]) in {masked(x) for x in mine[k]})}
             kept = {k: x for k, x in kept.items() if not all(chance(y) for z in lines_apart(k, *x) for y in z)}
             if kept or not past and not before:
