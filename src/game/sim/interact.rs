@@ -135,6 +135,7 @@ fn table() -> &'static [Ib] {
                 "MossyCarpetBlock" => Ib::MossCarpet,
                 "DriedGhastBlock" => Ib::DriedGhast,
                 "MovingPistonBlock" => Ib::MovingPiston,
+                "PistonHeadBlock" => Ib::None,
                 c if c.ends_with("SkullBlock") || c.ends_with("HeadBlock") => Ib::Skull,
                 "BannerBlock" | "WallBannerBlock" => Ib::Banner,
                 "CampfireBlock" => Ib::Campfire,

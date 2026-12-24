@@ -19,6 +19,11 @@ pub struct Mirages {
 }
 
 impl Mirages {
+    /// Whether the client is shown everything as it is.
+    pub fn is_empty(&self) -> bool {
+        self.chunks.is_empty() && self.shades.is_empty()
+    }
+
     /// What a plugin shows in place of the block at `pos`, if anything.
     pub fn at(&self, pos: [i32; 3]) -> Option<u16> {
         if self.chunks.is_empty() {
