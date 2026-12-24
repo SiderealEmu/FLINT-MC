@@ -16,6 +16,8 @@ name: CI
 # - Changes that only touch docs or the branch cleanup skip CI.
 on:
   push:
+    # (Branches only: the tag of a numbered release names a commit that main has checked.)
+    branches: ['**']
     paths-ignore:
       - '**.md'
       - 'docs/**'
@@ -23,6 +25,8 @@ on:
       - '.github/workflows/branches.yml'
       - '.github/scripts/clean_branches.sh'
       - '.github/finished-branches.txt'
+      - '.github/workflows/release.yml'
+      - '.github/scripts/draft_release.sh'
   workflow_dispatch:
 
 concurrency:
@@ -34,6 +38,9 @@ env:
   PROFILE: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'release' || 'ci' }}
   # A branch's quick build has another name, so that nobody runs or measures it by mistake.
   LINUX_SERVER: ${{ (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch') && 'flint-linux-x86_64' || 'flint-linux-x86_64-quick-build' }}
+
+  # What `flint --version` names, beside the number.
+  FLINT_COMMIT: ${{ github.sha }}
 
 # Only the publish job may change anything in the repository.
 permissions:
@@ -188,6 +195,9 @@ jobs:
       - name: Live update test (3 bots stay connected while a new process takes the server over)
         shell: bash
         run: .github/scripts/live_update.sh flint
+      - name: Restore test (3 bots stay connected while the world goes back to a backup)
+        shell: bash
+        run: .github/scripts/restore.sh flint
 
   # Bedrock differential test (tools/bedrock_diff): the same scripted sessions against
   # Mojang's Bedrock Dedicated Server and against Flint, every packet compared, in six parts
@@ -308,6 +318,9 @@ jobs:
       - name: Live update test (3 bots stay connected while a new process takes the server over)
         shell: bash
         run: .github/scripts/live_update.sh ${{ matrix.bin }}
+      - name: Restore test (3 bots stay connected while the world goes back to a backup)
+        shell: bash
+        run: .github/scripts/restore.sh ${{ matrix.bin }}
       - uses: actions/upload-artifact@v4
         with:
           name: flint-${{ matrix.name }}

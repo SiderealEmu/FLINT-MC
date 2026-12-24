@@ -113,6 +113,13 @@ fn args() -> Vec<String> {
     std::env::args().collect()
 }
 
+/// What `flint --version` says. The builds people download also name the commit they were made
+/// from (GitHub's workflow sets FLINT_COMMIT): several of them can have the same number.
+fn version() -> String {
+    let commit = option_env!("FLINT_COMMIT").and_then(|c| c.get(..8)).map_or_else(String::new, |c| format!("commit {c}, "));
+    format!("Flint {} ({commit}plugin API {})", env!("CARGO_PKG_VERSION"), plugin::API_VERSION)
+}
+
 fn main() {
     let args = args();
     let first = args.get(1).map(String::as_str);
@@ -128,7 +135,7 @@ fn main() {
     }
     match first {
         Some("--help" | "-h") => return println!("{HELP}"),
-        Some("--version" | "-V") => return println!("Flint {} (plugin API {})", env!("CARGO_PKG_VERSION"), plugin::API_VERSION),
+        Some("--version" | "-V") => return println!("{}", version()),
         Some(machine::NUMBERS_ARG) => std::process::exit(machine::print_numbers()),
         Some(NEW_PLUGIN_ARG) => {
             let made = args.get(2).ok_or(format!("flint {NEW_PLUGIN_ARG} <folder>: which folder?")).and_then(|f| plugin::starter::make(f.as_ref()));
