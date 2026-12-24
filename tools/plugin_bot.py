@@ -2687,7 +2687,8 @@ def recipe_book(op):
     op.run('gamemode survival'); op.run('clear'); op.run('recipe take PlugOp *', 0.4); op.pk.clear()
     op.run('give PlugOp minecraft:recovery_compass 5', 0.4)
     ours = [made(e) for e in new() if made(e)]
-    op.pk.clear(); op.run('give PlugOp gems:ruby_log 1', 0.5)
+    # (The game's own come with its advancements, each of them once.)
+    op.run('advancement revoke PlugOp everything', 0.4); op.pk.clear(); op.run('give PlugOp gems:ruby_log 1', 0.5)
     learned = [e['makes'] for e in new()]
     expect(any(item_id('charcoal') in (m if isinstance(m, tuple) else (m,)) for m in learned), f'a ruby log teaches what the game makes of logs ({learned})')
     op.pk.clear(); op.run('give PlugOp gems:ruby 3', 0.5)
@@ -3231,7 +3232,7 @@ def bow(op, host, port):
     worn = item_at(op, 0, 36)[2].get('damage')
     ticks = re.search(r'In use: gems:ruby_bow for (\d+) ticks', mid)
     expect(began[:1] == [1] and ended[-1:] == [0] and ticks and 2 <= int(ticks[1]) <= 20 and 'rests for 0 ticks' in mid, f'it is in use while the button is down ({began}, {mid}, {ended})')
-    expect('minecraft:entity.arrow.shoot' in heard and rest == [('gems:ruby_bow', 20)] and worn == 1, f'letting go shoots, wears it and makes it rest ({len(heard)} sounds, {rest}, {worn})')
+    expect('minecraft:entity.arrow.shoot' in heard and rest[:1] == [('gems:ruby_bow', 20)] and worn == 1, f'letting go shoots, wears it and makes it rest ({len(heard)} sounds, {rest}, {worn})')
     expect('minecraft:block.amethyst_block.break' in heard, f'an arrow from a full draw is known by its mark when it hits ({set(heard)})')
     # Again at once: it rests. Then a tug, which shoots nothing.
     op.pump(0.3); op.use_item(0, 0); op.pump(1.2); let_go(); op.pump(0.2)
@@ -7662,6 +7663,109 @@ def rigging(op, user):
     expect(all(gone) and fizz == [('minecraft:block.fire.extinguish', 1.0, 1.12)], f'they drop when what they hang on goes, and a lantern goes out with a hiss ({gone}, {fizz})')
     area(); op.run('clear'); op.run('gamerule spawn_mobs true')
 
+INTERACTION = 72
+
+def parlour(op, user):
+    """Furniture of a plugin (API 0.105): a sofa that takes two places is drawn in the first and is nothing in the
+    other, one puts it down, digs it and picks it as one block, two sit on it, and /invite seats a villager."""
+    x, y, z = 460, -60, 340
+    first, second = (x, y, z + 3), (x + 1, y, z + 3)
+    def there(at, block): return passed(op, 'if block %d %d %d %s' % (*at, block))
+    def hold(slot, item): op.run(f'item replace entity PlugOp hotbar.{slot} with {item}'); op.send(54, struct.pack('>h', slot)); op.pump(0.2)
+    op.run('gamemode creative'); op.run('clear'); op.run('gamerule spawn_mobs false'); op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 30', 1.0)
+    op.run(f'fill {x - 6} {y} {z - 6} {x + 6} {y + 3} {z + 6} air'); op.run('kill @e[type=item]')
+    user.send(12, vi(0)); user.pump(0.3)   # (main() has had them killed)
+    op.events.clear(); op.run('setblock %d %d %d minecraft:barrier' % first); barrier = (updates(op, first) or [-1000])[-1]
+
+    # In the pack: all of its model on leaf states, turned as it stands, and a picture for the slot.
+    # (Which leaves have states to spare for it depends on the other plugins there are.)
+    pack = zipfile.ZipFile(io.BytesIO(http(op.pack['url'])[1])); shown = {}
+    for file in pack.namelist():
+        if not re.fullmatch(r'assets/minecraft/blockstates/\w+_leaves.json', file): continue
+        ours = {k: v for k, v in json.loads(pack.read(file))['variants'].items() if v['model'].startswith('parlour:')}
+        if not ours: continue
+        op.events.clear(); op.run('setblock %d %d %d minecraft:%s' % (*first, file.split('/')[-1][:-5]))
+        base = (updates(op, first) or [-1000])[-1] - 27
+        shown.update({base + offset('spruce_leaves', k): (v['model'], v.get('y', 0)) for k, v in ours.items()})
+    op.run('setblock %d %d %d air' % first)
+    item = json.loads(pack.read('assets/parlour/items/sofa.json'))['model']['model']
+    layers = json.loads(pack.read('assets/%s/models/%s.json' % tuple(item.split(':'))))
+    icon = pack.read('assets/parlour/textures/item/sofa.png')
+    expect(layers.get('parent') == 'minecraft:item/generated' and struct.unpack('>II', icon[16:24]) == (64, 64), f'the sofa is a picture in the slot ({layers})')
+
+    hold(0, 'parlour:sofa'); op.events.clear()
+    op.use_on(x, y - 1, z + 3, 1); op.pump(0.4)
+    sent = [(updates(op, at) or [None])[-1] for at in (first, second)]
+    expect(there(first, 'parlour:sofa[facing=north,part=0]') and there(second, 'parlour:sofa[facing=north,part=1]') and shown.get(sent[0]) == ('parlour:block/sofa', 0) and sent[1] == barrier,
+           f'a sofa is put down over two places: the first draws all of it, the other nothing ({[shown.get(s, s) for s in sent]}, {barrier})')
+    op.run('setblock %d %d %d parlour:sofa[facing=east]' % first, 0.3)
+    sent = [(updates(op, at) or [None])[-1] for at in (first, (x, y, z + 4), second)]
+    expect(shown.get(sent[0]) == ('parlour:block/sofa', 90) and sent[1] == barrier and sent[2] == 0, f'a command turns it ({[shown.get(s, s) for s in sent]})')
+    op.run('setblock %d %d %d air' % first); op.run('setblock %d %d %d parlour:sofa' % first)
+
+    # The middle mouse button finds its item at any place.
+    op.send(54, struct.pack('>h', 3)); op.pump(0.2); op.pk.clear()
+    op.send(36, javabot.pos_long(*second) + b'\0'); op.pump(0.4)
+    expect([d[0] for d in op.got(108)] == [0], f'pick block finds the sofa at its other place, too ({[d[0] for d in op.got(108)]})')
+
+    # Two sit down, each on the seat they clicked, on something their games do not draw.
+    op.run('gamemode survival'); op.run('clear PlugUser'); op.run('gamemode survival PlugUser')
+    op.run(f'tp PlugUser {x + 1}.5 {y} {z + 1}.5 0 30', 0.4); user.pump(0.4); op.pk.clear(); user.pk.clear()
+    op.use_on(*first, 2); op.pump(0.4)
+    user.use_on(*second, 2); user.pump(0.4); op.pump(0.3)
+    def rides(bot, who):
+        """What the client was told that somebody rides now."""
+        on = None
+        for d in bot.got(SET_PASSENGERS):
+            v, j = rvi(d, 0); n, j = rvi(d, j); riders = []
+            for _ in range(n): r, j = rvi(d, j); riders.append(r)
+            on = v if who.id in riders else None if v == on else on
+        return on
+    kinds = {}
+    for d in op.got(1): e, j = rvi(d, 0); kinds[e] = rvi(d, j + 16)[0]
+    mine, theirs = rides(op, op), rides(op, user)
+    expect(mine is not None and theirs is not None and mine != theirs and kinds.get(mine) == kinds.get(theirs) == INTERACTION and rides(user, user) == theirs,
+           f'two sit down on it, each on something nobody sees ({mine}, {theirs}, {kinds})')
+    r = op.run('execute as @a[distance=..6] run data get entity @s Rotation', 0.3)
+    turned = [re.findall(r'(-?[\d.]+)f', l) for l in r]
+    expect(len(turned) == 2 and all(abs(float(t[0])) == 180 and float(t[1]) == 0 for t in turned) and abs(abs(op.rot[0]) - 180) < 0.01, f'looking to its front ({r}, {op.rot})')
+    r = op.run('execute as @a[distance=..6] run data get entity @s Pos', 0.3)
+    at = sorted(tuple(round(float(v), 2) for v in re.findall(r'(-?[\d.]+(?:E-?\d+)?)d', l)) for l in r)
+    expect(at == [(x + 0.5, y - 0.15, z + 3.4), (x + 1.5, y - 0.15, z + 3.4)], f'side by side ({at})')
+    r = op.run('invite'); expect(any('no room beside you' in l for l in r), f'there is no room for a guest ({r})')
+    user.sneak(True); user.pump(0.4); user.sneak(False); user.pump(0.2)
+    expect(rides(user, user) is None and passed(op, f'if entity @a[name=PlugUser,x={x + 1.5},y={y},z={z + 2.5},distance=..0.1]'), 'who sneaks gets up, and stands before it')
+    op.run(f'summon villager {x + 4}.5 {y} {z + 3}.5 {{NoAI:1b,Tags:["guest"]}}'); op.run(f'tp PlugUser {x - 4} {y} {z}', 0.3)
+    r = op.run('invite', 0.4)
+    expect(any('sits down beside you' in l for l in r) and passed(op, f'if entity @e[tag=guest,x={x + 1.5},y={y},z={z + 3.4},distance=..0.6]'), f'/invite has a villager sit down ({r})')
+
+    # Dug at its other place: slow as its wood is, seen on both places, gone as a whole, with one item.
+    op.sneak(True); op.pump(0.4); op.sneak(False); op.run('kill @e[tag=guest]'); op.run('clear'); op.run('effect give PlugOp resistance 60 4 true')
+    op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 30', 0.4); op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    op.pk.clear(); op.events.clear(); start = time.time(); took = None; op.dig(*second)
+    while time.time() - start < 5 and took is None:
+        op.pump(0.05)
+        if updates(op, second): took = time.time() - start
+    op.pump(0.4)
+    speeds, marks = break_speeds(op), [cracks(op, p) for p in (first, second)]
+    expect(took is not None and 1.0 < took < 2.5 and updates(op, first) == updates(op, second) == [0], f'a hand digs it at its own speed, wherever it is dug ({took})')
+    expect(speeds[:1] == [0.0] and speeds[-1:] == [1.0] and len(marks[0]) > 4 and all(stage == 255 for _, stage in marks[1]) and marks[1], f'with cracks on what is drawn, and none left ({speeds}, {marks})')
+    expect(lying_or_held(op, 'parlour:sofa') == 1, f'and it drops once ({lying_or_held(op, "parlour:sofa")})')
+
+    # A wardrobe opens at its upper place, and the clock tells the time.
+    op.run('setblock %d %d %d parlour:wardrobe' % first); op.run('item replace block %d %d %d container.4 with apple 3' % first)
+    op.run('setblock %d %d %d parlour:clock' % (x + 2, y, z + 3)); op.run('time set noon'); op.pk.clear(); op.events.clear()
+    op.use_on(x, y + 1, z + 3, 2); op.pump(0.4)
+    opened = op.opened(); op.close(); op.pump(0.2)
+    expect(len(opened) == 1 and there(first, 'parlour:wardrobe[part=0]'), f'a wardrobe opens at its upper half ({opened})')
+    op.pk.clear(); op.use_on(x + 2, y + 1, z + 3, 2); op.pump(0.4); told = bars(op)
+    expect(any('It is 12:0' in t for t in told), f'the clock tells the time ({told})')
+    # A blast takes it with all that is in it.
+    op.run('gamemode creative'); op.run('setblock %d %d %d air destroy' % (x, y + 1, z + 3), 0.4)
+    fell = [passed(op, 'if entity @e[type=item,distance=..8,nbt={Item:{id:"minecraft:apple",count:3}}]'), lying_or_held(op, 'parlour:wardrobe')]
+    expect(there(first, 'air') and fell == [True, 1], f'a wardrobe that is broken leaves what was in it ({fell})')
+    op.run(f'fill {x - 6} {y} {z - 6} {x + 6} {y + 3} {z + 6} air'); op.run('kill @e[type=item]'); op.run('clear'); op.run('gamerule spawn_mobs true')
+
 def main():
     if sys.argv[1] == 'ops':
         print(json.dumps([{'uuid': offline_uuid('PlugOp'), 'name': 'PlugOp', 'level': 4, 'bypassesPlayerLimit': False}], indent=2))
@@ -7794,6 +7898,7 @@ def main():
     has_wardrobe = any('wardrobe' in x for x in r)
     has_watchman = any('watchman' in x for x in r)
     has_claims = any('claims' in x for x in r)
+    has_parlour = any('parlour' in x for x in r)
     has_kennel = any('kennel' in x for x in r)
     has_brawl = any('brawl' in x for x in r)
     has_garrison = any('garrison' in x for x in r)
@@ -7802,7 +7907,7 @@ def main():
     has_sheriff = any('sheriff' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_board + has_garrison + has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_parlour + has_board + has_garrison + has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     if has_board: no_board(op, folder)
 
@@ -7812,7 +7917,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'claims', 'kennel', 'brawl', 'garrison', 'board', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'parlour', 'claims', 'kennel', 'brawl', 'garrison', 'board', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -7964,6 +8069,8 @@ def main():
         masks(op, user)
     if has_watchman and 'watchman' in parts:
         watchman(op, user)
+    if has_parlour and 'parlour' in parts:
+        parlour(op, user)
     if has_claims and 'claims' in parts:
         claims(op, user)
     if has_kennel and 'kennel' in parts:

@@ -1,0 +1,32 @@
+before every test
+  Alex joins in survival
+
+test Where a bell comes from
+  Alex runs /from bell
+  Alex sees "Bell (minecraft:bell)"
+  Alex sees "Sold"
+  Alex sees "- weaponsmith of level 2: 36 Emerald, always"
+
+test What is in the hand
+  Alex runs /from
+  Alex sees "Hold something, or say what: /from <item>"
+  console runs /give Alex minecraft:charcoal
+  Alex runs /from
+  Alex sees "Charcoal (minecraft:charcoal)"
+  Alex sees "Smelted from"
+
+test What a loot table gives
+  Alex runs /loot-in gameplay/piglin_bartering
+  Alex sees "minecraft:gameplay/piglin_bartering"
+  Alex sees "- and * more"
+  Alex runs /loot-in nowhere
+  Alex does not see "always"
+
+test What the hotbar would make
+  Alex runs /mix
+  Alex sees "These make nothing"
+  console runs /item replace entity Alex hotbar.0 with minecraft:oak_planks
+  console runs /item replace entity Alex hotbar.3 with minecraft:oak_planks
+  Alex runs /mix
+  Alex sees "These make 4 Stick"
+  Alex has 2 minecraft:oak_planks

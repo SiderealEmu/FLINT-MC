@@ -249,6 +249,9 @@ pub struct Engine {
     pub dying: Option<(i32, i32)>,
     /// The player whose click is being handled: the cause of the game events it leads to.
     pub actor: Option<i32>,
+    /// What stands at the seats of plugin blocks that somebody sits on (sim/whole.rs), with the
+    /// first place of the block and which of its seats it is.
+    pub seats: std::collections::BTreeMap<i32, super::whole::Seat>,
 }
 
 /// Whether a block without a behaviour of its own in redstone does something all the same when a
@@ -382,6 +385,9 @@ impl Sim {
                 }
             }
             if flags & fl::KNOWN_SHAPE == 0 && limit > 0 {
+                if registry().info(prev).has(flag::WHOLE) {
+                    self.whole_changed(p, prev, state, flags, limit - 1);
+                }
                 let nf = flags & !(fl::NEIGHBORS | fl::SUPPRESS_DROPS);
                 self.update_indirect_neighbour_shapes(prev, p, nf, limit - 1);
                 self.update_neighbour_shapes(state, p, nf, limit - 1);
@@ -412,6 +418,7 @@ impl Sim {
 
     /// `destroyBlock` with the entity that broke the block (the loot's "this").
     pub(super) fn destroy_block_by(&mut self, p: P, drop: bool, limit: i32, by: Option<i32>) -> bool {
+        let p = self.first_place(p);
         let state = self.bs(p);
         if registry().info(state).has(flag::AIR) || self.beyond_thought() {
             return false;
@@ -912,6 +919,10 @@ impl Sim {
     pub(super) fn update_shape(&mut self, state: u16, p: P, dir: u8, npos: P, nstate: u16) -> u16 {
         if self.helper.is_some() && super::interact::ib(state) != super::interact::Ib::None && self.beyond_thought() {
             return state;
+        }
+        // (A piece of a plugin block next to which another piece of it is gone.)
+        if !self.whole_holds(state, p, npos, nstate) {
+            return super::super::fluid::legacy_block(state);
         }
         // Plants handle their own fluids (kelp, waterlogged leaves).
         if let Some(s) = self.plant_update_shape(state, p, dir, nstate) {

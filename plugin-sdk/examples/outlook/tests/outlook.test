@@ -1,0 +1,8 @@
+# On land as the game makes it: see tests/server/flint.toml.
+test What lies far away to all sides
+  Alex joins
+  Alex runs /outlook
+  Alex sees "North: minecraft:*, minecraft:* at y *"
+  Alex sees "East: minecraft:*, minecraft:* at y *"
+  Alex sees "South: minecraft:*, minecraft:* at y *"
+  Alex sees "West: minecraft:*, minecraft:* at y *"

@@ -1,0 +1,37 @@
+before every test
+  Alex joins in survival
+
+test Whoever finds all the gold gets an ingot
+  Steve joins in survival at 2 -60 2
+  Alex runs /hunt
+  Alex sees "5 blocks of gold to find. Click on them!" in chat
+  check block 0 -60 4 minecraft:air
+  Steve hits 0 -61 4
+  Alex hits 0 -60 4
+  Alex hits 4 -60 1
+  Alex uses 3 -60 -4
+  Alex hits -3 -60 -4
+  check entity @e[type=text_display,nbt={text:"1 block of gold to find"}]
+  Alex does not see "found all"
+  Alex hits -4 -60 1
+  Alex sees "You have found all the gold!"
+  Alex has 1 minecraft:gold_ingot
+  Steve has no minecraft:gold_ingot
+  check not entity @e[type=text_display]
+
+test A hunt can be given up
+  Alex runs /hunt stop
+  Alex sees "You are not looking for anything"
+  Alex runs /hunt
+  check entity @e[type=text_display]
+  Alex runs /hunt stop
+  Alex sees "The hunt is over"
+  check not entity @e[type=text_display]
+  Alex hits 0 -60 4
+  Alex does not see "gold"
+
+test Nothing is left of whoever goes
+  Alex runs /hunt
+  check entity @e[type=text_display]
+  Alex leaves
+  check not entity @e[type=text_display]

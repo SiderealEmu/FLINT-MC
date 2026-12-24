@@ -1,0 +1,34 @@
+before every test
+  Alex joins in survival at 5 -60 5
+
+test A maze of hedges
+  Alex runs /realm maze
+  Alex sees "Off you go. /realm home brings you back"
+  Alex is at 2 65 2
+  check entity @a[name=Alex,nbt={Dimension:"realms:maze"}]
+  console runs /execute in realms:maze if biome 2 65 2 minecraft:flower_forest
+  console sees "Test passed"
+  console runs /execute in realms:maze if block 0 65 0 #minecraft:leaves
+  console sees "Test passed"
+  Alex runs /realm home
+  Alex is at 5 -60 5
+  Alex runs /realm home
+  Alex sees "You have been nowhere yet"
+
+test Islands with grass and trees of the game's
+  Alex runs /realm islands 5
+  Alex sees "Off you go"
+  check entity @a[name=Alex,nbt={Dimension:"realms:islands-5"}]
+  wait 3 seconds
+  console runs /execute at Alex unless block ~ ~-1 ~ minecraft:air
+  console sees "Test passed"
+  Alex is alive
+
+test Hills and lakes
+  Alex runs /realm wilds
+  Alex sees "Off you go"
+  check entity @a[name=Alex,nbt={Dimension:"realms:wilds"}]
+
+test A seed is a number
+  Alex runs /realm maze green
+  Alex sees "a seed is a whole number, not green"

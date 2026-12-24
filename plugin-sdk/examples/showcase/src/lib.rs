@@ -117,14 +117,14 @@ impl Plugin for Showcase {
             "where" | "whereami" => match sender.player() {
                 Some(p) => {
                     let b = p.block_pos();
-                    server::reply(&format!(
-                        "You are at {} {} {} in {:?} mode, standing on {}",
-                        b.x,
-                        b.y,
-                        b.z,
-                        p.game_mode,
-                        server::get_block(b.offset(0, -1, 0))
-                    ));
+                    let mode = match p.game_mode {
+                        GameMode::Survival => "Survival",
+                        GameMode::Creative => "Creative",
+                        GameMode::Adventure => "Adventure",
+                        GameMode::Spectator => "Spectator",
+                    };
+                    let under = server::get_block(b.offset(0, -1, 0));
+                    server::reply(&format!("You are at {} {} {} in {mode} mode, standing on {under}", b.x, b.y, b.z));
                 }
                 None => server::reply(&format!("{} player(s) online", server::online_players().len())),
             },

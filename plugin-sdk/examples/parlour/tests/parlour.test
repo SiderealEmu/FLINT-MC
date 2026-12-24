@@ -1,0 +1,83 @@
+test A table is placed, broken and picked up as one
+  Alex joins as an operator in survival at 5 -60 2
+  console runs /give Alex parlour:table
+  wait 5 ticks
+  Alex uses 5 -61 5
+  wait 5 ticks
+  check block 5 -60 5 parlour:table[part=0]
+  check block 6 -60 5 parlour:table[part=1]
+  check not entity @e[type=item]
+  console runs /setblock 6 -60 5 minecraft:air
+  wait 5 ticks
+  check block 5 -60 5 minecraft:air
+  check entity @e[type=item,x=5.5,y=-60,z=5.5,distance=..2]
+  console runs /kill @e[type=item]
+
+test A statue stands on the ground with the lowest of its three places
+  Alex joins as an operator in survival at 5 -60 2
+  console runs /give Alex parlour:statue
+  wait 5 ticks
+  Alex uses 5 -61 5
+  wait 5 ticks
+  check block 5 -60 5 parlour:statue[part=1]
+  check block 5 -59 5 parlour:statue[part=0]
+  check block 5 -58 5 parlour:statue[part=2]
+  console runs /setblock 5 -59 5 minecraft:air
+  check block 5 -58 5 minecraft:air
+
+test Two sit on a sofa, and get up again
+  Alex joins as an operator in survival at 5 -60 2
+  Sam joins in survival at 6 -60 2
+  console runs /setblock 5 -60 5 parlour:sofa
+  wait 5 ticks
+  Alex uses 5 -60 5
+  Sam uses 6 -60 5
+  wait 5 ticks
+  check entity @a[name=Alex,x=5.5,y=-60.15,z=5.4,distance=..0.1]
+  check entity @a[name=Sam,x=6.5,y=-60.15,z=5.4,distance=..0.1]
+  check entity @a[name=Sam,y_rotation=179..-179]
+  Alex runs /invite
+  Alex sees "no room beside you" in chat
+  Sam sneaks
+  wait 5 ticks
+  check entity @a[name=Sam,x=6.5,y=-60,z=4.5,distance=..0.1]
+  Sam stands up
+
+test The nearest creature is asked to sit down
+  Alex joins as an operator in survival at 5 -60 2
+  console runs /setblock 5 -60 5 parlour:sofa
+  console runs /summon minecraft:villager 9.5 -60 5.5 {NoAI:1b}
+  wait 5 ticks
+  Alex runs /invite
+  Alex sees "Sit down first" in chat
+  Alex uses 5 -60 5
+  wait 5 ticks
+  Alex runs /invite
+  Alex sees "villager sits down beside you" in chat
+  check entity @e[type=villager,x=6.5,z=5.4,y=-60,distance=..1]
+
+test Whoever sat when the server stopped stands beside the sofa
+  Alex joins as an operator in survival at 5 -60 2
+  console runs /setblock 5 -60 5 parlour:sofa
+  wait 5 ticks
+  Alex uses 5 -60 5
+  wait 5 ticks
+  the server restarts
+  check block 5 -60 5 parlour:sofa
+  Alex joins
+  wait 5 ticks
+  check entity @a[name=Alex,x=5.5,y=-60,z=4.5,distance=..0.2]
+
+test A wardrobe opens at both its places, and a clock tells the time
+  Alex joins as an operator in survival at 5 -60 2
+  console runs /setblock 5 -60 5 parlour:wardrobe
+  console runs /item replace block 5 -60 5 container.0 with minecraft:apple 3
+  wait 5 ticks
+  Alex uses 5 -59 5
+  wait 5 ticks
+  Alex sees "Wardrobe" in the menu
+  console runs /setblock 7 -60 4 parlour:clock
+  console runs /time set midnight
+  wait 5 ticks
+  Alex uses 7 -59 4
+  Alex sees "It is 00:0" in the action bar
