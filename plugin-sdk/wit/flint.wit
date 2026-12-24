@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.100.0;
+package flint:plugin@0.101.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -338,6 +338,96 @@ interface types {
         /// happy ghast's harness.
         saddle: option<item-stack>,
         body: option<item-stack>,
+    }
+
+    /// To go after somebody wherever they go.
+    record follow-task {
+        /// The UUID of a player, a mob or a person. While they are away or in another dimension,
+        /// it does as it likes.
+        whom: string,
+        /// It sets out when they are farther off than `far`, and stands when it is within `near`,
+        /// in blocks.
+        near: f32,
+        far: f32,
+        /// When they are farther off than this, it appears next to them, as pets do (12.0). None:
+        /// it only ever walks.
+        jumps-after: option<f32>,
+        /// Times its usual speed, as in `walk-to`.
+        speed: f64,
+    }
+
+    /// To keep near a place.
+    record stay-task {
+        at: vec3,
+        /// It does as it likes within so many blocks of it, and comes back when it is farther
+        /// off. Less than 1.0: it stands there.
+        radius: f32,
+        speed: f64,
+    }
+
+    /// To go from place to place.
+    record patrol-task {
+        /// 2 to 64 places. It begins with the one it is nearest to.
+        places: list<vec3>,
+        /// For how many ticks it stands at each.
+        rest: u32,
+        /// From the last one back the way it came, rather than straight to the first.
+        back-and-forth: bool,
+        speed: f64,
+    }
+
+    /// To run from others.
+    record avoid-task {
+        /// Whom from: kinds of creatures as in `fighter`.
+        kinds: list<string>,
+        /// How near they may come, in blocks, up to 32.
+        distance: f32,
+        speed: f64,
+    }
+
+    /// What a mob or a person does for a plugin until it is told something else.
+    variant mob-task {
+        follow(follow-task),
+        stay-near(stay-task),
+        patrol(patrol-task),
+        avoid(avoid-task),
+    }
+
+    /// How a mob or a person fights.
+    variant fight-way {
+        /// As its kind does: a skeleton with its bow, a wolf with its teeth, a creeper with a
+        /// bang. Not for kinds that never fight, such as pigs and persons.
+        own-way,
+        /// It goes up to them and hits them, for so much damage (2.0 is a heart). Fire Aspect and
+        /// Knockback of what it holds work.
+        blows(f32),
+        /// It shoots arrows from up to 15 blocks away that do about so much damage. It needs no
+        /// bow, but with one in its hand it is seen to draw it.
+        arrows(f32),
+    }
+
+    /// Whom a mob or a person fights, and how.
+    record fighter {
+        /// Whom it goes after when it sees them: kinds of creatures (`minecraft:zombie`,
+        /// `minecraft:player`, `minecraft:mannequin` for persons, a plugin's own `gems:knight`),
+        /// tags of them (`#minecraft:raiders`), and `#flint:monsters` and `#flint:animals` for
+        /// all that the game counts as such.
+        foes: list<string>,
+        /// How far off it sees them, in blocks, up to 64.
+        sight: f32,
+        /// It goes after whoever hurts it.
+        strikes-back: bool,
+        /// The UUID of a player, a mob or a person it guards: it goes after those who hurt them
+        /// and those they hurt.
+        defends: option<string>,
+        /// It also goes after those its kind goes after by itself: a zombie after players.
+        /// Without this it leaves them alone.
+        natural-foes: bool,
+        way: fight-way,
+        /// Ticks between two blows or arrows. Not for `own-way`.
+        every: u32,
+        /// How fast it goes at them, times its usual speed. Not for `own-way`.
+        speed: f64,
     }
 
     /// Where a lightning bolt comes from.
@@ -3931,7 +4021,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4713,6 +4803,23 @@ interface server {
     /// walk; the others attack as they do anyone, and look for others again by themselves
     /// when that one is dead or out of reach.
     set-attack-target: func(id: s32, target: option<s32>) -> result<_, string>;
+    /// Have a mob or a person follow somebody, stay near a place, walk its rounds or keep away from
+    /// others, until it is told something else (none: it does as it likes again). It takes the
+    /// place of its own wandering, and it goes on with it after a fight and after `walk-to`. It is
+    /// saved with the mob: after a restart, or without the plugin, it still does it. Pets that
+    /// sit, passengers and mobs on a lead wait with it. Monsters vanish all the same when nobody
+    /// is near (`set-stays`). Fails for whom `walk-to` fails for, and for the few kinds that find
+    /// no ways (slimes, phantoms, ghasts, bats, squid).
+    set-task: func(id: s32, task: option<mob-task>) -> result<_, string>;
+    get-task: func(id: s32) -> option<mob-task>;
+    /// Say whom a mob or a person fights, and how, until it is told something else (none: as its
+    /// kind does). It leaves alone whom it does not name, those on its own team, whom it guards
+    /// and whom it follows; players in creative and spectator mode, and all players on peaceful,
+    /// are safe from it as from any mob. With a task, it does not go farther from it than it sees.
+    /// Saved with the mob, like its task. `set-attack-target` sets a fighter on one of whatever
+    /// kind.
+    set-fighter: func(id: s32, fighter: option<fighter>) -> result<_, string>;
+    get-fighter: func(id: s32) -> option<fighter>;
     /// A player, a mob or a person swings an arm. Nobody is hit.
     swing-arm: func(entity: s32, hand: hand) -> result<_, string>;
 
@@ -5800,6 +5907,9 @@ interface events {
     /// A mob goes after someone now. Can be cancelled: it leaves them alone, and is asked about
     /// the same one again only five seconds later.
     on-target: func(mob: entity, target: entity) -> outcome;
+    /// A mob or a person is where `walk-to` sent it, or at a place of its rounds (`patrol-task`).
+    /// `there` is false when it gave up because it came no nearer.
+    on-arrive: func(mob: entity, place: vec3, there: bool) -> outcome;
     /// Somebody shot or threw a projectile: an arrow, a trident, a snowball, a potion, a fishing
     /// bobber, a ghast's fireball. `shooter` is a player (as a `minecraft:player` entity whose id
     /// is their player id) or a mob. It is on its way when this comes, so its speed and its data

@@ -298,7 +298,10 @@ mod plants_tests;
 mod growth_tests;
 mod plugin_care;
 mod plugin_commands;
+mod plugin_duties;
 pub mod plugin_fights;
+#[cfg(test)]
+mod plugin_duty_tests;
 #[cfg(test)]
 mod plugin_fight_tests;
 mod plugin_doings;
@@ -429,6 +432,8 @@ mod entity_fire;
 #[cfg(test)]
 mod entity_fire_tests;
 mod item_motion;
+mod item_rest;
+mod meanwhile;
 mod light_tracker;
 #[cfg(test)]
 mod light_tracker_tests;
@@ -751,6 +756,10 @@ struct Entity {
     stuck: [f64; 3],
     /// `fallDistance`.
     fall: f64,
+    /// The blocks of its last moves did nothing to it.
+    felt_nothing: bool,
+    /// An item that lies still (sim/item_rest.rs).
+    rest: Option<item_rest::Resting>,
     /// `noPhysics`: an item stuck inside blocks moves out without colliding.
     no_physics: bool,
     /// The player an orb flies to (`followingPlayer`).
@@ -796,6 +805,8 @@ impl Entity {
             support: None,
             no_blocks: false,
             stuck: [0.0; 3],
+            felt_nothing: false,
+            rest: None,
             fall: 0.0,
             no_physics: false,
             following: None,
@@ -1261,7 +1272,7 @@ fn in_earshot(p: &Player, ev: &Event) -> bool {
 fn is_global(ev: &Event) -> bool {
     use super::command_out::CmdEvent as C;
     match ev {
-        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerSkin { .. } | Event::Time(_) | Event::Weather(_) => true,
+        Event::Chat(_) | Event::Message { .. } | Event::ChatLine(_) | Event::ChatKey { .. } | Event::PlayerJoined(_) | Event::PlayerLeft { .. } | Event::PlayerSkin { .. } | Event::HatShown { .. } | Event::Time(_) | Event::Weather(_) => true,
         Event::Cmd(c) => !matches!(**c, C::Sound { .. } | C::StopSound { .. } | C::Particle { .. } | C::ChunkBiomes { .. } | C::Camera { .. } | C::ViewPos { .. } | C::SwingArm { .. } | C::Border(_)),
         _ => false,
     }
@@ -1873,7 +1884,7 @@ impl Sim {
             self.trading_screen_closed(id, v);
         }
         for d in drops {
-            self.throw_from(id, d, false);
+            self.lets_go(id, d, true);
         }
         if closed.is_none() {
             return;
@@ -5245,7 +5256,7 @@ impl Sim {
                     // `Player.handleExtraItemsCreatedOnUse`.
                     let rest = p.add_item(r);
                     if !rest.is_empty() {
-                        self.throw_from(id, rest, false);
+                        self.lets_go(id, rest, false);
                     }
                 }
             }
@@ -5785,6 +5796,15 @@ impl Sim {
         if let Some(stack) = self.plugin_drop_item(id, stack, scatter) {
             self.throw_item(id, stack, scatter);
         }
+    }
+
+    /// A stack the player has no room for (`LivingEntity.drop`, not `thrownFromHand`): the arm
+    /// swings here too. `own`: their client did not foresee it (`Prediction.SERVER_ONLY`).
+    pub(super) fn lets_go(&mut self, id: i32, stack: ItemStack, own: bool) {
+        if !stack.is_empty() && self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java) {
+            self.arm_swing(id, false, Default::default(), own);
+        }
+        self.throw_from(id, stack, false);
     }
 
     /// A stack thrown by hand (`ServerPlayer.drop` with `thrownFromHand`): it counts in the

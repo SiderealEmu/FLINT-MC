@@ -208,7 +208,7 @@ c.once('spawn', async () => {
   const bd = id(p)
   check('a block display is a falling block', p && p.entity_type === 'minecraft:falling_block', short(p && p.entity_type))
   check('of its block', p && meta(p, 'variant') === STONE, short(p && meta(p, 'variant')))
-  check('at the middle of the block Java draws, full size, not falling', p && near(p.position.x, bx + 0.5) && near(p.position.y, fy) && near(p.position.z, bz + 0.5) && near(meta(p, 'scale'), 1) && !meta(p, 'flags').affected_by_gravity,
+  check('at the middle of the block Java draws, full size, not falling', p && near(p.position.x, bx + 0.5) && near(p.position.y, fy) && near(p.position.z, bz + 0.5) && near(meta(p, 'scale'), 1) && !meta(p, 'flags').affected_by_gravity && meta(p, 'flags').no_ai,
     short(p && [p.position, meta(p, 'scale'), meta(p, 'flags')]))
   const nm = moves(bd).length
   await rcon.cmd('data merge entity @e[tag=b,limit=1] {transformation:{translation:[0f,1f,0f],left_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],right_rotation:[0f,0f,0f,1f]}}')

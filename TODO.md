@@ -605,6 +605,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Whose a pet or a horse is, sitting, young ones, leads, saddles and lightning for plugins (API 0.98)
 - [x] What plugins may say in a fight: how far a blow throws, how soon the next one counts, who catches
   fire, who is saved from death; breath and golden hearts (API 0.99)
+- [x] Mobs and persons that follow, stay at a post, walk their rounds or keep away for a plugin, and fight
+  whom it says, with blows or arrows (API 0.100)
 - [x] The owner sees what each plugin may do beyond the game itself (type commands, ban, make operators,
   change settings) and forbids what it should not: `/plugins forbid` and `allow`
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
@@ -938,6 +940,7 @@ for what Flint already does):
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
   players stay connected ([how it works](docs/live-updates.md))
 - [x] Multi-core ticking, third part: the overworld, the Nether and the End tick side by side
+- [x] Multi-core ticking, fourth part: mobs think while blocks, growth and spawning have their turns
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results

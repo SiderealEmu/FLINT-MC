@@ -281,6 +281,12 @@ impl Sections {
         self.settle_at(l, at, bb, aside);
     }
 
+    /// The same for one that is where it was, with the same box.
+    #[inline]
+    pub fn stayed(&mut self, l: &mut Listed) {
+        l.lent = self.moment();
+    }
+
     /// Whether so many entries are to be looked at again that it is time to do so.
     #[inline]
     pub fn full(&self) -> bool {

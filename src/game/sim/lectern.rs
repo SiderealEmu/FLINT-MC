@@ -255,7 +255,13 @@ impl Sim {
         match button {
             1 => self.lectern_set_page(pos, page - 1),
             2 => self.lectern_set_page(pos, page + 1),
-            3 if may_build => self.lectern_take(pos, Some(id)),
+            3 if may_build => {
+                // The screen is told that its book is gone before it closes.
+                if let Some(p) = self.players.get(&id) {
+                    p.send(Event::ScreenSlots { window, state_id: 1, slots: vec![(0, ItemStack::EMPTY)] });
+                }
+                self.lectern_take(pos, Some(id));
+            }
             b if b >= 100 => self.lectern_set_page(pos, b - 100),
             _ => {}
         }
@@ -308,7 +314,7 @@ impl Sim {
         self.lectern_reset(None, pos, state, false);
         self.stored_changed(pos);
         match by {
-            Some(id) => self.give_or_drop(id, book),
+            Some(id) => self.give_or_drop(id, book, false),
             None => self.lectern_drop(pos, state, book),
         }
         self.lectern_close_viewers(pos);

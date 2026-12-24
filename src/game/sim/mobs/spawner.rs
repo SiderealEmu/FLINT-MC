@@ -226,7 +226,7 @@ impl Sim {
         let mut costly: Vec<u16> = biomes.iter().flat_map(|b| b.costly()).collect();
         costly.sort_unstable();
         costly.dedup();
-        let counted_mobs = self.mobs.list.of_each(|_, m, counted| {
+        let counted_mobs = self.mobs.list.seen_of_each(|_, m, counted| {
             if m.removed || m.persistent || m.t.category == Category::Misc || m.b.requires_persistence(m) {
                 return;
             }
@@ -250,7 +250,7 @@ impl Sim {
             st.counts[cat.index()] += 1;
         }
         let persistent_tick = env.tick % 400 == 0;
-        let monsters = self.rules.bool("spawn_monsters");
+        let monsters = self.rules.monsters_come();
         let cats: Vec<Category> = Category::SPAWNING
             .into_iter()
             .filter(|c| (monsters || c.friendly()) && (persistent_tick || !c.persistent()) && st.counts[c.index()] < c.max() * st.chunk_count / MAGIC_NUMBER)
@@ -277,6 +277,7 @@ impl Sim {
         self.mobs.next_dice = Some(next);
         self.mobs.rng = rng;
         let scene = self.scene_now();
+        self.think_on();
         let spawn_point = {
             let s = self.world.spawn_point();
             // Another dimension's keeps nothing away here.
@@ -321,6 +322,7 @@ impl Sim {
                     assert!(!none, "a place for a mob nobody had found");
                     self.fill(&places, &region, &mut st, place, rng, group, out, &mut fresh)
                 });
+                self.think_on();
             }
         }
         if let Some(crew) = crew {

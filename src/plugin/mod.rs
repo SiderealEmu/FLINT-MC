@@ -436,6 +436,7 @@ pub enum Ev {
     Dying,
     Knockback,
     Ignite,
+    Arrive,
     WeatherChange,
 }
 
@@ -953,6 +954,18 @@ pub trait Host {
     }
     fn enchantment_level(&mut self, entity: i32, id: &str) -> u8 {
         0
+    }
+    fn set_task(&mut self, id: i32, task: Option<&MobTask>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn get_task(&mut self, id: i32) -> Option<MobTask> {
+        None
+    }
+    fn set_fighter(&mut self, id: i32, fighter: Option<&Fighter>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn get_fighter(&mut self, id: i32) -> Option<Fighter> {
+        None
     }
     fn get_breath(&mut self, entity: i32) -> Option<Breath> {
         None
@@ -2238,6 +2251,7 @@ impl Ev {
             Ev::Dying => "somebody about to die",
             Ev::Knockback => "a knockback",
             Ev::Ignite => "somebody catching fire",
+            Ev::Arrive => "a mob on its way",
             _ => "something else",
         }
     }

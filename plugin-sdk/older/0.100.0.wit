@@ -141,6 +141,50 @@ interface types {
         saddle: option<item-stack>,
         body: option<item-stack>,
     }
+    record follow-task {
+        whom: string,
+        near: f32,
+        far: f32,
+        jumps-after: option<f32>,
+        speed: f64,
+    }
+    record stay-task {
+        at: vec3,
+        radius: f32,
+        speed: f64,
+    }
+    record patrol-task {
+        places: list<vec3>,
+        rest: u32,
+        back-and-forth: bool,
+        speed: f64,
+    }
+    record avoid-task {
+        kinds: list<string>,
+        distance: f32,
+        speed: f64,
+    }
+    variant mob-task {
+        follow(follow-task),
+        stay-near(stay-task),
+        patrol(patrol-task),
+        avoid(avoid-task),
+    }
+    variant fight-way {
+        own-way,
+        blows(f32),
+        arrows(f32),
+    }
+    record fighter {
+        foes: list<string>,
+        sight: f32,
+        strikes-back: bool,
+        defends: option<string>,
+        natural-foes: bool,
+        way: fight-way,
+        every: u32,
+        speed: f64,
+    }
     enum bolt-cause {
         weather,
         enchantment,
@@ -1076,7 +1120,6 @@ interface types {
         pack-files: list<pack-file>,
         look: list<look-setting>,
         player-animations: list<player-animations>,
-        own-body: bool,
         skins: list<custom-skin>,
         songs: list<custom-song>,
         horns: list<custom-horn>,
@@ -1746,7 +1789,7 @@ interface types {
     }
 }
 interface server {
-    use types.{breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
     log: func(level: log-level, message: string);
     get-server-info: func() -> server-info;
     plugins: func() -> list<plugin-info>;
@@ -1858,7 +1901,6 @@ interface server {
     get-flight: func(player: s32) -> option<flight>;
     hide-player: func(player: s32, seen-by: option<string>);
     show-player: func(player: s32);
-    show-own-body: func(player: s32, shown: bool);
     set-unnoticed-by: func(player: s32, by: onlookers);
     unnoticed-by: func(player: s32) -> onlookers;
     can-see: func(viewer: s32, player: s32) -> bool;
@@ -1955,6 +1997,10 @@ interface server {
     look-at: func(id: s32, at: vec3) -> result<_, string>;
     attack-target: func(id: s32) -> option<s32>;
     set-attack-target: func(id: s32, target: option<s32>) -> result<_, string>;
+    set-task: func(id: s32, task: option<mob-task>) -> result<_, string>;
+    get-task: func(id: s32) -> option<mob-task>;
+    set-fighter: func(id: s32, fighter: option<fighter>) -> result<_, string>;
+    get-fighter: func(id: s32) -> option<fighter>;
     swing-arm: func(entity: s32, hand: hand) -> result<_, string>;
     spawn-npc: func(at: location, npc: npc) -> result<s32, string>;
     get-npc: func(entity: s32) -> option<npc>;
@@ -2214,6 +2260,7 @@ interface events {
     on-mount: func(rider: entity, vehicle: entity) -> outcome;
     on-dismount: func(rider: entity, vehicle: option<entity>) -> outcome;
     on-target: func(mob: entity, target: entity) -> outcome;
+    on-arrive: func(mob: entity, place: vec3, there: bool) -> outcome;
     on-launch: func(projectile: entity, shooter: entity) -> outcome;
     on-projectile-hit: func(projectile: entity, shooter: option<s32>, hit: projectile-hit) -> outcome;
     on-portal: func(entity: entity, to: dimension) -> outcome;

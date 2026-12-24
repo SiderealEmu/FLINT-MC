@@ -5,8 +5,9 @@
 //!   Java client draws the text.
 //! - An interaction is an invisible armor stand with the interaction's box, so Bedrock
 //!   players can hit and use it.
-//! - A block display is a falling block that does not fall, when the block is drawn
-//!   unturned and at one size on every axis. Any other, and an item display, is an invisible
+//! - A block display is a falling block that does not fall (no gravity, and no AI, without
+//!   which the client drops it all the same), when the block is drawn unturned and at one
+//!   size on every axis. Any other, and an item display, is an invisible
 //!   fox that holds the block or the item (`held`): Bedrock cannot turn or stretch a falling
 //!   block. Blocks with no item that looks like them stay falling blocks: a yaw moves them
 //!   round but leaves them square to the world, and tipped or stretched ones are there at no

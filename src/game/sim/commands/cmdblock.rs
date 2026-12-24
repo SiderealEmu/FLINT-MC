@@ -277,8 +277,8 @@ impl Sim {
         let command_set = !cb.command.is_empty();
         match mode {
             Mode::Auto => {
-                cb.condition_met = self.cb_condition(state, p);
-                let met = cb.condition_met;
+                // What it found the last time decides whether it runs now.
+                let met = std::mem::replace(&mut cb.condition_met, self.cb_condition(state, p));
                 if !met && conditional(state) {
                     cb.success = 0;
                 }
@@ -772,5 +772,31 @@ mod tests {
         s.set_command_block(id, [2, -60, 0], "scoreboard players add e t 1".into(), 1, false, false, true);
         s.run(3);
         assert!(score(&mut s, "e").contains("e has "), "{}", score(&mut s, "e"));
+        // The screens of test blocks open for game masters alone; others click on with what they hold.
+        for (x, b) in [(6, "test_block"), (8, "test_instance_block")] {
+            place(&mut s, [x, -60, 0], b, "{}");
+            let state = s.bs([x, -60, 0]);
+            assert!(s.game_master_block_use(id, [x, -60, 0], state), "{b}");
+            s.players.get_mut(&id).unwrap().gamemode = 0;
+            assert!(!s.game_master_block_use(id, [x, -60, 0], state), "{b}");
+            s.players.get_mut(&id).unwrap().gamemode = 1;
+        }
+    }
+
+    #[test]
+    fn a_conditional_repeating_block_goes_by_what_it_last_found() {
+        let mut s = setup("cb-last-found");
+        place(&mut s, [3, -60, 0], "command_block[facing=up]", "{SuccessCount:1}");
+        place(&mut s, [4, -60, 0], "repeating_command_block[facing=east,conditional=true]", "{Command:\"scoreboard players add r t 1\",auto:1b}");
+        let count = |s: &mut Sim| score(s, "r").split(' ').find_map(|w| w.parse::<i32>().ok()).unwrap_or(0);
+        s.run(4);
+        let n = count(&mut s);
+        assert!(n > 1, "{n}");
+        s.console_command("data merge block 3 -60 0 {SuccessCount:0}", false);
+        s.run(1);
+        assert_eq!(count(&mut s), n + 1, "once more");
+        assert_eq!(cb(&s, [4, -60, 0]).success, 1);
+        s.run(3);
+        assert_eq!((count(&mut s), cb(&s, [4, -60, 0]).success), (n + 1, 0));
     }
 }
