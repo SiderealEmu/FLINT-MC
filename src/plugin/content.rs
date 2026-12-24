@@ -307,6 +307,11 @@ impl Drawn {
 }
 
 impl Block {
+    /// Drawn with a model, and drawn at all.
+    fn has_model(&self) -> bool {
+        self.look != blocks::Look::Unseen && self.drawn[0].model.is_some()
+    }
+
     /// The properties of its own, each with the value it has in the `i`th of the ways the
     /// block is drawn.
     pub fn values_in(&self, i: usize) -> impl Iterator<Item = (&str, &str)> {
@@ -1842,9 +1847,15 @@ impl Registry {
                 s.actor.push('_');
             }
         }
+        // What a button of a form shows of a block that is drawn with a model: the model as in a slot.
+        let slots: Vec<(&str, Vec<u8>)> = blocks
+            .iter()
+            .filter(|b| items[b.item].icon.is_empty() && b.has_model())
+            .filter_map(|b| Some((b.id.as_str(), whole::icon(&models[b.drawn[0].model?]))))
+            .collect();
         let mut reg = Registry {
-            java: java_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, on_screen, &translated, &extra.java),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock),
+            java: java_pack(&items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, on_screen, &translated, &extra.java),
+            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock),
             carrier,
             items,
             categories,
@@ -1874,6 +1885,28 @@ impl Registry {
         let of_mobs = reg.mobs.iter().filter_map(|m| Some((m.loot.clone(), Arc::new(reg.loot_of_mob(m)?))));
         reg.loot = of_blocks.chain(of_mobs).collect();
         Some(reg)
+    }
+
+    /// Where the picture of a plugin's item is, for the button of a form: the sprite in Java's pack
+    /// (`gems:item/ruby`) and the path in Bedrock's.
+    pub fn slot_picture(&self, id: &str) -> Option<(String, String)> {
+        let it = &self.items[*self.by_id.get(id)?];
+        let (ns, name) = split(&it.id);
+        let flat = |file: String| (format!("{ns}:item/{file}"), format!("textures/items/{ns}/{file}"));
+        let Some(b) = it.block.map(|k| &self.blocks[k]).filter(|_| it.icon.is_empty()) else { return Some(flat(name.into())) };
+        if b.has_model() {
+            return Some(flat(format!("slot/{name}")));
+        }
+        let [side, _, _, front, ..] = &b.drawn[0].parts;
+        let part = if b.shape == blocks::Shape::Cube { front } else { side };
+        Some((format!("{ns}:block/{name}{part}"), format!("textures/blocks/{ns}/{name}{part}")))
+    }
+
+    /// The path of one of their icons in Bedrock's pack. (On Java it is a character.)
+    pub fn icon_picture(&self, id: &str) -> Option<String> {
+        self.icon(id)?;
+        let (ns, name) = split(id);
+        Some(format!("textures/items/{ns}/icon/{name}"))
     }
 
     /// The pack Java clients get: none when all there is are biomes.
@@ -2592,6 +2625,7 @@ fn java_pack(
     item_art: &[Option<ItemArt>],
     blocks: &[Block],
     block_textures: &[Vec<(String, &[u8])>],
+    slots: &[(&str, Vec<u8>)],
     icons: &[Icon],
     icon_textures: &[&[u8]],
     models: &[Model],
@@ -2892,6 +2926,10 @@ fn java_pack(
         super::pictures::java_files(&mut zip);
     }
     sounds::java_files(sounds, &mut zip);
+    for (id, png) in slots {
+        let (ns, name) = split(id);
+        zip.file(&format!("assets/{ns}/textures/item/slot/{name}.png"), png);
+    }
     mobs::java_files(own_mobs, &mut zip);
     skins::java_files(own_skins, &mut zip);
     arts::java_files(paintings, &mut zip);
@@ -2975,6 +3013,7 @@ fn bedrock_pack(
     item_art: &[Option<ItemArt>],
     blocks: &[Block],
     block_textures: &[Vec<(String, &[u8])>],
+    slots: &[(&str, Vec<u8>)],
     icons: &[Icon],
     icon_textures: &[&[u8]],
     models: &[Model],
@@ -3043,6 +3082,14 @@ fn bedrock_pack(
                 )),
             ));
         }
+    }
+    for (id, png) in slots.iter().map(|(id, png)| (*id, png.as_slice())) {
+        let (ns, name) = split(id);
+        files.push((format!("textures/items/{ns}/slot/{name}.png"), png.to_vec()));
+    }
+    for (ic, png) in icons.iter().zip(icon_textures) {
+        let (ns, name) = split(&ic.id);
+        files.push((format!("textures/items/{ns}/icon/{name}.png"), png.to_vec()));
     }
     if !atlas.is_empty() {
         files.push((
@@ -4374,6 +4421,32 @@ pub mod tests {
         assert!(picture.w >= 64 && picture.rgba.chunks(4).filter(|p| p[3] == 255).count() > 500, "{}", picture.w);
         let atlas = parsed(&bedrock, "textures/item_texture.json");
         assert!(!item.icon.is_empty() && atlas["texture_data"][&item.icon].is_object(), "{:?}", item.icon);
+    }
+
+    /// What the button of a form shows of a plugin's item or icon is there for both editions.
+    #[test]
+    fn pictures_for_buttons_are_in_both_packs() {
+        let gems = Declared { items: vec![("gems".into(), item("ruby", "Ruby"))], icons: vec![("gems".into(), icon("coin", 16, 16, [255, 200, 0, 255]))], ..Default::default() };
+        let gems = Registry::build(check(gems), 900).unwrap();
+        for reg in [test_content(), &gems] {
+            let (java, bedrock) = (super::super::zip::read(&reg.java.zip), super::super::zip::read(&reg.bedrock.zip));
+            for it in &reg.items {
+                let (sprite, path) = reg.slot_picture(&it.id).unwrap();
+                let (ns, sprite) = sprite.split_once(':').unwrap();
+                assert_eq!(file(&java, &format!("assets/{ns}/textures/{sprite}.png")), file(&bedrock, &format!("{path}.png")), "{}", it.id);
+            }
+            for ic in &reg.icons {
+                assert!(!file(&bedrock, &format!("{}.png", reg.icon_picture(&ic.id).unwrap())).is_empty());
+            }
+        }
+        assert_eq!(gems.slot_picture("gems:ruby").unwrap(), ("gems:item/ruby".into(), "textures/items/gems/ruby".into()));
+        assert_eq!(gems.icon_picture("gems:coin").unwrap(), "textures/items/gems/icon/coin");
+        assert_eq!((gems.slot_picture("gems:coin"), gems.icon_picture("gems:ruby")), (None, None));
+        // A block with a model as one sees it in a slot, one without by its front.
+        let test = test_content();
+        let modelled = test.blocks.iter().find(|b| b.has_model() && test.items[b.item].icon.is_empty()).unwrap();
+        assert!(test.slot_picture(&modelled.id).unwrap().0.contains(":item/slot/"), "{}", modelled.id);
+        assert!(test.slot_picture("flint_test:crate").unwrap().0.starts_with("flint_test:block/crate"));
     }
 
     /// Stairs and slabs are drawn with the game's own models on Java, turned as it turns them,

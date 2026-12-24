@@ -3211,6 +3211,16 @@ impl Play {
         });
     }
 
+    /// A block that fell is a block again: drawn like that until its chunk is built anew.
+    fn fall_landed(&mut self, [x, y, z]: [i32; 3], state: u16) {
+        if self.loaded.contains(&ChunkPos::of_block(x, z)) {
+            self.c.send(cb::ADD_TRANSIENT_BLOCK, |b| {
+                b.block_pos(x, y, z);
+                b.var(shown(state) as i32);
+            });
+        }
+    }
+
     fn block_changed(&mut self, at @ [x, y, z]: [i32; 3], state: u16) {
         if self.loaded.contains(&ChunkPos::of_block(x, z)) {
             let state = self.mirages.shown(at, state);
@@ -3325,12 +3335,12 @@ impl Play {
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),
             Event::BlockChanged { x, y, z, state, .. } => self.block_changed([*x, *y, *z], *state),
-            Event::FallLanded { x, y, z, state } => {
-                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
-                    self.c.send(cb::ADD_TRANSIENT_BLOCK, |b| {
-                        b.block_pos(*x, *y, *z);
-                        b.var(shown(*state) as i32);
-                    });
+            Event::FallLanded { x, y, z, state } => self.fall_landed([*x, *y, *z], *state),
+            Event::FallsLanded(list) => {
+                for l in list {
+                    if self.entities.contains(&l.id) {
+                        self.fall_landed(l.at, l.state);
+                    }
                 }
             }
             Event::BlocksChanged(s) => self.blocks_changed(s),

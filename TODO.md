@@ -796,6 +796,9 @@ side ([guide](plugin-sdk/README.md)).
   machines) and are placed, broken and clicked as one, and blocks that players and mobs sit on, with
   the `parlour` example (API 0.105). Tested with scripted players of both editions and seen in the real
   Java game; not seen on a Bedrock device yet.
+- [x] Pictures on the buttons of plugins' forms, beside their words: items and blocks of the game's or of
+  a plugin's, and plugins' icons (API 0.106). Tested with scripted players of both editions and seen in
+  the real Java game; not seen on a Bedrock device yet. Players' faces on buttons are still to come.
 - [x] TCP connections for plugins, and ports they listen on, where the server's owner allows them,
   with a plugin that rewards votes from server lists as the example (API 0.83). Tested with a
   scripted server list.

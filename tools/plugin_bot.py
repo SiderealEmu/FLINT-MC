@@ -3822,6 +3822,13 @@ def scores(bot):
         out.append((holder, objective, value, shown))
     return out
 
+def pictured(sprite, words):
+    """A button's words behind a picture of the game's own."""
+    atlas = 'minecraft:blocks' if sprite.startswith('block/') else 'minecraft:items'
+    picture = {'object': 'atlas', 'atlas': atlas, 'sprite': 'minecraft:' + sprite, 'color': 'white', 'shadow_color': 0}
+    return {'text': '', 'extra': [picture, {'text': ' ' + words}]}
+
+
 def menus(op):
     """What the menus plugin puts on the screen."""
     op.run('gamemode creative'); op.run('clear')
@@ -3831,7 +3838,7 @@ def menus(op):
     acts = [(a['label'], a['action']) for a in d.get('actions', [])]
     form = acts[0][1]['payload']['form'] if acts else -1
     expect(d.get('type') == 'minecraft:multi_action' and d.get('title') == 'Starter kits' and [b['contents'] for b in d.get('body', [])] == ['Pick the kit you want.']
-           and [a[0] for a in acts] == ['Miner', 'Farmer', 'Builder']
+           and [a[0] for a in acts] == [pictured(*b) for b in (('item/iron_pickaxe', 'Miner'), ('item/wheat_seeds', 'Farmer'), ('block/oak_planks', 'Builder'))]
            and [a[1] for a in acts] == [{'type': 'minecraft:custom', 'id': 'flint:form', 'payload': {'form': form, 'button': k}} for k in range(3)]
            and d.get('exit_action', {}).get('action', {}).get('payload') == {'form': form, 'closed': 1},
            f'/kits opens a dialog with the kits as buttons, each naming the form ({d})')

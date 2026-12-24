@@ -240,7 +240,7 @@ pub fn about(ev: &Event) -> About {
     use About::*;
     let at = |[x, y, z]: [i32; 3]| Place([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]);
     match ev {
-        Event::Moves { .. } | Event::LightUpdates(_) | Event::EntitiesMoved(_) | Event::SeatsMoved(_) | Event::EntitiesRemoved(_) | Event::PlayersHidden(_) | Event::MobUpdates(_) | Event::MobsShown(_) | Event::MobsHidden(_) => Many,
+        Event::Moves { .. } | Event::LightUpdates(_) | Event::EntitiesMoved(_) | Event::SeatsMoved(_) | Event::EntitiesRemoved(_) | Event::FallsLanded(_) | Event::PlayersHidden(_) | Event::MobUpdates(_) | Event::MobsShown(_) | Event::MobsHidden(_) => Many,
         Event::Time(_) | Event::Weather(_) => All,
         Event::BlockEntityData { x, y, z, .. } | Event::LevelEvent { x, y, z, .. } | Event::BlockBroken { x, y, z, .. } | Event::FallLanded { x, y, z, .. } | Event::Dug { x, y, z, .. } | Event::BlockAction { x, y, z, .. } | Event::PistonArm { x, y, z, .. } | Event::BedrockBlockEvent { x, y, z, .. } => at([*x, *y, *z]),
         // (One that ends them says no place.)
@@ -314,6 +314,7 @@ pub fn only(ev: &Event, there: impl Fn(i32) -> bool) -> Option<Event> {
         Event::EntitiesMoved(l) => Some(l.iter().filter(|e| there(e.0)).copied().collect::<Vec<_>>()).filter(|l| !l.is_empty()).map(Event::EntitiesMoved),
         Event::SeatsMoved(l) => Some(l.iter().filter(|e| there(e.0)).copied().collect::<Vec<_>>()).filter(|l| !l.is_empty()).map(Event::SeatsMoved),
         Event::EntitiesRemoved(l) => Some(ids(l)).filter(|l| !l.is_empty()).map(Event::EntitiesRemoved),
+        Event::FallsLanded(l) => Some(l.iter().filter(|e| there(e.id)).copied().collect::<Vec<_>>()).filter(|l| !l.is_empty()).map(Event::FallsLanded),
         Event::PlayersHidden(l) => Some(ids(l)).filter(|l| !l.is_empty()).map(Event::PlayersHidden),
         Event::MobsHidden(l) => Some(ids(l)).filter(|l| !l.is_empty()).map(Event::MobsHidden),
         Event::MobsShown(l) => Some(l.iter().filter(|m| there(m.id)).cloned().collect::<Vec<_>>()).filter(|l| !l.is_empty()).map(Event::MobsShown),
@@ -418,6 +419,7 @@ pub fn set_apart(ev: &mut Event) {
         Event::EntitiesMoved(l) => l.iter_mut().for_each(|e| id(&mut e.0)),
         Event::SeatsMoved(l) => l.iter_mut().for_each(|e| id(&mut e.0)),
         Event::EntitiesRemoved(l) | Event::PlayersHidden(l) | Event::MobsHidden(l) => l.iter_mut().for_each(id),
+        Event::FallsLanded(l) => l.iter_mut().for_each(|e| id(&mut e.id)),
         Event::MobsShown(l) => l.iter_mut().for_each(|m| {
             id(&mut m.id);
             m.uuid = other(m.uuid);
@@ -532,6 +534,7 @@ pub fn sound(ev: &Event) -> bool {
         Event::EntityChanged { now, was } => thing(now) && was.as_ref().is_none_or(|w| thing(w)),
         Event::EntitiesMoved(l) => l.iter().all(|e| at(&e.1)),
         Event::BlockBroken { state: s, .. } | Event::FallLanded { state: s, .. } | Event::LevelSound { state: s, .. } | Event::BedrockMovingBlock { moved: s, .. } | Event::BedrockPistonHead { state: s, .. } => state(*s),
+        Event::FallsLanded(l) => l.iter().all(|e| at(&e.at.map(f64::from)) && state(e.state)),
         Event::Dug { .. } => true,
         _ => match about(ev) {
             About::Place(p) => at(&p),

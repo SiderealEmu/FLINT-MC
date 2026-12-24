@@ -5945,11 +5945,18 @@ impl Sim {
     /// at the end of the tick (`track_entities`).
     pub(super) fn show_entity(&mut self, id: i32) {
         let Some(e) = self.entities.get(&id) else { return };
-        let (tracking, pos, snap, gift, only) = (e.tracking(), e.pos, e.snapshot(id), e.is_gift(), e.seen_by().cloned());
+        let mut told = None;
         for w in self.watchers() {
-            if w.sees(tracking, pos) && !(gift && !w.java) && only.as_deref().is_none_or(|by| by.contains(&w.uuid)) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
+            if w.sees(e.tracking(), e.pos) && !(e.is_gift() && !w.java) && e.seen_by().is_none_or(|by| by.contains(&w.uuid)) {
+                let seen = self.mobs.seen_entities.entry(w.id).or_default();
+                // (Mostly the newest of all.)
+                let at = if seen.last().is_none_or(|l| *l < id) { seen.len() } else { seen.partition_point(|s| *s < id) };
+                if seen.get(at) == Some(&id) {
+                    continue;
+                }
+                seen.insert(at, id);
                 if let Some(p) = self.players.get(&w.id) {
-                    p.send(Event::EntitySpawned(snap.clone()));
+                    p.send_shared(told.get_or_insert_with(|| Arc::new(Event::EntitySpawned(e.snapshot(id)))).clone());
                 }
             }
         }
@@ -5968,31 +5975,41 @@ impl Sim {
         let mut all = std::mem::take(&mut self.mobs.seen_entities);
         all.retain(|id, _| watchers.iter().any(|w| w.id == *id));
         let on = self.shown_on_bedrock(&watchers);
+        if watchers.is_empty() {
+            self.mobs.seen_entities = all;
+            return;
+        }
+        // In id order, the order they were made. What is told of one to many is made once.
+        let mut here: Vec<(i32, &Entity, Option<Arc<Event>>)> = self.entities.iter().map(|(&id, e)| (id, e, None)).collect();
+        here.sort_unstable_by_key(|e| e.0);
         for w in &watchers {
             let seen = all.entry(w.id).or_default();
-            // Removed ones: everyone was told (`EntitiesRemoved`).
-            seen.retain(|id| self.entities.contains_key(id));
+            let before = std::mem::replace(seen, Vec::with_capacity(seen.len()));
+            // (Those of `before` that are gone: everyone was told, `EntitiesRemoved`.)
+            let mut before = before.into_iter().peekable();
             let (mut shown, mut hidden) = (Vec::new(), Vec::new());
-            for (&id, e) in &self.entities {
+            for (i, &(id, e, _)) in here.iter().enumerate() {
+                while before.next_if(|b| *b < id).is_some() {}
+                let known = before.next_if_eq(&id).is_some();
                 let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift() && on.as_ref().is_none_or(|on| on.contains(e.chunk()))) && e.seen_by().is_none_or(|by| by.contains(&w.uuid));
-                if inside && seen.insert(id) {
-                    shown.push(e.snapshot(id));
-                } else if !inside && seen.remove(&id) {
+                if inside {
+                    seen.push(id);
+                    if !known {
+                        shown.push(i);
+                    }
+                } else if known {
                     hidden.push(id);
                 }
             }
             let Some(p) = self.players.get(&w.id) else { continue };
-            // In id order (the order they were made), whatever order the map holds them in.
-            shown.sort_by_key(|s| s.id);
-            for snap in shown {
-                let id = snap.id;
-                p.send(Event::EntitySpawned(snap));
-                for ev in self.stack_events(id) {
+            for i in shown {
+                let (id, e, told) = &mut here[i];
+                p.send_shared(told.get_or_insert_with(|| Arc::new(Event::EntitySpawned(e.snapshot(*id)))).clone());
+                for ev in self.stack_events(*id) {
                     p.send(ev);
                 }
             }
             if !hidden.is_empty() {
-                hidden.sort_unstable();
                 p.send(Event::EntitiesRemoved(hidden));
             }
         }
