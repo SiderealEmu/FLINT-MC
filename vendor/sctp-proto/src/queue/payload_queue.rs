@@ -1,6 +1,7 @@
 use crate::chunk::chunk_payload_data::ChunkPayloadData;
 use crate::chunk::chunk_selective_ack::GapAckBlock;
 use crate::util::*;
+use super::pending_queue::ROOM_KEPT;
 
 use alloc::collections::VecDeque;
 use alloc::string::String;
@@ -61,11 +62,21 @@ impl PayloadQueue {
         true
     }
 
+    #[cfg(test)]
+    pub(super) fn room(&self) -> usize {
+        self.sorted.capacity().max(self.chunk_map.capacity())
+    }
+
     /// pop pops only if the oldest chunk's TSN matches the given TSN.
     pub(crate) fn pop(&mut self, tsn: u32) -> Option<ChunkPayloadData> {
         if !self.sorted.is_empty() && tsn == self.sorted[0] {
             self.sorted.pop_front();
-            if let Some(c) = self.chunk_map.remove(&tsn) {
+            let popped = self.chunk_map.remove(&tsn);
+            if self.sorted.is_empty() {
+                self.sorted.shrink_to(ROOM_KEPT);
+                self.chunk_map.shrink_to(ROOM_KEPT);
+            }
+            if let Some(c) = popped {
                 //self.length -= 1;
                 self.n_bytes = self.n_bytes.saturating_sub(c.user_data.len());
                 if c.retransmit {

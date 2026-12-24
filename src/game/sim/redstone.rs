@@ -20,13 +20,13 @@ pub mod prio {
 /// `RedstoneSide`: up, side, none (the order of the wire's side property values).
 const SIDE_UP: usize = 0;
 const SIDE_SIDE: usize = 1;
-const SIDE_NONE: usize = 2;
+pub(super) const SIDE_NONE: usize = 2;
 
 const DIR_PROP: [&str; 6] = ["", "", "north", "south", "west", "east"];
 
 #[inline]
-fn wire_side(state: u16, d: u8) -> usize {
-    kind::get(state, DIR_PROP[d as usize]).unwrap_or(SIDE_NONE)
+pub(super) fn wire_side(state: u16, d: u8) -> usize {
+    kind::wire_side(state, d).unwrap_or(SIDE_NONE)
 }
 
 #[inline]
@@ -75,7 +75,8 @@ fn is_dot(state: u16) -> bool {
 }
 
 fn wire_default() -> u16 {
-    registry().block("redstone_wire").map_or(0, |b| b.default)
+    static WIRE: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
+    *WIRE.get_or_init(|| registry().block("redstone_wire").map_or(0, |b| b.default))
 }
 
 /// The wire's block number.
@@ -170,7 +171,7 @@ impl Sim {
         match kind::of(state) {
             Kind::Wire | Kind::WeightedPlate | Kind::Target | Kind::DaylightDetector | Kind::SculkSensor => power(state),
             Kind::RedTorch | Kind::RedWallTorch => {
-                if kind::get_bool(state, "lit") {
+                if kind::lit(state) {
                     15
                 } else {
                     0
@@ -402,7 +403,7 @@ impl Sim {
         }
         match kind::of(state) {
             Kind::Comparator => return 0,
-            Kind::CopperBulb => return if kind::get_bool(state, "lit") { 15 } else { 0 },
+            Kind::CopperBulb => return if kind::lit(state) { 15 } else { 0 },
             Kind::Crafter => return self.crafter_signal(p),
             Kind::SculkSensor => return self.sensor_analog_signal(state, p),
             Kind::Jukebox => return self.jukebox_comparator(p),
@@ -501,6 +502,7 @@ impl Sim {
             Kind::Rail | Kind::PoweredRail | Kind::DetectorRail => self.rail_neighbor_changed(state, p, block, moved),
             // (With the experiment one wire works out the others: they need no telling.)
             Kind::Wire if self.redstone_experiment() && block == kind::block(state) => {}
+            Kind::Wire if !self.redstone_experiment() && self.dust_hears(p, state) => {}
             Kind::Wire => {
                 if self.wire_can_survive(p) {
                     self.wire_update_power(p, state, way, false);
@@ -510,7 +512,7 @@ impl Sim {
                 }
             }
             Kind::RedTorch | Kind::RedWallTorch => {
-                if kind::get_bool(state, "lit") == self.torch_input(state, p) && !self.will_tick_this_tick(p, kind::block(state)) {
+                if kind::lit(state) == self.torch_input(state, p) && !self.will_tick_this_tick(p, kind::block(state)) {
                     self.schedule_block(p, kind::block(state), 2, prio::NORMAL);
                 }
             }
@@ -529,7 +531,7 @@ impl Sim {
                 }
             }
             Kind::Lamp => {
-                let lit = kind::get_bool(state, "lit");
+                let lit = kind::lit(state);
                 if lit != self.has_neighbor_signal(p) {
                     if lit {
                         self.schedule_block(p, kind::block(state), 4, prio::NORMAL);
@@ -843,7 +845,7 @@ impl Sim {
             Kind::Comparator => self.comparator_refresh(state, p),
             Kind::Lectern => self.lectern_tick(state, p),
             Kind::Lamp => {
-                if kind::get_bool(state, "lit") && !self.has_neighbor_signal(p) {
+                if kind::lit(state) && !self.has_neighbor_signal(p) {
                     self.set_block_flags(p, kind::set_bool(state, "lit", false), fl::CLIENTS);
                 }
             }
@@ -890,7 +892,7 @@ impl Sim {
     // ======================================================================
 
     /// `canSurviveOn`: a sturdy top face, or a hopper.
-    fn wire_can_survive_on(state: u16) -> bool {
+    pub(super) fn wire_can_survive_on(state: u16) -> bool {
         sturdy(state, UP) || kind::of(state) == Kind::Hopper
     }
 
@@ -970,7 +972,7 @@ impl Sim {
         self.wire_connection_state(wire_cross(), p)
     }
 
-    fn wire_update_shape(&mut self, state: u16, p: P, dir: u8, nstate: u16) -> u16 {
+    pub(super) fn wire_update_shape(&mut self, state: u16, p: P, dir: u8, nstate: u16) -> u16 {
         if dir == DOWN {
             return if Self::wire_can_survive_on(nstate) { state } else { crate::data::generated::AIR };
         }
@@ -1157,7 +1159,7 @@ impl Sim {
 
     fn torch_tick(&mut self, state: u16, p: P) {
         let signal = self.torch_input(state, p);
-        if kind::get_bool(state, "lit") {
+        if kind::lit(state) {
             if signal {
                 self.set_and_update(p, kind::set_bool(state, "lit", false));
                 if self.torch_too_frequent(p, true) {
@@ -1779,7 +1781,7 @@ impl Sim {
         if signal != powered(state) {
             let mut s = state;
             if !powered(state) {
-                let lit = !kind::get_bool(s, "lit");
+                let lit = !kind::lit(s);
                 s = kind::set_bool(s, "lit", lit);
                 let java = if lit { "block.copper_bulb.turn_on" } else { "block.copper_bulb.turn_off" };
                 self.play(p, java, if lit { "block.copper_bulb.turn_on" } else { "block.copper_bulb.turn_off" }, 1.0, 1.0);
@@ -1855,7 +1857,7 @@ impl Sim {
                 let tags = crate::data::items::tags();
                 let b = registry().block_index(state);
                 let candle = ["candles", "candle_cakes"].iter().any(|t| tags.block(t).is_some_and(|t| t.contains(b)));
-                if candle && kind::get_bool(state, "lit") {
+                if candle && kind::lit(state) {
                     self.set_block_flags(p, kind::set_bool(state, "lit", false), fl::ALL | fl::IMMEDIATE);
                     self.play(p, "block.candle.extinguish", "extinguish.candle", 1.0, 1.0);
                     self.game_event_at(GameEvent::BlockChange, p, GameCtx::maybe(self.eng.actor));
