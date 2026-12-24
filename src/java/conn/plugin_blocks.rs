@@ -200,6 +200,10 @@ impl Play {
         }
     }
 
+    pub(super) fn in_slow_dig(&self) -> bool {
+        self.slow_dig.is_some()
+    }
+
     /// A block changed: if it is the one being dug, the dig is over. The break's
     /// particles and sound follow in `Event::BlockBroken`, which this player needs too.
     pub(super) fn slow_dig_block_changed(&mut self, pos: [i32; 3]) {
