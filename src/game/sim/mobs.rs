@@ -2876,6 +2876,17 @@ impl Sim {
         self.entities.get(&id).map(|e| e.vel).or_else(|| self.mobs.list.get(&id).map(|m| m.vel))
     }
 
+    /// Set an entity's velocity, also that of a boat or a mount a player's own client moves:
+    /// the server's copy of it stands still between that client's moves, so only the client can
+    /// take the speed.
+    pub(super) fn throw_entity(&mut self, id: i32, vel: [f64; 3]) {
+        let driver = self.mobs.list.get(&id).filter(|m| !m.controlled_by_mob).and_then(|m| m.controller);
+        match driver.and_then(|p| self.players.get(&p)).filter(|p| !p.server_steers) {
+            Some(p) => p.send(Event::MountVelocity { id, vel }),
+            None => self.set_entity_velocity(id, vel),
+        }
+    }
+
     /// Set an entity's velocity (a slime block launching it); viewers are told.
     #[allow(dead_code)]
     pub(super) fn set_entity_velocity(&mut self, id: i32, vel: [f64; 3]) {

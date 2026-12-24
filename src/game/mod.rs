@@ -708,6 +708,9 @@ pub enum Event {
     /// The same for the vehicle or mount the player steers; `vel` is its motion with the push.
     #[serde(skip)]
     MountImpulse { id: i32, push: [f64; 3], vel: [f64; 3] },
+    /// The motion a plugin gives the vehicle or mount this player steers.
+    #[serde(skip)]
+    MountVelocity { id: i32, vel: [f64; 3] },
     /// What an operator's Java client asked to be told (sim/debug_views.rs): how long a tick
     /// took, in nanoseconds (all of it, the tick, what came after it, the rest)...
     #[serde(skip)]

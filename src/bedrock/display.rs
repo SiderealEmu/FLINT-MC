@@ -162,12 +162,18 @@ fn block_size(d: &Synced, pitch: f32) -> Option<f32> {
     ok.then_some(s[0])
 }
 
+/// The size of a display that shows a plugin model. Bedrock draws an actor at one size on
+/// every axis, so a stretched one is as large as it is high.
+fn model_size(d: &Synced) -> f32 {
+    vec3(d, m::DISPLAY_SCALE, [1.0; 3])[1].max(0.0)
+}
+
 /// Where Bedrock's actor stands for a display at `pos`, relative to it: a falling block is
 /// drawn around the middle of its bottom, a Java block display from its corner.
 pub fn shift(d: &Synced, yaw: f32, pitch: f32) -> [f64; 3] {
     // A model's geometry stands on the actor's place; the display is the model's middle.
     if d.ty == ty::ITEM_DISPLAY && model(d).is_some() {
-        return [0.0, -0.5, 0.0];
+        return [0.0, -0.5 * model_size(d) as f64, 0.0];
     }
     if d.ty == ty::ITEM_DISPLAY {
         return held::drawn(d).map_or([0.0; 3], |h| h.at(d, yaw, pitch));
@@ -230,7 +236,7 @@ pub fn look(d: &Synced, yaw: f32, pitch: f32) -> Option<Look> {
             Some(Look { invisible: false, gravity: false, scale, width: 0.0, height: 0.0, variant: Some(block), nameless: true })
         }
         ty::ITEM_DISPLAY if model(d).is_some() => {
-            Some(Look { invisible: false, gravity: false, scale: 1.0, width: 0.0, height: 0.0, variant: None, nameless: true })
+            Some(Look { invisible: false, gravity: false, scale: model_size(d), width: 0.0, height: 0.0, variant: None, nameless: true })
         }
         _ => None,
     }
@@ -556,6 +562,10 @@ mod tests {
         assert_eq!(shift(&d, 0.0, 0.0), [0.0, -0.5, 0.0]);
         let l = look(&d, 0.0, 0.0).unwrap();
         assert!((l.scale, l.invisible, l.gravity) == (1.0, false, false));
+        // One shown larger stands so much lower, to have its middle in the same place.
+        d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([4.0; 3]);
+        assert_eq!((shift(&d, 0.0, 0.0), look(&d, 0.0, 0.0).unwrap().scale), ([0.0, -2.0, 0.0], 4.0));
+        d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([1.0; 3]);
         // Properties as AddActor and SetActorData carry them: the axis, then the phase,
         // pose x and y and the spin, by their places in the sorted list. The phase is where
         // the clock stood when the client first drew the model.

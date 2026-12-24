@@ -732,7 +732,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `entity_by_uuid`, `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
   `velocity`, `set_velocity` and `add_velocity` (on top of how it moves already: a player
-  who walks goes on walking), `on_ground`, `set_on_fire` and `fire_ticks`, `eye_location`,
+  who walks goes on walking; a boat or animal a player steers is moved by that player's
+  game, which is told of the throw and carries it out), `on_ground`, `set_on_fire` and `fire_ticks`, `eye_location`,
   `set_entity_name`, `entity_data` and `merge_entity_data` (the entity's NBT, as `/data`
   shows it). `equipment` is what a mob holds and wears, and
   `set_equipment` changes one slot of it, with the chance that it drops:
@@ -2650,6 +2651,10 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
   glides there, so spinning costs one small packet every few ticks. Bedrock players see
   an entity type of the plugin's own (`gems:cog`) that the Bedrock pack draws, and their
   game spins it by itself from the speed the server gives it.
+- A model may be drawn larger or smaller than a block: give it a scale with
+  `merge_entity_data(id, "{transformation:{scale:[4f,4f,4f]}}")`. Bedrock's entities have one
+  size for every direction, so they take the middle number (up and down). Players on both
+  editions then see the same size, and one model can stand for a picture many blocks wide.
 - A model is lit by the block its middle is in. Inside a solid block it is drawn dark on
   Java, so make the block of a machine `unseen()` or `see_through()` when the model stands
   in its place (the gems example's drive shaft), or put the model beside it (its gem
