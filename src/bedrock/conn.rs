@@ -3002,7 +3002,7 @@ impl Conn {
         let shared = m.bedrock.get_or_init(|| super::blocks::Shared::new(&m.sections));
         let level = self.compression.then_some(self.cfg.compression_level);
         if let Some(packed) = shared.pick(&self.loaded, level, &mut self.batch) {
-            self.splice(|out| out.extend_from_slice(packed));
+            self.splice(|out| out.extend_from_slice(packed.get().map_or(&[], |p| p)));
         }
     }
 

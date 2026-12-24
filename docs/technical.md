@@ -125,7 +125,7 @@ what it sends.
   Bedrock is told of every block by a packet of its own, and shows nothing before it has read all
   packets of the tick. When 64 blocks or more change in a tick, those packets are sorted by the
   kind of block, then by height and row, so that most differ from the one before in a single byte, and
-  they are packed once for every player who has all those chunks (`src/bedrock/blocks.rs`). Beside the
+  they are packed once for all players who have the same of those chunks (`src/bedrock/blocks.rs`). Beside the
   same repeaters a Bedrock player gets 208 KB a second instead of 274. Fewer blocks, such as the two
   halves of a door, go out in the order they changed.
 - **Mob movement is encoded once.** All mob updates of a tick are one shared message. The first

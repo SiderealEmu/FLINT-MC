@@ -58,6 +58,7 @@ func (n *countingConn) ReadPacket() ([]byte, error) {
 		if !ok || len(body) == 0 {
 			return batch, nil
 		}
+		n.c.rawPacked.Add(int64(len(batch)))
 		packets := body[1:]
 		if body[0] == 0 {
 			if n.inflater == nil {

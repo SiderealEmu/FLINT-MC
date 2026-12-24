@@ -1,5 +1,5 @@
-//! The blocks that changed in a tick as Bedrock packets, made and packed once for every Bedrock
-//! player.
+//! The blocks that changed in a tick as Bedrock packets, made once for every Bedrock player, and
+//! packed once for all who have the same chunks.
 //!
 //! Bedrock is told of each block by a packet of its own: where it is, what it is now, and a few
 //! bytes that never change. A client takes all packets of a batch in before it shows anything,
@@ -15,8 +15,9 @@ use crate::net::buf::Put;
 use crate::net::deflate::with_deflater;
 use crate::world::ChunkPos;
 use crate::world::encode::{bedrock_block_actor, bedrock_water_layer};
+use parking_lot::Mutex;
 use rustc_hash::{FxHashMap, FxHashSet};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// Fewer bytes than these go along with the other packets of the tick.
 const WORTH_PACKING: usize = 1024;
@@ -28,8 +29,13 @@ pub struct Shared {
     packets: Vec<u8>,
     /// Whose packets come one after the other: which of `chunks`, and where they end.
     spans: Vec<(u32, u32)>,
-    packed: OnceLock<Vec<u8>>,
+    /// Compressed, for those who have the same of the chunks: whoever plays at one place does,
+    /// however much changes elsewhere.
+    packed: Mutex<Vec<(Vec<bool>, Packed)>>,
 }
+
+/// Made by the first who needs it.
+type Packed = Arc<OnceLock<Vec<u8>>>;
 
 /// UpdateBlock: what stands at a place, or what its second layer holds.
 pub fn put_update(b: &mut Vec<u8>, [x, y, z]: [i32; 3], hash: u32, layer: bool) {
@@ -109,30 +115,46 @@ impl Shared {
         }
     }
 
-    /// The packets for somebody with these chunks: all of them as a piece of a deflate stream
-    /// if they are worth it (Ok), or as they are.
-    pub fn pick(&self, loaded: &FxHashSet<ChunkPos>, level: Option<u32>, out: &mut Vec<u8>) -> Option<&[u8]> {
+    /// The packets for somebody with these chunks: as a piece of a deflate stream if they are
+    /// worth it, or as they are, into `out`.
+    pub fn pick(&self, loaded: &FxHashSet<ChunkPos>, level: Option<u32>, out: &mut Vec<u8>) -> Option<Packed> {
         let has: Vec<bool> = self.chunks.iter().map(|c| loaded.contains(c)).collect();
-        if has.iter().all(|h| *h) {
-            if let Some(level) = level.filter(|_| self.packets.len() >= WORTH_PACKING) {
-                return Some(self.packed.get_or_init(|| {
-                    let mut packed = Vec::with_capacity(self.packets.len() / 4);
-                    with_deflater(level, |d| d.part(&self.packets, &mut packed));
-                    packed.shrink_to_fit();
-                    packed
-                }));
-            }
-            out.extend_from_slice(&self.packets);
+        let size = self.parts(&has).map(|p| p.len()).sum::<usize>();
+        let Some(level) = level.filter(|_| size >= WORTH_PACKING) else {
+            self.parts(&has).for_each(|p| out.extend_from_slice(p));
             return None;
-        }
-        let mut from = 0;
-        for &(chunk, end) in &self.spans {
-            if has[chunk as usize] {
-                out.extend_from_slice(&self.packets[from..end as usize]);
+        };
+        let packed = {
+            let mut all = self.packed.lock();
+            match all.iter().find(|p| p.0 == has) {
+                Some(p) => p.1.clone(),
+                None => {
+                    all.push((has.clone(), Packed::default()));
+                    all[all.len() - 1].1.clone()
+                }
             }
-            from = end as usize;
-        }
-        None
+        };
+        packed.get_or_init(|| {
+            let mut plain = Vec::new();
+            if !has.iter().all(|h| *h) {
+                plain.reserve_exact(size);
+                self.parts(&has).for_each(|p| plain.extend_from_slice(p));
+            }
+            let mut packed = Vec::with_capacity(size / 4);
+            with_deflater(level, |d| d.part(if plain.is_empty() { &self.packets } else { &plain }, &mut packed));
+            packed.shrink_to_fit();
+            packed
+        });
+        Some(packed)
+    }
+
+    /// The stretches of packets about the chunks that somebody has.
+    fn parts(&self, has: &[bool]) -> impl Iterator<Item = &[u8]> {
+        let mut from = 0;
+        self.spans.iter().filter_map(move |&(chunk, end)| {
+            let part = &self.packets[std::mem::replace(&mut from, end as usize)..end as usize];
+            has[chunk as usize].then_some(part)
+        })
     }
 }
 
@@ -210,22 +232,26 @@ mod tests {
                 sections.push(SectionChange::new(section, blocks));
             }
             let shared = Shared::new(&sections);
-            for player in 0..3 {
-                let all = player == 0;
-                let loaded: FxHashSet<ChunkPos> = shared.chunks.iter().copied().filter(|_| all || rng.bool()).collect();
+            let mut loaded = FxHashSet::default();
+            for player in 0..6 {
+                // (Every second player has the chunks of the one before.)
+                if player % 2 == 0 {
+                    loaded = shared.chunks.iter().copied().filter(|_| player == 0 || rng.bool()).collect();
+                }
                 let mut got = Vec::new();
                 let level = (round % 2 == 0).then_some(4);
                 if let Some(packed) = shared.pick(&loaded, level, &mut got) {
                     assert!(got.is_empty());
                     packed_ones += 1;
-                    let mut stream = packed.to_vec();
+                    let mut stream = packed.get().unwrap().clone();
                     stream.extend(crate::net::deflate::FINAL_BLOCK);
                     assert!(crate::net::deflate::inflate(false, &stream, &mut got, 1 << 24));
                 }
                 assert_eq!(by_block(&got), by_block(&one_by_one(&sections, &loaded)));
             }
+            assert!(shared.packed.lock().len() <= 3);
         }
-        assert!(packed_ones > 20);
+        assert!(packed_ones > 100);
     }
 
     /// A field of one kind of block says little more than which row each is in.
@@ -240,7 +266,7 @@ mod tests {
             })
             .collect();
         let shared = Shared::new(&sections);
-        let packed = shared.pick(&shared.chunks.iter().copied().collect(), Some(4), &mut Vec::new()).unwrap().len();
+        let packed = shared.pick(&shared.chunks.iter().copied().collect(), Some(4), &mut Vec::new()).unwrap().get().unwrap().len();
         assert!(packed < 2 * 4096, "{packed}");
     }
 }

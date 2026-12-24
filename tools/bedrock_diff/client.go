@@ -143,6 +143,7 @@ type Client struct {
 	// For `watch`: only packets that could not be read are kept.
 	forget               bool
 	rawPackets, rawBytes atomic.Int64
+	rawPacked            atomic.Int64 // the batches as they came, compressed
 	rawKinds             map[uint32][2]int64 // by packet id: how many, and their bytes
 
 	closed chan struct{}
