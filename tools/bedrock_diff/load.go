@@ -31,6 +31,7 @@ func load(args []string) int {
 	walk := fs.Bool("walk", false, "the players walk about instead of standing")
 	skins := fs.String("skins", "plain", "how large the players' skins are: plain (32x64, all black), classic (64x64), fine (128x128) or creator (a character creator's, 256x256 with a model of its own)")
 	secs := fs.Int("seconds", 20, "how long to measure")
+	do := fs.String("do", "", "a file of console commands to run once everybody is there (redstone to watch, say)")
 	out := fs.String("out", "bedrock_load_out", "directory for the server")
 	_ = fs.Parse(args)
 	dress, ok := wardrobes[*skins]
@@ -69,6 +70,16 @@ func load(args []string) int {
 		// From here on packets are only counted: reading them all would leave the server no room.
 		c.raw.Store(true)
 	}
+	if *do != "" {
+		raw, err := os.ReadFile(*do)
+		if err != nil {
+			fmt.Println("FAIL:", err)
+			return 1
+		}
+		for _, line := range strings.Split(strings.TrimSpace(string(raw)), "\n") {
+			s.Console("%s", line)
+		}
+	}
 	stop := make(chan struct{})
 	defer close(stop)
 	if *walk {
@@ -82,12 +93,21 @@ func load(args []string) int {
 	}
 	time.Sleep(5 * time.Second)
 	bytes, packets := counted(all)
+	packed := make([]int64, len(all))
+	for i, c := range all {
+		packed[i] = c.rawPacked.Load()
+	}
 	kinds0, wire0 := byKind(all[0]), wireBytes()
 	from, start := threads(s.cmd.Process.Pid), time.Now()
 	time.Sleep(time.Duration(*secs) * time.Second)
 	took := time.Since(start).Seconds()
 	to := threads(s.cmd.Process.Pid)
 	b, p := counted(all)
+	least, most := math.Inf(1), 0.0
+	for i, c := range all {
+		v := float64(c.rawPacked.Load()-packed[i]) / took / 1000
+		least, most = min(least, v), max(most, v)
+	}
 	kinds1, wire1 := byKind(all[0]), wireBytes()
 	sum := map[string]float64{}
 	total := 0.0
@@ -113,7 +133,7 @@ func load(args []string) int {
 		}
 	}
 	each := took * float64(*players)
-	fmt.Printf("; each player %.0f packets and %.1f kB a second; %d lost\n", float64(p-packets)/each, float64(b-bytes)/each/1000, lost)
+	fmt.Printf("; each player %.0f packets and %.1f kB a second; packed %.1f to %.1f; %d lost\n", float64(p-packets)/each, float64(b-bytes)/each/1000, least, most, lost)
 	fmt.Printf("on the wire, both ways: %.1f kB a second for each player; the packets of one player, a second:", float64(wire1-wire0)/each/1000)
 	pool := packet.NewServerPool()
 	ids := slices.SortedFunc(maps.Keys(kinds1), func(a, b uint32) int { return cmp.Compare(kinds1[b][1]-kinds0[b][1], kinds1[a][1]-kinds0[a][1]) })
