@@ -801,7 +801,7 @@ compression_threshold = 256
 lan_visibility = true
 # The oldest Java version whose players may join, with nothing installed. What their game does
 # not know (new blocks, items and mobs) they see as the closest thing it has. Versions that
-# Flint does not speak yet stay out: this Flint speaks 1.21 and later. "26.4.1" lets only the
+# Flint does not speak yet stay out: this Flint speaks 1.20 and later. "26.4.1" lets only the
 # newest version in.
 oldest_version = "1.20"
 
