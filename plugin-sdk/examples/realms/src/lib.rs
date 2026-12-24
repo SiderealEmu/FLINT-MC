@@ -4,6 +4,8 @@
 //!   in it.
 //! - `/realm islands [seed]`: islands in the sky. The plugin only says where there is stone; the
 //!   game puts the ground of each biome on it, and grows its trees and flowers.
+//! - `/realm wilds [seed]`: hills with terraces and lakes between them. The game digs its caves
+//!   through them, and builds villages and whatever else there is in those biomes.
 //! - `/realm home`: back to where you came from.
 //!
 //! The game asks for a chunk when somebody comes near it (`make_chunk`), on several cores at once,
@@ -18,6 +20,8 @@ use std::collections::HashMap;
 struct Realms {
     /// Where players were before they went to one of the realms, by their UUID.
     from: HashMap<String, Location>,
+    /// Who goes to which world as soon as there is land, by their id.
+    going: Vec<(i32, Dimension)>,
 }
 
 /// The floor of the maze, and how high its hedges are.
@@ -104,6 +108,9 @@ fn maze(chunk: &mut LandChunk) {
     }
 }
 
+/// Where one arrives: x and z. (In the maze that is between hedges.)
+const HOME: i32 = 2;
+
 const BIOMES: [&str; 5] = ["plains", "forest", "cherry_grove", "meadow", "birch_forest"];
 
 /// The shapes of the islands. Making them takes a moment, and one chunk after another needs them.
@@ -161,24 +168,83 @@ fn islands(chunk: &mut LandChunk) {
     chunk.dress();
 }
 
-/// The world and where one arrives in it.
-fn realm(name: &str, seed: Option<i64>) -> Result<Location, String> {
+/// The shapes of the wilds.
+struct Wilds {
+    seed: i64,
+    hills: Noise,
+    rough: Noise,
+    trees: Noise,
+}
+
+impl Wilds {
+    /// The biomes there are, by what `biome` finds.
+    const BIOMES: [&str; 4] = ["plains", "forest", "river", "savanna"];
+    /// Up to where the lakes are full.
+    const SEA: i32 = 63;
+
+    fn new(seed: i64) -> Wilds {
+        Wilds { seed, hills: Noise::new(seed, 3), rough: Noise::new(seed + 1, 3), trees: Noise::new(seed + 2, 2) }
+    }
+
+    /// The highest stone of a column.
+    fn top(&self, x: i32, z: i32) -> i32 {
+        let (fx, fz) = (x as f64, z as f64);
+        let high = 70.0 + self.hills.at(fx / 260.0, fz / 260.0) * 50.0;
+        // Terraces: steps eight blocks high, flat on top.
+        let step = (high / 8.0).floor();
+        let up = ((high / 8.0 - step) * 3.0 - 2.0).max(0.0);
+        ((step + up) * 8.0 + self.rough.at(fx / 30.0, fz / 30.0) * 2.0) as i32
+    }
+
+    fn biome(&self, x: i32, z: i32, top: i32) -> usize {
+        match self.trees.at(x as f64 / 200.0, z as f64 / 200.0) {
+            _ if top < Wilds::SEA => 2,
+            n if n > 0.15 => 1,
+            n if n < -0.2 => 3,
+            _ => 0,
+        }
+    }
+}
+
+fn wilds(chunk: &mut LandChunk) {
+    thread_local!(static LAST: std::cell::RefCell<Option<Wilds>> = const { std::cell::RefCell::new(None) });
+    LAST.with_borrow_mut(|last| {
+        let land = match last {
+            Some(l) if l.seed == chunk.seed() => l,
+            _ => last.insert(Wilds::new(chunk.seed())),
+        };
+        let [stone, water] = ["stone", "water"].map(|b| chunk.kind(b));
+        for (x, z) in chunk.columns() {
+            let top = land.top(x, z);
+            chunk.fill(x, z, ..=top, stone);
+            if top < Wilds::SEA {
+                chunk.fill(x, z, top + 1..Wilds::SEA, water);
+            }
+            if x % 4 == 0 && z % 4 == 0 {
+                chunk.biome(x, z, land.biome(x, z, top));
+            }
+        }
+    });
+    chunk.dress();
+}
+
+/// The world, with the land asked for where one arrives in it (`on_chunks_ready` goes on then).
+fn realm(name: &str, seed: Option<i64>) -> Result<Dimension, String> {
     let called = seed.map_or(name.to_string(), |s| format!("{name}-{s}").replace("--", "-m"));
     let world = match name {
         "maze" => NewWorld::own(&called, name).biomes(&["flower_forest"]),
+        "wilds" => NewWorld::own(&called, name).biomes(&Wilds::BIOMES).features().caves().structures(),
         _ => NewWorld::own(&called, name).biomes(&BIOMES).features(),
     };
-    let seed = seed.unwrap_or(2026);
-    let world = world.seed(seed).open()?;
-    // (The same as `make_chunk` finds, so there is no need to wait for the chunk and look.)
-    let (x, z, floor) = if name == "maze" { (2, 2, FLOOR) } else { (0, 0, Islands::new(seed).column(0, 0).map_or(100, |c| c.1)) };
-    Ok(world.at(x as f64 + 0.5, floor as f64 + 1.0, z as f64 + 0.5))
+    let world = world.seed(seed.unwrap_or(2026)).open()?;
+    server::hold_chunks(&world.chunks((HOME, HOME), (HOME, HOME)))?;
+    Ok(world)
 }
 
 impl Plugin for Realms {
     fn enable() -> Result<Self, String> {
-        Command::new("realm").description("Go to a world of this plugin's").usage("/realm <maze|islands|home> [seed]").register()?;
-        Ok(Realms { from: HashMap::new() })
+        Command::new("realm").description("Go to a world of this plugin's").usage("/realm <maze|islands|wilds|home> [seed]").register()?;
+        Ok(Realms { from: HashMap::new(), going: Vec::new() })
     }
 
     fn on_command(&mut self, sender: CommandSender, _command: String, args: Vec<String>) -> Outcome {
@@ -188,24 +254,23 @@ impl Plugin for Realms {
         };
         let words: Vec<&str> = args.iter().map(String::as_str).collect();
         let to = match words[..] {
-            ["home"] => match self.from.remove(&p.uuid) {
-                Some(place) => Ok(place),
-                None => Err("You have been nowhere yet".into()),
-            },
-            [name @ ("maze" | "islands")] => realm(name, None),
-            [name @ ("maze" | "islands"), seed] => match seed.parse() {
+            ["home"] => {
+                match self.from.remove(&p.uuid) {
+                    Some(place) => p.teleport(place),
+                    None => server::reply(&format!("{RED}You have been nowhere yet")),
+                }
+                return Outcome::Allow;
+            }
+            [name @ ("maze" | "islands" | "wilds")] => realm(name, None),
+            [name @ ("maze" | "islands" | "wilds"), seed] => match seed.parse() {
                 Ok(seed) => realm(name, Some(seed)),
                 Err(_) => Err(format!("a seed is a whole number, not {seed}")),
             },
             _ => return Outcome::Cancel,
         };
         match to {
-            Ok(to) if words == ["home"] => p.teleport(to),
-            Ok(to) => {
-                if !p.location.dimension.id().starts_with("realms:") {
-                    self.from.insert(p.uuid.clone(), p.location);
-                }
-                p.teleport(to);
+            Ok(world) => {
+                self.going.push((p.id, world));
                 server::reply(&format!("{GREEN}Off you go. {GRAY}/realm home brings you back"));
             }
             Err(why) => server::reply(&format!("{RED}{why}")),
@@ -213,14 +278,30 @@ impl Plugin for Realms {
         Outcome::Allow
     }
 
+    fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) -> Outcome {
+        let Some(world) = chunks.first().map(|c| c.dimension) else { return Outcome::Allow };
+        // On top of whatever is there: the ground, a lake, or the roof of a house.
+        let floor = server::highest_block(world, HOME, HOME).unwrap_or(FLOOR);
+        for (id, _) in self.going.extract_if(.., |g| g.1 == world) {
+            let Some(p) = server::get_player(id) else { continue };
+            if !p.location.dimension.id().starts_with("realms:") {
+                self.from.insert(p.uuid.clone(), p.location);
+            }
+            p.teleport(world.at(HOME as f64 + 0.5, floor as f64 + 1.0, HOME as f64 + 0.5));
+        }
+        server::release_chunks(&chunks);
+        Outcome::Allow
+    }
+
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
-        (args.len() == 1).then(|| ["maze", "islands", "home"].map(String::from).to_vec())
+        (args.len() == 1).then(|| ["maze", "islands", "wilds", "home"].map(String::from).to_vec())
     }
 
     fn make_chunk(chunk: &mut LandChunk) -> Result<(), String> {
         match chunk.land() {
             "maze" => maze(chunk),
             "islands" => islands(chunk),
+            "wilds" => wilds(chunk),
             other => return Err(format!("there is no land {other}")),
         }
         Ok(())

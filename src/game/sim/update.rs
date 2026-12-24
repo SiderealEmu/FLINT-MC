@@ -3,6 +3,7 @@
 //! block events. Block behaviour (redstone, fluids, plants...) plugs in through the dispatch
 //! functions at the bottom.
 
+use super::near::ChunkSet;
 use super::*;
 use crate::data::behavior::{self, Support};
 use crate::game::kind::{self, Kind};
@@ -791,12 +792,13 @@ impl Sim {
         self.post_process_chunks();
         self.think_meanwhile();
         self.eng.pistons.handling_tick = true;
+        let near = ChunkSet::around(self.kept_going(), self.s.simulation_distance + 1);
         for k in [ticks::Kind::Block, ticks::Kind::Fluid] {
             self.changes_by(Some(if matches!(k, ticks::Kind::Block) { crate::plugin::BlockCause::BlockTick } else { crate::plugin::BlockCause::Fluid }));
             let due = {
                 let me = &*self;
                 // Never ask the world (chunk locks) while holding the ticks lock: see due_chunks.
-                let candidates = me.world.ticks.lock().due_chunks(k, now);
+                let candidates = me.world.ticks.lock().due_chunks(k, now, &|cp| me.eng.tick_all || near.contains((cp.x, cp.z)) || me.forced.blocks_tick((cp.x, cp.z)));
                 let ticking: HashSet<ChunkPos> = candidates.into_iter().filter(|&cp| me.chunk_ticks(cp)).collect();
                 me.world.ticks.lock().collect(k, now, 65536, &mut |cp| ticking.contains(&cp))
             };

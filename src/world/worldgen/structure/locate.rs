@@ -15,6 +15,8 @@ pub fn find_nearest(
     radius: i32,
     accept: &mut dyn FnMut((i32, i32), usize) -> bool,
 ) -> Option<([i32; 3], usize)> {
+    // (In a land a plugin makes, chunks have to be made to look at.)
+    let radius = if g.own.is_some() { radius.min(8) } else { radius };
     let reg = registry();
     let state = g.structure_state();
     // Placements to scan with the wanted structures they hold, in first-seen order.

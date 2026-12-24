@@ -221,6 +221,30 @@ fn a_ban_is_for_both_accounts() {
 }
 
 #[test]
+fn a_name_from_the_other_edition_puts_nobody_out() {
+    let threads = tokio::runtime::Runtime::new().unwrap();
+    let _in = threads.enter();
+    let mut s = sim("same-name");
+    let mut there = |online: bool| {
+        s.cmd.admin.settings.online_mode = online;
+        let mut j = java(&mut s);
+        let b = join(&mut s, BEDROCK, "Wil", Edition::Bedrock);
+        let stays = !heard(&mut j).contains("goes") && s.players.get(&j.id).is_some();
+        for id in [j.id, b.id] {
+            s.leave(id);
+        }
+        stays
+    };
+    assert!(there(true), "two accounts");
+    assert!(!there(false), "without accounts the name is all there is");
+    // The same account twice is still one player.
+    s.cmd.admin.settings.online_mode = true;
+    let mut first = java(&mut s);
+    let _second = java(&mut s);
+    assert!(heard(&mut first).contains("goes"));
+}
+
+#[test]
 fn pets_come_along() {
     let (threads, mut s, mut j, mut b) = both("link-pets");
     let _in = threads.enter();

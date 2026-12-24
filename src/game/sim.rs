@@ -2763,8 +2763,11 @@ impl Sim {
         let known_as = self.cmd.admin.known_as(uuid).unwrap_or_else(|| name.to_string());
         self.cmd.admin.remember(uuid, &name);
         // The same account again (a Bedrock player, or two logins at once): the new one wins,
-        // and goes on with what the old one had.
-        self.send_away_twins(|p| p.snap.uuid == uuid || *p.snap.name == *name);
+        // and goes on with what the old one had. Without accounts a name is all there is to
+        // tell by. With them, two people may have the same name on Java and on Bedrock:
+        // neither may put the other out.
+        let accounts = self.cmd.admin.settings.online_mode;
+        self.send_away_twins(|p| p.snap.uuid == uuid || *p.snap.name == *name && (!accounts || p.snap.edition == edition));
         let saved = self.away_back(uuid).or(saved);
         let language = self.tongue(uuid);
         // A resumed player keeps the entity id its client knows itself by.

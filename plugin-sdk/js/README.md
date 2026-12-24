@@ -205,7 +205,8 @@ export default plugin({
 
 `server.createWorld({ name: 'hills', ground: { own: { land: 'gentle', biomes: ['meadow', 'cherry_grove'], features: true } } })`
 makes a world whose [chunks the plugin makes itself](../README.md#land-you-make-yourself), with the function of that name
-in `land`:
+in `land`. (`caves: true` beside `features` has the game dig its caves through it, and `structures: true` beside `ground`
+build its villages.)
 
 ```js
 import { plugin, Noise } from 'flint-plugin'

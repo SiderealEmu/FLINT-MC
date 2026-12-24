@@ -378,15 +378,32 @@ impl Turn {
     }
 
     /// Whether a block of the chunk does nothing with its turn, as is easily seen from the chunk
-    /// alone: grass between grass, and leaves on a tree. That is most of what is drawn.
+    /// alone: grass between grass, leaves on a tree, lava with nothing to burn around it, and what
+    /// has no luck. That is most of what is drawn.
     fn rests(&self, chunk: &LiveChunk, state: u16, p: P, draws: &Draws) -> bool {
+        if kind::of(state) == Kind::Liquid {
+            let c = chunk.read();
+            let (from, upto) = (crate::world::min_y(), crate::world::min_y() + crate::world::height());
+            return super::fire::lava_rests(p, &mut self.dice_of(p, draws), |q| {
+                if q[1] < from || q[1] >= upto {
+                    return Some(None);
+                }
+                (ChunkPos::of_block(q[0], q[2]) == ChunkPos::of_block(p[0], p[2])).then(|| Some(c.at(q[0], q[1], q[2])))
+            });
+        }
+        if registry().is_custom(state) || behavior::fluid(state).0 == LAVA {
+            return plant(state) == Plant::Leaves && !leaves_decay(state);
+        }
         match plant(state) {
+            Plant::Vine => !vine_has_luck(&mut self.dice_of(p, draws)),
+            Plant::Head(i) => int(state, "age") >= 25 || !head_has_luck(i, &mut self.dice_of(p, draws)),
+            Plant::BuddingAmethyst => !amethyst_has_luck(&mut self.dice_of(p, draws)),
             Plant::Leaves => !leaves_decay(state),
-            Plant::Spreading if !registry().is_custom(state) => {
+            Plant::Spreading => {
                 let c = chunk.read();
                 let at = |q: P| c.at(q[0], q[1], q[2]);
                 can_stay_alive(state, at(rel(p, UP)), true)
-                    && spreads_to(p, &mut self.dice_of(p, draws)).iter().all(|&t| ChunkPos::of_block(t[0], t[2]) == ChunkPos::of_block(p[0], p[2]) && kind::block(at(t)) != names().dirt)
+                    && spreads_to(p, &mut self.dice_of(p, draws)).iter().all(|&t| ChunkPos::of_block(t[0], t[2]) == ChunkPos::of_block(p[0], p[2]) && (kind::block(at(t)) != names().dirt || !takes(state, at(rel(t, UP)))))
             }
             _ => false,
         }
@@ -396,6 +413,25 @@ impl Turn {
 /// `LeavesBlock.isRandomlyTicking`'s other half, `decaying`.
 fn leaves_decay(state: u16) -> bool {
     !kind::get_bool(state, "persistent") && int(state, "distance") == 7
+}
+
+/// Whether dirt with this above it can become the same kind of block as `state`
+/// (`SpreadingSnowyBlock.canPropagate`).
+fn takes(state: u16, above: u16) -> bool {
+    can_stay_alive(default_of(kind::block(state)), above, true) && behavior::fluid(above).0 != WATER
+}
+
+/// What these throw first in their turn: most of the time that is all.
+fn vine_has_luck(dice: &mut Rng) -> bool {
+    dice.int(4) == 0
+}
+
+fn head_has_luck(vine: u8, dice: &mut Rng) -> bool {
+    dice.double() < names().vines[vine as usize].prob
+}
+
+fn amethyst_has_luck(dice: &mut Rng) -> bool {
+    dice.int(5) == 0
 }
 
 /// Where grass tries to spread to in a turn.
@@ -660,12 +696,13 @@ impl Sim {
             }
             Meets::Block(draws, state, p) => {
                 self.turn_of_block(p);
+                let mut dice = turn.dice_of(p, &draws);
                 if registry().info(state).has(flag::RANDOM_TICKS) {
-                    self.random_tick_with(state, p, &mut turn.dice_of(p, &draws));
+                    self.random_tick_with(state, p, &mut dice);
                 }
                 let state = self.bs(p);
                 if behavior::fluid(state).0 == LAVA {
-                    self.lava_random_tick(state, p);
+                    self.lava_random_tick(p, &mut dice);
                 }
             }
         }
@@ -676,7 +713,8 @@ impl Sim {
         self.random_tick_with(state, p, &mut Rng::seeded(fastrand::u64(..)));
     }
 
-    /// Grass has its own dice for it: what comes of them can be seen before its turn.
+    /// Some have dice of their own for it: what comes of them can be seen before their turn
+    /// (`Turn::rests`).
     fn random_tick_with(&mut self, state: u16, p: P, dice: &mut Rng) {
         if registry().is_custom(state) && self.plugin_random_tick(state, p) {
             return;
@@ -724,7 +762,7 @@ impl Sim {
             }
             Plant::Head(i) => {
                 let v = &names().vines[i as usize];
-                if int(state, "age") < 25 && fastrand::f64() < v.prob {
+                if int(state, "age") < 25 && head_has_luck(i, dice) {
                     let g = rel(p, v.dir);
                     if self.vine_can_grow_into(i, self.bs(g)) {
                         let next = self.vine_grow_into_state(i, state);
@@ -732,7 +770,7 @@ impl Sim {
                     }
                 }
             }
-            Plant::Vine => self.vine_random_tick(state, p),
+            Plant::Vine => self.vine_random_tick(state, p, dice),
             Plant::Spreading => self.spreading_random_tick(state, p, dice),
             Plant::Nylium => {
                 if !can_stay_alive(state, self.bs(rel(p, UP)), false) {
@@ -768,7 +806,7 @@ impl Sim {
                     }
                 }
             }
-            Plant::BuddingAmethyst => self.amethyst_random_tick(p),
+            Plant::BuddingAmethyst => self.amethyst_random_tick(p, dice),
             Plant::Sapling => self.sapling_random_tick(state, p),
             Plant::Propagule => self.propagule_random_tick(state, p),
             Plant::Mushroom => self.mushroom_random_tick(state, p),
@@ -1288,8 +1326,8 @@ impl Sim {
         true
     }
 
-    fn vine_random_tick(&mut self, state: u16, p: P) {
-        if !self.rules.bool("spread_vines") || fastrand::i32(0..4) != 0 {
+    fn vine_random_tick(&mut self, state: u16, p: P, dice: &mut Rng) {
+        if !vine_has_luck(dice) || !self.rules.bool("spread_vines") {
             return;
         }
         let vine = kind::block(state);
@@ -1383,7 +1421,7 @@ impl Sim {
             for t in spreads_to(p, dice) {
                 if kind::block(self.bs(t)) == n.dirt {
                     let ta = self.bs(rel(t, UP));
-                    if can_stay_alive(def, ta, true) && behavior::fluid(ta).0 != WATER {
+                    if takes(state, ta) {
                         self.set_and_update(t, kind::set_bool(def, "snowy", in_tag("snow", ta)));
                     }
                 }
@@ -1455,8 +1493,8 @@ impl Sim {
         }
     }
 
-    fn amethyst_random_tick(&mut self, p: P) {
-        if fastrand::i32(0..5) != 0 {
+    fn amethyst_random_tick(&mut self, p: P, dice: &mut Rng) {
+        if !amethyst_has_luck(dice) {
             return;
         }
         let n = names();

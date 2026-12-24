@@ -8,10 +8,10 @@
 
 use super::*;
 use crate::plugin::{self as pl, words};
-use crate::world::copy;
 use crate::world::dim::Dim;
 use crate::world::made::Made;
 use crate::world::worldgen::own as lands;
+use crate::world::{copy, dimgen};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,17 +31,42 @@ fn there(d: pl::Dimension) -> Result<Dim, String> {
 }
 
 /// A superflat dimension's generator, as data packs write it.
-fn flat(layers: &[pl::FlatLayer], biome: &str, structures: bool) -> Value {
+fn flat(layers: &[pl::FlatLayer], biome: &str, w: &pl::NewWorld) -> Value {
     let layers: Vec<Value> = layers.iter().map(|l| json!({"block": namespaced(&l.block), "height": l.height})).collect();
     let mut settings = json!({"layers": layers, "biome": namespaced(biome), "features": false, "lakes": false});
-    if !structures {
+    if !w.structures {
         settings["structure_overrides"] = json!([]);
+    } else if !w.structure_sets.is_empty() {
+        settings["structure_overrides"] = json!(sets(w));
     }
     json!({"type": "minecraft:flat", "settings": settings})
 }
 
 fn namespaced(id: &str) -> String {
     if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
+}
+
+/// The only sets of structures a world is to have, as data packs name them.
+fn sets(w: &pl::NewWorld) -> Vec<String> {
+    let name = |s: &String| match s.strip_prefix('#') {
+        Some(tag) => format!("#{}", namespaced(tag)),
+        None => namespaced(s),
+    };
+    w.structure_sets.iter().map(name).collect()
+}
+
+/// Have a generator build only the sets of structures that are named, if any are.
+fn only_sets(generator: &mut Value, w: &pl::NewWorld) {
+    let kind = generator["type"].as_str().map(|t| t.trim_start_matches("minecraft:").to_string());
+    if w.structure_sets.is_empty() || !w.structures {
+        return;
+    }
+    match kind.as_deref() {
+        Some("noise") => generator[dimgen::SETS] = json!(sets(w)),
+        Some("flat") => generator["settings"]["structure_overrides"] = json!(sets(w)),
+        Some("flint:plugin") => generator["structures"] = json!(sets(w)),
+        _ => {}
+    }
 }
 
 impl Sim {
@@ -55,10 +80,13 @@ impl Sim {
         {
             return Err(format!("unknown biome {b}"));
         }
+        if let Some(none) = sets(w).into_iter().find(|s| crate::world::worldgen::structure::sets_named(std::slice::from_ref(s)).is_empty()) {
+            return Err(format!("there is no set of structures {none}"));
+        }
         let own = self.worlds.overworld.seed();
         let (stem, seed) = match &w.ground {
-            pl::WorldGround::Empty => (of(flat(&[], biome.unwrap_or("the_void"), w.structures)), own),
-            pl::WorldGround::Flat(layers) => (of(flat(layers, biome.unwrap_or("plains"), w.structures)), own),
+            pl::WorldGround::Empty => (of(flat(&[], biome.unwrap_or("the_void"), w)), own),
+            pl::WorldGround::Flat(layers) => (of(flat(layers, biome.unwrap_or("plains"), w)), own),
             pl::WorldGround::Like(d) => {
                 let d = there(*d)?;
                 let like = self.worlds.made_of(d).ok_or_else(|| format!("nothing says what {} is made of", d.key()))?;
@@ -74,6 +102,7 @@ impl Sim {
                         _ => return Err(format!("{} cannot be given another biome", d.key())),
                     }
                 }
+                only_sets(&mut stem["generator"], w);
                 (stem, like.seed)
             }
             pl::WorldGround::Copy(_) if kind.is_some() || biome.is_some() || w.seed.is_some() => {
@@ -84,13 +113,27 @@ impl Sim {
                 return self.worlds.made_of(d).ok_or_else(|| format!("nothing says what {} is made of", d.key()));
             }
             pl::WorldGround::Own(_) if biome.is_some() => return Err("a land of one's own says itself which biomes there are".into()),
-            pl::WorldGround::Own(_) if w.structures => return Err("there are no structures in a land of one's own".into()),
             pl::WorldGround::Own(l) => {
                 let biomes: Vec<String> = l.biomes.iter().map(|b| namespaced(b)).collect();
-                (of(lands::Plan::to_json(plugin, &l.land, &biomes, l.features)), own)
+                let mut g = lands::Plan::to_json(plugin, &l.land, &biomes, l.features);
+                if l.caves {
+                    g["caves"] = json!(true);
+                }
+                if let Some(y) = l.sea_level {
+                    g["sea_level"] = json!(y);
+                }
+                if w.structures {
+                    g["structures"] = json!(true);
+                    only_sets(&mut g, w);
+                }
+                (of(g), own)
             }
             pl::WorldGround::Generator(_) if biome.is_some() => return Err("a generator says itself which biomes there are".into()),
-            pl::WorldGround::Generator(text) => (of(serde_json::from_str(text).map_err(|e| format!("the generator is no JSON: {e}"))?), own),
+            pl::WorldGround::Generator(text) => {
+                let mut g = serde_json::from_str(text).map_err(|e| format!("the generator is no JSON: {e}"))?;
+                only_sets(&mut g, w);
+                (of(g), own)
+            }
         };
         Ok(Made { stem, seed: w.seed.unwrap_or(seed), structures: w.structures, number: 0, copying: false })
     }
