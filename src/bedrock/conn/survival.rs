@@ -1889,8 +1889,9 @@ impl Conn {
                 b.zz32(3);
             });
         } else if !particle.is_empty() {
+            let dim = self.dim.bedrock_id();
             self.send(SPAWN_PARTICLE_EFFECT, |b| {
-                b.u8(0);
+                b.u8(dim as u8);
                 b.zz64(-1);
                 b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
                 b.str(particle);

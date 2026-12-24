@@ -613,6 +613,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Skins that plugins give players while they play: their own, anybody's or signed ones (API 0.91)
 - [x] Music discs with songs of a plugin's own, goat horns with calls of its own, and paintings, on both
   editions (API 0.92); goat horns of data packs sound too
+- [x] Particles of a plugin's own, on both editions, also for `/particle` (API 0.108). Seen in the real Java
+  game; on Bedrock tested with scripted players only
 - [x] Bans, the allow list, operators and the server's settings for plugins, and events for them (API 0.93)
 - [x] Buildings from the files of WorldEdit, Litematica, MCEdit and both editions' structure blocks, and into
   them (API 0.94)
