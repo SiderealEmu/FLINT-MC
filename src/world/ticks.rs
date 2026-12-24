@@ -7,7 +7,7 @@
 //! are dropped, like vanilla.
 
 use super::{ChunkPos, written};
-use crate::nbt::{Compound, Tag};
+use crate::nbt::Compound;
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 
 /// A tick's target: a block (registry index) or a fluid (`behavior::WATER` / `LAVA`).
