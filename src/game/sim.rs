@@ -4608,9 +4608,15 @@ impl Sim {
         let mut be = self.take_block_entity([x, y, z]);
         // `Level.removeBlock`: the water it stood in stays (kelp and seagrass always have some).
         let changed = world.get_block(x, y, z) != super::fluid::legacy_block(state);
-        self.set_block(x, y, z, super::fluid::legacy_block(state), true);
+        // (Told before it goes: the other half of a bed or a door follows it.)
         self.broadcast(Event::BlockBroken { by, x, y, z, state });
+        self.set_block(x, y, z, super::fluid::legacy_block(state), true);
         let name = reg.block_of(state).name;
+        if !survival && turtle_egg::is_egg(state) {
+            // Bedrock hears the eggs in creative mode too.
+            let pos = [x, y, z].map(|c| c as f64 + 0.5);
+            self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: "block.turtle_egg.break", extra: -1, state: 0, entity: "" });
+        }
         let shulker = name.ends_with("shulker_box");
         if let Some(be) = &mut be {
             if shulker {

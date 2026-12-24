@@ -1918,8 +1918,6 @@ impl Sim {
                 }
                 "DecoratedPotBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner, p) => {
                     self.set_block_flags(p, kind::set_bool(state, "cracked", true), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
-                    // (Bedrock: a sound of its own.)
-                    self.broadcast_near(at, 16.0, Event::LevelSound { pos: p.map(|c| c as f64), name: "shatter_pot", extra: 0, state, entity: "" });
                     // `destroy_block_by` spills the item the pot holds.
                     let id = m.id;
                     self.lend(m, |s| s.destroy_block_by(p, true, UPDATE_LIMIT, Some(id)));
