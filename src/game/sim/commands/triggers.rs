@@ -283,6 +283,8 @@ pub(in crate::game::sim) struct Triggers {
     /// inventory_changed criteria with one item predicate naming items: the item id they
     /// can match (vanilla tests only the changed stack then) -> criteria.
     inv_by_item: HashMap<u16, Vec<u32>>,
+    /// The same of plugins' items, which have no number of their own, by their ids.
+    inv_by_own: HashMap<String, Vec<u32>>,
     /// The other inventory_changed criteria (slot counts, several items).
     inv_rest: Vec<u32>,
     /// recipe_unlocked criteria by recipe id.
@@ -328,13 +330,16 @@ pub(super) fn build(tree: &Tree, mut read: HashMap<String, Vec<(usize, Crit)>>) 
     for (n, c) in t.by[kind::INVENTORY_CHANGED].iter().enumerate() {
         let items = c.items("items");
         let named = match items {
-            [one] => one.items.as_ref().map(|h| h.0.iter().filter_map(|id| crate::data::items::item_id(crate::command::reader::short_id(id))).collect::<Vec<_>>()),
+            [one] => one.items.as_ref().map(|h| &h.0),
             _ => None,
         };
         match named {
             Some(list) => {
                 for id in list {
-                    t.inv_by_item.entry(id).or_default().push(n as u32);
+                    match crate::data::items::item_id(crate::command::reader::short_id(id)) {
+                        Some(item) => t.inv_by_item.entry(item).or_default().push(n as u32),
+                        None => t.inv_by_own.entry(id.clone()).or_default().push(n as u32),
+                    }
                 }
             }
             None => t.inv_rest.push(n as u32),
@@ -609,7 +614,11 @@ impl Sim {
             }
             let mut only: Vec<u32> = trig.inv_rest.clone();
             if !changed.is_empty() {
-                if let Some(l) = trig.inv_by_item.get(&changed.id) {
+                let theirs = match crate::plugin::content::item_id_of(&changed) {
+                    Some(own) => trig.inv_by_own.get(own),
+                    None => trig.inv_by_item.get(&changed.id),
+                };
+                if let Some(l) = theirs {
                     only.extend_from_slice(l);
                 }
             }

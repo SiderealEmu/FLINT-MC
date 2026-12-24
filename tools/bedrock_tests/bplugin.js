@@ -4546,7 +4546,9 @@ async function main() {
   })
   c.once('resource_pack_stack', p => { pack.stack = p; answer('completed', 'resourcepackstackfinished') })
   let start
-  c.once('start_game', p => { start = p })
+  // (bedrock-protocol asks for land half a second after it hears of packs, which it may still be
+  // downloading then. The game asks once the world begins.)
+  c.once('start_game', p => { start = p; c.queue('request_chunk_radius', { chunk_radius: c.viewDistance || 10 }) })
   await new Promise(r => c.once('spawn', r))
   // The game answers the server's latency probes; so does this client, unless muted
   // (bedrock-protocol's own answer is taken out so that it can be).

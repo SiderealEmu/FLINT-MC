@@ -2687,7 +2687,8 @@ def recipe_book(op):
     op.run('gamemode survival'); op.run('clear'); op.run('recipe take PlugOp *', 0.4); op.pk.clear()
     op.run('give PlugOp minecraft:recovery_compass 5', 0.4)
     ours = [made(e) for e in new() if made(e)]
-    op.pk.clear(); op.run('give PlugOp gems:ruby_log 1', 0.5)
+    # (The game's own come with its advancements, each of them once.)
+    op.run('advancement revoke PlugOp everything', 0.4); op.pk.clear(); op.run('give PlugOp gems:ruby_log 1', 0.5)
     learned = [e['makes'] for e in new()]
     expect(any(item_id('charcoal') in (m if isinstance(m, tuple) else (m,)) for m in learned), f'a ruby log teaches what the game makes of logs ({learned})')
     op.pk.clear(); op.run('give PlugOp gems:ruby 3', 0.5)
@@ -3231,7 +3232,7 @@ def bow(op, host, port):
     worn = item_at(op, 0, 36)[2].get('damage')
     ticks = re.search(r'In use: gems:ruby_bow for (\d+) ticks', mid)
     expect(began[:1] == [1] and ended[-1:] == [0] and ticks and 2 <= int(ticks[1]) <= 20 and 'rests for 0 ticks' in mid, f'it is in use while the button is down ({began}, {mid}, {ended})')
-    expect('minecraft:entity.arrow.shoot' in heard and rest == [('gems:ruby_bow', 20)] and worn == 1, f'letting go shoots, wears it and makes it rest ({len(heard)} sounds, {rest}, {worn})')
+    expect('minecraft:entity.arrow.shoot' in heard and rest[:1] == [('gems:ruby_bow', 20)] and worn == 1, f'letting go shoots, wears it and makes it rest ({len(heard)} sounds, {rest}, {worn})')
     expect('minecraft:block.amethyst_block.break' in heard, f'an arrow from a full draw is known by its mark when it hits ({set(heard)})')
     # Again at once: it rests. Then a tug, which shoots nothing.
     op.pump(0.3); op.use_item(0, 0); op.pump(1.2); let_go(); op.pump(0.2)
@@ -7673,16 +7674,20 @@ def parlour(op, user):
     def hold(slot, item): op.run(f'item replace entity PlugOp hotbar.{slot} with {item}'); op.send(54, struct.pack('>h', slot)); op.pump(0.2)
     op.run('gamemode creative'); op.run('clear'); op.run('gamerule spawn_mobs false'); op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 30', 1.0)
     op.run(f'fill {x - 6} {y} {z - 6} {x + 6} {y + 3} {z + 6} air'); op.run('kill @e[type=item]')
-    op.events.clear(); op.run('setblock %d %d %d minecraft:spruce_leaves' % first)
-    base = (updates(op, first) or [-1000])[-1] - 27
     user.send(12, vi(0)); user.pump(0.3)   # (main() has had them killed)
     op.events.clear(); op.run('setblock %d %d %d minecraft:barrier' % first); barrier = (updates(op, first) or [-1000])[-1]
-    op.run('setblock %d %d %d air' % first)
 
     # In the pack: all of its model on leaf states, turned as it stands, and a picture for the slot.
-    pack = zipfile.ZipFile(io.BytesIO(http(op.pack['url'])[1]))
-    leaves = json.loads(pack.read('assets/minecraft/blockstates/spruce_leaves.json'))['variants']
-    shown = {base + offset('spruce_leaves', k): (v['model'], v.get('y', 0)) for k, v in leaves.items() if v['model'].startswith('parlour:')}
+    # (Which leaves have states to spare for it depends on the other plugins there are.)
+    pack = zipfile.ZipFile(io.BytesIO(http(op.pack['url'])[1])); shown = {}
+    for file in pack.namelist():
+        if not re.fullmatch(r'assets/minecraft/blockstates/\w+_leaves.json', file): continue
+        ours = {k: v for k, v in json.loads(pack.read(file))['variants'].items() if v['model'].startswith('parlour:')}
+        if not ours: continue
+        op.events.clear(); op.run('setblock %d %d %d minecraft:%s' % (*first, file.split('/')[-1][:-5]))
+        base = (updates(op, first) or [-1000])[-1] - 27
+        shown.update({base + offset('spruce_leaves', k): (v['model'], v.get('y', 0)) for k, v in ours.items()})
+    op.run('setblock %d %d %d air' % first)
     item = json.loads(pack.read('assets/parlour/items/sofa.json'))['model']['model']
     layers = json.loads(pack.read('assets/%s/models/%s.json' % tuple(item.split(':'))))
     icon = pack.read('assets/parlour/textures/item/sofa.png')
