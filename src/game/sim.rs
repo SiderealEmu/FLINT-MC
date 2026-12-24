@@ -2007,17 +2007,14 @@ impl Sim {
                 let _ = reply.send(self.admit(uuid, &name, ip));
             }
             ToGame::Leave { id } => self.leave(id),
-            ToGame::Move { id, pos, placed } => {
+            ToGame::Move { id, pos, placed, turns } => {
                 if self.players.get_mut(&id).is_some_and(|p| !p.stale_move(placed)) {
                     self.moved(id, pos);
+                } else if turns {
+                    self.only_turned(id, pos.yaw, pos.pitch);
                 }
             }
-            ToGame::Turn { id, yaw, pitch } => {
-                if let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) {
-                    (p.snap.pos.yaw, p.snap.pos.pitch, p.moved) = (yaw, pitch, true);
-                    self.any_moved = true;
-                }
-            }
+            ToGame::Turn { id, yaw, pitch } => self.only_turned(id, yaw, pitch),
             ToGame::Chat { id, msg, signed } => {
                 if let Some(msg) = self.plugin_chat(id, msg) {
                     self.player_chat(id, msg, signed);
@@ -2763,6 +2760,14 @@ impl Sim {
 
     // ---------- movement, falling, hunger from movement ----------
 
+    /// `updateAwaitingTeleport`: who has yet to answer a teleport may still look around.
+    fn only_turned(&mut self, id: i32, yaw: f32, pitch: f32) {
+        if let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) {
+            (p.snap.pos.yaw, p.snap.pos.pitch, p.moved) = (yaw, pitch, true);
+            self.any_moved = true;
+        }
+    }
+
     fn moved(&mut self, id: i32, pos: Pos) {
         let Some(p) = self.players.get_mut(&id) else { return };
         // The client is in the new dimension once it moves there (vanilla
@@ -2862,7 +2867,7 @@ impl Sim {
         });
         self.walked(id, [pos.x - old.x, pos.y - old.y, pos.z - old.z], [pos.x, pos.y, pos.z], on_foot);
         if let Some(p) = self.players.get_mut(&id) {
-            p.melee.grounded = pos.on_ground;
+            p.stands(pos.on_ground, [pos.x, pos.y, pos.z], [pos.x - old.x, pos.y - old.y, pos.z - old.z]);
         }
         if pos.on_ground && !held_up {
             // (Where the server's own move went: not far within a cobweb.)

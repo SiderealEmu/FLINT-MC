@@ -6,6 +6,7 @@ use super::gameevent::GameCtx;
 use super::update::P;
 use super::*;
 use crate::data::blocks::{flag, registry};
+use crate::game::combat::Footing;
 use crate::game::command_out::CmdEvent;
 use crate::game::gameevent::GameEvent;
 use crate::game::mob::blocks::{Special, special};
@@ -29,7 +30,8 @@ impl Sim {
         let safe = p.attr(super::attribute::SAFE_FALL_DISTANCE);
         let harmless = !p.survival_like() || p.fly_allowed;
         let (flying, width) = (p.is_flying(), p.width());
-        let (at, state) = self.player_on_pos(pos, width);
+        let footing = p.footing();
+        let (at, state) = self.player_on_pos(pos, width, footing);
         if let Some(p) = self.players.get_mut(&id)
             && std::mem::take(&mut p.smash_landing)
         {
@@ -68,13 +70,13 @@ impl Sim {
             }
         }
         // Sculk feels it.
-        let (_, under) = self.player_support(pos, width, true);
+        let (_, under) = self.player_support(pos, width, footing);
         self.game_event(GameEvent::HitGround, pos, GameCtx::by_block(Some(id), under));
     }
 
     /// `getOnPosLegacy` for a player on the ground at `pos`: the block it landed on.
-    pub(super) fn player_on_pos(&self, pos: [f64; 3], width: f64) -> (P, u16) {
-        let (under, s) = self.player_support(pos, width, true);
+    pub(super) fn player_on_pos(&self, pos: [f64; 3], width: f64, footing: Option<Footing>) -> (P, u16) {
+        let (under, s) = self.player_support(pos, width, footing);
         // Something tall (a fence) is itself what one stands on.
         if matches!(special(s), Special::Fence | Special::Wall | Special::FenceGate) {
             return (under, s);

@@ -114,7 +114,7 @@ fn it_does_what_the_player_does() {
     drain(&mut rv);
     let go = |s: &mut Sim, x: f64, yaw: f32| {
         let placed = s.players[&a].placed.load(std::sync::atomic::Ordering::Relaxed);
-        s.handle(ToGame::Move { id: a, pos: Pos { x, y: -60.0, z: 0.5, yaw, pitch: 10.0, on_ground: true }, placed });
+        s.handle(ToGame::Move { id: a, pos: Pos { x, y: -60.0, z: 0.5, yaw, pitch: 10.0, on_ground: true }, placed, turns: false });
     };
     let mut at = 4.5;
     let mut turned = false;
@@ -256,7 +256,7 @@ fn a_shape_brings_its_bones() {
     let mut moved = false;
     for i in 1..=8 {
         let placed = s.players[&a].placed.load(std::sync::atomic::Ordering::Relaxed);
-        s.handle(ToGame::Move { id: a, pos: Pos { x: 4.5 + 0.2 * i as f64, y: -60.0, z: 0.5, yaw: -90.0, pitch: 0.0, on_ground: true }, placed });
+        s.handle(ToGame::Move { id: a, pos: Pos { x: 4.5 + 0.2 * i as f64, y: -60.0, z: 0.5, yaw: -90.0, pitch: 0.0, on_ground: true }, placed, turns: false });
         let seen = tick(&mut s, &mut rv);
         moved |= bones.iter().any(|&b| !updates(&seen, b).is_empty());
     }

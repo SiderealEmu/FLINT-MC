@@ -40,17 +40,17 @@ fn a_move_that_crossed_a_teleport_is_no_fall() {
     survival(&mut s, id);
     let at = |y: f64, on_ground: bool| Pos { x: 0.5, y, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground };
     s.teleport_ent(id, [0.5, -20.0, 0.5], None);
-    s.handle(ToGame::Move { id, pos: at(-22.0, false), placed: 1 });
+    s.handle(ToGame::Move { id, pos: at(-22.0, false), placed: 1, turns: false });
     // Sent to the ground while its next position is on the way.
     s.teleport_ent(id, [0.5, -60.0, 0.5], None);
-    s.handle(ToGame::Move { id, pos: at(-24.0, false), placed: 1 });
+    s.handle(ToGame::Move { id, pos: at(-24.0, false), placed: 1, turns: false });
     assert_eq!(s.players[&id].snap.pos.y, -60.0, "it stays where it was put");
-    s.handle(ToGame::Move { id, pos: at(-60.0, true), placed: 2 });
+    s.handle(ToGame::Move { id, pos: at(-60.0, true), placed: 2, turns: false });
     let p = &s.players[&id];
     assert!(p.health == 20.0 && !p.dead && p.snap.pos.on_ground, "unhurt");
     // A connection that never catches up is believed after two seconds.
     for _ in 0..41 {
-        s.handle(ToGame::Move { id, pos: at(-59.0, false), placed: 1 });
+        s.handle(ToGame::Move { id, pos: at(-59.0, false), placed: 1, turns: false });
     }
     assert_eq!(s.players[&id].snap.pos.y, -59.0);
 }
