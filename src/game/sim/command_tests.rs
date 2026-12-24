@@ -350,7 +350,15 @@ fn a_forced_chunk_is_there_at_once() {
         "forceload remove 3032 3000\n".into(),
         look("f", 3032, 3000),
     ];
-    super::tag_tests::write_pack(&s, "p", &[("a/function/first.mcfunction", &first.concat()), ("a/function/second.mcfunction", &second.concat())]);
+    // (Chunks beside a forced one are there, but not finished: they are waited for as well.)
+    let third = [
+        "forceload add 7000 7000 7032 7000\n".into(),
+        look("a", 7064, 7000) + &look("b", 7080, 7000),
+        "forceload add 9000 9000\nforceload add 9016 9000\n".into(),
+        look("c", 9048, 9000) + &look("d", 9064, 9000),
+    ];
+    let files = [("a/function/first.mcfunction", first.concat()), ("a/function/second.mcfunction", second.concat()), ("a/function/third.mcfunction", third.concat())];
+    super::tag_tests::write_pack(&s, "p", &files.each_ref().map(|(name, text)| (*name, text.as_str())));
     cmd(&mut s, "datapack list");
     cmd(&mut s, "datapack enable \"file/p\"");
     let scores = |s: &mut Sim, names: &str| -> String {
@@ -361,4 +369,7 @@ fn a_forced_chunk_is_there_at_once() {
     s.run_tick();
     cmd(&mut s, "function a:second");
     assert_eq!(scores(&mut s, "a b c d e f"), "311313");
+    s.run_tick();
+    cmd(&mut s, "function a:third");
+    assert_eq!(scores(&mut s, "a b c d"), "1010");
 }

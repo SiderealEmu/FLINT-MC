@@ -555,9 +555,10 @@ impl Sim {
                         if self.forced.set(x, z, add) {
                             changed.push((x, z));
                             // (`ServerLevel.setChunkForced` waits for the chunk: if it is not there
-                            // yet, it is from now on, and so is all else that was forced. Flint
+                            // yet, or not finished, all that was forced is there from now on. Flint
                             // waits when somebody looks at its blocks.)
-                            if add && self.forced.players.is_some() && self.chunk_level(ChunkPos { x, z }) > LOADED {
+                            let c = ChunkPos { x, z };
+                            if add && self.forced.players.is_some() && (self.chunk_level(c) > LOADED || !self.world.is_loaded(c)) {
                                 self.forced.settle_now();
                             }
                         }
