@@ -6,8 +6,9 @@
 //! Moving blocks keep their data here while they move, ticked in the order they were made
 //! as vanilla's block entity tickers are; their block entity is also written to the chunk
 //! so a save in the middle of a move keeps it. Moving blocks push items, orbs and mobs out
-//! of their way (slime launches them, honey drags what stands on it); players move
-//! themselves, as vanilla clients do.
+//! of their way (slime launches them, honey drags what stands on it), and Java's players. Those
+//! move themselves as well: where their client says they are is held to where the piston has
+//! them, and one that missed a step (a slow computer) is put there.
 
 use std::sync::OnceLock;
 
@@ -136,6 +137,11 @@ fn moving_state(dir: u8, sticky: bool) -> u16 {
 }
 
 impl Pistons {
+    /// Nothing is on its way.
+    pub(super) fn none(&self) -> bool {
+        self.order.is_empty()
+    }
+
     /// `Level.setBlockEntity`: a new moving block at `p` (taking over the ticker of the one
     /// it replaces, if any).
     fn put(&mut self, p: P, mut m: Moving) {
@@ -648,17 +654,46 @@ impl Sim {
 
     // ---------- entities (PistonMovingBlockEntity.moveCollidedEntities) ----------
 
-    /// The box an entity has now (items, orbs and mobs).
+    /// The box an entity has now (items, orbs, mobs and players).
     pub(super) fn entity_box_now(&self, id: i32) -> Option<physics::Aabb> {
-        self.entities.get(&id).map(|e| e.bb()).or_else(|| self.mobs.list.get(&id).map(|m| m.bb()))
+        self.entities.get(&id).map(|e| e.bb()).or_else(|| self.mobs.list.get(&id).map(|m| m.bb())).or_else(|| self.players.get(&id).map(|p| p.bb()))
+    }
+
+    /// The players in `area` that a piston takes along. (Bedrock clients are only told of the
+    /// piston, and believed. Who rides goes where its mount does.)
+    fn players_in_way(&self, area: &physics::Aabb) -> Vec<(i32, physics::Aabb)> {
+        let goes = |p: &&Player| p.snap.edition == Edition::Java && p.gamemode != 3 && p.vehicle.is_none() && p.sleep.bed.is_none() && !p.dead;
+        self.players.values().filter(goes).map(|p| (p.snap.id, p.bb())).filter(|(_, b)| b.intersects(area)).collect()
+    }
+
+    /// `Entity.move` by a piston, for the server's own copy of a player.
+    fn piston_moves_player(&mut self, id: i32, d: [f64; 3]) {
+        let Some(d) = self.limit_piston_movement(id, d) else { return };
+        let Some(p) = self.players.get(&id) else { return };
+        let (from, bb, step) = (p.feet(), p.bb(), p.attr(mob::types_gen::attr::STEP_HEIGHT));
+        let walls = self.walls_for(p);
+        let moved = mob::motion::collide_stepping(&bb, d, step as f32, p.melee.grounded, |area, out| walls.boxes(&bb, area, out));
+        if moved == [0.0; 3] {
+            return;
+        }
+        let to = [from[0] + moved[0], from[1] + moved[1], from[2] + moved[2]];
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.snap.pos = Pos { x: to[0], y: to[1], z: to[2], ..p.snap.pos };
+        if d[1] != 0.0 {
+            p.melee.stopped_below = d[1] < 0.0 && moved[1] != d[1];
+            p.stands(p.melee.stopped_below, to, moved);
+        }
+        p.moved = true;
+        self.any_moved = true;
     }
 
     fn entity_on_ground(&self, id: i32) -> bool {
-        self.entities.get(&id).map(|e| e.on_ground).or_else(|| self.mobs.list.get(&id).map(|m| m.on_ground)).unwrap_or(false)
+        let own = self.entities.get(&id).map(|e| e.on_ground).or_else(|| self.mobs.list.get(&id).map(|m| m.on_ground));
+        own.or_else(|| self.players.get(&id).map(|p| p.on_ground())).unwrap_or(false)
     }
 
     fn entity_pos_now(&self, id: i32) -> Option<[f64; 3]> {
-        self.entities.get(&id).map(|e| e.pos).or_else(|| self.mobs.list.get(&id).map(|m| m.pos))
+        self.entities.get(&id).map(|e| e.pos).or_else(|| self.mobs.list.get(&id).map(|m| m.pos)).or_else(|| self.players.get(&id).map(|p| p.feet()))
     }
 
     /// `moveEntityByPiston`: a block that goes `way` moves it, in the direction `movement`.
@@ -666,7 +701,12 @@ impl Sim {
         let (dx, dy, dz) = step(movement);
         let world = self.world.clone();
         world.piston_pushes(Some(way));
-        self.piston_move_entity(id, [delta * dx as f64, delta * dy as f64, delta * dz as f64]);
+        let d = [delta * dx as f64, delta * dy as f64, delta * dz as f64];
+        if self.players.contains_key(&id) {
+            self.piston_moves_player(id, d);
+        } else {
+            self.piston_move_entity(id, d);
+        }
         world.piston_pushes(None);
     }
 
@@ -742,7 +782,8 @@ impl Sim {
             }
         }
         let area = minmax(&movement_area(&bounds, movement, dp), &bounds);
-        let found = self.entities_in_box(&area);
+        let mut found = self.entities_in_box(&area);
+        found.extend(self.players_in_way(&area));
         if found.is_empty() {
             return;
         }
@@ -817,8 +858,9 @@ impl Sim {
         let o = [p[0] as f64 + cur * dx as f64, p[1] as f64 + cur * dy as f64, p[2] as f64 + cur * dz as f64];
         let aabb = physics::Aabb { min: [o[0], o[1] + top, o[2]], max: [o[0] + 1.0, o[1] + 1.5000010000000001, o[2] + 1.0] };
         let dp = (new_progress - m.progress) as f64;
-        let stuck: Vec<i32> = self
-            .entities_in_box(&aabb)
+        let mut found = self.entities_in_box(&aabb);
+        found.extend(self.players_in_way(&aabb));
+        let stuck: Vec<i32> = found
             .into_iter()
             .map(|(id, _)| id)
             .filter(|&id| {

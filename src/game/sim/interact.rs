@@ -529,6 +529,7 @@ impl Sim {
     pub(super) fn block_resent_event(&self, pos: P, state: u16) -> Option<Event> {
         match ib(state) {
             Ib::Lectern => return self.lectern_actor_event(pos, state),
+            Ib::Jukebox => return self.jukebox_actor_event(pos, state),
             // Mojang's Bedrock server sends a tapped conduit again without its block actor.
             Ib::Conduit => return None,
             _ => {}

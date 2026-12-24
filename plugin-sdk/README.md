@@ -13,9 +13,9 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.106.0). This folder
-also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
-[Python](python/README.md), and example plugins.
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.107.0). This folder
+also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
+[JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
 Flint's official plugins are in their own repository,
 [FLINT-MC-PLUGINS](https://github.com/SiderealEmu/FLINT-MC-PLUGINS).
@@ -31,12 +31,14 @@ log, by `/plugins`, and in one line when you join.
 | Command | What it does |
 | --- | --- |
 | `/plugins` | lists the plugins (for everyone); for level 4 also what is wrong and where plugins get in each other's way |
+| `/plugins menu`, `/plugins menu <plugin>` | [all of this on buttons](#looking-after-plugins-in-the-game), for players of level 4 on both editions |
 | `/plugins check` | says what the files in the folder would change, without changing anything: try a new or updated plugin's file there first |
 | `/plugins reload` | puts the files in the folder to use |
 | `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands, [what it may do](#what-a-plugin-may-do) |
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
 | `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them, what for, and how long it took to start |
+| `/plugins settings`, `/plugins settings <plugin>` | what you can [set about the plugins](#settings), in forms; also `/plugins settings <plugin> <setting> <value>`, on the console too |
 | `/plugins room` | how many blocks, items and pictures the plugins add, and [how many more there can be](#room-for-more-blocks) |
 | `/plugins updates` | asks which plugins there is a newer version of |
 | `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
@@ -51,6 +53,40 @@ permissions included. `/give`, `/setblock` and the like complete plugins' items 
 `flint --check-plugins`, with the server's program and in its folder, says whether that Flint
 runs the plugins that are there, without starting the server: ask a new version before you
 update to it.
+
+### Looking after plugins in the game
+
+`/plugins menu` puts the plugins before you as buttons, those that need a look first, with what is wrong
+above them. Behind each plugin is what `/plugins <plugin>` says, and buttons to change its settings, choose
+what it may do, see how much it takes of each tick, get its newest version, put the version from before
+back, or switch it off or on. When others need a plugin that you switch off, you are told which and asked
+first. What takes a moment, such as getting a newer version, says there how it went. Close the form instead
+of waiting, and the chat tells you.
+
+It is made for phones and controllers, where typing is slow, and is the same on Java. It does nothing that
+the commands do not, and what flint.toml forbids in `[plugins] downloads` it does not offer.
+
+### Settings
+
+What a plugin lets you set is in `plugins/<plugin>/config.toml`. Flint writes that file when the
+plugin first runs, with what each setting is for, and adds what a newer version brings without touching
+your own lines and remarks. What you change there counts as soon as you save the file.
+
+In the game, `/plugins settings` (operator level 4) shows the same as forms, on both editions, and writes
+what you change into the file. On the console:
+
+```
+/plugins settings homes                  what there is to set, what each is now and what it is for
+/plugins settings homes most 5
+/plugins settings votes rewards + give @s diamond     adds to a list; - takes away
+/plugins settings hub servers + lobby play.example.org     a name and what belongs to it
+```
+
+A value that does not fit does no harm: the log and `/plugins` name the line and what belongs there, and the
+setting stays what it was. Where a plugin asks for a password or a token, neither the game nor the log shows it.
+
+(A plugin can also bring a file of its own making. Then only the plugin knows what is in it, and these
+commands do not.)
 
 ### Getting plugins and newer versions
 
@@ -584,6 +620,7 @@ of these again".
 | `on_chunks_ready` | chunks the plugin asked for with `hold_chunks` are all there, with who lives in them (only that plugin hears of it) | |
 | `on_followed_blocks` | blocks the plugin follows with `follow_blocks` came, went or turned, whatever did it, or the land they are in came into play or left it (only that plugin hears of it; see [where your machines are](#where-your-machines-are)) | |
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
+| `on_settings_change` | the owner changed [settings](#settings-for-the-servers-owner) of this plugin, in the file or in the game: their names (only that plugin hears of it) | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
 | `on_menu_take`, `on_menu_change` | a player is about to take what is in a `take_only` slot of such a menu; they changed what is in its open slots | `on_menu_take` |
@@ -857,10 +894,11 @@ own](#worlds-of-your-own)), and calls work in any of them.
   (`storage::set("home/<uuid>", "...")`, `get`, `get_as::<u32>`, `delete`, `keys(prefix)`).
   Flint keeps it in `plugins/<id>/storage.json`. For anything bigger, `std::fs` works
   inside the plugin's own data folder, `plugins/<id>/`, which the plugin sees as `/`.
-  `flint_plugin::config_text(default)` reads `config.toml` there, or writes the default
-  the first time. Data with more shape goes into the plugin's own SQL database: see
+  Data with more shape goes into the plugin's own SQL database: see
   "A database" below. What belongs to one block or entity is best kept there, with
   `pos.set_data(key, value)`: see ["Blocks that keep data"](#blocks-of-your-own).
+- **What the owner can set:** `settings::toggle("welcome")` and the like: see
+  [settings for the server's owner](#settings-for-the-servers-owner).
 - **The network:** web requests to the hosts the server's owner allowed the plugin: see
   "Web requests" below; [web sockets](#web-sockets) and [TCP lines](#tcp-lines), also from
   outside to a port of the plugin's own; and a web site: see "A web site" below.
@@ -989,6 +1027,73 @@ the ones the [`bank`](examples/bank/src/lib.rs) answers. Amounts are whole numbe
 | `give` | `<uuid> <amount> <what for>` | how much they have now |
 | `show` | `<amount>` | the amount in words for players, such as `30 coins` |
 
+### Settings for the server's owner
+
+Name in `info` what an owner can set. Flint does the rest: it writes `plugins/<id>/config.toml` with
+what each is for, checks what is put there, tells the owner about mistakes, and makes
+[forms](#settings) for operators in the game.
+
+```rust
+impl Plugin for Homes {
+    fn info(info: PluginInfo) -> PluginInfo {
+        info.settings([
+            Setting::toggle("welcome", true, "Greet players who join."),
+            Setting::whole("homes.most", 3, 1..=20, "How many homes a player may have."),
+            Setting::time("homes.wait", "3s", "How long to stand still before going home."),
+        ])
+    }
+
+    fn on_join(&mut self, player: Player) -> Outcome {
+        if settings::toggle("welcome") {
+            player.send_message("Welcome!");
+        }
+        Outcome::Allow
+    }
+}
+```
+
+```toml
+# Greet players who join. True or false. At first: true.
+welcome = true
+
+[homes]
+
+# How many homes a player may have. A whole number, 1 to 20. At first: 3.
+most = 3
+```
+
+| | In the file | Read with |
+| --- | --- | --- |
+| `Setting::toggle` | `true` or `false` | `settings::toggle(name)` |
+| `Setting::whole`, `Setting::number` | `5`, `2.5`; a range such as `1..=20` or `0..` says what goes | `settings::whole(name)`, `settings::number(name)` |
+| `Setting::text` | `"Hello"` | `settings::text(name)` |
+| `Setting::secret` | a password or a token: a text that neither the game nor the log shows | `settings::text(name)` |
+| `Setting::choice` | one of the words you name | `settings::text(name)` |
+| `Setting::time` | `"30s"`, `"10m"`, `"1h 30m"`, `"7d"` | `settings::time(name)`, in ticks |
+| `Setting::texts` | `["give @s diamond"]` | `settings::texts(name)` |
+| `Setting::numbers`, `Setting::words` | a table with names and a number or a text each, such as prices or servers | `settings::numbers(name)`, `settings::words(name)`; `number_of(name, entry)` and `word_of(name, entry)` for one entry |
+
+- A name is lowercase, with `-` or `_`; `homes.most` is `most` in the table `[homes]`. The name is what the file
+  and the forms show, so take a plain word. What it is for is a sentence to the owner.
+- Ask for a setting whenever it matters instead of keeping it: that costs next to nothing, and what the owner
+  changes counts at once. Where something has to be done about it, such as opening another port,
+  `on_settings_change` has the names of those that changed.
+- You never see a value that does not fit. While one in the file does not, it is what it was before.
+- `settings::set(name, value)` changes one yourself, for a command or a form of your own. It is in the
+  owner's file afterwards. The plugin does not hear of its own changes.
+- Settings can be read everywhere but in `info`, also in `content`, in jobs and where land is made. What a plugin
+  adds to the game stays as it is while the server runs, so a setting that `content` asks for counts from the next
+  start on: say so in what it is for. (JavaScript and Python put `content` together when the plugin is built, without
+  settings.)
+- A newer version of the plugin may have more settings: Flint adds them to the file. One that is gone stays there, and
+  the owner is told that nobody knows it.
+- In tests: `console runs /plugins settings homes homes.most 1`.
+
+The [`bank`](examples/bank/src/lib.rs), [`votes`](examples/votes/src/lib.rs), [`hub`](examples/hub/src/lib.rs) and
+[`bridge`](examples/bridge/src/lib.rs) examples have settings. Should these kinds not do, a file of your own does:
+`flint_plugin::config_text(default)` reads `config.toml` in the plugin's folder, or writes the default the first time. It is
+not for plugins that have settings.
+
 ### Permissions
 
 Operator levels decide who may use a plugin's commands by default. Permissions let the
@@ -1072,7 +1177,7 @@ An owner writes in your plugin's settings: `Hello {player}, you have {bank.balan
 never heard of a bank, but one is running, and it knows. One call puts it all in:
 
 ```rust
-let line = words::fill_in(self, &self.greeting, Some(&player));
+let line = words::fill_in(self, &settings::text("greeting"), Some(&player));
 ```
 
 - The game has words of its own: `{player}`, `{player.health}`, `{player.world}`, `{player.ping}`,
@@ -2805,6 +2910,18 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
   `merge_entity_data(id, "{transformation:{scale:[4f,4f,4f]}}")`. Bedrock's entities have one
   size for every direction, so they take the middle number (up and down). Players on both
   editions then see the same size, and one model can stand for a picture many blocks wide.
+- It may also stand off its entity's place, and glide there: give it a translation and the
+  ticks it takes, as for any Java display:
+  `{start_interpolation:0,interpolation_duration:10,transformation:{translation:[0f,2f,0f]}}`.
+  Both editions draw the way there by themselves, and the server does such a change quickly, so
+  a plugin can keep many hundred models moving with a few changes a second each. Turn one at
+  once with `Rotation` (without a `teleport_duration`). Bedrock leaves out other changes of the
+  transformation (its own rotations, or a size that is not the same in every direction).
+- Models whose names differ only in a number at the end (`wave0`, `wave1`, up to 64 of them) are
+  one family: a model can go from one of them to another by getting the other's `item`
+  (`entity_data` of one that shows it) without vanishing for a moment on Bedrock.
+- Pictures may be half see-through, as water or coloured glass is; both editions blend them
+  with what is behind.
 - A model is lit by the block its middle is in. Inside a solid block it is drawn dark on
   Java, so make the block of a machine `unseen()` or `see_through()` when the model stands
   in its place (the gems example's drive shaft), or put the model beside it (its gem
@@ -3580,6 +3697,11 @@ Content::new()
   that had a hand in it, as a data pack's does, because land made from half of the files
   would stay for good. The owner can start without the plugin (its id in `plugins/off.txt`),
   or with vanilla's files alone (`--safeMode`).
+
+Nobody appears on top of a huge tree or a pillar of rock in such land: as soon as a plugin shapes it
+(with files like these, with something that grows on the surface, or by making the land itself), Flint
+looks for safe ground for new players and for those who come back without a bed. A plugin has nothing
+to do for that. Trees are known by the tags `leaves` and `logs`, so put blocks of your own into them.
 
 ### Worlds of your own
 
@@ -5373,6 +5495,10 @@ The [`examples/`](examples) folder shows all of this.
   form to write fortunes on, and a database that keeps them.
 - [`quiz`](python/examples/quiz/plugin.py) is written in Python: questions in the chat, a trophy for whoever
   knows the answer first, and how high the land is as a riddle.
+- [`contest`](java/examples/contest/src/main/java/contest/ContestPlugin.java) is written in Java: digging contests with
+  a medal to win, settings and a bar across the screen.
+- [`homes`](java/examples/homes/src/main/kotlin/homes/HomesPlugin.kt) is written in Kotlin: `/home`, with a database and a
+  menu to choose from.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
@@ -5454,7 +5580,7 @@ If you change the API in Flint itself:
    `@older: stone`, or `@older: from plant.picture` for one that was elsewhere before. In the
    comment of a new case that plugins are told, name the one that older plugins see:
    `@older: arrow`. What a number or a choice is when a new plugin leaves it out goes into
-   [`defaults.json`](defaults.json), for the SDKs of JavaScript and Python.
+   [`defaults.json`](defaults.json), for the SDKs of Java, JavaScript and Python.
 4. `FLINT_KEEP_API=1 cargo test this_version_is_kept` writes the new version into
    [`older/`](older), where it stays. Commit that file too.
 5. `cargo test plugin::older` makes a plugin of every version since 0.51 that uses all there was
@@ -5463,7 +5589,19 @@ If you change the API in Flint itself:
 
 ## Other languages
 
-**JavaScript and TypeScript** have an SDK of their own, with `async` and `await`, types for editors and an
+**Java and Kotlin** have an SDK of their own, with events and names that you may know from other servers, IntelliJ IDEA or
+any other editor, and `flint --new-plugin my-plugin java` (or `kotlin`) to begin with: see [its page](java/README.md). It makes
+files of less than 1 MB, compiled like Rust's: no interpreter comes along in them.
+
+```java
+@Override
+public Outcome onJoin(Player player) {
+    player.sendMessage("§eWelcome, " + player.name() + "!");
+    return Outcome.ALLOW;
+}
+```
+
+**JavaScript and TypeScript** have one too, with `async` and `await`, types for editors and an
 example: see [its page](js/README.md). It makes files of about 3 MB.
 
 ```js
@@ -5474,7 +5612,7 @@ export default plugin({
 })
 ```
 
-**Python** has one too, with all that and most of Python's standard library: see [its page](python/README.md). It makes
+**Python** has one as well, with all that and most of Python's standard library: see [its page](python/README.md). It makes
 files of about 25 MB.
 
 ```python

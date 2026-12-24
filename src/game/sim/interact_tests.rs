@@ -409,6 +409,30 @@ fn bedrock_is_told_the_colour_of_beds_and_how_heads_lie() {
     assert!(crate::world::encode::bedrock_block_actor(0, 0, 0, registry().block("straw_bed").unwrap().default, None).is_none());
 }
 
+/// Every block with a block actor on Bedrock brings it along in the chunk, also where Java has
+/// no block entity, or has one the server knows nothing about yet.
+#[test]
+fn bedrock_chunks_bring_every_block_actor() {
+    let mut s = sim("chunk_actors");
+    let kinds = [
+        ("bell", "Bell"), ("chest", "Chest"), ("hopper", "Hopper"), ("water_cauldron[level=2]", "Cauldron"), ("lodestone", "Lodestone"), ("note_block", "Music"),
+        ("campfire", "Campfire"), ("conduit", "Conduit"), ("comparator", "Comparator"), ("spawner", "MobSpawner"), ("end_portal", "EndPortal"), ("jukebox", "Jukebox"),
+        ("chiseled_bookshelf", "ChiseledBookshelf"), ("sticky_piston", "PistonArm"), ("piston[extended=true]", "PistonArm"), ("vault", "Vault"),
+    ];
+    for (i, (block, _)) in kinds.iter().enumerate() {
+        let (x, z) = (i as i32 & 15, 3 + (i as i32 >> 4));
+        s.command_setblock([x, -51, z], "stone");
+        s.command_setblock([x, -50, z], block);
+    }
+    let pos = crate::world::ChunkPos { x: 0, z: 0 };
+    let (_, tail) = crate::world::encode::bedrock_tail(&s.world.chunk_if_loaded(pos).unwrap(), pos);
+    for (block, id) in kinds {
+        let needle = [&[id.len() as u8], id.as_bytes()].concat();
+        let want = kinds.iter().filter(|k| k.1 == id).count();
+        assert_eq!(tail.windows(needle.len()).filter(|w| *w == needle).count(), want, "{block}");
+    }
+}
+
 /// `/clear <player> <item> 0` only counts (the bots read inventories with it).
 #[test]
 fn clear_with_a_count_of_zero_counts() {
@@ -420,4 +444,79 @@ fn clear_with_a_count_of_zero_counts() {
     assert_eq!(held(&s, id), ("poppy", 5));
     let out = s.console_command(&format!("clear {name} stick 0"), false);
     assert!(out.iter().all(|l| !l.contains("Found")), "{out:?}");
+}
+
+/// `PitcherCropBlock`: a pitcher pod makes a crop of one block, which stays by itself until it
+/// is half grown.
+#[test]
+fn a_pitcher_pod_can_be_planted() {
+    let (mut s, id, _rx) = with_player("pitcher_pod", "farmland[moisture=7]");
+    survival(&mut s, id);
+    give(&mut s, id, "pitcher_pod", 2);
+    click_at(&mut s, id, B, 0.9);
+    let crop = [B[0], B[1] + 1, B[2]];
+    assert_eq!(block(&s, crop), "pitcher_crop[age=0,half=lower]");
+    assert_eq!(block(&s, B), "farmland[moisture=7]");
+    assert_eq!(held(&s, id), ("pitcher_pod", 1));
+    s.run(3);
+    assert_eq!(block(&s, crop), "pitcher_crop[age=0,half=lower]");
+}
+
+/// Bedrock's place sounds name the block the item carries, whichever way the new one looks.
+#[test]
+fn bedrock_place_sounds_name_the_items_block() {
+    let (mut s, id, mut rx) = with_player("place_sounds", "grass_block");
+    s.players.get_mut(&id).unwrap().gamemode = 1;
+    let at = [B[0], B[1] + 1, B[2]];
+    for (item, name, carried) in [("oak_stairs", "place", true), ("sea_pickle", "item.use.on", true), ("white_candle", "item.use.on", true), ("oak_door", "place", false), ("skeleton_skull", "place", false), ("bamboo", "block.bamboo_sapling.place", false)] {
+        s.command_setblock(at, "air");
+        give(&mut s, id, item, 1);
+        drain(&mut rx);
+        click_at(&mut s, id, B, 1.0);
+        let heard = drain(&mut rx).iter().find_map(|e| match **e {
+            Event::LevelSound { name, extra, state, .. } => Some((name, extra, state)),
+            _ => None,
+        });
+        let block = items::item_id(item).map(crate::bedrock::carried_block).unwrap();
+        let want = match (carried, item) {
+            (true, _) => (name, block as i32, 0),
+            (false, "bamboo") => (name, -1, 0),
+            _ => (name, -1, s.bs(at)),
+        };
+        assert_eq!(heard, Some(want), "{item}");
+    }
+}
+
+/// Whatever an item is used on: it is only spent for a block that then stands there, and what
+/// was clicked stays.
+#[test]
+fn no_item_is_spent_for_a_block_that_is_not_there() {
+    let (mut s, id, _rx) = with_player("spent_blocks", "stone");
+    survival(&mut s, id);
+    let r = registry();
+    let above = [B[0], B[1] + 1, B[2]];
+    let (mut placed, mut odd) = (std::collections::BTreeSet::new(), Vec::new());
+    let grounds = ["stone", "grass_block", "farmland[moisture=7]", "sand", "soul_sand", "end_stone", "clay", "mud", "crimson_nylium", "mycelium", "obsidian", "jungle_log"];
+    for info in items::ITEMS.iter().filter(|i| i.block != items::NONE && !matches!(i.class, "BucketItem" | "SolidBucketItem")) {
+        for ground in grounds {
+            for wet in [false, true] {
+                s.command_setblock(above, if wet { "water" } else { "air" });
+                s.command_setblock([above[0], above[1] + 1, above[2]], "air");
+                s.command_setblock(B, ground);
+                let (under, before) = (s.bs(B), s.bs(above));
+                give(&mut s, id, info.name, 2);
+                click_at(&mut s, id, B, 1.0);
+                let spent = held(&s, id) != (info.name, 2);
+                let now = r.block_of(s.bs(B)).name;
+                if spent != (s.bs(above) != before) || now != r.block_of(under).name && now != "dirt" {
+                    odd.push(format!("{} on {ground}, wet {wet}, spent {spent}: {} on {now}", info.name, block(&s, above)));
+                }
+                if spent {
+                    placed.insert(info.name);
+                }
+            }
+        }
+    }
+    assert!(odd.is_empty(), "{odd:#?}");
+    assert!(placed.len() > 900, "{}", placed.len());
 }

@@ -1406,10 +1406,11 @@ mod tests {
     /// Test a plugin as its author does: whether all went well, and what was said.
     fn tested(plugin: &str, tests: &Path) -> Option<(bool, Vec<String>)> {
         let wasm = crate::plugin::runtime_tests::built(plugin)?;
-        // CI builds those in JavaScript and Python on fewer systems than those in Rust.
+        // Those in other languages than Rust are built with tools that not everybody has.
         let must = match plugin {
             "fortune" => "FLINT_REQUIRE_JS_PLUGIN",
             "quiz" => "FLINT_REQUIRE_PYTHON_PLUGIN",
+            "contest" | "homes" | "hello-java" | "hello-kotlin" => "FLINT_REQUIRE_JAVA_PLUGIN",
             _ => "FLINT_REQUIRE_PLUGIN_TESTS",
         };
         if !wasm.exists() && std::env::var_os(must).is_none() {
@@ -1452,8 +1453,9 @@ mod tests {
         names.retain(|n| !["misbehave", "flood"].contains(&n.as_str()));
         names.sort();
         assert!(names.iter().all(|n| example(n).join("tests").is_dir()), "an example has no tests: {names:?}");
-        // One in JavaScript, and one in Python.
+        // One in JavaScript, one in Python, and those in Java and Kotlin.
         names.extend(["../js/examples/fortune", "../python/examples/quiz"].map(String::from));
+        names.extend(["contest", "homes", "hello-java", "hello-kotlin"].map(|n| format!("../java/examples/{n}")));
         let mut wrong = Vec::new();
         for name in names.iter().skip(quarter).step_by(4) {
             let plugin = name.rsplit('/').next().unwrap();

@@ -346,7 +346,7 @@ pub fn sheared(m: &Mob) -> bool {
 
 /// `Bogged.shear`: mushrooms from the shearing loot table pop off its head.
 pub fn shear_bogged(m: &mut Mob, cx: &mut Cx, source: u8, tool: &ItemStack) {
-    cx.push(Action::SoundFrom { id: m.id, java: "entity.bogged.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: None, except: None });
+    cx.push(Action::SoundFrom { id: m.id, java: "entity.bogged.shear", bedrock: "shear", pos: m.pos, volume: 1.0, pitch: 1.0, source, mob: Some((m.ty, false)), except: None });
     drops::roll(m, cx, "shearing/bogged", About::Shearing(tool.clone()), |m, cx, got| {
         let y = m.pos[1] + m.bb().max[1] - m.bb().min[1];
         for stack in got {

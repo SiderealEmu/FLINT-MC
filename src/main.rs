@@ -81,7 +81,8 @@ flint [flint.toml] --backups           lists the world's backups, and ends
 flint [flint.toml] --backup [name]     takes a backup of a world no server has open, and ends
 flint [flint.toml] --restore <number>  takes the world back to a backup, and ends; with --to <folder>
                                        it makes a new world of it there and leaves this one alone
-flint --new-plugin <folder>            makes a folder to write a plugin in; once more: renews the SDK in it
+flint --new-plugin <folder> [language] makes a folder to write a plugin in, in rust (if no language is named), java
+                                       or kotlin; once more: renews the SDK in it
 flint --test-plugin                    plays the tests of the plugin in this folder, on both editions
 flint --test-plugin <what> ...         the same with these plugins and tests (files, folders), or tests with this name
 flint --version, flint --help";
@@ -113,6 +114,13 @@ fn args() -> Vec<String> {
     std::env::args().collect()
 }
 
+/// What `flint --version` says. The builds people download also name the commit they were made
+/// from (GitHub's workflow sets FLINT_COMMIT): several of them can have the same number.
+fn version() -> String {
+    let commit = option_env!("FLINT_COMMIT").and_then(|c| c.get(..8)).map_or_else(String::new, |c| format!("commit {c}, "));
+    format!("Flint {} ({commit}plugin API {})", env!("CARGO_PKG_VERSION"), plugin::API_VERSION)
+}
+
 fn main() {
     let args = args();
     let first = args.get(1).map(String::as_str);
@@ -128,10 +136,10 @@ fn main() {
     }
     match first {
         Some("--help" | "-h") => return println!("{HELP}"),
-        Some("--version" | "-V") => return println!("Flint {} (plugin API {})", env!("CARGO_PKG_VERSION"), plugin::API_VERSION),
+        Some("--version" | "-V") => return println!("{}", version()),
         Some(machine::NUMBERS_ARG) => std::process::exit(machine::print_numbers()),
         Some(NEW_PLUGIN_ARG) => {
-            let made = args.get(2).ok_or(format!("flint {NEW_PLUGIN_ARG} <folder>: which folder?")).and_then(|f| plugin::starter::make(f.as_ref()));
+            let made = args.get(2).ok_or(format!("flint {NEW_PLUGIN_ARG} <folder>: which folder?")).and_then(|f| plugin::starter::make(f.as_ref(), args.get(3).map(String::as_str)));
             return match made {
                 Ok(said) => println!("{said}"),
                 Err(e) => {

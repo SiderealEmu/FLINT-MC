@@ -46,10 +46,43 @@ impl Sim {
             let (pos, rot) = (e.pos, self.players.get(&player).map(|p| [p.snap.pos.yaw, p.snap.pos.pitch]));
             self.teleport_ent(player, pos, rot);
         }
+        self.cmd.cameras_due.retain(|&p| p != player);
+        // A client passes over a camera it does not know: one summoned just now, or far away.
+        if target.is_some_and(|t| self.players.get(&t).is_none() && !self.knows_of(player, t)) {
+            self.cmd.cameras_due.push(player);
+        } else {
+            self.tell_camera(player, cam);
+        }
+    }
+
+    fn tell_camera(&self, player: i32, cam: i32) {
         // (A plugin's scene goes on, and leaves them with this camera.)
         if let Some(p) = self.players.get(&player).filter(|p| !p.in_scene) {
             p.send(Event::Cmd(Arc::new(CmdEvent::Camera(cam))));
         }
+    }
+
+    /// Whether a player has been shown this mob or thing.
+    fn knows_of(&self, player: i32, id: i32) -> bool {
+        [&self.mobs.seen, &self.mobs.seen_entities].iter().any(|s| s.get(&player).is_some_and(|s| s.binary_search(&id).is_ok()))
+    }
+
+    /// Players have just been shown what is new around them: those who were to look through
+    /// some of it do so now.
+    pub(in crate::game::sim) fn cameras_at_sight(&mut self) {
+        // (While somebody has a camera, levels do not tick side by side.)
+        if self.knows().is_some() || self.cmd.cameras_due.is_empty() {
+            return;
+        }
+        let mut due = std::mem::take(&mut self.cmd.cameras_due);
+        due.retain(|&player| match self.cmd.cameras.get(&player) {
+            Some(&t) if self.knows_of(player, t) => {
+                self.tell_camera(player, t);
+                false
+            }
+            still => still.is_some(),
+        });
+        self.cmd.cameras_due = due;
     }
 
     /// Vanilla `ServerPlayer.tick`: spectators follow their camera; it lets go when the

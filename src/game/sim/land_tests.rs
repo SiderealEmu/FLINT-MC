@@ -143,6 +143,44 @@ fn nobody_waits_but_who_needs_the_land() {
     assert!(t.has_land(a));
 }
 
+/// The spawn of this seed is on a tree, in vanilla too. Where plugins shape the land nobody
+/// appears up there, and nothing waits while the place on the ground is found.
+#[test]
+fn a_spawn_on_a_tree_is_brought_down() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    let _in = rt.enter();
+    let Some(mut t) = new_world("tree") else { return };
+    let below = |t: &Sim, [x, y, z]: [i32; 3]| registry().block_of(t.worlds.overworld.get_block(x, y - 1, z)).name;
+    let old = t.world.spawn_as_set();
+    assert!(below(&t, old.pos).ends_with("_leaves"), "{old:?} on {}", below(&t, old.pos));
+    t.world.search_spawn();
+    assert_eq!(t.world.spawn_as_set(), old, "vanilla's land, vanilla's spawn");
+
+    t.world.want_safe_spawns(true);
+    t.rules.set("respawn_radius", 10);
+    let (a, _ra) = join(&mut t, "someone");
+    for n in 0..20 {
+        let (_, [x, y, z]) = at(&t, a);
+        let p = [x, y, z].map(|c| c.floor() as i32);
+        let on = below(&t, p);
+        assert!(!on.ends_with("_leaves") && !on.ends_with("_log"), "{p:?} on {on}");
+        if n % 7 == 3 {
+            // Somewhere nothing is made yet.
+            t.console_command(&format!("setworldspawn {} 80 -9000", n * 1000), false);
+        }
+        t.console_command("kill someone", false);
+        if say(&mut t, ToGame::Respawn { id: a }) {
+            continue;
+        }
+        until(&mut t, "respawning", |t| !t.players[&a].dead);
+    }
+
+    t.world.set_spawn(old);
+    t.world.search_spawn();
+    let now = t.world.spawn_as_set();
+    assert!(now.pos[1] < old.pos[1] && !below(&t, now.pos).ends_with("_leaves"), "{now:?}");
+}
+
 #[test]
 fn portals_wait_for_the_far_side() {
     let Some(mut t) = new_world("portals") else { return };

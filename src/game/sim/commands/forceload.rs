@@ -60,9 +60,12 @@ pub(in crate::game::sim) struct Forced {
     /// The chunks players keep loading around them, as of the last tick (vanilla's
     /// `PLAYER_LOADING` tickets); None before the first.
     players: Option<Vec<(i32, i32)>>,
-    /// `levels` as commands see them (`settle`), and whether they have changed since.
+    /// `levels` as commands see them (`settle`), and where they have changed since.
     settled: BTreeMap<(i32, i32), i32>,
-    unsettled: bool,
+    unsettled: Vec<(i32, i32)>,
+    /// What was settled before a command made it so again (`settle_now`): a chunk that only now
+    /// is there has no entities yet.
+    before: BTreeMap<(i32, i32), i32>,
     /// The levels asked for last (`ticket_level`), until players or tickets change: a place for
     /// each chunk of an area of 4 x 4, with the rest of its numbers (26 bits each), the view
     /// distance (9 bits) and the level (31 to 34 as 1 to 4; 0: none here).
@@ -146,7 +149,8 @@ impl Forced {
             version: 0,
             players: None,
             settled: BTreeMap::new(),
-            unsettled: true,
+            unsettled: Vec::new(),
+            before: BTreeMap::new(),
             asked: Default::default(),
             other: Vec::new(),
             path: path.to_path_buf(),
@@ -199,7 +203,6 @@ impl Forced {
     }
 
     fn refresh_all(&mut self, at: &[(i32, i32)]) {
-        self.unsettled = true;
         self.version += 1;
         let around = |&(x, z): &(i32, i32)| (-3..=3).flat_map(move |dx| (-3..=3).map(move |dz| (x + dx, z + dz)));
         for c in at.iter().flat_map(around).collect::<BTreeSet<_>>() {
@@ -209,6 +212,7 @@ impl Forced {
             } else {
                 self.levels.remove(&c);
             }
+            self.unsettled.push(c);
         }
     }
 
@@ -298,12 +302,30 @@ impl Forced {
     }
 
     /// `DistanceManager.runAllUpdates`: from now on chunks have the levels tickets give them.
-    /// Within one command nothing that was just forced is there yet.
     fn settle(&mut self) {
-        if std::mem::take(&mut self.unsettled) {
-            self.settled.clone_from(&self.levels);
-            self.asked = Default::default();
+        self.settle_now();
+        self.before.clear();
+    }
+
+    /// The same in the middle of a command or function, as when `/forceload add` waits for a
+    /// chunk that is not there.
+    fn settle_now(&mut self) {
+        if self.unsettled.is_empty() {
+            return;
         }
+        for c in self.unsettled.drain(..) {
+            let old = match self.levels.get(&c) {
+                Some(&l) => self.settled.insert(c, l),
+                None => self.settled.remove(&c),
+            };
+            self.before.entry(c).or_insert(old.unwrap_or(LOADED + 1));
+        }
+        self.asked = Default::default();
+    }
+
+    /// Whether a chunk that is there now was so already before `settle_now`.
+    fn was_there(&self, c: (i32, i32), view: i32) -> bool {
+        self.before.get(&c).is_none_or(|l| *l <= LOADED) || self.near_players(c, view) <= LOADED
     }
 
     /// The level tickets and players give a chunk (vanilla `ChunkHolder.getTicketLevel`), told
@@ -324,10 +346,14 @@ impl Forced {
         level
     }
 
-    fn find_level(&self, c: (i32, i32), view: i32) -> i32 {
+    /// The level players give a chunk.
+    fn near_players(&self, c: (i32, i32), view: i32) -> i32 {
         let far = |&(x, z): &(i32, i32)| (x - c.0).abs().max((z - c.1).abs());
-        let near = self.players.iter().flatten().map(far).min().map_or(LOADED + 1, |d| FORCED_LEVEL + (d - view).max(0));
-        near.min(self.settled.get(&c).copied().unwrap_or(LOADED + 1))
+        self.players.iter().flatten().map(far).min().map_or(LOADED + 1, |d| FORCED_LEVEL + (d - view).max(0))
+    }
+
+    fn find_level(&self, c: (i32, i32), view: i32) -> i32 {
+        self.near_players(c, view).min(self.settled.get(&c).copied().unwrap_or(LOADED + 1))
     }
 
     /// Every chunk tickets keep loaded.
@@ -502,7 +528,7 @@ impl Sim {
 
     /// `ExecuteCommand.isChunkLoaded`: its entities tick, or would if someone were near.
     pub(super) fn chunk_running(&self, c: ChunkPos) -> bool {
-        self.world.is_loaded(c) && (self.forced.players.is_none() || self.chunk_level(c) <= ENTITY_TICKING)
+        self.world.is_loaded(c) && (self.forced.players.is_none() || self.chunk_level(c) <= ENTITY_TICKING && self.forced.was_there((c.x, c.z), self.s.view_distance))
     }
 
     /// Count the active level's tickets down (once per level tick).
@@ -565,6 +591,12 @@ impl Sim {
                     for z in cz0..=cz1 {
                         if self.forced.set(x, z, add) {
                             changed.push((x, z));
+                            // (`ServerLevel.setChunkForced` waits for the chunk: if it is not there
+                            // yet, it is from now on, and so is all else that was forced. Flint
+                            // waits when somebody looks at its blocks.)
+                            if add && self.forced.players.is_some() && self.chunk_level(ChunkPos { x, z }) > LOADED {
+                                self.forced.settle_now();
+                            }
                         }
                     }
                 }

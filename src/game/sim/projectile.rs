@@ -479,6 +479,10 @@ fn gravity(t: u16) -> f64 {
     }
 }
 
+/// Bedrock's actor events of an arrow that shakes in what it hit, and of a crossbow that is loaded.
+const ARROW_SHAKE: u8 = 39;
+const CHARGED_ITEM: u8 = 74;
+
 /// Java sound to Bedrock level sound event, for the sounds projectiles make.
 fn bedrock_sound(java: &str) -> &'static str {
     match java {
@@ -948,7 +952,7 @@ impl Sim {
         let v = m.vel;
         let speed = (((v[0] * v[0] * 0.2_f32 as f64 + v[1] * v[1] + v[2] * v[2] * 0.2_f32 as f64).sqrt() as f32) * 0.2).min(1.0);
         let pitch = 1.0 + (m.rng.float() - m.rng.float()) * 0.4;
-        self.broadcast(Event::MobSound { java: "entity.generic.splash", bedrock: "splash", pos: m.pos, volume: speed, pitch, source: 6, entity: "", baby: false, block: 0 });
+        self.broadcast(Event::MobSound { java: "entity.generic.splash", bedrock: "splash", pos: m.pos, volume: speed, pitch, source: 6, entity: m.t.bedrock, baby: false, block: 0 });
         self.game_event(GameEvent::Splash, m.pos, GameCtx::by(m.id));
     }
 
@@ -973,9 +977,23 @@ impl Sim {
 
     /// `Entity.playSound`: a silent one makes none.
     fn sound_of(&self, m: &Mob, java: &'static str, volume: f32, pitch: f32) {
-        if !m.silent {
+        if m.silent {
+            return;
+        }
+        // Mojang's Bedrock server names what hit something, and not what comes back.
+        let bedrock = bedrock_sound(java);
+        if matches!(bedrock, "bow.hit" | "item.trident.hit" | "item.trident.hit_ground") {
+            self.broadcast_near(m.pos, 16.0, Event::Sound { java, bedrock: "", pos: m.pos, volume, pitch });
+            self.broadcast_near(m.pos, 16.0, Event::LevelSound { pos: m.pos, name: bedrock, extra: -1, state: 0, entity: m.t.bedrock });
+        } else {
             self.projectile_sound(m.pos, java, volume, pitch);
         }
+    }
+
+    /// Something of kind `t` is thrown from `at`.
+    fn throw_sound(&self, t: u16, at: [f64; 3], java: &'static str, pitch: f32) {
+        self.broadcast_near(at, 16.0, Event::Sound { java, bedrock: "", pos: at, volume: 0.5, pitch });
+        self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name: "throw", extra: -1, state: 0, entity: mob::types::get(t).bedrock });
     }
 
     /// A sound at a projectile, heard by those near.
@@ -1803,6 +1821,12 @@ impl Sim {
         pj::set_pierce_level(m, 0);
         let p = pj::proj_mut(m).unwrap();
         p.shake = pj::SHAKE_TIME;
+        if m.ty != ty::TRIDENT {
+            let shakes = MobUpdate::BedrockEvent { id: m.id, event: ARROW_SHAKE, data: pj::SHAKE_TIME };
+            self.show_at_once(m);
+            self.broadcast(Event::MobUpdates(vec![shakes].into()));
+        }
+        let p = pj::proj_mut(m).unwrap();
         p.sound = "entity.arrow.hit";
         p.pierced = None;
         p.pierced_killed = None;
@@ -1878,6 +1902,7 @@ impl Sim {
                         16.0,
                         Event::Sound { java: "block.amethyst_block.chime", bedrock: "chime.amethyst_block", pos: at, volume: 1.0, pitch },
                     );
+                    self.broadcast_near(at, 16.0, Event::LevelSound { pos: p.map(|c| c as f64), name: "hit", extra: 0, state, entity: "" });
                 }
                 "BigDripleafBlock" => self.dripleaf_tilt(state, p, "full", true),
                 "CampfireBlock" | "CandleBlock" | "CandleCakeBlock" => {
@@ -1893,6 +1918,8 @@ impl Sim {
                 }
                 "DecoratedPotBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner, p) => {
                     self.set_block_flags(p, kind::set_bool(state, "cracked", true), fl::INVISIBLE | fl::SKIP_BE_SIDE_EFFECTS);
+                    // (Bedrock: a sound of its own.)
+                    self.broadcast_near(at, 16.0, Event::LevelSound { pos: p.map(|c| c as f64), name: "shatter_pot", extra: 0, state, entity: "" });
                     // `destroy_block_by` spills the item the pot holds.
                     let id = m.id;
                     self.lend(m, |s| s.destroy_block_by(p, true, UPDATE_LIMIT, Some(id)));
@@ -2347,11 +2374,11 @@ impl Sim {
             }
             ty::EXPERIENCE_BOTTLE => {
                 let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
-                self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: 2002, bedrock: 2002, data: -13083194 });
+                self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: 2002, bedrock: 0, data: -13083194 });
                 if !m.silent {
                     self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: 1053, bedrock: 0, data: 0 });
-                    self.broadcast(Event::LevelSound { pos: m.pos, name: "glass", extra: -1, state: 0, entity: "" });
                 }
+                self.bottle_breaks(m, pos, -13083194);
                 let amount = 3 + m.rng.int(5) + m.rng.int(5);
                 let dir = match hit {
                     Hit::Block(b) => crate::game::place::DIRS.get(b.face as usize).map_or([0.0; 3], |d| [d.0 as f64, d.1 as f64, d.2 as f64]),
@@ -2467,10 +2494,23 @@ impl Sim {
         let color = pj::potion_color(contents).unwrap_or(-13083194);
         let instant = crate::game::effect::potion_is_instant(contents);
         let (particles, sound) = if instant { (2007, 1054) } else { (2002, 1053) };
-        self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: particles, bedrock: 2002, data: color });
+        self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: particles, bedrock: 0, data: color });
         if !m.silent {
             self.broadcast(Event::LevelEvent { x: bp[0], y: bp[1], z: bp[2], java: sound, bedrock: 0, data: 0 });
-            self.broadcast(Event::LevelSound { pos: m.pos, name: "glass", extra: -1, state: 0, entity: "" });
+        }
+        self.bottle_breaks(m, hit.pos(), color);
+        if m.ty == ty::SPLASH_POTION {
+            let (pos, item) = (hit.pos(), pj::proj(m).map(|p| p.item.clone()).unwrap_or_default());
+            self.broadcast_near(pos, 64.0, Event::BedrockItemBreak { pos, item });
+        }
+    }
+
+    /// A thrown bottle breaks for Bedrock players: the splash and its glass are one level
+    /// event, and it lands with a sound of its kind.
+    fn bottle_breaks(&self, m: &Mob, pos: [f64; 3], color: i32) {
+        self.broadcast_near(pos, 64.0, Event::BedrockLevelEvent { pos: pos.map(|v| v as f32), id: 2002, data: color });
+        if !m.silent {
+            self.broadcast_near(pos, 64.0, Event::LevelSound { pos, name: "land", extra: -1, state: 0, entity: m.t.bedrock });
         }
     }
 
@@ -2801,7 +2841,7 @@ impl Sim {
         let pitch =
             if matches!(t, ty::SPLASH_POTION | ty::LINGERING_POTION) { 1.0 / (fastrand::f32() * 0.4 + 0.8) } else { 0.4 / (fastrand::f32() * 0.4 + 0.8) };
         let at = s.pos;
-        self.broadcast_near(at, 16.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: at, volume: 0.5, pitch });
+        self.throw_sound(t, at, java, pitch);
         let mut m = pj::from_shooter(t, &s, stack.clone(), None);
         pj::shoot_from_rotation(&mut m, &s, s.pitch, s.yaw, y_off, pow, 1.0);
         let thrown = self.add_mob(m);
@@ -2835,7 +2875,7 @@ impl Sim {
         }
         // The sound, half a block out of the face.
         let pos = [c[0] + 0.5 * d[0], c[1] + 0.5 * d[1], c[2] + 0.5 * d[2]];
-        self.shoot_sound(cfg, pos, p, true);
+        self.shoot_sound(cfg, pos, super::dispenser::smoke_from(p, facing), true);
         true
     }
 
@@ -2887,9 +2927,9 @@ impl Sim {
     }
 
     /// The sound of a `shoot_projectile` behaviour at `pos` (a dispenser launch when it names
-    /// none). `block`: the dispenser, for the level events Bedrock plays its two usual
-    /// sounds through; `launch`: whether the default sound plays at all.
-    pub(super) fn shoot_sound(&mut self, cfg: &serde_json::Value, pos: [f64; 3], block: P, launch: bool) {
+    /// none). `bedrock`: where Bedrock players hear theirs, by level event; `launch`: whether
+    /// the default sound plays at all.
+    pub(super) fn shoot_sound(&mut self, cfg: &serde_json::Value, pos: [f64; 3], bedrock: [f64; 3], launch: bool) {
         let sound = &cfg["sound"];
         let java: &'static str = match sound["sound"].as_str().map(|s| s.trim_start_matches("minecraft:")) {
             Some("entity.wind_charge.throw") => "entity.wind_charge.throw",
@@ -2900,17 +2940,16 @@ impl Sim {
         };
         let volume = float_provider(&sound["volume"], 1.0);
         let pitch = float_provider(&sound["pitch"], 1.2);
-        // Bedrock plays a dispenser's launch through level event 1002 (`SoundShoot`) and a
-        // fire charge's through 1009 (`SoundBlazeFireball`).
+        // (BDS 1.26.71: a bow or a ghast, at a pitch of 1.2, and nothing of a wind charge's own.)
         let bedrock_event = match java {
-            "block.dispenser.launch" => 1002,
-            "entity.blaze.shoot" => 1009,
+            "block.dispenser.launch" | "entity.wind_charge.throw" => 1002,
+            "entity.blaze.shoot" => 1008,
             _ => 0,
         };
         let reach = 16.0 * volume.max(1.0) as f64;
         self.broadcast_near(pos, reach, Event::MobSound { java, bedrock: "", pos, volume, pitch, source: 4, entity: "", baby: false, block: 0 });
         if bedrock_event != 0 {
-            self.broadcast_near(pos, 64.0, Event::LevelEvent { x: block[0], y: block[1], z: block[2], java: 0, bedrock: bedrock_event, data: 0 });
+            self.broadcast_near(pos, 64.0, Event::BedrockLevelEvent { pos: bedrock.map(|v| v as f32), id: bedrock_event, data: 78_642 });
         } else {
             self.broadcast_near(pos, reach, Event::Sound { java: "", bedrock: bedrock_sound(java), pos, volume, pitch });
         }
@@ -2925,9 +2964,8 @@ impl Sim {
         let thrown = self.add_mob(pj::wind_charge(&s));
         self.shot_fx(thrown, stack);
         self.award_item_stat(id, crate::game::stats::USED, stack.id, 1);
-        let java = "entity.wind_charge.throw";
         let pitch = 0.4 / (fastrand::f32() * 0.4 + 0.8);
-        self.broadcast_near(s.pos, 16.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: s.pos, volume: 0.5, pitch });
+        self.throw_sound(ty::WIND_CHARGE, s.pos, "entity.wind_charge.throw", pitch);
         let p = self.players.get_mut(&id).unwrap();
         if p.gamemode != 1 {
             let mut st = stack.clone();
@@ -3299,6 +3337,7 @@ impl Sim {
             let end = "item.crossbow.loading_end";
             let pitch = 1.0 / (fastrand::f32() * 0.5 + 1.0) + 0.2;
             self.broadcast_near(pos, 16.0, Event::Sound { java: end, bedrock: bedrock_sound(end), pos, volume: 1.0, pitch });
+            self.broadcast(Event::BedrockPlayerEvent { id, event: CHARGED_ITEM, data: 0 });
         }
     }
 

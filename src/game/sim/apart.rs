@@ -270,7 +270,8 @@ type Told = (Arc<Event>, Whom);
 enum Whom {
     /// The players of these.
     Of(Vec<Part>),
-    These(Arc<[i32]>),
+    /// These, or those of them who play this edition.
+    These(Arc<[i32]>, Option<Edition>),
 }
 
 struct Places {
@@ -631,8 +632,8 @@ impl Sim {
                         let _ = p.tx.send(ev.clone());
                     }
                 }
-                Whom::These(ids) => {
-                    for p in ids.iter().filter_map(|id| self.players.get(id)) {
+                Whom::These(ids, only) => {
+                    for p in ids.iter().filter_map(|id| self.players.get(id)).filter(|p| only.is_none_or(|e| p.snap.edition == e)) {
                         let _ = p.tx.send(ev.clone());
                     }
                 }
@@ -1036,7 +1037,8 @@ impl Sim {
 
     /// Something that players see of a chunk they have: those in other areas who have it hear of it
     /// when all are through.
-    pub(super) fn tell_onlookers(&self, ev: &Arc<Event>) {
+    /// (`only`: those who play that edition.)
+    pub(super) fn tell_onlookers(&self, ev: &Arc<Event>, only: Option<Edition>) {
         let whom = match &self.apart {
             // (All players are here.)
             Some(a) if a.all_of_it => return,
@@ -1048,11 +1050,11 @@ impl Sim {
             },
         };
         if !whom.is_empty()
-            && matches!(**ev, Event::BlockChanged { .. } | Event::BlocksChanged(_) | Event::ManyBlocks(..) | Event::BlockLight(_) | Event::BlockEntityData { .. } | Event::ChunksAgain(_) | Event::BlockAction { .. })
+            && matches!(**ev, Event::BlockChanged { .. } | Event::BlocksChanged(_) | Event::ManyBlocks(..) | Event::BlockLight(_) | Event::BlockEntityData { .. } | Event::ChunksAgain(_) | Event::BlockAction { .. } | Event::BedrockFalls(_))
         {
             match &self.apart {
-                Some(a) => a.told.borrow_mut().push((ev.clone(), Whom::These(whom.clone()))),
-                None => whom.iter().filter_map(|id| self.players.get(id)).for_each(|p| _ = p.tx.send(ev.clone())),
+                Some(a) => a.told.borrow_mut().push((ev.clone(), Whom::These(whom.clone(), only))),
+                None => whom.iter().filter_map(|id| self.players.get(id)).filter(|p| only.is_none_or(|e| p.snap.edition == e)).for_each(|p| _ = p.tx.send(ev.clone())),
             }
         }
     }

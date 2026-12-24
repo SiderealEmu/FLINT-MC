@@ -358,9 +358,10 @@ impl Functions {
         let old_recipes = crate::game::recipe::used();
         crate::game::recipe::install((tags_changed || !recipes.is_empty()).then_some(recipes));
         // Advancements name all of these.
-        for (name, (pack, v)) in &adv_files {
-            if let Err(e) = packcheck::file("advancement", v, &mut names) {
-                errors.push(format!("minecraft:advancement {name} (data pack {pack}): {e}"));
+        for (name, (pack, v)) in &mut adv_files {
+            match packcheck::file("advancement", v, &mut names) {
+                Ok(read) => *v = read,
+                Err(e) => errors.push(format!("minecraft:advancement {name} (data pack {pack}): {e}")),
             }
         }
         let replaced = |kind: &str, name: &str| {

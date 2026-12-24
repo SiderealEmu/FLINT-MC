@@ -55,8 +55,6 @@ copy the folder away; it is safe to copy while the server runs.
 - A restore into a running server needs the same data packs and terrain settings as now, and a
   backup of the same game version. If they differ, Flint says so and changes nothing: stop the
   server and use `flint --restore`.
-- On Windows a running server cannot hand its players over (as with
-  [live updates](live-updates.md)): stop it for a restore. Backups are taken all the same.
 - Settings (`flint.toml`), operators, bans, the allow list, plugins and their data are not part
   of the world and not in the backup.
 - If a restore is interrupted, by a power cut for example, the world is either as it was or the
@@ -90,3 +88,5 @@ copy the folder away; it is safe to copy while the server runs.
   [`bbackup.js`](../tools/bedrock_tests/bbackup.js): three Java and two Bedrock players on a real
   server, some of them in the Nether, stay connected while the world goes back to a backup and
   forward again; blocks, chests, mobs, things carried and places are compared.
+- On Linux, Windows and macOS, [`restore.sh`](../.github/scripts/restore.sh) runs before every development
+  build: three players stay connected while the world goes back to a backup.

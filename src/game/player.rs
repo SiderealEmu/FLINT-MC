@@ -7,7 +7,7 @@ use super::{Edition, EventTx, PlayerSnapshot, Pos};
 use crate::nbt::{self, Compound, Picked, Tag, Want};
 use crate::plugin::Onlookers;
 use std::borrow::Cow;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -201,6 +201,8 @@ pub struct Player {
     pub guess: Option<Box<crate::game::hashed::Guess>>,
     pub health_dirty: bool,
     pub xp_dirty: bool,
+    /// `postEffectsDirty`: `/posteffect` changed them, and the client hears of it with the tick.
+    pub post_effects_dirty: bool,
     /// The player's age at the last level-up sound, and that sound's volume until it is heard.
     pub level_up_age: u32,
     pub level_up: Option<f32>,
@@ -450,6 +452,25 @@ impl Default for Env {
 }
 
 impl Player {
+    /// The post-processing shaders `/posteffect` gave the player (saved as `post_effects`).
+    pub fn post_effects(&self) -> Vec<String> {
+        match self.extra.get("post_effects") {
+            Some(Tag::List(_, l)) => l.iter().filter_map(|t| t.as_str().map(str::to_string)).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn set_post_effects(&mut self, list: Vec<String>) {
+        self.extra.insert("post_effects", Tag::List(8, list.into_iter().map(Tag::String).collect()));
+        self.post_effects_dirty = true;
+    }
+
+    /// `sendPostEffects`.
+    pub fn tell_post_effects(&mut self) {
+        self.post_effects_dirty = false;
+        self.send(super::Event::Cmd(Arc::new(super::command_out::CmdEvent::PostEffects(self.post_effects()))));
+    }
+
     pub fn online_place(&self) -> (i32, u32) {
         self.place.online.unwrap_or((self.snap.id, 0))
     }
@@ -691,6 +712,7 @@ impl Player {
             guess: None,
             health_dirty: true,
             xp_dirty: true,
+            post_effects_dirty: false,
             level_up_age: 0,
             level_up: None,
             level_told: None,
@@ -1209,6 +1231,10 @@ impl Player {
         }
         self.warden = super::vibration::WardenTracker::load(c.compound("warden_spawn_tracker"));
         self.extra = c;
+        // (Large, and always written from what was read of it here.)
+        for k in ["recipeBook", "Inventory", "EnderItems"] {
+            self.extra.remove(k);
+        }
         self.fly_speed = self.saved_speeds().0;
         super::attribute::walk_as_able(&mut self.extra);
         if self.extra.int("XpSeed").unwrap_or(0) == 0 {
@@ -1233,6 +1259,21 @@ impl Player {
 
     /// The fields of the save that somebody asks for.
     pub fn save_some(&self, want: Want) -> Compound {
+        self.gather(want, true)
+    }
+
+    /// The save as it is now, for a thread to finish: more than a thousand names of recipes are
+    /// most of the work.
+    pub fn save_later(&self) -> impl FnOnce() -> Compound + Send + 'static {
+        let (mut c, book, recipes) = (self.gather(Want::ALL, false), self.book.clone(), super::recipe::recipes());
+        move || {
+            c.insert("recipeBook", Tag::Compound(book.written(recipes)));
+            in_order(&mut c);
+            c
+        }
+    }
+
+    fn gather(&self, want: Want, book: bool) -> Compound {
         let mut c = Picked::from(&self.extra, want);
         // (Whoever watches something is saved as they were before.)
         let back = self.watching.as_ref().map(|w| w.back);
@@ -1298,14 +1339,22 @@ impl Player {
             // (`PlayerEquipment.isEmpty` asks the hand, which is not among them, as well.)
             c.put_or_remove("equipment", || (!eq.0.is_empty() || !self.inv.held().is_empty()).then_some(Tag::Compound(eq)));
         }
-        c.put("recipeBook", || Tag::Compound(self.book.to_nbt()));
+        if book {
+            c.put("recipeBook", || Tag::Compound(self.book.to_nbt()));
+        }
         // What vanilla always writes, though nothing of it is ever so for a player here.
         c.put("Brain", || {
             let mut brain = Compound::new();
             brain.insert("memories", Tag::Compound(Compound::new()));
             Tag::Compound(brain)
         });
-        let usual = [("Invulnerable", Tag::Byte(0)), ("seenCredits", Tag::Byte(0)), ("spawn_extra_particles_on_fall", Tag::Byte(0)), ("current_impulse_context_reset_grace_time", Tag::Int(0))];
+        let usual = [
+            ("Invulnerable", Tag::Byte(0)),
+            ("seenCredits", Tag::Byte(0)),
+            ("spawn_extra_particles_on_fall", Tag::Byte(0)),
+            ("current_impulse_context_reset_grace_time", Tag::Int(0)),
+            ("post_effects", Tag::List(0, Vec::new())),
+        ];
         for (k, v) in usual {
             if c.data.get(k).is_none() {
                 c.put(k, || v);
@@ -1327,9 +1376,14 @@ impl Player {
             }
             c.data.insert("abilities", Tag::Compound(ab));
         }
-        c.data.0.sort_by_cached_key(|(k, _)| FIELDS.iter().position(|f| f == k).unwrap_or(FIELDS.len()));
+        in_order(&mut c.data);
         c.data
     }
+}
+
+/// The fields of a player as vanilla orders them.
+fn in_order(c: &mut Compound) {
+    c.0.sort_by_cached_key(|(k, _)| FIELDS.iter().position(|f| f == k).unwrap_or(FIELDS.len()));
 }
 
 pub fn data_path(world: &Path, uuid: &uuid::Uuid) -> PathBuf {
@@ -1376,12 +1430,7 @@ pub fn write_file(path: &Path, c: &Compound) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut raw = Vec::new();
-    nbt::write_root(c, &mut raw);
-    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    gz.write_all(&raw)?;
-    let bytes = gz.finish()?;
-    crate::files::replace_keeping(path, bytes, &path.with_extension("dat_old"))
+    crate::files::replace_keeping(path, crate::world::gzip_nbt(c), &path.with_extension("dat_old"))
 }
 
 #[cfg(test)]

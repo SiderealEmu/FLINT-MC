@@ -46,6 +46,9 @@ pub(super) struct Waiting {
     /// Decides where the next search for a place around the world spawn starts. It stays while
     /// a search is tried again, so that it goes on where it was.
     dice: std::cell::Cell<Option<i64>>,
+    /// A world spawn with nothing safe right around it, and the nearest safe place, if any
+    /// (`Sim::find_spawn`).
+    refuge: std::cell::Cell<Option<(Dim, P, Option<P>)>>,
     /// The land each player needs for the world around them to run, whatever their client is
     /// shown of it.
     views: HashMap<i32, Viewer>,
@@ -89,6 +92,15 @@ impl Waiting {
     /// The search is over: the next one starts elsewhere.
     pub fn roll_dice(&mut self) {
         self.dice.set(None);
+    }
+
+    /// The nearest safe place that was found for a world spawn, if one was looked for.
+    pub fn refuge(&self, d: Dim, spawn: P) -> Option<Option<P>> {
+        self.refuge.get().filter(|(at, p, _)| (*at, *p) == (d, spawn)).map(|(.., found)| found)
+    }
+
+    pub fn set_refuge(&self, d: Dim, spawn: P, found: Option<P>) {
+        self.refuge.set(Some((d, spawn, found)));
     }
 
     /// Nobody in particular waits for land, everything does.

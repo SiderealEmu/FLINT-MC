@@ -292,6 +292,7 @@ mod tests {
         asks(&mut s, p, ClientAsk::Spectate(Some(far)));
         asks(&mut s, p, ClientAsk::Spectate(None));
         assert!(s.cmd.cameras.is_empty(), "out of reach, and nobody");
+        s.track_mobs();
         drain(&mut rx);
         asks(&mut s, p, ClientAsk::Spectate(Some(cow)));
         assert_eq!(told!(&mut rx, CmdEvent::Camera(id) => *id), [cow]);
@@ -299,5 +300,14 @@ mod tests {
         asks(&mut s, p, ClientAsk::TeleportTo(uuid));
         assert_eq!(told!(&mut rx, CmdEvent::Camera(id) => *id), [p]);
         assert_eq!(s.players[&p].snap.pos.x, 40.5);
+        // One summoned just now is looked through once the client knows it (it would pass over
+        // a camera it does not).
+        let new = s.summon("item_display", [41.5, -60.0, 0.5]).unwrap();
+        s.set_camera(p, Some(new));
+        assert!(told!(&mut rx, CmdEvent::Camera(id) => *id).is_empty());
+        s.track_mobs();
+        assert_eq!(told!(&mut rx, CmdEvent::Camera(id) => *id), [new]);
+        s.track_mobs();
+        assert!(told!(&mut rx, CmdEvent::Camera(id) => *id).is_empty(), "once");
     }
 }

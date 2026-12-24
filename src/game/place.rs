@@ -1083,8 +1083,10 @@ pub fn shape(world: &World, x: i32, y: i32, z: i32, state: u16) -> u16 {
     }
     let cls = class(state);
     let n = name(state);
-    // Two-block blocks lose the other half: both go.
-    if let Some((ox, oy, oz)) = other_half(x, y, z, state) {
+    // Two-block blocks lose the other half: both go. (`PitcherCropBlock.isDouble`: a young one
+    // has no upper half.)
+    let young = cls == "PitcherCropBlock" && r.prop(state, "age").is_some_and(|a| a < "3");
+    if let Some((ox, oy, oz)) = other_half(x, y, z, state).filter(|_| !young) {
         let o = world.get_block(ox, oy, oz);
         let paired = r.block_of(o).name == n
             && match (r.prop(state, "half"), r.prop(state, "part")) {
@@ -1210,6 +1212,9 @@ pub fn shape_from(world: &World, [x, y, z]: [i32; 3], state: u16, d: u8, nb: u16
         // `DoublePlantBlock`: each half looks for the other one on its side.
         "DoublePlantBlock" | "TallFlowerBlock" | "TallSeagrassBlock" | "SmallDripleafBlock" | "PitcherCropBlock" => {
             let lower = r.prop(state, "half") == Some("lower");
+            if cls == "PitcherCropBlock" && r.prop(state, "age").is_some_and(|a| a < "3") {
+                return survives();
+            }
             if d == if lower { UP } else { DOWN } && !(name(nb) == name(state) && r.prop(nb, "half") != r.prop(state, "half")) {
                 return ids::AIR;
             }

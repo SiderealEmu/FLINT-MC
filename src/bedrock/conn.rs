@@ -1,6 +1,6 @@
 //! One Bedrock connection: network settings → login → resource packs → start game → play.
 
-use super::blocks::{liquid, put_update};
+use super::blocks::{liquid, put_synced, put_update};
 use super::display::Form;
 use super::packets::*;
 use super::link::{self, Datagram, Link, Listed, Piece};
@@ -70,6 +70,9 @@ const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 /// Eye height: Bedrock positions players by their eyes. Mojang's server adds 1.62001, not
 /// 1.62: with 1.62 a teleported player lands a hair inside the ground.
 const EYE: f64 = 1.62001;
+
+/// How many ticks something that fell stays after its block has come (BDS 1.26.71).
+const SETTLES: u8 = 3;
 /// When the animations of a fox that holds a display are played a second time.
 const REPLAY: Duration = Duration::from_millis(1000);
 /// Emotes that come faster than this are left out: everybody near is sent each.
@@ -395,14 +398,22 @@ struct Conn {
     entities: FxHashSet<i32>,
     /// Primed TNT shown on this client: Bedrock places it 0.49 higher (Geyser's offset).
     tnt: HashSet<i32>,
+    /// Where something falling has just come from or become a block, until the block is told:
+    /// which one, and whether it landed (`Event::BedrockFalls`).
+    falls: FxHashMap<[i32; 3], (i32, bool)>,
+    /// What landed goes a little later than its block comes: for how many ticks yet.
+    settling: Vec<(i32, u8)>,
     /// Entities that exist while the client is still loading in.
     pending_entities: HashMap<i32, EntitySnapshot>,
     /// Mobs shown on this client, as it sees them.
     mobs: mob_list::Mobs,
     /// The item frames (shown as blocks) and paintings this client has.
     decor: decor::Decors,
-    /// The jukeboxes near that play what Bedrock has no record of: where, and the sound.
-    records: Vec<([i32; 3], &'static str)>,
+    /// The jukeboxes in view that play: where, the song, and the number the client knows its
+    /// sound by.
+    records: Vec<([i32; 3], u16, u64)>,
+    /// The number of the last such sound.
+    record_handle: u64,
     /// Mobs shown while the client is still loading in (kept up to date until then).
     pending_mobs: HashMap<i32, crate::game::mob::track::MobSpawn>,
     /// Shoulder parrots shown for each player (this one too), and this player's own (shown
@@ -727,10 +738,13 @@ impl Conn {
             dead: false,
             entities: Default::default(),
             tnt: HashSet::new(),
+            falls: Default::default(),
+            settling: Vec::new(),
             pending_entities: HashMap::new(),
             mobs: Default::default(),
             decor: Default::default(),
             records: Vec::new(),
+            record_handle: 0,
             pending_mobs: HashMap::new(),
             shoulders: HashMap::new(),
             my_shoulders: [None; 2],
@@ -1035,15 +1049,27 @@ impl Conn {
 
     /// PlaySound: a sound by its resource pack name (the position goes in eighths of a block).
     fn play_sound(&mut self, name: &str, pos: [f32; 3], volume: f32, pitch: f32) {
+        self.play_sound_from(name, pos, volume, pitch, None);
+    }
+
+    /// `music`: a sound that can be changed later by its number, that starts so many seconds
+    /// into it, and that is not left out for being far off (its player may come nearer).
+    fn play_sound_from(&mut self, name: &str, pos: [f32; 3], volume: f32, pitch: f32, music: Option<(u64, f32)>) {
         self.send(PLAY_SOUND, |b| {
             b.str(name);
             b.block_pos((pos[0] * 8.0) as i32, (pos[1] * 8.0) as i32, (pos[2] * 8.0) as i32);
             b.f32_le(volume);
             b.f32_le(pitch);
             b.zz32(0); // loop count
-            b.bool(false); // bypass the listener range check
-            b.bool(false); // no handle
-            b.bool(false); // no playback position
+            b.bool(music.is_some()); // bypass the listener range check
+            b.bool(music.is_some()); // handle
+            if let Some((handle, _)) = music {
+                b.u64_le(handle);
+            }
+            b.bool(music.is_some()); // playback position
+            if let Some((_, seconds)) = music {
+                b.f32_le(seconds);
+            }
             b.bool(false); // no start delay
             b.bool(false); // not attached to an entity
         });
@@ -1859,7 +1885,7 @@ impl Conn {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&d, b));
         }
         let models = crate::plugin::content::get().map_or(&[][..], |r| &r.models[..]);
-        for m in models {
+        for m in models.iter().filter(|m| m.leads()) {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::property_definitions(m), b));
         }
         let paintings = crate::plugin::content::get().map_or(&[][..], |r| r.paintings());
@@ -3014,6 +3040,7 @@ impl Conn {
             let touch_classic = input_mode == INPUT_MODE_TOUCH && interaction_model == INTERACTION_CLASSIC;
             self.vehicle_input(has, [x, y, z], stick, touch_classic, rot);
             self.tick_rowing();
+            self.tick_settling();
             self.border_tick();
         }
         Ok(())
@@ -3055,6 +3082,13 @@ impl Conn {
             }
             return;
         }
+        // (These two ways of saying it go together: the second changes nothing.)
+        for (at, (id, landed)) in std::mem::take(&mut self.falls) {
+            if self.entities.contains(&id) && self.loaded.contains(&ChunkPos::of_block(at[0], at[2])) {
+                let state = self.world.get_block(at[0], at[1], at[2]);
+                self.send(UPDATE_BLOCK_SYNCED, |b| put_synced(b, at, data::java_to_bedrock()[state as usize], id, landed));
+            }
+        }
         let shared = m.bedrock.get_or_init(|| super::blocks::Shared::new(&m.sections));
         let level = self.compression.then_some(self.cfg.compression_level);
         if let Some(packed) = shared.pick(&self.loaded, level, &mut self.batch) {
@@ -3074,7 +3108,10 @@ impl Conn {
         if hash == data::java_to_bedrock()[0] && self.decor_block_changed((x, y, z)) {
             return;
         }
-        self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], hash, false));
+        match self.falls.remove(&[x, y, z]).filter(|f| self.entities.contains(&f.0)) {
+            Some((id, landed)) => self.send(UPDATE_BLOCK_SYNCED, |b| put_synced(b, [x, y, z], hash, id, landed)),
+            None => self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], hash, false)),
+        }
         if layer {
             self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], liquid(state), true));
         }
@@ -3249,6 +3286,7 @@ impl Conn {
         // Forget chunks outside the circle (the client drops them on its own).
         self.loaded.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
         self.unveil.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
+        self.records_out_of_view(c, r);
         self.far_asked.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r);
         let real = self.real_radius();
         self.viewer.look_far(&self.world, c, real, r);
@@ -3457,6 +3495,10 @@ impl Conn {
                 self.text(&line);
             }
             Event::BlockChanged { x, y, z, state, layer } => self.block_changed([*x, *y, *z], *state, *layer),
+            Event::BedrockFalls(list) => {
+                self.falls = list.iter().map(|f| (f.at, (f.id, f.landed))).collect();
+                self.settling.extend(list.iter().filter(|f| f.landed && self.entities.contains(&f.id)).map(|f| (f.id, SETTLES)));
+            }
             Event::BlocksChanged(s) => {
                 for &(at, state, layer) in &s.blocks {
                     self.block_changed(s.pos(at), state, layer);
@@ -3660,7 +3702,8 @@ impl Conn {
                         "ice_ball" => 105,
                         _ => 14 | (super::item::ids(item).0 as i32) << 16,
                     };
-                    for _ in 0..6 {
+                    let puffs = if item.info().name == "splash_potion" { 5 } else { 6 };
+                    for _ in 0..puffs {
                         self.send(LEVEL_EVENT, |b| {
                             b.zz32(2009);
                             b.vec3(pos[0] as f32, pos[1] as f32, pos[2] as f32);
@@ -3882,7 +3925,7 @@ impl Conn {
             Event::SeatsMoved(seats) => self.seats_moved(seats),
             Event::Riders { .. } => {} // `SeatsMoved` is what this edition gets
             Event::MountEffect { .. } => {} // for Java
-            Event::Explosion { center, small, blast, silent, .. } => self.explosion(*center, *small, *blast, *silent),
+            Event::Explosion { center, radius, small, blast, silent, .. } => self.explosion(*center, *radius, *small, *blast, *silent),
             Event::Impulse(v) => self.velocity_event(self.id, *v),
             Event::Together(list) => list.iter().for_each(|e| self.event(e)),
             Event::Stamp(_) | Event::ShoveNobody(_) => {} // Java only
@@ -3975,6 +4018,7 @@ impl Conn {
             Event::Hurt { id, kind, pos, .. } => self.hurt_event(*id, super::mobs::hurt_cause(*kind), pos),
             Event::Crit { id, magic } => self.crit(*id, *magic),
             Event::AttackMeter(meter) => self.attack_meter(*meter),
+            Event::BedrockPlayerEvent { id, event, data } => self.actor_event(*id, *event, *data),
             Event::KineticHit { id } => self.actor_event(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 2),
             Event::Died { id } => {
                 if *id != self.id {
