@@ -62,6 +62,14 @@ what it sends.
   seconds after the last change. New land is cut into cubes by the generator, once, before it
   is handed over: whoever needs a copy of it copies the small form. Ten players flying over
   new land: 266 MB at the peak before, 244 MB now.
+- **A Bedrock skin is compressed once, for everybody.** Whoever joins is sent the skins of all
+  players, and one from the character creator is some 350 KB with its model. Each connection
+  used to write all of them down for itself and compress that: with 90 such players the server
+  took 276 MB at its peak. Now a skin is compressed when its player joins and lies in memory
+  only like that ([`SkinData`](../src/bedrock/skin.rs)). A deflate stream can be put together
+  from parts, so a player list is a row of references to those parts with a few bytes of its own
+  between them, and a part is only copied when its turn on the line comes. The peak is 138 MB,
+  and the same players take a third of the processor time to get in.
 - **Chunks nobody looks at are packed.** Most chunks around a player are only there to be
   seen: nothing reads them once they have been sent. Every 5 seconds Flint writes each chunk
   that was not read since the last round down in one piece and compresses it with LZ4: 80 KB
@@ -265,6 +273,15 @@ what it sends.
   per-block biomes, light and block entities) and saves changes back in the same format,
   every 5 minutes and on shutdown. It holds vanilla's `session.lock`, so two servers never
   write one world.
+- A world outlives a crash, a power cut and a full disk: whatever happens while Flint saves, each
+  file has what it had before or what it was to have, never half of either. Small files are made
+  beside the old ones and take their places once they are on the disk (`src/files.rs`; a thread
+  waits for the disk, the game does not). A chunk goes beside its older self in the region file,
+  whose header names the new one once it is on the disk (`src/world/region.rs`). Players, mobs,
+  chunks, scores and plugins' data are saved together, so what went from a chest to a player is in
+  one of them. A player's file or `level.dat` that cannot be read is kept under another name, and
+  the one before it is used. `tools/crash` tests this: it kills the server at random moments and at
+  chosen system calls, fills its disk, and cuts its power (a file system that is shut down at once).
 - Worlds of older versions: a world saved by 1.18 or later is upgraded as vanilla does it
   (`src/world/datafix`). The files go to their new places and the small ones are upgraded at the
   first start; chunks and mobs when they are read. `level.dat` is written last, so an upgrade

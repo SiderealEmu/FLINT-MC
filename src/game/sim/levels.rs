@@ -443,6 +443,7 @@ impl Sim {
     pub(super) fn save_cmd(&mut self) {
         self.cmd.save();
         self.forced.save();
+        self.perms_kept();
     }
 
     /// Run `f` in every open level, then go back to the level that was active.

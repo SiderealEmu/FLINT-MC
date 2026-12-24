@@ -21,6 +21,7 @@
 pub mod flatten;
 pub mod image;
 
+use crate::bedrock::skin::SkinData;
 use crate::config::{Config, SkinsConfig};
 use crate::java::auth::Property;
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -65,7 +66,7 @@ pub struct Service {
     dir: PathBuf,
     /// Java textures (skin, cape, arms) to the Bedrock skin made of them; `None`: they
     /// could not be used, and are not tried again.
-    bedrock: Mutex<HashMap<String, Option<Arc<[u8]>>>>,
+    bedrock: Mutex<HashMap<String, Option<SkinData>>>,
     /// Signed Java skins by the hash of the image they show.
     signed: Mutex<BTreeMap<String, Signed>>,
     /// One upload at a time; holds when MineSkin wants the next one at the earliest.
@@ -215,7 +216,7 @@ impl Service {
 
     /// The Bedrock form of a Java skin if it is at hand: `Some(None)` means there is none that
     /// can be shown, `None` that it has to be fetched (`bedrock_skin`).
-    pub fn bedrock_skin_cached(&self, look: &Look) -> Option<Option<Arc<[u8]>>> {
+    pub fn bedrock_skin_cached(&self, look: &Look) -> Option<Option<SkinData>> {
         if !self.cfg.java_to_bedrock {
             return Some(None);
         }
@@ -223,7 +224,7 @@ impl Service {
     }
 
     /// The Bedrock form of a Java skin, downloading the images if need be. Blocks.
-    pub fn bedrock_skin(&self, look: &Look) -> Option<Arc<[u8]>> {
+    pub fn bedrock_skin(&self, look: &Look) -> Option<SkinData> {
         if !self.cfg.java_to_bedrock {
             return None;
         }
@@ -243,7 +244,7 @@ impl Service {
         if let Err(e) = &made {
             log::warn!("a skin of Minecraft's own could not be shown to Bedrock players: {e}");
         }
-        let made: Option<Arc<[u8]>> = made.ok().map(Into::into);
+        let made: Option<SkinData> = made.ok();
         let mut map = self.bedrock.lock();
         if map.len() >= MAX_BEDROCK_SKINS {
             map.clear();
@@ -252,7 +253,7 @@ impl Service {
         made
     }
 
-    fn make_bedrock_skin(&self, look: &Look, key: &str) -> Result<Box<[u8]>, String> {
+    fn make_bedrock_skin(&self, look: &Look, key: &str) -> Result<SkinData, String> {
         let img = Image::decode_png(&self.texture(&look.skin)?)?;
         let mut img = if look.skin.starts_with(BUILT_IN) {
             // Drawn as it is, whatever its size: the model's places go by parts of the picture.
@@ -275,7 +276,7 @@ impl Service {
             }
         });
         let id = format!("flint-java-{}", &hex(&Sha256::digest(key.as_bytes()))[..24]);
-        Ok(crate::bedrock::skin::Skin::from_java(&img, look.slim, cape.as_ref(), &id).encode())
+        Ok(SkinData::new(&crate::bedrock::skin::Skin::from_java(&img, look.slim, cape.as_ref(), &id).encode()))
     }
 
     /// A texture's address if it is on a host skins may come from, as it will be fetched.
@@ -723,7 +724,7 @@ mod tests {
         );
         let look = Look::new(&props, uuid::Uuid::nil(), 0x7f);
         let encoded = s.bedrock_skin(&look).expect("a skin");
-        let back = crate::bedrock::skin::Skin::read(&mut crate::net::buf::Reader::new(&encoded)).unwrap();
+        let back = crate::bedrock::skin::Skin::read(&mut crate::net::buf::Reader::new(&encoded.encoded())).unwrap();
         assert!(back.slim);
         assert_eq!((back.image.get(8, 8), back.image.get(40, 8)), ([10, 20, 30, 255], [40, 50, 60, 255]));
         assert_eq!(back.cape.as_ref(), Some(&cape));
@@ -732,7 +733,7 @@ mod tests {
         assert_eq!(s.bedrock_skin_cached(&look), Some(Some(encoded)));
         // Without its cape and hat.
         let bare = s.bedrock_skin(&Look { parts: 0x3e, ..look }).expect("a skin");
-        let back = crate::bedrock::skin::Skin::read(&mut crate::net::buf::Reader::new(&bare)).unwrap();
+        let back = crate::bedrock::skin::Skin::read(&mut crate::net::buf::Reader::new(&bare.encoded())).unwrap();
         assert_eq!((back.cape, back.image.get(40, 8)), (None, [0; 4]));
         let _ = std::fs::remove_dir_all(&dir);
     }

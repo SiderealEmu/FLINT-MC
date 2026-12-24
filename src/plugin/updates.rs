@@ -507,7 +507,7 @@ fn note_source(folder: &Path, id: &str, address: &str) -> std::io::Result<()> {
     all.insert(id.into(), address.into());
     let mut text = String::from("# Where plugins were got from (/plugins get), which is where /plugins update looks for newer ones.\n");
     all.iter().for_each(|(id, address)| text.push_str(&format!("{id} {address}\n")));
-    std::fs::write(folder.join(SOURCES), text)
+    crate::files::replace(&folder.join(SOURCES), text.as_bytes())
 }
 
 /// Put a plugin's new file in the place of the one there is (its file's name), which is kept.

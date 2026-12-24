@@ -16,7 +16,7 @@ import flint_types as raw
 import wit
 from componentize_py_types import Err
 
-from . import _about, _commands, _convert, _jobs, _keep, _land, _lines, _loop, on, server  # noqa: F401
+from . import _about, _commands, _convert, _jobs, _keep, _land, _lines, _loop, _words, on, server  # noqa: F401
 from ._loop import call, failed, loop, trace
 from .types import ChunkOutcome, CommandSender, JobEnd, Outcome
 
@@ -111,10 +111,11 @@ try:
 except Exception as _error:
     # (For `flint-plugin build`, which shows what is between the two marks.)
     raise RuntimeError(f"\x02{trace(_error)}\x03") from None
+_words.belong_to(_info.id)
 
 # ----- answers -----
 
-_ALLOW = {name: _convert.convert(answer, "pass" if name == "ask" else "allow", name) for name, (_, _, answer) in _flint_tables.events.items() if name not in ("complete", "run_job", "make_chunk")}
+_ALLOW = {name: _convert.convert(answer, "pass" if name == "ask" else "allow", name) for name, (_, _, answer) in _flint_tables.events.items() if name not in ("complete", "word", "run_job", "make_chunk")}
 _UNHANDLED = {name: _convert.convert(_flint_tables.events[name][2], "unhandled", name) for name in _ALLOW}
 
 
@@ -226,6 +227,11 @@ class _Events:
             failed("on.complete", error)
             return None
 
+    def on_word(self, word, detail, about):
+        said = _words.say(word, detail, about)
+        said = _ask_all("word", word, detail, about) if said is None else said
+        return None if said is None else str(said)
+
     def run_job(self, name, given):
         """A job. This is a copy of the plugin that is asked nothing else: it was not enabled."""
         _begin()
@@ -281,6 +287,7 @@ class _Plugin:
                 server.log(level, line)
             for command in _commands.commands.values():
                 server.register_command(command.spec)
+            _words.register()
             _loop.start_early()
             for run in on._handlers.get("enable", ()):
                 result = run()
