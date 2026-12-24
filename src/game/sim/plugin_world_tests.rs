@@ -420,8 +420,20 @@ fn villages_and_caves_come_into_a_plugins_land() {
     assert_eq!(village.id, "minecraft:village_plains");
     let there = count(&mut s, towns, village.pos.x, village.pos.z, 78..100);
     assert!(there.contains_key("dirt_path") && there.keys().filter(|b| b.contains("oak") || b.contains("cobblestone")).count() > 2, "{there:?}");
-    // Its people came with it.
-    assert!(Host::entities(&mut *s, towns).iter().any(|e| e.kind == "minecraft:villager"));
+    // Its people came with it, and they do when the land is only read again, which takes no time.
+    let people = |s: &mut Sim| Host::entities(&mut *s, towns).iter().filter(|e| e.kind == "minecraft:villager").count();
+    let lived = people(&mut s);
+    assert!(lived > 0);
+    let [x, z] = [village.pos.x, village.pos.z].map(|v| v >> 4);
+    let village = (-1..2).flat_map(|i| (-1..2).map(move |j| Chunk { dimension: towns, x: x + i, z: z + j })).collect::<Vec<_>>();
+    s.release_chunks("pit", &village);
+    for _ in 0..10 {
+        s.run_tick();
+    }
+    assert_eq!(people(&mut s), 0, "nobody keeps them there");
+    s.hold_chunks("pit", &village).unwrap();
+    wait(&mut s);
+    assert!(people(&mut s) > 0, "of {lived}");
     assert!(find(&mut s, towns, "minecraft:mineshaft").unwrap().is_none(), "only villages");
     let deep = count(&mut s, towns, 8, 8, -50..60);
     assert!(["air", "cave_air"].iter().filter_map(|b| deep.get(b)).sum::<usize>() > 2000, "{deep:?}");

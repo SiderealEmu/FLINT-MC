@@ -714,6 +714,12 @@ impl Sim {
         self.mobs.store.as_ref().unwrap()
     }
 
+    /// Whether the entities of a chunk of the active level are in the world. They come a few ticks
+    /// after its blocks.
+    pub(super) fn entities_came(&self, chunk: (i32, i32)) -> bool {
+        matches!(self.mobs.chunks.get(&chunk), Some(Saved::Loaded { .. }))
+    }
+
     /// Bring saved entities in around players and put away those far from everyone
     /// (vanilla: entities are there in every full chunk, two further out than what ticks or is
     /// shown. Those out there stand still, but they are seen, and they count when new ones want

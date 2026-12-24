@@ -559,7 +559,7 @@ of these again".
 | `on_structure_arrive` | a moving structure got to where `move_structure` sent it (see [structures](#structures-that-move)) | |
 | `on_structure_click` | a player clicked, with either button, on a block of a moving structure that can be clicked on (see [structures](#clicks-and-chests-on-the-way)) | |
 | `on_structure_shot` | an arrow, trident, snowball or other projectile hit a block of a solid moving structure (see [structures](#shots-and-hoppers)) | it flies on through that structure |
-| `on_chunks_ready` | chunks the plugin asked for with `hold_chunks` are all there (only that plugin hears of it) | |
+| `on_chunks_ready` | chunks the plugin asked for with `hold_chunks` are all there, with who lives in them (only that plugin hears of it) | |
 | `on_followed_blocks` | blocks the plugin follows with `follow_blocks` came, went or turned, whatever did it, or the land they are in came into play or left it (only that plugin hears of it; see [where your machines are](#where-your-machines-are)) | |
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
@@ -3657,7 +3657,8 @@ the game's caves and villages in them.
 
 Blocks can only be read and changed where the land is loaded, and nobody is in a new world
 yet. `hold_chunks` brings chunks in, made anew if need be, and keeps them loaded and running
-as `/forceload` does; `on_chunks_ready` gives the same list back when all of them are there:
+as `/forceload` does; `on_chunks_ready` gives the same list back when all of them are there,
+with the creatures and things that are in them:
 
 ```rust
 fn enable() -> Result<Self, String> {
