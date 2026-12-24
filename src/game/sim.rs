@@ -2421,15 +2421,10 @@ impl Sim {
             }
             ToGame::DropHeld { id, all } => {
                 if let Some(p) = self.players.get_mut(&id) {
-                    let sel = p.inv.selected;
-                    if p.snap.edition == Edition::Bedrock {
-                        // The client has taken it out already: it is told what is left, also
-                        // when nothing is dropped after all.
-                        p.inv.dirty |= 1 << sel;
-                    }
                     if p.dead || p.gamemode == 3 {
                         return;
                     }
+                    let sel = p.inv.selected;
                     let s = p.inv.remove(sel, if all { u8::MAX } else { 1 });
                     // (`setRemoteSlot`: a Java client has done it already.)
                     if p.snap.edition == Edition::Java {
@@ -2441,6 +2436,19 @@ impl Sim {
                         self.toss(id, s);
                     }
                 }
+            }
+            ToGame::DropFrom { id, what } => {
+                let Some(p) = self.players.get_mut(&id) else { return };
+                let may = !p.dead && p.gamemode != 3;
+                let Some((slot, n)) = what.map(|(s, n)| (s as usize, n)).filter(|&(s, n)| may && s < inventory::MAIN_END && n > 0 && p.inv.slots[s].count >= n) else {
+                    // Mojang's server does all of it or nothing. The client has taken it out already,
+                    // so it is told what it has.
+                    p.inv.all_dirty();
+                    return;
+                };
+                let s = p.inv.remove(slot, n);
+                p.attack_ticker = 0;
+                self.toss(id, s);
             }
             ToGame::Guess { id, guess } => {
                 if let Some(p) = self.players.get_mut(&id) {

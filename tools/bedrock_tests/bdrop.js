@@ -90,6 +90,17 @@ async function main() {
   await drop(5, 3)
   check('nothing comes out of an empty slot', items.length === 0, items)
   check('and the client is told that it is empty', inv.get(5).network_id === 0, inv.get(5))
+  // Mojang's server drops what is said or nothing: some of a stack, out of any slot, but no more than is there.
+  await r.cmd(`item replace entity ${NAME} inventory.4 with minecraft:oak_planks 5`)
+  await sleep(500)
+  items = []
+  await drop(13, 2)
+  check('two of five fall out of a slot of the inventory', await has() === 3 && items.length === 1 && items[0].item.count === 2, [await has(), items])
+  items = []
+  inv.set(13, { ...inv.get(13), count: 64 })
+  await drop(13, 64)
+  check('sixty-four of three do not', await has() === 3 && items.length === 0, [await has(), items])
+  check('and the client gets its three back', inv.get(13).count === 3, inv.get(13))
   r.end(); c.close()
   console.log(bad ? `FAILED (${bad})` : 'ALL PASS')
   process.exit(bad ? 1 : 0)
