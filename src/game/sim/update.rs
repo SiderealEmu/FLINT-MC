@@ -892,7 +892,7 @@ impl Sim {
                 let ticking: HashSet<ChunkPos> = candidates.into_iter().filter(|&cp| me.chunk_ticks(cp)).collect();
                 me.world.here().ticks.lock().collect(k, now, 65536, &mut |cp| ticking.contains(&cp))
             };
-            self.run_due(k, &due);
+            self.plugins_may_look(|s| s.run_due(k, &due));
             self.world.here().ticks.lock().end_tick();
             self.think_on();
         }
@@ -902,7 +902,7 @@ impl Sim {
         self.think_on();
         self.send_block_changes();
         self.changes_by(Some(crate::plugin::BlockCause::Piston));
-        self.run_block_events();
+        self.plugins_may_look(|s| s.run_block_events());
         self.changes_by(None);
         self.think_on();
     }

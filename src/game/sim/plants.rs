@@ -589,12 +589,13 @@ impl Sim {
         let here = self.chunks_that_live();
         let world = self.world.clone();
         let Some(crew) = (here.at.len() >= MANY && !self.mobs.luck.never).then(crew).filter(|c| c.helpers() > 0) else {
-            for (&cp, chunk) in here.at.iter().zip(&here.held) {
-                let Some(chunk) = chunk else { continue };
-                world.still_held(chunk);
-                self.chunk_turn(&turn, cp, chunk, None);
-            }
-            return;
+            return self.plugins_may_look(|s| {
+                for (&cp, chunk) in here.at.iter().zip(&here.held) {
+                    let Some(chunk) = chunk else { continue };
+                    world.still_held(chunk);
+                    s.chunk_turn(&turn, cp, chunk, None);
+                }
+            });
         };
         // With many chunks the helpers have looked already, as a rule. Only the chunks where they
         // came upon something have a turn, and those that have changed since.
@@ -611,27 +612,29 @@ impl Sim {
         };
         listen(&mut anew);
         let mut at = 0;
-        loop {
-            while anew.first().is_some_and(|&i| i < at) {
-                anew.pop_first();
+        self.plugins_may_look(|s| {
+            loop {
+                while anew.first().is_some_and(|&i| i < at) {
+                    anew.pop_first();
+                }
+                let i = match (found.peek().map(|f| f[0].0), anew.first().copied()) {
+                    (Some(a), Some(b)) => a.min(b),
+                    (a, b) => match a.or(b) {
+                        Some(i) => i,
+                        None => break,
+                    },
+                };
+                let mine = found.next_if(|f| f[0].0 == i).filter(|_| !anew.contains(&i));
+                #[cfg(test)]
+                s.nothing_was_missed(&turn, &here, at..i);
+                if let Some(chunk) = &here.held[i as usize] {
+                    s.chunk_turn(&turn, here.at[i as usize], chunk, mine);
+                }
+                // (What this one's turn has changed in chunks after it.)
+                at = i + 1;
+                listen(&mut anew);
             }
-            let i = match (found.peek().map(|f| f[0].0), anew.first().copied()) {
-                (Some(a), Some(b)) => a.min(b),
-                (a, b) => match a.or(b) {
-                    Some(i) => i,
-                    None => break,
-                },
-            };
-            let mine = found.next_if(|f| f[0].0 == i).filter(|_| !anew.contains(&i));
-            #[cfg(test)]
-            self.nothing_was_missed(&turn, &here, at..i);
-            if let Some(chunk) = &here.held[i as usize] {
-                self.chunk_turn(&turn, here.at[i as usize], chunk, mine);
-            }
-            // (What this one's turn has changed in chunks after it.)
-            at = i + 1;
-            listen(&mut anew);
-        }
+        });
         #[cfg(test)]
         self.nothing_was_missed(&turn, &here, at..here.at.len() as u32);
         self.eng.living.early = Some(Early::begin(crew, &world, &here, Turn { dice: next, ..turn }));

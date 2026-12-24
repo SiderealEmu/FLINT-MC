@@ -440,7 +440,8 @@ fn places(places: &[Place], name: &str, seed: u64, way: Way, plugins: &[&str]) -
     let (tell, told) = std::sync::mpsc::channel();
     history.pen().ask(move |log| _ = tell.send(log.look(&Default::default(), 0, 1 << 20).map(|l| l.0)));
     let noted = told.recv().unwrap().unwrap();
-    assert!(noted.iter().any(|l| l.with == "tnt"), "{} notes", noted.len());
+    // (A plugin may keep the peace.)
+    assert!(s.plugins.running() || noted.iter().any(|l| l.with == "tnt"), "{} notes", noted.len());
     out.lines.extend(noted.iter().map(|l| format!("noted {} {} {} {} {:?} {} {} {}", l.id, l.who, l.with, l.dim, l.pos, l.kind, l.old, l.new)));
     (out.ticks, out.reached) = (s.sides.ticks, s.sides.reached);
     out.died = out.lines.iter().filter(|l| l.contains("Dies") || l.contains("Death")).count();

@@ -912,6 +912,8 @@ struct Sim {
     /// This simulation has only some of the levels for now, and what it keeps for such times.
     apart: Option<Box<apart::Apart>>,
     sides: apart::Sides,
+    /// How plugins look at what is in the levels right now.
+    looks: areas::Looks,
     /// The levels that are split, by level (areas.rs).
     areas: Vec<Option<Box<areas::Areas>>>,
     /// How long its last tick on its own took (ms).
@@ -1239,7 +1241,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -3280,6 +3282,7 @@ impl Sim {
         let mut to_the_end = false;
         if runs {
             ticked.extend(Dim::all().filter(|&d| self.level_ticks(d)));
+            self.sides.looked_before = std::mem::take(&mut self.sides.looks);
             let apart = self.keeps_apart(&ticked);
             self.find_areas(&ticked, apart);
             let parts = self.parts(&ticked);
@@ -3291,6 +3294,7 @@ impl Sim {
                 ticked.clear();
             }
         }
+        self.looks.in_level = true;
         for d in Dim::all() {
             if ticked.contains(&d) {
                 // (Side by side with the others.)
@@ -3332,6 +3336,7 @@ impl Sim {
             self.enter(d);
             self.finish_level();
         }
+        self.looks.in_level = false;
         self.enter_lightly(Dim::Overworld);
         self.tick_history();
         // Spam counters and the idle kick.

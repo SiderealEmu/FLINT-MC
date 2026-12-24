@@ -2836,7 +2836,8 @@ impl State {
         h
     }
 
-    /// The same for what has to do with players and the server only, not with what is in a world.
+    /// The same for what has to do with players, the server and blocks only, not with what else is in
+    /// a world.
     fn lightly(&mut self) -> &mut dyn Host {
         self.host.get()
     }
@@ -3842,7 +3843,7 @@ impl server::Host for State {
     }
 
     fn get_block(&mut self, pos: BlockPos) -> String {
-        self.host().get_block(pos)
+        self.lightly().get_block(pos)
     }
 
     fn set_block(&mut self, pos: BlockPos, block: String) -> Result<(), String> {
@@ -4053,7 +4054,7 @@ impl server::Host for State {
     }
 
     fn highest_block(&mut self, dimension: Dimension, x: i32, z: i32) -> Option<i32> {
-        self.host().highest_block(dimension, x, z)
+        self.lightly().highest_block(dimension, x, z)
     }
 
     fn redstone_power(&mut self, pos: BlockPos) -> u8 {
@@ -4065,7 +4066,7 @@ impl server::Host for State {
             return Err(format!("redstone power is 0 to 15, not {power}"));
         }
         // Only a block of the plugin's own: another plugin's machine is that plugin's to run.
-        let block = self.host().get_block(pos);
+        let block = self.lightly().get_block(pos);
         if !block.split('[').next().is_some_and(|id| id.split_once(':').is_some_and(|(ns, _)| ns == self.id)) {
             return Err(format!("{block} is not a block of this plugin's own"));
         }
@@ -4076,7 +4077,7 @@ impl server::Host for State {
         if power > 15 {
             return Err(format!("redstone power is 0 to 15, not {power}"));
         }
-        let block = self.host().get_block(pos);
+        let block = self.lightly().get_block(pos);
         if !block.split('[').next().is_some_and(|id| id.split_once(':').is_some_and(|(ns, _)| ns == self.id)) {
             return Err(format!("{block} is not a block of this plugin's own"));
         }
@@ -4088,7 +4089,7 @@ impl server::Host for State {
     }
 
     fn biome(&mut self, pos: BlockPos) -> String {
-        self.host().biome(pos)
+        self.lightly().biome(pos)
     }
 
     fn set_biome(&mut self, from: BlockPos, to: BlockPos, biome: String) -> Result<u32, String> {
@@ -4180,11 +4181,11 @@ impl server::Host for State {
     }
 
     fn is_loaded(&mut self, pos: BlockPos) -> bool {
-        self.host().is_loaded(pos)
+        self.lightly().is_loaded(pos)
     }
 
     fn block_hardness(&mut self, block: String) -> Option<f32> {
-        self.host().block_hardness(&block)
+        self.lightly().block_hardness(&block)
     }
 
     fn read_chunk(&mut self, chunk: ChunkPos) -> Option<ChunkBlocks> {
@@ -4392,7 +4393,7 @@ impl server::Host for State {
     }
 
     fn get_block_info(&mut self, block: String) -> Option<BlockInfo> {
-        self.host().block_info(&block)
+        self.lightly().block_info(&block)
     }
 
     fn block_boxes(&mut self, block: String, kind: BlockBoxesKind) -> Option<Vec<BlockBox>> {

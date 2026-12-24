@@ -519,12 +519,9 @@ impl Sim {
         if !self.plugins.running() {
             return None;
         }
-        // A plugin may ask for anything.
-        if self.apart.as_ref().is_some_and(|a| a.in_areas()) {
-            return self.with_whole_level(|s| s.lend_to_plugins(f));
-        }
+        // A plugin may ask for anything. (An area is put together with the others when it does.)
         self.reach(None);
-        self.lend_to_plugins(f)
+        self.plugins_may_look(|s| s.lend_to_plugins(f))
     }
 
     fn lend_to_plugins<R>(&mut self, f: impl FnOnce(&mut pl::Runtime, &mut (dyn pl::Host + 'static)) -> R) -> Option<R> {
@@ -567,6 +564,7 @@ impl Sim {
             }
         }
         if !self.cmd.for_plugins.is_empty() {
+            self.whole_for_plugins();
             self.plugin_commands_waiting();
         }
         Some(r)
@@ -666,6 +664,16 @@ impl Sim {
         let open = self.open_levels().contains(&d);
         if open {
             self.enter(d);
+        }
+        open
+    }
+
+    /// The same for looking at nothing but blocks: which areas the level is in does not matter then.
+    pub(super) fn plug_peek_at_blocks(&mut self, d: pl::Dimension) -> bool {
+        let d = game_dim(d);
+        let open = self.open_levels().contains(&d);
+        if open {
+            self.enter_lightly(d);
         }
         open
     }
@@ -3534,7 +3542,7 @@ impl pl::Host for Sim {
     // ---------- blocks ----------
 
     fn get_block(&mut self, pos: pl::BlockPos) -> String {
-        if !self.plug_peek(pos.dimension) {
+        if !self.plug_peek_at_blocks(pos.dimension) {
             return "minecraft:air".into();
         }
         // (Nobody waits for land that is still to be made because a plugin looks at it. It is on its way then.)
@@ -3796,7 +3804,7 @@ impl pl::Host for Sim {
     }
 
     fn highest_block(&mut self, dimension: pl::Dimension, x: i32, z: i32) -> Option<i32> {
-        if !self.plug_peek(dimension) {
+        if !self.plug_peek_at_blocks(dimension) {
             return None;
         }
         let top = self.world.with_loaded_chunk(ChunkPos::of_block(x, z), |c| c.top(crate::world::chunk::HM_WORLD_SURFACE, x, z))?;
@@ -3804,7 +3812,7 @@ impl pl::Host for Sim {
     }
 
     fn biome(&mut self, pos: pl::BlockPos) -> String {
-        let id = if self.plug_peek(pos.dimension) {
+        let id = if self.plug_peek_at_blocks(pos.dimension) {
             self.world.with_loaded_chunk(ChunkPos::of_block(pos.x, pos.z), |c| c.biome(pos.x, pos.y, pos.z))
         } else {
             None
@@ -3817,7 +3825,7 @@ impl pl::Host for Sim {
     }
 
     fn is_loaded(&mut self, pos: pl::BlockPos) -> bool {
-        self.plug_peek(pos.dimension) && self.world.is_loaded(ChunkPos::of_block(pos.x, pos.z))
+        self.plug_peek_at_blocks(pos.dimension) && self.world.is_loaded(ChunkPos::of_block(pos.x, pos.z))
     }
 
     fn block_hardness(&mut self, block: &str) -> Option<f32> {

@@ -395,6 +395,11 @@ impl Apart {
         self.split
     }
 
+    /// The level it has an area of, unless all of that is together anyway.
+    pub fn area_of(&self) -> Option<Dim> {
+        (self.split && self.whole && !self.all_of_it).then(|| self.relay.parts[self.me].dim)
+    }
+
     /// Whether it goes on with its area whenever it comes to level `d`.
     pub fn has_area_of(&self, d: Dim) -> bool {
         self.split && !self.all_of_it && self.relay.parts[self.me].dim == d
@@ -460,6 +465,7 @@ pub(super) struct Sides {
     /// When a level has had to take the whole server (as a rule for a plugin that wants to hear of
     /// something), the levels tick one after another for a while: how long, and until when.
     rest: u64,
+    reached_at: u64,
     rest_until: u64,
     /// Never (tests).
     pub restless: bool,
@@ -468,6 +474,10 @@ pub(super) struct Sides {
     looked: u64,
     whole_for: u64,
     whole_until: u64,
+    /// How often plugins looked at whole levels in this tick (or would have, had they been in
+    /// areas), and in the last.
+    pub looks: u32,
+    pub looked_before: u32,
 }
 
 impl Sides {
@@ -485,12 +495,15 @@ impl Sides {
 
     /// Whether plugins look at the levels so often that areas are not worth it right now.
     pub fn looked_at_often(&self, tick: u64) -> bool {
-        tick < self.whole_until && !self.restless
+        !self.restless && (tick < self.whole_until || self.looked_before > MANY_LOOKS)
     }
 }
 
 /// Putting the areas together and making them again costs as much as they save in some ticks.
 const OFTEN: u64 = 10;
+
+/// So does having them put together that often within a tick.
+const MANY_LOOKS: u32 = 4;
 
 /// Less than this (ms) is not worth waking somebody for.
 const LEAST_MS: f32 = 0.25;
@@ -598,9 +611,14 @@ impl Sim {
         self.sequences.join();
         self.next_id = s.next_id;
         sides.reached += s.reached;
-        sides.rest = if s.reached > 0 { (sides.rest * 2).clamp(20, 640) } else { 0 };
-        if sides.rest > 0 && !sides.restless {
-            sides.rest_until = self.tick + sides.rest;
+        if s.reached > 0 {
+            // (Now and then costs less than ticking one after another for a while.)
+            let again = self.tick - sides.reached_at <= sides.rest + OFTEN;
+            sides.rest = if again { (sides.rest * 2).clamp(20, 640) } else { 0 };
+            sides.reached_at = self.tick;
+            if again && !sides.restless {
+                sides.rest_until = self.tick + sides.rest;
+            }
         }
         for piece in s.pieces.iter_mut().filter_map(Option::take) {
             self.put_in(piece);
@@ -882,6 +900,7 @@ impl Sim {
         swap(&mut self.loan, &mut other.loan);
         swap(&mut self.block_answered, &mut other.block_answered);
         swap(&mut self.click, &mut other.click);
+        swap(&mut self.looks, &mut other.looks);
         if let (Some(a), Some(b)) = (&mut self.log, &mut other.log) {
             a.changes_places(b);
         }
@@ -1018,6 +1037,8 @@ impl Sim {
     /// when all are through.
     pub(super) fn tell_onlookers(&self, ev: &Arc<Event>) {
         let whom = match &self.apart {
+            // (All players are here.)
+            Some(a) if a.all_of_it => return,
             Some(a) => &a.onlookers,
             // (Between two ticks.)
             None => match self.areas.get(self.dim().index()) {

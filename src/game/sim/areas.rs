@@ -179,6 +179,19 @@ impl Level {
     }
 }
 
+/// How plugins look at levels right now (`Sim::plugins_may_look`).
+#[derive(Default)]
+pub(super) struct Looks {
+    /// They may at any moment.
+    open: bool,
+    /// The level that is together since one has, and the area that has its turn.
+    together: Option<(Dim, usize)>,
+    /// The levels have their ticks right now.
+    pub in_level: bool,
+    /// This one is counted already (`Sides::looks`).
+    counted: bool,
+}
+
 /// Mobs of other areas, as natural spawning counts them (`mobs/spawner.rs`).
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub(super) struct Census {
@@ -684,7 +697,20 @@ impl Sim {
     /// A plugin is about to look at what is in a level: all of them are whole for that until the
     /// next tick. When that happens again and again, they stay whole for a while.
     pub(super) fn whole_for_plugins(&mut self) {
-        if self.apart.is_some() || !Dim::all().any(|d| self.scattered(d)) {
+        if self.looks.in_level && self.looks.open && !std::mem::replace(&mut self.looks.counted, true) {
+            self.sides.looks += 1;
+        }
+        if let Some(a) = &self.apart {
+            // (Whoever lends the game to a plugin has the whole server: `with_plugins`.)
+            let Some(d) = a.area_of().filter(|_| self.looks.open) else { return };
+            if self.areas[d.index()].as_ref().is_some_and(|a| a.here.is_some()) {
+                self.enter(d);
+                let at = self.puts_together(d);
+                self.looks.together = Some((d, at));
+            }
+            return;
+        }
+        if !Dim::all().any(|d| self.scattered(d)) {
             return;
         }
         self.all_whole();
@@ -750,18 +776,37 @@ impl Sim {
             self.reach(None);
         }
         let i = d.index();
-        let Some(at) = self.areas.get(i).and_then(|a| a.as_ref()?.here) else { return f(self) };
-        self.put_aside(|s| s.join_areas(d));
-        self.players.area = 0;
-        if self.apart.is_none() {
-            // (It stays whole until the next tick.)
+        if self.areas.get(i).is_none_or(|a| a.as_ref().is_none_or(|a| a.here.is_none())) {
             return f(self);
         }
-        let all_of_it = |s: &mut Sim, on| s.apart.as_mut().expect("it has an area").all_of_it = on;
-        all_of_it(self, true);
+        if self.apart.is_none() {
+            // (It stays whole until the next tick.)
+            self.put_aside(|s| s.join_areas(d));
+            self.players.area = 0;
+            return f(self);
+        }
+        let at = self.puts_together(d);
         let r = f(self);
+        self.goes_apart_again(d, at);
+        r
+    }
+
+    /// The whole level is with the area that has its turn, which has the server: gives the area.
+    fn puts_together(&mut self, d: Dim) -> usize {
+        let i = d.index();
+        let at = self.areas[i].as_ref().and_then(|a| a.here).expect("it is in areas");
+        self.put_aside(|s| s.join_areas(d));
+        self.players.area = 0;
+        self.what_goes_on(i, at);
+        self.apart.as_mut().expect("it has an area").all_of_it = true;
+        at
+    }
+
+    fn goes_apart_again(&mut self, d: Dim, at: usize) {
+        let i = d.index();
         self.enter(d);
-        all_of_it(self, false);
+        self.what_goes_on(i, at);
+        self.apart.as_mut().expect("it has an area").all_of_it = false;
         self.put_aside(|s| {
             s.deal_out(d);
             if at > 0 && let Some(a) = &mut s.areas[i] {
@@ -773,6 +818,32 @@ impl Sim {
             }
         });
         self.players.area = at as u16;
+    }
+
+    /// The updates under way in area `at` go on in the level that was put together, and back.
+    fn what_goes_on(&mut self, i: usize, at: usize) {
+        use std::mem::swap;
+        // (The first area became the level.)
+        let Some(l) = self.areas[i].as_mut().filter(|_| at > 0).and_then(|a| a.parts[at].as_mut()) else { return };
+        let (a, b) = (&mut self.eng, &mut l.eng);
+        swap(&mut a.upd, &mut b.upd);
+        swap(&mut a.no_wire_signal, &mut b.no_wire_signal);
+        swap(&mut a.pistons.handling_tick, &mut b.pistons.handling_tick);
+    }
+
+    /// Work that plugins hear a lot of. When one of them looks at the level the first time, all of
+    /// it stays together until the end of this, not for that moment only: with thousands of blocks
+    /// that change, putting it together for each would take many seconds.
+    pub(super) fn plugins_may_look<R>(&mut self, f: impl FnOnce(&mut Sim) -> R) -> R {
+        let outer = std::mem::replace(&mut self.looks.open, true);
+        let r = f(self);
+        self.looks.open = outer;
+        if !outer {
+            self.looks.counted = false;
+            if let Some((d, at)) = self.looks.together.take() {
+                self.goes_apart_again(d, at);
+            }
+        }
         r
     }
 
