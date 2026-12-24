@@ -453,3 +453,25 @@ fn more_of_the_same_only_where_it_can_grow() {
     place_at(&mut s, id, "pink_petals", B, 1);
     assert_eq!(kind::value(s.bs(B), "flower_amount"), Some("2"));
 }
+
+/// A block's own answer (`useWithoutItem`) is for the main hand; what the other hand holds is
+/// used on it.
+#[test]
+fn blocks_answer_the_main_hand_alone() {
+    let (mut s, id, _rx) = pond("touch_other_hand");
+    let use_on = |s: &mut Sim, hand: u8, at: P| s.use_item_on(id, hand, at[0], at[1], at[2], 1, [0.5, 1.0, 0.5], false);
+    let near = [2, -60, 2];
+    s.players.get_mut(&id).unwrap().inv.set(inventory::OFFHAND, super::redstone_tests::stack("stone", 5));
+    for (b, says) in [("lever[face=floor]", "powered=true"), ("oak_trapdoor", "open=true"), ("chest", "")] {
+        s.command_setblock([2, -59, 2], "air");
+        s.command_setblock(near, b);
+        use_on(&mut s, 1, near);
+        assert!(says.is_empty() || !block(&s, near).contains(says), "{b}");
+        assert_eq!(s.players[&id].menu.window, 0);
+        assert_eq!(block(&s, [2, -59, 2]), "stone", "{b}: the stone goes there");
+        s.command_setblock([2, -59, 2], "air");
+        use_on(&mut s, 0, near);
+        assert!(says.is_empty() || block(&s, near).contains(says), "{b}");
+    }
+    assert_ne!(s.players[&id].menu.window, 0);
+}

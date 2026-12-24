@@ -66,6 +66,7 @@ class Ear(java_diff.Bot):
                 self.notes.append((*self.at, 'stands', f'{self.ent(i)} {at} {looks if self.turning else ""}'))
         for who, dot in self.dots.items():
             if self.shown.get(who) != dot: self.notes.append((*self.at, 'waypoint', f'{who} {dot}'))
+        self.notes += [(*self.at, 'waypoint', f'{who} gone') for who in self.shown if who not in self.dots]
         self.shown = dict(self.dots)
         if self.book: self.notes.append((*self.at, 'recipe_book_add', f'{len(self.book)} {sum(self.book)}'))
         self.book = []
@@ -93,6 +94,8 @@ class Ear(java_diff.Bot):
             if COME.match(one): continue
             # (What the commands themselves make has any name.)
             one = re.sub(r'(?!00000000-0000-00)[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}', 'a uuid', one)
+            # (Mobs make themselves heard by chance.)
+            if name == 'sound' and re.search(r'\.(ambient|pant|growl|whine) source [56] ', one): continue
             self.notes.append((*self.at, name, one))
         return []
 
@@ -356,12 +359,16 @@ def main(Side=Side, commands=commands, show=str):
                 lines_ = [(x, 'only flint  ') for x in f if x not in a and x not in t] if os.environ.get('DICE') else []
             else:
                 lines_ = [(x, 'only vanilla') for x in a if x not in f] + [(x, 'only flint  ') for x in f if x not in a]
+            # (The parts of an item and what stands in a text come in any order.)
+            same = lambda x: (*x[:2], *(w if len(w) < 12 else ''.join(sorted(re.findall('..', w))) for w in x[2].split(' ')))
+            twice = collections.Counter(same(x) for x, s in lines_ if s.startswith('only v')) & collections.Counter(same(x) for x, s in lines_ if s.startswith('only f'))
+            lines_ = [x for x in lines_ if same(x[0]) not in twice]
             # (Who becomes a spectator is out of others' sight at once on Flint, on vanilla once somebody moves; invisible till then.)
             if line.startswith('gamemode spectator'): lines_ = [x for x in lines_ if not x[0][2].startswith('player') and not x[0][2] == 'player']
             if not lines_: continue
             key = (line.split(' ')[0], tuple(sorted({(x[1], s) for x, s in lines_})))
             seen[key] += 1
-            if seen[key] > 3: continue
+            if seen[key] > int(os.environ.get('MANY', 3)): continue
             print(f'--- batch {n} command {i}: {show(line)[:300]}')
             for x, s in sorted(lines_)[:14]: print(f'  {s} {x[0]} {x[1]} {x[2][:200]}')
         for s in sides.values():

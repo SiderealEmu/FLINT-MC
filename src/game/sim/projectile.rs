@@ -3023,25 +3023,29 @@ impl Sim {
             return false;
         }
         let held = self.tick.saturating_sub(using.start) as i32;
-        match stack.info().name {
+        let before = stack.clone();
+        let shot = match stack.info().name {
             "bow" => self.release_bow(id, slot, stack, held),
             "trident" => self.release_trident(id, slot, stack, held),
             _ => return false,
+        };
+        if shot {
+            self.after_use(id, slot, &before, false);
         }
         true
     }
 
     /// `BowItem.releaseUsing`: power from how long it was drawn, then the arrow.
-    fn release_bow(&mut self, id: i32, slot: usize, bow: ItemStack, held: i32) {
+    fn release_bow(&mut self, id: i32, slot: usize, bow: ItemStack, held: i32) -> bool {
         if self.players.get(&id).is_none_or(|p| p.gamemode != 1 && find_ammo(p, false).is_none()) {
-            return;
+            return false;
         }
         let pow = bow_power(held);
         if pow < 0.1 {
-            return;
+            return false;
         }
         let drawn = self.draw(id, &bow, false);
-        let Some(s) = self.shooter(id) else { return };
+        let Some(s) = self.shooter(id) else { return false };
         self.shoot_drawn(id, slot, &s, drawn, |shot, s, angle| {
             pj::shoot_from_rotation(shot, s, s.pitch, s.yaw + angle, 0.0, pow * 3.0, 1.0);
             if pow == 1.0 {
@@ -3051,6 +3055,7 @@ impl Sim {
         let pitch = 1.0 / (fastrand::f32() * 0.4 + 1.2) + pow * 0.5;
         self.broadcast_near(s.pos, 16.0, Event::Sound { java: "entity.arrow.shoot", bedrock: "bow", pos: s.pos, volume: 1.0, pitch });
         self.award_item_stat(id, crate::game::stats::USED, bow.id, 1);
+        true
     }
 
     /// `ProjectileWeaponItem.draw`: what a bow shoots or a crossbow is loaded with. One
@@ -3139,19 +3144,19 @@ impl Sim {
 
     /// `TridentItem.releaseUsing`: thrown after half a second of aiming (Riptide launches
     /// the player instead; the client moves itself).
-    fn release_trident(&mut self, id: i32, slot: usize, trident: ItemStack, held: i32) {
+    fn release_trident(&mut self, id: i32, slot: usize, trident: ItemStack, held: i32) -> bool {
         if held < 10 {
-            return;
+            return false;
         }
         let riptide = spin_strength(&trident);
         if riptide > 0.0 && (!self.player_in_water_or_rain(id) || self.vehicle_of(id).is_some()) {
-            return;
+            return false;
         }
         if trident.is_damageable() && trident.damage() + 1 >= trident.max_damage() {
-            return;
+            return false;
         }
         let creative = self.players.get(&id).is_some_and(|p| p.gamemode == 1);
-        let Some(s) = self.shooter(id) else { return };
+        let Some(s) = self.shooter(id) else { return false };
         self.award_item_stat(id, crate::game::stats::USED, trident.id, 1);
         let own = enchant_fx::trident_sound(&trident);
         let sound: &'static str = match trident.enchantment("riptide") {
@@ -3186,7 +3191,7 @@ impl Sim {
             let p = self.players.get_mut(&id).unwrap();
             p.inv.set(slot, thrown.clone());
             if riptide < 0.0 {
-                return;
+                return true;
             }
             // The client pushes itself (`TridentItem.getTridentSpinAttackStrength`); the server
             // runs the spin attack.
@@ -3197,7 +3202,7 @@ impl Sim {
             }
             self.start_spin_attack(id, 20, 8.0, thrown);
             play(self, id, s.pos);
-            return;
+            return true;
         }
         // (A data pack may let tridents stack: one flies, the others stay.)
         let mut left = thrown.clone();
@@ -3223,6 +3228,7 @@ impl Sim {
             p.inv.set(slot, left);
         }
         play(self, flying, at);
+        true
     }
 
     // ---------- crossbows ----------
@@ -3340,7 +3346,12 @@ impl Sim {
     pub(super) fn start_group_cooldown(&mut self, id: i32, group: std::borrow::Cow<'static, str>, ticks: i32) {
         self.item_cooldowns.retain(|_, &mut until| until > self.tick);
         self.item_cooldowns.insert((id, group.clone()), self.tick + ticks as u64);
-        if let Some(p) = self.players.get(&id) {
+        let until = self.tick + ticks as u64;
+        if let Some(p) = self.players.get_mut(&id) {
+            if p.snap.edition == Edition::Java {
+                p.resting.retain(|(g, _)| *g != group);
+                p.resting.push((group.clone(), until));
+            }
             p.send(Event::Cooldown { group, ticks });
         }
     }

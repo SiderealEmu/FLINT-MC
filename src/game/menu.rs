@@ -905,7 +905,7 @@ impl View<'_> {
     pub fn may_place(&self, i: usize, s: &ItemStack) -> bool {
         match self.rule(i) {
             Rule::Any => true,
-            Rule::Armor(k) => s.info().equip_slot == k,
+            Rule::Armor(k) => crate::game::mob::pickup::fits_player(s, k),
             Rule::Worn { mob, slot } => crate::game::mob::pickup::worn_by(mob, s, slot as usize),
             Rule::CraftResult => false,
             Rule::NoShulker => fits_in_shulker(s),
@@ -1307,7 +1307,9 @@ impl View<'_> {
     fn plain_routes(&self, i: usize, stack: &ItemStack) -> Vec<(usize, usize, bool)> {
         match self.menu.kind {
             MenuKind::Inventory => {
-                let eq = stack.info().equip_slot;
+                // (Where it is made to go, though not everything may be worn by players: then it
+                // stays where it is.)
+                let eq = crate::game::mob::decor::stand::made_for(stack).map_or(slot::NONE, |s| s as u8 + 1);
                 let armor_pos = match eq {
                     slot::HEAD => Some(5),
                     slot::CHEST => Some(6),

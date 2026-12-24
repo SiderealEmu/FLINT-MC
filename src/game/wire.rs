@@ -31,6 +31,8 @@ enum W {
     Id,
     /// Any value, as network NBT.
     Nbt,
+    /// A compound that is saved as text (`TagParser.LENIENT_CODEC`), as network NBT.
+    NbtText,
     /// One of these names, as its number.
     Enum(&'static [&'static str]),
     /// The same with numbers of their own.
@@ -71,8 +73,8 @@ enum W {
     Text,
     /// What no other layout says: how it is written, and how it is read.
     By(fn(&Tag, &mut Vec<u8>, To) -> Option<()>, fn(&mut Reader, To) -> DResult<Tag>),
-    /// `Map<DataComponentPredicate.Type, …>`: only an empty one.
-    NoPredicates,
+    /// `DataComponentPredicate.STREAM_CODEC`: a test's kind and what it says, or a component that has to be there.
+    Predicates,
 }
 
 /// A field of a record: its name, layout, and what a save without it means.
@@ -112,7 +114,7 @@ const EFFECTS: W = List(&Typed(&[
 ]));
 const SWING: W = Rec(&[("type", Enum(&["none", "whack", "stab"]), D::Name("whack")), ("duration", Var, D::Int(6))]);
 const SPEEDS: W = Rec(&[("max_duration_ticks", Var, Must), ("min_speed", Float, D::Float(0.0)), ("min_relative_speed", Float, D::Float(0.0))]);
-const BLOCKS: W = OneOrMore(&Rec(&[("blocks", Set("block"), May), ("state", States, May), ("nbt", Nbt, May), ("components", Exact, Empty), ("predicates", NoPredicates, Empty)]));
+const BLOCKS: W = OneOrMore(&Rec(&[("blocks", Set("block"), May), ("state", States, May), ("nbt", NbtText, May), ("components", Exact, Empty), ("predicates", Predicates, Empty)]));
 
 fn floats(l: &[(&str, f32)]) -> Tag {
     let mut c = Compound::new();
@@ -138,6 +140,7 @@ fn in_full(reg: &str) -> Option<&'static W> {
     Some(match reg {
         "trim_material" => &Rec(&[("palette_id", Id, Must), ("description", Text, Must)]),
         "trim_pattern" => &Rec(&[("asset_id", Id, Must), ("description", Text, Must), ("decal", Bool, D::Bool(false))]),
+        "banner_pattern" => &Rec(&[("asset_id", Id, Must), ("translation_key", Str, Must)]),
         "instrument" => &Rec(&[("sound_event", Sound, Must), ("use_duration", Float, Must), ("range", Float, Must), ("durability_damage", Var, D::Int(0)), ("description", Text, Must)]),
         _ => return None,
     })
@@ -253,6 +256,7 @@ fn layout(name: &str) -> Option<&'static W> {
         "trim" => &Rec(&[("material", Holder("trim_material"), Must), ("pattern", Holder("trim_pattern"), Must)]),
         "instrument" => &Holder("instrument"),
         "provides_banner_patterns" => &Set("banner_pattern"),
+        "banner_patterns" => &List(&Rec(&[("pattern", Holder("banner_pattern"), Must), ("color", DYE, Must)])),
         "provides_pottery_pattern" => &Reg("decorated_pot_pattern"),
         "lodestone_tracker" => &Rec(&[("target", Rec(&[("dimension", Id, Must), ("pos", Pos, Must)]), May), ("tracked", Bool, D::Bool(true))]),
         "firework_explosion" => &EXPLOSION,
@@ -365,6 +369,7 @@ fn number_now(reg: &str, name: &str) -> Option<i32> {
         "mob_effect" => items::MOB_EFFECTS.iter().position(|&e| e == n)?,
         "attribute" => super::attribute::NAMES.iter().position(|&e| e == n)?,
         "villager_type" => super::mob::kinds::villager::TYPES.iter().position(|&e| e == n)?,
+        "data_component_predicate_type" => super::codec::COMPONENT_TESTS.iter().position(|&e| e == n)?,
         _ => data::java_registry(reg).iter().position(|&e| strip(e) == n)?,
     };
     Some(at as i32)
@@ -396,6 +401,7 @@ fn entry(reg: &str, n: i32, to: To) -> DResult<Tag> {
         "mob_effect" => items::MOB_EFFECTS.get(i).copied(),
         "attribute" => super::attribute::NAMES.get(i).copied(),
         "villager_type" => super::mob::kinds::villager::TYPES.get(i).copied(),
+        "data_component_predicate_type" => super::codec::COMPONENT_TESTS.get(i).copied(),
         _ => data::java_registry(reg).get(i).copied(),
     };
     Ok(Tag::String(full(name.ok_or(DecodeError("bad registry entry"))?)))
@@ -449,6 +455,10 @@ fn write(w: &W, v: &Tag, b: &mut Vec<u8>, to: To) -> Option<()> {
         Str => b.str(v.as_str()?),
         Id => b.str(&full(v.as_str()?)),
         Nbt => crate::nbt::write_network(v, b),
+        NbtText => match v {
+            Tag::String(s) => crate::nbt::write_network(&crate::command::snbt::parse_str(s).ok().filter(|t| t.as_compound().is_some())?, b),
+            _ => crate::nbt::write_network(v, b),
+        },
         Text => match to {
             Some(t) => older::text::put(t, v, b),
             None => crate::nbt::write_network(v, b),
@@ -624,11 +634,19 @@ fn write(w: &W, v: &Tag, b: &mut Vec<u8>, to: To) -> Option<()> {
                 super::item::encode_component(strip(k), v, b).then_some(())?;
             }
         }
-        NoPredicates => {
-            if !is_empty(v) {
+        Predicates => {
+            // (Older games know other kinds of tests.)
+            if to.is_some() && !is_empty(v) {
                 return None;
             }
-            b.var(0);
+            let c = v.as_compound().map_or(&[][..], |c| &c.0);
+            b.var(c.len() as i32);
+            for (k, v) in c {
+                let test = number_now("data_component_predicate_type", k);
+                b.bool(test.is_some());
+                b.var(test.or_else(|| super::item::component_id(strip(k)).map(i32::from))?);
+                crate::nbt::write_network(v, b);
+            }
         }
     }
     Some(())
@@ -652,7 +670,7 @@ impl D {
             D::Int(v) => Tag::Int(*v),
             D::Float(v) => Tag::Float(*v),
             D::Name(v) => Tag::String(v.to_string()),
-            Empty if matches!(w, Exact | NoPredicates) => Tag::Compound(Compound::new()),
+            Empty if matches!(w, Exact | Predicates) => Tag::Compound(Compound::new()),
             Empty => Tag::List(0, Vec::new()),
             D::Tag(f) => f(),
         })
@@ -711,6 +729,7 @@ fn read(w: &W, r: &mut Reader, depth: u8, to: To) -> DResult<Tag> {
         Double => Tag::Double(r.f64_be()?),
         Str | Id => Tag::String(r.str(32767)?.to_string()),
         Nbt => super::item::read_nbt(r)?,
+        NbtText => Tag::String(crate::command::snbt::to_snbt(&super::item::read_nbt(r)?)),
         Text => match to {
             Some(t) => older::text::take(t, r)?,
             None => super::item::read_nbt(r)?,
@@ -836,10 +855,20 @@ fn read(w: &W, r: &mut Reader, depth: u8, to: To) -> DResult<Tag> {
             }
             Tag::Compound(c)
         }
-        NoPredicates => match r.var()? {
-            0 => Tag::Compound(Compound::new()),
-            _ => return Err(DecodeError("component predicates")),
-        },
+        Predicates => {
+            let mut c = Compound::new();
+            let n = r.var()?;
+            if !(0..=64).contains(&n) || to.is_some() && n > 0 {
+                return Err(DecodeError("component predicates"));
+            }
+            for _ in 0..n {
+                let test = r.bool()?;
+                let i = r.var()?;
+                let k = if test { entry("data_component_predicate_type", i, None)?.as_str().map(String::from) } else { super::item::component_name(i).map(full) };
+                c.insert(k.ok_or(DecodeError("bad component type"))?, super::item::read_nbt(r)?);
+            }
+            Tag::Compound(c)
+        }
     })
 }
 
@@ -1010,6 +1039,9 @@ mod tests {
         ("block_state", r##"{half:"top"}"##, "010468616c6603746f70"),
         ("firework_explosion", r##"{shape:"burst",colors:[I;1,2],fade_colors:[I;3],has_trail:1b,has_twinkle:1b}"##, "0402000000010000000201000000030101"),
         ("repairable", r##"{items:"minecraft:stone"}"##, "0201"),
+        ("can_place_on", r##"{blocks:["minecraft:stone","minecraft:dirt"],nbt:"{a:1}"}"##, "010103010900010a0300016100000001000000"),
+        ("can_break", r##"{predicates:{"minecraft:damage":{damage:3}}}"##, "01000000000101000a03000664616d6167650000000300"),
+        ("banner_patterns", r##"[{pattern:{asset_id:"a:b",translation_key:"k"},color:"red"},{pattern:"minecraft:skull",color:"blue"}]"##, "020003613a62016b0e190b"),
         ("mob_visibility", r##"{targeting_entity_types:"minecraft:zombie",visibility:0.5f}"##, "029c013f000000"),
     ];
 

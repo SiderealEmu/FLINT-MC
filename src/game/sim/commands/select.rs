@@ -157,11 +157,33 @@ impl Sim {
     /// vanilla's insertion-ordered entity lookup). `every_dim`: players of every dimension,
     /// not just the active one (selectors without a position, like vanilla's).
     pub(in crate::game::sim) fn all_ents(&self, every_dim: bool) -> Vec<Ent> {
+        self.all_ids(every_dim).into_iter().filter_map(|id| self.ent(id)).collect()
+    }
+
+    /// The ids of the same.
+    pub(in crate::game::sim) fn all_ids(&self, every_dim: bool) -> Vec<i32> {
         let mut ids: Vec<((i32, u32), i32)> = if every_dim { self.players.all().map(|p| (p.online_place(), p.snap.id)).collect() } else { self.players.values().map(|p| (p.level_place(), p.snap.id)).collect() };
         ids.extend(self.entities.keys().map(|&id| ((id, 0), id)));
         ids.extend(self.mobs.list.iter().filter(|(_, m)| !m.removed).map(|(&id, _)| ((id, 0), id)));
         ids.sort_unstable();
-        ids.into_iter().filter_map(|(_, id)| self.ent(id)).collect()
+        ids.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Those of the active level that stand no farther than `radius` from a place, in the same
+    /// order, without a look at all the others.
+    pub(in crate::game::sim) fn ids_near(&self, at: [f64; 3], radius: f64) -> Vec<i32> {
+        let near = |p: [f64; 3]| (0..3).map(|i| (p[i] - at[i]).powi(2)).sum::<f64>() <= radius * radius;
+        // The lists are searched by the boxes. That of a painting is a little beside its place.
+        let r = radius.abs() + 2.0;
+        let area = Aabb { min: at.map(|c| c - r), max: at.map(|c| c + r) };
+        let mut ids: Vec<((i32, u32), i32)> = self.players.values().filter(|p| near(p.feet())).map(|p| (p.level_place(), p.snap.id)).collect();
+        self.entities.each_near(&area, |e| near(e.pos), |e| ids.push(((e.listed.id, 0), e.listed.id)));
+        self.mobs.list.each_near(&area, |m| near(m.pos), |m| ids.push(((m.id, 0), m.id)));
+        ids.sort_unstable();
+        let ids: Vec<i32> = ids.into_iter().map(|(_, id)| id).collect();
+        #[cfg(test)]
+        assert_eq!(ids, self.all_ents(false).iter().filter(|e| near(e.pos)).map(|e| e.id).collect::<Vec<_>>(), "a search by place found others than a look at everything");
+        ids
     }
 
     pub(in crate::game::sim) fn is_player(&self, id: i32) -> bool {

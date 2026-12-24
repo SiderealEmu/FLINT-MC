@@ -159,6 +159,21 @@ fn who_looks_at_the_death_screen_still_gets_effects() {
     assert!(s.players[&id].dead && s.players[&id].health <= 0.0, "it does not help");
 }
 
+/// Who dies while eating lets go of what they ate, for everybody to see.
+#[test]
+fn the_dead_stop_eating() {
+    let mut s = sim("the_dead_stop_eating");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    survival(&mut s, id);
+    s.players.get_mut(&id).unwrap().inv.set(0, ItemStack::new(crate::data::items::item_id("golden_apple").unwrap(), 1));
+    s.use_item(id, 0);
+    assert!(s.players[&id].using.is_some());
+    while rx.try_recv().is_ok() {}
+    s.hurt(id, 1000.0, DamageKind::Kill, None, 0.0);
+    assert!(s.players[&id].using.is_none());
+    assert!(drain(&mut rx).iter().any(|e| matches!(**e, Event::Using { hand: None, .. })));
+}
+
 /// Hunger goes on for a body that lies there, and its client hears of it; what runs out as the
 /// body goes is not told.
 #[test]

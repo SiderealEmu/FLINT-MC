@@ -479,6 +479,10 @@ impl Sim {
                 continue;
             }
             self.in_ent_level(id, |s| s.combat_tick(id));
+            // (`ServerPlayer.tick`: what is earned behind the death screen shows after it.)
+            if self.players.get(&id).is_some_and(|p| p.body_gone()) {
+                continue;
+            }
             self.adv_player_tick(id);
             self.adv_flush(id, true);
         }

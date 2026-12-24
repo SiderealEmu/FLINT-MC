@@ -173,6 +173,8 @@ pub struct Player {
     /// A block the client said it finished before the server agreed: it breaks when its
     /// progress reaches 1, whatever is dug by then (`hasDelayedDestroy`).
     pub late_dig: Option<Dig>,
+    /// Items whose rest a Java client has yet to be told the end of, and the tick of it.
+    pub resting: Vec<(std::borrow::Cow<'static, str>, u64)>,
     pub using: Option<Using>,
     /// Ticks since the last attack or held-item change (attack cooldown).
     pub attack_ticker: u32,
@@ -657,6 +659,7 @@ impl Player {
             dig: None,
             dug: Default::default(),
             late_dig: None,
+            resting: Vec::new(),
             using: None,
             attack_ticker: 0,
             swinging: None,
@@ -747,6 +750,7 @@ impl Player {
     /// goes on in a creative one from there is still up in the air for the server (vanilla's
     /// `updatePlayerAbilities`; the client does not fly).
     pub fn lands_in_a_new_body(&mut self, default: u8) {
+        self.resting.clear();
         let java = self.snap.edition == Edition::Java;
         let flies = self.gamemode == 3 || java && self.gamemode == 1 && default == 3;
         if self.flying && !flies && !java {
@@ -1086,7 +1090,8 @@ impl Player {
     /// plugins' recipes.
     pub fn inventory_news(&mut self) -> u64 {
         let screen = if self.menu.kind == super::menu::MenuKind::Inventory { 0 } else { self.menu.window };
-        let shown = screen == 0 || self.menu.slots.last().is_some_and(|s| matches!(s.at, super::menu::At::Inv(_)));
+        // (Mostly at the end; a crafter has its result behind them.)
+        let shown = screen == 0 || self.menu.slots.iter().rev().any(|s| matches!(s.at, super::menu::At::Inv(_)));
         let news = self.inv.take_changed(screen, shown);
         let changed: Vec<u16> = (0..41).filter(|&i| news & (1u64 << i) != 0 && !self.inv.slots[i].is_empty()).map(|i| self.inv.slots[i].id).collect();
         if !changed.is_empty() {

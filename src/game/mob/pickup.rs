@@ -53,7 +53,19 @@ pub fn slot_for_item(m: &Mob, item: &ItemStack) -> usize {
 }
 
 /// `Equippable.canBeEquippedBy`: saddles and body armour name the mobs that can wear them.
+/// (What a stack itself says about it counts before what its item does.)
 fn allowed(mob: u16, item: &ItemStack, s: usize) -> bool {
+    if let Ok(own) = item.own_equippable() {
+        let is = |t: &str| match t.strip_prefix('#') {
+            Some(tag) => entity_in(mob, tag.strip_prefix("minecraft:").unwrap_or(tag)),
+            None => t.strip_prefix("minecraft:").unwrap_or(t) == crate::game::mob::types::get(mob).name,
+        };
+        return match own.get("allowed_entities") {
+            Some(Tag::String(t)) => is(t),
+            Some(Tag::List(_, l)) => l.iter().any(|t| matches!(t, Tag::String(t) if is(t))),
+            _ => true,
+        };
+    }
     let name = item.info().name;
     let tagged = |t| entity_in(mob, t);
     match s {
@@ -71,6 +83,11 @@ fn allowed(mob: u16, item: &ItemStack, s: usize) -> bool {
 /// (`Equippable.canBeEquippedBy` for the slot the item is made for).
 pub fn worn_by(mob: u16, item: &ItemStack, s: usize) -> bool {
     stand::made_for(item) == Some(s) && allowed(mob, item, s)
+}
+
+/// Whether a player may wear it in this slot (as `items::slot` numbers).
+pub fn fits_player(item: &ItemStack, kind: u8) -> bool {
+    worn_by(ty::PLAYER, item, kind as usize - 1)
 }
 
 /// `LivingEntity.isEquippableInSlot`.

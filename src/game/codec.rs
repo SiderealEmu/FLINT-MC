@@ -359,22 +359,23 @@ const DIALOG_ACTIONS: [&str; 9] = [
     "show_dialog",
     "suggest_command",
 ];
-const COMPONENT_TESTS: [&str; 15] = [
-    "attribute_modifiers",
-    "bundle_contents",
-    "container",
-    "custom_data",
+/// The registry of tests for components, by number.
+pub(super) const COMPONENT_TESTS: [&str; 15] = [
     "damage",
     "enchantments",
+    "stored_enchantments",
+    "potion_contents",
+    "custom_data",
+    "container",
+    "bundle_contents",
     "firework_explosion",
     "fireworks",
-    "jukebox_playable",
-    "potion_contents",
-    "stored_enchantments",
-    "trim",
-    "villager/variant",
     "writable_book_content",
     "written_book_content",
+    "attribute_modifiers",
+    "trim",
+    "jukebox_playable",
+    "villager/variant",
 ];
 const DISPENSE_KINDS: [&str; 24] = [
     "brush_armadillo",

@@ -378,8 +378,8 @@ impl Sim {
         let was = std::mem::replace(&mut p.emit.using, using);
         // What was used up is not heard any more (`ItemStack.causeUseVibration` of nothing).
         let left = std::mem::take(&mut p.emit.put_away) || was.is_some_and(|w| p.inv.slots[w.slot].id == w.item && !p.inv.slots[w.slot].is_empty());
-        let made_to_wear = super::equip::WORN.map(|s| stand::made_for(&p.inv.slots[s]).is_some());
-        let armor = super::equip::WORN.map(|s| p.inv.slots[s].id);
+        let made_to_wear = super::equip::WORN.map(|s| stand::made_for(p.inv.at(s)).is_some());
+        let armor = super::equip::WORN.map(|s| p.inv.at(s).id);
         let before = p.emit.armor.replace(armor);
         let glide = p.fall_flying && p.fall_fly_ticks > 0 && p.fall_fly_ticks % 10 == 0;
         if p.laid_to_rest() || !p.stirs_blocks() {

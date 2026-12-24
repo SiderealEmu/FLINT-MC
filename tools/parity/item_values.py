@@ -45,7 +45,7 @@ CONSUME = ["{type:apply_effects,effects:[%s],probability:0.5f}" % EFFECTS[1], "{
 MATCH = ["{items:stone}", "{items:[stone,dirt],count:3}", "{items:'#planks',count:{min:1,max:4}}", "{count:{min:2,max:2}}", "{components:{damage:3,rarity:epic}}",
          "{predicates:{damage:{durability:{min:1}},food:{}}}", "{predicates:{enchantments:[{enchantments:sharpness,levels:{min:2}}]}}", "{}"]
 BLOCKS = ["{blocks:stone}", "{blocks:'#logs',state:{axis:x}}", "{blocks:[stone,dirt],nbt:{a:1}}", "{state:{age:{min:'1',max:'3'}},nbt:'{b:2}'}", "{}",
-          "[{blocks:stone},{blocks:dirt}]", "[{blocks:stone}]"]
+          "[{blocks:stone},{blocks:dirt}]", "[{blocks:stone}]", "{predicates:{damage:{damage:3}}}", "{blocks:chest,predicates:{lore:{}},components:{rarity:epic}}"]
 EXPLOSIONS = ["{shape:star}", "{shape:burst,colors:[I;1,2],fade_colors:[3,4],has_trail:1b,has_twinkle:true}", "{shape:small_ball,colors:[],has_trail:0b}"]
 DYES = ["red", "light_blue", "'black'"]
 DATA = ["{}", "{a:1,b:[1,2]}", "'{a:1}'", "{x:{y:'z'}}"]

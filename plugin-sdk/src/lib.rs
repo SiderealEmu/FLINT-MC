@@ -866,7 +866,7 @@ pub trait Plugin: 'static {
         Outcome::Unhandled
     }
     /// Chunks this plugin asked for with [`server::hold_chunks`] are all there (the same list
-    /// comes back): now blocks can be read and changed in them.
+    /// comes back), with the creatures in them: now blocks can be read and changed there.
     fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) -> Outcome {
         Outcome::Unhandled
     }
