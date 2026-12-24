@@ -288,13 +288,11 @@ pub(in crate::game::sim) struct Advancements {
     generation: u64,
     /// Every criterion's conditions, by trigger (triggers.rs).
     pub trig: Arc<Triggers>,
-    /// Triggers that fire at the end of the tick.
-    pub later: Vec<triggers::Later>,
 }
 
 impl Advancements {
     pub fn new() -> Self {
-        Advancements { tree: Arc::new(Tree::default()), players: HashMap::new(), generation: u64::MAX, trig: Arc::new(Triggers::default()), later: Vec::new() }
+        Advancements { tree: Arc::new(Tree::default()), players: HashMap::new(), generation: u64::MAX, trig: Arc::new(Triggers::default()) }
     }
 
     pub fn has_player(&self, id: i32) -> bool {

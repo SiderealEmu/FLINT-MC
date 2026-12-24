@@ -123,8 +123,8 @@ explains each one.
 These come after vanilla parity, in roughly this order:
 
 - **Multi-core ticking.** The world runs on every CPU core, with exactly the same results as
-  vanilla. This one is already being built: mobs, redstone, water and lava use every core today
-  ([the design](docs/multicore-ticking.md)).
+  vanilla. This one is already being built: mobs, redstone, water and lava use every core today, and the overworld,
+  the Nether and the End tick side by side ([the design](docs/multicore-ticking.md)).
 - **Elastic scaling.** One world shared across several machines, where everyone still sees
   everyone. It's optional: Flint will run just as well on one small machine.
 - **Instant backups and rollbacks.** Quick snapshots, and undoing one player's or one area's

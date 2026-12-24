@@ -177,7 +177,7 @@ impl Sim {
         self.levels[d.index()] = None;
         self.players.sleep[d.index()] = Default::default();
         let dir = self.worlds.overworld.dir.clone();
-        self.cmd.forced.renew(&dir, d);
+        self.forced.renew(&dir, d);
         self.cmd.borders.renew(&dir, d);
         self.border_moved(d);
         let here = |at: &(Dim, [i32; 3])| at.0 != d;
@@ -283,7 +283,7 @@ impl Sim {
                 return Err(format!("chunk {x} {z} is outside the world"));
             }
         }
-        let by_dim = &self.cmd.forced.by_dim;
+        let by_dim = &self.forced.by_dim;
         let new = list.iter().collect::<BTreeSet<_>>().into_iter().filter(|(d, x, z)| !by_dim[d.index()].holds(plugin, (*x, *z))).count();
         let held: usize = by_dim.iter().map(|f| f.held_by(plugin)).sum();
         if held + new > HELD {
@@ -300,7 +300,7 @@ impl Sim {
         let mut by_dim: BTreeMap<Dim, Vec<(i32, i32)>> = BTreeMap::new();
         list.iter().for_each(|&(d, x, z)| by_dim.entry(d).or_default().push((x, z)));
         for (d, chunks) in by_dim {
-            self.cmd.forced.by_dim[d.index()].hold(plugin, &chunks, on);
+            self.forced.by_dim[d.index()].hold(plugin, &chunks, on);
         }
     }
 
@@ -376,7 +376,7 @@ impl Sim {
     /// The plugins stop: nothing is kept loaded for them any more.
     pub(super) fn plugin_chunks_clear(&mut self) {
         self.plugins.awaited.clear();
-        self.cmd.forced.by_dim.iter_mut().for_each(|f| f.let_go());
+        self.forced.by_dim.iter_mut().for_each(|f| f.let_go());
     }
 
     /// Whether the game has something to do for plugins' worlds though nobody is online.

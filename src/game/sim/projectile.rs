@@ -571,7 +571,7 @@ impl Sim {
         }
         self.mobs.list.insert(id, m);
         // Advancements that test the projectile wait until it is back in the list.
-        if !self.cmd.adv.later.is_empty() {
+        if !self.adv_later.is_empty() {
             self.adv_fire_later();
         }
     }
@@ -663,7 +663,7 @@ impl Sim {
 
     /// Who has this UUID, among the mobs here and all players online.
     fn owner_by_uuid(&self, uuid: Uuid) -> Option<i32> {
-        self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id).or_else(|| self.mobs.list.by_uuid(uuid))
+        self.players.within_reach().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id).or_else(|| self.mobs.list.by_uuid(uuid))
     }
 
     /// An entity's box, if it is one projectiles can hit (`canBeHitByProjectile`).

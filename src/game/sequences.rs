@@ -21,6 +21,13 @@ pub struct Sequences {
     world_seed: i64,
     state: Mutex<State>,
     dirty: AtomicBool,
+    gate: Option<Gate>,
+}
+
+/// While levels tick side by side (`sim/apart.rs`), each has to wait for its turn before it draws.
+struct Gate {
+    wait: Box<dyn Fn() + Send + Sync>,
+    real: Arc<Sequences>,
 }
 
 struct State {
@@ -49,7 +56,12 @@ fn full_name(id: &str) -> String {
 
 impl Sequences {
     pub fn new(world_seed: i64) -> Sequences {
-        Sequences { world_seed, state: Mutex::new(State { how: How::default(), list: BTreeMap::new() }), dirty: AtomicBool::new(false) }
+        Sequences { world_seed, state: Mutex::new(State { how: How::default(), list: BTreeMap::new() }), dirty: AtomicBool::new(false), gate: None }
+    }
+
+    /// The same ones, but `wait` is called before anything is drawn.
+    pub fn behind(self: &Arc<Self>, wait: impl Fn() + Send + Sync + 'static) -> Sequences {
+        Sequences { gate: Some(Gate { wait: Box::new(wait), real: self.clone() }), ..Sequences::new(self.world_seed) }
     }
 
     pub fn load(dir: &Path, world_seed: i64) -> Sequences {
@@ -110,6 +122,10 @@ impl Sequences {
 
     /// The sequence of that name, begun if nothing has drawn from it yet.
     pub fn get(&self, id: &str) -> Sequence {
+        if let Some(g) = &self.gate {
+            (g.wait)();
+            return g.real.get(id);
+        }
         let id = full_name(id);
         self.dirty.store(true, Ordering::Relaxed);
         let mut st = self.state.lock();

@@ -138,7 +138,7 @@ pub(in crate::game::sim) struct Waypoints {
 }
 
 #[derive(Default)]
-struct LevelWaypoints {
+pub(in crate::game::sim) struct LevelWaypoints {
     /// The transmitters, each in a slot of its own while it transmits.
     slots: Vec<Option<Slot>>,
     slot_of: FxHashMap<i32, usize>,
@@ -263,6 +263,20 @@ fn azimuth(src: [f64; 3], rx: [f64; 3]) -> f32 {
     let (dx, dz) = (rx[0] - src[0], rx[2] - src[2]);
     // `Vec3.rotateClockwise90`: (x, y, z) -> (-z, y, x).
     crate::game::mob::atan2(dx, -dz) as f32
+}
+
+impl Waypoints {
+    pub fn by_hand(&self) -> &[i32] {
+        &self.by_hand
+    }
+    /// A level ticks on its own for now (apart.rs)...
+    pub fn take_level(&mut self, d: Dim) -> LevelWaypoints {
+        self.levels.remove(&d).unwrap_or_default()
+    }
+    /// ...and is back.
+    pub fn put_level(&mut self, d: Dim, l: LevelWaypoints) {
+        self.levels.insert(d, l);
+    }
 }
 
 impl LevelWaypoints {
@@ -573,7 +587,7 @@ impl Sim {
                 continue;
             }
             let range = m.attrs.get(mob_attr::WAYPOINT_TRANSMIT_RANGE);
-            if range > 0.0 || self.cmd.waypoints.by_hand.contains(&id) {
+            if range > 0.0 || self.knows().map_or_else(|| self.cmd.waypoints.by_hand(), |s| &s.by_hand).contains(&id) {
                 let icon = m.locator_icon.as_deref().map(Icon::from_nbt).unwrap_or_default();
                 tx.push(Tx { id, uuid: m.uuid, pos: m.pos, spectator: false, range, icon: self.waypoint_icon(id, &icon), walks: false });
             }
@@ -584,7 +598,7 @@ impl Sim {
     /// `Icon.cloneAndAssignStyle`: the entity's own colour, else its team's.
     fn waypoint_icon(&self, id: i32, icon: &Icon) -> IconNow {
         let color = icon.color.or_else(|| {
-            if self.cmd.scores.teams.is_empty() {
+            if self.no_teams() {
                 return None;
             }
             let holder = self.score_name(id);
@@ -632,17 +646,37 @@ impl Sim {
         let mut out = Outbox::default();
         if !self.rules.bool("locator_bar") {
             // `breakAllConnections`, in every level.
-            for st in std::mem::take(&mut self.cmd.waypoints.levels).values_mut() {
+            let mut all = if self.knows().is_some() { HashMap::from([(self.dim(), std::mem::take(&mut self.waypoints_here))]) } else { std::mem::take(&mut self.cmd.waypoints.levels) };
+            for st in all.values_mut() {
                 st.retain(&mut out, |_| false, |_| true);
             }
         } else {
-            self.waypoint_leave_levels(&mut out);
+            let apart = self.knows().is_some();
+            if !apart {
+                self.waypoint_leave_levels(&mut out);
+            }
             let (txs, rxs) = self.waypoint_sides();
             let here = self.dim();
-            let mut level = self.cmd.waypoints.levels.remove(&here).unwrap_or_default();
+            let mut level = if apart { std::mem::take(&mut self.waypoints_here) } else { self.cmd.waypoints.take_level(here) };
             level.update(&txs, &rxs, self.bodies(), &mut out);
-            self.cmd.waypoints.levels.insert(here, level);
+            if apart { self.waypoints_here = level } else { self.cmd.waypoints.put_level(here, level) }
         }
+        self.send_waypoints(out);
+    }
+
+    /// Before levels tick side by side: whoever has left a level lets go of its connections.
+    pub(in crate::game::sim) fn waypoints_before_levels(&mut self) {
+        if self.rules.bool("locator_bar") {
+            let mut out = Outbox::default();
+            let players = &self.players;
+            for (&d, st) in self.cmd.waypoints.levels.iter_mut() {
+                st.retain(&mut out, |r| players.get(&r).is_some_and(|p| p.snap.dim == d), |t| !players.get(&t).is_some_and(|p| p.snap.dim != d));
+            }
+            self.send_waypoints(out);
+        }
+    }
+
+    fn send_waypoints(&self, out: Outbox) {
         if out.picks.is_empty() {
             return;
         }

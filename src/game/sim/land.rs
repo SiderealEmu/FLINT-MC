@@ -259,6 +259,7 @@ impl Sim {
         if self.land.all_wait() {
             return true;
         }
+        self.reach(None);
         let from = self.dim();
         match (kind, from) {
             (PortalKind::Nether, _) => {

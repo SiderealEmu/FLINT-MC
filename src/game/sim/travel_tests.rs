@@ -79,7 +79,7 @@ fn a_cow_walks_into_an_end_portal() {
     assert!(m.portal.cooldown >= 299, "{}", m.portal.cooldown);
     // The chunks there keep going without anybody around, and its score stayed.
     t.enter(Dim::End);
-    assert!(t.level_ticks(Dim::End) && t.cmd.forced.entities_tick((6, 0)) && !t.cmd.forced.entities_tick((8, 0)));
+    assert!(t.level_ticks(Dim::End) && t.forced.entities_tick((6, 0)) && !t.forced.entities_tick((8, 0)));
     assert!(cmd(&mut t, "execute in the_end run scoreboard players get @e[tag=moo,limit=1] n").contains("has 5"));
     // 15 seconds: then nothing is left to do there.
     run(&mut t, 302);
@@ -246,7 +246,7 @@ fn tp_takes_entities_to_other_dimensions() {
     assert_eq!((m.uuid, m.pos, m.yaw, m.pitch, m.vel, m.on_ground), (uuid, [100.5, 60.0, 0.5], 45.0, 10.0, [0.0, 0.0, 0.1], false));
     // No ticket for a command.
     t.enter(Dim::End);
-    assert!(!t.cmd.forced.entities_tick((6, 0)));
+    assert!(!t.forced.entities_tick((6, 0)));
     // Back to an entity: it faces as that does.
     cmd(&mut t, "summon cow 1.5 -60 1.5 {Tags:[\"c\"],NoAI:1b,Rotation:[90f,0f]}");
     assert_eq!(cmd(&mut t, "tp @e[tag=p] @e[tag=c,limit=1]"), "Teleported Bob to Cow");
@@ -352,11 +352,11 @@ fn pearls_keep_their_chunks_and_leave_with_their_player() {
     pearl(&mut t, a, [1000.5, 250.0, 0.5], [0.0, 0.5, 0.0]);
     run(&mut t, 1);
     t.enter(Dim::End);
-    assert!(!t.cmd.forced.entities_tick((62, 0)), "it has not ticked: nothing kept the End going");
+    assert!(!t.forced.entities_tick((62, 0)), "it has not ticked: nothing kept the End going");
     t.place_ticket(super::commands::Ticket::EnderPearl, [1000, 0, 0]);
     run(&mut t, 60);
     t.enter(Dim::End);
-    assert!(t.cmd.forced.entities_tick((62, 0)), "it renews its own ticket");
+    assert!(t.forced.entities_tick((62, 0)), "it renews its own ticket");
     let here = found(&mut t, "ender_pearl");
     let (uuid, at) = (mob(&mut t, here[0]).uuid, mob(&mut t, here[0]).pos);
     t.leave_pearls_on_quit(a);
@@ -380,7 +380,7 @@ fn portal_tickets_are_saved() {
     t.place_ticket(super::commands::Ticket::Portal, [40, 70, 8]);
     t.place_ticket(super::commands::Ticket::EnderPearl, [400, 70, 8]);
     run(&mut t, 11);
-    t.cmd.forced.save();
+    t.forced.save();
     let dir = t.dir.clone();
     let mut f = super::commands::ForcedLevels::load(&dir);
     f.active = Dim::Nether.index();

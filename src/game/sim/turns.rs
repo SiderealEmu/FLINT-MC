@@ -161,7 +161,7 @@ impl Sim {
                 // Only those.
                 let Some(id) = self.mobs.list.range((Bound::Excluded(last), Bound::Unbounded)).find(|m| pj::sim_ticked(m.1.ty)).map(|m| *m.0) else { break };
                 last = id;
-                if id <= newest && t.awake.at(&self.cmd.forced, &t.region, self.mobs.list[&id].pos) {
+                if id <= newest && t.awake.at(&self.forced, &t.region, self.mobs.list[&id].pos) {
                     self.turn_of(id, &mut t);
                 }
                 continue;
@@ -218,7 +218,7 @@ impl Sim {
         let mut next = self.mobs.list.range((Bound::Excluded(*last), Bound::Included(upto)));
         loop {
             let (&id, m) = next.next()?;
-            if m.removed || !t.awake.at(&self.cmd.forced, &t.region, m.pos) {
+            if m.removed || !t.awake.at(&self.forced, &t.region, m.pos) {
                 *last = id;
             } else if alone(m, t.fx) {
                 *last = id;
@@ -231,7 +231,7 @@ impl Sim {
         let scene = Arc::make_mut(&mut kept.scene);
         let hives = &self.eng.spawners.hive;
         let hive_full = |p: [i32; 3]| hives.get(&p).is_some_and(|h| h.full());
-        let look = Look { env: &t.env, world: t.region.world(), poi: &self.mobs.poi, hives, forced: self.cmd.forced.version };
+        let look = Look { env: &t.env, world: t.region.world(), poi: &self.mobs.poi, hives, forced: self.forced.version };
         let (mut stop, mut carried) = (None, false);
         t.ahead.go_on(look.world, &self.mobs.list);
         loop {
@@ -244,7 +244,7 @@ impl Sim {
                 }
                 *last = id;
                 let start = t.out.len();
-                let awake = |pos| t.awake.at(&self.cmd.forced, &t.region, pos);
+                let awake = |pos| t.awake.at(&self.forced, &t.region, pos);
                 let ridden;
                 match t.ahead.turn(id, m, scene, &self.mobs.shoves, &look, &mut self.mobs.luck, &mut t.out, awake) {
                     // Thought ahead: the mob itself need not be looked at, which is most of the
@@ -300,7 +300,7 @@ impl Sim {
             if !due {
                 break;
             }
-            let (rules, forced, fx) = (&t.awake.rules, &self.cmd.forced, t.fx);
+            let (rules, forced, fx) = (&t.awake.rules, &self.forced, t.fx);
             let has_turn = |m: &Mob, region: &Region, known: &mut Known| !m.removed && !alone(m, fx) && rules.at(known, forced, region, m.pos);
             t.ahead.think(*last, &mut self.mobs.list, scene, &mut self.mobs.luck, &look, has_turn);
         }

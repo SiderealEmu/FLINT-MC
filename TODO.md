@@ -928,6 +928,7 @@ for what Flint already does):
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results
+- [x] Multi-core ticking, third part: the overworld, the Nether and the End tick side by side
 - [x] Players on older Java versions can join, with nothing to install: 1.21 to 26.4
   ([how it looks to them](docs/older-java.md))
 - [ ] The same for Java 1.20 to 1.20.6

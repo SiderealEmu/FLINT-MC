@@ -55,7 +55,8 @@ impl Sim {
     /// Vanilla `ServerPlayer.tick`: spectators follow their camera; it lets go when the
     /// target is gone.
     pub(in crate::game::sim) fn tick_cameras(&mut self) {
-        if self.cmd.cameras.is_empty() {
+        // (While somebody has one, levels do not tick side by side.)
+        if self.knows().is_some() || self.cmd.cameras.is_empty() {
             return;
         }
         let list: Vec<(i32, i32)> = self.cmd.cameras.iter().map(|(&p, &t)| (p, t)).collect();

@@ -511,6 +511,9 @@ impl Sim {
     }
 
     pub(in crate::game::sim) fn entity_team(&self, id: i32) -> Option<&Team> {
+        if self.no_teams() {
+            return None;
+        }
         let scores = &self.cmd.scores;
         if scores.on.is_empty() {
             return None;
@@ -534,6 +537,9 @@ impl Sim {
 
     /// `team_decorate` for a score holder (a player's name).
     pub(in crate::game::sim) fn team_decorate_holder(&self, holder: &str, name: Text) -> Text {
+        if self.no_teams() {
+            return name;
+        }
         Self::decorate(self.cmd.scores.team_of(holder), name)
     }
 

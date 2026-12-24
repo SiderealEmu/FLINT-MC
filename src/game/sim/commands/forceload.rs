@@ -48,6 +48,7 @@ impl Ticket {
     }
 }
 
+#[derive(Default)]
 pub(in crate::game::sim) struct Forced {
     /// The chunks `/forceload` keeps.
     pub chunks: BTreeSet<(i32, i32)>,
@@ -71,8 +72,9 @@ pub(in crate::game::sim) struct Forced {
     dirty: bool,
 }
 
-/// Every dimension's forced chunks. `cmd.forced` reads as the active level's (`enter` in
+/// Every dimension's forced chunks. `Sim::forced` reads as the active level's (`enter` in
 /// levels.rs keeps `active` in step), so code running in a level sees that level's chunks.
+#[derive(Default)]
 pub(in crate::game::sim) struct ForcedLevels {
     pub by_dim: Vec<Forced>,
     pub active: usize,
@@ -92,6 +94,11 @@ impl std::ops::DerefMut for ForcedLevels {
 }
 
 impl ForcedLevels {
+    /// No tickets at all, and no files.
+    pub fn blank() -> ForcedLevels {
+        ForcedLevels { by_dim: Dim::every().map(|_| Forced::default()).collect(), active: Dim::Overworld.index() }
+    }
+
     /// The world's tickets.
     pub fn load(world: &Path) -> ForcedLevels {
         ForcedLevels { by_dim: Dim::every().map(|d| Forced::of(world, d)).collect(), active: Dim::Overworld.index() }
@@ -359,12 +366,12 @@ impl Sim {
     /// Whether tickets keep any chunk of any dimension loaded (they stay loaded with nobody
     /// online).
     pub(in crate::game::sim) fn has_forced_chunks(&self) -> bool {
-        self.cmd.forced.by_dim.iter().any(|f| !f.levels.is_empty())
+        self.forced.by_dim.iter().any(|f| !f.levels.is_empty())
     }
 
     /// Keep the chunks tickets hold loaded (generating them if needed, without waiting).
     pub(in crate::game::sim) fn keep_forced_loaded(&self) {
-        for (x, z) in self.cmd.forced.held() {
+        for (x, z) in self.forced.held() {
             self.world.load_if_ready(ChunkPos { x, z });
         }
     }
@@ -373,7 +380,7 @@ impl Sim {
     /// level: the chunks around a block stay loaded and tick for a while.
     pub(in crate::game::sim) fn place_ticket(&mut self, t: Ticket, at: [i32; 3]) {
         let c = (at[0] >> 4, at[2] >> 4);
-        if self.cmd.forced.add_ticket(t, c) {
+        if self.forced.add_ticket(t, c) {
             let r = LOADED - t.level();
             for dx in -r..=r {
                 for dz in -r..=r {
@@ -388,32 +395,32 @@ impl Sim {
     pub(in crate::game::sim) fn players_hold_chunks(&mut self) {
         let spectators = self.rules.bool("spectators_generate_chunks");
         self.settle_tickets();
-        for f in &mut self.cmd.forced.by_dim {
+        for f in &mut self.forced.by_dim {
             f.players.get_or_insert_default().clear();
         }
         for p in self.players.all() {
             if p.keeps_going(spectators) {
-                self.cmd.forced.by_dim[p.snap.dim.index()].players.get_or_insert_default().push(p.chunk());
+                self.forced.by_dim[p.snap.dim.index()].players.get_or_insert_default().push(p.chunk());
             }
         }
     }
 
     /// What came in between ticks finds the chunks that were forced before it.
     pub(super) fn settle_tickets(&mut self) {
-        self.cmd.forced.by_dim.iter_mut().for_each(Forced::settle);
+        self.forced.by_dim.iter_mut().for_each(Forced::settle);
     }
 
     /// The level tickets give a chunk of the active dimension.
     fn chunk_level(&self, c: ChunkPos) -> i32 {
         let arena = if self.arena_active() { ENTITY_TICKING + (c.x.abs().max(c.z.abs()) - super::super::dragon_fight::ARENA_RADIUS + 2).max(0) } else { LOADED + 1 };
-        self.cmd.forced.ticket_level((c.x, c.z), self.s.view_distance).min(arena)
+        self.forced.ticket_level((c.x, c.z), self.s.view_distance).min(arena)
     }
 
     /// `ServerChunkCache.hasChunk`, what commands ask before they touch blocks: a chunk
     /// that only happens to be in memory still does not count. (Before the first tick what
     /// is in memory does.)
     pub(in crate::game::sim) fn chunk_there(&self, c: ChunkPos) -> bool {
-        if self.cmd.forced.players.is_none() {
+        if self.forced.players.is_none() {
             return self.world.is_loaded(c);
         }
         if self.chunk_level(c) > LOADED {
@@ -428,18 +435,18 @@ impl Sim {
 
     /// Whether tickets or players hold a chunk, be it in memory yet or not.
     pub(in crate::game::sim) fn chunk_held(&self, c: ChunkPos) -> bool {
-        self.cmd.forced.players.is_none() || self.chunk_level(c) <= LOADED
+        self.forced.players.is_none() || self.chunk_level(c) <= LOADED
     }
 
     /// `ExecuteCommand.isChunkLoaded`: its entities tick, or would if someone were near.
     pub(super) fn chunk_running(&self, c: ChunkPos) -> bool {
-        self.world.is_loaded(c) && (self.cmd.forced.players.is_none() || self.chunk_level(c) <= ENTITY_TICKING)
+        self.world.is_loaded(c) && (self.forced.players.is_none() || self.chunk_level(c) <= ENTITY_TICKING)
     }
 
     /// Count the active level's tickets down (once per level tick).
     pub(in crate::game::sim) fn purge_tickets(&mut self) {
         let world = self.world.clone();
-        self.cmd.forced.purge(|c| world.is_loaded(c));
+        self.forced.purge(|c| world.is_loaded(c));
     }
 
     /// The source's dimension's chunks (the command runs in that level).
@@ -450,7 +457,7 @@ impl Sim {
             Some("query") if a.has("pos") => {
                 let [x, z] = self.column_pos(a, "pos", src)?;
                 let (cx, cz) = (x >> 4, z >> 4);
-                if self.cmd.forced.chunks.contains(&(cx, cz)) {
+                if self.forced.chunks.contains(&(cx, cz)) {
                     ok!(self, src, Text::tr("commands.forceload.query.success", vec![t(chunk_str(cx, cz)), t(dimension)]), false);
                     Ok(1)
                 } else {
@@ -458,7 +465,7 @@ impl Sim {
                 }
             }
             Some("query") => {
-                let mut list: Vec<(i32, i32)> = self.cmd.forced.chunks.iter().copied().collect();
+                let mut list: Vec<(i32, i32)> = self.forced.chunks.iter().copied().collect();
                 list.sort_by_key(pack);
                 let n = list.len();
                 if n == 0 {
@@ -471,9 +478,9 @@ impl Sim {
                 Ok(n as i32)
             }
             Some("remove") if path.get(2) == Some(&"all") => {
-                let all: Vec<(i32, i32)> = self.cmd.forced.chunks.iter().copied().collect();
+                let all: Vec<(i32, i32)> = self.forced.chunks.iter().copied().collect();
                 for (x, z) in all {
-                    self.cmd.forced.set(x, z, false);
+                    self.forced.set(x, z, false);
                 }
                 ok!(self, src, Text::tr("commands.forceload.removed.all", vec![t(dimension)]), true);
                 Ok(0)
@@ -494,7 +501,7 @@ impl Sim {
                 let mut changed = Vec::new();
                 for x in cx0..=cx1 {
                     for z in cz0..=cz1 {
-                        if self.cmd.forced.set(x, z, add) {
+                        if self.forced.set(x, z, add) {
                             changed.push((x, z));
                         }
                     }

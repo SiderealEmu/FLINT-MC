@@ -221,8 +221,6 @@ pub(super) struct CmdState {
     pub tick: tick::TickRate,
     /// Spectators looking through another entity (`/spectate`): player -> target.
     pub cameras: HashMap<i32, i32>,
-    /// Force-loaded chunks (`/forceload`).
-    pub forced: forceload::ForcedLevels,
     /// Data packs, functions, function tags and scheduled calls.
     pub fns: functions::Functions,
     /// Advancements and online players' progress.
@@ -262,11 +260,6 @@ pub(super) struct CmdState {
     /// The plugin's command that is being done, and those that wait until no plugin is at work.
     pub given: Option<plugin_commands::Given>,
     pub for_plugins: Vec<(Stage, Source)>,
-    /// Mobs taken out of the world to be saved (a chunk unloading, a mount leaving with its
-    /// rider), until the sweep of removed mobs has seen them: they keep their scores.
-    pub saved_away: std::collections::HashSet<i32>,
-    /// Killed mobs whose scores are gone already, until that sweep.
-    pub scoreless: rustc_hash::FxHashSet<i32>,
 }
 
 /// What runs a command for one source.
@@ -401,7 +394,6 @@ impl CmdState {
             borders,
             tick: tick::TickRate::default(),
             cameras: HashMap::new(),
-            forced: forceload::ForcedLevels::load(dir),
             fns,
             adv: advcmd::Advancements::new(),
             stopwatches: stopwatch::Stopwatches::load(dir),
@@ -417,8 +409,6 @@ impl CmdState {
             mob_combat: HashMap::new(),
             empty_ticks: 0,
             conns: HashMap::new(),
-            saved_away: Default::default(),
-            scoreless: Default::default(),
             block: None,
             given: None,
             for_plugins: Vec::new(),
@@ -431,7 +421,6 @@ impl CmdState {
         self.storage.save();
         self.bars.save();
         self.borders.save();
-        self.forced.save();
         self.fns.save();
         self.stopwatches.save();
         self.gametest.save();

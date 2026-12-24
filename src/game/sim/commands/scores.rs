@@ -349,7 +349,7 @@ impl Sim {
     /// from `onDestroyed`), its scores and its place on a team go with it; a mob that was
     /// only saved away keeps both.
     pub(in crate::game::sim) fn scores_mob_gone(&mut self, id: i32, uuid: uuid::Uuid, on_team: bool) {
-        if self.cmd.saved_away.remove(&id) || self.cmd.scoreless.remove(&id) || (self.cmd.scores.no_holders() && !on_team) {
+        if self.mobs.saved_away.remove(&id) || self.mobs.scoreless.remove(&id) || (!on_team && self.knows().map_or_else(|| self.cmd.scores.no_holders(), |s| s.no_holders)) {
             return;
         }
         self.reset_all_scores(&Holder::Entity(uuid));
@@ -366,9 +366,9 @@ impl Sim {
     /// Those it is given after that, by a command that still runs as it, stay.
     pub(super) fn scores_killed(&mut self, id: i32) {
         let Some((uuid, on_team)) = self.mobs.list.get(&id).filter(|m| m.removed).map(|m| (m.uuid, m.team.is_some())) else { return };
-        if !self.cmd.scoreless.contains(&id) {
+        if !self.mobs.scoreless.contains(&id) {
             self.scores_mob_gone(id, uuid, on_team);
-            self.cmd.scoreless.insert(id);
+            self.mobs.scoreless.insert(id);
         }
     }
 

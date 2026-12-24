@@ -209,9 +209,13 @@ impl Sim {
     /// death (show_death_messages), and a named mob's death goes to the console.
     pub(in crate::game::sim) fn mob_death_message(&mut self, id: i32) {
         let log = self.cmd.mob_combat.remove(&id);
+        let show = self.s.show_death_messages;
+        let owner = self.mobs.list.get(&id).and_then(|m| m.owner.filter(|_| m.t.is_a(mob::types_gen::base::TAMABLEANIMAL) && show));
+        if let Some(u) = owner {
+            self.reach_player(u);
+        }
         let Some(m) = self.mobs.list.get(&id) else { return };
-        let owner = m.owner.filter(|_| m.t.is_a(mob::types_gen::base::TAMABLEANIMAL) && self.s.show_death_messages);
-        let owner = owner.and_then(|u| self.players.all().find(|p| p.snap.uuid == u).map(|p| p.snap.id));
+        let owner = owner.and_then(|u| self.players.within_reach().find(|p| p.snap.uuid == u).map(|p| p.snap.id));
         if owner.is_none() && m.custom_name.is_none() {
             return;
         }

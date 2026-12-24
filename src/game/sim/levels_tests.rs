@@ -244,10 +244,11 @@ fn forceload_per_dimension() {
     assert_eq!(run(&mut t, "execute in minecraft:the_nether run forceload query"), "A force loaded chunk was found in minecraft:the_nether at: [0, 0]");
     assert_eq!(Dim::all().filter(|&d| t.level_ticks(d)).collect::<Vec<_>>(), vec![Dim::Overworld, Dim::Nether]);
     t.enter(Dim::Overworld);
-    assert!(!t.cmd.forced.entities_tick((0, 0)));
+    assert!(!t.forced.entities_tick((0, 0)));
     t.enter(Dim::Nether);
-    assert!(t.cmd.forced.entities_tick((0, 0)));
+    assert!(t.forced.entities_tick((0, 0)));
     t.cmd.save();
+    t.forced.save();
     let world = std::env::temp_dir().join(format!("flint-redstone-dims-forceload-{}", std::process::id()));
     let file = Dim::Nether.folder(&world).join("data/minecraft/chunk_tickets.dat");
     assert!(file.exists(), "saved in the Nether's own folder like 26.x");
@@ -282,6 +283,7 @@ fn borders_and_the_world_spawn_by_level() {
     assert!(drain(&mut rb).iter().any(|e| matches!(&**e, Event::Cmd(c) if matches!(**c, CmdEvent::Border(BorderOp::Init { old, .. }) if old > 1.0e7))));
     // Kept with the dimension.
     t.cmd.save();
+    t.forced.save();
     assert!(Dim::End.folder(&t.dir).join("data/minecraft/world_border.dat").exists());
     assert!(!t.dir.join("data/minecraft/world_border.dat").exists());
 

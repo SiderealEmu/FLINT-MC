@@ -448,7 +448,7 @@ impl Sim {
     pub(super) fn ticking_entities(&self) -> Vec<i32> {
         let dist = self.s.simulation_distance;
         let near = self.kept_going();
-        let forced = &*self.cmd.forced;
+        let forced = &*self.forced;
         let arena = if self.arena_active() { dragon_fight::ARENA_RADIUS - 2 } else { -1 };
         let ticks = |(cx, cz): (i32, i32)| {
             (self.eng.tick_all

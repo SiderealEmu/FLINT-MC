@@ -52,6 +52,12 @@ pub(in crate::game::sim) struct Run {
     successes: i32,
 }
 
+/// Whether a kind of block runs commands.
+pub(in crate::game::sim) fn is_command_block(kind: u16) -> bool {
+    static ALL: std::sync::LazyLock<Vec<u16>> = std::sync::LazyLock::new(|| [Mode::Sequence, Mode::Auto, Mode::Redstone].iter().filter_map(|m| crate::data::blocks::registry().block(m.block()).map(|b| crate::game::kind::block(b.default))).collect());
+    ALL.contains(&kind)
+}
+
 /// The saved fields of `BaseCommandBlock` and `CommandBlockEntity`.
 #[derive(Clone, Debug, PartialEq)]
 struct Cb {
