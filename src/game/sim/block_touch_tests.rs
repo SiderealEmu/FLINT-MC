@@ -283,7 +283,16 @@ fn a_dragon_egg_jumps_away_from_a_hand() {
     let at = find(&s);
     assert_eq!(at.len(), 1);
     assert_ne!(at[0], B);
-    let e: Vec<_> = level_events(&drain(&mut rx)).into_iter().filter(|e| e.0 == 2015).collect();
+    let evs = drain(&mut rx);
+    // Bedrock: how far back it is, each way, and which of the three are less than nothing.
+    let trail = evs.iter().find_map(|e| match &**e {
+        Event::LevelEvent { bedrock: 2010, data, .. } => Some(*data),
+        _ => None,
+    });
+    let back = [0, 1, 2].map(|i| B[i] - at[0][i]);
+    let less = back.map(|v| (v < 0) as i32);
+    assert_eq!(trail, Some(back[0].abs() << 16 | back[1].abs() << 8 | back[2].abs() | (less[0] | less[1] << 1 | less[2] << 2) << 24));
+    let e: Vec<_> = level_events(&evs).into_iter().filter(|e| e.0 == 2015).collect();
     assert_eq!(e, [(2015, (at[0][0] + 16) << 16 | (at[0][1] + 60 + 8) << 8 | (at[0][2] + 16))]);
     s.command_setblock(at[0], "air");
     // A punch does the same in survival; a creative player breaks it.

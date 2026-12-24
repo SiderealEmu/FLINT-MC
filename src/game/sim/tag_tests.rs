@@ -173,7 +173,7 @@ fn tags_count_at_once_after_a_reload() {
 }
 
 /// Write a pack with these files into the world's folder.
-fn write_pack(s: &TestSim, name: &str, files: &[(&str, &str)]) {
+pub(super) fn write_pack(s: &TestSim, name: &str, files: &[(&str, &str)]) {
     let root = s.dir.join("datapacks").join(name);
     for (path, text) in files {
         let file = root.join("data").join(path);

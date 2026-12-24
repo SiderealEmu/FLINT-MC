@@ -1662,6 +1662,9 @@ impl Sim {
                 }
                 Action::Drank { id, milk } => updates.push(MobUpdate::Drank { id, milk }),
                 Action::BedrockAttack { id } => updates.push(MobUpdate::BedrockAttack { id }),
+                Action::Fed { id, item, grows } => updates.push(MobUpdate::Fed { id, item, grows }),
+                Action::Hearts { id } => updates.push(MobUpdate::Hearts { id }),
+                Action::BedrockEvent { pos, id, data } => self.broadcast_near(pos, 64.0, Event::BedrockLevelEvent { pos: pos.map(|c| c as f32), id, data }),
                 Action::Shrugged { id, kind } => updates.push(MobUpdate::Shrugged { id, kind }),
                 Action::ActorSound { id, name } => {
                     if let Some(m) = self.mobs.list.get(&id) {
@@ -1891,8 +1894,7 @@ impl Sim {
                         }
                     }
                 }
-                // Particle packets come with the commands branch's particle support.
-                Action::Particle { .. } => {}
+                Action::Particle { name, pos } => self.java_speck(name, pos),
                 Action::LandingDust { id, state, pos, count } => {
                     self.landing_dust(state, pos, count);
                     updates.push(MobUpdate::LandingDust { id });
@@ -2191,8 +2193,15 @@ impl Sim {
             let (r, cut) = {
                 let m = self.mobs.list.get_mut(&target).unwrap();
                 let cut = (shears && m.ty == mob::types_gen::id::SULFUR_CUBE).then(|| m.equipment[mob::slot::BODY].clone());
+                let locks = mob::kinds::animal::golden_dandelion_works(m, &item);
+                let meal = !item.is_empty() && (locks || m.b.eats(m, &item));
+                let grows = !locks && (m.is_baby() || m.ty == mob::types_gen::id::TADPOLE);
                 let mut cx = env.cx(&region, &scene, &mut out);
-                (mob::interact::mob_interact(m, &mut cx, &pe, hand, &item, at), cut)
+                let r = mob::interact::mob_interact(m, &mut cx, &pe, hand, &item, at);
+                if meal && matches!(r, Interact::Consume(_)) {
+                    mob::interact::meal(target, &item, grows, &mut out);
+                }
+                (r, cut)
             };
             drop(scene);
             self.run_mob_actions(&env, &region, out);
@@ -2289,16 +2298,15 @@ impl Sim {
         // Advancements (commands/triggers.rs), with the hand as it is now: a mob the click tamed,
         // then the interaction.
         self.adv_interacted(id, target, owner_before, pe.uuid, if bare { &ItemStack::EMPTY } else { &item });
-        // Frames are blocks to a Bedrock client, which swings at blocks by itself.
-        let own = self.mobs.list.get(&target).is_none_or(|m| !matches!(m.ty, mob::types_gen::id::ITEM_FRAME | mob::types_gen::id::GLOW_ITEM_FRAME));
         if java {
             if unforeseen {
                 self.swing_server(id);
             } else {
                 self.swing(id);
             }
-        } else {
-            self.broadcast(Event::SwingFor { id, source: "interact", own });
+        } else if self.mobs.list.get(&target).is_none_or(|m| !matches!(m.ty, mob::types_gen::id::ITEM_FRAME | mob::types_gen::id::GLOW_ITEM_FRAME)) {
+            // (Frames are blocks to a Bedrock client, which swings at blocks by itself.)
+            self.broadcast(Event::SwingFor { id, source: "interact", own: true });
             self.disguise_swings(id, false, None);
         }
     }
@@ -2597,6 +2605,7 @@ impl Sim {
         for ev in std::mem::take(&mut self.mobs.at_sight) {
             self.broadcast(ev);
         }
+        self.cameras_at_sight();
         let list = &self.mobs.list;
         self.mobs.moving.retain(|id, _| list.contains_key(id));
         self.mobs.bodies.retain(|id, _| list.contains_key(id));

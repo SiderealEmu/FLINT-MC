@@ -8,7 +8,7 @@ use super::interact::Use;
 use super::update::P;
 use super::*;
 use crate::game::blockfx::Fx;
-use crate::nbt::Tag;
+use crate::nbt::{Compound, Tag};
 
 /// `DecoratedPotBlock.playerWillDestroy`: a tool that breaks pots (and has no silk touch)
 /// cracks the pot first, so it drops its sherds and sounds like one shattering.
@@ -33,8 +33,18 @@ impl Sim {
             }
             self.stored_changed(pos);
             self.pot_wobble(pos, state, true);
-            self.play_named(pos, "block.decorated_pot.insert", "block.decorated_pot.insert", 1.0, 0.7 + 0.5 * bend);
-            self.send_particles("minecraft:dust_plume", [pos[0] as f64 + 0.5, pos[1] as f64 + 1.2, pos[2] as f64 + 0.5], 7, [0.0; 3], 0.0);
+            let (at, pitch) = (pos.map(|c| c as f64 + 0.5), 0.7 + 0.5 * bend);
+            self.sound_at(at, "block.decorated_pot.insert", "", 1.0, pitch);
+            // Bedrock is told the pitch in thousandths, and of the dust in an event of its own.
+            self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name: "block.decorated_pot.insert", extra: (pitch * 1000.0) as i32, state: 0, entity: "" });
+            self.java_specks("minecraft:dust_plume", [at[0], pos[1] as f64 + 1.2, at[2]], 7, [0.0; 3], 0.0);
+            self.bedrock_event_nbt(at, 64.0, 2040, || {
+                let mut tag = Compound::new();
+                for (k, v) in ["x", "y", "z"].into_iter().zip([at[0], pos[1] as f64 + 1.25, at[2]]) {
+                    tag.insert(k, Tag::Float(v as f32));
+                }
+                tag
+            });
             self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(Some(id), state));
             self.swing(id);
             return Use::Done;

@@ -18,7 +18,9 @@
 # client that confirms nothing still gets all chunks; a client set to minimal particles
 # gets only forced particles; a tuned-down client gets a far mob's movement in fewer
 # packets and still ends with it in the right place; dropped items are sent only within
-# their tracking range (6 chunks), and taken away again when the player walks off.
+# their tracking range (6 chunks), and taken away again when the player walks off; a client that
+# has ended its configuration and has yet to say anything is asked for nothing it would answer
+# before it can (the real game throws itself out), and is asked as soon as it speaks.
 import sys, os, struct, time, socket
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import javabot
@@ -129,9 +131,10 @@ def join(*a, **k):
         if b.pos and b.id: break
     return b
 
-def square(r):
-    """How many chunks vanilla sends for a view distance (`ChunkTrackingView`)."""
-    return sum(max(0, abs(x) - 2) ** 2 + max(0, abs(z) - 2) ** 2 < r * r for x in range(-r - 1, r + 2) for z in range(-r - 1, r + 2))
+def square(r, kept=0):
+    """How many chunks vanilla sends for a view distance (`ChunkTrackingView`), and `kept` rows more."""
+    n, near = r + 1 + kept, 2 + kept
+    return sum(max(0, abs(x) - near) ** 2 + max(0, abs(z) - near) ** 2 < r * r for x in range(-n, n + 1) for z in range(-n, n + 1))
 
 def pump_all(bots, secs):
     end = time.time() + secs
@@ -155,8 +158,8 @@ check(narrow.radius == [8], f'setting changed to 8: set_chunk_cache_radius {narr
 check(len(narrow.chunks) == square(8), f'setting changed to 8: {len(narrow.chunks)} chunks of {square(8)}')
 narrow.send(14, narrow.settings(view=3)); narrow.pump(1.0)
 check(narrow.radius == [8, 3], f'setting changed to 3: set_chunk_cache_radius {narrow.radius}')
-# (chunks one past the view stay until the player moves, as in vanilla)
-check(len(narrow.chunks) == square(3), f'setting changed to 3: {len(narrow.chunks)} chunks of {square(3)}')
+# (It keeps the two rows of chunks just out of view: src/java/conn/held.rs.)
+check(len(narrow.chunks) == square(3, 2), f'setting changed to 3: {len(narrow.chunks)} chunks of {square(3, 2)}')
 
 # 3. Particles: a client on minimal particles gets only forced ones; others get them all.
 x, y, z = [int(v) for v in narrow.pos]
@@ -219,5 +222,36 @@ rcon(f'tp TuneItems {x} {y} {z}')
 items.pump(1.5)
 check(item_at(items, x + 40) and not item_at(items, x + 120), f'items: back again, the far one is taken away ({item_at(items, x + 120)})')
 
+# A client between "configuration is over" and its first word: what the game's network thread
+# answers by itself (keep-alive, end of a chunk batch) would find it without a way to answer.
+class Quiet(Bot):
+    def __init__(self, *a, **k):
+        self.speaks = False; self.early = []; self.asked = set(); self.after = []
+        super().__init__(*a, **k)
+    def on_packet(self, pid, data):
+        if self.state == 'play' and pid in (46, BATCH_DONE):
+            (self.asked.add(pid) if self.speaks else self.early.append(pid))
+        if self.state == 'play' and not self.speaks:
+            if pid == CHUNK: self.chunks.add(struct.unpack('>ii', data[:8]))
+            self.after.append((pid, data)); return
+        super().on_packet(pid, data)
+    def speak(self):
+        self.speaks = True
+        for pid, data in self.after:
+            if pid not in (46, BATCH_DONE, CHUNK): super().on_packet(pid, data)
+quiet = Quiet('TuneQuiet', 8)
+quiet.pump(2.5)
+check(quiet.early == [], f'silent client: not asked for any answer in 2.5 s ({quiet.early})')
+check(len(quiet.chunks) >= 9, f'silent client: has {len(quiet.chunks)} chunks meanwhile')
+quiet.speak(); quiet.pump(1.5)
+check(quiet.asked == {46, BATCH_DONE}, f'it speaks: asked for a keep-alive and for its chunk batches ({quiet.asked})')
+quiet.pump(4)
+check(len(quiet.chunks) == square(8), f'it speaks: {len(quiet.chunks)} chunks of {square(8)}')
+silent = Quiet('TuneSilent', 5)
+silent.pump(6.5)
+check(set(silent.early) == {46, BATCH_DONE}, f'client that never speaks: asked after 5 s all the same ({set(silent.early)})')
+quiet.sock.close(); silent.sock.close()
+
 print('ALL PASS' if ok else 'SOME FAILED')
+
 sys.exit(0 if ok else 1)

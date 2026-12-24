@@ -113,6 +113,15 @@ fn a_right_click_that_does_something_swings_the_arm() {
     s.use_item_on(a, 0, AT[0], AT[1], AT[2], 1, [0.5, 1.0, 0.5], false);
     assert_eq!(block(&s, [AT[0], AT[1] + 1, AT[2]]), "dirt");
     assert_eq!(swings(&drain(&mut rb), a), [false]);
+    // Bedrock's game swings by itself and says so.
+    s.players.get_mut(&a).unwrap().snap.edition = Edition::Bedrock;
+    s.tick += 10;
+    s.command_setblock(AT, "lever[face=floor]");
+    click(&mut s, a, AT);
+    let heard = drain(&mut rb);
+    assert_eq!(swings(&heard, a), [false; 0]);
+    s.handle(ToGame::SwingFor { id: a, source: "interact" });
+    assert_eq!(drain(&mut rb).iter().filter(|e| matches!(&***e, Event::SwingFor { id, .. } if *id == a)).count(), 1);
 }
 
 #[test]

@@ -91,20 +91,22 @@ blocks feel like real ones and can show a server's own lighting and shadows.
 ## How it compares
 
 <!-- benchmark:start (written by bench/compare.py) -->
-| | Flint | Vanilla | Paper | Pumpkin |
-|---|---:|---:|---:|---:|
-| Starting up with a new world | **0.02 s** | 9.5 s | 12.0 s | 0.04 s |
-| Until the first player is in the new world | **0.30 s** | 11.7 s | 15.4 s | 0.76 s |
-| Memory with nobody online | **57 MB** | 1,095 MB | 1,414 MB | 82 MB |
-| CPU with 100 players | **24 %** | 335 % | 323 % | 166 % |
-| Memory with 100 players | **137 MB** | 1,728 MB | 1,726 MB | 540 MB |
-| Time per game tick with 100 players | **5.5 ms** | 56.5 ms | 43.9 ms | 27.1 ms |
-| CPU with 10 players flying over new land | **123 %** | 293 % | 206 % | 168 % |
+| | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Starting up with a new world | **0.06 s** | 18.0 s | 24.4 s | 20.9 s | 25.9 s | 22.3 s | 0.23 s |
+| Until the first player is in the new world | **0.68 s** | 21.4 s | 29.9 s | 27.3 s | 31.6 s | 32.0 s | 1.5 s |
+| Memory with nobody online | **57 MB** | 1,092 MB | 1,171 MB | 1,388 MB | 1,439 MB | 1,416 MB | 77 MB |
+| CPU with 100 players | **38 %** | 316 % | 357 % | 309 % | 303 % | 343 % | 284 % |
+| Memory with 100 players | **126 MB** | 1,476 MB | 2,591 MB | 1,875 MB | 1,714 MB | 2,404 MB | 620 MB |
+| Time per game tick with 100 players | **8.8 ms** | 89.7 ms | 199 ms | 121 ms | 109 ms | 280 ms | 76.6 ms |
+| CPU with 10 players flying over new land | **241 %** | 337 % | 345 % | 202 % (land missing) | 206 % (land missing) | 198 % (land missing) | 277 % |
+
+"Land missing": the server sent flying players less than half of the land that came into view.
 
 Measured on December 24, 2026 with bots on a normal world; 100 % CPU is one
 core fully busy. No feature of vanilla is known to be missing from Flint, but small differences
-remain. The [benchmark page](docs/benchmarks.md) is updated every week and has more numbers and how
-they are measured.
+remain. The [benchmark page](docs/benchmarks.md) is updated every week and has more numbers, how
+they are measured, and which servers are missing.
 <!-- benchmark:end -->
 
 ## Where it's at

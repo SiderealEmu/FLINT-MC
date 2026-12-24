@@ -1135,7 +1135,10 @@ impl Processor {
                             "clear" => Modifier::Clear,
                             "append_loot" => Modifier::AppendLoot(m.get("loot_table").and_then(|t| t.as_str()).ok_or("loot_table")?.to_string()),
                             "append_static" => match json_to_nbt(m.get("data").ok_or("data")?) {
-                                Tag::Compound(c) => Modifier::AppendStatic(c),
+                                t @ Tag::Compound(_) => match crate::game::component_format::smallest(&t) {
+                                    Tag::Compound(c) => Modifier::AppendStatic(c),
+                                    _ => unreachable!("still a compound"),
+                                },
                                 _ => return Err("append_static data".into()),
                             },
                             t => return Err(format!("unknown block entity modifier {t}")),

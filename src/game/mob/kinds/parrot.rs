@@ -261,6 +261,9 @@ impl Behavior for Parrot {
     fn is_food(&self, _m: &Mob, _item: &ItemStack) -> bool {
         false
     }
+    fn eats(&self, _m: &Mob, item: &ItemStack) -> bool {
+        PARROT_FOOD.has(item.id) || PARROT_POISONOUS_FOOD.has(item.id)
+    }
     fn can_mate(&self, _m: &Mob, _partner: &Ent) -> bool {
         false
     }

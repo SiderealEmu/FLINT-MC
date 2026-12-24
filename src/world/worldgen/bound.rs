@@ -153,6 +153,7 @@ fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut [Interval]) {
             }
         }
         Cache(_, i) => bound(i, ctx, over, out),
+        Undivided(i) => bound(i, ctx, over, out),
         Blend(i) => bound(i, ctx, over, out),
         Beardifier if ctx.beardifier.is_none_or(|b| over.y0 > b.max_y()) => out.fill(c(0.0)),
         // Every block is a mix of the grid points around it.

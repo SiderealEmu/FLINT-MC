@@ -102,27 +102,51 @@ pub(super) fn read_bedrock_nbt(r: &mut Reader) -> DResult<Compound> {
 const JUKEBOX_RANGE: f32 = crate::plugin::arts::JUKEBOX_RANGE as f32;
 
 impl Conn {
-    /// A jukebox fell silent: a sound it played goes on until the client is told to stop it (by
-    /// its name, so not while another jukebox near plays the same). `song`: what it played,
-    /// in case that was before this connection was taken over by a new server.
-    fn record_ends(&mut self, pos: [i32; 3], song: Option<u16>) {
-        let sound = match self.records.iter().position(|(at, _)| *at == pos) {
-            Some(i) => self.records.swap_remove(i).1,
-            None => match song.and_then(crate::game::blockfx::tables::song).filter(|s| s.bedrock.is_none()) {
-                Some(s) => s.sound,
-                None => return,
-            },
+    /// A jukebox in view plays a song, for so many ticks already.
+    fn record_plays(&mut self, pos: [i32; 3], song: u16, ticks: i64) {
+        let Some(s) = crate::game::blockfx::tables::song(song) else { return };
+        self.record_ends(pos);
+        self.record_handle += 1;
+        let handle = self.record_handle;
+        self.records.push((pos, song, handle));
+        let (name, pitch, volume) = match s.bedrock {
+            Some(record) => (record.into(), 1.0, 1.0),
+            None => crate::bedrock::sounds::carried(s.sound, JUKEBOX_RANGE),
         };
-        if self.records.iter().all(|(_, other)| *other != sound) {
-            let (name, ..) = crate::bedrock::sounds::carried(sound, JUKEBOX_RANGE);
-            self.stop_sound(Some(&name));
+        self.play_sound_from(&name, pos.map(|v| v as f32 + 0.5), volume, pitch, Some((handle, ticks as f32 / 20.0)));
+        self.send(RECORD_STARTED, |b| {
+            b.block_pos(pos[0], pos[1], pos[2]);
+            b.u64_le(handle);
+        });
+    }
+
+    /// A jukebox fell silent, or is no longer in view: its music goes on until the client is
+    /// told to stop it.
+    fn record_ends(&mut self, pos: [i32; 3]) {
+        if let Some(i) = self.records.iter().position(|(at, ..)| *at == pos) {
+            let (.., handle) = self.records.swap_remove(i);
+            self.send(UPDATE_SOUND, |b| {
+                b.u64_le(handle);
+                b.uvar(0); // stop
+                b.u8(0);
+            });
         }
     }
 
     /// All of them, as the player leaves the dimension.
     pub(super) fn records_end(&mut self) {
-        while let Some(&(pos, _)) = self.records.first() {
-            self.record_ends(pos, None);
+        while let Some(&(pos, ..)) = self.records.first() {
+            self.record_ends(pos);
+        }
+    }
+
+    /// Those whose chunk the client forgets, as its circle of chunks moves.
+    pub(super) fn records_out_of_view(&mut self, c: ChunkPos, r: i32) {
+        while let Some(&(pos, ..)) = self.records.iter().find(|(at, ..)| {
+            let p = ChunkPos::of_block(at[0], at[2]);
+            (p.x - c.x).pow(2) + (p.z - c.z).pow(2) > (r + 1).pow(2)
+        }) {
+            self.record_ends(pos);
         }
     }
 
@@ -144,16 +168,19 @@ impl Conn {
                     }
                 }
             }
-            // The record's name over the hotbar, as Java clients show on their own; and its
-            // sound, if it is none of the game's records.
             Fx::Record { pos, song } => {
-                self.record_ends(*pos, None);
+                if self.loaded.contains(&ChunkPos::of_block(pos[0], pos[2])) {
+                    self.record_plays(*pos, *song, 0);
+                }
+            }
+            Fx::RecordGoes { pos, song, ticks } => {
+                if self.loaded.contains(&ChunkPos::of_block(pos[0], pos[2])) && !self.records.iter().any(|(at, plays, _)| at == pos && plays == song) {
+                    self.record_plays(*pos, *song, *ticks);
+                }
+            }
+            // The record's name over the hotbar.
+            Fx::NowPlaying { song } => {
                 if let Some(s) = crate::game::blockfx::tables::song(*song) {
-                    if s.bedrock.is_none() {
-                        self.records.push((*pos, s.sound));
-                        let (name, pitch, volume) = crate::bedrock::sounds::carried(s.sound, JUKEBOX_RANGE);
-                        self.play_sound(&name, pos.map(|v| v as f32 + 0.5), volume, pitch);
-                    }
                     self.send(TEXT, |b| {
                         b.bool(true); // translated
                         b.u8(2); // category: message with parameters
@@ -168,7 +195,7 @@ impl Conn {
                     });
                 }
             }
-            Fx::RecordEnds { pos, song } => self.record_ends(*pos, *song),
+            Fx::RecordEnds { pos, .. } => self.record_ends(*pos),
             Fx::Call { sound, pos, range } => {
                 let (name, pitch, volume) = crate::bedrock::sounds::carried(sound, *range);
                 self.play_sound(&name, pos.map(|v| v as f32), volume, pitch);

@@ -4,7 +4,7 @@
 use super::{Interact, own_sound};
 use crate::game::ItemStack;
 use crate::game::mob::scene::Ent;
-use crate::game::mob::{Cx, Mob, leash};
+use crate::game::mob::{Action, Cx, Mob, leash};
 use crate::nbt::{Compound, Tag};
 
 /// `Bucketable.bucketMobPickup`: the right bucket used on the mob catches it. None: the click
@@ -15,7 +15,12 @@ pub fn pickup(m: &mut Mob, cx: &mut Cx, _player: &Ent, item: &ItemStack) -> Opti
     }
     if !m.silent {
         let (java, bedrock) = m.b.bucket_sound(m);
-        cx.push(own_sound(m, java, bedrock, 1.0, 1.0));
+        let mut sound = own_sound(m, java, bedrock, 1.0, 1.0);
+        // (BDS 1.26.71 names nobody with the sound of a caught fish.)
+        if let ("bucket.fill.fish", Action::Sound { mob, .. }) = (bedrock, &mut sound) {
+            *mob = None;
+        }
+        cx.push(sound);
     }
     let bucket = full_bucket(m)?;
     leash::drop(m, cx, true);

@@ -39,9 +39,10 @@ pub(super) const PARTICLES_MINIMAL: i32 = 2;
 struct Batch {
     chunks: usize,
     sent: Instant,
-    /// What the chunks confirmed from here on are measured from, and how many had been
-    /// confirmed before.
-    from: Instant,
+    /// What the chunks confirmed from here on are measured from (`None`: they are not, the
+    /// client was not asked to confirm them when they went out), and how many had been confirmed
+    /// before.
+    from: Option<Instant>,
     before: usize,
     /// There were no more chunks to send than these.
     all: bool,
@@ -146,8 +147,22 @@ impl Play {
                 self.tune.busy = sent + self.tune.tuner.trip();
             }
             let from = self.tune.last_ack.map_or(self.tune.busy, |at| at.max(self.tune.busy));
+            let from = self.speaks.then_some(from);
             self.tune.in_flight.push_back(Batch { chunks: n, sent, from, before: self.tune.confirmed, all: !self.tune.blocked });
             self.tune.flying += n;
+        }
+    }
+
+    /// Tells the client that a batch of so many chunks is over, which it confirms.
+    pub(super) fn batch_ends(&mut self, chunks: usize) {
+        self.c.send(cb::CHUNK_BATCH_FINISHED, |b| b.var(chunks as i32));
+    }
+
+    /// The ends of the batches that went out before the client could confirm any.
+    pub(super) fn batches_end(&mut self) {
+        let sizes: Vec<usize> = self.tune.in_flight.iter().map(|b| b.chunks).collect();
+        for n in sizes {
+            self.batch_ends(n);
         }
     }
 
@@ -207,9 +222,11 @@ impl Play {
             // What was confirmed since this batch went out, not just this batch: answers
             // that were held up on the way come all at once.
             let chunks = self.tune.confirmed - b.before;
-            let speed = chunks as f32 / now.saturating_duration_since(b.from).as_secs_f32().max(0.002);
-            if chunks >= MIN_SAMPLE && (!b.all || self.tune.tuner.best_speed().is_none_or(|best| speed > best)) {
-                self.tune.tuner.chunk_speed(chunks, now.saturating_duration_since(b.from));
+            if let Some(took) = b.from.map(|from| now.saturating_duration_since(from)) {
+                let speed = chunks as f32 / took.as_secs_f32().max(0.002);
+                if chunks >= MIN_SAMPLE && (!b.all || self.tune.tuner.best_speed().is_none_or(|best| speed > best)) {
+                    self.tune.tuner.chunk_speed(chunks, took);
+                }
             }
         }
         self.tune.last_ack = Some(now);

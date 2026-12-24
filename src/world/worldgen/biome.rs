@@ -515,9 +515,11 @@ impl Source {
                         b
                     })
                     .collect();
-                for qx in 0..4 {
+                // (In `NoiseBiomeChunk.fillSections`' order: of two biomes that fit equally well, a cell
+                // gets the one the cell before it got.)
+                for qy in 0..qh {
                     for qz in 0..4 {
-                        for qy in 0..qh {
+                        for qx in 0..4 {
                             let i = vol.index(qx, qy, qz);
                             let t: [i64; 6] = std::array::from_fn(|k| quantize(bufs[k][i]));
                             biomes[NoiseBiomes::idx(qx, qy, qz)] = tree.find(t);

@@ -4,7 +4,7 @@
 //! took out, is not learned again.
 
 use super::inventory::Inventory;
-use super::recipe::recipes;
+use super::recipe::{Recipes, recipes};
 use crate::nbt::{Compound, Tag};
 use std::collections::HashSet;
 
@@ -16,7 +16,7 @@ const SETTINGS: [[&str; 2]; 4] = [
     ["isSmokerGuiOpen", "isSmokerFilteringCraftable"],
 ];
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct RecipeBook {
     pub known: HashSet<u16>,
     /// Learned but not yet looked at (shown highlighted).
@@ -64,7 +64,11 @@ impl RecipeBook {
     }
 
     pub fn to_nbt(&self) -> Compound {
-        let r = recipes();
+        self.written(recipes())
+    }
+
+    /// The same where `r` were the recipes there are.
+    pub fn written(&self, r: &Recipes) -> Compound {
         let keys = |set: &HashSet<u16>| {
             let mut v: Vec<u16> = set.iter().copied().collect();
             v.sort_unstable();

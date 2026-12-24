@@ -125,7 +125,7 @@ impl Behavior for Mooshroom {
                     s.set_component("suspicious_stew_effects", effects);
                     (s, "entity.mooshroom.suspicious_milk", "milk_suspiciously")
                 }
-                None => (ItemStack::new(MUSHROOM_STEW.id(), 1), "entity.mooshroom.milk", "milk"),
+                None => (ItemStack::new(MUSHROOM_STEW.id(), 1), "entity.mooshroom.milk", "milk_suspiciously"),
             };
             sound(m, cx, java, bedrock, 1.0);
             // Creative players get a stew every time (`createFilledResult` without its limit).
@@ -150,6 +150,7 @@ impl Behavior for Mooshroom {
                 c.insert("duration", Tag::Int(ticks));
                 st(m).stew = Some(Tag::List(10, vec![Tag::Compound(c)]));
                 sound(m, cx, "entity.mooshroom.eat", "eat", 2.0);
+                cx.push(Action::BedrockEvent { pos: mid, id: super::animal::GENERIC_PARTICLE, data: 5 });
                 return Interact::Consume(use_item(item, player));
             }
         }
@@ -171,7 +172,9 @@ impl Behavior for Mooshroom {
             mob: Some((m.ty, false)),
             except: None,
         });
-        cx.push(Action::Particle { name: "explosion", pos: [m.pos[0], m.pos[1] + m.height() * 0.5, m.pos[2]] });
+        let mid = [m.pos[0], m.pos[1] + m.height() * 0.5, m.pos[2]];
+        cx.push(Action::Particle { name: "explosion", pos: mid });
+        cx.push(Action::BedrockEvent { pos: mid, id: super::animal::GENERIC_PARTICLE, data: 16 });
         drops::roll(m, cx, "shearing/mooshroom", About::Shearing(tool.clone()), |m, cx, got| {
             let y = m.pos[1] + m.height();
             for mushrooms in got {

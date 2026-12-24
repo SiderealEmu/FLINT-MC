@@ -186,7 +186,9 @@ impl Held {
             Some(Tag::String(key)) => {
                 let key = namespaced(key);
                 let json = crate::data::items::datapack_json(&format!("trial_spawner/{}", path(&key)))?;
-                let Tag::Compound(c) = crate::world::worldgen::structure::template::json_to_nbt(&json) else { return None };
+                let mut file = crate::world::worldgen::structure::template::json_to_nbt(&json);
+                crate::data::small_numbers(&mut file, "entity");
+                let Tag::Compound(c) = file else { return None };
                 Some(Held { config: Config::load(&c), key: Some(key) })
             }
             Some(Tag::Compound(c)) => Some(Held { key: None, config: Config::load(c) }),

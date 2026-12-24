@@ -256,11 +256,9 @@ impl Sim {
 
     /// Five drops on top of `p`: of a bottle that is emptied there.
     pub(super) fn water_splashes(&self, p: P) {
-        let Some(splash) = particle::by_name("minecraft:splash").and_then(|ty| particle::parse(ty, None).ok()) else { return };
         for _ in 0..5 {
             let pos = [p[0] as f64 + fastrand::f64(), p[1] as f64 + 1.0, p[2] as f64 + fastrand::f64()];
-            let ev = crate::game::command_out::CmdEvent::Particle { particle: splash.clone(), force: false, pos, delta: [0.0; 3], speed: 1.0, count: 1 };
-            self.broadcast_near(pos, 32.0, Event::Cmd(Arc::new(ev)));
+            self.java_specks("minecraft:splash", pos, 1, [0.0; 3], 1.0);
         }
     }
 
@@ -351,12 +349,9 @@ impl Sim {
             self.set_block_flags(p, updated, fl::ALL_IMMEDIATE);
             if let Some(s) = t.sound.as_deref() {
                 self.java_sound_except(by, p, s);
-                // For a player's own tool Mojang's server sends no sound but the shovel's.
-                let bedrock = if by.is_none() { super::dispenser::bedrock_transform_sound(s) } else { "" };
+                // Mojang's server sends no sound but the shovel's.
                 if s == "item.shovel.flatten" {
                     self.broadcast_near(center(p), 16.0, Event::LevelSound { pos: center(p), name: "item.use.on", extra: -1, state: updated, entity: "" });
-                } else if !bedrock.is_empty() {
-                    self.broadcast_near(center(p), 16.0, Event::LevelSound { pos: center(p), name: bedrock, extra: -1, state: 0, entity: "" });
                 }
             }
             self.transform_particles(t, p, by);

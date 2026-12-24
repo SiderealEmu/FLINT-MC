@@ -104,7 +104,7 @@ pub fn takes_dye(m: &Mob, item: &ItemStack) -> bool {
 
 /// Whether the owner's wolf armour goes on.
 pub fn takes_armor(m: &Mob, item: &ItemStack) -> bool {
-    m.ty == ty::WOLF && WOLF_ARMOR.is(item.id) && m.equipment[slot::BODY].is_empty() && !m.is_baby()
+    m.ty == ty::WOLF && !item.is_empty() && super::super::pickup::equippable_in_slot(m, item, slot::BODY) && !super::super::gear::wears(m, slot::BODY) && !m.is_baby()
 }
 
 /// Whether the owner's armadillo scute mends the armour of this (sitting) wolf.
@@ -257,22 +257,14 @@ impl Behavior for Wolf {
         if !armor_absorbs(m, d) {
             return false;
         }
-        let mut armor = m.equipment[slot::BODY].clone();
-        let (before, max) = (armor.damage(), armor.max_damage());
-        let after = before as u32 + dmg.ceil() as u32;
-        if after >= max as u32 {
-            m.set_item(slot::BODY, ItemStack::EMPTY);
-            cx.push(own_sound(m, "item.wolf_armor.break", "armor.break_wolf", 1.0, 1.0));
-            return true;
-        }
-        armor.set_damage(after as u16);
-        let cracked = crackiness(before, max) != crackiness(after as u16, max);
-        m.set_item(slot::BODY, armor);
-        if cracked {
+        let cracks = |m: &Mob| crackiness(m.equipment[slot::BODY].damage(), m.equipment[slot::BODY].max_damage());
+        let before = cracks(m);
+        super::super::combat::damage_item(m, cx, slot::BODY, dmg.ceil() as i32);
+        // (Armour that broke has no cracks, which is another state than before too.)
+        if cracks(m) != before {
             cx.push(own_sound(m, "item.wolf_armor.crack", "armor.crack_wolf", 1.0, 1.0));
             let at = [m.pos[0], m.pos[1] + 1.0, m.pos[2]];
-            // ItemParticleOption(armadillo_scute), 20 of them.
-            cx.push(Action::Particle { name: "item", pos: at });
+            cx.push(Action::Particles { name: "item", item: "armadillo_scute", pos: at, spread: [0.2, 0.1, 0.2], speed: 0.1, count: 20 });
         }
         true
     }
@@ -297,6 +289,9 @@ impl Behavior for Wolf {
     }
     fn is_food(&self, _m: &Mob, item: &ItemStack) -> bool {
         wolf_food(item.id)
+    }
+    fn eats(&self, m: &Mob, item: &ItemStack) -> bool {
+        self.is_food(m, item) || !m.tame() && BONE.is(item.id)
     }
     fn can_mate(&self, m: &Mob, partner: &Ent) -> bool {
         partner.id != m.id && m.tame() && partner.ty == ty::WOLF && partner.has(Ent::TAME) && !partner.has(Ent::SITTING) && m.in_love > 0 && partner.has(Ent::IN_LOVE)
@@ -326,16 +321,16 @@ impl Behavior for Wolf {
                 if let Some(c) = crate::game::recipe::dye_color(item) {
                     if takes_dye(m, item) {
                         cx.push(Action::SoundFrom { id: m.id, java: "item.dye.use", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 7, mob: None, except: Some(player.id) });
+                        super::animal::dye_heard(m, cx);
                         set_collar(m, c as i32);
                         return Interact::Consume(use_item(item, player));
                     }
                 }
             } else {
                 if owned && takes_armor(m, item) {
-                    m.set_item(slot::BODY, item.with_count(1));
-                    m.drop_chances[slot::BODY] = 2.0;
+                    let left = super::super::gear::put_on(m, cx, slot::BODY, item);
                     m.persistent = true;
-                    return Interact::Consume(use_item(item, player));
+                    return Interact::Consume(left);
                 }
                 if owned && mends_armor(m, item) {
                     let mut a = m.equipment[slot::BODY].clone();
