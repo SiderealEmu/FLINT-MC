@@ -8,7 +8,7 @@
 //! or ore veins. It is never part of the world: nothing ticks in it and it is never saved; the
 //! real chunk replaces it when a player comes near.
 //!
-//! Only for dimensions seen from above (the overworld).
+//! Only for dimensions seen from above (the overworld). Of the others `world::far` makes the whole land.
 
 use super::aquifer::{AIR, Aquifer, SOLID};
 use super::biome;

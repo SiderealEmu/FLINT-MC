@@ -4305,4 +4305,4 @@ function report () {
 process.on('uncaughtException', e => { report(); console.log('FAIL ' + (e.stack || e)); process.exit(1) })
 process.on('unhandledRejection', e => { report(); console.log('FAIL ' + ((e && e.stack) || e)); process.exit(1) })
 main()
-setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 570000)
+setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 1200000)

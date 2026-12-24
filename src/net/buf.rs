@@ -126,6 +126,7 @@ impl Put for Vec<u8> {
 }
 
 /// Zero-copy cursor over a byte slice.
+#[derive(Clone)]
 pub struct Reader<'a> {
     pub buf: &'a [u8],
 }

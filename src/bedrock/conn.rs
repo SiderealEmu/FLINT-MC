@@ -2818,7 +2818,8 @@ impl Conn {
                 // As PocketMine reads them: the client also sends ContinueDestroyBlock for the
                 // block it is already breaking, which must not start it over.
                 let dig = match action {
-                    ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK if self.attacked == pos && !(attacked_before && action == ACTION_START_BREAK) => None,
+                    ACTION_CONTINUE_DESTROY_BLOCK if self.attacked == pos => Some(Dig::Side),
+                    ACTION_START_BREAK if self.attacked == pos && !attacked_before => None,
                     ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK => {
                         attacked_before = false;
                         self.attacked = pos;

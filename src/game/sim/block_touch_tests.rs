@@ -311,6 +311,45 @@ fn digging_throws_particles() {
     assert!(dug(drain(&mut rx)).is_empty());
 }
 
+/// The dust flies from the side they hit by now, and goes on until a dead digger's body is gone;
+/// giving up a block names where they dug last, too, unless it is out of reach and nothing is dug.
+#[test]
+fn a_dig_changes_sides_and_outlives_the_digger() {
+    let (mut s, id, mut rx) = with_player("touch_dig_side", "obsidian");
+    s.dig_side(id, Dig::Start, B[0], B[1], B[2], 3);
+    s.dig_side(id, Dig::Side, B[0], B[1], B[2], 5);
+    drain(&mut rx);
+    ticks(&mut s, id, 2);
+    let sides = |evs: Vec<Arc<Event>>| evs.iter().filter_map(|e| if let Event::Dug { face, .. } = **e { Some(face) } else { None }).collect::<Vec<_>>();
+    assert_eq!(sides(drain(&mut rx)), [5, 5]);
+    let gone = |evs: Vec<Arc<Event>>| evs.iter().filter_map(|e| if let Event::BreakProgress { x, y, z, stage: -1, .. } = **e { Some([x, y, z]) } else { None }).collect::<Vec<_>>();
+    let next = [B[0] + 1, B[1], B[2]];
+    s.dig(id, Dig::Abort, next[0], next[1], next[2]);
+    assert_eq!(gone(drain(&mut rx)), [B, next]);
+    s.dig(id, Dig::Abort, B[0] + 20, B[1], B[2]);
+    assert!(gone(drain(&mut rx)).is_empty());
+    // Who gave it up may still say that it is done, and who only watches by now gives it up.
+    s.dig_side(id, Dig::Start, B[0], B[1], B[2], 2);
+    s.dig(id, Dig::Abort, B[0], B[1], B[2]);
+    s.dig(id, Dig::Finish, B[0], B[1], B[2]);
+    assert!(s.players.get_mut(&id).unwrap().late_dig.take().is_some());
+    s.dig_side(id, Dig::Start, B[0], B[1], B[2], 2);
+    s.players.get_mut(&id).unwrap().gamemode = 3;
+    drain(&mut rx);
+    s.dig(id, Dig::Abort, B[0], B[1], B[2]);
+    assert_eq!(gone(drain(&mut rx)), [B]);
+    s.players.get_mut(&id).unwrap().gamemode = 0;
+    s.dig_side(id, Dig::Start, B[0], B[1], B[2], 2);
+    s.players.get_mut(&id).unwrap().dead = true;
+    ticks(&mut s, id, 2);
+    assert_eq!(sides(drain(&mut rx)), [2, 2]);
+    // A new body digs nothing, and may use at once what the old one had to wait for.
+    let pearl = super::redstone_tests::stack("ender_pearl", 1);
+    s.start_cooldown(id, &pearl, 20);
+    s.respawn(id);
+    assert!(s.players[&id].dig.is_none() && !s.on_cooldown(id, &pearl));
+}
+
 #[test]
 fn a_snowball_splashes_into_water() {
     let (mut s, id, mut rx) = pond("touch_splash");

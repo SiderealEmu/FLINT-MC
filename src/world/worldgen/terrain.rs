@@ -237,7 +237,12 @@ impl Generator {
     /// Whether the terrain has a surface that shows from far above (`worldgen::far`): its
     /// settings say where the surface is.
     pub fn seen_from_above(&self) -> bool {
-        self.debug.is_none() && self.flat.is_none() && self.own.is_none() && self.settings.surface_varies()
+        self.is_noise() && self.settings.surface_varies()
+    }
+
+    /// Whether the land comes from noise settings, and not from layers, a plugin or the debug world.
+    pub fn is_noise(&self) -> bool {
+        self.debug.is_none() && self.flat.is_none() && self.own.is_none()
     }
 
     /// A superflat world's generator (vanilla `FlatLevelSource`): its layers are the terrain

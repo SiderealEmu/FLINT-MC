@@ -22,6 +22,11 @@ fn wasm_dir() -> Option<PathBuf> {
     None
 }
 
+/// An example plugin's file (None: they are not built).
+pub(crate) fn built(plugin: &str) -> Option<PathBuf> {
+    Some(wasm_dir()?.join(format!("{plugin}.wasm")))
+}
+
 /// A fresh plugins folder holding copies of the named example plugins.
 fn folder(test: &str, plugins: &[&str]) -> Option<PathBuf> {
     let src = wasm_dir()?;

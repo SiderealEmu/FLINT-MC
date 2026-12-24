@@ -105,6 +105,7 @@ impl World {
             [x0 + x, sy * 16 + y, z0 + z]
         }));
         self.changed(&live);
+        self.touch(pos, &live);
         self.changes.mark(pos);
         // What is around those that are something else to walk on.
         let (mut lo, mut hi) = ([i32::MAX; 3], [i32::MIN; 3]);
