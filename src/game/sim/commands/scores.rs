@@ -260,8 +260,11 @@ impl Sim {
     /// `addPlayerToTeam`: false if already on it.
     pub(crate) fn join_team(&mut self, holder: &str, team: &str) -> bool {
         // (Who is on the team already leaves it and joins again, which counts.)
-        self.leave_team(holder);
+        let left = self.tell_leaving(holder);
         if !self.cmd.scores.join(holder, team) {
+            if left {
+                self.sync_team(holder);
+            }
             return false;
         }
         if !self.is_tagged(holder) {
@@ -274,11 +277,19 @@ impl Sim {
 
     /// `removePlayerFromTeam`: false if on no team.
     pub(in crate::game::sim) fn leave_team(&mut self, holder: &str) -> bool {
+        let left = self.tell_leaving(holder);
+        if left {
+            self.sync_team(holder);
+        }
+        left
+    }
+
+    /// `leave_team`, but for `sync_team`.
+    fn tell_leaving(&mut self, holder: &str) -> bool {
         let Some(name) = self.cmd.scores.leave(holder) else { return false };
         if !self.is_tagged(holder) {
             self.sb_send(CmdEvent::Team { name, method: 4, info: None, members: vec![holder.to_string()] });
         }
-        self.sync_team(holder);
         self.waypoint_team_changed(holder);
         true
     }

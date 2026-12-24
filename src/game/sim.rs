@@ -2871,9 +2871,8 @@ impl Sim {
         }
         let recipes = p.book.known.iter().map(|&r| (r, p.book.highlight.contains(&r))).collect();
         p.send(Event::RecipeBook { settings: p.book.settings, recipes });
-        let mut new = p.book.check_tick();
         let held: Vec<u16> = p.inv.slots.iter().filter(|s| !s.is_empty()).map(|s| s.id).collect();
-        new.extend(p.book.check_inventory(&p.inv, &held));
+        let new = p.book.taught(&p.inv, &held);
         if !new.is_empty() {
             p.send(Event::RecipesUnlocked(new));
         }
@@ -3869,17 +3868,6 @@ impl Sim {
         if held != p.last_held {
             p.last_held = held;
             p.attack_ticker = 0;
-        }
-        // Boat recipes are learned by standing in water (vanilla enter_block).
-        if tick % 10 == (id as u64 % 10) && p.book.wants_water() {
-            let pos = p.snap.pos;
-            let feet = world.get_block(pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32);
-            if registry().block_of(feet).name == "water" {
-                let new = p.book.check_water();
-                if !new.is_empty() {
-                    p.send(Event::RecipesUnlocked(new));
-                }
-            }
         }
 
         // `ServerPlayer.updateUsingItem`: using_item, each tick of a use.

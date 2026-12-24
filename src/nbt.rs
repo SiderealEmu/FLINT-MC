@@ -243,9 +243,28 @@ impl<'a> Picked<'a> {
     }
 }
 
+/// Vanilla `NbtUtils.compareNbt` with partial lists: everything in `expected` is in `actual`.
+pub fn has_all(expected: &Tag, actual: &Tag) -> bool {
+    match (expected, actual) {
+        (Tag::Compound(e), Tag::Compound(a)) => a.holds(e),
+        (Tag::List(_, e), Tag::List(_, a)) => {
+            if e.is_empty() {
+                a.is_empty()
+            } else {
+                e.iter().all(|ev| a.iter().any(|av| has_all(ev, av)))
+            }
+        }
+        _ => expected == actual,
+    }
+}
+
 impl Compound {
     pub fn new() -> Self {
         Self(Vec::new())
+    }
+    /// `has_all` for two compounds: all of `wanted` is in this one.
+    pub fn holds(&self, wanted: &Compound) -> bool {
+        wanted.0.iter().all(|(k, v)| self.get(k).is_some_and(|is| has_all(v, is)))
     }
     pub fn get(&self, k: &str) -> Option<&Tag> {
         self.0.iter().find(|(n, _)| n == k).map(|(_, v)| v)

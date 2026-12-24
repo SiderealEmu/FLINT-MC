@@ -416,7 +416,7 @@ pub(in crate::game::sim) fn eval_int(s: Option<&Sim>, p: &IntP, ctx: &LootCtx, d
                 ScoreHolder::Fixed(n) => Some(Holder::of(n)),
                 ScoreHolder::Context(t) => loot_entity(s, *t, ctx).map(|e| sim.score_name(e)),
             };
-            match name.filter(|_| sim.cmd.scores.objective(obj).is_some()).and_then(|n| sim.score_of(&n, obj)) {
+            match name.and_then(|n| sim.score_of(&n, obj)) {
                 Some(v) => v,
                 None => f(fallback)?,
             }
@@ -692,7 +692,7 @@ impl Sim {
     /// nobody looks at what they say of components.
     pub(in crate::game::sim) fn block_pred_at(&self, p: &BlockPred, pos: [i32; 3]) -> bool {
         self.block_state_matches(p, self.world.get_block(pos[0], pos[1], pos[2]))
-            && p.nbt.as_ref().is_none_or(|n| self.block_entity_view(pos).is_some_and(|be| select::nbt_matches(&Tag::Compound(n.clone()), &Tag::Compound(be))))
+            && p.nbt.as_ref().is_none_or(|n| self.block_entity_view(pos).is_some_and(|be| be.holds(n)))
     }
 
     fn block_state_matches(&self, p: &BlockPred, state: u16) -> bool {
@@ -714,7 +714,7 @@ impl Sim {
         };
         let Some(be) = be else { return false };
         if let Some(n) = &p.nbt {
-            if !select::nbt_matches(&Tag::Compound(n.clone()), &Tag::Compound(be.clone())) {
+            if !be.holds(n) {
                 return false;
             }
         }

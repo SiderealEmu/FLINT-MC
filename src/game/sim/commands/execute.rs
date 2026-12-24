@@ -259,12 +259,12 @@ impl Sim {
                 for y in lo[1]..=hi[1] {
                     for z in lo[2]..=hi[2] {
                         for x in lo[0]..=hi[0] {
-                            let a1 = self.world.get_block(x, y, z);
+                            let a1 = self.bs([x, y, z]);
                             if masked && registry().info(a1).has(flag::AIR) {
                                 continue;
                             }
                             let (dx, dy, dz) = (dest[0] + x - lo[0], dest[1] + y - lo[1], dest[2] + z - lo[2]);
-                            let b1 = self.world.get_block(dx, dy, dz);
+                            let b1 = self.bs([dx, dy, dz]);
                             if a1 != b1 {
                                 return Ok(0);
                             }

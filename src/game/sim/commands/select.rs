@@ -63,23 +63,11 @@ pub(in crate::game::sim) fn ints_uuid(a: &[i32]) -> Option<Uuid> {
     Some(Uuid::from_u128((a as u32 as u128) << 96 | (b as u32 as u128) << 64 | (c as u32 as u128) << 32 | d as u32 as u128))
 }
 
-/// Vanilla `NbtUtils.compareNbt` with partial lists: everything in `expected` is in `actual`.
-pub(in crate::game) fn nbt_matches(expected: &Tag, actual: &Tag) -> bool {
-    match (expected, actual) {
-        (Tag::Compound(e), Tag::Compound(a)) => compound_matches(e, a),
-        (Tag::List(_, e), Tag::List(_, a)) => {
-            if e.is_empty() {
-                a.is_empty()
-            } else {
-                e.iter().all(|ev| a.iter().any(|av| nbt_matches(ev, av)))
-            }
-        }
-        _ => expected == actual,
-    }
-}
+pub(in crate::game) use crate::nbt::has_all as nbt_matches;
 
-fn compound_matches(expected: &Compound, actual: &Compound) -> bool {
-    expected.0.iter().all(|(k, v)| actual.get(k).is_some_and(|av| nbt_matches(v, av)))
+/// Whether an item saved in a field, which is not there without an item, has all of `wanted`.
+fn item_shows(s: &ItemStack, wanted: &Tag) -> bool {
+    !s.is_empty() && matches!(wanted, Tag::Compound(w) if w.0.iter().all(|(k, v)| s.shows(k, v)))
 }
 
 pub(in crate::game::sim) use crate::game::mob::own::type_id as mob_type_id;
@@ -359,10 +347,63 @@ impl Sim {
         Some(n)
     }
 
-    /// Whether an entity has all of this data.
-    pub(super) fn ent_has_nbt(&self, id: i32, wanted: &Compound) -> bool {
-        let names: SmallVec<[&str; 8]> = wanted.0.iter().map(|e| &*e.0).collect();
-        self.ent_compare_nbt(id, Want::only(&names)).is_some_and(|is| compound_matches(wanted, &is))
+    /// Whether an entity has all of this data (`NbtPredicate.matches`). Items and tags are looked at
+    /// where they are; of the rest only what is asked for is written down first.
+    pub(in crate::game::sim) fn ent_has_nbt(&self, id: i32, wanted: &Compound) -> bool {
+        let mut left: SmallVec<[&str; 8]> = SmallVec::new();
+        let near = wanted.0.iter().all(|(name, v)| {
+            self.ent_shows(id, name, v).unwrap_or_else(|| {
+                left.push(name);
+                true
+            })
+        });
+        let rest = |is: Compound| wanted.0.iter().filter(|e| left.contains(&&*e.0)).all(|(k, v)| is.get(k).is_some_and(|is| nbt_matches(v, is)));
+        let has = near && (left.is_empty() && !wanted.0.is_empty() || self.ent_compare_nbt(id, Want::only(&left)).is_some_and(rest));
+        #[cfg(test)]
+        {
+            let whole = self.ent_compare_nbt(id, Want::ALL).is_some_and(|is| nbt_matches(&Tag::Compound(wanted.clone()), &Tag::Compound(is)));
+            assert_eq!(has, whole, "{wanted:?}");
+        }
+        has
+    }
+
+    /// Whether an entity's field has all of `wanted`, if that can be seen without writing the field
+    /// down.
+    fn ent_shows(&self, id: i32, name: &str, wanted: &Tag) -> Option<bool> {
+        let tagged = |tags: &[String]| match wanted {
+            Tag::List(_, w) => !tags.is_empty() && !w.is_empty() && w.iter().all(|w| w.as_str().is_some_and(|w| tags.iter().any(|t| t == w))),
+            _ => false,
+        };
+        if let Some(p) = self.players.get(&id) {
+            let slot = |i: usize, w: &Tag| {
+                let s = &p.inv.slots[i];
+                !s.is_empty() && matches!(w, Tag::Compound(w) if w.0.iter().all(|(k, v)| if k == "Slot" { *v == Tag::Byte(i as i8) } else { s.shows(k, v) }))
+            };
+            let slots = 0..crate::game::inventory::MAIN_END;
+            return match (name, wanted) {
+                ("SelectedItem", w) => Some(item_shows(p.inv.held(), w)),
+                ("Inventory", Tag::List(_, w)) if !w.is_empty() => Some(w.iter().all(|w| slots.clone().any(|i| slot(i, w)))),
+                _ => None,
+            };
+        }
+        if let Some(m) = self.mobs.list.get(&id) {
+            use crate::game::mob::{decor, slot, types_gen::id::ITEM_DISPLAY};
+            return match (name, wanted) {
+                ("Tags", _) => Some(tagged(&m.tags)),
+                ("Item", w) if decor::is_frame(m.ty) => Some(item_shows(decor::item(m), w)),
+                ("item", w) if m.ty == ITEM_DISPLAY => Some(item_shows(decor::display::item(m), w)),
+                ("equipment", Tag::Compound(w)) if !w.0.is_empty() && m.t.has(mob::MobType::LIVING) => {
+                    Some(w.0.iter().all(|(k, v)| slot::NAMES.iter().position(|n| n == k).is_some_and(|s| item_shows(&m.equipment[s], v))))
+                }
+                _ => None,
+            };
+        }
+        let e = self.light_ent(id)?;
+        match (name, &e.body) {
+            ("Tags", _) => Some(tagged(e.more.as_ref().map_or(&[], |m| &m.tags))),
+            ("Item", Body::Item { stack, .. }) => Some(item_shows(stack, wanted)),
+            _ => None,
+        }
     }
 
     /// Entities a selector matches for this source (vanilla `findEntities`), sorted and
@@ -443,11 +484,16 @@ impl Sim {
             mobs: if sel.include_entities { Kinds::All } else { Kinds::None },
             tags: Vec::new(),
             names: Default::default(),
-            hidden: self.players.all().map(|p| p.snap.id).filter(|&id| self.out_of_reach(src, id)).collect(),
+            hidden: if sel.current { Vec::new() } else { self.players.all().map(|p| p.snap.id).filter(|&id| self.out_of_reach(src, id)).collect() },
             land: Default::default(),
         };
         if let Target::Uuid(_) = sel.target {
             l.limit = 1;
+            return l;
+        }
+        if sel.current {
+            // (Nobody is searched for.)
+            l.tags.extend(sel.filters.iter().filter_map(|f| if let Filter::TypeTag(tag, _) = f { Some(crate::data::entity_tags::get(tag)) } else { None }));
             return l;
         }
         // The types it can only be, by the options that say so.

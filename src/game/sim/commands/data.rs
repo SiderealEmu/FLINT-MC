@@ -19,7 +19,7 @@ pub(in crate::game::sim) enum DataTarget {
 
 /// Vanilla's partial NBT match (`NbtUtils.compareNbt(pattern, tag, true)`).
 fn matches(pattern: &Compound, tag: &Tag) -> bool {
-    select::nbt_matches(&Tag::Compound(pattern.clone()), tag)
+    matches!(tag, Tag::Compound(c) if c.holds(pattern))
 }
 
 fn matches_ref(pattern: &Compound, tag: Option<&Tag>) -> bool {
@@ -1060,6 +1060,16 @@ impl Sim {
         #[cfg(test)]
         assert_eq!(format!("{:?}", one.get(field)), format!("{:?}", self.block_entity_view(pos).unwrap().get(field)), "{field} asked for alone");
         Some(one)
+    }
+
+    /// Whether a block entity has all of this data.
+    pub(super) fn block_entity_has(&mut self, pos: [i32; 3], wanted: &Compound) -> bool {
+        self.store_live_block(pos);
+        let Some(mut c) = self.block_entity_filled(pos) else { return false };
+        if c.get("components").is_none() {
+            c.insert("components", Tag::Compound(Compound::new()));
+        }
+        c.holds(wanted)
     }
 
     /// Writes back what a block at work keeps beside its data.
