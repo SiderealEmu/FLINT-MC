@@ -1418,7 +1418,8 @@ impl Sim {
                 }
             }
             MenuKind::ShulkerBox => {
-                if !self.eng.box_lids.contains_key(&block) && self.lid_blocked(block, state) {
+                // (`getMenuProvider`, which spectators go by, does not ask.)
+                if !spectator && !self.eng.box_lids.contains_key(&block) && self.lid_blocked(block, state) {
                     return;
                 }
                 sources.push(Store::Block(block));
@@ -1431,7 +1432,9 @@ impl Sim {
                 self.load_container(pos);
             }
         }
-        self.open_stats(id, kind, state);
+        if !spectator {
+            self.open_stats(id, kind, state);
+        }
         // Piglins mind who opens a chest, barrel, shulker box or ender chest.
         let plugins = registry().is_custom(state);
         if !plugins && matches!(kind, MenuKind::Chest(_) | MenuKind::Playlist | MenuKind::ShulkerBox | MenuKind::EnderChest) {
@@ -1494,6 +1497,9 @@ impl Sim {
             _ => [0; 3],
         };
         let (seed, bookcases) = if kind == MenuKind::Enchanting { (self.xp_seed(id), self.bookcases(block)) } else { (0, 0) };
+        // `PlayerEnderChestContainer`: an ender chest opened over an ender chest's screen has no
+        // block any more once that has closed (`activeChest`). Its lid stays shut.
+        let blind = kind == MenuKind::EnderChest && self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java && p.menu.kind == kind);
         self.close_for_next(id);
         // (If that was a screen of the same block, what is in it was just put away.)
         for s in &sources {
@@ -1513,6 +1519,9 @@ impl Sim {
         };
         (p.menu.work.seed, p.menu.work.bookcases) = (seed, bookcases);
         p.menu.work.beacon = beacon;
+        if blind {
+            p.menu.block = None;
+        }
         if kind == MenuKind::Enchanting {
             p.menu.work.offers[3] = seed;
         }
@@ -1526,6 +1535,7 @@ impl Sim {
         } else if !spectator {
             // Lids open: each chest half, the ender chest or shulker box itself.
             let lids: Vec<[i32; 3]> = match kind {
+                MenuKind::EnderChest if blind => Vec::new(),
                 MenuKind::EnderChest => vec![block],
                 _ => sources.iter().filter_map(|s| if let Store::Block(p) = s { Some(*p) } else { None }).collect(),
             };
@@ -4778,7 +4788,8 @@ impl Sim {
             let java = p.snap.edition == Edition::Java;
             // Spectators can look into containers and go through portals, nothing else.
             let state = world.get_block(x, y, z);
-            if let Some(kind) = menu::screen_of(registry().block_of(state).name) {
+            // (An ender chest is no `MenuProvider`.)
+            if let Some(kind) = menu::screen_of(registry().block_of(state).name).filter(|k| !java || *k != MenuKind::EnderChest) {
                 self.open_screen(id, kind, [x, y, z]);
                 self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
             } else if lectern::has_book(state) {
