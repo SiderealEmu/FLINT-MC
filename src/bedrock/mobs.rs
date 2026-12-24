@@ -1692,11 +1692,10 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         out.put(key::JUMP_DURATION, META_T_BYTE, |b| b.u8(d.charge));
     }
     if d.ty == ty::FOX {
-        // The flags as Geyser shows them (BDS sets Sitting and Sleeping the same way).
+        // As BDS 1.26.71 has them: one that lies in wait is Interested, not Sneaking.
         let f = d.get(m::FOX_FLAGS).as_byte();
         variant = Some(d.get(m::FOX_TYPE).as_int());
         set(bf::SITTING, f & 1 != 0);
-        set(bf::SNEAKING, f & 4 != 0);
         set(bf::INTERESTED, f & 8 != 0);
         set(bf::SLEEPING, f & 32 != 0);
     }
