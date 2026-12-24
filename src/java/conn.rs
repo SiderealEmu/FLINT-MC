@@ -2907,6 +2907,12 @@ impl Play {
                 let data = r.bool()?;
                 self.game.send(ToGame::PickBlock { id: me, x, y, z, data });
             }
+            super::older::PICK_SLOT => {
+                let slot = r.var()?;
+                if (0..36).contains(&slot) {
+                    self.game.send(ToGame::PickSlot { id: me, slot: slot as u8 });
+                }
+            }
             sb::PICK_ITEM_FROM_ENTITY => {
                 let (target, data) = (r.var()?, r.bool()?);
                 self.game.send(ToGame::PickEntity { id: me, target, data });
