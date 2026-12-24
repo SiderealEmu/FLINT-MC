@@ -6669,7 +6669,7 @@ def watchman(op, user):
     expect('A siege begins!' in r and any(t.startswith('A raid of ') for t in r), f'/siege in a village brings a raid ({r})')
     op.chat.clear()
     for _ in range(60):
-        op.pump(0.5)
+        op.pump(0.4); user.pump(0.1)   # (whoever does not answer for so long is thrown out)
         if any(t.startswith('Wave 1 of ') for t in plain(op.chat)): break
     expect(any(re.fullmatch(r'Wave 1 of \d: [1-9]\d* raiders', t) for t in plain(op.chat)), f'and its first wave is told ({op.chat})')
     r = plain(op.run('difficulty peaceful', 1.5))
