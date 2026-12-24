@@ -1168,6 +1168,8 @@ impl Sim {
         }
         if mob::decor::is_frame(ty) {
             self.with_mob(id, mob::decor::data_read);
+        } else if ty == mob::types_gen::id::ZOMBIE_VILLAGER {
+            self.with_mob(id, mob::kinds::zombie_villager::data_read);
         }
         self.offers_read(id);
         true

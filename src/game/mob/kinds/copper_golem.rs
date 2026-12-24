@@ -565,7 +565,7 @@ impl Behavior for CopperGolem {
             return Interact::Consume(left);
         }
         if is_axe(item) && (waxed(m) || weather(m) > 0) {
-            cx.push(own_sound(m, "item.axe.scrape", if waxed(m) { "copper.wax.off" } else { "scrape" }, 1.0, 1.0));
+            combat::sound_along(m, cx, "item.axe.scrape", if waxed(m) { "copper.wax.off" } else { "scrape" }, 1.0, 1.0);
             if waxed(m) {
                 cx.push(Action::LevelEvent { pos, java: 3004, bedrock: 2031, data: 0 });
                 st(m).next_weathering = UNSET;

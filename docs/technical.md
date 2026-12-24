@@ -2319,6 +2319,8 @@ identity, so a login naming a player who is already on the console is taken as a
   donkeys, and carts and boats with chests).
   [`brew_fuzz.py`](../tools/parity/brew_fuzz.py) puts effects on players and mobs in every way there is:
   commands, potions, arrows, clouds, food, milk, totems.
+  [`herd_fuzz.py`](../tools/parity/herd_fuzz.py) lets two players feed, tame, dye, saddle, leash, ride and hit
+  mobs that have anything written into them (`KIND=wolf,cat` picks kinds).
   [`guess_fuzz.py`](../tools/parity/guess_fuzz.py) clicks in screens as the real game does, which
   tells the server what it thinks each click has changed.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
