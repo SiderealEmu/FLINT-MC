@@ -105,7 +105,7 @@ impl Advancement {
 #[derive(Default)]
 pub struct Tree {
     pub list: Vec<Advancement>,
-    pub by_id: HashMap<Arc<str>, usize>,
+    pub by_id: rustc_hash::FxHashMap<Arc<str>, usize>,
     /// How many criteria all advancements have together.
     pub criteria: usize,
 }

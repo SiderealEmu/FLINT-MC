@@ -146,16 +146,18 @@ class Side:
     def join(self):
         self.bot, self.seen = tf.join(self.game, ("Ann",), Watcher)[0], 0
 
-    def step(self, n):
-        """So many ticks."""
+    def now(self):
         # (Vanilla puts what RCON asks while a function waits for land into that function's queue, says
         # nothing, and gives all the answers at once later.)
-        now = lambda: int((re.findall(r"is (\d+) tick", self.r.cmd("time query gametime")) or [0])[-1])
-        goal = now() + n
+        return int((re.findall(r"is (\d+) tick", self.r.cmd("time query gametime")) or [0])[-1])
+
+    def step(self, n):
+        """So many ticks."""
+        goal = self.now() + n
         self.r.cmd(f"tick step {n}")
-        for _ in range(400):
+        for _ in range(400 + n):
             time.sleep(0.004)
-            if now() >= goal:
+            if self.now() >= goal:
                 break
         if self.bot.died:
             self.bot.back()
@@ -424,6 +426,9 @@ def main():
     pool = concurrent.futures.ThreadPoolExecutor(2)
     sides = list(pool.map(lambda i: Side(("vanilla", "flint")[i], a.ports[i], a.ports[i + 2], pack), (0, 1)))
     both = lambda f: list(pool.map(f, sides))  # noqa: E731
+    # The worlds were not made at the same moment: the younger one catches up, for packs that count.
+    ages = both(lambda s: s.now())
+    both(lambda s: s.step(max(ages) - ages[sides.index(s)]) if s.now() < max(ages) else None)
     r = random.Random(a.s)
     todo = [] if a.a or a.o else list(scenes(r))
     names = sorted(pack.functions)

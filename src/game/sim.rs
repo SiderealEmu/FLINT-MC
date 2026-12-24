@@ -865,7 +865,7 @@ impl Entity {
         let kind = match &self.body {
             Body::Item { stack, .. } => EntityKind::Item(stack.clone()),
             Body::Xp { value, .. } => EntityKind::Xp(*value),
-            Body::Falling(f) => EntityKind::FallingBlock(f.state),
+            Body::Falling(f) => EntityKind::FallingBlock(f.state, f.start),
             Body::Tnt(t) => EntityKind::Tnt { fuse: t.fuse, state: t.state },
         };
         let look = self.more.as_ref().filter(|m| m.look != EntityLook::default()).map(|m| Box::new(m.look.clone()));

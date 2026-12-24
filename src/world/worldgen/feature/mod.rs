@@ -51,33 +51,41 @@ impl Place for Unported {
 
 // ---------------------------------------------------------------- parsing
 
-fn parse_type(v: &Value) -> R<Arc<Feature>> {
-    let t = ty(v);
+/// The feature of a type that there is.
+fn known(t: &str, v: &Value) -> R<Option<Arc<Feature>>> {
     if let Some(f) = basic::parse(t, v)? {
-        return Ok(f);
+        return Ok(Some(f));
     }
     if let Some(f) = cave::parse(t, v)? {
-        return Ok(f);
+        return Ok(Some(f));
     }
     if let Some(f) = tree::parse(t, v)? {
-        return Ok(f);
+        return Ok(Some(f));
     }
     if let Some(f) = misc::parse(t, v)? {
-        return Ok(f);
+        return Ok(Some(f));
     }
     if let Some(f) = dripstone::parse(t, v)? {
-        return Ok(f);
+        return Ok(Some(f));
     }
     if let Some(f) = sculk::parse(t, v)? {
-        return Ok(f);
+        return Ok(Some(f));
     }
     if let Some(f) = nether_end::parse(t, v)? {
-        return Ok(f);
+        return Ok(Some(f));
     }
     if let Some(f) = templates::parse(t, v)? {
-        return Ok(f);
+        return Ok(Some(f));
     }
     if let Some(f) = beds::parse(t, v)? {
+        return Ok(Some(f));
+    }
+    Ok(None)
+}
+
+fn parse_type(v: &Value) -> R<Arc<Feature>> {
+    let t = ty(v);
+    if let Some(f) = known(t, v)? {
         return Ok(f);
     }
     if unported().lock().unwrap().insert(t.to_string()) {
@@ -91,6 +99,11 @@ pub fn unported_types() -> Vec<String> {
     let mut v: Vec<String> = unported().lock().unwrap().iter().cloned().collect();
     v.sort();
     v
+}
+
+/// Whether there is a type of features of this name.
+pub fn has_type(id: &str) -> bool {
+    !matches!(known(strip(id), &Value::Null), Ok(None))
 }
 
 /// The first feature type in a feature's JSON that is not ported, once it was read.

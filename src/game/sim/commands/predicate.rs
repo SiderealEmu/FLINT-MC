@@ -193,7 +193,7 @@ pub(super) fn loot_entity(s: Option<&Sim>, t: Target, ctx: &LootCtx) -> Option<i
         Target::AttackingPlayer => ctx.killer,
         Target::InteractingEntity => ctx.interacting,
     }
-    .filter(|id| s.is_some_and(|s| s.ent(*id).is_some()))
+    .filter(|id| s.is_some_and(|s| s.has_ent(*id)))
 }
 
 fn int_range_test(s: Option<&Sim>, r: &IntRange, v: i32, ctx: &LootCtx, d: u8) -> bool {
@@ -413,7 +413,7 @@ pub(in crate::game::sim) fn eval_int(s: Option<&Sim>, p: &IntP, ctx: &LootCtx, d
         IntP::Score(holder, obj, fallback) => {
             let Some(sim) = s else { return f(fallback) };
             let name = match holder {
-                ScoreHolder::Fixed(n) => Some(Holder::of(n)),
+                ScoreHolder::Fixed(n) => Some(Holder::of_shared(n)),
                 ScoreHolder::Context(t) => loot_entity(s, *t, ctx).map(|e| sim.score_name(e)),
             };
             match name.and_then(|n| sim.score_of(&n, obj)) {
@@ -463,11 +463,11 @@ impl Sim {
         if d > MAX_DEPTH {
             return false;
         }
-        let Some(e) = self.ent(id) else { return false };
+        let Some(e) = self.who(id) else { return false };
         p.parts.iter().all(|part| self.entity_part(part, origin, &e, d))
     }
 
-    fn entity_part(&self, part: &EPart, origin: Option<[f64; 3]>, e: &select::Ent, d: u8) -> bool {
+    fn entity_part(&self, part: &EPart, origin: Option<[f64; 3]>, e: &select::Who, d: u8) -> bool {
         let player = self.players.get(&e.id);
         let mob = self.mobs.list.get(&e.id);
         let living = player.is_some() || mob.is_some_and(|m| m.t.has(crate::game::mob::types::MobType::LIVING));

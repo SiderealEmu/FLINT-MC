@@ -28,7 +28,7 @@ pub fn land(made: MadeChunk) -> Result<Land, String> {
     let palette = made.palette.iter().map(|b| block(b)).collect::<Result<Vec<_>, _>>()?;
     let mut contents = Vec::with_capacity(made.contents.len());
     for (at, data) in &made.contents {
-        let data = parse_compound(&mut Reader::new(data.trim())).map_err(|e| format!("what is in block {at} cannot be read: {}", e.msg.to_plain()))?;
+        let data = parse_compound(&mut Reader::new(data.trim())).map_err(|e| format!("what is in block {at} cannot be read: {}", e.msg().to_plain()))?;
         contents.push((*at, data));
     }
     // (What `contents` says about a block counts more than what its name says.)

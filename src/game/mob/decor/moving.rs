@@ -10,8 +10,9 @@
 //! - Java: block displays riding the structure's own, so that one packet moves them all.
 //!   Turning is a transformation for each. Clients are told where the structure will be a
 //!   few ticks on and glide there (`LEAD`), so it moves smoothly at any frame rate.
-//! - Bedrock: falling blocks that do not fall, moved one by one (`MobUpdate::Flight`). They
-//!   cannot be turned, so each goes round with the structure standing the nearest way that
+//! - Bedrock: falling blocks that do not fall, told where they are one by one
+//!   (`MobUpdate::Flight`) and sent anew there in short steps, for the client never moves one
+//!   (`bedrock::conn::steps`). They cannot be turned, so each goes round with the structure standing the nearest way that
 //!   blocks can stand (`turn::Quarter`).
 //!
 //! It passes through everything, unless it is made solid: then players and mobs stand on it,
@@ -46,8 +47,7 @@ const LEAD: u32 = 5;
 /// How far a structure may turn on in one glide (degrees): clients take each block there in
 /// a straight line, which cuts the corner of its arc by a hair.
 const LEAD_TURN: f64 = 15.0;
-/// Bedrock clients are told where the blocks are every this many ticks (they smooth over
-/// three).
+/// Bedrock connections are told where the blocks are every this many ticks.
 const BEDROCK_EVERY: u32 = 2;
 /// How far players see the blocks (Java's view range: 1 is 64 blocks). The entity is
 /// tracked for 160.

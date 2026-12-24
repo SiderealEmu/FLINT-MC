@@ -135,6 +135,6 @@ fn compound(s: &str) -> Result<Compound, String> {
     match parse_str(s.trim()) {
         Ok(Tag::Compound(c)) => Ok(c),
         Ok(_) => Err(format!("\"{}\" is no compound", s.chars().take(40).collect::<String>())),
-        Err(e) => Err(format!("bad data: {}", e.msg.to_plain())),
+        Err(e) => Err(format!("bad data: {}", e.msg().to_plain())),
     }
 }
