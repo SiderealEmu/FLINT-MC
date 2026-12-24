@@ -462,3 +462,124 @@ fn a_spectator_never_jumps() {
     s.moved(id, at(-59.6, false));
     assert!(!s.players[&id].tracker.force);
 }
+
+/// A move that asks for neither up nor down but climbs a step leaves the fall as it was, unless
+/// the player stood on something the last time it went down (`verticalCollision`).
+#[test]
+fn a_step_climbed_sideways_does_not_stop_a_fall() {
+    let mut w = two("motion-step");
+    w.go([0.5, -50.0, 0.5], false);
+    let mut left = |stood: bool, moved: [f64; 3]| {
+        let went = super::player_moves::Went { to: [0.9, -49.5, 0.5], asked: [0.4, 0.0, 0.0], moved, fine: true };
+        w.t.players.get_mut(&w.a).unwrap().melee.stopped_below = stood;
+        w.t.rebound(&w.t.players[&w.a], [0.1, 0.3, 0.0], &went, [0.5, -50.0, 0.5], 0.08).0[1]
+    };
+    assert_eq!(left(false, [0.4, 0.5, 0.0]), 0.3);
+    assert_eq!(left(true, [0.4, 0.5, 0.0]), 0.3, "it ran into nothing");
+    assert_eq!(left(true, [0.2, 0.0, 0.0]), 0.0);
+}
+
+/// Others are told how much air a diver has, tick by tick.
+#[test]
+fn others_hear_of_a_divers_breath() {
+    let mut w = two("motion-breath");
+    let water = st("water", &[("level", "0")]);
+    for y in -60..-57 {
+        w.t.set_block(0, y, 0, water, false);
+    }
+    while w.other.try_recv().is_ok() {}
+    let mut short = Vec::new();
+    for _ in 0..4 {
+        w.t.run_tick();
+        while let Ok(e) = w.other.try_recv() {
+            if let Event::Look { id, look } = &*e
+                && *id == w.a
+            {
+                short.push(look.breathless);
+            }
+        }
+    }
+    assert!(short.len() >= 2 && short.windows(2).all(|s| s[1] == s[0] + 1), "{short:?}");
+}
+
+/// A teleport turns the head to where it turns the body. What the client says after that turns
+/// the body alone until the player's own turn.
+#[test]
+fn the_head_stays_where_a_teleport_turned_it() {
+    let mut w = two("motion-head");
+    w.t.run_tick();
+    let at = |yaw: f32| Pos { x: 0.5, y: -60.0, z: 0.5, yaw, pitch: 0.0, on_ground: true };
+    let p = w.t.players.get_mut(&w.a).unwrap();
+    p.snap.pos = at(30.0);
+    p.send(Event::Teleport(at(30.0)));
+    w.t.moved(w.a, at(90.0));
+    w.t.tell_of_players();
+    assert_eq!((w.t.players[&w.a].tracker.facing, w.t.players[&w.a].snap.pos.yaw), (30.0, 90.0));
+    w.t.head_follows(w.a);
+    assert_eq!(w.t.players[&w.a].tracker.facing, 90.0);
+    // `/rotate` after a teleport has the last word.
+    let p = w.t.players.get_mut(&w.a).unwrap();
+    p.send(Event::Teleport(at(30.0)));
+    p.faces([60.0, 0.0]);
+    w.t.tell_of_players();
+    assert_eq!(w.t.players[&w.a].tracker.facing, 60.0);
+}
+
+/// Who steps off an edge is held up by what they left for that one move
+/// (`Entity.checkSupportingBlock`), and by nothing after the next.
+#[test]
+fn an_edge_just_left_still_holds() {
+    let mut w = two("motion-edge");
+    w.t.set_block(0, -50, 0, st("stone", &[]), false);
+    let mut on = |x: f64, on_ground: bool| {
+        w.go([x, -49.0, 0.5], on_ground);
+        let p = &w.t.players[&w.a];
+        w.t.player_support(p.feet(), p.width(), p.footing()).0
+    };
+    on(1.2, false);
+    assert_eq!(on(1.25, true), [0, -50, 0]);
+    assert_eq!(on(1.4, true), [0, -50, 0], "it held a moment ago");
+    assert_eq!(on(1.45, true)[0], 1, "neither here nor there");
+    on(1.2, true);
+    assert_eq!(on(1.4, false)[0], 1, "in the air");
+}
+
+/// A move from before a teleport moves nobody, but they look where it says
+/// (`updateAwaitingTeleport`).
+#[test]
+fn a_move_out_of_date_still_turns() {
+    let mut w = two("motion-stale");
+    let was = w.t.players[&w.a].feet();
+    w.t.teleport_ent(w.a, was, None);
+    let placed = w.t.players[&w.a].placed.load(std::sync::atomic::Ordering::Relaxed).wrapping_sub(1);
+    let mut look = |yaw: f32, turns: bool| {
+        let pos = Pos { x: 9.0, y: -50.0, z: 9.0, yaw, pitch: 5.0, on_ground: false };
+        w.t.handle(ToGame::Move { id: w.a, pos, placed, turns });
+        assert_eq!(w.t.players[&w.a].feet(), was);
+        w.t.players[&w.a].snap.pos.yaw
+    };
+    assert_eq!(look(70.0, true), 70.0);
+    assert_eq!(look(120.0, false), 70.0);
+}
+
+/// Who has yet to answer a teleport clicks on nothing: they hear of the build height, as on
+/// vanilla, and get both blocks back.
+#[test]
+fn a_click_before_the_answer_to_a_teleport_is_refused() {
+    let mut w = two("motion-too-soon");
+    while w.own.try_recv().is_ok() {}
+    let mut click = |x: i32| {
+        w.t.handle(ToGame::ClickTooSoon { id: w.a, x, y: -61, z: 0, face: 1, seq: 7 });
+        let (mut said, mut blocks) = (0, Vec::new());
+        while let Ok(e) = w.own.try_recv() {
+            match &*e {
+                Event::Message { overlay: true, .. } => said += 1,
+                Event::BlockChanged { x, y, z, .. } => blocks.push([*x, *y, *z]),
+                _ => {}
+            }
+        }
+        (said, blocks)
+    };
+    assert_eq!(click(1), (1, vec![[1, -61, 0], [1, -60, 0]]));
+    assert_eq!(click(30), (0, vec![]), "out of reach");
+}

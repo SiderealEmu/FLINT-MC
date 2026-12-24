@@ -1496,6 +1496,7 @@ impl Conn {
             let old = &self.look;
             (rest.stance, rest.health, rest.absorption, rest.score) = (old.stance, old.health, old.absorption, old.score);
             (rest.spectator, rest.left_handed, rest.skin_parts) = (old.spectator, old.left_handed, old.skin_parts);
+            rest.breathless = old.breathless;
             let changed = rest != *self.look;
             self.look = look;
             if changed {
@@ -1504,8 +1505,12 @@ impl Conn {
             return;
         }
         let Some(o) = self.others.get_mut(&id) else { return };
+        // (Nobody sees how much air others have.)
+        let breath = look.breathless != o.look.breathless && *o.look == crate::game::effect::Look { breathless: o.look.breathless, ..(*look).clone() };
         o.look = look;
-        self.other_data(id);
+        if !breath {
+            self.other_data(id);
+        }
     }
 
     /// Another player's body: flags, pose, size and visible effects.

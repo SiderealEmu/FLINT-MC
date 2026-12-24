@@ -1,0 +1,31 @@
+before every test
+  Alex joins
+  Steve joins
+
+test A new account has a hundred coins
+  Alex runs /bank
+  Alex sees "You have 100 coins"
+
+test Coins go from one to the other
+  Alex runs /bank pay Steve 30
+  Alex sees "You paid Steve 30 coins"
+  Steve sees "Alex paid you 30 coins"
+  Steve runs /bank
+  Steve sees "You have 130 coins"
+  Alex runs /bank
+  Alex sees "You have 70 coins"
+
+test Nobody pays what they do not have
+  Alex runs /bank pay Steve 101
+  Alex sees "You do not have 101 coins"
+  Steve does not see "paid you"
+  Steve runs /bank
+  Steve sees "You have 100 coins"
+
+test Coins outlive a restart
+  Alex runs /bank pay Steve 1
+  Alex sees "You paid Steve 1 coins"
+  the server restarts
+  Alex joins
+  Alex runs /bank
+  Alex sees "You have 99 coins"

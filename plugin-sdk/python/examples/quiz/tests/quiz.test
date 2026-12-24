@@ -1,0 +1,33 @@
+before every test
+  Alex joins as an operator
+  Steve joins
+
+test Nobody knows it
+  Alex runs /quiz
+  Steve sees "Quiz: "
+  Alex runs /quiz
+  Alex sees "One question at a time."
+  Steve says no idea
+  wait 20 seconds
+  Steve sees "Nobody knew it: "
+
+test The closest guess wins
+  console runs /setblock 5 -50 5 minecraft:stone
+  Alex runs /quiz land
+  Steve sees "how high is the highest place around Alex?"
+  Steve says -48
+  Alex says 100
+  wait 20 seconds
+  Alex sees "Steve came closest with -48: it is -50"
+  Steve has 1 quiz:trophy
+  Alex runs /quiz top
+  Alex sees "Steve knew 1"
+
+test A question of one's own
+  Alex runs /quiz add
+  Alex fills "What do you ask?" with "Who is there?"
+  Alex fills "The answer" with "Nobody"
+  Alex sends
+  Alex sees "It will be asked."
+  Steve runs /quiz add
+  Steve sees "Only operators in the game write questions."

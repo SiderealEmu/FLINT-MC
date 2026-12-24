@@ -1,12 +1,12 @@
 [package]
 name = "flint-plugin"
-version = "0.93.0"
+version = "0.95.0"
 edition = "2024"
 description = "Write plugins for the Flint Minecraft server in Rust; they work for Java and Bedrock players alike"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/SiderealEmu/FLINT-MC"
 rust-version = "1.89"
-include = ["src/**", "wit/**", "README.md"]
+include = ["src/**", "wit/**", "README.md", "LICENSE-*"]
 
 [dependencies]
 wit-bindgen = "0.64"

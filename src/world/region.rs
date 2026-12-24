@@ -6,11 +6,14 @@
 //! region-file-compression and sync-chunk-writes).
 
 use flate2::read::GzDecoder;
-use flate2::{Compression, Decompress, FlushDecompress, Status, write::ZlibEncoder};
-use std::collections::HashMap;
+use crate::net::deflate::with_deflater;
+use flate2::{Decompress, FlushDecompress, Status};
+use parking_lot::Mutex;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Weak};
 
 const SECTOR: u64 = 4096;
 const EXTERNAL: u8 = 0x80;
@@ -226,7 +229,8 @@ impl RegionFile {
     /// Store a chunk (`Raw::pack`).
     pub fn write(&mut self, x: i32, z: i32, raw: Raw) -> io::Result<()> {
         use std::sync::atomic::Ordering;
-        let Raw { kind, data, .. } = raw;
+        let Raw { kind, mut data, from } = raw;
+        data.drain(..from);
         let idx = Self::index(x, z);
         let (old_off, old_cnt) = self.locations[idx];
         for s in old_off as usize..old_off as usize + old_cnt as usize {
@@ -283,7 +287,10 @@ impl RegionFile {
         self.file.seek(SeekFrom::Start(start as u64 * SECTOR))?;
         self.file.write_all(&sector)?;
         self.locations[idx] = (start as u32, count as u8);
-        self.timestamps[idx] = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as u32).unwrap_or(0);
+        // (Always another one than before, also twice in a second: that is how a backup knows
+        // what has changed since the last one.)
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as u32).unwrap_or(0);
+        self.timestamps[idx] = now.max(self.timestamps[idx].wrapping_add(1));
         let loc = ((start as u32) << 8) | count as u32;
         self.file.seek(SeekFrom::Start(idx as u64 * 4))?;
         self.file.write_all(&loc.to_be_bytes())?;
@@ -298,9 +305,61 @@ impl RegionFile {
     pub fn sync(&mut self) -> io::Result<()> {
         self.file.sync_data()
     }
+
+    /// When each chunk was written, None where there is none.
+    fn table(&self) -> Table {
+        let mut t = Table { written: [None; 1024], print: 0 };
+        let mut all = [0u8; 8192];
+        for i in 0..1024 {
+            let ((at, n), time) = (self.locations[i], self.timestamps[i]);
+            if at != 0 && n != 0 {
+                t.written[i] = Some(time);
+                all[i * 8..i * 8 + 4].copy_from_slice(&((at << 8) | n as u32).to_be_bytes());
+                all[i * 8 + 4..i * 8 + 8].copy_from_slice(&time.to_be_bytes());
+            }
+        }
+        t.print = ((xxh32(&all, 0) as u64) << 32) | xxh32(&all, LZ4_SEED) as u64;
+        t
+    }
+
+    /// Make a region file out of nothing: each chunk with the time it was written at.
+    pub fn make(path: &Path, chunks: impl Iterator<Item = io::Result<(i32, i32, u32, Raw)>>) -> io::Result<Table> {
+        let mut file = RegionFile::open(path, true)?;
+        for c in chunks {
+            let (x, z, time, raw) = c?;
+            file.write(x, z, raw)?;
+            file.timestamps[Self::index(x, z)] = time;
+        }
+        let times: Vec<u8> = file.timestamps.iter().flat_map(|t| t.to_be_bytes()).collect();
+        file.file.seek(SeekFrom::Start(4096))?;
+        file.file.write_all(&times)?;
+        file.file.sync_all()?;
+        Ok(file.table())
+    }
+}
+
+/// What the first two sectors of a region file say.
+#[derive(Clone)]
+pub struct Table {
+    /// When each chunk was written (row by row), None where there is none.
+    pub written: [Option<u32>; 1024],
+    /// Another one after every change.
+    pub print: u64,
+}
+
+/// What is kept of a store's files as they were at one moment, while a backup reads them at
+/// its leisure and the game goes on writing.
+#[derive(Default)]
+struct Frozen {
+    /// The regions somebody has written in since: how they were, and what was written over.
+    /// (None: it could not be read.)
+    was: HashMap<(i32, i32), (Table, HashMap<usize, Option<Raw>>)>,
+    /// Those that have been read already: nothing of them is kept any more.
+    read: std::collections::HashSet<(i32, i32)>,
 }
 
 /// A chunk as a region file has it.
+#[derive(Clone)]
 pub struct Raw {
     kind: u8,
     data: Vec<u8>,
@@ -316,12 +375,27 @@ impl Raw {
             3 => nbt.to_vec(),
             4 => lz4_stream(nbt),
             _ => {
-                let mut enc = ZlibEncoder::new(Vec::with_capacity(nbt.len() / 3), Compression::new(4));
-                enc.write_all(nbt)?;
-                enc.finish()?
+                let mut out = Vec::new();
+                with_deflater(4, |d| d.zlib(nbt, &mut out));
+                out
             }
         };
         Ok(Self { kind, data, from: 0 })
+    }
+
+    /// How it is compressed, and the bytes.
+    pub fn parts(&self) -> (u8, &[u8]) {
+        (self.kind, &self.data[self.from..])
+    }
+
+    /// Of `parts`: `data` from `from` on.
+    pub fn of(kind: u8, data: Vec<u8>, from: usize) -> Raw {
+        Raw { kind, data, from }
+    }
+
+    /// How many bytes it takes.
+    pub fn len(&self) -> usize {
+        self.data.len() - self.from
     }
 
     /// The NBT bytes.
@@ -400,11 +474,117 @@ pub struct RegionStore {
     open: HashMap<(i32, i32), RegionFile>,
     /// The dimension is gone: nothing is read or written any more.
     closed: bool,
+    frozen: Option<Box<Frozen>>,
 }
+
+/// The stores that are open, by their folders: whoever needs the files of one gets the same.
+static STORES: Mutex<BTreeMap<PathBuf, Weak<Mutex<RegionStore>>>> = Mutex::new(BTreeMap::new());
 
 impl RegionStore {
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, open: HashMap::new(), closed: false }
+        Self { dir, open: HashMap::new(), closed: false, frozen: None }
+    }
+
+    /// The store of a folder, the same for everybody who has one of it.
+    pub fn shared(dir: &Path) -> Arc<Mutex<RegionStore>> {
+        let mut all = STORES.lock();
+        // (One that was closed is of a dimension that is gone; another may be there now.)
+        if let Some(s) = all.get(dir).and_then(|s| s.upgrade()).filter(|s| !s.lock().closed) {
+            return s;
+        }
+        all.retain(|_, s| s.strong_count() > 0);
+        let new = Arc::new(Mutex::new(RegionStore::new(dir.to_path_buf())));
+        all.insert(dir.to_path_buf(), Arc::downgrade(&new));
+        new
+    }
+
+    /// Close the files of all stores in a world's folder. (They are opened again when somebody
+    /// needs one.)
+    pub fn let_go(world: &Path) {
+        let all: Vec<_> = STORES.lock().iter().filter(|(dir, _)| dir.starts_with(world)).filter_map(|(_, s)| s.upgrade()).collect();
+        all.iter().for_each(|s| s.lock().open.clear());
+    }
+
+    /// From now on until `thaw`, `frozen_table` and `frozen_chunk` tell how everything is right
+    /// now, whatever is written meanwhile.
+    pub fn freeze(&mut self) {
+        self.frozen = Some(Default::default());
+    }
+
+    pub fn thaw(&mut self) {
+        self.frozen = None;
+    }
+
+    /// `f` with a region's file, which need not stay open for it.
+    fn glance<T>(&mut self, (rx, rz): (i32, i32), f: impl FnOnce(Option<&mut RegionFile>) -> io::Result<T>) -> io::Result<T> {
+        if let Some(r) = self.open.get_mut(&(rx, rz)) {
+            return f(Some(r));
+        }
+        let path = self.dir.join(format!("r.{rx}.{rz}.mca"));
+        if self.closed || !path.exists() {
+            return f(None);
+        }
+        f(Some(&mut RegionFile::open(&path, false)?))
+    }
+
+    /// What a region's file had in it when the store was frozen; None if there was none.
+    pub fn frozen_table(&mut self, region: (i32, i32)) -> io::Result<Option<Table>> {
+        if let Some((t, _)) = self.frozen.as_ref().and_then(|f| f.was.get(&region)) {
+            return Ok((t.print != 0).then(|| t.clone()));
+        }
+        self.glance(region, |r| Ok(r.map(|r| r.table())))
+    }
+
+    /// These chunks (by their places in the region) as they were when the store was frozen, one
+    /// after the other, until `f` says it is enough for now.
+    pub fn frozen_chunks(&mut self, region: (i32, i32), of: &[u16], f: &mut dyn FnMut(u16, io::Result<Option<Raw>>) -> bool) -> io::Result<()> {
+        let was = self.frozen.as_mut().and_then(|f| f.was.get_mut(&region).map(|w| std::mem::take(&mut w.1))).unwrap_or_default();
+        let read = self.glance(region, |mut r| {
+            for &i in of {
+                let raw = match (was.get(&(i as usize)), &mut r) {
+                    (Some(raw), _) => raw.clone().map(Some).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "the chunk cannot be read")),
+                    (None, Some(r)) => r.read((region.0 << 5) + i as i32 % 32, (region.1 << 5) + i as i32 / 32),
+                    _ => Ok(None),
+                };
+                if !f(i, raw) {
+                    break;
+                }
+            }
+            Ok(())
+        });
+        if let Some(w) = self.frozen.as_mut().and_then(|f| f.was.get_mut(&region)) {
+            w.1 = was;
+        }
+        read
+    }
+
+    /// This region has been read: what is written in it from now on need not be kept.
+    pub fn frozen_done(&mut self, region: (i32, i32)) {
+        if let Some(f) = &mut self.frozen {
+            f.was.remove(&region);
+            f.read.insert(region);
+        }
+    }
+
+    /// A chunk is about to be written over: keep what is there, if somebody still needs it.
+    fn keep(&mut self, cx: i32, cz: i32) -> io::Result<()> {
+        let (region, i) = ((cx >> 5, cz >> 5), RegionFile::index(cx, cz));
+        let Some(f) = &self.frozen else { return Ok(()) };
+        if f.read.contains(&region) || f.was.get(&region).is_some_and(|w| w.1.contains_key(&i) || w.0.written[i].is_none()) {
+            return Ok(());
+        }
+        let known = f.was.contains_key(&region);
+        let (table, raw) = self.glance(region, |r| {
+            let Some(r) = r else { return Ok((Some(Table { written: [None; 1024], print: 0 }), None)) };
+            let table = (!known).then(|| r.table());
+            Ok((table, r.read(cx, cz).ok().flatten()))
+        })?;
+        let Some(f) = &mut self.frozen else { return Ok(()) };
+        let was = f.was.entry(region).or_insert_with(|| (table.unwrap_or(Table { written: [None; 1024], print: 0 }), HashMap::new()));
+        if was.0.written[i].is_some() {
+            was.1.insert(i, raw);
+        }
+        Ok(())
     }
 
     /// The dimension's files are about to be deleted: no more of them from here on. What is
@@ -447,15 +627,17 @@ impl RegionStore {
         std::fs::copy(self.dir.join(&name), to.join(&name)).map(drop)
     }
 
+    /// The region a file of this name is of.
+    pub fn named(n: &str) -> Option<(i32, i32)> {
+        let mut it = n.strip_prefix("r.")?.strip_suffix(".mca")?.split('.');
+        let at = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
+        it.next().is_none().then_some(at)
+    }
+
     /// The regions with a file here, sorted.
     pub fn regions(&self) -> Vec<(i32, i32)> {
-        let name = |n: &str| {
-            let mut it = n.strip_prefix("r.")?.strip_suffix(".mca")?.split('.');
-            let at = (it.next()?.parse().ok()?, it.next()?.parse().ok()?);
-            it.next().is_none().then_some(at)
-        };
         let mut v: Vec<(i32, i32)> =
-            std::fs::read_dir(&self.dir).into_iter().flatten().filter_map(|e| name(&e.ok()?.file_name().to_string_lossy())).collect();
+            std::fs::read_dir(&self.dir).into_iter().flatten().filter_map(|e| Self::named(&e.ok()?.file_name().to_string_lossy())).collect();
         v.sort();
         v
     }
@@ -498,6 +680,9 @@ impl RegionStore {
 
     /// Store a chunk that is packed already, which is best done before taking the store's lock.
     pub fn write_raw(&mut self, cx: i32, cz: i32, raw: Raw) -> io::Result<()> {
+        if self.frozen.is_some() && !self.closed {
+            self.keep(cx, cz)?;
+        }
         match self.region(cx, cz, true)? {
             Some(r) => r.write(cx, cz, raw),
             None => Ok(()), // closed
@@ -530,6 +715,61 @@ mod tests {
         assert_eq!(s.read(0, 0).unwrap().unwrap(), b);
         assert_eq!(s.read(-1, 5).unwrap().unwrap(), b);
         assert!(s.read(3, 3).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A frozen store tells how everything was, whatever is written meanwhile: over chunks that
+    /// were there, beside them and in regions that were not.
+    #[test]
+    fn frozen_as_it_was() {
+        let dir = std::env::temp_dir().join(format!("flint-region-frozen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let shared = RegionStore::shared(&dir);
+        assert!(Arc::ptr_eq(&shared, &RegionStore::shared(&dir)));
+        let mut s = shared.lock();
+        // (More than a region file's 255 sectors, however well it packs: it is beside the file.)
+        let mut x = 1u32;
+        let mut large = || (0..1_200_000).map(|_| { x = x.wrapping_mul(1_103_515_245).wrapping_add(12345); (x >> 16) as u8 }).collect::<Vec<u8>>();
+        let first = large();
+        s.write(0, 0, b"one").unwrap();
+        s.write(-31, 5, &first).unwrap();
+        s.write(33, 0, b"other region").unwrap();
+        let before = s.frozen_table((0, 0)).unwrap().unwrap();
+        s.freeze();
+        s.write(0, 0, b"two").unwrap();
+        s.write(0, 0, b"three").unwrap();
+        s.write(1, 0, b"new").unwrap();
+        s.write(-31, 5, &large()).unwrap();
+        s.write(100, 100, b"new region").unwrap();
+        let read = |s: &mut RegionStore, region, of: &[u16]| {
+            let mut got = Vec::new();
+            s.frozen_chunks(region, of, &mut |i, raw| { got.push((i, raw.unwrap().map(|r| r.unpack().unwrap()))); true }).unwrap();
+            got
+        };
+        let t = s.frozen_table((0, 0)).unwrap().unwrap();
+        assert_eq!((t.print, t.written.iter().flatten().count()), (before.print, 1));
+        assert_eq!(read(&mut s, (0, 0), &[0]), [(0, Some(b"one".to_vec()))]);
+        assert_eq!(read(&mut s, (0, 0), &[0]), [(0, Some(b"one".to_vec()))], "as often as one likes");
+        assert_eq!(read(&mut s, (-1, 0), &[5 * 32 + 1]), [(161, Some(first))]);
+        assert_eq!(read(&mut s, (1, 0), &[1]), [(1, Some(b"other region".to_vec()))]);
+        assert!(s.frozen_table((3, 3)).unwrap().is_none(), "there was no such file");
+        s.frozen_done((0, 0));
+        s.write(0, 0, b"four").unwrap();
+        assert!(s.frozen.as_ref().unwrap().was.keys().all(|r| *r != (0, 0)));
+        s.thaw();
+        // Written twice in a second, and the table is another one each time.
+        let a = s.frozen_table((0, 0)).unwrap().unwrap();
+        s.write(0, 0, b"four").unwrap();
+        let b = s.frozen_table((0, 0)).unwrap().unwrap();
+        assert!(a.print != b.print && a.written[0] < b.written[0] && before.print != a.print);
+        // A file made anew has the times it is given.
+        let made = RegionFile::make(&dir.join("r.9.9.mca"), [(288, 289, 77, Raw::pack(b"x").unwrap())].into_iter().map(Ok)).unwrap();
+        let t = s.frozen_table((9, 9)).unwrap().unwrap();
+        assert_eq!((t.print, t.written[32]), (made.print, Some(77)));
+        assert_eq!(s.read(288, 289).unwrap().unwrap(), b"x");
+        s.close();
+        drop(s);
+        assert!(!Arc::ptr_eq(&shared, &RegionStore::shared(&dir)), "a closed one is not given to anybody else");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

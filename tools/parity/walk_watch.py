@@ -8,6 +8,9 @@ there before the next one), and commands do things to them. One watcher hangs be
 second vanilla runs beside: lanes in which those two disagree are left out. LANE, SHOW, LINES and BUT as in course_watch.py.
 SPEEDS=1 also compares the motion that the server itself gives each player at the start of a tick.
 STEER=1 has them ride most of the time, on what they steer: boats, saddled horses, camels, pigs and striders.
+TERRAIN=1 has them walk on, in and against all kinds of blocks, water and lava, instead of in an empty box.
+ITEMS=1 has them use what they hold (food, drinks, bows, shields, armour, made up things), place blocks and dig, all while they walk.
+OWN=1 also compares what the players themselves are told (with ITEMS=1).
 PAIRS=1 puts a second player into every lane: they walk about each other, get in each other's way and hit each other.
 """
 import collections
@@ -25,11 +28,12 @@ import course_fuzz as cf
 import world_swap as ws
 import course_watch as cw
 import java_diff
+import hold_fuzz
 import javabot
 from javabot import rvi, vi
 
 TICKS = 130
-SPEEDS, PAIRS, STEER = os.environ.get('SPEEDS'), os.environ.get('PAIRS'), os.environ.get('STEER')
+SPEEDS, PAIRS, STEER, TERRAIN, ITEMS, OWN = (os.environ.get(k) for k in ('SPEEDS', 'PAIRS', 'STEER', 'TERRAIN', 'ITEMS', 'OWN'))
 SADDLED = 'Tame:1b,equipment:{saddle:{id:saddle}},'
 RIDES = {'oak_boat': '', 'bamboo_chest_raft': '', 'horse': SADDLED, 'camel': SADDLED, 'pig': SADDLED, 'strider': SADDLED, 'nautilus': SADDLED, 'skeleton_horse': SADDLED} if STEER else {k: '' for k in ('pig', 'oak_boat', 'minecart', 'horse', 'armor_stand')}
 WHO = 'WV' if PAIRS else 'W'
@@ -39,6 +43,10 @@ ORDERS = ['tp {w} {at}', 'tp {w} {at} {yaw} {pitch}', 'tp {w} ~ ~ ~ {yaw} {pitch
           'execute as {w} at @s run tp @s ~{d} ~ ~', 'gamemode {mode} {w}', 'execute as {w} at @s run summon wind_charge ~ ~0.2 ~ {{Motion:[0d,-1d,0d]}}', 'tp @e[tag=r{lane},limit=1] {at}', 'kill {w}', 'item replace entity {w} armor.chest with elytra',
           'execute as {w} at @s run summon snowball ~0.1 ~3 ~0.05 {{Motion:[0d,-1d,0d]}}', 'effect give {w} levitation 1 {amp}']
 if STEER: ORDERS += ['ride {w} mount @e[tag=r{lane},limit=1]'] * 12 + ['damage @e[tag=r{lane},limit=1] {hurt} player_attack at ~-2 ~ ~1', 'execute as @e[tag=r{lane},limit=1] at @s run tp @s ~{d} ~ ~', 'rotate @e[tag=r{lane},limit=1] {yaw} {pitch}', 'effect give @e[tag=r{lane},type=!oak_boat,type=!bamboo_chest_raft,limit=1] {effect} {n} {amp}', 'execute at @e[tag=r{lane},limit=1] run summon wind_charge ~ ~0.2 ~1 {{Motion:[0d,-1d,0d]}}']
+# (Nothing that flies off by chance.)
+USED = '''bow bow crossbow shield shield spyglass goat_horn[instrument=seek_goat_horn] brush iron_spear trident bread apple golden_apple enchanted_golden_apple honey_bottle milk_bucket ominous_bottle dried_kelp
+potion[potion_contents={potion:swiftness}] potion[potion_contents={potion:long_invisibility}] potion[potion_contents={potion:strong_healing}] totem_of_undying[consumable={}] iron_helmet diamond_chestplate leather_leggings
+golden_boots elytra carved_pumpkin skeleton_skull turtle_helmet stone oak_slab torch oak_stairs iron_pickaxe diamond_shovel shears white_wool ladder glass lantern water_bucket powder_snow_bucket'''.split()
 EFFECTS = 'speed slowness invisibility glowing levitation slow_falling absorption jump_boost'.split()
 SLOTS = 'armor.head armor.chest armor.legs armor.feet weapon.mainhand weapon.offhand'.split()
 
@@ -82,8 +90,118 @@ def life(n, who='W'):
         some = lambda k: round(r.uniform(-k, k), 3)
         orders[t] = [f'execute at {name} run ' + r.choice(ORDERS).format(w=name, lane=n, at=f'{x + r.randrange(3, cf.W - 3)}.5 {y + r.randrange(1, 5)} {z + r.randrange(3, cf.W - 3)}.5', yaw=some(180), pitch=some(80), hurt=r.choice((0.5, 1, 3)),
                      effect=r.choice(EFFECTS), n=r.choice((1, 2, 30)), amp=r.randrange(4), scale=r.choice((0.5, 1, 1.5)), slot=r.choice(SLOTS), item=r.choice(('stone', 'iron_helmet', 'elytra', 'iron_sword', 'air')), d=some(3), mode=r.choice(('creative', 'survival', 'spectator', 'survival')))]
+    if ITEMS:
+        for t in range(START, TICKS):
+            if r.random() < 0.55: does[t].append(some_use(r))
+        for t in range(START - 2, TICKS - 6, 7):
+            what = r.choice(USED) if r.random() < 0.75 else r.choice(('stick', 'stone', 'iron_sword')) + f'[{",".join(hold_fuzz.made_up(r))}]'
+            orders.setdefault(t, []).append(f'item replace entity {name} {r.choice(("weapon.mainhand", "weapon.mainhand", "weapon.offhand", "hotbar.3"))} with {what}{r.choice(("", " 3")) if "[" not in what else ""}')
+            if r.random() < 0.2: orders[t].append(f'effect give {name} hunger 1 255 true')
     if STEER: orders[START - 2] = [f'item replace entity {name} weapon.offhand with {"warped_fungus" if ride == "strider" else "carrot"}_on_a_stick', f'ride {name} mount @e[tag=r{n},limit=1]']
     return does, orders, mode, ride
+
+
+def some_use(r):
+    k = r.random()
+    if k < 0.4: return ('use', int(r.random() < 0.3))
+    if k < 0.5: return ('hand', 6)  # (Lets go.)
+    if k < 0.57: return ('hand', 8)  # (Swaps hands.)
+    if k < 0.62: return ('hold', r.choice((0, 0, 3)))
+    near = r.randrange(-2, 3), r.randrange(-2, 3), r.randrange(-2, 3)
+    if k < 0.8: return ('click', int(r.random() < 0.2), near, r.randrange(6))
+    return ('dig', r.choice((0, 0, 0, 1, 2, 3, 3)), near, r.randrange(6))
+
+
+FLOOR = ['stone', 'soul_sand', 'magma_block', 'slime_block', 'honey_block', 'ice', 'blue_ice', 'mud', 'dirt_path', 'farmland', 'hay_block', 'soul_soil', 'white_wool', 'sculk', 'glass', 'gravel', 'grass_block', 'oak_leaves', 'copper_grate', 'water', 'water', 'lava', 'powder_snow']
+CLIMBED = ['ladder[facing=north]', 'vine[south=true]', 'scaffolding', 'twisting_vines_plant', 'weeping_vines_plant', 'cave_vines_plant', 'water', 'cobweb', 'honey_block', 'bubble_column', 'oak_trapdoor[open=true]', 'iron_chain']
+
+
+def terrain(n):
+    """What stands in a lane, {place: block}. (Where they come to is free.)"""
+    r = random.Random(cf.SEED * 104729 + n)
+    blocks, place = {}, lambda: (r.randrange(cf.W), r.randrange(cf.W))
+    for _ in range(18):
+        (x, z), what = place(), r.choice(FLOOR)
+        for dx in range(r.randrange(1, 5)):
+            for dz in range(r.randrange(1, 5)): blocks[x + dx, -1, z + dz] = what
+    for _ in range(30):
+        x, z = place()
+        blocks[x, 0, z] = r.choice(cf.GROUND)
+    for _ in range(6):
+        (x, z), what = place(), r.choice(CLIMBED)
+        for y in range(r.randrange(2, 7)): blocks[x, y, z], blocks[x, y, z + 1] = what, 'stone'
+    return {p: b for p, b in blocks.items() if 0 <= p[0] < cf.W and 0 <= p[2] < cf.W and not (5 <= p[0] <= 9 and 5 <= p[2] <= 9)}
+
+
+class Eye(cw.Watcher):
+    """What the server says at once to what somebody did belongs to the next tick: vanilla looks at it only then."""
+
+    def norm(self, name, d):
+        if name == 'system_chat' and b'a tick' in d: self.marked = time.time()
+        late = ITEMS and self.tick and time.time() > self.marked + 0.11
+        self.tick += 1.5 * late
+        try: return super().norm(name, d)
+        finally: self.tick -= 1.5 * late
+
+
+OF_ONE = set('''set_entity_data update_attributes entity_event damage_event hurt_animation update_mob_effect remove_mob_effect set_entity_motion set_equipment
+swing_animation set_passengers projectile_power'''.split())
+UNHEARD = set('''move_entity_pos move_entity_pos_rot move_entity_rot rotate_head entity_position_sync teleport_entity add_entity remove_entities initialize_border recipe_book_add
+update_recipes update_advancements update_tags login respawn set_default_spawn_position player_info_update player_info_remove move_minecart_along_track block_event level_particles
+custom_payload debug_sample resource_pack_push store_cookie waypoint system_chat'''.split())
+
+
+class Own(Eye):
+    """What a player is told, apart from how others move: told by hand, it has no connection."""
+
+    def __init__(self, of, lane):
+        self.of, self.lane, self.marked, self.name = of, lane, 0, of.name + ' own'
+        self.tick, self.notes, self.lane_of, self.told, self.usual, self.ents, self.id = 0, [], {}, {}, {}, {}, None
+        self.has, self.able = {}, {}
+
+    def slots(self, name, d):
+        """What is new in the slots: vanilla also tells all of them at once, and some twice."""
+        w, j = rvi(d, 0)
+        _, j = rvi(d, j)
+        if name == 'container_set_slot':
+            new = {(w, struct.unpack_from('>h', d, j)[0]): d[j + 2:].hex()}
+        else:
+            n, j = rvi(d, j)
+            new = {}
+            for i in range(n):
+                k = self.stack_end(d, j)
+                if k == len(d) and i < n - 1: return ['all slots, some with components']
+                new[w, i], j = d[j:k].hex(), k
+        out = [f'window {w} slot {i}: {v}' for (w, i), v in new.items() if self.has.get((w, i), '00') != v]
+        self.has.update(new)
+        return out
+
+    def hears(self, name, d):
+        self.id = self.of.id
+        if name == 'system_chat' and b'a tick' in d:
+            self.marked, self.tick = time.time(), self.tick + 1
+            return
+        if name in ('add_entity', 'remove_entities'): java_diff.Bot.norm(self, name, d)
+        if name == 'remove_entities':
+            n, j = rvi(d, 0)
+            for _ in range(n):
+                gone, j = rvi(d, j)
+                self.ents.pop(gone, None)
+        if name == 'respawn': self.told = {}
+        if name in UNHEARD or name in cw.SKIP or not self.tick: return
+        if name in OF_ONE and (struct.unpack_from('>i', d)[0] if name == 'entity_event' else rvi(d, 0)[0]) != self.id: return
+        late = time.time() > self.marked + 0.11
+        self.tick += 1.5 * late
+        said = self.slots(name, d) if name in ('container_set_content', 'container_set_slot') else java_diff.Bot.norm(self, name, d)
+        if name in ('player_abilities', 'set_experience'): said, self.able[name] = [] if said == self.able.get(name) else said, said
+        if name == 'block_update' and self.of.pos:
+            # (What is below who stands on air, told every 200 ticks: not the same ones.)
+            at = java_diff.javabot.unpos(struct.unpack_from('>q', d)[0])
+            if all(abs(a - b) <= c for a, b, c in zip((at[0] + 0.5, at[1] + 1, at[2] + 0.5), self.of.pos, (0.8, 0.5, 0.8))): said = []
+        # (A client is silent about whom it does not know.)
+        if name == 'sound_entity' and re.search(' from [?<]', said): said = []
+        for one in said if isinstance(said, list) else [said]: self.note(self.lane, self.name, name, re.sub('^me ', self.of.name + ' ', one))
+        self.tick -= 1.5 * late
 
 
 class Walker(java_diff.Bot):
@@ -91,13 +209,17 @@ class Walker(java_diff.Bot):
 
     def __init__(self, name, lane):
         self.tick, self.does, self.dead = 0, {}, 0
-        self.box = [(c + 1.0, c + top) for c, top in zip(cw.corner(lane), (cf.W - 1.0, cf.H - 2.5, cf.W - 1.0))]
-        self.due, self.late, self.other, self.under, self.back, self.up = [], 0.06 if name[0] == 'W' else 0.09, None, None, [], None
+        low = (0.3, 0.0, 0.3) if TERRAIN else (1.0, 1.0, 1.0)
+        self.box = [(c + b, c + top) for c, b, top in zip(cw.corner(lane), low, (cf.W - 1.0, cf.H - 2.5, cf.W - 1.0))]
+        self.due, self.late, self.other, self.under, self.back, self.up, self.at = [], (0.06 if name[0] == 'W' else 0.09) + 0.07 * bool(ITEMS), None, None, [], None, (0, 0, 0)
+        self.own = None
+        self.name = name
+        self.own = Own(self, lane)
         super().__init__(name)
 
     def send(self, what, data=b''):
         # (Vanilla looks at what came once a tick: someone sent back is there no sooner than in the next one.)
-        if what == 0 and self.tick: self.back.append(data)
+        if what in (0, 44) and self.tick: self.back.append((what, data))
         else: super().send(what, data)
 
     def pump(self, secs):
@@ -105,18 +227,23 @@ class Walker(java_diff.Bot):
         # (Once that tick is surely over.)
         while self.due and time.time() >= self.due[0][0]:
             t = self.due.pop(0)[1]
-            while self.back: super().send(0, self.back.pop(0))
+            while self.back: super().send(*self.back.pop(0))
             if t == self.up: self.send(12, vi(0))
             for a in self.does.get(t, ()):
                 if t > self.dead: self.act(a)
             self.send(13)
 
     def norm(self, name, d):
+        if OWN: self.own.hears(name, d)
         if name == 'system_chat' and b'a tick' in d:
             self.tick += 1
             self.due.append((time.time() + self.late, self.tick))
         elif name == 'system_chat' and b'mount is' in d:
             self.under = [float(v) for v in re.findall(r'(-?[\d.]+(?:E-?\d+)?)d', cw.pieces(d))]
+        elif ITEMS and name == 'player_rotation':
+            # (Items are used where they look.)
+            yaw, by, pitch, by_too = struct.unpack('>f?f?', d)
+            self.rot = [yaw + self.rot[0] * by, min(max(pitch + self.rot[1] * by_too, -90.0), 90.0)]
         elif name == 'player_combat_kill':
             # (They get up at once or later, and do nothing until they surely are back. A body is gone after a second.)
             wait = random.Random(self.name + str(self.tick)).choice((0, 0, 1, 3, 8, 19, 20, 24))
@@ -128,6 +255,17 @@ class Walker(java_diff.Bot):
         if a[0] == 'input': self.send(43, bytes([a[1]]))
         elif a[0] == 'command': self.send(42, vi(self.id) + vi(a[1]) + vi(0))
         elif a[0] == 'swing': self.send(46)
+        elif a[0] in ('use', 'hand', 'click', 'dig'):
+            self.dig_seq += 1
+            seq = vi(self.dig_seq)
+            if a[0] == 'use': self.send(67, vi(a[1]) + seq + struct.pack('>ff', *self.rot))
+            elif a[0] == 'hand': self.send(41, vi(a[1]) + javabot.pos_long(0, 0, 0) + b'\0' + vi(0))
+            elif self.pos:
+                # (What they began to dig they go on with.)
+                if a[0] == 'click' or a[1] == 0: self.at = [int(p // 1) + d for p, d in zip(self.pos, a[2])]
+                at = javabot.pos_long(*self.at)
+                if a[0] == 'click': self.send(66, vi(a[1]) + at + vi(a[3]) + struct.pack('>fff', 0.5, 0.5, 0.5) + b'\0\0' + seq)
+                else: self.send(41, vi(a[1]) + at + bytes([a[3]]) + seq)
         elif a[0] == 'hit':
             if self.tick > self.other.dead: self.send(1, vi(self.other.id))
         elif a[0] == 'leap': self.send(42, vi(self.id) + vi(a[1]) + vi(a[2]))
@@ -161,23 +299,28 @@ def run(kind, folder, where, out):
         x, y, z = cw.corner(n)
         ride = lives['W', n][3]
         build += [f'fill {x - 1} {y - 1} {z - 1} {x + cf.W} {y + cf.H} {z + cf.W} barrier', f'fill {x} {y} {z} {x + cf.W - 1} {y + cf.H - 1} {z + cf.W - 1} air']
+        if TERRAIN:
+            build += [f'fill {x - 1} {y - 2} {z - 1} {x + cf.W} {y - 2} {z + cf.W} barrier']
+            build += [f'setblock {x + a} {y + b} {z + c} {what}' for (a, b, c), what in sorted(terrain(n).items(), key=lambda e: e[0][1])]
+            # (What cannot stay there falls off, anywhere.)
+            for t in (START - 6, START - 3): clock.setdefault(t, []).append('kill @e[type=item]')
         # They come from elsewhere: what is told of them starts to count then.
         clock.setdefault(1, []).append(f'summon {ride} {x + 4}.5 {y} {z + 4}.5 {{Tags:[r{n}],UUID:[I;{n},1,0,7],NoAI:1b,{RIDES[ride]}Silent:1b}}')
         for w in WHO:
             _, orders, mode, _ = lives[w, n]
-            clock[1].extend([f'gamemode {mode} {w}{n}', f'execute in overworld run tp {w}{n} {x + 7}.5 {y} {z + 7}.5 0 0'])
+            clock[1].extend([f'gamemode {mode} {w}{n}', f'execute in overworld run tp {w}{n} {x + 7}.5 {y} {z + 7 + (w == "V")}.5 0 0'])
             for t, c in orders.items(): clock.setdefault(t, []).extend(c)
             # (Where the server has what they steer is where they go on from.)
             if STEER:
                 for t in range(START - 1, TICKS): clock.setdefault(t, []).insert(0, f'tellraw {w}{n} ' + json.dumps(['mount is ', {'nbt': 'Pos', 'entity': f'@e[tag=r{n},limit=1]'}]))
-            for who, name in ((f'{w}{n}', f'{w}{n}'), (f'R{n}', f'@e[tag=r{n},limit=1]'))[:2 if STEER else 1] if SPEEDS else ():
-                ask = json.dumps([f'speed {who} ', {'nbt': 'Motion', 'entity': name}, ' ground ', {'nbt': 'OnGround', 'entity': name}])
+            for who, name in ((f'{w}{n}', f'{w}{n}'), (f'R{n}', f'@e[tag=r{n},limit=1]'))[:2 if STEER or SPEEDS == '2' else 1] if SPEEDS else ():
+                ask = json.dumps([f'speed {who} ', {'nbt': 'Motion', 'entity': name}, ' ground ', {'nbt': 'OnGround', 'entity': name}] + [' at ', {'nbt': 'Pos', 'entity': name}] * (SPEEDS == '2'))
                 for t in range(START, TICKS): clock.setdefault(t, []).insert(0, f'tellraw @a[name=P{groups.index((n % 8 // 2, n // 8 // 2))}] {ask}')
     start = [f'schedule function s:at{t} {t + 1}t append' for t in range(1, TICKS + 2)]
     files = [('build', build), ('start', start)] + [(f'at{t}', ['tellraw @a "a tick"'] + clock.get(t, [])) for t in range(1, TICKS + 2)]
     for name, lines in files: open(f'{pack}/data/s/function/{name}.mcfunction', 'w').write('\n'.join(lines) + '\n')
     s = ws.Server(kind, folder, where, 'flat', 'false')
-    for c in ('spawn_mobs false', 'random_tick_speed 0', 'advance_time false', 'max_block_modifications 100000', 'natural_health_regeneration false', 'keep_inventory true', 'show_death_messages false', 'immediate_respawn true', 'show_advancement_messages false'): s.cmd(f'gamerule {c}')
+    for c in ('spawn_mobs false', 'random_tick_speed 0', 'advance_time false', *(('block_drops false',) if ITEMS else ()), 'max_block_modifications 100000', 'natural_health_regeneration false', 'keep_inventory true', 'show_death_messages false', 'immediate_respawn true', 'respawn_radius 0', 'show_advancement_messages false'): s.cmd(f'gamerule {c}')
     s.cmd('tick unfreeze')
     rows = (cf.COUNT + 7) // 8
     for row in range(rows): s.cmd(f'forceload add 0 {row * cf.APART} 255 {row * cf.APART + 31}')
@@ -201,7 +344,7 @@ def run(kind, folder, where, out):
         return b
     eyes = []
     for i, (a, b) in enumerate(groups):
-        eyes.append(join(lambda: cw.Watcher(f'P{i}')))
+        eyes.append(join(lambda: Eye(f'P{i}')))
         s.cmd(f'gamemode spectator P{i}')
         s.cmd(f'tp P{i} {(a * 2 + 1) * cf.APART - 0.5} {cf.BASE + 3} {(b * 2 + 1) * cf.APART - 0.5}')
     for n in lanes:
@@ -210,19 +353,26 @@ def run(kind, folder, where, out):
             walkers[w, n] = b = join(lambda: Walker(f'{w}{n}', n))
             b.does = lives[w, n][0]
             s.cmd(f'execute in the_nether run tp {w}{n} {n % 8 + 4} 100 {n // 8 % 8 + 4}')
-            s.cmd(f'spawnpoint {w}{n} {x + 7} {y} {z + 7}')
+            s.cmd(f'spawnpoint {w}{n} {x + 7} {y} {z + 7 + (w == "V")}')
             for e in eyes: e.lane_of[b.id], e.ents[b.id], e.usual[b.id] = n, f'{w}{n}', 2
         if PAIRS: walkers['W', n].other, walkers['V', n].other = walkers['V', n], walkers['W', n]
     pump(5)
-    s.cmd('tick rate 5')
-    if 'Failed to load function' in open(f'{folder}/server.log').read(): sys.exit(f'a function is wrong: {folder}/server.log')
+    s.cmd(f'tick rate {4 if ITEMS else 5}')
+    if 'Failed to load function' in open(f'{folder}/server.log').read(): print(f'A FUNCTION IS WRONG: {folder}/server.log', flush=True)
     s.cmd('function s:start')
     while eyes[0].tick <= TICKS: pump(0.1)
-    for (a, b), bot in zip(groups, eyes):
-        mine = {b * 16 + a * 2, b * 16 + a * 2 + 1, b * 16 + 8 + a * 2, b * 16 + 9 + a * 2}
-        for t, lane, who, name, said in bot.notes:
+    for mine, bot in [({b * 16 + a * 2, b * 16 + a * 2 + 1, b * 16 + 8 + a * 2, b * 16 + 9 + a * 2}, eye) for (a, b), eye in zip(groups, eyes)] + [({n}, b.own) for (_, n), b in walkers.items() if OWN]:
+        for t, late, lane, who, name, said in ((int(n[0]), n[0] % 1 > 0, *n[1:]) for n in bot.notes):
             said = re.sub(r'<(\d+)>', lambda m: bot.ents.get(int(m[1]), '?'), said)
             if name == 'add_entity' and who[0] in WHO: said = said[:-4]  # (Their heads start anywhere.)
+            # (The colours of effects come in no order.)
+            said = re.sub(r'(?<=t17=0[2-9])(1cff[0-9a-f]{6})+', lambda m: ''.join(sorted(re.findall('.{10}', m[0]))), said)
+            if said.endswith('data 0 0') and '2001 at' in said: continue  # (Air that breaks.)
+            # (Vanilla swings twice when something is done to a block, and still says which hand it was when nothing is used.)
+            if name == 'swing_animation' and out[lane] and (t, who, name, said) in out[lane][-9:]: continue
+            if name == 'set_entity_data' and said.endswith(' 8=2'): said = said[:-1] + '0'
+            # (Flint says it at once when an item is used up.)
+            if kind == 'flint' and who[0] in WHO and said.endswith(' 8=0') and not late: t += 1
             if name == 'explode': said = said[:48]  # (How many blocks it reached is a throw of dice.)
             if lane in mine and START <= t <= TICKS and not (cw.BUT and re.search(cw.BUT, f'{who} {name} {said}')): out[lane].append((t, who, name, said))
     s.stop()

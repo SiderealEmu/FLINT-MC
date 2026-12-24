@@ -90,6 +90,7 @@ impl Sim {
             ToGame::Sneak { id, .. }
             | ToGame::Dig { id, .. }
             | ToGame::UseItemOn { id, .. }
+            | ToGame::ClickTooSoon { id, .. }
             | ToGame::UseItem { id, .. }
             | ToGame::ReleaseUse { id }
             | ToGame::CancelUse { id }
@@ -426,7 +427,7 @@ mod tests {
         assert!(!std::iter::from_fn(|| rx.try_recv().ok()).any(|e| matches!(&*e, Event::Kick(_))), "50 s is not idle yet");
         // Turning the head is not an action; selecting a hotbar slot is.
         let pos = t.players[&id].snap.pos;
-        t.on_packet(&ToGame::Move { id, pos: crate::game::Pos { yaw: 90.0, ..pos }, placed: 0 });
+        t.on_packet(&ToGame::Move { id, pos: crate::game::Pos { yaw: 90.0, ..pos }, placed: 0, turns: false });
         assert_eq!(t.cmd.conns[&id].last_action, long_ago);
         t.on_packet(&ToGame::SelectSlot { id, slot: 2 });
         assert!(t.cmd.conns[&id].last_action > long_ago);

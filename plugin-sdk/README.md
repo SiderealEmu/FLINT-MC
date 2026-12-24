@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.93.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.95.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -131,9 +131,9 @@ cargo build --release
 ```
 
 That is a whole plugin already: `target/wasm32-wasip2/release/my_plugin.wasm` greets players
-and has a command. The folder holds the plugin's code (`src/lib.rs`), a copy of the SDK as this
-Flint has it, with this guide (`flint-plugin/`), and the settings that make `cargo` build
-WebAssembly. With a newer Flint, `flint --new-plugin my-plugin` renews the SDK in the folder and
+and has a command. The folder holds the plugin's code (`src/lib.rs`) and its first tests (`tests/`,
+see [Testing a plugin](#testing-a-plugin)), a copy of the SDK as this Flint has it, with this guide
+(`flint-plugin/`), and the settings that make `cargo` build WebAssembly. With a newer Flint, `flint --new-plugin my-plugin` renews the SDK in the folder and
 touches nothing else. The folder's name is the plugin's id: lowercase letters, digits, `-` and
 `_`.
 
@@ -214,6 +214,128 @@ and the plugins it has go on meanwhile. The result is kept in `cache/plugins`, s
 start takes no such time. (That folder holds code the server runs as it is: never put a file
 from somebody else there. The `plugins` folder is the one for those.)
 The plugin's name, version, description and authors come from `Cargo.toml`.
+
+### Testing a plugin
+
+A plugin is tried out without a game, and without a server to look after:
+
+```sh
+cargo build --release
+flint --test-plugin
+```
+
+That plays the tests in the folder `tests`, each on a server of its own that is made for it and
+gone after it. A test is a few lines of plain words in a file that ends in `.test`:
+
+```text
+before every test
+  Alex joins
+
+test A kit from the menu
+  Alex runs /kits
+  Alex sees "Pick the kit you want." in the form
+  Alex presses "Miner"
+  Alex sees "You picked the Miner kit"
+  Alex has 1 minecraft:iron_pickaxe
+
+test The backpack keeps what is in it
+  console runs /give Alex minecraft:diamond 5
+  Alex runs /backpack
+  Alex clicks minecraft:diamond in the inventory with shift
+  Alex closes
+  the server restarts
+  Alex joins
+  Alex runs /backpack
+  Alex sees "Diamond" in the menu
+```
+
+Every test is played twice, once with Java players and once with Bedrock players (unless it says
+for everybody who joins which they are). When one fails, you read on which line, and what the player
+saw instead:
+
+```text
+tests/kits.test
+  ok    A kit from the menu (Java) (4 ticks, 0.14 s)
+  FAIL  A kit from the menu (Bedrock)
+        line 8: Alex sees "You picked the Miner kit"
+        Alex saw since line 7 (Alex presses "Miner"):
+          chat: Your inventory is full
+```
+
+`flint --test-plugin` takes the plugin that was built last. It can also be told what to test:
+plugins and tests, as files or folders, and words that are in a test's name
+(`flint --test-plugin shop.wasm tests/kits.test backpack`). It ends with an error if a test fails,
+so it works in GitHub's checks and the like as well. The first time it gets the game's data, as a
+server does.
+
+**What players do**
+
+| Line | |
+|---|---|
+| `Alex joins` | also `on java`, `on bedrock`, `as an operator`, `in survival` (`creative`, ...), `at 5 -60 5`, `speaking de_de` |
+| `Alex leaves` | |
+| `Alex says hello` | in the chat |
+| `Alex runs /shop` | |
+| `Alex walks to 5 -60 5` | over what is one block high, but not around things |
+| `Alex looks at 2 -60 0` | or at somebody: `Alex looks at @e[type=cow]` |
+| `Alex sneaks`, `Alex stands up`, `Alex jumps` | |
+| `Alex selects minecraft:stick` | takes it into the hand, from the hotbar; also `slot 3` |
+| `Alex uses` | what is in the hand; `Alex releases` lets go of it (a bow) |
+| `Alex uses 2 -60 0 on the west` | a side of a block (its `top`, if none is named), with whatever is in the hand |
+| `Alex uses @e[type=pig]` | the nearest one, or a player by name |
+| `Alex hits @e[type=pig]`, `Alex hits 2 -60 0` | |
+| `Alex breaks 2 -60 0` | for as long as that takes |
+| `Alex drops`, `Alex drops all` | what is in the hand |
+| `Alex respawns` | |
+
+**Forms and menus**
+
+| Line | |
+|---|---|
+| `Alex presses "Miner"` | a button of a form |
+| `Alex fills "Nickname" with "Lex"` | a field: a text, `on` or `off`, one of the choices, or a number |
+| `Alex sends` | a form with fields |
+| `Alex clicks "Free bread"` | an item of the open menu by the name it shows, `Alex clicks minecraft:bread` by what it is, `Alex clicks slot 11` by its place |
+| | after it: `with shift`, `with the right button`, and `in the inventory` for what the player has |
+| `Alex closes` | the form or the menu |
+
+**What is to be so**
+
+| Line | |
+|---|---|
+| `Alex sees "You have * coins"` | `*` stands for anything. Behind it, where: `in chat`, `in the action bar`, `sidebar`, `boss bar`, `form`, `menu`, `book`, `player list`, `death screen`, `goodbye` (why they were sent away), `as a title`, `subtitle`, `toast`, `on the button` ([what phones show](#clicks-on-a-phone) for whom a Bedrock player looks at) |
+| `Alex does not see "coins"` | |
+| `Alex hears minecraft:block.bell.use` | and `does not hear` |
+| `Alex has 3 minecraft:emerald` | that many; `Alex has minecraft:emerald` some, `Alex has no minecraft:emerald` |
+| `Alex holds gems:wand` | or `nothing` |
+| `Alex is at 5 -60 5` | also `online`, `offline`, `alive`, `dead` |
+| `check block 2 -60 0 minecraft:chest` | any condition of `/execute if`; `check not entity @e[type=cow]` |
+| `console sees "Hello"` | in the answers to its commands, and in the log |
+
+**Everything else**: `console runs /give Alex minecraft:apple`, `wait 3 seconds` (or `5 ticks`),
+`the server restarts` (everybody is gone after it, and what was saved is there), and `#` before a
+remark.
+
+What to know:
+
+- A line that looks waits for it, up to five seconds of the game. `does not see` looks for one
+  second. What players see counts from the last line in which something was done.
+- The world is flat, and the grass is at `y = -61`. Players join in the middle, at `0 -60 0`; what is
+  32 blocks around it is there before anybody joins. It is noon, the weather is fine, and no animals or
+  monsters come by themselves.
+- Time does not take its time: a test goes as fast as it can, and a minute of the game takes a
+  fraction of a second. Only while the plugin waits for the web, a job or a line does it go at the
+  game's own speed.
+- An error in the log fails a test, and so does a command of the console that fails, unless
+  `console sees "..."` names it. So a plugin that crashes on the way is noticed.
+- Other plugins that yours needs, settings (`flint.toml`, `plugins/<id>/config.toml`), data packs
+  and whatever else the server should have go into `tests/server`: every server begins as a copy of
+  that folder. The tests run side by side, so a port that a plugin opens is free for only one of
+  them.
+- The players are not whole games. They are told what a game is told and answer as one of their
+  edition would, but nothing is drawn: look at models, pictures and sounds in the game.
+
+The [examples](examples) have tests too: see [`menus/tests`](examples/menus/tests).
 
 ### Plugins that go together
 
@@ -364,6 +486,9 @@ of these again".
 | `on_fluid_touch` | somebody or something is in a [liquid of a plugin's own](#liquids-of-your-own): within half a second of getting in, and every half second while they stay (`eyes`: in over their head) | |
 | `on_tame` | a player tamed an animal | |
 | `on_breed` | two animals had a young one, or laid eggs (`player` fed them) | (cancel the young one's `on_entity_spawn`) |
+| `on_bell` | a bell is about to ring: a player clicked on it or shot at it, a villager warns of a raid, or redstone does it (`by` is none) | yes (nobody hears it) |
+| `on_note` | a note block is about to play: which note on which instrument, and the player who clicked or hit it (none: redstone) | yes (it is silent) |
+| `on_raid` | a [raid](#raids) begins, sends a wave, is won, lost or called off | that a player's omen starts one: yes |
 | `on_ban` | somebody was banned or their ban was lifted, by a command, a plugin or a tool that manages the server | |
 | `on_allow` | somebody was put on the allow list (whitelist), or taken off it | |
 | `on_operator` | somebody became an operator, is one of another level now, or is none any more | |
@@ -572,6 +697,9 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **People who are no players:** `Npc::new("Otto").spawn(at)` puts somebody into the world
   with a skin of your own or a player's, `Entity::npc` and `set_npc` read and change them:
   see [people](#people-who-are-no-players).
+- **Clicks on phones:** `set_touch_button` of an entity or a player says what stands on the button with
+  which players on touch screens click on them: see [clicks on a phone](#clicks-on-a-phone).
+- **Raids:** `Raid::all`, `Raid::start` and `stop`: see [raids](#raids).
 - **Disguises:** `Player::disguise` makes a fox, a mob of your own or somebody else of a player,
   for everybody but themself: see [disguises](#disguises).
 - **Skins:** `Player::set_skin` gives a player another skin, one of your own or anybody else's, for
@@ -605,7 +733,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
   state), `block_boxes` (the boxes it is made of: what one bumps into, or what one aims at),
   `break_block_as` (see [below](#breaking-blocks-for-a-player)), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
-  `read_blocks` and `set_blocks` (see [below](#many-blocks-at-once)), `read_chunk`,
+  `read_blocks` and `set_blocks` (see [below](#many-blocks-at-once)); files of WorldEdit, Litematica and
+  others: `read_building`, `write_building` (see [below](#buildings-from-other-programs)); `read_chunk`,
   `changed_chunks`, `saved_chunks` (see [whole chunks](#whole-chunks)).
 - **Tags:** `has_tag(TagKind::Block, &block, "minecraft:logs")` and `tag_members`, for
   blocks, items, entity types, fluids, biomes and damage types, with what the server's data
@@ -987,7 +1116,8 @@ template::show(&player, "market:stall", at, TemplatePlacing::default())?; // onl
 - A template of a plugin's own is called `<plugin>:<name>`, is at most 48 blocks a side, stays
   with the world, and is there for structure blocks and `/place template` too.
   `template::remove(name)` throws it away. `template::ids` and `template::size` are about all of
-  them.
+  them. Files of other programs become templates as [buildings](#buildings-from-other-programs), larger
+  ones too.
 - `pos.place_feature("minecraft:cherry")` lets a tree, a flower patch or a lump of ore grow at a
   block, `pos.place_structure("minecraft:igloo")` builds a whole structure in its chunk, and
   `pos.bone_meal()` helps what grows there.
@@ -3655,7 +3785,7 @@ otto.swing_arm(Hand::MainHand)?;
   creative mode. `posed` has them crouch, sleep, swim or glide; for one who sits, `mount` them
   on something, such as a display.
 - A click on them is `on_interact_entity` and a blow `on_blow`, for both hands and also when
-  nothing can hurt them. To know them again, look at what they are like (`entity.npc()`), or
+  nothing can hurt them. On phones there is a [button](#clicks-on-a-phone) for the click. To know them again, look at what they are like (`entity.npc()`), or
   keep their UUID.
 - `NpcSkin::Player` is the skin that player wears now. The games ask Mojang for it, so it can
   take a moment to appear, and a player who is not found leaves one of the game's own skins.
@@ -3666,6 +3796,47 @@ otto.swing_arm(Hand::MainHand)?;
 - `entity.set_npc(&npc)` changes them where they stand. Start from `entity.npc()`.
 
 The [`market`](examples/market/src/lib.rs) example has somebody who sells its things.
+
+### Clicks on a phone
+
+With a mouse or a controller one button hits and another uses. On a touch screen a tap on somebody is a
+blow. To use them players press a button on the screen, which Bedrock's game shows only while the server
+says what stands on it. Flint says it for all that the game does with a mob ("Milk", "Trade", "Feed"), and
+"Talk" for people who are no players as soon as a plugin has `on_interact_entity`. For everybody else with
+whom a click does something because of your plugin, say it, or nobody can click on them on a phone:
+
+```rust
+let cow = server::spawn_entity("minecraft:cow", at, None)?;
+server::set_touch_button(cow, Some("Ask the oracle"))?;
+npc.set_touch_button(Some("action.interact.opencontainer"))?; // "Open", in each player's language
+player.set_touch_button(Some("Trade with me"))?;              // for a click on another player
+```
+
+- Your word takes the place of the game's own. An empty one takes the button away, `None` leaves it to
+  the game again.
+- It is one line of up to 64 characters, better one or two words. The keys of Bedrock's own texts
+  work as well: `action.interact.talk`, `action.interact.trade`, `action.interact.ride.horse` ("Ride"),
+  `action.interact.use` ("Use Item"), `action.interact.read`, `action.interact.give`.
+- A mob keeps it when it is saved, a player until they leave.
+- Nobody else sees any of it, and nobody else needs it: `on_interact_entity` is the same for all.
+
+The [`watchman`](examples/watchman/src/lib.rs) example has one who is asked for news, and tests that say
+what the button shows. The words were checked with scripted clients, not on a real phone yet.
+
+### Raids
+
+```rust
+let raid = Raid::start(player.block_pos(), 2)?; // as an omen of level 2 does; it needs a village
+for raid in Raid::all(Dimension::Overworld) {
+    server::broadcast(&format!("Wave {} of {}: {} raiders", raid.wave, raid.waves, raid.raiders.len()));
+}
+raid.stop();
+```
+
+`on_raid` tells of each step. A raid that a player's omen is about to bring (`RaidStep::Starts`) can be
+cancelled there. `raid.raiders` are entities of the wave that are still in it, to make them glow or to give
+them something; `raid.heroes` are the UUIDs of the players who killed one. The example
+[`watchman`](examples/watchman/src/lib.rs) announces the waves and rewards the heroes.
 
 ### Disguises
 
@@ -4187,9 +4358,54 @@ wall.place_as(at, AreaPlacing::turned(TemplateTurn::Right))?;
 - The chunks have to be loaded ([how](#chunks-that-stay-loaded)). A tick has 50 thousandths of a
   second for everything, so change some 50,000 to 100,000 blocks in one and go on in the next
   (`schedule`); a million at once is a jolt everybody feels. Mobs, items
-  and frames are not blocks: a [template](#templates-trees-and-structures) can have them.
+  and frames are not blocks: a [building](#buildings-from-other-programs) can have them.
 
 The example [`mason`](examples/mason/src/lib.rs) is a small world editor made of this.
+
+### Buildings from other programs
+
+A `Building` is an area with what lives in it: mobs, item frames, armor stands. It comes out of the
+files that other programs write, and goes into them:
+
+```rust
+let file = std::fs::read(flint_plugin::data_dir().join("castle.schem")).map_err(|e| e.to_string())?;
+let castle = Building::read(&file)?;                     // Flint sees by itself which kind it is
+castle.place(corner)?;                                   // up to 1,048,576 blocks at a time
+for (at, part) in castle.parts(corner, how) {            // or in parts, a few each tick
+    part.place_as(at, how)?;
+}
+let house = Building::copy(corner, other_corner)?;       // out of the world
+let file = house.write(BuildingFormat::Bedrock)?;        // for a structure block on Bedrock
+```
+
+| File | Whose | Read | Write |
+|---|---|---|---|
+| `.schem` | WorldEdit, FastAsyncWorldEdit (Sponge schematics 1 to 3) | yes | `Schematic` |
+| `.litematic` | Litematica; all its regions become one | yes | `Litematic` |
+| `.nbt` | Java's structure blocks and data packs | yes | `Structure` |
+| `.mcstructure` | Bedrock's structure blocks | yes | `Bedrock` |
+| `.schematic` | MCEdit and WorldEdit before 1.13 | yes | no |
+
+- **Old files:** blocks, items, signs and mobs become what they are called today, numbered blocks
+  included. Where a file does not say how fences, walls, panes and stairs join (before 1.13, and on
+  Bedrock), Flint works it out from what stands beside them.
+- Blocks the server does not have (those of mods) are left out, and `unknown` counts them by name.
+  A plugin's own blocks keep their names (`gems:ruby_block`) in every format.
+- `offset` is where the lowest corner was from whoever copied it, as WorldEdit keeps it: paste at
+  the player's feet plus `offset`, and it lies as it did.
+- `parts` cuts it along the lines between chunks. The parts that come last hold who lives there, once
+  the walls are up. Use the same `how` for all of them.
+- **Large files:** the server waits while one is read or written. A million blocks took 10 to 20 ms
+  as `.schem` and `.litematic`, but half a second to a second as `.nbt` and `.mcstructure`. For
+  such files, `read_building` and `write_building` work in a [job](#work-on-other-cores) as well,
+  away from the game. 16,777,216 blocks are the most.
+- `Building::of_template` turns a [template](#templates-trees-and-structures) into one, and
+  `save("castle")` keeps one as the template `<plugin>:castle`, for structure blocks and saplings.
+- Where players may give files, trust none of them: a file can hold chests full of diamonds,
+  command blocks and any mob. Look through `area.palette` and `entities` first.
+
+`/mason load castle.schem` in [`mason`](examples/mason/src/lib.rs) reads one from its folder to paste it,
+`/mason save castle.litematic` writes what was copied.
 
 ### Whole chunks
 
@@ -4220,8 +4436,9 @@ self.seen = news.upto;
 from far away. What is loaded or saved is as it is. Of the rest Flint makes the surface alone from the
 seed, with trees, structures and what plugins and data packs do to the land, much faster than real chunks,
 and saves none of it. The ground is as high as it will be, but a tree may stand elsewhere. Chunks side by
-side are quicker than scattered ones. So far only an overworld with generated land has such a surface;
-elsewhere it is an error.
+side are quicker than scattered ones. The Nether and the End have no surface to stop at (one sees them from
+inside and from below), so there it is the whole land and takes longer. Flat and empty worlds, land that a
+plugin makes and other dimensions than these three are an error.
 
 ### Work on other cores
 
@@ -4651,8 +4868,12 @@ The [`examples/`](examples) folder shows all of this.
   hotbar would make.
 - [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end, and
   islands in the sky that the game puts grass, trees and ores on.
+- [`watchman`](examples/watchman/src/lib.rs) keeps watch over a village: a person with news and a button for
+  phones, `/siege` for a raid with waves told to all, a bell that calls everybody but not all the time, and
+  note blocks that are silent at night.
 - [`mason`](examples/mason/src/lib.rs) is a small world editor: mark a box with an axe, then `/mason set`,
-  `replace`, `walls`, `copy`, `paste right` and `undo`.
+  `replace`, `walls`, `copy`, `paste right` and `undo`; `load` and `save` for the files of WorldEdit,
+  Litematica and structure blocks of both editions.
 - [`survey`](examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
   chunks if you like, on other cores while the game goes on.
 - [`outlook`](examples/outlook/src/lib.rs) shows land from far away, before anyone was there: to a mod in
@@ -4785,3 +5006,10 @@ example C and C++ (`wit-bindgen c`), C# (`componentize-dotnet`) or Go (TinyGo). 
 exports `info`, `content`, `enable`, `disable` and the `events` interface, and imports `server`.
 Nobody has tried those yet. An event that a plugin answers with `unhandled` is not sent to
 it again, so answer `allow` for one that is none of its business this time.
+
+## License
+
+Your plugin can have any license, open or closed, and you may sell it. This folder (the interface,
+the SDKs and the examples) is under your choice of the MIT ([`LICENSE-MIT`](LICENSE-MIT)) or Apache 2.0
+([`LICENSE-APACHE`](LICENSE-APACHE)) license. The server is under the GNU AGPL, with a written permission that
+its license does not reach plugins: see [Licensing](../LICENSING.md).

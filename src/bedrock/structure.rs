@@ -3,6 +3,7 @@
 //! server 1.26.71 answers.
 
 use super::item::disk_nbt;
+use crate::command::snbt::to_snbt;
 use crate::data::{bedrock_states, blocks::registry};
 use crate::game::container::read_items;
 use crate::game::item::ItemStack;
@@ -22,6 +23,8 @@ struct Palette {
     states: Vec<Tag>,
     /// By Java state: its place in the palette (-1 for a block Bedrock does not have).
     known: HashMap<u16, i32>,
+    /// The same by what is written of it: Java states that are one block on Bedrock share its entry.
+    written: HashMap<String, i32>,
 }
 
 impl Palette {
@@ -31,12 +34,11 @@ impl Palette {
         }
         let i = match bedrock_states::named(state) {
             Some(c) => {
-                // Java states that are one block on Bedrock share its entry.
                 let c = Tag::Compound(c);
-                self.states.iter().position(|s| *s == c).unwrap_or_else(|| {
+                *self.written.entry(to_snbt(&c)).or_insert_with(|| {
                     self.states.push(c);
-                    self.states.len() - 1
-                }) as i32
+                    self.states.len() as i32 - 1
+                })
             }
             None => -1,
         };
@@ -124,6 +126,7 @@ fn block_actor(state: u16, be: Option<&Compound>, at: [i32; 3]) -> Option<Compou
         "smoker" => "Smoker",
         "brewing_stand" => "BrewingStand",
         "jukebox" => "Jukebox",
+        "note_block" => "Music",
         _ => "",
     };
     let mut c = match shown {
@@ -139,6 +142,11 @@ fn block_actor(state: u16, be: Option<&Compound>, at: [i32; 3]) -> Option<Compou
             c
         }
     };
+    if id == "Music" {
+        // (Its note is no part of the block there.)
+        let note = registry().prop(state, "note").and_then(|n| n.parse::<i8>().ok()).unwrap_or(0);
+        c.insert("note", Tag::Byte(note));
+    }
     let Some(be) = be else { return Some(c) };
     if matches!(c.str("id"), Some("Chest" | "Barrel" | "ShulkerBox" | "Crafter" | "Hopper" | "Dispenser" | "Dropper" | "Furnace" | "BlastFurnace" | "Smoker")) {
         c.insert("Items", items(be, |i| i));

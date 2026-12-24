@@ -2685,7 +2685,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             shown.pitch = last.pitch;
             out.push(move_absolute(*id, shown, false));
         }
-        MobUpdate::Power { .. } => {}
+        MobUpdate::Power { .. } | MobUpdate::Exact { .. } => {}
         MobUpdate::Motion { id, vel } => {
             let mut b = Vec::with_capacity(24);
             put_motion(&mut b, *id, *vel);
@@ -3252,7 +3252,7 @@ mod tests {
         // It moves along, and goes with its armor or with the stand.
         let mut out = Vec::new();
         let to = [9.0, 65.0, 8.5];
-        let u = MobUpdate::Move { id: 9, ty: s.ty, from: s.pos, to, pos: true, rot: false, sync: false, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: true, path: Default::default() };
+        let u = MobUpdate::Move { id: 9, ty: s.ty, from: s.pos, to, pos: true, rot: false, sync: false, near: false, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: true, path: Default::default() };
         update(&u, &mut shown, &mut out);
         assert_eq!(kinds(&out), [MOVE_ACTOR_ABSOLUTE; 2]);
         assert_eq!(kinds(&gone(9, &shown)), [REMOVE_ACTOR; 2]);
@@ -3325,7 +3325,7 @@ mod tests {
                 let to = if pos || sync { base.map(|v| v + rng.f64() * 4.0 - 2.0) } else { base };
                 let mut list = Vec::new();
                 if rng.u8(..3) > 0 {
-                    list.push(MobUpdate::Move { id: 9, ty: kind, from: base, to, pos: pos || sync, rot: true, sync, yaw, pitch, head_yaw, on_ground, path: Default::default() });
+                    list.push(MobUpdate::Move { id: 9, ty: kind, from: base, to, pos: pos || sync, rot: true, sync, near: false, yaw, pitch, head_yaw, on_ground, path: Default::default() });
                     base = to;
                 }
                 let at = match list.first() {

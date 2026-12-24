@@ -382,6 +382,7 @@ impl Sim {
         p.lands_in_a_new_body(self.s.gamemode);
         self.item_cooldowns.retain(|(who, _), _| *who != id);
         let from = p.snap.dim;
+        self.starts_over(id);
         let (dim, at, yaw, pitch) = self.respawn_target(id, false, true);
         let pos = Pos { x: at[0], y: at[1], z: at[2], yaw, pitch, on_ground: true };
         let back = self.dim();

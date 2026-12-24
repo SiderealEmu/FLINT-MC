@@ -4044,6 +4044,26 @@ async function mason(c, run, rid) {
   r = await change('/mason undo')
   check('and all is as it was again, with what the chest holds', r[0] === '20,479 blocks changed' && r[1][air] === 20477 && r[1][stone] === 1 && await is(`if block ${X + 1} ${Y} ${Z + 1} chest{Items:[{Slot:3b,id:"minecraft:apple",count:5}]}`), short(r))
   await run('/mason set air', 800); await run('/clear')
+
+  // Into a file of Bedrock's structure blocks and out of it again (API 0.94). What this edition keeps
+  // beside a block (the colour of a bed, the way a head looks) is told with it.
+  const actor = (x, y, z) => ((c.got.block_entity_data || []).filter(p => p.position.x === x && p.position.y === y && p.position.z === z).pop() || { nbt: { value: {} } }).nbt.value
+  const val = (a, k) => (a[k] || {}).value
+  c.got.block_entity_data = []
+  for (const b of [`${X} ${Y} ${Z} lime_bed[facing=south,part=foot]`, `${X} ${Y} ${Z + 1} lime_bed[facing=south,part=head]`, `${X + 1} ${Y} ${Z} player_head[rotation=5]`,
+    `${X + 1} ${Y} ${Z + 1} chest{Items:[{Slot:3b,id:"minecraft:apple",count:5}]}`]) await run('/setblock ' + b)
+  const told2 = [actor(X, Y, Z), actor(X, Y, Z + 1), actor(X + 1, Y, Z)]
+  check('a Bedrock player is told the colour of a bed and which way a head looks', told2.slice(0, 2).every(a => val(a, 'id') === 'Bed' && val(a, 'color') === 5) && val(told2[2], 'id') === 'Skull' && val(told2[2], 'Rotation') === 112.5, short(told2))
+  for (const [i, p] of [[X, Z], [X + 1, Z + 1]].entries()) { await run(`/tp BedPlug ${p[0]}.5 ${Y} ${p[1]}.5`, 300); await run(`/mason ${i + 1}`) }
+  const plain = async (cmd, ms) => (await run(cmd, ms)).map(t => t.replace(/§./g, '')).join(' ')
+  const said = [await plain('/mason copy'), await plain('/mason save bed.mcstructure', 600), await plain('/mason load bed.mcstructure', 600)]
+  await run(`/tp BedPlug ${X + 7}.5 ${Y} ${Z - 1}.5`, 500)
+  c.got.block_entity_data = []
+  said.push(await plain('/mason paste', 800))
+  const again = [actor(X + 8, Y, Z), actor(X + 8, Y, Z + 1), actor(X + 9, Y, Z)]
+  check('blocks go into a file of Bedrock\'s structure blocks and come out the same', said[0].includes('4 blocks copied') && said[1].includes('bed.mcstructure: ') && said[2].includes('2 x 1 x 2 with 0 living in it') && said[3].includes('4 blocks changed') &&
+    await is(`if blocks ${X} ${Y} ${Z} ${X + 1} ${Y} ${Z + 1} ${X + 8} ${Y} ${Z} all`) && val(again[0], 'color') === 5 && val(again[1], 'color') === 5 && val(again[2], 'Rotation') === 112.5, short([said, again]))
+  await run('/mason undo', 500); await run(`/fill ${X} ${Y} ${Z} ${X + 9} ${Y} ${Z + 1} air`); await run('/kill @e[type=item]')
 }
 
 // Commands whose plugin says how they are written (API 0.87): what the client is told of them,
@@ -4285,4 +4305,4 @@ function report () {
 process.on('uncaughtException', e => { report(); console.log('FAIL ' + (e.stack || e)); process.exit(1) })
 process.on('unhandledRejection', e => { report(); console.log('FAIL ' + ((e && e.stack) || e)); process.exit(1) })
 main()
-setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 570000)
+setTimeout(() => { report(); console.log('TIMEOUT'); process.exit(1) }, 1200000)

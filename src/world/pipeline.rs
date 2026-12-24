@@ -17,12 +17,14 @@ use super::ChunkPos;
 use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk, Packed};
 use super::light::{self, LightView};
 use super::stow::{self, Made, Small};
+use super::ticks;
 use super::worldgen::biome::BiomeId;
 use super::worldgen::feature::level::{Hm, facts};
 use super::worldgen::layers::{Layers, Values};
 use super::worldgen::sampler::{FieldSampler, keep_buffers};
 use super::worldgen::structure::beard::Beardifier;
 use super::worldgen::terrain::{Generator, Proto};
+use crate::data::behavior;
 use crate::data::blocks::{flag, registry};
 use crate::nbt::{Compound, Tag};
 use crate::net::deflate::{keep_buffer, take_buffer};
@@ -205,6 +207,9 @@ pub struct Pipeline {
     /// structures that stand on the ground are built, and what the host no longer has is
     /// simply made again.
     pub far: bool,
+    /// A far pipeline for land without a surface of its own to go by (the Nether, the End): its
+    /// chunks are made like real ones, and only lit, kept and thrown away like surface chunks.
+    pub whole: bool,
     /// A far pipeline: the pipeline of the real chunks. Surface chunks build the same
     /// structures (a village seen from afar is the village found on arrival) from starts
     /// of their own: building a piece can change it (a shipwreck settles on the ground of
@@ -258,10 +263,11 @@ impl Pipeline {
         Self::start(generator, threads, real.structures.is_some(), super::dim::Dim::Overworld, Some(real.clone()), real.ready.clone())
     }
 
-    /// The same for somebody who is no player: nobody else hears of its chunks.
+    /// The same for somebody who is no player: nobody else hears of its chunks. Any dimension
+    /// will do: land that is not seen from above is made whole.
     pub fn scouting(generator: Generator, threads: usize, real: &Arc<Pipeline>) -> Arc<Self> {
         let (ready, _) = tokio::sync::broadcast::channel(1);
-        Self::start(generator, threads, real.structures.is_some(), super::dim::Dim::Overworld, Some(real.clone()), ready)
+        Self::start(generator, threads, real.structures.is_some(), real.dim, Some(real.clone()), ready)
     }
 
     /// A surface chunk's structure references: this pipeline's own starts, made with the
@@ -274,10 +280,12 @@ impl Pipeline {
     fn start(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim, real: Option<Arc<Pipeline>>, ready: tokio::sync::broadcast::Sender<ChunkPos>) -> Arc<Self> {
         let far = real.is_some();
         assert_eq!((generator.min_y, generator.height), (dim.min_y(), dim.height()), "generator range of {}", dim.key());
+        let whole = far && !generator.seen_from_above();
         // Surface chunks only build what stands on the ground: nothing else needs a start.
-        let structures = structures.then(|| super::worldgen::structure::Store::of_steps(if real.is_some() { super::worldgen::far::FAR_STEPS } else { u32::MAX }));
+        let structures = structures.then(|| super::worldgen::structure::Store::of_steps(if far && !whole { super::worldgen::far::FAR_STEPS } else { u32::MAX }));
         let p = Arc::new(Pipeline {
             far,
+            whole,
             real,
             generator,
             dim,
@@ -711,7 +719,8 @@ impl Pipeline {
                     // terrain shaped around the structures that reach this chunk
                     let proto = if self.far {
                         let beard = self.far_structures(p).and_then(|refs| Beardifier::for_chunk(&refs, p.x, p.z));
-                        Box::new(self.generator.generate_far_shaped(p.x, p.z, beard.as_ref().map(|b| b as &dyn FieldSampler)))
+                        let beard = beard.as_ref().map(|b| b as &dyn FieldSampler);
+                        Box::new(if self.whole { self.generator.generate_shaped(p.x, p.z, beard) } else { self.generator.generate_far_shaped(p.x, p.z, beard) })
                     } else {
                         let beard = self.structures.as_ref().and_then(|st| Beardifier::for_chunk(&st.references(&self.generator, p.x, p.z), p.x, p.z));
                         Box::new(self.generator.generate_shaped(p.x, p.z, beard.as_ref().map(|b| b as &dyn FieldSampler)))
@@ -756,7 +765,8 @@ impl Pipeline {
                         .collect();
                     if self.far {
                         let refs = self.far_structures(p);
-                        self.generator.decorate_far(protos.iter_mut().map(|b| &mut **b).collect(), refs.as_deref());
+                        let protos = protos.iter_mut().map(|b| &mut **b).collect();
+                        if self.whole { self.generator.decorate(protos, refs.as_deref()) } else { self.generator.decorate_far(protos, refs.as_deref()) }
                     } else {
                         let refs = self.structures.as_ref().map(|st| st.references(&self.generator, p.x, p.z));
                         self.generator.decorate(protos.iter_mut().map(|b| &mut **b).collect(), refs.as_deref());
@@ -1153,6 +1163,7 @@ pub(super) fn pack_section<T: Copy + PartialEq>(vals: Values<T>, to: impl Fn(T) 
     let vals = match vals {
         Values::All(v) => return Blocks::Single(to(v)),
         Values::Each(vals) => vals,
+        Values::Few(few) => return pack(few.plain().into_iter().map(to), min_bits),
     };
     let first = vals[0];
     if vals.iter().all(|&v| v == first) {
@@ -1246,38 +1257,14 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
         be.insert("z", Tag::Int(z));
         c.block_entities.insert(crate::world::chunk::be_key(x, y, z), be);
     }
-    // Scheduled ticks as a proto chunk saves them (`ProtoChunkTicks`): one per type and
-    // position, the first scheduled, with delay 0 (they run as soon as the chunk ticks).
-    let ticks = |list: &[(u32, u16, i32)], id: &dyn Fn(u16) -> String| -> Option<Tag> {
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        for &(i, s, _) in list {
-            let id = id(s);
-            if !seen.insert((i, id.clone())) {
-                continue;
-            }
-            let (x, y, z) = at(i);
-            let mut t = Compound::new();
-            t.insert("i", Tag::String(id));
-            t.insert("x", Tag::Int(x));
-            t.insert("y", Tag::Int(y));
-            t.insert("z", Tag::Int(z));
-            t.insert("t", Tag::Int(0));
-            t.insert("p", Tag::Int(0));
-            out.push(Tag::Compound(t));
-        }
-        (!out.is_empty()).then(|| Tag::List(10, out))
-    };
-    if let Some(t) = ticks(&p.extra.block_ticks, &|s| r.block_of(s).id().into_owned()) {
-        c.extra.insert("block_ticks", t);
-    }
-    let fluid_id = |s: u16| {
-        let f = facts().fluid(s);
-        let kind = if f.is_lava() { "lava" } else { "water" };
-        if f.source { format!("minecraft:{kind}") } else { format!("minecraft:flowing_{kind}") }
-    };
-    if let Some(t) = ticks(&p.extra.fluid_ticks, &fluid_id) {
-        c.extra.insert("fluid_ticks", t);
+    // Scheduled ticks as a proto chunk has them (`ProtoChunkTicks`): one per type and position,
+    // the first scheduled, with delay 0 (they run as soon as the chunk ticks).
+    let fluid = |s: u16| if facts().fluid(s).is_lava() { behavior::LAVA } else { behavior::WATER } as u16;
+    let fresh = ticks::Fresh::new([&p.extra.block_ticks, &p.extra.fluid_ticks], [&|s| r.block_index(s), &fluid]);
+    if ticks::SAVED.iter().any(|k| p.extra.kept.get(k).is_some()) {
+        fresh.save(p.cx, p.cz, dim, &mut c.extra);
+    } else if !fresh.is_empty() {
+        c.fresh = Some(Arc::new(fresh));
     }
     // Entities placed by world generation (end crystals; later structure mobs), saved as a
     // proto chunk keeps them until the chunk is live. Always present (maybe empty) so the

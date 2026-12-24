@@ -12,8 +12,8 @@ import (
 // blockids places every line of the file BEDROCK_DIFF_BLOCKS ("wool_stairs [\"a\"=1]") and
 // prints the block runtime ids clients are told ("hand wool_slab" places
 // the item twice, "hand torch 3" once against the south side of a block,
-// "run COMMAND" runs a command; the scenario plays around 2200 -60 300): how the rows of
-// assets/java_to_bedrock_blocks.bin for new blocks are checked.
+// "hand bed:5" one of its colours, "run COMMAND" runs a command; the scenario plays around
+// 2200 -60 300): how the rows of assets/java_to_bedrock_blocks.bin for new blocks are checked.
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name:    "blockids",
@@ -33,9 +33,10 @@ func init() {
 				e.Console("setblock %d -58 %d air", x+dx, z+dz)
 				if item, held := strings.CutPrefix(line, "hand "); held {
 					item, side, _ := strings.Cut(item, " ")
+					item, data, _ := strings.Cut(item, ":")
 					// Placed twice by hand on the block below, as slabs become double.
 					e.Console("clear %s", a.Name)
-					e.Console("give %s %s 4", a.Name, item)
+					e.Console("give %s %s 4 %s", a.Name, item, data)
 					a.WaitFor(40, func() bool { return a.has("minecraft:"+item) >= 0 })
 					var slot int
 					a.State(func() { slot = a.has("minecraft:" + item) })

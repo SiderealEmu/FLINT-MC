@@ -4,7 +4,7 @@ What is left before Flint does everything vanilla Minecraft does on both edition
 comes after that. A ticked box means the work is done and on `main`. Items get ticked as work
 lands, so this page always shows where Flint stands.
 
-Last updated: 23 December 2026.
+Last updated: 24 December 2026.
 
 ## Milestones
 
@@ -546,6 +546,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   blocks, smelting, brewing, beacons and travel between the dimensions (`containers`,
   `workshop`, `smelting`, `beacon`, `dimensions`)
 - [x] `bedrock_diff` scripts for everything players do, the last one for commands they type
+- [x] Beds in their colours and heads that look the way they lie on Bedrock (compared with Mojang's server)
 - [x] Scoreboards on Bedrock: scores under players' names and in the player list
 - [x] Bedrock's creative inventory and recipe list as on Mojang's server: all 2,015 items in
   its order; smelting, tipped arrows, stews and fireworks in the recipe book; mending,
@@ -595,6 +596,10 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Music discs with songs of a plugin's own, goat horns with calls of its own, and paintings, on both
   editions (API 0.92); goat horns of data packs sound too
 - [x] Bans, the allow list, operators and the server's settings for plugins, and events for them (API 0.93)
+- [x] Buildings from the files of WorldEdit, Litematica, MCEdit and both editions' structure blocks, and into
+  them (API 0.94)
+- [x] A button on touch screens for whom a plugin lets players click on, bells, note blocks and raids for
+  plugins (API 0.95)
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
@@ -878,6 +883,9 @@ side ([guide](plugin-sdk/README.md)).
   clients of both editions.
 - [x] `flint --new-plugin <folder>` makes a folder to write a Rust plugin in, with the SDK and the
   guide in it, and `[plugins] watch` loads plugins again when their files change
+- [x] Plugins are tested without a game: `flint --test-plugin` plays tests written in plain words
+  ("Alex joins", "Alex runs /shop", "Alex sees ...") on a server of their own, for Java and for
+  Bedrock. The example plugins' tests run with Flint's own.
 - [x] Plugins in Python: an SDK with a build tool, commands made of functions, types for editors, `async`/`await`,
   an example and a guide ([page](plugin-sdk/python/README.md)). Tested with scripted clients of both editions.
 - [ ] SDKs and tested examples for more languages (C#, Go)
@@ -920,7 +928,13 @@ for what Flint already does):
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results
+- [x] Instant backups while people play, and going back to one with everybody still connected
+  ([how it works](docs/backups.md))
+- [x] A history of who changed what, and taking back one player's or one area's changes
+  ([how it works](docs/rollbacks.md))
+- [x] Players on older Java versions can join, with nothing to install: 1.20 to 26.4
+  ([how it looks to them](docs/older-java.md))
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
-  the rest of multi-core ticking, elastic scaling, backups and rollbacks, anti-cheat, replays and
-  spectating, a tiny footprint, and automatic TPS-target scaling (Flint adjusts its own
-  settings to hold a chosen tick rate; after the raw speed work)
+  the rest of multi-core ticking, elastic scaling, anti-cheat, replays and spectating,
+  and automatic TPS-target scaling (Flint adjusts its own settings to hold a
+  chosen tick rate; after the raw speed work)

@@ -89,13 +89,16 @@ pub(super) struct Mobs {
     piston: HashMap<i32, [f64; 3]>,
     piston_tick: u64,
     /// Entity region files (opened on first use).
-    store: Option<mob::store::Store>,
+    pub(super) store: Option<mob::store::Store>,
     /// Chunks whose saved entities are being read or are in the world.
     chunks: FxHashMap<(i32, i32), Saved>,
     /// Where the players of this level were when idle mobs were last asked whether they stay.
     pub watched_from: FxHashMap<i32, (i32, i32)>,
     /// The level's random for spawning.
     rng: mob::Rng,
+    /// The dice of the next tick's natural spawning, and what the crew has found out about it.
+    next_dice: Option<u64>,
+    pub early_spawns: Option<spawner::Early>,
     /// Points of interest (job blocks, beds, bells...) of the chunks whose entities are in
     /// the world: read and written with them (`poi.rs`).
     pub poi: mob::poi::Poi,
@@ -1225,7 +1228,6 @@ impl Sim {
         self.eject_from_removed();
         self.steerers_look();
         self.entities_have_their_turns(super::turns::Who::Carrying);
-        self.track_mobs();
     }
 
     fn steerers_look(&mut self) {
@@ -1244,7 +1246,7 @@ impl Sim {
             self.tick_framed_maps();
         }
         self.structures_tick();
-        self.track_mobs();
+        self.gone_mobs_go();
     }
 
     /// (Tests may tick the mobs apart from dropped items and the like. Those that run only this
@@ -1258,6 +1260,7 @@ impl Sim {
             self.players_meet_others();
         }
         self.after_the_turns();
+        self.track_mobs();
     }
 
     /// Where entities tick now.
@@ -1565,8 +1568,10 @@ impl Sim {
                     self.set_block(x, y, z, state, true);
                     region.invalidate(x, z);
                 }
-                Action::DestroyBlock { pos: [x, y, z], drop, .. } => {
+                Action::DestroyBlock { pos: [x, y, z], drop, by } => {
+                    let noted = self.noted_as_mob(by);
                     self.destroy_block_world([x, y, z], drop, 512);
+                    self.noted_back(noted);
                     region.invalidate(x, z);
                 }
                 Action::Sound { java, bedrock, pos, volume, pitch, source, mob, block } => match mob {
@@ -1910,7 +1915,9 @@ impl Sim {
                 }
                 Action::TakeBlock { by, pos, state } => {
                     if self.world.get_block(pos[0], pos[1], pos[2]) == state && self.mobs.list.get(&by).is_some_and(|m| m.alive()) {
+                        let noted = self.noted_as_mob(by);
                         self.remove_block(pos, false);
+                        self.noted_back(noted);
                         region.invalidate(pos[0], pos[2]);
                         let held = crate::data::blocks::registry().block_of(state).default;
                         // Only a block that is gone is carried off (a plugin may have kept it).
@@ -1920,7 +1927,11 @@ impl Sim {
                         }
                     }
                 }
-                Action::PlaceCarried { by, pos, state } => self.place_carried(by, pos, state, &region),
+                Action::PlaceCarried { by, pos, state } => {
+                    let noted = self.noted_as_mob(by);
+                    self.place_carried(by, pos, state, &region);
+                    self.noted_back(noted);
+                }
                 Action::Fight(ev) => self.fight_event(ev),
                 Action::Mount { passenger, vehicle, force } => self.mount(passenger, vehicle, force),
                 Action::Dismount { id } => self.stop_riding(id),
@@ -2378,6 +2389,34 @@ impl Sim {
         Some((hurt, dealt, amount))
     }
 
+    /// Mobs that died, burst or left in the turns of the entities: the block entities do not
+    /// meet them any more.
+    fn gone_mobs_go(&mut self) {
+        let gone = self.mobs.list.of_each(|id, m, out| {
+            if m.removed {
+                out.push(id);
+            }
+        });
+        self.mobs_go(&gone);
+    }
+
+    fn mobs_go(&mut self, gone: &[i32]) {
+        if gone.is_empty() {
+            return;
+        }
+        self.eject_from_removed();
+        for id in gone {
+            if let Some(m) = self.mobs.list.remove(id) {
+                // A destroyed mob's scores and team place go with it (commands/scores.rs).
+                let away = self.cmd.saved_away.contains(id);
+                self.scores_mob_gone(*id, m.uuid, m.team.is_some());
+                if !away {
+                    self.mobs.shades.gone(m.uuid);
+                }
+            }
+        }
+    }
+
     /// Show and hide mobs as they and the players move, drop removed mobs, and send what
     /// changed (vanilla `ChunkMap.tick`: `updatePlayers`, then `sendChanges`).
     pub(super) fn track_mobs(&mut self) {
@@ -2388,10 +2427,7 @@ impl Sim {
         });
         let odd: Vec<i32> = looks.iter().filter(|l| l.1).map(|l| l.0.id).collect();
         let is = |s: &Sim, f: &dyn Fn(&Mob) -> bool| -> Vec<i32> { odd.iter().copied().filter(|id| s.mobs.list.get(id).is_some_and(|m| f(m))).collect() };
-        let gone = is(self, &|m| m.removed);
-        if !gone.is_empty() {
-            self.eject_from_removed();
-        }
+        self.mobs_go(&is(self, &|m| m.removed));
         self.track_mount_effects();
         // `ServerEntity.sendChanges` calls `updateDataBeforeSync`: only now is a mob seen to be
         // invisible or to glow.
@@ -2403,16 +2439,6 @@ impl Sim {
         }
         let players = self.watchers();
         self.mobs.seen.retain(|id, _| players.iter().any(|p| p.id == *id));
-        for id in &gone {
-            if let Some(m) = self.mobs.list.remove(id) {
-                // A destroyed mob's scores and team place go with it (commands/scores.rs).
-                let away = self.cmd.saved_away.contains(id);
-                self.scores_mob_gone(*id, m.uuid, m.team.is_some());
-                if !away {
-                    self.mobs.shades.gone(m.uuid);
-                }
-            }
-        }
         let still = self.mobs.moving.is_empty();
         self.settle_structures();
         // What the test below needs of each mob, in one flat list (in id order, as the lists of

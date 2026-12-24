@@ -8,6 +8,7 @@ tested, and how the repository is laid out. What is still missing is on the
 | | Version | Protocol |
 |---|---|---|
 | Java Edition | 26.4.1 | 779 |
+| Older Java versions that can join | 1.20 to 26.4 ([how](older-java.md)) | 763 to 778 |
 | Bedrock Edition | 1.26.71 | 2259 (NetherNet and RakNet) |
 
 ## Performance
@@ -18,14 +19,15 @@ machine. All results, the settings and the past weeks are on the [benchmark page
 <!-- benchmark:start (written by bench/compare.py) -->
 | | Flint | Vanilla | Paper | Pumpkin |
 |---|---:|---:|---:|---:|
-| Starting up with a new world | 0.97 s | 11.2 s | 15.6 s | **0.14 s** |
-| Memory with nobody online | **77 MB** | 1,083 MB | 1,406 MB | 78 MB |
-| CPU with 100 players | **25 %** | 336 % | 313 % | 177 % |
-| Memory with 100 players | **245 MB** | 1,685 MB | 1,866 MB | 550 MB |
-| Time per game tick with 100 players | **6.7 ms** | 80.9 ms | 51.2 ms | 28.9 ms |
-| CPU with 10 players flying over new land | 225 % | 311 % | 199 % | **194 %** |
+| Starting up with a new world | **0.02 s** | 9.5 s | 12.0 s | 0.04 s |
+| Until the first player is in the new world | **0.30 s** | 11.7 s | 15.4 s | 0.76 s |
+| Memory with nobody online | **57 MB** | 1,095 MB | 1,414 MB | 82 MB |
+| CPU with 100 players | **24 %** | 335 % | 323 % | 166 % |
+| Memory with 100 players | **137 MB** | 1,728 MB | 1,726 MB | 540 MB |
+| Time per game tick with 100 players | **5.5 ms** | 56.5 ms | 43.9 ms | 27.1 ms |
+| CPU with 10 players flying over new land | **123 %** | 293 % | 206 % | 168 % |
 
-Measured on December 23, 2026.
+Measured on December 24, 2026.
 <!-- benchmark:end -->
 
 **This is not a like-for-like comparison of features.** Vanilla and Paper simulate the whole
@@ -39,6 +41,12 @@ what it sends.
   plus packed indices, so a typical section takes about 2 KB instead of 8 KB, and the Java
   encoding is mostly a copy. Chunks load lazily from the region files and unload once no
   player is near. Terrain that does not exist on disk is one shared, copy-on-write template.
+- **Chunks are saved and read without a detour.** A saved chunk is a tree of thousands of named
+  tags. Flint writes the sections, which are nearly all of it, straight to bytes
+  ([`src/world/written.rs`](../src/world/written.rs)), and leaves out sky light that follows from
+  the section above, as vanilla does: half as many bytes to compress. When it reads one, it goes
+  over each section's blocks once to check and count them. Saving takes about 0.45 ms a chunk
+  and reading 0.2 (`chunk_save_bench`); before, it was 0.8 and 0.35.
 - **Tables that never change are one block of memory.** The names of vanilla's 10,000 data
   files and the game's texts are needed all the time but never change. Instead of a hash map
   with three allocations for each entry, each table is one block with all names and values
@@ -61,8 +69,16 @@ what it sends.
   without knowing about it, and saving, encoding and the generator look at a packed chunk
   without unpacking it for good. The generator packs what it keeps for later neighbours the
   same way, network forms nobody was sent for a minute go, and what comes free is given back
-  to the system. One player who sees 32 chunks far (3,725 chunks) in a new world: 830 MB
-  before, 350 MB now ([`src/world/stow.rs`](../src/world/stow.rs)).
+  to the system. A chunk further out than where the game goes on (mobs, crops, redstone) does
+  not wait for the next round: it is packed the moment its network form is made. What has been
+  packed for a minute is packed once more with deflate, a third smaller. One player who sees 32
+  chunks far (3,725 chunks): 830 MB at first, then 415 MB, 325 MB now at the peak in a new world;
+  343 MB before and 207 MB now in a saved one ([`src/world/stow.rs`](../src/world/stow.rs)).
+- **New land's to-do list is numbers.** Water that will run and leaves that will look for their
+  tree are hundreds of scheduled ticks in each new chunk, and out of players' reach they wait for
+  ever. In the form they are saved in they weigh more than the chunk. The generator hands them
+  over as a place and a type each, and until the chunk ticks for the first time they wait in 12
+  bytes each, in order ([`src/world/ticks.rs`](../src/world/ticks.rs)).
 - **Chunks are encoded once.** The network form of a chunk is built once per edition, only
   when a player of that edition needs it, and reused for every player until it changes.
 - **Connections do not prepare chunks.** Reading a chunk from the world's files and building its
@@ -98,6 +114,10 @@ what it sends.
   blocks that can stand anywhere in a stream, and that piece goes into the batch of every player
   watching, also when the players see different mobs around it. With 20 Bedrock players
   among 200 mobs the connections cost about a quarter of what they did before.
+- **Leaving and touching the ground costs a third.** Vanilla sends Java players an absolute position
+  (44 bytes) of whoever does. The game does the same with a relative move (14 bytes), so it gets that,
+  and the last bits of the place (1/8192 block, half a degree) once they have stood still for 1.5
+  seconds. 50 players who run and jump: 17% fewer bytes besides chunks (`Owed` in `game/mob/track.rs`).
 - **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
   blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
   keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first
@@ -183,6 +203,14 @@ what it sends.
 - Java: status ping, online and offline login, the configuration phase with vanilla registries and
   tags, chunk streaming and unloading, movement, other players (tab list, spawning,
   movement, arm swing), chat, commands with tab completion, block breaking and placing.
+- Older Java versions ([how it looks to their players](older-java.md)): the server writes and
+  reads today's packets only, and `src/java/older` turns each one for a client on an older
+  version: numbers of blocks, items, mobs, sounds and particles, what later versions added as its
+  closest relative, and packets whose form changed. Login, encryption, signed chat and live updates
+  work as on the newest version. A connection on the newest version pays one check for a missing
+  translator per packet. Checked by reading a tour of the whole game (67,000 packets) with the
+  decoders of each old game itself, and by the real games playing with mouse and keys
+  (`tools/older`, `tools/java_client`).
 - Bedrock: both transports. NetherNet (WebRTC), the only one Bedrock 1.26.60 and newer use:
   the HTTP join endpoint on the game port, LAN discovery on UDP 7551 with LAN signaling,
   identity assertions in both directions, and NetherNet's message framing. RakNet for
@@ -1470,6 +1498,18 @@ view_distance = 96        # the most a player sees, surface chunks included (rep
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
 
+[backup]                  # backups of the world, see docs/backups.md
+every_minutes = 0         # take one by itself this often while somebody plays; 0 = only when asked
+keep_last = 24            # of those taken by themselves: how many of the last stay,
+keep_days = 7             # one of each of so many days,
+keep_weeks = 4            # and one of each of so many weeks
+folder = "backups"        # where they go (a folder in it for each world)
+
+[history]                 # who changed what, and taking it back, see docs/rollbacks.md
+enabled = false
+keep_days = 30            # what is older goes; 0 = nothing ever does
+folder = "history"        # where it is kept (a file in it for each world)
+
 [skins]                   # skins across editions, see docs/skins.md
 java_to_bedrock = true    # Bedrock players see Java skins and capes
 bedrock_to_java = true    # Java players see Bedrock skins (needs a signing service)
@@ -2643,6 +2683,11 @@ identity, so a login naming a player who is already on the console is taken as a
   split-screen console with three players, stay connected
   through two updates in a row and through one that is called off; the checks are listed in
   [live-updates.md](live-updates.md#how-it-is-checked).
+- **Backups:** Java and Bedrock bots stay connected while the world goes back to a backup and
+  forward again ([backups.md](backups.md#how-it-is-checked)).
+- **Rollbacks:** a Java and a Bedrock player dig, build and steal beside another one who builds;
+  what they did is taken back, what the other one did stays (`tools/history_bot.py`,
+  `tools/bedrock_tests/bhistory.js`; [rollbacks.md](rollbacks.md)).
 - **Bedrock, against Mojang's own server.** [`tools/bedrock_diff`](../tools/bedrock_diff)
   plays eleven scripted sessions (join, movement with a second player watching, digging and
   placing, fall damage, inventory moves, game modes, death and respawn, time and weather, 36
@@ -2674,9 +2719,12 @@ src/
   world/             chunks (packed palettes), region files, light engine, encoders
   net/               byte buffers, deflate splicing, thread-local compression, per-player tuning
   java/              TCP framing, login/config/play state machine
+    older/           what is said to and by clients on older versions, turned from and into today's
   bedrock/           RakNet, NetherNet (WebRTC, signaling, LAN discovery), login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
+  backup/            backups of the running world, and going back to one (docs/backups.md)
+  history/           who changed what, and taking it back (docs/rollbacks.md)
   upgrade/           live updates: handing a running server to a new process (docs/live-updates.md)
 vendor/sctp-proto/   the SCTP library with Flint's own sender (see its FLINT.md)
 plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins
@@ -2693,6 +2741,8 @@ tools/
   survival_bot.py    two scripted Java players for the survival checks
   *_bot.py, javabot.py  scripted Java players for the container, work block and command checks
   interactbot.py     javabot with block entity NBT, chat and sounds by id, so a bot runs on vanilla too
+  older/             tables of the older Java versions (assets/older.z) and their checks
+  java_client/       the real Java game of any version without a screen, played by a script
   gen_interact.py    regenerates the composter, flower pot and music disc tables (src/data/interact_gen.rs)
   gen_commands.py    regenerates the command tree and translations from the vanilla jar
   parity/            runs the same redstone and entity scenarios on vanilla and Flint and compares them
@@ -2771,6 +2821,8 @@ concrete slabs and stairs, and others), which the game only knows from the serve
   the Bedrock item table, creative inventory layout and block collision shapes. Dragonfly was also the reference for
   Bedrock's server-side inventory and death flow. Registry, tag and block data comes from Mojang's own data
   generator.
+- Flint itself is under the GNU AGPL, version 3; plugins can have any license: see
+  [LICENSING.md](../LICENSING.md). `/source` tells players where the source code is.
 - License texts of the third-party data are in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md).
   Those of the Rust libraries are added to the copy published with the development build, by
   `.github/scripts/library_licenses.py`, which reads them from Cargo's data.

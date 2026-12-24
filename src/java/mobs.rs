@@ -293,7 +293,7 @@ pub fn updates(list: &[MobUpdate], threshold: Option<usize>) -> crate::game::Wir
 pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
     let mut b = Vec::with_capacity(32);
     let pid = match u {
-        MobUpdate::Move { id, ty, from, to, pos, rot, sync, yaw, pitch, head_yaw, on_ground, path } => {
+        MobUpdate::Move { id, ty, from, to, pos, rot, sync, near, yaw, pitch, head_yaw, on_ground, path } => {
             if let Some(vel) = path.put {
                 b.var(*id);
                 to.iter().chain(&vel).for_each(|c| b.f64_be(*c));
@@ -302,7 +302,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
                 b.i32_be(0); // nothing of it relative
                 b.bool(*on_ground);
                 id::TELEPORT_ENTITY
-            } else if *sync {
+            } else if *sync && !near {
                 // ENTITY_POSITION_SYNC: a plain way to the absolute position, or one with steps.
                 b.var(*id);
                 b.var(!path.is_plain() as i32);
@@ -359,6 +359,16 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
                     id::MOVE_ENTITY_ROT
                 }
             }
+        }
+        MobUpdate::Exact { id, head_yaw, at } => {
+            b.var(*id);
+            b.var(0); // a plain way
+            at.pos.iter().for_each(|c| b.f64_be(*c));
+            b.f32_be(at.yaw);
+            b.f32_be(at.pitch);
+            b.f32_be(if has_head(at.ty) { *head_yaw } else { 0.0 });
+            b.bool(at.on_ground);
+            id::ENTITY_POSITION_SYNC
         }
         MobUpdate::Head { at, .. } if !has_head(at.ty) => return None,
         MobUpdate::Head { id, head_yaw, .. } => {
@@ -505,7 +515,7 @@ mod tests {
     fn a_way_with_steps() {
         use crate::game::mob::track::Path;
         let path = Path { ticks: 2, now: true, turns: Some([([1.0, 0.5, 0.0], 1)].into()), put: None };
-        let went = |sync, ty| MobUpdate::Move { id: 5, ty, from: [1.0, 1.0, 0.0], to: [1.0, 0.75, 0.0], pos: true, rot: false, sync, yaw: 1.0, pitch: 2.0, head_yaw: 3.0, on_ground: true, path: path.clone() };
+        let went = |sync, ty| MobUpdate::Move { id: 5, ty, from: [1.0, 1.0, 0.0], to: [1.0, 0.75, 0.0], pos: true, rot: false, sync, near: false, yaw: 1.0, pitch: 2.0, head_yaw: 3.0, on_ground: true, path: path.clone() };
         let cow = crate::game::mob::types_gen::id::COW;
         assert_eq!(update(&went(false, cow)).unwrap(), (id::MOVE_ENTITY_POS, vec![5, 1 | 2 << 1, 1, 1, 0, 0, 0xf8, 0, 0, 0, 2, 0, 0, 4, 0, 0, 0]));
         let mut b = vec![5u8, 1, 2];
@@ -537,7 +547,7 @@ mod tests {
     /// `ClientboundMoveEntityPacket.Rot`: the id, whether it is on the ground, then the angles.
     #[test]
     fn a_turn_on_the_spot_goes_out_as_the_client_reads_it() {
-        let turn = MobUpdate::Move { id: 5, ty: 0, from: [0.0; 3], to: [0.0; 3], pos: false, rot: true, sync: false, yaw: 90.0, pitch: -45.0, head_yaw: 0.0, on_ground: true, path: Default::default() };
+        let turn = MobUpdate::Move { id: 5, ty: 0, from: [0.0; 3], to: [0.0; 3], pos: false, rot: true, sync: false, near: false, yaw: 90.0, pitch: -45.0, head_yaw: 0.0, on_ground: true, path: Default::default() };
         assert_eq!(update(&turn), Some((id::MOVE_ENTITY_ROT, vec![5, 1, 64, 224])));
     }
 

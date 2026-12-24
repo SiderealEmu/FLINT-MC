@@ -8,6 +8,7 @@
 
 pub mod border;
 pub mod bricks;
+pub mod building;
 pub mod chunk;
 pub mod copy;
 pub mod datafix;
@@ -31,6 +32,7 @@ pub mod far;
 mod hollow;
 pub mod reveal;
 mod heights;
+pub mod held;
 pub mod flat;
 mod packing;
 pub mod pipeline;
@@ -42,11 +44,15 @@ pub mod ticks;
 pub mod view;
 pub mod walks;
 #[cfg(test)]
+mod save_bench;
+#[cfg(test)]
 mod wire_bench;
 pub mod worldgen;
+mod written;
 
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
+use crate::net::deflate::{keep_buffer, take_buffer};
 use crate::nbt::{self, Compound, Tag};
 use chunk::Chunk;
 use encode::{BedrockChunk, JavaChunk};
@@ -57,7 +63,7 @@ use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
@@ -116,6 +122,9 @@ impl ChunkPos {
 /// How long a chunk's network encodings are kept after a player was sent one.
 const ENCODED_SECS: u32 = 60;
 
+/// At most so many chunks are packed harder at once (`stow::Keep::harden`).
+const HARDENED: usize = 300;
+
 /// An encoding that went to this many players was worth making small.
 const MANY_USES: u32 = 8;
 
@@ -157,7 +166,28 @@ pub struct LiveChunk {
     /// The `edit` after which its contents were laid out in cubes (`Chunk::settle`), or one
     /// of `FRESH` and `STAYING`.
     settled: AtomicU64,
+    /// It was only looked into to finish what its generation left to do.
+    in_passing: AtomicBool,
     ticking: Mutex<Ticking>,
+    /// The last round of each listener (`World::listen`) in which it changed.
+    touched: [AtomicU32; 2],
+}
+
+/// Chunks whose blocks or biomes have changed since somebody began to listen, each named once.
+#[derive(Default)]
+struct Listener {
+    /// The number of the round it listens in; 0 as long as nobody does.
+    round: AtomicU32,
+    heard: Mutex<Vec<ChunkPos>>,
+    /// How many there are in `heard`.
+    many: AtomicUsize,
+}
+
+/// Who listens for chunks that change: what is worked out before it is needed holds for all others.
+#[derive(Clone, Copy)]
+pub enum Ear {
+    RandomTicks,
+    Spawning,
 }
 
 /// Whether an encoding made now is worth making small, by the uses of the one before it. Land
@@ -175,6 +205,7 @@ const STAYING: u64 = u64::MAX - 1;
 /// Which layers of a chunk's sections may have blocks that take random ticks: what
 /// `Section::ticking_layers` says, all in one place and 0 for a section with none. The random
 /// ticks ask every chunk near a player every tick, and need nothing else of most of them.
+/// Natural spawning does the same with `solid`.
 #[derive(Default)]
 struct Ticking {
     /// The chunk's `edit` this was read at (0: never).
@@ -182,6 +213,9 @@ struct Ticking {
     layers: [u16; 24],
     /// All of them, where a world is higher than vanilla's.
     more: Box<[u16]>,
+    /// The sections (the first 32, a bit each) without anything but redstone conductors: no mob
+    /// finds a place in there.
+    solid: u32,
 }
 
 impl LiveChunk {
@@ -203,7 +237,9 @@ impl LiveChunk {
             walks: RwLock::new(None),
             edit: AtomicU64::new(0),
             settled: AtomicU64::new(FRESH),
+            in_passing: AtomicBool::new(false),
             ticking: Default::default(),
+            touched: Default::default(),
         }
     }
 
@@ -229,6 +265,16 @@ impl LiveChunk {
     /// Calls `f` with a number for each section (at least 24): the layers with blocks that may
     /// take random ticks, a bit each.
     pub fn ticking_layers<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R {
+        self.known(|t| f(if t.more.is_empty() { &t.layers } else { &t.more }))
+    }
+
+    /// Whether a section (0: the lowest) has only blocks that conduct redstone. (False: it may
+    /// have others.)
+    pub fn is_solid(&self, section: usize) -> bool {
+        self.known(|t| section < 32 && t.solid >> section & 1 != 0)
+    }
+
+    fn known<R>(&self, f: impl FnOnce(&Ticking) -> R) -> R {
         let mut t = self.ticking.lock();
         // (Asked before the chunk is read: what changes in between counts as a change after.)
         let edit = self.edit.load(Ordering::Acquire);
@@ -241,15 +287,19 @@ impl LiveChunk {
             } else {
                 t.layers.iter_mut().zip(layers).for_each(|(to, l)| *to = l);
             }
+            let other = |s: u16| !registry().info(s).has(flag::CONDUCTOR);
+            t.solid = c.sections.iter().take(32).enumerate().filter(|(_, s)| !s.blocks.may_have(&other)).fold(0, |bits, (i, _)| bits | 1 << i);
             t.edit = edit;
         }
         self.chunk.look();
         #[cfg(test)]
         for (i, s) in self.chunk.read().sections.iter().enumerate() {
             let known = if t.more.is_empty() { t.layers[i] } else { t.more[i] };
-            assert!(s.ticking == 0 || known == s.ticking_layers, "section {i} has changed and nobody was told");
+            // (It may just be changing.)
+            let told = || (0..200).any(|_| self.edit.load(Ordering::Acquire) != edit || { std::thread::sleep(std::time::Duration::from_millis(1)); false });
+            assert!(s.ticking == 0 || known == s.ticking_layers || told(), "section {i} has changed and nobody was told");
         }
-        f(if t.more.is_empty() { &t.layers } else { &t.more })
+        f(&t)
     }
 }
 
@@ -385,11 +435,13 @@ pub struct World {
     pending: Vec<Mutex<HashMap<ChunkPos, Option<u32>>>>,
     /// What players are being sent (see `Viewer`).
     views: view::Views,
+    /// How far around players the game goes on (`goes_on_within`). -1: not known yet.
+    near: AtomicI32,
     /// The chunks on their way to players.
     packing: packing::Packing,
     /// Which chunks have their neighbours.
     ready: ready::Ready,
-    store: Mutex<RegionStore>,
+    store: Arc<Mutex<RegionStore>>,
     /// Held while a chunk is saved, from looking at it to its being written.
     saving: Mutex<()>,
     #[allow(dead_code)]
@@ -408,6 +460,8 @@ pub struct World {
     tickers_version: AtomicU32,
     /// Goes up when a chunk comes or goes.
     travel: AtomicU64,
+    /// By `Ear`.
+    listeners: [Listener; 2],
     /// Bumped whenever a block entity's data is replaced (`set_block_entity`), so code that
     /// keeps a parsed copy of one (spawners) notices when something else rewrote it.
     be_epoch: AtomicU32,
@@ -605,6 +659,7 @@ pub(crate) fn write_gzip_nbt(path: &Path, c: &Compound) -> io::Result<()> {
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gz.write_all(&raw)?;
     let tmp = path.with_extension("dat_new");
+    crate::backup::gate::pass();
     std::fs::write(&tmp, gz.finish()?)?;
     std::fs::rename(tmp, path)
 }
@@ -982,10 +1037,11 @@ impl World {
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
+            near: AtomicI32::new(-1),
             packing,
             ready: Default::default(),
             saving: Mutex::new(()),
-            store: Mutex::new(RegionStore::new(region_dir)),
+            store: RegionStore::shared(&region_dir),
             dir: dir.to_path_buf(),
             spawn: Arc::new(SpawnCell { spawn: Mutex::new(Spawn { set: spawn, now: spawn, searching }), found: Condvar::new() }),
             borders: Arc::new(border::Borders::new()),
@@ -1000,6 +1056,7 @@ impl World {
             past: past::Known::new(all_new),
             tickers_version: AtomicU32::new(0),
             travel: Default::default(),
+            listeners: Default::default(),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
@@ -1086,10 +1143,11 @@ impl World {
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
+            near: AtomicI32::new(-1),
             packing,
             ready: Default::default(),
             saving: Mutex::new(()),
-            store: Mutex::new(RegionStore::new(d.folder(dir).join("region"))),
+            store: RegionStore::shared(&d.folder(dir).join("region")),
             dir: dir.to_path_buf(),
             spawn: overworld.spawn.clone(),
             borders: overworld.borders.clone(),
@@ -1102,6 +1160,7 @@ impl World {
             past: past::Known::new(overworld.past.all_new),
             tickers_version: AtomicU32::new(0),
             travel: Default::default(),
+            listeners: Default::default(),
             be_epoch: AtomicU32::new(0),
             ticks: Mutex::new(ticks::Ticks::default()),
             post_pending: Mutex::new(Vec::new()),
@@ -1349,9 +1408,10 @@ impl World {
             if done == old::Done::Nothing || whole && done != old::Done::Full {
                 return Ok(None);
             }
-            let mut ch = Chunk::from_nbt_in(&c, self.dim)?;
+            let mut ch = Chunk::read_nbt(&c, self.dim)?;
             self.biomes_of_blocks(pos, &c, &mut ch);
             let heights = if done == old::Done::Full { None } else { c.remove("Heightmaps") };
+            ch.take_extra(c);
             Ok(Some((ch, done, heights.and_then(|h| if let Tag::Compound(h) = h { Some(h) } else { None }))))
         });
         match parsed {
@@ -1368,11 +1428,20 @@ impl World {
         if let Some(l) = w.get(&pos) {
             return l.clone();
         }
-        self.ticks.lock().load_chunk(pos, &chunk.extra, self.game_time());
+        {
+            let mut all = self.ticks.lock();
+            all.load_chunk(pos, &chunk.extra, self.game_time());
+            if let Some(fresh) = &chunk.fresh {
+                all.add_fresh(pos, fresh, self.dim, self.game_time());
+            }
+        }
         // (They are kept there from now on: as saved lists they weigh more than the blocks.)
         if ticks::SAVED.iter().any(|k| chunk.extra.get(k).is_some()) {
             let extra = &mut Arc::make_mut(&mut chunk).extra;
             ticks::SAVED.iter().for_each(|k| drop(extra.remove(k)));
+        }
+        if chunk.fresh.is_some() {
+            Arc::make_mut(&mut chunk).fresh = None;
         }
         let found = if generated { Vec::new() } else { find_tickers(&chunk) };
         let portals = if generated { Vec::new() } else { find_portals(pos, &chunk) };
@@ -1411,6 +1480,7 @@ impl World {
         let Some(Tag::List(_, secs)) = Arc::make_mut(&mut *l.chunk.write()).extra.remove("PostProcessing") else { return Vec::new() };
         l.dirty.store(true, Ordering::Relaxed);
         l.generated.store(false, Ordering::Release);
+        l.in_passing.store(true, Ordering::Relaxed);
         let mut out = Vec::new();
         for (i, sec) in secs.iter().enumerate() {
             let Tag::List(_, v) = sec else { continue };
@@ -1534,6 +1604,11 @@ impl World {
 
     fn loaded(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
         over::not_in_thoughts();
+        self.in_memory(pos)
+    }
+
+    /// A chunk in memory, for a look on the side: it counts as nothing.
+    pub fn look_in(&self, pos: ChunkPos) -> Option<Arc<LiveChunk>> {
         self.in_memory(pos)
     }
 
@@ -1668,6 +1743,18 @@ impl World {
         }
     }
 
+    /// The game goes on in the chunks within `radius` of each player, and reads their
+    /// neighbours at most.
+    pub fn goes_on_within(&self, radius: i32) {
+        self.near.store(radius, Ordering::Relaxed);
+    }
+
+    /// Whether a chunk is only there to be seen: the game does nothing in it.
+    fn only_seen(&self, pos: ChunkPos) -> bool {
+        let near = self.near.load(Ordering::Relaxed);
+        near >= 0 && !self.views.near(pos, near + 1)
+    }
+
     /// Look at a whole chunk (loading it if needed) under one read lock.
     pub fn read_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> R {
         let live = self.live(pos);
@@ -1707,6 +1794,7 @@ impl World {
         if n > 0 {
             self.changes.mark(pos);
             self.changed(&l);
+            self.touch(pos, &l);
         }
         Some(n)
     }
@@ -2082,9 +2170,52 @@ impl World {
         drop(g);
         self.recent.add(x, y, z);
         self.changed(&live);
+        self.touch(center, &live);
         self.changes.mark(center);
         self.after_set(x, y, z, prev, state);
         Some(prev)
+    }
+
+    /// Forget the chunks heard of so far and listen for others.
+    pub fn listen(&self, ear: Ear) {
+        let l = &self.listeners[ear as usize];
+        let mut heard = l.heard.lock();
+        heard.clear();
+        l.many.store(0, Ordering::Release);
+        let round = l.round.load(Ordering::Relaxed).wrapping_add(1).max(1);
+        l.round.store(round, Ordering::Release);
+    }
+
+    /// The chunks that have changed since `listen`, but for the first `known` of them (which counts
+    /// on).
+    pub fn heard(&self, ear: Ear, known: &mut usize) -> Vec<ChunkPos> {
+        let l = &self.listeners[ear as usize];
+        if l.many.load(Ordering::Acquire) == *known {
+            return Vec::new();
+        }
+        let heard = l.heard.lock();
+        let new = heard[*known..].to_vec();
+        *known = heard.len();
+        new
+    }
+
+    /// Whether this chunk is one of them.
+    #[inline]
+    pub fn heard_of(&self, ear: Ear, l: &LiveChunk) -> bool {
+        l.touched[ear as usize].load(Ordering::Acquire) == self.listeners[ear as usize].round.load(Ordering::Relaxed)
+    }
+
+    /// Blocks or biomes of a chunk have changed.
+    #[inline]
+    fn touch(&self, pos: ChunkPos, live: &LiveChunk) {
+        for (l, mine) in self.listeners.iter().zip(&live.touched) {
+            let round = l.round.load(Ordering::Acquire);
+            if mine.load(Ordering::Relaxed) != round && mine.swap(round, Ordering::AcqRel) != round {
+                let mut heard = l.heard.lock();
+                heard.push(pos);
+                l.many.store(heard.len(), Ordering::Release);
+            }
+        }
     }
 
     /// How many blocks have been changed so far.
@@ -2356,25 +2487,36 @@ impl World {
         if chunk.extra.get(pipeline::MISSING).is_some() {
             return;
         }
-        let mut buf = Vec::with_capacity(16 * 1024);
-        let mut c = chunk.to_nbt(pos.x, pos.z);
-        c.insert("InhabitedTime", Tag::Long(l.inhabited.load(Ordering::Relaxed) as i64));
-        self.ticks.lock().save_chunk(pos, &mut c, self.game_time());
-        self.past.save_heights(pos, &mut c);
-        nbt::write_root(&c, &mut buf);
+        let mut buf = take_buffer();
+        self.saved_form(pos, &chunk, l.inhabited.load(Ordering::Relaxed), &mut buf, |buf| self.ticks.lock().write_chunk(pos, buf, self.game_time()));
         if let Err(e) = region::Raw::pack(&buf).and_then(|r| self.store.lock().write_raw(pos.x, pos.z, r)) {
             log::error!("saving chunk {} {} failed: {e}", pos.x, pos.z);
             l.dirty.store(true, Ordering::Relaxed);
         }
+        keep_buffer(buf);
         // What far viewers were shown of this chunk is out of date now.
         for f in self.fars() {
             f.forget(pos);
         }
     }
 
+    /// A chunk as it is saved. `ticks` writes its scheduled ticks.
+    fn saved_form(&self, pos: ChunkPos, chunk: &Chunk, inhabited: u64, buf: &mut Vec<u8>, ticks: impl FnOnce(&mut Vec<u8>)) {
+        let mut c = chunk.frame_nbt(pos.x, pos.z);
+        c.insert("InhabitedTime", Tag::Long(inhabited as i64));
+        ticks::SAVED.iter().for_each(|k| drop(c.remove(k)));
+        self.past.save_heights(pos, &mut c);
+        chunk.write_nbt(&c, buf, ticks);
+    }
+
     /// Save the chunks at the rim of the generated land that are half made: what their
     /// neighbours' features put into them is nowhere else.
     fn save_begun(&self) {
+        self.save_begun_too(&|_, _| {});
+    }
+
+    /// The same, and `also` gets each of them the way it is saved.
+    fn save_begun_too(&self, also: &dyn Fn(ChunkPos, &region::Raw)) {
         let Some(p) = self.gen_pipeline() else { return };
         p.save_begun(|pos, chunk, heights| {
             let mut c = chunk.to_nbt(pos.x, pos.z);
@@ -2401,7 +2543,11 @@ impl World {
             }
             let mut buf = Vec::with_capacity(16 * 1024);
             nbt::write_root(&c, &mut buf);
-            if let Err(e) = region::Raw::pack(&buf).and_then(|r| self.store.lock().write_raw(pos.x, pos.z, r)) {
+            let write = |r| {
+                also(pos, &r);
+                self.store.lock().write_raw(pos.x, pos.z, r)
+            };
+            if let Err(e) = region::Raw::pack(&buf).and_then(write) {
                 log::error!("saving the begun chunk {} {} failed: {e}", pos.x, pos.z);
             }
         });
@@ -2479,11 +2625,14 @@ impl World {
     /// for the next player who comes along. Returns how many chunks were stowed away.
     pub fn stow_idle(&self) -> usize {
         let now = self.look_at_clock();
-        let mut n = 0;
+        let (mut n, mut hard) = (0, 0);
         for shard in &self.shards {
-            let all: Vec<Arc<LiveChunk>> = shard.read().values().cloned().collect();
-            for l in all {
-                if l.chunk.stow() {
+            let all: Vec<(ChunkPos, Arc<LiveChunk>)> = shard.read().iter().map(|(p, l)| (*p, l.clone())).collect();
+            for (pos, l) in all {
+                // (New land far out was packed already, and is opened once more for what its
+                // generation left to do. Nobody will look into it again.)
+                let done = l.in_passing.swap(false, Ordering::Relaxed) && self.only_seen(pos);
+                if l.chunk.stow() || done && l.chunk.put_away() {
                     n += 1;
                 } else {
                     // Near players: it stays as it can be read, but what was built or lit
@@ -2500,10 +2649,13 @@ impl World {
                     l.bedrock.write().take();
                     l.java_uses.store(MANY_USES, Ordering::Relaxed);
                     l.bedrock_uses.store(MANY_USES, Ordering::Relaxed);
+                    if hard < HARDENED && l.chunk.harden() {
+                        hard += 1;
+                    }
                 }
             }
         }
-        n + self.fars().map(|f| f.stow(now, ENCODED_SECS)).sum::<usize>()
+        n + hard + self.fars().map(|f| f.stow(now, ENCODED_SECS)).sum::<usize>()
     }
 
     /// What holds surface chunks, for players and for plugins.

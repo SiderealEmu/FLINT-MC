@@ -15,7 +15,7 @@ impl Sim {
     /// Add an effect, or merge it into the running one (vanilla `addEffect`). Returns
     /// whether anything changed. (A body that is gone from the world is not found by what gives these.)
     pub(super) fn add_effect(&mut self, id: i32, new: Effect) -> bool {
-        self.players.get(&id).is_some_and(|p| !p.body_gone()) && self.add_effect_from(id, new, None)
+        self.players.get(&id).is_some_and(|p| !p.laid_to_rest()) && self.add_effect_from(id, new, None)
     }
 
     /// `addEffect` with the entity that gives it. The dead take effects as well, for as long as
@@ -144,7 +144,8 @@ impl Sim {
         // (Plugins are asked about healing once all effects had their turn.)
         let ask = self.plugins.wants(crate::plugin::Ev::Heal);
         let Some(mut p) = self.players.get_mut(&id) else { return };
-        if p.effects.is_empty() {
+        // (`tickDeath` comes first: with the body go its effects.)
+        if p.effects.is_empty() || p.laid_to_rest() || p.dead && p.death_ticks == 19 {
             return;
         }
         let age = p.age as i32;
@@ -166,7 +167,7 @@ impl Sim {
                         let max = p.max_health();
                         if ask {
                             heals.push((1.0, HealCause::Regeneration));
-                        } else if p.health < max {
+                        } else if p.health > 0.0 && p.health < max {
                             p.health = (p.health + 1.0).min(max);
                             p.health_dirty = true;
                         }
@@ -189,7 +190,7 @@ impl Sim {
                         }
                     }
                     effect::INSTANT_HEALTH if ask => heals.push((effect::heal_amount(amp).max(0) as f32, HealCause::Healing)),
-                    effect::INSTANT_HEALTH => {
+                    effect::INSTANT_HEALTH if p.health > 0.0 => {
                         let max = p.max_health();
                         p.health = (p.health + effect::heal_amount(amp).max(0) as f32).min(max);
                         p.health_dirty = true;

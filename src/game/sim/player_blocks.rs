@@ -8,6 +8,7 @@
 use super::environment::{FIRE_IMMUNE_TICKS, freeze_for, ignite_for, set_fire};
 use super::player_moves::Went;
 use super::*;
+use crate::game::combat::Footing;
 use crate::game::DamageKind;
 use crate::game::fluid;
 use crate::game::mob::blocks::{Special, special};
@@ -158,17 +159,22 @@ impl Sim {
                 self.player_bounced(id, [0, 1, 2].map(|i| from[i] + went.moved[i]));
             }
         }
-        self.player_block_speed(id, went.to);
+        // (What it stands on is looked for anew by a move up or down.)
+        let footing = self.players.get(&id).and_then(|p| match went.asked[1] {
+            0.0 => p.footing(),
+            _ => p.melee.stopped_below.then_some(Footing { at: went.to, came: went.moved }),
+        });
+        self.player_block_speed(id, went.to, footing);
     }
 
     /// `getBlockSpeedFactor` at the end of a move to `at`: soul sand and honey.
-    pub(super) fn player_block_speed(&mut self, id: i32, at: [f64; 3]) {
+    fn player_block_speed(&mut self, id: i32, at: [f64; 3], footing: Option<Footing>) {
         let Some(p) = self.players.get(&id) else { return };
         let v = p.melee.server_vel;
         if v[0] == 0.0 && v[2] == 0.0 {
             return;
         }
-        let f = self.block_speed_at(p, at, p.melee.grounded) as f64;
+        let f = self.block_speed_at(p, at, footing) as f64;
         if f != 1.0
             && let Some(p) = self.players.get_mut(&id)
         {
@@ -177,8 +183,8 @@ impl Sim {
     }
 
     /// `getBlockPosBelowThatAffectsMyMovement`: the block that makes a player at `at` slip.
-    pub(super) fn player_moves_on(&self, p: &Player, at: [f64; 3], grounded: bool) -> u16 {
-        let (under, s) = self.player_support(at, p.width(), grounded);
+    pub(super) fn player_moves_on(&self, p: &Player, at: [f64; 3], footing: Option<Footing>) -> u16 {
+        let (under, s) = self.player_support(at, p.width(), footing);
         if matches!(special(s), Special::Wall | Special::FenceGate) {
             return s;
         }
@@ -191,13 +197,13 @@ impl Sim {
         let factor = |s: u16| crate::data::items::block_extra(registry().block_index(s)).jump_factor;
         let mut here = factor(self.bs(p.feet().map(|c| c.floor() as i32)));
         if here == 1.0 {
-            here = factor(self.player_moves_on(p, p.feet(), p.melee.grounded));
+            here = factor(self.player_moves_on(p, p.feet(), p.footing()));
         }
         p.attr(attribute::JUMP_STRENGTH) as f32 * here + 0.1 * p.effect_level(effect::JUMP_BOOST) as f32
     }
 
     /// `Player.getBlockSpeedFactor` for a player at `at`.
-    pub(super) fn block_speed_at(&self, p: &Player, at: [f64; 3], grounded: bool) -> f32 {
+    pub(super) fn block_speed_at(&self, p: &Player, at: [f64; 3], footing: Option<Footing>) -> f32 {
         if p.is_flying() || p.fall_flying {
             return 1.0;
         }
@@ -206,7 +212,7 @@ impl Sim {
         let base = if factor(here) != 1.0 || matches!(registry().block_of(here).name, "water" | "bubble_column") {
             factor(here)
         } else {
-            factor(self.player_moves_on(p, at, grounded))
+            factor(self.player_moves_on(p, at, footing))
         };
         let efficiency = p.attr(attribute::MOVEMENT_EFFICIENCY) as f32;
         base + efficiency * (1.0 - base)
@@ -262,7 +268,7 @@ impl Sim {
     /// `applyEffectsFromBlocks`: what the player stands on, then all it met on its way, then
     /// rain, and the count of ticks in a fire.
     pub(super) fn player_block_effects(&mut self, id: i32) {
-        let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) else { return };
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.laid_to_rest()) else { return };
         let mut moves = p.take_moves();
         if p.gamemode == 3 {
             return;
@@ -320,7 +326,8 @@ impl Sim {
         if !(x0..=x1).any(|x| (z0..=z1).any(|z| acts(self.bs([x, y, z])))) {
             return;
         }
-        let (at, state) = self.player_on_pos(pos, width);
+        let Some(p) = self.players.get(&id) else { return };
+        let (at, state) = self.player_on_pos(pos, width, p.footing());
         let Some(p) = self.players.get_mut(&id) else { return };
         let (careful, stirs) = (p.env.sneaking, p.stirs_blocks());
         match special(state) {

@@ -22,6 +22,11 @@ fn wasm_dir() -> Option<PathBuf> {
     None
 }
 
+/// An example plugin's file (None: they are not built).
+pub(crate) fn built(plugin: &str) -> Option<PathBuf> {
+    Some(wasm_dir()?.join(format!("{plugin}.wasm")))
+}
+
 /// A fresh plugins folder holding copies of the named example plugins.
 fn folder(test: &str, plugins: &[&str]) -> Option<PathBuf> {
     let src = wasm_dir()?;
@@ -228,6 +233,13 @@ impl Host for Mock {
         let (n, names) = (area.blocks.iter().filter(|b| !area.palette[**b as usize].is_empty()).count(), area.palette.join(" "));
         self.log.push(format!("set {n} of {}x{}x{} at {} {} {} ({names}) {:?} {}", area.width, area.height, area.depth, at.x, at.y, at.z, how.turn, area.data.len()));
         Ok(n as u32)
+    }
+    fn copy_building(&mut self, from: BlockPos, to: BlockPos, _: bool) -> Result<Building, String> {
+        let area = self.read_blocks(from, to)?;
+        Ok(Building { area, entities: Vec::new(), offset: (0, 0, 0), name: String::new(), author: String::new(), unknown: Vec::new() })
+    }
+    fn place_building(&mut self, at: BlockPos, what: &Building, how: AreaPlacing) -> Result<u32, String> {
+        self.set_blocks(at, &what.area, how)
     }
     fn dimensions(&self) -> Vec<DimensionInfo> {
         let moon = self.moon.map(|n| (Dimension::Other(n), "mypack:moon"));
@@ -2486,7 +2498,7 @@ fn a_plugin_changes_many_blocks_at_once() {
     assert_eq!(sets(run(&mut rt, &mut g, &steve, "undo")), was);
     assert!(run(&mut rt, &mut g, &steve, "copy").iter().any(|l| l.contains("8 blocks copied")));
     // It turns round whoever pastes it: 3 to the west is 3 to the north.
-    assert_eq!(sets(run(&mut rt, &mut g, &steve, "paste right noair")), ["set 2 of 4x2x1 at 33 64 2 ( minecraft:stone) TemplateTurn::Right 1"]);
+    assert_eq!(sets(run(&mut rt, &mut g, &steve, "paste right noair")), ["set 2 of 4x2x1 at 33 64 2 (minecraft:stone ) TemplateTurn::Right 1"]);
 }
 
 #[test]

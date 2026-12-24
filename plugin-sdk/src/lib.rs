@@ -67,17 +67,19 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, Ban, BedBlock, BlockArea, BlockClick, BlockSounds,
-    Blow, Border, BorderMove, CameraShot, Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer,
-    EnchantOutcome, EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace,
-    HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, Leftover,
-    LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark, MarkPlace, MenuKeeping, MessagePart, NameTag, Named,
-    NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations,
-    PlayerDrops, PlayerDropsOutcome, Product, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock,
-    SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller,
-    TcpEvent, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
+    Blow, Border, BorderMove, Building, BuildingEntity, BuildingFormat, CameraShot, Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Disguise,
+    Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome,
+    FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer,
+    KnownTrade, LanguageTexts, LayeredOre, Leftover, LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark,
+    MarkPlace, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed, OwnLand,
+    PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Product, Raid, RaidState, RaidStep, Rarity, RecipeInfo,
+    RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent,
+    SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent, Team, TeamSide, TeleportCause, TemplateMirror,
+    TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
 
 mod area;
+mod building;
 mod command;
 mod land;
 pub mod tcp;
@@ -178,13 +180,13 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, Border, CameraShot, Click, CustomEnchantment, DamageOutcome,
-        DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome,
-        FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made,
-        MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove,
-        PlayerDrops, PlayerDropsOutcome, PressedBy, Product, Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts,
-        SlotChange, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing,
-        TemplateTurn, TextColour, TradeOffer, Tree,
+        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, Border, Building, BuildingFormat, CameraShot, Click,
+        CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome,
+        FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition,
+        LootLine, MachineOutcome, Made, MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective,
+        Onlookers, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Product, Raid, RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply,
+        ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide,
+        TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, Ban, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
@@ -701,6 +703,21 @@ pub trait Plugin: 'static {
     /// Somebody is an operator of another level now; with level 0 they are none any more. `was` is the
     /// level they had, 0 for none.
     fn on_operator(&mut self, who: Operator, was: u8) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A bell is about to ring (cancellable). `by` clicked on it or shot at it, or is a villager who
+    /// warns of a raid; None: redstone.
+    fn on_bell(&mut self, bell: BlockPos, by: Option<Entity>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A note block is about to play (cancellable): `note` is 0 to 24, half a tone each, `instrument`
+    /// what the block says (`harp`, `bass`, `bell`...). No `player`: redstone.
+    fn on_note(&mut self, block: BlockPos, instrument: String, note: u32, player: Option<Player>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A raid begins, sends a wave or ends. That it starts can be cancelled; `player` is whose omen
+    /// brings it.
+    fn on_raid(&mut self, raid: Raid, step: RaidStep, player: Option<Player>) -> Outcome {
         Outcome::Unhandled
     }
     /// The weather is about to turn (cancellable).
@@ -1518,6 +1535,11 @@ impl Player {
     pub fn show(&self) {
         server::show_player(self.id)
     }
+    /// What the button says with which others click on this player on a phone or tablet
+    /// ([`Entity::set_touch_button`]).
+    pub fn set_touch_button(&self, text: Option<&str>) -> Result<(), String> {
+        server::set_touch_button(self.id, text)
+    }
     /// Make them look like something else to everybody but themself:
     /// `p.disguise(&Disguise::of("minecraft:fox").nameless())?`.
     pub fn disguise(&self, disguise: &Disguise) -> Result<(), String> {
@@ -1866,6 +1888,21 @@ impl Ban {
 }
 
 /// Whether they are here or away, it is the same to these.
+impl Raid {
+    /// The raids that go on in a dimension.
+    pub fn all(dimension: Dimension) -> Vec<Raid> {
+        server::raids(dimension)
+    }
+    /// Bring a raid on the village at a place, as a player's omen of this level (1 to 5) does.
+    pub fn start(at: BlockPos, omen: u32) -> Result<Raid, String> {
+        server::start_raid(at, omen)
+    }
+    /// Call it off. The raiders stay.
+    pub fn stop(&self) -> bool {
+        server::stop_raid(self.center.dimension, self.id)
+    }
+}
+
 impl KnownPlayer {
     /// Somebody who has been on this server, by name (any letter case) or UUID.
     pub fn find(who: &str) -> Option<KnownPlayer> {
@@ -1955,6 +1992,18 @@ impl Entity {
     /// They swing an arm. Nobody is hit.
     pub fn swing_arm(&self, hand: Hand) -> Result<(), String> {
         server::swing_arm(self.id, hand)
+    }
+    /// What the button says with which players on a phone or tablet use them: there a tap on somebody
+    /// is a blow, and `on_interact_entity` needs a button. A short text, or a key of Bedrock's own
+    /// texts, which everybody reads in their language (`action.interact.talk`). An empty text: no
+    /// button, None: as the game has it.
+    ///
+    /// ```ignore
+    /// let guide = Npc::new("Otto").spawn(at)?;
+    /// guide.set_touch_button(Some("Ask the way"))?;
+    /// ```
+    pub fn set_touch_button(&self, text: Option<&str>) -> Result<(), String> {
+        server::set_touch_button(self.id, text)
     }
     /// What a villager or a wandering trader sells.
     pub fn trades(&self) -> Result<Vec<TradeOffer>, String> {
@@ -5711,6 +5760,15 @@ pub mod rt {
         }
         fn on_operator(who: Operator, was: u8) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_operator(who, was))
+        }
+        fn on_bell(bell: BlockPos, by: Option<Entity>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_bell(bell, by))
+        }
+        fn on_note(block: BlockPos, instrument: String, note: u32, player: Option<Player>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_note(block, instrument, note, player))
+        }
+        fn on_raid(raid: Raid, step: RaidStep, player: Option<Player>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_raid(raid, step, player))
         }
         fn on_weather_change(weather: Weather) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_weather_change(weather))

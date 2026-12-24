@@ -3,7 +3,7 @@ name = "flint-mc"
 version = "0.1.0"
 edition = "2024"
 description = "A from-scratch, performance-first Minecraft server for Java and Bedrock clients"
-license = "MIT OR Apache-2.0"
+license = "AGPL-3.0-only"
 rust-version = "1.97"
 repository = "https://github.com/SiderealEmu/FLINT-MC"
 
@@ -43,6 +43,9 @@ hkdf = "0.12"
 ring = "0.17"
 rand_core = { version = "0.6", features = ["getrandom"] }
 sha1 = "0.10"
+# The key exchange of Java clients before 26.4 (ring does no RSA encryption), and signatures in the
+# tests as Mojang's and Xbox Live's services make them.
+rsa = { version = "0.10", features = ["pkcs1v15"] }
 sha2 = { version = "0.10", features = ["oid"] }
 p384 = { version = "0.14", default-features = false, features = ["std", "ecdh", "ecdsa", "pkcs8", "pem"] }
 # Management server TLS: keytool writes EC keys without their public half, which rustls needs.
@@ -81,8 +84,6 @@ rusqlite = { version = "0.44", default-features = false, features = ["bundled", 
 unicode_names2 = "4.0.0"
 
 [dev-dependencies]
-# Signatures as Mojang's and Xbox Live's services make them (the server only checks them, by ring).
-rsa = { version = "0.10", features = ["pkcs1v15"] }
 # Plugins made in the tests, one for each older version of the plugin API.
 wit-component = { version = "0.263", features = ["dummy-module"] }
 

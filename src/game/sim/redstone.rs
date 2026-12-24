@@ -544,6 +544,10 @@ impl Sim {
                     if signal {
                         self.play_note(state, p);
                     }
+                    // (A plugin that heard of it may have put something else there.)
+                    if self.bs(p) != state {
+                        return;
+                    }
                     self.set_and_update(p, kind::set_bool(state, "powered", signal));
                 }
             }
@@ -591,6 +595,9 @@ impl Sim {
                 if signal != powered(state) {
                     if signal {
                         self.ring_bell(state, p);
+                    }
+                    if self.bs(p) != state {
+                        return;
                     }
                     self.set_and_update(p, kind::set_bool(state, "powered", signal));
                 }
@@ -1638,7 +1645,7 @@ impl Sim {
     /// `playNote`.
     fn play_note(&mut self, state: u16, p: P) {
         let inst = kind::get(state, "instrument").unwrap_or(0);
-        if inst >= 20 || behavior::air(self.bs(rel(p, UP))) {
+        if (inst >= 20 || behavior::air(self.bs(rel(p, UP)))) && self.plugin_note(state, p, self.eng.actor) && self.bs(p) == state {
             self.block_event(p, kind::block(state), 0, 0);
             self.game_event_at(GameEvent::NoteBlockPlay, p, GameCtx::maybe(self.eng.actor));
         }
@@ -1868,6 +1875,9 @@ impl Sim {
     }
 
     fn ring_bell_by(&mut self, state: u16, p: P, dir: u8, by: Option<i32>) {
+        if !self.plugin_bell(p, by) || self.bs(p) != state {
+            return;
+        }
         self.play(p, "block.bell.use", "block.bell.hit", 2.0, 1.0);
         self.block_event(p, kind::block(state), 1, dir as i32);
         // The bell's block entity takes the event: villagers near it hear it.

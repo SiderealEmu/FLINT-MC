@@ -96,6 +96,7 @@ fn trade_files(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<()> 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         r => r,
     };
+    crate::backup::gate::pass();
     there(std::fs::rename(a, &aside))?;
     there(std::fs::rename(b, a))?;
     there(std::fs::rename(&aside, b))
@@ -381,7 +382,7 @@ impl Sim {
         }
     }
 
-    /// The command tree a player gets, with the commands of cross-save.
+    /// The command tree a player gets, with the commands of cross-save and `/source`.
     pub(super) fn with_cross_save(&mut self, base: Option<Arc<Tree>>) -> Option<Arc<Tree>> {
         let on = self.cmd.control.links.on();
         let same = |t: &Option<Arc<Tree>>| match (t, &base) {
@@ -405,6 +406,13 @@ impl Sim {
         let everyone = all.len() < wanted;
         if from.command("crosssave").is_none() {
             all.push(extra("crosssave", if everyone { 0 } else { RUNS_IT }, "One save for linked Java and Bedrock accounts: on, off, list, unlink"));
+        }
+        all.extend(super::backups::commands().into_iter().filter(|e| from.command(&e.name).is_none()));
+        if from.command("source").is_none() {
+            all.push(source::extra());
+        }
+        if self.log.is_some() {
+            all.extend(super::history::commands().into_iter().filter(|e| from.command(&e.name).is_none()));
         }
         let t = Arc::new(from.with_extra(&all));
         if self.cross_save.trees.len() >= 16 {

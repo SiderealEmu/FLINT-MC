@@ -87,6 +87,8 @@ pub struct Record {
     subs: Vec<Record>,
     /// A sub-client was sprinting (the first player's comes with the session).
     sprinting: bool,
+    /// Where it was, if the world is another one now.
+    from: Option<crate::upgrade::At>,
     /// Device-aware tuning: what the client said it runs on (None: a record from before
     /// tuning), the view distance it asked for and the most it can take.
     device: Option<crate::net::tune::Device>,
@@ -145,10 +147,11 @@ impl Parked {
 
     /// What the frozen game knew of its players that connections do not: by entity id,
     /// (sprinting, sneaking). The first player's goes with the session; the others' here.
-    pub fn note_transient(&mut self, transient: &std::collections::HashMap<i32, (bool, bool)>) {
+    pub fn note_transient(&mut self, transient: &std::collections::BTreeMap<i32, crate::game::FrozenPlayer>, rewound: bool) {
         for sub in &mut self.rec.subs {
-            if let Some(&(sprinting, sneaking)) = transient.get(&sub.entity_id) {
-                (sub.sprinting, sub.sneaking) = (sprinting, sneaking);
+            if let Some(p) = transient.get(&sub.entity_id) {
+                (sub.sprinting, sub.sneaking) = (p.sprinting, p.sneaking);
+                sub.from = rewound.then(|| p.at.into());
             }
         }
     }
@@ -354,7 +357,7 @@ impl Conn {
         sub.compression = true;
         sub.stage = Stage::Spawning;
         sub.restore(rec, uuid);
-        let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking };
+        let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking, from: rec.from.as_ref().and_then(|a| a.there()) };
         let (tx, events) = crate::game::post::post();
         let skin = sub.java_skin();
         sub.say_language();
@@ -433,6 +436,7 @@ impl Conn {
             // The players in the game; one still logging in or on the way out is not.
             subs: self.split.subs.iter().flatten().filter(|s| s.joined && !s.link.closed() && !s.view.kicked).map(|s| s.record()).collect(),
             sprinting: false,
+            from: None,
             device: Some(self.tune.tuner.device.clone()),
             view_asked: self.tune.tuner.asked().0,
             view_max: self.tune.tuner.asked().1,

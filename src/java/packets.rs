@@ -150,6 +150,7 @@ pub mod cb {
     pub const CLEAR_DIALOG: i32 = 143;
     pub const SHOW_DIALOG: i32 = 144;
     pub const POST_EFFECTS: i32 = 84;
+    pub const PLAY_RESOURCE_PACK_PUSH: i32 = 83;
     pub const TICKING_STATE: i32 = 131;
     pub const TICKING_STEP: i32 = 132;
     pub const OPEN_SIGN_EDITOR: i32 = 62;
@@ -194,6 +195,7 @@ pub mod sb {
     pub const CLIENT_COMMAND: i32 = 12;
     pub const CLIENT_TICK_END: i32 = 13;
     pub const PONG: i32 = 45;
+    pub const PLAY_RESOURCE_PACK: i32 = 50;
     pub const CLIENT_INFORMATION: i32 = 14;
     pub const CONTAINER_BUTTON_CLICK: i32 = 17;
     pub const CONTAINER_CLICK: i32 = 18;

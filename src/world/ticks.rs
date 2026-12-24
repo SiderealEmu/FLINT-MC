@@ -6,7 +6,8 @@
 //! game time) and come back when it loads again. Ticks aimed at chunks that are not loaded
 //! are dropped, like vanilla.
 
-use super::ChunkPos;
+use super::dim::Dim;
+use super::{ChunkPos, written};
 use crate::nbt::{Compound, Tag};
 use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 
@@ -25,6 +26,55 @@ pub struct Scheduled {
     pub ty: TickType,
 }
 
+/// What a chunk came with, in order, in a quarter of the room: land that players only see from
+/// afar never ticks, and new land has hundreds of these in each chunk (water that will run,
+/// leaves that will look for their tree).
+struct Waiting {
+    chunk: ChunkPos,
+    /// The trigger tick of the first, and the lowest number.
+    trigger: u64,
+    sub: u64,
+    ticks: Box<[Waits]>,
+}
+
+struct Waits {
+    after: u32,
+    y: i16,
+    ty: TickType,
+    sub: u16,
+    /// z << 4 | x
+    xz: u8,
+    priority: i8,
+}
+
+impl Waiting {
+    /// `all`: in order. None if one of them does not fit in.
+    fn new(chunk: ChunkPos, all: &[Scheduled]) -> Option<Waiting> {
+        let trigger = all.first()?.trigger;
+        let sub = all.iter().map(|t| t.sub).min()?;
+        let small = |t: &Scheduled| {
+            (ChunkPos::of_block(t.pos[0], t.pos[2]) == chunk).then_some(Waits {
+                after: (t.trigger - trigger).try_into().ok()?,
+                y: t.pos[1].try_into().ok()?,
+                ty: t.ty,
+                sub: (t.sub - sub).try_into().ok()?,
+                xz: ((t.pos[2] & 15) << 4 | t.pos[0] & 15) as u8,
+                priority: t.priority,
+            })
+        };
+        Some(Waiting { chunk, trigger, sub, ticks: all.iter().map(small).collect::<Option<_>>()? })
+    }
+    fn iter(&self) -> impl Iterator<Item = Scheduled> {
+        self.ticks.iter().map(|t| Scheduled {
+            trigger: self.trigger + t.after as u64,
+            priority: t.priority,
+            sub: self.sub + t.sub as u64,
+            pos: [self.chunk.x * 16 + (t.xz & 15) as i32, t.y as i32, self.chunk.z * 16 + (t.xz >> 4) as i32],
+            ty: t.ty,
+        })
+    }
+}
+
 /// Room for so many ticks is kept in a chunk where none is waiting.
 const FEW: usize = 28;
 
@@ -32,23 +82,23 @@ const FEW: usize = 28;
 struct ChunkTicks {
     /// What the chunk came with, in order, as long as nothing happened to it: most chunks that
     /// players see are too far away to tick. `queue` and `keys` are empty until then.
-    waiting: Box<[Scheduled]>,
+    waiting: Option<Box<Waiting>>,
     queue: BTreeSet<Scheduled>,
     keys: HashSet<([i32; 3], TickType)>,
 }
 
 impl ChunkTicks {
-    fn peek(&self) -> Option<&Scheduled> {
-        self.waiting.first().or_else(|| self.queue.first())
+    fn peek(&self) -> Option<Scheduled> {
+        self.iter().next()
     }
-    fn iter(&self) -> impl Iterator<Item = &Scheduled> {
-        self.waiting.iter().chain(&self.queue)
+    fn iter(&self) -> impl Iterator<Item = Scheduled> {
+        self.waiting.iter().flat_map(|w| w.iter()).chain(self.queue.iter().copied())
     }
     /// Something is about to happen to them.
     fn wake(&mut self) {
-        for t in std::mem::take(&mut self.waiting) {
-            self.keys.insert((t.pos, t.ty));
-            self.queue.insert(t);
+        if let Some(w) = self.waiting.take() {
+            self.keys.extend(w.iter().map(|t| (t.pos, t.ty)));
+            self.queue.extend(w.iter());
         }
     }
     fn poll(&mut self) -> Option<Scheduled> {
@@ -102,7 +152,11 @@ impl LevelTicks {
         let mut all: Vec<Scheduled> = std::mem::take(&mut c.queue).into_iter().collect();
         all.extend(ticks.into_iter().filter(|t| seen.insert((t.pos, t.ty))));
         all.sort_unstable();
-        c.waiting = all.into();
+        c.waiting = Waiting::new(pos, &all).map(Box::new);
+        if c.waiting.is_none() {
+            c.keys = seen;
+            c.queue = all.into_iter().collect();
+        }
         if let Some(t) = c.peek() {
             self.next.insert(pos, t.trigger);
         }
@@ -123,7 +177,7 @@ impl LevelTicks {
         let Some(c) = self.chunks.get_mut(&cp) else { return false };
         c.wake();
         if c.keys.insert((t.pos, t.ty)) {
-            let was_head = c.peek().is_none_or(|h| t < *h);
+            let was_head = c.peek().is_none_or(|h| t < h);
             c.queue.insert(t);
             if was_head {
                 self.next.insert(cp, t.trigger);
@@ -133,7 +187,7 @@ impl LevelTicks {
     }
 
     pub fn has(&self, pos: [i32; 3], ty: TickType) -> bool {
-        self.chunks.get(&ChunkPos::of_block(pos[0], pos[2])).is_some_and(|c| c.keys.contains(&(pos, ty)) || c.waiting.iter().any(|t| t.pos == pos && t.ty == ty))
+        self.chunks.get(&ChunkPos::of_block(pos[0], pos[2])).is_some_and(|c| c.keys.contains(&(pos, ty)) || c.waiting.iter().flat_map(|w| w.iter()).any(|t| t.pos == pos && t.ty == ty))
     }
 
     /// Chunks whose first tick is due at `now`: the ones `collect` asks `ticking` about.
@@ -197,7 +251,7 @@ impl LevelTicks {
     }
 
     pub fn count(&self) -> usize {
-        self.chunks.values().map(|c| c.waiting.len() + c.queue.len()).sum()
+        self.chunks.values().map(|c| c.waiting.as_ref().map_or(0, |w| w.ticks.len()) + c.queue.len()).sum()
     }
 
     /// Drop the pending ticks inside a box, both corners included (vanilla `clearArea`).
@@ -222,6 +276,54 @@ impl LevelTicks {
         }
         self.this_tick.retain(|(p, _)| !inside(p));
     }
+}
+
+/// The scheduled ticks a chunk was made with, block ticks and fluid ticks: they are due as soon
+/// as the chunk ticks. (Written as they are saved they weighed more than the chunk itself.)
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fresh([Box<[(u32, TickType)]>; 2]);
+
+impl Fresh {
+    /// `lists`: places (layer << 8 | z << 4 | x) and states in the order they were scheduled.
+    /// `ty`: what of a state ticks. A place has one tick of a type.
+    pub fn new(lists: [&[(u32, u16, i32)]; 2], ty: [&dyn Fn(u16) -> TickType; 2]) -> Fresh {
+        Fresh(std::array::from_fn(|k| {
+            let mut seen = rustc_hash::FxHashSet::default();
+            lists[k].iter().map(|&(i, s, _)| (i, ty[k](s))).filter(|t| seen.insert(*t)).collect()
+        }))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.iter().all(|l| l.is_empty())
+    }
+
+    /// The ticks of one kind, numbered from `sub` on.
+    fn ticks(&self, k: Kind, chunk: ChunkPos, dim: Dim, now: u64, sub: u64) -> Vec<Scheduled> {
+        let at = |i: u32| [chunk.x * 16 + (i & 15) as i32, dim.min_y() + (i >> 8) as i32, chunk.z * 16 + (i >> 4 & 15) as i32];
+        self.0[k as usize].iter().zip(sub..).map(|(&(i, ty), sub)| Scheduled { trigger: now, priority: 0, sub, pos: at(i), ty }).collect()
+    }
+
+    /// Written into `c` as they are saved.
+    pub fn save(&self, cx: i32, cz: i32, dim: Dim, c: &mut Compound) {
+        for (k, key) in [Kind::Block, Kind::Fluid].into_iter().zip(SAVED) {
+            let list = self.ticks(k, ChunkPos { x: cx, z: cz }, dim, 0, 0);
+            if !list.is_empty() {
+                c.insert(key, Tag::List(10, list.iter().map(|t| saved(k, t, 0)).collect()));
+            }
+        }
+    }
+}
+
+/// A tick in vanilla's saved form.
+fn saved(k: Kind, t: &Scheduled, now: u64) -> Tag {
+    let mut e = Compound::new();
+    e.insert("i", Tag::String(crate::data::start_files::full(type_name(k, t.ty))));
+    e.insert("x", Tag::Int(t.pos[0]));
+    e.insert("y", Tag::Int(t.pos[1]));
+    e.insert("z", Tag::Int(t.pos[2]));
+    e.insert("t", Tag::Int((t.trigger as i64 - now as i64) as i32));
+    e.insert("p", Tag::Int(t.priority as i32));
+    Tag::Compound(e)
 }
 
 /// Block and fluid ticks plus the shared sub-tick counter (vanilla `nextSubTickCount`).
@@ -314,35 +416,41 @@ impl Ticks {
         }
     }
 
+    /// The ticks a new chunk was made with.
+    pub fn add_fresh(&mut self, pos: ChunkPos, fresh: &Fresh, dim: Dim, now: u64) {
+        for k in [Kind::Block, Kind::Fluid] {
+            let list = fresh.ticks(k, pos, dim, now, self.sub);
+            self.sub += list.len() as u64;
+            self.level(k).add_chunk(pos, list);
+        }
+    }
+
     /// A chunk unloaded.
     pub fn unload_chunk(&mut self, pos: ChunkPos) {
         self.blocks.remove_chunk(pos);
         self.fluids.remove_chunk(pos);
     }
 
-    /// The chunk's pending ticks in vanilla's saved form, written into `c`.
-    pub fn save_chunk(&self, pos: ChunkPos, c: &mut Compound, now: u64) {
+    /// The chunk's pending ticks in vanilla's saved form, as entries of the chunk.
+    pub fn write_chunk(&self, pos: ChunkPos, out: &mut Vec<u8>, now: u64) {
         for (k, key, level) in [(Kind::Block, SAVED[0], &self.blocks), (Kind::Fluid, SAVED[1], &self.fluids)] {
-            let list: Vec<Tag> = level
-                .chunks
-                .get(&pos)
-                .map(|ct| {
-                    ct.iter()
-                        .map(|t| {
-                            let mut e = Compound::new();
-                            e.insert("i", Tag::String(type_name(k, t.ty)));
-                            e.insert("x", Tag::Int(t.pos[0]));
-                            e.insert("y", Tag::Int(t.pos[1]));
-                            e.insert("z", Tag::Int(t.pos[2]));
-                            e.insert("t", Tag::Int((t.trigger as i64 - now as i64) as i32));
-                            e.insert("p", Tag::Int(t.priority as i32));
-                            Tag::Compound(e)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
-            c.insert(key, Tag::List(10, list));
+            let ticks = level.chunks.get(&pos);
+            written::tick_list(out, key, ticks.map_or(0, |c| c.iter().count()));
+            for t in ticks.iter().flat_map(|c| c.iter()) {
+                let [x, y, z] = t.pos;
+                let due = (t.trigger as i64 - now as i64) as i32;
+                written::one_tick(out, type_name(k, t.ty), [("x", x), ("y", y), ("z", z), ("t", due), ("p", t.priority as i32)]);
+            }
         }
+    }
+
+    /// The same as tags, into a chunk.
+    #[cfg(test)]
+    pub fn save_chunk(&self, pos: ChunkPos, c: &mut Compound, now: u64) {
+        let mut out = vec![10, 0, 0];
+        self.write_chunk(pos, &mut out, now);
+        out.push(0);
+        crate::nbt::read_root(&out).unwrap().0.into_iter().for_each(|(k, v)| drop(c.insert(k, v)));
     }
 }
 
@@ -358,10 +466,10 @@ fn type_id(k: Kind, name: &str) -> Option<TickType> {
     }
 }
 
-fn type_name(k: Kind, ty: TickType) -> String {
+fn type_name(k: Kind, ty: TickType) -> &'static str {
     match k {
-        Kind::Block => crate::data::blocks::registry().blocks[ty as usize].id().into_owned(),
-        Kind::Fluid => crate::game::fluid::id_of(ty as u8).to_string(),
+        Kind::Block => crate::data::blocks::registry().blocks[ty as usize].name,
+        Kind::Fluid => crate::game::fluid::id_of(ty as u8),
     }
 }
 
@@ -397,6 +505,66 @@ mod tests {
         t.load_chunk(a, &c, 10);
         assert!(t.collect(Kind::Block, 10, 100, &mut |_| true).is_empty());
         assert_eq!(t.collect(Kind::Block, 11, 100, &mut |_| true).len(), 1);
+    }
+
+    /// Ticks that wait in little room come out as they went in, also those that do not fit.
+    #[test]
+    fn waiting_ticks_come_out_the_same() {
+        let mut rng = fastrand::Rng::with_seed(5);
+        for i in 0..200 {
+            let cp = ChunkPos { x: rng.i32(-1_875_000..1_875_000), z: rng.i32(-9..9) };
+            let mut t = Ticks { sub: rng.u64(..1 << 40), ..Default::default() };
+            let (now, mut seen) = (rng.u64(..1 << 40), HashSet::new());
+            let mut want: Vec<Scheduled> = Vec::new();
+            for _ in 0..rng.usize(2..300) {
+                let pos = [cp.x * 16 + rng.i32(0..16), rng.i32(-64..320), cp.z * 16 + rng.i32(0..16)];
+                let (trigger, priority, ty) = (now + rng.u64(..500), rng.i8(-3..4), rng.u16(..900));
+                if seen.insert((pos, ty)) {
+                    want.push(Scheduled { trigger, priority, sub: t.sub, pos, ty });
+                }
+                t.sub += 1;
+            }
+            if i % 4 == 0 {
+                // One too late, too high or too far off.
+                let t = &mut want[0];
+                match i % 3 {
+                    0 => t.trigger += 1 << 33,
+                    1 => t.pos[1] = 40_000,
+                    _ => t.pos[0] += 16,
+                }
+            }
+            t.blocks.add_chunk(cp, want.clone());
+            want.sort_unstable();
+            let c = &t.blocks.chunks[&cp];
+            assert_eq!(c.waiting.is_some(), i % 4 != 0, "round {i}");
+            assert_eq!(c.iter().collect::<Vec<_>>(), want);
+            assert!(want.iter().filter(|w| ChunkPos::of_block(w.pos[0], w.pos[2]) == cp).all(|w| t.blocks.has(w.pos, w.ty)));
+            assert_eq!(t.blocks.remove_chunk(cp).unwrap(), want);
+        }
+    }
+
+    /// What new land is to do is the same whether it comes from the generator or, saved in
+    /// between, from the files.
+    #[test]
+    fn new_lands_ticks_are_the_saved_ones() {
+        let r = crate::data::blocks::registry();
+        let block = |s: u16| r.block_index(s);
+        let water = |_: u16| crate::data::behavior::WATER as TickType;
+        let mut rng = fastrand::Rng::with_seed(6);
+        let mut some = |n: usize| -> Vec<(u32, u16, i32)> { (0..n).map(|_| (rng.u32(..24 << 8), rng.u16(1..2000), 0)).collect() };
+        let (blocks, fluids) = (some(300), [some(400), some(0)].concat());
+        let twice = [&blocks[..], &blocks[..50]].concat();
+        let fresh = Fresh::new([&twice, &fluids], [&block, &water]);
+        for (cp, dim) in [(ChunkPos { x: -3, z: 7 }, Dim::Overworld), (ChunkPos { x: 5, z: -1 }, Dim::Nether)] {
+            let (mut a, mut b, mut c) = (Ticks::default(), Ticks::default(), Compound::new());
+            a.add_fresh(cp, &fresh, dim, 70);
+            fresh.save(cp.x, cp.z, dim, &mut c);
+            b.load_chunk(cp, &c, 70);
+            for k in [Kind::Block, Kind::Fluid] {
+                let (a, b) = (a.level(k).remove_chunk(cp).unwrap(), b.level(k).remove_chunk(cp).unwrap());
+                assert!(a.len() > 250 && a == b);
+            }
+        }
     }
 
     /// A plugin's liquid flows on after a restart: it is saved by its id.

@@ -166,6 +166,8 @@ pub struct Config {
     pub tuning: TuningConfig,
     pub far_terrain: FarTerrainConfig,
     pub upgrade: UpgradeConfig,
+    pub backup: crate::backup::Settings,
+    pub history: crate::history::Settings,
     pub skins: SkinsConfig,
     pub looks: LooksConfig,
 }
@@ -476,6 +478,8 @@ pub struct JavaConfig {
     pub compression_threshold: i32,
     /// Announce the server to the LAN games list of Java clients (multicast, UDP 4445).
     pub lan_visibility: bool,
+    /// The oldest Java version whose players may join.
+    pub oldest_version: String,
     /// Mojang session server (only changed for testing).
     pub session_server: String,
     /// Where Mojang's keys for signed chat come from (only changed for testing).
@@ -587,6 +591,8 @@ impl Default for Config {
             tuning: TuningConfig::default(),
             far_terrain: FarTerrainConfig::default(),
             upgrade: UpgradeConfig::default(),
+            backup: Default::default(),
+            history: Default::default(),
             skins: SkinsConfig::default(),
             looks: LooksConfig::default(),
         }
@@ -595,7 +601,7 @@ impl Default for Config {
 
 impl Default for JavaConfig {
     fn default() -> Self {
-        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256, lan_visibility: true, session_server: "https://sessionserver.mojang.com".into(), services_server: "https://api.minecraftservices.com".into() }
+        Self { enabled: true, bind: "0.0.0.0:25565".into(), compression_threshold: 256, lan_visibility: true, oldest_version: "1.20".into(), session_server: "https://sessionserver.mojang.com".into(), services_server: "https://api.minecraftservices.com".into() }
     }
 }
 
@@ -795,6 +801,11 @@ compression_threshold = 256
 # game scans for LAN games (Flint announces itself there every 1.5 seconds, UDP 4445). Not
 # while enable_status is off or allowed_connection_ids is set.
 lan_visibility = true
+# The oldest Java version whose players may join, with nothing installed. What their game does
+# not know (new blocks, items and mobs) they see as the closest thing it has. Versions that
+# Flint does not speak yet stay out: this Flint speaks 1.20 and later. "26.4.1" lets only the
+# newest version in.
+oldest_version = "1.20"
 
 [bedrock]
 enabled = true
@@ -969,6 +980,30 @@ attack_indicator = "auto"
 watch = false
 # The binary an update starts; empty: the file this server was started from.
 binary = ""
+
+# Backups of the world: `/backup now` takes one while everybody plays on, `/backup list` shows
+# them and `/backup restore <number>` takes the world back to one (docs/backups.md). Each is a
+# whole one, but only what has changed since the one before takes room.
+[backup]
+# Take one by itself this often while somebody plays, in minutes. 0: only when asked.
+every_minutes = 0
+# Of those taken by themselves, the last ones stay, and one of each of the last days and weeks.
+# Backups somebody asked for stay until somebody deletes them.
+keep_last = 24
+keep_days = 7
+keep_weeks = 4
+# Where they go: a folder in this one for each world. Another disk is a good place.
+folder = "backups"
+
+# A history of who changed what: blocks, things in chests, animals, signs, what TNT and creepers
+# blew up. `/history` looks at it, `/rollback` takes back what one player did or what happened in
+# an area (docs/rollbacks.md).
+[history]
+enabled = false
+# What is older goes. 0: nothing ever does.
+keep_days = 30
+# Where it is: a file in this folder for each world.
+folder = "history"
 
 # Skins across editions: Java and Bedrock players see each other's skins.
 [skins]

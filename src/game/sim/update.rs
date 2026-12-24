@@ -274,10 +274,14 @@ impl Sim {
             return false;
         }
         let [x, y, z] = p;
+        let noted = self.before_change(p, state);
         // LevelChunk.setBlockState.
         let Some(prev) = self.world.set_block(x, y, z, state) else { return false };
         if self.replaces_beyond_thought(prev, state) {
             return false;
+        }
+        if let Some(held) = noted {
+            self.changed(p, prev, state, held);
         }
         if flags & fl::CLIENTS != 0 {
             // Noted here, before the block's own placing logic can change it again: what
