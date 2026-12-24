@@ -40,7 +40,7 @@ pub(super) fn ticks(t: &mut TestSim, p: i32, n: u32) {
         // the player's own turn.
         t.turns_due = true;
         run(t, 1);
-        t.tell_speeds();
+        t.tell_of_players();
         t.turns_due = false;
         t.player_server_motion(p);
         t.players_meet_others();
@@ -60,18 +60,18 @@ fn a_blow_throws_a_player_back_on_both_editions() {
         // The view tilts by where it came from: straight ahead. The motion is told once a tick.
         // (A hair less than 90: vanilla turns radians to degrees with floats.)
         assert_eq!(sent(&mut rx), (vec![], vec![f32::from_bits(0x42b3_ffff)]), "{ed:?}");
-        t.tell_speeds();
+        t.tell_of_players();
         // Away from the south, 0.4 up less half of a standing player's 0.078 down.
         assert_eq!(sent(&mut rx), (vec![[0.0, 0.361, -0.4]], vec![]), "{ed:?}");
         // The next one inside half a second pushes nobody.
         assert!(!hurt(&mut t, p, DamageKind::MobAttack, Some([0.5, -60.0, 3.5])));
-        t.tell_speeds();
+        t.tell_of_players();
         assert_eq!(sent(&mut rx).0.len(), 0, "{ed:?}");
         // Half a second later nothing is left of the first push.
         ticks(&mut t, p, 20);
         t.players.get_mut(&p).unwrap().invulnerable = 0;
         assert!(hurt(&mut t, p, DamageKind::MobAttack, Some([-2.5, -60.0, 0.5])));
-        t.tell_speeds();
+        t.tell_of_players();
         assert_eq!(sent(&mut rx).0, [[0.4, 0.361, 0.0]], "{ed:?}: from the west");
     }
 }
@@ -90,7 +90,7 @@ fn knockback_resistance_holds_a_player_down() {
     }
     pl.dress();
     assert!(hurt(&mut t, p, DamageKind::MobAttack, Some([0.5, -60.0, 3.5])));
-    t.tell_speeds();
+    t.tell_of_players();
     assert_eq!(sent(&mut rx).0, [[0.0, 0.201, -0.24]], "four pieces of netherite take 40%");
 }
 

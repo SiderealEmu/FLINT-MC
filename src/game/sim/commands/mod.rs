@@ -42,7 +42,7 @@ pub(in crate::game::sim) mod gametest;
 pub(super) mod itemcmd;
 mod living;
 pub(super) mod locate;
-mod management;
+pub(super) mod management;
 mod lootcmd;
 mod lootworld;
 #[cfg(test)]
@@ -366,12 +366,25 @@ fn runner(name: &str) -> Runner {
 impl CmdState {
     pub fn new(dir: &std::path::Path, settings: CmdSettings, features: crate::game::features::Features, control: Arc<Control>) -> Self {
         let function_level = settings.function_permission_level;
-        let borders = border::Borders::load(dir, settings.max_world_size);
         if let Some((enabled, disabled)) = &settings.initial_packs {
             packs::init_selection(dir, enabled, disabled);
         }
+        let borders = border::Borders::load(dir, settings.max_world_size);
+        Self::with(dir, Admin::load(dir, settings), functions::Functions::load(dir, function_level, features), borders, control)
+    }
+
+    /// That of a simulation which never runs a command (`Sim::helper`): it reads no files and
+    /// writes none.
+    pub fn blank(settings: CmdSettings, features: crate::game::features::Features) -> Self {
+        // (No file has such a name anywhere.)
+        let nowhere = std::path::Path::new("\0");
+        let borders = border::Borders::load(nowhere, settings.max_world_size);
+        Self::with(nowhere, Admin::blank(settings), functions::Functions::blank(nowhere, 0, features), borders, Arc::new(Control::default()))
+    }
+
+    fn with(dir: &std::path::Path, admin: Admin, fns: functions::Functions, borders: border::Borders, control: Arc<Control>) -> Self {
         CmdState {
-            admin: Admin::load(dir, settings),
+            admin,
             control,
             distances: None,
             out: Vec::new(),
@@ -386,7 +399,7 @@ impl CmdState {
             tick: tick::TickRate::default(),
             cameras: HashMap::new(),
             forced: forceload::ForcedLevels::load(dir),
-            fns: functions::Functions::load(dir, function_level, features),
+            fns,
             adv: advcmd::Advancements::new(),
             stopwatches: stopwatch::Stopwatches::load(dir),
             waypoints: waypoint::Waypoints::default(),

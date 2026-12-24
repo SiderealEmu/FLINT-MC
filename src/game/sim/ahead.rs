@@ -120,8 +120,9 @@ pub(super) struct Ahead {
 /// Whether thinking ahead is worth it. All cores together do more work than one alone: with few
 /// mobs that is wasted, and one core is as quick. So now and then a few ticks go each way, and
 /// the clock tells. (It decides who does the work, never what comes of it.)
-#[derive(Default)]
-struct Worth {
+pub(super) struct Worth {
+    /// Turns shorter than this on one core are left to it.
+    least: u64,
     /// Ticks left until the next trial, or of the one that is on.
     left: u32,
     trial: bool,
@@ -132,9 +133,21 @@ struct Worth {
     took: [Vec<u64>; 2],
 }
 
+impl Default for Worth {
+    fn default() -> Worth {
+        Worth::new(Worth::LEAST_NS)
+    }
+}
+
 impl Worth {
+    pub fn new(least: u64) -> Worth {
+        Worth { least, left: 0, trial: false, ahead: false, rest: 0, took: Default::default() }
+    }
+
     /// Mobs' turns shorter than this on one core are left to it.
     const LEAST_NS: u64 = 4_000_000;
+    /// Turns that take this long on one core are a good part of the 50 ms a tick has.
+    const LONG_NS: u64 = 12_000_000;
     /// Both ways take turns, so that whatever else the computer is at slows both down.
     const TRIAL: u32 = 24;
 
@@ -145,28 +158,30 @@ impl Worth {
     }
 
     /// A tick begins: whether to think ahead in it.
-    fn next(&mut self, mobs: usize) -> bool {
+    pub fn next(&mut self, mobs: usize) -> bool {
         if self.left == 0 {
             if self.trial {
                 let [alone, ahead] = &mut self.took;
                 self.ahead = middle(ahead) * 20 < middle(alone) * 19;
                 // (Perhaps something else kept the cores busy, players who came all at once: asked
-                // again soon, and less and less often.)
-                self.rest = if self.ahead { 0 } else { (self.rest * 2).clamp(40, 1200) };
+                // again soon, and less and less often. Where the turns take long, a wrong answer
+                // costs far more than asking does.)
+                let most = if middle(alone) * mobs as u64 > Worth::LONG_NS { 120 } else { 1200 };
+                self.rest = if self.ahead { 0 } else { (self.rest * 2).clamp(40, most) };
             }
             self.took = Default::default();
             self.trial = !self.trial;
             self.left = if self.trial { Worth::TRIAL } else if self.ahead { 1200 } else { self.rest };
         }
         // (With so few, one core is quick enough: no need to try the other way.)
-        if self.trial && self.took[0].len() == 2 && self.took[0][1].min(self.took[0][0]) * (mobs as u64) < Worth::LEAST_NS {
+        if self.trial && self.took[0].len() == 2 && self.took[0][1].min(self.took[0][0]) * (mobs as u64) < self.least {
             (self.trial, self.ahead, self.left) = (false, false, 100);
         }
         self.left -= 1;
         if self.trial { Worth::way(self.left) } else { self.ahead }
     }
 
-    fn took(&mut self, ns: u64, mobs: usize) {
+    pub fn took(&mut self, ns: u64, mobs: usize) {
         if self.trial {
             self.took[Worth::way(self.left) as usize].push(ns / mobs.max(1) as u64);
         }

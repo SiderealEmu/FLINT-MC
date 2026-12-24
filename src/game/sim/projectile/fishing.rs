@@ -538,7 +538,8 @@ impl Sim {
         let d = [(to[0] - from[0]) * 0.1, (to[1] - from[1]) * 0.1, (to[2] - from[2]) * 0.1];
         let v = self.shooter(id).map_or([0.0; 3], |s| s.vel);
         if let Some(p) = self.players.get_mut(&id) {
-            p.pushed(d);
+            // (`addDeltaMovement`: nobody is told.)
+            p.melee.server_vel = add(p.melee.server_vel, d);
             if p.snap.edition == Edition::Bedrock {
                 p.send(Event::Velocity(add(v, d)));
             }
@@ -546,7 +547,6 @@ impl Sim {
             e.vel = add(e.vel, d);
         } else if let Some(m) = self.mobs.list.get_mut(&id) {
             m.vel = add(m.vel, d);
-            m.tracker.sync_velocity = true;
         }
     }
 }

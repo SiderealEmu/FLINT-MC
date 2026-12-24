@@ -169,6 +169,44 @@ impl BlockArea {
         }
     }
 
+    /// A piece of it, from a corner of so many blocks along x, y and z. What would be outside is left
+    /// out.
+    pub fn part(&self, from: [u32; 3], size: [u32; 3]) -> BlockArea {
+        let whole = [self.width, self.height, self.depth];
+        let [width, height, depth] = std::array::from_fn(|i| size[i].min(whole[i].saturating_sub(from[i])));
+        let mut out = BlockArea {
+            width,
+            height,
+            depth,
+            palette: Vec::new(),
+            blocks: Vec::with_capacity(width as usize * height as usize * depth as usize),
+            data: Vec::new(),
+        };
+        // Only the names it needs, each with its new number.
+        let mut number: Vec<Option<u16>> = vec![None; self.palette.len()];
+        for y in 0..height {
+            for z in 0..depth {
+                let row = (from[0] + (from[2] + z + (from[1] + y) * self.depth) * self.width) as usize;
+                for b in &self.blocks[row..row + width as usize] {
+                    let n = *number[*b as usize].get_or_insert_with(|| {
+                        out.palette.push(self.palette[*b as usize].clone());
+                        out.palette.len() as u16 - 1
+                    });
+                    out.blocks.push(n);
+                }
+            }
+        }
+        for (i, data) in &self.data {
+            let at = self.position(*i as usize);
+            if (0..3).all(|k| at[k] >= from[k]) {
+                if let Some(i) = out.place_of(at[0] - from[0], at[1] - from[1], at[2] - from[2]) {
+                    out.data.push((i as u32, data.clone()));
+                }
+            }
+        }
+        out
+    }
+
     /// Put it into the world, its corner with the smallest x, y and z at `at`, and say how many
     /// blocks changed. All stays just as it was put (water does not flow) until something touches
     /// it.

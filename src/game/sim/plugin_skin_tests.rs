@@ -45,11 +45,11 @@ fn world(name: &str) -> (TestSim, (i32, Rx), Rx, (i32, Rx)) {
 /// What a client hears of players' skins and bodies.
 fn heard(rx: &mut Rx) -> Vec<String> {
     let say = |e: &Arc<Event>| match &**e {
-        Event::PlayerSkin { player, java, bedrock } => {
+        Event::PlayerSkin { player, java, bedrock, .. } => {
             Some(format!("skin of {}{}{}", player.name, if *java { ", java" } else { "" }, if *bedrock { ", bedrock" } else { "" }))
         }
         Event::NewBody => Some("new body".into()),
-        Event::PlayerShown(p) => Some(format!("shown {}", p.name)),
+        Event::PlayerShown(p, _) => Some(format!("shown {}", p.name)),
         Event::MobsShown(l) => Some(format!("shown {}", if l[0].ty == ty::MANNEQUIN { "a person" } else { "a mob" })),
         _ => None,
     };

@@ -19,6 +19,7 @@
 
 pub mod arts;
 mod biome_looks;
+pub mod buildings;
 mod compiled;
 mod fit;
 mod ground;
@@ -400,6 +401,9 @@ pub enum Ev {
     JobDone,
     JobProgress,
     ModMessage,
+    Ban,
+    Allow,
+    Operator,
     WeatherChange,
 }
 
@@ -520,6 +524,42 @@ pub trait Host {
     }
     fn known_players(&self) -> Vec<KnownPlayer> {
         Vec::new()
+    }
+    /// Every ban, or that of one player or address.
+    fn bans(&mut self) -> Vec<Ban> {
+        Vec::new()
+    }
+    fn get_ban(&mut self, who: &str) -> Option<Ban> {
+        None
+    }
+    /// Ban a player or an address for so many seconds, or for good, in the name of `source`.
+    fn add_ban(&mut self, who: &str, reason: Option<String>, seconds: Option<u64>, source: String) -> Result<Ban, String> {
+        Err("not supported".into())
+    }
+    fn lift_ban(&mut self, who: &str) -> bool {
+        false
+    }
+    fn allow_list(&mut self) -> Vec<KnownPlayer> {
+        Vec::new()
+    }
+    fn set_allowed(&mut self, who: &str, allowed: bool) -> Result<bool, String> {
+        Err("not supported".into())
+    }
+    fn operators(&mut self) -> Vec<Operator> {
+        Vec::new()
+    }
+    /// (Level 0: none any more.)
+    fn set_operator(&mut self, who: &str, level: u8) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn player_address(&mut self, id: i32) -> Option<String> {
+        None
+    }
+    fn server_setting(&mut self, name: &str) -> Option<String> {
+        None
+    }
+    fn set_server_setting(&mut self, plugin: &str, name: &str, value: &str) -> Result<(), String> {
+        Err("not supported".into())
     }
     fn away_player(&mut self, uuid: &str) -> Option<AwayPlayer> {
         None
@@ -1130,6 +1170,17 @@ pub trait Host {
     fn save_template(&mut self, plugin: &str, name: &str, from: BlockPos, to: BlockPos, entities: bool) -> Result<(), String> {
         Err("there is no land here".into())
     }
+    /// A box of the world, with what lives in it.
+    fn copy_building(&mut self, from: BlockPos, to: BlockPos, entities: bool) -> Result<Building, String> {
+        Err("there is no land here".into())
+    }
+    fn place_building(&mut self, at: BlockPos, what: &Building, how: AreaPlacing) -> Result<u32, String> {
+        Err("there is no land here".into())
+    }
+    /// Keep a building as `plugin`'s template `name`.
+    fn save_building(&mut self, plugin: &str, name: &str, what: &Building) -> Result<(), String> {
+        Err("there is no land here".into())
+    }
     fn remove_template(&mut self, plugin: &str, name: &str) -> Result<bool, String> {
         Ok(false)
     }
@@ -1319,6 +1370,12 @@ pub enum News {
     Offer(Player, String, u32, u32),
     /// A skin that a plugin gave them is on them, or what is wrong with it.
     Skin(Player, String, NpcSkin, Option<String>),
+    /// A ban, and whether it was lifted.
+    Ban(Ban, bool),
+    /// Who is on the allow list now, or off it.
+    Allow(KnownPlayer, bool),
+    /// An operator as they are now (level 0: none any more), and the level they had.
+    Operator(Operator, u8),
 }
 
 impl News {
@@ -1329,6 +1386,7 @@ impl News {
             News::Jump(p) | News::Landed(p) | News::Sprint(p, ..) | News::Wear(p, ..) | News::ItemBreak(p, ..) | News::EffectEnd(p, ..) => Some(p.id),
             News::Trade(p, ..) | News::Offer(p, ..) | News::Skin(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
             News::Breed { .. } | News::Dismount(..) | News::Make(..) | News::Redstone { .. } => None,
+            News::Ban(..) | News::Allow(..) | News::Operator(..) => None,
         }
     }
 }
@@ -2048,6 +2106,9 @@ impl Ev {
             Ev::PrepareMake => "what a machine makes",
             Ev::Transform => "a mob turning into another",
             Ev::ItemDespawn => "a dropped item vanishing",
+            Ev::Ban => "a ban",
+            Ev::Allow => "the allow list",
+            Ev::Operator => "an operator's rights",
             _ => "something else",
         }
     }

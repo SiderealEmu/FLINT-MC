@@ -3228,7 +3228,7 @@ impl Conn {
 
     fn event(&mut self, ev: &Event) {
         let _reader = crate::text::read_by(self.reads.as_ref());
-        self.placed = self.placed.wrapping_add(ev.places() as u32);
+        self.placed = self.placed.wrapping_add(ev.places().is_some() as u32);
         if matches!(self.stage, Stage::Login | Stage::Verifying | Stage::Handshake | Stage::Packs) {
             return;
         }
@@ -3515,7 +3515,7 @@ impl Conn {
                     self.player_list_add(std::iter::once(p));
                 }
             }
-            Event::PlayerShown(p) => {
+            Event::PlayerShown(p, _) => {
                 // Known first: what it wears is only sent for a player this client knows.
                 self.others.insert(p.id, p.clone());
                 if self.stage == Stage::Playing {
@@ -3582,7 +3582,7 @@ impl Conn {
                 self.speed_event(*speed, list);
                 self.jump_event(list);
             }
-            Event::Look { id, look } => self.look_event(*id, look.clone()),
+            Event::Look { id, look } | Event::LookAgain { id, look } => self.look_event(*id, look.clone()),
             Event::Air { air } => self.air_event(*air),
             Event::Totem { id } => self.totem_event(*id),
             Event::MapData(u) => self.map_event(u),

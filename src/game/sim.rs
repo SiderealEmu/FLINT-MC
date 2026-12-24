@@ -28,6 +28,7 @@ use std::time::Duration;
 
 pub mod arm;
 mod ahead;
+mod blocks_ahead;
 mod away;
 mod cross_save;
 #[cfg(test)]
@@ -324,6 +325,9 @@ mod structure_shot_tests;
 mod structure_solid_tests;
 mod structure_contents;
 mod plugin_reads;
+mod plugin_rights;
+#[cfg(test)]
+mod plugin_rights_tests;
 mod plugin_records;
 mod plugin_npcs;
 mod plugin_trades;
@@ -338,6 +342,9 @@ mod plugin_times;
 #[cfg(test)]
 mod plugin_time_tests;
 mod plugin_areas;
+mod plugin_buildings;
+#[cfg(test)]
+mod plugin_building_tests;
 #[cfg(test)]
 mod plugin_area_tests;
 #[cfg(test)]
@@ -367,7 +374,7 @@ mod debug_views;
 #[cfg(test)]
 mod debug_views_tests;
 mod plugins;
-pub(crate) use plugins::{api_stack, game_stack, named_state};
+pub(crate) use plugins::{api_stack, block_input, game_stack, named_state, state_string};
 mod rails;
 mod shoulders;
 mod shoves;
@@ -793,7 +800,7 @@ impl Entity {
         let look = self.more.as_ref().filter(|m| m.look != EntityLook::default()).map(|m| Box::new(m.look.clone()));
         let t = &self.told;
         let turn = |a: u8| a as i8 as f32 * 360.0 / 256.0;
-        let java = EntityToldAt { pos: t.base, vel: t.vel, yaw: turn(t.yaw), pitch: turn(t.pitch) };
+        let java = EntityToldAt { pos: t.base, vel: t.vel, yaw: turn(t.yaw), pitch: turn(t.pitch), head: 0.0 };
         EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, java, no_gravity: self.no_gravity, held: self.rides(), on_fire: self.on_fire, look, kind }
     }
     /// Its box, if players can point at it (`isPickable`): falling blocks and lit TNT.
@@ -827,6 +834,10 @@ struct Sim {
     /// How often players came to a level anew, keeping their id (`Place`).
     arrivals: u32,
     tick: u64,
+    /// Scheduled ticks thought ahead (blocks_ahead.rs), and what this simulation needs if it is
+    /// one that only thinks them.
+    blocks: blocks_ahead::Ahead,
+    helper: Option<Box<blocks_ahead::Helper>>,
     /// The players have yet to have their own turns in this tick.
     turns_due: bool,
     online: Arc<AtomicUsize>,
@@ -1109,12 +1120,20 @@ impl Sim {
             }
             settings.gamemode = 3;
         }
-        let mut sim = Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s: settings, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps, eng: update::Engine { rand_value: fastrand::i32(..), ..Default::default() }, cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default() };
+        let mut sim = Sim::bare(worlds, online, settings, cmd, rules, sequences, time, maps);
+        sim.eng.rand_value = fastrand::i32(..);
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
         sim.apply_rules();
         Dim::every().for_each(|d| sim.border_moved(d));
         sim
+    }
+
+    /// One without files: with the overworld as its level and nobody in it.
+    #[allow(clippy::too_many_arguments)]
+    fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: commands::CmdState, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: super::map::Maps) -> Sim {
+        let world = worlds.overworld.clone();
+        Sim { rules, sequences, block_answered: None, doer: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps, eng: Default::default(), cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -1173,6 +1192,9 @@ fn rand_range(lo: f64, hi: f64) -> f64 {
 
 impl Sim {
     fn broadcast(&self, ev: Event) {
+        if let Some(h) = &self.helper {
+            return h.tells.borrow_mut().push(blocks_ahead::Tell::All(ev));
+        }
         if self.doer.is_some() && self.players.values().any(|p| !self.notices(p, &ev)) {
             let ev = Arc::new(ev);
             for p in self.players.values().filter(|p| in_earshot(p, &ev) && self.notices(p, &ev)) {
@@ -1204,25 +1226,15 @@ impl Sim {
         super::Frozen { next_entity_id: self.next_id, players }
     }
 
-    /// This tick's player movement, in id order: who moved (Bedrock viewers get every move)
-    /// and the updates vanilla's `ServerEntity` sends Java viewers about players.
+    /// This tick's player movement for Bedrock viewers, who get every move, in id order.
     fn send_player_moves(&mut self) {
-        let mut moved = Vec::new();
-        let mut java = Vec::new();
-        let any_moved = std::mem::take(&mut self.any_moved);
-        let mut ids: Vec<i32> = self.players.values().map(|p| p.snap.id).collect();
-        ids.sort_unstable();
-        for id in ids {
-            let Some(p) = self.players.get_mut(&id) else { continue };
-            if any_moved && std::mem::take(&mut p.moved) {
-                moved.push(MoveUpdate { id, pos: p.snap.pos });
-            }
-            if !p.dead {
-                p.tracker.changes(id, &p.snap.pos, p.vehicle.is_some(), &mut java);
-            }
+        if !std::mem::take(&mut self.any_moved) {
+            return;
         }
-        if !moved.is_empty() || !java.is_empty() {
-            self.broadcast(Event::Moves { moved, java, wire: Default::default(), bedrock: Default::default() });
+        let mut moved: Vec<MoveUpdate> = self.players.values_mut().filter_map(|p| std::mem::take(&mut p.moved).then(|| MoveUpdate { id: p.snap.id, pos: p.snap.pos })).collect();
+        if !moved.is_empty() {
+            moved.sort_unstable_by_key(|m| m.id);
+            self.broadcast(Event::Moves { moved, java: Vec::new(), wire: Default::default(), bedrock: Default::default() });
         }
     }
 
@@ -1534,6 +1546,9 @@ impl Sim {
 
     /// Send an event to players within `range` blocks of `pos`.
     fn broadcast_near(&self, pos: [f64; 3], range: f64, ev: Event) {
+        if let Some(h) = &self.helper {
+            return h.tells.borrow_mut().push(blocks_ahead::Tell::Near(pos, range, ev));
+        }
         let ev = Arc::new(ev);
         for p in self.players.values() {
             let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
@@ -1548,6 +1563,9 @@ impl Sim {
     /// player needs too goes out separately as `LevelSound`, to everyone: Bedrock clients
     /// leave the sounds of their own actions to the server.
     fn broadcast_near_except(&self, except: Option<i32>, pos: [f64; 3], range: f64, ev: Event) {
+        if self.beyond_thought() {
+            return;
+        }
         let ev = Arc::new(ev);
         for (&id, p) in self.players.iter() {
             let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
@@ -1992,6 +2010,12 @@ impl Sim {
             ToGame::Move { id, pos, placed } => {
                 if self.players.get_mut(&id).is_some_and(|p| !p.stale_move(placed)) {
                     self.moved(id, pos);
+                }
+            }
+            ToGame::Turn { id, yaw, pitch } => {
+                if let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) {
+                    (p.snap.pos.yaw, p.snap.pos.pitch, p.moved) = (yaw, pitch, true);
+                    self.any_moved = true;
                 }
             }
             ToGame::Chat { id, msg, signed } => {
@@ -2443,8 +2467,8 @@ impl Sim {
         if let Some(properties) = java {
             p.snap.properties = properties;
         }
-        let player = p.snap.clone();
-        self.broadcast(Event::PlayerSkin { player, java: to_java, bedrock: to_bedrock });
+        let (player, told) = (p.snap.clone(), p.told_at());
+        self.broadcast(Event::PlayerSkin { player, told, java: to_java, bedrock: to_bedrock });
     }
 
     /// `PlayerList.canPlayerLogin`: bans, the whitelist, the player limit.
@@ -2612,15 +2636,17 @@ impl Sim {
         self.enter(p.snap.dim);
         p.melee.grounded = p.snap.pos.on_ground;
         p.melee.support_told = self.tick;
-        p.last_held = (p.inv.selected, p.inv.held().id);
+        p.last_held = p.inv.held().id;
         p.snap.gamemode = p.gamemode;
         p.snap.equipment = Arc::new(p.equipment());
         p.melee.no_cooldown = !self.s.combat.cooldown;
         p.dress();
+        p.scale_now = p.attr(super::attribute::SCALE);
         p.snap.look = Arc::new(p.look());
         let tags = p.shoulder.clone();
         p.snap.shoulders = self.shoulder_state(&tags, [None; 2]);
         p.effects_dirty = false;
+        p.new_body();
         p.cannot_see = self.hidden_from(id, uuid, &name);
         // In the order they joined, as vanilla lists them.
         let mut others: Vec<PlayerSnapshot> = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
@@ -2742,9 +2768,11 @@ impl Sim {
         // The client is in the new dimension once it moves there (vanilla
         // `hasChangedDimension` on the teleport confirmation that comes first).
         p.portal.changing = false;
-        if p.dead || p.snap.pos == pos {
+        // (All that is heard of the dead is that a Java client is where it was put.)
+        let gone = p.laid_to_rest();
+        if gone || p.snap.pos == pos {
             p.move_tick = 0;
-            if !p.dead && p.vehicle.is_none() && p.sleep.bed.is_none() {
+            if !gone && p.vehicle.is_none() && p.sleep.bed.is_none() {
                 if pos.on_ground && !p.melee.stopped_below {
                     let feet = p.feet();
                     self.tell_support(id, feet);
@@ -2790,6 +2818,20 @@ impl Sim {
                 p.melee.stopped_below = went.asked[1] < 0.0 && went.moved[1] != went.asked[1];
             }
             if !went.fine {
+                if let Some(p) = self.players.get_mut(&id) {
+                    // It jumped all the same, and met what it met (`jumpFromGround` and `move`
+                    // come before the look at where that led).
+                    let (jumps, sprinting) = (p.melee.grounded && !pos.on_ground && pos.y > old.y, p.sprinting);
+                    p.tracker.force |= jumps;
+                    if went.asked[1] != 0.0 {
+                        p.melee.grounded = p.melee.stopped_below;
+                    }
+                    let on_foot = p.melee.grounded;
+                    if jumps {
+                        self.jumped(id, sprinting);
+                    }
+                    self.walked(id, went.moved, went.to, on_foot);
+                }
                 self.put_back(id, pos);
                 self.player_falls(id, old, Pos { on_ground: pos.on_ground, ..old });
                 return;
@@ -2801,6 +2843,7 @@ impl Sim {
         if self.plugins.wants(crate::plugin::Ev::Move) && !self.plugin_move(id, old, pos) {
             return;
         }
+        let power = if pos.y > old.y && !pos.on_ground { self.jump_power(id) } else { 0.0 };
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
         p.moved = true;
@@ -2808,12 +2851,15 @@ impl Sim {
         let step = (pos.x - old.x).powi(2) + (pos.y - old.y).powi(2) + (pos.z - old.z).powi(2);
         p.move_tick = if step > 1.0e-4 { self.tick } else { 0 };
         self.any_moved = true;
-        melee::note_move(p, old, pos, self.tick);
+        melee::note_move(p, old, pos, self.tick, power);
         self.stepped_on(id, pos);
         self.note_floating(id, pos.y - old.y, held_up);
         self.player_moved_along(id, old, pos, went);
         // Steps, swimming and splashes are heard (`Entity.move`).
-        let on_foot = pos.y == old.y && self.players.get(&id).is_some_and(|p| p.melee.grounded);
+        let on_foot = self.players.get(&id).is_some_and(|p| match &went {
+            Some(w) if w.asked[1] != 0.0 => p.melee.stopped_below,
+            _ => pos.y == old.y && p.melee.grounded,
+        });
         self.walked(id, [pos.x - old.x, pos.y - old.y, pos.z - old.z], [pos.x, pos.y, pos.z], on_foot);
         if let Some(p) = self.players.get_mut(&id) {
             p.melee.grounded = pos.on_ground;
@@ -2884,6 +2930,10 @@ impl Sim {
                 self.enter(d);
                 self.settle_level();
             }
+            if !self.level_ticks(d) && d != self.dim() && let Some(l) = &mut self.levels[d.index()] {
+                // (Its chunks may unload.)
+                l.eng.living = Default::default();
+            }
         }
         self.players_have_their_turns(&ticked, runs);
         self.tick_plugin_scenes();
@@ -2920,6 +2970,9 @@ impl Sim {
         }
         // (With nobody left the game may stand still from here on.)
         let last = self.players.nobody() && !self.awake_while_empty();
+        if last {
+            self.eng.living = Default::default();
+        }
         if self.cmd.control.about_to_save.swap(false, std::sync::atomic::Ordering::AcqRel) || last {
             self.each_level(|s| s.store_machines());
         }
@@ -2973,14 +3026,6 @@ impl Sim {
         } else {
             self.tick_frozen_entities();
         }
-        // What hits and pushes left players with, before they move on.
-        self.tell_speeds();
-        self.track_entities();
-        self.track_lights();
-        // The level's locator bar connections (vanilla updates them as entities move).
-        self.tick_waypoints();
-        self.tick_plugin_marks();
-        self.tick_disguises();
         self.refresh_tickers();
         if runs {
             self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
@@ -2992,6 +3037,18 @@ impl Sim {
             self.tick_listeners();
             self.plugins.cause = None;
         }
+        // Where everything is by now, also what pistons have just pushed (vanilla tells it as
+        // the next tick begins).
+        self.track_mobs();
+        // How players look and where they are, and what hits and pushes left them with, before
+        // they move on.
+        self.tell_of_players();
+        self.track_entities();
+        self.track_lights();
+        // The level's locator bar connections (vanilla updates them as entities move).
+        self.tick_waypoints();
+        self.tick_plugin_marks();
+        self.tick_disguises();
     }
 
     /// The players' own turns (`ServerPlayer.doTick`), which vanilla gives them with their
@@ -3020,9 +3077,13 @@ impl Sim {
                 self.doing(id, |s| {
                     s.sleep_tick(id);
                     s.boots_tick(id);
+                    s.fx_tick(id);
                     s.player_base_tick(id);
                     s.player_event_tick(id);
-                    s.fx_tick(id);
+                    s.fx_gear(id);
+                    if let Some(p) = s.players.get_mut(&id) {
+                        p.impulse_grace = p.impulse_grace.saturating_sub(1);
+                    }
                     s.compass_tick(id);
                     s.player_stats_tick(id);
                     s.player_fall_flying(id);
@@ -3033,6 +3094,7 @@ impl Sim {
                     s.player_shoulders(id);
                     s.tick_maps(id);
                     s.count_floating(id);
+                    s.head_follows(id);
                     // Last: a portal may take the player to another level.
                     s.player_portal_tick(id);
                 });
@@ -3482,14 +3544,14 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let eye = p.eye();
-        let alive = !p.dead;
+        let there = !p.laid_to_rest();
         for (slot, item) in std::mem::take(&mut p.broke_later) {
             // `LivingEntity.onEquippedItemBroken`: the player was told at once.
             self.broadcast_near_except(Some(id), pos, 512.0, Event::ItemBroke { id, slot });
             self.broadcast_near_except(Some(id), pos, 64.0, Event::break_sound(eye));
             self.plugin_broke(id, slot, &item);
         }
-        if alive {
+        if there {
             self.env_base_tick(id);
         }
         if let Some(p) = self.players.get_mut(&id) {
@@ -3511,10 +3573,15 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead {
             melee::draw_indicator(p, combat::Meter::Off);
+            // (The body can still be dressed.)
+            if !p.laid_to_rest() && p.changed_clothes() {
+                p.dress();
+            }
             p.death_ticks += 1;
             if p.death_ticks == 20 {
                 // The body vanishes for everyone else in a puff of smoke (`tickDeath`).
                 self.broadcast(Event::Poof { id });
+                self.body_off_its_seat(id);
                 self.body_vanishes(id);
                 self.player_effects_end(id);
             }
@@ -3522,10 +3589,10 @@ impl Sim {
         }
         p.attack_ticker = p.attack_ticker.saturating_add(1);
         melee::melee_tick(p, &combat_rules, aims);
-        p.impulse_grace = p.impulse_grace.saturating_sub(1);
         p.spawn_protection = p.spawn_protection.saturating_sub(1);
         p.xp_delay = p.xp_delay.saturating_sub(1);
-        let held = (p.inv.selected, p.inv.held().id);
+        // (`lastItemInMainHand`: another slot with the same in it is no change.)
+        let held = p.inv.held().id;
         if held != p.last_held {
             p.last_held = held;
             p.attack_ticker = 0;
@@ -3684,8 +3751,6 @@ impl Sim {
     fn flush(&mut self) {
         self.send_block_changes();
         let mut equip = Vec::new();
-        let mut attributes = Vec::new();
-        let mut looks = Vec::new();
         let (mut level_ups, mut levels) = (Vec::new(), Vec::new());
         let mut inv_changed = Vec::new();
         // Screens over another player's items (that player may be in another dimension).
@@ -3768,26 +3833,6 @@ impl Sim {
                 let swapped = changed & 3 == 3 && now[0] == old[1] && now[1] == old[0];
                 equip.push(Event::Equipment { id: p.snap.id, equipment: now.clone(), changed, swapped });
             }
-            if std::mem::take(&mut p.attrs_changed) {
-                let list: Vec<_> = p.attrs.iter().filter(|a| a.synced() && !p.attrs_sent.iter().any(|s| s == *a)).cloned().collect();
-                let speed = p.attr(super::attribute::MOVEMENT_SPEED) as f32;
-                let sent_speed = p.attrs_sent.iter().find(|a| a.id == super::attribute::MOVEMENT_SPEED).map(|a| a.value() as f32);
-                if !list.is_empty() || sent_speed != Some(speed) {
-                    attributes.push((p.snap.id, list, speed));
-                    p.snap.attrs = Arc::new(p.attrs.iter().filter(|a| a.synced() && !a.is_default()).cloned().collect());
-                }
-                p.attrs_sent = p.attrs.clone();
-            }
-            // Others see the health too (in the look).
-            let seen = &p.snap.look;
-            let moved = p.health.max(0.0) != seen.health || p.absorption != seen.absorption || p.score != seen.score;
-            if std::mem::take(&mut p.effects_dirty) || moved {
-                let look = p.look();
-                if *p.snap.look != look {
-                    p.snap.look = Arc::new(look);
-                    looks.push((p.snap.id, p.snap.look.clone()));
-                }
-            }
             if std::mem::take(&mut p.health_dirty) {
                 p.send(Event::Health { health: p.health.max(0.0), max: p.max_health(), food: p.food, saturation: p.saturation, absorption: p.absorption });
             }
@@ -3807,14 +3852,8 @@ impl Sim {
         for (id, level, was) in levels {
             self.plugin_level(id, level, was);
         }
-        for (id, list, speed) in attributes {
-            self.broadcast(Event::Attributes { id, list, speed });
-        }
         for ev in equip {
             self.broadcast(ev);
-        }
-        for (id, look) in looks {
-            self.broadcast(Event::Look { id, look });
         }
         // Advancements (commands/triggers.rs): inventory_changed for each changed slot.
         for (id, mask) in inv_changed {
@@ -5044,7 +5083,6 @@ impl Sim {
         let from = self.eng.damage_from.take();
         let direct = self.take_direct();
         let shot = from.and_then(|f| f.shot);
-        let breach = from.map_or(0, |f| f.breach).max(self.breach_of(kind, attacker));
         let Some(p) = self.players.get_mut(&id) else { return false };
         if p.dead || amount <= 0.0 {
             return false;
@@ -5077,8 +5115,10 @@ impl Sim {
         }
         // What data packs' enchantments make of it.
         let near = attacker.filter(|a| !kind.is_projectile() || self.weapon_says(*a, kind));
+        let hit_by = shot.or(from.and_then(|f| f.direct_living)).or(near);
         let doer = attacker.or(shot.filter(|_| matches!(kind, DamageKind::Arrow | DamageKind::Trident)));
-        let guard = self.fx_guard(id, &mob::Damage { direct: shot.or(near), attacker: doer, ..mob::Damage::of(kind) });
+        let guard = self.fx_guard(id, &mob::Damage { direct: hit_by, attacker: doer, ..mob::Damage::of(kind) });
+        let breach = from.map_or(0, |f| f.breach).max(self.breach_of(hit_by));
         if guard.as_ref().is_some_and(|g| g.immune) {
             return false;
         }
@@ -5091,7 +5131,7 @@ impl Sim {
         let Some(amount) = self.plugin_damage(id, amount, kind, attacker) else { return false };
         self.wake_up(id);
         // What the advancement triggers see of the damage (the shooter, the direct entity).
-        let blow = mob::Damage { kind, attacker, direct: shot.or(from.and_then(|f| f.direct_living)).or(near), pos: None, breach: 0 };
+        let blow = mob::Damage { kind, attacker, direct: hit_by, pos: None, breach: 0 };
         let original = amount;
         // A raised shield takes what it can (`applyItemBlocking`).
         let blocked = self.apply_item_blocking(id, amount, kind, attacker, from);
@@ -5255,6 +5295,8 @@ impl Sim {
         let message = if shown { self.death_message(id) } else { crate::text::Text::empty() };
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = true;
+        // (The keys count as they are now, and no longer change.)
+        (p.stance.crouching, p.stance.sprinting) = (p.env.sneaking, p.sprinting);
         p.death_ticks = 0;
         p.health = 0.0;
         (p.dig, p.late_dig) = (None, None);
@@ -5293,6 +5335,7 @@ impl Sim {
             return;
         }
         let Some(from) = self.players.get(&id).filter(|p| p.dead).map(|p| p.snap.dim) else { return };
+        self.body_off_its_seat(id);
         // A spawn point, if it still works (an anchor loses a charge), else the world spawn
         // (portal.rs).
         let (to, [sx, sy, sz], spawn_yaw, spawn_pitch) = self.respawn_target(id, true, true);
@@ -5317,8 +5360,9 @@ impl Sim {
         if !keep && p.gamemode != 3 {
             p.score = 0;
         }
-        // Breath, burning and freezing start over (crouching stays as the client has it).
-        p.env = super::player::Env { sneaking: p.env.sneaking, air_sent: p.env.air_sent, ..Default::default() };
+        // Breath, burning and freezing start over. (A Java client that still crouches says so again;
+        // for a Bedrock client it stays as it was.)
+        p.env = super::player::Env { sneaking: p.env.sneaking && p.snap.edition == Edition::Bedrock, air_sent: p.env.air_sent, ..Default::default() };
         // It stands, however low the old one had to crouch.
         (p.stance, p.stance_shown) = Default::default();
         // (A Java client whose new body runs on says so again.)
@@ -5330,6 +5374,8 @@ impl Sim {
         // The client's new body has the usual attributes: whatever else holds is told again.
         p.attrs_sent = p.attrs.iter().filter(|a| a.is_default()).cloned().collect();
         p.attrs_changed = true;
+        p.show_attrs();
+        p.scale_now = p.attr(super::attribute::SCALE);
         p.health = p.max_health();
         p.absorption = 0.0;
         p.food = 20;
@@ -5340,6 +5386,8 @@ impl Sim {
         (p.melee.server_vel, p.melee.owed) = ([0.0; 3], combat::Owed::Nothing);
         p.invulnerable = 0;
         p.hurt_time = 0;
+        p.emit = Default::default();
+        (p.attack_ticker, p.last_held) = (0, 0);
         p.spawn_protection = 60;
         p.health_dirty = true;
         p.xp_dirty = true;
@@ -5359,6 +5407,8 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
+        p.melee.grounded = false;
+        p.new_body();
         self.plugins.skins.has_new_body(id);
         p.send(Event::YouRespawned { pos: p.snap.pos, own: Box::new(p.spawn_info()) });
         // The new body's data for the player itself, as vanilla's new player sends it.

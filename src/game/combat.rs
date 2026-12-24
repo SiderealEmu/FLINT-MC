@@ -243,6 +243,9 @@ pub struct SwingIn {
 /// What a swing will do.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Swing {
+    /// The weapon or its enchantments have any strength at all: without, nothing is hit. (With it
+    /// even a blow of no damage is one, when a pack's enchantment takes all of it away.)
+    pub strikes: bool,
     /// Damage dealt to the target (before its armour).
     pub total: f32,
     /// The weapon's part after the recharge scale (and the critical bonus under Java's
@@ -285,7 +288,8 @@ pub fn swing(rules: &Rules, i: &SwingIn) -> Swing {
     // Java scales the enchantments with the recharge, and the weapon by its square.
     let magic = scale * i.enchant_bonus;
     base *= 0.2 + scale * scale * 0.8;
-    if base > 0.0 || magic > 0.0 {
+    let strikes = base > 0.0 || magic > 0.0;
+    if strikes {
         base += i.smash_bonus;
     }
     let airborne = i.falling && !i.on_ground && !i.climbing && !i.in_water && !i.blind && !i.riding && i.target_living;
@@ -309,7 +313,7 @@ pub fn swing(rules: &Rules, i: &SwingIn) -> Swing {
     // `isSweepAttack`: a recharged sword swing from the ground that is neither critical nor
     // a sprint hit, while moving no faster than a walk.
     let sweep = rules.sweep && full && !crit && !sprint_knock && i.on_ground && i.sword && i.known_speed_sq < (i.move_speed * 2.5) * (i.move_speed * 2.5);
-    Swing { total, base, magic, scale, full, crit, sprint_knock, sweep }
+    Swing { strikes, total, base, magic, scale, full, crit, sprint_knock, sweep }
 }
 
 /// Damage a sweep does to each bystander: 1 plus the sweeping ratio of the weapon's damage,

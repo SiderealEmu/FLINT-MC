@@ -113,7 +113,7 @@ pub(super) fn strip_codes(s: &str) -> String {
 }
 
 /// A block state as text: `minecraft:oak_stairs[facing=east,half=bottom,...]`.
-pub(super) fn state_string(state: u16) -> String {
+pub(crate) fn state_string(state: u16) -> String {
     let reg = registry();
     let mut s = reg.block_of(state).id().into_owned();
     let props: Vec<String> = reg.props(state).map(|(k, v)| format!("{k}={v}")).collect();
@@ -141,7 +141,7 @@ pub(super) fn api_dim(d: Dim) -> pl::Dimension {
 }
 
 /// A block state as plugins write it, with what is in it if they say so.
-pub(super) fn block_input(block: &str) -> Result<crate::command::args::BlockInput, String> {
+pub(crate) fn block_input(block: &str) -> Result<crate::command::args::BlockInput, String> {
     match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx::new(4)) {
         Ok(Arg::Block(b)) => Ok(b),
         _ => Err(format!("unknown block {block}")),
@@ -2011,6 +2011,50 @@ impl pl::Host for Sim {
 
     fn known_players(&self) -> Vec<pl::KnownPlayer> {
         self.plug_known_players()
+    }
+
+    fn bans(&mut self) -> Vec<pl::Ban> {
+        self.plug_bans()
+    }
+
+    fn get_ban(&mut self, who: &str) -> Option<pl::Ban> {
+        self.plug_ban(who)
+    }
+
+    fn add_ban(&mut self, who: &str, reason: Option<String>, seconds: Option<u64>, source: String) -> Result<pl::Ban, String> {
+        self.plug_add_ban(who, reason, seconds, source)
+    }
+
+    fn lift_ban(&mut self, who: &str) -> bool {
+        self.plug_lift_ban(who)
+    }
+
+    fn allow_list(&mut self) -> Vec<pl::KnownPlayer> {
+        self.plug_allow_list()
+    }
+
+    fn set_allowed(&mut self, who: &str, allowed: bool) -> Result<bool, String> {
+        self.plug_set_allowed(who, allowed)
+    }
+
+    fn operators(&mut self) -> Vec<pl::Operator> {
+        self.plug_operators()
+    }
+
+    fn set_operator(&mut self, who: &str, level: u8) -> Result<(), String> {
+        self.plug_set_operator(who, level)
+    }
+
+    fn player_address(&mut self, id: i32) -> Option<String> {
+        self.plug_address(id)
+    }
+
+    fn server_setting(&mut self, name: &str) -> Option<String> {
+        self.plug_setting(name)
+    }
+
+    fn set_server_setting(&mut self, plugin: &str, name: &str, value: &str) -> Result<(), String> {
+        self.plug_set_setting(plugin, name, value)
     }
 
     fn away_player(&mut self, uuid: &str) -> Option<pl::AwayPlayer> {
@@ -4000,6 +4044,18 @@ impl pl::Host for Sim {
 
     fn save_template(&mut self, plugin: &str, name: &str, from: pl::BlockPos, to: pl::BlockPos, entities: bool) -> Result<(), String> {
         self.plug_save_template(plugin, name, from, to, entities)
+    }
+
+    fn copy_building(&mut self, from: pl::BlockPos, to: pl::BlockPos, entities: bool) -> Result<pl::Building, String> {
+        self.plug_copy_building(from, to, entities)
+    }
+
+    fn place_building(&mut self, at: pl::BlockPos, what: &pl::Building, how: pl::AreaPlacing) -> Result<u32, String> {
+        self.plug_place_building(at, what, how)
+    }
+
+    fn save_building(&mut self, plugin: &str, name: &str, what: &pl::Building) -> Result<(), String> {
+        super::plugin_buildings::save(plugin, name, what)
     }
 
     fn remove_template(&mut self, plugin: &str, name: &str) -> Result<bool, String> {

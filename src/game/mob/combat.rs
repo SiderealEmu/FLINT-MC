@@ -108,6 +108,22 @@ pub fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
     living_hurt(m, cx, d, amount)
 }
 
+/// `hurt` for what the mob's own base tick did to it and the simulation had to be asked about: the
+/// tick has counted down by now, so this harm is a tick old already.
+pub fn hurt_late(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> bool {
+    let (shown, alive) = (m.hurt_time, m.alive());
+    m.invulnerable_time += 1;
+    let hit = hurt(m, cx, d, amount);
+    m.invulnerable_time -= 1;
+    if m.hurt_time > shown {
+        m.hurt_time -= 1;
+    }
+    if alive && m.health <= 0.0 && !m.removed && !m.b.tick_death(m, cx) {
+        tick_death(m, cx);
+    }
+    hit
+}
+
 /// A thrown potion's splash hurting a mob (water on water-sensitive mobs, instant damage):
 /// like `hurt`, but the type may look at the bottle first (`Enderman.hurtWithCleanWater`).
 pub fn hurt_by_potion(m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32, water: bool) -> bool {
@@ -408,6 +424,9 @@ impl Blow {
     }
 }
 
+/// How hard an ordinary blow throws (a `float` in vanilla).
+pub const KNOCKBACK: f64 = 0.4f32 as f64;
+
 /// `LivingEntity.dealDefaultKnockback`: the push every hit gives, away from its source.
 pub fn default_knockback(m: &mut Mob, cx: &Cx, d: &Damage, amount: f32) {
     let (mut xd, mut zd) = (0.0, 0.0);
@@ -415,7 +434,7 @@ pub fn default_knockback(m: &mut Mob, cx: &Cx, d: &Damage, amount: f32) {
         xd = p[0] - m.pos[0];
         zd = p[2] - m.pos[2];
     }
-    knockback(m, 0.4, xd, zd, Blow::of(cx, d.attacker, amount, false));
+    knockback(m, KNOCKBACK, xd, zd, Blow::of(cx, d.attacker, amount, false));
 }
 
 /// `LivingEntity.knockback`, dealt by `blow` when someone is to blame for it.
@@ -515,6 +534,8 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
             let seed = m.death_loot.as_ref().map_or(0, |l| l.1);
             drops::drop(m, cx, &table, About::Death { damage: *d, killer, seed });
         }
+        // `Mob.dropFromLootTable`: once.
+        m.death_loot = m.death_loot.take().filter(|l| l.1 != 0).map(|l| Box::new((None, l.1)));
         m.b.drop_custom_loot(m, cx, d, by_player, looting);
         // Looting works on this for players alone (and by the tables in `cx.guard`, on a
         // weapon that has enchantments of a data pack).

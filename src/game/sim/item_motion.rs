@@ -342,7 +342,7 @@ impl Entity {
     }
 
     /// `Entity.checkSupportingBlock`.
-    fn check_support(&mut self, v: &dyn BlockView, mv: [f64; 3]) {
+    fn check_support(&mut self, v: &dyn BlockView, mv: Option<[f64; 3]>) {
         if !self.on_ground {
             self.no_blocks = false;
             self.support = None;
@@ -354,11 +354,17 @@ impl Entity {
         let mut s = motion::find_support(v, &who, self.pos, &test);
         if s.is_some() || self.no_blocks {
             self.support = s;
-        } else {
+        } else if let Some(mv) = mv {
             s = motion::find_support(v, &who, self.pos, &motion::moved(&test, [-mv[0], 0.0, -mv[2]]));
             self.support = s;
         }
         self.no_blocks = s.is_none();
+    }
+
+    /// `Entity.setOnGround(true)`, without a move.
+    pub(super) fn stands(&mut self, v: &dyn BlockView) {
+        self.on_ground = true;
+        self.check_support(v, None);
     }
 
     /// `Entity.move(SELF, delta)` for a light entity: no stepping up, no movement sounds.
@@ -402,7 +408,7 @@ impl Entity {
         hit.v_below = v_coll && delta[1] < 0.0;
         self.on_ground = hit.v_below;
         self.told.hit = [v_coll, xc || zc];
-        self.check_support(v, mv);
+        self.check_support(v, Some(mv));
         let ep = self.on_pos(v, 0.2);
         let es = state_at(v, ep);
         if (delta[1].abs() > 0.0 && v_coll) || xc || zc {

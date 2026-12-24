@@ -143,6 +143,7 @@ impl Sim {
         let in_boat = self.mobs.list.get(&vehicle).is_some_and(|v| mob::vehicle::boat::is_boat(v.ty));
         if let Some(p) = self.players.get_mut(&passenger) {
             p.vehicle = Some(vehicle);
+            p.stance.pose = crate::game::stance::pose::STANDING;
         } else if let Some(m) = self.mobs.list.get_mut(&passenger) {
             m.vehicle = Some(vehicle);
             m.in_boat = in_boat;
@@ -196,6 +197,7 @@ impl Sim {
                 // The client goes on facing where it does.
                 p.send(Event::TeleportBy { pos: np, by: Pos { yaw: 0.0, pitch: 0.0, ..np }, rel: super::commands::KEEP_TURN });
                 self.any_moved = true;
+                self.face_in_boat(vehicle, passenger);
             }
             self.tell_rider(passenger, vehicle);
         }
@@ -305,6 +307,15 @@ impl Sim {
             self.light_off(id);
         }
         self.left(vehicle, id, None);
+    }
+
+    /// A dead player's body is taken out of the world (`Entity.setRemoved`): it gets off where
+    /// it is.
+    pub(super) fn body_off_its_seat(&mut self, id: i32) {
+        let Some(p) = self.players.get(&id).filter(|p| p.vehicle.is_some()) else { return };
+        let at = p.feet();
+        self.remove_vehicle(id);
+        self.teleport_ent(id, at, None);
     }
 
     /// `removePassenger` and the end of `removeVehicle`: `id` is off `vehicle`.
@@ -571,14 +582,19 @@ impl Sim {
             return false;
         }
         if let Some(p) = self.players.get(&passenger) {
-            // Player.rideTick: sneaking gets off; dead players stay where they are.
-            if p.dead {
+            // Player.rideTick: sneaking gets off. The dead stay on till their body goes
+            // (`body_off_its_seat`).
+            if p.laid_to_rest() {
                 self.remove_vehicle(passenger);
                 return false;
             }
             if p.env.sneaking {
                 self.stop_riding(passenger);
                 return false;
+            }
+            // `Entity.rideTick`: no motion of its own.
+            if let Some(p) = self.players.get_mut(&passenger) {
+                p.melee.server_vel = [0.0; 3];
             }
         } else if self.mobs.list.get(&passenger).is_some_and(|m| m.removed) {
             self.stop_riding(passenger);
@@ -613,6 +629,7 @@ impl Sim {
                 self.any_moved = true;
             }
             p.end_fall();
+            self.face_in_boat(vehicle, passenger);
         } else if let Some(e) = self.entities.get_mut(&passenger) {
             e.pos = pos;
         } else if let Some(m) = self.mobs.list.get_mut(&passenger) {
@@ -652,6 +669,19 @@ impl Sim {
             }
         }
         true
+    }
+
+    /// `AbstractBoat.clampRotation` for a player: who sits in a boat cannot look behind. (A
+    /// Bedrock client keeps to the rules of its own.)
+    fn face_in_boat(&mut self, vehicle: i32, player: i32) {
+        let Some(boat) = self.mobs.list.get(&vehicle).filter(|v| mob::vehicle::boat::is_boat(v.ty)).map(|v| v.yaw) else { return };
+        let Some(p) = self.players.get_mut(&player).filter(|p| p.snap.edition == Edition::Java) else { return };
+        let delta = mob::wrap_degrees(p.snap.pos.yaw - boat);
+        if delta.abs() > 105.0 {
+            p.snap.pos.yaw += delta.clamp(-105.0, 105.0) - delta;
+            p.moved = true;
+            self.any_moved = true;
+        }
     }
 
     /// Players whose mount does not know of them get off.

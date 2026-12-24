@@ -193,7 +193,7 @@ pub(super) struct Level {
     tickers_seen: u32,
     hopper_used: rustc_hash::FxHashMap<[i32; 3], u64>,
     item_index: (u64, HashMap<[i32; 3], Vec<i32>>),
-    eng: update::Engine,
+    pub(super) eng: update::Engine,
     mobs: mobs::Mobs,
     any_moved: bool,
     bx: interact::State,
@@ -419,6 +419,7 @@ impl Sim {
         if respawn {
             p.end_fall();
         }
+        p.new_body();
         // Portal cooldowns hold until the client has arrived (vanilla `isChangingDimension`).
         p.portal.changing = true;
         p.sees.clear();

@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.92.0;
+package flint:plugin@0.94.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3073,6 +3073,35 @@ interface types {
         online: option<s32>,
     }
 
+    /// Somebody who may not come in (`bans`): a player, or everybody at an address.
+    record ban {
+        /// The player's UUID, or the address (`203.0.113.7`).
+        who: string,
+        /// The name the player had when they were banned; the address again for an address.
+        name: string,
+        /// It is an address's.
+        address: bool,
+        /// What they read when they try to come in. None: the game's own words.
+        reason: option<string>,
+        /// Who banned them: a player's name, `Server` for the console, or what a plugin says.
+        source: string,
+        /// Since when, in seconds since 1970.
+        created: s64,
+        /// Until when, in seconds since 1970. None: for good.
+        until: option<s64>,
+    }
+
+    /// Somebody with the rights of an operator (`operators`).
+    record operator {
+        uuid: string,
+        name: string,
+        /// 1 to 4. (What each level may do is the game's: 2 the commands that change the world, 3
+        /// those that keep players in order, 4 all.)
+        level: u8,
+        /// They can come in when the server is full.
+        when-full: bool,
+    }
+
     /// What a player who is away was like when they left (`get-away-player`).
     record away-player {
         uuid: string,
@@ -3567,6 +3596,44 @@ interface types {
         data: list<tuple<u32, string>>,
     }
 
+    /// The files that buildings come in (`write-building`).
+    enum building-format {
+        /// `.nbt`: Java's structure blocks and data packs.
+        structure,
+        /// `.schem`: WorldEdit, FastAsyncWorldEdit and most sites with buildings to download.
+        schematic,
+        /// `.litematic`: Litematica.
+        litematic,
+        /// `.mcstructure`: Bedrock's structure blocks.
+        bedrock,
+    }
+
+    /// Something that lives in a building: a mob, an item frame, an armor stand.
+    record building-entity {
+        /// Where, from the lowest corner of the building.
+        x: f64,
+        y: f64,
+        z: f64,
+        /// What it is, as `/summon` and `/data` write it, its `id` with it:
+        /// `{id:"minecraft:cow",Age:-6000}`.
+        data: string,
+    }
+
+    /// Blocks, what is in them and what lives among them: what the files of other programs hold
+    /// (`read-building`, `write-building`), or a piece of the world (`copy-building`).
+    record building {
+        area: block-area,
+        entities: list<building-entity>,
+        /// Where the lowest corner was from whoever copied it, along x, y and z, if the file tells
+        /// (WorldEdit does). Zeros: it does not.
+        offset: tuple<s32, s32, s32>,
+        name: string,
+        author: string,
+        /// Blocks in the file that this server does not have, such as those of mods, and how many
+        /// of each. They are no blocks in `area`: what is there stays.
+        unknown: list<tuple<string, u32>>,
+    }
+
     /// How to put an area into the world (`set-blocks`).
     record area-placing {
         turn: template-turn,
@@ -3692,7 +3759,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -3811,6 +3878,41 @@ interface server {
     /// Flint's flint.toml, `accepts-transfers=true` in vanilla's server.properties. False: there is
     /// no such player, or `host` is empty. (Nothing says whether they got there.)
     transfer: func(player: s32, host: string, port: u16) -> bool;
+
+    // ----- who may come in, and how the server is set -----
+    //
+    // The lists are the server's own, which `/ban`, `/whitelist` and `/op` use, too. `who` is a
+    // player's name (any letter case) or UUID, whether they are here or away. A name that has never
+    // been here is known on a server that does not check accounts alone (`online_mode = false`):
+    // elsewhere, give the UUID.
+
+    /// Everybody who is banned, players first, then addresses.
+    bans: func() -> list<ban>;
+    /// The ban of a player or an address, if there is one.
+    get-ban: func(who: string) -> option<ban>;
+    /// Ban a player, or everybody at an address, and disconnect them. It lasts for so many seconds,
+    /// or for good. They read the reason and when the ban ends. `source` is who does it, as
+    /// `/banlist` shows it; without one it is this plugin. Whoever is banned already is banned like
+    /// this from now on.
+    add-ban: func(who: string, reason: option<string>, seconds: option<u64>, source: option<string>) -> result<ban, string>;
+    /// Let a player or an address in again. False: they were not banned.
+    lift-ban: func(who: string) -> bool;
+    /// Who is on the allow list (whitelist). It counts when the setting `use_allowlist` is on.
+    allow-list: func() -> list<known-player>;
+    /// Put somebody on the allow list, or take them off it. Whether that changed anything.
+    set-allowed: func(who: string, allowed: bool) -> result<bool, string>;
+    operators: func() -> list<operator>;
+    /// Make somebody an operator of this level (1 to 4), or no operator (0).
+    set-operator: func(who: string, level: u8) -> result<_, string>;
+    /// The address a player plays from (`203.0.113.7`). None: there is no such player, or their
+    /// connection does not say.
+    player-address: func(player: s32) -> option<string>;
+    /// How the server is set: `difficulty` is `easy`, `max_players` is `20`. The guide lists the
+    /// settings ("Running the server"). None: there is no such setting.
+    server-setting: func(name: string) -> option<string>;
+    /// Change a setting at once, and in the server's flint.toml. An error says what is wrong with
+    /// the name or the value.
+    set-server-setting: func(name: string, value: string) -> result<_, string>;
 
     // ----- forms and the screen -----
 
@@ -4676,6 +4778,28 @@ interface server {
     /// what lives in it if `entities` is true. It stays with the world, and structure blocks and
     /// `/place template` know it too.
     save-template: func(name: string, %from: block-pos, to: block-pos, entities: bool) -> result<_, string>;
+    /// Read a building out of a file of another program: `.schem` (WorldEdit), `.litematic`
+    /// (Litematica), `.schematic` (MCEdit and WorldEdit before 1.13), `.nbt` (Java's structure
+    /// blocks) and `.mcstructure` (Bedrock's). The bytes of the file are enough: Flint sees which
+    /// it is. What older versions of the game wrote becomes what it is today, numbered blocks
+    /// included. At most 16,777,216 blocks. Works in jobs too (`start-job`), where a large one
+    /// holds nobody up.
+    read-building: func(file: list<u8>) -> result<building, string>;
+    /// The other way: a building as a file that the programs of `format` read. Works in jobs too.
+    write-building: func(what: building, format: building-format) -> result<list<u8>, string>;
+    /// A piece of the world, from one corner to the other, with what lives in it if `entities` is
+    /// true. At most 1,048,576 blocks. Fails when part of it is outside the world or not loaded.
+    copy-building: func(%from: block-pos, to: block-pos, entities: bool) -> result<building, string>;
+    /// Put a building into the world, and say how many blocks changed. `at` is where its corner
+    /// with the smallest x, y and z goes, turned or not. What lives in it comes too. At most
+    /// 1,048,576 blocks at a time, as with `set-blocks`: put a larger one down in parts.
+    place-building: func(at: block-pos, what: building, how: area-placing) -> result<u32, string>;
+    /// Keep a building as a template named `<plugin>:<name>`, as `save-template` does: for
+    /// structure blocks, `/place template`, saplings and `place-template`.
+    save-building: func(name: string, what: building) -> result<_, string>;
+    /// A template as a building: the game's, a pack's or a saved one (`templates`). Works in jobs
+    /// too.
+    template-building: func(id: string) -> result<building, string>;
     /// Throw away a template this plugin saved. False: there was none.
     remove-template: func(name: string) -> result<bool, string>;
     /// Let something of the land grow or lie at a block, as `/place feature` does:
@@ -5093,7 +5217,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -5417,6 +5541,14 @@ interface events {
     /// they touch, `eyes` says whether their eyes are under, too. A player comes as a
     /// `minecraft:player` entity whose id is their player id. Spectators touch nothing.
     on-fluid-touch: func(entity: entity, pos: block-pos, fluid: string, eyes: bool) -> outcome;
+    /// Somebody was banned, or their ban was lifted (`lifted`): by a command, a plugin (this one
+    /// too) or a tool that manages the server. Not when a ban's time is up.
+    on-ban: func(ban: ban, lifted: bool) -> outcome;
+    /// Somebody was put on the allow list (whitelist), or taken off it.
+    on-allow: func(who: known-player, allowed: bool) -> outcome;
+    /// Somebody became an operator or is one of another level now; with level 0 they are none any
+    /// more. `was` is the level they had, 0 for none.
+    on-operator: func(who: operator, was: u8) -> outcome;
     /// The weather is about to turn: by itself, by a command or after a night's sleep. Can be
     /// cancelled (it stays as it is, and tries again later).
     on-weather-change: func(weather: weather) -> outcome;

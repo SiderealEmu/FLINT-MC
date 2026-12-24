@@ -463,6 +463,9 @@ impl Conn {
         self.java_look = rec.java_look;
         self.tell_look();
         self.titles.on = !rec.pictures.is_empty() && rec.pictures == pictures::pack().id.to_string();
+        if self.titles.on {
+            self.titles.resumed();
+        }
         self.tell_pictures();
         if rec.dim != join.dim.key() {
             // The save puts the player somewhere the client is not: only a fresh join

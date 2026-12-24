@@ -300,7 +300,7 @@ impl Sim {
     /// `Level.gameEvent(event, blockPos, context)`: at the centre of a block.
     #[inline]
     pub(super) fn game_event_at(&mut self, ev: GameEvent, p: P, ctx: GameCtx) {
-        if self.eng.listeners.is_empty() {
+        if self.beyond_thought() || self.eng.listeners.is_empty() {
             return;
         }
         self.game_event(ev, center(p), ctx);
@@ -375,7 +375,7 @@ impl Sim {
         let armor = super::equip::WORN.map(|s| p.inv.slots[s].id);
         let before = p.emit.armor.replace(armor);
         let glide = p.fall_flying && p.fall_fly_ticks > 0 && p.fall_fly_ticks % 10 == 0;
-        if p.dead || !p.stirs_blocks() {
+        if p.laid_to_rest() || !p.stirs_blocks() {
             return;
         }
         if before.is_some_and(|b| b != armor) {

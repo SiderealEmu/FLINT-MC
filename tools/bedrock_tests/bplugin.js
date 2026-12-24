@@ -601,7 +601,7 @@ async function atlas(c, run, pack) {
   // with it has a picture for each. A real title keeps its time, and the picture waits.
   const sheets = {}
   for (const p of pack.all.slice(1)) for (const [n, f] of Object.entries(unzip(Buffer.concat(p.chunks.map(x => Buffer.from(x.payload)))))) sheets[n] = f
-  const pictures = () => (c.got.set_title || []).filter(t => t.text.startsWith('flint:pic:r:')).map(t => t.text.slice(12).split('\n').map(l => [...l].map(x => x.codePointAt(0))))
+  const pictures = () => (c.got.set_title || []).filter(t => t.text.startsWith('flint_pic_r_')).map(t => t.text.slice(12).split('\n').map(l => [...l].map(x => x.codePointAt(0))))
   const pixel = (rows, x, y) => {
     const n = (rows[y] || [])[x], img = n && pngPixels(sheets[`font/glyph_${(n >> 8).toString(16).toUpperCase()}.png`])
     return img ? img((n & 15) * 16 + 4, (n >> 4 & 15) * 16 + 4) : []
@@ -3919,6 +3919,47 @@ async function gallery(c, run, eye) {
   await run(`/fill ${X - 4} ${Y} ${Z - 4} ${X + 6} ${Y + 4} ${Z + 6} minecraft:air`); await run('/kill @e[type=item]'); await run('/clear')
 }
 
+// The sheriff plugin (API 0.93): warnings that end in a ban, and the list of bans as a menu whose buttons lift them.
+async function sheriff(c, run) {
+  const plain = v => short(v).replace(/§./g, '')
+  const lines = () => (c.got.text || []).map(t => t.message || '').join('\n').replace(/§./g, '')
+  const comes = async () => {
+    const g = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedGuest', raknetBackend: 'jsp-raknet', version: '1.26.70' })
+    const guest = { g, why: null, here: false }
+    g.on('packet', des => { if (des.data.name === 'disconnect') guest.why = des.data.params; if (des.data.name === 'start_game') guest.here = true })
+    g.on('kick', p => { guest.why = guest.why || p })
+    g.on('error', () => {})
+    for (let i = 0; i < 60 && !guest.why && !guest.here; i++) await sleep(100)
+    await sleep(500)
+    return guest
+  }
+  fs.appendFileSync(consoleFile, 'pardon BedGuest\nwhitelist off\n'); await sleep(300)
+  let guest = await comes()
+  check('the guest is in', guest.here && !guest.why, plain(guest.why))
+  await run('/warn BedGuest too loud'); await run('/warn bedguest still loud')
+  check('two warnings are none too many', !guest.why, plain(guest.why))
+  c.got.text = []; await run('/warn BedGuest far too loud', 900)
+  check('the third sends a Bedrock player away with the reason', plain(guest.why).includes('Too many warnings: too loud, still loud, far too loud'), plain(guest.why))
+  check('the staff hears of it', lines().includes('[Sheriff] BedPlug banned BedGuest 1 d'), lines())
+  try { guest.g.close() } catch (e) {}
+  guest = await comes()
+  check('and who comes back reads it again', !guest.here && plain(guest.why).includes('Too many warnings'), plain(guest.why))
+  try { guest.g.close() } catch (e) {}
+
+  c.got.modal_form_request = []; await run('/sheriff bans', 700)
+  const f = (c.got.modal_form_request || []).pop()
+  const buttons = f ? JSON.parse(f.data).buttons.map(b => b.text) : []
+  check('the bans are in a menu', buttons.some(b => b.includes('BedGuest (1 d): Too many warnings')), short(buttons))
+  c.got.text = []
+  if (f) c.queue('modal_form_response', { form_id: f.form_id, has_response_data: true, data: String(buttons.findIndex(b => b.includes('BedGuest'))), has_cancel_reason: false })
+  await sleep(700)
+  check('a press on the name lifts the ban', lines().includes('The ban is lifted') && lines().includes('BedGuest may come in again'), lines())
+  guest = await comes()
+  check('and they are back in', guest.here && !guest.why, plain(guest.why))
+  try { guest.g.close() } catch (e) {}
+  await sleep(300)
+}
+
 // The votes plugin: a vote (a pretended one here, /votes test) rewards a Bedrock player too.
 async function votes(c, run) {
   await run('/gamemode creative'); await run('/clear'); c.got.text = []
@@ -4003,6 +4044,26 @@ async function mason(c, run, rid) {
   r = await change('/mason undo')
   check('and all is as it was again, with what the chest holds', r[0] === '20,479 blocks changed' && r[1][air] === 20477 && r[1][stone] === 1 && await is(`if block ${X + 1} ${Y} ${Z + 1} chest{Items:[{Slot:3b,id:"minecraft:apple",count:5}]}`), short(r))
   await run('/mason set air', 800); await run('/clear')
+
+  // Into a file of Bedrock's structure blocks and out of it again (API 0.94). What this edition keeps
+  // beside a block (the colour of a bed, the way a head looks) is told with it.
+  const actor = (x, y, z) => ((c.got.block_entity_data || []).filter(p => p.position.x === x && p.position.y === y && p.position.z === z).pop() || { nbt: { value: {} } }).nbt.value
+  const val = (a, k) => (a[k] || {}).value
+  c.got.block_entity_data = []
+  for (const b of [`${X} ${Y} ${Z} lime_bed[facing=south,part=foot]`, `${X} ${Y} ${Z + 1} lime_bed[facing=south,part=head]`, `${X + 1} ${Y} ${Z} player_head[rotation=5]`,
+    `${X + 1} ${Y} ${Z + 1} chest{Items:[{Slot:3b,id:"minecraft:apple",count:5}]}`]) await run('/setblock ' + b)
+  const told2 = [actor(X, Y, Z), actor(X, Y, Z + 1), actor(X + 1, Y, Z)]
+  check('a Bedrock player is told the colour of a bed and which way a head looks', told2.slice(0, 2).every(a => val(a, 'id') === 'Bed' && val(a, 'color') === 5) && val(told2[2], 'id') === 'Skull' && val(told2[2], 'Rotation') === 112.5, short(told2))
+  for (const [i, p] of [[X, Z], [X + 1, Z + 1]].entries()) { await run(`/tp BedPlug ${p[0]}.5 ${Y} ${p[1]}.5`, 300); await run(`/mason ${i + 1}`) }
+  const plain = async (cmd, ms) => (await run(cmd, ms)).map(t => t.replace(/§./g, '')).join(' ')
+  const said = [await plain('/mason copy'), await plain('/mason save bed.mcstructure', 600), await plain('/mason load bed.mcstructure', 600)]
+  await run(`/tp BedPlug ${X + 7}.5 ${Y} ${Z - 1}.5`, 500)
+  c.got.block_entity_data = []
+  said.push(await plain('/mason paste', 800))
+  const again = [actor(X + 8, Y, Z), actor(X + 8, Y, Z + 1), actor(X + 9, Y, Z)]
+  check('blocks go into a file of Bedrock\'s structure blocks and come out the same', said[0].includes('4 blocks copied') && said[1].includes('bed.mcstructure: ') && said[2].includes('2 x 1 x 2 with 0 living in it') && said[3].includes('4 blocks changed') &&
+    await is(`if blocks ${X} ${Y} ${Z} ${X + 1} ${Y} ${Z + 1} ${X + 8} ${Y} ${Z} all`) && val(again[0], 'color') === 5 && val(again[1], 'color') === 5 && val(again[2], 'Rotation') === 112.5, short([said, again]))
+  await run('/mason undo', 500); await run(`/fill ${X} ${Y} ${Z} ${X + 9} ${Y} ${Z + 1} air`); await run('/kill @e[type=item]')
 }
 
 // Commands whose plugin says how they are written (API 0.87): what the client is told of them,
@@ -4226,6 +4287,7 @@ async function main() {
   if (has('masks')) await masks(c, run, eye)
   if (has('wardrobe')) await wardrobe(c, run)
   if (has('gallery')) await gallery(c, run, eye)
+  if (has('sheriff')) await sheriff(c, run)
   if (has('votes')) await votes(c, run)
   if (has('wagon')) await wagon(c, run)
   if (has('bakery')) await care(c, run, cmds)
