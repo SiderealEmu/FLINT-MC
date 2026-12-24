@@ -109,8 +109,9 @@ them more of the world on the way.
   week first, and a server's own weeks only roughly.
 - **A small machine.** A server at 300 % CPU or more has used up what the bots leave of the
   machine. Its ticks take long because of that, and would take less on a bigger machine.
-- **Not the same amount of game.** Flint and Pumpkin are still being built and leave out parts of
-  what vanilla and Paper do ([what is left for Flint](../TODO.md)). The bots on this
+- **Not exactly the same game.** No feature of vanilla is known to be missing from Flint, but small
+  differences remain ([what is left](../TODO.md)). Pumpkin lists parts of vanilla as still
+  [in progress](https://github.com/Pumpkin-MC/Pumpkin#features). The bots on this
   page only move: they do not fight, build or run farms. The [stress scenes](stress.md) show how
   the servers do with big machines, building and crowds of mobs.
 

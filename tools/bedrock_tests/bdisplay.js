@@ -210,17 +210,19 @@ c.once('spawn', async () => {
   check('of its block', p && meta(p, 'variant') === STONE, short(p && meta(p, 'variant')))
   check('at the middle of the block Java draws, full size, not falling', p && near(p.position.x, bx + 0.5) && near(p.position.y, fy) && near(p.position.z, bz + 0.5) && near(meta(p, 'scale'), 1) && !meta(p, 'flags').affected_by_gravity && meta(p, 'flags').no_ai,
     short(p && [p.position, meta(p, 'scale'), meta(p, 'flags')]))
-  const nm = moves(bd).length
+  // (Bedrock never moves a falling block that does not fall: it comes anew, by a second number.)
+  const second = bd ^ 0x20000000n
   await rcon.cmd('data merge entity @e[tag=b,limit=1] {transformation:{translation:[0f,1f,0f],left_rotation:[0f,0f,0f,1f],scale:[1f,1f,1f],right_rotation:[0f,0f,0f,1f]}}')
   await sleep(500)
-  const mv = moves(bd).slice(nm).pop()
-  check('moved by its translation', mv && near(mv.position.y, fy + 1) && near(mv.position.x, bx + 0.5), short(mv && mv.position))
+  const mv = (got.add_entity || []).find(q => id(q) === second)
+  const went = i => (got.remove_entity || []).some(q => BigInt(q.entity_id_self) === i)
+  check('moved by its translation, it comes anew and the old one goes', mv && near(mv.position.y, fy + 1) && near(mv.position.x, bx + 0.5) && meta(mv, 'variant') === STONE && went(bd) && !went(second), short(mv && mv.position))
   await rcon.cmd('data merge entity @e[tag=b,limit=1] {transformation:{translation:[0f,1f,0f],left_rotation:[0f,0.38268343f,0f,0.9238795f],scale:[1f,1f,1f],right_rotation:[0f,0f,0f,1f]}}')
   await sleep(500)
   const foxes = () => (got.add_entity || []).filter(q => q.entity_type === 'minecraft:fox')
   const playing = i => (got.animate_entity || []).filter(q => q.runtime_entity_ids.some(r => BigInt(r) === i))
   const fox = foxes().pop()
-  check('turned, a fox takes its place', fox && id(fox) === bd && (got.remove_entity || []).some(q => BigInt(q.entity_id_self) === bd), short(fox && fox.entity_type))
+  check('turned, a fox takes its place', fox && id(fox) === bd && went(second), short(fox && fox.entity_type))
   check('unseen, with no box, in the middle of the block', fox && meta(fox, 'flags').invisible && !meta(fox, 'flags').affected_by_gravity && meta(fox, 'boundingbox_width') === 0 && near(fox.position.y, fy + 1.5), short(fox && [fox.position, meta(fox, 'flags')]))
   check('it holds the block', (got.mob_equipment || []).some(q => BigInt(q.runtime_entity_id) === bd && q.item.network_id !== 0), short((got.mob_equipment || []).pop()))
   check('and plays the animations that put it in place', playing(bd).length >= 6 && playing(bd).slice(-1)[0].stop_condition.includes('v.swelling_scale1='), short(playing(bd).slice(-1)))

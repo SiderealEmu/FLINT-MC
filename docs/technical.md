@@ -2,7 +2,7 @@
 
 This page has the details behind the [README](../README.md): how Flint was measured, why it
 is cheap to run, everything that works so far, every configuration option, how it was
-tested, and how the repository is laid out. What is still missing is on the
+tested, and how the repository is laid out. What is left to do is on the
 [to-do list](../TODO.md).
 
 | | Version | Protocol |
@@ -30,8 +30,8 @@ machine. All results, the settings and the past weeks are on the [benchmark page
 Measured on December 24, 2026.
 <!-- benchmark:end -->
 
-**This is not a like-for-like comparison of features.** Vanilla and Paper simulate the whole
-game, and Flint still leaves out some of it (see the [to-do list](../TODO.md)). The benchmark
+**The servers are not exactly alike.** No feature of vanilla is known to be missing from Flint, but
+small differences remain (see the [to-do list](../TODO.md)). The benchmark
 runs in offline mode; with online mode on, every Java server also spends CPU time encrypting
 what it sends.
 
@@ -956,7 +956,10 @@ what it sends.
   text (Bedrock's own text shape, the primitive shapes packet, on an invisible holder, placed
   and wrapped with Java's maths and glyph widths), for a block display that stands straight (a
   falling block that does not fall, at its size; the client drops one without gravity too,
-  unless it has the "no AI" flag as well) and for an interaction (an invisible stand
+  unless it has the "no AI" flag as well, and then never moves it, whatever it is told: one
+  that moves or turns into another block is sent anew where it is now, in steps of a quarter
+  block or more, five times a second at most, and the old one goes when the new one is drawn;
+  `bedrock/conn/steps.rs`) and for an interaction (an invisible stand
   with the same box, so a tap on it reaches the server and swings the arm). Item displays, and
   block displays that are turned or stretched, are shown the way Bedrock's map makers do it,
   without a resource pack (`bedrock/held.rs`): an invisible fox holds the item, and animations
@@ -1480,7 +1483,7 @@ what it sends.
 
 ## Not done yet
 
-The [to-do list](../TODO.md) has everything that is still missing, by area, with what is
+The [to-do list](../TODO.md) has everything that is left to do, by area, with what is
 being worked on now.
 
 ## Running and configuration
@@ -1798,7 +1801,8 @@ distances, as vanilla tells them.
 every 5 seconds) and how fast chunks are taken in (Java: the client confirms every batch;
 Bedrock: how fast the transport drains). Every 2 seconds it looks at both. Chunks arriving
 slower than a new row of the view (of 32 chunks at most) per second while more are waiting, or latency well above
-the connection's own best (twice the best plus 150 ms), count as trouble. Four seconds of
+the connection's own best (twice the best plus 150 ms) in two answers in a row, count as trouble.
+(One late answer is none: a game stands still while it builds the world.) Four seconds of
 trouble take detail down a step; 30 quiet seconds bring a step back, and the wait doubles
 each time a returned step does not hold.
 
@@ -2788,7 +2792,7 @@ identity, so a login naming a player who is already on the console is taken as a
   Files that are not plugins, and plugins built for a newer API version, are refused.
   A plugin of every API version since 0.51, made in the test from what is kept of that version
   (`plugin-sdk/older`) and using all of it, is fitted to this server's (`src/plugin/older.rs`).
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (518 checks) and `bplugin.js` (223 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (518 checks) and `bplugin.js` (225 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
