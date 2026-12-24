@@ -1010,10 +1010,11 @@ what it sends.
   without a resource pack (`bedrock/held.rs`): an invisible fox holds the item, and animations
   every client has put it where Java draws the display, with its turn, size, stretch, the pose
   of its `item_display` context, turning to the viewer, and gliding from one transformation to
-  the next on the client. The item always shows the side Java shows, for blocks turned by
+  the next on the client (one of up to 4 ticks is a step: an Xbox does not follow glides that
+  are cut short by the next all the time). The item always shows the side Java shows, for blocks turned by
   their state too. One axis can have a size of its own; with three different sizes the block
-  gets the nearest shape. A name on a display or an interaction is an actor of its own. None
-  of this has been seen on a real Bedrock client yet: the maths is held to the published
+  gets the nearest shape. A name on a display or an interaction is an actor of its own. Seen
+  on an Xbox: displays at rest and turning in steps are right. The maths is held to the published
   formulas by unit tests that run the animations' expressions, and the packets to what
   `/playanimation` sends on Mojang's server (script `display` of `tools/bedrock_diff`).
 - Cushions (both editions), the seats new in 26.x, ported from vanilla 26.4.1: the cushion
