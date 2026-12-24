@@ -6,7 +6,7 @@
 //! (`worldgen::far`), and their games have as little to draw. All that daylight reaches stays,
 //! and what is right behind it: walls, roofs, rooms with windows, the mouths of caves.
 
-use super::chunk::{Blocks, Chunk, Light};
+use super::chunk::{Blocks, Chunk, Inside, Light};
 use crate::data::blocks::{flag, registry};
 use crate::data::generated::STONE;
 
@@ -43,12 +43,12 @@ pub fn hollow(c: &mut Chunk) {
         };
         let ground = if of(deepslate) > of(STONE) { deepslate } else { STONE };
         if keep.iter().flatten().all(|&r| r == 0) {
-            s.blocks = Blocks::Single(ground);
+            s.blocks = Blocks::one(ground);
             // (The borders of biomes are ragged and take more room than all that is seen. The one
             // in the middle does for the fog and the sounds of who comes and digs down.)
-            s.biomes = Blocks::Single(s.biomes.get(8 << 8 | 8 << 4 | 8));
+            s.biomes = Blocks::one(s.biomes.get(8 << 8 | 8 << 4 | 8));
             for l in [&mut c.sky[si + 1], &mut c.block_light[si + 1]] {
-                *l = Light::Uniform(0);
+                *l = Light::one(0);
             }
         } else {
             for (dy, layer) in keep.iter().enumerate() {
@@ -84,9 +84,9 @@ pub(super) fn seen(c: &Chunk) -> Option<Vec<Layer>> {
     let mut wet: Vec<Layer> = vec![[0; 16]; n * 16];
     for (si, s) in c.sections.iter().enumerate() {
         let sky = &c.sky[si + 1];
-        if let (Blocks::Single(v), Light::Uniform(l)) = (&s.blocks, sky) {
-            let (clear, fluid) = clear(*v);
-            open[si * 16..][..16].fill([if clear && *l > 0 { !0 } else { 0 }; 16]);
+        if let (Inside::One(v), Some(l)) = (s.blocks.look(), sky.uniform()) {
+            let (clear, fluid) = clear(v);
+            open[si * 16..][..16].fill([if clear && l > 0 { !0 } else { 0 }; 16]);
             wet[si * 16..][..16].fill([if clear && fluid { !0 } else { 0 }; 16]);
             continue;
         }

@@ -271,7 +271,10 @@ jobs:
           # resource pack with Java's look (src/looks).
           if [ ${{ matrix.part }} = 1 ]; then
             ./bedrock_diff run -flint "$FLINT" -only pvpj,border -out out_pvpj
-            BEDROCK_DIFF_FLINT_CONFIG=$'[looks]\nstyle = "java"' ./bedrock_diff run -flint "$FLINT" -only look -out out_look
+            BEDROCK_DIFF_FLINT_CONFIG=$'[looks]\nstyle = "java"' ./bedrock_diff run -flint "$FLINT" -only look -out out_look || {
+              # (Whether a file of Mojang's did not arrive is only said there.)
+              grep -hE "WARN|ERROR" out_look/*/server-output.txt; exit 1
+            }
           fi
       - uses: actions/upload-artifact@v4
         if: always()

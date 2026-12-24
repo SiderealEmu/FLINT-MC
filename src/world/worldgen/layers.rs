@@ -6,7 +6,7 @@
 //! than half of a chunk of the overworld, and most biomes. A plain array for all of a chunk was
 //! 300 KB, for hundreds of chunks at once when many players set out for new land.
 
-use crate::world::chunk::Blocks;
+use crate::world::chunk::{Blocks, Inside};
 use std::ops::Index;
 
 /// Values of a section (16 x 16 x 16).
@@ -187,9 +187,9 @@ impl<T: Copy + PartialEq> Layers<T> {
         let n = height as usize / 16;
         let mut to = Self { parts: Vec::with_capacity(n), each: Vec::new(), few: Vec::new(), words: Vec::new() };
         for s in sections {
-            match s.borrow() {
-                Blocks::Single(v) => to.parts.push(Part::All(f(*v))),
-                Blocks::Paletted { palette, idx } => {
+            match s.borrow().look() {
+                Inside::One(v) => to.parts.push(Part::All(f(v))),
+                Inside::Many(palette, idx) => {
                     let palette: Vec<T> = palette.iter().map(|&s| f(s)).collect();
                     let mut which = [0; PART];
                     idx.unpack(&mut which);
