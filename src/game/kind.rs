@@ -139,12 +139,27 @@ struct State {
     facing: u8,
     /// Whether it is "powered".
     powered: bool,
+    /// Whether it is "lit".
+    lit: bool,
+    /// A wire's sides, north, east, south and west: two bits each, 3 for none.
+    sides: u8,
 }
 
 fn states() -> &'static [State] {
     static T: OnceLock<Vec<State>> = OnceLock::new();
     T.get_or_init(|| {
-        let of = |s: u16| State { kind: of_block(block(s)), power: get_int(s, "power") as u8, facing: get_dir(s, "facing").unwrap_or(255), powered: get_bool(s, "powered") };
+        let of = |s: u16| {
+            let kind = of_block(block(s));
+            let side = |k: &str| if kind == Kind::Wire { get(s, k).map_or(3, |v| v as u8) } else { 3 };
+            State {
+                kind,
+                power: get_int(s, "power") as u8,
+                facing: get_dir(s, "facing").unwrap_or(255),
+                powered: get_bool(s, "powered"),
+                lit: get_bool(s, "lit"),
+                sides: side("north") | side("east") << 2 | side("south") << 4 | side("west") << 6,
+            }
+        };
         (0..registry().state_count()).map(|s| of(s as u16)).collect()
     })
 }
@@ -161,6 +176,37 @@ pub fn power(state: u16) -> i32 {
     states()[state as usize].power as i32
 }
 
+/// A wire's state with another power.
+#[inline]
+pub fn with_power(wire: u16, power: i32) -> u16 {
+    static STEP: OnceLock<i32> = OnceLock::new();
+    let step = *STEP.get_or_init(|| {
+        let s = default_state("redstone_wire");
+        set_int(s, "power", 1) as i32 - set_int(s, "power", 0) as i32
+    });
+    (wire as i32 + (power - states()[wire as usize].power as i32) * step) as u16
+}
+
+/// Whether a block stays what it is and only carries another signal: what wires connect to, what
+/// stands on it and what it lets through is the same.
+#[inline]
+pub fn only_power(old: u16, new: u16) -> bool {
+    static T: OnceLock<Vec<u16>> = OnceLock::new();
+    let at_rest = T.get_or_init(|| {
+        use Kind::*;
+        let of = |s: u16| match of(s) {
+            Wire | RedTorch | RedWallTorch | Repeater | Comparator | Lamp | Observer | Lever | Button | PressurePlate | WeightedPlate | Target | CopperBulb => {
+                set_int(set_bool(set_bool(set_bool(s, "powered", false), "lit", false), "locked", false), "power", 0)
+            }
+            Dispenser | Dropper => set_bool(s, "triggered", false),
+            Hopper => set_bool(s, "enabled", false),
+            _ => s,
+        };
+        (0..registry().state_count()).map(|s| of(s as u16)).collect()
+    });
+    at_rest[old as usize] == at_rest[new as usize]
+}
+
 /// `get_dir(state, "facing")`.
 #[inline]
 pub fn facing(state: u16) -> Option<u8> {
@@ -171,6 +217,20 @@ pub fn facing(state: u16) -> Option<u8> {
 #[inline]
 pub fn powered(state: u16) -> bool {
     states()[state as usize].powered
+}
+
+/// `get_bool(state, "lit")`.
+#[inline]
+pub fn lit(state: u16) -> bool {
+    states()[state as usize].lit
+}
+
+/// Which way a wire goes on that side (the number of its value: up, side, none).
+#[inline]
+pub fn wire_side(state: u16, dir: u8) -> Option<usize> {
+    const AT: [u8; 6] = [0, 0, 0, 4, 6, 2];
+    let side = states()[state as usize].sides >> AT[dir as usize] & 3;
+    (side != 3).then_some(side as usize)
 }
 
 /// A state's block index.

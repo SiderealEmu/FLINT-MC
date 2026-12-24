@@ -2216,7 +2216,7 @@ impl World {
             self.due.add(x, ly + 16, z, prev);
         }
         drop(g);
-        self.recent.add(x, y, z);
+        self.recent.add(x, y, z, !crate::game::kind::only_power(prev, state));
         self.changed(&live);
         self.touch(center, &live);
         self.changes.mark(center);
@@ -2274,6 +2274,18 @@ impl World {
     /// The blocks changed since there were so many changes; `None` if they are too many to tell.
     pub fn blocks_changed_since(&self, count: u64) -> Option<impl Iterator<Item = [i32; 3]>> {
         self.recent.since(count)
+    }
+
+    /// How many blocks have been changed so far, and how many of these changes were more than power
+    /// that came or went.
+    #[inline]
+    pub fn changes_and_built(&self) -> (u64, u64) {
+        (self.recent.count(), self.recent.built())
+    }
+
+    /// `blocks_changed_since` for those that were more than that.
+    pub fn blocks_built_since(&self, count: u64) -> Option<impl Iterator<Item = [i32; 3]>> {
+        self.recent.built_since(count)
     }
 
     /// `watched_changes` tells when this block becomes another one.
