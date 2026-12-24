@@ -66,16 +66,65 @@ impl Set {
     }
 }
 
-/// `\d`, `\w`, `\s` and their opposites.
+/// `\d`, `\w`, `\s`, `\h`, `\v` and their opposites.
 fn named_set(c: char) -> Option<Set> {
     let ranges: &[(char, char)] = match c.to_ascii_lowercase() {
         'd' => &[('0', '9')],
         'w' => &[('a', 'z'), ('A', 'Z'), ('0', '9'), ('_', '_')],
         's' => &[(' ', ' '), ('\t', '\r')],
+        'h' => &[(' ', ' '), ('\t', '\t')],
+        'v' => &[('\n', '\r')],
         _ => return None,
     };
     Some(Set::of(ranges, c.is_ascii_uppercase()))
 }
+
+/// `\p{Name}`: the characters of a kind. Only ASCII ones, since nothing else is looked at.
+fn property(name: &str) -> Option<Set> {
+    // (What a script or a property is called may be written in any case.)
+    let named = |list: &str| match name.strip_prefix("Is").filter(|n| n.len() > 2) {
+        Some(n) => list.split(' ').any(|k| k.strip_prefix("Is").is_some_and(|k| k.eq_ignore_ascii_case(n))),
+        None => {
+            let n = ["Is", "gc=", "general_category="].iter().find_map(|p| name.strip_prefix(p)).unwrap_or(name);
+            list.split(' ').any(|k| k == n || k == name || ["script=", "sc="].iter().any(|p| name.strip_prefix(p).is_some_and(|n| k.strip_prefix("Is").is_some_and(|k| k.eq_ignore_ascii_case(n)))))
+        }
+    };
+    let bits = PROPERTIES.iter().find(|(names, _)| named(names))?.1;
+    Some(Set { ranges: (0..128u8).filter(|i| bits >> i & 1 == 1).map(|i| (i as char, i as char)).collect(), ..Default::default() })
+}
+
+/// The names of `\p` with the ASCII characters they stand for, a bit each, as Java 25 has them.
+const PROPERTIES: &[(&str, u128)] = &[
+    ("Lower javaLowerCase Ll IsLowercase IsLower", 0x7fffffe000000000000000000000000),
+    ("Upper javaUpperCase Lu IsUppercase IsUpper", 0x7fffffe0000000000000000),
+    ("Alpha javaAlphabetic javaLetter javaUnicodeIdentifierStart L LC IsAlphabetic IsAlpha IsLetter IsLatin IsLatn", 0x7fffffe07fffffe0000000000000000),
+    ("Digit javaDigit N Nd IsDigit", 0x3ff000000000000),
+    ("Alnum javaLetterOrDigit LD IsAlnum", 0x7fffffe07fffffe03ff000000000000),
+    ("ASCII L1 all javaDefined InBasicLatin InBASIC_LATIN blk=BasicLatin IsAssigned", u128::MAX),
+    ("Punct", 0x78000001f8000001fc00fffe00000000),
+    ("Graph", 0x7ffffffffffffffffffffffe00000000),
+    ("Print", 0x7fffffffffffffffffffffff00000000),
+    ("Blank", 0x100000200),
+    ("Cntrl javaISOControl C Cc IsControl", 0x800000000000000000000000ffffffff),
+    ("XDigit IsHex_Digit IsHexDigit", 0x7e0000007e03ff000000000000),
+    ("Space IsWhite_Space IsWhiteSpace", 0x100003e00),
+    ("javaWhitespace", 0x1f0003e00),
+    ("javaSpaceChar Z Zs", 0x100000000),
+    ("javaJavaIdentifierStart", 0x7fffffe87fffffe0000001000000000),
+    ("P IsPunctuation", 0x28000000b80000018c00f7ee00000000),
+    ("Pc", 0x800000000000000000000000),
+    ("Pd", 0x200000000000),
+    ("Ps", 0x8000000080000000000010000000000),
+    ("Pe", 0x20000000200000000000020000000000),
+    ("Po", 0x100000018c00d4ee00000000),
+    ("S", 0x50000001400000007000081000000000),
+    ("Sm", 0x50000000000000007000080000000000),
+    ("Sc", 0x1000000000),
+    ("Sk", 0x1400000000000000000000000),
+    ("IsWord", 0x7fffffe87fffffe03ff000000000000),
+    ("IsCommon IsZyyy", 0xf8000001f8000001ffffffffffffffff),
+    ("Lt Lm Lo M Mn Mc Me Nl No Pi Pf So Zl Zp Cf Co Cs Cn javaTitleCase IsTitlecase IsIdeographic IsGreek InGreek IsCyrillic InCyrillic IsHan", 0),
+];
 
 fn is_word(c: char) -> bool {
     c.is_ascii_alphanumeric() || c == '_'
@@ -201,7 +250,7 @@ impl Reader {
                 'A' => Node::Start,
                 'z' | 'Z' => Node::End,
                 c @ '1'..='9' => Node::Again(c as usize - '0' as usize),
-                c => match named_set(c) {
+                c => match self.kind(c)? {
                     Some(s) => Node::Set(s),
                     None => {
                         let c = self.escaped(c)?;
@@ -213,6 +262,25 @@ impl Reader {
         }))
     }
 
+    /// The set of characters an escape stands for, whose first letter has been read, if it is one.
+    fn kind(&mut self, c: char) -> Result<Option<Set>, String> {
+        if !matches!(c, 'p' | 'P') {
+            return Ok(named_set(c));
+        }
+        let mut name = String::from(self.next()?);
+        if name == "{" {
+            name.clear();
+            while !self.eat("}") {
+                if self.at >= self.text.len() {
+                    return Err("Unclosed character family".into());
+                }
+                name.push(self.next()?);
+            }
+        }
+        let set = property(&name).ok_or_else(|| format!("Unknown character property name {{{name}}} near index {}", self.at - 1))?;
+        Ok(Some(Set { not: c == 'P', any_case: self.any_case, ..set }))
+    }
+
     /// The character an escape stands for, whose first letter has been read.
     fn escaped(&mut self, c: char) -> Result<char, String> {
         let digits = match c {
@@ -220,6 +288,8 @@ impl Reader {
             'n' => return Ok('\n'),
             'r' => return Ok('\r'),
             'f' => return Ok('\x0c'),
+            'e' => return Ok('\x1b'),
+            'a' => return Ok('\x07'),
             'x' => 2,
             'u' => 4,
             c if c.is_ascii_alphanumeric() => return Err(format!("Illegal/unsupported escape sequence near index {}", self.at - 1)),
@@ -264,7 +334,7 @@ impl Reader {
                 }
                 '\\' => {
                     let c = self.next()?;
-                    if let Some(s) = named_set(c) {
+                    if let Some(s) = self.kind(c)? {
                         out.sets.push(s);
                         continue;
                     }
@@ -540,6 +610,10 @@ mod tests {
             ("x{0}y", "y"),
             ("(a|b)*?c", "abac"),
             ("(?>a|ab)c|abd", "abd"),
+            ("^recipe/\\p{Lower}+\\.", "recipe/stick.json"),
+            ("^\\pL+/[\\p{IsLatin}\\p{Punct}]+$", "recipe/iron_ingot.json"),
+            ("(?i)^\\p{Lu}\\P{Upper}/$", "a1/"),
+            ("\\p{gc=Nd}\\h\\p{script=latin}", "1 b"),
         ];
         for (p, text) in yes {
             assert!(Pattern::new(p).unwrap_or_else(|e| panic!("{p}: {e}")).find(text), "{p} in {text}");
@@ -556,11 +630,13 @@ mod tests {
             ("Stick", "stick"),
             ("(?:ab)++abc", "ababc"),
             ("^(\\w+)/\\1$", "recipe/recipes"),
+            ("(?i)\\P{Lower}", "Ab"),
+            ("[^\\p{Alnum}/.]", "recipe/stick.json"),
         ];
         for (p, text) in no {
             assert!(!Pattern::new(p).unwrap_or_else(|e| panic!("{p}: {e}")).find(text), "{p} in {text}");
         }
-        for bad in ["(", "a)", "[a", "*a", "a{", "a{x}", "a{3,2}", "[z-a]", "\\", "\\y", "(?x", "\\xg0", "a{1"] {
+        for bad in ["(", "a)", "[a", "*a", "a{", "a{x}", "a{3,2}", "[z-a]", "\\", "\\y", "(?x", "\\xg0", "a{1", "\\p{lower}", "\\p{Lower", "\\p{^L}", "\\p{isLatin}"] {
             assert!(Pattern::new(bad).is_err(), "{bad}");
         }
     }

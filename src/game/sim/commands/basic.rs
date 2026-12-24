@@ -413,7 +413,7 @@ impl Sim {
             Text::tr("commands.version.protocol", vec![t(p), t(format!("0x{p:x}"))]),
             Text::tr("commands.version.build_time", vec![t(concat!("Flint ", env!("CARGO_PKG_VERSION")))]),
             Text::tr("commands.version.pack.resource", vec![t(format!("{}.0", crate::java::RESOURCE_PACK_FORMAT))]),
-            Text::tr("commands.version.pack.data", vec![t(format!("{}.0", super::packs::DATA_FORMAT))]),
+            Text::tr("commands.version.pack.data", vec![t(format!("{}.{}", super::packmeta::DATA_FORMAT.0, super::packmeta::DATA_FORMAT.1))]),
             Text::key("commands.version.stable.yes"),
         ] {
             self.tell(src, line);

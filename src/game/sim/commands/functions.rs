@@ -364,7 +364,7 @@ impl Functions {
                 _ => entry_packs.contains_key(&format!("{kind}/{id}")) || loot_ids.contains(&format!("{kind}/{id}")),
             }
         };
-        errors.extend(packtags::missed(replaced, &mut names));
+        errors.extend(packtags::missed(replaced, &gone, &mut names));
         let broken: std::collections::HashSet<&str> = errors.iter().filter_map(|e| e.split_once(" (data pack ")).map(|(file, _)| file).collect();
         let missing = codec::unbound(&names, |reg, id| broken.contains(format!("minecraft:{reg} {id}").as_str()));
         errors.extend(missing.into_iter().map(|(reg, e)| format!("minecraft:root minecraft:{reg}: {e}")));
@@ -1115,7 +1115,7 @@ impl Sim {
                 if dir.exists() {
                     return Err(CmdError::tr("commands.datapack.create.already_exists", vec![t(&id)]));
                 }
-                let meta = serde_json::json!({ "pack": { "description": packs::tag_to_json(&description.0), "max_format": packs::DATA_FORMAT, "min_format": packs::DATA_FORMAT } });
+                let meta = serde_json::json!({ "pack": { "description": packs::tag_to_json(&description.0), "max_format": packmeta::DATA_FORMAT.0, "min_format": packmeta::DATA_FORMAT.0 } });
                 let made = std::fs::create_dir_all(dir.join("data")).and_then(|_| std::fs::write(dir.join("pack.mcmeta"), serde_json::to_string_pretty(&meta).unwrap_or_default()));
                 if let Err(e) = made {
                     log::warn!("Failed to create pack at {}: {e}", dir.display());

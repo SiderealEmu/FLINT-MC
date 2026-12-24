@@ -144,6 +144,25 @@ pub(super) fn merge_checked(
         good
     }
     let vanilla = |path: &str| vanilla_at.is_some() && vanilla_json(path).is_some();
+    // Tags of vanilla's that no pack has a file for go through the same when they name one that
+    // is not there any more.
+    if vanilla_at.is_some() {
+        let mut bad: BTreeSet<(String, String)> = lost.iter().map(|(reg, path)| (reg.to_string(), full(path))).collect();
+        loop {
+            ok.clear();
+            for (reg, id) in merged.keys() {
+                if !loads(reg, id, &merged, &mut ok, 0, &mut Vec::new(), exists, &vanilla) {
+                    bad.insert((reg.clone(), id.clone()));
+                }
+            }
+            let broken: Vec<_> = naming(&bad, |reg, path| !gone.contains(format!("tags/{reg}/{path}").as_str()) && !merged.contains_key(&(reg.to_string(), full(path))));
+            if broken.is_empty() {
+                break;
+            }
+            merged.extend(broken);
+        }
+        ok.clear();
+    }
     let mut out: Overlay = lost.into_iter().map(|(reg, path)| (key(reg, "minecraft", path), None)).collect();
     for (reg, id) in merged.keys() {
         let mut missing = Vec::new();
@@ -163,6 +182,31 @@ pub(super) fn merge_checked(
         let values = &merged[&(reg.clone(), id.clone())];
         let value = good.then(|| Arc::new(serde_json::json!({ "values": values.iter().filter(|v| there(v)).collect::<Vec<_>>() })));
         out.insert(key(reg, ns, path), value);
+    }
+    out
+}
+
+/// The files of vanilla's tags that name one of `tags` (registry, "ns:path"), of those that
+/// `wanted` asks for.
+fn naming(tags: &BTreeSet<(String, String)>, wanted: impl Fn(&str, &str) -> bool) -> Vec<((String, String), Vec<Value>)> {
+    let regs: BTreeSet<&str> = tags.iter().map(|(reg, _)| reg.as_str()).collect();
+    let mut out = Vec::new();
+    for reg in regs {
+        let named = |v: &Value| {
+            let s = v.as_str().or_else(|| v.get("id")?.as_str()).unwrap_or("");
+            s.strip_prefix('#').is_some_and(|t| tags.contains(&(reg.to_string(), full(t))))
+        };
+        let prefix = format!("tags/{reg}/");
+        for file in crate::vanilla::datapack().names().filter(|k| k.starts_with(&prefix)) {
+            let path = &file[prefix.len()..];
+            if split(&file["tags/".len()..]) != Some((reg, path)) || !wanted(reg, path) {
+                continue;
+            }
+            let values = vanilla_json(file).and_then(|v| v.get("values")?.as_array().cloned()).unwrap_or_default();
+            if values.iter().any(named) {
+                out.push(((reg.to_string(), full(path)), values));
+            }
+        }
     }
     out
 }
@@ -213,15 +257,20 @@ fn lost(overlay: &Overlay) -> BTreeSet<(&'static str, &'static str)> {
     crate::vanilla::datapack().names().filter(|k| k.starts_with("tags/") && gone(k)).filter_map(|k| split(&k["tags/".len()..])).collect()
 }
 
-/// What of vanilla's no longer reads without the tags it has lost: its files that `/reload`
-/// reads again (as errors; `replaced` says which ones a pack has a file for), then the items'
-/// own components. For the tags in place now.
-pub(super) fn missed(replaced: impl Fn(&str, &str) -> bool, names: &mut crate::game::codec::Named) -> Vec<String> {
+/// What of vanilla's no longer reads without the tags it has lost and the files `gone` that
+/// packs took away: its files that `/reload` reads again (as errors; `replaced` says which
+/// ones a pack has a file for), then the items' own components. For the tags in place now.
+/// `names` takes what they name.
+pub(super) fn missed(replaced: impl Fn(&str, &str) -> bool, gone: &BTreeSet<&'static str>, names: &mut crate::game::codec::Named) -> Vec<String> {
     let lost = lost(&items::datapack_overlay());
+    let of_kind = |p: &'static str| KINDS.iter().find_map(|kind| p.strip_prefix(kind)?.strip_prefix('/').filter(|name| !replaced(kind, name)));
+    let away: std::collections::HashSet<&str> = gone.iter().copied().filter_map(of_kind).collect();
     let mut errors = Vec::new();
-    if lost.is_empty() {
+    if lost.is_empty() && away.is_empty() {
         return errors;
     }
+    // (Whether a text has the id of a file that is gone, in quotes.)
+    let names_gone = |text: &str| !away.is_empty() && text.split('"').any(|s| away.contains(s.strip_prefix("minecraft:").unwrap_or(s)));
     for kind in KINDS {
         let mut files: Vec<&str> = items::datapack_list(kind).filter(|p| p[kind.len()..].starts_with('/')).collect();
         files.sort_unstable();
@@ -229,7 +278,7 @@ pub(super) fn missed(replaced: impl Fn(&str, &str) -> bool, names: &mut crate::g
             let name = &path[kind.len() + 1..];
             let Some(bytes) = crate::vanilla::datapack().get(path) else { continue };
             let text = String::from_utf8_lossy(&bytes);
-            if replaced(kind, name) || !lost.iter().any(|(_, tag)| text.contains(tag)) {
+            if replaced(kind, name) || !lost.iter().any(|(_, tag)| text.contains(tag)) && !names_gone(&text) {
                 continue;
             }
             if let Some(e) = serde_json::from_str(&text).ok().and_then(|v: Value| packcheck::file(kind, &v, names).err()) {

@@ -282,12 +282,12 @@ fn packs_take_away_files_of_those_below() {
     let one_block = |b: &str| format!(r#"{{"values": ["{b}"]}}"#);
     let (sponge, glass, ladder) = (one_block("sponge"), one_block("glass"), one_block("ladder"));
     write_pack(&s, "low", &[("a/recipe/r.json", &sand), ("a/recipe/kept.json", &sand), ("a/function/f.mcfunction", "say low"), ("a/function/g.mcfunction", "say low"), ("a/tags/block/t.json", &sponge)]);
-    write_pack(&s, "top", &[("a/recipe/r.json", &clay), ("a/function/f.mcfunction", "say top"), ("a/tags/block/t.json", &glass), ("a/tags/block/logs.json", &ladder)]);
-    write_pack(&s, "over", &[("minecraft/recipe/stick.json", &sand), ("minecraft/tags/block/logs.json", &ladder)]);
+    write_pack(&s, "top", &[("a/recipe/r.json", &clay), ("a/function/f.mcfunction", "say top"), ("a/tags/block/t.json", &glass), ("a/tags/block/flowers.json", &ladder)]);
+    write_pack(&s, "over", &[("minecraft/recipe/stick.json", &sand), ("minecraft/tags/block/flowers.json", &ladder)]);
     // (A namespace of one entry goes with the path of any other.)
     let filter = r#"{"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": {"block": [
         {"namespace": "^minecraft$", "path": "^recipe/stick\\.json$"},
-        {"namespace": "^a$", "path": "^(recipe/r|function|tags/block/(t|logs|climbable)\\.|advancement/(?!story/root)|loot_table/chests/simple|structure/igloo/top)"}]}}"#;
+        {"namespace": "^a$", "path": "^(recipe/r|function|tags/block/(t|flowers|climbable)\\.|advancement/(?!story/root)|loot_table/chests/simple|structure/igloo/top)"}]}}"#;
     std::fs::write(s.dir.join("datapacks/top/pack.mcmeta"), filter).unwrap();
     let there = |s: &mut TestSim| {
         s.run_tick();
@@ -315,13 +315,14 @@ fn packs_take_away_files_of_those_below() {
         ["Test passed", "Test failed"].iter().position(|t| said.starts_with(t))
     };
     assert_eq!((block(&mut s, "sponge", "a:t"), block(&mut s, "glass", "a:t")), (Some(1), Some(0)));
-    assert_eq!(block(&mut s, "oak_log", "logs"), None, "there is no such tag");
+    assert_eq!(block(&mut s, "poppy", "flowers"), None, "there is no such tag");
+    assert_eq!(block(&mut s, "ladder", "fall_damage_resetting"), None, "it names one that is gone");
     assert_eq!(s.cmd.fns.fns.get("a:f").map(|_| ()), Some(()));
     assert!(!s.cmd.fns.fns.contains_key("a:g"));
     // What a pack above brings is there.
     run(&mut s, "datapack enable \"file/over\"");
     assert_eq!(there(&mut s).0, [true; 4]);
-    assert_eq!((block(&mut s, "oak_log", "logs"), block(&mut s, "ladder", "logs")), (Some(1), Some(0)));
+    assert_eq!((block(&mut s, "poppy", "flowers"), block(&mut s, "ladder", "flowers")), (Some(1), Some(0)));
     // Below the others the filter takes nothing but vanilla's.
     run(&mut s, "datapack disable \"file/top\"");
     assert_eq!(there(&mut s), all);
@@ -332,6 +333,16 @@ fn packs_take_away_files_of_those_below() {
     std::fs::write(s.dir.join("datapacks/top/pack.mcmeta"), filter.replace("(?!story", "(?story")).unwrap();
     run(&mut s, "reload");
     assert_eq!(there(&mut s), all);
+    // Nor may one take away what the files that are left name.
+    run(&mut s, "datapack disable \"file/over\"");
+    assert_eq!(there(&mut s), all);
+    for (gone, why) in [("recipe/stick\\\\.json", "an advancement gives it"), ("loot_table/chests/bastion", "an advancement asks for it"), ("tags/block/wool\\\\.json", "the shears' data")] {
+        let filter = format!(r#"{{"pack": {{"min_format": 129, "max_format": 129, "description": "test"}}, "filter": {{"block": [{{"path": "{gone}"}}]}}}}"#);
+        std::fs::write(s.dir.join("datapacks/top/pack.mcmeta"), filter).unwrap();
+        run(&mut s, "reload");
+        assert_eq!(there(&mut s), all, "{why}");
+        assert_eq!(block(&mut s, "white_wool", "wool"), Some(0));
+    }
 }
 
 /// A pack that breaks a tag which vanilla's own files or items need is refused, as a whole.

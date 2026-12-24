@@ -3,17 +3,14 @@
 //! `FolderRepositorySource`), which of them are enabled (level.dat `DataPacks`), and reading
 //! their files (with `pack.mcmeta` overlays and filters).
 
-use crate::data::pattern::Pattern;
+use super::packmeta::{self, Filter};
 use crate::game::features::{Features, Flag};
-use crate::game::plugin_packs;
+use crate::game::{component_format, plugin_packs};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-
-/// The data pack format of 26.4.1 (version.json `pack_version.data_major`).
-pub const DATA_FORMAT: i64 = 129;
 
 pub(in crate::game::sim) struct Pack {
     /// `vanilla` or `file/<name>`.
@@ -32,31 +29,6 @@ pub(in crate::game::sim) struct Pack {
     overlays: Vec<String>,
     /// What it takes away of the packs below it.
     filter: Option<Filter>,
-}
-
-/// pack.mcmeta `filter` (`ResourceFilterSection`): patterns for namespaces, and patterns for
-/// paths below them. What fits one of each is taken away, whether they stand together or not.
-struct Filter(Vec<[Option<Pattern>; 2]>);
-
-impl Filter {
-    fn read(json: &serde_json::Value) -> Result<Filter, String> {
-        let pattern = |e: &serde_json::Value, k: &str| match e.get(k) {
-            None => Ok(None),
-            Some(v) => Pattern::new(v.as_str().ok_or_else(|| format!("Not a string: {v}"))?).map(Some),
-        };
-        let block = json.get("block").ok_or("No key block")?.as_array().ok_or("Not a list")?;
-        let one = |e: &serde_json::Value| if e.is_object() { Ok([pattern(e, "namespace")?, pattern(e, "path")?]) } else { Err(format!("Not a map: {e}")) };
-        block.iter().map(one).collect::<Result<_, String>>().map(Filter)
-    }
-
-    fn fits(&self, which: usize, text: &str) -> bool {
-        self.0.iter().any(|e| e[which].as_ref().is_none_or(|p| p.find(text)))
-    }
-
-    /// Whether it takes away a file, by its path below `data/`.
-    fn takes(&self, path: &str) -> bool {
-        path.split_once('/').is_some_and(|(ns, rest)| self.fits(0, ns) && self.fits(1, rest))
-    }
 }
 
 /// The files of the selected packs that count (`FallbackResourceManager`).
@@ -87,9 +59,9 @@ pub(in crate::game::sim) fn counting(found: &[Pack], selected: &[String]) -> Cou
         if let Some(f) = &pack.filter {
             out.files.retain(|path, _| !f.takes(path));
             out.merges.retain(|(_, path, _)| !f.takes(path));
-            if vanilla_below && f.fits(0, "minecraft") {
-                out.gone.extend(data.names().filter(|n| f.fits(1, &format!("{n}.json"))));
-                out.gone_templates.extend(templates.names().filter(|n| f.fits(1, &format!("structure/{n}.nbt"))));
+            if vanilla_below && f.has_namespace("minecraft") {
+                out.gone.extend(data.names().filter(|n| f.has_path(&format!("{n}.json"))));
+                out.gone_templates.extend(templates.names().filter(|n| f.has_path(&format!("structure/{n}.nbt"))));
             }
         }
         if matches!(pack.src, Src::BuiltIn) {
@@ -269,60 +241,43 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
                 None
             };
             let Some((bytes, src)) = meta else { continue };
-            let Ok(json) = crate::data::packjson::read_first(&bytes) else {
-                log::warn!("data pack {name}: pack.mcmeta is not valid JSON");
-                continue;
+            let id = format!("file/{name}");
+            let json = match crate::data::packjson::read_first(&bytes) {
+                Ok(json) => json,
+                Err(e) => {
+                    log::warn!("Failed to read pack {id} metadata: {e}");
+                    continue;
+                }
             };
             let Some(pack) = json.get("pack") else {
-                log::warn!("data pack {name}: pack.mcmeta has no \"pack\" section");
+                log::warn!("Missing metadata in pack {id}");
                 continue;
             };
-            let description = pack.get("description").map(json_text).unwrap_or_else(Text::empty);
-            let overlays = overlays(&json);
-            let filter = json.get("filter").and_then(|f| Filter::read(f).map_err(|e| log::error!("Couldn't load filter metadata of data pack {name}: {e}")).ok());
-            let features = requested_features(&json);
-            found.push(Pack { id: format!("file/{name}"), title: Text::plain(name), description, built_in: false, features, feature_pack: false, src, overlays, filter });
+            // (Which versions the pack itself is for does not matter, only what is said must be right.)
+            let read = || {
+                let description = json_to_tag(pack.get("description").ok_or("No key description")?);
+                if let Some(e) = component_format::text(&description).err {
+                    return Err(e);
+                }
+                Ok((Text(description), packmeta::overlays(&json)?, packmeta::features(&json)?))
+            };
+            let (description, overlays, features) = match read() {
+                Ok(read) => read,
+                Err(e) => {
+                    log::warn!("Failed to read pack {id} metadata: {e}");
+                    continue;
+                }
+            };
+            let filter = Filter::read(&json).unwrap_or_else(|e| {
+                log::error!("Failed to get filter section from pack {id}: {e}");
+                None
+            });
+            found.push(Pack { id, title: Text::plain(name), description, built_in: false, features, feature_pack: false, src, overlays, filter });
         }
     }
     found.sort_by(|a, b| a.id.cmp(&b.id));
     packs.extend(found);
     packs
-}
-
-/// pack.mcmeta `features.enabled`: the experiments the pack needs. A flag vanilla does not
-/// know is left out with a warning, like vanilla's `FeatureFlagRegistry.fromNames`.
-fn requested_features(json: &serde_json::Value) -> Features {
-    let mut f = Features::VANILLA;
-    for id in json.pointer("/features/enabled").and_then(|v| v.as_array()).into_iter().flatten().filter_map(|v| v.as_str()) {
-        match Flag::by_id(id) {
-            Some(flag) => f = f.with(flag),
-            None if id == "minecraft:vanilla" || id == "vanilla" => {}
-            None => log::warn!("Unknown feature flag: {id}"),
-        }
-    }
-    f
-}
-
-/// Overlay directories whose format range covers this version.
-fn overlays(json: &serde_json::Value) -> Vec<String> {
-    let Some(list) = json.pointer("/overlays/entries").and_then(|v| v.as_array()) else { return Vec::new() };
-    let major = |v: &serde_json::Value| v.as_i64().or_else(|| v.as_array().and_then(|a| a.first()?.as_i64()));
-    list.iter()
-        .filter(|e| {
-            let (lo, hi) = if let (Some(lo), Some(hi)) = (e.get("min_format").and_then(major), e.get("max_format").and_then(major)) {
-                (lo, hi)
-            } else {
-                match e.get("formats") {
-                    Some(f) if f.is_i64() => (f.as_i64().unwrap_or(0), f.as_i64().unwrap_or(0)),
-                    Some(serde_json::Value::Array(a)) if a.len() == 2 => (a[0].as_i64().unwrap_or(0), a[1].as_i64().unwrap_or(0)),
-                    Some(o) if o.is_object() => (o.get("min_inclusive").and_then(|v| v.as_i64()).unwrap_or(0), o.get("max_inclusive").and_then(|v| v.as_i64()).unwrap_or(0)),
-                    _ => (i64::MAX, i64::MIN),
-                }
-            };
-            (lo..=hi).contains(&DATA_FORMAT)
-        })
-        .filter_map(|e| e.get("directory")?.as_str().map(str::to_string))
-        .collect()
 }
 
 /// A JSON text component as a Text.

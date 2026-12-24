@@ -230,7 +230,7 @@ impl Sim {
             } else if let Some(s) = s {
                 p.inv.set(i, s);
             } else if !p.inv.slots[i].is_empty() {
-                p.inv.slots[i] = ItemStack::EMPTY;
+                p.inv.set(i, ItemStack::EMPTY);
                 p.forget_worn(i);
             }
         }
