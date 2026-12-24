@@ -94,7 +94,7 @@ pub(super) struct Mobs {
     piston: HashMap<i32, [f64; 3]>,
     piston_tick: u64,
     /// Entity region files (opened on first use).
-    store: Option<mob::store::Store>,
+    pub(super) store: Option<mob::store::Store>,
     /// Chunks whose saved entities are being read or are in the world.
     chunks: FxHashMap<(i32, i32), Saved>,
     /// Where the players of this level were when idle mobs were last asked whether they stay.

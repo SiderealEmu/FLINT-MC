@@ -1290,6 +1290,7 @@ pub fn write_file(path: &Path, c: &Compound) -> std::io::Result<()> {
     gz.write_all(&raw)?;
     let bytes = gz.finish()?;
     let tmp = path.with_extension("dat_tmp");
+    crate::backup::gate::pass();
     std::fs::write(&tmp, &bytes)?;
     if path.exists() {
         let _ = std::fs::rename(path, path.with_extension("dat_old"));
