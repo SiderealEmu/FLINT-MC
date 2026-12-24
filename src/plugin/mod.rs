@@ -19,6 +19,7 @@
 
 pub mod arts;
 mod biome_looks;
+pub mod buildings;
 mod compiled;
 mod fit;
 mod ground;
@@ -1167,6 +1168,17 @@ pub trait Host {
     }
     /// Keep a box of the world as `plugin`'s template `name`.
     fn save_template(&mut self, plugin: &str, name: &str, from: BlockPos, to: BlockPos, entities: bool) -> Result<(), String> {
+        Err("there is no land here".into())
+    }
+    /// A box of the world, with what lives in it.
+    fn copy_building(&mut self, from: BlockPos, to: BlockPos, entities: bool) -> Result<Building, String> {
+        Err("there is no land here".into())
+    }
+    fn place_building(&mut self, at: BlockPos, what: &Building, how: AreaPlacing) -> Result<u32, String> {
+        Err("there is no land here".into())
+    }
+    /// Keep a building as `plugin`'s template `name`.
+    fn save_building(&mut self, plugin: &str, name: &str, what: &Building) -> Result<(), String> {
         Err("there is no land here".into())
     }
     fn remove_template(&mut self, plugin: &str, name: &str) -> Result<bool, String> {

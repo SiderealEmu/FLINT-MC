@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.93.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.94.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -605,7 +605,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
   state), `block_boxes` (the boxes it is made of: what one bumps into, or what one aims at),
   `break_block_as` (see [below](#breaking-blocks-for-a-player)), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
-  `read_blocks` and `set_blocks` (see [below](#many-blocks-at-once)), `read_chunk`,
+  `read_blocks` and `set_blocks` (see [below](#many-blocks-at-once)); files of WorldEdit, Litematica and
+  others: `read_building`, `write_building` (see [below](#buildings-from-other-programs)); `read_chunk`,
   `changed_chunks`, `saved_chunks` (see [whole chunks](#whole-chunks)).
 - **Tags:** `has_tag(TagKind::Block, &block, "minecraft:logs")` and `tag_members`, for
   blocks, items, entity types, fluids, biomes and damage types, with what the server's data
@@ -987,7 +988,8 @@ template::show(&player, "market:stall", at, TemplatePlacing::default())?; // onl
 - A template of a plugin's own is called `<plugin>:<name>`, is at most 48 blocks a side, stays
   with the world, and is there for structure blocks and `/place template` too.
   `template::remove(name)` throws it away. `template::ids` and `template::size` are about all of
-  them.
+  them. Files of other programs become templates as [buildings](#buildings-from-other-programs), larger
+  ones too.
 - `pos.place_feature("minecraft:cherry")` lets a tree, a flower patch or a lump of ore grow at a
   block, `pos.place_structure("minecraft:igloo")` builds a whole structure in its chunk, and
   `pos.bone_meal()` helps what grows there.
@@ -4187,9 +4189,54 @@ wall.place_as(at, AreaPlacing::turned(TemplateTurn::Right))?;
 - The chunks have to be loaded ([how](#chunks-that-stay-loaded)). A tick has 50 thousandths of a
   second for everything, so change some 50,000 to 100,000 blocks in one and go on in the next
   (`schedule`); a million at once is a jolt everybody feels. Mobs, items
-  and frames are not blocks: a [template](#templates-trees-and-structures) can have them.
+  and frames are not blocks: a [building](#buildings-from-other-programs) can have them.
 
 The example [`mason`](examples/mason/src/lib.rs) is a small world editor made of this.
+
+### Buildings from other programs
+
+A `Building` is an area with what lives in it: mobs, item frames, armor stands. It comes out of the
+files that other programs write, and goes into them:
+
+```rust
+let file = std::fs::read(flint_plugin::data_dir().join("castle.schem")).map_err(|e| e.to_string())?;
+let castle = Building::read(&file)?;                     // Flint sees by itself which kind it is
+castle.place(corner)?;                                   // up to 1,048,576 blocks at a time
+for (at, part) in castle.parts(corner, how) {            // or in parts, a few each tick
+    part.place_as(at, how)?;
+}
+let house = Building::copy(corner, other_corner)?;       // out of the world
+let file = house.write(BuildingFormat::Bedrock)?;        // for a structure block on Bedrock
+```
+
+| File | Whose | Read | Write |
+|---|---|---|---|
+| `.schem` | WorldEdit, FastAsyncWorldEdit (Sponge schematics 1 to 3) | yes | `Schematic` |
+| `.litematic` | Litematica; all its regions become one | yes | `Litematic` |
+| `.nbt` | Java's structure blocks and data packs | yes | `Structure` |
+| `.mcstructure` | Bedrock's structure blocks | yes | `Bedrock` |
+| `.schematic` | MCEdit and WorldEdit before 1.13 | yes | no |
+
+- **Old files:** blocks, items, signs and mobs become what they are called today, numbered blocks
+  included. Where a file does not say how fences, walls, panes and stairs join (before 1.13, and on
+  Bedrock), Flint works it out from what stands beside them.
+- Blocks the server does not have (those of mods) are left out, and `unknown` counts them by name.
+  A plugin's own blocks keep their names (`gems:ruby_block`) in every format.
+- `offset` is where the lowest corner was from whoever copied it, as WorldEdit keeps it: paste at
+  the player's feet plus `offset`, and it lies as it did.
+- `parts` cuts it along the lines between chunks. The parts that come last hold who lives there, once
+  the walls are up. Use the same `how` for all of them.
+- **Large files:** the server waits while one is read or written. A million blocks took 10 to 20 ms
+  as `.schem` and `.litematic`, but half a second to a second as `.nbt` and `.mcstructure`. For
+  such files, `read_building` and `write_building` work in a [job](#work-on-other-cores) as well,
+  away from the game. 16,777,216 blocks are the most.
+- `Building::of_template` turns a [template](#templates-trees-and-structures) into one, and
+  `save("castle")` keeps one as the template `<plugin>:castle`, for structure blocks and saplings.
+- Where players may give files, trust none of them: a file can hold chests full of diamonds,
+  command blocks and any mob. Look through `area.palette` and `entities` first.
+
+`/mason load castle.schem` in [`mason`](examples/mason/src/lib.rs) reads one from its folder to paste it,
+`/mason save castle.litematic` writes what was copied.
 
 ### Whole chunks
 
@@ -4652,7 +4699,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end, and
   islands in the sky that the game puts grass, trees and ores on.
 - [`mason`](examples/mason/src/lib.rs) is a small world editor: mark a box with an axe, then `/mason set`,
-  `replace`, `walls`, `copy`, `paste right` and `undo`.
+  `replace`, `walls`, `copy`, `paste right` and `undo`; `load` and `save` for the files of WorldEdit,
+  Litematica and structure blocks of both editions.
 - [`survey`](examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
   chunks if you like, on other cores while the game goes on.
 - [`outlook`](examples/outlook/src/lib.rs) shows land from far away, before anyone was there: to a mod in

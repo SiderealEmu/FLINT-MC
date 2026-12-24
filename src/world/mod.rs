@@ -8,6 +8,7 @@
 
 pub mod border;
 pub mod bricks;
+pub mod building;
 pub mod chunk;
 pub mod copy;
 pub mod datafix;

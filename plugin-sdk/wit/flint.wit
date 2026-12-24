@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.93.0;
+package flint:plugin@0.94.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3596,6 +3596,44 @@ interface types {
         data: list<tuple<u32, string>>,
     }
 
+    /// The files that buildings come in (`write-building`).
+    enum building-format {
+        /// `.nbt`: Java's structure blocks and data packs.
+        structure,
+        /// `.schem`: WorldEdit, FastAsyncWorldEdit and most sites with buildings to download.
+        schematic,
+        /// `.litematic`: Litematica.
+        litematic,
+        /// `.mcstructure`: Bedrock's structure blocks.
+        bedrock,
+    }
+
+    /// Something that lives in a building: a mob, an item frame, an armor stand.
+    record building-entity {
+        /// Where, from the lowest corner of the building.
+        x: f64,
+        y: f64,
+        z: f64,
+        /// What it is, as `/summon` and `/data` write it, its `id` with it:
+        /// `{id:"minecraft:cow",Age:-6000}`.
+        data: string,
+    }
+
+    /// Blocks, what is in them and what lives among them: what the files of other programs hold
+    /// (`read-building`, `write-building`), or a piece of the world (`copy-building`).
+    record building {
+        area: block-area,
+        entities: list<building-entity>,
+        /// Where the lowest corner was from whoever copied it, along x, y and z, if the file tells
+        /// (WorldEdit does). Zeros: it does not.
+        offset: tuple<s32, s32, s32>,
+        name: string,
+        author: string,
+        /// Blocks in the file that this server does not have, such as those of mods, and how many
+        /// of each. They are no blocks in `area`: what is there stays.
+        unknown: list<tuple<string, u32>>,
+    }
+
     /// How to put an area into the world (`set-blocks`).
     record area-placing {
         turn: template-turn,
@@ -3721,7 +3759,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4740,6 +4778,28 @@ interface server {
     /// what lives in it if `entities` is true. It stays with the world, and structure blocks and
     /// `/place template` know it too.
     save-template: func(name: string, %from: block-pos, to: block-pos, entities: bool) -> result<_, string>;
+    /// Read a building out of a file of another program: `.schem` (WorldEdit), `.litematic`
+    /// (Litematica), `.schematic` (MCEdit and WorldEdit before 1.13), `.nbt` (Java's structure
+    /// blocks) and `.mcstructure` (Bedrock's). The bytes of the file are enough: Flint sees which
+    /// it is. What older versions of the game wrote becomes what it is today, numbered blocks
+    /// included. At most 16,777,216 blocks. Works in jobs too (`start-job`), where a large one
+    /// holds nobody up.
+    read-building: func(file: list<u8>) -> result<building, string>;
+    /// The other way: a building as a file that the programs of `format` read. Works in jobs too.
+    write-building: func(what: building, format: building-format) -> result<list<u8>, string>;
+    /// A piece of the world, from one corner to the other, with what lives in it if `entities` is
+    /// true. At most 1,048,576 blocks. Fails when part of it is outside the world or not loaded.
+    copy-building: func(%from: block-pos, to: block-pos, entities: bool) -> result<building, string>;
+    /// Put a building into the world, and say how many blocks changed. `at` is where its corner
+    /// with the smallest x, y and z goes, turned or not. What lives in it comes too. At most
+    /// 1,048,576 blocks at a time, as with `set-blocks`: put a larger one down in parts.
+    place-building: func(at: block-pos, what: building, how: area-placing) -> result<u32, string>;
+    /// Keep a building as a template named `<plugin>:<name>`, as `save-template` does: for
+    /// structure blocks, `/place template`, saplings and `place-template`.
+    save-building: func(name: string, what: building) -> result<_, string>;
+    /// A template as a building: the game's, a pack's or a saved one (`templates`). Works in jobs
+    /// too.
+    template-building: func(id: string) -> result<building, string>;
     /// Throw away a template this plugin saved. False: there was none.
     remove-template: func(name: string) -> result<bool, string>;
     /// Let something of the land grow or lie at a block, as `/place feature` does:

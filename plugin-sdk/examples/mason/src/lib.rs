@@ -7,6 +7,10 @@
 //! - `/mason set <block>`, `/mason walls <block>`, `/mason replace <block> <new>`
 //! - `/mason copy`, then `/mason paste [right|left|around] [noair]`: it comes to lie before you
 //!   as it did when you copied it.
+//! - `/mason load <file>` takes a building from a file as if it had been copied, `/mason save <file>`
+//!   puts what was copied into one, `/mason files` lists them. They are in the `buildings` folder of
+//!   the plugin's folder: `.schem` (WorldEdit), `.litematic` (Litematica), `.nbt` (Java's structure
+//!   blocks), `.mcstructure` (Bedrock's) and, to load, `.schematic` (from before 1.13).
 //! - `/mason undo` and `/mason redo`, twenty steps back.
 //!
 //! Hundreds of thousands of blocks take their time even at once, so a box is worked on in pieces,
@@ -33,7 +37,7 @@ type Step = Vec<(BlockPos, BlockArea)>;
 /// What to do with a piece of the world.
 enum Change {
     /// Have this in it.
-    Put(BlockArea, AreaPlacing),
+    Put(Building, AreaPlacing),
     Fill(String),
     /// The four sides of a box, given by its corners.
     Walls(String, BlockPos, BlockPos),
@@ -61,7 +65,7 @@ struct Work {
 struct Bench {
     corners: [Option<BlockPos>; 2],
     /// What was copied, and how far its lowest corner was from the feet.
-    copied: Option<(BlockArea, [i32; 3])>,
+    copied: Option<(Building, [i32; 3])>,
     undo: Vec<Step>,
     redo: Vec<Step>,
 }
@@ -230,9 +234,40 @@ impl Mason {
             }
             ["copy"] => {
                 let (lo, hi) = self.marked(p)?;
-                let (area, feet) = (BlockArea::read(lo, hi)?, p.location.block());
-                server::reply(&format!("{GREEN}{} copied", blocks(area.len() as u64)));
-                self.bench(p).copied = Some((area, [lo.x - feet.x, lo.y - feet.y, lo.z - feet.z]));
+                let (building, feet) = (Building::copy(lo, hi)?, p.location.block());
+                server::reply(&format!("{GREEN}{} copied", blocks(building.area.len() as u64)));
+                self.bench(p).copied = Some((building, [lo.x - feet.x, lo.y - feet.y, lo.z - feet.z]));
+            }
+            ["files"] => {
+                let mut names: Vec<String> = std::fs::read_dir(folder()).into_iter().flatten().filter_map(|f| f.ok()?.file_name().into_string().ok()).collect();
+                names.sort();
+                server::reply(&if names.is_empty() { "There are none yet".into() } else { format!("{GREEN}{}", names.join(", ")) });
+            }
+            ["load", name] => {
+                let file = std::fs::read(folder().join(plain(name)?)).map_err(|_| format!("There is no file {name}: /mason files"))?;
+                let building = Building::read(&file)?;
+                let [w, h, d] = building.area.size_turned(TemplateTurn::None);
+                let count = building.area.len() as u64;
+                if count > LARGEST {
+                    return Err(format!("{} are too many: at most {}", blocks(count), blocks(LARGEST)));
+                }
+                server::reply(&format!("{GREEN}{w} x {h} x {d} with {} living in it: /mason paste", building.entities.len()));
+                if !building.unknown.is_empty() {
+                    let unknown: Vec<String> = building.unknown.iter().take(5).map(|(name, n)| format!("{name} {n}")).collect();
+                    server::reply(&format!("{RED}Unknown blocks left out: {GRAY}{}", unknown.join(", ")));
+                }
+                // A file that does not say where it was copied from comes to lie before one's feet.
+                let from = building.offset.into();
+                self.bench(p).copied = Some((building, if from == [0, 0, 0] { [1, 0, 1] } else { from }));
+            }
+            ["save", name] => {
+                let format = BuildingFormat::of_file(plain(name)?).ok_or("The name ends in .schem, .litematic, .nbt or .mcstructure")?;
+                let Some((building, from)) = &self.bench(p).copied else { return Err("Copy something first".into()) };
+                let building = Building { offset: (*from).into(), author: p.name.clone(), ..building.clone() };
+                let file = building.write(format)?;
+                let kept = std::fs::create_dir_all(folder()).and_then(|_| std::fs::write(folder().join(name), &file));
+                kept.map_err(|e| format!("It could not be written: {e}"))?;
+                server::reply(&format!("{GREEN}{name}: {} bytes", file.len()));
             }
             ["paste", ref how @ ..] => {
                 let (mut turn, mut air) = (TemplateTurn::None, true);
@@ -245,7 +280,8 @@ impl Mason {
                         other => return Err(format!("{other}? right, left, around or noair")),
                     }
                 }
-                let Some((mut area, [x, y, z])) = self.bench(p).copied.clone() else { return Err("Copy something first".into()) };
+                let Some((mut building, [x, y, z])) = self.bench(p).copied.clone() else { return Err("Copy something first".into()) };
+                let area = &mut building.area;
                 if !air {
                     // No name: what is there stays.
                     area.palette.iter_mut().filter(|b| b.as_str() == "minecraft:air").for_each(|b| b.clear());
@@ -259,31 +295,45 @@ impl Mason {
                     TemplateTurn::Left => (z, 1 - x - w),
                 };
                 let lo = p.location.block().offset(x, y, z);
-                let [w, h, d] = area.size_turned(turn);
-                let hi = lo.offset(w as i32 - 1, h as i32 - 1, d as i32 - 1);
-                self.start(p, Way::New, [(lo, hi, Change::Put(area, AreaPlacing::turned(turn)))]);
+                let how = AreaPlacing::turned(turn);
+                let parts = building.parts(lo, how).into_iter().map(|(at, part)| (at, far_corner(at, part.area.size_turned(turn)), Change::Put(part, how)));
+                self.start(p, Way::New, parts);
             }
             [way @ ("undo" | "redo")] => {
                 let bench = self.bench(p);
                 let (way, steps) = if way == "undo" { (Way::Undo, &mut bench.undo) } else { (Way::Redo, &mut bench.redo) };
                 let step = steps.pop().ok_or("There is nothing left to do again")?;
-                let back = step.into_iter().rev().map(|(at, area)| {
-                    let far = at.offset(area.width as i32 - 1, area.height as i32 - 1, area.depth as i32 - 1);
-                    (at, far, Change::Put(area, AreaPlacing::default()))
-                });
+                let back = step
+                    .into_iter()
+                    .rev()
+                    .map(|(at, area)| (at, far_corner(at, area.size_turned(TemplateTurn::None)), Change::Put(area.into(), AreaPlacing::default())));
                 self.start(p, way, back);
             }
-            _ => return Err("/mason wand, 1, 2, size, set, walls, replace, copy, paste, undo or redo".into()),
+            _ => return Err("/mason wand, 1, 2, size, set, walls, replace, copy, paste, load, save, files, undo or redo".into()),
         }
         Ok(())
     }
+}
+
+fn far_corner(at: BlockPos, [w, h, d]: [u32; 3]) -> BlockPos {
+    at.offset(w as i32 - 1, h as i32 - 1, d as i32 - 1)
+}
+
+/// Where the files with buildings are.
+fn folder() -> std::path::PathBuf {
+    flint_plugin::data_dir().join("buildings")
+}
+
+/// The name of a file in that folder, not of one somewhere else.
+fn plain(name: &str) -> Result<&str, String> {
+    if name.contains(['/', '\\']) || name.starts_with('.') { Err(format!("{name} is no name of a file")) } else { Ok(name) }
 }
 
 /// Change one piece: how it was, and how many blocks changed.
 fn one(lo: BlockPos, hi: BlockPos, change: Change) -> Result<(BlockArea, u32), String> {
     let before = BlockArea::read(lo, hi)?;
     let (area, how) = match change {
-        Change::Put(area, how) => (area, how),
+        Change::Put(building, how) => return Ok((before, building.place_as(lo, how)?)),
         Change::Fill(block) => {
             let mut area = BlockArea::new(before.width, before.height, before.depth);
             area.fill(&block);

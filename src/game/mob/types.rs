@@ -154,6 +154,11 @@ pub fn by_name(name: &str) -> Option<u16> {
     m.get(name.strip_prefix("minecraft:").unwrap_or(name)).copied()
 }
 
+/// The first type that is shown as this actor on Bedrock ("minecraft:zombie").
+pub fn by_bedrock(identifier: &str) -> Option<&'static MobType> {
+    TYPES.iter().find(|t| t.bedrock == identifier && !identifier.is_empty())
+}
+
 /// Members of one of vanilla's entity type tags ("undead", "skeletons"...) as the data packs
 /// have them now, by id; empty if unknown.
 pub fn tag(name: &str) -> &'static [u16] {

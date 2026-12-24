@@ -67,7 +67,7 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, Ban, BedBlock, BlockArea, BlockClick, BlockSounds,
-    Blow, Border, BorderMove, CameraShot, Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer,
+    Blow, Border, BorderMove, Building, BuildingEntity, BuildingFormat, CameraShot, Click, CreativeTab, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer,
     EnchantOutcome, EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace,
     HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, Leftover,
     LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark, MarkPlace, MenuKeeping, MessagePart, NameTag, Named,
@@ -78,6 +78,7 @@ pub use bindings::flint::plugin::types::{
 };
 
 mod area;
+mod building;
 mod command;
 mod land;
 pub mod tcp;
@@ -178,7 +179,7 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, Border, CameraShot, Click, CustomEnchantment, DamageOutcome,
+        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, Border, Building, BuildingFormat, CameraShot, Click, CustomEnchantment, DamageOutcome,
         DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome,
         FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition, LootLine, MachineOutcome, Made,
         MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, PlainMove,

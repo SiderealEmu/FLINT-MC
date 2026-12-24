@@ -59,6 +59,8 @@ var pickCases = []pickCase{
 	{what: "a boat", mob: "boat"},
 	{what: "a cauldron of water", block: `cauldron ["cauldron_liquid"="water","fill_level"=6]`, java: "water_cauldron[level=3]"},
 	{what: "a cauldron of lava", block: `cauldron ["cauldron_liquid"="lava","fill_level"=6]`, java: "lava_cauldron"},
+	{what: "a head", block: "dragon_head"},
+	{what: "a bed", block: `bed ["head_piece_bit"=true]`, java: "red_bed[part=head]"},
 	{what: "the head of a piston", block: "piston_arm_collision", java: "piston_head"},
 	{what: "the head of a sticky piston", block: "sticky_piston_arm_collision", java: "piston_head[type=sticky]"},
 }
