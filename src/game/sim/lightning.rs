@@ -14,7 +14,6 @@ use super::update::*;
 use super::*;
 use crate::data::blocks::registry;
 use crate::game::mob::lightning::{self as lt};
-use crate::game::mob::types_gen::id as ty;
 use crate::game::mob::view::Region;
 use crate::game::mob::{Mob, MobType, motion};
 use crate::game::physics::Aabb;
@@ -192,7 +191,7 @@ impl Sim {
     fn struck_in(&self, area: &Aabb, me: i32) -> Vec<Struck> {
         let struck = |id: i32| match (self.players.get(&id), self.mobs.list.get(&id)) {
             (Some(p), _) => (!p.dead && p.gamemode != 3).then_some(Struck::Player(id)),
-            (_, Some(o)) => (id != me && o.ty != ty::LIGHTNING_BOLT).then_some(Struck::Mob(id)),
+            (_, Some(_)) => (id != me).then_some(Struck::Mob(id)),
             _ => Some(Struck::Simple(id)),
         };
         self.ents_near(area, true).into_iter().filter_map(struck).collect()

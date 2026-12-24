@@ -246,7 +246,7 @@ impl Functions {
                     }
                 } else if let Some((dir, name)) = crate::game::predicate::PACK_DIRS.iter().find_map(|d| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json")).map(|n| (*d, n))) {
                     let key = format!("{dir}/{ns}:{name}");
-                    match serde_json::from_slice(&bytes) {
+                    match crate::data::packjson::read(&bytes) {
                         Ok(v) => {
                             pack_entries.insert(key.clone(), v);
                         }
@@ -254,17 +254,17 @@ impl Functions {
                     }
                     entry_packs.insert(key, id.clone());
                 } else if let Some((dir, name)) = loot::PACK_DIRS.iter().find_map(|d| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json")).map(|n| (*d, n))) {
-                    let v = serde_json::from_slice(&bytes).map_err(|e| errors.push(format!("minecraft:{dir} {ns}:{name} (data pack {id}): {e}"))).ok();
+                    let v = crate::data::packjson::read(&bytes).map_err(|e| errors.push(format!("minecraft:{dir} {ns}:{name} (data pack {id}): {e}"))).ok();
                     loot_files.insert(format!("{dir}/{ns}:{name}"), (id.clone(), v));
                 } else if let Some(name) = rest.strip_prefix("advancement/").and_then(|r| r.strip_suffix(".json")) {
-                    match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    match crate::data::packjson::read(&bytes) {
                         Ok(v) => {
                             adv_files.insert(format!("{ns}:{name}"), (id.clone(), v));
                         }
                         Err(e) => errors.push(format!("minecraft:advancement {ns}:{name} (data pack {id}): {e}")),
                     }
                 } else if let Some(name) = rest.strip_prefix("recipe/").and_then(|r| r.strip_suffix(".json")) {
-                    match serde_json::from_slice::<serde_json::Value>(&bytes) {
+                    match crate::data::packjson::read(&bytes) {
                         Ok(v) => {
                             recipe_files.insert(format!("{ns}:{name}"), (id.clone(), v));
                         }
@@ -273,12 +273,12 @@ impl Functions {
                 } else if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
                     structures.insert(format!("{ns}:{name}"), bytes);
                 } else if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
-                    match serde_json::from_slice(&bytes) {
+                    match crate::data::packjson::read(&bytes) {
                         Ok(v) => tag_files.entry(format!("{ns}:{name}")).or_default().push(v),
                         Err(e) => log::error!("Couldn't read function tag {ns}:{name} from data pack {id}: {e}"),
                     }
                 } else if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(|r| r.strip_suffix(".json")).and_then(packtags::split) {
-                    match serde_json::from_slice(&bytes) {
+                    match crate::data::packjson::read(&bytes) {
                         Ok(v) => tag_lists.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
                         Err(e) => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {id}: {e}"),
                     }
@@ -504,22 +504,37 @@ fn valid_id(id: &str) -> bool {
         && path.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-./".contains(c))
 }
 
+/// `BufferedReader.readLine`: a line ends with "\n", "\r" or both.
+fn lines(text: &str) -> Vec<&str> {
+    let mut list: Vec<&str> = text.split('\n').flat_map(|l| l.strip_suffix('\r').unwrap_or(l).split('\r')).collect();
+    // (Nothing after the last line's end is no line.)
+    if list.last().is_some_and(|l| l.is_empty()) {
+        list.pop();
+    }
+    list
+}
+
+/// `String.trim`: what is not above a space goes, and nothing else (a no-break space stays).
+fn trim(line: &str) -> &str {
+    line.trim_matches(|c| c <= ' ')
+}
+
 /// Vanilla `CommandFunction.fromLines`.
 fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<Function, String> {
-    let lines: Vec<&str> = text.lines().collect();
+    let lines = lines(text);
     let mut entries = Vec::new();
     let mut params: Vec<String> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
         let number = i + 1;
-        let mut line = lines[i].trim().to_string();
+        let mut line = trim(lines[i]).to_string();
         while line.ends_with('\\') {
             i += 1;
             if i == lines.len() {
                 return Err("Line continuation at end of file".into());
             }
             line.pop();
-            line.push_str(lines[i].trim());
+            line.push_str(trim(lines[i]));
         }
         i += 1;
         if line.len() > 2_000_000 {
@@ -1161,6 +1176,12 @@ mod tests {
         assert!(parse_function("t:b", "/say hi", tree, &ctx).err().unwrap().contains("preceding forwards slash"));
         assert!(parse_function("t:c", "notacommand", tree, &ctx).err().unwrap().contains("line 1"));
         assert!(parse_function("t:d", "say hi", tree, &ctx).unwrap().plain.is_some());
+        // Lines may end as they did on old Macs.
+        assert_eq!(parse_function("t:e", "say hi\rsay \\\r\n\t ho\r\nseed\r", tree, &ctx).unwrap().entries.len(), 3);
+        assert_eq!(lines("a\n\rb\r\n\r"), ["a", "", "b", ""]);
+        // What Java does not trim is part of the command.
+        assert!(parse_function("t:f", "seed\u{a0}", tree, &ctx).is_err());
+        assert!(parse_function("t:g", "\u{feff}seed", tree, &ctx).is_err());
     }
 
     /// A world with these functions and the objective `s`.

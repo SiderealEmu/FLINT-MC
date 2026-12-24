@@ -99,7 +99,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
             let Some(rest) = rest.strip_suffix(".json") else { continue };
             if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(packtags::split) {
                 let ours = start_files::REGISTRIES.contains(&reg);
-                match serde_json::from_slice(&bytes) {
+                match crate::data::packjson::read(&bytes) {
                     Ok(v) => if ours { &mut tags } else { &mut own_tags }.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
                     Err(e) if ours => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {id}: {e}"),
                     Err(_) => {} // (Told when all of them are read again.)
@@ -116,7 +116,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
             if !after_vanilla && vanilla.contains(&key) {
                 continue;
             }
-            match serde_json::from_slice::<Value>(&bytes) {
+            match crate::data::packjson::read(&bytes) {
                 Ok(v) => {
                     // A whole file takes the place of what was made of the one before.
                     patches.remove(&key);
@@ -131,7 +131,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
                 errors.entry("worldgen").or_default().push(format!("{path} (data pack {id}): only files that are read at the start can be merged into"));
                 continue;
             };
-            let patch = match serde_json::from_slice::<Value>(bytes) {
+            let patch = match crate::data::packjson::read(bytes) {
                 Ok(v) => v,
                 Err(e) => {
                     errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}"));

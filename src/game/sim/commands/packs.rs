@@ -185,7 +185,7 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
                 None
             };
             let Some((bytes, src)) = meta else { continue };
-            let Ok(json) = serde_json::from_slice::<serde_json::Value>(&bytes) else {
+            let Ok(json) = crate::data::packjson::read_first(&bytes) else {
                 log::warn!("data pack {name}: pack.mcmeta is not valid JSON");
                 continue;
             };
