@@ -75,7 +75,7 @@ pub const REGISTRIES: [&str; 54] = [
 ];
 
 /// The packs' files, by path. A tag's file is what the packs' files for it merge into;
-/// None: that tag could not be loaded.
+/// None: that tag could not be loaded, or a pack takes vanilla's file away.
 pub type Files = BTreeMap<String, Option<Arc<Value>>>;
 
 struct Start {
@@ -153,7 +153,12 @@ fn hash(files: &Files) -> u64 {
     h.max(1)
 }
 
-/// A pack's file (Some(None): a tag the packs broke).
+/// Whether a pack takes away this file of vanilla's.
+pub fn gone(path: &str) -> bool {
+    get(path).is_some_and(|f| f.is_none())
+}
+
+/// A pack's file (Some(None): a tag the packs broke, or a file they take away).
 pub fn get(path: &str) -> Option<Option<&'static Arc<Value>>> {
     START.get()?.files.get(path).map(Option::as_ref)
 }

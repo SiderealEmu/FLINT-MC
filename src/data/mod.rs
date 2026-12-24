@@ -13,6 +13,7 @@ pub mod sounds;
 pub mod start_files;
 pub mod entity_tags;
 pub mod packjson;
+pub mod pattern;
 pub mod reloaded;
 pub mod entry_check;
 pub mod frozen;
@@ -95,7 +96,7 @@ fn bedrocks_water() -> bool {
 
 /// A registry's packet with the data packs' entries, and with Bedrock's water in the biomes they
 /// leave alone if that is wanted. None: vanilla's packet will do.
-fn with_pack_entries(reg: &str, vanilla: Vec<&str>, water: bool) -> Option<Vec<u8>> {
+fn with_pack_entries(reg: &str, mut vanilla: Vec<&str>, water: bool) -> Option<Vec<u8>> {
     use crate::net::buf::Put;
     use std::borrow::Cow;
     let mut own: std::collections::BTreeMap<String, Cow<serde_json::Value>> = start_files::entries(reg).map(|(id, v)| (start_files::full(id), Cow::Borrowed(&**v))).collect();
@@ -108,7 +109,9 @@ fn with_pack_entries(reg: &str, vanilla: Vec<&str>, water: bool) -> Option<Vec<u
             }
         }
     }
-    if own.is_empty() {
+    let before = vanilla.len();
+    vanilla.retain(|name| !start_files::gone(&format!("{reg}/{}", name.strip_prefix("minecraft:").unwrap_or(name))));
+    if own.is_empty() && vanilla.len() == before {
         return None;
     }
     let mut names: Vec<String> = vanilla.into_iter().map(start_files::full).collect();

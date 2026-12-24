@@ -54,8 +54,8 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
     if old && packs::safe_mode() && !plugin_packs::get().is_empty() {
         log::warn!("Safe mode leaves out what plugins add to the world too: new land will not have it");
     }
-    let Gathered { files, patches, structures, tags } = gather(&found, &selected)?;
-    crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures, false);
+    let Gathered { files, patches, structures, gone_templates, tags } = gather(&found, &selected)?;
+    crate::world::worldgen::structure::template::set_sources(world.join("generated"), structures, false, gone_templates);
     start_files::install(files, patches);
     start_files::install_tags(tags);
     // (A plugin may have asked for a tag before its packs were there.)
@@ -70,6 +70,8 @@ struct Gathered {
     patches: BTreeMap<String, Vec<Value>>,
     /// The structure templates.
     structures: std::collections::HashMap<String, Vec<u8>>,
+    /// Vanilla's templates that a pack takes away.
+    gone_templates: std::collections::HashSet<&'static str>,
     /// The tags of the game's own registries (`start_files::install_tags`).
     tags: Files,
 }
@@ -86,86 +88,91 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     let mut structures = std::collections::HashMap::new();
     let (mut tags, mut own_tags): (TagFiles, TagFiles) = Default::default();
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    let mut after_vanilla = false;
-    for (at, id) in selected.iter().enumerate() {
-        after_vanilla |= id == "vanilla";
-        let Some(pack) = found.iter().find(|p| &p.id == id) else { continue };
-        for (path, bytes) in pack.data_files() {
-            let Some((ns, rest)) = path.split_once('/') else { continue };
-            if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
-                structures.insert(format!("{ns}:{name}"), bytes);
-                continue;
-            }
-            let Some(rest) = rest.strip_suffix(".json") else { continue };
-            if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(packtags::split) {
-                let ours = start_files::REGISTRIES.contains(&reg);
+    let packs::Counting { files: counting, merges, gone, gone_templates } = packs::counting(found, selected);
+    // Each whole file's pack, by its place.
+    let mut from: BTreeMap<String, usize> = BTreeMap::new();
+    for (path, stack) in counting {
+        let Some((ns, rest)) = path.split_once('/') else { continue };
+        if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(|r| r.strip_suffix(".json")).and_then(packtags::split) {
+            let ours = start_files::REGISTRIES.contains(&reg);
+            for (at, bytes) in stack {
                 match crate::data::packjson::read(&bytes) {
                     Ok(v) => if ours { &mut tags } else { &mut own_tags }.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
-                    Err(e) if ours => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {id}: {e}"),
+                    Err(e) if ours => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {}: {e}", selected[at]),
                     Err(_) => {} // (Told when all of them are read again.)
                 }
-                continue;
             }
-            let Some((reg, name)) = registry_of(rest) else { continue };
-            if crate::command::reader::valid_id(&format!("{ns}:{name}")).is_none() {
-                log::error!("Invalid path in data pack {id}: {path}, ignoring");
-                continue;
-            }
-            let key = format!("{reg}/{}", start_files::key(ns, name));
-            // A pack below the vanilla one only adds what vanilla does not have.
-            if !after_vanilla && vanilla.contains(&key) {
-                continue;
-            }
-            match crate::data::packjson::read(&bytes) {
-                Ok(v) => {
-                    // A whole file takes the place of what was made of the one before.
-                    patches.remove(&key);
-                    files.insert(key, Some(Arc::new(v)));
-                }
-                Err(e) => errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}")),
-            }
+            continue;
         }
-        for (path, bytes) in pack.merges() {
-            let at = path.split_once('/').and_then(|(ns, rest)| Some((ns, registry_of(rest.strip_suffix(".json")?)?)));
-            let Some((ns, (reg, name))) = at else {
-                errors.entry("worldgen").or_default().push(format!("{path} (data pack {id}): only files that are read at the start can be merged into"));
-                continue;
-            };
-            let patch = match crate::data::packjson::read(bytes) {
-                Ok(v) => v,
-                Err(e) => {
-                    errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}"));
-                    continue;
-                }
-            };
-            let key = format!("{reg}/{}", start_files::key(ns, name));
-            let have = match files.get(&key) {
-                Some(v) => v.as_deref().cloned(),
-                None => vanilla.get(&key).and_then(|b| serde_json::from_slice(&b).ok()),
-            };
-            match have {
-                Some(mut v) => {
-                    plugin_packs::merge(&mut v, &patch);
-                    files.insert(key, Some(Arc::new(v)));
-                }
-                // Vanilla's dimensions stand in the world's settings, not in a file.
-                None if reg == "dimension" => patches.entry(key).or_default().push(patch),
-                None => errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): there is no such file to merge into")),
+        let Some((at, bytes)) = stack.into_iter().next() else { continue };
+        if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
+            structures.insert(format!("{ns}:{name}"), bytes);
+            continue;
+        }
+        let Some((reg, name)) = rest.strip_suffix(".json").and_then(registry_of) else { continue };
+        let id = &selected[at];
+        if crate::command::reader::valid_id(&format!("{ns}:{name}")).is_none() {
+            log::error!("Invalid path in data pack {id}: {path}, ignoring");
+            continue;
+        }
+        let key = format!("{reg}/{}", start_files::key(ns, name));
+        match crate::data::packjson::read(&bytes) {
+            Ok(v) => {
+                from.insert(key.clone(), at);
+                files.insert(key, Some(Arc::new(v)));
             }
+            Err(e) => errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}")),
+        }
+    }
+    for (at, path, bytes) in merges {
+        let id = &selected[at];
+        let place = path.split_once('/').and_then(|(ns, rest)| Some((ns, registry_of(rest.strip_suffix(".json")?)?)));
+        let Some((ns, (reg, name))) = place else {
+            errors.entry("worldgen").or_default().push(format!("{path} (data pack {id}): only files that are read at the start can be merged into"));
+            continue;
+        };
+        let patch = match crate::data::packjson::read(bytes) {
+            Ok(v) => v,
+            Err(e) => {
+                errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}"));
+                continue;
+            }
+        };
+        let key = format!("{reg}/{}", start_files::key(ns, name));
+        // A whole file takes the place of what was made of the one before.
+        if from.get(&key).is_some_and(|whole| *whole > at) {
+            continue;
+        }
+        let have = match files.get(&key) {
+            Some(v) => v.as_deref().cloned(),
+            None if gone.contains(key.as_str()) => None,
+            None => vanilla.get(&key).and_then(|b| serde_json::from_slice(&b).ok()),
+        };
+        match have {
+            Some(mut v) => {
+                plugin_packs::merge(&mut v, &patch);
+                files.insert(key, Some(Arc::new(v)));
+            }
+            // Vanilla's dimensions stand in the world's settings, not in a file.
+            None if reg == "dimension" => patches.entry(key).or_default().push(patch),
+            None => errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): there is no such file to merge into")),
         }
     }
     if !errors.is_empty() {
         return Err(report(&errors));
     }
+    for path in gone.iter().filter(|p| registry_of(p).is_some()) {
+        files.entry(path.to_string()).or_insert(None);
+    }
     // A tag's members are the registry's entries: vanilla's files and the ones above.
     let vanilla_at = selected.iter().position(|s| s == "vanilla");
     let exists = |reg: &str, id: &str| {
         let key = format!("{reg}/{}", id.strip_prefix("minecraft:").unwrap_or(id));
-        Some(files.contains_key(&key) || vanilla.contains(&key))
+        Some(files.get(&key).map_or_else(|| vanilla.contains(&key), |f| f.is_some()))
     };
-    let merged = packtags::merge_checked(tags, vanilla_at, &exists, true);
+    let merged = packtags::merge_checked(tags, vanilla_at, &gone, &|reg| start_files::REGISTRIES.contains(&reg), &exists, true);
     files.extend(merged);
-    Ok(Gathered { files, patches, structures, tags: packtags::merge_unasked(own_tags, vanilla_at).into_iter().collect() })
+    Ok(Gathered { files, patches, structures, gone_templates, tags: packtags::merge_unasked(own_tags, vanilla_at, &gone).into_iter().collect() })
 }
 
 /// A file's registry and its name in it, from its path below the namespace without `.json`.
@@ -353,6 +360,37 @@ mod tests {
         let music: Value = serde_json::from_slice(&files["sounds/music_definitions.json"]).unwrap();
         assert_eq!(music["fl.soot"]["event_name"], "music.game.basalt_deltas");
         assert!(music.get("fl.glow").is_none() && glow.get("minecraft:biome_music").is_none(), "plains say nothing of theirs");
+    }
+
+    /// What a pack takes away of vanilla's (`filter`) is not there when the world is made.
+    #[test]
+    fn packs_take_away_what_the_world_is_made_of() {
+        let Some(dir) = own_process("packs_take_away_what_the_world_is_made_of") else { return };
+        let biome = |path: &str| {
+            let mut v = changed(path, json!({}));
+            for step in v["features"].as_array_mut().unwrap() {
+                step.as_array_mut().unwrap().retain(|f| f != "minecraft:monster_room");
+            }
+            v
+        };
+        pack(&dir, &[("minecraft/worldgen/biome/plains.json", biome("worldgen/biome/plains")), ("minecraft/worldgen/structure_set/mineshafts.json", changed("worldgen/structure_set/mineshafts", json!({})))]);
+        let filter = json!({"block": [{"path": "worldgen/structure_set/(villages|mineshafts)"}, {"path": "painting_variant/(earth|wind)"}, {"path": "worldgen/placed_feature/monster_room\\.json"}]});
+        std::fs::write(dir.join("datapacks/p/pack.mcmeta"), json!({"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": filter}).to_string()).unwrap();
+        read(&dir, None).unwrap();
+        check().unwrap();
+        let paintings = data::java_registry("painting_variant");
+        assert!(!paintings.contains(&"earth") && !paintings.contains(&"wind") && paintings.contains(&"fire"));
+        let sets = crate::world::worldgen::structure::registry();
+        assert!(sets.set("villages").is_none() && sets.set("mineshafts").is_some() && sets.def("village_plains").is_some());
+        assert!(data::items::datapack_json("worldgen/placed_feature/monster_room").is_none() && data::items::datapack_json("worldgen/placed_feature/monster_room_deep").is_some());
+        assert!(!crate::game::predicate::registry_has("painting_variant", "earth"));
+        let options = GenOptions { level_type: "single_biome_surface".into(), ..normal() };
+        let w = World::open_with(&dir, 1, 256, &options).unwrap();
+        let t = std::time::Instant::now();
+        while !w.load_if_ready(ChunkPos { x: 3, z: -2 }) {
+            assert!(t.elapsed().as_secs() < 60, "no chunk");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     #[test]

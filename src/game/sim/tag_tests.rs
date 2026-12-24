@@ -270,6 +270,70 @@ fn the_vanilla_pack_can_be_switched_off() {
     assert_eq!(run(&mut s, "execute if biome 1 -60 1 #is_ocean"), "Test failed");
 }
 
+/// A pack's `filter` takes files away from the packs below it, vanilla's among them, but none of
+/// its own, and none from the packs above it.
+#[test]
+fn packs_take_away_files_of_those_below() {
+    let Some(_) = own_process(module_path!(), "packs_take_away_files_of_those_below") else { return };
+    let mut s = sim("pack-filters");
+    s.run_tick();
+    let recipe = |from: &str| format!(r#"{{"type": "crafting_shapeless", "ingredients": ["{from}"], "result": "stick"}}"#);
+    let (sand, clay) = (recipe("sand"), recipe("clay"));
+    let one_block = |b: &str| format!(r#"{{"values": ["{b}"]}}"#);
+    let (sponge, glass, ladder) = (one_block("sponge"), one_block("glass"), one_block("ladder"));
+    write_pack(&s, "low", &[("a/recipe/r.json", &sand), ("a/recipe/kept.json", &sand), ("a/function/f.mcfunction", "say low"), ("a/function/g.mcfunction", "say low"), ("a/tags/block/t.json", &sponge)]);
+    write_pack(&s, "top", &[("a/recipe/r.json", &clay), ("a/function/f.mcfunction", "say top"), ("a/tags/block/t.json", &glass), ("a/tags/block/logs.json", &ladder)]);
+    write_pack(&s, "over", &[("minecraft/recipe/stick.json", &sand), ("minecraft/tags/block/logs.json", &ladder)]);
+    // (A namespace of one entry goes with the path of any other.)
+    let filter = r#"{"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": {"block": [
+        {"namespace": "^minecraft$", "path": "^recipe/stick\\.json$"},
+        {"namespace": "^a$", "path": "^(recipe/r|function|tags/block/(t|logs|climbable)\\.|advancement/(?!story/root)|loot_table/chests/simple|structure/igloo/top)"}]}}"#;
+    std::fs::write(s.dir.join("datapacks/top/pack.mcmeta"), filter).unwrap();
+    let there = |s: &mut TestSim| {
+        s.run_tick();
+        let recipe = |id: &str| crate::game::recipe::recipes().by_name(id).is_some();
+        let template = |id: &str| crate::world::worldgen::structure::template::find(id).is_some();
+        let advancements = s.cmd.adv.tree.list.len();
+        let loot = ["simple_dungeon", "igloo_chest"].map(|t| run(s, &format!("loot spawn 0 -50 0 loot chests/{t}")).starts_with("Dropped"));
+        ([recipe("stick"), recipe("stick_from_bamboo_item"), recipe("a:r"), recipe("a:kept")], [template("igloo/top"), template("igloo/bottom")], loot, advancements)
+    };
+    run(&mut s, "forceload add 0 0");
+    run(&mut s, "datapack list");
+    for pack in ["top", "over"] {
+        run(&mut s, &format!("datapack disable \"file/{pack}\""));
+    }
+    run(&mut s, "datapack enable \"file/low\"");
+    let all = there(&mut s);
+    assert_eq!((all.0, all.1, all.2, all.3 > 1000), ([true; 4], [true; 2], [true; 2], true));
+    assert!(crate::game::mob::blocks::climbable(st("ladder", &[])));
+    assert_eq!(run(&mut s, "datapack enable \"file/top\""), "Enabling data pack [file/top (world)]");
+    assert_eq!(there(&mut s), ([false, true, true, true], [false, true], [false, true], 1));
+    assert!(!crate::game::mob::blocks::climbable(st("ladder", &[])));
+    let block = |s: &mut TestSim, b: &str, tag: &str| {
+        run(s, &format!("setblock 1 -60 1 {b}"));
+        let said = run(s, &format!("execute if block 1 -60 1 #{tag}"));
+        ["Test passed", "Test failed"].iter().position(|t| said.starts_with(t))
+    };
+    assert_eq!((block(&mut s, "sponge", "a:t"), block(&mut s, "glass", "a:t")), (Some(1), Some(0)));
+    assert_eq!(block(&mut s, "oak_log", "logs"), None, "there is no such tag");
+    assert_eq!(s.cmd.fns.fns.get("a:f").map(|_| ()), Some(()));
+    assert!(!s.cmd.fns.fns.contains_key("a:g"));
+    // What a pack above brings is there.
+    run(&mut s, "datapack enable \"file/over\"");
+    assert_eq!(there(&mut s).0, [true; 4]);
+    assert_eq!((block(&mut s, "oak_log", "logs"), block(&mut s, "ladder", "logs")), (Some(1), Some(0)));
+    // Below the others the filter takes nothing but vanilla's.
+    run(&mut s, "datapack disable \"file/top\"");
+    assert_eq!(there(&mut s), all);
+    run(&mut s, "datapack enable \"file/top\" before \"file/low\"");
+    assert_eq!((block(&mut s, "sponge", "a:t"), block(&mut s, "glass", "a:t")), (Some(0), Some(0)));
+    assert!(s.cmd.fns.fns.contains_key("a:g"));
+    // A filter that cannot be read is none.
+    std::fs::write(s.dir.join("datapacks/top/pack.mcmeta"), filter.replace("(?!story", "(?story")).unwrap();
+    run(&mut s, "reload");
+    assert_eq!(there(&mut s), all);
+}
+
 /// A pack that breaks a tag which vanilla's own files or items need is refused, as a whole.
 #[test]
 fn tags_the_game_needs_cannot_be_lost() {

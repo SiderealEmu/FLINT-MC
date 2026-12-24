@@ -128,7 +128,7 @@ pub fn registry_has(dir: &str, id: &str) -> bool {
         return true;
     }
     let path = format!("{dir}/{}", full.strip_prefix("minecraft:").unwrap_or(&full));
-    crate::data::start_files::get(&path).is_some_and(|f| f.is_some()) || crate::vanilla::datapack().contains(&path)
+    crate::data::start_files::get(&path).is_some_and(|f| f.is_some()) || crate::vanilla::datapack().contains(&path) && !crate::data::items::hidden(&path)
 }
 
 fn full(id: &str) -> String {

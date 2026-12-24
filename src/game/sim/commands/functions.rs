@@ -236,66 +236,68 @@ impl Functions {
         let mut loot_files: BTreeMap<String, (String, Option<serde_json::Value>)> = BTreeMap::new();
         let mut entry_packs: BTreeMap<String, String> = BTreeMap::new();
         let mut tag_lists: BTreeMap<(String, String), Vec<(usize, serde_json::Value)>> = BTreeMap::new();
-        // "ns:name" -> (pack, JSON); a later pack's file replaces an earlier one's.
+        // "ns:name" -> (pack, JSON).
         let mut recipe_files: BTreeMap<String, (String, serde_json::Value)> = BTreeMap::new();
-        for (at, id) in selected.iter().enumerate() {
-            let Some(pack) = found.iter().find(|p| &p.id == id) else { continue };
-            for (path, bytes) in pack.data_files() {
-                let Some((ns, rest)) = path.split_once('/') else { continue };
-                if let Some(name) = rest.strip_prefix("function/").and_then(|r| r.strip_suffix(".mcfunction")) {
-                    let fid = format!("{ns}:{name}");
-                    if valid_id(&fid) {
-                        sources.insert(fid, String::from_utf8_lossy(&bytes).into_owned());
-                    } else {
-                        log::error!("Invalid function name {fid} in data pack {id}");
-                    }
-                } else if let Some((dir, name)) = crate::game::predicate::PACK_DIRS.iter().find_map(|d| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json")).map(|n| (*d, n))) {
-                    let key = format!("{dir}/{ns}:{name}");
-                    match crate::data::packjson::read(&bytes) {
-                        Ok(v) => {
-                            pack_entries.insert(key.clone(), v);
-                        }
-                        Err(e) => errors.push(format!("minecraft:{dir} {ns}:{name} (data pack {id}): {e}")),
-                    }
-                    entry_packs.insert(key, id.clone());
-                } else if let Some((dir, name)) = loot::PACK_DIRS.iter().find_map(|d| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json")).map(|n| (*d, n))) {
-                    let v = crate::data::packjson::read(&bytes).map_err(|e| errors.push(format!("minecraft:{dir} {ns}:{name} (data pack {id}): {e}"))).ok();
-                    loot_files.insert(format!("{dir}/{ns}:{name}"), (id.clone(), v));
-                } else if let Some(name) = rest.strip_prefix("advancement/").and_then(|r| r.strip_suffix(".json")) {
-                    match crate::data::packjson::read(&bytes) {
-                        Ok(v) => {
-                            adv_files.insert(format!("{ns}:{name}"), (id.clone(), v));
-                        }
-                        Err(e) => errors.push(format!("minecraft:advancement {ns}:{name} (data pack {id}): {e}")),
-                    }
-                } else if let Some(name) = rest.strip_prefix("recipe/").and_then(|r| r.strip_suffix(".json")) {
-                    match crate::data::packjson::read(&bytes) {
-                        Ok(v) => {
-                            recipe_files.insert(format!("{ns}:{name}"), (id.clone(), v));
-                        }
-                        Err(e) => errors.push(format!("minecraft:recipe {ns}:{name} (data pack {id}): {e}")),
-                    }
-                } else if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
-                    structures.insert(format!("{ns}:{name}"), bytes);
-                } else if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
+        let packs::Counting { files, gone, gone_templates, .. } = packs::counting(found, selected);
+        for (path, stack) in files {
+            let Some((ns, rest)) = path.split_once('/') else { continue };
+            if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
+                for (at, bytes) in stack {
                     match crate::data::packjson::read(&bytes) {
                         Ok(v) => tag_files.entry(format!("{ns}:{name}")).or_default().push(v),
-                        Err(e) => log::error!("Couldn't read function tag {ns}:{name} from data pack {id}: {e}"),
-                    }
-                } else if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(|r| r.strip_suffix(".json")).and_then(packtags::split) {
-                    match crate::data::packjson::read(&bytes) {
-                        Ok(v) => tag_lists.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
-                        Err(e) => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {id}: {e}"),
+                        Err(e) => log::error!("Couldn't read function tag {ns}:{name} from data pack {}: {e}", selected[at]),
                     }
                 }
+                continue;
+            }
+            if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(|r| r.strip_suffix(".json")).and_then(packtags::split) {
+                for (at, bytes) in stack {
+                    match crate::data::packjson::read(&bytes) {
+                        Ok(v) => tag_lists.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
+                        Err(e) => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {}: {e}", selected[at]),
+                    }
+                }
+                continue;
+            }
+            let Some((at, bytes)) = stack.into_iter().next() else { continue };
+            let id = &selected[at];
+            let json = |dir: &str, name: &str, errors: &mut Vec<String>| crate::data::packjson::read(&bytes).map_err(|e| errors.push(format!("minecraft:{dir} {ns}:{name} (data pack {id}): {e}"))).ok();
+            let named = |d: &str| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json"));
+            if let Some(name) = rest.strip_prefix("function/").and_then(|r| r.strip_suffix(".mcfunction")) {
+                let fid = format!("{ns}:{name}");
+                if valid_id(&fid) {
+                    sources.insert(fid, String::from_utf8_lossy(&bytes).into_owned());
+                } else {
+                    log::error!("Invalid function name {fid} in data pack {id}");
+                }
+            } else if let Some((dir, name)) = crate::game::predicate::PACK_DIRS.iter().find_map(|d| Some((*d, named(d)?))) {
+                let key = format!("{dir}/{ns}:{name}");
+                if let Some(v) = json(dir, name, &mut errors) {
+                    pack_entries.insert(key.clone(), v);
+                }
+                entry_packs.insert(key, id.clone());
+            } else if let Some((dir, name)) = loot::PACK_DIRS.iter().find_map(|d| Some((*d, named(d)?))) {
+                let v = json(dir, name, &mut errors);
+                loot_files.insert(format!("{dir}/{ns}:{name}"), (id.clone(), v));
+            } else if let Some(name) = named("advancement") {
+                if let Some(v) = json("advancement", name, &mut errors) {
+                    adv_files.insert(format!("{ns}:{name}"), (id.clone(), v));
+                }
+            } else if let Some(name) = named("recipe") {
+                if let Some(v) = json("recipe", name, &mut errors) {
+                    recipe_files.insert(format!("{ns}:{name}"), (id.clone(), v));
+                }
+            } else if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
+                structures.insert(format!("{ns}:{name}"), bytes);
             }
         }
 
         // Install the new entries (references between them must resolve), check every file,
         // and put the old ones back if anything fails. Tags come first: the rest names them.
         let vanilla_at = selected.iter().position(|s| s == "vanilla");
-        let mut tags = packtags::merge(tag_lists, vanilla_at);
+        let mut tags = packtags::merge(tag_lists, vanilla_at, &gone);
         packtags::settle(&mut tags, vanilla_at.is_some());
+        tags.extend(gone.iter().filter(|p| packtags::KINDS.iter().any(|kind| p.strip_prefix(kind).is_some_and(|p| p.starts_with('/')))).map(|p| (p.to_string(), None)));
         if vanilla_at.is_none() {
             tags.extend(packtags::KINDS.iter().map(|kind| (format!("-{kind}/"), None)));
         }
@@ -387,7 +389,7 @@ impl Functions {
         if self.settled {
             self.tell_unread();
         }
-        crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures, vanilla_at.is_none());
+        crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures, vanilla_at.is_none(), gone_templates);
         self.macros.clear();
         self.post_reload = true;
         self.generation += 1;

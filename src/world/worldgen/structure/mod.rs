@@ -745,7 +745,8 @@ impl<'a> Gc<'a> {
 
     /// `getFirstFreeHeight`.
     pub fn first_free_height(&self, x: i32, z: i32, hm: Hm) -> i32 {
-        self.g.first_free_height(x, z, hm == Hm::WorldSurfaceWg)
+        // (What there is yet is stone, water or lava, and any map but the ocean floor's counts all three.)
+        self.g.first_free_height(x, z, !matches!(hm, Hm::OceanFloorWg | Hm::OceanFloor))
     }
 
     /// `getFirstOccupiedHeight`.

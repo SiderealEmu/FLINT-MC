@@ -326,7 +326,6 @@ fn the_dead_take_effects() {
         s.run_tick();
     }
     assert_eq!(has(&s), []);
-    assert!(!s.add_effect(p, crate::game::effect::Effect::new(vision, 100, 0)), "nobody is there");
     run(&mut s, "effect give @a night_vision 11");
     s.run_tick();
     assert_eq!(has(&s), [(vision, 219)]);

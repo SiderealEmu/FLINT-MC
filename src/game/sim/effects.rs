@@ -13,13 +13,13 @@ impl Sim {
     }
 
     /// Add an effect, or merge it into the running one (vanilla `addEffect`). Returns
-    /// whether anything changed. (A body that is gone from the world is not found by what gives these.)
+    /// whether anything changed.
     pub(super) fn add_effect(&mut self, id: i32, new: Effect) -> bool {
         self.add_effect_from(id, new, None)
     }
 
-    /// `addEffect` with the entity that gives it. The dead take effects as well, for as long as
-    /// their body lasts or until they are reborn.
+    /// `addEffect` with the entity that gives it. The dead take effects as well, on
+    /// Bedrock for as long as their body lasts.
     pub(super) fn add_effect_from(&mut self, id: i32, new: Effect, source: Option<i32>) -> bool {
         if !self.plugin_effect(id, &new, source) {
             return false;
