@@ -833,7 +833,7 @@ impl Play<'_> {
         Ok(match pick {
             Pick::Slot(_) => false,
             Pick::Named(name) => !item.is_empty() && self.called(item) == *name,
-            Pick::Item(what) => commands::item_matches(&crate::command::args::item_filter(what).map_err(|e| told(&e.msg))?, item),
+            Pick::Item(what) => commands::item_matches(&crate::command::args::item_filter(what).map_err(|e| told(&e.msg()))?, item),
         })
     }
 
@@ -1028,9 +1028,9 @@ impl Play<'_> {
             Some(g) => vec![g.id],
             None => {
                 let mut r = Reader::new(who);
-                let sel = crate::command::selector::parse(&mut r, true).map_err(|e| told(&e.msg))?;
+                let sel = crate::command::selector::parse(&mut r, true).map_err(|e| told(&e.msg()))?;
                 let src = self.sim.player_source(me).ok_or("nobody looks")?;
-                self.sim.select(&sel, &src).map_err(|e| told(&e.msg))?
+                self.sim.select(&sel, &src).map_err(|e| told(&e.msg()))?
             }
         };
         let middle = |e: super::commands::select::Ent| [e.pos[0], e.pos[1] + e.height / 2.0, e.pos[2]];

@@ -86,7 +86,7 @@ impl Sim {
             let back = self.dim();
             self.enter(src.dim);
             if let Err(e) = self.cmd_of_plugin(&Args { st: &st }, &src) {
-                self.fail(&src, e.msg);
+                self.fail(&src, e.into_msg());
             }
             self.enter(back);
         }

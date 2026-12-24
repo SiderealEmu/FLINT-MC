@@ -201,6 +201,8 @@ pub(in crate::game::sim) struct Crit {
     /// Its number among all criteria (`Advancement::first` + `place`).
     pub number: u32,
     player: Option<Box<Cond>>,
+    /// Its condition asks for nothing but the player's own advancements.
+    by_progress: bool,
     f: Vec<(&'static str, F)>,
 }
 
@@ -367,7 +369,8 @@ fn parse_crit(place: usize, trigger: &str, asked: Option<&serde_json::Value>) ->
             None => {}
         }
     }
-    Ok(Crit { adv: 0, place, number: 0, player, f: exact(f) })
+    let by_progress = player.as_ref().is_some_and(|c| c.only_advancements());
+    Ok(Crit { adv: 0, place, number: 0, player, by_progress, f: exact(f) })
 }
 
 // ---------------------------------------------------------------- watching
@@ -384,6 +387,9 @@ pub(in crate::game::sim) struct Track {
     lava_start: Option<[f64; 3]>,
     /// `currentExplosionImpactPos`: the last blast that hit the player, until a fall starts.
     explosion: Option<Impact>,
+    /// How far the player's advancements were when the criteria of a trigger that comes over and
+    /// over (`tick`, `location`) were last asked (`Advancements::changes`).
+    pub asked: [Option<u64>; 2],
 }
 
 /// Where the player's file keeps the last blast that hit them, and where they entered the Nether.
@@ -439,12 +445,23 @@ impl Sim {
         if list.is_empty() || !self.cmd.adv.has_player(id) {
             return;
         }
+        // Packs that count what one has collected ask for finished advancements every tick, some of
+        // them thousands. The answers stay the same until the player's advancements change.
+        let again = [kind::TICK, kind::LOCATION].iter().position(|&k| k == t).is_some_and(|slot| {
+            let now = self.cmd.adv.changes(id);
+            self.cmd.adv.track(id).is_some_and(|track| std::mem::replace(&mut track.asked[slot], now) == now)
+        });
         let due: Vec<usize> = self.in_ent_level(id, |s| {
             let Some(pos) = s.players.get(&id).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) else { return Vec::new() };
             let ctx = LootCtx { this: Some(id), origin: Some(pos), ..Default::default() };
             let mut out = Vec::new();
             let mut check = |n: usize| {
                 let c = &list[n];
+                if again && c.by_progress {
+                    #[cfg(test)]
+                    assert!(!s.adv_listening(id, c) || !s.test_cond(c.player.as_ref().unwrap(), &ctx, 0), "a criterion came true and nobody asked");
+                    return;
+                }
                 if s.adv_listening(id, c) && test(s, &Ev { player: id, pos, crit: c }) && c.player.as_ref().is_none_or(|pc| s.test_cond(pc, &ctx, 0)) {
                     out.push(n);
                 }
@@ -1119,7 +1136,7 @@ impl Sim {
         }
         let Some(at) = self.players.get(&id).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) else { return };
         match cause {
-            Some(c) if self.ent(c).is_none() => self.adv_later.push(Later::Explosion { id, at, cause: c }),
+            Some(c) if !self.has_ent(c) => self.adv_later.push(Later::Explosion { id, at, cause: c }),
             _ => self.adv_explosion_hit(id, at, cause),
         }
     }

@@ -854,13 +854,13 @@ fn bound_check<T: PartialOrd + crate::command::reader::TrArg + Copy>(r: &mut Rea
     if let Some(lo) = lo {
         if v < lo {
             r.pos = start;
-            return Err(CmdError::tr(&format!("argument.{kind}.low"), vec![t(lo), t(v)]).at(r));
+            return Err(CmdError::tr(format!("argument.{kind}.low"), vec![t(lo), t(v)]).at(r));
         }
     }
     if let Some(hi) = hi {
         if v > hi {
             r.pos = start;
-            return Err(CmdError::tr(&format!("argument.{kind}.big"), vec![t(hi), t(v)]).at(r));
+            return Err(CmdError::tr(format!("argument.{kind}.big"), vec![t(hi), t(v)]).at(r));
         }
     }
     Ok(())
@@ -987,7 +987,7 @@ fn flat_coords(r: &mut Reader, center: bool, int: bool) -> CResult<Coords> {
     Ok(Coords::Flat([left, local(r, start)?]))
 }
 
-fn coords2(r: &mut Reader, center: bool, int: bool, incomplete_key: &str) -> CResult<[Coord; 2]> {
+fn coords2(r: &mut Reader, center: bool, int: bool, incomplete_key: &'static str) -> CResult<[Coord; 2]> {
     let start = r.pos;
     if !r.can_read() {
         return Err(CmdError::key(incomplete_key).at(r));
@@ -1351,7 +1351,7 @@ impl Grammar<'_> {
         snbt::parse_tag(self.r).map_err(|e| self.complain(start, e)).ok()
     }
 
-    fn checked(&mut self, name: &str, key: &str, read: codec::Read) -> Option<Tag> {
+    fn checked(&mut self, name: &str, key: &'static str, read: codec::Read) -> Option<Tag> {
         read.result().map_err(|m| self.complain(self.r.pos, CmdError::tr(key, vec![t(name), t(m)]))).ok()
     }
 }
@@ -1509,7 +1509,7 @@ mod tests {
     /// thousands of them).
     #[test]
     fn wrong_values_are_refused_in_vanillas_words() {
-        let said = |parser: Parser, s: &str| p(parser, s).unwrap_err().msg.to_plain();
+        let said = |parser: Parser, s: &str| p(parser, s).unwrap_err().msg().to_plain();
         for (given, want) in [
             ("max_stack_size=500", "Malformed 'minecraft:max_stack_size' component: 'Value must be within range [1;99]: 500'"),
             ("food={nutrition:-1}", "Malformed 'minecraft:food' component: 'No key saturation in MapLike[{nutrition:-1}]; Value must be non-negative: -1'"),
@@ -1522,7 +1522,7 @@ mod tests {
             assert_eq!(said(Parser::ItemStack, &format!("stone[{given}]")), want);
         }
         let Arg::Item(both) = p(Parser::ItemStack, "stone[max_damage=5,max_stack_size=5]").unwrap() else { panic!() };
-        assert_eq!(both.stack(1).unwrap_err().msg.to_plain(), "Malformed item: 'Item cannot be both damageable and stackable'");
+        assert_eq!(both.stack(1).unwrap_err().msg().to_plain(), "Malformed item: 'Item cannot be both damageable and stackable'");
         assert_eq!(said(Parser::Component, "{text:a,click_event:{action:open_url,url:'ftp://a.b'}}"), "Invalid chat component 'Unsupported protocol in URI: ftp://a.b: ftp://a.b'");
         assert_eq!(said(Parser::Component, "{text:a,click_event:{action:open_url,url:'https://a b/c'}}"), "Invalid chat component 'Illegal character in authority at index 9: https://a b/c'");
         assert_eq!(said(Parser::Style, "{color:nope}"), "Invalid style 'Invalid color name: nope'");

@@ -29,6 +29,13 @@ pub(in crate::game::sim) struct Ent {
     pub alive: bool,
 }
 
+/// Which entity, of what type and where.
+pub(super) struct Who {
+    pub id: i32,
+    pub ty: &'static str,
+    pub pos: [f64; 3],
+}
+
 impl Ent {
     fn of_mob(id: i32, m: &Mob) -> Ent {
         Ent {
@@ -113,6 +120,22 @@ impl Sim {
             return Some(Ent::of_mob(id, m));
         }
         self.light_ent(id).map(|e| Ent::of_light(id, e))
+    }
+
+    /// Whether `ent` finds something.
+    pub(in crate::game::sim) fn has_ent(&self, id: i32) -> bool {
+        self.players.contains_key(&id) || self.mobs.list.get(&id).is_some() || self.light_ent(id).is_some()
+    }
+
+    /// What predicates ask of `ent` first, which is quick to say.
+    pub(super) fn who(&self, id: i32) -> Option<Who> {
+        if let Some(p) = self.players.get(&id) {
+            return Some(Who { id, ty: "minecraft:player", pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z] });
+        }
+        if let Some(m) = self.mobs.list.get(&id) {
+            return Some(Who { id, ty: mob_type_id(m.ty), pos: m.pos });
+        }
+        self.light_ent(id).map(|e| Who { id, ty: e.type_id(), pos: e.pos })
     }
 
     /// `ent` for an entity in any level (selectors may name entities in other levels, and a
@@ -433,6 +456,11 @@ impl Sim {
     /// distance (and UUIDs) look in every level, as vanilla's do: the ids may then name
     /// entities in other levels (`ent_level`, `in_ent_level`).
     pub(in crate::game::sim) fn select(&mut self, sel: &Selector, src: &Source) -> CResult<Vec<i32>> {
+        self.select_with(sel, src, None)
+    }
+
+    /// `select`, but of those a search finds only the ones with this scoreboard tag, if one is given.
+    fn select_with(&mut self, sel: &Selector, src: &Source, tag: Option<&str>) -> CResult<Vec<i32>> {
         if sel.is_source()
             && let Some(id) = src.entity
             && self.seen(id).is_some()
@@ -452,11 +480,11 @@ impl Sim {
             Target::Selector(_) => sel.include_entities && !sel.current && !world_limited(sel),
         };
         if !every_level || self.open_levels().len() < 2 {
-            return self.select_here(sel, src);
+            return self.select_here_with(sel, src, tag);
         }
         // Each level's entities in turn, overworld first (vanilla `getAllLevels`).
         let back = self.dim();
-        let look = self.look_for(sel, src);
+        let look = Look { tag, ..self.look_for(sel, src) };
         let mut found: Vec<Hit> = Vec::new();
         for d in self.open_levels() {
             self.enter(d);
@@ -472,10 +500,14 @@ impl Sim {
     /// `select` in the active level only (players come from every dimension unless the
     /// selector is limited to the source's world).
     pub(in crate::game::sim) fn select_here(&self, sel: &Selector, src: &Source) -> CResult<Vec<i32>> {
+        self.select_here_with(sel, src, None)
+    }
+
+    fn select_here_with(&self, sel: &Selector, src: &Source, tag: Option<&str>) -> CResult<Vec<i32>> {
         if let Target::Name(name) = &sel.target {
             return Ok(self.player_by_name(name).filter(|&id| !self.out_of_reach(src, id)).into_iter().collect());
         }
-        let look = self.look_for(sel, src);
+        let look = Look { tag, ..self.look_for(sel, src) };
         if sel.current {
             let hit = |id: &i32| self.seen(*id).is_some_and(|e| (sel.include_entities || matches!(e, Seen::Player(_))) && self.matches(&look, e));
             return Ok(src.entity.filter(hit).into_iter().collect());
@@ -498,6 +530,8 @@ impl Sim {
         let pos = sel_pos(sel, src);
         let mut l = Look {
             sel,
+            tag: None,
+            predicates: Default::default(),
             pos,
             area: sel_aabb(sel, pos),
             limit: if sel.order == Order::Arbitrary { sel.max } else { usize::MAX },
@@ -523,12 +557,16 @@ impl Sim {
             l.only_type(ty);
         }
         for f in &sel.filters {
-            if let Filter::TypeTag(tag, inv) = f {
-                let tag = crate::data::entity_tags::get(tag);
-                if !inv {
-                    l.only(tag.types().into(), false);
+            match f {
+                Filter::TypeTag(tag, inv) => {
+                    let tag = crate::data::entity_tags::get(tag);
+                    if !inv {
+                        l.only(tag.types().into(), false);
+                    }
+                    l.tags.push(tag);
                 }
-                l.tags.push(tag);
+                Filter::Predicate(name, _) => l.predicates.push((name, crate::game::predicate::CONDITIONS.get(name))),
+                _ => {}
             }
         }
         l
@@ -562,7 +600,8 @@ impl Sim {
             return found.extend(players.into_iter().take(room).map(hit));
         }
         let list = &self.mobs.list;
-        let tag = look.sel.filters.iter().filter_map(|f| if let Filter::Tag(t, false) = f { Some(t.as_str()).filter(|t| !t.is_empty()) } else { None }).min_by_key(|t| list.tag_count(t));
+        let tagged = look.sel.filters.iter().filter_map(|f| if let Filter::Tag(t, false) = f { Some(t.as_str()).filter(|t| !t.is_empty()) } else { None });
+        let tag = tagged.chain(look.tag).min_by_key(|t| list.tag_count(t));
         if let Some(area) = &look.area {
             let near = self.seen_near(area, players, look.lights, &look.mobs, tag);
             let room = look.limit - found.len();
@@ -644,7 +683,7 @@ impl Sim {
         if sel.alive_only && !e.alive() {
             return false;
         }
-        if sel.only_type.as_ref().is_some_and(|ty| !e.is(ty)) {
+        if sel.only_type.as_ref().is_some_and(|ty| !e.is(ty)) || look.tag.is_some_and(|t| !e.has_tag(t)) {
             return false;
         }
         // (`seen_near` finds nothing else, but nobody searched for `@s`.)
@@ -726,7 +765,11 @@ impl Sim {
             Filter::Predicate(name, inv) => {
                 let ctx = super::predicate::LootCtx { this: Some(id), origin: Some(e.pos()), ..Default::default() };
                 // A predicate that does not exist fails, negated or not.
-                crate::game::predicate::CONDITIONS.get(name).is_some_and(|c| self.test_cond(&c, &ctx, 1) != *inv)
+                let test = |c: &Option<Arc<_>>| c.as_ref().is_some_and(|c| self.test_cond(c, &ctx, 1) != *inv);
+                match look.predicates.iter().find(|p| std::ptr::eq(p.0, name.as_str())) {
+                    Some((_, c)) => test(c),
+                    None => test(&crate::game::predicate::CONDITIONS.get(name)),
+                }
             }
             _ => true,
         }
@@ -774,6 +817,26 @@ impl Sim {
         Ok(list)
     }
 
+    /// `arg_entities`, but where a search finds them only those with this scoreboard tag: for what
+    /// does nothing to the others. (The one error may stand for the other, so only if nobody
+    /// hears of it.)
+    pub(super) fn arg_tagged(&mut self, a: &Args, name: &str, src: &Source, tag: &str) -> CResult<Vec<i32>> {
+        let sel = a.sel(name).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
+        // (Of a number of them, or the nearest, any may be without it.)
+        let all = matches!(sel.target, Target::Selector(_)) && !sel.current && sel.max >= i32::MAX as usize && !tag.is_empty();
+        let list = self.select_with(sel, src, Some(tag).filter(|_| all))?;
+        #[cfg(test)]
+        if all {
+            let mut long = self.select(sel, src)?;
+            long.retain(|&id| self.in_ent_level(id, |s| s.ent_tags(id).iter().any(|t| t == tag)));
+            assert_eq!(list, long, "only those with the tag {tag}");
+        }
+        if list.is_empty() {
+            return Err(CmdError::key("argument.entity.notfound.entity"));
+        }
+        Ok(list)
+    }
+
     /// `getOptionalEntities`: maybe none.
     pub(in crate::game::sim) fn arg_entities_opt(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Vec<i32>> {
         let sel = a.sel(name).ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?;
@@ -782,6 +845,12 @@ impl Sim {
 
     /// `getEntity`: exactly one.
     pub(in crate::game::sim) fn arg_entity(&mut self, a: &Args, name: &str, src: &Source) -> CResult<i32> {
+        if a.sel(name).is_some_and(|s| s.is_source())
+            && let Some(id) = src.entity
+            && self.has_ent(id)
+        {
+            return Ok(id);
+        }
         let list = self.arg_entities(a, name, src)?;
         if list.len() > 1 {
             return Err(CmdError::key("argument.entity.toomany"));
@@ -963,6 +1032,10 @@ enum Kinds {
 /// A selector as it is used by one source: whom to look at, and what to ask.
 struct Look<'a> {
     sel: &'a Selector,
+    /// Only those that have this scoreboard tag besides are wanted.
+    tag: Option<&'a str>,
+    /// The selector's predicates (not of `@s`).
+    predicates: SmallVec<[(&'a str, Option<Arc<crate::game::predicate::Cond>>); 1]>,
     pos: [f64; 3],
     /// Only what touches this box.
     area: Option<Aabb>,

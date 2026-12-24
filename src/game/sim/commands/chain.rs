@@ -598,7 +598,7 @@ impl Sim {
 
     fn chain_too_many(&mut self, original: &Source, modes: Modes) -> Option<Task> {
         let limit = self.cmd.chain.forks;
-        self.chain_error(original, Text::tr("command.forkLimit", vec![t(limit)]), modes.forked);
+        self.chain_error(original, CmdError::tr("command.forkLimit", vec![t(limit)]), modes.forked);
         None
     }
 
@@ -657,9 +657,11 @@ impl Sim {
                             }
                             Err(_) if modes.forked => {}
                             Err(e) => {
-                                self.trace_error(&e.msg);
+                                if self.cmd.trace.is_some() {
+                                    self.trace_error(&e.msg());
+                                }
                                 if !silent {
-                                    self.send_to(origin, Text::empty().append(e.msg).color("red"));
+                                    self.send_to(origin, Text::empty().append(e.into_msg()).color("red"));
                                 }
                                 return None;
                             }
@@ -736,7 +738,7 @@ impl Sim {
             Err(e) => {
                 self.tell_result(&src.told, false, 0);
                 if !forked {
-                    return self.chain_error(src, e.msg, false);
+                    return self.chain_error(src, e, false);
                 }
                 0
             }
@@ -762,7 +764,7 @@ impl Sim {
             _ => self.cmd_function(frame, &a, src, shared, alone, modes.returning),
         };
         if let Err(e) = done {
-            self.chain_error(src, e.msg, modes.forked);
+            self.chain_error(src, e, modes.forked);
             self.tell_result(&src.told, false, 0);
         }
     }
@@ -831,7 +833,7 @@ impl Sim {
         let functions = match self.function_arg(&Args { st }, "name") {
             Ok((_, list)) => list,
             Err(e) => {
-                self.chain_error(original, e.msg, modes.forked);
+                self.chain_error(original, e, modes.forked);
                 return None;
             }
         };
@@ -845,7 +847,7 @@ impl Sim {
                 Ok(body) => bodies.push(body),
                 // Those after it are left out.
                 Err(e) => {
-                    self.chain_error(original, Text::tr("commands.execute.function.instantiationFailure", vec![t(&f.id), e]), modes.forked);
+                    self.chain_error(original, CmdError::tr("commands.execute.function.instantiationFailure", vec![t(&f.id), e]), modes.forked);
                     break;
                 }
             }
@@ -884,7 +886,11 @@ impl Sim {
     }
 
     /// `ExecutionCommandSource.handleError`.
-    fn chain_error(&mut self, src: &Source, msg: Text, forked: bool) {
+    fn chain_error(&mut self, src: &Source, e: CmdError, forked: bool) {
+        if self.unheard(src) || forked && self.cmd.trace.is_none() {
+            return;
+        }
+        let msg = e.into_msg();
         self.trace_error(&msg);
         if !forked {
             self.fail(src, msg);

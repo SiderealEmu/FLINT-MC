@@ -289,8 +289,7 @@ impl Sim {
     fn suggested_modifiers(&mut self, a: &Args, src: &Source) -> Vec<String> {
         let Some(at) = a.str("attribute").and_then(super::attrcmd::attr_named) else { return Vec::new() };
         let targets = self.suggested_entities(a, "target", src);
-        let view = |s: &mut Sim, id: i32| s.attr_view(id, at).ok().flatten().map_or(Vec::new(), |v| v.mods);
-        targets.into_iter().flat_map(|id| self.in_ent_level(id, |s| view(s, id))).map(|m: attribute::Modifier| m.id).collect()
+        targets.into_iter().flat_map(|id| self.in_ent_level(id, |s| s.attr_modifiers(id, at).map(|m| m.0.to_string()).collect::<Vec<_>>())).collect()
     }
 }
 

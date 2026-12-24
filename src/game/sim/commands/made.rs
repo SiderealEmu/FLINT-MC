@@ -116,10 +116,10 @@ mod tests {
         // A hundred in a row: all are made in the first round, and again in the second, for
         // which there was no room yet.
         assert_eq!(round("row", 100), (100, 8));
-        assert_eq!(round("row", 100).1, 128);
-        assert_eq!(round("row", 100), (0, 128));
+        assert_eq!(round("row", 100).1, 256);
+        assert_eq!(round("row", 100), (0, 256));
         // Too many to be kept.
-        assert_eq!(round("many", 400), (400, 128));
-        assert_eq!(round("many", 400), (400, 128));
+        assert_eq!(round("many", 400), (400, 256));
+        assert_eq!(round("many", 400), (400, 256));
     }
 }

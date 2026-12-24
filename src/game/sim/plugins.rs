@@ -168,7 +168,7 @@ pub(super) fn snbt(c: Compound) -> String {
 }
 
 pub(super) fn parse_snbt(s: &str) -> Result<Compound, String> {
-    parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("bad data: {}", e.msg.to_plain()))
+    parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("bad data: {}", e.msg().to_plain()))
 }
 
 /// An item stack as plugins see it: the name, lore, enchantments and damage as fields,
@@ -1916,7 +1916,7 @@ impl Sim {
         let src = who.map_or_else(|| Some(self.server_source(origin)), |id| self.player_source(id));
         let Some(src) = src else { return true };
         if let Err(e) = self.use_plugin_command(&cmd, &src, &args, Vec::new()) {
-            self.fail(&src, e.msg);
+            self.fail(&src, e.into_msg());
         }
         true
     }
@@ -2856,7 +2856,7 @@ impl pl::Host for Sim {
         }
         let mut root = self.ent_nbt(id).ok_or("no such entity")?;
         commands::data::merge(&mut root, &patch);
-        self.data_put_root(&DataTarget::Entity(id), root).map_err(|e| e.msg.to_plain())
+        self.data_put_root(&DataTarget::Entity(id), root).map_err(|e| e.msg().to_plain())
     }
 
     fn set_entity_name(&mut self, id: i32, name: Option<&str>) {
@@ -3609,7 +3609,7 @@ impl pl::Host for Sim {
         let target = DataTarget::Block(self.plug_block(pos)?);
         let mut root = self.data_get_root(&target).map_err(|_| "that block has no data".to_string())?;
         commands::data::merge(&mut root, &patch);
-        self.data_put_root(&target, root).map_err(|e| e.msg.to_plain())
+        self.data_put_root(&target, root).map_err(|e| e.msg().to_plain())
     }
 
     fn get_data(&mut self, plugin: &str, on: pl::DataHolder, key: &str) -> Option<String> {

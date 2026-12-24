@@ -486,7 +486,7 @@ fn usage_of(tree: &Tree, n: u32, level: u8, optional: bool, deep: bool) -> Optio
 pub fn error_lines(e: &CmdError, line: &str) -> Vec<crate::text::Text> {
     use crate::text::Text;
     // Both lines go out through `sendFailure`, which colours them red.
-    let mut out = vec![e.msg.clone()];
+    let mut out = vec![e.msg()];
     if let Some(chars) = &e.input {
         let cursor = e.cursor.min(chars.len());
         let mut ctx = Text::empty().color("gray").suggest(&format!("/{line}"));
@@ -545,12 +545,12 @@ mod tests {
         assert_eq!(st[1].words[..], ["execute", "at", "targets"]);
         // Errors.
         let e = p("gamemode", 4).unwrap_err();
-        assert_eq!(e.msg, crate::text::Text::key("command.unknown.command"));
+        assert_eq!(e.msg(), crate::text::Text::key("command.unknown.command"));
         let e = p("nosuch", 4).unwrap_err();
-        assert_eq!(e.msg, crate::text::Text::key("command.unknown.command"));
+        assert_eq!(e.msg(), crate::text::Text::key("command.unknown.command"));
         assert_eq!(e.cursor, 0);
         let e = p("gamemode bogus", 4).unwrap_err();
-        assert_eq!(e.msg, crate::text::Text::tr("argument.gamemode.invalid", vec![crate::text::Text::plain("bogus")]));
+        assert_eq!(e.msg(), crate::text::Text::tr("argument.gamemode.invalid", vec![crate::text::Text::plain("bogus")]));
         assert_eq!(e.cursor, 14);
         // Permission: a level-0 player cannot see gamemode at all.
         assert!(p("gamemode creative", 0).is_err());

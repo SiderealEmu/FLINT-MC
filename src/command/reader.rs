@@ -1,25 +1,58 @@
 //! Brigadier's `StringReader` and `CommandSyntaxException`, with vanilla's messages.
 
 use crate::text::Text;
+use std::borrow::Cow;
 
 /// A command error: the message, and where in the input it happened (if known).
 #[derive(Clone, Debug, PartialEq)]
 pub struct CmdError {
-    pub msg: Text,
+    msg: Msg,
     /// (That of the reader.)
     pub input: Option<std::sync::Arc<[char]>>,
     pub cursor: usize,
 }
 
+/// What went wrong. Data packs try many things that come to nothing, and nobody hears of it: the
+/// text is only made for those who do.
+#[derive(Clone, Debug)]
+enum Msg {
+    Key(Cow<'static, str>),
+    Tr(Cow<'static, str>, Vec<Text>),
+    Text(Text),
+}
+
+impl Msg {
+    fn text(self) -> Text {
+        match self {
+            Msg::Key(key) => Text::key(&key),
+            Msg::Tr(key, args) => Text::tr(&key, args),
+            Msg::Text(t) => t,
+        }
+    }
+}
+
+impl PartialEq for Msg {
+    fn eq(&self, other: &Msg) -> bool {
+        self.clone().text() == other.clone().text()
+    }
+}
+
 impl CmdError {
     pub fn new(msg: Text) -> Self {
-        CmdError { msg, input: None, cursor: 0 }
+        CmdError { msg: Msg::Text(msg), input: None, cursor: 0 }
     }
-    pub fn key(key: &str) -> Self {
-        CmdError::new(Text::key(key))
+    pub fn key(key: impl Into<Cow<'static, str>>) -> Self {
+        CmdError { msg: Msg::Key(key.into()), input: None, cursor: 0 }
     }
-    pub fn tr(key: &str, args: Vec<Text>) -> Self {
-        CmdError::new(Text::tr(key, args))
+    pub fn tr(key: impl Into<Cow<'static, str>>, args: Vec<Text>) -> Self {
+        CmdError { msg: Msg::Tr(key.into(), args), input: None, cursor: 0 }
+    }
+    /// What went wrong, without where.
+    pub fn msg(&self) -> Text {
+        self.msg.clone().text()
+    }
+    pub fn into_msg(self) -> Text {
+        self.msg.text()
     }
     /// The same error, pointing at the reader's position.
     pub fn at(mut self, r: &Reader) -> Self {
@@ -34,7 +67,7 @@ impl CmdError {
     }
     /// `CommandSyntaxException.getMessage`: the message and the place in one line.
     pub fn message(&self) -> String {
-        let mut out = self.msg.to_plain();
+        let mut out = self.msg().to_plain();
         if let Some(chars) = &self.input {
             let cursor = self.cursor.min(chars.len());
             let before: String = chars[cursor.saturating_sub(10)..cursor].iter().collect();

@@ -691,6 +691,12 @@ impl Sim {
         }
     }
 
+    /// Whether nobody hears what a command with this source answers, and no `/debug function`
+    /// writes it down.
+    pub(super) fn unheard(&self, src: &Source) -> bool {
+        src.silent && self.cmd.trace.is_none()
+    }
+
     /// Vanilla `sendFailure`: the message in red.
     pub(super) fn fail(&mut self, src: &Source, msg: Text) {
         if !src.silent {

@@ -41,14 +41,14 @@ impl<'a> Grammar<'a> {
         }
     }
 
-    pub fn fail<T>(&mut self, key: &str) -> Option<T> {
+    pub fn fail<T>(&mut self, key: &'static str) -> Option<T> {
         if !self.quiet {
             self.complain(self.r.pos, CmdError::key(key));
         }
         None
     }
 
-    pub fn fail_with<T>(&mut self, key: &str, arg: String) -> Option<T> {
+    pub fn fail_with<T>(&mut self, key: &'static str, arg: String) -> Option<T> {
         self.complain(self.r.pos, CmdError::tr(key, vec![t(arg)]));
         None
     }

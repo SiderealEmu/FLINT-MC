@@ -504,7 +504,9 @@ mod tests {
     fn tags_lie_in_the_folders_of_registries() {
         assert_eq!(split("worldgen/biome/is_ocean"), Some(("worldgen/biome", "is_ocean")));
         assert_eq!(["block/mineable/axe", "damage_type/a", "potion/a", "item/a/b"].map(|p| split(p).map(|s| s.1)), [Some("mineable/axe"), Some("a"), Some("a"), Some("a/b")]);
-        assert_eq!(["blocks/a", "items/a", "entity_types/a", "functions/a", "block/", "worldgen/a"].map(split), [None; 6]);
+        assert_eq!(["blocks/a", "items/a", "entity_types/a", "functions/a", "worldgen/a"].map(split), [None; 5]);
+        // (A file called just `.json`.)
+        assert_eq!(split("block/"), Some(("block", "")));
     }
 
     /// Rebuilt from the vanilla tag files, every registry whose ids Flint knows gives the
