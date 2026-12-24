@@ -170,7 +170,7 @@ impl Conn {
 
     fn reveal_actor(&mut self, [x, y, z]: [i32; 3], state: u16, real: &crate::world::chunk::Chunk) {
         let data = real.block_entities.get(&crate::world::chunk::be_key(x, y, z));
-        let Some(a) = crate::world::encode::bedrock_block_actor(x, y, z, state, data) else { return };
+        let Some(a) = crate::world::encode::bedrock_actor_here(x, y, z, state, data) else { return };
         self.send(BLOCK_ACTOR_DATA, |b| {
             b.block_pos(x, y, z);
             crate::nbt::write_bedrock_network(&a, b);

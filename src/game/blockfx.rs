@@ -267,15 +267,6 @@ fn bedrock_no_item() -> Compound {
     c
 }
 
-/// Whether a Bedrock block actor of these features has to travel inside the chunk: the
-/// client cannot work it out from the block (a sign's text, a pot's sherds, what lies on a
-/// shelf, the book on a lectern).
-pub fn in_bedrock_chunk(actor: &Compound) -> bool {
-    // (A structure block's Detect button looks for the corner blocks among the client's own
-    // block actors, and both editors are filled from them.)
-    matches!(actor.str("id"), Some("StructureBlock" | "JigsawBlock" | "Sign" | "HangingSign" | "DecoratedPot" | "Shelf" | "Lectern" | "CopperGolemStatue" | "Jukebox"))
-}
-
 /// What a block needs from these features on Bedrock.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BedrockKind {
@@ -497,33 +488,6 @@ fn flower_pot_actor(state: u16, x: i32, y: i32, z: i32) -> Compound {
 #[inline]
 pub fn bedrock_update_twice(state: u16) -> bool {
     matches!(bedrock_kind(state), BedrockKind::Pot | BedrockKind::Potted)
-}
-
-/// Block actors of blocks that have no Java block entity, written into a Bedrock chunk:
-/// potted plants, beds and heads in the sections `sections` of chunk `c`.
-pub fn bedrock_chunk_actors(c: &crate::world::chunk::Chunk, pos: crate::world::ChunkPos, sections: std::ops::Range<usize>, out: &mut Vec<u8>) {
-    use crate::world::chunk::Blocks;
-    let has = |st: u16| matches!(bedrock_kind(st), BedrockKind::Potted | BedrockKind::Bed | BedrockKind::Skull);
-    for si in sections {
-        let Some(sec) = c.sections.get(si) else { break };
-        let any = match &sec.blocks {
-            Blocks::Single(st) => has(*st),
-            Blocks::Paletted { palette, .. } => palette.iter().any(|&st| has(st)),
-        };
-        if !any {
-            continue;
-        }
-        for i in 0..4096usize {
-            let st = sec.blocks.get(i);
-            if has(st) {
-                let (lx, ly, lz) = ((i & 15) as i32, (i >> 8) as i32, ((i >> 4) & 15) as i32);
-                let (x, y, z) = (pos.x * 16 + lx, crate::world::min_y() + si as i32 * 16 + ly, pos.z * 16 + lz);
-                if let Some(actor) = bedrock_block_actor(st, x, y, z, None) {
-                    crate::nbt::write_bedrock_network(&actor, out);
-                }
-            }
-        }
-    }
 }
 
 /// Text typed into Bedrock's sign editor (one string with line breaks) as Java's four

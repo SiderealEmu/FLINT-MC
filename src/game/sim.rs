@@ -1741,17 +1741,29 @@ impl Sim {
     }
 
     /// A player put a block down (`BlockItem.place`): the place sound of its sound group.
-    fn place_sound(&self, by: i32, p: [i32; 3], state: u16) {
+    fn place_sound(&self, by: i32, p: [i32; 3], state: u16, item: u16) {
         let at = pos_f(p);
         if let Some(s) = crate::data::sounds::block_sounds(state).filter(|s| !s.place.is_empty()) {
             let ev = Event::Sound { java: s.place, bedrock: "", pos: at, volume: (s.volume + 1.0) / 2.0, pitch: s.pitch * 0.8 };
             self.broadcast_near_except(Some(by), at, 16.0, ev);
         }
-        // One candle or pickle more is an item used on a block to Bedrock.
+        // Bedrock names the block the item carries, whichever way the new one looks, and what
+        // stands there where the item is a plain one (doors, signs, beds, and heads all the
+        // same). Candles, pickles and layers of snow are items used on a block to it.
         let r = registry();
-        let more = ["candles", "pickles"].iter().any(|k| r.prop(state, k).is_some_and(|n| n != "1"));
-        let name = if more { "item.use.on" } else { "place" };
-        self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name, extra: -1, state, entity: "" });
+        let (name, block) = match r.block_of(state).name {
+            "bamboo_sapling" => ("block.bamboo_sapling.place", None),
+            "snow" | "sea_pickle" => ("item.use.on", Some(item)),
+            n if n.ends_with("candle") => ("item.use.on", Some(item)),
+            n if n.ends_with("_head") || n.ends_with("_skull") => ("place", Some(0)),
+            _ => ("place", Some(item)),
+        };
+        let (extra, state) = match block.map(crate::bedrock::carried_block) {
+            None => (-1, 0),
+            Some(0) => (-1, state),
+            Some(id) => (id as i32, 0),
+        };
+        self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name, extra, state, entity: "" });
     }
 
     /// Apply something to a player's open screen with the storage behind it.
@@ -5185,13 +5197,13 @@ impl Sim {
             if snow {
                 self.powder_snow_sound(Some(id), at);
             } else {
-                self.place_sound(id, at, main.3);
+                self.place_sound(id, at, main.3, stack.id);
             }
             self.game_event_at(GameEvent::BlockPlace, at, GameCtx::by_block(Some(id), main.3));
             stack
         } else {
             let there = self.bs(at);
-            self.place_sound(id, at, there);
+            self.place_sound(id, at, there, stack.id);
             self.game_event_at(GameEvent::BlockPlace, at, GameCtx::by_block(Some(id), there));
             stack
         };

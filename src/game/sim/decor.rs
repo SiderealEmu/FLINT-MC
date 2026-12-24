@@ -147,8 +147,10 @@ impl Sim {
         let yaw = ((mob::wrap_degrees(look - 180.0) + 22.5) / 45.0).floor() * 45.0;
         let m = self.stand_from_item(&stack, at, yaw, SpawnReason::SpawnItemUse);
         let at = m.pos;
+        let (stand, eye) = (m.id, m.eye());
         self.add_mob(m);
         self.stand_placed_sound(at);
+        self.broadcast(Event::ActorSound { id: stand, pos: eye, name: "spawn", entity: t.bedrock });
         self.game_event(GameEvent::EntityPlace, at, GameCtx::by(id));
         self.used_stat(id, slot);
         if let Some(p) = self.players.get_mut(&id) {

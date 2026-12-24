@@ -45,10 +45,10 @@ func init() {
 			Name: name, What: "every item that places a block is placed " + what + " (run with -only; BUILD=\"stairs|door\" picks some, PART=0/4 a quarter of them)",
 			Measure: true,
 			Spot:    [2]int{2100, 900},
-			Run:     func(e *Env) { buildAll(e, yaw, wall) },
+			Run:     func(e *Env) { buildAll(e, yaw, wall, name == "unbuild") },
 		}
 	}
-	scenarios = append(scenarios, way("build", "on the ground", 0, false), way("buildwall", "against a wall", 0, true), way("buildeast", "on the ground, looking east", -90, false))
+	scenarios = append(scenarios, way("build", "on the ground", 0, false), way("buildwall", "against a wall", 0, true), way("buildeast", "on the ground, looking east", -90, false), way("unbuild", "on the ground and broken again in creative mode", 0, false))
 }
 
 type creative struct {
@@ -57,7 +57,7 @@ type creative struct {
 	item        protocol.ItemStack
 }
 
-func buildAll(e *Env, yaw float32, wall bool) {
+func buildAll(e *Env, yaw float32, wall, unbuild bool) {
 	a := e.Join("Builder")
 	b := e.Join("Bystander")
 	sx, sz := int32(e.Scn.Spot[0]), int32(e.Scn.Spot[1])
@@ -167,6 +167,23 @@ func buildAll(e *Env, yaw float32, wall bool) {
 			a.Ticks(2)
 			has := a.inHand()
 			ma, mb := a.seq(), b.seq()
+			if unbuild {
+				if wall {
+					panic("not against a wall")
+				}
+				e.Phase("put down " + it.label)
+				a.useBlock(protocol.BlockPos{at[0], at[1] - 1, at[2]}, 1, [3]float32{0.5, 1, 0.5})
+				a.Ticks(3)
+				ma, mb := a.seq(), b.seq()
+				e.Phase(it.label)
+				a.QueueBlockAction(protocol.PlayerActionStartBreak, at, 1)
+				a.QueueBlockAction(protocol.PlayerActionPredictDestroyBlock, at, 1)
+				a.Ticks(5)
+				e.Check(it.label+", itself", true, "%s", a.saidOf(ma, 0, nil))
+				e.Check(it.label+", bystander", true, "%s", b.saidOf(mb, 0, nil))
+				e.Check(it.label+", blocks", true, "%s", b.madeOf(mb, at))
+				continue
+			}
 			e.Phase(it.label)
 			if wall {
 				a.useBlock(protocol.BlockPos{at[0], at[1] + 1, at[2] + 1}, 2, [3]float32{0.5, 0.75, 0})
@@ -181,6 +198,13 @@ func buildAll(e *Env, yaw float32, wall bool) {
 			e.Check(it.label+", itself", true, "%s", a.saidOf(ma, 0, nil))
 			e.Check(it.label+", bystander", true, "%s", b.saidOf(mb, 0, nil))
 			e.Check(it.label+", blocks", true, "%s", b.madeOf(mb, at))
+			if strings.Contains(it.name, "fence_gate") || strings.HasSuffix(it.name, "trapdoor") || strings.HasSuffix(it.name, "_door") {
+				// (Which way a gate opens shows which way it was put down.)
+				mb := b.seq()
+				a.useBlock(at, 2, [3]float32{0.5, 0.5, 0})
+				a.Ticks(4)
+				e.Check(it.label+", clicked", true, "%s", b.madeOf(mb, at))
+			}
 		}
 	}
 	e.Phase("clean up")
