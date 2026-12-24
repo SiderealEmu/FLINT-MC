@@ -61,7 +61,16 @@ what it sends.
   section that is built in goes back to vanilla's form, and is cut into cubes again a few
   seconds after the last change. New land is cut into cubes by the generator, once, before it
   is handed over: whoever needs a copy of it copies the small form. Ten players flying over
-  new land: 266 MB at the peak before, 244 MB now.
+  new land: 266 MB at the peak before, 244 MB now. All cubes of a chunk lie in one block of memory
+  that its copies share ([`src/world/bricks.rs`](../src/world/bricks.rs)): as some thirty blocks
+  of all sizes they left gaps between them.
+- **The edge of explored land stays packed until it is needed.** To go on with the land beside a
+  chunk, the generator has to know which of the 48 chunks around it exist, and how far they were
+  made. It used to open all of them, for every player at once. Now each stays the few kilobytes
+  it is in its file, and is only opened by a step that reads or builds in it. New land that waits
+  for its neighbours takes one, two or four bits for a block instead of sixteen while many
+  chunks wait ([`src/world/worldgen/layers.rs`](../src/world/worldgen/layers.rs)). Thirty players who
+  come back to thirty places of a world: 1,200 MB at the peak before, 700 MB now.
 - **A Bedrock skin is compressed once, for everybody.** Whoever joins is sent the skins of all
   players, and one from the character creator is some 350 KB with its model. Each connection
   used to write all of them down for itself and compress that: with 90 such players the server
@@ -148,6 +157,16 @@ what it sends.
   (44 bytes) of whoever does. The game does the same with a relative move (14 bytes), so it gets that,
   and the last bits of the place (1/8192 block, half a degree) once they have stood still for 1.5
   seconds. 50 players who run and jump: 17% fewer bytes besides chunks (`Owed` in `game/mob/track.rs`).
+- **A step back over a chunk border costs nothing.** Vanilla has a Java client drop a chunk as soon as
+  it is out of view, and sends it all again when the player steps back, as somebody does all day who
+  works around one place. The client has room for two more rows of chunks on each side than it is
+  sent. Flint lets it keep them (`src/java/conn/held.rs`): it draws none of them, hears of the blocks
+  that change in there like in every other chunk, and needs nothing when they come back into view.
+  20 players who go about within 24 blocks of one place for 90 seconds get 113 MB, with all they are
+  sent on joining; it was 172, and is 254 to 268 with vanilla. Light can reach a chunk at the edge
+  of what a client has from land it does not have. Vanilla sends such a chunk's light every time it
+  changes. A client draws a chunk once it has all those around it, so Flint sends the light once, at
+  that moment.
 - **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
   blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
   keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first
@@ -2276,6 +2295,9 @@ identity, so a login naming a player who is already on the console is taken as a
   or a crowd of every mob to which things happen
   ([`tools/parity/crowd.py`](../tools/parity/crowd.py)), and compares all it was told with what a
   second player is told who joins afterwards.
+  [`tools/parity/roam_watch.py`](../tools/parity/roam_watch.py) has a Java player go to and fro over
+  chunk borders while blocks and lamps change in and out of view, and works out with vanilla's own
+  light engine whether both end up with the same blocks and light.
 - **What is somebody told on arrival?** [`tools/parity/join_fuzz.py`](../tools/parity/join_fuzz.py)
   changes a player (effects, attributes, experience, recipes ...), and once they left the world
   (rules, difficulty, border, scores, teams, boss bars, the clock ...), at random on both servers,
