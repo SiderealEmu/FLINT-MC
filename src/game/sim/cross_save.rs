@@ -96,6 +96,7 @@ fn trade_files(a: &std::path::Path, b: &std::path::Path) -> std::io::Result<()> 
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         r => r,
     };
+    crate::backup::gate::pass();
     there(std::fs::rename(a, &aside))?;
     there(std::fs::rename(b, a))?;
     there(std::fs::rename(&aside, b))
@@ -406,6 +407,7 @@ impl Sim {
         if from.command("crosssave").is_none() {
             all.push(extra("crosssave", if everyone { 0 } else { RUNS_IT }, "One save for linked Java and Bedrock accounts: on, off, list, unlink"));
         }
+        all.extend(super::backups::commands().into_iter().filter(|e| from.command(&e.name).is_none()));
         let t = Arc::new(from.with_extra(&all));
         if self.cross_save.trees.len() >= 16 {
             self.cross_save.trees.clear();
