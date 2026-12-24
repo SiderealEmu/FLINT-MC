@@ -9,7 +9,7 @@ use crate::net::buf::{DResult, DecodeError, Put, Reader};
 
 /// Some items: by a tag, or one by one (`HolderSet`).
 #[derive(Debug, Clone)]
-enum Items {
+pub(super) enum Items {
     Tag(String),
     These(Vec<i32>),
 }
@@ -42,7 +42,7 @@ impl Items {
 
 /// What a slot of a recipe shows (`SlotDisplay`), in the order of today's registry.
 #[derive(Debug, Clone)]
-enum Slot {
+pub(super) enum Slot {
     Empty,
     Fuel,
     AnyPotion(Box<Slot>),
@@ -183,6 +183,35 @@ impl Slot {
     }
 }
 
+/// A whole recipe as shown (`RecipeDisplay`), without the table it is made at.
+pub(super) enum Shown {
+    Shapeless { slots: Vec<Slot>, result: Slot },
+    Shaped { w: i32, h: i32, slots: Vec<Slot>, result: Slot },
+    Cooking { from: Slot, result: Slot, time: i32, xp: f32 },
+    Cut { from: Slot, result: Slot },
+    Smithing { template: Slot, base: Slot, addition: Slot, result: Slot },
+}
+
+impl Shown {
+    pub fn read(r: &mut Reader) -> DResult<Shown> {
+        let slots = |r: &mut Reader| (0..r.var()?).map(|_| Slot::read(r)).collect::<DResult<Vec<_>>>();
+        let what = r.var()?;
+        let shown = match what {
+            0 => Shown::Shapeless { slots: slots(r)?, result: Slot::read(r)? },
+            1 => Shown::Shaped { w: r.var()?, h: r.var()?, slots: slots(r)?, result: Slot::read(r)? },
+            2 => {
+                let (from, _fuel, result, _table) = (Slot::read(r)?, Slot::read(r)?, Slot::read(r)?, Slot::read(r)?);
+                return Ok(Shown::Cooking { from, result, time: r.var()?, xp: r.f32_be()? });
+            }
+            3 => Shown::Cut { from: Slot::read(r)?, result: Slot::read(r)? },
+            4 => Shown::Smithing { template: Slot::read(r)?, base: Slot::read(r)?, addition: Slot::read(r)?, result: Slot::read(r)? },
+            _ => return Err(DecodeError("bad recipe display")),
+        };
+        Slot::read(r)?;
+        Ok(shown)
+    }
+}
+
 impl Turn<'_> {
     fn slot(&mut self) -> DResult<()> {
         Slot::read(&mut self.r)?.put(self.t, &mut self.w);
@@ -216,9 +245,9 @@ impl Turn<'_> {
     }
 }
 
-pub(super) fn recipes(o: &mut Older, p: &mut Turn) -> DResult<bool> {
+pub(super) fn recipes(p: &mut Turn) -> DResult<bool> {
     if p.v < V1_21_2 {
-        return old_recipes(o, p);
+        return super::recipes::all(p);
     }
     // What goes into which slot.
     p.list(|p| {
@@ -252,14 +281,7 @@ pub(super) fn recipes(o: &mut Older, p: &mut Turn) -> DResult<bool> {
     Ok(true)
 }
 
-fn old_recipes(_o: &mut Older, _p: &mut Turn) -> DResult<bool> {
-    Ok(false)
-}
-
-pub(super) fn book_add(_o: &mut Older, p: &mut Turn) -> DResult<bool> {
-    if p.v < V1_21_2 {
-        return Ok(false);
-    }
+pub(super) fn book_add(p: &mut Turn) -> DResult<bool> {
     p.some(|p| {
         p.var()?;
         let shown = p.recipe();
@@ -281,10 +303,7 @@ pub(super) fn book_add(_o: &mut Older, p: &mut Turn) -> DResult<bool> {
     Ok(true)
 }
 
-pub(super) fn ghost(_o: &mut Older, p: &mut Turn) -> DResult<bool> {
-    if p.v < V1_21_2 {
-        return Ok(false);
-    }
+pub(super) fn ghost(p: &mut Turn) -> DResult<bool> {
     p.window()?;
     p.recipe()?;
     Ok(true)
