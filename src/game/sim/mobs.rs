@@ -106,7 +106,7 @@ pub(super) struct Mobs {
     /// Where the players of this level were when idle mobs were last asked whether they stay.
     pub watched_from: FxHashMap<i32, (i32, i32)>,
     /// The level's random for spawning.
-    rng: mob::Rng,
+    pub(super) rng: mob::Rng,
     /// The dice of the next tick's natural spawning, and what the crew has found out about it.
     next_dice: Option<u64>,
     pub early_spawns: Option<spawner::Early>,
@@ -197,6 +197,20 @@ impl Mobs {
     pub(super) fn goes_beside(&mut self, all: &Mobs, area: usize, of: usize) {
         self.raids.goes_beside(&all.raids, area as i32, of as i32);
         self.store.clone_from(&all.store);
+    }
+
+    /// Where the entities of this level are saved.
+    pub(super) fn store_of(&mut self, world: &World) -> &mob::store::Store {
+        self.store.get_or_insert_with(|| Arc::new(mob::store::Store::open(world.entities_dir())))
+    }
+
+    /// The areas are about to tick again: what was with one of them for a tick, and what all of them
+    /// count.
+    pub(super) fn follows(&mut self, of: &mut Mobs) {
+        self.raids.counts_on(&of.raids);
+        if !of.no_visitors {
+            of.lend_visitors(self);
+        }
     }
 
     /// An area has given back all that was in its land: and now what belongs to no place.
@@ -808,10 +822,7 @@ impl Sim {
     }
 
     pub(super) fn mob_store(&mut self) -> &mob::store::Store {
-        if self.mobs.store.is_none() {
-            self.mobs.store = Some(Arc::new(mob::store::Store::open(self.world.entities_dir())));
-        }
-        self.mobs.store.as_ref().unwrap()
+        self.mobs.store_of(&self.world)
     }
 
     /// Whether the entities of a chunk of the active level are in the world. They come a few ticks

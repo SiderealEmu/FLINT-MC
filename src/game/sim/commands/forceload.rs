@@ -120,10 +120,6 @@ impl ForcedLevels {
         }
     }
 
-    /// Whether tickets keep any chunk of dimension `d` going.
-    pub fn any_in(&self, d: Dim) -> bool {
-        !self.by_dim[d.index()].levels.is_empty()
-    }
 }
 
 impl Forced {
@@ -239,6 +235,11 @@ impl Forced {
             to[a].refresh_all(&at);
             self.refresh_all(&at);
         }
+    }
+
+    /// Whether it keeps any chunk going.
+    pub fn any(&self) -> bool {
+        !self.levels.is_empty()
     }
 
     /// Those of an area, about to get the tickets on its land.
@@ -425,7 +426,7 @@ impl Sim {
     /// Whether tickets keep any chunk of any dimension loaded (they stay loaded with nobody
     /// online).
     pub(in crate::game::sim) fn has_forced_chunks(&self) -> bool {
-        self.forced.by_dim.iter().any(|f| !f.levels.is_empty())
+        Dim::every().any(|d| self.any_forced(d))
     }
 
     /// Keep the chunks tickets hold loaded (generating them if needed, without waiting).
@@ -453,21 +454,22 @@ impl Sim {
     /// tickets follow a player's tick).
     pub(in crate::game::sim) fn players_hold_chunks(&mut self) {
         let spectators = self.rules.bool("spectators_generate_chunks");
-        self.settle_tickets();
-        for f in &mut self.forced.by_dim {
-            f.players.get_or_insert_default().clear();
+        let mut there = std::collections::HashMap::<Dim, Vec<(i32, i32)>>::new();
+        for p in self.players.all().filter(|p| p.keeps_going(spectators)) {
+            there.entry(p.snap.dim).or_default().push(p.chunk());
+        }
+        self.each_forced(|d, f| {
+            f.settle();
+            let players = f.players.get_or_insert_default();
+            players.clear();
+            players.extend(there.get(&d).into_iter().flatten());
             f.asked = Default::default();
-        }
-        for p in self.players.all() {
-            if p.keeps_going(spectators) {
-                self.forced.by_dim[p.snap.dim.index()].players.get_or_insert_default().push(p.chunk());
-            }
-        }
+        });
     }
 
     /// What came in between ticks finds the chunks that were forced before it.
     pub(super) fn settle_tickets(&mut self) {
-        self.forced.by_dim.iter_mut().for_each(Forced::settle);
+        self.each_forced(|_, f| f.settle());
     }
 
     /// The level tickets give a chunk of the active dimension.

@@ -1140,14 +1140,13 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 sim.cmd.control.begin();
                 sim.keep_land();
                 // Each dimension's force-loaded chunks.
-                let here = sim.dim();
+                let here = sim.place();
                 for d in Dim::all() {
-                    if sim.forced.any_in(d) {
-                        sim.enter(d);
-                        sim.keep_forced_loaded();
+                    if sim.any_forced(d) {
+                        sim.in_each_area(d, |s| s.keep_forced_loaded());
                     }
                 }
-                sim.enter(here);
+                sim.go_back(here);
             }
             Turn::Tick { sprint } => {
                 sim.cmd.control.begin();
@@ -2130,8 +2129,14 @@ impl Sim {
         // Everything a player does happens in their own dimension; the console and RCON
         // run in the overworld.
         match msg.player() {
-            Some(id) => self.enter_player(id),
-            None => self.enter(Dim::Overworld),
+            Some(id) if msg.stays_near() => self.enter_player(id),
+            who => {
+                self.all_whole();
+                match who {
+                    Some(id) => self.enter_player(id),
+                    None => self.enter(Dim::Overworld),
+                }
+            }
         }
         self.on_packet(&msg);
         if self.only_watches(&msg) {
@@ -2147,6 +2152,7 @@ impl Sim {
         if msg.edits().is_some_and(|p| !self.world.is_loaded(crate::world::ChunkPos::of_block(p[0], p[2]))) {
             return;
         }
+        let near = msg.player().filter(|_| msg.stays_near());
         // Vanilla counts chat and commands against the spam limits after handling them.
         let spam = match &msg {
             ToGame::Chat { id, .. } => Some((*id, false)),
@@ -2746,6 +2752,9 @@ impl Sim {
         }
         // Inventory, health and equipment changes go out right away, not at the next tick.
         self.flush();
+        if let Some(id) = near {
+            self.may_have_left_home(id);
+        }
     }
 
     /// A player's skin for the other edition arrived after they joined (it had to be
@@ -3254,7 +3263,7 @@ impl Sim {
         // Vanilla `MinecraftServer.tickChildren`: functions (`#minecraft:load` after a reload,
         // `#minecraft:tick`), clocks and the time sync, then the overworld's weather, before the
         // level ticks (the overworld's moves the game time on).
-        self.enter(Dim::Overworld);
+        self.enter_lightly(Dim::Overworld);
         if runs {
             self.tick_functions();
             self.tick_time();
@@ -3268,13 +3277,16 @@ impl Sim {
         // Each level in vanilla's order: the overworld, the Nether, the End, then the others.
         // Asked level by level: something may just have gone into the next one.
         let mut ticked = Vec::with_capacity(3);
+        let mut to_the_end = false;
         if runs {
             ticked.extend(Dim::all().filter(|&d| self.level_ticks(d)));
             let apart = self.keeps_apart(&ticked);
             self.find_areas(&ticked, apart);
             let parts = self.parts(&ticked);
             if apart && parts.len() > 1 {
-                self.tick_side_by_side(&parts);
+                // (Plugins see all levels tick, then all players.)
+                to_the_end = !self.plugins.running();
+                self.tick_side_by_side(&parts, to_the_end);
             } else {
                 ticked.clear();
             }
@@ -3290,7 +3302,7 @@ impl Sim {
                 self.enter(d);
                 self.settle_level();
             }
-            if !self.level_ticks(d) && d != self.dim() && let Some(l) = &mut self.levels[d.index()] {
+            if !self.level_ticks(d) && d != self.dim() && !self.scattered(d) && let Some(l) = &mut self.levels[d.index()] {
                 // (Its chunks may unload.)
                 l.eng.living = Default::default();
                 l.mobs.early_spawns = None;
@@ -3304,14 +3316,23 @@ impl Sim {
                 self.tick_disguises();
             }
         }
-        self.players_have_their_turns(&ticked, runs);
+        // (Side by side they had them there.)
+        if to_the_end {
+            self.turns_due = false;
+            for id in self.players.all_ids().copied().collect::<Vec<_>>() {
+                self.enter_player(id);
+                self.count_floating(id);
+            }
+        } else {
+            self.players_have_their_turns(&ticked, runs);
+        }
         self.tick_plugin_scenes();
         self.tick_plugin_skins();
-        for d in ticked {
+        for d in ticked.into_iter().filter(|_| !to_the_end) {
             self.enter(d);
             self.finish_level();
         }
-        self.enter(Dim::Overworld);
+        self.enter_lightly(Dim::Overworld);
         self.tick_history();
         // Spam counters and the idle kick.
         self.tick_connections();
@@ -3328,6 +3349,7 @@ impl Sim {
             self.save_maps();
         }
         if self.tick % SAVE_INTERVAL == 0 {
+            self.all_whole();
             for p in self.players.all() {
                 self.save_player(p, false);
             }
@@ -3480,7 +3502,9 @@ impl Sim {
                     s.stance_tick(id);
                     s.player_shoulders(id);
                     s.tick_maps(id);
-                    s.count_floating(id);
+                    if s.apart.is_none() {
+                        s.count_floating(id);
+                    }
                     s.head_follows(id);
                     // Last: a portal may take the player to another level.
                     s.player_portal_tick(id);
@@ -6241,6 +6265,7 @@ impl Sim {
     /// item somebody threw.
     fn thrown_item_taken(&mut self, taker: i32, thrower: Uuid, stack: &ItemStack) {
         use commands::triggers::kind;
+        self.reach_player(thrower);
         let Some(thrower) = self.ent_by_uuid(thrower) else { return };
         if self.players.contains_key(&thrower) {
             self.adv_item_entity(thrower, kind::THROWN_ITEM_PICKED_UP_BY_ENTITY, stack, Some(taker));

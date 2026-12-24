@@ -286,8 +286,12 @@ impl Sim {
     /// Players leave the boss bar as soon as they leave the dimension or go offline (vanilla
     /// rescans every second, but the End stops ticking once nobody is in it).
     pub(super) fn fight_drop_absent(&mut self) {
+        let fights = self.levels_with_fighters();
+        if fights.is_empty() {
+            return;
+        }
         let back = self.dim();
-        for d in self.levels_with_fighters() {
+        for d in fights {
             self.enter(d);
             let bar = self.fight.as_ref().map_or(&[][..], |f| &f.bar_players);
             let gone: Vec<i32> = bar.iter().copied().filter(|id| self.players.get(id).is_none_or(|p| p.snap.dim != d)).collect();

@@ -447,7 +447,7 @@ pub struct Recent {
     lost: u32,
     /// Others look at the list too (`goes_beside`): what is new waits here.
     lent: bool,
-    fresh: Vec<(u32, [i32; 3])>,
+    fresh: VecDeque<(u32, [i32; 3])>,
 }
 
 impl Recent {
@@ -467,13 +467,17 @@ impl Recent {
     /// What an area noted comes back.
     pub fn after(&mut self, of: &mut Recent) {
         of.list = Arc::default();
+        self.lost = self.lost.max(of.lost);
         self.fresh.append(&mut of.fresh);
     }
 
     /// All areas are back.
     pub fn whole_again(&mut self) {
         self.lent = false;
-        for (tick, p) in std::mem::take(&mut self.fresh) {
+        // (The areas may have ticked for long.)
+        let mut fresh = Vec::from(std::mem::take(&mut self.fresh));
+        fresh.sort_by_key(|f| f.0);
+        for (tick, p) in fresh {
             self.push(tick, p);
         }
     }
@@ -495,7 +499,14 @@ impl Recent {
     pub fn note(&mut self, tick: u64, at: impl IntoIterator<Item = [i32; 3]>) {
         let tick = tick as u32;
         if self.lent {
-            return self.fresh.extend(at.into_iter().map(|p| (tick, p)));
+            self.fresh.extend(at.into_iter().map(|p| (tick, p)));
+            while self.fresh.front().is_some_and(|e| e.0 + Self::KEPT < tick) {
+                self.fresh.pop_front();
+            }
+            while self.fresh.len() > Self::MOST {
+                self.lost = self.fresh.pop_front().map_or(self.lost, |e| e.0);
+            }
+            return;
         }
         for p in at {
             self.push(tick, p);

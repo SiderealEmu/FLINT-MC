@@ -813,6 +813,10 @@ impl Sim {
     /// comes, they get up, and a storm ends.
     pub(super) fn sleep_level_tick(&mut self) {
         self.update_sleeping_list();
+        if self.scattered(self.dim()) && self.players.sleep[self.dim().index()].sleeping > 0 {
+            // (What a night slept through does goes for all of a level.)
+            self.enter(self.dim());
+        }
         let pct = self.rules.int("players_sleeping_percentage");
         let d = self.dim();
         let needed = self.players.sleep[d.index()].needed(pct);

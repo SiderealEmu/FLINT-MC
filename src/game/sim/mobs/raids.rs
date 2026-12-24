@@ -309,6 +309,11 @@ impl Raids {
         (self.next_id, self.stride, self.tick, self.loaded) = (all.next_id + area, of, all.tick, all.loaded);
     }
 
+    /// Numbers go on after all that an area has given.
+    pub(in crate::game::sim) fn counts_on(&mut self, of: &Raids) {
+        self.next_id = self.next_id.max(of.next_id);
+    }
+
     /// Those of an area have come back: numbers go on after all it has given.
     pub(in crate::game::sim) fn after(&mut self, of: &mut Raids) {
         self.next_id = self.next_id.max(of.next_id);
