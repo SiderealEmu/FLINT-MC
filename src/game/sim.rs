@@ -911,7 +911,7 @@ struct Sim {
     /// Every mob and which players see it.
     mobs: mobs::Mobs,
     /// WebAssembly plugins, and their settings (for `/plugins reload`).
-    plugins: crate::plugin::Plugins,
+    plugins: apart::PluginsHere,
     /// Players who are not here, whom plugins ask for.
     aways: away::Aways,
     cross_save: cross_save::CrossSave,
@@ -1125,8 +1125,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     });
     sim.each_level(|s| s.save_mobs(true));
     sim.save_all_blocking();
-    sim.cmd.save();
-    sim.forced.save();
+    sim.save_cmd();
     if let Some(reply) = stopped {
         let _ = reply.send(());
     }
@@ -1267,8 +1266,7 @@ impl Sim {
         self.stop_plugins(&in_use);
         self.each_level(|s| s.save_mobs(true));
         self.save_all_blocking();
-        self.cmd.save();
-        self.forced.save();
+        self.save_cmd();
         log::info!("Game saved and paused for the update ({} player(s) carried over)", players.len());
         super::Frozen { next_entity_id: self.next_id, players }
     }
@@ -2486,8 +2484,7 @@ impl Sim {
             ToGame::Save { reply } => {
                 self.each_level(|s| s.save_mobs(true));
                 self.save_all_blocking();
-                self.cmd.save();
-                self.forced.save();
+                self.save_cmd();
                 let _ = reply.send(());
             }
             ToGame::Hold { dirs, reply } => _ = reply.send(self.this_moment(dirs)),
@@ -3035,6 +3032,14 @@ impl Sim {
                 l.mobs.early_spawns = None;
             }
         }
+        // (All levels share them.)
+        if !self.plugins.disguises.is_empty() || !self.plugins.screens.marks.is_empty() {
+            for &d in &ticked {
+                self.enter(d);
+                self.tick_plugin_marks();
+                self.tick_disguises();
+            }
+        }
         self.players_have_their_turns(&ticked, runs);
         self.tick_plugin_scenes();
         self.tick_plugin_skins();
@@ -3061,8 +3066,7 @@ impl Sim {
             for p in self.players.all() {
                 self.save_player(p, false);
             }
-            self.cmd.save();
-            self.forced.save();
+            self.save_cmd();
             self.rules.save();
             self.sequences.save(&self.world.dir);
             self.save_time();
@@ -3149,8 +3153,6 @@ impl Sim {
         self.track_lights();
         // The level's locator bar connections (vanilla updates them as entities move).
         self.tick_waypoints();
-        self.tick_plugin_marks();
-        self.tick_disguises();
     }
 
     /// The players' own turns (`ServerPlayer.doTick`), which vanilla gives them with their

@@ -23,6 +23,7 @@ impl Sim {
     /// `ThrownEnderpearl.getOwner`: the thrower in any dimension.
     fn pearl_thrower(&mut self, m: &Mob) -> Option<Thrower> {
         let uuid = pj::proj(m)?.owner?;
+        self.reach_player(uuid);
         if let Some(p) = self.players.within_reach().find(|p| p.snap.uuid == uuid) {
             return Some(Thrower { id: p.snap.id, dim: p.snap.dim, player: true });
         }
@@ -34,10 +35,7 @@ impl Sim {
     /// rule), unless they left the End through the credits.
     pub(super) fn pearl_owner_alive(&self, m: &Mob) -> bool {
         let Some(uuid) = pj::proj(m).and_then(|p| p.owner) else { return true };
-        match self.players.within_reach().find(|p| p.snap.uuid == uuid) {
-            Some(p) if p.dead && !p.portal.won_game => !self.rules.bool("ender_pearls_vanish_on_death"),
-            _ => true,
-        }
+        self.dead_online(uuid) != Some(true) || !self.rules.bool("ender_pearls_vanish_on_death")
     }
 
     /// `ThrownEnderpearl.tick` after the flight: every 39 ticks, and whenever it comes into
@@ -54,7 +52,7 @@ impl Sim {
             return;
         }
         let owner = p.owner;
-        if owner.is_some() && self.players.within_reach().any(|p| Some(p.snap.uuid) == owner) {
+        if owner.is_some_and(|u| self.dead_online(u).is_some()) {
             pj::proj_mut(m).unwrap().ticket_timer = Ticket::EnderPearl.timeout() as i32 - 1;
             self.place_ticket(Ticket::EnderPearl, at.map(|v| v.floor() as i32));
         }
@@ -64,6 +62,7 @@ impl Sim {
     /// going in (the Remote Getaway advancement).
     pub(super) fn pearl_in_gateway(&mut self, m: &Mob, state: u16) {
         let Some(uuid) = pj::proj(m).and_then(|p| p.owner) else { return };
+        self.reach_player(uuid);
         if let Some(id) = self.players.within_reach().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
             self.adv_entered_block(id, state);
         }

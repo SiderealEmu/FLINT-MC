@@ -63,7 +63,7 @@ mod recipecmd;
 mod respawn;
 mod ride;
 mod rules;
-mod scoreboard;
+pub(super) mod scoreboard;
 mod scores;
 pub(in crate::game::sim) use holder::{Holder, Holders};
 pub(in crate::game::sim) use scoreboard::{Objective, Team};

@@ -133,6 +133,7 @@ impl Sim {
         if let Some(id) = self.ent_by_uuid(u) {
             return Some(id);
         }
+        self.reach(None);
         let back = self.dim();
         let mut hit = None;
         for d in self.open_levels() {

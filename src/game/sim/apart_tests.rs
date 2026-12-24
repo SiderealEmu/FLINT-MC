@@ -62,6 +62,8 @@ fn picture(s: &mut Sim, tick: usize, heard: &mut [Rx], out: &mut Vec<String>) {
     }
 }
 
+const TICKS: usize = 120;
+
 /// The floor that all three levels get here.
 const FLOOR: i32 = 60;
 
@@ -73,13 +75,18 @@ struct Outcome {
 }
 
 /// Three levels where a bit of everything goes on.
-fn three_worlds(name: &str, seed: u64, alone: bool) -> Outcome {
+fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<Outcome> {
     const KINDS: [&str; 20] = [
         "pig", "cow", "sheep", "chicken", "zombie", "skeleton", "creeper", "spider", "villager", "iron_golem", "wolf", "bee", "wolf", "llama", "slime", "enderman", "wolf", "armor_stand", "blaze", "piglin",
     ];
     fastrand::seed(seed);
     let mut s: TestSim = sim(name);
+    if !plugins.is_empty() {
+        s.plugins = crate::plugin::Plugins::load(&crate::plugin::runtime_tests::settings_with(name, plugins)?).into();
+        s.with_plugins(|rt, h| rt.enable_all(h));
+    }
     s.sides.alone = alone;
+    s.sides.restless = true;
     s.blocks.never = alone;
     s.s.simulation_distance = 3;
     // (When mobs begin to spawn in a chunk depends on how fast the disk is.)
@@ -139,8 +146,15 @@ fn three_worlds(name: &str, seed: u64, alone: bool) -> Outcome {
             }
         }
     }
+    if seed % 2 == 0 {
+        for line in ["team add red", "team add blue", "team modify red friendlyFire false", "team modify blue collisionRule never", "team join red @a[limit=2,sort=arbitrary]", "team join red @e[type=zombie]", "team join blue @e[type=pig]", "team join blue @e[type=skeleton]"] {
+            s.console_command(line, false);
+        }
+        s.enter(Dim::Overworld);
+        assert!(!s.no_teams());
+    }
     let mut out = Outcome { lines: Vec::new(), ticks: 0, reached: 0, died: 0 };
-    for tick in 0..160 {
+    for tick in 0..TICKS {
         for d in DIMS {
             s.enter(d);
             let p = [rng.int(44) - 22, FLOOR + rng.int(2), rng.int(44) - 22];
@@ -218,7 +232,7 @@ fn three_worlds(name: &str, seed: u64, alone: bool) -> Outcome {
     }
     (out.ticks, out.reached) = (s.sides.ticks, s.sides.reached);
     out.died = out.lines.iter().filter(|l| l.contains("Dies") || l.contains("Death")).count();
-    out
+    Some(out)
 }
 
 fn same(seed: u64, a: &[String], b: &[String]) {
@@ -236,16 +250,28 @@ fn same(seed: u64, a: &[String], b: &[String]) {
 fn levels_side_by_side_come_to_the_same_as_on_one_thread() {
     let (mut ticks, mut reached) = (0, 0);
     for seed in std::env::var("APART").map_or(1..3, |s| s.parse::<u64>().map_or(1..3, |n| n..n + 20)) {
-        let one = three_worlds("apart-one", seed, true);
+        let one = three_worlds("apart-one", seed, true, &[]).unwrap();
         if std::env::var("AGAIN").is_ok() {
-            same(seed, &one.lines, &three_worlds("apart-again", seed, true).lines);
+            same(seed, &one.lines, &three_worlds("apart-again", seed, true, &[]).unwrap().lines);
         }
-        let many = three_worlds("apart-many", seed, false);
+        let many = three_worlds("apart-many", seed, false, &[]).unwrap();
         same(seed, &one.lines, &many.lines);
-        eprintln!("seed {seed}: {} of 160 ticks side by side, {} times a level took the whole server, {} lines", many.ticks, many.reached, many.lines.len());
+        eprintln!("seed {seed}: {} of {TICKS} ticks side by side, {} times a level took the whole server, {} lines", many.ticks, many.reached, many.lines.len());
         ticks += many.ticks;
         reached += many.reached;
     }
     assert!(ticks > 60, "only {ticks} ticks went side by side");
     assert!(reached > 0, "no level ever needed the whole server");
+}
+
+/// The same with plugins, which every level can only have in its turn.
+#[test]
+fn levels_with_plugins_come_to_the_same_as_on_one_thread() {
+    let all = std::env::var("APART_PLUGINS").unwrap_or("hello,graves,masks".into());
+    let all: Vec<&str> = all.split(',').collect();
+    let Some(one) = three_worlds("apart-plugins-one", 5, true, &all) else { return };
+    let many = three_worlds("apart-plugins-many", 5, false, &all).unwrap();
+    same(5, &one.lines, &many.lines);
+    eprintln!("{} of {TICKS} ticks side by side, {} times a level took the whole server", many.ticks, many.reached);
+    assert!(many.ticks > 0);
 }

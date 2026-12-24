@@ -868,8 +868,7 @@ impl Sim {
     /// the chunks between the saving and saved notifications.
     pub(in crate::game::sim) fn save_everything(&mut self) {
         self.save_all_blocking();
-        self.cmd.save();
-        self.forced.save();
+        self.save_cmd();
         self.cmd.control.notify().send_bare("server/saving");
         self.worlds.open().iter().for_each(|w| drop(w.save_all()));
         self.cmd.control.notify().send_bare("server/saved");

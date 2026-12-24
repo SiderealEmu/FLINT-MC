@@ -74,7 +74,7 @@ impl Sim {
         self.broadcast_near(pos_f(on), 64.0, Event::LevelEvent { x: on[0], y: on[1], z: on[2], java: 2013, bedrock: 0, data: 750 });
         self.broadcast_near(at, 64.0, Event::BedrockLevelEvent { pos: at.map(|c| c as f32), id: 9815, data: 0 });
         let Some(a) = self.players.get(&id) else { return };
-        let (dim, my_team) = (a.snap.dim, self.cmd.scores.team_of(&a.snap.name).map(|t| t.name.clone()));
+        let (dim, my_team) = (a.snap.dim, self.teams().team_of(&a.snap.name).map(|t| t.name.clone()));
         let owner = self.players.get(&target).map(|p| p.snap.uuid);
         let area = bb.inflate(RANGE, RANGE, RANGE);
         // The push on someone standing at `pos` (`getKnockbackPower`).
@@ -98,7 +98,7 @@ impl Sim {
                 || p.snap.dim != dim
                 || p.gamemode == 1 && p.is_flying()
                 || !p.bb().intersects(&area)
-                || my_team.is_some() && self.cmd.scores.team_of(&p.snap.name).map(|t| &t.name) == my_team.as_ref()
+                || my_team.is_some() && self.teams().team_of(&p.snap.name).map(|t| &t.name) == my_team.as_ref()
             {
                 continue;
             }

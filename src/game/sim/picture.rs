@@ -60,7 +60,7 @@ impl Sim {
     pub(super) fn ent_of(&self, m: &Mob) -> Ent {
         let mut e = mob_ent(m);
         if e.team.is_none() && m.owner.is_some() && !self.no_teams() && m.t.is_a(base::TAMABLEANIMAL) {
-            e.team = self.players.all().find(|p| Some(p.snap.uuid) == m.owner).and_then(|p| p.team.clone());
+            e.team = m.owner.and_then(|u| self.name_and_team(u)).and_then(|p| p.1.cloned());
         }
         e
     }
@@ -106,20 +106,21 @@ impl Sim {
         s.set_raids(self.raid_infos());
     }
 
-    /// There are no teams. (While there are, levels do not tick side by side.)
+    /// The teams and who is on them.
+    #[inline]
+    pub(super) fn teams(&self) -> &Arc<super::commands::scoreboard::Sides> {
+        self.knows().map_or_else(|| &self.cmd.scores.sides, |s| &s.sides)
+    }
+
     #[inline]
     pub(super) fn no_teams(&self) -> bool {
-        self.knows().is_some() || self.cmd.scores.teams.is_empty()
+        self.teams().teams.is_empty()
     }
 
     /// What the teams of the scoreboard say about shoving and harming.
     pub(super) fn scene_teams(&self) -> Teams {
-        if self.no_teams() {
-            return Teams { pvp: self.s.pvp, rules: Vec::new() };
-        }
         let rules = self
-            .cmd
-            .scores
+            .teams()
             .teams
             .iter()
             .map(|t| TeamRule { name: Arc::from(t.name.as_str()), collision: Collision::by_name(&t.collision), friendly_fire: t.friendly_fire })

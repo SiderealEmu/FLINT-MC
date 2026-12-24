@@ -89,7 +89,7 @@ impl Sim {
     pub(in crate::game::sim) fn add_team(&mut self, tm: Team) {
         let ev = CmdEvent::Team { name: tm.name.clone(), method: 0, info: Some(Self::team_info(&tm)), members: Vec::new() };
         self.cmd.scores.team_order.insert(&tm.name);
-        self.cmd.scores.teams.push(tm);
+        self.cmd.scores.sides().teams.push(tm);
         self.cmd.scores.dirty = true;
         self.sb_send(ev);
     }
@@ -254,7 +254,7 @@ impl Sim {
     }
 
     pub(in crate::game::sim) fn team_mut(&mut self, name: &str) -> Option<&mut Team> {
-        self.cmd.scores.teams.iter_mut().find(|t| t.name == name)
+        self.cmd.scores.sides().teams.iter_mut().find(|t| t.name == name)
     }
 
     /// `addPlayerToTeam`: false if already on it.
@@ -921,13 +921,13 @@ impl Sim {
                 let msg = Text::tr("commands.team.add.success", vec![Self::team_text(&tm)]);
                 self.add_team(tm);
                 ok!(self, src, msg, true);
-                Ok(self.cmd.scores.teams.len() as i32)
+                Ok(self.cmd.scores.sides.teams.len() as i32)
             }
             "remove" => {
                 let name = self.team_arg(a)?;
                 let tm = self.drop_team(&name).expect("checked");
                 ok!(self, src, Text::tr("commands.team.remove.success", vec![Self::team_text(&tm)]), true);
-                Ok(self.cmd.scores.teams.len() as i32)
+                Ok(self.cmd.scores.sides.teams.len() as i32)
             }
             "empty" => {
                 let name = self.team_arg(a)?;

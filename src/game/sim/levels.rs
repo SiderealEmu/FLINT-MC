@@ -22,7 +22,7 @@ pub(super) struct Players {
     pub sleep: Vec<super::bed::SleepCount>,
     /// Those online who are in other simulations (apart.rs).
     #[cfg(test)]
-    pub elsewhere: Option<Arc<Vec<(i32, Uuid)>>>,
+    pub elsewhere: Option<Arc<Vec<super::apart::Away>>>,
 }
 
 impl std::ops::Index<&i32> for Players {
@@ -43,7 +43,12 @@ impl Players {
     #[track_caller]
     pub fn get(&self, id: &i32) -> Option<&Player> {
         #[cfg(test)]
-        assert!(self.map.contains_key(id) || !self.elsewhere.as_ref().is_some_and(|e| e.iter().any(|p| p.0 == *id)), "player {id} is in another level");
+        assert!(self.map.contains_key(id) || !self.elsewhere.as_ref().is_some_and(|e| e.iter().any(|p| p.id == *id)), "player {id} is in another level");
+        self.map.get(id)
+    }
+    /// The same, but if they are in another level it may be that they are not found (apart.rs).
+    #[inline]
+    pub fn get_near(&self, id: &i32) -> Option<&Player> {
         self.map.get(id)
     }
     #[inline]
@@ -409,6 +414,12 @@ impl Sim {
         let r = f(self);
         self.enter(back);
         r
+    }
+
+    /// Write what commands leave behind, and the chunks that tickets keep.
+    pub(super) fn save_cmd(&mut self) {
+        self.cmd.save();
+        self.forced.save();
     }
 
     /// Run `f` in every open level, then go back to the level that was active.

@@ -472,7 +472,7 @@ impl Sim {
     /// Load the plugins and start them (once, before the game loop).
     pub(super) fn start_plugins(&mut self, s: &pl::Settings) {
         self.plugin_settings = s.clone();
-        self.plugins = pl::Plugins::load(s);
+        self.plugins = pl::Plugins::load(s).into();
         // permissions.json lives with ops.json; the nodes plugins declared so far stay.
         let declared = std::mem::take(&mut self.plugins.perms.declared);
         self.plugins.perms = pl::perms::Permissions::load(self.cmd.admin.dir());
@@ -507,6 +507,11 @@ impl Sim {
     /// busy). Afterwards: command lists go out again if plugin commands changed, and the
     /// events that happened during the call are delivered.
     pub(super) fn with_plugins<R>(&mut self, f: impl FnOnce(&mut pl::Runtime, &mut (dyn pl::Host + 'static)) -> R) -> Option<R> {
+        if !self.plugins.running() {
+            return None;
+        }
+        // A plugin may ask for anything.
+        self.reach(None);
         let mut rt = self.plugins.begin()?;
         // A plugin may reach into another dimension: the game goes on in this one.
         let level = self.dim();
@@ -1768,7 +1773,8 @@ impl Sim {
     /// once however often it changed. (Not of what they do to it themselves: they know.)
     pub(super) fn plugin_contents_changed(&mut self, p: [i32; 3]) {
         if self.plugins.wants(Ev::ContentsChange) {
-            self.plugins.contents.insert((self.dim(), p));
+            let d = self.dim();
+            self.plugins.contents.insert((d, p));
         }
     }
 

@@ -395,7 +395,7 @@ impl Sim {
             .players
             .values()
             .filter(|p| matches!(p.gamemode, 0 | 2))
-            .filter(|p| friends.is_none() || self.cmd.scores.team_of(&p.snap.name).map(|t| t.name.as_str()) != friends)
+            .filter(|p| friends.is_none() || self.teams().team_of(&p.snap.name).map(|t| t.name.as_str()) != friends)
             .filter(|p| {
                 let (dx, dy, dz) = (p.snap.pos.x - at[0], p.snap.pos.y - at[1], p.snap.pos.z - at[2]);
                 dx * dx + dy * dy + dz * dz < radius * radius

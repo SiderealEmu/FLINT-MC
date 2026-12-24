@@ -29,6 +29,7 @@ use super::*;
 use crate::game::crew::crew;
 use crate::game::mob::projectile as pj;
 use crate::game::mob::types_gen::id as ty;
+use crate::plugin::{Ev, Plugins};
 use parking_lot::{Condvar, Mutex, MutexGuard};
 use std::cell::{OnceCell, RefCell};
 use std::ops::{Deref, DerefMut};
@@ -56,6 +57,7 @@ macro_rules! shared {
             /// Everything that is fetched when it is needed comes from there.
             fn fetches_from(&mut self, from: Option<(Arc<Relay>, usize)>) {
                 $(self.$field.from = from.clone();)*
+                self.plugins.all.from = from;
             }
 
             /// What was fetched goes back to the server.
@@ -63,12 +65,21 @@ macro_rules! shared {
                 $(if let Some(t) = self.$field.here.take() {
                     let _ = whole.$field.here.set(t);
                 })*
+                if self.plugins.running && let Some(t) = self.plugins.all.here.take() {
+                    let _ = whole.plugins.all.here.set(t);
+                }
             }
         }
     };
 }
 
 shared!(commands::CmdState: cmd, super::super::map::Maps: maps, gateway::Gateways: gateways, Cooldowns: item_cooldowns);
+
+impl<T: Shared + Default> Default for Baton<T> {
+    fn default() -> Baton<T> {
+        Baton::new(T::default())
+    }
+}
 
 impl<T: Shared> Baton<T> {
     pub fn new(t: T) -> Baton<T> {
@@ -104,6 +115,108 @@ impl<T: Shared> DerefMut for Baton<T> {
             let _ = self.here.set(self.fetch());
         }
         self.here.get_mut().expect("it was just fetched")
+    }
+}
+
+/// The plugins, as a simulation has them.
+#[derive(Default)]
+pub(super) struct PluginsHere {
+    /// All levels share them.
+    all: Baton<Plugins>,
+    /// Events some plugin wants (bits of `Ev`), and whether there are plugins at all: known without
+    /// having them.
+    wanted: u128,
+    running: bool,
+    /// Why blocks are changing right now (the tick phase the game is in; None: a player's
+    /// action or a command), for `on-block-change`.
+    pub cause: Option<crate::plugin::BlockCause>,
+    /// A block the plugins already said may break (its drops come first, then the block
+    /// goes): the change that follows is not asked about again.
+    pub approved: Option<[i32; 3]>,
+    /// Where a player clicked on a block, while the server handles that click.
+    pub clicked: Option<crate::plugin::BlockClick>,
+    /// The projectile that is hitting something and what plugins keep on it: it is in no
+    /// list of entities while it flies.
+    pub hitting: Option<(i32, crate::nbt::Compound)>,
+    /// The entity behind the explosion about to happen, when it is already gone (TNT).
+    pub exploding: Option<Box<crate::plugin::Entity>>,
+    /// What a mob drops that is dying right now.
+    pub dying: Option<Box<crate::plugin::DyingMob>>,
+    /// Who is using bone meal right now.
+    pub gardener: Option<i32>,
+    /// A plugin kept the hopper that has its turn from moving something.
+    pub hopper_kept: bool,
+    /// The plugin a player is breaking a block for right now.
+    pub breaking_for: Option<String>,
+}
+
+impl PluginsHere {
+    #[inline]
+    pub fn wants(&self, ev: Ev) -> bool {
+        self.all.here.get().map_or(self.wanted & ev.bit() != 0, |p| p.wants(ev))
+    }
+    #[inline]
+    pub fn subscribed(&self, ev: Ev) -> bool {
+        self.all.here.get().map_or(self.wanted & ev.bit() != 0, |p| p.subscribed(ev))
+    }
+    #[inline]
+    pub fn running(&self) -> bool {
+        self.all.here.get().map_or(self.running, |p| p.running())
+    }
+    #[inline]
+    pub fn busy(&self) -> bool {
+        self.all.here.get().is_some_and(|p| p.busy())
+    }
+
+    /// What is being done goes on in another simulation.
+    fn passes_to(&mut self, other: &mut PluginsHere) {
+        use std::mem::swap;
+        swap(&mut self.cause, &mut other.cause);
+        swap(&mut self.approved, &mut other.approved);
+        swap(&mut self.clicked, &mut other.clicked);
+        swap(&mut self.hitting, &mut other.hitting);
+        swap(&mut self.exploding, &mut other.exploding);
+        swap(&mut self.dying, &mut other.dying);
+        swap(&mut self.gardener, &mut other.gardener);
+        swap(&mut self.hopper_kept, &mut other.hopper_kept);
+        swap(&mut self.breaking_for, &mut other.breaking_for);
+    }
+
+    /// Before the levels tick on their own. Without plugins each has a set of none.
+    fn keep_up_with(&mut self, of: &PluginsHere) {
+        (self.wanted, self.running) = (of.all.wanted(), of.all.running());
+        if self.running {
+            self.all.here = OnceCell::new();
+        } else if self.all.here.get().is_none() {
+            self.all = Baton::default();
+        }
+    }
+}
+
+impl From<Plugins> for PluginsHere {
+    fn from(p: Plugins) -> PluginsHere {
+        PluginsHere { all: Baton::new(p), ..Default::default() }
+    }
+}
+
+impl Deref for PluginsHere {
+    type Target = Plugins;
+    #[inline]
+    fn deref(&self) -> &Plugins {
+        &self.all
+    }
+}
+
+impl DerefMut for PluginsHere {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut Plugins {
+        &mut self.all
+    }
+}
+
+impl Shared for Plugins {
+    fn of(s: &mut Sim) -> &mut Baton<Plugins> {
+        &mut s.plugins.all
     }
 }
 
@@ -229,7 +342,18 @@ pub(super) struct Apart {
     /// What everybody is to be told.
     told: RefCell<Vec<Told>>,
     /// Who is online in other levels.
-    pub away: Arc<Vec<(i32, Uuid)>>,
+    pub away: Arc<Vec<Away>>,
+}
+
+/// What a level knows of a player who may be in another one, as the tick began.
+#[derive(Clone)]
+pub(super) struct Away {
+    pub id: i32,
+    uuid: Uuid,
+    name: Arc<str>,
+    team: Option<Arc<str>>,
+    /// Dead, and not on the way out of the End.
+    dead: bool,
 }
 
 /// What nobody changes while the levels are apart, from what is only fetched when needed.
@@ -243,6 +367,7 @@ pub(super) struct Seen {
     pub no_holders: bool,
     /// Mobs `/waypoint` gave another icon.
     pub by_hand: Arc<[i32]>,
+    pub sides: Arc<commands::scoreboard::Sides>,
     /// The time of the world in this tick.
     pub now: u64,
 }
@@ -263,6 +388,12 @@ pub(super) struct Sides {
     /// How many ticks went side by side, and how often a level had to take the whole server.
     pub ticks: u64,
     pub reached: u64,
+    /// When a level has had to take the whole server (as a rule for a plugin that wants to hear of
+    /// something), the levels tick one after another for a while: how long, and until when.
+    rest: u64,
+    rest_until: u64,
+    /// Never (tests).
+    pub restless: bool,
 }
 
 /// Less than this (ms) is not worth waking somebody for.
@@ -288,9 +419,10 @@ impl Sim {
             range_pct: self.cmd.admin.settings.entity_broadcast_range_percentage,
             no_holders: self.cmd.scores.no_holders(),
             by_hand: self.cmd.waypoints.by_hand().into(),
+            sides: self.cmd.scores.sides.clone(),
             now,
         };
-        let away: Arc<Vec<(i32, Uuid)>> = Arc::new(self.players.all().map(|p| (p.snap.id, p.snap.uuid)).collect());
+        let away = Arc::new(self.players.all().map(|p| Away { id: p.snap.id, uuid: p.snap.uuid, name: p.snap.name.clone(), team: p.team.clone(), dead: p.dead && !p.portal.won_game }).collect::<Vec<_>>());
         let mut slow: Vec<f32> = Vec::new();
         let sims: Vec<Box<Sim>> = dims
             .iter()
@@ -344,6 +476,10 @@ impl Sim {
         sides.spare = Some(spare);
         self.next_id = s.next_id;
         sides.reached += s.reached;
+        sides.rest = if s.reached > 0 { (sides.rest * 2).clamp(20, 640) } else { 0 };
+        if sides.rest > 0 && !sides.restless {
+            sides.rest_until = self.tick + sides.rest;
+        }
         for piece in s.pieces.iter_mut().filter_map(Option::take) {
             self.put_in(piece);
         }
@@ -385,6 +521,7 @@ impl Sim {
         self.s.clone_from(&of.s);
         self.rules.follow(&of.rules);
         self.time.clone_from(&of.time);
+        self.plugins.keep_up_with(&of.plugins);
         self.blocks.never = of.blocks.never;
         self.forced.by_dim.resize_with(of.forced.by_dim.len(), Default::default);
         self.players.sleep.resize_with(of.players.sleep.len(), Default::default);
@@ -457,7 +594,7 @@ impl Sim {
     }
 
     fn has_fetched(&self) -> bool {
-        self.cmd.here.get().is_some() || self.maps.here.get().is_some() || self.gateways.here.get().is_some() || self.item_cooldowns.here.get().is_some()
+        self.plugins.running && self.plugins.all.here.get().is_some() || self.cmd.here.get().is_some() || self.maps.here.get().is_some() || self.gateways.here.get().is_some() || self.item_cooldowns.here.get().is_some()
     }
 
     /// This simulation has no level any more.
@@ -496,9 +633,27 @@ impl Sim {
 
     /// The same for the level that player `u` is in, if it is another one.
     pub(super) fn reach_player(&mut self, u: Uuid) {
-        if self.apart.as_ref().is_some_and(|a| a.away.iter().any(|p| p.1 == u)) && !self.players.within_reach().any(|p| p.snap.uuid == u) {
+        if !self.players.within_reach().any(|p| p.snap.uuid == u) && self.elsewhere(u).is_some() {
             self.reach(None);
         }
+    }
+
+    /// Somebody online who is not within reach.
+    fn elsewhere(&self, u: Uuid) -> Option<&Away> {
+        self.apart.as_ref()?.away.iter().find(|p| p.uuid == u)
+    }
+
+    /// The name and the team of a player, wherever they are.
+    pub(super) fn name_and_team(&self, u: Uuid) -> Option<(&Arc<str>, Option<&Arc<str>>)> {
+        let here = self.players.within_reach().find(|p| p.snap.uuid == u).map(|p| (&p.snap.name, p.team.as_ref()));
+        here.or_else(|| self.elsewhere(u).map(|p| (&p.name, p.team.as_ref())))
+    }
+
+    /// Whether a player who is online, wherever they are, is dead (and not on the way out of the
+    /// End). Of those in other levels it is known how the tick began for them.
+    pub(super) fn dead_online(&self, u: Uuid) -> Option<bool> {
+        let here = self.players.within_reach().find(|p| p.snap.uuid == u).map(|p| p.dead && !p.portal.won_game);
+        here.or_else(|| self.elsewhere(u).map(|p| p.dead))
     }
 
     /// What is being done goes on in the other simulation.
@@ -509,6 +664,7 @@ impl Sim {
         swap(&mut self.loan, &mut other.loan);
         swap(&mut self.block_answered, &mut other.block_answered);
         swap(&mut self.click, &mut other.click);
+        self.plugins.passes_to(&mut other.plugins);
     }
 
     fn take_whole(&mut self) {
@@ -629,7 +785,7 @@ impl Sim {
     /// Whether the levels that tick may do so side by side: nothing is on that is likely to have
     /// them meet.
     pub(super) fn keeps_apart(&self, dims: &[Dim]) -> bool {
-        if self.sides.never || self.plugins.running() || self.debug.watched() || !self.cmd.cameras.is_empty() || !self.cmd.scores.teams.is_empty() || self.cmd.gametest.active() || crate::game::enchant_fx::any() {
+        if self.sides.never || self.tick < self.sides.rest_until || self.debug.watched() || !self.cmd.cameras.is_empty() || self.cmd.gametest.active() || crate::game::enchant_fx::any() {
             return false;
         }
         // Whole nights are slept through at once, and scheduled functions are about to run.
@@ -645,10 +801,8 @@ impl Sim {
                 None => return false,
             };
             let last = i + 1 == dims.len();
-            let owner_away = |m: &mob::Mob| pj::proj(m).and_then(|p| p.owner).is_some_and(|u| self.players.all().any(|p| p.snap.uuid == u && p.snap.dim != d));
             !world.ticks.lock().block_due(now, commands::cmdblock::is_command_block)
                 && mobs.of_kind(ty::COMMAND_BLOCK_MINECART).next().is_none()
-                && !mobs.of_kind(ty::ENDER_PEARL).any(|m| owner_away(m))
                 // (From the last level things only go to those that are through.)
                 && (last || !mobs.values().any(|m| m.portal.inside.is_some() || pj::sim_ticked(m.ty) && flies_at_portal(world, m.pos, m.vel)))
                 && (last || !lights.values().any(|e| e.portal.inside.is_some() || matches!(e.body, Body::Falling(_)) && flies_at_portal(world, e.pos, e.vel)))

@@ -545,7 +545,7 @@ impl Sim {
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
         // loaded from disk or from data rejoins its team.
-        m.team = if self.no_teams() { None } else { self.cmd.scores.team_of(&m.uuid.to_string()).map(|t| Arc::from(t.name.as_str())) };
+        m.team = if self.no_teams() { None } else { self.teams().team_of(&m.uuid.to_string()).map(|t| Arc::from(t.name.as_str())) };
         let id = m.id;
         if m.b.vibration_user().is_some() {
             self.register_listening_mob(id);

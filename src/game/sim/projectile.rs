@@ -641,7 +641,7 @@ impl Sim {
         let uuid = p.owner?;
         let cached = p.owner_id;
         if cached != 0 {
-            if let Some(pl) = self.players.get(&cached) {
+            if let Some(pl) = self.players.get_near(&cached) {
                 if pl.snap.uuid == uuid && pl.snap.dim == self.players.dim {
                     return Some(Owner { id: cached, player: true });
                 }
@@ -847,7 +847,7 @@ impl Sim {
     /// where one of the two is no player.
     pub(super) fn players_may_harm(&self, a: i32, b: i32) -> bool {
         let (Some(a), Some(b)) = (self.players.get(&a), self.players.get(&b)) else { return true };
-        self.s.pvp && (a.team.is_none() || a.team != b.team || self.cmd.scores.team_of(&a.snap.name).is_none_or(|t| t.friendly_fire))
+        self.s.pvp && (a.team.is_none() || a.team != b.team || self.teams().team_of(&a.snap.name).is_none_or(|t| t.friendly_fire))
     }
 
     /// `ProjectileUtil.computeMargin`: how much entity boxes grow for a projectile of this age.
@@ -2498,6 +2498,10 @@ impl Sim {
         let c = cl::cloud(m)?;
         let uuid = c.owner?;
         let cached = c.owner_id;
+        if cached != 0 {
+            // (Who has left since it was last looked for still counts.)
+            self.reach_player(uuid);
+        }
         let here =
             |s: &Self, id: i32| s.players.get(&id).is_some_and(|p| p.snap.uuid == uuid) || s.mobs.list.get(&id).is_some_and(|o| o.uuid == uuid && !o.removed);
         if cached != 0 && here(self, cached) {

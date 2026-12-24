@@ -62,8 +62,7 @@ impl Sim {
                 }
             }
         });
-        self.cmd.save();
-        self.forced.save();
+        self.save_cmd();
         drop(done);
         for w in self.worlds.open() {
             let held = w.hold_still();

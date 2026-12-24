@@ -138,6 +138,25 @@ pub(in crate::game::sim) const SLOTS: [&str; 19] = [
     "sidebar.team.white",
 ];
 
+/// The teams, and who is on them. Levels that tick side by side each look at the same ones.
+#[derive(Default, Clone)]
+pub(in crate::game::sim) struct Sides {
+    /// (Members come and go through `join` and `leave`.)
+    pub teams: Vec<Team>,
+    /// The team each holder is on (`teamsByPlayer`).
+    on: rustc_hash::FxHashMap<String, String>,
+}
+
+impl Sides {
+    pub fn team(&self, name: &str) -> Option<&Team> {
+        self.teams.iter().find(|t| t.name == name)
+    }
+    /// The team a scoreboard holder is on.
+    pub fn team_of(&self, holder: &str) -> Option<&Team> {
+        self.team(self.on.get(holder)?)
+    }
+}
+
 #[derive(Default)]
 pub(in crate::game::sim) struct Scoreboard {
     /// In creation order.
@@ -147,10 +166,7 @@ pub(in crate::game::sim) struct Scoreboard {
     /// How many scores each holder has. (Who lost the last with its objective is still in here,
     /// as in vanilla's `playerScores`.)
     holders: FxHashMap<Holder, u32>,
-    /// (Members come and go through `join` and `leave`.)
-    pub teams: Vec<Team>,
-    /// The team each holder is on (`teamsByPlayer`).
-    on: rustc_hash::FxHashMap<String, String>,
+    pub sides: Arc<Sides>,
     /// The orders vanilla's hash maps keep objectives, holders and teams in.
     pub objective_order: super::hashorder::OpenHashOrder<50>,
     pub holder_order: super::hashorder::OpenHashOrder<50>,
@@ -227,8 +243,9 @@ impl Scoreboard {
                     team.members = players.iter().filter_map(|p| if let Tag::String(s) = p { Some(s.clone()) } else { None }).collect();
                 }
                 sb.team_order.insert(&team.name);
-                sb.on.extend(team.members.iter().map(|m| (m.clone(), team.name.clone())));
-                sb.teams.push(team);
+                let sides = sb.sides();
+                sides.on.extend(team.members.iter().map(|m| (m.clone(), team.name.clone())));
+                sides.teams.push(team);
             }
         }
         if let Some(slots) = data.compound("DisplaySlots") {
@@ -443,24 +460,31 @@ impl Scoreboard {
         self.holder_order.stream().map(Holder::of).collect()
     }
     pub fn team(&self, name: &str) -> Option<&Team> {
-        self.teams.iter().find(|t| t.name == name)
+        self.sides.team(name)
     }
     /// The team a scoreboard holder is on.
     pub fn team_of(&self, holder: &str) -> Option<&Team> {
-        self.team(self.on.get(holder)?)
+        self.sides.team_of(holder)
+    }
+    /// The teams, to change them.
+    pub fn sides(&mut self) -> &mut Sides {
+        Arc::make_mut(&mut self.sides)
     }
     /// Put a holder that is on no team on one; false if there is no such team.
     pub fn join(&mut self, holder: &str, team: &str) -> bool {
-        let Some(t) = self.teams.iter_mut().find(|t| t.name == team) else { return false };
+        let sides = self.sides();
+        let Some(t) = sides.teams.iter_mut().find(|t| t.name == team) else { return false };
         t.members.push(holder.to_string());
-        self.on.insert(holder.to_string(), team.to_string());
+        sides.on.insert(holder.to_string(), team.to_string());
         self.dirty = true;
         true
     }
     /// Take a holder off its team: that team's name.
     pub fn leave(&mut self, holder: &str) -> Option<String> {
-        let name = self.on.remove(holder)?;
-        if let Some(t) = self.teams.iter_mut().find(|t| t.name == name)
+        self.sides.on.get(holder)?;
+        let sides = self.sides();
+        let name = sides.on.remove(holder)?;
+        if let Some(t) = sides.teams.iter_mut().find(|t| t.name == name)
             && let Some(i) = t.members.iter().position(|m| m == holder)
         {
             t.members.remove(i);
@@ -470,9 +494,10 @@ impl Scoreboard {
     }
     /// Take a team away.
     pub fn drop_team(&mut self, name: &str) -> Option<Team> {
-        let i = self.teams.iter().position(|t| t.name == name)?;
-        let t = self.teams.remove(i);
-        t.members.iter().for_each(|m| drop(self.on.remove(m)));
+        let i = self.sides.teams.iter().position(|t| t.name == name)?;
+        let sides = self.sides();
+        let t = sides.teams.remove(i);
+        t.members.iter().for_each(|m| drop(sides.on.remove(m)));
         self.team_order.remove(name);
         self.dirty = true;
         Some(t)
@@ -514,7 +539,7 @@ impl Sim {
         if self.no_teams() {
             return None;
         }
-        let scores = &self.cmd.scores;
+        let scores = self.teams();
         if scores.on.is_empty() {
             return None;
         }
@@ -525,8 +550,7 @@ impl Sim {
         let uuid = mob.map(|m| m.uuid).or_else(|| Some(self.light_anywhere(id)?.uuid))?;
         scores.team_of(uuid.hyphenated().encode_lower(&mut uuid::Uuid::encode_buffer())).or_else(|| {
             let m = mob.filter(|m| m.t.is_a(crate::game::mob::types_gen::base::TAMABLEANIMAL))?;
-            let owner = self.players.all().find(|p| Some(p.snap.uuid) == m.owner)?;
-            scores.team_of(&owner.snap.name)
+            scores.team_of(self.name_and_team(m.owner?)?.0)
         })
     }
 
@@ -540,7 +564,7 @@ impl Sim {
         if self.no_teams() {
             return name;
         }
-        Self::decorate(self.cmd.scores.team_of(holder), name)
+        Self::decorate(self.teams().team_of(holder), name)
     }
 
     fn decorate(team: Option<&Team>, name: Text) -> Text {

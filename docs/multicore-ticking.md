@@ -611,14 +611,18 @@ before, 36 after.
 players and its tickets, and all of them go at once, each on a core. What they share goes from one
 to the next in vanilla's order:
 
-- What a level only seldom needs (scores, advancements, maps, gateways, the cooldowns of items) is
+- What a level only seldom needs (scores, advancements, maps, gateways, plugins, the cooldowns of items) is
   fetched when it is first asked for (`Baton`). That waits until the levels before are through. So
   each level finds it as in vanilla, and the code that asks does not have to know. The world's
   random sequences (loot) wait in the same way.
 - A level that has to do with another one after all takes the whole server for itself
   (`Sim::reach`; `Sim::enter` does it by itself). The levels before are through by then. If it is
   about a later one, those go first. An example is a wolf that dies while its owner is in another
-  dimension.
+  dimension, or something that a plugin wants to hear of. After such a tick the levels go one after
+  another for a second, and for longer each time it happens again: at most half a minute. So a
+  server with a plugin that listens to every block loses nothing.
+- What is read all the time but changes only by commands (teams, a few settings, whether a player
+  in another level lives) is known to each level from before the tick (`Seen`, `Away`).
 - Ids of entities are given out in turns, and each level has dice of its own.
 - What everybody is to be told goes to the players of other levels once all are through, in order.
 - With one core the same is done, only that one thread goes from level to level. So the outcome
@@ -629,7 +633,8 @@ to the next in vanilla's order:
   has its turn there in the same tick, as in vanilla.
 - In tests a level that looks for a player who is elsewhere fails at once. Random levels with mobs,
   lava, TNT, portals, pearls and command blocks come out the same with one thread and with many, and
-  every player is told the same in the same order (27 such worlds while it was written).
+  every player is told the same in the same order (60 such worlds while it was written, some of them
+  with teams, some with up to five plugins).
 - The helpers take part in several jobs at once (src/game/crew.rs), so the mobs of each level are
   still thought ahead on every core that is free.
 

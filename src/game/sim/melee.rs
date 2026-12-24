@@ -460,7 +460,7 @@ impl Sim {
         let d = mob::Damage::by(h.kind, id);
         let Some(a) = self.players.get(&id) else { return };
         let ratio = a.attr(attr::SWEEPING_DAMAGE_RATIO) as f32;
-        let (my_team, dim) = (self.cmd.scores.team_of(&a.snap.name).map(|t| t.name.clone()), a.snap.dim);
+        let (my_team, dim) = (self.teams().team_of(&a.snap.name).map(|t| t.name.clone()), a.snap.dim);
         let area = bb.inflate(1.0, 0.25, 1.0);
         let near = |pos: [f64; 3]| (pos[0] - h.apos[0]).powi(2) + (pos[1] - h.apos[1]).powi(2) + (pos[2] - h.apos[2]).powi(2) < 9.0;
         // Players, in id order.
@@ -477,7 +477,7 @@ impl Sim {
                     && near(pos)
                     && p.bb().intersects(&area)
             })
-            .filter(|p| my_team.is_none() || self.cmd.scores.team_of(&p.snap.name).map(|t| &t.name) != my_team.as_ref())
+            .filter(|p| my_team.is_none() || self.teams().team_of(&p.snap.name).map(|t| &t.name) != my_team.as_ref())
             .map(|p| p.snap.id)
             .collect();
         players.sort_unstable();

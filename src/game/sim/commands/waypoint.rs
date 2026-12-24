@@ -602,7 +602,7 @@ impl Sim {
                 return None;
             }
             let holder = self.score_name(id);
-            let team = holder.with(|h| self.cmd.scores.team_of(h))?;
+            let team = holder.with(|h| self.teams().team_of(h))?;
             // Black shows as dark grey on the bar.
             (team.color < 16).then(|| if team.color == 0 { 0x303030 } else { team_rgb(team.color) })
         });
