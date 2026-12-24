@@ -1663,6 +1663,8 @@ impl Sim {
                 Action::Drank { id, milk } => updates.push(MobUpdate::Drank { id, milk }),
                 Action::BedrockAttack { id } => updates.push(MobUpdate::BedrockAttack { id }),
                 Action::Fed { id, item, grows } => updates.push(MobUpdate::Fed { id, item, grows }),
+                Action::TeleportTrail { from, to } => self.teleport_trail(from, to),
+                Action::ActorEvent { id, event, data } => updates.push(MobUpdate::BedrockEvent { id, event, data }),
                 Action::Hearts { id } => updates.push(MobUpdate::Hearts { id }),
                 Action::BedrockEvent { pos, id, data } => self.broadcast_near(pos, 64.0, Event::BedrockLevelEvent { pos: pos.map(|c| c as f32), id, data }),
                 Action::Shrugged { id, kind } => updates.push(MobUpdate::Shrugged { id, kind }),

@@ -1752,6 +1752,18 @@ impl Sim {
         }
     }
 
+    /// `broadcast_near` for Java players alone, where Bedrock clients are told in another way.
+    fn broadcast_near_java(&self, pos: [f64; 3], range: f64, ev: Event) {
+        let ev = Arc::new(ev);
+        self.players.overhear(&ev);
+        for p in self.players.values().filter(|p| p.snap.edition == Edition::Java) {
+            let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
+            if dx * dx + dy * dy + dz * dz <= range * range && self.notices(p, &ev) {
+                let _ = p.tx.send(ev.clone());
+            }
+        }
+    }
+
     /// `playSound(except, entity, ..)`: a sound Java clients hear coming from the entity,
     /// also when it moves on. A player's own Java client has made the sound of its own acts.
     #[allow(clippy::too_many_arguments)]

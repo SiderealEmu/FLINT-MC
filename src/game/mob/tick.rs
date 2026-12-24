@@ -130,6 +130,17 @@ fn finish_base(m: &mut Mob, cx: &mut Cx) -> bool {
     true
 }
 
+/// The mobs Bedrock shows as angry, or facing their target, while they have one
+/// (`bedrock::mobs`); Java has nothing for it. Raiders and others with an attack pose tell
+/// theirs with the pose.
+pub fn shows_target(kind: u16) -> bool {
+    use super::types_gen::id::*;
+    matches!(
+        kind,
+        HOGLIN | ZOGLIN | PIGLIN | PIGLIN_BRUTE | ZOMBIFIED_PIGLIN | SILVERFISH | POLAR_BEAR | PANDA | DOLPHIN | LLAMA | TRADER_LLAMA | BLAZE | GHAST | WITCH
+    )
+}
+
 /// `LivingEntity.tick` from the look at its equipment on.
 pub fn lives(m: &mut Mob, cx: &mut Cx) {
     let is_mob = m.t.is_a(base::MOB);
@@ -170,6 +181,10 @@ pub fn lives(m: &mut Mob, cx: &mut Cx) {
             }
         }
         b.ai_step(m, cx);
+    }
+    if shows_target(m.ty) {
+        let target = m.target.filter(|_| m.alive()).unwrap_or(0);
+        m.data.set_target(target);
     }
     motion::turn(m);
     if super::sleep::sleeping(m) {

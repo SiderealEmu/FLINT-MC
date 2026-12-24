@@ -210,6 +210,10 @@ func init() {
 							if r.FromServer && self(p.EntityRuntimeID) {
 								out = append(out, fmt.Sprintf("at %s, yaw %.0f head %.0f, mode %d", at(p.Position), p.Yaw, p.HeadYaw, p.Mode))
 							}
+						case *packet.MoveActorAbsolute:
+							if self(p.EntityRuntimeID) {
+								out = append(out, "at "+at(p.Position))
+							}
 						case *packet.SetActorData:
 							if s := meta(p.EntityMetadata); self(p.EntityRuntimeID) && s != "" {
 								out = append(out, s)

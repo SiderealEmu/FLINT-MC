@@ -1447,9 +1447,24 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
         set(bf::IGNITED, d.get(m::CREEPER_SWELL_DIR).as_int() == 1 || lit);
         set(bf::POWERED, d.get(m::CREEPER_IS_POWERED).as_bool());
     }
+    if crate::game::mob::tick::shows_target(d.ty) {
+        // BDS 1.26.71 (script `deeds` of tools/bedrock_diff): those that shoot face their
+        // target, the others are angry; a llama is both.
+        let (hunts, llama) = (d.target != 0, t.is_a(base::LLAMA));
+        let shoots = llama || matches!(d.ty, ty::BLAZE | ty::GHAST | ty::WITCH);
+        set(bf::ANGRY, hunts && (llama || !shoots));
+        if shoots {
+            set(bf::FACING_TARGET_TO_RANGE_ATTACK, hunts);
+        }
+    }
     if d.ty == ty::BLAZE {
         // Geyser: a charged blaze (about to shoot) burns.
-        set(bf::ON_FIRE, d.get(m::BLAZE_FLAGS).as_byte() & 1 != 0);
+        let charged = d.get(m::BLAZE_FLAGS).as_byte() & 1 != 0;
+        set(bf::ON_FIRE, charged);
+        set(bf::CHARGED, charged);
+    }
+    if d.ty == ty::GHAST {
+        set(bf::CHARGED, d.get(m::GHAST_IS_CHARGING).as_bool());
     }
     if d.ty == ty::ENDERMAN {
         // The open-mouthed look Java shows while it has a target (`isCreepy`).

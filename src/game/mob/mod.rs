@@ -387,6 +387,18 @@ pub enum Action {
     Hearts {
         id: i32,
     },
+    /// The sparks an enderman leaves on its way when it teleports (Bedrock only: Java clients
+    /// draw them for a level event).
+    TeleportTrail {
+        from: [f64; 3],
+        to: [f64; 3],
+    },
+    /// An actor event only Bedrock players are sent.
+    ActorEvent {
+        id: i32,
+        event: u8,
+        data: i32,
+    },
     /// A level event only Bedrock players are sent.
     BedrockEvent {
         pos: [f64; 3],

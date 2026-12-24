@@ -483,6 +483,13 @@ impl Data {
             self.riding_dirty = true;
         }
     }
+    /// Whom it is after, for mobs without an attack pose (`Synced.target`).
+    pub fn set_target(&mut self, target: i32) {
+        if self.cur.target != target {
+            Arc::make_mut(&mut self.cur).target = target;
+            self.riding_dirty = true;
+        }
+    }
     /// Mark the mob as riding or not (`Synced.riding`).
     pub fn set_riding(&mut self, on: bool) {
         if self.cur.riding != on {
