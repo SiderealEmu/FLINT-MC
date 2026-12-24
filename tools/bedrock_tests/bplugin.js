@@ -1567,8 +1567,9 @@ async function gemTaps(c, run, eye) {
 }
 
 // Blocks that move as one (API 0.23): a Bedrock player gets a falling block that does not fall
-// for each, moved one by one. They cannot be turned, so halfway through a quarter turn each
-// becomes the log that lies the other way.
+// for each. The game never moves one of those, so each comes anew where it is now, under two
+// numbers in turn, and the old one goes a little later. They cannot be turned, so halfway
+// through a quarter turn each becomes the log that lies the other way.
 async function gemStructure(c, run, eye) {
   const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), x = fx + 4
   await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5} -90 0`)
@@ -1581,15 +1582,21 @@ async function gemStructure(c, run, eye) {
   const ids = added.map(p => String(p.runtime_id))
   const meta = (list, key) => { const m = (list || []).find(m => m.key === key); return m && m.value }
   const log = axis => blockHashState('minecraft:oak_log', 'pillar_axis', axis) | 0
-  const first = added.map(p => [meta(p.metadata, 'variant'), p.position.x, p.position.y, p.position.z])
-  check('the logs come as falling blocks in their places, and nothing else does', r.some(t => t.includes('3 blocks are on their way')) && seen.length === 3 &&
+  const first = added.slice(0, 3).map(p => [meta(p.metadata, 'variant'), p.position.x, p.position.y, p.position.z])
+  check('the logs come as falling blocks in their places, and nothing else does', r.some(t => t.includes('3 blocks are on their way')) && seen.length === added.length &&
     JSON.stringify(first.map(f => f[0])) === JSON.stringify([0, 1, 2].map(() => log('y'))) && first.every(f => Math.abs(f[1] - (x + 0.5)) < 0.4 && Math.abs(f[3] - (fz + 0.5)) < 1e-3),
     short(r) + ' ' + short(first) + ' want ' + log('y') + ' ' + short(seen.map(p => p.entity_type)))
-  const ways = ids.map(id => (c.got.move_entity || []).filter(p => String(p.runtime_entity_id) === id).map(p => [p.position.x - x, p.position.y - fy, p.position.z - fz].map(v => Math.round(v * 100) / 100)))
-  const ends = ways.map(w => JSON.stringify(w[w.length - 1])).sort()
-  check('they are moved every tick, as somebody may stand on them, to where they end up', ways.every(w => w.length >= 36 && w.length <= 42) && JSON.stringify(ends) === JSON.stringify(['[-0.5,1,0.5]', '[0.5,1,0.5]', '[1.5,1,0.5]']), short(ways.map(w => w.length)) + ' ' + short(ends))
-  const turned = ids.map(id => (c.got.set_entity_data || []).filter(p => String(p.runtime_entity_id) === id).map(p => meta(p.metadata, 'variant')).filter(v => v !== undefined))
-  check('halfway each becomes the log that lies', turned.every(t => t.length >= 1 && t[t.length - 1] === log('x')), short(turned) + ' want ' + log('x'))
+  const own = i => BigInt(i) & ~0x20000000n
+  const ways = [...new Set(added.map(p => own(p.runtime_id)))].map(id => added.filter(p => own(p.runtime_id) === id))
+  const spots = ways.map(w => w.map(p => [p.position.x - x, p.position.y - fy, p.position.z - fz].map(v => Math.round(v * 100) / 100)))
+  // (The last step may come with the blocks themselves.)
+  const ends = spots.map(w => w[w.length - 1]).sort((a, b) => a[0] - b[0])
+  const replaced = (c.got.remove_entity || []).filter(p => ids.includes(String(p.entity_id_self)))
+  check('they come anew in short steps, up to where they end up', ways.length === 3 && ways.some(w => w.length >= 5) && ways.every(w => w.length <= 12 && w.every((p, i) => !i || p.runtime_id !== w[i - 1].runtime_id)) &&
+    !(c.got.move_entity || []).some(p => ids.includes(String(p.runtime_entity_id))) && ends.every((e, i) => Math.abs(e[0] - i + 0.5) < 0.3 && Math.abs(e[1] - 1) < 0.3 && e[2] === 0.5), short(ways.map(w => w.length)) + ' ' + short(ends))
+  check('and each goes when the next is there', replaced.length === added.length, short([replaced.length, added.length]))
+  const turned = ways.map(w => w.map(p => meta(p.metadata, 'variant')))
+  check('halfway each becomes the log that lies', turned.every(t => t[0] === log('y') && t[t.length - 1] === log('x')), short(turned) + ' want ' + log('x'))
   const lying = []
   for (const dx of [-1, 0, 1]) lying.push((await run(`/execute if block ${x + dx} ${fy + 1} ${fz} minecraft:oak_log[axis=x]`)).some(t => t.includes('Test passed')))
   const gone = (c.got.remove_entity || []).map(p => String(p.entity_id_self))
@@ -1634,14 +1641,29 @@ async function gemCart(c, run, eye, rid) {
   const back = await held()
   check('its barrel takes what a Bedrock player holds, says what is in it, and gives it back', took.some(t => t.includes('In goes one minecraft:bread')) && told.some(t => t.includes('In the barrel: 1 minecraft:bread')) &&
     left.some(t => t.includes('count: 1')) && gave.some(t => t.includes('Out comes one')) && back.some(t => t.includes('minecraft:bread')), short([took, told, left, gave, back]))
-  c.got.move_entity = []; c.got.set_entity_data = []
+  c.got.move_entity = []; c.got.set_entity_data = []; c.got.add_entity = []; c.got.remove_entity = []
+  // (A falling block that does not fall is never seen to move: each one comes anew, by two numbers in turn.)
+  const own = i => BigInt(i) & ~0x20000000n
+  const isBlock = p => p.entity_type === 'minecraft:falling_block' && added.some(a => a.entity_type === 'minecraft:falling_block' && own(a.runtime_id) === own(p.runtime_id))
+  const variants = new Map(added.filter(isBlock).map(p => [own(p.runtime_id), value(p, 'variant')]))
+  const cartX = async () => Number(((await run(`/data get entity @e[type=block_display,x=${x},y=${y},z=${z + 2},distance=..20,sort=nearest,limit=1] Pos`)).join(' ').replace(/§./g, '').match(/\[(-?[\d.]+)d/) || [])[1])
+  const begin = await cartX()
   const off = await click(lever, 'interact')
   await sleep(500)
   const stops = await click(lever, 'interact')
   const far = p => { const l = (c.got.move_entity || []).filter(m => String(m.runtime_entity_id) === String(p.runtime_id)); return l.length ? l[l.length - 1].position.x - p.position.x : 0 }
-  const flips = (c.got.set_entity_data || []).filter(p => added.some(a => a.entity_type === 'minecraft:falling_block' && String(a.runtime_id) === String(p.runtime_entity_id)) && value(p, 'variant') !== undefined).map(p => value(p, 'variant'))
+  await sleep(500)
+  const came = (c.got.add_entity || []).filter(isBlock), flips = []
+  for (const p of came) if (variants.get(own(p.runtime_id)) !== value(p, 'variant')) { variants.set(own(p.runtime_id), value(p, 'variant')); flips.push(value(p, 'variant')) }
   check('its lever flips, sets it off and stops it, and the boxes go along', off.some(t => t.includes('Off it goes')) && stops.some(t => t.includes('It stops')) && far(lever) > 0.8 && far(lever) < 3 &&
     flips.length === 2 && flips[0] !== flips[1], short([off, stops, far(lever), far(barrel), flips]))
+  const ran = await cartX() - begin
+  const plank = added.find(isBlock), way = came.filter(p => own(p.runtime_id) === own(plank.runtime_id))
+  const last = way[way.length - 1], hops = way.map((p, i) => p.position.x - (i ? way[i - 1] : plank).position.x)
+  const went = (c.got.remove_entity || []).map(p => BigInt(p.entity_id_self)).filter(i => own(i) === own(plank.runtime_id))
+  check('its blocks go along in short steps, each as a new actor, and the old ones go', way.length >= 3 && hops.every(h => h < 0.8) && Math.abs(last.position.x - plank.position.x - ran) < 0.05 &&
+    way.every((p, i) => BigInt(p.runtime_id) !== BigInt((i ? way[i - 1] : plank).runtime_id)) && went.length === way.length && went[went.length - 1] !== BigInt(last.runtime_id) &&
+    !(c.got.move_entity || []).some(p => own(p.runtime_entity_id) === own(plank.runtime_id)), short([hops, ran, went.length]))
   // One can stand on it (API 0.55): its blocks are as solid as boats and as high as they are,
   // and whoever stands on it is taken along by their speed, which a server sets.
   const blocks = added.filter(p => p.entity_type === 'minecraft:falling_block')
@@ -1651,7 +1673,6 @@ async function gemCart(c, run, eye, rid) {
   const [stackable, collidable] = [p => flag(p, 'flags', 37), p => flag(p, 'flags_extended', 121 - 64)]
   const solid = blocks.filter(p => stackable(p) && collidable(p)).map(p => [value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])
   check('its planks and its barrel are solid, a block wide and high, and its lever is not', solid.length === 4 && solid.every(s => Math.abs(s[0] - 1) < 0.01 && Math.abs(s[1] - 1) < 0.01), short(blocks.map(p => [stackable(p), collidable(p), value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])))
-  const cartX = async () => Number(((await run(`/data get entity @e[type=block_display,x=${x},y=${y},z=${z + 2},distance=..20,sort=nearest,limit=1] Pos`)).join(' ').replace(/§./g, '').match(/\[(-?[\d.]+)d/) || [])[1])
   c.got.add_entity = []; c.got.remove_entity = []
   const from = await cartX()
   if (!(from > x && from < x + 5)) { check('a player who stands on it rides along', false, 'no cart at ' + from); return }

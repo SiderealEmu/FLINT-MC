@@ -955,7 +955,7 @@ impl Conn {
         match ty {
             2 => self.use_item_data(r),
             3 => {
-                let target = r.uvar64()? as i32;
+                let target = self.entity_of(r.uvar64()? as i32);
                 let action = r.zz32()?;
                 let slot = r.zz32()?;
                 r.u8()?; // hand
@@ -1061,7 +1061,7 @@ impl Conn {
 
     /// The same on an entity.
     pub(super) fn pick_actor(&mut self, r: &mut Reader) -> DResult<()> {
-        let target = r.i64_le()? as i32;
+        let target = self.entity_of(r.i64_le()? as i32);
         let _slot = r.u8()?;
         let data = r.bool()?;
         self.game.send(ToGame::PickEntity { id: self.id, target, data });
@@ -1076,7 +1076,7 @@ impl Conn {
         // What the player points at (0: nothing), for the interact button of touch screens
         // (sim/touch.rs). The point on the entity that follows is not needed.
         if action == MOUSE_OVER {
-            let target = r.uvar64()? as i32;
+            let target = self.entity_of(r.uvar64()? as i32);
             if self.stage == Stage::Playing && target != self.id {
                 self.game.send(ToGame::LookAt { id: self.id, target });
             }
@@ -2084,8 +2084,9 @@ impl Conn {
     pub(super) fn seats_moved(&mut self, seats: &[(i32, [f64; 3])]) {
         for &(id, pos) in seats {
             if let Some(m) = self.mobs.get_mut(&id) {
-                let (pid, body) = crate::bedrock::mobs::seated(id, m, pos);
-                self.send(pid, |b| b.extend_from_slice(&body));
+                let moved = crate::bedrock::mobs::seated(id, m, pos);
+                self.send_all(moved);
+                self.note_step(id);
             } else {
                 self.entities_moved(&[(id, pos, [0.0; 3])]);
             }

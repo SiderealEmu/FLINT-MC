@@ -925,7 +925,10 @@ what it sends.
   text (Bedrock's own text shape, the primitive shapes packet, on an invisible holder, placed
   and wrapped with Java's maths and glyph widths), for a block display that stands straight (a
   falling block that does not fall, at its size; the client drops one without gravity too,
-  unless it has the "no AI" flag as well) and for an interaction (an invisible stand
+  unless it has the "no AI" flag as well, and then never moves it, whatever it is told: one
+  that moves or turns into another block is sent anew where it is now, in steps of a quarter
+  block or more, five times a second at most, and the old one goes when the new one is drawn;
+  `bedrock/conn/steps.rs`) and for an interaction (an invisible stand
   with the same box, so a tap on it reaches the server and swings the arm). Item displays, and
   block displays that are turned or stretched, are shown the way Bedrock's map makers do it,
   without a resource pack (`bedrock/held.rs`): an invisible fox holds the item, and animations
@@ -2743,7 +2746,7 @@ identity, so a login naming a player who is already on the console is taken as a
   Files that are not plugins, and plugins built for a newer API version, are refused.
   A plugin of every API version since 0.51, made in the test from what is kept of that version
   (`plugin-sdk/older`) and using all of it, is fitted to this server's (`src/plugin/older.rs`).
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (518 checks) and `bplugin.js` (223 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (518 checks) and `bplugin.js` (225 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),
