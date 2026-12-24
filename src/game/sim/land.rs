@@ -313,9 +313,9 @@ impl Sim {
             let Some(w) = self.worlds.opened(p.snap.dim) else { continue };
             let c = ChunkPos::of_block(block(p.snap.pos.x), block(p.snap.pos.z));
             // What the player is shown (their own tuned view distance once their connection
-            // has said it) and what runs around them.
+            // has said it), what a Java client keeps out of view, and what runs around them.
             let shown = if p.chunk_radius > 0 { p.chunk_radius.min(view) } else { view };
-            w.keep_loaded(c, (shown + 1).max(runs));
+            w.keep_loaded(c, (shown + 1 + crate::java::KEPT).max(runs));
             land.views.entry(p.snap.id).or_default().look(&w, c, runs);
             let missing = w.missing(c, runs);
             if missing.is_empty() {
