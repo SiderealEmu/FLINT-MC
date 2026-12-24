@@ -548,6 +548,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Light nobody asks for waits some ticks and comes all the same; who asks gets it at once.
+    #[test]
+    fn light_waits_until_somebody_asks_or_for_some_ticks() {
+        let (w, dir) = world("patience");
+        let lamp = registry().block("glowstone").unwrap().default;
+        let waits = |w: &World| w.due.waits.load(Ordering::Acquire);
+        w.set_block(8, 100, 8, lamp);
+        for _ in 1..PATIENCE {
+            w.light_up_in_time();
+            assert!(waits(&w));
+        }
+        w.light_up_in_time();
+        assert!(!waits(&w));
+        w.set_block(8, 100, 8, ids::AIR);
+        w.light_up_in_time();
+        // (Far away nothing is due.)
+        assert_eq!(w.block_light(40, 100, 40), 0);
+        assert!(waits(&w) && w.due.around(ChunkPos { x: 1, z: -1 }) && !w.due.around(ChunkPos { x: 2, z: 2 }));
+        let (_, lit) = w.blocks_if_loaded(ChunkPos { x: 0, z: 0 }).unwrap();
+        assert!(!lit);
+        assert_eq!(w.block_light(17, 100, 8), 0);
+        assert!(!waits(&w) && !w.due.around(ChunkPos { x: 0, z: 0 }));
+        check(&w);
+        drop(w);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn a_flicker_does_not_pile_up() {
         let (w, dir) = world("flicker");
