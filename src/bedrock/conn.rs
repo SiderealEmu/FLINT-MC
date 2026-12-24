@@ -2,8 +2,9 @@
 
 use super::display::Form;
 use super::packets::*;
-use super::link::{Datagram, Link};
+use super::link::{self, Datagram, Link, Listed, Piece};
 use super::raknet::ID_GAME;
+use super::skin::SkinData;
 use crate::config::Config;
 use crate::data;
 use crate::game::{BedrockProfile, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
@@ -73,6 +74,8 @@ const REPLAY: Duration = Duration::from_millis(1000);
 const EMOTE_EVERY: Duration = Duration::from_millis(500);
 /// A batch that others' compressed parts go into has its own packets as they are up to this size.
 const STORED_BELOW: usize = 100;
+/// The room for packets that a connection keeps from batch to batch.
+const BATCH_KEPT: usize = 16 * 1024;
 
 /// The height of the feet for an eye height the client sent. Whoever stands on something
 /// reads a hair too low, which would put the feet in the block below: heights that close to
@@ -1080,7 +1083,7 @@ impl Conn {
         } else {
             out.extend_from_slice(&self.batch);
         }
-        self.batch.clear();
+        self.clear_batch();
         self.send_sealed(out);
     }
 
@@ -1104,7 +1107,14 @@ impl Conn {
             1..STORED_BELOW => stored_block(&self.batch, out),
             _ => with_deflater(self.level, |d| d.part(&self.batch, out)),
         }
+        self.clear_batch();
+    }
+
+    /// The batch is on its way. Joining fills it with hundreds of KB, playing with a few: the
+    /// room for the former is not kept.
+    fn clear_batch(&mut self) {
         self.batch.clear();
+        self.batch.shrink_to(BATCH_KEPT);
     }
 
     fn send_raw_batch(&mut self, b: Vec<u8>) {
@@ -1184,7 +1194,7 @@ impl Conn {
             None => log::info!("{}: no usable skin in the login; others see the built-in one", id.name),
         }
         self.profile = Some(Arc::new(BedrockProfile {
-            skin: id.skin.unwrap_or_else(|| super::skin::default_skin().into()),
+            skin: id.skin.unwrap_or_else(|| super::skin::default_skin().clone()),
             xuid: id.xuid.clone(),
             platform: id.platform,
             device_id: id.device_id.clone(),
@@ -1898,7 +1908,7 @@ impl Conn {
             gamemode: self.gamemode,
             properties: Vec::new().into(),
             bedrock: self.profile.clone(),
-            skin: self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from),
+            skin: self.profile.as_ref().and_then(|p| p.skin.own_view()),
             equipment: Arc::new(Default::default()),
             look: Default::default(),
             attrs: Default::default(),
@@ -1945,10 +1955,10 @@ impl Conn {
         let Some(skins) = crate::skin::service().filter(|s| s.bedrock_to_java()) else { return none() };
         let Some(profile) = &self.profile else { return none() };
         // The built-in skin is what Java clients would draw anyway.
-        if *profile.skin == *super::skin::default_skin() {
+        if profile.skin == *super::skin::default_skin() {
             return none();
         }
-        let Some(java) = super::skin::java_form(&profile.skin) else {
+        let Some(java) = super::skin::java_form(&profile.skin.encoded()) else {
             log::debug!("{}'s skin cannot be shown to Java players", self.name);
             return none();
         };
@@ -1990,39 +2000,80 @@ impl Conn {
         // The profile is what a live update carries over.
         self.profile = Some(Arc::new(BedrockProfile { skin: encoded.clone(), xuid: old.xuid.clone(), platform: old.platform, device_id: old.device_id.clone(), sub: old.sub }));
         let java = self.java_skin();
-        self.game.send(ToGame::SetSkin { id: self.id, bedrock: Some(encoded.into()), java: (!java.is_empty()).then_some(java) });
+        self.game.send(ToGame::SetSkin { id: self.id, bedrock: Some(encoded), java: (!java.is_empty()).then_some(java) });
         self.sign_skin();
     }
 
     // ---------- other players ----------
 
-    /// PlayerList entries (with skins), flushed in batches of a bounded size.
+    /// PlayerList entries (with skins), in batches of a bounded size.
     fn player_list_add<'a>(&mut self, players: impl Iterator<Item = &'a PlayerSnapshot>) {
-        let mut pending: Vec<&PlayerSnapshot> = Vec::new();
+        let mut pending = Vec::new();
         let mut joined = Vec::new();
         let mut bytes = 0;
         let mut players = players.peekable();
         while let Some(p) = players.next() {
             bytes += skin_of(p).len();
-            pending.push(p);
+            pending.push(list_entry(p));
             if p.id != self.id {
                 self.listed.insert(p.id, p.uuid);
             }
             joined.push((p.id, p.name.to_string()));
             if bytes >= SKIN_BYTES_PER_BATCH || players.peek().is_none() {
-                let list = std::mem::take(&mut pending);
-                self.send(PLAYER_LIST, |b| {
-                    b.uvar(list.len() as u32);
-                    for p in &list {
-                        put_list_entry(b, p);
-                    }
-                });
-                self.flush_batch();
+                self.send_listed(std::mem::take(&mut pending));
                 bytes = 0;
             }
         }
         for (id, name) in joined {
             self.score_holder_joined(&name, id);
+        }
+    }
+
+    /// One PlayerList packet, in a batch of its own around the skins as they were compressed for
+    /// everybody.
+    fn send_listed(&mut self, list: Vec<Listed>) {
+        let mut own = Vec::new();
+        own.uvar(PLAYER_LIST | split::addressee(self.split.sub));
+        own.uvar(list.len() as u32);
+        // The packets of a sub-client travel in batches of another player, and before the
+        // client agreed to compression nothing is compressed.
+        if self.split.sub != 0 || !self.compression {
+            for e in &list {
+                own.bytes(&e.before);
+                own.bytes(&e.skin.encoded());
+                own.bytes(&e.after);
+            }
+            self.batch.uvar(own.len() as u32);
+            self.batch.extend_from_slice(&own);
+            self.flush_batch();
+            return;
+        }
+        self.flush_batch();
+        if self.stage != Stage::Playing {
+            log::debug!("bedrock {}: sent the player list ({} entries)", self.link.peer(), list.len());
+        }
+        let len = own.len() + list.iter().map(|e| e.before.len() + e.skin.len() + e.after.len()).sum::<usize>();
+        let mut head = Vec::with_capacity(128);
+        head.uvar(len as u32);
+        head.extend_from_slice(&own);
+        let mut out = vec![ID_GAME, 0x00];
+        let mut pieces = Vec::with_capacity(list.len() * 2 + 1);
+        for e in list {
+            head.extend_from_slice(&e.before);
+            stored_block(&head, &mut out);
+            pieces.push(Piece::Own(std::mem::take(&mut out)));
+            head.clear();
+            head.extend_from_slice(e.skin.rest());
+            head.extend_from_slice(&e.after);
+            pieces.push(Piece::Skin(e.skin));
+        }
+        stored_block(&head, &mut out);
+        out.extend_from_slice(&FINAL_BLOCK);
+        pieces.push(Piece::Own(out));
+        if self.seal.is_none() && self.link.takes_pieces() {
+            self.link.send_pieces(pieces);
+        } else {
+            self.send_sealed(link::joined(&pieces));
         }
     }
 
@@ -2036,14 +2087,11 @@ impl Conn {
         let mut p = p.clone();
         if own {
             p.uuid = self.own_id;
-            p.skin = self.profile.as_ref().and_then(|p| super::skin::own_view(&p.skin)).map(Arc::from);
+            p.skin = self.profile.as_ref().and_then(|p| p.skin.own_view());
         } else if let Some(o) = self.others.get_mut(&p.id) {
             o.list_name = p.list_name.clone();
         }
-        self.send(PLAYER_LIST, |b| {
-            b.uvar(1);
-            put_list_entry(b, &p);
-        });
+        self.send_listed(vec![list_entry(&p)]);
     }
 
     /// Another name above a player's head.
@@ -2212,10 +2260,10 @@ impl Conn {
                 continue;
             }
             let uuid = *uuid;
-            let skin = skin.as_deref().unwrap_or(super::skin::default_skin());
-            for (pid, body) in super::mannequin::skin_packets(&uuid, id, skin) {
-                self.send(pid, |b| b.extend_from_slice(&body));
-            }
+            let skin = skin.as_ref().unwrap_or(super::skin::default_skin());
+            let (entry, remove) = super::mannequin::skin_entry(&uuid, id, skin);
+            self.send_listed(vec![entry]);
+            self.send(PLAYER_LIST, |b| b.extend_from_slice(&remove));
         }
     }
 
@@ -3646,7 +3694,7 @@ impl Conn {
             Event::PlayerSkin { player: p, bedrock, .. } => {
                 let told = if p.id == self.id {
                     // (Its own skin it knows, unless it was told of another.)
-                    let others = self.profile.as_ref().is_some_and(|own| *own.skin != *skin_of(p));
+                    let others = self.profile.as_ref().is_some_and(|own| own.skin != *skin_of(p));
                     std::mem::replace(&mut self.dressed, others) || others
                 } else {
                     self.listed.contains_key(&p.id)
@@ -3963,7 +4011,7 @@ impl Conn {
 /// The skin Bedrock viewers see on a player: the one made for them (a Java player's skin,
 /// converted, or the one a Bedrock player changed to), else the one the Bedrock player
 /// logged in with, else the built-in one.
-fn skin_of(p: &PlayerSnapshot) -> &[u8] {
+fn skin_of(p: &PlayerSnapshot) -> &SkinData {
     match (&p.skin, &p.bedrock) {
         (Some(s), _) => s,
         (None, Some(b)) => &b.skin,
@@ -3973,7 +4021,7 @@ fn skin_of(p: &PlayerSnapshot) -> &[u8] {
 
 /// A mannequin's skin, found: the mannequin, the profile and layers it was found for, and the
 /// skin (`None`: Flint's plain one).
-type FoundSkin = (i32, Arc<crate::nbt::Tag>, u8, Option<Arc<[u8]>>);
+type FoundSkin = (i32, Arc<crate::nbt::Tag>, u8, Option<SkinData>);
 
 /// The background task that gets a skin signed; dropping it stops the wait.
 struct SkinTask(tokio::task::JoinHandle<()>);
@@ -3985,8 +4033,9 @@ impl Drop for SkinTask {
 }
 
 /// One PlayerList "add" entry.
-fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
+fn list_entry(p: &PlayerSnapshot) -> Listed {
     let bp = p.bedrock.as_deref();
+    let mut b = Vec::with_capacity(96);
     b.uvar(1); // add
     b.u8(0); // legacy action byte: add
     b.b_uuid(&p.uuid);
@@ -3996,11 +4045,12 @@ fn put_list_entry(b: &mut Vec<u8>, p: &PlayerSnapshot) {
     b.str(""); // PlayFab id
     b.str(""); // platform chat id
     b.i32_le(bp.map_or(-1, |b| b.platform));
-    b.bytes(skin_of(p));
-    b.bool(false); // teacher
-    b.bool(false); // host
-    b.bool(bp.is_some_and(|b| b.sub != 0)); // a split-screen sub-client
-    b.bytes(&[0, 0, 0, 0xff]); // player colour
+    let mut after = Vec::with_capacity(8);
+    after.bool(false); // teacher
+    after.bool(false); // host
+    after.bool(bp.is_some_and(|b| b.sub != 0)); // a split-screen sub-client
+    after.bytes(&[0, 0, 0, 0xff]); // player colour
+    Listed { before: b, skin: skin_of(p).clone(), after }
 }
 
 /// An empty ItemInstance.

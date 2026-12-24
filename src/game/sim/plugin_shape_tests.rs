@@ -37,7 +37,7 @@ fn zoo(name: &str) -> (TestSim, impl Drop) {
 /// A player of Bedrock.
 fn join_bedrock(s: &mut Sim, at: [f64; 3]) -> (i32, Rx) {
     let (p, rx) = join(s, at);
-    let profile = BedrockProfile { xuid: String::new(), skin: Box::new([]), platform: 1, device_id: String::new(), sub: 0 };
+    let profile = BedrockProfile { xuid: String::new(), skin: crate::bedrock::skin::SkinData::new(&[]), platform: 1, device_id: String::new(), sub: 0 };
     let snap = &mut s.players.get_mut(&p).unwrap().snap;
     (snap.edition, snap.bedrock) = (Edition::Bedrock, Some(Arc::new(profile)));
     (p, rx)

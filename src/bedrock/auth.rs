@@ -41,7 +41,7 @@ pub struct Identity {
     /// True when Xbox Live vouched for this identity.
     pub authenticated: bool,
     /// The player's skin, encoded for PlayerList (None: malformed or missing).
-    pub skin: Option<Box<[u8]>>,
+    pub skin: Option<super::skin::SkinData>,
     /// What kind of skin that is, for the log.
     pub skin_note: Option<String>,
     /// DeviceOS from the client data (BuildPlatform on the wire), -1 when unknown.

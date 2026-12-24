@@ -36,7 +36,7 @@ fn world(name: &str) -> (TestSim, (i32, Rx), Rx, (i32, Rx)) {
     }
     s.players.get_mut(&a.0).unwrap().snap.properties = property("own");
     let bodo = &mut s.players.get_mut(&b.0).unwrap().snap;
-    (bodo.edition, bodo.skin) = (Edition::Bedrock, Some([7u8, 7].into()));
+    (bodo.edition, bodo.skin) = (Edition::Bedrock, Some(crate::bedrock::skin::SkinData::new(&[7, 7])));
     s.run_tick();
     [&mut a.1, &mut v.1, &mut b.1].map(drain);
     (s, a, v.1, b)
@@ -93,13 +93,13 @@ fn a_skin_is_put_on_and_taken_off() {
     assert_eq!((heard(&mut rv).len(), news(&mut s).len()), (0, 1));
 
     // Their own skin comes late or changes: not now.
-    s.handle(ToGame::SetSkin { id: a, bedrock: Some([1u8, 2].into()), java: Some(property("newer")) });
+    s.handle(ToGame::SetSkin { id: a, bedrock: Some(crate::bedrock::skin::SkinData::new(&[1, 2])), java: Some(property("newer")) });
     assert_eq!(heard(&mut rv).len(), 0);
     s.set_skin("closet", a, None).unwrap();
     assert!(s.skin(a).is_none());
     assert_eq!(heard(&mut rv), ["skin of Anna, java, bedrock"]);
     let p = &s.players[&a].snap;
-    assert_eq!((&p.properties[..], p.skin.as_deref()), (&property("newer")[..], Some(&[1u8, 2][..])));
+    assert_eq!((&p.properties[..], p.skin.as_ref().map(|s| s.encoded())), (&property("newer")[..], Some(vec![1, 2])));
     s.set_skin("closet", a, None).unwrap();
     assert_eq!(heard(&mut rv).len(), 0);
     assert!(news(&mut s).is_empty(), "nobody asks how taking one off went");
@@ -114,7 +114,7 @@ fn a_skin_of_another_player() {
     assert_eq!(heard(&mut rv), ["skin of Bodo, java, bedrock"]);
     s.set_skin("closet", a, Some(&NpcSkin::Player("Bodo".into()))).unwrap();
     let p = &s.players[&a].snap;
-    assert_eq!((p.properties.len(), p.skin.as_deref()), (0, Some(&[7u8, 7][..])), "Bodo's own, not Anna's back");
+    assert_eq!((p.properties.len(), p.skin.as_ref().map(|s| s.encoded())), (0, Some(vec![7, 7])), "Bodo's own, not Anna's back");
     s.set_skin("closet", a, Some(&NpcSkin::Default)).unwrap();
     assert_eq!((s.players[&a].snap.properties.len(), s.players[&a].snap.skin.is_none()), (0, true));
     assert_eq!(news(&mut s).len(), 3);

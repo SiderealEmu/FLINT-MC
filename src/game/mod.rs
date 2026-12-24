@@ -93,6 +93,7 @@ pub mod plugin_packs;
 pub use sim::plugin_skins::Skins as PluginSkins;
 pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, TibRequest, bedrock_structure_actor, start_packs};
 
+use crate::bedrock::skin::SkinData;
 use crate::text::Text;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -137,7 +138,7 @@ pub struct PlayerSnapshot {
     /// The skin Bedrock viewers see, in the PlayerList wire format, when it is not the one
     /// in `bedrock`: a Java player's skin converted for them, or the skin a Bedrock player
     /// changed to while playing. None: `bedrock`'s, or the built-in one.
-    pub skin: Option<Arc<[u8]>>,
+    pub skin: Option<SkinData>,
     /// Held item, offhand, then armor feet..head (what others see the player wearing).
     pub equipment: Arc<[ItemStack; 6]>,
     /// What others see of the player's effects (invisible, glowing, particles).
@@ -216,8 +217,8 @@ pub struct Shoulder {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct BedrockProfile {
     pub xuid: String,
-    /// The skin, already encoded in the PlayerList wire format.
-    pub skin: Box<[u8]>,
+    /// The skin, ready to be put into anybody's player list.
+    pub skin: SkinData,
     /// BuildPlatform (DeviceOS), -1 when unknown.
     pub platform: i32,
     pub device_id: String,
@@ -1113,7 +1114,7 @@ pub enum Dig {
 pub const LONGEST_MOVE: f64 = 300.0;
 
 pub enum ToGame {
-    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>> },
+    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>> },
     /// Somebody logged in: may they come in (`canPlayerLogin`)? If so, whoever plays with
     /// their account is sent away first.
     Admit { uuid: Uuid, name: Arc<str>, ip: std::net::IpAddr, reply: oneshot::Sender<Option<Text>> },
@@ -1121,7 +1122,7 @@ pub enum ToGame {
     /// A player's skin for the other edition is ready, or the player changed skins:
     /// `bedrock` is what Bedrock viewers get (`PlayerSnapshot::skin`), `java` the profile
     /// properties Java viewers get.
-    SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
+    SetSkin { id: i32, bedrock: Option<SkinData>, java: Option<Arc<[crate::java::auth::Property]>> },
     /// `placed`: how many times the client's connection had been put somewhere by the game
     /// (`Event::places`) when it took this position. `turns`: which way it looks counts even
     /// if the place is out of date by now.
@@ -1642,7 +1643,7 @@ impl GameHandle {
     /// `skin`: the player's skin for Bedrock viewers when it is not `bedrock`'s (a Java
     /// player's, converted).
     #[allow(clippy::too_many_arguments)]
-    pub async fn join_as(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, resume: Option<Resume>, tx: EventTx) -> Result<JoinInfo, Text> {
+    pub async fn join_as(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, resume: Option<Resume>, tx: EventTx) -> Result<JoinInfo, Text> {
         // Read the save file off the game thread.
         let path = player::data_path(&self.world.dir, &uuid);
         let saved = tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten();
