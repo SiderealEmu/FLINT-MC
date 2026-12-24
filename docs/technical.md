@@ -17,6 +17,21 @@ Flint is measured every week against vanilla and the fastest other servers that 
 version of Minecraft, with the same bots on the same machine. All results, the settings and the past weeks are on the [benchmark page](benchmarks.md).
 
 <!-- benchmark:start (written by bench/compare.py) -->
+On a desktop computer: 6 cores, 12 threads (AMD Ryzen 5 5500), 31 GB of memory. Measured on December 24, 2026.
+
+| | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Starting up with a new world | **0.02 s** | 7.2 s | 10.4 s | 8.5 s | 9.0 s | 8.6 s | 0.03 s |
+| Until the first player is in the new world | **0.16 s** | 8.7 s | 11.8 s | 10.0 s | 10.6 s | 10.2 s | 0.27 s |
+| Memory with nobody online | **70 MB** | 1,192 MB | 1,230 MB | 1,462 MB | 1,463 MB | 1,461 MB | 93 MB |
+| CPU with 100 players | **19 %** | 504 % | 480 % | 421 % | 420 % | 282 % | 188 % |
+| Memory with 100 players | **154 MB** | 1,568 MB | 1,709 MB | 2,393 MB | 2,084 MB | 1,772 MB | 450 MB |
+| Time per game tick with 100 players | **4.3 ms** | 78.7 ms | 23.1 ms | 27.7 ms | 26.8 ms | 35.0 ms | 13.4 ms |
+| CPU with 10 players flying over new land | **156 %** | 390 % | 311 % | 230 % | 223 % | 243 % | 165 % |
+
+<details>
+<summary>On a virtual machine in the cloud: 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.80GHz), 16 GB of memory. Measured on December 24, 2026.</summary>
+
 | | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | Starting up with a new world | **0.06 s** | 18.0 s | 24.4 s | 20.9 s | 25.9 s | 22.3 s | 0.23 s |
@@ -29,7 +44,7 @@ version of Minecraft, with the same bots on the same machine. All results, the s
 
 "Land missing": the server sent flying players less than half of the land that came into view.
 
-Measured on December 24, 2026.
+</details>
 <!-- benchmark:end -->
 
 **The servers are not exactly alike.** No feature of vanilla is known to be missing from Flint, but
@@ -537,6 +552,8 @@ what it sends.
   Wither II for 40 seconds).
 - Bedrock uses server-authoritative inventory (item stack requests): moves, swaps, drops,
   creative picks and creative destroy are checked by the server and answered per request.
+  The drop key (D-pad down) comes as a "normal" inventory transaction instead; the client is
+  told what the slot holds after it, also when the drop is refused.
 - Crafting (both editions): all 1,815 vanilla crafting, cooking, stonecutting and smithing recipes, the 2×2 grid and the crafting table,
   shift-crafting, the recipe book (unlocks, ghost recipes, filling the grid or a furnace)
   and Bedrock's recipe list and auto-craft. That list names smelting and campfire recipes,

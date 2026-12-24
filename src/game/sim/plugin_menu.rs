@@ -32,7 +32,8 @@ fn body(lines: &[String]) -> String {
             // (A colour ends with its line.)
             out.push_str("§r\n");
         }
-        out.push_str(l);
+        // (Grey cannot be read over a blurred world.)
+        out.push_str(&l.replace("§7", "§o"));
     }
     out
 }

@@ -55,14 +55,14 @@ pub use bindings::flint::plugin::types::{
     BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BossBar,
     BrewingInput, ButtonForm, ButtonPicture, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec,
     CommandTakes, CommandValue, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel,
-    CustomPainting, CustomRecipe, CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect,
-    Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand,
-    HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange,
-    LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget,
-    Outcome, PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState,
-    ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome,
-    SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec,
-    ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    CustomPainting, CustomParticle, CustomRecipe, CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField,
+    Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue,
+    GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
+    LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
+    OreSpread, OreTarget, Outcome, PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed,
+    PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
+    ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
+    ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, GroupMember, PlayerGroup, WordSpec};
@@ -208,13 +208,13 @@ pub mod prelude {
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, Ban, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
         BlockLook, BlockMaterial, BlockPos, BlockShape, BlockSounds, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command,
         CommandGiven, CommandPart, CommandSender, CommandTakes, CommandValue, Content, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem,
-        CustomMob, CustomModel, CustomPainting, CustomRecipe, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, Edition, Effect,
-        Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Given, Hand, HttpRequest,
-        HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick, MobShape, MobState,
-        ModelAxis, ModelPose, Operator, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState, ProjectileHit, RayBlock,
-        RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent, SocketMessage, SoundCategory,
-        StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
-        WebSocket, Workstation, WornLook,
+        CustomMob, CustomModel, CustomPainting, CustomParticle, CustomRecipe, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction,
+        Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, GameMode, Given, Hand,
+        HttpRequest, HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick,
+        MobShape, MobState, ModelAxis, ModelPose, Operator, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState,
+        ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent,
+        SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
+        Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{BlockNews, Dice, FollowedBlock, GroupMember, LandChunk, Noise, PlayerGroup, Setting, SettingValue};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
@@ -2378,7 +2378,7 @@ impl Entity {
 impl Content {
     /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`,
     /// `world_file`, `tag`, `sound`, `mob`, `enchantment`, `java_file`, `bedrock_file`, `look`,
-    /// `player_animations`, `skin`, `song`, `horn`, `painting` and `language`.
+    /// `player_animations`, `skin`, `song`, `horn`, `painting`, `particle` and `language`.
     pub fn new() -> Content {
         Content {
             items: Vec::new(),
@@ -2400,6 +2400,7 @@ impl Content {
             songs: Vec::new(),
             horns: Vec::new(),
             paintings: Vec::new(),
+            particles: Vec::new(),
             enchantments: Vec::new(),
             languages: Vec::new(),
         }
@@ -2523,6 +2524,11 @@ impl Content {
         self.sounds.push(sound);
         self
     }
+    /// A particle to show with `server::spawn_particle`.
+    pub fn particle(mut self, particle: CustomParticle) -> Content {
+        self.particles.push(particle);
+        self
+    }
     /// A mob of the plugin's own, to spawn with `server::spawn_entity`.
     pub fn mob(mut self, mob: CustomMob) -> Content {
         self.mobs.push(mob);
@@ -2628,6 +2634,68 @@ impl CustomSound {
     /// It takes longer than a few seconds, as music does.
     pub fn long(mut self) -> CustomSound {
         self.long = true;
+        self
+    }
+}
+
+impl CustomParticle {
+    /// A particle of this plugin's own: its name within the plugin (`spark` makes
+    /// `<plugin id>:spark`) and its picture, a PNG file as wide as it is high
+    /// (`include_bytes!`), at most 64x64, or up to 32 such pictures one below the other. It is
+    /// 0.2 blocks wide, lives for about a second and hovers, until something else is said here.
+    pub fn new(name: &str, texture: &[u8]) -> CustomParticle {
+        CustomParticle {
+            name: name.to_string(),
+            texture: texture.to_vec(),
+            size: 0.2,
+            end_size: None,
+            min_life: 16,
+            max_life: 24,
+            gravity: 0.0,
+            drag: 0.0,
+            spin: 0.0,
+            glows: false,
+            fades: false,
+        }
+    }
+    /// How wide and high it is, in blocks.
+    pub fn size(mut self, blocks: f32) -> CustomParticle {
+        self.size = blocks;
+        self
+    }
+    /// How large it is at the end of its life: it grows or shrinks on the way there.
+    pub fn end_size(mut self, blocks: f32) -> CustomParticle {
+        self.end_size = Some(blocks);
+        self
+    }
+    /// How many ticks it lives, each one as long as chance has it between these two (at most 200).
+    pub fn life(mut self, min: u32, max: u32) -> CustomParticle {
+        (self.min_life, self.max_life) = (min, max);
+        self
+    }
+    /// How much its fall gains each tick: 0.04 falls like a dropped item, less than 0 rises.
+    pub fn gravity(mut self, blocks: f32) -> CustomParticle {
+        self.gravity = blocks;
+        self
+    }
+    /// How much of its speed the air takes each tick, from 0 to 1.
+    pub fn drag(mut self, part: f32) -> CustomParticle {
+        self.drag = part;
+        self
+    }
+    /// How many degrees it turns each tick, to either side; such particles start at any angle.
+    pub fn spin(mut self, degrees: f32) -> CustomParticle {
+        self.spin = degrees;
+        self
+    }
+    /// As bright at night as by day.
+    pub fn glows(mut self) -> CustomParticle {
+        self.glows = true;
+        self
+    }
+    /// It fades away during its life.
+    pub fn fades(mut self) -> CustomParticle {
+        self.fades = true;
         self
     }
 }
