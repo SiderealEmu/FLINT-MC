@@ -32,6 +32,14 @@ pub fn by_name(name: &str) -> Option<u16> {
 
 /// `BlockParticleOption(ParticleTypes.BLOCK, state)`: crumbs of a block.
 pub fn of_block(state: u16) -> Particle {
+    // (Where a Java client's look of it is an entity's, bits of what that holds.)
+    let look = crate::plugin::content::get().filter(|_| crate::data::java_blocks::is_apart(state)).and_then(|c| c.look_apart(state));
+    if let (Some((stack, _)), Some(ty)) = (look, by_name("minecraft:item")) {
+        let mut java = Vec::new();
+        java.var(ty as i32);
+        write_item(&mut java, &stack);
+        return Particle { ty, java, bedrock: bedrock_name(ty), always: false };
+    }
     let ty = by_name("minecraft:block").unwrap_or(0);
     let mut java = Vec::with_capacity(4);
     java.var(ty as i32);
@@ -128,13 +136,7 @@ pub fn parse(ty: u16, opts: Option<&Compound>) -> Result<Particle, String> {
         }
         "item" => {
             let stack = item(need("item")?)?;
-            // ItemStackTemplate: item, count, then the component patch.
-            let mut tmp = Vec::new();
-            stack.write_java_plain(&mut tmp);
-            let skip = varint_len(&tmp) + varint_len(&tmp[varint_len(&tmp)..]);
-            b.var(stack.id as i32);
-            b.var(stack.count as i32);
-            b.extend_from_slice(&tmp[skip..]);
+            write_item(&mut b, &stack);
         }
         "vibration" => {
             let d = need("destination")?.as_compound().ok_or("Not a map")?;
@@ -194,6 +196,16 @@ pub fn parse(ty: u16, opts: Option<&Compound>) -> Result<Particle, String> {
 
 fn snbt(t: &Tag) -> String {
     crate::command::snbt::to_snbt(t)
+}
+
+/// `ItemStackTemplate`: the item, the count, then the component patch.
+fn write_item(b: &mut Vec<u8>, stack: &crate::game::ItemStack) {
+    let mut tmp = Vec::new();
+    stack.write_java_plain(&mut tmp);
+    let skip = varint_len(&tmp) + varint_len(&tmp[varint_len(&tmp)..]);
+    b.var(stack.id as i32);
+    b.var(stack.count as i32);
+    b.extend_from_slice(&tmp[skip..]);
 }
 
 fn varint_len(b: &[u8]) -> usize {

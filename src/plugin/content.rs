@@ -75,7 +75,7 @@ const CARRIER: &str = "recovery_compass";
 /// The carrier's own stack limit: items that keep it need no `max_stack_size` component.
 const CARRIER_STACK: u8 = 64;
 /// Limits on what a plugin may add.
-const MAX_ITEMS: usize = 4096;
+pub(super) const MAX_ITEMS: usize = 4096;
 /// (A kind of fluid is told apart by eight bits: `data::behavior::FIRST_OWN` and on.)
 const MAX_LIQUIDS: usize = 200;
 /// The most properties of its own a block can have, the most values one of them can have, and
@@ -85,7 +85,7 @@ const MAX_VALUES: usize = 16;
 const MAX_WAYS: usize = 64;
 pub(super) const MAX_TEXTURE_BYTES: usize = 512 * 1024;
 const MAX_TEXTURE_SIDE: u32 = 512;
-const MAX_ICONS: usize = 1024;
+pub(super) const MAX_ICONS: usize = 1024;
 const MAX_ICON_SIDE: u32 = 64;
 /// The character of the first icon. Bedrock keeps a sheet of 256 pictures for every 256
 /// private-use characters; its own are the sheets E0 and E1, so icons start at E3.
@@ -326,7 +326,34 @@ impl Block {
         let same = self.drawn.iter().position(|d| d.looks_like(&self.drawn[i])).unwrap_or(i);
         if same == 0 { name.into() } else { format!("{name}-{same}") }
     }
+
+    fn body(&self) -> blocks::Body {
+        blocks::Body {
+            look: self.look,
+            shape: self.shape,
+            turn: self.turn,
+            values: self.own.iter().map(|(_, values)| values.len() as u16).product(),
+            parts: 1 + self.places.len() as u8,
+            wet: self.waterlogs,
+            climbs: self.climbs,
+        }
+    }
+
+    /// The look of one of its states in the hands of an entity, for the blocks past the last spare
+    /// state on Java (`java_blocks::Pool::goes_on`): the `item_model` of what that holds, and how
+    /// far it is turned about x, then about y.
+    fn look_apart(&self, stand: blocks::Stand) -> (String, (u32, u32)) {
+        let above = self.shape == blocks::Shape::TallPlant && self.shape.says(stand.way, "half") == "upper";
+        let turned = if self.shape == blocks::Shape::Cube { java_turn(self.turn, stand.way) } else { (0, 0) };
+        (format!("{}:{LOOKS}{}{}", split(&self.id).0, if above { UPPER_HALF } else { "" }, self.java_model(stand.value)), turned)
+    }
 }
+
+/// The model of a block that is there and not drawn, as an entity is its look.
+const HOLLOW: &str = "flint:block/hollow";
+
+/// The folder of the looks of blocks in the hands of entities.
+const LOOKS: &str = "look/";
 
 /// One plugin icon: a picture that text shows where its character stands.
 #[derive(Debug)]
@@ -377,7 +404,7 @@ const OLDEST_PACK_FORMAT: u32 = 15;
 /// The looks of items for clients older than 1.21.4, which know nothing of item definitions:
 /// 1.21.2 shows the model of the name, and before that the carrier has a number that says
 /// which one it is (`look_number`). Later clients never open these files.
-fn java_looks_then(items: &[Item], art: &[Option<ItemArt>], zip: &mut Zip) {
+fn java_looks_then(items: &[Item], art: &[Option<ItemArt>], looks: &[String], zip: &mut Zip) {
     if items.is_empty() {
         return;
     }
@@ -390,6 +417,11 @@ fn java_looks_then(items: &[Item], art: &[Option<ItemArt>], zip: &mut Zip) {
         if art.is_none() {
             zip.file(&format!("assets/{ns}/models/item/{name}.json"), &json(serde_json::json!({ "parent": format!("{ns}:block/{name}") })));
         }
+        overrides.push(serde_json::json!({ "predicate": { "custom_model_data": LOOKS_FROM + i as i32 }, "model": format!("{ns}:item/{name}") }));
+    }
+    for (i, look) in (items.len()..).zip(looks) {
+        let (ns, name) = split(look);
+        zip.file(&format!("assets/{ns}/models/item/{name}.json"), &json(serde_json::json!({ "parent": format!("{ns}:block/{}", &name[LOOKS.len()..]) })));
         overrides.push(serde_json::json!({ "predicate": { "custom_model_data": LOOKS_FROM + i as i32 }, "model": format!("{ns}:item/{name}") }));
     }
     let model = serde_json::json!({ "parent": "item/generated", "textures": { "layer0": format!("item/{CARRIER}_16") }, "overrides": overrides });
@@ -449,6 +481,8 @@ pub struct Registry {
     pub items: Vec<Item>,
     /// By id: the `k`th is the `k`th plugin block of the block registry.
     pub blocks: Vec<Block>,
+    /// What entities hold to be the looks of blocks on Java (`Block::look_apart`), by name.
+    pub looks: Vec<String>,
     /// The plugins' categories in Bedrock's creative inventory, by tab and then by name.
     pub categories: Vec<Category>,
     /// By id: the `k`th has the `k`th icon character.
@@ -1189,12 +1223,13 @@ fn settle(plugin: &str, b: &mut CustomBlock, models: &[Model]) {
 }
 
 /// Take the places on Java that a block of this kind needs, if there are enough left.
+/// (Where blocks past the last of them are shown another way, there is no end.)
 fn take_places(used: &mut BTreeMap<java_blocks::Pool, usize>, body: blocks::Body) -> Result<(), java_blocks::Pool> {
     let mut after = used.clone();
     for pool in java_blocks::pools(body) {
         let n = after.entry(pool).or_default();
         *n += 1;
-        if *n > pool.capacity() {
+        if *n > pool.capacity() && !pool.goes_on() {
             return Err(pool);
         }
     }
@@ -1316,7 +1351,7 @@ pub fn check(mut declared: Declared) -> Checked {
     // Java. The first ones by their ids have the spare ones (`java_blocks`).
     let bodies: Vec<blocks::Body> = blocks.iter().map(|(_, b)| body_of(b)).collect();
     for ((id, _), body, room) in blocks.iter().zip(&bodies).zip(java_blocks::find_room(&bodies)).map(|((b, body), room)| (b, body, room)) {
-        if room.dry && room.wet {
+        if room.dry && room.wet || java_blocks::goes_on(*body) {
             continue;
         }
         if body.shape == blocks::Shape::Fluid {
@@ -1853,13 +1888,15 @@ impl Registry {
             .filter(|b| items[b.item].icon.is_empty() && b.has_model())
             .filter_map(|b| Some((b.id.as_str(), whole::icon(&models[b.drawn[0].model?]))))
             .collect();
+        let looks = looks_apart(&blocks);
         let mut reg = Registry {
-            java: java_pack(&items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, on_screen, &translated, &extra.java),
+            java: java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, on_screen, &translated, &extra.java),
             bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock),
             carrier,
             items,
             categories,
             blocks,
+            looks,
             icons,
             models,
             pictures: on_screen,
@@ -1996,7 +2033,19 @@ impl Registry {
 
     /// The number by which Java clients older than 1.21.2 know an item's look.
     pub fn look_number(&self, id: &str) -> Option<i32> {
-        self.by_id.get(id).map(|&i| LOOKS_FROM + i as i32)
+        let apart = || self.looks.binary_search_by(|look| look.as_str().cmp(id)).ok().map(|k| self.items.len() + k);
+        self.by_id.get(id).copied().or_else(apart).map(|i| LOOKS_FROM + i as i32)
+    }
+
+    /// What an entity holds to be the look of a block in a state, and how far that is turned about
+    /// x, then about y (`java_blocks::is_apart`).
+    pub fn look_apart(&self, state: u16) -> Option<(ItemStack, (u32, u32))> {
+        let def = blocks::registry().block_of(state);
+        let b = self.block(def.name)?;
+        let (look, turned) = b.look_apart(b.body().stand((state - def.base) as usize));
+        let mut stack = ItemStack::new(self.carrier, 1);
+        stack.set_component("item_model", Tag::String(look));
+        Some((stack, turned))
     }
 
     /// Whether any plugin block holds items.
@@ -2496,15 +2545,14 @@ fn own_properties(b: &CustomBlock) -> Vec<(String, Vec<String>)> {
 
 /// Blocks as the table of what carries them on Java takes them.
 fn bodies(blocks: &[Block]) -> impl Iterator<Item = blocks::Body> + '_ {
-    blocks.iter().map(|b| blocks::Body {
-        look: b.look,
-        shape: b.shape,
-        turn: b.turn,
-        values: b.own.iter().map(|(_, values)| values.len() as u16).product(),
-        parts: 1 + b.places.len() as u8,
-        wet: b.waterlogs,
-        climbs: b.climbs,
-    })
+    blocks.iter().map(Block::body)
+}
+
+/// All looks of blocks in the hands of entities (`Block::look_apart`), in the order of their names.
+fn looks_apart(blocks: &[Block]) -> Vec<String> {
+    let states = plugin_states(blocks).into_iter().zip(java_blocks::looks_apart(bodies(blocks)));
+    let drawn = states.filter(|((k, _), apart)| *apart && blocks[*k].look != blocks::Look::Unseen);
+    drawn.map(|((k, stand), _)| blocks[k].look_apart(stand).0).collect::<std::collections::BTreeSet<_>>().into_iter().collect()
 }
 
 /// The box a block smaller than a cube is, in sixteenths, before it is turned any way (its
@@ -2625,6 +2673,7 @@ fn java_pack(
     item_art: &[Option<ItemArt>],
     blocks: &[Block],
     block_textures: &[Vec<(String, &[u8])>],
+    looks: &[String],
     slots: &[(&str, Vec<u8>)],
     icons: &[Icon],
     icon_textures: &[&[u8]],
@@ -2639,7 +2688,7 @@ fn java_pack(
 ) -> JavaPack {
     let mut zip = Zip::new();
     zip.file("pack.mcmeta", &java_meta("What this server's plugins add"));
-    java_looks_then(items, item_art, &mut zip);
+    java_looks_then(items, item_art, looks, &mut zip);
     for (it, art) in items.iter().zip(item_art) {
         let (ns, name) = split(&it.id);
         let Some(art) = art else {
@@ -2836,13 +2885,29 @@ fn java_pack(
             zip.file(&format!("assets/{ns}/textures/block/{name}{part}.png"), png);
         }
     }
+    // Those whose looks are in the hands of entities.
+    for look in looks {
+        let (ns, name) = split(look);
+        let model = format!("{ns}:block/{}", &name[LOOKS.len()..]);
+        zip.file(&format!("assets/{ns}/items/{name}.json"), &json(serde_json::json!({ "model": { "type": "minecraft:model", "model": model } })));
+    }
+    if !looks.is_empty() {
+        // (The bits that fly when such a block breaks are those of nothing, too.)
+        let (ns, name) = split(HOLLOW);
+        zip.file(&format!("assets/{ns}/models/{name}.json"), &json(serde_json::json!({ "textures": { "particle": HOLLOW } })));
+        zip.file(&format!("assets/{ns}/textures/{name}.png"), &crate::skin::image::Image::new(16, 16).encode_png());
+    }
     let states = plugin_states(blocks);
     for mut carrier in java_blocks::carriers(bodies(blocks)) {
         // The models each of its states is drawn with, and for one of a shape that is put
         // together also the states each model is there in.
         let mut variants = serde_json::Map::new();
         let mut parts: Vec<(serde_json::Value, Vec<usize>)> = Vec::new();
-        for (at, java_blocks::Variant { name: variant, carries, own }) in std::mem::take(&mut carrier.variants).into_iter().enumerate() {
+        for (at, java_blocks::Variant { name: variant, carries, hollow, own }) in std::mem::take(&mut carrier.variants).into_iter().enumerate() {
+            if hollow {
+                variants.insert(variant, serde_json::json!({ "model": HOLLOW }));
+                continue;
+            }
             let shown = match carries {
                 Some(i) if fences::is_joined(blocks[states[i].0].shape) => {
                     let (k, stand) = states[i];
@@ -3341,6 +3406,19 @@ pub mod tests {
 
     fn drop_of(item: &str, min: u8, max: u8) -> BlockDrops {
         BlockDrops::Items(crate::plugin::BlockDrop { item: item.into(), min, max, chance: None })
+    }
+
+    /// For a test in a process of its own: more blocks than Java has spare states for, and nothing
+    /// else. Those with the most looks, `m:machine` and `m:window`, are the ones without.
+    pub fn install_too_many() {
+        // (Such a test has the blocks of its plugins alone, as a server has.)
+        unsafe { std::env::set_var(crate::playtest::TOLD, "1") };
+        let turned = |name: &str, look| CustomBlock { turns: BlockTurn::Horizontal, look, ..block(name, "B") };
+        let mut all: Vec<CustomBlock> = (0..1322).map(|i| block(&format!("s{i:04}"), "B")).collect();
+        all.extend((0..180).map(|i| CustomBlock { look: BlockLook::SeeThrough, ..block(&format!("o{i:03}"), "B") }));
+        all.extend([turned("machine", BlockLook::Solid), turned("window", BlockLook::SeeThrough)]);
+        let checked = check(Declared { blocks: all.into_iter().map(|b| ("m".to_string(), b)).collect(), ..Default::default() });
+        assert!(blocks::install_custom(checked.customs()) && install(Registry::build(checked, 900).unwrap()));
     }
 
     /// The model every test build has, `flint_test:wheel`: a disc lying flat.
@@ -4963,10 +5041,9 @@ pub mod tests {
         let ore = || block("ore", "Ruby Ore");
         let open =
             |n: usize, look| (0..n).map(|i| ("m".to_string(), CustomBlock { look, turns: BlockTurn::Axis, ..block(&format!("b{i:03}"), "B") })).collect();
-        // Java has a place for 182 states that light goes through: 60 blocks along an axis,
-        // or 182 that are not drawn (they need one place whatever way they lie).
-        for (look, most) in [(BlockLook::SeeThrough, 60), (BlockLook::Unseen, 182)] {
-            assert_eq!(check(Declared { blocks: open(200, look), ..Default::default() }).customs().len(), most, "{look:?}");
+        // Java has fewer states to spare than that takes, and none is left out for it.
+        for look in [BlockLook::SeeThrough, BlockLook::Unseen, BlockLook::Solid] {
+            assert_eq!(check(Declared { blocks: open(600, look), ..Default::default() }).customs().len(), 600, "{look:?}");
         }
         let holds = |slots| Some(BlockHolds { slots, opens: true, takes: None, gives: None });
         assert!(again(ore()).same_as(&again(ore())));
@@ -5388,13 +5465,13 @@ pub mod tests {
         let values = vec![value("a"), BlockValue { back: side.clone(), ..value("b") }];
         let log = CustomBlock { turns: BlockTurn::Axis, properties: vec![BlockProperty { name: "lit".into(), values }], ..block("b", "B") };
         assert!(block_problem(&log).unwrap().contains("of the value \"b\" of its property \"lit\", a block that lies along an axis"));
-        // Its states count against the room there is on Java: 96 each here.
+        // Its states count against the room there is for those of all blocks: 96 each here.
         let many = |i: usize| {
             let values = (0..16).map(|i| value(&i.to_string())).collect();
             let turns = BlockTurn::Facing;
             ("m".to_string(), CustomBlock { turns, properties: vec![BlockProperty { name: "n".into(), values }], ..block(&format!("b{i:02}"), "B") })
         };
-        assert_eq!(check(Declared { blocks: (0..20).map(many).collect(), ..Default::default() }).customs().len(), 1325 / 96);
+        assert_eq!(check(Declared { blocks: (0..90).map(many).collect(), ..Default::default() }).customs().len(), blocks::MAX_CUSTOM / 96);
     }
 
     #[test]

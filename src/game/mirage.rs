@@ -92,7 +92,7 @@ impl Mirages {
 /// where the chunk is not at hand.
 fn block(chunk: Option<&Chunk>, world: &World, [x, y, z]: [i32; 3]) -> u16 {
     match chunk {
-        Some(c) if world.dim.contains_y(y) => c.get(x & 15, y - world.dim.min_y(), z & 15),
+        Some(c) if world.dim.contains_y(y) => c.at(x, y, z),
         _ => 0,
     }
 }

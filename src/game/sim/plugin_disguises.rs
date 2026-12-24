@@ -54,6 +54,7 @@ impl Sim {
         }
         let mut m = mob::save::read(&c, id).ok_or_else(|| format!("{} cannot be like that", d.kind))?;
         (m.uuid, m.vel, m.seen_by) = (uuid, [0.0; 3], None);
+        mob::decor::display::settle_look(&mut m);
         let bones = mob::body::parts(&m);
         if bones > 0 {
             let first = self.alloc_id();
