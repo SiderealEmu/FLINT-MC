@@ -431,6 +431,10 @@ impl Sim {
         }
         let lo = [0, 1, 2].map(|a| (from[a].min(to[a]) - 2.5).floor() as i32);
         let hi = [0, 1, 2].map(|a| (from[a].max(to[a]) + if a == 1 { 3.5 } else { 2.5 }).floor() as i32);
+        // What a plugin shows this player alone is there for its client, or gone.
+        if self.mirage_near(p, lo, hi) {
+            return Excuse::Shoved;
+        }
         if self.eng.recent.any(g.seen, lo, hi) { Excuse::Changed } else { Excuse::None }
     }
 

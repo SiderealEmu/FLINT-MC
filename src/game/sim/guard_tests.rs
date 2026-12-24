@@ -530,3 +530,27 @@ fn digging_takes_its_time() {
     let taken = (0..10).filter(|i| c.t.guard_dig(me, Dig::Start, [i % 5, -60, -2], flower)).count();
     assert_eq!(taken, 3);
 }
+
+/// What a plugin shows one player alone is there for their client: they walk on it.
+#[test]
+fn a_floor_that_only_one_sees_carries_them() {
+    use crate::plugin::{BlockPos, Dimension, ShownBlock};
+    let put_back = |name: &str, shown: bool| {
+        let mut c = client(name);
+        let me = c.p;
+        let glass = |x, z| ShownBlock { pos: BlockPos { dimension: Dimension::Overworld, x, y: -51, z }, block: Some("glass".into()) };
+        let floor: Vec<_> = (-2..3).flat_map(|x| (-2..14).map(move |z| glass(x, z))).collect();
+        if shown {
+            c.t.plug_show_blocks(me, &floor).unwrap();
+        }
+        c.t.teleport_ent(me, [0.5, -50.0, 0.5], None);
+        c.hear();
+        c.back = 0;
+        for i in 0..100 {
+            c.says([0.5, -50.0, 0.5 + i as f64 * 0.1], true);
+        }
+        c.back
+    };
+    assert_eq!(put_back("guard-mirage", true), 0);
+    assert!(put_back("guard-no-mirage", false) > 0);
+}
