@@ -66,9 +66,10 @@ HOME = 'cloud'
 WHERE = {HOME: 'a virtual machine in the cloud', 'desktop': 'a desktop computer'}
 # In percent of one core: what may be used by others while a server is measured.
 QUIET = 25
-# A server too busy to follow the bots sends them back now and then. More often than this (times per
-# bot) it spends its time on that instead of on the same work as the others, and the part is left out.
-MAX_CORRECTIONS = 20
+# A server too busy to follow the bots sends them back now and then. More often than the first of
+# these (times per bot) the page says so; more often than the second it did little else, and the part
+# is left out.
+MANY_CORRECTIONS, MAX_CORRECTIONS = 10, 100
 # Pumpkin's nightly build is made on a newer Ubuntu than most machines run. Where it does not
 # start, it gets the C library of this one (and nothing else of it).
 NEWER_UBUNTU = 'resolute'
@@ -615,8 +616,8 @@ def summary(res):
 # ---- report ----
 
 def scenarios(work, server, r):
-    """One round of one server: {scenario: {metric: number}}, and what went wrong."""
-    out, wrong = {}, []
+    """One round of one server: {scenario: {metric: number}}, what went wrong, and where it fell behind."""
+    out, wrong, behind = {}, [], []
     for w, phases in worlds(server).items():
         path = os.path.join(results_dir(work), f'{r}-{server}-{w}.json')
         if not os.path.exists(path):
@@ -639,12 +640,14 @@ def scenarios(work, server, r):
             if c['corrections'] > MAX_CORRECTIONS * p['bots']:
                 wrong.append(f"round {r}, {name}: sent the bots back {c['corrections']} times")
                 continue
+            if c['corrections'] > MANY_CORRECTIONS * p['bots']:
+                behind.append((name, c['corrections']))
             out[name] = {
                 'cpu_pct': p['cpu_pct'], 'ram_mb': p['rss_mb_avg'], 'ram_peak_mb': p['rss_mb_peak'], 'tick_ms': p.get('tick_ms_avg'),
                 'tick_p95_ms': p.get('tick_ms_p95'), 'join_ms': c['join_ms_p50'], 'world_ms': c.get('view_ms_p50'),
                 'sent_mb_s': round(c['rx_mb'] / c['elapsed_s'], 2), 'chunks_s': c.get('chunks_per_s_late'), 'bots_cpu_pct': c.get('bots_cpu_pct'),
             }
-    return out, wrong
+    return out, wrong, behind
 
 def machine():
     with open('/proc/cpuinfo') as f:
@@ -673,15 +676,17 @@ def collect(work, servers, rounds, where):
     with open(os.path.join(work, 'absent.json')) as f:
         absent = json.load(f)
     doc = {'date': datetime.date.today().isoformat(), 'minecraft': supported_version(), 'where': where, 'machine': machine(), 'system': system(), 'rounds': rounds,
-           'servers': {}, 'absent': {s: absent[s] for s in servers if s in absent}, 'results': {}, 'left_out': {}}
+           'servers': {}, 'absent': {s: absent[s] for s in servers if s in absent}, 'results': {}, 'left_out': {}, 'behind': {}}
     for s in servers:
         if s not in about:
             continue
         doc['servers'][s] = {k: about[s][k] for k in ('about', 'size_mb') if k in about[s]}
-        seen, wrong = {}, []
+        seen, wrong, behind = {}, [], {}
         for r in range(1, rounds + 1):
-            one, w = scenarios(work, s, r)
+            one, w, late = scenarios(work, s, r)
             wrong += w
+            for name, times in late:
+                behind.setdefault(name, []).append(times)
             for name, metrics in one.items():
                 for m, v in metrics.items():
                     if v is not None:
@@ -690,6 +695,8 @@ def collect(work, servers, rounds, where):
         doc['results'][s] = {n: {m: [round(statistics.median(v), 2), min(v), max(v)] for m, v in ms.items()} for n, ms in seen.items()}
         if wrong:
             doc['left_out'][s] = wrong
+        if behind:
+            doc['behind'][s] = behind
     return doc
 
 def num(v, unit, digits=0):
@@ -730,16 +737,30 @@ NOT_HERE = """- **Leaf, Pufferfish, Leaves, Gale, DivineMC** (made from Paper) a
   survival mode is not finished.
 - **Forge and NeoForge:** made for mods that add to the game, not for speed."""
 
+TITLES = {'walk100': '100 players on a superflat world', 'run50': '50 players running apart', 'near25': '25 players joining a new world', 'near100': '100 players on a normal world', 'fly10': '10 players flying'}
+BOTS = {name: int(spec.split('@')[0]) for phases in WORLDS.values() for name, spec in phases}
+# How many chunks a second come into view of the players who travel: each crosses a chunk's 16 blocks
+# at 10 blocks a second, and their view is 2 * VIEW + 1 chunks wide.
+NEW_LAND = {name: bots * (2 * VIEW + 1) * 10 / 16 for name, bots in (('fly10', 10), ('run50', 50))}
+
+def land_missing(doc, server, scenario):
+    """Whether a server sent travelling players less than half of what came into their view."""
+    sent = doc['results'][server].get(scenario, {}).get('chunks_s')
+    return scenario in NEW_LAND and sent is not None and sent[0] < NEW_LAND[scenario] / 2
+
 def table(doc, rows, servers=None):
-    """A markdown table; the best of each row is bold (where less is better)."""
+    """A markdown table; the best of each row is bold (where less is better). Whoever leaves out
+    much of the work cannot be the best at it, and it says so."""
     servers = [s for s in servers or SERVERS if s in doc['results'] and (servers or s != LIBRARY)]
     out = ['| | ' + ' | '.join(NAMES[s] for s in servers) + ' |', '|---|' + '---:|' * len(servers)]
     for label, scenario, metric, unit in rows:
         v = {s: doc['results'][s].get(scenario, {}).get(metric, [None])[0] for s in servers}
         if not any(x is not None for x in v.values()):
             continue  # not measured yet back then
-        best = min((x for x in v.values() if x is not None), default=None) if metric not in ('sent_mb_s', 'chunks_s') else None
-        cells = ['n/a' if v[s] is None else f'**{UNITS[unit](v[s])}**' if v[s] == best else UNITS[unit](v[s]) for s in servers]
+        missing = {s for s in servers if land_missing(doc, s, scenario)}
+        best = min((x for s, x in v.items() if x is not None and s not in missing), default=None) if metric not in ('sent_mb_s', 'chunks_s') else None
+        cells = ['n/a' if v[s] is None else UNITS[unit](v[s]) + (' (land missing)' if metric == 'cpu_pct' else '') if s in missing else
+                 f'**{UNITS[unit](v[s])}**' if v[s] == best else UNITS[unit](v[s]) for s in servers]
         out.append(f'| {label} | ' + ' | '.join(cells) + ' |')
     return '\n'.join(out)
 
@@ -763,6 +784,9 @@ def page(docs, where, others):
     tables = '\n\n'.join(f'### {title}\n\n{table(d, rows)}' for title, rows in FULL)
     left = ''.join(f'\n- {NAMES[s]}, {w}' for s, ws in d['left_out'].items() for w in ws)
     left = f'\n\nLeft out, because the server did not keep up with the bots or failed:\n{left}' if left else ''
+    behind = ''.join(f"\n- {NAMES[s]}, {TITLES[n]}: about {round(statistics.median(times) / BOTS[n])} times per player{'' if len(times) == d['rounds'] else f' (in {len(times)} of {d["rounds"]} rounds)'}"
+                     for s, parts in d.get('behind', {}).items() for n, times in parts.items())
+    behind = f'''\n\nToo busy to follow its players, so that it kept moving them back to where it last saw them:\n{behind}''' if behind else ''
     library = '' if LIBRARY not in d['results'] else f"""
 
 ## Next to a library: Minestom
@@ -796,10 +820,11 @@ redstone machines, blasts, floods and crowds of mobs have a page of their own:
 
 CPU is in percent of one core, so 100 % is one core fully busy. A server keeps up with the game
 as long as a tick takes less than 50 ms. The best of each row is bold.
-Chunks are 16 blocks wide; a server that sends more of them to running or flying players shows
-them more of the world on the way.
+Chunks are 16 blocks wide. "Land missing": the server sent travelling players less than half of the
+chunks that came into their view ({', '.join(f'{n:.0f} a second for the {what}' for n, what in ((NEW_LAND['fly10'], '10 who fly'), (NEW_LAND['run50'], '50 who run')))}),
+so they moved into nothing. That saves a server most of the work, so it cannot be the best of such a row.
 
-{tables}{left}{library}
+{tables}{left}{behind}{library}
 
 ## Not measured
 
@@ -885,6 +910,8 @@ def write_pages():
     d = docs[HOME][0]
     day = datetime.date.fromisoformat(d['date'])
     short = table(d, SHORT)
+    if 'land missing' in short:
+        short += '\n\n"Land missing": the server sent flying players less than half of the land that came into view.'
     put_between(os.path.join(REPO, 'README.md'), f'''{short}
 
 Measured on {day:%B} {day.day}, {day.year} with bots on a normal world; 100 % CPU is one
