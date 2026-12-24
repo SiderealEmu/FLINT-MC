@@ -250,7 +250,7 @@ impl Sim {
             st.counts[cat.index()] += 1;
         }
         let persistent_tick = env.tick % 400 == 0;
-        let monsters = self.rules.bool("spawn_monsters");
+        let monsters = self.rules.monsters_come();
         let cats: Vec<Category> = Category::SPAWNING
             .into_iter()
             .filter(|c| (monsters || c.friendly()) && (persistent_tick || !c.persistent()) && st.counts[c.index()] < c.max() * st.chunk_count / MAGIC_NUMBER)

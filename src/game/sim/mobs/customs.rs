@@ -64,7 +64,7 @@ impl Sim {
 
     /// `PhantomSpawner.tick`.
     pub(in crate::game::sim) fn tick_phantom_spawner(&mut self, env: &Env) {
-        if !self.custom_spawns() || !self.rules.bool("spawn_monsters") || !self.rules.bool("spawn_phantoms") {
+        if !self.custom_spawns() || !self.rules.monsters_come() || !self.rules.bool("spawn_phantoms") {
             return;
         }
         self.mobs.customs.phantoms -= 1;
@@ -213,7 +213,7 @@ impl Sim {
             return;
         }
         let bright = !env.dim.fixed_time && env.sky_darken < 4;
-        if bright || !self.rules.bool("spawn_monsters") {
+        if bright || !self.rules.monsters_come() {
             let s = &mut self.mobs.customs.siege;
             (s.tonight, s.set_up) = (false, false);
             return;
