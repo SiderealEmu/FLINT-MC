@@ -7,7 +7,7 @@ use super::commands::{Args, Origin, Source};
 use super::plugins::{api_dim, api_stack, snbt, state_string, strip_codes};
 use super::*;
 use crate::command::args::{Arg, BlockInput};
-use crate::command::dispatch::Stage;
+use crate::command::dispatch::Spot;
 use crate::command::reader::{CResult, CmdError};
 use crate::command::suggest::{Builder, id_matches};
 use crate::command::tree::{Parser, Tree};
@@ -86,7 +86,7 @@ impl Sim {
             let back = self.dim();
             self.enter(src.dim);
             if let Err(e) = self.cmd_of_plugin(&Args { st: &st }, &src) {
-                self.fail(&src, e.msg);
+                self.fail(&src, e.into_msg());
             }
             self.enter(back);
         }
@@ -181,15 +181,15 @@ impl Sim {
         })
     }
 
-    /// How a word of a plugin's command goes on, as its plugin says: `start` is where the part of
-    /// the command begins that is being typed.
-    pub(super) fn suggest_of_plugin(&mut self, b: &mut Builder, st: &Stage, src: &Source, input: &[char], start: usize, parser: &Parser) {
-        let Some(cmd) = self.plugins.command(st.command()) else { return };
+    /// How a word of a plugin's command goes on, as its plugin says.
+    pub(super) fn suggest_of_plugin(&mut self, b: &mut Builder, at: &Spot, src: &Source, input: &[char], parser: &Parser) {
+        let start = at.start;
+        let Some(cmd) = self.plugins.command(at.stage.command()) else { return };
         if !self.plugins.wants(Ev::Complete) || self.plugins.busy() {
             return;
         }
         let Some(sender) = src.entity.and_then(|id| self.api_player(id)) else { return };
-        let text: String = input[st.start.min(input.len())..].iter().collect();
+        let text: String = input[at.from.min(input.len())..].iter().collect();
         let mut words: Vec<String> = text.split(' ').skip(1).filter(|w| !w.is_empty()).map(String::from).collect();
         if text.ends_with(' ') {
             words.push(String::new());

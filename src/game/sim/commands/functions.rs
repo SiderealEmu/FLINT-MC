@@ -16,7 +16,7 @@ use crate::game::plugin_packs;
 use crate::nbt::{Compound, Tag};
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub(super) type Body = Arc<Commands>;
@@ -25,8 +25,8 @@ pub(super) type Body = Arc<Commands>;
 #[derive(Clone)]
 pub(in crate::game::sim) struct Line {
     pub text: Arc<str>,
-    /// (Shared by all that is made of a macro.)
-    pub stages: Arc<[Stage]>,
+    /// (Lines share those that they have in common.)
+    pub stages: Arc<[Arc<Stage>]>,
     /// What runs the last of them.
     pub run: Runner,
     /// What that may change (`share`).
@@ -110,8 +110,8 @@ pub(in crate::game::sim) struct Functions {
     events: Vec<Event>,
     seq: u64,
     events_dirty: bool,
-    /// The last few instantiations of each macro function (vanilla keeps 8).
-    macros: FxHashMap<Arc<str>, VecDeque<(Vec<String>, Body)>>,
+    /// What was made of macro functions lately.
+    macros: super::made::Macros,
     /// Advancement files from the enabled packs (id -> JSON bytes), and a counter bumped by
     /// every reload so the advancements know to rebuild.
     pub adv_files: BTreeMap<String, serde_json::Value>,
@@ -397,7 +397,7 @@ impl Functions {
             self.tell_unread();
         }
         crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures, vanilla_at.is_none(), gone_templates);
-        self.macros.clear();
+        self.macros = Default::default();
         self.post_reload = true;
         self.generation += 1;
         if !self.fns.is_empty() {
@@ -411,9 +411,9 @@ impl Functions {
         let own = self.tree.clone();
         let tree = own.as_deref().unwrap_or_else(|| tree());
         let ctx = ParseCtx::new(self.level);
-        let mut read = 0;
+        let (mut read, mut pool) = (0, Pool::default());
         for (id, text, _) in std::mem::take(&mut self.unread) {
-            match parse_function(&id, &text, tree, &ctx) {
+            match parse_function(&id, &text, tree, &ctx, &mut pool) {
                 Ok(f) => {
                     self.fns.insert(f.id.clone(), Arc::new(f));
                     read += 1;
@@ -533,7 +533,7 @@ fn trim(line: &str) -> &str {
 }
 
 /// Vanilla `CommandFunction.fromLines`.
-fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<Function, String> {
+fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx, pool: &mut Pool) -> Result<Function, String> {
     let lines = lines(text);
     let mut entries = Vec::new();
     let mut params: Vec<String> = Vec::new();
@@ -578,8 +578,10 @@ fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<F
                 entries.push(Entry::Macro { segs, vars });
             }
             _ => {
-                let stages = dispatch::parse(tree, &line, ctx).map_err(|e| format!("Whilst parsing command on line {number}: {}", e.message()))?;
-                entries.push(Entry::Cmd(Line::new(&line, stages)));
+                let parts = dispatch::parse_parts(tree, &line, ctx).map_err(|e| format!("Whilst parsing command on line {number}: {}", e.message()))?;
+                let line = Arc::from(line);
+                let stages = pool.share(&line, parts);
+                entries.push(Entry::Cmd(Line::of(line, stages)));
             }
         }
     }
@@ -784,21 +786,20 @@ impl Sim {
             let Some(v) = args.get(p) else { return Err(Text::tr("commands.function.error.missing_argument", vec![t(&f.id), t(p)])) };
             values.push(stringify(v));
         }
-        if let Some(cache) = self.cmd.fns.macros.get_mut(&f.id) {
-            if let Some(i) = cache.iter().position(|(k, _)| *k == values) {
-                let hit = cache.remove(i).expect("cached");
-                let body = hit.1.clone();
-                cache.push_back(hit);
-                return Ok(body);
-            }
+        if let Some(body) = self.cmd.fns.macros.find(&f.id, &values) {
+            return Ok(body);
         }
         let own = self.cmd.fns.tree.clone();
         let tree = own.as_deref().unwrap_or_else(|| tree());
         let ctx = ParseCtx::new(self.cmd.admin.settings.function_permission_level);
-        let mut out = Vec::with_capacity(f.entries.len());
+        let mut out: Vec<Line> = Vec::with_capacity(f.entries.len());
+        let last = self.cmd.fns.macros.last(&f.id);
+        let mut pool = Pool::default();
         for e in &f.entries {
             match e {
                 Entry::Cmd(l) => out.push(l.clone()),
+                // One whose values are those of the last time is the same line again.
+                Entry::Macro { vars, .. } if let Some((was, body)) = last && vars.iter().all(|&v| was[v] == values[v]) => out.push(body[out.len()].clone()),
                 Entry::Macro { segs, vars } => {
                     let mut line = String::new();
                     for (i, &v) in vars.iter().enumerate() {
@@ -808,8 +809,12 @@ impl Sim {
                     if segs.len() > vars.len() {
                         line.push_str(&segs[segs.len() - 1]);
                     }
-                    match dispatch::parse(tree, &line, &ctx) {
-                        Ok(s) => out.push(Line::new(&line, s)),
+                    match dispatch::parse_parts(tree, &line, &ctx) {
+                        Ok(parts) => {
+                            let line = Arc::from(line);
+                            let stages = pool.share(&line, parts);
+                            out.push(Line::of(line, stages));
+                        }
                         Err(err) => return Err(Text::tr("commands.function.error.parse", vec![t(&f.id), t(&line), t(err.message())])),
                     }
                 }
@@ -817,11 +822,7 @@ impl Sim {
         }
         let made = f.params.iter().fold(1i32, |h, v| h.wrapping_mul(31).wrapping_add(super::hashorder::java_hash(v)));
         let body: Body = Arc::new(Commands::new(f.id.clone(), out, Some(made)));
-        let cache = self.cmd.fns.macros.entry(f.id.clone()).or_default();
-        if cache.len() >= 8 {
-            cache.pop_front();
-        }
-        cache.push_back((values, body.clone()));
+        self.cmd.fns.macros.keep(&f.id, values, body.clone());
         Ok(body)
     }
 
@@ -1180,26 +1181,26 @@ mod tests {
     fn parses_functions() {
         let tree = tree();
         let ctx = ParseCtx::new(2);
-        let f = parse_function("t:a", "# comment\n\nsay hi\nscoreboard players \\\n  set x y 1\n$say $(v)\n", tree, &ctx).unwrap();
+        let f = parse_function("t:a", "# comment\n\nsay hi\nscoreboard players \\\n  set x y 1\n$say $(v)\n", tree, &ctx, &mut Pool::default()).unwrap();
         assert!(f.is_macro());
         assert_eq!(f.params, vec!["v"]);
         assert_eq!(f.entries.len(), 3);
-        assert!(parse_function("t:b", "/say hi", tree, &ctx).err().unwrap().contains("preceding forwards slash"));
-        assert!(parse_function("t:c", "notacommand", tree, &ctx).err().unwrap().contains("line 1"));
-        assert!(parse_function("t:d", "say hi", tree, &ctx).unwrap().plain.is_some());
+        assert!(parse_function("t:b", "/say hi", tree, &ctx, &mut Pool::default()).err().unwrap().contains("preceding forwards slash"));
+        assert!(parse_function("t:c", "notacommand", tree, &ctx, &mut Pool::default()).err().unwrap().contains("line 1"));
+        assert!(parse_function("t:d", "say hi", tree, &ctx, &mut Pool::default()).unwrap().plain.is_some());
         // Lines may end as they did on old Macs.
-        assert_eq!(parse_function("t:e", "say hi\rsay \\\r\n\t ho\r\nseed\r", tree, &ctx).unwrap().entries.len(), 3);
+        assert_eq!(parse_function("t:e", "say hi\rsay \\\r\n\t ho\r\nseed\r", tree, &ctx, &mut Pool::default()).unwrap().entries.len(), 3);
         assert_eq!(lines("a\n\rb\r\n\r"), ["a", "", "b", ""]);
         // What Java does not trim is part of the command.
-        assert!(parse_function("t:f", "seed\u{a0}", tree, &ctx).is_err());
-        assert!(parse_function("t:g", "\u{feff}seed", tree, &ctx).is_err());
+        assert!(parse_function("t:f", "seed\u{a0}", tree, &ctx, &mut Pool::default()).is_err());
+        assert!(parse_function("t:g", "\u{feff}seed", tree, &ctx, &mut Pool::default()).is_err());
     }
 
     /// A world with these functions and the objective `s`.
     fn with_functions(name: &str, list: &[(&str, &str)]) -> crate::game::sim::redstone_tests::TestSim {
         let mut s = crate::game::sim::redstone_tests::sim(name);
         for (id, text) in list {
-            let f = parse_function(id, text, tree(), &ParseCtx::new(2)).unwrap();
+            let f = parse_function(id, text, tree(), &ParseCtx::new(2), &mut Pool::default()).unwrap();
             s.cmd.fns.fns.insert((*id).into(), Arc::new(f));
         }
         s.console_command("scoreboard objectives add s dummy", false);
@@ -1490,7 +1491,7 @@ mod tests {
     #[test]
     fn scheduled_functions_run_inside_the_tick() {
         let mut s = crate::game::sim::redstone_tests::sim("scheduled");
-        let f = parse_function("t:a", "setblock 0 1 0 cactus\n", tree(), &ParseCtx::new(2)).unwrap();
+        let f = parse_function("t:a", "setblock 0 1 0 cactus\n", tree(), &ParseCtx::new(2), &mut Pool::default()).unwrap();
         s.cmd.fns.fns.insert("t:a".into(), Arc::new(f));
         s.console_command("schedule function t:a 1t", false);
         let there = |s: &Sim| registry().block_of(s.bs([0, 1, 0])).name;

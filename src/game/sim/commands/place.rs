@@ -68,7 +68,7 @@ impl Sim {
                 (f, Some(full(id)))
             }
             Some(Arg::Inline(IdOrInline::Inline(tag))) => {
-                let json = super::packs::tag_to_json(tag);
+                let json = crate::game::predicate::tag_json(tag);
                 let f = feature::configured(&json).map_err(|e| CmdError::tr("argument.resource_or_id.failed_to_parse", vec![t(&e)]))?;
                 (f, None)
             }
