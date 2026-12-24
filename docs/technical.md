@@ -270,7 +270,9 @@ what it sends.
   are trees of named values, and copying them was a quarter of the work of packs whose items
   carry much data. A copy now shares its branches with the original; the first change gives the
   changed branch entries of its own and leaves the rest shared ([`nbt.rs`](../src/nbt.rs)). Two
-  copies nobody touched are known to be equal without looking inside.
+  copies nobody touched are known to be equal without looking inside. A tree with very many
+  names in one place (a pack may keep a dictionary of 170,000) gets an index once it is asked by
+  name, so filling it takes 0.02 seconds; small ones are searched without, which is quicker.
 - **The commands of data packs are read once and kept once.** The lines of a pack are made of the
   same parts over and over. A part that was read before (`as @a[tag=x]`, `run return 0`) is
   kept once and shared by every line that has it, so a pack with 165,000 commands takes 80 MB
