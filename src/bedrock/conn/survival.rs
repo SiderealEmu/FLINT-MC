@@ -250,6 +250,8 @@ pub(super) fn body_flags(look: &crate::game::effect::Look, using: bool, sneaking
 pub(super) const KEY_FLAGS_TWO: u32 = 92;
 pub(super) const PLAYER_FLAGS_TWO: i64 = 1 << (89 - 64) | 1 << (109 - 64);
 /// Crawling (114): a player lying flat outside water, in a gap too low to crouch in.
+/// Lies in a bed.
+pub(super) const FLAG2_SLEEPING: i64 = 76 - 64;
 const FLAG2_CRAWLING: i64 = 114 - 64;
 /// Swimming (57), the flag Bedrock draws a swimming player from.
 const FLAG_SWIMMING: i64 = 57;
@@ -304,6 +306,12 @@ pub(super) fn blocks(look: &crate::game::effect::Look, acting: u8, bedrock: bool
     if bedrock { acting & ACTING_SITS != 0 || look.stance.pose == crate::game::stance::pose::CROUCHING } else { acting & ACTING_BLOCKS != 0 }
 }
 
+/// Whether it lies in a bed. Such a player is told of by a place just above the mattress
+/// (`eyes`), not by where the eyes of one who stands are.
+pub(super) fn lies(look: &crate::game::effect::Look) -> bool {
+    look.stance.pose == crate::game::stance::pose::SLEEPING
+}
+
 const ACTING_USES: u8 = 1;
 const ACTING_SPINS: u8 = 2;
 const ACTING_BLOCKS: u8 = 4;
@@ -320,6 +328,7 @@ pub(super) fn other_body(look: &crate::game::effect::Look, acting: u8, bedrock: 
     let blocking = blocks(look, acting, bedrock);
     let flags2 = PLAYER_FLAGS_TWO
         | (st.crawling() as i64) << FLAG2_CRAWLING
+        | (lies(look) as i64) << FLAG2_SLEEPING
         | (blocking as i64) << FLAG2_BLOCKING
         | (turning as i64) << FLAG2_TRANSITION_BLOCKING;
     // Mojang's server makes a crouching player 1.49 high.
@@ -951,8 +960,14 @@ impl Conn {
         }
         let _ = legacy;
         let ty = r.uvar()?;
-        skip_actions(r)?;
+        let dropped = read_drop(r)?;
         match ty {
+            // Normal: the drop key (D-pad down). Everything else that moves items is an item
+            // stack request.
+            0 => {
+                self.game.send(ToGame::DropFrom { id: self.id, what: dropped });
+                Ok(())
+            }
             2 => self.use_item_data(r),
             3 => {
                 let target = self.entity_of(r.uvar64()? as i32);
@@ -1498,7 +1513,8 @@ impl Conn {
             (rest.stance, rest.health, rest.absorption, rest.score) = (old.stance, old.health, old.absorption, old.score);
             (rest.spectator, rest.left_handed, rest.skin_parts) = (old.spectator, old.left_handed, old.skin_parts);
             rest.breathless = old.breathless;
-            let changed = rest != *self.look;
+            // (Lying down is the server's doing.)
+            let changed = rest != *self.look || lies(&look) != lies(&self.look);
             self.look = look;
             if changed {
                 self.send_own_data();
@@ -1507,10 +1523,16 @@ impl Conn {
         }
         let Some(o) = self.others.get_mut(&id) else { return };
         // (Nobody sees how much air others have.)
+        let lay = lies(&o.look);
         let breath = look.breathless != o.look.breathless && *o.look == crate::game::effect::Look { breathless: o.look.breathless, ..(*look).clone() };
         o.look = look;
+        let (moved, pos) = (lies(&o.look) != lay, o.pos);
         if !breath {
             self.other_data(id);
+        }
+        // The same place has another height for one who lies.
+        if moved && self.stage == Stage::Playing {
+            self.move_player(id, pos);
         }
     }
 
@@ -1654,14 +1676,14 @@ impl Conn {
         let flags = body_flags(&self.look, false, self.sneaking, self.air);
         let (id, air) = (self.id, self.air.clamp(i16::MIN as i32, MAX_AIR) as i16);
         let freezing = (self.look.frozen as f32 / 140.0).clamp(0.0, 1.0);
-        let crawling = self.look.stance.crawling() as i64;
+        let (crawling, asleep) = (self.look.stance.crawling() as i64, lies(&self.look) as i64);
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
             b.uvar(4);
             meta(b, META_FLAGS, META_T_I64);
             b.zz64(flags);
             meta(b, KEY_FLAGS_TWO, META_T_I64);
-            b.zz64(PLAYER_FLAGS_TWO | crawling << FLAG2_CRAWLING);
+            b.zz64(PLAYER_FLAGS_TWO | crawling << FLAG2_CRAWLING | asleep << FLAG2_SLEEPING);
             meta(b, KEY_AIR, META_T_I16);
             b.i16_le(air);
             meta(b, KEY_FREEZING_EFFECT_STRENGTH, META_T_F32);
@@ -1897,8 +1919,9 @@ impl Conn {
                 b.zz32(radius as i32);
             });
         } else if !particle.is_empty() {
+            let dim = self.dim.bedrock_id();
             self.send(SPAWN_PARTICLE_EFFECT, |b| {
-                b.u8(0);
+                b.u8(dim as u8);
                 b.zz64(-1);
                 b.vec3(center[0] as f32, center[1] as f32, center[2] as f32);
                 b.str(particle);
@@ -2348,45 +2371,33 @@ impl Conn {
     /// breaking it shows no cracks of its own.
     pub(super) fn break_progress(&mut self, by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16) {
         // (Each place of a plugin block that takes several is drawn by itself.)
-        match self.world.loaded_block(x, y, z).and_then(crate::data::places::of) {
-            Some(w) => w.all(w.first([x, y, z])).for_each(|([x, y, z], _)| self.crack_at(by, x, y, z, stage, ticks)),
-            None => self.crack_at(by, x, y, z, stage, ticks),
+        let mut places: Vec<_> = match self.world.loaded_block(x, y, z).and_then(crate::data::places::of) {
+            Some(w) => w.all(w.first([x, y, z])).map(|([x, y, z], _)| (x, y, z)).collect(),
+            None => vec![(x, y, z)],
+        };
+        places.retain(|&(x, _, z)| self.loaded.contains(&ChunkPos::of_block(x, z)));
+        // A client's own dig began when it said so, and the answer has been on its way since.
+        let late = if by == self.id { self.tune.tuner.latency_ms().map_or(0, |ms| (ms.min(5000) + 25) / 50) as u16 } else { 0 };
+        for (ev, at, data) in self.cracking.told(by, &places, stage, ticks, late) {
+            self.crack_event(ev, at, data);
         }
     }
 
-    fn crack_at(&mut self, by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16) {
-        if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+    pub(super) fn block_changed_crack(&mut self, x: i32, y: i32, z: i32, state: u16) {
+        if self.cracking.is_empty() {
             return;
         }
-        if !(0..10).contains(&stage) {
-            if self.cracking.remove(&(x, y, z)).is_some() {
-                self.crack_event(LEVEL_EVENT_STOP_CRACK, x, y, z, 0);
-            }
-        } else if by <= crate::plugin::MACHINE {
-            // A plugin's machine: the pace is worked out anew at each step.
-            let ev = if self.cracking.insert((x, y, z), by).is_none() { LEVEL_EVENT_START_CRACK } else { LEVEL_EVENT_UPDATE_CRACK };
-            self.crack_event(ev, x, y, z, 65535 / (ticks as i32).max(1));
-        } else if self.cracking.insert((x, y, z), by).is_none() {
-            // The client animates the crack itself, advancing 65535/ticks per tick.
-            // One that has only begun starts from nothing, however far its first tick got.
-            let (ticks, stage) = (ticks as i32, stage as i32);
-            let left = if stage * ticks <= 10 { ticks } else { ticks * (10 - stage) / 10 }.max(1);
-            self.crack_event(LEVEL_EVENT_START_CRACK, x, y, z, 65535 / left);
-        }
-    }
-
-    pub(super) fn block_changed_crack(&mut self, x: i32, y: i32, z: i32) {
-        // A player's go with the block; a machine may have put another one in its place.
-        if self.cracking.remove(&(x, y, z)).is_some_and(|by| by <= crate::plugin::MACHINE) {
-            self.crack_event(LEVEL_EVENT_STOP_CRACK, x, y, z, 0);
+        let air = data::blocks::registry().info(state).has(data::blocks::flag::AIR);
+        if let Some((ev, at, data)) = self.cracking.changed((x, y, z), air) {
+            self.crack_event(ev, at, data);
         }
     }
 
     /// The client punched the block it is breaking (every tick): the particles on that face
     /// and, every fifth punch, the hit sound, as Dragonfly sends them.
     pub(super) fn punch_block(&mut self, x: i32, y: i32, z: i32, face: i32) {
-        self.punches += 1;
-        self.dug(x, y, z, face, self.punches % 5 == 0);
+        self.digging.blows += 1;
+        self.dug(x, y, z, face, self.digging.blows % 5 == 0);
     }
 
     /// One tick of digging: the splinters on that face and, on every fifth (for others from
@@ -2418,7 +2429,10 @@ impl Conn {
     }
 
     /// A crack overlay event: at the block's own coordinates, as Mojang's server sends it.
-    fn crack_event(&mut self, ev: i32, x: i32, y: i32, z: i32, data: i32) {
+    fn crack_event(&mut self, ev: i32, (x, y, z): (i32, i32, i32), data: i32) {
+        if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+            return;
+        }
         self.send(LEVEL_EVENT, |b| {
             b.zz32(ev);
             b.vec3(x as f32, y as f32, z as f32);
@@ -2453,20 +2467,40 @@ fn skip_legacy_slots(r: &mut Reader) -> DResult<()> {
 }
 
 fn skip_actions(r: &mut Reader) -> DResult<()> {
+    read_drop(r).map(|_| ())
+}
+
+/// A transaction's actions, and what they drop if that is what they do: the slot of the
+/// inventory and how many. The client says so with two actions, one that puts the items into
+/// the world and one that takes as many out of the slot, in either order.
+fn read_drop(r: &mut Reader) -> DResult<Option<(u8, u8)>> {
     let n = r.uvar()?.min(64);
+    let (mut slot, mut count) = (None, None);
     for _ in 0..n {
-        r.uvar()?; // source type
-        if r.bool()? {
-            r.u8()?; // window id
+        let source = r.uvar()?;
+        let window = if r.bool()? { Some(r.u8()?) } else { None };
+        let flags = if r.bool()? { r.uvar()? } else { 0 };
+        let at = r.uvar()?;
+        // (Their counts as they stand: an item Flint has no name for is dropped as well.)
+        let mut counts = [0; 2];
+        for c in &mut counts {
+            let mut item = r.clone();
+            let (id, many) = (item.i16_le()?, item.u16_le()?);
+            *c = if id == 0 { 0 } else { many };
+            item::read_instance(r)?;
         }
-        if r.bool()? {
-            r.uvar()?; // source flags
+        let [old, new] = counts;
+        match source {
+            0 if window == Some(0) && at < inventory::MAIN_END as u32 => slot = Some((at as u8, old.checked_sub(new))),
+            // (Flag 1 is picking an item up, which the server does itself.)
+            2 if at == 0 && flags == 0 => count = Some(new),
+            _ => {}
         }
-        r.uvar()?; // slot
-        item::read_instance(r)?;
-        item::read_instance(r)?;
     }
-    Ok(())
+    Ok(match (n, slot, count) {
+        (2, Some((slot, Some(taken))), Some(count)) if taken == count && (1..=99).contains(&count) => Some((slot, count as u8)),
+        _ => None,
+    })
 }
 
 impl Conn {
@@ -2614,5 +2648,73 @@ mod body_tests {
         assert_eq!(idle.flags, raised.flags);
         let eating = other_body(&look, ACTING_USES, false, false);
         assert!(!blocks(&eating) && eating.flags != idle.flags);
+    }
+
+    /// One who sleeps carries the flag for it, and a place 0.2 above the mattress.
+    #[test]
+    fn a_sleeper_lies_low() {
+        let mut look = crate::game::effect::Look::default();
+        let asleep = |l: &crate::game::effect::Look| other_body(l, 0, false, false).flags2 & 1 << FLAG2_SLEEPING != 0;
+        assert!(!asleep(&look));
+        look.stance.pose = crate::game::stance::pose::SLEEPING;
+        assert!(asleep(&look));
+        assert_eq!(other_body(&look, 0, false, false).height, 0.2);
+        let height = |eye| {
+            let mut b = Vec::new();
+            super::super::put_player_move(&mut b, 1, Pos { y: 64.0, ..Default::default() }, eye);
+            f32::from_le_bytes(b[6..10].try_into().unwrap())
+        };
+        assert_eq!((height(super::super::EYE), height(super::super::EYE_ABED)), (65.62001, 64.2));
+    }
+}
+
+#[cfg(test)]
+mod drop_tests {
+    use super::*;
+
+    /// What a drop looks like: `count` of a slot's stack go into the world.
+    fn action(b: &mut Vec<u8>, source: u32, at: u32, old: u8, new: u8) {
+        b.uvar(source);
+        b.bool(source == 0);
+        if source == 0 {
+            b.u8(0);
+        }
+        b.bool(source == 2);
+        if source == 2 {
+            b.uvar(0);
+        }
+        b.uvar(at);
+        for n in [old, new] {
+            let stack = if n == 0 { ItemStack::EMPTY } else { ItemStack::new(crate::data::items::item_id("oak_planks").unwrap(), n) };
+            item::write_instance(b, &stack, 0);
+        }
+    }
+
+    #[test]
+    fn the_drop_key_is_read() {
+        let read = |list: &[(u32, u32, u8, u8)]| {
+            let mut b = Vec::new();
+            b.uvar(list.len() as u32);
+            for &(source, at, old, new) in list {
+                action(&mut b, source, at, old, new);
+            }
+            let mut r = Reader::new(&b);
+            let got = read_drop(&mut r).unwrap();
+            assert!(r.u8().is_err(), "all of it is read");
+            got
+        };
+        // One of five, in either order, some of them, and a whole stack.
+        assert_eq!(read(&[(2, 0, 0, 1), (0, 3, 5, 4)]), Some((3, 1)));
+        assert_eq!(read(&[(0, 3, 5, 4), (2, 0, 0, 1)]), Some((3, 1)));
+        assert_eq!(read(&[(2, 0, 0, 2), (0, 3, 5, 3)]), Some((3, 2)));
+        assert_eq!(read(&[(2, 0, 0, 64), (0, 35, 64, 0)]), Some((35, 64)));
+        // Not from outside the inventory, not more than what leaves the slot, nothing, or half a drop.
+        assert_eq!(read(&[(2, 0, 0, 1), (0, 36, 5, 4)]), None);
+        assert_eq!(read(&[(2, 0, 0, 5), (0, 3, 5, 4)]), None);
+        assert_eq!(read(&[(2, 0, 0, 1), (0, 3, 4, 5)]), None);
+        assert_eq!(read(&[(2, 0, 0, 0), (0, 3, 5, 5)]), None);
+        assert_eq!(read(&[(2, 0, 0, 1)]), None);
+        assert_eq!(read(&[(2, 0, 0, 1), (0, 3, 5, 4), (0, 4, 5, 4)]), None);
+        assert_eq!(read(&[]), None);
     }
 }

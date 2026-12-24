@@ -979,7 +979,7 @@ impl Sim {
     }
 
     /// `ServerLevel.runBlockEvents`. What is to happen where blocks don't tick waits till they do.
-    fn run_block_events(&mut self) {
+    pub(super) fn run_block_events(&mut self) {
         let mut later = VecDeque::new();
         while let Some((p, block, a, b)) = self.eng.block_events.pop_front() {
             if !self.chunk_ticks(ChunkPos::of_block(p[0], p[2])) {

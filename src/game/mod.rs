@@ -1258,6 +1258,9 @@ pub enum ToGame {
     SelectSlot { id: i32, slot: u8 },
     SwapHands { id: i32 },
     DropHeld { id: i32, all: bool },
+    /// A Bedrock player's drop key: so many out of this slot of the inventory. None: the client did
+    /// something with its items that is no drop.
+    DropFrom { id: i32, what: Option<(u8, u8)> },
     /// Java container click on screen `window` (0 is the player's own inventory).
     Click { id: i32, window: u8, state_id: i32, slot: i16, button: u8, mode: u8 },
     /// What the client thinks the click that comes next will come to.
@@ -1479,7 +1482,7 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::ClickTooSoon { id, .. } | ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Turn { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::FromMod { id, .. } | ToGame::Emote { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::Guess { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::PickSlot { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::ClickTooSoon { id, .. } | ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Turn { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::FromMod { id, .. } | ToGame::Emote { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::DropFrom { id, .. } | ToGame::Click { id, .. } | ToGame::Guess { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::PickSlot { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Clock { id, .. } | ToGame::Fenced { id, .. } | ToGame::Blind { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::Ask { id, .. } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
@@ -1499,6 +1502,44 @@ pub struct Resume {
     pub sneaking: bool,
     /// The world is another one than the client saw last (`/backup restore`): where it is.
     pub from: Option<Whereabouts>,
+    pub busy: Busy,
+}
+
+/// What a player's hands are at as the game stands still for a live update: their client goes
+/// on with it. (Times count from its beginning, as the next process counts ticks of its own.)
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Busy {
+    /// The block they dig.
+    pub dig: Option<DigOn>,
+    /// One they let go of too early, which the server digs on.
+    pub late: Option<DigOn>,
+    /// The one they began last, given up or not.
+    pub dug: Option<DigOn>,
+    /// The hand whose item they eat, draw or raise, and for how many ticks they have.
+    pub using: Option<(u8, u64)>,
+}
+
+/// A block that is being dug.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct DigOn {
+    pub at: [i32; 3],
+    pub ticks: u64,
+    pub face: u8,
+    pub stage: i8,
+    pub when_due: bool,
+    /// How far it has come, and how long it takes at this pace (`player::Dig`).
+    pub done: f32,
+    pub pace: u16,
+}
+
+impl Busy {
+    /// The longest any of it has lasted, in ticks.
+    pub fn ticks(&self) -> u64 {
+        let digs = [self.dig, self.late, self.dug].into_iter().flatten().map(|d| d.ticks);
+        digs.chain(self.using.map(|u| u.1)).max().unwrap_or(0)
+    }
 }
 
 /// Where a player's client is.
@@ -1518,6 +1559,7 @@ pub struct FrozenPlayer {
     pub sprinting: bool,
     pub sneaking: bool,
     pub at: Whereabouts,
+    pub busy: Busy,
 }
 
 /// What a frozen game hands to the process that continues it.

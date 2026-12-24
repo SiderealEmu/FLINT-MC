@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.107.0;
+package flint:plugin@0.108.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2072,6 +2072,42 @@ interface types {
         long: bool,
     }
 
+    /// A particle of the plugin's own, for `server.spawn-particle` and `/particle`: a small
+    /// picture that always faces whoever looks at it, flies through the air and is gone. Both
+    /// editions show it, through the pack the server sends them. It touches nothing: it goes
+    /// through blocks.
+    record custom-particle {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin
+        /// `gems` with a particle named `spark` makes `gems:spark`.
+        name: string,
+        /// The picture: the bytes of a PNG file as wide as it is high, at most 64x64. One
+        /// that is two, three... up to 32 times as high as it is wide holds as many
+        /// pictures, the first one on top: they follow one another during the particle's
+        /// life. Draw it in white to give it a colour when it is spawned.
+        texture: list<u8>,
+        /// How wide and high it is, in blocks: 0.2 is like most of the game's. At most 8.
+        size: f32,
+        /// The size it has at the end of its life: it grows or shrinks evenly on the way
+        /// there. Without one it keeps its size.
+        end-size: option<f32>,
+        /// How many ticks it lives (1 to 200): each one as long as chance has it, between
+        /// these two.
+        min-life: u32,
+        max-life: u32,
+        /// How much its fall gains each tick, in blocks a tick: 0.04 falls like a dropped
+        /// item, 0.002 like a feather, and less than 0 rises.
+        gravity: f32,
+        /// How much of its speed the air takes each tick, from 0 (nothing) to 1 (all).
+        drag: f32,
+        /// How many degrees it turns each tick, to the left or to the right. Such particles
+        /// start at any angle; with 0 they all stay upright. At most 45.
+        spin: f32,
+        /// It is as bright at night as by day, like a flame.
+        glows: bool,
+        /// It fades away, evenly during its life.
+        fades: bool,
+    }
+
     /// A model of the plugin's own. A block can be drawn with it (`custom-block.model`),
     /// and it can be put into the world on its own, not as a block, where it can stand any
     /// way and spin (a shaft, a cog, a wheel, a fan); players walk through it then.
@@ -2810,6 +2846,8 @@ interface types {
         horns: list<custom-horn>,
         /// Paintings to hang on walls.
         paintings: list<custom-painting>,
+        /// Particles to show (`server.spawn-particle`).
+        particles: list<custom-particle>,
         /// Enchantments for items, the game's and plugins'.
         enchantments: list<custom-enchantment>,
         /// What the plugin says in several languages: names of what is above, and texts of its
@@ -5592,8 +5630,14 @@ interface server {
     play-sound: func(sound: string, at: location, volume: f32, pitch: f32, only: option<s32>);
     /// Stop a sound for a player, wherever it came from, or all there are.
     stop-sound: func(player: s32, sound: option<string>);
-    /// Show `count` particles (`minecraft:flame`, `minecraft:heart`) around a point,
-    /// spread out by `spread` blocks, for everyone near or for `only` this player.
+    /// Show `count` particles (`minecraft:flame`, `minecraft:heart`, or one of a plugin's
+    /// own, `gems:spark`) around a point, spread out by `spread` blocks, for everyone near
+    /// or for `only` this player. They fly any way, about `speed` blocks a tick; a count of
+    /// 0 shows one that flies the way `spread` points, that times `speed` blocks a tick.
+    /// Some take options after their name, written like in `/particle`: a plugin's own take
+    /// a colour that theirs is multiplied with, and how much larger they are:
+    /// `gems:spark{color:[1.0,0.3,0.3],scale:2.0}`. A player is shown at most 64 of a
+    /// plugin's own at once from one call.
     spawn-particle: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;
 
     // ----- commands -----

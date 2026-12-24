@@ -199,6 +199,8 @@ mod stacks;
 #[cfg(test)]
 mod entity_save_tests;
 #[cfg(test)]
+mod live_update_tests;
+#[cfg(test)]
 mod command_tests;
 mod stance;
 pub(in crate::game) mod explosion;
@@ -476,6 +478,8 @@ mod stand_tests;
 #[cfg(test)]
 mod leash_tests;
 #[cfg(test)]
+mod felt_tests;
+#[cfg(test)]
 mod horse_tests;
 #[cfg(test)]
 mod steer_tests;
@@ -692,6 +696,8 @@ pub struct Settings {
     /// Where entity ids start (0: at 1). After a live update, above every id the previous
     /// process gave out, so nothing new clashes with what clients still know.
     pub first_entity_id: i32,
+    /// The tick the game starts at: 0, or later if players carry on with what they did before.
+    pub first_tick: u64,
     /// The experiments the world was made with (level.dat `enabled_features`).
     pub features: super::features::Features,
     /// The chat filter service, if there is one.
@@ -713,7 +719,7 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            replays: Default::default(), max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), guard: super::guard::Rules::OFF, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None }
+            replays: Default::default(), max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), guard: super::guard::Rules::OFF, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, first_tick: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None }
     }
 }
 
@@ -1238,6 +1244,7 @@ impl Sim {
         sim.eng.rand_value = fastrand::i32(..);
         sim.entities.sections.clock = sim.mobs.list.sections.clock.clone();
         sim.next_id = sim.s.first_entity_id.max(1);
+        sim.tick = sim.s.first_tick;
         sim.apply_rules();
         Dim::every().for_each(|d| sim.border_moved(d));
         sim
@@ -1357,11 +1364,15 @@ impl Sim {
         // (Players wait: the next process finds the files as this one left them, on the disk or not.)
         let _hurry = crate::files::hurry();
         self.shows_end();
-        self.each_level(|s| s.arrivals_told());
+        self.each_level(|s| {
+            s.pistons_set_off();
+            s.arrivals_told();
+        });
         self.recordings_end();
+        let tick = self.tick;
         let of = |p: &Player| {
             let Pos { x, y, z, yaw, pitch, .. } = p.snap.pos;
-            super::FrozenPlayer { sprinting: p.sprinting, sneaking: p.env.sneaking, at: super::Whereabouts { dim: p.snap.dim, pos: [x, y, z], yaw, pitch, dead: p.dead } }
+            super::FrozenPlayer { sprinting: p.sprinting, sneaking: p.env.sneaking, busy: p.busy(tick), at: super::Whereabouts { dim: p.snap.dim, pos: [x, y, z], yaw, pitch, dead: p.dead } }
         };
         let players: std::collections::BTreeMap<i32, super::FrozenPlayer> = self.players.all().map(|p| (p.snap.id, of(p))).collect();
         // Their games stay in the dimensions they are in.
@@ -2374,12 +2385,25 @@ impl Sim {
                 let d = self.world.dim();
                 let resend = face <= 5 && (d.min_y()..d.max_y()).contains(&y) && self.players.get(&id).is_some_and(|p| !p.dead && in_reach(p, x, y, z, self.s.combat.block_reach_buffer));
                 let resend = resend && !self.brush_keeps_blocks(id, hand);
+                if hand == 1 && self.click_was_answered(id, player::ClickStep::OffOnBlock, seq) {
+                    if resend {
+                        self.resend_block(id, [x, y, z]);
+                        self.resend_block(id, commands::face_step([x, y, z], face));
+                    }
+                    return self.ack(id, seq);
+                }
+                let custom = hand == 0 && (d.min_y()..d.max_y()).contains(&y) && registry().is_custom(self.world.get_block(x, y, z));
                 // Whoever clicks is behind the game events the click causes.
                 self.eng.actor = Some(id);
                 self.arm_click(id, hand);
                 self.plugin_clicked(Some(([x, y, z], face, cursor)));
                 self.use_item_on(id, hand, x, y, z, face, cursor, sneaking);
                 self.plugin_clicked(None);
+                if hand == 0 {
+                    // (Not if the item was used on it: the client does that too, and is done.)
+                    let took = custom && self.click.by_block;
+                    self.block_took_click(id, took.then_some(seq));
+                }
                 self.eng.actor = None;
                 // Bedrock's server sends nothing back when the click opened a screen.
                 let screen = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock && p.menu.kind != MenuKind::Inventory && p.menu.block == Some([x, y, z]));
@@ -2396,6 +2420,10 @@ impl Sim {
                 self.ack(id, seq);
             }
             ToGame::UseItem { id, hand, seq } => {
+                let step = if hand == 0 { player::ClickStep::MainItem } else { player::ClickStep::OffItem };
+                if self.click_was_answered(id, step, seq) {
+                    return self.ack(id, seq);
+                }
                 self.arm_click(id, hand);
                 self.use_item(id, hand);
                 self.ack(id, seq);
@@ -2449,6 +2477,20 @@ impl Sim {
                     if !s.is_empty() {
                         self.toss(id, s);
                     }
+                }
+            }
+            ToGame::DropFrom { id, what } => {
+                let Some(p) = self.players.get_mut(&id) else { return };
+                let may = !p.dead && p.gamemode != 3;
+                let there = |&(slot, n): &(usize, u8)| may && slot < inventory::MAIN_END && n > 0 && p.inv.slots[slot].count >= n;
+                if let Some((slot, n)) = what.map(|(slot, n)| (slot as usize, n)).filter(there) {
+                    let s = p.inv.remove(slot, n);
+                    p.attack_ticker = 0;
+                    self.toss(id, s);
+                } else {
+                    // Mojang's server does all of it or nothing. The client has taken it out already,
+                    // so it is told what it has.
+                    p.inv.all_dirty();
                 }
             }
             ToGame::Guess { id, guess } => {
@@ -3017,6 +3059,7 @@ impl Sim {
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
+            p.go_on(&r.busy, self.tick);
         }
         // log-ips: the address in brackets, or "IP hidden", like vanilla.
         let addr = match ip {
@@ -3048,7 +3091,12 @@ impl Sim {
             p.send(Event::RecipesUnlocked(new));
         }
         if p.dead {
-            p.send(Event::YouDied { message: Arc::new(crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())])), at: p.spawn_info().death_place().unwrap_or_default() });
+            // (Nobody remembers what of: vanilla leaves that line empty.)
+            let message = match edition {
+                Edition::Java => crate::text::Text::empty(),
+                Edition::Bedrock => crate::text::Text::tr("death.attack.generic", vec![crate::text::Text::plain(name.to_string())]),
+            };
+            p.send(Event::YouDied { message: Arc::new(message), at: p.spawn_info().death_place().unwrap_or_default() });
         }
         let level = self.cmd.admin.level(uuid, &name);
         if edition == Edition::Java {
@@ -3685,6 +3733,7 @@ impl Sim {
                 if kind::of(state) == Kind::MovingPiston {
                     // Moving blocks tick in tick_pistons; this picks up ones saved mid-move.
                     self.adopt_moving(pos);
+                    self.world.has_no_more_turns(pos);
                     continue;
                 }
                 if kind::of(state) == Kind::DaylightDetector {
@@ -3925,6 +3974,7 @@ impl Sim {
         for pos in busy {
             self.store_container(pos, false);
         }
+        self.store_moving();
     }
 
     /// Vanilla `Containers.dropItemStack(level, x, y, z, stack)`.
@@ -4003,7 +4053,14 @@ impl Sim {
             return;
         }
         let per_tick = destroy_progress(&self.world, p, state);
-        let progress = per_tick * (spent + 1) as f32;
+        let ticks = dig_ticks(per_tick);
+        let bedrock = p.snap.edition == Edition::Bedrock;
+        // (A Bedrock game shows no cracks where a block breaks late while the next one is dug.)
+        let shown = !(late && bedrock && p.dig.is_some());
+        let Some(d) = (if late { p.late_dig.as_mut() } else { p.dig.as_mut() }) else { return };
+        d.done += per_tick;
+        let progress = d.progress(per_tick, tick, bedrock);
+        let new_pace = std::mem::replace(&mut d.ticks, ticks) != ticks;
         // (From stage 10 on nothing is to be seen, as with -1.)
         let through = progress >= 1.0 && (late || when_due);
         let stage = if through && when_due { -1 } else { (progress * 10.0) as i32 as i8 };
@@ -4014,7 +4071,12 @@ impl Sim {
                 d.stage = stage;
             }
             p.dug.2 = stage;
-            self.broadcast(Event::BreakProgress { by: id, x, y, z, stage, ticks: (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16 });
+            if shown {
+                self.broadcast(Event::BreakProgress { by: id, x, y, z, stage, ticks });
+            }
+        } else if new_pace && shown {
+            // Bedrock clients draw the cracks by the pace they know: who jumps is slower.
+            self.broadcast_only(Some(Edition::Bedrock), Event::BreakProgress { by: id, x, y, z, stage, ticks });
         }
         if through {
             if let Some(p) = self.players.get_mut(&id) {
@@ -4388,7 +4450,7 @@ impl Sim {
                 if registry().info(state).has(flag::AIR) {
                     // What a Java client still sees there it digs for a tick, and nothing else.
                     if p.snap.edition == Edition::Java && p.survival_like() {
-                        self.dig_begins(id, DigState { x, y, z, start: self.tick, face, stage: 10, when_due: false }, 1);
+                        self.dig_begins(id, DigState { x, y, z, start: self.tick, face, stage: 10, when_due: false, done: 0.0, ticks: 1 });
                     }
                     return;
                 }
@@ -4453,8 +4515,8 @@ impl Sim {
                     }
                 } else {
                     let stage = (per_tick * 10.0) as i8;
-                    let dig = DigState { x, y, z, start: self.tick, face, stage, when_due: false };
-                    self.dig_begins(id, dig, (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16);
+                    let dig = DigState { x, y, z, start: self.tick, face, stage, when_due: false, done: per_tick, ticks: dig_ticks(per_tick) };
+                    self.dig_begins(id, dig);
                 }
             }
             Dig::Side => {
@@ -4462,6 +4524,8 @@ impl Sim {
                     d.face = face;
                 }
             }
+            // A Bedrock game says so of a block it has long left for the next one, which goes on.
+            Dig::Abort if !java && p.dig.as_ref().is_some_and(|d| [d.x, d.y, d.z] != [x, y, z]) => {}
             Dig::Abort => {
                 p.dig = None;
                 let other = Some(p.dug.0).filter(|&d| d != [x, y, z]);
@@ -4482,9 +4546,15 @@ impl Sim {
                 }
                 let (at, start, stage) = p.dug;
                 if at != [x, y, z] || registry().info(state).has(flag::AIR) {
+                    if !java {
+                        self.resend_block(id, [x, y, z]);
+                    }
                     return;
                 }
-                let progress = destroy_progress(&world, p, state) * (self.tick - start + 1) as f32;
+                let per_tick = destroy_progress(&world, p, state);
+                // (Whatever is more, for a Bedrock game: it may have landed a tick before it said so.)
+                let added = p.dig.as_ref().filter(|d| !java && [d.x, d.y, d.z] == at).map_or(0.0, |d| d.done);
+                let progress = added.max(per_tick * (self.tick - start + 1) as f32);
                 let too_soon = progress >= 0.7 && self.guard_too_soon(id, [x, y, z], state);
                 let Some(p) = self.players.get_mut(&id) else { return };
                 if progress >= 0.7 && !too_soon {
@@ -4496,17 +4566,17 @@ impl Sim {
                         self.resend_block(id, [x, y, z]);
                     }
                 } else if p.late_dig.is_none() {
-                    let begun = DigState { x, y, z, start, face, stage, when_due: false };
+                    let begun = DigState { x, y, z, start, face, stage, when_due: false, done: progress, ticks: dig_ticks(per_tick) };
                     p.late_dig = Some(p.dig.take().unwrap_or(begun));
                 }
             }
         }
     }
 
-    /// The digging of a block that takes a while begins, in place of any other: `ticks` in all.
-    fn dig_begins(&mut self, id: i32, dig: DigState, ticks: u16) {
+    /// The digging of a block that takes a while begins, in place of any other.
+    fn dig_begins(&mut self, id: i32, dig: DigState) {
         let Some(p) = self.players.get_mut(&id) else { return };
-        let (x, y, z, stage, java) = (dig.x, dig.y, dig.z, dig.stage, p.snap.edition == Edition::Java);
+        let (x, y, z, stage, ticks, java) = (dig.x, dig.y, dig.z, dig.stage, dig.ticks, p.snap.edition == Edition::Java);
         let before = p.dig.replace(dig);
         p.dug = ([x, y, z], self.tick, stage);
         if let Some(late) = p.late_dig.as_mut() {
@@ -4835,7 +4905,7 @@ impl Sim {
         let in_hand = |s: &Sim| s.players.get(&id).map(|p| if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] }.clone()).unwrap_or_default();
         let before = in_hand(self);
         self.block_answered = None;
-        (self.click.done, self.click.item) = (false, false);
+        (self.click.done, self.click.item, self.click.by_block) = (false, false, false);
         // A Java player is told of the build height, where a click is past it or could not
         // place anything for it.
         let d = self.world.dim();
@@ -4851,8 +4921,38 @@ impl Sim {
             let slot = self.players.get(&id).map_or(0, |p| if hand == 0 { p.inv.selected } else { inventory::OFFHAND });
             self.after_use(id, slot, &before, false);
         }
+        self.click.by_block = self.block_answered.is_some() && !self.click.item;
         // (What is left of the stack that was used: nothing, if it became something else.)
         self.adv_click_over(id, |s| Some(in_hand(s)).filter(|left| left.id == before.id).unwrap_or(ItemStack::EMPTY));
+    }
+
+    /// A click with the main hand is over: a plugin's block took it (the number of the packet),
+    /// or not.
+    fn block_took_click(&mut self, id: i32, took: Option<i32>) {
+        let tick = self.tick;
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.answered = took.filter(|_| p.snap.edition == Edition::Java).map(|seq| player::Answered { tick, seq, step: player::ClickStep::MainOnBlock });
+        if p.answered.is_some() {
+            // (The client may have placed what it holds.)
+            p.inv.dirty |= 1 << p.inv.selected;
+        }
+    }
+
+    /// Whether this packet of a Java client only goes on with a click that a plugin's block took
+    /// (`Answered`). What the client did by itself is put right then.
+    fn click_was_answered(&mut self, id: i32, step: player::ClickStep, seq: i32) -> bool {
+        let tick = self.tick;
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        let goes_on = |a: &player::Answered| a.step < step && seq == a.seq.wrapping_add(1) && tick - a.tick <= 2;
+        let Some(a) = p.answered.take().filter(goes_on) else { return false };
+        p.answered = Some(player::Answered { seq, step, ..a });
+        let main = matches!(step, player::ClickStep::MainOnBlock | player::ClickStep::MainItem);
+        p.inv.dirty |= 1 << if main { p.inv.selected } else { inventory::OFFHAND };
+        // (It may have begun to eat, or to draw a bow.)
+        if p.using.is_none() && matches!(step, player::ClickStep::MainItem | player::ClickStep::OffItem) {
+            p.send(Event::Using { id, hand: None });
+        }
+        true
     }
 
     /// `wasBlockPlacementAttempt`: an item that places something, if it is not cooling down.
@@ -6546,10 +6646,17 @@ fn destroy_progress_at_best(world: &World, p: &Player, state: u16) -> f32 {
     progress_of(world, p, state, true)
 }
 
+/// How long a dig at this pace takes; 0 is for ever.
+fn dig_ticks(per_tick: f32) -> u16 {
+    if per_tick > 0.0 { (1.0 / per_tick).ceil().min(60000.0) as u16 } else { 0 }
+}
+
 fn progress_of(world: &World, p: &Player, state: u16, best: bool) -> f32 {
     let reg = registry();
     let info = reg.info(state);
-    let hardness = info.hardness;
+    // (A Bedrock game counts by its own numbers: by Java's its block would break too late.)
+    let own = if p.snap.edition == Edition::Bedrock { crate::bedrock::blocks::hardness(state) } else { None };
+    let hardness = own.unwrap_or(info.hardness);
     if hardness < 0.0 {
         return 0.0;
     }

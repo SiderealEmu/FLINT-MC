@@ -97,6 +97,7 @@ impl Sim {
             | ToGame::SelectSlot { id, .. }
             | ToGame::SwapHands { id }
             | ToGame::DropHeld { id, .. }
+            | ToGame::DropFrom { id, .. }
             | ToGame::Command { id, .. }
             | ToGame::Attack { id, .. }
             | ToGame::Stab { id }

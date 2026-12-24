@@ -24,7 +24,7 @@ use crate::game::turn;
 use crate::nbt::{Compound, Tag};
 use crate::plugin::models::{self, Look};
 use crate::game::map;
-use crate::plugin::{mods, pictures};
+use crate::plugin::{mods, pictures, sparks};
 use crate::plugin::{self as pl, Blast, BlockCause, CommandSender, Ev, Queued, content};
 use crate::text::Text;
 use commands::Origin;
@@ -4197,16 +4197,17 @@ impl pl::Host for Sim {
             Some(i) => (&particle[..i], Some(parse_snbt(&particle[i..])?)),
             None => (particle, None),
         };
-        let ty = particle::by_name(&namespaced(name.trim())).ok_or_else(|| format!("unknown particle {name}"))?;
-        let shown = particle::parse(ty, options.as_ref()).map_err(|e| format!("bad options for {name}: {e}"))?;
+        let wrong = |e: String| format!("bad options for {name}: {e}");
         let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
-        let ev = Arc::new(CmdEvent::Particle {
-            particle: shown,
-            force: false,
-            pos,
-            delta: [spread.x as f32, spread.y as f32, spread.z as f32],
-            speed,
-            count: count as i32,
+        let (id, delta, count) = (namespaced(name.trim()), [spread.x as f32, spread.y as f32, spread.z as f32], count as i32);
+        let own = sparks::burst(&id, options.as_ref(), false, pos, delta, speed, count).transpose().map_err(wrong)?;
+        let ev = Arc::new(match own {
+            Some(burst) => CmdEvent::Burst(burst),
+            None => {
+                let ty = particle::by_name(&id).ok_or_else(|| format!("unknown particle {name}"))?;
+                let shown = particle::parse(ty, options.as_ref()).map_err(wrong)?;
+                CmdEvent::Particle { particle: shown, force: false, pos, delta, speed, count }
+            }
         });
         for p in self.players.all() {
             let d: f64 = [p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]].iter().map(|v| v * v).sum();

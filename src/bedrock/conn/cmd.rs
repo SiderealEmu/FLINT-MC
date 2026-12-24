@@ -12,6 +12,11 @@ use crate::text::Text;
 const SET_SPAWN_POSITION: u32 = 43;
 const GAME_RULES_CHANGED: u32 = 72;
 const BOSS_EVENT: u32 = 74;
+/// What a `BOSS_EVENT` does.
+const BOSS_SHOW: u8 = 0;
+const BOSS_HIDE: u8 = 2;
+const BOSS_PROGRESS: u8 = 4;
+const BOSS_TITLE: u8 = 5;
 const AVAILABLE_COMMANDS: u32 = 76;
 const PLAY_SOUND: u32 = 86;
 const STOP_SOUND: u32 = 87;
@@ -47,6 +52,27 @@ fn boss_color(c: u8) -> u8 {
     }
 }
 
+/// What to send a client that shows the bar `old` so that it shows `new`.
+fn bar_events(old: Option<&(Uuid, Bar)>, new: Option<&(Uuid, Bar)>) -> Vec<(u8, Bar)> {
+    let look = |b: &Bar| (b.color, b.style);
+    // (That a client reads a raid's title in its own words is known of `BOSS_SHOW` alone, the
+    // only one Mojang's server sends for it.)
+    let another_title = |o: &Bar, n: &Bar| o.name != n.name && (n.name == "raid.name" || n.name.starts_with("%raid."));
+    match (old, new) {
+        (Some((u, o)), Some((v, n))) if u == v && look(o) == look(n) && !another_title(o, n) => {
+            let mut out = Vec::new();
+            if o.name != n.name {
+                out.push((BOSS_TITLE, n.clone()));
+            }
+            if o.progress != n.progress {
+                out.push((BOSS_PROGRESS, n.clone()));
+            }
+            out
+        }
+        _ => old.map(|_| (BOSS_HIDE, Bar::default())).into_iter().chain(new.map(|(_, n)| (BOSS_SHOW, n.clone()))).collect(),
+    }
+}
+
 #[derive(Default)]
 pub(super) struct CmdView {
     /// Set by a kick: the connection closes once the disconnect packet is out.
@@ -62,7 +88,7 @@ pub(super) struct CmdView {
     next_entry: i64,
     /// Boss bars in the order they were added; Bedrock shows one, the newest.
     bars: Vec<(Uuid, Bar)>,
-    shown_bar: Option<Uuid>,
+    shown_bar: Option<(Uuid, Bar)>,
     /// The player's operator level (0 to 4), as the game last told it.
     op_level: u8,
     /// The names of this world that commands take, and those lists the client was told of.
@@ -90,7 +116,7 @@ impl CmdView {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Bar {
     name: String,
     progress: f32,
@@ -237,7 +263,7 @@ impl Conn {
             self.send(REMOVE_OBJECTIVE, |b| b.str(name));
         }
         if boss {
-            self.view.shown_bar = Some(Uuid::nil());
+            self.view.shown_bar = Some((Uuid::nil(), Bar::default()));
             self.show_bar();
         }
     }
@@ -450,35 +476,24 @@ impl Conn {
         }
     }
 
+    /// Bedrock has room for one bar, the newest. The game takes no second `BOSS_SHOW` while a
+    /// bar is up: that one is told what changed, or goes before another comes.
     fn show_bar(&mut self) {
-        let id = self.id as i64;
-        match self.view.bars.last().cloned() {
-            Some((uuid, bar)) => {
-                self.send(BOSS_EVENT, |b| {
-                    b.zz64(id);
-                    b.u8(0); // show
-                    b.str(&bar.name);
-                    b.str("");
-                    b.f32_le(bar.progress);
-                    b.u8(boss_color(bar.color));
-                    b.u8(bar.style);
-                });
-                self.view.shown_bar = Some(uuid);
-            }
-            None => {
-                if self.view.shown_bar.take().is_some() {
-                    self.send(BOSS_EVENT, |b| {
-                        b.zz64(id);
-                        b.u8(2); // hide
-                        b.str("");
-                        b.str("");
-                        b.f32_le(0.0);
-                        b.u8(0);
-                        b.u8(0);
-                    });
-                }
-            }
+        let old = self.view.shown_bar.take();
+        let new = self.view.bars.last().cloned();
+        for (event, bar) in bar_events(old.as_ref(), new.as_ref()) {
+            let id = self.id as i64;
+            self.send(BOSS_EVENT, |b| {
+                b.zz64(id);
+                b.u8(event);
+                b.str(&bar.name);
+                b.str("");
+                b.f32_le(bar.progress);
+                b.u8(boss_color(bar.color));
+                b.u8(bar.style);
+            });
         }
+        self.view.shown_bar = new;
     }
 
     /// Show the command block editor: Bedrock fills it from the block's actor data, then
@@ -550,8 +565,9 @@ impl Conn {
 
     /// A particle effect named by its id.
     pub(super) fn spark(&mut self, name: &str, at: [f32; 3]) {
+        let dim = self.dim.bedrock_id();
         self.send(SPAWN_PARTICLE_EFFECT, |b| {
-            b.u8(0);
+            b.u8(dim as u8);
             b.zz64(-1);
             for v in at {
                 b.f32_le(v);
@@ -711,6 +727,20 @@ impl Conn {
                     self.spark(name, p);
                 }
             }
+            CmdEvent::Burst(burst) => {
+                // (A plugin's own: the pack's formulas do the rest.)
+                let n = burst.count.clamp(1, crate::plugin::sparks::MOST);
+                let n = if burst.force { n } else { self.tune.tuner.particle_count(n) };
+                let dim = self.dim.bedrock_id();
+                self.send(SPAWN_PARTICLE_EFFECT, |b| {
+                    b.u8(dim as u8);
+                    b.zz64(-1);
+                    burst.pos.iter().for_each(|v| b.f32_le(*v as f32));
+                    b.str(&burst.id);
+                    b.bool(true);
+                    b.str(&burst.for_bedrock(n));
+                });
+            }
             CmdEvent::Drifting { .. } => {}
             CmdEvent::WorldSpawn(crate::world::SpawnPoint { pos, dim, .. }) => {
                 self.send(SET_SPAWN_POSITION, |b| {
@@ -837,7 +867,7 @@ impl Conn {
                     BossOp::Flags(_) => return,
                 }
                 let top = self.view.bars.last().map(|(u, _)| *u);
-                if top == Some(*uuid) || self.view.shown_bar == Some(*uuid) {
+                if top == Some(*uuid) || self.view.shown_bar.as_ref().is_some_and(|(u, _)| u == uuid) {
                     self.show_bar();
                 }
             }
@@ -848,6 +878,29 @@ impl Conn {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bar_that_is_up_is_never_shown_again() {
+        let bar = |id: u128, name: &str, progress: f32, color: u8| (Uuid::from_u128(id), Bar { name: name.into(), progress, color, style: 0 });
+        let sent = |old: Option<&(Uuid, Bar)>, new: Option<&(Uuid, Bar)>| bar_events(old, new).into_iter().map(|(e, b)| (e, b.name)).collect::<Vec<_>>();
+        let stone = bar(1, "Stone", 0.0, 3);
+        assert_eq!(sent(None, Some(&stone)), [(BOSS_SHOW, "Stone".to_string())]);
+        assert_eq!(sent(Some(&stone), Some(&stone)), []);
+        assert_eq!(sent(Some(&stone), Some(&bar(1, "Dirt", 0.0, 3))), [(BOSS_TITLE, "Dirt".to_string())]);
+        assert_eq!(sent(Some(&stone), Some(&bar(1, "Wheat", 0.5, 3))), [(BOSS_TITLE, "Wheat".to_string()), (BOSS_PROGRESS, "Wheat".to_string())]);
+        // Another color, or another bar.
+        for new in [bar(1, "Cow", 0.0, 2), bar(2, "Wither", 1.0, 3)] {
+            assert_eq!(sent(Some(&stone), Some(&new)), [(BOSS_HIDE, String::new()), (BOSS_SHOW, new.1.name.clone())]);
+        }
+        // A raid's words, which the client has to translate.
+        let raid = [("raid.name", 1.0), ("raid.name", 0.4), ("%raid.name - %raid.progress 2", 0.2), ("%raid.name - %raid.victory", 0.0)].map(|(n, p)| bar(3, n, p, 2));
+        assert_eq!(sent(Some(&raid[0]), Some(&raid[1])), [(BOSS_PROGRESS, "raid.name".to_string())]);
+        for [old, new] in [[1, 2], [2, 3], [2, 0]] {
+            assert_eq!(sent(Some(&raid[old]), Some(&raid[new])), [(BOSS_HIDE, String::new()), (BOSS_SHOW, raid[new].1.name.clone())]);
+        }
+        assert_eq!(sent(Some(&stone), None), [(BOSS_HIDE, String::new())]);
+        assert_eq!(sent(None, None), []);
+    }
 
     #[test]
     fn a_raids_bar_is_titled_in_bedrocks_own_words() {
