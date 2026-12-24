@@ -1,0 +1,49 @@
+before every test
+  Alex joins as an operator in survival
+
+test A camp in a cherry grove
+  Alex runs /camp
+  Alex sees "This is your camp: you come back here"
+  Alex sees "The land round it is a cherry grove now"
+  Alex sees "You unpack * things"
+  check biome 0 -60 0 minecraft:cherry_grove
+  Alex walks to 6 -60 0
+  Alex runs /camp
+  Alex does not see "You unpack"
+  Alex walks to 14 -60 0
+  console runs /kill Alex
+  Alex respawns
+  Alex is at 6 -60 0
+
+test A ring that only one sees
+  Alex runs /ring off
+  Alex sees "There is no ring"
+  Alex runs /ring 40 10
+  Alex sees "The ring closes in on you for 10 seconds"
+  Alex runs /ring off
+  Alex sees "The ring is gone"
+
+test What there is to find, and what is not
+  Alex runs /find biome minecraft:plains
+  Alex sees "minecraft:plains is 0 blocks"
+  Alex sees "You are there" in the action bar
+  Alex runs /find biome minecraft:desert
+  Alex sees "There is none near enough"
+  Alex runs /find dragon here
+  Alex sees "Look for a structure or a biome"
+
+test A mark that goes along with somebody
+  Steve joins
+  Alex runs /follow Steve
+  Alex sees "The locator bar shows where Steve is"
+  Alex runs /follow Alex
+  Alex sees "They are not here"
+  Alex runs /follow
+  Alex sees "You follow nobody"
+
+test What somebody has done so far
+  console runs /setblock 2 -60 0 minecraft:dirt
+  Alex breaks 2 -60 0
+  Alex runs /record
+  Alex sees "1 blocks mined, 0 mobs killed"
+  Alex sees "advancements"

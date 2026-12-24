@@ -216,14 +216,23 @@ impl Play {
 
     /// Whether this player is to see and hear its own break of the block at `pos`: only
     /// when the server did the digging (otherwise the client has shown it already).
-    pub(super) fn shows_own_break(&mut self, pos: [i32; 3]) -> bool {
-        self.slow_dig == Some(pos) || self.slow_broke.take_if(|p| *p == pos).is_some()
+    pub(super) fn shows_own_break(&mut self, pos: [i32; 3], state: u16) -> bool {
+        // (A block that takes several places breaks at the first, which nobody need have dug at,
+        // and the client has seen nothing of it at the others.)
+        crate::data::places::of(state).is_some() || self.slow_dig == Some(pos) || self.slow_broke.take_if(|p| *p == pos).is_some()
+    }
+
+    /// Where the cracks of the block at `pos` are seen: at the first place of one that takes
+    /// several, which is the one that is drawn.
+    pub(super) fn cracks_at(&self, pos: [i32; 3]) -> [i32; 3] {
+        self.world.loaded_block(pos[0], pos[1], pos[2]).map_or(pos, |state| crate::data::places::first(pos, state))
     }
 
     /// The cracks of this player's own digging, drawn by the server during a slow dig.
     pub(super) fn own_break_progress(&mut self, pos: [i32; 3], stage: i8) {
         if self.slow_dig == Some(pos) {
             let id = crack_id(self.id);
+            let pos = self.cracks_at(pos);
             self.c.send(cb::BLOCK_DESTRUCTION, |b| {
                 b.var(id);
                 b.block_pos(pos[0], pos[1], pos[2]);
@@ -372,8 +381,10 @@ mod tests {
         let green = 2 + 1 + 2 + 1;
         // A chain, a ladder, a lantern, a board and a vine.
         let hung = 6 + 8 + 4 + 16 + 1;
+        // Of the bench the first of three places: that turned, in water and with its property.
+        let bench = 4 * 2 * 2;
         // (And two liquids of ten looks.)
-        let all = 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green + hung + 2 * 10;
+        let all = 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green + hung + 2 * 10 + bench;
         assert_eq!((count, states.len()), (all, all));
         let mut seen = Vec::new();
         for state in states {

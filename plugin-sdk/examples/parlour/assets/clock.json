@@ -1,0 +1,14 @@
+{
+	"credit": "A clock two blocks high: a foot, a case with a pendulum, and a dial.",
+	"elements": [
+		{"from": [1, 0, 2], "to": [15, 5, 15], "faces": {"north": {"texture": "#wood"}, "east": {"texture": "#wood"}, "south": {"texture": "#wood"}, "west": {"texture": "#wood"}, "up": {"texture": "#wood"}, "down": {"texture": "#wood"}}},
+		{"from": [4, 5, 5], "to": [12, 18, 13], "faces": {"north": {"texture": "#wood"}, "east": {"texture": "#wood"}, "south": {"texture": "#wood"}, "west": {"texture": "#wood"}}},
+		{"from": [4, 5, 4], "to": [5, 18, 5], "faces": {"north": {"texture": "#wood"}, "east": {"texture": "#wood"}, "south": {"texture": "#wood"}, "west": {"texture": "#wood"}, "up": {"texture": "#wood"}, "down": {"texture": "#wood"}}},
+		{"from": [11, 5, 4], "to": [12, 18, 5], "faces": {"north": {"texture": "#wood"}, "east": {"texture": "#wood"}, "south": {"texture": "#wood"}, "west": {"texture": "#wood"}, "up": {"texture": "#wood"}, "down": {"texture": "#wood"}}},
+		{"from": [7.5, 9, 4], "to": [8.5, 18, 5], "faces": {"north": {"texture": "#brass"}, "east": {"texture": "#brass"}, "south": {"texture": "#brass"}, "west": {"texture": "#brass"}, "up": {"texture": "#brass"}, "down": {"texture": "#brass"}}},
+		{"from": [6, 6, 4], "to": [10, 9, 5], "faces": {"north": {"texture": "#brass"}, "east": {"texture": "#brass"}, "south": {"texture": "#brass"}, "west": {"texture": "#brass"}, "up": {"texture": "#brass"}, "down": {"texture": "#brass"}}},
+		{"from": [1, 18, 2], "to": [15, 30, 15], "faces": {"north": {"texture": "#wood"}, "east": {"texture": "#wood"}, "south": {"texture": "#wood"}, "west": {"texture": "#wood"}, "up": {"texture": "#wood"}, "down": {"texture": "#wood"}}},
+		{"from": [2, 18.5, 1.5], "to": [14, 29.5, 2], "faces": {"north": {"texture": "#dial", "uv": [0, 0, 16, 16]}, "east": {"texture": "#brass"}, "west": {"texture": "#brass"}, "up": {"texture": "#brass"}, "down": {"texture": "#brass"}}},
+		{"from": [4, 30, 4], "to": [12, 32, 13], "faces": {"north": {"texture": "#wood"}, "east": {"texture": "#wood"}, "south": {"texture": "#wood"}, "west": {"texture": "#wood"}, "up": {"texture": "#wood"}}}
+	]
+}

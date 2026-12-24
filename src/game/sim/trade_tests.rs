@@ -8,6 +8,7 @@ use super::redstone_tests::sim;
 use super::*;
 use crate::game::inventory;
 use crate::game::mob::kinds::villager;
+use crate::game::mob::vehicle;
 use crate::game::stats::{Stat, custom};
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
@@ -73,6 +74,33 @@ fn a_teleported_villager_stops_trading() {
     assert_eq!(t.mobs.list[&v].pos[2], 1.5, "it went");
     assert_eq!(villager::trading(&t.mobs.list[&v]), None);
     assert_ne!(t.players[&p].menu.kind, MenuKind::Merchant, "its screen is closed");
+}
+
+/// `/data merge` on something whose screen is open: the trade goes on, with the new offers, and
+/// new things in a cart are seen.
+#[test]
+fn data_written_behind_an_open_screen() {
+    let (mut t, v, mut rx, p) = setup("trade-data");
+    t.interact_mob_at(p, v, 0, [0.0; 3]);
+    t.console_command("data merge entity @e[type=villager,limit=1] {Offers:{Recipes:[{buy:{id:stick,count:1},sell:{id:coal,count:2}}]}}", false);
+    let new = |rx: &mut Rx| events(rx).iter().filter(|e| matches!(&***e, Event::MerchantOffers { offers, .. } if offers[0].sell.info().name == "coal")).count();
+    assert_eq!(new(&mut rx), 1);
+    run(&mut t, 3);
+    assert_eq!((villager::trading(&t.mobs.list[&v]), t.players[&p].menu.kind), (Some(p), MenuKind::Merchant));
+    t.players.get_mut(&p).unwrap().inv.set(0, ItemStack::new(item("stick"), 4));
+    t.handle(ToGame::SelectTrade { id: p, item: 0 });
+    assert_eq!((slot(&t, p, 0), slot(&t, p, 2)), (("stick", 4), ("coal", 2)));
+
+    t.console_command("summon chest_minecart 1.5 -60 1.5 {Items:[{Slot:0b,id:stone,count:5}]}", false);
+    let cart = t.mobs.list.values().find(|m| m.t.name == "chest_minecart").unwrap().id;
+    t.open_vehicle(p, cart);
+    t.run_tick();
+    events(&mut rx);
+    assert_eq!(t.players[&p].menu.kind, MenuKind::Chest(3));
+    t.console_command("data merge entity @e[type=chest_minecart,limit=1] {Items:[]}", false);
+    t.run_tick();
+    let told: Vec<_> = events(&mut rx).iter().filter_map(|e| if let Event::ScreenSlots { slots, .. } = &**e { Some(slots.iter().map(|s| s.0 as usize).collect::<Vec<_>>()) } else { None }).collect();
+    assert_eq!(told, [[0]], "{:?} {:?}", t.players[&p].menu.kind, vehicle::chest(&t.mobs.list[&cart]).map(|c| c.items[0].count));
 }
 
 #[test]

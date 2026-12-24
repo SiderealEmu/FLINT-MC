@@ -1,0 +1,68 @@
+before every test
+  Alex joins as an operator
+
+test A wall, and as if there never was one
+  Alex runs /mason set minecraft:stone
+  Alex sees "Mark two corners first"
+  Alex runs /mason wand
+  Alex selects minecraft:wooden_axe
+  Alex hits 2 -61 0
+  Alex sees "Corner 1: 2 -61 0" in the action bar
+  check block 2 -61 0 minecraft:grass_block
+  Alex uses 2 -61 3
+  Alex sees "Corner 2: 2 -61 3 (4 blocks)" in the action bar
+  Alex runs /mason set minecraft:stone
+  Alex sees "4 blocks changed"
+  check blocks 2 -61 0 2 -61 0 2 -61 3 all
+  check block 2 -61 3 minecraft:stone
+  Alex runs /mason undo
+  Alex sees "4 blocks changed"
+  check block 2 -61 3 minecraft:grass_block
+  Alex runs /mason redo
+  Alex sees "4 blocks changed"
+  check block 2 -61 3 minecraft:stone
+
+test A copy comes to lie before one, turned round
+  console runs /setblock 2 -60 0 minecraft:oak_stairs[facing=east]
+  console runs /setblock 3 -60 0 minecraft:gold_block
+  console runs /tp Alex 2 -60 0
+  Alex runs /mason 1
+  console runs /tp Alex 3 -60 0
+  Alex runs /mason 2
+  Alex runs /mason size
+  Alex sees "2 x 1 x 1: gold_block 1, oak_stairs"
+  console runs /tp Alex 0 -60 0
+  Alex runs /mason copy
+  Alex sees "2 blocks copied"
+  Alex runs /mason paste right
+  Alex sees "2 blocks changed"
+  check block 0 -60 2 minecraft:oak_stairs[facing=south]
+  check block 0 -60 3 minecraft:gold_block
+
+test A building in a file
+  console runs /setblock 1 -60 0 minecraft:gold_block
+  Alex runs /mason save house.schem
+  Alex sees "Copy something first"
+  console runs /tp Alex 1 -60 0
+  Alex runs /mason 1
+  Alex runs /mason 2
+  Alex runs /mason copy
+  Alex runs /mason save house.schem
+  Alex sees "house.schem: * bytes"
+  the server restarts
+  Alex joins
+  Alex runs /mason files
+  Alex sees "house.schem"
+  console runs /tp Alex 5 -60 5
+  Alex runs /mason load house.schem
+  Alex sees "1 x 1 x 1 with 0 living in it: /mason paste"
+  Alex runs /mason paste
+  Alex sees "1 block changed"
+  check block 6 -60 6 minecraft:gold_block
+  Alex runs /mason load ../../flint.toml
+  Alex sees "is no name of a file"
+
+test Not everybody may
+  Steve joins
+  Steve runs /mason wand
+  Steve has no minecraft:wooden_axe

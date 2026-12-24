@@ -1,0 +1,76 @@
+before every test
+  Alex joins as an operator in survival
+
+test Home is where one said
+  Alex runs /home
+  Alex sees "You have no home yet: use /sethome"
+  Alex walks to 4 -60 0
+  Alex runs /sethome
+  Alex sees "Home set"
+  Alex walks to 9 -60 0
+  the server restarts
+  Alex joins
+  Alex runs /home
+  Alex sees "Welcome home"
+  Alex is at 4 -60 0
+  Alex hears minecraft:entity.enderman.teleport
+
+test Pets cannot be hurt
+  Alex runs /pet minecraft:pig
+  Alex sees "Spawned minecraft:pig"
+  Alex hits @e[type=pig]
+  Alex sees "Pets cannot be hurt" in the action bar
+  Alex uses @e[type=pig]
+  Alex sees "Alex's pet is happy to see you" in the action bar
+  Alex runs /nearby
+  Alex sees "1 nearby: minecraft:pig"
+  Alex runs /unpet
+  Alex sees "Sent 1 pet(s) away"
+  check not entity @e[type=pig]
+
+test No griefers
+  Griefer99 joins
+  Griefer99 sees "The warden does not let griefers in" in the goodbye
+  Griefer99 is offline
+
+test A bounty for what one strikes down
+  console runs /summon zombie 2 -60 0 {NoAI:1b,Health:1f}
+  Alex hits @e[type=zombie]
+  Alex sees "Bounty for the zombie"
+  Alex walks to 2 -60 0
+  Alex has 1 minecraft:emerald
+  console runs /summon creeper 6 -60 6
+  check not entity @e[type=creeper]
+
+test Some things stay where they are
+  console runs /give Alex minecraft:bedrock
+  Alex selects minecraft:bedrock
+  Alex drops
+  Alex sees "Bedrock stays with you" in the action bar
+  Alex has 1 minecraft:bedrock
+  console runs /summon item 0 -60 0 {Item:{id:"minecraft:barrier",count:1}}
+  wait 3 seconds
+  Alex has no minecraft:barrier
+
+test Water does not flow over gold, and fire does not spread
+  console runs /fill 3 -61 -2 3 -61 2 minecraft:gold_block
+  console runs /setblock 5 -60 0 minecraft:water
+  wait 5 seconds
+  check block 4 -60 0 minecraft:water
+  check block 3 -60 0 minecraft:air
+
+test A sword with a name, and what heals
+  Alex runs /excalibur
+  Alex sees "Excalibur: sharpness 5, 1 line(s) of lore"
+  Alex has 1 minecraft:diamond_sword
+  console runs /damage Alex 12
+  Alex runs /heal
+  Alex sees "Healed to 20 with 1 effect(s), level 1"
+
+test Only operators may spectate
+  Steve joins in survival
+  console runs /gamemode spectator Steve
+  Steve sees "Only operators may spectate"
+  check entity @a[name=Steve,gamemode=survival]
+  console runs /gamemode spectator Alex
+  check entity @a[name=Alex,gamemode=spectator]

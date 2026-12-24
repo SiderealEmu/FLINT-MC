@@ -4,6 +4,7 @@
 /tools/bench/target
 /tools/validator/*.class
 flint.toml
+!/plugin-sdk/examples/*/tests/server/flint.toml
 /world
 /logs
 /tools/*/logs

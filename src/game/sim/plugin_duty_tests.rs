@@ -81,9 +81,15 @@ fn mobs_and_persons_follow() {
         // Pets appear next to whom they lost.
         Host::set_task(&mut *s, id, Some(&follow(uuid.clone(), Some(12.0)))).unwrap();
         s.players.get_mut(&p).unwrap().snap.pos.x = 24.5;
-        run(&mut s, 30);
+        // (Now and then, as pets do, it finds no place there at once.)
+        let mut leapt = false;
+        for _ in 0..150 {
+            let before = at(&s, id);
+            run(&mut s, 1);
+            leapt |= apart(&s, id, before) > 5.0;
+        }
         let far = apart(&s, id, [24.5, -60.0, 0.5]);
-        assert!(far < 6.5, "{kind} is {far} away");
+        assert!(leapt && far < 6.5, "{kind} is {far} away");
         // On a lead it waits.
         Host::set_task(&mut *s, id, None).unwrap();
         assert!(Host::get_task(&mut *s, id).is_none() && s.mobs.list[&id].duty.as_ref().is_none_or(|d| d.fighter.is_some()));
@@ -436,7 +442,8 @@ fn who_fights_by_nature() {
         // (A breeze goes for players and golems only.)
         let foe = new(&mut s, if t.name == "breeze" { "iron_golem" } else { "villager" }, 5.5, 0.5, Some("{NoAI:1b}"));
         let mut did = false;
-        for _ in 0..60 {
+        // (Whoever fights does it soon, as a rule: a breeze may hop about for long before it hits.)
+        for _ in 0..if says { 400 } else { 60 } {
             if Host::attack_target(&mut *s, id) != Some(foe) {
                 let _ = Host::set_attack_target(&mut *s, id, Some(foe));
             }
