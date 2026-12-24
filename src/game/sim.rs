@@ -562,6 +562,9 @@ mod goat_tests;
 #[cfg(test)]
 mod water_mob_tests;
 mod redstone;
+mod dust;
+#[cfg(test)]
+mod dust_tests;
 #[cfg(test)]
 mod redstone_tests;
 mod tripwire;

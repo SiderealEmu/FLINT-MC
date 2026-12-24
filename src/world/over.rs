@@ -47,6 +47,10 @@ struct Sheet {
     own: FxHashMap<P, u16>,
     /// The places changed in this step, in that order, with what was there before it.
     set: Vec<(P, u16)>,
+    /// All places changed in the thought, and whether by more than power that came or went; and how
+    /// many of these.
+    changed: Vec<(P, bool)>,
+    built: u64,
     /// What was scheduled in this step, and all that was in the whole thought.
     later: Vec<Later>,
     waits: FxHashSet<(Kind, P, u16)>,
@@ -61,7 +65,7 @@ struct Sheet {
 
 impl Default for Sheet {
     fn default() -> Sheet {
-        Sheet { keys: Box::new([NOWHERE; KEPT]), states: Box::new([0; KEPT]), own: Default::default(), set: Vec::new(), later: Vec::new(), waits: Default::default(), ran: Default::default(), mine: Vec::new(), cubes: Default::default(), last: NOWHERE, near: Near::default() }
+        Sheet { keys: Box::new([NOWHERE; KEPT]), states: Box::new([0; KEPT]), own: Default::default(), set: Vec::new(), changed: Vec::new(), built: 0, later: Vec::new(), waits: Default::default(), ran: Default::default(), mine: Vec::new(), cubes: Default::default(), last: NOWHERE, near: Near::default() }
     }
 }
 
@@ -111,6 +115,8 @@ pub fn begin(mine: impl Iterator<Item = ChunkPos>) -> Thought {
         s.keys.fill(NOWHERE);
         s.own.clear();
         s.set.clear();
+        s.changed.clear();
+        s.built = 0;
         s.later.clear();
         s.waits.clear();
         s.ran.clear();
@@ -135,6 +141,22 @@ pub fn aside<R>(f: impl FnOnce() -> R) -> R {
     }
     let _back = Back(ON.replace(false));
     f()
+}
+
+/// How many blocks the thought has changed so far, and how many by more than power that came or went.
+#[inline]
+pub fn changes() -> (u64, u64) {
+    SHEET.with_borrow(|s| (s.changed.len() as u64, s.built))
+}
+
+/// The places it has changed after the first `known` changes, and whether by more than that.
+pub fn changed_since(known: u64, f: impl FnMut((P, bool))) {
+    SHEET.with_borrow(|s| s.changed[known as usize..].iter().copied().for_each(f));
+}
+
+/// The thought rests on what is there (as if it had looked).
+pub fn rests_on(p: P) {
+    SHEET.with_borrow_mut(|s| s.note(p));
 }
 
 /// Let go of the chunks this thread holds on to between thoughts.
@@ -231,6 +253,9 @@ impl World {
         SHEET.with_borrow_mut(|s| {
             s.own.insert(p, state);
             s.set.push((p, prev));
+            let built = !crate::game::kind::only_power(prev, state);
+            s.changed.push((p, built));
+            s.built += built as u64;
             let k = key(p);
             (s.keys[place(k)], s.states[place(k)]) = (k, state);
         });
