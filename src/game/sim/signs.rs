@@ -478,7 +478,9 @@ impl Sim {
         text.filtered = (filtered != text.messages).then_some(filtered);
         sign_fields(&mut be, Some((front, &text)), false);
         self.bx.sign_editors.remove(&k);
+        let before = if self.log.is_some() { self.block_entity_data(pos) } else { None };
         self.sign_store(pos, ty, be);
+        self.sign_noted(id, pos, before);
     }
 }
 
