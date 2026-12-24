@@ -435,9 +435,15 @@ pub struct SectionChange {
     /// Where in the section (x, z and y, four bits each: vanilla's order), the state, and
     /// `Event::BlockChanged::layer`.
     pub blocks: Vec<(u16, u16, bool)>,
+    /// The packet for Java clients, made by the first that needs it.
+    pub java: std::sync::OnceLock<crate::java::sections::Framed>,
 }
 
 impl SectionChange {
+    pub fn new(section: [i32; 3], blocks: Vec<(u16, u16, bool)>) -> SectionChange {
+        SectionChange { section, blocks, java: Default::default() }
+    }
+
     pub fn section_of([x, y, z]: [i32; 3]) -> [i32; 3] {
         [x >> 4, y >> 4, z >> 4]
     }

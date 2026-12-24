@@ -3241,19 +3241,13 @@ impl Play {
                 }
             }
             Event::BlocksChanged(s) => {
-                let [sx, sy, sz] = s.section;
-                if self.loaded.contains(&ChunkPos { x: sx, z: sz }) {
-                    self.c.send(cb::SECTION_BLOCKS_UPDATE, |b| {
-                        b.i64_be((sx as i64 & 0x3f_ffff) << 42 | (sz as i64 & 0x3f_ffff) << 20 | (sy as i64 & 0xf_ffff));
-                        b.var(s.blocks.len() as i32);
-                        for &(at, state, _) in &s.blocks {
-                            let state = self.mirages.shown(s.pos(at), state);
-                            b.uvar64((shown(state) as u64) << 12 | at as u64);
-                        }
-                    });
+                if self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
+                    super::sections::send(s, &self.mirages, &mut self.c.wr);
                 }
-                for &(at, ..) in &s.blocks {
-                    self.slow_dig_block_changed(s.pos(at));
+                if self.in_slow_dig() {
+                    for &(at, ..) in &s.blocks {
+                        self.slow_dig_block_changed(s.pos(at));
+                    }
                 }
             }
             Event::Shade(s) => {
