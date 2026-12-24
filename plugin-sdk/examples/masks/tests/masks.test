@@ -1,0 +1,30 @@
+before every test
+  Alex joins as an operator in survival
+  Steve joins as an operator
+
+test A fox by a mask
+  console runs /give Alex masks:fox_mask
+  Alex selects masks:fox_mask
+  Alex uses
+  Alex sees "Nobody knows you now" in the action bar
+  Steve runs /mask who Alex
+  Steve sees "That minecraft:fox is Alex"
+  console runs /item replace entity Alex armor.head with air
+  Alex sees "You are yourself again" in the action bar
+  Steve runs /mask who Alex
+  Steve sees "Alex looks like Alex"
+
+test The mask is on again after a restart
+  console runs /item replace entity Alex armor.head with masks:stranger_mask
+  Alex sees "Nobody knows you now" in the action bar
+  the server restarts
+  Alex joins
+  Alex sees "Nobody knows you now" in the action bar
+
+test Anything one can think of
+  Alex runs /mask as minecraft:sheep {Color:14b}
+  Alex sees "Everybody takes you for a minecraft:sheep now"
+  Steve runs /mask who Alex
+  Steve sees "That minecraft:sheep is Alex"
+  Alex runs /mask off
+  Alex sees "You are yourself again"

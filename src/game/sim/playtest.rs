@@ -430,6 +430,18 @@ impl Play<'_> {
         });
     }
 
+    /// Whether commands may touch the land that every player is on.
+    fn settled(&mut self) -> bool {
+        let back = self.sim.dim();
+        let there = self.guests.iter().filter(|g| g.online).map(|g| g.id).all(|id| {
+            self.sim.enter_player(id);
+            let Some(p) = self.sim.players.get(&id) else { return true };
+            self.sim.chunk_there(crate::world::ChunkPos::of_block(p.snap.pos.x.floor() as i32, p.snap.pos.z.floor() as i32))
+        });
+        self.sim.enter(back);
+        there
+    }
+
     /// A tick of the game, and what the players' clients do in one.
     fn tick(&mut self) {
         // Answers from the network and jobs take the time they take: the game goes at its
@@ -455,7 +467,9 @@ impl Play<'_> {
         self.ticks += 1;
         crate::plugin::next_tick();
         self.sim.let_through();
+        let there = self.sim.dim();
         self.sim.run_tick();
+        self.sim.enter(there);
         self.sim.near.forget();
         self.read();
         self.read_log();
@@ -466,11 +480,14 @@ impl Play<'_> {
 
     /// Wait until something is so. None: it did not come to it.
     fn until<T>(&mut self, mut so: impl FnMut(&mut Self) -> Result<Option<T>, String>) -> Result<Option<T>, String> {
-        for _ in 0..PATIENCE {
+        let (started, mut ticks) = (Instant::now(), 0);
+        // (A job takes as long as the machine needs for it.)
+        while ticks < PATIENCE || self.sim.plugins.at_work() && started.elapsed() < LAND {
             if let Some(t) = so(self)? {
                 return Ok(Some(t));
             }
             self.tick();
+            ticks += 1;
         }
         so(self)
     }
@@ -478,6 +495,11 @@ impl Play<'_> {
     // ---------- the lines ----------
 
     fn one(&mut self, what: &What) -> Done {
+        // (Somebody may just have come to another place, where commands find land a tick later.)
+        self.land();
+        if matches!(what, What::Console(_) | What::Check(..)) && !self.settled() {
+            self.tick();
+        }
         match what {
             What::Player(name, act) => self.act(name, act),
             What::Console(line) => {
@@ -567,7 +589,18 @@ impl Play<'_> {
         self.sim.players.get(&g.id).ok_or_else(|| format!("{} is not in the game", g.name))
     }
 
+    /// Do something as a player, with the level active that they are in.
     fn act(&mut self, name: &str, act: &Act) -> Done {
+        let back = self.sim.dim();
+        if let Some(g) = self.guests.iter().find(|g| g.name == name) {
+            self.sim.enter_player(g.id);
+        }
+        let done = self.act_there(name, act);
+        self.sim.enter(back);
+        done
+    }
+
+    fn act_there(&mut self, name: &str, act: &Act) -> Done {
         match act {
             Act::Join(j) => return self.join(name, j),
             // (What somebody saw as they left can still be asked for.)
@@ -947,6 +980,14 @@ impl Play<'_> {
     /// A tick of a client that is pulled down, or pushed, and walks `ahead` (in blocks).
     /// Whether it got any further that way.
     fn fall(&mut self, i: usize, ahead: [f64; 2]) -> bool {
+        let back = self.sim.dim();
+        self.sim.enter_player(self.guests[i].id);
+        let further = self.fall_there(i, ahead);
+        self.sim.enter(back);
+        further
+    }
+
+    fn fall_there(&mut self, i: usize, ahead: [f64; 2]) -> bool {
         let g = &self.guests[i];
         let (id, placed, on_ground) = (g.id, g.placed, g.on_ground);
         let Some(p) = self.sim.players.get(&id).filter(|p| g.online && !p.dead && p.vehicle.is_none()) else { return false };
@@ -1359,6 +1400,9 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/examples").join(name)
     }
 
+    /// Example plugins that do nothing without another one.
+    const NEEDS: [(&str, &str); 1] = [("bakery", "bank")];
+
     /// Test a plugin as its author does: whether all went well, and what was said.
     fn tested(plugin: &str, tests: &Path) -> Option<(bool, Vec<String>)> {
         let wasm = crate::plugin::runtime_tests::built(plugin)?;
@@ -1372,8 +1416,10 @@ mod tests {
             eprintln!("{plugin} is not built, so it is not tested");
             return None;
         }
-        let (mut said, args) = (Vec::new(), [wasm, tests.to_path_buf()].map(|p| p.to_string_lossy().into_owned()));
-        let good = crate::playtest::test(args.to_vec(), |line| said.push(line)).unwrap_or_else(|e| panic!("{plugin}: {e}"));
+        let beside = NEEDS.iter().filter(|n| n.0 == plugin).filter_map(|n| crate::plugin::runtime_tests::built(n.1));
+        let args = [wasm, tests.to_path_buf()].into_iter().chain(beside).map(|p| p.to_string_lossy().into_owned()).collect();
+        let mut said = Vec::new();
+        let good = crate::playtest::test(args, |line| said.push(line)).unwrap_or_else(|e| panic!("{plugin}: {e}"));
         Some((good, said))
     }
 
@@ -1382,9 +1428,10 @@ mod tests {
     fn the_examples_pass_their_tests() {
         let Some(_) = own_process(module_path!(), "the_examples_pass_their_tests") else { return };
         let mut names: Vec<String> = std::fs::read_dir(example("")).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
-        names.retain(|n| example(n).join("tests").is_dir());
+        // (`misbehave` is for Flint's own tests, and `flood` only for land that is made anew.)
+        names.retain(|n| !["misbehave", "flood"].contains(&n.as_str()));
         names.sort();
-        assert!(names.len() > 10, "{names:?}");
+        assert!(names.iter().all(|n| example(n).join("tests").is_dir()), "an example has no tests: {names:?}");
         // One in JavaScript, and one in Python.
         names.extend(["../js/examples/fortune", "../python/examples/quiz"].map(String::from));
         let mut wrong = Vec::new();

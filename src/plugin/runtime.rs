@@ -1174,9 +1174,14 @@ impl Runtime {
     /// Some plugin waits for what does not come with the game's ticks: a web answer, a job, a line
     /// to somewhere else.
     pub fn waits(&self) -> bool {
+        self.at_work() || self.plugins.iter().any(|p| p.enabled && !p.failed && (!p.store.data().sockets.is_empty() || !p.store.data().lines.is_empty()))
+    }
+
+    /// The same without the lines, which may stay open for good.
+    pub fn at_work(&self) -> bool {
         self.plugins.iter().any(|p| {
             let st = p.store.data();
-            p.enabled && !p.failed && (st.net_in_flight > 0 || st.finding > 0 || !st.sockets.is_empty() || !st.lines.is_empty() || !st.jobs.is_empty())
+            p.enabled && !p.failed && (st.net_in_flight > 0 || st.finding > 0 || !st.jobs.is_empty())
         })
     }
 

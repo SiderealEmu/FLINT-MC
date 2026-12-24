@@ -1956,6 +1956,11 @@ impl Plugins {
         self.rt.as_ref().is_some_and(|rt| rt.waits()) || !self.awaited.is_empty() || !self.copies.is_empty()
     }
 
+    /// Whether something is being done for a plugin that comes to an end by itself.
+    pub fn at_work(&self) -> bool {
+        self.rt.as_ref().is_some_and(|rt| rt.at_work()) || !self.awaited.is_empty() || !self.copies.is_empty()
+    }
+
     /// Lend out the runtime for a call (None: no plugins, or already busy).
     pub fn begin(&mut self) -> Option<Box<Runtime>> {
         if self.busy {

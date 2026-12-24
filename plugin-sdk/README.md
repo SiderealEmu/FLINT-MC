@@ -307,7 +307,7 @@ tests/kits.test
 plugins and tests, as files or folders, and words that are in a test's name
 (`flint --test-plugin shop.wasm tests/kits.test backpack`). It ends with an error if a test fails,
 so it works in GitHub's checks and the like as well. The first time it gets the game's data, as a
-server does.
+server does. The [example plugins](examples) have tests to look at.
 
 **What players do**
 
@@ -359,8 +359,9 @@ remark.
 
 What to know:
 
-- A line that looks waits for it, up to five seconds of the game. `does not see` looks for one
-  second. What players see counts from the last line in which something was done.
+- A line that looks waits for it, up to five seconds of the game, and longer while a job or an answer
+  from the web is still to come. `does not see` looks for one second. What players see counts from the
+  last line in which something was done.
 - The world is flat, and the grass is at `y = -61`. Players join in the middle, at `0 -60 0`; what is
   32 blocks around it is there before anybody joins. It is noon, the weather is fine, and no animals or
   monsters come by themselves.
@@ -2545,8 +2546,9 @@ before the block or beside it. They look to the block's front as they sit down; 
   game sitting comes back standing beside the block.
 
 On Java the whole model is drawn at the first place, and the others are barriers, which look like
-nothing; the server does the digging. On Bedrock each place draws its part of the model. The example [`parlour`](examples/parlour/src/lib.rs) has a
-table, a sofa, an armchair, a wardrobe, a clock and a statue, and has creatures sit down beside you.
+nothing; the server does the digging. On Bedrock each place draws its part of the model. The example
+[`parlour`](examples/parlour/src/lib.rs) has a table, a sofa, an armchair, a wardrobe, a clock and a
+statue, and has creatures sit down beside you.
 
 ### Plants and crops
 

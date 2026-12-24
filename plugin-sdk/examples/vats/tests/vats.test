@@ -1,0 +1,37 @@
+before every test
+  Alex joins in survival
+
+test Acid makes two ingots of raw ore
+  console runs /fill 3 -62 -1 5 -61 1 minecraft:stone
+  console runs /setblock 4 -61 0 vats:acid
+  console runs /summon item 4.5 -60.5 0.5 {Item:{id:"minecraft:raw_iron",count:3}}
+  wait 3 seconds
+  check not entity @e[type=item,nbt={Item:{id:"minecraft:raw_iron"}}]
+  check entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+
+test Acid eats what is no ore
+  console runs /fill 3 -62 -1 5 -61 1 minecraft:stone
+  console runs /setblock 4 -61 0 vats:acid
+  console runs /summon item 4.5 -60.5 0.5 {Item:{id:"minecraft:apple",count:3}}
+  wait 3 seconds
+  check not entity @e[type=item]
+
+test Honey holds on to whoever is in it, and heals
+  console runs /setblock 2 -60 0 vats:honey
+  Alex walks to 2 -60 0
+  wait 2 seconds
+  check entity @a[name=Alex,nbt={active_effects:[{id:"minecraft:slowness"},{id:"minecraft:regeneration"}]}]
+
+test Honey sets where it meets water
+  console runs /fill 2 -61 0 4 -61 0 minecraft:air
+  console runs /setblock 2 -61 0 vats:honey
+  console runs /setblock 4 -61 0 minecraft:water
+  wait 5 seconds
+  check block 2 -61 0 minecraft:honeycomb_block
+
+test A bucket takes it along
+  console runs /setblock 2 -61 0 vats:acid
+  console runs /give Alex minecraft:bucket
+  Alex uses 2 -61 0
+  Alex has 1 vats:acid
+  check block 2 -61 0 minecraft:air
