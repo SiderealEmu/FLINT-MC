@@ -143,7 +143,7 @@ impl Sim {
             p.inv.set(slot, stack);
             let rest = p.add_item(map);
             if !rest.is_empty() {
-                self.throw_from(id, rest, false);
+                self.lets_go(id, rest, true);
             }
         }
         // A Bedrock client makes the sound of its own work.

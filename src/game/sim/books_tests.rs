@@ -324,7 +324,9 @@ fn the_book_is_taken_with_the_screens_button() {
     assert!(saved(&s, B).get("Book").is_none() && saved(&s, B).get("Page").is_none());
     assert_eq!(analog(&mut s, B), 0);
     // Both screens close.
-    assert_eq!(closed(&drain(&mut rx)), [window]);
+    let told = drain(&mut rx);
+    assert!(told.iter().any(|e| matches!(&**e, Event::ScreenSlots { window: w, slots, .. } if *w == window && slots[0].1.is_empty())));
+    assert_eq!(closed(&told), [window]);
     assert_eq!(closed(&drain(&mut rx2)), [window2]);
     assert!(s.bx.lectern_viewers.is_empty());
     // The lectern takes a book again.

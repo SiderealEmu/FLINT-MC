@@ -400,6 +400,10 @@ impl Sim {
     /// False: the click passes on.
     pub(in crate::game::sim) fn game_master_block_use(&self, id: i32, p: P, state: u16) -> bool {
         let structure = is_structure_block(state);
+        // (Java clients open the screens of these two by themselves.)
+        if matches!(registry().block_of(state).name, "test_block" | "test_instance_block") {
+            return self.game_master(id);
+        }
         if !(structure || is_jigsaw(state)) || !self.game_master(id) || self.world.block_entity(p[0], p[1], p[2]).is_none() {
             return false;
         }

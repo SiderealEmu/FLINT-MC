@@ -162,7 +162,7 @@ impl Sim {
             let Some(p) = self.players.get_mut(&id) else { return };
             let rest = p.inv.add(s);
             if !rest.is_empty() {
-                self.throw_from(id, rest, false);
+                self.lets_go(id, rest, true);
             }
         }
     }
