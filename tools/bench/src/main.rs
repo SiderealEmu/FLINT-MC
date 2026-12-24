@@ -17,6 +17,8 @@
 //!                    air; for generated terrain, needs a creative-mode server
 //!   fly[:Y[:SPEED]]  rises to height Y (default 280), then flies a straight line at SPEED
 //!                    blocks/s (default 10); needs a creative-mode server
+//!   build            flies to a plot of its own, then places and breaks blocks there, ten a
+//!                    second (flat worlds, needs a creative-mode server)
 
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress};
 use std::sync::Arc;
@@ -81,6 +83,7 @@ enum Mode {
     Explore,
     Hover(f64),
     Fly(f64, f64),
+    Build,
 }
 
 fn parse_mode(s: &str) -> Option<Mode> {
@@ -91,9 +94,17 @@ fn parse_mode(s: &str) -> Option<Mode> {
         "explore" => Mode::Explore,
         "hover" => Mode::Hover(num(it.next(), 30.0)?),
         "fly" => Mode::Fly(num(it.next(), 280.0)?, num(it.next(), 10.0)?),
+        "build" => Mode::Build,
         _ => return None,
     })
 }
+
+/// A block position as packets have it.
+fn block_pos(x: i64, y: i64, z: i64) -> [u8; 8] {
+    ((x & 0x3ff_ffff) << 38 | (z & 0x3ff_ffff) << 12 | (y & 0xfff)).to_be_bytes()
+}
+/// The places a builder fills and empties again, seen from the middle of its plot.
+const RING: [(i64, i64); 8] = [(-1, -2), (1, -2), (2, -1), (2, 1), (1, 2), (-1, 2), (-2, 1), (-2, -1)];
 
 fn put_var(out: &mut Vec<u8>, v: i32) {
     let mut v = v as u32;
@@ -345,6 +356,8 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
     let dir = fastrand::f64() * std::f64::consts::TAU;
     // Height the bot climbs to before it moves sideways (hover and fly modes).
     let mut climb_to: Option<f64> = None;
+    // Builders: how often they have clicked, and their ticks at the plot.
+    let (mut clicks, mut waited) = (0usize, 0u32);
     let mut my_chunks = 0u64;
     let mut acks: Vec<Vec<u8>> = Vec::new();
     // Stand still until the first chunk batch has arrived (or 3 s have passed): vanilla
@@ -405,8 +418,17 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
                             climb_to = match mode {
                                 Mode::Hover(h) => Some(y + h),
                                 Mode::Fly(top, _) => Some(top),
+                                Mode::Build => Some(y + 2.0),
                                 _ => None,
                             };
+                            if let Mode::Build = mode {
+                                // Plots of 8 by 8 blocks, 12 in a row.
+                                let i: i64 = name.rsplit(|c: char| !c.is_ascii_digit()).next().unwrap_or("").parse().unwrap_or(0);
+                                (cx, cz) = ((i % 12 * 8 - 44) as f64 + 0.5, (i / 12 * 8 - 28) as f64 + 0.5);
+                                let mut b = 36i16.to_be_bytes().to_vec();
+                                b.extend_from_slice(&[64, 1, 0, 0]); // 64 stone, nothing special about them
+                                c.queue(57, &b); // set_creative_mode_slot
+                            }
                         } else {
                             stats.corrections.fetch_add(1, Relaxed);
                             if std::env::var_os("FLINT_BENCH_DEBUG").is_some() {
@@ -438,6 +460,35 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
                             Mode::Fly(_, speed) => {
                                 x += dir.cos() * speed / 20.0;
                                 z += dir.sin() * speed / 20.0;
+                            }
+                            Mode::Build => {
+                                let d = (cx - x).hypot(cz - z);
+                                if d > 0.01 {
+                                    x += (cx - x) / d * d.min(0.4);
+                                    z += (cz - z) / d * d.min(0.4);
+                                } else {
+                                    waited += 1;
+                                    if waited % 2 == 0 {
+                                        let (dx, dz) = RING[clicks % 8];
+                                        let (bx, by, bz) = (cx.floor() as i64 + dx, y.floor() as i64 - 2, cz.floor() as i64 + dz);
+                                        let mut b = Vec::new();
+                                        put_var(&mut b, 0); // the main hand; or: start to dig
+                                        if clicks % 16 < 8 {
+                                            b.extend_from_slice(&block_pos(bx, by - 1, bz));
+                                            put_var(&mut b, 1); // the top of the ground
+                                            for v in [0.5f32, 1.0, 0.5] { b.extend_from_slice(&v.to_be_bytes()); }
+                                            b.extend_from_slice(&[0, 0]);
+                                            put_var(&mut b, clicks as i32 + 1);
+                                            c.queue(66, &b); // use_item_on
+                                        } else {
+                                            b.extend_from_slice(&block_pos(bx, by, bz));
+                                            b.push(1);
+                                            put_var(&mut b, clicks as i32 + 1);
+                                            c.queue(41, &b); // player_action
+                                        }
+                                        clicks += 1;
+                                    }
+                                }
                             }
                             Mode::Walk | Mode::Hover(_) => {
                                 // Walk to the circle first (also after the server moved the bot
@@ -473,7 +524,7 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
 async fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() < 4 {
-        eprintln!("usage: flint-bench <host:port> <bots> <seconds> [walk|explore|hover[:H]|fly[:Y[:SPEED]]] [join_interval_ms] [name_prefix] [session host:port]");
+        eprintln!("usage: flint-bench <host:port> <bots> <seconds> [walk|explore|hover[:H]|fly[:Y[:SPEED]]|build] [join_interval_ms] [name_prefix] [session host:port]");
         std::process::exit(2);
     }
     let addr = a[1].clone();
