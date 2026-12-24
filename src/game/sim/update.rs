@@ -440,9 +440,7 @@ impl Sim {
 
     /// Queue a block entity's data for sending, after the block changes: once, as it is by then.
     pub(super) fn mark_data(&mut self, p: P) {
-        if !self.eng.pending_data.contains(&p) {
-            self.eng.pending_data.push(p);
-        }
+        self.eng.pending_data.push(p);
     }
 
     /// Send the blocks changed since the last call, and the block entities whose data did.
@@ -494,7 +492,12 @@ impl Sim {
     /// The data queued by `mark_data`. The blocks of `sent` have just gone out, those that show
     /// something of their data with it.
     fn send_data(&mut self, sent: &[P]) {
+        let sent: rustc_hash::FxHashSet<P> = sent.iter().copied().collect();
+        let mut done = rustc_hash::FxHashSet::default();
         for p in std::mem::take(&mut self.eng.pending_data) {
+            if !done.insert(p) {
+                continue;
+            }
             let [x, y, z] = p;
             let state = self.world.get_block(x, y, z);
             let Some(ty) = crate::data::block_entities::of_block(registry().block_of(state).name) else { continue };

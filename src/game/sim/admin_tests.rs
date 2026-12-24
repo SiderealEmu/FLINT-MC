@@ -409,6 +409,16 @@ fn stored_data_is_told_once_a_tick() {
     run(&mut s, "data merge block 3 -60 0 {is_waxed:1b}");
     s.run_tick();
     assert_eq!(told(&mut rx), [(3, Some(1))]);
+    // Nor of one that commands put there with its data, or cloned, and took away again.
+    run(&mut s, "setblock 4 -60 0 oak_sign{is_waxed:1b}");
+    run(&mut s, "clone 4 -60 0 4 -60 0 5 -60 0");
+    run(&mut s, "setblock 4 -60 0 air strict");
+    s.run_tick();
+    assert_eq!(told(&mut rx), [(5, Some(1))]);
+    run(&mut s, "setblock 4 -60 0 oak_sign{is_waxed:1b}");
+    run(&mut s, "clone 6 -60 0 7 -60 0 4 -60 0 strict");
+    s.run_tick();
+    assert_eq!(told(&mut rx), []);
 }
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
