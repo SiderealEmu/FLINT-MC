@@ -260,6 +260,11 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
             (pos.x, pos.z) = ((pos.x + step[0] as f64 * 0.3).clamp(-21.0, 21.0), (pos.z + step[1] as f64 * 0.3).clamp(-21.0, 21.0));
         }
         s.run_tick();
+        // (What was put away comes back when the disk has it: always in the next tick here.)
+        for d in DIMS {
+            s.enter(d);
+            s.mob_store().wait_read();
+        }
         picture(&mut s, tick, &mut heard, &mut out.lines);
     }
     // What the history has of it, in its order.

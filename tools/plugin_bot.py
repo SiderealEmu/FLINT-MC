@@ -4248,14 +4248,15 @@ def advancements(d):
 
 def notices(op):
     """The menus plugin's toast and book. Java has no packet for a toast, so it comes as
-    an advancement that is made and at once removed again; a book is opened from the
+    an advancement that is made and at once removed again (a goal, for which the pack has
+    a heading of its own); a book is opened from the
     hand, which is shown a written book for the moment and then what it really holds."""
     chest, cake, book_id, stick = (item_id(n) for n in ('chest', 'cake', 'written_book', 'stick'))
     op.run('gamemode creative'); op.run('clear')
     op.run('toast', 0.6)
     try: got = [advancements(d) for d in op.got(134)]
     except Exception as e: got = [repr(e)]
-    made = (False, [('flint:toast', None, ('§6Kit ready\nType /kits to pick it', '', (chest, 1), 0, 2), [['shown']], False, 0.0, 0.0)], [], {'flint:toast': {'shown': 0}}, True)
+    made = (False, [('flint:toast', None, ('§6Kit ready\nType /kits to pick it', '', (chest, 1), 2, 2), [['shown']], False, 0.0, 0.0)], [], {'flint:toast': {'shown': 0}}, True)
     gone = (False, [], ['flint:toast'], {}, False)
     expect(got == [made, gone], f'/toast reaches a Java player as an advancement that is made, with the text and the item, and removed at once ({got})')
     op.run('toast minecraft:cake', 0.6)
@@ -6046,7 +6047,13 @@ def tongues(op, out):
     expect(given and all(b'item.tongues.phrasebook' in d and b'Phrasebook' in d for d in given), f'and so is an item in the hand ({len(given)})')
     german.send(54, struct.pack('>h', 0)); german.look(*german.look_at(at[0] + 0.5, at[1] + 0.5, at[2] + 0.5)); german.pump(0.4)
 
-    def what(*language): return list(german.run(' '.join(('what',) + language), 0.4))
+    def what(*language):
+        german.run(' '.join(('what',) + language), 0.4)
+        # (The first time, the plugin fetches the game's own words in that language.)
+        for _ in range(40):
+            if len(german.chat) >= 2: break
+            german.pump(0.25)
+        return list(german.chat)
     r = what()
     expect(r == ['In deiner Hand: §bSprachführer', 'Vor dir: §bSprechender Stein'], f'/what names a plugin\'s item and block in German ({r})')
     r = what('es_es')

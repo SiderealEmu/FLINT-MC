@@ -9,9 +9,11 @@ use crate::game::predicate::json_tag;
 use crate::game::{codec, component_format, plugin_packs};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
-use std::io::Read;
+use std::hash::Hasher;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub(in crate::game::sim) struct Pack {
     /// `vanilla` or `file/<name>`.
@@ -37,7 +39,7 @@ pub(in crate::game::sim) struct Pack {
 pub(in crate::game::sim) struct Counting {
     /// By path below `data/`: the file of the highest pack that has it, or of a tag those of all of
     /// them, each with its pack's place in the selection.
-    pub files: BTreeMap<String, Vec<(usize, Vec<u8>)>>,
+    pub files: BTreeMap<String, Vec<(usize, Raw)>>,
     /// What plugins change in a file that is still there (`Pack::merges`), with their place.
     pub merges: Vec<(usize, &'static str, &'static [u8])>,
     /// Vanilla's own files that a pack takes away ("recipe/stick", tags and all).
@@ -46,6 +48,44 @@ pub(in crate::game::sim) struct Counting {
     pub gone_templates: HashSet<&'static str>,
     /// What is told of files that have no valid name: vanilla passes over them.
     pub ignored: Vec<String>,
+}
+
+/// A pack's file as it lies there: what is packed is unpacked by who wants to read it.
+pub(in crate::game::sim) enum Raw {
+    Read(Vec<u8>),
+    Own(&'static [u8]),
+    /// Which file of a zip file it is.
+    Zipped(Arc<Zip>, usize),
+}
+
+impl Raw {
+    /// Its bytes. Err: the zip file is damaged there.
+    pub fn read(&self) -> Result<Cow<'_, [u8]>, String> {
+        match self {
+            Raw::Read(b) => Ok(Cow::Borrowed(b)),
+            Raw::Own(b) => Ok(Cow::Borrowed(b)),
+            Raw::Zipped(zip, at) => zip.read(*at).map(Cow::Owned).ok_or_else(|| "it cannot be unpacked: the zip file is damaged".into()),
+        }
+    }
+
+    /// The JSON in it.
+    pub fn json(&self) -> Result<serde_json::Value, String> {
+        crate::data::packjson::read(&self.read()?).map_err(|e| e.to_string())
+    }
+
+    /// A number that tells it from what stood there before (what is packed is not unpacked for it).
+    pub fn mark(&self) -> u64 {
+        let mut h = std::hash::DefaultHasher::new();
+        match self {
+            Raw::Read(b) => h.write(b),
+            Raw::Own(b) => h.write(b),
+            Raw::Zipped(zip, at) => {
+                h.write_u16(zip.entries[*at].1);
+                h.write(zip.packed(*at).unwrap_or_default());
+            }
+        }
+        h.finish()
+    }
 }
 
 /// What is wrong with a file's path below `data/` (`Identifier.isValidNamespace`, `isValidPath`).
@@ -145,38 +185,39 @@ impl Pack {
         Text::tr("chat.square_brackets", vec![name]).color(if enabled { "green" } else { "red" }).insertion(&quote_if_needed(&self.id)).hover(hover)
     }
 
-    /// Every file under `data/` as (path below `data/`, bytes); overlays replace base files.
-    pub fn data_files(&self) -> BTreeMap<String, Vec<u8>> {
+    /// Every file under `data/` by its path below `data/`; overlays replace base files.
+    fn data_files(&self) -> BTreeMap<String, Raw> {
         let mut out = BTreeMap::new();
         let roots: Vec<String> = std::iter::once(String::new()).chain(self.overlays.iter().map(|o| format!("{o}/"))).collect();
         match &self.src {
             Src::BuiltIn => {}
-            Src::Plugin(i) => out.clone_from(&plugin_packs::get()[*i].files),
+            Src::Plugin(i) => out.extend(plugin_packs::get()[*i].files.iter().map(|(path, bytes)| (path.clone(), Raw::Own(bytes)))),
             Src::Experiment(f) => {
                 let all = crate::vanilla::experiments();
                 for name in all.names() {
                     if let Some(rest) = name.strip_prefix(f.id()).and_then(|r| r.strip_prefix('/')) {
-                        out.extend(all.get(name).map(|b| (format!("{rest}.json"), b)));
+                        out.extend(all.get(name).map(|b| (format!("{rest}.json"), Raw::Read(b))));
                     }
                 }
             }
             Src::Folder(dir) => {
+                let mut paths = BTreeMap::new();
                 for root in &roots {
                     let base = dir.join(root).join("data");
-                    walk(&base, &base, &mut out);
+                    walk(&base, &base, &mut paths);
                 }
+                let paths: Vec<(String, PathBuf)> = paths.into_iter().collect();
+                let read = crate::game::crew::map(&paths, 16, |(_, path)| std::fs::read(path));
+                out.extend(paths.into_iter().zip(read).filter_map(|((name, _), read)| Some((name, Raw::Read(read.ok()?)))));
             }
             Src::Zip(path) => {
-                let Ok(z) = Zip::open(path) else { return out };
+                let Ok(z) = Zip::open(path).map(Arc::new) else { return out };
                 for root in &roots {
                     let prefix = format!("{root}data/");
-                    for name in z.names() {
-                        if let Some(rest) = name.strip_prefix(&prefix) {
-                            if !rest.is_empty() && !rest.ends_with('/') {
-                                if let Some(bytes) = z.read(name) {
-                                    out.insert(rest.to_string(), bytes);
-                                }
-                            }
+                    // (Of two with the same name the first counts, so it comes last here.)
+                    for (at, (name, ..)) in z.entries.iter().enumerate().rev() {
+                        if let Some(rest) = name.strip_prefix(&prefix).filter(|rest| !rest.is_empty() && !rest.ends_with('/')) {
+                            out.insert(rest.to_string(), Raw::Zipped(z.clone(), at));
                         }
                     }
                 }
@@ -186,7 +227,7 @@ impl Pack {
     }
 }
 
-fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<String, PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     for e in rd.flatten() {
         let p = e.path();
@@ -194,9 +235,7 @@ fn walk(base: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
             walk(base, &p, out);
         } else if let Ok(rel) = p.strip_prefix(base) {
             let rel = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
-            if let Ok(bytes) = std::fs::read(&p) {
-                out.insert(rel, bytes);
-            }
+            out.insert(rel, p);
         }
     }
 }
@@ -256,7 +295,7 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
             let meta = if p.is_dir() {
                 std::fs::read(p.join("pack.mcmeta")).ok().map(|b| (b, Src::Folder(p.clone())))
             } else if name.ends_with(".zip") {
-                Zip::open(&p).ok().and_then(|z| z.read("pack.mcmeta")).map(|b| (b, Src::Zip(p.clone())))
+                Zip::open(&p).ok().and_then(|z| z.read(z.entries.iter().position(|(name, ..)| name == "pack.mcmeta")?)).map(|b| (b, Src::Zip(p.clone())))
             } else {
                 None
             };
@@ -453,8 +492,9 @@ pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled:
 
 /// Just enough of the zip format to read data packs: the central directory, stored and
 /// deflated entries.
-struct Zip {
+pub(in crate::game::sim) struct Zip {
     data: Vec<u8>,
+    /// Name, method, where it begins, its size there, and unpacked.
     entries: Vec<(String, u16, usize, usize, usize)>,
 }
 
@@ -488,26 +528,26 @@ impl Zip {
         Ok(Zip { data, entries })
     }
 
-    fn names(&self) -> impl Iterator<Item = &str> {
-        self.entries.iter().map(|e| e.0.as_str())
-    }
-
-    fn read(&self, name: &str) -> Option<Vec<u8>> {
-        let &(_, method, local, csize, usize_) = self.entries.iter().find(|e| e.0 == name)?;
-        let d = &self.data;
+    /// A file's bytes as they are in the zip file.
+    fn packed(&self, at: usize) -> Option<&[u8]> {
+        let (d, &(_, _, local, csize, _)) = (&self.data, self.entries.get(at)?);
         if d.get(local..local + 4)? != [0x50, 0x4b, 0x03, 0x04] {
             return None;
         }
         let nlen = u16::from_le_bytes([d[local + 26], d[local + 27]]) as usize;
         let xlen = u16::from_le_bytes([d[local + 28], d[local + 29]]) as usize;
         let start = local + 30 + nlen + xlen;
-        let raw = d.get(start..start + csize)?;
+        d.get(start..start + csize)
+    }
+
+    fn read(&self, at: usize) -> Option<Vec<u8>> {
+        let (raw, &(_, method, .., size)) = (self.packed(at)?, self.entries.get(at)?);
         match method {
             0 => Some(raw.to_vec()),
             8 => {
-                let mut out = Vec::with_capacity(usize_);
-                flate2::read::DeflateDecoder::new(raw).read_to_end(&mut out).ok()?;
-                Some(out)
+                // (Nothing gets more than 1,032 times as long, whatever the zip file says.)
+                let mut out = Vec::with_capacity(size.min(raw.len() * 1032));
+                crate::net::deflate::inflate(false, raw, &mut out, usize::MAX).then_some(out)
             }
             _ => None,
         }

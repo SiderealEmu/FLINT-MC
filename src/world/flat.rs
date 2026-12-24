@@ -193,10 +193,10 @@ impl FlatSettings {
                 })
                 .collect();
             let section = &mut c.sections[sy];
-            section.blocks = if pal.len() == 1 { Blocks::Single(pal[0]) } else { Blocks::from_compact(pal, Some(idx), BLOCK_MIN_BITS) };
+            section.blocks = if pal.len() == 1 { Blocks::one(pal[0]) } else { Blocks::from_compact(pal, Some(idx), BLOCK_MIN_BITS) };
             section.recount();
         }
-        c.extra.insert("status", Tag::String("minecraft:full".into()));
+        c.extra.open().insert("status", Tag::String("minecraft:full".into()));
         c.recompute_heightmaps();
         super::light::relight_chunk_standalone(&mut c);
         c

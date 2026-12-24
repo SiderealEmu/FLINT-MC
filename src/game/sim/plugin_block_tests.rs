@@ -5,7 +5,7 @@
 
 use super::environment_tests::join;
 use super::explosion::Interaction;
-use super::redstone_tests::{sim, st};
+use super::redstone_tests::{sim, st, stack};
 use super::update::*;
 use super::*;
 use crate::data::blocks::{TEST_AXLE, TEST_CRATE, TEST_LANTERN, TEST_PLANKS, TEST_SHAFT, TEST_STEP, TEST_STONE, TEST_WINDOW};
@@ -811,6 +811,51 @@ fn inside(s: &mut Sim, p: [i32; 3]) -> Vec<(usize, String, u8)> {
     use crate::plugin::Host;
     let at = crate::plugin::BlockPos { dimension: crate::plugin::Dimension::Overworld, x: p[0], y: p[1], z: p[2] };
     s.container(at).unwrap().into_iter().enumerate().filter_map(|(i, x)| x.map(|x| (i, x.id, x.count))).collect()
+}
+
+/// To a Java client a plugin's block is one that takes no clicks. After one that it took the client
+/// goes on with what is in its hands, which the server lets it do no more than with a chest.
+#[test]
+fn a_click_that_a_plugin_block_took_is_over() {
+    use crate::data::blocks::TEST_BIN;
+    let _content = with_test_blocks();
+    let mut s = sim("plugin_block_click_over");
+    let (id, mut rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    mode(&mut s, id, 0);
+    s.set_block_flags([0, -60, 0], st(TEST_BIN, &[]), fl::ALL);
+    s.set_block_flags([0, -60, 1], st("stone", &[]), fl::ALL);
+    let on = |s: &mut Sim, hand: u8, z: i32, seq: i32| s.handle(ToGame::UseItemOn { id, hand, x: 0, y: -60, z, face: 5, cursor: [1.0, 0.5, 0.5], sneaking: false, seq });
+    let give = |s: &mut Sim| {
+        let p = s.players.get_mut(&id).unwrap();
+        p.inv.set(p.inv.selected, stack("apple", 5));
+        p.inv.set(inventory::OFFHAND, stack("torch", 5));
+        (p.food, p.inv.dirty) = (10, 0);
+    };
+    let torches = |s: &Sim| s.players[&id].inv.slots[inventory::OFFHAND].count;
+    let front = |s: &Sim, z: i32| registry().block_of(s.world.get_block(1, -60, z)).name;
+
+    give(&mut s);
+    on(&mut s, 0, 0, 1);
+    assert_ne!(s.players[&id].menu.kind, menu::MenuKind::Inventory);
+    drain(&mut rx);
+    s.handle(ToGame::UseItem { id, hand: 0, seq: 2 });
+    on(&mut s, 1, 0, 3);
+    s.handle(ToGame::UseItem { id, hand: 1, seq: 4 });
+    let acks: Vec<i32> = drain(&mut rx).iter().filter_map(|e| if let Event::BlockAck(n) = &**e { Some(*n) } else { None }).collect();
+    let p = &s.players[&id];
+    assert_eq!((torches(&s), front(&s, 0), p.using.is_none(), acks.last()), (5, "air", true, Some(&4)));
+    // The client may have done all that by itself: it gets both hands anew.
+    assert_eq!(p.inv.dirty & (1 << p.inv.selected | 1 << inventory::OFFHAND), 1 << p.inv.selected | 1 << inventory::OFFHAND);
+
+    // The next press is another click, wherever it goes.
+    s.handle(ToGame::CloseScreen { id });
+    give(&mut s);
+    on(&mut s, 0, 1, 5);
+    on(&mut s, 1, 1, 7);
+    assert_eq!((torches(&s), front(&s, 1)), (4, "wall_torch"));
+    // And one with the other hand alone (the main hand's was on something else).
+    on(&mut s, 1, 0, 8);
+    assert_eq!((torches(&s), front(&s, 0)), (3, "wall_torch"));
 }
 
 /// A plugin block that holds items is a container like vanilla's: it opens on a click, with

@@ -8,7 +8,7 @@ use crate::text::Text;
 use std::sync::Arc;
 
 /// The advancement a toast is shown as. The client knows it only between two packets.
-const TOAST: &str = "flint:toast";
+pub(super) const TOAST: &str = "flint:toast";
 const SHOWN: &str = "shown";
 
 impl Play {
@@ -17,16 +17,28 @@ impl Play {
     /// this text and picture and that it is done, and right after that it is gone again:
     /// the toast stays (it keeps what it shows), and the advancement screen never has it.
     ///
-    /// The client heads one line of text with "Advancement Made!"; with more lines that
-    /// heading shows first and the text takes its place.
+    /// The client heads one line of text with what kind of advancement it is; with more lines
+    /// that heading shows first and the text takes its place.
     pub(super) fn toast(&mut self, title: &str, message: &str, icon: &ItemStack) {
         let text = if message.is_empty() { title.to_string() } else { format!("{title}\n{message}") };
+        // (Under a heading of its own, if the pack has it: `plugin::toasts`.)
+        let frame = if self.has_toast_heading() { Frame::Goal } else { Frame::Task };
+        self.show_toast(Text::plain(&text), icon.clone(), frame);
+    }
+
+    /// The client says something else over the toast of a goal than vanilla's.
+    pub(super) fn has_toast_heading(&self) -> bool {
+        self.has_pack && crate::plugin::content::get().is_some_and(|c| c.toasts)
+    }
+
+    /// One that is made and forgotten.
+    pub(super) fn show_toast(&mut self, title: Text, icon: ItemStack, frame: Frame) {
         let display = Display {
-            icon: icon.clone(),
-            title: Text::plain(&text),
+            icon,
+            title,
             description: Text::plain(""),
             background: None,
-            frame: Frame::Task,
+            frame,
             show_toast: true,
             announce: false,
             hidden: false,

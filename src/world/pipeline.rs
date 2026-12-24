@@ -14,7 +14,7 @@
 //! order of distance to the nearest player (`Pipeline::tidy`).
 
 use super::ChunkPos;
-use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk, Packed};
+use super::chunk::{BIOME_MIN_BITS, BLOCK_MIN_BITS, Blocks, Chunk, Inside, Packed};
 use super::light::{self, LightView};
 use super::region::Raw;
 use super::stow::{self, Made, Small};
@@ -634,7 +634,7 @@ impl Pipeline {
                     existing.push(q);
                     s.stage = Stage::Full;
                     s.lit = true;
-                    s.missing = c.extra.int(MISSING).unwrap_or(0) as u32;
+                    s.missing = c.extra.see().int(MISSING).unwrap_or(0) as u32;
                     s.chunk = Some(Arc::new(Mutex::new(Made::new(c))));
                     g.open.insert(q);
                 }
@@ -781,8 +781,8 @@ impl Pipeline {
     fn world_chunk(&self, q: ChunkPos, proto: &Proto) -> Chunk {
         let mut c = to_chunk(proto, self.dim);
         // (A surface chunk is never saved: it needs no record of them.)
-        if let (Some(st), false, true) = (&self.structures, self.far, c.extra.get("structures").is_none()) {
-            c.extra.insert("structures", Tag::Compound(st.chunk_tag(&self.generator, q.x, q.z)));
+        if let (Some(st), false, true) = (&self.structures, self.far, c.extra.see().get("structures").is_none()) {
+            c.extra.open().insert("structures", Tag::Compound(st.chunk_tag(&self.generator, q.x, q.z)));
         }
         c
     }
@@ -1020,7 +1020,7 @@ impl Pipeline {
                             // Nothing in a surface chunk ever ticks or is saved: the
                             // ticks and post-processing marks of generation are dropped.
                             // (Its heightmaps are `to_chunk`'s: nothing changed it since.)
-                            c.extra = Compound::new();
+                            c.extra = Default::default();
                             light::relight_chunk_standalone(c);
                             for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
                                 l.normalize();
@@ -1306,7 +1306,7 @@ impl Pipeline {
                 (None, Some(Held::Filed(raw))) => of(&self.proto(p, Held::Filed(raw.clone()))),
                 (None, None) => unreachable!("a begun chunk has blocks"),
             };
-            c.extra.insert("status", Tag::String(if stage == Stage::Featured { "minecraft:features" } else { "minecraft:terrain" }.into()));
+            c.extra.open().insert("status", Tag::String(if stage == Stage::Featured { "minecraft:features" } else { "minecraft:terrain" }.into()));
             let saved = save(p, c, heights);
             let mut g = self.inner.lock();
             let s = g.slots.get_mut(&p).unwrap();
@@ -1357,13 +1357,13 @@ impl LightView for Area<'_> {
 /// air above the ground, the stone below, most biomes) is found without building anything.
 pub(super) fn pack_section<T: Copy + PartialEq>(vals: Values<T>, to: impl Fn(T) -> u16, min_bits: u8) -> Blocks {
     let vals = match vals {
-        Values::All(v) => return Blocks::Single(to(v)),
+        Values::All(v) => return Blocks::one(to(v)),
         Values::Each(vals) => vals,
         Values::Few(few) => return pack(few.plain().into_iter().map(to), min_bits),
     };
     let first = vals[0];
     if vals.iter().all(|&v| v == first) {
-        return Blocks::Single(to(first));
+        return Blocks::one(to(first));
     }
     pack(vals.iter().map(|&v| to(v)), min_bits)
 }
@@ -1389,7 +1389,7 @@ fn pack(vals: impl Iterator<Item = u16>, min_bits: u8) -> Blocks {
         };
         idx.push(i);
     }
-    if pal.len() == 1 { Blocks::Single(pal[0]) } else { Blocks::from_compact(pal, Some(idx), min_bits) }
+    if pal.len() == 1 { Blocks::one(pal[0]) } else { Blocks::from_compact(pal, Some(idx), min_bits) }
 }
 
 /// A generated proto chunk (the dimension's range) as a world chunk (the storage window).
@@ -1404,9 +1404,9 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
         sec.recount();
     }
     c.recompute_heightmaps();
-    c.extra.insert("status", Tag::String("minecraft:full".into()));
+    c.extra.open().insert("status", Tag::String("minecraft:full".into()));
     if p.extra.missing != 0 {
-        c.extra.insert(MISSING, Tag::Int(p.extra.missing as i32));
+        c.extra.open().insert(MISSING, Tag::Int(p.extra.missing as i32));
     }
     if !p.post.is_empty() {
         // Vanilla's PostProcessing: per section of the range, packed x | y << 4 | z << 8.
@@ -1417,7 +1417,7 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
             let (y, z, x) = (rem >> 8, (rem >> 4) & 15, rem & 15);
             lists[sec].push(Tag::Short((x | y << 4 | z << 8) as i16));
         }
-        c.extra.insert("PostProcessing", Tag::List(9, lists.into_iter().map(|l| Tag::List(if l.is_empty() { 0 } else { 2 }, l)).collect()));
+        c.extra.open().insert("PostProcessing", Tag::List(9, lists.into_iter().map(|l| Tag::List(if l.is_empty() { 0 } else { 2 }, l)).collect()));
     }
     let r = registry();
     let (bx, bz) = (p.cx * 16, p.cz * 16);
@@ -1458,23 +1458,23 @@ pub fn to_chunk(p: &Proto, dim: super::dim::Dim) -> Chunk {
     let fluid = |s: u16| if facts().fluid(s).is_lava() { behavior::LAVA } else { behavior::WATER } as u16;
     let fresh = ticks::Fresh::new([&p.extra.block_ticks, &p.extra.fluid_ticks], [&|s| r.block_index(s), &fluid]);
     if ticks::SAVED.iter().any(|k| p.extra.kept.get(k).is_some()) {
-        fresh.save(p.cx, p.cz, dim, &mut c.extra);
+        fresh.save(p.cx, p.cz, dim, c.extra.open());
     } else if !fresh.is_empty() {
         c.fresh = Some(Arc::new(fresh));
     }
     // Entities placed by world generation (end crystals; later structure mobs), saved as a
     // proto chunk keeps them until the chunk is live. Always present (maybe empty) so the
     // mob code knows the chunk is new and runs vanilla's chunk generation spawns once.
-    c.extra.insert("entities", Tag::List(10, p.extra.entities.iter().cloned().map(Tag::Compound).collect()));
+    c.extra.open().insert("entities", Tag::List(10, p.extra.entities.iter().cloned().map(Tag::Compound).collect()));
     for (k, v) in &p.extra.kept.0 {
-        match (v, c.extra.get_mut(k)) {
+        match (v, c.extra.open().get_mut(k)) {
             (Tag::List(_, had), Some(Tag::List(_, new))) => {
                 // The ticks it had come first, and those for the same block and place count.
                 let same = |a: &Tag, b: &Tag| a.as_compound().zip(b.as_compound()).is_some_and(|(a, b)| ["i", "x", "y", "z"].iter().all(|k| a.get(k) == b.get(k)));
                 new.retain(|t| !had.iter().any(|h| same(h, t)));
                 new.splice(0..0, had.iter().cloned());
             }
-            _ => drop(c.extra.insert(k, v.clone())),
+            _ => drop(c.extra.open().insert(k, v.clone())),
         }
     }
     c
@@ -1494,7 +1494,7 @@ pub fn begun(mut c: Chunk, heights: Option<&Compound>, cx: i32, cz: i32) -> Prot
             p.extra.block_entities.insert(k - shift, Some(be));
         }
     }
-    if let Some(Tag::List(_, sections)) = c.extra.remove("PostProcessing") {
+    if let Some(Tag::List(_, sections)) = c.extra.open().remove("PostProcessing") {
         for (s, list) in sections.iter().enumerate().take(c.dim.sections()) {
             let Tag::List(_, list) = list else { continue };
             for t in list {
@@ -1504,11 +1504,11 @@ pub fn begun(mut c: Chunk, heights: Option<&Compound>, cx: i32, cz: i32) -> Prot
             }
         }
     }
-    if let Some(Tag::List(_, entities)) = c.extra.remove("entities") {
+    if let Some(Tag::List(_, entities)) = c.extra.open().remove("entities") {
         p.extra.entities = entities.into_iter().filter_map(|t| if let Tag::Compound(e) = t { Some(e) } else { None }).collect();
     }
     for k in ["structures", "blending_data", "block_ticks", "fluid_ticks", "InhabitedTime"] {
-        if let Some(t) = c.extra.remove(k) {
+        if let Some(t) = c.extra.open().remove(k) {
             p.extra.kept.insert(k, t);
         }
     }
@@ -1531,9 +1531,9 @@ pub fn from_chunk(c: &Chunk, cx: i32, cz: i32) -> Proto {
     p.blocks = Layers::from_packed(p.height, c.sections.range(dim.section_range()).map(|s| &s.blocks), |v| v);
     p.biomes = Layers::from_packed(p.height, c.sections.range(dim.section_range()).map(|s| &s.biomes), |v| v as BiomeId);
     for sec in c.sections.range(dim.section_range()) {
-        match &sec.biomes {
-            Blocks::Single(b) => palette[*b as usize / 64] |= 1 << (b % 64),
-            Blocks::Paletted { palette: pal, .. } => {
+        match sec.biomes.look() {
+            Inside::One(b) => palette[b as usize / 64] |= 1 << (b % 64),
+            Inside::Many(pal, _) => {
                 for &v in pal {
                     palette[v as usize / 64] |= 1 << (v % 64);
                 }
@@ -1548,7 +1548,7 @@ pub fn from_chunk(c: &Chunk, cx: i32, cz: i32) -> Proto {
             p.extra.block_entities.insert(k - shift, None);
         }
     }
-    if let Some(b) = c.extra.get("blending_data") {
+    if let Some(b) = c.extra.see().get("blending_data") {
         p.extra.kept.insert("blending_data", b.clone());
     }
     p
@@ -1675,7 +1675,7 @@ pub(super) mod tests {
                 Ok(Land { blocks: vec![1; 256 * 70], dressed: true, ..Land::default() })
             }
         }
-        let missing = |c: &Chunk| c.extra.get(MISSING).is_some();
+        let missing = |c: &Chunk| c.extra.see().get(MISSING).is_some();
         for round in 0..4 {
             let mut rng = fastrand::Rng::with_seed(round);
             let plan = Plan::parse(&Plan::to_json("pipe-late", "x", &["minecraft:forest".into()], round % 2 == 0)).unwrap();
@@ -1848,14 +1848,14 @@ pub(super) mod tests {
         eprintln!("{} chunks in {took:?}; slots {} (open protos {open}, packed {packed}, chunks {chunks}); rss +{} MB", order.len(), g.slots.len(), (rss_kb() - before) / 1024);
         // Rough heap sizes: light arrays and paletted sections of the delivered chunks.
         let size = |c: &Chunk| -> usize {
-            let blocks = |b: &Blocks| match b {
-                Blocks::Single(_) => 0,
-                Blocks::Paletted { palette, idx } => palette.len() * 2 + idx.size(),
+            let blocks = |b: &Blocks| match b.look() {
+                Inside::One(_) => 0,
+                Inside::Many(palette, idx) => palette.len() * 2 + idx.size(),
             };
-            let light = |l: &crate::world::chunk::Light| match l {
-                crate::world::chunk::Light::Uniform(_) => 0,
-                crate::world::chunk::Light::Array(_) => 2048,
-                crate::world::chunk::Light::Bricks(b) => b.size(),
+            let light = |l: &crate::world::chunk::Light| match l.look() {
+                crate::world::chunk::Lit::One(_) => 0,
+                crate::world::chunk::Lit::Array(_) => 2048,
+                crate::world::chunk::Lit::Bricks(b) => b.size(),
             };
             c.sections.iter().map(|s| blocks(&s.blocks) + blocks(&s.biomes)).sum::<usize>() + c.sky.iter().chain(c.block_light.iter()).map(light).sum::<usize>()
         };
@@ -1871,7 +1871,7 @@ pub(super) mod tests {
             .sum();
         eprintln!("heap estimate: delivered {} MB, kept chunks {} MB, packed protos {} MB", delivered >> 20, kept >> 20, packed >> 20);
         if let Some(st) = &p.structures {
-            let with_refs = sink_any.0.lock().values().filter(|c| c.extra.compound("structures").and_then(|s| s.compound("References")).is_some_and(|r| !r.0.is_empty())).count();
+            let with_refs = sink_any.0.lock().values().filter(|c| c.extra.see().compound("structures").and_then(|s| s.compound("References")).is_some_and(|r| !r.0.is_empty())).count();
             eprintln!("structures: starts held for {} chunks; {with_refs} delivered chunks reference a structure", st.len());
         }
         drop(g);
@@ -1899,9 +1899,9 @@ pub(super) mod tests {
         }
         eprintln!("{} chunks in {:?}", order.len(), t.elapsed());
         let chunks = sink_any.0.lock();
-        let start = chunks[&center].extra.compound("structures").and_then(|s| s.compound("starts")).and_then(|s| s.compound("minecraft:village_plains")).cloned();
+        let start = chunks[&center].extra.see().compound("structures").and_then(|s| s.compound("starts")).and_then(|s| s.compound("minecraft:village_plains")).cloned();
         assert!(start.is_some(), "village start saved in its chunk");
-        let refs = order.iter().filter(|c| chunks[c].extra.compound("structures").and_then(|s| s.compound("References")).is_some_and(|r| r.get("minecraft:village_plains").is_some())).count();
+        let refs = order.iter().filter(|c| chunks[c].extra.see().compound("structures").and_then(|s| s.compound("References")).is_some_and(|r| r.get("minecraft:village_plains").is_some())).count();
         let path = crate::world::worldgen::feature::level::block_index("dirt_path");
         let paths: usize = order
             .iter()

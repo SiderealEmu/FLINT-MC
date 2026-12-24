@@ -12,7 +12,7 @@
 //! Blocks that let light through some of their faces only (slabs, stairs, snow) are rare. They
 //! are kept out of the sets' way and looked at one by one.
 
-use super::chunk::{Blocks, Chunk, Light, Packed};
+use super::chunk::{Blocks, Chunk, Indices, Inside, Light, Lit};
 use super::light::{self, DOWN, LightView, UP};
 use crate::data::blocks::registry;
 use std::borrow::Cow;
@@ -264,7 +264,7 @@ fn kind_bits(mark: u8) -> u8 {
 }
 
 /// The same of layer `y` of a section, by the kinds (`kind_bits`) of each number of the palette.
-fn kinds_in(numbers: &Packed, y: usize, of: &[u8]) -> Kinds {
+fn kinds_in(numbers: Indices, y: usize, of: &[u8]) -> Kinds {
     let mut room = [0; 320];
     let mut kinds = [NONE; 3];
     for (n, eight) in numbers.layer(y, &mut room).as_chunks::<8>().0.iter().enumerate() {
@@ -310,7 +310,7 @@ struct Sec<'a> {
     levels: Result<Rows<'a>, u8>,
 }
 
-static AIR: Blocks = Blocks::Single(crate::data::generated::AIR);
+static AIR: Blocks = Blocks::one(crate::data::generated::AIR);
 
 // ---------------------------------------------------------------- the flood
 
@@ -525,7 +525,7 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
     fn look_at_blocks(&mut self, n: u32) -> Kinds {
         let l = &self.of.layers[n as usize];
         let (sec, y) = (l.sec as usize, l.y as usize);
-        if let (What::Palette(_), None, Blocks::Paletted { idx, .. }) = (self.secs[sec].what, &self.secs[sec].numbers, self.secs[sec].blocks) {
+        if let (What::Palette(_), None, Inside::Many(_, idx)) = (self.secs[sec].what, &self.secs[sec].numbers, self.secs[sec].blocks.look()) {
             let rows = idx.rows().expect("four bits at most");
             self.secs[sec].numbers = Some(self.of.keep(rows));
         }
@@ -533,7 +533,7 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
         let kinds = match s.what {
             What::One(k) => k,
             What::Many(n) => {
-                let Blocks::Paletted { idx, .. } = s.blocks else { unreachable!("it has a palette") };
+                let Inside::Many(_, idx) = s.blocks.look() else { unreachable!("it has a palette") };
                 kinds_in(idx, y, &self.of.many[n as usize..])
             }
             What::Palette(of) => {
@@ -558,17 +558,17 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
     fn section(&mut self, slot: usize, li: usize) -> Sec<'a> {
         let c = self.v.chunk(slot).expect("there is a chunk");
         let of = &mut self.of;
-        let levels = match levels_of(c, self.sky, li) {
-            Light::Uniform(v) => Err(*v),
-            Light::Bricks(b) => Ok(of.keep(Cow::Owned(b.nibbles()))),
-            Light::Array(a) => Ok(Rows::Bytes(a)),
+        let levels = match levels_of(c, self.sky, li).look() {
+            Lit::One(v) => Err(v),
+            Lit::Bricks(b) => Ok(of.keep(Cow::Owned(b.nibbles()))),
+            Lit::Array(a) => Ok(Rows::Bytes(a)),
         };
         let blocks = li.checked_sub(1).and_then(|i| c.sections.get(i)).map_or(&AIR, |s| &s.blocks);
         let one = |mark: u8| What::One(kinds_of(mark).map(|k| if k { ALL } else { NONE }));
-        let what = match blocks {
-            Blocks::Single(s) => one(self.marks[*s as usize]),
-            Blocks::Paletted { palette, .. } if palette.iter().all(|&s| self.marks[s as usize] & !1 == 0) => one(0),
-            Blocks::Paletted { palette, idx } if matches!(idx.bits, 1 | 2 | 4) => {
+        let what = match blocks.look() {
+            Inside::One(s) => one(self.marks[s as usize]),
+            Inside::Many(palette, _) if palette.iter().all(|&s| self.marks[s as usize] & !1 == 0) => one(0),
+            Inside::Many(palette, idx) if matches!(idx.bits, 1 | 2 | 4) => {
                 let mut of = [0u16; 3];
                 for (n, &s) in palette.iter().enumerate().take(16) {
                     for (of, k) in of.iter_mut().zip(kinds_of(self.marks[s as usize])) {
@@ -577,7 +577,7 @@ impl<'a, V: LightView + ?Sized> Flood<'a, V> {
                 }
                 What::Palette(of)
             }
-            Blocks::Paletted { palette, .. } => {
+            Inside::Many(palette, _) => {
                 let at = of.many.len() as u32;
                 of.many.extend(palette.iter().map(|&s| kind_bits(self.marks[s as usize])));
                 What::Many(at)
@@ -1175,8 +1175,9 @@ mod tests {
             let all: Vec<u16> = (0..4096).map(|i| if i / 700 % 2 == 0 { 1 } else { roll(1 << bits.min(12)) as u16 }).collect();
             let mut all4 = [0; 4096];
             all4.copy_from_slice(&all);
-            let cubes = crate::world::bricks::Bricks::new(&all4, 1 << 14).map(|b| Packed::from_bricks(bits, b));
-            for p in [Some(Packed::pack(bits, &all)), cubes].into_iter().flatten() {
+            let cubes = crate::world::bricks::Bricks::new(&all4, 1 << 14);
+            let packed = super::super::chunk::Packed::pack(bits, &all);
+            for p in [Some(packed.indices()), cubes.as_ref().map(|b| Indices::cubes(bits, b))].into_iter().flatten() {
                 for y in 0..16 {
                     assert!(p.layer(y, &mut [0; 320])[..] == all[y * 256..][..256], "{bits} bits, layer {y}");
                 }
@@ -1189,10 +1190,10 @@ mod tests {
         let mut roll = dice(8);
         for lumps in [1, 3, 40, 700] {
             let all: [u16; 4096] = std::array::from_fn(|i| if i % lumps == 0 { roll(16) as u16 } else { (i / 512) as u16 });
-            let mut bytes = Box::new([0; 2048]);
+            let mut bytes = [0; 2048];
             bytes.iter_mut().zip(all.as_chunks::<2>().0).for_each(|(b, two)| *b = (two[0] | two[1] << 4) as u8);
-            let cubes = crate::world::bricks::Bricks::new(&all, 1 << 14).map(Light::Bricks);
-            for l in [Some(Light::Array(bytes)), cubes, Some(Light::Uniform(9))].into_iter().flatten() {
+            let cubes = crate::world::bricks::Bricks::new(&all, 1 << 14).map(Light::cubes);
+            for l in [Some(Light::array(bytes)), cubes, Some(Light::one(9))].into_iter().flatten() {
                 for (y, side) in (0..16).flat_map(|y| (2..6).map(move |side| (y, side))) {
                     let edge = l.edge(y, side);
                     for t in 0..16 {

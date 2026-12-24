@@ -669,6 +669,17 @@ fn rgb(t: &Tag) -> Read {
     either(read(&Int, t), || floats(t, 3).map(|v| Tag::Int(colour(1.0, v[0], v[1], v[2]))))
 }
 
+/// `Waypoint.Icon.CODEC`, as an entity keeps it (`locator_bar_icon`): a colour that is none is left
+/// out, and there is nothing to keep of a mark without a style, or that is the usual one.
+pub fn waypoint_icon(c: &Compound) -> Option<Compound> {
+    let style = super::codec::id(c.get("style")?).val?;
+    let color = c.get("color").and_then(|t| rgb(t).val);
+    if color.is_none() && style == "minecraft:default" {
+        return None;
+    }
+    Some(Compound::of([Some(("style".into(), Tag::String(style))), color.map(|v| ("color".into(), v))].into_iter().flatten().collect()))
+}
+
 fn argb(t: &Tag) -> Read {
     either(read(&Int, t), || floats(t, 4).map(|v| Tag::Int(colour(v[3], v[0], v[1], v[2]))))
 }

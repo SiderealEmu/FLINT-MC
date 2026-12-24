@@ -81,7 +81,7 @@ fn world_registry(key: &str) -> bool {
 }
 
 /// Replace the data-pack entries (on `/reload` and at startup): "predicate/ns:name" -> JSON.
-pub fn set_pack_entries(files: BTreeMap<String, serde_json::Value>) {
+pub fn set_pack_entries(files: impl Iterator<Item = (String, Tag)>) {
     static LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     let first = !LOADED.swap(true, std::sync::atomic::Ordering::Relaxed);
     let mut p = packs().write();
@@ -89,7 +89,7 @@ pub fn set_pack_entries(files: BTreeMap<String, serde_json::Value>) {
     p.retain(|k, _| !first && world_registry(k));
     for (k, v) in files {
         if first || !world_registry(&k) {
-            p.insert(k, json_tag(&v));
+            p.insert(k, v);
         }
     }
 }
@@ -558,6 +558,9 @@ pub struct CompPred {
 /// SNBT as vanilla prints a tag in codec errors (`StringTagVisitor`: keys in alphabetical
 /// order).
 pub fn show(t: &Tag) -> String {
+    if super::codec::is_quiet() {
+        return String::new();
+    }
     if super::codec::is_json() { tag_json(t).to_string() } else { snbt::to_snbt(t) }
 }
 

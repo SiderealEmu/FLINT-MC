@@ -16,6 +16,7 @@
 //!   what the commands do, `reach` tries what only the plugin itself can do.
 //! - `/quit <number>`: cancels a job.
 //! - `/ruin <land>`: makes a world of land that `make_chunk` gets wrong in one way or another.
+//! - `/tune`: plays and stops sounds by names that are none.
 //!
 //! Asked `back` by another plugin, it asks that one something in turn; asked `slow <ms>`, it takes
 //! that long for its answer, `spin` never ends, and `crash` panics.
@@ -32,7 +33,7 @@ struct Misbehave;
 
 impl Plugin for Misbehave {
     fn enable() -> Result<Self, String> {
-        for name in ["spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit", "ruin"] {
+        for name in ["spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit", "ruin", "tune"] {
             Command::new(name).register()?;
         }
         Ok(Misbehave)
@@ -97,6 +98,15 @@ impl Plugin for Misbehave {
             "work" => server::reply(&format!("{:?}", server::start_job(args.first().map_or("", String::as_str), &[100]))),
             "quit" => server::reply(&format!("{}", args.first().is_some_and(|n| server::cancel_job(n.parse().unwrap_or(0))))),
             "ruin" => server::reply(&format!("{:?}", NewWorld::own("ruin", args.first().map_or("", String::as_str)).open())),
+            // Names that a Java game cannot read: it leaves the server over them.
+            "tune" => {
+                let at = Location { dimension: Dimension::Overworld, x: 0.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0 };
+                for name in ["Big Bang", "a:b:c", "§6ding", "", "block.bell.use", "gems:chime"] {
+                    server::play_sound(name, at, 1.0, 1.0, None);
+                    server::stop_sound(1, Some(name));
+                }
+                server::stop_sound(1, None);
+            }
             _ => return Outcome::Cancel,
         }
         Outcome::Allow

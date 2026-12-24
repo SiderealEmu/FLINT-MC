@@ -51,6 +51,7 @@ mod modifier_tests;
 mod mobcmd;
 mod mobslots;
 mod packcheck;
+mod packdata;
 mod packmeta;
 pub(crate) mod packs;
 mod packtags;
@@ -91,7 +92,7 @@ pub(in crate::game::sim) use forceload::Ticket;
 #[cfg(test)]
 pub(in crate::game::sim) use forceload::ForcedLevels;
 use crate::command::args::{Arg, Coords, ParseCtx};
-use crate::command::dispatch::{self, Custom, Pool, Stage, Step};
+use crate::command::dispatch::{self, Custom, Pool, SharedPool, Stage, Step};
 use crate::command::reader::{CResult, CmdError, jd, jf, t};
 use crate::command::selector::Selector;
 use crate::command::tree::{Tree, tree};

@@ -6,6 +6,7 @@
 
 use crate::game::{advancement_format, codec, loot_format, recipe_format};
 use crate::game::predicate::{self, json_tag, tag_json};
+use crate::nbt::Tag;
 use serde_json::Value;
 
 /// A file of one of the registries that `/reload` reads (the registry is the folder), as it is
@@ -13,17 +14,11 @@ use serde_json::Value;
 pub(super) fn file(dir: &str, v: &Value, names: &mut codec::Named) -> Result<Value, String> {
     let t = json_tag(v);
     let mut own = codec::Named::new();
-    let read = codec::loading(&mut own, || codec::of_json(|| match dir {
-        "advancement" => advancement_format::advancement(&t),
-        "recipe" => recipe_format::recipe(&t),
-        "loot_table" => loot_format::table(&t),
-        "item_modifier" => loot_format::function(&t),
-        "slot_source" => loot_format::slot_source(&t),
-        "predicate" => loot_format::condition(&t),
-        "context_int_provider" => loot_format::int_provider(&t),
-        "context_float_provider" => loot_format::float_provider(&t),
-        _ => codec::Read::ok(t.clone()),
-    }));
+    let mut read = codec::quietly(|| read(dir, &t, &mut own));
+    if read.err.is_some() {
+        // Once more for the message.
+        read = self::read(dir, &t, &mut own);
+    }
     let missing = !codec::unbound(&own, |_, _| false).is_empty();
     names.append(&mut own);
     let t = read.result()?;
@@ -41,10 +36,23 @@ pub(super) fn file(dir: &str, v: &Value, names: &mut codec::Named) -> Result<Val
     Ok(tag_json(&t))
 }
 
+fn read(dir: &str, t: &Tag, own: &mut codec::Named) -> codec::Read {
+    codec::loading(own, || codec::of_json(|| match dir {
+        "advancement" => advancement_format::advancement(t),
+        "recipe" => recipe_format::recipe(t),
+        "loot_table" => loot_format::table(t),
+        "item_modifier" => loot_format::function(t),
+        "slot_source" => loot_format::slot_source(t),
+        "predicate" => loot_format::condition(t),
+        "context_int_provider" => loot_format::int_provider(t),
+        "context_float_provider" => loot_format::float_provider(t),
+        _ => codec::Read::ok(t.clone()),
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::nbt::Tag;
     use serde_json::json;
 
     fn file(dir: &str, v: &Value) -> Result<Value, String> {

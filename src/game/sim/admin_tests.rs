@@ -206,6 +206,24 @@ fn a_mob_keeps_its_mark_on_the_locator_bar() {
     assert!(said.contains("color: 43690") && said.contains("style: \"minecraft:default\""), "{said}");
     run(&mut s, "summon armor_stand 4 -60 0 {Tags:[b],locator_bar_icon:{style:'minecraft:bowtie'}}");
     assert!(icon(&mut s, "b").contains("{style: \"minecraft:bowtie\"}"));
+    // It is read as a whole: a style has a namespace, a colour may be written as three numbers, and
+    // what is none is not kept.
+    for (n, (typed, kept)) in [
+        ("{style:'1'}", "{style: \"minecraft:1\"}"),
+        ("{style:x,color:[1f,0.5f,0f]}", "{color: -33024, style: \"minecraft:x\"}"),
+        ("{style:x,color:3.7d}", "{color: 3, style: \"minecraft:x\"}"),
+        ("{style:x,color:'red'}", "{style: \"minecraft:x\"}"),
+        ("{style:'default'}", "Found no elements"),
+        ("{style:'A b',color:1}", "Found no elements"),
+        ("{color:5}", "Found no elements"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        run(&mut s, &format!("summon armor_stand 4 -60 0 {{Tags:[c{n}],locator_bar_icon:{typed}}}"));
+        let said = icon(&mut s, &format!("c{n}"));
+        assert!(said.contains(kept), "{typed}: {said}");
+    }
     run(&mut s, "waypoint modify @e[tag=a,limit=1] color reset");
     assert!(icon(&mut s, "a").starts_with("Found no elements"));
 }

@@ -146,12 +146,14 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Display entities (text, block, item), interaction entities and markers
 - [x] Display entities on Bedrock: item displays, turned and stretched block displays, displays
   that turn to the viewer, gliding from one transformation to the next, and names on displays
-  and interactions, without a resource pack
-  - [ ] See them on a real Bedrock client (none of it has been yet), and the exact line gap of
-    text
+  and interactions. An invisible fox holds up what is shown; seen on an Xbox: right at rest, in
+  steps and after a glide, not where glides follow each other all the time (short ones are steps)
+  - [ ] See the other way on a real Bedrock client, an entity of Flint's own in the packs Flint
+    sends (`display_entity`, off until then), and whether a furnace's front is where Java has it
+    there; the exact line gap of text
   - [ ] Displays no item or falling block can stand for: turned blocks with a flat item (doors,
-    flowers, rails), blocks with three different sizes (shown with the nearest shape), mirrored
-    ones, brightness and glow
+    flowers, rails), mirrored ones, brightness and glow; bows, crossbows, tridents, shields and
+    spears, which Bedrock holds in ways of their own, stand askew
 - [x] Mannequins (26.x player figures: profile, hidden skin layers, main hand, pose,
   immovable, description; posed with `/data merge`)
   - [x] On Bedrock (shown as players with the profile's skin) the description line, the

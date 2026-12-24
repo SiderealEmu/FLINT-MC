@@ -422,10 +422,11 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
             id::ROTATE_HEAD
         }
         MobUpdate::Motion { id, vel } => {
-            b.var(*id);
-            b.lp_vec3(*vel);
+            motion(&mut b, *id, *vel);
             id::SET_ENTITY_MOTION
         }
+        // (`Conn` tells older clients.)
+        MobUpdate::Unfelt { .. } => return None,
         MobUpdate::Power { id, power } => {
             b.var(*id);
             b.f64_be(*power);
@@ -541,6 +542,12 @@ pub fn pairing(s: &MobSpawn) -> Vec<(i32, Vec<u8>)> {
         out.push((id::SET_ENTITY_LINK, b));
     }
     out
+}
+
+/// SET_ENTITY_MOTION.
+pub fn motion(b: &mut Vec<u8>, id: i32, vel: [f64; 3]) {
+    b.var(id);
+    b.lp_vec3(vel);
 }
 
 /// SET_ENTITY_LINK: who holds an entity's lead (two plain ints; 0 for nobody).
