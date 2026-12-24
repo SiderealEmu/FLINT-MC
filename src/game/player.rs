@@ -166,6 +166,9 @@ pub struct Player {
     pub dig: Option<Dig>,
     /// A block the client said it finished before the server agreed: it breaks when its
     /// progress reaches 1, whatever is dug by then (`hasDelayedDestroy`).
+    /// Where it last began to dig, and when (`destroyPos`, `destroyProgressStart`): it may still
+    /// finish that when it had given it up.
+    pub dug: ([i32; 3], u64),
     pub late_dig: Option<Dig>,
     pub using: Option<Using>,
     /// Ticks since the last attack or held-item change (attack cooldown).
@@ -625,6 +628,7 @@ impl Player {
             fall_flying: false,
             fall_fly_ticks: 0,
             dig: None,
+            dug: Default::default(),
             late_dig: None,
             using: None,
             attack_ticker: 0,

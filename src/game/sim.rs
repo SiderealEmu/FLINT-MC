@@ -1161,9 +1161,9 @@ fn in_earshot(p: &Player, ev: &Event) -> bool {
     if p.snap.edition != super::Edition::Java {
         return true;
     }
-    if let Event::BreakProgress { by, x, y, z, stage, .. } = *ev {
+    if let Event::BreakProgress { by, x, y, z, .. } = *ev {
         let (dx, dy, dz) = (p.snap.pos.x - x as f64, p.snap.pos.y - y as f64, p.snap.pos.z - z as f64);
-        return stage < 0 || by == p.snap.id || dx * dx + dy * dy + dz * dz < 1024.0;
+        return by == p.snap.id || dx * dx + dy * dy + dz * dz < 1024.0;
     }
     let (Event::Sound { pos, volume, .. } | Event::MobSound { pos, volume, .. }) = ev else { return true };
     #[cfg(test)]
@@ -2829,7 +2829,7 @@ impl Sim {
                     let (jumps, sprinting) = (p.melee.grounded && !pos.on_ground && pos.y > old.y, p.sprinting);
                     p.tracker.force |= jumps;
                     if went.asked[1] != 0.0 {
-                        p.melee.grounded = p.melee.stopped_below;
+                        p.stands(p.melee.stopped_below, went.to, went.moved);
                     }
                     let on_foot = p.melee.grounded;
                     if jumps {
@@ -3495,7 +3495,8 @@ impl Sim {
         // (Before anything that hurts, or a hit would protect for a tick less than it should.)
         p.age = p.age.wrapping_add(1);
         p.invulnerable = p.invulnerable.saturating_sub(1);
-        if p.dead {
+        // (The dead go on with it for as long as their body is there.)
+        if p.laid_to_rest() {
             return;
         }
         self.doing(id, |s| s.dig_tick(id));
@@ -3880,11 +3881,12 @@ impl Sim {
     fn dig_side(&mut self, id: i32, action: Dig, x: i32, y: i32, z: i32, face: u8) {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
-        if p.dead || p.gamemode == 3 {
+        // (Who watches only may still give up what they dug before.)
+        if p.dead || p.gamemode == 3 && action != Dig::Abort {
             return;
         }
         // (Who has gone too far away can still give up.)
-        if action != Dig::Abort && !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
+        if (action != Dig::Abort || p.dig.is_none()) && !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) {
             return;
         }
         let state = world.get_block(x, y, z);
@@ -3914,6 +3916,9 @@ impl Sim {
                     return;
                 }
                 if !self.plugin_block_hit(id, [x, y, z], state, face) {
+                    if let Some(p) = self.players.get_mut(&id) {
+                        p.dug = Default::default();
+                    }
                     return;
                 }
                 // What does not break goes back to a Java client as it is, which knows it by
@@ -3961,6 +3966,7 @@ impl Sim {
                 let per_tick = destroy_progress(&world, p, state);
                 if per_tick >= 1.0 {
                     // (A dig given up without a word goes on, counted anew.)
+                    p.dug.1 = self.tick;
                     if let Some(d) = p.dig.as_mut() {
                         d.start = self.tick;
                     }
@@ -3974,8 +3980,14 @@ impl Sim {
                     self.dig_begins(id, dig, (1.0 / per_tick.max(1e-4)).ceil().min(60000.0) as u16);
                 }
             }
+            Dig::Side => {
+                if let Some(d) = p.dig.as_mut() {
+                    d.face = face;
+                }
+            }
             Dig::Abort => {
-                let other = p.dig.take().map(|d| [d.x, d.y, d.z]).filter(|&d| d != [x, y, z]);
+                p.dig = None;
+                let other = Some(p.dug.0).filter(|&d| d != [x, y, z]);
                 for [x, y, z] in other.into_iter().chain([[x, y, z]]) {
                     self.broadcast(Event::BreakProgress { by: id, x, y, z, stage: -1, ticks: 0 });
                 }
@@ -3986,17 +3998,15 @@ impl Sim {
                 }
             }
             Dig::Finish => {
-                let Some(d) = &p.dig else {
-                    // A plugin kept it from being dug, which a Bedrock game does not know.
-                    if p.snap.edition == Edition::Bedrock {
-                        self.resend_block(id, [x, y, z]);
-                    }
-                    return;
-                };
-                if (d.x, d.y, d.z) != (x, y, z) || registry().info(state).has(flag::AIR) {
+                // A plugin kept it from being dug, which a Bedrock game does not know.
+                if p.dig.is_none() && p.snap.edition == Edition::Bedrock {
+                    self.resend_block(id, [x, y, z]);
                     return;
                 }
-                let start = d.start;
+                let (at, start) = p.dug;
+                if at != [x, y, z] || registry().info(state).has(flag::AIR) {
+                    return;
+                }
                 let progress = destroy_progress(&world, p, state) * (self.tick - start + 1) as f32;
                 if progress >= 0.7 {
                     let java = p.snap.edition == Edition::Java;
@@ -4007,7 +4017,8 @@ impl Sim {
                         self.resend_block(id, [x, y, z]);
                     }
                 } else if p.late_dig.is_none() {
-                    p.late_dig = p.dig.take();
+                    let begun = DigState { x, y, z, start, face, stage: -1, when_due: false };
+                    p.late_dig = Some(p.dig.take().unwrap_or(begun));
                 }
             }
         }
@@ -4018,6 +4029,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         let (x, y, z, stage, java) = (dig.x, dig.y, dig.z, dig.stage, p.snap.edition == Edition::Java);
         let before = p.dig.replace(dig);
+        p.dug = ([x, y, z], self.tick);
         if let Some(late) = p.late_dig.as_mut() {
             late.stage = stage;
         }
@@ -5304,7 +5316,6 @@ impl Sim {
         (p.stance.crouching, p.stance.sprinting) = (p.env.sneaking, p.sprinting);
         p.death_ticks = 0;
         p.health = 0.0;
-        (p.dig, p.late_dig) = (None, None);
         p.using = None;
         p.fall_distance = 0.0;
         (p.env.fire, p.env.frozen) = (0, 0);
@@ -5333,6 +5344,20 @@ impl Sim {
         self.env_sync(id);
     }
 
+    /// What a new body knows nothing of (`PlayerList.respawn` makes a new player), after death
+    /// and after the credits.
+    fn starts_over(&mut self, id: i32) {
+        self.item_cooldowns.retain(|(who, _), _| *who != id);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        (p.last_damage, p.hurt_by, p.hurt_by_player, p.hurt_mob) = (None, None, None, None);
+        // Breath, burning and freezing start over. (A Java client that still crouches says so again;
+        // for a Bedrock client it stays as it was.)
+        p.env = super::player::Env { sneaking: p.env.sneaking && p.snap.edition == Edition::Bedrock, air_sent: p.env.air_sent, ..Default::default() };
+        (p.dig, p.late_dig, p.dug) = (None, None, Default::default());
+        (p.melee.server_vel, p.melee.owed) = ([0.0; 3], combat::Owed::Nothing);
+        (p.fall_distance, p.invulnerable, p.hurt_time) = (0.0, 0, 0);
+    }
+
     fn respawn(&mut self, id: i32) {
         // Leaving the end credits (portal.rs).
         if self.players.get(&id).is_some_and(|p| p.portal.won_game) {
@@ -5359,15 +5384,12 @@ impl Sim {
         self.arrivals = self.arrivals.wrapping_add(1);
         let place = Some((self.next_id.wrapping_sub(1), self.arrivals));
         (p.place, p.listed) = (super::player::Place { online: place, level: place }, Default::default());
-        // (A new body knows nothing of the last one's fights.)
-        (p.last_damage, p.hurt_by, p.hurt_by_player, p.hurt_mob) = (None, None, None, None);
         // (`restoreFrom`: the score goes with the inventory.)
         if !keep && p.gamemode != 3 {
             p.score = 0;
         }
-        // Breath, burning and freezing start over. (A Java client that still crouches says so again;
-        // for a Bedrock client it stays as it was.)
-        p.env = super::player::Env { sneaking: p.env.sneaking && p.snap.edition == Edition::Bedrock, air_sent: p.env.air_sent, ..Default::default() };
+        self.starts_over(id);
+        let Some(p) = self.players.get_mut(&id) else { return };
         // It stands, however low the old one had to crouch.
         (p.stance, p.stance_shown) = Default::default();
         // (A Java client whose new body runs on says so again.)
@@ -5380,17 +5402,14 @@ impl Sim {
         p.attrs_sent = p.attrs.iter().filter(|a| a.is_default()).cloned().collect();
         p.attrs_changed = true;
         p.show_attrs();
-        p.scale_now = p.attr(super::attribute::SCALE);
+        // (The new body grows at the end of its first turn.)
+        p.scale_now = 1.0;
         p.health = p.max_health();
         p.absorption = 0.0;
         p.food = 20;
         p.saturation = 5.0;
         p.exhaustion = 0.0;
         p.food_timer = 0;
-        p.fall_distance = 0.0;
-        (p.melee.server_vel, p.melee.owed) = ([0.0; 3], combat::Owed::Nothing);
-        p.invulnerable = 0;
-        p.hurt_time = 0;
         p.emit = Default::default();
         (p.attack_ticker, p.last_held) = (0, 0);
         p.spawn_protection = 60;

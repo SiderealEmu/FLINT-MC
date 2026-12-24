@@ -980,6 +980,8 @@ impl std::fmt::Debug for DimChange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dig {
     Start,
+    /// They hit another side of the block by now.
+    Side,
     Abort,
     Finish,
     /// Said for a client that can't know how long the block takes (a plugin's, on Java): it breaks

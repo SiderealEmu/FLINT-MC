@@ -134,6 +134,15 @@ class Watcher(java_diff.Bot):
             what, value = said.split('=', 1)
             if self.told.get((lane, who, name, what), USUAL.get(re.sub(r'^[WV]\d+ ', 'player? ', what))) == value: return
             self.told[lane, who, name, what] = value
+        if name == 'entity_event' and said.endswith(' 55'):
+            # (What was in one hand is in the other.)
+            hands = [(lane, who, 'set_equipment', f'{said[:-3]} slot {i}') for i in (0, 1)]
+            self.told[hands[0]], self.told[hands[1]] = self.told.get(hands[1]), self.told.get(hands[0])
+        # (And a horn that was blown is still the horn it was.)
+        if name == 'set_equipment' and not REPEATS:
+            what, value = said.split(':', 1)
+            if self.told.get((lane, who, name, what)) == value: return
+            self.told[lane, who, name, what] = value
         # (A new one with an old one's name: nothing was said of it yet.)
         if name == 'add_entity': self.told = {k: v for k, v in self.told.items() if k[:2] != (lane, who)}
         if self.tick and lane is not None: self.notes.append((self.tick, lane, who, name, said))
