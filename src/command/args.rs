@@ -1575,6 +1575,13 @@ mod tests {
         ] {
             assert_eq!(said(given), format!("Failed to parse structure: {want}"));
         }
+        let all = crate::command::suggest::registry("worldgen/feature");
+        assert!(all.len() > 100, "{}", all.len());
+        for id in &all {
+            let file = crate::data::items::datapack_json(&format!("worldgen/feature/{}", short_id(id))).unwrap();
+            let kind = file["type"].as_str().unwrap();
+            assert!(codec::known("worldgen/feature_type", kind), "{id}: {kind}");
+        }
         for good in ["oak", "minecraft:oak", "{type:no_op}", "{type:\"minecraft:no_op\",config:{}}"] {
             assert!(matches!(p(Parser::Feature, good), Ok(Arg::Inline(_))), "{good}");
         }

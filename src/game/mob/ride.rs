@@ -74,7 +74,10 @@ pub fn seat_at(m: &Mob, index: usize) -> [f64; 3] {
         return p.map(|v| v * scale / m.b.age_scale(m));
     }
     let seats = m.t.passenger;
-    let grown = if seats.is_empty() { [0.0, m.t.height, 0.0] } else { seats[index.min(seats.len() - 1)] }.map(|v| v as f64);
+    let grown = if seats.is_empty() { [0.0, m.t.height, 0.0] } else { seats[index.min(seats.len() - 1)] };
+    // (Vanilla has a mere height as a float, a point as doubles, none with more than four digits.)
+    let point = grown[0] != 0.0 || grown[2] != 0.0;
+    let grown = grown.map(|v| if point { (v as f64 * 1e4).round() / 1e4 } else { v as f64 });
     // (A shulker's lid is no part of its size.)
     let h = m.b.dimensions(m).1;
     if h == m.t.height || m.ty == super::types_gen::id::SHULKER {
