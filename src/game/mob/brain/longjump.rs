@@ -233,10 +233,18 @@ impl Run for LongJump {
         m.yaw = m.body_yaw;
         let len = (jump[0] * jump[0] + jump[1] * jump[1] + jump[2] * jump[2]).sqrt();
         let boost = m.effect(effect::JUMP_BOOST).map_or(0.0, |e| 0.1 * (e.amplifier as f32 + 1.0)) as f64;
-        m.vel = jump.map(|v| v * ((len + boost) / len));
+        push_off(m, jump.map(|v| v * ((len + boost) / len)));
         m.ai.mind.set(Mem::LongJumpMidJump, Val::Bool(true));
         let (java, bedrock) = (self.how.sound)(m);
         combat::sound_along(m, cx, java, bedrock, 1.0, 1.0);
+    }
+}
+
+/// `Entity.setDeltaMovement`: what is no number changes nothing. Such is the leap to the very spot
+/// it stands on.
+pub fn push_off(m: &mut Mob, v: [f64; 3]) {
+    if v.iter().all(|v| v.is_finite()) {
+        m.vel = v;
     }
 }
 
