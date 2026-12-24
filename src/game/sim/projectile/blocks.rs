@@ -64,6 +64,10 @@ impl Sim {
         let region = Region::new(&world);
         let mut moves = vec![way];
         way::complete(&mut moves, way.from, m.pos);
+        let sunk = m.sunk();
+        for w in moves.iter_mut().filter(|_| sunk != 0.0) {
+            (w.from[1], w.to[1]) = (w.from[1] - sunk, w.to[1] - sunk);
+        }
         let (was_on_fire, was_freezing, fire_before) = (m.on_fire(), m.frozen_ticks > 0, m.fire_ticks);
         let size = [m.width(), m.height()];
         let going = [0, 1, 2].map(|i| m.pos[i] - way.from[i]);

@@ -1060,7 +1060,8 @@ impl Sim {
         } else {
             m.pos = add(origin, movement);
         }
-        if m.removed {
+        let gone = m.removed;
+        if gone && m.portal.inside.is_some() {
             return;
         }
         if !pj::proj(m).is_some_and(|p| p.in_water) {
@@ -1068,6 +1069,10 @@ impl Sim {
         }
         if physics && !pj::proj(m).unwrap().in_ground && !m.no_gravity {
             m.vel[1] -= gravity(m.ty);
+        }
+        if gone {
+            // (One that is spent still ends its turn: it falls into the water where it hit.)
+            return self.projectile_fluids(m);
         }
         self.projectile_tick_tail(m, owner);
     }
@@ -1289,20 +1294,25 @@ impl Sim {
         if !t.player && self.mobs.list.get(&t.id).is_some_and(|o| o.ty == ty::SHULKER_BULLET) {
             return self.bullet_hurt(t.id);
         }
-        let attacker = owner.map(|o| o.id);
+        // (`DamageSources.fireball`: one that nobody shot answers for itself.)
+        let attacker = owner.map(|o| o.id).or((kind == DamageKind::UnattributedFireball).then_some(m.id));
+        // What a wither skull without an owner does is magic: nobody's, and from nowhere.
+        let magic = kind == DamageKind::Magic;
         // What an arrow or trident without a shooter does is its own doing, for the
         // conditions of enchantments.
         let own = |d: Damage| Damage { attacker: d.attacker.or(matches!(kind, DamageKind::Arrow | DamageKind::Trident).then_some(m.id)), ..d };
         // Knockback from a projectile follows its motion, a rocket's goes away from it
         // (`calculateHorizontalHurtKnockbackDirection`).
         let (kx, kz) = if pj::class(m.ty) == Some(Class::Firework) { (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]) } else { (m.vel[0], m.vel[2]) };
+        let from = (!magic).then_some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]);
+        let d = Damage { kind, attacker, direct: from.map(|_| m.id), pos: from, breach: m.breach };
         if t.player {
             // A rocket's blast pushes away from it (`FireworkRocketEntity`).
             let along = (kind != DamageKind::Fireworks).then_some([kx, kz]);
             // A shield faces the projectile, not whoever shot it; Piercing gets through.
             let from = super::shield::DamageFrom::at(m.pos, None);
-            self.eng.damage_from = Some(super::shield::DamageFrom { piercing: m.piercing, along, shot: Some(m.id), breach: m.breach, ..from });
-            if let Some(name) = m.name {
+            self.eng.damage_from = (!magic).then_some(super::shield::DamageFrom { piercing: m.piercing, along, shot: Some(m.id), breach: m.breach, ..from });
+            if let Some(name) = m.name.filter(|_| !magic) {
                 self.note_direct(name); // what a death message names when no one shot it
             }
             // Of the harmless ones only snowballs push by Java's rules, not eggs and ender
@@ -1317,7 +1327,6 @@ impl Sim {
             // A dragon part: the dragon is hurt there (`EnderDragonPart.hurtServer`); parts
             // are not living, so no knockback.
             let Some(amount) = self.plugin_entity_damage(dragon, amount, kind, attacker) else { return false };
-            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: m.breach };
             let guard = self.fx_guard(dragon, &own(d));
             self.with_mob(dragon, |mm, cx| {
                 if let Some(dd) = mob::dragon::dragon_mut(mm) {
@@ -1334,7 +1343,6 @@ impl Sim {
             if self.breaking_denied_at(t.id, attacker) {
                 return false;
             }
-            let d = Damage { kind, attacker, direct: Some(m.id), pos: Some([t.pos[0] - kx, t.pos[1], t.pos[2] - kz]), breach: m.breach };
             let guard = self.fx_guard(t.id, &own(d));
             let hurt = self
                 .with_mob(t.id, |mm, cx| {
@@ -2082,8 +2090,6 @@ impl Sim {
                 }
                 self.skull_explode(m, owner);
             }
-            // `DragonFireball.onHit`: nothing when it reaches its owner.
-            ty::DRAGON_FIREBALL if matches!(hit, Hit::Entity(t, _) if owner.is_some_and(|o| o.id == t.id)) => {}
             ty::DRAGON_FIREBALL => self.dragon_breath(m, owner),
             _ => {}
         }

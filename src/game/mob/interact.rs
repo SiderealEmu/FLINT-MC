@@ -57,7 +57,9 @@ pub fn interact(m: &mut Mob, cx: &mut Cx, player: &Ent, hand: u8, item: &ItemSta
 /// else a click could mean.
 pub fn important(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> Interact {
     if !m.alive() {
-        return Interact::Pass;
+        // (A name comes too late for the dying, but the arm moves.)
+        let named = NAME_TAG.is(item.id) && m.t.has(MobType::SAVE) && m.t.has(MobType::LIVING) && item.component("custom_name").is_some();
+        return if named { Interact::Success } else { Interact::Pass };
     }
     if NAME_TAG.is(item.id) {
         let r = name_tag(m, item);

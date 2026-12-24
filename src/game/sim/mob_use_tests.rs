@@ -153,6 +153,12 @@ fn whose_arm_the_server_swings() {
     held(&mut t);
     let pig = t.summon_nbt("pig", [1.5, -60.0, 2.5], &nbt("{NoAI:1b}")).unwrap();
     assert_eq!(swings(&mut t, pig), Some(true));
+    // The dying take no name, but the arm moves; the tag stays.
+    t.console_command("item replace entity @p weapon.mainhand with name_tag[custom_name=Bo]", false);
+    let hen = t.summon_nbt("chicken", [0.5, -60.0, 2.5], &nbt("{NoAI:1b}")).unwrap();
+    t.mobs.list.get_mut(&hen).unwrap().health = 0.0;
+    assert_eq!(swings(&mut t, hen), Some(false));
+    assert!(!t.players[&p].inv.slots[t.players[&p].inv.selected].is_empty());
     // A villager without a job shakes its head, and no arm moves.
     let nitwit = t.summon_nbt("villager", [0.5, -60.0, 1.5], &nbt("{NoAI:1b,VillagerData:{profession:nitwit,level:1,type:plains}}")).unwrap();
     assert_eq!(swings(&mut t, nitwit), None);

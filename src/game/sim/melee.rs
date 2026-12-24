@@ -189,6 +189,8 @@ impl Sim {
     /// Bedrock: everyone but the attacker `by`, whose own client makes it (Mojang's server
     /// sends it to the others only, as a sound of the player entity).
     fn melee_sound(&self, by: i32, pos: [f64; 3], java: &'static str, bedrock: &'static str) {
+        // (Where they are by now: a hit may have broken what they sat in.)
+        let pos = self.players.get(&by).map_or(pos, |p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]);
         self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
         if !bedrock.is_empty() {
             // Mojang's Bedrock server places it at the middle of the attacker.

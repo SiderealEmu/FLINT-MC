@@ -1046,9 +1046,8 @@ impl Behavior for ProjectileBehavior {
                     let item = p.item.clone();
                     let loyalty = of_item(What::TridentReturn, &item, &item, 0.0, &mut || m.rng.float()).map_or(item.enchantment("loyalty"), |v| v as u8);
                     let loyalty = loyalty.min(127);
-                    let foil = item.components.as_ref().is_some_and(|c| c.get("minecraft:enchantments").is_some() || c.get("enchantments").is_some());
                     m.data.set_byte(meta::THROWN_TRIDENT_ID_LOYALTY, loyalty);
-                    m.data.set_bool(meta::THROWN_TRIDENT_ID_FOIL, foil);
+                    // (`readAdditionalSaveData` says nothing of its shine: only one thrown since shines.)
                 }
             }
             Some(Class::Throwable) => {
