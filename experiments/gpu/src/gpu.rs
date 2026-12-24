@@ -140,7 +140,7 @@ impl Gpu {
         let module = naga::front::wgsl::parse_str(code).unwrap_or_else(|e| panic!("{}", e.emit_to_string(code)));
         let info = naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::all()).validate(&module).unwrap_or_else(|e| panic!("{e:?}"));
         let checks = naga::proc::BoundsCheckPolicies::default();
-        let entry_points: Vec<_> = sizes.iter().enumerate().map(|(i, s)| wgpu::PassthroughShaderEntryPoint { name: format!("step{i}").into(), workgroup_size: *s }).collect();
+        let entry_points: Vec<_> = sizes.iter().enumerate().map(|(i, s)| wgpu::PassthroughShaderEntryPoint { name: format!("step{i}s").into(), workgroup_size: *s }).collect();
         let mut d = wgpu::ShaderModuleDescriptorPassthrough { label: None, entry_points: entry_points.into(), ..Default::default() };
         match self.info.backend {
             wgpu::Backend::Vulkan => {
@@ -155,7 +155,7 @@ impl Gpu {
                 let e = naga::back::msl::EntryPointResources { resources, sizes_buffer: Some(6), ..Default::default() };
                 let o = naga::back::msl::Options {
                     lang_version: (3, 0),
-                    per_entry_point_map: (0..sizes.len()).map(|i| (format!("step{i}"), e.clone())).collect(),
+                    per_entry_point_map: (0..sizes.len()).map(|i| (format!("step{i}s"), e.clone())).collect(),
                     bounds_check_policies: checks,
                     zero_initialize_workgroup_memory: false,
                     force_loop_bounding: false,
@@ -189,7 +189,7 @@ impl Gpu {
         let whole = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: None, bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
         let slow = std::env::var("GPU_BUILD_TIMES").is_ok();
         let make = |(i, step): (usize, &crate::formula::Step)| {
-            let name = format!("step{i}");
+            let name = format!("step{i}s");
             let t = Instant::now();
             let pipeline = self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: None,

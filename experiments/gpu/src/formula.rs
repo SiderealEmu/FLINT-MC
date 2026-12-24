@@ -579,13 +579,13 @@ impl Program {
         for (i, s) in steps.iter().enumerate() {
             if let Some(moved) = s.moved {
                 let name = if moved { "place_job" } else { "noise_job" };
-                writeln!(w, "@compute @workgroup_size(64, 1, 1)\nfn step{i}(@builtin(global_invocation_id) i: vec3<u32>) {{ {name}({}u + i.y * {JOB}u, i.x); }}", jobs.len()).unwrap();
+                writeln!(w, "@compute @workgroup_size(64, 1, 1)\nfn step{i}s(@builtin(global_invocation_id) i: vec3<u32>) {{ {name}({}u + i.y * {JOB}u, i.x); }}", jobs.len()).unwrap();
                 jobs.extend(s.passes.iter().flat_map(|p| self.passes[*p].job.as_ref().unwrap().words.iter().copied()));
                 continue;
             }
             let p = &self.passes[s.passes[0]];
             let [x, y, z] = p.grid.size;
-            writeln!(w, "@compute @workgroup_size(4, 4, 4)\nfn step{i}(@builtin(global_invocation_id) i: vec3<u32>) {{\n  if (any(i >= vec3<u32>({x}u, {y}u, {z}u))) {{ return; }}\n{}}}", p.code).unwrap();
+            writeln!(w, "@compute @workgroup_size(4, 4, 4)\nfn step{i}s(@builtin(global_invocation_id) i: vec3<u32>) {{\n  if (any(i >= vec3<u32>({x}u, {y}u, {z}u))) {{ return; }}\n{}}}", p.code).unwrap();
         }
         (w, jobs)
     }
