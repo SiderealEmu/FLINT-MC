@@ -797,10 +797,10 @@ it had the shortest ticks and used the least CPU and memory of all servers that 
     limits = []
     if found := results_of(HOME, 'stress'):
         lost, scenes = stress.lost(found[0])
-        rivals = words([in_text(s) for s in stress.SERVERS if s in found[0]['results'] and s != 'flint'])
+        rivals = [in_text(s) for s in stress.SERVERS if s in found[0]['results'] and s != 'flint']
         if lost:
-            who = '; '.join(f"{title} ({words([in_text(s) for s in better])})" for title, better in lost)
-            limits.append(f'In {len(lost)} of the {scenes} [stress scenes](docs/stress.md), measured with {rivals}, another server is faster: {who}.')
+            who = '; '.join(f"{title} ({'all of them' if len(better) == len(rivals) else words([in_text(s) for s in better])})" for title, better in lost)
+            limits.append(f'In {len(lost)} of the {scenes} [stress scenes](docs/stress.md), measured with {words(rivals)}, another server is faster: {who}.')
     if LIBRARY in home['results']:
         limits.append('[Minestom](docs/benchmarks.md#next-to-a-library-minestom) has shorter ticks on flat land. It is a library to build a server with, not one to play vanilla on.')
     out = [textwrap.fill(' '.join(text.split()), 100, break_long_words=False, break_on_hyphens=False)]
