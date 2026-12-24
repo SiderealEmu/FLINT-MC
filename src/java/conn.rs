@@ -757,7 +757,8 @@ pub fn told_mods() -> Vec<Vec<u8>> {
     let content = content::get();
     let look = content.and_then(|c| c.look_payload());
     let moves = content.and_then(|c| crate::plugin::player_moves::payload(c.moves()));
-    [plugin_blocks::companion_table(), look, moves].into_iter().flatten().collect()
+    let own_body = content.filter(|c| c.own_body).map(|_| crate::plugin::own_body::payload(true));
+    [plugin_blocks::companion_table(), look, moves, own_body].into_iter().flatten().collect()
 }
 
 /// The configuration state: registries, packs, and what the client says about itself.
@@ -3613,6 +3614,7 @@ impl Play {
                 b.str(channel);
                 b.bytes(data);
             }),
+            Event::OwnBody { shown } => self.c.send(cb::CUSTOM_PAYLOAD, |b| b.bytes(&crate::plugin::own_body::payload(*shown))),
             Event::PlayerMove { id, play } => {
                 if *id == self.id || self.entities.contains(id) {
                     self.player_move(*id, *play);

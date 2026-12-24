@@ -1547,6 +1547,11 @@ impl Player {
     pub fn show(&self) {
         server::show_player(self.id)
     }
+    /// Whether they see their own body when they look down, where the plugin's content has it
+    /// ([`Content::own_body`]). They do until they are told otherwise, on every join anew.
+    pub fn show_own_body(&self, shown: bool) {
+        server::show_own_body(self.id, shown)
+    }
     /// What the button says with which others click on this player on a phone or tablet
     /// ([`Entity::set_touch_button`]).
     pub fn set_touch_button(&self, text: Option<&str>) -> Result<(), String> {
@@ -2101,6 +2106,7 @@ impl Content {
             pack_files: Vec::new(),
             look: Vec::new(),
             player_animations: Vec::new(),
+            own_body: false,
             skins: Vec::new(),
             songs: Vec::new(),
             horns: Vec::new(),
@@ -2131,6 +2137,12 @@ impl Content {
     /// without the companion mod sees in place of some of them, by name.
     pub fn player_animations(mut self, file: &str, instead: &[(&str, PlainMove)]) -> Content {
         self.player_animations.push(PlayerAnimations { file: file.into(), instead: instead.iter().map(|(n, m)| (n.to_string(), *m)).collect() });
+        self
+    }
+    /// Players see their own body when they look down ([`Player::show_own_body`] turns it off for
+    /// one of them): on Bedrock with nothing installed, on Java with the companion mod.
+    pub fn own_body(mut self) -> Content {
+        self.own_body = true;
         self
     }
     /// A skin for people ([`Npc`]): a player's skin as a PNG (`include_bytes!`), by which name

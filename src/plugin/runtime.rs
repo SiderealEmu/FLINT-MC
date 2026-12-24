@@ -951,6 +951,7 @@ impl Runtime {
                 out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.pictures |= c.pictures;
+                out.own_body |= c.own_body;
                 out.pack_files.extend(c.pack_files.into_iter().map(|f| (p.info.id.clone(), f)));
                 out.player_animations.extend(c.player_animations.into_iter().map(|a| (p.info.id.clone(), a)));
                 out.skins.extend(c.skins.into_iter().map(|s| (p.info.id.clone(), s)));
@@ -3016,6 +3017,10 @@ impl server::Host for State {
 
     fn show_player(&mut self, player: i32) {
         self.host().show_player(player)
+    }
+
+    fn show_own_body(&mut self, player: i32, shown: bool) {
+        self.host().show_own_body(player, shown)
     }
 
     fn set_unnoticed_by(&mut self, player: i32, by: Onlookers) {

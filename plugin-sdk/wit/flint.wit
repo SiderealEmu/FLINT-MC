@@ -2560,6 +2560,10 @@ interface types {
         look: list<look-setting>,
         /// Animations for players' bodies (`server.play-animation`).
         player-animations: list<player-animations>,
+        /// Players see their own body when they look down: chest, legs and what they wear on
+        /// them, but neither head nor arms. Bedrock players see it with nothing installed, Java
+        /// players with the companion mod. `server.show-own-body` turns it off for one of them.
+        own-body: bool,
         /// Skins for people (`server.spawn-npc`).
         skins: list<custom-skin>,
         /// Songs for jukeboxes, which an item plays that names one (`custom-item.song`).
@@ -4248,6 +4252,10 @@ interface server {
     /// `set-unnoticed-by` is for the rest.
     hide-player: func(player: s32, seen-by: option<string>);
     show-player: func(player: s32);
+    /// Whether a player sees their own body when they look down, where a plugin's content has it
+    /// (`content.own-body`; nothing happens otherwise). Everybody does at first. It lasts until it
+    /// is changed or they leave, so write down who does not want it and say so in `on-join`.
+    show-own-body: func(player: s32, shown: bool);
     /// Say who and what takes no notice of a player: with `hide-player`, a moderator who is
     /// really gone. It takes the place of what was said before (nothing: all notice them as
     /// ever). It lasts until it is changed, until they leave or until the plugins stop.

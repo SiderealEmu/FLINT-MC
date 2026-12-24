@@ -1112,6 +1112,13 @@ what it sends.
   library do). The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
   on while they are on the server. Look settings, names with numbers, go to Java players on
   `flint:look` before they join; the companion mod puts them into its own shaders.
+  Where a plugin wants it, players see their own body when they look down
+  (`src/plugin/own_body.rs`). Bedrock draws only a hand in first person, with a model that hangs
+  on the camera, so the pack adds a body without head and arms to Mojang's file of the player and
+  turns it back by as much as the player looks down. That model wears no armour and a pack cannot
+  ask what is worn, so the server tells each client in variables of its player, by `AnimateEntity`
+  (again every five seconds, as the game may make the player anew). Java's game draws the player
+  itself: the companion mod only lets it, and hides head and arms.
   For machines a plugin can follow a line to the first block or entity on it, put items
   into containers and take them out by the rules hoppers have, and show the cracks of a
   block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
