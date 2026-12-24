@@ -48,6 +48,9 @@ can join too, with nothing to install ([how](docs/older-java.md)).
 - **Undo a griefer.** Flint can keep a history of who changed what. `/rollback player Steve 2h`
   takes back what one player did and leaves everyone else's work alone
   ([how](docs/rollbacks.md)).
+- **Built-in anti-cheat.** Flint knows how the game moves players, so flying, speeding and hitting
+  through walls are undone, and players who play fair don't notice it. For Bedrock players it only
+  writes to the log for now ([how](docs/anti-cheat.md)).
 
 ## Plugins
 
