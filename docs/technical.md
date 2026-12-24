@@ -221,6 +221,14 @@ what it sends.
   most kinds take less time than on vanilla (`@e[tag=x,limit=1]` a twentieth, scores, predicates
   and returns half to four fifths). Commands that put items in chests take longer than there,
   about 2 microseconds each.
+- **`/reload` reads what changed.** The game stands still while data packs are read again, on
+  vanilla as on Flint, so whoever works on a pack waits for it all day. Flint knows each file by a
+  hash of its bytes (of a zipped one, as it lies in the zip). If only functions changed, only those
+  are parsed again; if a tag, loot table or the like did, all that may name it is read again, on
+  every core, and the recipes only if one of them or a tag they name changed. A pack of
+  9,500 files took 700 ms to reload before; now it takes 20 ms with a changed function and 180 ms
+  with a changed tag on four cores (vanilla: 2 to 4 seconds)
+  ([`src/game/sim/commands/packdata.rs`](../src/game/sim/commands/packdata.rs)).
 - **Blocks that change are lit together.** A block that changes is put on a list
   ([`src/world/due.rs`](../src/world/due.rs)), and all of a tick's changes are lit in one pass at
   its end, or as soon as somebody asks for light near one of them, so nobody ever sees old light

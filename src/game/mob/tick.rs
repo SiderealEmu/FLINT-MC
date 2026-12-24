@@ -172,8 +172,9 @@ pub fn lives(m: &mut Mob, cx: &mut Cx) {
         b.ai_step(m, cx);
     }
     if is_mob {
-        // (Only Bedrock clients are told whom a mob is after.)
-        let target = m.target.filter(|_| m.alive()).unwrap_or(0);
+        // (Only Bedrock clients are told whom a mob is after. On Mojang's server one that has
+        // just come is after nobody yet: players are told of it before it looks around.)
+        let target = m.target.filter(|_| m.alive() && m.age > 1).unwrap_or(0);
         m.data.set_target(target);
     }
     motion::turn(m);
