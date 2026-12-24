@@ -12,7 +12,7 @@ Website: **[flintmc.app](https://flintmc.app)**
 
 > [!WARNING]
 > **Flint is in early, heavy development, and there are still lots of issues.** Expect bugs
-> and missing features, and keep a backup of any world you open with it. The
+> and small differences from vanilla, and keep a backup of any world you open with it. The
 > [to-do list](TODO.md) shows what's left.
 
 Flint is a Minecraft server built from scratch in Rust. It is made to use as little CPU,
@@ -102,18 +102,21 @@ blocks feel like real ones and can show a server's own lighting and shadows.
 | CPU with 10 players flying over new land | **123 %** | 293 % | 206 % | 168 % |
 
 Measured on December 24, 2026 with bots on a normal world; 100 % CPU is one
-core fully busy. Flint does not do everything vanilla does yet. The [benchmark page](docs/benchmarks.md)
-is updated every week and has more numbers and how they are measured.
+core fully busy. No feature of vanilla is known to be missing from Flint, but small differences
+remain. The [benchmark page](docs/benchmarks.md) is updated every week and has more numbers and how
+they are measured.
 <!-- benchmark:end -->
 
 ## Where it's at
 
-**The goal right now is vanilla parity:** everything vanilla Minecraft does, on both editions.
+**Everything we know vanilla's Java server can do is in:** its world generation and structures, the
+Nether and the End, every mob, redstone, villagers and raids, enchanting and brewing, advancements,
+data packs and every command.
 
-Most of it is in: vanilla's world generation and structures, the Nether and the End, every
-mob, redstone, villagers and raids, enchanting and brewing, advancements, data packs and every
-vanilla command. We check it by playing the same thing on Flint and on Mojang's own servers and
-comparing the results.
+That doesn't make Flint identical to vanilla. We play the same things on Flint and on Mojang's own
+servers and compare the results, and that still turns up small differences, which we fix as we find
+them. Bedrock players play the same game, but a few Java things their game doesn't have, such as
+display entities and some particles, look only roughly right there or are missing.
 
 The real games have joined and played too: Java, and Bedrock on an iPhone and an Xbox. But most
 of the testing is done by scripted players, so expect surprises, above all on Bedrock. If you
