@@ -21,7 +21,7 @@ impl Sim {
         let mut last: Option<(&str, u16)> = None;
         for b in blocks {
             let dim = game_dim(b.pos.dimension);
-            if !(dim.min_y()..dim.max_y()).contains(&b.pos.y) || b.pos.x.abs() >= 30_000_000 || b.pos.z.abs() >= 30_000_000 {
+            if !(dim.min_y()..dim.max_y()).contains(&b.pos.y) || b.pos.x.unsigned_abs() >= 30_000_000 || b.pos.z.unsigned_abs() >= 30_000_000 {
                 return Err(format!("{} {} {} is outside the world", b.pos.x, b.pos.y, b.pos.z));
             }
             let state = match (&b.block, last) {

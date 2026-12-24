@@ -668,7 +668,7 @@ impl Sim {
     /// A block position plugins may change: inside the world and loaded.
     pub(super) fn plug_block(&mut self, pos: pl::BlockPos) -> Result<[i32; 3], String> {
         let d = game_dim(pos.dimension);
-        if !(d.min_y()..d.max_y()).contains(&pos.y) || pos.x.abs() >= 30_000_000 || pos.z.abs() >= 30_000_000 {
+        if !(d.min_y()..d.max_y()).contains(&pos.y) || pos.x.unsigned_abs() >= 30_000_000 || pos.z.unsigned_abs() >= 30_000_000 {
             return Err("outside the world".into());
         }
         self.plug_enter(pos.dimension)?;
@@ -2445,7 +2445,7 @@ impl pl::Host for Sim {
 
     fn load_chunk(&mut self, chunk: pl::ChunkPos) -> bool {
         // Past the world's edge there is nothing to load.
-        if chunk.x.abs() > 1_875_000 || chunk.z.abs() > 1_875_000 {
+        if chunk.x.unsigned_abs() > 1_875_000 || chunk.z.unsigned_abs() > 1_875_000 {
             return false;
         }
         self.plug_enter(chunk.dimension).is_ok() && self.world.load_if_ready(ChunkPos { x: chunk.x, z: chunk.z })
