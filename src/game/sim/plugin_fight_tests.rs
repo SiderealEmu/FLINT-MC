@@ -167,6 +167,8 @@ fn plugins_say_how_far_mobs_are_thrown() {
             r.rules(word);
         }
         let cow = new(&mut r.s, "minecraft:cow", 2.5, 0.5, None);
+        // (One that sets out for a walk just now is thrown from its walk.)
+        r.s.mobs.list.get_mut(&cow).unwrap().rng = crate::game::mob::Rng::seeded(1);
         run(&mut r.s, 3);
         let (id, before) = (r.a, r.s.mobs.list[&cow].vel);
         r.s.players.get_mut(&id).unwrap().attack_ticker = 100;
