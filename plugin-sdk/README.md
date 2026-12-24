@@ -2020,7 +2020,9 @@ fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face:
   A model that does not fit, or that the plugin does not have, is left off with an error in
   the log, and the block is a cube with its pictures.
 - `shape(BlockShape::Slab)` is the lower half of a cube: things stand on it half a block up.
-  It can turn as `Horizontal` or not at all.
+  It can turn as `Horizontal` or not at all. A model for it has to cover all of the ground it
+  stands on, if only with a thin plate: Java's game draws no ground under a slab, so one would
+  look into the depths beside a smaller foot. (The log warns of such a model.)
 - `shape(BlockShape::Rod)` is a thin rod through the middle, a quarter of a block thick,
   along the way the block lies or faces, and upright for one that does not turn.
 - The two go together or alone. A model does not change what one walks against: a statue
