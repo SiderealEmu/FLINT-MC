@@ -34,6 +34,10 @@ use tokio::sync::mpsc;
 const MAX_SEGMENT: usize = 262_143;
 /// A reassembled batch may not grow past this (the game decompresses at most 8 MiB anyway).
 const MAX_MESSAGE: usize = 16 * 1024 * 1024;
+/// And before the player is in the game: a login, with a skin.
+const MAX_AT_LOGIN: usize = 8 * 1024 * 1024;
+/// Nobody is sent more than this ahead of what they take in.
+const MAX_WAITING: usize = 64 * 1024 * 1024;
 /// Data the SCTP association may hold unacknowledged: room for a burst of chunks.
 const MAX_BUFFERED: usize = 2 * 1024 * 1024;
 /// Remote addresses one connection may be reached from (its ICE candidates).
@@ -149,6 +153,7 @@ impl NetherNet {
             unreliable: None,
             partial: Vec::new(),
             left: 0,
+            longest: MAX_AT_LOGIN,
             queue: VecDeque::new(),
             sent: 0,
             out: Vec::new(),
@@ -224,6 +229,8 @@ pub struct Session {
     /// A batch being reassembled (0xFE first, as RakNet batches are) and the fragments left.
     partial: Vec<u8>,
     left: u8,
+    /// How long such a batch may get.
+    longest: usize,
     /// Batches waiting for room in the SCTP send buffer, and how much of the front one went.
     queue: VecDeque<Vec<u8>>,
     sent: usize,
@@ -360,7 +367,7 @@ impl Session {
                             self.partial = data;
                             self.left = left;
                         }
-                    } else if left + 1 == self.left && self.partial.len() + data.len() <= MAX_MESSAGE {
+                    } else if left + 1 == self.left && self.partial.len() + data.len() <= self.longest {
                         self.partial.extend_from_slice(&data[1..]);
                         self.left = left;
                         if left == 0 {
@@ -418,6 +425,19 @@ impl Session {
         let waiting = self.queue.iter().map(|b| b.len()).sum::<usize>().saturating_sub(self.sent);
         let buffered = self.reliable.and_then(|id| self.rtc.channel(id)).map_or(0, |mut ch| ch.buffered_amount());
         waiting + buffered
+    }
+
+    pub fn connected(&self) -> bool {
+        self.connected
+    }
+
+    pub fn logged_in(&mut self) {
+        self.longest = MAX_MESSAGE;
+    }
+
+    /// Too much waits for the client. (So it is before long when it acknowledges nothing.)
+    pub fn stuck(&self) -> bool {
+        self.queue.iter().map(|b| b.len()).sum::<usize>() > MAX_WAITING
     }
 
     pub fn has_output(&self) -> bool {

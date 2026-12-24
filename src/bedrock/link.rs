@@ -148,6 +148,33 @@ impl Link {
         }
     }
 
+    /// The transport's own greeting is over.
+    pub fn connected(&self) -> bool {
+        match self {
+            Link::RakNet(s) => s.connected,
+            Link::NetherNet(s) => s.connected(),
+            Link::Relay(_) | Link::Sub(_) => true,
+        }
+    }
+
+    /// The player is in the game: more may be under way than while logging in.
+    pub fn logged_in(&mut self) {
+        match self {
+            Link::RakNet(s) => s.logged_in(),
+            Link::NetherNet(s) => s.logged_in(),
+            Link::Relay(_) | Link::Sub(_) => {}
+        }
+    }
+
+    /// The client takes in nothing of what it is sent, though it may still talk.
+    pub fn stuck(&self) -> bool {
+        match self {
+            Link::RakNet(s) => s.stuck(),
+            Link::NetherNet(s) => s.stuck(),
+            Link::Relay(_) | Link::Sub(_) => false,
+        }
+    }
+
     pub fn disconnect(&mut self) {
         match self {
             Link::RakNet(s) => s.disconnect(),

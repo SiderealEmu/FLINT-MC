@@ -310,7 +310,10 @@ pub fn verify_login(req: &[u8], keys: Option<&OidcKeys>) -> Result<Identity, Str
     }
     let skin = super::skin::Skin::from_client_data(&cd.claims);
     id.skin_note = skin.as_ref().map(|s| s.describe());
-    id.skin = skin.map(|s| s.encode());
+    id.skin = skin.and_then(|s| s.encoded());
+    if id.skin.is_none() {
+        id.skin_note = None;
+    }
     id.platform = cd.claims["DeviceOS"].as_i64().filter(|v| (-1..=64).contains(v)).unwrap_or(-1) as i32;
     id.device_id = cd.claims["DeviceId"].as_str().unwrap_or("").chars().take(64).collect();
     id.device = device_of(&cd.claims, id.platform);
@@ -341,6 +344,10 @@ fn device_of(c: &serde_json::Value, os: i32) -> Device {
 }
 
 fn legacy_chain(chain: &[String]) -> Result<Identity, String> {
+    // (Mojang's have three links, a client's own one.)
+    if chain.len() > 3 {
+        return Err("login chain too long".into());
+    }
     let mojang = parse_key(MOJANG_KEY).expect("Mojang key");
     let first = chain.first().and_then(|t| parse_jwt(t)).ok_or("empty login chain")?;
     let mut key = first.header["x5u"].as_str().and_then(parse_key).ok_or("chain without x5u")?;

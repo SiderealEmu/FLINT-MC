@@ -53,6 +53,7 @@ pub fn first_custom_item_id() -> i16 {
 
 use crate::config::Config;
 use crate::game::GameHandle;
+use crate::net::door::Door;
 use link::Link;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -149,7 +150,19 @@ pub struct Hub {
     pub nn: Option<nethernet::NetherNet>,
     /// Random value LAN clients echo in their login (ServerData nonce).
     pub lan_nonce: String,
+    /// Places for those who are not in the game yet.
+    door: Arc<Door>,
+    /// And for offers of the LAN list: nobody has to show there that an address is theirs.
+    lan_door: Arc<Door>,
 }
+
+/// Connections on their way into the game: from one address, and in all.
+const DOOR_EACH: usize = 32;
+const DOOR_ALL: usize = 1024;
+/// With more than this many, a client has to show first that it gets what is sent to it.
+const MANY: usize = 64;
+const LAN_EACH: usize = 8;
+const LAN_ALL: usize = 64;
 
 impl Hub {
     /// Default game mode for server lists: 0 survival, 1 creative, 2 adventure.
@@ -185,7 +198,9 @@ impl Hub {
         if *crate::upgrade::gate().borrow() != crate::upgrade::Gate::Open {
             return Err(nethernet::Refused::Offer("the server is updating".into()));
         }
-        let login = crate::upgrade::login();
+        let door = if assert { &self.door } else { &self.lan_door };
+        let ticket = door.ticket(client.ip()).ok_or_else(|| nethernet::Refused::Offer("too many connections under way".into()))?;
+        let login = crate::upgrade::login_with(Some(ticket));
         // Without Minecraft encryption, a login could be replayed: in online mode the client
         // must prove it holds the key its login names (vanilla LAN offers carry no identity).
         let require = self.cfg.online_mode && assert;
@@ -282,6 +297,8 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
             sessions: sessions.clone(),
             nn,
             lan_nonce: format!("{:016x}", fastrand::u64(..)),
+            door: Door::new(DOOR_EACH, DOOR_ALL),
+            lan_door: Door::new(LAN_EACH, LAN_ALL),
         });
         if let Some(nn) = &hub.nn {
             match signaling {
@@ -318,6 +335,7 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
         tokio::spawn(async move {
             let mut buf = vec![0u8; 2048];
             let mut gate = crate::upgrade::gate();
+            let cookies = raknet::Cookies::new();
             loop {
                 // During a live update the sessions that exist are still served, but nobody
                 // new is taken; afterwards the socket is the next process's to read.
@@ -354,17 +372,17 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
                         addr.port()
                     )
                 };
-                if let Some((reply, mtu)) = raknet::offline(data, &peer, guid, motd) {
-                    let _ = sock.send_to(&reply, peer).await;
+                if let Some((reply, mtu)) = raknet::offline(data, &peer, guid, &cookies, hub.door.waiting() > MANY, motd) {
                     if let Some(mtu) = mtu {
-                        let mut map = sessions.lock();
-                        if map.contains_key(&peer) {
+                        // (Asked again: the answer was lost.)
+                        if sessions.lock().contains_key(&peer) {
+                            let _ = sock.send_to(&reply, peer).await;
                             continue;
                         }
+                        let Some(ticket) = hub.door.ticket(peer.ip()) else { continue };
                         let (tx, rx) = mpsc::channel(1024);
-                        map.insert(peer, Route { tx, nethernet: false });
-                        drop(map);
-                        let login = crate::upgrade::login();
+                        sessions.lock().insert(peer, Route { tx, nethernet: false });
+                        let login = crate::upgrade::login_with(Some(ticket));
                         let (sock, cfg, game, shared, sessions) = (sock.clone(), cfg.clone(), game.clone(), shared.clone(), sessions.clone());
                         let done = conn::Cleanup::new(move || {
                             sessions.lock().remove(&peer);
@@ -377,6 +395,7 @@ pub async fn listen(cfg: Arc<Config>, game: GameHandle) -> std::io::Result<Socke
                             }
                         });
                     }
+                    let _ = sock.send_to(&reply, peer).await;
                 }
             }
         });

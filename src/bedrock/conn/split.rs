@@ -205,6 +205,10 @@ impl Conn {
         if !self.joined {
             return Ok(());
         }
+        // One at a time: the one before is not even looked at yet.
+        if self.split.subs[i].as_ref().is_some_and(|s| s.pending_login.is_some()) {
+            return Ok(());
+        }
         let len = r.uvar().map_err(super::derr)? as usize;
         let req = r.take(len).map_err(super::derr)?.to_vec();
         // A login for a slot in use: the console's word on its own players counts, so the
