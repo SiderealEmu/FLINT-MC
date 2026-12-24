@@ -2348,47 +2348,33 @@ impl Conn {
     /// breaking it shows no cracks of its own.
     pub(super) fn break_progress(&mut self, by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16) {
         // (Each place of a plugin block that takes several is drawn by itself.)
-        match self.world.loaded_block(x, y, z).and_then(crate::data::places::of) {
-            Some(w) => w.all(w.first([x, y, z])).for_each(|([x, y, z], _)| self.crack_at(by, x, y, z, stage, ticks)),
-            None => self.crack_at(by, x, y, z, stage, ticks),
+        let mut places: Vec<_> = match self.world.loaded_block(x, y, z).and_then(crate::data::places::of) {
+            Some(w) => w.all(w.first([x, y, z])).map(|([x, y, z], _)| (x, y, z)).collect(),
+            None => vec![(x, y, z)],
+        };
+        places.retain(|&(x, _, z)| self.loaded.contains(&ChunkPos::of_block(x, z)));
+        // A client's own dig began when it said so, and the answer has been on its way since.
+        let late = if by == self.id { self.tune.tuner.latency_ms().map_or(0, |ms| (ms.min(5000) + 25) / 50) as u16 } else { 0 };
+        for (ev, at, data) in self.cracking.told(by, &places, stage, ticks, late) {
+            self.crack_event(ev, at, data);
         }
     }
 
-    fn crack_at(&mut self, by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16) {
-        if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+    pub(super) fn block_changed_crack(&mut self, x: i32, y: i32, z: i32, state: u16) {
+        if self.cracking.is_empty() {
             return;
         }
-        if !(0..10).contains(&stage) {
-            if self.cracking.remove(&(x, y, z)).is_some() {
-                self.crack_event(LEVEL_EVENT_STOP_CRACK, x, y, z, 0);
-            }
-        } else if by <= crate::plugin::MACHINE {
-            // A plugin's machine: the pace is worked out anew at each step.
-            let ev = if self.cracking.insert((x, y, z), by).is_none() { LEVEL_EVENT_START_CRACK } else { LEVEL_EVENT_UPDATE_CRACK };
-            self.crack_event(ev, x, y, z, 65535 / (ticks as i32).max(1));
-        } else if self.cracking.insert((x, y, z), by).is_none() {
-            // The client animates the crack itself, advancing 65535/ticks per tick.
-            // One that has only begun starts from nothing, however far its first tick got (the
-            // ticks are rounded up: a shovel is through grass in 2.25, and shown to be in 3).
-            // What never breaks shows no cracks.
-            let (ticks, stage) = (ticks as i32, stage as i32);
-            let left = if stage * (ticks - 1) <= 10 { ticks } else { (ticks * (10 - stage) / 10).max(1) };
-            self.crack_event(LEVEL_EVENT_START_CRACK, x, y, z, if ticks > 0 { 65535 / left } else { 0 });
-        }
-    }
-
-    pub(super) fn block_changed_crack(&mut self, x: i32, y: i32, z: i32) {
-        // A player's go with the block; a machine may have put another one in its place.
-        if self.cracking.remove(&(x, y, z)).is_some_and(|by| by <= crate::plugin::MACHINE) {
-            self.crack_event(LEVEL_EVENT_STOP_CRACK, x, y, z, 0);
+        let air = data::blocks::registry().info(state).has(data::blocks::flag::AIR);
+        if let Some((ev, at, data)) = self.cracking.changed((x, y, z), air) {
+            self.crack_event(ev, at, data);
         }
     }
 
     /// The client punched the block it is breaking (every tick): the particles on that face
     /// and, every fifth punch, the hit sound, as Dragonfly sends them.
     pub(super) fn punch_block(&mut self, x: i32, y: i32, z: i32, face: i32) {
-        self.punches += 1;
-        self.dug(x, y, z, face, self.punches % 5 == 0);
+        self.digging.blows += 1;
+        self.dug(x, y, z, face, self.digging.blows % 5 == 0);
     }
 
     /// One tick of digging: the splinters on that face and, on every fifth (for others from
@@ -2420,7 +2406,10 @@ impl Conn {
     }
 
     /// A crack overlay event: at the block's own coordinates, as Mojang's server sends it.
-    fn crack_event(&mut self, ev: i32, x: i32, y: i32, z: i32, data: i32) {
+    fn crack_event(&mut self, ev: i32, (x, y, z): (i32, i32, i32), data: i32) {
+        if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+            return;
+        }
         self.send(LEVEL_EVENT, |b| {
             b.zz32(ev);
             b.vec3(x as f32, y as f32, z as f32);

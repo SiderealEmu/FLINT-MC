@@ -33,6 +33,7 @@ mod border;
 mod bundle;
 pub(in crate::bedrock) mod cmd;
 mod cmdlist;
+mod cracks;
 mod decor;
 mod locator;
 mod mob_list;
@@ -466,10 +467,9 @@ struct Conn {
     rain: f32,
     thunder: f32,
     /// Blocks being cracked, by anyone (the client animates them).
-    cracking: HashMap<(i32, i32, i32), i32>,
-    /// The block this player last started breaking or punched, and how often it was punched.
-    attacked: Option<(i32, i32, i32)>,
-    punches: u32,
+    cracking: cracks::Cracks,
+    /// The block this player digs.
+    digging: cracks::Digging,
     /// A teleport the client has not shown it took yet: where to, and how many inputs came
     /// since (`auth_input` ignores their positions meanwhile).
     tp_wait: Option<(Pos, u8)>,
@@ -770,14 +770,13 @@ impl Conn {
             day_cycle: false,
             rain: 0.0,
             thunder: 0.0,
-            cracking: HashMap::new(),
-            attacked: None,
+            cracking: Default::default(),
+            digging: Default::default(),
             tp_wait: None,
             pings: Default::default(),
             clock: Default::default(),
             placed: 0,
             stepping: false,
-            punches: 0,
             view: cmd::CmdView::default(),
             reads: None,
             border: Default::default(),
@@ -2976,48 +2975,29 @@ impl Conn {
         }
         if r.bool()? {
             let n = r.uvar()?.min(64);
-            // In creative mode nothing is broken bit by bit: a new start is a new hit, on the
-            // same block too (it may still be there, or stand there again).
-            let mut attacked_before = self.gamemode == 1;
+            let mut started = None;
             for _ in 0..n {
                 let action = r.zz32()?;
                 let (bx, by, bz) = (r.zz32()?, r.zz32()?, r.zz32()?);
                 let face = r.zz32()?;
                 // A punch at an item frame's block is a hit on the frame.
                 if self.frame_dig((bx, by, bz), action) {
+                    // (It may not say that it gave up the block before.)
+                    if matches!(action, ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK) {
+                        if let Some((x, y, z)) = self.digging.leave().filter(|_| self.stage == Stage::Playing) {
+                            self.game.send(ToGame::Dig { id: self.id, action: Dig::Abort, x, y, z, face: 0, seq: 0 });
+                        }
+                    }
                     continue;
                 }
-                let pos = Some((bx, by, bz));
-                // As PocketMine reads them: the client also sends ContinueDestroyBlock for the
-                // block it is already breaking, which must not start it over.
-                let dig = match action {
-                    ACTION_CONTINUE_DESTROY_BLOCK if self.attacked == pos => Some(Dig::Side),
-                    ACTION_START_BREAK if self.attacked == pos && !attacked_before => None,
-                    ACTION_START_BREAK | ACTION_CONTINUE_DESTROY_BLOCK => {
-                        attacked_before = false;
-                        self.attacked = pos;
-                        self.punches = 0;
-                        Some(Dig::Start)
+                let dig = self.digging.read(action, (bx, by, bz), &mut started);
+                if self.stage == Stage::Playing {
+                    match action {
+                        ACTION_CRACK_BREAK => self.punch_block(bx, by, bz, face),
+                        ACTION_STOP_SLEEPING => self.game.send(ToGame::LeaveBed { id: self.id }),
+                        _ => {}
                     }
-                    ACTION_ABORT_BREAK => {
-                        self.attacked = None;
-                        Some(Dig::Abort)
-                    }
-                    ACTION_PREDICT_DESTROY_BLOCK => {
-                        self.attacked = None;
-                        Some(Dig::Finish)
-                    }
-                    ACTION_CRACK_BREAK if self.stage == Stage::Playing => {
-                        self.attacked = pos;
-                        self.punch_block(bx, by, bz, face);
-                        None
-                    }
-                    ACTION_STOP_SLEEPING if self.stage == Stage::Playing => {
-                        self.game.send(ToGame::LeaveBed { id: self.id });
-                        None
-                    }
-                    _ => None,
-                };
+                }
                 if let Some(action) = dig {
                     if self.stage == Stage::Playing {
                         self.acts_now();
@@ -3048,7 +3028,9 @@ impl Conn {
 
     /// A block the player can see changed.
     fn block_changed(&mut self, [x, y, z]: [i32; 3], state: u16, layer: bool) {
-        self.block_changed_crack(x, y, z);
+        if !layer {
+            self.block_changed_crack(x, y, z, state);
+        }
         if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
@@ -3072,7 +3054,7 @@ impl Conn {
         let own_way = self.split.sub != 0
             || !self.mirages.is_empty()
             || self.border.covers(m)
-            || !self.cracking.is_empty() && m.any(|[x, y, z]| self.cracking.contains_key(&(x, y, z)))
+            || !self.cracking.is_empty() && m.any(|[x, y, z]| self.cracking.contains((x, y, z)))
             || !frames.is_empty() && m.any(|[x, y, z]| frames.contains_key(&(x, y, z)));
         if own_way {
             for s in &m.sections {

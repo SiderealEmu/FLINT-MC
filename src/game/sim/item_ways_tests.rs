@@ -343,8 +343,6 @@ fn some_effects_have_their_own_particles() {
     }
 }
 
-/// A client answers a teleport with "in the air": it still digs as fast as who stands, for the
-/// server moves the player itself and knows.
 /// Obsidian gives way after 188 ticks on Java and after 132 on Bedrock, whose games would
 /// otherwise see a dug block come back.
 #[test]
@@ -357,6 +355,8 @@ fn bedrock_games_dig_obsidian_faster() {
     assert_eq!(all(&s), [132, 132, 50, 6, 0]);
 }
 
+/// A client answers a teleport with "in the air": it still digs as fast as who stands, for the
+/// server moves the player itself and knows.
 #[test]
 fn who_was_teleported_stands_and_digs_as_fast() {
     let (mut s, id, _rx) = with("ways_teleported", "stick", 1);

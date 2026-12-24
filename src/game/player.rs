@@ -23,6 +23,19 @@ pub struct Dig {
     pub stage: i8,
     /// It ends by itself (`Dig::WhenDue`).
     pub when_due: bool,
+    /// How far it has come, tick by tick: a Bedrock game adds up what each tick does to the
+    /// block, where Java's server takes the pace of the moment for all of them.
+    pub done: f32,
+    /// How long the block takes at the pace that Bedrock players last heard of.
+    pub ticks: u16,
+}
+
+impl Dig {
+    /// How far it is through by now, with what the last tick did to it.
+    pub fn progress(&self, per_tick: f32, now: u64, adds_up: bool) -> f32 {
+        let at_this_pace = per_tick * (now - self.start + 1) as f32;
+        if adds_up { self.done.max(at_this_pace) } else { at_this_pace }
+    }
 }
 
 /// An item being used (eaten, drunk, a shield raised...).

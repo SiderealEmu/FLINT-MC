@@ -203,3 +203,109 @@ func digWaysRun(e *Env) {
 	e.Cmd("effect Builder clear")
 	e.Console("fill %d -60 %d %d -56 %d air", sx-4, sz-5, sx+6, sz+6)
 }
+
+// A player who holds the button and looks from one block to the next: what becomes of the
+// cracks. In which order the game says "given up" and "going on there" differs with how it is
+// played, so all orders are tried. A step is `action block`, `+` puts two into one packet.
+var digMoves = []struct{ name, steps string }{
+	{"given up, then a new start", "start a;crack a*6;abort a;start b;crack b*6;abort b"},
+	{"given up and a new start at once", "start a;crack a*6;abort a+start b;crack b*6;abort b"},
+	{"given up and going on at once", "start a;crack a*6;abort a+go b;crack b*6;abort b"},
+	{"going on, given up in the same packet", "start a;crack a*6;go b+abort a;crack b*6;abort b"},
+	{"going on, given up a tick later", "start a;crack a*6;go b;abort a+crack b;crack b*6;abort b"},
+	{"only going on", "start a;crack a*6;go b;crack b*6;abort b"},
+	{"only a new start", "start a;crack a*6;start b;crack b*6;abort b"},
+	{"only cracks there", "start a;crack a*6;crack b*6;abort b"},
+	{"there and back", "start a;crack a*4;go b;crack b*4;go a;crack a*6;abort a"},
+	{"there and back, each given up", "start a;crack a*4;abort a+go b;crack b*4;abort b+go a;crack a*6;abort a"},
+	{"the same block twice", "start a;crack a*4;abort a;start a;crack a*6;abort a"},
+	{"the same block twice, never given up", "start a;crack a*4;wait;start a;crack a*6;abort a"},
+	{"start and going on", "start a+go a;crack a*6;abort a"},
+	{"let go without a word, then another", "start a;crack a*4;wait*12;start b;crack b*6;abort b"},
+}
+
+func init() {
+	scenarios = append(scenarios, &Scenario{
+		Name: "digmove", What: "digging that moves from one log to the next: where the cracks are that the digger and a bystander see (run with -only)",
+		Measure: true,
+		Spot:    [2]int{2100, 900},
+		Run: func(e *Env) {
+			a := e.Join("Builder")
+			b := e.Join("Bystander")
+			sx, sz := int32(e.Scn.Spot[0]), int32(e.Scn.Spot[1])
+			e.Place(a, float64(sx)+0.5, float64(sz)+0.5)
+			e.Place(b, float64(sx)-5.5, float64(sz)+0.5)
+			a.Look(0, 30)
+			at := map[string]protocol.BlockPos{"a": {sx, -59, sz + 2}, "b": {sx, -60, sz + 2}}
+			acts := map[string]int32{"start": protocol.PlayerActionStartBreak, "crack": protocol.PlayerActionCrackBreak,
+				"abort": protocol.PlayerActionAbortBreak, "go": protocol.PlayerActionContinueDestroyBlock}
+			for _, m := range digMoves {
+				e.Phase(m.name)
+				for _, p := range at {
+					e.Console("setblock %d %d %d air", p[0], p[1], p[2])
+					e.Console("setblock %d %d %d oak_log", p[0], p[1], p[2])
+				}
+				a.Ticks(10)
+				ma, mb := a.seq(), b.seq()
+				for _, step := range strings.Split(m.steps, ";") {
+					times := 1
+					if s, n, ok := strings.Cut(step, "*"); ok {
+						step = s
+						fmt.Sscan(n, &times)
+					}
+					for range times {
+						for _, act := range strings.Split(step, "+") {
+							if what, where, ok := strings.Cut(act, " "); ok {
+								a.QueueBlockAction(acts[what], at[where], 2)
+							}
+						}
+						a.Ticks(1)
+					}
+				}
+				a.Ticks(6)
+				// How long after the first action the digger heard of the cracks.
+				var asked, told int64
+				a.State(func() {
+					for _, r := range a.recs[ma:] {
+						switch p := r.Pk.(type) {
+						case *packet.PlayerAuthInput:
+							if l, ok := p.BlockActions.Value(); ok && asked == 0 && len(l) > 0 {
+								asked = r.Ms
+							}
+						case *packet.LevelEvent:
+							if asked != 0 && told == 0 && p.EventType == 3600 {
+								told = r.Ms
+							}
+						}
+					}
+				})
+				e.Check(m.name+", first after ms", true, "%d", told-asked)
+				said := func(c *Client, mark int) string {
+					var out []string
+					c.State(func() {
+						for _, r := range c.recs[mark:] {
+							p, ok := r.Pk.(*packet.LevelEvent)
+							if !ok || p.EventType < 3600 || p.EventType > 3602 {
+								continue
+							}
+							where := "?"
+							for n, q := range at {
+								if p.Position[1] == float32(q[1]) && p.Position[0] == float32(q[0]) {
+									where = n
+								}
+							}
+							what := map[int32]string{3600: "cracks", 3601: "ends", 3602: "pace"}[p.EventType]
+							if p.EventData != 0 {
+								what += fmt.Sprintf(" %d", p.EventData)
+							}
+							out = append(out, where+" "+what)
+						}
+					})
+					return strings.Join(out, ", ")
+				}
+				e.Check(m.name+", itself", true, "%s", said(a, ma))
+				e.Check(m.name+", bystander", true, "%s", said(b, mb))
+			}
+		},
+	})
+}
