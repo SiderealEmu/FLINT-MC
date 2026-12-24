@@ -110,7 +110,7 @@ impl Sim {
                 left.shrink(1);
                 p.inv.set(slot, left);
             }
-            self.give_or_drop(id, bound);
+            self.give_or_drop(id, bound, false);
         }
         let at = pos.map(|c| c as f64 + 0.5);
         self.broadcast_near(at, 16.0, Event::Sound { java: "item.lodestone_compass.lock", bedrock: "lodestone_compass.link_compass_to_lodestone", pos: at, volume: 1.0, pitch: 1.0 });

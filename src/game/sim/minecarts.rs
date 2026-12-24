@@ -329,9 +329,13 @@ impl Sim {
             cmd.last_output = None;
         }
         let output = cmd.last_output.clone();
-        mc::sync_command(m, &command, output);
-        if let Some(p) = self.players.get(&player) {
-            let text = crate::text::Text::tr("advMode.setCommand.success", vec![crate::text::Text::plain(command)]);
+        let works = self.rules.bool("command_blocks_work");
+        if works {
+            mc::sync_command(m, &command, output);
+        }
+        if let Some(p) = self.players.get(&player).filter(|_| !command.is_empty()) {
+            let key = if works { "advMode.setCommand.success" } else { "advMode.setCommand.disabled" };
+            let text = crate::text::Text::tr(key, vec![crate::text::Text::plain(command)]);
             p.send(Event::Message { text: Arc::new(text), overlay: false });
         }
     }

@@ -2245,7 +2245,7 @@ impl Sim {
             }
         }
         if !extra.is_empty() {
-            self.throw_from(id, extra, false);
+            self.lets_go(id, extra, false);
         }
         // Advancements (commands/triggers.rs), with the hand as it is now: a mob the click tamed,
         // then the interaction.
