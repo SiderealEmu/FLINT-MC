@@ -287,6 +287,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Digging on Bedrock, held to Mojang's server (`digpace`, `digways` and `digmove` of
   `tools/bedrock_diff`): the pace of every block with every tool; the cracks go along when a
   player moves to another block, come back with them, and make up for a slow line
+- [x] Sleepers on Bedrock, held to Mojang's Bedrock server: villagers lie in their beds, and other
+  players in bed lie on the mattress instead of floating above it.
 - [x] Explosions of all kinds next to two players behind random cover, in armour, under effects,
   under water (`tools/parity/blast_fuzz.py`): harm and push are vanilla's to the last digit;
   clients are told what hit whom, the dead are thrown about, fireballs keep their pace

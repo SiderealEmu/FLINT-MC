@@ -250,6 +250,8 @@ pub(super) fn body_flags(look: &crate::game::effect::Look, using: bool, sneaking
 pub(super) const KEY_FLAGS_TWO: u32 = 92;
 pub(super) const PLAYER_FLAGS_TWO: i64 = 1 << (89 - 64) | 1 << (109 - 64);
 /// Crawling (114): a player lying flat outside water, in a gap too low to crouch in.
+/// Lies in a bed.
+pub(super) const FLAG2_SLEEPING: i64 = 76 - 64;
 const FLAG2_CRAWLING: i64 = 114 - 64;
 /// Swimming (57), the flag Bedrock draws a swimming player from.
 const FLAG_SWIMMING: i64 = 57;
@@ -304,6 +306,12 @@ pub(super) fn blocks(look: &crate::game::effect::Look, acting: u8, bedrock: bool
     if bedrock { acting & ACTING_SITS != 0 || look.stance.pose == crate::game::stance::pose::CROUCHING } else { acting & ACTING_BLOCKS != 0 }
 }
 
+/// Whether it lies in a bed. Such a player is told of by a place just above the mattress
+/// (`eyes`), not by where the eyes of one who stands are.
+pub(super) fn lies(look: &crate::game::effect::Look) -> bool {
+    look.stance.pose == crate::game::stance::pose::SLEEPING
+}
+
 const ACTING_USES: u8 = 1;
 const ACTING_SPINS: u8 = 2;
 const ACTING_BLOCKS: u8 = 4;
@@ -320,6 +328,7 @@ pub(super) fn other_body(look: &crate::game::effect::Look, acting: u8, bedrock: 
     let blocking = blocks(look, acting, bedrock);
     let flags2 = PLAYER_FLAGS_TWO
         | (st.crawling() as i64) << FLAG2_CRAWLING
+        | (lies(look) as i64) << FLAG2_SLEEPING
         | (blocking as i64) << FLAG2_BLOCKING
         | (turning as i64) << FLAG2_TRANSITION_BLOCKING;
     // Mojang's server makes a crouching player 1.49 high.
@@ -1498,7 +1507,8 @@ impl Conn {
             (rest.stance, rest.health, rest.absorption, rest.score) = (old.stance, old.health, old.absorption, old.score);
             (rest.spectator, rest.left_handed, rest.skin_parts) = (old.spectator, old.left_handed, old.skin_parts);
             rest.breathless = old.breathless;
-            let changed = rest != *self.look;
+            // (Lying down is the server's doing.)
+            let changed = rest != *self.look || lies(&look) != lies(&self.look);
             self.look = look;
             if changed {
                 self.send_own_data();
@@ -1507,10 +1517,16 @@ impl Conn {
         }
         let Some(o) = self.others.get_mut(&id) else { return };
         // (Nobody sees how much air others have.)
+        let lay = lies(&o.look);
         let breath = look.breathless != o.look.breathless && *o.look == crate::game::effect::Look { breathless: o.look.breathless, ..(*look).clone() };
         o.look = look;
+        let (moved, pos) = (lies(&o.look) != lay, o.pos);
         if !breath {
             self.other_data(id);
+        }
+        // The same place has another height for one who lies.
+        if moved && self.stage == Stage::Playing {
+            self.move_player(id, pos);
         }
     }
 
@@ -1654,14 +1670,14 @@ impl Conn {
         let flags = body_flags(&self.look, false, self.sneaking, self.air);
         let (id, air) = (self.id, self.air.clamp(i16::MIN as i32, MAX_AIR) as i16);
         let freezing = (self.look.frozen as f32 / 140.0).clamp(0.0, 1.0);
-        let crawling = self.look.stance.crawling() as i64;
+        let (crawling, asleep) = (self.look.stance.crawling() as i64, lies(&self.look) as i64);
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
             b.uvar(4);
             meta(b, META_FLAGS, META_T_I64);
             b.zz64(flags);
             meta(b, KEY_FLAGS_TWO, META_T_I64);
-            b.zz64(PLAYER_FLAGS_TWO | crawling << FLAG2_CRAWLING);
+            b.zz64(PLAYER_FLAGS_TWO | crawling << FLAG2_CRAWLING | asleep << FLAG2_SLEEPING);
             meta(b, KEY_AIR, META_T_I16);
             b.i16_le(air);
             meta(b, KEY_FREEZING_EFFECT_STRENGTH, META_T_F32);
@@ -2605,5 +2621,22 @@ mod body_tests {
         assert_eq!(idle.flags, raised.flags);
         let eating = other_body(&look, ACTING_USES, false, false);
         assert!(!blocks(&eating) && eating.flags != idle.flags);
+    }
+
+    /// One who sleeps carries the flag for it, and a place 0.2 above the mattress.
+    #[test]
+    fn a_sleeper_lies_low() {
+        let mut look = crate::game::effect::Look::default();
+        let asleep = |l: &crate::game::effect::Look| other_body(l, 0, false, false).flags2 & 1 << FLAG2_SLEEPING != 0;
+        assert!(!asleep(&look));
+        look.stance.pose = crate::game::stance::pose::SLEEPING;
+        assert!(asleep(&look));
+        assert_eq!(other_body(&look, 0, false, false).height, 0.2);
+        let height = |eye| {
+            let mut b = Vec::new();
+            super::super::put_player_move(&mut b, 1, Pos { y: 64.0, ..Default::default() }, eye);
+            f32::from_le_bytes(b[6..10].try_into().unwrap())
+        };
+        assert_eq!((height(super::super::EYE), height(super::super::EYE_ABED)), (65.62001, 64.2));
     }
 }

@@ -71,6 +71,8 @@ const SKIN_BYTES_PER_BATCH: usize = 512 * 1024;
 /// Eye height: Bedrock positions players by their eyes. Mojang's server adds 1.62001, not
 /// 1.62: with 1.62 a teleported player lands a hair inside the ground.
 const EYE: f64 = 1.62001;
+/// The same of a player who lies in a bed.
+const EYE_ABED: f64 = 0.2;
 
 /// How many ticks something that fell stays after its block has come (BDS 1.26.71).
 const SETTLES: u8 = 3;
@@ -2810,7 +2812,8 @@ impl Conn {
     }
 
     fn move_player(&mut self, id: i32, p: Pos) {
-        self.send(MOVE_ACTOR_ABSOLUTE, |b| put_player_move(b, id, p));
+        let abed = self.others.get(&id).is_some_and(|o| survival::lies(&o.look));
+        self.send(MOVE_ACTOR_ABSOLUTE, |b| put_player_move(b, id, p, if abed { EYE_ABED } else { EYE }));
     }
 
     /// The players who moved this tick. Their packets are made once for everybody, and
@@ -2831,7 +2834,8 @@ impl Conn {
             if !playing || !turned && self.seated.contains(&m.id) {
                 continue;
             }
-            if first_player {
+            // (The packets made for everybody are those of players on their feet.)
+            if first_player && !survival::lies(&o.look) {
                 picks.push(i as u32);
             } else {
                 self.move_player(m.id, m.pos);
@@ -2840,7 +2844,7 @@ impl Conn {
         let make = || {
             let mut all = Pieces::default();
             for m in moved {
-                all.push(|b| super::shared::put_packet(b, MOVE_ACTOR_ABSOLUTE, |b| put_player_move(b, m.id, m.pos)));
+                all.push(|b| super::shared::put_packet(b, MOVE_ACTOR_ABSOLUTE, |b| put_player_move(b, m.id, m.pos, EYE)));
             }
             all
         };
@@ -4135,11 +4139,11 @@ fn put_player_metadata(b: &mut Vec<u8>, name: &str, body: &survival::Body, effec
     b.zz64(effects);
 }
 
-/// MoveActorAbsolute for a player.
-fn put_player_move(b: &mut Vec<u8>, id: i32, p: Pos) {
+/// MoveActorAbsolute for a player whose eyes are `eye` above its feet.
+fn put_player_move(b: &mut Vec<u8>, id: i32, p: Pos, eye: f64) {
     b.uvar64(id as u64);
     b.u8(if p.on_ground { 1 } else { 0 });
-    b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
+    b.vec3(p.x as f32, (p.y + eye) as f32, p.z as f32);
     b.u8(angle_byte(p.pitch));
     b.u8(angle_byte(p.yaw));
     b.u8(angle_byte(p.yaw)); // head yaw
