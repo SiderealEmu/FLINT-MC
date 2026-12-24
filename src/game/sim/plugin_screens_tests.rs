@@ -305,6 +305,7 @@ fn what_a_grid_makes_is_what_plugins_say() {
     drain(&mut ra);
 
     // The same from a Bedrock client, which works the result out for itself.
+    s.players.get_mut(&b).unwrap().snap.edition = Edition::Bedrock;
     table(&mut s, b, pl::Workstation::CraftingTable);
     for (slot, name) in [(1, "diamond"), (4, "diamond"), (7, "stick")] {
         s.players.get_mut(&b).unwrap().menu.own[slot] = stack(name, 2);

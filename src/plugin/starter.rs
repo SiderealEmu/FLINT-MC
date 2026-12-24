@@ -13,6 +13,7 @@ const SDK_AREA: &str = include_str!("../../plugin-sdk/src/area.rs");
 const SDK_COMMAND: &str = include_str!("../../plugin-sdk/src/command.rs");
 const SDK_BUILDING: &str = include_str!("../../plugin-sdk/src/building.rs");
 const SDK_TCP: &str = include_str!("../../plugin-sdk/src/tcp.rs");
+const SDK_WORDS: &str = include_str!("../../plugin-sdk/src/words.rs");
 const SDK_LAND: &str = include_str!("../../plugin-sdk/src/land.rs");
 const GUIDE: &str = include_str!("../../plugin-sdk/README.md");
 const SDK_MIT: &str = include_str!("../../plugin-sdk/LICENSE-MIT");
@@ -46,6 +47,7 @@ fn sdk() -> Vec<(String, String)> {
         ("src/command.rs", text(SDK_COMMAND)),
         ("src/building.rs", text(SDK_BUILDING)),
         ("src/tcp.rs", text(SDK_TCP)),
+        ("src/words.rs", text(SDK_WORDS)),
         ("src/land.rs", text(SDK_LAND)),
         ("wit/flint.wit", text(API)),
         ("README.md", guide),

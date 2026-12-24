@@ -40,7 +40,7 @@ impl Power {
     fn about(self) -> (&'static str, &'static str, &'static [&'static str]) {
         match self {
             Power::Commands => ("commands", "type any command, as the console or as a player", &["run-command", "run-command-as"]),
-            Power::Operators => ("operators", "make operators", &["set-operator"]),
+            Power::Operators => ("operators", "make operators and change permissions", &["set-operator", "set-group", "remove-group", "set-member"]),
             Power::Bans => ("bans", "kick and ban players and change the allow list", &["kick", "add-ban", "lift-ban", "set-allowed"]),
             Power::Settings => ("settings", "change server settings and game rules", &["set-server-setting", "set-game-rule"]),
             Power::Worlds => ("worlds", "make worlds of its own", &["create-world"]),
@@ -203,7 +203,7 @@ impl Rules {
                 powers.iter().for_each(|p| text.push_str(&format!("{way} {id} {}\n", p.name())));
             }
         }
-        std::fs::write(folder.join(FILE), text)
+        crate::files::replace(&folder.join(FILE), text.as_bytes())
     }
 }
 
@@ -274,8 +274,8 @@ mod tests {
     fn the_owner_hears_of_what_a_newer_version_wants() {
         let (none, bans, both) = (Some(Powers::NONE), Some(named("bans")), Some(named("bans operators")));
         let told = |before, now| news(before, now).unwrap_or_default();
-        assert_eq!(told(None, both), "It may make operators; kick and ban players and change the allow list");
-        assert_eq!(told(Some(bans), both), "New: it may make operators");
+        assert_eq!(told(None, both), "It may make operators and change permissions; kick and ban players and change the allow list");
+        assert_eq!(told(Some(bans), both), "New: it may make operators and change permissions");
         assert_eq!([told(Some(both), bans), told(None, none), told(Some(None), both), told(Some(None), None)], [""; 4]);
         assert!(told(None, None).starts_with("Its file does not tell"));
     }

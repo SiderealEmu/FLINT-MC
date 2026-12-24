@@ -97,6 +97,35 @@ test('answers to events', async () => {
   await assert.rejects(run('export default { onjoin() {}, onJion() {} }'), /there is no event `onJion`/)
 })
 
+test('words that texts hold in braces', async () => {
+  const { plugin, take } = await run(`import { fillIn } from 'flint-plugin'
+    export default {
+      words: {
+        balance: { description: 'their coins', say: player => player && 30 },
+        richest: (player, detail) => detail === '1' ? '{player}' : undefined,
+        broken: () => { throw new Error('oh') },
+      },
+      onChat: (player, text) => ({ rewrite: fillIn(text, player) }),
+      onWord: (word, detail) => word === 'test.other' ? word + detail : null,
+    }`, { fillIn: text => text.replaceAll('{player}', 'Steve') })
+  const { events } = plugin
+  plugin.enable()
+  assert.deepEqual(take().filter(c => c[0] === 'registerWord'), [
+    ['registerWord', { name: 'test.balance', description: 'their coins' }],
+    ['registerWord', { name: 'test.richest', description: '' }],
+    ['registerWord', { name: 'test.broken', description: '' }],
+  ])
+  assert.deepEqual([events.onWord('test.balance', '', player), events.onWord('test.balance', '', undefined)], ['30', undefined])
+  assert.deepEqual([events.onWord('test.other', '1'), events.onWord('test.none', '')], ['test.other1', undefined])
+  const filled = text => events.onChat(player, text).val
+  assert.equal(filled('{player}: {test.balance}, {{test.balance}} {test.other} {'), 'Steve: 30, {30} {test.other} {')
+  assert.equal(filled('{test.richest:1} {test.richest:2|nobody} {test.richest}.'), '{player} nobody .', 'no words come out of words')
+  take()
+  assert.equal(filled('{test.broken|?}'), '?')
+  assert.match(take()[0][2], /^the word test.broken failed: Error: oh/)
+  await assert.rejects(run('export default { words: { a: {} } }'), /words.a has no `say`/)
+})
+
 test('jobs for other cores', async () => {
   const source = `import { job, sleep } from 'flint-plugin'
     const told = part => console.log('told', part)

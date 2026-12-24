@@ -304,6 +304,10 @@ pub struct Tuner {
     client_max: i32,
     /// Detail steps taken away by the live measurements (0..=3).
     pressure: u8,
+    /// The client only answers late, and is not slow to take in chunks. Its view stays as it is
+    /// for the first step then: one that gets shorter and longer again shows, as land that goes
+    /// and comes back.
+    only_late: bool,
     /// Smoothed round trip in milliseconds, and the lowest seen (drifting up slowly).
     rtt: Option<f32>,
     rtt_floor: f32,
@@ -328,7 +332,7 @@ pub struct Tuner {
 impl Tuner {
     pub fn new(limits: Limits, device: Device, local: bool) -> Self {
         let class = device.class();
-        Self { limits, device, class, local, requested: 0, client_max: 0, pressure: 0, rtt: None, rtt_floor: f32::INFINITY, trip: None, chunk_rate: None, speeds: Default::default(), filling: false, pace: 0, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
+        Self { limits, device, class, local, requested: 0, client_max: 0, pressure: 0, only_late: false, rtt: None, rtt_floor: f32::INFINITY, trip: None, chunk_rate: None, speeds: Default::default(), filling: false, pace: 0, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
     }
 
     /// The server's view distance is another one now.
@@ -399,7 +403,7 @@ impl Tuner {
     /// The view distance to use now.
     pub fn view(&self) -> i32 {
         let base = self.base_view();
-        if self.pressure == 0 || !self.limits.enabled {
+        if self.pressure == 0 || self.pressure == 1 && self.only_late || !self.limits.enabled {
             return base;
         }
         let scaled = (base * LEVELS[self.pressure as usize].3 + 50) / 100;
@@ -505,14 +509,17 @@ impl Tuner {
         self.rtt.is_some_and(|r| r > self.rtt_floor * 2.0 + 150.0 + expected)
     }
 
-    fn in_trouble(&self, waiting: bool) -> bool {
+    fn slow_chunks(&self, waiting: bool) -> bool {
         // Chunks: while some are waiting for it, the client should take in a new row of
         // its view in under a second (it needs one every 3 seconds running, every half
         // second flying). (Not when they are held back here.)
         let need = (2 * self.view().min(NEED_VIEW) + 1) as f32;
-        let slow_chunks = waiting && self.pace == 0 && self.chunk_rate.is_some_and(|r| r < need);
+        waiting && self.pace == 0 && self.chunk_rate.is_some_and(|r| r < need)
+    }
+
+    fn in_trouble(&self, waiting: bool) -> bool {
         // The chunks on their way alone take some time while there are more to come.
-        slow_chunks || self.lagging(if waiting { WINDOW_SECS * 2000.0 } else { 0.0 })
+        self.slow_chunks(waiting) || self.lagging(if waiting { WINDOW_SECS * 2000.0 } else { 0.0 })
     }
 
     /// Whether an [`EPOCH`] has passed since the last look: time to hand over fresh
@@ -549,6 +556,7 @@ impl Tuner {
         self.since_recovery = self.since_recovery.saturating_add(1);
         let from = self.pressure;
         if trouble {
+            self.only_late = !self.slow_chunks(waiting) && (self.pressure == 0 || self.only_late);
             self.good = 0;
             self.bad += 1;
             if self.bad >= BAD_EPOCHS && (self.pressure as usize) < LEVELS.len() - 1 {
@@ -972,7 +980,10 @@ mod tests {
         // Late without any chunks: something else is wrong.
         assert_eq!(epoch(&mut t, 400, false), None);
         assert_eq!(epoch(&mut t, 400, false), Some(Change { from: 0, to: 1 }));
-        assert_eq!(t.view(), 77);
+        assert_eq!(t.view(), 96, "the first step costs no view");
+        assert_eq!(epoch(&mut t, 400, false), None);
+        assert_eq!(epoch(&mut t, 400, false), Some(Change { from: 1, to: 2 }));
+        assert_eq!(t.view(), 58);
     }
 
     #[test]

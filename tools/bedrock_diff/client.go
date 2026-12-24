@@ -180,6 +180,9 @@ func Dial(ctx context.Context, server, url, name string, log *slog.Logger) (*Cli
 		ErrorLog:   log,
 		PacketFunc: c.onPacket,
 	}
+	if Wardrobe != nil {
+		Wardrobe(&d.ClientData, name)
+	}
 	dctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	conn, err := d.DialContextNetwork(dctx, minecraft.NetherNet{

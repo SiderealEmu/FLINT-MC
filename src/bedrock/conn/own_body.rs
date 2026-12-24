@@ -45,7 +45,7 @@ impl Conn {
         };
         if !known {
             self.own_body.skin = self.profile.clone();
-            self.own_body.plain = self.profile.as_ref().and_then(|p| super::super::skin::plain(&p.skin));
+            self.own_body.plain = self.profile.as_ref().and_then(|p| super::super::skin::plain(&p.skin.encoded()));
         }
         let armour = [&self.own_body.worn[0], &self.own_body.worn[1], &self.own_body.worn[2]];
         let told = Seen { shown: self.own_body.shown, plain: self.own_body.plain, armour }.expression();

@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.102.0;
+package flint:plugin@0.103.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -980,6 +980,43 @@ interface types {
         /// Who has it when the owner said nothing about it: players of at least this
         /// operator level (0: everyone; 4: only the top operators).
         default-level: u8,
+    }
+
+    /// A group of players, as the server's owner keeps them (`permissions.json`, `/perm`).
+    record player-group {
+        /// Lowercase letters, digits, `-` and `_`. Every player is in the group `default`.
+        name: string,
+        /// What its players may do: `gems.give`, `gems.*`, or `-gems.give` for what they may not.
+        permissions: list<string>,
+        /// The groups it takes over from what it does not say itself.
+        parents: list<string>,
+        /// What there is to say about its players, by name: `prefix`, `suffix`, or whatever plugins
+        /// go by. One line each, with `§` codes.
+        values: list<tuple<string, string>>,
+    }
+
+    /// What the owner said about one player, besides their groups.
+    record group-member {
+        uuid: string,
+        /// The name last seen.
+        name: string,
+        /// The groups the player is in, the most important one first (`default` goes without
+        /// saying).
+        groups: list<string>,
+        /// Their own permissions, which count before those of their groups.
+        permissions: list<string>,
+        /// And their own values, which do too.
+        values: list<tuple<string, string>>,
+    }
+
+    /// A word that texts can hold in braces, and that a plugin has something to say for
+    /// (`server.register-word`, `on-word`).
+    record word-spec {
+        /// The plugin's id, a dot, then dot-separated parts of lowercase letters, digits, `-` and
+        /// `_`: `bank.balance`. Who writes a text puts it in braces, `{bank.balance}`.
+        name: string,
+        /// What stands there then, for owners who look for words (`/plugins words`).
+        description: string,
     }
 
     /// An item of the plugin's own, which exists on this server only. Players of both
@@ -3368,6 +3405,10 @@ interface types {
         cancel,
         /// Send this text in place of what the player wrote.
         rewrite(string),
+        /// Everyone sees this line in place of `<name> message`, with `§` codes. `{message}` in it
+        /// stands for what the player wrote. It stays their chat message: other plugins are asked
+        /// about it, and a player who does not want to hear from them does not see it.
+        format(string),
     }
 
     /// How a job ended (`run-job`).
@@ -4032,7 +4073,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -5417,6 +5458,48 @@ interface server {
     /// groups and the group `default`, else the permission's default level. Any node can
     /// be asked about (another plugin's too); one nobody declared needs operator level 4.
     has-permission: func(player: s32, node: string) -> bool;
+    /// The groups of players there are, `default` among them.
+    groups: func() -> list<player-group>;
+    /// Make a group, or change it to this; one that says nothing is not kept. An error says what is
+    /// wrong with it.
+    set-group: func(group: player-group) -> result<_, string>;
+    /// Take a group away, and everyone out of it. False: there is no such group.
+    remove-group: func(name: string) -> result<bool, string>;
+    /// What the owner said about a player, who may be away: their groups, permissions and values.
+    /// Empty for someone nothing was said about.
+    get-member: func(uuid: string) -> group-member;
+    /// Change that to this. (Groups nobody has said anything about yet are fine.) An empty name
+    /// leaves the name as it is.
+    set-member: func(member: group-member) -> result<_, string>;
+    /// What is said about a player under a name such as `prefix`: about them, or else about the
+    /// first of their groups that has something to say (or of those it takes over from), `default`
+    /// last. None: nothing.
+    get-value: func(uuid: string, name: string) -> option<string>;
+    /// Say something about a player under a name; none: nothing any more, and their groups' value
+    /// counts again. An error says what is wrong with it: names are lowercase letters, digits, `-`,
+    /// `_` and dots, values one line of up to 1024 bytes.
+    set-value: func(uuid: string, name: string, value: option<string>) -> result<_, string>;
+
+    // ----- words that stand for something -----
+
+    /// Fill in the words a text holds in braces: `Hello {player}, you have {bank.balance}!`. Each
+    /// is the game's own (`{player.health}`, `{server.online}`: `words` has them all) or that of
+    /// any plugin that is running, so whoever writes the text does not have to know which plugin
+    /// does what. `player` is who the text is about, none: nobody in particular.
+    ///
+    /// `{name:more}` tells the word more, such as which list; `{name|otherwise}` says what to put
+    /// there when there is nothing to say, or nobody knows the word. A word nobody knows stays as it
+    /// is, and so do braces that are no word. A plugin whose id is not what the word begins with
+    /// has it, too, if it offers that: with `{economy.balance}` any plugin that `offers` an
+    /// `economy` is asked for its own word `balance`.
+    ///
+    /// This plugin's own words stay as they are, for it cannot be called while it is calling. The
+    /// SDKs' `fill_in` does those as well.
+    fill-in: func(text: string, player: option<s32>) -> string;
+    /// Have `on-word` asked for a word, from now on (again: replace its description). Up to 256.
+    register-word: func(spec: word-spec) -> result<_, string>;
+    /// The words that can be filled in just now, the game's own first.
+    known-words: func() -> list<word-spec>;
 
     // ----- time -----
 
@@ -6103,6 +6186,11 @@ interface events {
     /// Another plugin asks this one something with `ask` (`from` is that plugin's id), and waits
     /// for the answer. Nothing else happens in the game meanwhile, so be quick.
     on-ask: func(%from: string, question: string, details: string) -> reply;
+    /// What to put into a text for one of this plugin's words (`register-word`): `word` is its
+    /// name, `detail` what stood behind a colon (`{bank.richest:3}`; mostly empty), `about` the
+    /// player the text is about, if any. None: there is nothing to say. Some other plugin, or the
+    /// owner's `/plugins words`, waits for the answer, so be quick.
+    on-word: func(word: string, detail: string, about: option<player>) -> option<string>;
     /// A request this plugin sent with `http-send` is over (`request` is the number
     /// that call returned): here is the answer, or why there is none (the host could not
     /// be reached, it took too long, the answer was too big).

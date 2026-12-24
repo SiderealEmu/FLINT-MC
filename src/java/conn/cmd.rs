@@ -49,6 +49,19 @@ fn put_mask(b: &mut Vec<u8>, mask: &Mask) {
     }
 }
 
+/// A `ChatType` written out: the content alone, for a line that has everything in it. (What the
+/// narrator reads is as usual.)
+fn put_bare_kind(b: &mut Vec<u8>) {
+    let (sender, content) = (0, 2);
+    for (says, takes) in [("%s", &[content][..]), ("chat.type.text.narrate", &[sender, content])] {
+        b.str(says);
+        b.var(takes.len() as i32);
+        takes.iter().for_each(|&t| b.var(t));
+        // (Its style, a compound: none.)
+        b.bytes(&[10, 0]);
+    }
+}
+
 /// `ClientboundUpdateAdvancementsPacket.PositionedAdvancement`: the advancement (id,
 /// parent, display, requirements, telemetry) and its place in the tab.
 fn put_advancement(b: &mut Vec<u8>, tree: &crate::game::advancement::Tree, i: usize) {
@@ -194,7 +207,12 @@ impl Play {
         let Some(ty) = line.kind.java_id() else {
             return self.raw_system_chat(&line.text(), false);
         };
-        let ty = ty + 1; // a registry entry, not an inline chat type
+        // (A registry entry; 0 is a chat type written out, which no game before 1.21 reads. What is
+        // filtered out whole nobody sees either way.)
+        let ty = if line.format.is_none() || line.mask == Mask::Full { ty + 1 } else { 0 };
+        if ty == 0 && (!line.mask.is_pass() || self.c.protocol() < crate::java::older::V1_21) {
+            return self.raw_system_chat(&line.text(), false);
+        }
         match &line.player {
             // A client that was told chat is secure takes no unsigned player chat: what
             // Bedrock players say comes disguised, like the console's messages. So does what a
@@ -225,13 +243,17 @@ impl Play {
                             }
                         }
                     }
-                    let shown = line.unsigned_content();
+                    let whole = line.format.is_some().then(|| line.text());
+                    let shown = whole.as_ref().or_else(|| line.unsigned_content());
                     b.bool(shown.is_some());
                     if let Some(t) = shown {
                         put_text(b, t);
                     }
                     put_mask(b, &line.mask);
                     b.var(ty);
+                    if ty == 0 {
+                        put_bare_kind(b);
+                    }
                     put_text(b, &line.name);
                     b.bool(line.target.is_some());
                     if let Some(t) = &line.target {
@@ -244,6 +266,7 @@ impl Play {
                     }
                 }
             }
+            _ if ty == 0 => self.raw_system_chat(&line.text(), false),
             _ => self.c.send(cb::DISGUISED_CHAT, |b| {
                 put_text(b, &line.shown());
                 b.var(ty);

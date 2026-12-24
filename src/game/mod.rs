@@ -44,6 +44,7 @@ pub mod guard;
 pub mod ids;
 pub mod links;
 pub mod inventory;
+pub mod hashed;
 pub mod item;
 pub mod item_defaults;
 pub mod item_ways;
@@ -92,6 +93,7 @@ pub mod plugin_packs;
 pub use sim::plugin_skins::Skins as PluginSkins;
 pub use sim::{CmdSettings, JigsawRequest, SbRequest, Settings, TibRequest, bedrock_structure_actor, start_packs};
 
+use crate::bedrock::skin::SkinData;
 use crate::text::Text;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -136,7 +138,7 @@ pub struct PlayerSnapshot {
     /// The skin Bedrock viewers see, in the PlayerList wire format, when it is not the one
     /// in `bedrock`: a Java player's skin converted for them, or the skin a Bedrock player
     /// changed to while playing. None: `bedrock`'s, or the built-in one.
-    pub skin: Option<Arc<[u8]>>,
+    pub skin: Option<SkinData>,
     /// Held item, offhand, then armor feet..head (what others see the player wearing).
     pub equipment: Arc<[ItemStack; 6]>,
     /// What others see of the player's effects (invisible, glowing, particles).
@@ -215,8 +217,8 @@ pub struct Shoulder {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct BedrockProfile {
     pub xuid: String,
-    /// The skin, already encoded in the PlayerList wire format.
-    pub skin: Box<[u8]>,
+    /// The skin, ready to be put into anybody's player list.
+    pub skin: SkinData,
     /// BuildPlatform (DeviceOS), -1 when unknown.
     pub platform: i32,
     pub device_id: String,
@@ -1107,8 +1109,12 @@ pub enum Dig {
     WhenDue,
 }
 
+/// How far a client may say it went in one move: as far as with an elytra on Java. (The game puts
+/// back who claims more, and nobody asks for the land there.)
+pub const LONGEST_MOVE: f64 = 300.0;
+
 pub enum ToGame {
-    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>> },
+    Join { uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, saved: Option<crate::nbt::Compound>, resume: Option<Resume>, tx: EventTx, reply: oneshot::Sender<Result<JoinInfo, Text>> },
     /// Somebody logged in: may they come in (`canPlayerLogin`)? If so, whoever plays with
     /// their account is sent away first.
     Admit { uuid: Uuid, name: Arc<str>, ip: std::net::IpAddr, reply: oneshot::Sender<Option<Text>> },
@@ -1116,7 +1122,7 @@ pub enum ToGame {
     /// A player's skin for the other edition is ready, or the player changed skins:
     /// `bedrock` is what Bedrock viewers get (`PlayerSnapshot::skin`), `java` the profile
     /// properties Java viewers get.
-    SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
+    SetSkin { id: i32, bedrock: Option<SkinData>, java: Option<Arc<[crate::java::auth::Property]>> },
     /// `placed`: how many times the client's connection had been put somewhere by the game
     /// (`Event::places`) when it took this position. `turns`: which way it looks counts even
     /// if the place is out of date by now.
@@ -1201,6 +1207,8 @@ pub enum ToGame {
     DropHeld { id: i32, all: bool },
     /// Java container click on screen `window` (0 is the player's own inventory).
     Click { id: i32, window: u8, state_id: i32, slot: i16, button: u8, mode: u8 },
+    /// What the client thinks the click that comes next will come to.
+    Guess { id: i32, guess: Box<hashed::Guess> },
     /// The client closed its screen (whichever is open).
     CloseScreen { id: i32 },
     /// A screen button (stonecutter recipe, enchanting offer...).
@@ -1352,10 +1360,20 @@ impl ToGame {
         )
     }
 
+    /// The block whose data this asks for or changes, wherever the client says it is.
+    pub fn edits(&self) -> Option<[i32; 3]> {
+        match self {
+            ToGame::SetStructureBlock { pos, .. } | ToGame::ExportStructure { pos, .. } | ToGame::SetJigsawBlock { pos, .. } | ToGame::JigsawGenerate { pos, .. } | ToGame::SetTestBlock { pos, .. } | ToGame::TestInstanceAction { pos, .. } => Some(*pos),
+            ToGame::Act { act: blockfx::Act::SignText { pos, .. } | blockfx::Act::BedrockSign { pos, .. } | blockfx::Act::LecternPage { pos, .. }, .. } => Some(*pos),
+            ToGame::Ask { ask: ClientAsk::BlockData { pos, .. }, .. } => Some(*pos),
+            _ => None,
+        }
+    }
+
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::ClickTooSoon { id, .. } | ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Turn { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::FromMod { id, .. } | ToGame::Emote { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::PickSlot { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::ClickTooSoon { id, .. } | ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Turn { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::FromMod { id, .. } | ToGame::Emote { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::Guess { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::PickSlot { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
             ToGame::Clock { id, .. } | ToGame::Fenced { id, .. } | ToGame::Blind { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::Ask { id, .. } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
@@ -1414,6 +1432,8 @@ pub struct Control {
     /// The autosave waits a moment for the game to bring the world's copy of the containers up to
     /// date.
     pub about_to_save: std::sync::atomic::AtomicBool,
+    /// The game saved players and mobs just now, and it is the chunks' turn.
+    pub save_chunks: tokio::sync::Notify,
     /// The autosave found hardly any room on the disk: operators are to be told.
     pub low_disk: std::sync::atomic::AtomicBool,
     /// When the game task began the step it is running (`now_millis`), 0 while it waits for
@@ -1441,6 +1461,7 @@ impl Default for Control {
             stop: Default::default(),
             no_autosave: Default::default(),
             about_to_save: Default::default(),
+            save_chunks: Default::default(),
             low_disk: Default::default(),
             busy_since: Default::default(),
             tick_millis: Default::default(),
@@ -1622,7 +1643,7 @@ impl GameHandle {
     /// `skin`: the player's skin for Bedrock viewers when it is not `bedrock`'s (a Java
     /// player's, converted).
     #[allow(clippy::too_many_arguments)]
-    pub async fn join_as(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<Arc<[u8]>>, ip: Option<std::net::IpAddr>, resume: Option<Resume>, tx: EventTx) -> Result<JoinInfo, Text> {
+    pub async fn join_as(&self, uuid: Uuid, name: Arc<str>, edition: Edition, properties: Arc<[crate::java::auth::Property]>, bedrock: Option<Arc<BedrockProfile>>, skin: Option<SkinData>, ip: Option<std::net::IpAddr>, resume: Option<Resume>, tx: EventTx) -> Result<JoinInfo, Text> {
         // Read the save file off the game thread.
         let path = player::data_path(&self.world.dir, &uuid);
         let saved = tokio::task::spawn_blocking(move || player::read_file(&path)).await.ok().flatten();

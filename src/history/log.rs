@@ -227,6 +227,15 @@ impl Log {
         self.waiting >= WAITING || self.waiting > 0 && self.since.elapsed().as_secs() >= 1
     }
 
+    /// Write what waits, and have it on the disk soon.
+    pub fn firm_up(&mut self) -> Result<()> {
+        self.settle()?;
+        if let Some(file) = self.db.path() {
+            crate::files::firm_up(std::path::Path::new(&format!("{file}-wal")));
+        }
+        Ok(())
+    }
+
     /// Write what waits.
     pub fn settle(&mut self) -> Result<()> {
         if std::mem::take(&mut self.waiting) > 0 {

@@ -1,7 +1,7 @@
 {
 	"credit": "A pedestal for the gems example: half a block high, a foot, a column and a plate with a ruby set into it, and a small ruby on its front (the north side).",
 	"elements": [
-		{"from": [1, 0, 1], "to": [15, 2, 15], "faces": {
+		{"from": [0, 0, 0], "to": [16, 2, 16], "faces": {
 			"north": {"texture": "#stone"}, "east": {"texture": "#stone"}, "south": {"texture": "#stone"},
 			"west": {"texture": "#stone"}, "up": {"texture": "#stone"}, "down": {"texture": "#stone"}}},
 		{"from": [5, 2, 5], "to": [11, 6, 11], "faces": {

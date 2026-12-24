@@ -195,6 +195,8 @@ pub struct Player {
     /// Bad words are hidden from this player if the server has a chat filter (sim/textfilter.rs).
     pub text_filter: bool,
     pub xp_delay: u8,
+    /// What the client thinks the click that comes next will come to.
+    pub guess: Option<Box<crate::game::hashed::Guess>>,
     pub health_dirty: bool,
     pub xp_dirty: bool,
     /// The player's age at the last level-up sound, and that sound's volume until it is heard.
@@ -661,6 +663,7 @@ impl Player {
             text_filter: false,
             score: 0,
             xp_delay: 0,
+            guess: None,
             health_dirty: true,
             xp_dirty: true,
             level_up_age: 0,
@@ -1296,17 +1299,38 @@ pub fn data_path(world: &Path, uuid: &uuid::Uuid) -> PathBuf {
     world.join("players/data").join(format!("{}.dat", uuid.hyphenated()))
 }
 
+/// Whether there is a player's file, or the one before it.
+pub fn is_there(path: &Path) -> bool {
+    path.exists() || path.with_extension("dat_old").exists()
+}
+
+/// What was saved of a player.
 pub fn read_file(path: &Path) -> Option<Compound> {
-    let raw = std::fs::read(path).ok()?;
-    let mut out = Vec::new();
-    flate2::read::GzDecoder::new(&raw[..]).read_to_end(&mut out).ok()?;
-    match nbt::read_root(&out) {
-        Ok(c) => Some(c),
-        Err(e) => {
-            log::warn!("{}: unreadable player data ({e})", path.display());
-            None
-        }
+    let read = |path: &Path| -> std::io::Result<Compound> {
+        let raw = crate::files::read(path)?;
+        let mut out = Vec::new();
+        flate2::read::GzDecoder::new(&raw[..]).read_to_end(&mut out)?;
+        nbt::read_root(&out).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
+    };
+    let wrong = match read(path) {
+        Ok(c) => return Some(c),
+        Err(e) => e,
+    };
+    // The one before is all there is if the server was cut off while it saved (vanilla looks
+    // there as well).
+    let there = wrong.kind() != std::io::ErrorKind::NotFound;
+    let old = read(&path.with_extension("dat_old")).ok();
+    if there {
+        // (It is out of the way of the next save, which would put it in the place of the old one.)
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let name = path.file_stem().map_or_else(Default::default, |n| n.to_string_lossy().into_owned());
+        let aside = path.with_file_name(format!("{name}_corrupted_{now}.dat"));
+        let kept = std::fs::rename(path, &aside).map_or_else(|e| format!("and cannot be set aside ({e})"), |()| format!("and is kept as {}", aside.display()));
+        log::error!("{} cannot be read ({wrong}), {kept}{}", path.display(), if old.is_some() { "; the one before it is used" } else { "" });
+    } else if old.is_some() {
+        log::warn!("{} is missing; the one before it is used", path.display());
     }
+    old
 }
 
 /// Write a save file the way vanilla does: to a temporary file, keeping the previous one as
@@ -1320,13 +1344,7 @@ pub fn write_file(path: &Path, c: &Compound) -> std::io::Result<()> {
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gz.write_all(&raw)?;
     let bytes = gz.finish()?;
-    let tmp = path.with_extension("dat_tmp");
-    crate::backup::gate::pass();
-    std::fs::write(&tmp, &bytes)?;
-    if path.exists() {
-        let _ = std::fs::rename(path, path.with_extension("dat_old"));
-    }
-    std::fs::rename(&tmp, path)
+    crate::files::replace_keeping(path, bytes, &path.with_extension("dat_old"))
 }
 
 #[cfg(test)]
@@ -1357,6 +1375,34 @@ mod tests {
             dim: Default::default(),
         };
         Player::new(snap, super::super::post::post().0, 0)
+    }
+
+    /// A player whose file is missing or broken is who they were one save before, and the broken
+    /// file is kept.
+    #[test]
+    fn the_file_before_is_used() {
+        let dir = std::env::temp_dir().join(format!("flint-player-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("p.dat");
+        let of = |n: i32| Compound([("n".into(), Tag::Int(n))].into_iter().collect());
+        let n = |path: &Path| read_file(path).and_then(|c| c.get("n")?.as_i64());
+        assert!(!is_there(&path) && n(&path).is_none());
+        write_file(&path, &of(1)).unwrap();
+        write_file(&path, &of(2)).unwrap();
+        assert_eq!(n(&path), Some(2));
+        // Cut off between two renames.
+        std::fs::remove_file(&path).unwrap();
+        assert!(is_there(&path));
+        assert_eq!(n(&path), Some(1));
+        write_file(&path, &of(3)).unwrap();
+        // Half a file.
+        std::fs::write(&path, &std::fs::read(&path).unwrap()[..20]).unwrap();
+        assert_eq!(n(&path), Some(1));
+        write_file(&path, &of(4)).unwrap();
+        assert_eq!((n(&path), n(&dir.join("p.dat_old"))), (Some(4), Some(1)));
+        let aside = std::fs::read_dir(&dir).unwrap().flatten().filter(|f| f.file_name().to_string_lossy().contains("_corrupted_"));
+        assert_eq!(aside.map(|f| f.metadata().unwrap().len()).collect::<Vec<_>>(), [20]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// However the fields were ordered in the file, they are written as vanilla writes them.

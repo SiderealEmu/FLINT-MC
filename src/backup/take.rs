@@ -133,7 +133,7 @@ fn look(folder: &Path, at: &str, found: &mut Found, deep: u32) -> io::Result<()>
         } else if RegionStore::named(name).is_some() {
             found.dirs.insert(at.to_string());
         } else {
-            let passing = [".dat_old", ".dat_new", ".dat_tmp", ".json.tmp", ".mca.new", ".json.new", ".linking"];
+            let passing = [crate::files::PASSING, ".dat_old", ".dat_new", ".dat_tmp", ".json.tmp", ".mca.new", ".json.new", ".linking"];
             if name != "session.lock" && !passing.iter().any(|p| name.ends_with(p)) {
                 found.files.insert(path);
             }

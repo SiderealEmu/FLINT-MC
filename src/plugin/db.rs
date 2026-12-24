@@ -146,6 +146,14 @@ impl Database {
         Ok(Database { conn, until, budget, call_end: None, max_mb, warned: false })
     }
 
+    /// What was written so far is to be on the disk soon: the world is being saved, and a power
+    /// cut must not leave the one without the other.
+    pub fn firm_up(&self) {
+        if let Some(file) = self.conn.path() {
+            crate::files::firm_up(Path::new(&format!("{file}-wal")));
+        }
+    }
+
     /// The game does not wait for this one: let it wait for the others that write.
     pub fn wait_longer(&self) {
         let _ = self.conn.busy_timeout(Duration::from_secs(5));
