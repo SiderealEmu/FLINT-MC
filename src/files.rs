@@ -5,7 +5,8 @@
 //!
 //! Waiting for the disk takes many milliseconds on some, so the running game does not do it:
 //! `write` leaves the file to a thread, and `read` knows what still waits. `settle` waits until
-//! nothing does.
+//! nothing does. What takes long to put together or to pack (all scores, a data pack's storages)
+//! is made by that thread as well: `write_made`.
 
 use parking_lot::{Condvar, Mutex};
 use std::collections::{BTreeMap, BTreeSet};
@@ -34,14 +35,39 @@ fn blank(bytes: &[u8]) -> bool {
     bytes.first().is_none_or(|b| *b == 0)
 }
 
+/// What a file is to hold.
+#[derive(Clone)]
+enum What {
+    Bytes(Arc<Vec<u8>>),
+    /// Made when it is needed.
+    Made(Arc<dyn Fn() -> Vec<u8> + Send + Sync>),
+}
+
+impl What {
+    fn bytes(&self) -> Arc<Vec<u8>> {
+        match self {
+            What::Bytes(b) => b.clone(),
+            What::Made(make) => Arc::new(make()),
+        }
+    }
+
+    fn same(&self, other: &What) -> bool {
+        match (self, other) {
+            (What::Bytes(a), What::Bytes(b)) => Arc::ptr_eq(a, b),
+            (What::Made(a), What::Made(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Waiting {
     /// What is to be written, by the file's path.
-    files: BTreeMap<PathBuf, Arc<Vec<u8>>>,
+    files: BTreeMap<PathBuf, What>,
     /// The one that is taking the place of another right now.
-    under_way: Option<(PathBuf, Arc<Vec<u8>>)>,
+    under_way: Option<(PathBuf, What)>,
     /// What could not be written (the disk is full), for another try with the next one.
-    failed: BTreeMap<PathBuf, Arc<Vec<u8>>>,
+    failed: BTreeMap<PathBuf, What>,
     /// Whose trouble the log knows of.
     told: BTreeSet<PathBuf>,
     /// In their place already, but maybe not on the disk.
@@ -158,7 +184,7 @@ pub fn replace_keeping(path: &Path, bytes: Vec<u8>, old: &Path) -> io::Result<()
     let _one = WRITING.lock();
     // (Whoever reads it meanwhile gets the new one, also in the moment when there is none.)
     let bytes = Arc::new(bytes);
-    WAITING.lock().under_way = Some((path.to_path_buf(), bytes.clone()));
+    WAITING.lock().under_way = Some((path.to_path_buf(), What::Bytes(bytes.clone())));
     let done = now(path, &bytes, Some(old));
     WAITING.lock().under_way = None;
     done
@@ -193,13 +219,23 @@ fn start(w: &mut Waiting) -> bool {
 /// Put `bytes` in a file, soon: in a running server a thread does it, and tells of what goes
 /// wrong. Its folder has to be there.
 pub fn write(path: &Path, bytes: Vec<u8>) -> io::Result<()> {
+    write_what(path, What::Bytes(Arc::new(bytes)))
+}
+
+/// `write` what is still to be made, for example from a copy of what there is now: the thread
+/// does that, too.
+pub fn write_made(path: &Path, make: impl Fn() -> Vec<u8> + Send + Sync + 'static) -> io::Result<()> {
+    write_what(path, What::Made(Arc::new(make)))
+}
+
+fn write_what(path: &Path, what: What) -> io::Result<()> {
     if !LATER.load(Ordering::Acquire) {
-        return replace(path, &bytes);
+        return replace(path, &what.bytes());
     }
     let mut w = WAITING.lock();
     w.forget(path);
     w.try_again();
-    w.files.insert(path.to_path_buf(), Arc::new(bytes));
+    w.files.insert(path.to_path_buf(), what);
     if !start(&mut w) {
         drop(w);
         settle(true);
@@ -211,12 +247,13 @@ pub fn write(path: &Path, bytes: Vec<u8>) -> io::Result<()> {
 
 /// What is in a file, or will be.
 pub fn read(path: &Path) -> io::Result<Vec<u8>> {
-    {
+    let waits = {
         let w = WAITING.lock();
         let under_way = || w.under_way.as_ref().filter(|(p, _)| p == path).map(|(_, b)| b);
-        if let Some(b) = w.files.get(path).or_else(|| w.failed.get(path)).or_else(under_way) {
-            return Ok(b.to_vec());
-        }
+        w.files.get(path).or_else(|| w.failed.get(path)).or_else(under_way).cloned()
+    };
+    if let Some(what) = waits {
+        return Ok(Arc::unwrap_or_clone(what.bytes()));
     }
     match std::fs::read(path) {
         Ok(b) if blank(&b) => match std::fs::read(beside(path, BEFORE)) {
@@ -243,11 +280,12 @@ pub fn read_text(path: &Path) -> io::Result<String> {
 /// Write one of the files that wait. False: none does.
 fn next(sync: bool) -> bool {
     let _one = WRITING.lock();
-    let Some((path, bytes)) = WAITING.lock().files.first_key_value().map(|(p, b)| (p.clone(), b.clone())) else { return false };
+    let Some((path, what)) = WAITING.lock().files.first_key_value().map(|(p, b)| (p.clone(), b.clone())) else { return false };
+    let bytes = what.bytes();
     let done = put(&path, &bytes, sync);
     let mut w = WAITING.lock();
     // (Unless there is a newer one by now. `read` found it here until it was in its place.)
-    let last = w.files.get(&path).is_some_and(|b| Arc::ptr_eq(b, &bytes));
+    let last = w.files.get(&path).is_some_and(|b| b.same(&what));
     if last {
         w.files.remove(&path);
     }
@@ -267,7 +305,7 @@ fn next(sync: bool) -> bool {
                 log::error!("could not save {}: {e} (Flint keeps trying)", path.display());
             }
             if last {
-                w.failed.insert(path, bytes);
+                w.failed.insert(path, What::Bytes(bytes));
             }
         }
     }
@@ -324,8 +362,11 @@ mod tests {
         replace(&file, b"two").unwrap();
         assert_eq!(read_text(&file).unwrap(), "two");
         // What waits is read as if it were there, and comes to its place.
-        WAITING.lock().files.insert(file.clone(), Arc::new(b"three".to_vec()));
-        assert_eq!((read(&file).unwrap(), std::fs::read(&file).unwrap()), (b"three".to_vec(), b"two".to_vec()));
+        for what in [What::Bytes(Arc::new(b"tree".to_vec())), What::Made(Arc::new(|| b"three".to_vec()))] {
+            let bytes = what.bytes().to_vec();
+            WAITING.lock().files.insert(file.clone(), what);
+            assert_eq!((read(&file).unwrap(), std::fs::read(&file).unwrap()), (bytes, b"two".to_vec()));
+        }
         settle(false);
         settle(true);
         assert_eq!(std::fs::read(&file).unwrap(), b"three");

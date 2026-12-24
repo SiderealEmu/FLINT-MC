@@ -162,6 +162,8 @@ mod plugin_name_tests;
 #[cfg(test)]
 mod plugin_command_tests;
 #[cfg(test)]
+mod plugin_config_tests;
+#[cfg(test)]
 mod plugin_news_tests;
 #[cfg(test)]
 mod plugin_word_tests;
@@ -301,6 +303,10 @@ mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
 mod plugin_care;
+mod plugin_config;
+mod plugin_menu;
+#[cfg(test)]
+mod plugin_menu_tests;
 mod plugin_commands;
 mod plugin_duties;
 pub mod plugin_fights;
@@ -1325,12 +1331,26 @@ impl Sim {
         }
     }
 
+    /// The same for the players of one edition only, where that is asked for.
+    fn broadcast_only(&self, only: Option<Edition>, ev: Event) {
+        let Some(edition) = only else { return self.broadcast(ev) };
+        let ev = Arc::new(ev);
+        // (A recording holds what Java players hear.)
+        if edition == Edition::Java {
+            self.players.overhear(&ev);
+        }
+        for p in self.players.values().filter(|p| p.snap.edition == edition && in_earshot(p, &ev) && self.notices(p, &ev)) {
+            let _ = p.tx.send(ev.clone());
+        }
+    }
+
     /// A live update starts (`ToGame::Freeze`): take everyone out as if they had left, but
     /// quietly, and save everything.
     fn freeze(&mut self) -> super::Frozen {
         // (Players wait: the next process finds the files as this one left them, on the disk or not.)
         let _hurry = crate::files::hurry();
         self.shows_end();
+        self.each_level(|s| s.arrivals_told());
         self.recordings_end();
         let of = |p: &Player| {
             let Pos { x, y, z, yaw, pitch, .. } = p.snap.pos;
@@ -3340,9 +3360,7 @@ impl Sim {
             self.save_maps();
         }
         if self.tick % SAVE_INTERVAL == 0 {
-            for p in self.players.all() {
-                self.save_player(p, false);
-            }
+            self.save_players_soon();
             self.save_cmd();
             self.rules.save();
             self.sequences.save(&self.world.dir);
@@ -3393,6 +3411,7 @@ impl Sim {
         } else {
             // Chunks still load while the game is frozen, and new ones settle at once.
             self.post_process_chunks();
+            self.arrivals_told();
             self.send_block_changes();
         }
         // (As they came into the level, like all entities.)
@@ -3422,7 +3441,7 @@ impl Sim {
         self.refresh_tickers();
         if runs {
             self.changes_by(Some(crate::plugin::BlockCause::Piston));
-            self.tick_pistons();
+            self.pistons_turn();
             self.tick_box_lids();
             self.changes_by(Some(crate::plugin::BlockCause::BlockTick));
             self.tick_machines();

@@ -2605,6 +2605,7 @@ impl Sim {
         for ev in std::mem::take(&mut self.mobs.at_sight) {
             self.broadcast(ev);
         }
+        self.cameras_at_sight();
         let list = &self.mobs.list;
         self.mobs.moving.retain(|id, _| list.contains_key(id));
         self.mobs.bodies.retain(|id, _| list.contains_key(id));

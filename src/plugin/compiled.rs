@@ -58,13 +58,17 @@ impl Hasher for Sum {
     }
 }
 
-/// What the code of a plugin file is made from: the file, the plugin API it is made to fit, and all
-/// that wasmtime says matters (its version and settings, and what this processor can do).
+/// What changes a plugin file before it becomes code.
+const CHANGED_BY: [&str; 3] = [include_str!("older.rs"), include_str!("older/shim.rs"), include_str!("java.rs")];
+
+/// What the code of a plugin file is made from: the file, the plugin API it is made to fit, what Flint does to
+/// make it fit, and all that wasmtime says matters (its version and settings, and what this processor can do).
 fn made_from(engine: &Engine, wasm: &[u8]) -> String {
     let mut sum = Sum(Sha256::new());
     engine.precompile_compatibility_hash().hash(&mut sum);
     // (One for an older version of the plugin API is wrapped up for this one: see `older`.)
     sum.0.update(API);
+    CHANGED_BY.iter().for_each(|t| sum.0.update(t));
     sum.0.update(wasm);
     short(sum.0)
 }
@@ -94,6 +98,7 @@ pub fn component(engine: &Engine, file: &Path, folder: &Path) -> Result<Componen
     if let Some(c) = kept() {
         return Ok(c);
     }
+    let wasm = super::java::component(wasm)?;
     let wasm = match older::carry(&wasm, API)? {
         Carried::AsItIs => wasm,
         Carried::From(_, wrapped) => wrapped,

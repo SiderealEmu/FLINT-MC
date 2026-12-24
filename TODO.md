@@ -166,7 +166,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule, boats,
   shulkers, happy ghasts and the world border in their way
 - [x] Entities around pistons as in vanilla: blocks are solid on their way, what they push
-  meets cobwebs, fire, water and the like at once, and honey takes along what stands on it
+  meets cobwebs, fire, water and the like at once, and honey takes along what stands on it.
+  Java players too: one whose game is too slow to follow is put where the piston has them
 - [x] Blocks on the way of mobs, items and shots in vanilla's exact order, however fast they
   are: through fire and then powder snow, over plates and tripwires, bubble columns, cauldrons
 - [x] The same for players, however fast they run or fall, and vanilla's checks of where Java
@@ -592,10 +593,14 @@ side ([guide](plugin-sdk/README.md)).
   with, and Flint orders them; one that does not fit stays off with the reason; clashes of
   commands and recipes are found; `/plugins check`, `on`, `off`, `stopped`; the world keeps
   the blocks of a plugin that is missing. Tested with scripted clients.
+- [x] Safe spawns by themselves where plugins shape the land: nobody appears on top of a huge tree or a
+  pillar of rock, also in worlds that were there before
 - [x] `/plugins times`: how much of each tick every plugin takes and what for, and a line in
   the log when one of them slows the game down
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
+- [x] Looking after plugins with buttons, for operators on phones and consoles: `/plugins menu` on both
+  editions. Tested with scripted clients.
 - [x] Plugins' commands with parts (numbers, players, places, items, lists of names of their own): shown,
   completed and checked on both editions, and used like the game's own in functions, command blocks
   and behind `/execute` (API 0.87); `/plugins`, `/perm` and plugins' items and blocks in the game's
@@ -634,6 +639,9 @@ side ([guide](plugin-sdk/README.md)).
   editing any entity; status effects
 - [x] World: time, weather, game rules, biomes, sounds, particles, lightning, explosions
 - [x] Saved data per plugin, messages between plugins
+- [x] Settings of plugins: a plugin names what the owner can set, and Flint writes the file, checks it and
+  shows operators forms for it in the game, on both editions: `/plugins settings` (API 0.107). Tested with
+  scripted clients.
 - [x] Custom items a plugin defines once for both editions: real items with a pack sent
   over the game connection on Bedrock, a resource pack served from the game port on Java.
   Tested with scripted clients; the official games still to be tried.
@@ -888,7 +896,9 @@ side ([guide](plugin-sdk/README.md)).
   Java with the companion mod; other Java players see the nearest movement of the game's).
 - [x] Players see their own body when they look down, where a plugin wants it: Bedrock through the
   server's pack, Java with the companion mod. Seen in the real Java game; Bedrock's side is worked
-  out from Mojang's files and tested by numbers, but nobody has seen it on a device yet.
+  out from Mojang's files and tested by numbers. On a device the body has the right look, but the pack's
+  file of the player gave a wrong skin from outside, most likely by the game's MCPE-74493: the line
+  against it (`LOOKS_FOR`) has not been seen on a device yet.
 - [x] Trade screens with a plugin's own offers, and what villagers and wandering traders sell, for
   plugins. Tested with scripted clients of both editions.
 - [x] Templates, trees and whole structures put down by plugins: saved, shown to one player,
@@ -928,6 +938,8 @@ side ([guide](plugin-sdk/README.md)).
   Bedrock. The example plugins' tests run with Flint's own.
 - [x] Plugins in Python: an SDK with a build tool, commands made of functions, types for editors, `async`/`await`,
   an example and a guide ([page](plugin-sdk/python/README.md)). Tested with scripted clients of both editions.
+- [x] Plugins in Java and Kotlin: an SDK for Gradle with the whole API as classes, `flint --new-plugin <folder> java`,
+  examples and a guide ([page](plugin-sdk/java/README.md)). Small files, compiled like Rust's.
 - [ ] SDKs and tested examples for more languages (C#, Go)
 
 ## Performance
