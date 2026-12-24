@@ -494,9 +494,10 @@ impl Player {
         (drops, closed)
     }
 
-    /// The next container id (1..=99, like vanilla's 1..=100 but valid for Bedrock too).
+    /// The next container id (vanilla's 1..=100; Bedrock's end at 99).
     pub fn next_window(&mut self) -> u8 {
-        self.window = self.window % 99 + 1;
+        let most = if self.snap.edition == Edition::Java { 100 } else { 99 };
+        self.window = self.window % most + 1;
         self.window
     }
 
@@ -772,6 +773,11 @@ impl Player {
         self.swinging = None;
         (self.fall_flying, self.fall_fly_ticks) = (false, 0);
         (self.impulse_grace, self.boarding_cooldown, self.portal.cooldown) = (0, 0, 0);
+        // Its screens are counted anew.
+        if java {
+            self.window = 0;
+            self.inv.count_anew();
+        }
     }
 
     /// Tell the client whether and how it may fly.

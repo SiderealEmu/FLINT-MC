@@ -203,6 +203,11 @@ impl Inventory {
         self.state_id
     }
 
+    /// A new body's inventory: nothing was told of it yet.
+    pub fn count_anew(&mut self) {
+        (self.state_id, self.counted, self.own_state) = (0, 0, 0);
+    }
+
     /// The same, one further: the client is about to be told of slots.
     pub fn next_state(&mut self, window: u8) -> i32 {
         self.state_id = (self.state(window) + 1) & 0x7fff;
