@@ -625,6 +625,7 @@ impl Sim {
     pub(super) fn tell_flights(&mut self, flights: Flights) {
         if !flights.0.is_empty() {
             let ev = Arc::new(Event::MobUpdates(flights.0.into()));
+            self.players.overhear(&ev);
             for p in self.players.values().filter(|p| matches!(p.snap.edition, Edition::Bedrock)) {
                 let _ = p.tx.send(ev.clone());
             }

@@ -124,7 +124,9 @@ fn look(folder: &Path, at: &str, found: &mut Found, deep: u32) -> io::Result<()>
         let Ok(kind) = std::fs::metadata(f.path()) else { continue };
         let path = if at.is_empty() { name.to_string() } else { format!("{at}/{name}") };
         if kind.is_dir() {
-            let ours = name.starts_with(crate::world::made::GONE) || (at.is_empty() && name == STAGE);
+            // (Nor the worlds that recordings are played in.)
+            let show = path.strip_prefix("dimensions/").is_some_and(|p| p.replacen('/', ":", 1).starts_with(crate::replay::play::WORLDS));
+            let ours = name.starts_with(crate::world::made::GONE) || (at.is_empty() && name == STAGE) || show;
             if !ours && deep < 32 {
                 look(&f.path(), &path, found, deep + 1)?;
             }
