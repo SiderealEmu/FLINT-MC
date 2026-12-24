@@ -246,6 +246,8 @@ fn main() {
         log::error!("cannot open world \"{}\": {e}", cfg.world);
         std::process::exit(1);
     }
+    // (They help with reading the packs.)
+    game::crew::set_threads(if cfg.multi_core_ticking { cfg.tick_threads } else { 1 });
     let initial = (!world_dir.join("level.dat").exists()).then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs)));
     let broken_packs = |e: String| -> ! {
         log::error!("{e}");
@@ -304,7 +306,6 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         far: cfg.far_terrain.options(),
         generator_settings: Some(generator_settings),
     };
-    game::crew::set_threads(if cfg.multi_core_ticking { cfg.tick_threads } else { 1 });
     let prepared = world::World::prepare(std::path::Path::new(&cfg.world), &gen_opts);
     // Otherwise nobody waits for the last bits but the first player: what takes a moment is
     // made on threads of its own while the rest starts.
