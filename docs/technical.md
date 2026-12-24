@@ -2,7 +2,7 @@
 
 This page has the details behind the [README](../README.md): how Flint was measured, why it
 is cheap to run, everything that works so far, every configuration option, how it was
-tested, and how the repository is laid out. What is still missing is on the
+tested, and how the repository is laid out. What is left to do is on the
 [to-do list](../TODO.md).
 
 | | Version | Protocol |
@@ -30,8 +30,8 @@ machine. All results, the settings and the past weeks are on the [benchmark page
 Measured on December 24, 2026.
 <!-- benchmark:end -->
 
-**This is not a like-for-like comparison of features.** Vanilla and Paper simulate the whole
-game, and Flint still leaves out some of it (see the [to-do list](../TODO.md)). The benchmark
+**The servers are not exactly alike.** No feature of vanilla is known to be missing from Flint, but
+small differences remain (see the [to-do list](../TODO.md)). The benchmark
 runs in offline mode; with online mode on, every Java server also spends CPU time encrypting
 what it sends.
 
@@ -324,6 +324,14 @@ what it sends.
   per-block biomes, light and block entities) and saves changes back in the same format,
   every 5 minutes and on shutdown. It holds vanilla's `session.lock`, so two servers never
   write one world.
+- Backups of the running world: `/backup now` takes one while everybody plays on, and
+  `/backup restore` goes back to one with nobody disconnected ([Backups](backups.md)).
+- A history of who changed what, off by default: `/rollback` takes back what one player did, or what
+  was done in one area, and leaves the rest alone ([History and rollbacks](rollbacks.md)).
+- Replays and spectating: `/replay` records the game and plays it back inside the game, and
+  `/watch` looks through a player's eyes live, for both editions ([Replays](replays.md)).
+- Live updates: `upgrade` hands the running server to a new version while Java and Bedrock players
+  stay connected ([Live updates](live-updates.md)).
 - A world outlives a crash, a power cut and a full disk: whatever happens while Flint saves, each
   file has what it had before or what it was to have, never half of either. Small files are made
   beside the old ones and take their places once they are on the disk (`src/files.rs`; a thread
@@ -467,7 +475,7 @@ what it sends.
   where the server got, or is inside something it was not in before, is put back. The rules
   `player_movement_check` and `elytra_movement_check` turn the first of these off. Test
   clients have to walk: a jump of 20 blocks is refused on Flint now as on vanilla. Bedrock
-  clients are only held to the world border so far.
+  clients are held to the world border, and the [anti-cheat](anti-cheat.md) watches how they move.
 - Lighting: sky light and block light, updated incrementally as blocks change,
   including across chunk borders. Light stops at a face a block covers whole, as in vanilla:
   under a snow layer, a slab, stairs, a dirt path or farmland the sky light is cut, and two
@@ -506,8 +514,8 @@ what it sends.
   honoured, contents spill when the block breaks (shulker boxes keep theirs), and everything
   is saved in vanilla's block entity format. Loot chests get vanilla's item functions:
   random enchantments (single or by levels), potions, names, stew effects, goat horn
-  instruments and ominous bottle strength. Explorer maps wait for structures; until then,
-  as in vanilla when nothing is found, they are left out.
+  instruments and ominous bottle strength, and explorer and treasure maps that lead to the
+  structure they name (`sim/explore.rs`).
 - Furnaces, blast furnaces, smokers and brewing stands (both editions): fuel and cooking
   times come from vanilla's data-driven values (smokers and blast furnaces cook twice as fast
   and burn fuel twice as fast), progress bars, the lit block, experience and recipe unlocks
@@ -561,8 +569,7 @@ what it sends.
   banner markers added by using a map on a banner. The cartography table copies, locks and
   zooms out maps, and so do the crafting recipes (paper around a map, empty maps to copy).
   Maps are saved in vanilla's format and its map id counter. Bedrock players get the
-  same maps as pixels. Item frames showing maps come with entities, explorer maps with
-  structures.
+  same maps as pixels. Maps hang in item frames, and explorer maps show where their structure is.
 - Signs and hanging signs (both editions): placing one opens its editor, each side keeps its
   own four lines, formatting codes typed into them are dropped, dyes colour the text, glow
   ink sacs light it and ink sacs put it out, honeycomb seals the sign, and one player edits
@@ -806,10 +813,8 @@ what it sends.
   `minecraft.mined:minecraft.stone`) follow the counters. Other code reads a counter
   with `Sim::stat_value` (phantoms need the time since the last rest) and adds to one
   with `Sim::award_stat`, or `Player::stat_later` where only the player is at hand.
-  Not counted yet, because the features themselves are still to come: cauldron use (and
-  the cleaning of armour, banners and shulker boxes in one), villagers and raids. A few
-  "item used" counts are open too: spyglasses, armour put on with a
-  right-click and a raised shield.
+  `tools/parity/stats_diff.py` plays the same random session on vanilla and Flint and compares
+  what both counted.
 - Goat horns, lodestone compasses, the debug stick, the knowledge book and adventure
   mode's `can_break` / `can_place_on` (`sim/special_items.rs`). Bedrock asks the server
   where a lodestone compass points: its item carries a tracking handle (a hash of the
@@ -823,8 +828,7 @@ what it sends.
   and magma blocks. Water and lava placed by world generation start flowing when their
   chunk first ticks. Buckets pick up and pour water, lava and powder snow for players
   (with a server-side line of sight check, as vanilla does) and dispensers, putting out
-  campfires and candles. Mobs swimming, being pushed by currents and burning in lava, and
-  crops, fire spread and random ticks are next.
+  campfires and candles.
 - Boats, chest boats and rafts (both editions), ported from vanilla 26.4.1: they float,
   sink under still water, slide on land by the blocks under the hull (far on ice), ride
   streams, waterfalls and bubble columns (which shake them and throw riders out), and pull
@@ -1133,7 +1137,7 @@ what it sends.
   `.wasm` file into `plugins/` and it works for Java and Bedrock players alike, with nothing
   installed on their side: plugin commands appear in both editions' command lists, and
   messages, titles, items, mobs, blocks, sounds and particles reach each edition as its own
-  packets. Plugins handle more than 30 kinds of events, most of them cancellable: logins, chat,
+  packets. Plugins handle more than a hundred kinds of events, many of them cancellable: logins, chat,
   commands with tab completion, what players do (blocks, items, movement, sneaking, game
   modes, dimensions), mobs spawning, being hurt and dying, explosions, and blocks changing
   by themselves (growth, fire, fluids, redstone), which goes through one check at the
@@ -1410,7 +1414,8 @@ what it sends.
   client glide there. A bone that stands still costs nothing, nor does a mob no Java player
   sees.
   An event no plugin handles costs one bit test. Each runs sandboxed: memory cap, time limit per
-  event, no sockets, no files outside its folder and its database. A plugin that crashes is
+  event, no network but what the owner allows it in `[plugins.network]`, no files outside its folder
+  and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
   A clock runs during each call (`src/plugin/times.rs`): `/plugins times` adds up the last
   1,200 ticks, and a plugin that waits for another one's answer is not charged for it.
@@ -1467,7 +1472,7 @@ what it sends.
 
 ## Not done yet
 
-The [to-do list](../TODO.md) has everything that is still missing, by area, with what is
+The [to-do list](../TODO.md) has everything that is left to do, by area, with what is
 being worked on now.
 
 ## Running and configuration
@@ -1549,6 +1554,10 @@ everybody could join. `/whitelist on` and `off`, `/setidletimeout`, `/difficulty
 `/defaultgamemode` (these two when somebody types them, not when a function does) change their
 line in the file, and leave the rest as it is.
 
+These are Flint's own settings and the most used of vanilla's. The other ones of vanilla's
+`server.properties` (`spawn_protection`, `resource_pack`, `hardcore`, `enable_query` and so on) are
+in the file under the same names with `_`, with comments that explain them.
+
 ```toml
 motd = "A Flint server"
 max_players = 100
@@ -1580,6 +1589,7 @@ enabled = true
 bind = "0.0.0.0:25565"
 compression_threshold = 256   # -1 disables compression (good on a LAN)
 lan_visibility = true         # announce the server to LAN games lists (multicast, UDP 4445)
+oldest_version = "1.20"       # the oldest Java version that may join, see docs/older-java.md
 
 [bedrock]
 enabled = true
@@ -1636,8 +1646,12 @@ job_threads = 0           # plugins' jobs that run at once beside the game (0: h
 job_seconds = 60          # longest one of them may take
 require_pack = false      # true: players must accept the pack built from plugin items and blocks
 java_pack_url = ""        # where Java clients fetch that pack; empty = this server's Java port
+database_max_mb = 256     # how big each plugin's own SQL database may grow
 watch = false             # true: load the plugins again when a file in the folder changes (for whoever writes one)
 downloads = "console"     # who installs plugins from the network (/plugins get): console | operators | nobody
+
+[plugins.network]         # which hosts a plugin may reach, by plugin id (none by default)
+# webhooks = ["discord.com", "api.example.org:8443"]
 
 [plugins.web]             # where a plugin may show its web site, by plugin id (nowhere by default)
 # maps = "0.0.0.0:8123"
@@ -1658,7 +1672,7 @@ view_distance = 96        # the most a player sees, surface chunks included (rep
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
 
-[log]                     # logs/latest.log and the older logs beside it, see "Logs" below
+[log]                     # logs/latest.log and the older logs beside it, see "Logs" above
 enabled = true
 max_mb = 100              # the most room all logs together take; the oldest go first
 
@@ -1964,10 +1978,10 @@ identity, so a login naming a player who is already on the console is taken as a
   completed an encrypted Bedrock login and spawn. Unit tests cover the Java key derivation
   against the known answers Velocity and Gate test their ports with, AES-CFB8 against
   OpenSSL, the Bedrock key exchange, and token signatures (valid, wrong audience, unknown
-  key, forged client data). `flint-bench` still speaks the RSA login from before 26.4, so
-  its online mode no longer works against Flint. The real Mojang and Xbox Live
-  services could not be reached from the test machine, so a login with real accounts is
-  still to be confirmed.
+  key, forged client data). `flint-bench` logs in to online mode servers with 26.4's key exchange,
+  too. The test machine cannot reach the real Mojang and Xbox Live services. A real Xbox has
+  joined Flint in online mode with Microsoft accounts; a login with a real Java account is still
+  to be written down here.
 - **Signed chat.** [`tools/signed_chat_bot.py`](../tools/signed_chat_bot.py) plays three
   accounts against [`tools/fake_services.py`](../tools/fake_services.py), a local stand-in for
   Mojang's session and key services that a vanilla server can be pointed at too. They send
@@ -2003,7 +2017,7 @@ identity, so a login naming a player who is already on the console is taken as a
   other packet. Mojang's Bedrock Dedicated Server 1.26.71 served as the reference for the
   signaling, SDP answers and LAN packets. The RakNet survival checks still pass. Unit tests
   cover the identity assertions (Flint's verifies the way a client checks it) and the LAN
-  packet encryption. Not yet tried with the official game.
+  packet encryption. An iPhone and an Xbox have joined with the official game since.
 - **Survival, Java.** [`tools/survival_bot.py`](../tools/survival_bot.py) runs two Java
   players through mining, pickup, placing, dropping, fall damage, PvP, void death and
   respawn (11 checks), and records every packet. Vanilla's codecs, loaded with the full
@@ -2338,6 +2352,8 @@ identity, so a login naming a player who is already on the console is taken as a
   donkeys, and carts and boats with chests).
   [`brew_fuzz.py`](../tools/parity/brew_fuzz.py) puts effects on players and mobs in every way there is:
   commands, potions, arrows, clouds, food, milk, totems.
+  [`herd_fuzz.py`](../tools/parity/herd_fuzz.py) lets two players feed, tame, dye, saddle, leash, ride and hit
+  mobs that have anything written into them (`KIND=wolf,cat` picks kinds).
   [`guess_fuzz.py`](../tools/parity/guess_fuzz.py) clicks in screens as the real game does, which
   tells the server what it thinks each click has changed.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
@@ -2950,7 +2966,9 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Real game clients.** The official Java game (26.4.1) and Bedrock on an iPhone (1.26.71)
   have joined and played. Java showed no problems. The first Bedrock sessions found packet
   ids, player physics flags and block shapes the earlier bots had let through, which is why
-  `bedrock_diff` exists: run against that build it reports each of them.
+  `bedrock_diff` exists: run against that build it reports each of them. An Xbox (1.26.71) has
+  joined from the LAN list since, in split screen too. The real Java games from 1.20 on have been
+  played with mouse and keys by a script (`tools/java_client`).
 
 ## Repository layout
 
@@ -2968,9 +2986,14 @@ src/
   bedrock/           RakNet, NetherNet (WebRTC, signaling, LAN discovery), login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
+  replay/            recording the game and playing it back (docs/replays.md)
   backup/            backups of the running world, and going back to one (docs/backups.md)
   history/           who changed what, and taking it back (docs/rollbacks.md)
   upgrade/           live updates: handing a running server to a new process (docs/live-updates.md)
+  management/        vanilla's management server (JSON-RPC over WebSocket)
+  playtest/          tests of plugins without a game (flint --test-plugin)
+  skin/, looks/      skins across editions, and each edition's look for the other's players
+  machine/           measuring the machine at the first start
 vendor/sctp-proto/   the SCTP library with Flint's own sender (see its FLINT.md)
 plugin-sdk/          plugin format (wit/flint.wit), Rust SDK and example plugins
 assets/              generated binary data embedded in the executable
@@ -2997,6 +3020,7 @@ tools/
   tune_bot.py        scripted Java players for the device-aware tuning checks
   far_bot.py         scripted Java player for the far terrain checks
   anticheat_bot.py   scripted cheats, and honest players on bad lines, against the anti-cheat
+  crash/             kills the server at random moments, fills its disk, cuts its power
   fly_bot.py         fast flight at large render distances, with slow frames
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)

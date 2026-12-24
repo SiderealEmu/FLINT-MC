@@ -73,7 +73,7 @@ impl Run for MidJump {
         if m.on_ground {
             m.vel[0] *= 0.1_f32 as f64;
             m.vel[2] *= 0.1_f32 as f64;
-            combat::mob_sound(m, cx, self.land.0, self.land.1, 2.0, 1.0);
+            combat::sound_along(m, cx, self.land.0, self.land.1, 2.0, 1.0);
         }
         m.set_pose(pose::STANDING);
         m.ai.mind.erase(Mem::LongJumpMidJump);
@@ -236,7 +236,7 @@ impl Run for LongJump {
         m.vel = jump.map(|v| v * ((len + boost) / len));
         m.ai.mind.set(Mem::LongJumpMidJump, Val::Bool(true));
         let (java, bedrock) = (self.how.sound)(m);
-        combat::mob_sound(m, cx, java, bedrock, 1.0, 1.0);
+        combat::sound_along(m, cx, java, bedrock, 1.0, 1.0);
     }
 }
 
