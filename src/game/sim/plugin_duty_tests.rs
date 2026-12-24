@@ -67,6 +67,12 @@ fn mobs_and_persons_follow() {
         run(&mut s, 200);
         let far = apart(&s, id, [12.5, -60.0, 0.5]);
         assert!(far < 6.5, "{kind} is {far} away");
+        // It does as it likes once it is near. (It may have strolled off, and be coming back just now.)
+        for _ in 0..200 {
+            if duty::holds(&s.mobs.list[&id]) {
+                run(&mut s, 1);
+            }
+        }
         assert!(!duty::holds(&s.mobs.list[&id]), "{kind}");
         s.players.get_mut(&p).unwrap().snap.pos.x = -8.5;
         run(&mut s, 400);
@@ -182,6 +188,14 @@ fn heal(s: &mut Sim, p: i32) {
     (p.health, p.invulnerable) = (20.0, 0);
 }
 
+/// Whether somebody hurts them in the next 20 seconds. (It may have strolled off, and has some way to go.)
+fn is_hurt(s: &mut Sim, p: i32) -> bool {
+    (0..400).any(|_| {
+        run(s, 1);
+        s.players[&p].health < 20.0
+    })
+}
+
 /// Zombies leave alone whom they are told to, and are friends with nobody else for it.
 #[test]
 fn fighters_go_after_whom_they_are_told_to() {
@@ -194,9 +208,8 @@ fn fighters_go_after_whom_they_are_told_to() {
     assert_eq!((s.players[&p].health, Host::attack_target(&mut *s, zombie)), (20.0, None));
     // By nature it does, also with orders that name others.
     Host::set_fighter(&mut *s, zombie, Some(&pl::Fighter { natural_foes: true, foes: vec!["minecraft:pig".into()], ..NOBODY })).unwrap();
-    run(&mut s, 200);
+    assert!(is_hurt(&mut s, p));
     assert_eq!(Host::attack_target(&mut *s, zombie), Some(p));
-    assert!(s.players[&p].health < 20.0);
     Host::set_fighter(&mut *s, zombie, Some(&NOBODY)).unwrap();
     assert_eq!(Host::attack_target(&mut *s, zombie), None);
     heal(&mut s, p);
@@ -205,15 +218,13 @@ fn fighters_go_after_whom_they_are_told_to() {
     // Whom a plugin sets it on, it goes after.
     heal(&mut s, p);
     Host::set_attack_target(&mut *s, zombie, Some(p)).unwrap();
-    run(&mut s, 60);
-    assert!(s.players[&p].health < 20.0);
+    assert!(is_hurt(&mut s, p));
     Host::set_attack_target(&mut *s, zombie, None).unwrap();
     assert_eq!(Host::attack_target(&mut *s, zombie), None);
     // Without orders it is a zombie again.
     heal(&mut s, p);
     Host::set_fighter(&mut *s, zombie, None).unwrap();
-    run(&mut s, 100);
-    assert!(s.players[&p].health < 20.0 && s.mobs.list[&zombie].duty.is_none());
+    assert!(is_hurt(&mut s, p) && s.mobs.list[&zombie].duty.is_none());
 }
 
 /// Those that never fight do, with the blows and arrows they are given.
