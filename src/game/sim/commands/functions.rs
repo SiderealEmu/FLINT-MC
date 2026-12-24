@@ -236,66 +236,68 @@ impl Functions {
         let mut loot_files: BTreeMap<String, (String, Option<serde_json::Value>)> = BTreeMap::new();
         let mut entry_packs: BTreeMap<String, String> = BTreeMap::new();
         let mut tag_lists: BTreeMap<(String, String), Vec<(usize, serde_json::Value)>> = BTreeMap::new();
-        // "ns:name" -> (pack, JSON); a later pack's file replaces an earlier one's.
+        // "ns:name" -> (pack, JSON).
         let mut recipe_files: BTreeMap<String, (String, serde_json::Value)> = BTreeMap::new();
-        for (at, id) in selected.iter().enumerate() {
-            let Some(pack) = found.iter().find(|p| &p.id == id) else { continue };
-            for (path, bytes) in pack.data_files() {
-                let Some((ns, rest)) = path.split_once('/') else { continue };
-                if let Some(name) = rest.strip_prefix("function/").and_then(|r| r.strip_suffix(".mcfunction")) {
-                    let fid = format!("{ns}:{name}");
-                    if valid_id(&fid) {
-                        sources.insert(fid, String::from_utf8_lossy(&bytes).into_owned());
-                    } else {
-                        log::error!("Invalid function name {fid} in data pack {id}");
-                    }
-                } else if let Some((dir, name)) = crate::game::predicate::PACK_DIRS.iter().find_map(|d| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json")).map(|n| (*d, n))) {
-                    let key = format!("{dir}/{ns}:{name}");
-                    match serde_json::from_slice(&bytes) {
-                        Ok(v) => {
-                            pack_entries.insert(key.clone(), v);
-                        }
-                        Err(e) => errors.push(format!("minecraft:{dir} {ns}:{name} (data pack {id}): {e}")),
-                    }
-                    entry_packs.insert(key, id.clone());
-                } else if let Some((dir, name)) = loot::PACK_DIRS.iter().find_map(|d| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json")).map(|n| (*d, n))) {
-                    let v = serde_json::from_slice(&bytes).map_err(|e| errors.push(format!("minecraft:{dir} {ns}:{name} (data pack {id}): {e}"))).ok();
-                    loot_files.insert(format!("{dir}/{ns}:{name}"), (id.clone(), v));
-                } else if let Some(name) = rest.strip_prefix("advancement/").and_then(|r| r.strip_suffix(".json")) {
-                    match serde_json::from_slice::<serde_json::Value>(&bytes) {
-                        Ok(v) => {
-                            adv_files.insert(format!("{ns}:{name}"), (id.clone(), v));
-                        }
-                        Err(e) => errors.push(format!("minecraft:advancement {ns}:{name} (data pack {id}): {e}")),
-                    }
-                } else if let Some(name) = rest.strip_prefix("recipe/").and_then(|r| r.strip_suffix(".json")) {
-                    match serde_json::from_slice::<serde_json::Value>(&bytes) {
-                        Ok(v) => {
-                            recipe_files.insert(format!("{ns}:{name}"), (id.clone(), v));
-                        }
-                        Err(e) => errors.push(format!("minecraft:recipe {ns}:{name} (data pack {id}): {e}")),
-                    }
-                } else if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
-                    structures.insert(format!("{ns}:{name}"), bytes);
-                } else if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
-                    match serde_json::from_slice(&bytes) {
+        let packs::Counting { files, gone, gone_templates, .. } = packs::counting(found, selected);
+        for (path, stack) in files {
+            let Some((ns, rest)) = path.split_once('/') else { continue };
+            if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
+                for (at, bytes) in stack {
+                    match crate::data::packjson::read(&bytes) {
                         Ok(v) => tag_files.entry(format!("{ns}:{name}")).or_default().push(v),
-                        Err(e) => log::error!("Couldn't read function tag {ns}:{name} from data pack {id}: {e}"),
-                    }
-                } else if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(|r| r.strip_suffix(".json")).and_then(packtags::split) {
-                    match serde_json::from_slice(&bytes) {
-                        Ok(v) => tag_lists.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
-                        Err(e) => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {id}: {e}"),
+                        Err(e) => log::error!("Couldn't read function tag {ns}:{name} from data pack {}: {e}", selected[at]),
                     }
                 }
+                continue;
+            }
+            if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(|r| r.strip_suffix(".json")).and_then(packtags::split) {
+                for (at, bytes) in stack {
+                    match crate::data::packjson::read(&bytes) {
+                        Ok(v) => tag_lists.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
+                        Err(e) => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {}: {e}", selected[at]),
+                    }
+                }
+                continue;
+            }
+            let Some((at, bytes)) = stack.into_iter().next() else { continue };
+            let id = &selected[at];
+            let json = |dir: &str, name: &str, errors: &mut Vec<String>| crate::data::packjson::read(&bytes).map_err(|e| errors.push(format!("minecraft:{dir} {ns}:{name} (data pack {id}): {e}"))).ok();
+            let named = |d: &str| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json"));
+            if let Some(name) = rest.strip_prefix("function/").and_then(|r| r.strip_suffix(".mcfunction")) {
+                let fid = format!("{ns}:{name}");
+                if valid_id(&fid) {
+                    sources.insert(fid, String::from_utf8_lossy(&bytes).into_owned());
+                } else {
+                    log::error!("Invalid function name {fid} in data pack {id}");
+                }
+            } else if let Some((dir, name)) = crate::game::predicate::PACK_DIRS.iter().find_map(|d| Some((*d, named(d)?))) {
+                let key = format!("{dir}/{ns}:{name}");
+                if let Some(v) = json(dir, name, &mut errors) {
+                    pack_entries.insert(key.clone(), v);
+                }
+                entry_packs.insert(key, id.clone());
+            } else if let Some((dir, name)) = loot::PACK_DIRS.iter().find_map(|d| Some((*d, named(d)?))) {
+                let v = json(dir, name, &mut errors);
+                loot_files.insert(format!("{dir}/{ns}:{name}"), (id.clone(), v));
+            } else if let Some(name) = named("advancement") {
+                if let Some(v) = json("advancement", name, &mut errors) {
+                    adv_files.insert(format!("{ns}:{name}"), (id.clone(), v));
+                }
+            } else if let Some(name) = named("recipe") {
+                if let Some(v) = json("recipe", name, &mut errors) {
+                    recipe_files.insert(format!("{ns}:{name}"), (id.clone(), v));
+                }
+            } else if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
+                structures.insert(format!("{ns}:{name}"), bytes);
             }
         }
 
         // Install the new entries (references between them must resolve), check every file,
         // and put the old ones back if anything fails. Tags come first: the rest names them.
         let vanilla_at = selected.iter().position(|s| s == "vanilla");
-        let mut tags = packtags::merge(tag_lists, vanilla_at);
+        let mut tags = packtags::merge(tag_lists, vanilla_at, &gone, &selected);
         packtags::settle(&mut tags, vanilla_at.is_some());
+        tags.extend(gone.iter().filter(|p| packtags::KINDS.iter().any(|kind| p.strip_prefix(kind).is_some_and(|p| p.starts_with('/')))).map(|p| (p.to_string(), None)));
         if vanilla_at.is_none() {
             tags.extend(packtags::KINDS.iter().map(|kind| (format!("-{kind}/"), None)));
         }
@@ -362,7 +364,7 @@ impl Functions {
                 _ => entry_packs.contains_key(&format!("{kind}/{id}")) || loot_ids.contains(&format!("{kind}/{id}")),
             }
         };
-        errors.extend(packtags::missed(replaced, &mut names));
+        errors.extend(packtags::missed(replaced, &gone, &mut names));
         let broken: std::collections::HashSet<&str> = errors.iter().filter_map(|e| e.split_once(" (data pack ")).map(|(file, _)| file).collect();
         let missing = codec::unbound(&names, |reg, id| broken.contains(format!("minecraft:{reg} {id}").as_str()));
         errors.extend(missing.into_iter().map(|(reg, e)| format!("minecraft:root minecraft:{reg}: {e}")));
@@ -380,12 +382,14 @@ impl Functions {
         self.fns.clear();
         self.unread = sources.into_iter().map(|(id, text)| (id, text, String::new())).collect();
         self.tag_files = tag_files;
+        self.adv_files = adv_files.into_iter().map(|(id, (_, v))| (id, v)).collect();
+        // (They may name advancements of the packs, which come to life in the next tick.)
+        advcmd::expect(&self.adv_files);
         self.read_functions();
         if self.settled {
             self.tell_unread();
         }
-        self.adv_files = adv_files.into_iter().map(|(id, (_, v))| (id, v)).collect();
-        crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures, vanilla_at.is_none());
+        crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures, vanilla_at.is_none(), gone_templates);
         self.macros.clear();
         self.post_reload = true;
         self.generation += 1;
@@ -507,22 +511,38 @@ fn valid_id(id: &str) -> bool {
         && path.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-./".contains(c))
 }
 
+/// `BufferedReader.readLine`: a line ends with "\n", "\r" or both.
+fn lines(mut text: &str) -> Vec<&str> {
+    let mut list = Vec::new();
+    while !text.is_empty() {
+        let at = text.find(['\n', '\r']).unwrap_or(text.len());
+        list.push(&text[..at]);
+        text = text[at..].strip_prefix("\r\n").or_else(|| text.get(at + 1..)).unwrap_or("");
+    }
+    list
+}
+
+/// `String.trim`: what is not above a space goes, and nothing else (a no-break space stays).
+fn trim(line: &str) -> &str {
+    line.trim_matches(|c| c <= ' ')
+}
+
 /// Vanilla `CommandFunction.fromLines`.
 fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<Function, String> {
-    let lines: Vec<&str> = text.lines().collect();
+    let lines = lines(text);
     let mut entries = Vec::new();
     let mut params: Vec<String> = Vec::new();
     let mut i = 0;
     while i < lines.len() {
         let number = i + 1;
-        let mut line = lines[i].trim().to_string();
+        let mut line = trim(lines[i]).to_string();
         while line.ends_with('\\') {
             i += 1;
             if i == lines.len() {
                 return Err("Line continuation at end of file".into());
             }
             line.pop();
-            line.push_str(lines[i].trim());
+            line.push_str(trim(lines[i]));
         }
         i += 1;
         if line.len() > 2_000_000 {
@@ -1095,7 +1115,7 @@ impl Sim {
                 if dir.exists() {
                     return Err(CmdError::tr("commands.datapack.create.already_exists", vec![t(&id)]));
                 }
-                let meta = serde_json::json!({ "pack": { "description": packs::tag_to_json(&description.0), "max_format": packs::DATA_FORMAT, "min_format": packs::DATA_FORMAT } });
+                let meta = serde_json::json!({ "pack": { "description": packs::tag_to_json(&description.0), "max_format": packmeta::DATA_FORMAT.0, "min_format": packmeta::DATA_FORMAT.0 } });
                 let made = std::fs::create_dir_all(dir.join("data")).and_then(|_| std::fs::write(dir.join("pack.mcmeta"), serde_json::to_string_pretty(&meta).unwrap_or_default()));
                 if let Err(e) = made {
                     log::warn!("Failed to create pack at {}: {e}", dir.display());
@@ -1164,6 +1184,12 @@ mod tests {
         assert!(parse_function("t:b", "/say hi", tree, &ctx).err().unwrap().contains("preceding forwards slash"));
         assert!(parse_function("t:c", "notacommand", tree, &ctx).err().unwrap().contains("line 1"));
         assert!(parse_function("t:d", "say hi", tree, &ctx).unwrap().plain.is_some());
+        // Lines may end as they did on old Macs.
+        assert_eq!(parse_function("t:e", "say hi\rsay \\\r\n\t ho\r\nseed\r", tree, &ctx).unwrap().entries.len(), 3);
+        assert_eq!(lines("a\n\rb\r\n\r"), ["a", "", "b", ""]);
+        // What Java does not trim is part of the command.
+        assert!(parse_function("t:f", "seed\u{a0}", tree, &ctx).is_err());
+        assert!(parse_function("t:g", "\u{feff}seed", tree, &ctx).is_err());
     }
 
     /// A world with these functions and the objective `s`.
@@ -1378,5 +1404,22 @@ mod tests {
         assert_eq!(there(&s), "cactus");
         s.run(1);
         assert_eq!(there(&s), "air");
+    }
+
+    /// `#minecraft:tick` runs before the clocks go on, and not at all while the game is frozen.
+    #[test]
+    fn functions_tick_with_the_game() {
+        let mut s = with_functions("tick-functions", &[("t:tick", "scoreboard players add ran s 1\nexecute store result score day s run time query day\n")]);
+        s.cmd.fns.tags.insert("minecraft:tick".into(), vec!["t:tick".into()]);
+        s.console_command("time set 100", false);
+        (0..3).for_each(|_| s.run_tick());
+        assert_eq!((score(&mut s, "ran"), score(&mut s, "day")), (Some(3), Some(102)));
+        assert!(s.console_command("time query day", false).concat().contains("103"));
+        s.console_command("tick freeze", false);
+        (0..3).for_each(|_| s.run_tick());
+        assert_eq!(score(&mut s, "ran"), Some(3));
+        s.console_command("tick step 2", false);
+        (0..4).for_each(|_| s.run_tick());
+        assert_eq!((score(&mut s, "ran"), score(&mut s, "day")), (Some(5), Some(104)));
     }
 }

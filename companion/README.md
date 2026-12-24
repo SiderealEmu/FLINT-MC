@@ -18,7 +18,9 @@ plugins add, through the resource pack the server sends. With the mod, those blo
   them for leaves);
 - players move in the **animations** the server's plugins have for them, such as a blow with a
   great sword or a roll, on others and on the player's own body and hand (without the mod the game
-  shows the nearest movement it knows).
+  shows the nearest movement it knows);
+- players who look down see **their own body**, with the armour on it, where a plugin has it so
+  (without the mod they see only their hand, as ever).
 
 A server can also give the world a **look** of its own: sunlight with shadows, a sky and mist in
 its colours, water, metal that shines. That part needs [Iris](https://modrinth.com/mod/iris) (see
@@ -104,6 +106,16 @@ to, three as it is left, and whether it goes there in a curve (boolean). The mod
 `flint:animated` with the version. From then on the server sends `flint:animate` with an entity and
 the place of an animation in that list, or -1 when it is done, instead of a movement of the game's.
 
+### The player's own body
+
+`flint:own_body` says whether players see their own body when they look down: the version (1) and
+yes or no (boolean). It comes while joining if a plugin has it at all, and in play whenever a plugin
+turns it on or off for this player. The mod then has the game draw the player it otherwise leaves out,
+without head and arms and 0.3 blocks behind the eyes, so that one looks down one's front. It is not
+drawn while the player swims, crawls, glides, sleeps or watches, nor when the mod
+[First-person Model](https://modrinth.com/mod/first-person-model) is there, which does it its own way.
+What Bedrock players see is made to look the same (`plugin::own_body` on the server).
+
 ## The server's look
 
 When a plugin sets a look (`Content::look`, see the
@@ -136,7 +148,8 @@ The hooks (all in `src/main/java/.../mixin`): the codec every custom payload goe
 table and answer it, and to forget the last server's blocks when a new connection
 starts), a block state's hardness, tool need, light and sounds, an item's digging
 speed and right-tool check for a plugin block, and the small things a block does by itself
-near the player (falling leaves, rain dripping through, sparks on a rod). One more tells when the
+near the player (falling leaves, rain dripping through, sparks on a rod). Others have the game draw the
+player's own body, and leave out its head and arms. One more tells when the
 player leaves a server, to put the shaders back.
 
 ## Status

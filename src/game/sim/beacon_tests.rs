@@ -62,6 +62,7 @@ fn editing_a_beacon_keeps_its_levels() {
     s.console_command(&format!("data merge block {} {} {} {{Levels:4,primary_effect:\"haste\",secondary_effect:\"minecraft:poison\"}}", B[0], B[1], B[2]), false);
     let b = beacon(&s);
     assert_eq!((b.levels, b.primary, b.secondary), (1, Some(effect::HASTE), None));
+    s.send_block_changes();
     let told = drain(&mut rx).iter().find_map(|e| match &**e {
         Event::BlockEntityData { ty: "beacon", data, .. } => Some((**data).clone()),
         _ => None,

@@ -1,0 +1,205 @@
+//! What a data pack's `pack.mcmeta` says beside its description: the experiments it needs, which
+//! of its overlay folders count for this version of the game, and what it takes away of the
+//! packs below it.
+
+use crate::data::pattern::Pattern;
+use crate::game::features::{Features, Flag};
+use serde_json::Value;
+
+/// A pack format (`PackFormat`): its major and minor number.
+type Format = (i32, i32);
+
+/// The data pack format of 26.4.1 (version.json `pack_version`).
+pub const DATA_FORMAT: Format = (129, 0);
+
+/// The last data pack format without minor numbers (`PackFormat.lastPreMinorVersion`).
+const LAST_PLAIN: i32 = 81;
+
+type Read<T> = Result<T, String>;
+
+fn int(v: &Value) -> Read<i32> {
+    v.as_i64().map(|n| n as i32).or(v.as_f64().map(|n| n as i32)).ok_or_else(|| format!("Not a number: {v}"))
+}
+
+/// A format as one number or as a list of them. `minor`: that of one that does not name any.
+fn format(v: &Value, minor: i32) -> Read<Format> {
+    let int = |v: &Value| int(v).and_then(|n| if n < 0 { Err(format!("Value must be non-negative: {n}")) } else { Ok(n) });
+    match v.as_array().map(Vec::as_slice) {
+        None => Ok((int(v)?, minor)),
+        Some([]) => Err("List is too short: 0, expected range [1-256]".into()),
+        Some([major]) => Ok((int(major)?, minor)),
+        Some([major, more, ..]) => Ok((int(major)?, int(more)?)),
+    }
+}
+
+/// `InclusiveRange.codec`: one number, a list of two, or both by their names.
+fn range(v: &Value) -> Read<(i32, i32)> {
+    let (a, b) = match v {
+        Value::Array(l) => match &l[..] {
+            [a, b] => (int(a)?, int(b)?),
+            _ => return Err(format!("Input is not a list of 2 elements: {v}")),
+        },
+        Value::Object(o) => {
+            let part = |k: &str| o.get(k).ok_or_else(|| format!("No key {k} in {v}")).and_then(int);
+            (part("min_inclusive")?, part("max_inclusive")?)
+        }
+        _ => (int(v)?, int(v)?),
+    };
+    if a > b { Err("min_inclusive must be less than or equal to max_inclusive".into()) } else { Ok((a, b)) }
+}
+
+/// The formats an overlay is for: the new way to say it, and the old one.
+struct Formats {
+    new: [Option<Format>; 2],
+    old: Option<(i32, i32)>,
+}
+
+impl Formats {
+    fn read(e: &Value) -> Read<Formats> {
+        Ok(Formats {
+            new: [e.get("min_format").map(|v| format(v, 0)).transpose()?, e.get("max_format").map(|v| format(v, i32::MAX)).transpose()?],
+            old: e.get("formats").map(range).transpose()?,
+        })
+    }
+
+    /// `IntermediaryFormat.validate`: from which to which it goes. `both`: other overlays are for
+    /// versions that know nothing of the new way, so all have to say it in the old way too.
+    fn check(&self, dir: &str, both: bool) -> Read<(Format, Format)> {
+        let what = format!("Overlay \"{dir}\"");
+        let newer = || format!("{what} declares support for version newer than {LAST_PLAIN}, but is missing mandatory fields min_format and max_format");
+        match (self.new, self.old) {
+            ([Some(_), None] | [None, Some(_)], _) => Err(format!("{what} missing field, must declare both min_format and max_format")),
+            (_, None) if both => Err(format!("{what} missing required field formats, must be present in all overlays for any overlays to work across game versions")),
+            ([Some(min), Some(max)], _) if min > max => Err(format!("{what} min_format ({}) is greater than max_format ({})", said(min), said(max))),
+            ([Some(min), Some(max)], old) if min.0 > LAST_PLAIN && !both => match old {
+                Some(_) => Err(format!("{what} key formats is deprecated starting from pack format {}. Remove formats from your pack.mcmeta.", LAST_PLAIN + 1)),
+                None => Ok((min, max)),
+            },
+            ([Some(min), Some(_)], None) => Err(format!("{what} declares support for format {}, but game versions supporting formats 15 to {LAST_PLAIN} require a formats field.", min.0)),
+            ([Some(min), Some(max)], Some((from, to))) => {
+                if from != min.0 {
+                    Err(format!("{what} version declaration mismatch between formats (from {from}) and min_format ({})", said(min)))
+                } else if to != max.0 && to != LAST_PLAIN {
+                    Err(format!("{what} version declaration mismatch between formats (up to {to}) and max_format ({})", said(max)))
+                } else {
+                    Ok((min, max))
+                }
+            }
+            (_, Some((_, to))) if to > LAST_PLAIN => Err(newer()),
+            (_, Some((from, to))) => Ok(((from, 0), (to, 0))),
+            (_, None) => Err(format!("{what} could not be parsed, missing format version information")),
+        }
+    }
+}
+
+fn said((major, minor): Format) -> String {
+    if minor == i32::MAX { format!("{major}.*") } else { format!("{major}.{minor}") }
+}
+
+/// The overlay folders that count for this version, lowest priority first
+/// (`OverlayMetadataSection`). Err: vanilla does not take the pack at all.
+pub fn overlays(json: &Value) -> Read<Vec<String>> {
+    let Some(section) = json.get("overlays") else { return Ok(Vec::new()) };
+    let list = section.get("entries").ok_or("No key entries")?.as_array().ok_or("Not a list")?;
+    let mut entries = Vec::with_capacity(list.len());
+    for e in list {
+        let dir = e.get("directory").ok_or("No key directory")?.as_str().ok_or("Not a string")?;
+        if dir.is_empty() || !dir.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
+            return Err(format!("{dir} is not accepted directory name"));
+        }
+        entries.push((dir, Formats::read(e)?));
+    }
+    let oldest = entries.iter().flat_map(|(_, f)| f.new[0].map(|m| m.0).into_iter().chain(f.old.map(|o| o.0))).min();
+    let mut out = Vec::new();
+    for (dir, f) in &entries {
+        if f.new == [None, None] && f.old.is_none() {
+            log::warn!("Unknown or broken overlay entry {dir}");
+            continue;
+        }
+        let (min, max) = f.check(dir, oldest.is_some_and(|m| m <= LAST_PLAIN))?;
+        if (min..=max).contains(&DATA_FORMAT) {
+            out.push(dir.to_string());
+        }
+    }
+    Ok(out)
+}
+
+/// `features.enabled`: the experiments the pack needs. Err: vanilla does not take the pack at all.
+pub fn features(json: &Value) -> Read<Features> {
+    let mut f = Features::VANILLA;
+    let Some(section) = json.get("features") else { return Ok(f) };
+    for id in section.get("enabled").ok_or("No key enabled")?.as_array().ok_or("Not a list")? {
+        let id = id.as_str().ok_or_else(|| format!("Not a string: {id}"))?;
+        match Flag::by_id(id) {
+            Some(flag) => f = f.with(flag),
+            None if id == "minecraft:vanilla" || id == "vanilla" => {}
+            None => return Err(format!("Unknown feature ids: [{id}]")),
+        }
+    }
+    Ok(f)
+}
+
+/// `filter` (`ResourceFilterSection`): patterns for namespaces, and patterns for paths below
+/// them. What fits one of each is taken away, whether they stand together or not.
+pub struct Filter(Vec<[Option<Pattern>; 2]>);
+
+impl Filter {
+    pub fn read(json: &Value) -> Read<Option<Filter>> {
+        let Some(section) = json.get("filter") else { return Ok(None) };
+        let pattern = |e: &Value, k: &str| match e.get(k) {
+            None => Ok(None),
+            Some(v) => Pattern::new(v.as_str().ok_or_else(|| format!("Not a string: {v}"))?).map(Some),
+        };
+        let one = |e: &Value| if e.is_object() { Ok([pattern(e, "namespace")?, pattern(e, "path")?]) } else { Err(format!("Not a map: {e}")) };
+        let block = section.get("block").ok_or("No key block")?.as_array().ok_or("Not a list")?;
+        block.iter().map(one).collect::<Read<_>>().map(|l| Some(Filter(l)))
+    }
+
+    fn fits(&self, which: usize, text: &str) -> bool {
+        self.0.iter().any(|e| e[which].as_ref().is_none_or(|p| p.find(text)))
+    }
+
+    pub fn has_namespace(&self, ns: &str) -> bool {
+        self.fits(0, ns)
+    }
+
+    /// Whether it takes away files with this path, in the namespaces it is for.
+    pub fn has_path(&self, path: &str) -> bool {
+        self.fits(1, path)
+    }
+
+    /// Whether it takes away a file, by its path below `data/`.
+    pub fn takes(&self, path: &str) -> bool {
+        path.split_once('/').is_some_and(|(ns, rest)| self.has_namespace(ns) && self.has_path(rest))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Like vanilla's server says of packs with these overlays (Dec 2026, 26.4.1).
+    #[test]
+    fn overlays_go_by_major_and_minor() {
+        let of = |entries: Value| overlays(&json!({"overlays": {"entries": entries}}));
+        let one = |min: Value, max: Value| of(json!([{"min_format": min, "max_format": max, "directory": "o"}])).map(|l| l.len()).ok();
+        assert_eq!(one(json!(129), json!(129)), Some(1));
+        assert_eq!(one(json!([129, 0]), json!([129, 0])), Some(1));
+        assert_eq!(one(json!([129, 1]), json!(200)), Some(0));
+        assert_eq!(one(json!(100), json!([128, 2147483647])), Some(0));
+        assert_eq!(one(json!([100]), json!([129])), Some(1));
+        assert_eq!(one(json!(130), json!(129)), None);
+        assert_eq!(one(json!(80), json!(129)), None, "the old way is missing");
+        // One for old versions makes all of them say it both ways.
+        let old = json!({"formats": [48, 81], "min_format": 48, "max_format": 90, "directory": "old"});
+        let new = json!({"min_format": 91, "max_format": 129, "directory": "new"});
+        let both = json!({"formats": {"min_inclusive": 91, "max_inclusive": 129}, "min_format": 91, "max_format": 129, "directory": "both"});
+        assert_eq!(of(json!([old, both])), Ok(vec!["both".into()]));
+        assert!(of(json!([old, new])).is_err() && of(json!([both])).is_err());
+        assert_eq!(of(json!([{"formats": 48, "directory": "o"}, {"directory": "p"}])), Ok(vec![]));
+        for bad in [json!({"formats": [1, 129], "directory": "o"}), json!({"min_format": 129, "directory": "o"}), json!({"min_format": 129, "max_format": 129}), json!({"min_format": 129, "max_format": 129, "directory": "a/b"})] {
+            assert!(of(json!([bad])).is_err(), "{bad}");
+        }
+    }
+}

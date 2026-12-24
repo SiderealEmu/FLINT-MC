@@ -335,7 +335,7 @@ impl Sim {
         if self.apart.is_some() && d != self.dim() {
             self.reach(Some(d));
         }
-        if d == self.dim() { Some(&mut self.mobs.poi) } else { self.levels[d.index()].as_mut().map(|l| &mut l.mobs.poi) }
+        if d == self.dim() { Some(&mut *self.mobs.poi) } else { self.levels[d.index()].as_mut().map(|l| &mut *l.mobs.poi) }
     }
 
     /// Make `d` the active level, opening its world the first time.

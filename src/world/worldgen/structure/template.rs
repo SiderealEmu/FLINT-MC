@@ -128,6 +128,8 @@ struct Sources {
     packs: HashMap<String, Arc<Vec<u8>>>,
     /// The vanilla data pack is switched off, and its templates with it.
     vanilla_off: bool,
+    /// Those of vanilla's that a data pack takes away.
+    gone: HashSet<&'static str>,
 }
 
 #[cfg(not(test))]
@@ -200,31 +202,38 @@ fn full_id(name: &str) -> String {
 }
 
 /// `onResourceManagerReload`: new data pack templates (ids "ns:path"), cache cleared.
-pub fn set_sources(generated: std::path::PathBuf, packs: HashMap<String, Vec<u8>>, vanilla_off: bool) {
+pub fn set_sources(generated: std::path::PathBuf, packs: HashMap<String, Vec<u8>>, vanilla_off: bool, gone: HashSet<&'static str>) {
     let mut s = sources().write().unwrap();
     s.generated = Some(generated);
-    s.vanilla_off = vanilla_off;
+    (s.vanilla_off, s.gone) = (vanilla_off, gone);
     s.packs = packs.into_iter().map(|(k, v)| (k, Arc::new(v))).collect();
     drop(s);
     cache().write().unwrap().clear();
 }
 
 /// `TemplatePathFactory.createAndValidatePathToStructure`: `<dir>/<ns>/structure/<path>.nbt`,
-/// refusing paths that are not portable.
+/// refusing paths that are not portable (`FileUtil`: names that Windows keeps to itself, or
+/// that end with a dot). What is looked at is the file's name, so `..` makes `...nbt`.
 pub fn generated_path(id: &str) -> Option<std::path::PathBuf> {
     let dir = sources().read().unwrap().generated.clone()?;
     let id = full_id(id);
     let (ns, path) = id.split_once(':')?;
-    let parts: Vec<&str> = path.split('/').collect();
-    let portable = |p: &str| !p.is_empty() && p != "." && p != ".." && p.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.'));
-    if !portable(ns) || !parts.iter().all(|p| portable(p)) {
+    if matches!(ns, "" | "." | "..") || !ns.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.')) {
         return None;
     }
-    let mut out = dir.join(ns).join("structure");
-    for (i, p) in parts.iter().enumerate() {
-        out = if i + 1 == parts.len() { out.join(format!("{p}.nbt")) } else { out.join(p) };
+    let file = format!("{path}.nbt");
+    if !file.split('/').all(portable) {
+        return None;
     }
-    Some(out)
+    Some(file.split('/').fold(dir.join(ns).join("structure"), |d, p| d.join(p)))
+}
+
+/// `FileUtil.decomposePath` and `isPathPartPortable` for one part of a path.
+fn portable(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or("");
+    let numbered = |s: &str| s.len() == 4 && matches!(s.as_bytes()[3], b'1'..=b'9') && matches!(&s[..3], "com" | "lpt");
+    let reserved = matches!(stem, "com" | "con" | "prn" | "aux" | "nul") || numbered(stem);
+    !part.is_empty() && !part.ends_with('.') && !reserved && part.chars().all(|c| matches!(c, 'a'..='z' | '0'..='9' | '_' | '-' | '.'))
 }
 
 /// Every template id: saved ones, data pack ones, then vanilla's (`listTemplates`).
@@ -262,7 +271,7 @@ pub fn ids() -> Vec<String> {
             out.push(id.clone());
         }
     }
-    for n in crate::vanilla::structures().names().filter(|_| !s.vanilla_off) {
+    for n in crate::vanilla::structures().names().filter(|n| !s.vanilla_off && !s.gone.contains(n)) {
         let id = format!("minecraft:{n}");
         if seen.insert(id.clone()) {
             out.push(id);
@@ -374,11 +383,12 @@ fn load_shipped(id: &str) -> Option<Template> {
         drop(s);
         return parse(&b);
     }
-    if s.vanilla_off {
+    let own = id.strip_prefix("minecraft:")?;
+    if s.vanilla_off || s.gone.contains(own) {
         return None;
     }
     drop(s);
-    parse(&crate::vanilla::structures().get(id.strip_prefix("minecraft:")?)?)
+    parse(&crate::vanilla::structures().get(own)?)
 }
 
 fn parse(bytes: &[u8]) -> Option<Template> {
@@ -797,8 +807,11 @@ fn randomizable(ty: &str) -> bool {
     matches!(ty, "chest" | "trapped_chest" | "barrel" | "dispenser" | "dropper" | "hopper" | "shulker_box" | "decorated_pot" | "crafter")
 }
 
-/// `SimpleWaterloggedBlock.placeLiquid` (the other liquid containers take nothing).
+/// `SimpleWaterloggedBlock.placeLiquid` (the other liquid containers take nothing, nor do double slabs).
 fn place_liquid(l: &mut Region, p: P, state: u16, f: Fluid) -> bool {
+    if prop_value(state, "type") == Some("double") {
+        return false;
+    }
     if has_prop(state, "waterlogged") && !prop_bool(state, "waterlogged") && f.is_water() && f.source {
         l.set(p, with_prop(state, "waterlogged", "true"), 3);
         l.schedule_fluid_tick(p, blocks().s_water, 5);
@@ -1507,6 +1520,13 @@ mod tests {
         assert!(find("minecraft:no/such").is_none());
         tidy();
         assert!(find("minecraft:no/such").is_none());
+    }
+
+    #[test]
+    fn names_of_files() {
+        for (path, fine) in [("a/b.c.nbt", true), ("...nbt", true), ("a/.nbt", true), ("..", false), ("a//b.nbt", false), ("../a.nbt", false), ("a./b.nbt", false), ("con.nbt", false), ("com1.nbt", false), ("com0.nbt", true), ("constant.nbt", true), ("A.nbt", false)] {
+            assert_eq!(path.split('/').all(portable), fine, "{path}");
+        }
     }
 
     #[test]

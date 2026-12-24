@@ -3,6 +3,7 @@
 //! `update` returns None for blocks it does not know; those keep their state.
 
 use super::level::*;
+use super::survive::View;
 use crate::data::behavior;
 use crate::data::blocks::{flag, registry};
 use crate::data::items::block_extra;
@@ -81,13 +82,22 @@ fn tip_dir(s: u16) -> Dir {
 
 /// `SpeleothemBlock.isSpeleothemWithDirection`.
 fn speleothem_with(s: u16, tip: Dir) -> bool {
-    in_tag(s, tag("speleothems")) && matches!(class(s), "PointedDripstoneBlock" | "SulfurSpikeBlock") && tip_dir(s) == tip
+    in_tag(s, tag("speleothems")) && matches!(class(s), "PointedDripstoneBlock" | "SulfurSpikeBlock" | "IcicleBlock") && tip_dir(s) == tip
 }
 
-/// `SpeleothemBlock.isValidSpeleothemPlacement`.
-fn speleothem_survives(l: &Region, p: P, s: u16, tip: Dir) -> bool {
-    let behind = l.get(p.rel(tip.opposite()));
+/// `SpeleothemBlock.isValidSpeleothemPlacement`, the way its tip points.
+pub fn speleothem_survives(l: &impl View, p: P, s: u16) -> bool {
+    let tip = tip_dir(s);
+    let behind = l.support(p.rel(tip.opposite()));
     facts().sturdy(behind, tip) || speleothem_with(behind, tip) && block_of(behind) == block_of(s)
+}
+
+/// `PistonHeadBlock.canSurvive`: the base behind it is an extended piston that faces the same way, or one that moves.
+pub fn piston_head_survives(l: &impl View, p: P, s: u16) -> bool {
+    let f = facing(s);
+    let base = l.get(p.rel(f.opposite()));
+    let piston = if prop_value(s, "type") == Some("sticky") { "sticky_piston" } else { "piston" };
+    (block_name(base) == piston && prop_bool(base, "extended") || block_name(base) == "moving_piston") && facing(base) == f
 }
 
 /// `SpeleothemBlock.calculateSpeleothemThickness`.
@@ -282,8 +292,8 @@ fn can_burn(s: u16) -> bool {
 }
 
 /// `FireBlock.canSurvive`.
-pub fn fire_survives(l: &Region, p: P) -> bool {
-    facts().sturdy(l.get(p.below()), Dir::Up) || Dir::ALL.iter().any(|&d| can_burn(l.get(p.rel(d))))
+pub fn fire_survives(l: &impl View, p: P) -> bool {
+    l.sturdy(p.below(), Dir::Up) || Dir::ALL.iter().any(|&d| can_burn(l.get(p.rel(d))))
 }
 
 /// `BaseFireBlock.getState`.
@@ -643,13 +653,7 @@ pub fn update(l: &mut Region, s: u16, p: P, d: Dir, n: u16) -> Option<u16> {
             }
         }
         "PistonHeadBlock" => {
-            // canSurvive: the base behind it is a piston facing the same way
-            let f = facing(s);
-            let base = l.get(p.rel(f.opposite()));
-            let piston = if prop_value(s, "type") == Some("sticky") { "sticky_piston" } else { "piston" };
-            let fits = block_name(base) == piston && prop_bool(base, "extended") && facing(base) == f;
-            let ok = fits || (block_name(base) == "moving_piston" && facing(base) == f);
-            if d.opposite() == f && !ok { air } else { s }
+            if d.opposite() == facing(s) && !piston_head_survives(l, p, s) { air } else { s }
         }
         "HangingMossBlock" => {
             let above = l.get(p.above());
@@ -659,7 +663,7 @@ pub fn update(l: &mut Region, s: u16, p: P, d: Dir, n: u16) -> Option<u16> {
             let below = l.get(p.below());
             with_prop(s, "tip", b(block_of(below) != block_of(s)))
         }
-        "PointedDripstoneBlock" | "SulfurSpikeBlock" => {
+        "PointedDripstoneBlock" | "SulfurSpikeBlock" | "IcicleBlock" => {
             // SpeleothemBlock.updateShape
             water_tick(l, p, s);
             if !matches!(d, Dir::Up | Dir::Down) {
@@ -669,7 +673,7 @@ pub fn update(l: &mut Region, s: u16, p: P, d: Dir, n: u16) -> Option<u16> {
             if tip == Dir::Down && l.has_block_tick(p, block_of(s)) {
                 return Some(s);
             }
-            if d == tip.opposite() && !speleothem_survives(l, p, s, tip) {
+            if d == tip.opposite() && !speleothem_survives(l, p, s) {
                 l.schedule_block_tick(p, s, if tip == Dir::Down { 2 } else { 1 });
                 s
             } else {

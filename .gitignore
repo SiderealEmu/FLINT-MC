@@ -5,6 +5,7 @@
 /tools/validator/*.class
 flint.toml
 /world
+/logs
 /tools/*/logs
 __pycache__/
 /plugin-sdk/target

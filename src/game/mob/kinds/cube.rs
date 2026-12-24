@@ -6,6 +6,7 @@
 //! times less often but higher, leap out of lava and wear size × 3 armour.
 
 use crate::game::mob::scene::Kinds;
+use super::super::attrs::Attrs;
 use super::super::convert;
 use super::super::difficulty;
 use super::super::goal::{Goal, adjusted, flag, reduced};
@@ -48,23 +49,38 @@ pub fn tiny(m: &Mob) -> bool {
 pub fn set_size(m: &mut Mob, size: i32, update_health: bool) {
     let actual = size.clamp(1, MAX_SIZE);
     m.data.set_int(meta::ABSTRACT_CUBE_MOB_ID_SIZE, actual);
-    // Sulfur cubes: 4 a size (`setCubeMobHealth`).
-    let health = if m.ty == ty::SULFUR_CUBE { 4 * actual } else { actual * actual };
-    m.attrs.set_base(attr::MAX_HEALTH, health as f64);
-    m.attrs.set_base(attr::MOVEMENT_SPEED, (0.2_f32 + 0.1_f32 * actual as f32) as f64);
+    size_attrs(m.ty, &mut m.attrs, size);
     if update_health {
         let max = m.max_health();
         m.set_health(max);
     }
-    if m.ty == ty::SULFUR_CUBE {
+    if m.ty != ty::SULFUR_CUBE {
+        m.xp_reward = actual;
+    }
+}
+
+fn size_attrs(kind: u16, attrs: &mut Attrs, size: i32) {
+    let actual = size.clamp(1, MAX_SIZE);
+    // Sulfur cubes: 4 a size (`setCubeMobHealth`).
+    let health = if kind == ty::SULFUR_CUBE { 4 * actual } else { actual * actual };
+    attrs.set_base(attr::MAX_HEALTH, health as f64);
+    attrs.set_base(attr::MOVEMENT_SPEED, (0.2_f32 + 0.1_f32 * actual as f32) as f64);
+    if kind == ty::SULFUR_CUBE {
         return;
     }
-    m.attrs.set_base(attr::ATTACK_DAMAGE, actual as f64);
-    if m.ty == ty::MAGMA_CUBE {
+    attrs.set_base(attr::ATTACK_DAMAGE, actual as f64);
+    if kind == ty::MAGMA_CUBE {
         // Vanilla uses the size asked for here, not the clamped one.
-        m.attrs.set_base(attr::ARMOR, (size * 3) as f64);
+        attrs.set_base(attr::ARMOR, (size * 3) as f64);
     }
-    m.xp_reward = actual;
+}
+
+/// What reading data does to the attributes of a cube that is there before those in the data
+/// are read: the size's come back.
+pub fn attrs_before(kind: u16, attrs: &mut Attrs, c: &Compound) {
+    if matches!(kind, ty::SLIME | ty::MAGMA_CUBE | ty::SULFUR_CUBE) {
+        size_attrs(kind, attrs, c.int("Size").map_or(0, |v| v as i32).saturating_add(1));
+    }
 }
 
 /// `CubeMobMoveControl` and what the landing squish remembers.

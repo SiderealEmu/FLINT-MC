@@ -711,7 +711,7 @@ fn nothing_comes_over_the_border() {
             if let Some(base) = t.base.take() {
                 was = base;
             }
-            if ["an enderman with a block", "endermen", "sheep"].contains(&how) {
+            if ["an enderman with a block", "endermen", "sheep", "a snow golem"].contains(&how) {
                 // (They walk into the cattle.)
                 was.things.clear();
             }

@@ -6,4 +6,9 @@ public interface PoseAccess {
     BodyPose flint$pose();
 
     void flint$setPose(BodyPose pose);
+
+    /** Whether this is the player's own body, seen through their own eyes ({@link OwnBody}). */
+    boolean flint$own();
+
+    void flint$setOwn(boolean own);
 }

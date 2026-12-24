@@ -32,7 +32,7 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return Use::Bare };
         let rest = p.add_item(ItemStack::new(plant.item, 1));
         if !rest.is_empty() {
-            self.throw_from(id, rest, false);
+            self.lets_go(id, rest, false);
         }
         if let Some(pot) = registry().block("flower_pot") {
             self.set_block(pos[0], pos[1], pos[2], pot.default, true);

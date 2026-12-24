@@ -58,6 +58,18 @@ pub enum Value {
 }
 
 impl Value {
+    /// Whether clients that have one have the other (Java's `equals`: 0 is not -0, and what is no
+    /// number is what it was).
+    pub fn same(&self, other: &Value) -> bool {
+        let same = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| a.to_bits() == b.to_bits() || a.is_nan() && b.is_nan());
+        match (self, other) {
+            (Value::Float(a), Value::Float(b)) => same(&[*a], &[*b]),
+            (Value::Rotations(a), Value::Rotations(b)) | (Value::Vec3(a), Value::Vec3(b)) => same(a, b),
+            (Value::Quat(a), Value::Quat(b)) => same(a, b),
+            (a, b) => a == b,
+        }
+    }
+
     /// What a value of this serializer is when nothing set it (as the client assumes for
     /// values the server never sent, with the exceptions types set at creation).
     pub fn zero(serializer: u8) -> Value {
@@ -490,7 +502,7 @@ impl Data {
     /// Set a value; a no-op when it is unchanged. Ids past the layout are ignored (a type
     /// without that field).
     pub fn set(&mut self, id: u8, v: Value) {
-        if id as usize >= self.cur.vals.len() || self.cur.vals[id as usize] == v {
+        if id as usize >= self.cur.vals.len() || self.cur.vals[id as usize].same(&v) {
             return;
         }
         if self.dirty & 1 << id == 0 {
@@ -511,7 +523,7 @@ impl Data {
         let s = Arc::make_mut(&mut self.cur);
         // A new viewer still gets it only when it is not the type's default (vanilla
         // `getNonDefaultValues`).
-        if v != Value::zero(s.serializer(id)) {
+        if !v.same(&Value::zero(s.serializer(id))) {
             s.set |= 1 << id;
         }
         s.vals[id as usize] = v;
@@ -543,7 +555,7 @@ impl Data {
     pub fn become_like(&mut self, new: &Data, same: &Data) {
         for (i, (v, was)) in new.cur.vals.iter().zip(&same.cur.vals).enumerate() {
             match (v, was, self.get(i as u8)) {
-                _ if v == was => {}
+                _ if v.same(was) => {}
                 (Value::Byte(v), Value::Byte(was), Value::Byte(now)) => {
                     let v = now ^ was ^ v; // (Many are flags.)
                     self.set(i as u8, Value::Byte(v));
@@ -572,7 +584,7 @@ impl Data {
         self.riding_dirty = false;
         let mut dirty = std::mem::take(&mut self.dirty);
         for (id, v) in self.before.drain(..) {
-            if self.cur.vals[id as usize] == v {
+            if self.cur.vals[id as usize].same(&v) {
                 dirty &= !(1 << id);
             }
         }

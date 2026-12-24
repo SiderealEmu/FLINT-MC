@@ -11,6 +11,8 @@ import org.spongepowered.asm.mixin.Unique;
 public abstract class AvatarStateMixin implements PoseAccess {
     @Unique
     private BodyPose flint$pose;
+    @Unique
+    private boolean flint$own;
 
     @Override
     public BodyPose flint$pose() {
@@ -20,5 +22,15 @@ public abstract class AvatarStateMixin implements PoseAccess {
     @Override
     public void flint$setPose(BodyPose pose) {
         flint$pose = pose;
+    }
+
+    @Override
+    public boolean flint$own() {
+        return flint$own;
+    }
+
+    @Override
+    public void flint$setOwn(boolean own) {
+        flint$own = own;
     }
 }

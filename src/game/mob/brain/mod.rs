@@ -70,7 +70,7 @@ impl Activity {
 }
 
 /// A behaviour a brain can run (vanilla `BehaviorControl`).
-pub trait Task: Send + CopyTask {
+pub trait Task: Send + Sync + CopyTask {
     /// `getStatus() == RUNNING`.
     fn running(&self) -> bool;
     /// `getRequiredMemories`: the memories the brain must have for this task.
@@ -146,7 +146,7 @@ impl<F: Clone> Clone for OneShot<F> {
     }
 }
 
-impl<F: FnMut(&mut Mob, &mut Cx) -> bool + Send + Clone + 'static> Task for OneShot<F> {
+impl<F: FnMut(&mut Mob, &mut Cx) -> bool + Send + Sync + Clone + 'static> Task for OneShot<F> {
     fn running(&self) -> bool {
         self.running
     }
@@ -167,7 +167,7 @@ impl<F: FnMut(&mut Mob, &mut Cx) -> bool + Send + Clone + 'static> Task for OneS
 
 /// `BehaviorBuilder.create`: run `f` when every memory condition holds; `f` says whether
 /// it did anything.
-pub fn one_shot(conds: &[(Mem, Status)], f: impl FnMut(&mut Mob, &mut Cx) -> bool + Send + Clone + 'static) -> Box<dyn Task> {
+pub fn one_shot(conds: &[(Mem, Status)], f: impl FnMut(&mut Mob, &mut Cx) -> bool + Send + Sync + Clone + 'static) -> Box<dyn Task> {
     Box::new(OneShot { conds: conds.to_vec(), f, running: false })
 }
 
@@ -226,7 +226,7 @@ impl Task for TriggerIf {
 }
 
 /// A behaviour that runs for a while (a vanilla `Behavior` subclass); wrap it in `Timed`.
-pub trait Run: Send + Clone {
+pub trait Run: Send + Sync + Clone {
     /// `entryCondition`.
     fn conds(&self) -> &[(Mem, Status)];
     /// Shortest and longest run in ticks (vanilla's default is 60).
@@ -548,8 +548,12 @@ impl Brain {
     }
 }
 
-/// `Brain.tick`: forget what has expired, sense, start what can start, run what runs.
+/// `Brain.tick`: forget what has expired, sense, start what can start, run what runs. It rests
+/// while the mob fights for a plugin, whose orders move it then (`duty`).
 pub fn tick(m: &mut Mob, cx: &mut Cx) {
+    if super::duty::strikes(m) {
+        return;
+    }
     let Some(mut brain) = m.ai.brain.take() else { return };
     m.ai.mind.forget_outdated();
     for s in &mut brain.sensors {

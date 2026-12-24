@@ -976,8 +976,8 @@ what it sends.
   teams, objectives, boss bars and functions, which are told again when they change. RCON
   speaks vanilla's protocol.
 - Data packs and functions: packs in the world's `datapacks` folder (folders or zip files,
-  with `pack.mcmeta` overlays) are enabled like vanilla (level.dat `DataPacks`, new packs
-  switched on). Their `.mcfunction` files run with `/function`, macros (`$` lines with
+  with `pack.mcmeta` overlays, and a `filter` that takes away files of the packs below, vanilla's
+  among them) are enabled like vanilla (level.dat `DataPacks`, new packs switched on). Their `.mcfunction` files run with `/function`, macros (`$` lines with
   arguments from NBT, storage, blocks or entities), `return`, `return run`, `execute if
   function`, function tags with `#minecraft:load` and `#minecraft:tick`, `/schedule` (saved
   in `scheduled_events.dat`), `/datapack` and `/reload`, within `max_command_sequence_length`.
@@ -1126,6 +1126,13 @@ what it sends.
   library do). The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
   on while they are on the server. Look settings, names with numbers, go to Java players on
   `flint:look` before they join; the companion mod puts them into its own shaders.
+  Where a plugin wants it, players see their own body when they look down
+  (`src/plugin/own_body.rs`). Bedrock draws only a hand in first person, with a model that hangs
+  on the camera, so the pack adds a body without head and arms to Mojang's file of the player and
+  turns it back by as much as the player looks down. That model wears no armour and a pack cannot
+  ask what is worn, so the server tells each client in variables of its player, by `AnimateEntity`
+  (again every five seconds, as the game may make the player anew). Java's game draws the player
+  itself: the companion mod only lets it, and hides head and arms.
   For machines a plugin can follow a line to the first block or entity on it, put items
   into containers and take them out by the rules hoppers have, and show the cracks of a
   block it digs: a Java game is sent each of the ten steps, a Bedrock game moves the cracks
@@ -1439,6 +1446,24 @@ and the one before stays in use.
 Type any vanilla command in the console (`op <name>`, `whitelist add <name>`, `list`,
 `stop`, ...). Set `FLINT_LOG=debug` for verbose logs.
 
+### Logs
+
+Whatever Flint says in the terminal it also writes to `logs/latest.log`, in the folder it runs
+in. A new file begins with each start, each day (UTC, like the times in it) and after 16 MB;
+the one before becomes `logs/2026-12-24-1.log.gz`. All logs together take at most 100 MB, then
+the oldest go (`[log]` in `flint.toml`; `enabled = false` writes none). A live update goes on in
+the same file. The logs stay on your machine. They hold players' names, IP addresses and chat,
+so look through one before you share it.
+
+If a disk is full or slow, the game does not wait for it: lines are left out instead, and the
+terminal says so.
+
+### When a port is taken
+
+If neither Java nor Bedrock players could join because Flint cannot open its ports, it says
+why and what to do, and ends with exit code 1. If only one edition's port cannot be opened, it
+runs for the other and says so at the end of the start.
+
 ### Configuration (`flint.toml`)
 
 ```toml
@@ -1549,6 +1574,10 @@ view_distance = 96        # the most a player sees, surface chunks included (rep
 [upgrade]                 # live updates, see docs/live-updates.md
 watch = false             # update by itself when the binary on disk changes
 binary = ""               # the binary an update starts; empty = the one that is running
+
+[log]                     # logs/latest.log and the older logs beside it, see "Logs" below
+enabled = true
+max_mb = 100              # the most room all logs together take; the oldest go first
 
 [backup]                  # backups of the world, see docs/backups.md
 every_minutes = 0         # take one by itself this often while somebody plays; 0 = only when asked

@@ -41,6 +41,13 @@ pub(in crate::game::sim) struct LightPass {
     gone: Vec<i32>,
 }
 
+impl LightPass {
+    /// Whether there is anything solid among the mobs.
+    pub(super) fn solids(&self) -> bool {
+        self.solids
+    }
+}
+
 impl Entity {
     /// Whether it sits on something.
     pub(super) fn rides(&self) -> bool {

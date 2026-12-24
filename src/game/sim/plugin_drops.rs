@@ -4,6 +4,7 @@
 use super::plugins::{api_pos, api_stack, game_stack, state_string};
 use super::*;
 use crate::game::enchant_fx::prevents_drop;
+use crate::nbt::Tag;
 use crate::plugin::{self as pl, DroppedItem, DyingMob, Ev};
 
 /// The most experience one death or block gives, whatever a plugin says: orbs are entities.
@@ -50,6 +51,9 @@ impl Told {
         }
     }
 }
+
+/// In a dead player's save: a plugin had them keep what they have (1: and their levels).
+const KEEPS: &str = "flint_keeps";
 
 /// How a dying player and what they had part.
 pub(super) enum Parting {
@@ -207,13 +211,19 @@ impl Sim {
         };
         let parting = if spectator { Parting::Usual } else { self.plugin_player_drops(id, &had, keep, xp) };
         let mut c = match parting {
-            Parting::KeepAll => return (pos, Vec::new(), 0),
+            Parting::KeepAll => {
+                self.keeps_belongings(id, true);
+                return (pos, Vec::new(), 0);
+            }
             Parting::Usual if keep => return (pos, Vec::new(), 0),
             Parting::Usual => {
                 let drops = had.into_iter().map(|(_, s)| s).filter(|s| !prevents_drop(s)).collect();
                 Parted { drops, keep: Vec::new(), xp, levels: false }
             }
-            Parting::Changed(c) => c,
+            Parting::Changed(c) => {
+                self.keeps_belongings(id, c.levels);
+                c
+            }
         };
         let Some(p) = self.players.get_mut(&id) else { return (pos, c.drops, c.xp) };
         let mut stays: Vec<Option<ItemStack>> = vec![None; PLACES + p.inv.tack.len()];
@@ -230,7 +240,7 @@ impl Sim {
             } else if let Some(s) = s {
                 p.inv.set(i, s);
             } else if !p.inv.slots[i].is_empty() {
-                p.inv.slots[i] = ItemStack::EMPTY;
+                p.inv.set(i, ItemStack::EMPTY);
                 p.forget_worn(i);
             }
         }
@@ -240,12 +250,34 @@ impl Sim {
                 c.drops.push(left);
             }
         }
-        p.inv.all_dirty();
-        if !c.levels {
-            (p.xp_level, p.xp_progress, p.xp_total) = (0, 0.0, 0);
-            p.xp_dirty = true;
-        }
+        // (The levels stay with the body until it is gone.)
         (pos, c.drops, c.xp)
+    }
+
+    /// A plugin decided what a player who died keeps: they come back with it, whatever the rule
+    /// says then. `levels`: with those too.
+    fn keeps_belongings(&mut self, id: i32, levels: bool) {
+        if let Some(p) = self.players.get_mut(&id) {
+            p.extra.insert(KEEPS, Tag::Byte(levels as i8));
+        }
+    }
+
+    /// A new body takes over from the old one (`ServerPlayer.restoreFrom`): what somebody dead was
+    /// still given is gone with it, and so are the levels.
+    pub(super) fn takes_over_belongings(&mut self, id: i32) {
+        let rule = self.s.keep_inventory;
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let (items, levels) = match p.extra.remove(KEEPS) {
+            Some(levels) => (true, matches!(levels, Tag::Byte(1))),
+            None => (rule || p.gamemode == 3, rule || p.gamemode == 3),
+        };
+        if !items {
+            p.inv.slots.fill(ItemStack::EMPTY);
+            p.inv.tack.fill(ItemStack::EMPTY);
+        }
+        if !levels {
+            (p.xp_level, p.xp_progress, p.xp_total) = (0, 0.0, 0);
+        }
     }
 
     /// A sapling, a mushroom or a fungus is about to become `blocks`: false when a plugin keeps
