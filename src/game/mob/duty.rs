@@ -95,6 +95,8 @@ pub struct Duty {
     goes: bool,
     /// Its task moves it now, or has it stand: it does not wander off.
     holds: bool,
+    /// Somebody it runs from is near, and it knows no way yet: it looks for one again at once.
+    wary: bool,
     /// To which place of its rounds it goes next, and whether it is on its way back.
     leg: usize,
     back: bool,
@@ -305,7 +307,8 @@ impl Duty {
                 self.next_leg(places.len(), *back);
             }
             Task::Avoid { kinds, distance, speed } => {
-                if self.go_on(m, cx).is_some() || (m.age + m.id as u32) % LOOK == 0 {
+                let every = if self.wary { 2 } else { LOOK };
+                if self.go_on(m, cx).is_some() || (m.age + m.id as u32) % every == 0 {
                     self.run_from(kinds, *distance as f64, *speed, m, cx);
                 }
             }
@@ -385,13 +388,16 @@ impl Duty {
     fn run_from(&mut self, kinds: &[String], distance: f64, speed: f64, m: &mut Mob, cx: &mut Cx) {
         let kinds = Group::of(kinds);
         let near = around(m, cx, distance, |e| goals::seen_as_enemy(e) && kinds.has(e));
-        let Some(from) = near.first().map(|&(_, _, at)| at) else { return };
-        let Some(to) = pos::default_away(m, cx, 16, 7, from) else { return };
-        let apart = |a: [f64; 3]| (0..3).map(|i| (a[i] - from[i]).powi(2)).sum::<f64>();
-        // (It stays on a way that leads farther off than this one.)
-        if apart(to) < apart(m.pos) || self.trip.as_ref().is_some_and(|t| apart(t.to()) >= apart(to)) {
+        let Some(from) = near.first().map(|&(_, _, at)| at) else {
+            self.wary = false;
             return;
-        }
+        };
+        let apart = |a: [f64; 3]| (0..3).map(|i| (a[i] - from[i]).powi(2)).sum::<f64>();
+        let here = apart(m.pos);
+        let to = pos::land_away(m, cx, 16, 7, from).or_else(|| pos::default_away(m, cx, 16, 7, from)).filter(|&to| apart(to) > here);
+        self.wary = to.is_none() && self.trip.is_none();
+        // (It stays on a way that leads farther off than this one.)
+        let Some(to) = to.filter(|&to| self.trip.as_ref().is_none_or(|t| apart(t.to()) < apart(to))) else { return };
         self.set_out(m, cx, to, speed, 1.0);
         self.holds = true;
     }
