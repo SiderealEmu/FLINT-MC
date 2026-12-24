@@ -1706,7 +1706,8 @@ Content::new()
   covers (180 is all that comes from ahead, 360 all round), `stops(share)` of the damage it
   takes, and `disabled_for(ticks)` when an axe hits it (0: axes do nothing to it). The picture
   is what the shield looks like on the arm, a PNG laid out as the game's
-  `textures/entity/shield/shield_base_nopattern.png`, 64x64 (or two, four or eight times that);
+  `textures/entity/shield/shield_base_nopattern.png`, 64x64 (or two, four or eight times that). Who
+  holds it sees its back, as with vanilla's, so give that the look of the front;
   the item's own picture is what lies in a slot. `on_shield_block` hears each hit a shield is
   about to stop, vanilla's too: the example's ruby shield burns whoever strikes it. Shields
   stack to 1 and carry no banners. (Seen in the official Java game beside vanilla's shield; on
@@ -3953,7 +3954,9 @@ fn on_join(&mut self, player: Player) -> Outcome {
   everybody else `en_us`, so have that one if you have any texts of your own.
 - The game's words in a language come from Mojang the first time somebody who speaks it joins (half a
   megabyte, kept in `cache/`). Until they are there, a second or so later, they are in English; they
-  stay so if the server cannot reach Mojang.
+  stay so if the server cannot reach Mojang. In a [job](#work-on-other-cores) `translate`, `name_of` and `name_in`
+  wait for them (ten seconds at most), so a plugin that is asked for a language nobody speaks here can
+  answer once they have come, as the example's `/what ja_jp` does.
 
 ### Sounds of your own
 
@@ -4730,8 +4733,10 @@ player.show_book(&book)?;
   item by id, a plugin's own too; a bell when none is named). Bedrock shows the two
   lines and no picture. Java has no toast of its own for servers, so Flint shows it the
   way the game shows an advancement: the picture, and the text under the heading
-  "Advancement Made!"; with a second line that heading shows first and the text takes
-  its place. Nothing is added to the player's advancements.
+  "Notice" (in the player's language); with a second line that heading shows first and
+  the text takes its place. The heading is in the pack Flint makes of what plugins add: a
+  player without it, and everybody on a server whose plugins add nothing, reads
+  "Advancement Made!" there. Nothing is added to the player's advancements.
 - A book opens on the player's screen and gives them nothing. Java opens a real
   written book: for the moment the game needs, the player's hand is shown the book,
   then again what it holds. Bedrock can open a book only from the player's own hand,

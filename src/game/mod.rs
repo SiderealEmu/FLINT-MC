@@ -1446,6 +1446,41 @@ pub struct Resume {
     pub sneaking: bool,
     /// The world is another one than the client saw last (`/backup restore`): where it is.
     pub from: Option<Whereabouts>,
+    pub busy: Busy,
+}
+
+/// What a player's hands are at as the game stands still for a live update: their client goes
+/// on with it. (Times count from its beginning, as the next process counts ticks of its own.)
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Busy {
+    /// The block they dig.
+    pub dig: Option<DigOn>,
+    /// One they let go of too early, which the server digs on.
+    pub late: Option<DigOn>,
+    /// The one they began last, given up or not.
+    pub dug: Option<DigOn>,
+    /// The hand whose item they eat, draw or raise, and for how many ticks they have.
+    pub using: Option<(u8, u64)>,
+}
+
+/// A block that is being dug.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct DigOn {
+    pub at: [i32; 3],
+    pub ticks: u64,
+    pub face: u8,
+    pub stage: i8,
+    pub when_due: bool,
+}
+
+impl Busy {
+    /// The longest any of it has lasted, in ticks.
+    pub fn ticks(&self) -> u64 {
+        let digs = [self.dig, self.late, self.dug].into_iter().flatten().map(|d| d.ticks);
+        digs.chain(self.using.map(|u| u.1)).max().unwrap_or(0)
+    }
 }
 
 /// Where a player's client is.
@@ -1465,6 +1500,7 @@ pub struct FrozenPlayer {
     pub sprinting: bool,
     pub sneaking: bool,
     pub at: Whereabouts,
+    pub busy: Busy,
 }
 
 /// What a frozen game hands to the process that continues it.

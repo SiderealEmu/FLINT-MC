@@ -1,0 +1,147 @@
+//! What goes on over a live update: one game freezes, the next one takes the world and the
+//! players from it.
+
+use super::redstone_tests::st;
+use super::update::fl;
+use super::*;
+use crate::nbt::Compound;
+
+/// The game that runs on this world next.
+fn open(dir: &std::path::Path, first_tick: u64) -> Sim {
+    let world = World::open(dir, 1, 256).unwrap();
+    let mut s = Sim::new(world, Arc::new(AtomicUsize::new(0)), Settings { first_tick, ..Settings::default() });
+    for (rule, v) in [("random_tick_speed", 0), ("respawn_radius", 0), ("spawn_mobs", 0), ("advance_time", 0)] {
+        s.rules.set(rule, v);
+    }
+    for c in -2..=2 {
+        for d in -2..=2 {
+            s.world.get_block(c * 16, 0, d * 16);
+        }
+    }
+    s
+}
+
+fn folder(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("flint-live-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    dir
+}
+
+fn join(s: &mut Sim, uuid: Uuid, saved: Option<Compound>, resume: Option<crate::game::Resume>) -> (i32, EventRx) {
+    let ((tx, rx), (reply, mut told)) = (super::super::post::post(), tokio::sync::oneshot::channel());
+    let saved = saved.or_else(|| player::read_file(&player::data_path(&s.world.dir, &uuid)));
+    s.handle(ToGame::Join { uuid, name: "Ada".into(), edition: Edition::Java, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved, resume, tx, reply });
+    (told.try_recv().unwrap().expect("in").id, rx)
+}
+
+fn told(rx: &mut EventRx) -> Vec<Arc<Event>> {
+    std::iter::from_fn(|| rx.try_recv().ok()).collect()
+}
+
+/// A piston that got its power right before, or whose blocks are on their way: the next game
+/// ends the push.
+#[test]
+fn a_push_goes_on() {
+    let threads = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _here = threads.enter();
+    for ticks in 0..=3 {
+        let dir = folder(&format!("push-{ticks}"));
+        let mut s = open(&dir, 0);
+        join(&mut s, Uuid::from_u128(7), None, None);
+        for _ in 0..30 {
+            s.run_tick();
+        }
+        s.set_block_flags([4, -60, 4], st("piston", &[("facing", "up")]), fl::ALL);
+        s.set_block_flags([4, -59, 4], st("stone", &[]), fl::ALL);
+        s.set_block_flags([4, -60, 5], st("redstone_block", &[]), fl::ALL);
+        for _ in 0..ticks {
+            s.run_tick();
+        }
+        s.freeze();
+        s.world.save_all();
+        drop(s);
+
+        let mut s = open(&dir, 0);
+        join(&mut s, Uuid::from_u128(7), None, None);
+        for _ in 0..30 {
+            s.run_tick();
+        }
+        let name = |y: i32| registry().block_of(s.world.get_block(4, y, 4)).name;
+        assert_eq!([-60, -59, -58].map(name), ["piston", "piston_head", "stone"], "after {ticks} ticks");
+        assert!(s.world.tickers().iter().all(|(_, l)| l.is_empty()), "nothing has a turn there any more");
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+/// Who digs or eats goes on with it: a client says only when it is through.
+#[test]
+fn digging_and_eating_go_on() {
+    let threads = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _here = threads.enter();
+    let dir = folder("dig");
+    let mut s = open(&dir, 0);
+    let uuid = Uuid::from_u128(8);
+    let (id, _rx) = join(&mut s, uuid, None, None);
+    for _ in 0..30 {
+        s.run_tick();
+    }
+    s.players.get_mut(&id).unwrap().gamemode = 0;
+    let at = s.players[&id].snap.pos;
+    let [x, y, z] = [at.x.floor() as i32 + 1, at.y.floor() as i32, at.z.floor() as i32];
+    s.set_block_flags([x, y, z], st("dirt", &[]), fl::ALL);
+    // (Fifteen ticks by hand.)
+    s.dig(id, Dig::Start, x, y, z);
+    s.players.get_mut(&id).unwrap().inv.set(inventory::OFFHAND, ItemStack::new(items::item_id("golden_apple").unwrap(), 1));
+    s.handle(ToGame::UseItem { id, hand: 1, seq: 1 });
+    for _ in 0..10 {
+        s.run_tick();
+    }
+    let frozen = s.freeze();
+    s.world.save_all();
+    let busy = frozen.players[&id].busy;
+    assert_eq!(busy.dig.map(|d| (d.at, d.ticks)), Some(([x, y, z], 10)));
+    assert_eq!((busy.using, busy.ticks()), (Some((1, 10)), 10));
+    // As it goes from one process to the next.
+    let busy: crate::game::Busy = serde_json::from_value(serde_json::to_value(busy).unwrap()).unwrap();
+    drop(s);
+
+    let mut s = open(&dir, 1200);
+    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy };
+    let (id, mut rx) = join(&mut s, uuid, None, Some(resume));
+    s.players.get_mut(&id).unwrap().gamemode = 0;
+    assert!(s.players[&id].using.is_some());
+    for _ in 0..4 {
+        s.run_tick();
+    }
+    assert_ne!(s.world.get_block(x, y, z), 0);
+    s.dig(id, Dig::Finish, x, y, z);
+    assert!(registry().info(s.world.get_block(x, y, z)).has(flag::AIR), "dug through");
+    for _ in 0..19 {
+        s.run_tick();
+    }
+    assert!(!s.players[&id].inv.slots[inventory::OFFHAND].is_empty(), "32 ticks it takes to eat");
+    for _ in 0..3 {
+        s.run_tick();
+    }
+    assert!(s.players[&id].inv.slots[inventory::OFFHAND].is_empty() && s.players[&id].using.is_none());
+    told(&mut rx);
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Who comes back while they are dead reads nothing on the screen of the dead, as in vanilla:
+/// nobody knows any more what of.
+#[test]
+fn the_dead_come_back_without_a_word() {
+    let threads = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _here = threads.enter();
+    let dir = folder("dead");
+    let mut s = open(&dir, 0);
+    let saved = crate::command::snbt::parse_str("{Health:0.0f,DeathTime:20s}").ok().unwrap();
+    let (_, mut rx) = join(&mut s, Uuid::from_u128(9), saved.as_compound().cloned(), None);
+    let said = told(&mut rx).iter().find_map(|e| if let Event::YouDied { message, .. } = &**e { Some(message.to_plain()) } else { None });
+    assert_eq!(said.as_deref(), Some(""));
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}

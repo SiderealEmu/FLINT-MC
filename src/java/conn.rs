@@ -1160,6 +1160,8 @@ pub struct Record {
     chat_index: i32,
     /// Whether the player has text filtering on.
     text_filter: bool,
+    /// The client shows the screen of the dead.
+    dead: bool,
     /// Signed chat: the player's key and where client and server are in step.
     chat: signed::Record,
     dim: String,
@@ -1341,6 +1343,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
         game.send(ToGame::ChatKey { id: join.id, key: key.clone() });
     }
     p.sneaking = rec.sneaking;
+    p.death_told = rec.dead && rec.dim == p.dim.key();
     p.teleport_id = rec.teleport_id.max(1);
     p.answers_the_last = true;
     p.companion = rec.companion;
@@ -1577,6 +1580,8 @@ struct Play {
     /// The walking keys last passed on (`ToGame::Input`).
     ride_keys: u8,
     dead: bool,
+    /// The screen of the dead stands from before a live update, with what the player died of.
+    death_told: bool,
     /// Absorption hearts the client was last told about.
     absorption: f32,
     /// The health, food and "nothing behind the food" the client was told last
@@ -1708,6 +1713,7 @@ impl Play {
             has_pack: false,
             ride_keys: 0,
             dead: false,
+            death_told: false,
             absorption: 0.0,
             told_health: None,
             screen: None,
@@ -1764,6 +1770,7 @@ impl Play {
             chat_mode: self.chat_mode,
             chat_index: self.chat_index,
             text_filter: self.text_filter,
+            dead: self.dead,
             chat: self.chat.record(),
             dim: self.dim.key().to_string(),
             sneaking: self.sneaking,
@@ -4180,6 +4187,9 @@ impl Play {
             }
             Event::YouDied { message, .. } => {
                 self.dead = true;
+                if std::mem::take(&mut self.death_told) {
+                    return;
+                }
                 let id = self.id;
                 self.c.send(cb::PLAYER_COMBAT_KILL, |b| {
                     b.var(id);
