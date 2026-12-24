@@ -162,8 +162,8 @@ what it sends.
   Taking light away works the same way. Slabs, stairs and snow, which let light through some of
   their faces only, are looked at one by one, and so is a layer that light only touches in a few
   places. Changes in chunks near each other are lit in one go. Blinking copper bulbs all over a
-  field cost a quarter of what they did with a queue, rows of slime blocks that pistons push two
-  thirds, and a new chunk's light half.
+  field cost a quarter of what they did with a queue, rows of slime blocks that pistons push and
+  a new chunk's light three quarters.
 - **Busy containers take turns.** What furnaces, hoppers and chests hold is written into the
   world's copy, the one that is saved, only now and then. Each has its own moment within ten
   seconds, so thousands of them never make one tick long: with 9,000 working furnaces the slowest
