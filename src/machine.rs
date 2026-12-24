@@ -304,8 +304,12 @@ fn again(before: Option<Known>, machine: Machine) -> Option<Known> {
         log::warn!("Cannot write {}: {e}. So this machine is not measured, and Flint goes with its usual settings", file().display());
         return known.speeds.is_some().then_some(known);
     }
-    log::info!("{}: {machine}", if known.tries == 0 { "First start on this machine" } else { "This machine was busy when it was measured" });
-    log::info!("Measuring how fast it is, to choose settings that fit. This takes a few seconds, and is only done once");
+    if known.tries == 0 {
+        log::info!("First start on this machine: {machine}");
+        log::info!("Measuring how fast it is, to choose settings that fit. This takes a few seconds, and is only done once");
+    } else {
+        log::info!("Measuring this machine once more, as the last time was no good (try {} of {TRIES}): {machine}", known.tries + 1);
+    }
     known.tries += 1;
     known.measured = crate::watchdog::utc_now().0;
     match numbers() {
