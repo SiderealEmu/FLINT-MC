@@ -2113,6 +2113,10 @@ impl Mob {
     pub fn set_shared_flag(&mut self, bit: u8, on: bool) {
         self.data.set_flag(meta::ENTITY_SHARED_FLAGS, bit, on);
     }
+    /// Whether clients draw its outline, also through walls.
+    pub fn shines(&self) -> bool {
+        self.data.byte(meta::ENTITY_SHARED_FLAGS) & data::flag::GLOWING != 0
+    }
     /// `isInvisible` (the shared flag Invisibility sets).
     pub fn invisible(&self) -> bool {
         self.data.flag(meta::ENTITY_SHARED_FLAGS, data::flag::INVISIBLE)

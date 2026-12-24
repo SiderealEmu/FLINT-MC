@@ -66,6 +66,9 @@ pub(super) mod equip;
 mod mace;
 mod mob_loot;
 mod near;
+mod veil;
+#[cfg(test)]
+mod veil_tests;
 pub(super) mod spear;
 mod ice;
 pub(in crate::game) mod special_items;

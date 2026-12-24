@@ -2140,6 +2140,11 @@ impl World {
         }
     }
 
+    /// The number of a loaded chunk's last change (the veil experiment).
+    pub fn edit_of(&self, pos: ChunkPos) -> Option<u64> {
+        self.shards[pos.shard()].read().get(&pos).map(|l| l.edit.load(Ordering::Acquire))
+    }
+
     /// A chunk's contents changed: save it, rebuild its network encodings.
     fn changed(&self, l: &LiveChunk) {
         l.edit.store(self.next_edit(), Ordering::Release);

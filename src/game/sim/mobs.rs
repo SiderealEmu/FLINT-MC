@@ -71,6 +71,8 @@ pub(super) struct Mobs {
     pub frames: BTreeMap<[i32; 3], Vec<i32>>,
     /// The mobs each player has been shown, lowest id first.
     pub seen: FxHashMap<i32, Vec<i32>>,
+    /// Those kept back because no line reaches them (an experiment).
+    pub veil: super::veil::Veil,
     /// The items, orbs, falling blocks and lit TNT each player has been shown
     /// (`Sim::track_entities`). Kept here so that it goes with the level.
     pub seen_entities: HashMap<i32, HashSet<i32>>,
@@ -2437,13 +2439,27 @@ impl Sim {
         let mut hidden: Vec<(i32, Vec<i32>)> = Vec::new();
         let mut now = Vec::new();
         let far_out: Vec<i32> = self.shown_on_bedrock(&players).map_or_else(Vec::new, |on| marks.iter().filter(|m| !on.contains(m.chunk)).map(|m| m.id).collect());
+        self.veil_begin();
         for w in &players {
+            let veiled = match self.mobs.seen.remove(&w.id) {
+                Some(seen) => {
+                    let veiled = self.veil(w, &seen);
+                    self.mobs.seen.insert(w.id, seen);
+                    veiled
+                }
+                None => self.veil(w, &[]),
+            };
             let seen = self.mobs.seen.entry(w.id).or_default();
             let (mut new, mut lost) = (Vec::new(), Vec::new());
             let mut kept: Vec<i32> = private.iter().filter(|(_, by)| !by.contains(&w.uuid)).map(|(id, _)| *id).collect();
             if !w.java && !(self.mobs.moving.is_empty() && far_out.is_empty()) {
                 kept.extend(self.mobs.shades.beyond(w, seen));
                 kept.extend(&far_out);
+                kept.sort_unstable();
+                kept.dedup();
+            }
+            if !veiled.is_empty() {
+                kept.extend(veiled);
                 kept.sort_unstable();
                 kept.dedup();
             }
