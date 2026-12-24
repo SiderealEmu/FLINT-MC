@@ -1063,8 +1063,9 @@ impl Generator {
                     if let Some(c) = mask.and_then(|m| m.highest_carved(x, low, by, z)) {
                         low = c + 1;
                     }
+                    let (biome, low) = st.biome_run(by, low, &biomes);
                     if low < by {
-                        let stretch = super::material::Stretch { low, high: by, stone_above: solid_above, stone_below: solid_below, water_height: fluid_height };
+                        let stretch = super::material::Stretch { low, high: by, stone_above: solid_above, stone_below: solid_below, water_height: fluid_height, biome };
                         match st.over(ctx, &stretch) {
                             Ok(found) if !found.is_some_and(|b| registry().info(b).has(crate::data::blocks::flag::HAS_FLUID)) => {
                                 if let Some(b) = found {

@@ -53,6 +53,7 @@ bedrock_diff load -flint <binary> -players 30 -mobs 200   # Flint alone: the pro
 bedrock_diff load -flint <binary> -players 10 -mobs 0 -do machine.txt   # the same around whatever these console commands build
 ```
 
+- `LAG=75` (environment) puts the players on a line that takes 75 ms each way.
 - `-shard 2/6` plays the second of six parts of about the same length (CI plays the six
   side by side).
 - Two servers never tick in step, so a script with an unexpected difference is played once
@@ -161,6 +162,11 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `events` | a measurement: things that happen by themselves: blocks that fall, lightning, explosions, water and lava, plants that lose their ground, mobs that die or change, shots at blocks; `EVENT=anvil` picks those with that word |
 | `build`, `buildeast`, `buildwall`, `buildceiling`, `buildwater`, `unbuild` | a measurement: every item of the creative inventory that places something is placed on the ground, looking another way, against a wall, against a ceiling, in water, and (`unbuild`) broken again: the block that comes of it, its block actor, and what is heard; `BUILD="stairs\|door"` picks some, `PART=0/4` does a quarter |
 | `digpace` | a measurement: every kind of block is dug at for a moment with a hand and six tools: the pace of the cracks (level event 3600, 65535 divided by the ticks it takes); `BUILD` and `PART` as above. `-` and 0 are blocks that break at once |
+| `digways` | a measurement: the same pace with enchantments, effects, under water and in the air |
+| `digmove` | a measurement: digging that moves from one log to the next in 14 ways (given up before, after, or without a word): which cracks begin and end for the digger and a bystander. Mojang's server ends the new dig as well when the old block is given up late; Flint goes on with it, as Java does |
+| `deeds` | a measurement: 80 scenes of mobs that do something (shoot, warn, pounce, roll, dig): what is seen and heard of it; `DEED=ghast` picks one, `PART=0/4` does a quarter |
+| `bedtime` | a measurement: four villagers and two babies go to bed at night, somebody comes while they sleep, and they get up: where a client has them, which way they are turned, their size and flags (two and a half minutes on Mojang's server, whose villagers sleep from 14000 to 2000) |
+| `siesta` | a measurement: a player lies down, somebody comes meanwhile, and the player gets up: what the sleeper, a bystander and the newcomer are told of it |
 | `arrive` | a measurement: somebody comes to 60 kinds of blocks with data of their own that stood there before: the block actor the chunk brings along for each; `ARRIVE="bell\|chest"` picks some |
 | `itemuse` | axes, honeycomb, shears, hoes, bottles and buckets used on blocks and cauldrons, and a sponge: the block, the item left in hand, sounds and level events |
 | `equip` | armour, an elytra and a turtle helmet put on by using them from the hand: what is worn, what comes back, what both players hear |
