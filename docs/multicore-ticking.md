@@ -1,7 +1,8 @@
 # Multi-core world ticking
 
 Status: **being built, stage by stage.** Built so far: mobs, redstone, water and lava think
-ahead on every core, and the overworld, the Nether and the End tick side by side ([what is built](#what-is-built)). The rest of this page is the plan. The
+ahead on every core, the overworld, the Nether and the End tick side by side, and so do areas of one
+world that are far apart ([what is built](#what-is-built)). The rest of this page is the plan. The
 [coding rules](#coding-rules-for-every-thread-starting-now) at the end apply to all code.
 
 It is on by default. `multi_core_ticking = false` in flint.toml turns it off, and
@@ -673,6 +674,64 @@ to the next in vanilla's order:
 10 players in each of the three, four cores that also serve the players: 29 ms a tick before, 19
 after. The busiest level alone takes 17.
 
+**One world in areas** (src/game/sim/areas.rs, src/world/areas.rs, December 2026). Players who are
+far apart have nothing to do with each other: what one of them sets off never gets to the other within
+a tick. So a level with many players over a wide land is taken apart, and each part has its turn on a
+core of its own, with the machinery that has the dimensions tick side by side. This came instead of the
+ledger and the tickets of stage 3, for entities, machines, random ticks and the players' own turns alike.
+
+- What makes an area is where players are and which chunks tickets keep going, **never how many cores
+  there are**. With one core the same areas have their turns one after another. So the outcome is the
+  same with any number of cores.
+- Around each player goes the land that ticks there, and as much more as anything can reach within a
+  tick. Land that touches is one area. Players who can see each other's mobs are always in the same.
+  Between two areas there is always land in which nothing ticks. That is why it cannot be told from
+  the game which of them went first.
+- An area is a `Level` like any other, over the same chunks: its mobs and items, machines, scheduled
+  ticks and dice are its own. It ticks, has its players' turns and ends its tick on one core. Areas stay
+  apart between ticks. They become one before the next tick when players come near each other.
+- With fewer than 200 mobs, or with all players in one place, the level stays whole, and nothing is
+  different from before.
+- `Sim::enter` still means **all** of a level, and puts it together when it is in areas: that is what
+  commands do. `enter_player` is the area of one player, `in_each_area` goes through all of them.
+- **Nothing that happens in most ticks may read what areas fetch from each other** (`Baton`). The area
+  then waits for all before it, and the cores have nothing to do. In the first version that cost all
+  that was won: which score follows a statistic, whether somebody has a border of their own, what
+  advancements listen for, whether a gateway is open. These are known from before the tick now (`Seen`,
+  `Away`).
+- Loot follows the world's random sequences. Each area draws from a fork of them, and what they drew is
+  brought together in a fixed order when the tick is over (sequences.rs).
+- **Plugins** find all of a level when they look at what is in it: the areas come together at that
+  moment, and stay so until the blocks that are ticking, or the blast, are through
+  (`Sim::plugins_may_look`). A plugin that only reads blocks, talks to players or looks at its own notes
+  needs none of that. When plugins look at a level again and again it stays whole for a while.
+- A plugin is one thing for the whole server. So a call into one waits for the areas before, and a
+  plugin that hears of every block that changes (land claims) keeps most of the gain away.
+- Tests build random places with mobs, lava, TNT, sculk, portals and redstone far apart in one level, and
+  compare all blocks, entities, dice and all that every player is told: with one thread and with many,
+  put together in every tick and never. Another does so with example plugins (some 300 worlds while it
+  was written, 113 of them with plugins in twelve sets). Plugins with timers can only be compared if the
+  timers do not matter: those go by the clock on the wall.
+
+Measured in turns against the version before, natural land, hard, at night, four cores that also serve
+the players, milliseconds a tick:
+
+| Scene | Before | In areas |
+|---|---:|---:|
+| 100 players spread out | 75.6 | 50.2 |
+| The same with four plugins | 81 | 50 |
+| The same, and one that hears of every block change | 82 | 78 |
+| Five players far apart | 9.7 | 8.6 |
+| Five far apart, two cores | 14.6 | 13.6 |
+| Five far apart, one core | 26.1 | 26.6 |
+| Five players together | 4.9 | 5.2 |
+| One player | 2.6 | 2.6 |
+| Nobody | 0.2 | 0.2 |
+
+The numbers of small servers differ by less than they vary from run to run. With 100 players all four
+cores are busy to the end of a tick, so this machine cannot tell how far it goes with more. A crowd in
+one place is one area: there the thinking ahead above is all there is.
+
 **What clients are told of mobs** (`track_mobs`) is worked out on every core too, and the picture
 of all entities is kept from one tick to the next.
 
@@ -694,7 +753,7 @@ twice) took another quarter off, measured in turns at normal speed: 76 and 86 ms
 Where it stands (December 2026): 30 players on natural land with 3,000 mobs take 54 ms a tick on one
 core and 22 on four. The four are busy for 80 in 100 of that time, with the players' connections on
 the same cores. About 15 ms are left that go one after another. That is what more cores cannot make
-shorter, until areas of one world have their turns side by side (stages 3 and 4 below).
+shorter where players are close together. Areas (above) take care of those who are not.
 
 Light on all cores (stage 2) was measured and left out: it is about 1 in 100 of a tick, also in bases
 full of lamps.
@@ -708,8 +767,8 @@ Each stage ships on its own, keeps the one-core result, and is checked by the te
 | 0. Determinism | Keyed random streams, fixed orders everywhere, buffered output joined in order, the state hash, tests 1 and 2 as CI | Low: mechanical |
 | 1. Think in parallel | Mob thinking, what clients are told of mobs, spawning, which blocks have a random tick (all **built**); who sees which mob, encoding on all cores | Low: no shared writes |
 | 2. Light pass and levels | Light in one pass after the tick and the three levels side by side when nothing travels (both **built**); light on all cores | Medium |
-| 3. Ledger and tickets | Wrappers, guard, undo record; scheduler for block entities and random ticks, then scheduled ticks and block events with circuits | High: the core of the work |
-| 4. Apply and input | Entity actions and player packets through the scheduler | Medium |
+| 3 and 4. Areas | Areas of one world side by side, with their entities, machines, random ticks and players' turns (**built**, instead of the ledger and tickets planned above: simpler, and as exact) | High: the core of the work |
+| Later, if a crowd in one place needs it | Ledger and tickets: wrappers, guard, undo record, a scheduler within one area | High |
 | 5. Machines | Shards, ghost rims, moving borders, front tier | Its own project |
 
 Targets to accept a stage (to be measured, not promised): with one worker, no more than a
