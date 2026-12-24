@@ -37,6 +37,7 @@ mod backup_tests;
 #[cfg(test)]
 mod history_tests;
 mod cross_save;
+mod source;
 #[cfg(test)]
 mod replay_tests;
 mod replays;

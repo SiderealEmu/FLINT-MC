@@ -1,7 +1,7 @@
 # Flint's copy of sctp-proto
 
 This is [sctp-proto](https://github.com/algesten/sctp-proto) 0.10.9 (MIT or Apache-2.0, see the
-license files here) with another way of sending. Bedrock's NetherNet carries all game traffic
+license files here, which go for Flint's changes too) with another way of sending. Bedrock's NetherNet carries all game traffic
 over one SCTP connection, so what SCTP does with a lost packet is what a player on Wi-Fi feels.
 `[patch.crates-io]` in Flint's `Cargo.toml` puts it in the place of the published one.
 

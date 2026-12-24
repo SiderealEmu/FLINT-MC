@@ -151,11 +151,15 @@ These come after vanilla parity, in roughly this order:
 
 ## License
 
-Flint is free and open source, under your choice of the [MIT](LICENSE-MIT) or
-[Apache 2.0](LICENSE-APACHE) license. Flint doesn't include Mojang's game files: it reads
-what it needs from Mojang's official server download on first start, and data from
-Minecraft stays under Mojang's terms. Contributions are licensed the same way unless you say
-otherwise.
+Flint is free and open source, under the [GNU AGPL, version 3](LICENSE). You can run it for
+anything. If you change it and let others play on your version, offer them its source code too.
+
+**Plugins can have any license.** The [plugin SDK](plugin-sdk) and the [companion mod](companion)
+are under your choice of the MIT or Apache 2.0 license. [Licensing](LICENSING.md) has the details,
+and [Contributing](CONTRIBUTING.md) what you agree to when you send a change.
+
+Flint doesn't include Mojang's game files: it reads what it needs from Mojang's official server
+download on first start, and data from Minecraft stays under Mojang's terms.
 
 Minecraft is a trademark of Mojang Studios. Flint is not affiliated with Mojang or
 Microsoft.

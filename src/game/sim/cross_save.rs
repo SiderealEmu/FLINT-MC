@@ -382,7 +382,7 @@ impl Sim {
         }
     }
 
-    /// The command tree a player gets, with the commands of cross-save.
+    /// The command tree a player gets, with the commands of cross-save and `/source`.
     pub(super) fn with_cross_save(&mut self, base: Option<Arc<Tree>>) -> Option<Arc<Tree>> {
         let on = self.cmd.control.links.on();
         let same = |t: &Option<Arc<Tree>>| match (t, &base) {
@@ -413,6 +413,9 @@ impl Sim {
             }
         }
         all.extend(super::backups::commands().into_iter().filter(|e| from.command(&e.name).is_none()));
+        if from.command("source").is_none() {
+            all.push(source::extra());
+        }
         if self.log.is_some() {
             all.extend(super::history::commands().into_iter().filter(|e| from.command(&e.name).is_none()));
         }
