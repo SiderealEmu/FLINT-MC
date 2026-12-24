@@ -68,7 +68,7 @@ public class DecodeOld {
                 }
                 look(p, 0);
                 ok++;
-                if (a.length > 1 && !show && p.getClass().getSimpleName().toLowerCase().contains(a[1].toLowerCase())) System.out.println(at + " " + text(p, 0));
+                if (a.length > 1 && !show && (a[1].equals("values") || p.getClass().getSimpleName().toLowerCase().contains(a[1].toLowerCase()))) System.out.println(at + " " + (a[1].equals("values") ? Values.of(p) : text(p, 0)));
             } catch (Throwable t) {
                 bad++;
                 Throwable c = t;

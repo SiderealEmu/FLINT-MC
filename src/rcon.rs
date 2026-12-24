@@ -91,7 +91,7 @@ async fn client(mut sock: TcpStream, password: &str, game: &GameHandle) -> io::R
                 let out = match crate::upgrade::is_command(&text) {
                     Some(exe) => match crate::upgrade::run(exe).await {
                         Ok(msg) => msg,
-                        Err(e) => format!("Update failed, still running the old version: {e}"),
+                        Err(e) => crate::upgrade::failed(&e),
                     },
                     None if crate::upgrade::is_handed_over() => "This connection belongs to the previous server process; connect again".to_string(),
                     None => game.server_command(text, true).await.concat(),

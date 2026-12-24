@@ -1,16 +1,19 @@
 //! Particle types (vanilla `ParticleTypes`) and their options, encoded for Java's
 //! `ParticleTypes.STREAM_CODEC`, plus the closest Bedrock particle for each.
 
+use crate::replay::pack::Known;
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::Put;
 
 /// A particle ready to send: the Java type id with its options, and the Bedrock name.
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Particle {
     pub ty: u16,
     /// Java wire form: type VarInt then the options.
     pub java: Vec<u8>,
-    pub bedrock: &'static str,
+    #[serde(deserialize_with = "crate::replay::pack::known")]
+    pub bedrock: Known,
     /// `alwaysShow`: shown even with a Java client's particles set to minimal.
     pub always: bool,
 }

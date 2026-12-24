@@ -23,7 +23,8 @@ type BlockAt = (i32, i32, i32);
 /// A frame or painting this client is shown.
 pub(super) enum Decor {
     Frame { glow: bool, pos: BlockAt, dir: u8, item: ItemStack, rotation: i32 },
-    Painting { pos: [f64; 3], dir: u8, variant: i32 },
+    /// `pos`: its middle; `block`: where it hangs.
+    Painting { pos: [f64; 3], block: [i32; 3], dir: u8, variant: i32 },
 }
 
 /// What the client holds of them.
@@ -212,9 +213,13 @@ fn painting_of(m: &MobSpawn) -> Decor {
     let block = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
     let dir = decor::from_3d(m.data.get(meta::HANGING_ENTITY_DIRECTION).as_int());
     let variant = m.data.get(meta::PAINTING_PAINTING_VARIANT).as_int();
-    // The picture's middle, flat against the wall: where Java's entity is too.
+    Decor::Painting { pos: middle(block, dir, variant), block, dir, variant }
+}
+
+/// A picture's middle, flat against the wall: where Java's entity is too.
+fn middle(block: [i32; 3], dir: u8, variant: i32) -> [f64; 3] {
     let bb = decor::painting_box(block, dir, variant);
-    Decor::Painting { pos: [(bb.min[0] + bb.max[0]) / 2.0, (bb.min[1] + bb.max[1]) / 2.0, (bb.min[2] + bb.max[2]) / 2.0], dir, variant }
+    std::array::from_fn(|i| (bb.min[i] + bb.max[i]) / 2.0)
 }
 
 impl Conn {
@@ -269,7 +274,7 @@ impl Conn {
                     crate::nbt::write_bedrock_network(&actor, b);
                 });
             }
-            Some(Decor::Painting { pos, dir, variant }) => {
+            Some(Decor::Painting { pos, dir, variant, .. }) => {
                 let (pos, title, over) = (*pos, motive(*variant), overlay(*variant));
                 // South 0, west 1, north 2, east 3: Java's horizontal numbering.
                 let facing = decor::dir_2d(*dir);
@@ -328,6 +333,10 @@ impl Conn {
     pub(super) fn decor_update(&mut self, u: &MobUpdate) -> bool {
         let id = u.id();
         let Some(d) = self.decor.shown.get_mut(&id) else { return false };
+        // (Java's teleports say where its middle is; the block it hangs in comes with its next update.)
+        if matches!(u, MobUpdate::Move { path, .. } if path.put.is_some()) {
+            return true;
+        }
         match (u, d) {
             (MobUpdate::Data { data, .. }, Decor::Frame { dir, item, rotation, .. }) => {
                 let (new_item, new_rotation) = frame_data(data);
@@ -353,15 +362,24 @@ impl Conn {
                     self.send_decor(id);
                 }
             }
-            (MobUpdate::Move { to, pos: true, .. } | MobUpdate::Move { to, sync: true, .. }, Decor::Painting { pos, dir, variant }) => {
-                let block = [to[0].floor() as i32, to[1].floor() as i32, to[2].floor() as i32];
-                let bb = decor::painting_box(block, *dir, *variant);
-                let new = [(bb.min[0] + bb.max[0]) / 2.0, (bb.min[1] + bb.max[1]) / 2.0, (bb.min[2] + bb.max[2]) / 2.0];
+            (MobUpdate::Move { to, pos: true, .. } | MobUpdate::Move { to, sync: true, .. }, Decor::Painting { pos, block, dir, variant }) => {
+                *block = to.map(|c| c.floor() as i32);
+                let new = middle(*block, *dir, *variant);
                 // Only a painting that really moved is taken down and put up again.
                 if new != *pos {
                     *pos = new;
                     let variant = *variant;
                     self.take_down(id, variant);
+                    self.send_decor(id);
+                }
+            }
+            (MobUpdate::Data { data, .. }, Decor::Painting { pos, block, dir, variant }) => {
+                let new = (decor::from_3d(data.get(meta::HANGING_ENTITY_DIRECTION).as_int()), data.get(meta::PAINTING_PAINTING_VARIANT).as_int());
+                let old = (*dir, *variant);
+                if new != old {
+                    (*dir, *variant) = new;
+                    *pos = middle(*block, new.0, new.1);
+                    self.take_down(id, old.1);
                     self.send_decor(id);
                 }
             }
