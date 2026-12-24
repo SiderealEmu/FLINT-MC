@@ -239,7 +239,7 @@ impl Sim {
             self.walked(id, [0.0; 3], at, p.melee.grounded);
         }
         if let Some(p) = self.players.get_mut(&id) {
-            p.melee.grounded = pos.on_ground;
+            p.stands(pos.on_ground, at, [0.0; 3]);
             (p.melee.known, p.melee.known_tick) = ([0.0; 3], self.tick);
         }
         self.player_falls(id, pos, pos);

@@ -225,6 +225,14 @@ impl SplicedTail {
         Self::made(tail, level, well, false)
     }
 
+    /// The tail again, put behind what `out` holds.
+    pub fn unpack(&self, out: &mut Vec<u8>) -> bool {
+        let mut tail = Vec::with_capacity(self.len);
+        let whole = inflate(false, &self.deflated, &mut tail, self.len) && tail.len() == self.len;
+        out.extend_from_slice(&tail);
+        whole
+    }
+
     /// Compressed once for all who get it, so harder than `level`, the server's: a step up with
     /// zlib, or, from the default 4 on, by [`Packer`]. That takes less than twice as long and
     /// beats all of zlib's levels.

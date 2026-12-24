@@ -20,7 +20,8 @@ world directly, with no proxy and no plugins needed.
 It runs on Windows, macOS and Linux as a single file (45 to 60 MB). You don't need to install
 Java.
 
-Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**.
+Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**. Java players on 26.1 to 26.4
+can join too, with nothing to install ([how](docs/older-java.md)).
 
 ## Why Flint?
 
@@ -130,8 +131,6 @@ These come after vanilla parity, in roughly this order:
 - **Built-in anti-cheat.** Movement and actions checked against exact vanilla physics, on both
   editions.
 - **Replays and spectating.** Record games on the server and watch them back, or spectate live.
-- **Tiny footprint.** A small download that runs on a Raspberry Pi or a $5 server, and scales up
-  to more than 1,000 players.
 - **Automatic TPS-target scaling.** Pick a tick rate, and Flint adjusts its own settings to
   hold it.
 

@@ -640,7 +640,9 @@ impl Throttle {
     /// moves held back, those come first in `flush`.
     pub fn offer(&mut self, u: &MobUpdate, dist2: Option<f64>, p: &Profile, now: Instant, flush: &mut Vec<MobUpdate>) -> Pass {
         let (id, is_sync) = match u {
-            MobUpdate::Move { id, sync, .. } => (*id, *sync),
+            // (One that goes to Java as a relative move needs what was held before it.)
+            MobUpdate::Move { id, sync, near, .. } => (*id, *sync && !near),
+            MobUpdate::Exact { id, .. } => (*id, true),
             MobUpdate::Head { id, .. } => (*id, false),
             _ => return Pass::Send,
         };
@@ -649,7 +651,7 @@ impl Throttle {
             return Pass::Send;
         }
         let near = dist2.is_some_and(|d| d < (p.entity_near as f64) * (p.entity_near as f64));
-        if p.entity_every <= 1 || near || is_sync {
+        if p.entity_every <= 1 || near || is_sync || matches!(u, MobUpdate::Move { near: true, .. }) {
             // Full rate (or an absolute position): let what was held go first.
             if let Some(h) = self.held.remove(&id) {
                 if let Some(pend) = h.pending {
@@ -737,7 +739,7 @@ fn emit(id: i32, p: Pending, out: &mut Vec<MobUpdate>) {
         let sync = p.mv.is_some() && (0..3).any(|k| (to[k] - from[k]).abs() > MAX_DELTA);
         let head_yaw = p.head.map_or(p.yaw, |h| h.0);
         let Pending { ty, rot, yaw, pitch, on_ground, .. } = p;
-        out.push(MobUpdate::Move { id, ty, from, to, pos: p.mv.is_some(), rot, sync, yaw, pitch, head_yaw, on_ground, path: Default::default() });
+        out.push(MobUpdate::Move { id, ty, from, to, pos: p.mv.is_some(), rot, sync, near: false, yaw, pitch, head_yaw, on_ground, path: Default::default() });
     }
     if let Some((head_yaw, at)) = p.head {
         out.push(MobUpdate::Head { id, head_yaw, at });
@@ -1025,7 +1027,7 @@ mod tests {
     }
 
     fn mv(id: i32, from: f64, to: f64) -> MobUpdate {
-        MobUpdate::Move { id, ty: 0, from: [from, 64.0, 0.0], to: [to, 64.0, 0.0], pos: true, rot: false, sync: false, yaw: 10.0, pitch: 0.0, head_yaw: 10.0, on_ground: true, path: Default::default() }
+        MobUpdate::Move { id, ty: 0, from: [from, 64.0, 0.0], to: [to, 64.0, 0.0], pos: true, rot: false, sync: false, near: false, yaw: 10.0, pitch: 0.0, head_yaw: 10.0, on_ground: true, path: Default::default() }
     }
 
     fn low() -> Profile {
@@ -1103,9 +1105,21 @@ mod tests {
         th.offer(&mv(5, 0.0, 1.0), far, &p, t0, &mut flush);
         th.offer(&mv(5, 1.0, 2.0), far, &p, t0, &mut flush);
         flush.clear();
-        let sync = MobUpdate::Move { id: 5, ty: 0, from: [2.0, 64.0, 0.0], to: [50.0, 64.0, 0.0], pos: true, rot: true, sync: true, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: true, path: Default::default() };
+        let sync = MobUpdate::Move { id: 5, ty: 0, from: [2.0, 64.0, 0.0], to: [50.0, 64.0, 0.0], pos: true, rot: true, sync: true, near: false, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: true, path: Default::default() };
         assert_eq!(th.offer(&sync, far, &p, t0, &mut flush), Pass::Send);
         assert!(flush.is_empty());
+        // One that goes to Java as a relative move counts from what was held.
+        th.offer(&mv(6, 0.0, 1.0), far, &p, t0, &mut flush);
+        th.offer(&mv(6, 1.0, 2.0), far, &p, t0, &mut flush);
+        let near = MobUpdate::Move { id: 6, ty: 0, from: [2.0, 64.0, 0.0], to: [3.0, 64.0, 0.0], pos: true, rot: false, sync: true, near: true, yaw: 0.0, pitch: 0.0, head_yaw: 0.0, on_ground: false, path: Default::default() };
+        assert_eq!(th.offer(&near, far, &p, t0, &mut flush), Pass::Send);
+        assert!(matches!(&flush[..], [MobUpdate::Move { id: 6, sync: false, from, to, .. }] if from[0] == 1.0 && to[0] == 2.0), "{flush:?}");
+        // The last bits of its place are an absolute position again.
+        flush.clear();
+        th.offer(&mv(6, 3.0, 4.0), far, &p, t0, &mut flush);
+        th.offer(&mv(6, 4.0, 5.0), far, &p, t0, &mut flush);
+        assert_eq!(th.offer(&MobUpdate::Exact { id: 6, head_yaw: 0.0, at: STANCE }, None, &p, t0, &mut flush), Pass::Send);
+        assert!(flush.is_empty() && th.next_due().is_none());
         // A head turn of a mob that is not held back passes.
         assert_eq!(th.offer(&MobUpdate::Head { id: 99, head_yaw: 1.0, at: STANCE }, None, &p, t0, &mut flush), Pass::Send);
     }

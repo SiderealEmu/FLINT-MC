@@ -84,7 +84,7 @@ impl Entity {
         let (yaw_n, pitch_n) = (pack_degrees(yaw), pack_degrees(pitch));
         let turned = (yaw_n, pitch_n) != (t.yaw, t.pitch);
         let from = t.base;
-        let tell = |pos: bool, rot: bool, sync: bool| MobUpdate::Move { id, ty, from, to, pos, rot, sync, yaw, pitch, head_yaw: 0.0, on_ground, path: Default::default() };
+        let tell = |pos: bool, rot: bool, sync: bool| MobUpdate::Move { id, ty, from, to, pos, rot, sync, near: false, yaw, pitch, head_yaw: 0.0, on_ground, path: Default::default() };
         if rides {
             if turned {
                 out.push(tell(false, true, false));
@@ -148,7 +148,7 @@ impl Sim {
         let Some(e) = self.entities.get(&id) else { return };
         let (pos, vel, [yaw, pitch]) = (e.pos, e.vel, e.rot);
         let path = Path { put: Some(vel), ..Path::default() };
-        let put = MobUpdate::Move { id, ty: e.ty(), from: pos, to: pos, pos: true, rot: true, sync: true, yaw, pitch, head_yaw: 0.0, on_ground: e.on_ground, path };
+        let put = MobUpdate::Move { id, ty: e.ty(), from: pos, to: pos, pos: true, rot: true, sync: true, near: false, yaw, pitch, head_yaw: 0.0, on_ground: e.on_ground, path };
         self.broadcast(Event::LightUpdates(vec![put].into()));
         self.broadcast(Event::EntitiesMoved(vec![(id, pos, vel)]));
     }

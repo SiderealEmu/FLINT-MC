@@ -571,22 +571,26 @@ impl Sim {
                 }
             }
         }
-        let mut entities = Vec::new();
-        if include_entities {
-            let lo = [pos[0] as f64, pos[1] as f64, pos[2] as f64];
-            // `getEntitiesOfClass` over the box of full blocks: whatever touches it.
-            let area = Aabb { min: lo, max: std::array::from_fn(|i| lo[i] + size[i] as f64) };
-            for e in self.ents_near(&area, false).into_iter().filter_map(|id| self.ent(id)).filter(|e| e.alive) {
-                let Some(nbt) = self.ent_nbt(e.id) else { continue };
-                let rel = [e.pos[0] - lo[0], e.pos[1] - lo[1], e.pos[2] - lo[2]];
-                // A painting counts for the block it hangs in, not for its middle.
-                let hung = self.mob(e.id).filter(|m| m.ty == mob::types_gen::id::PAINTING).and_then(mob::decor::hang).map(|h| h.pos);
-                let at = hung.map_or(rel.map(|v| v.floor() as i32), |h| std::array::from_fn(|i| h[i] - pos[i]));
-                let block_pos = GP::new(at[0], at[1], at[2]);
-                entities.push(EntityInfo { pos: rel, block_pos, nbt });
-            }
-        }
+        let entities = if include_entities { self.things_in(pos, size) } else { Vec::new() };
         Template::from_world(GP::new(size[0], size[1], size[2]), blocks, entities, author.to_string())
+    }
+
+    /// What lives in a box, as a template keeps it.
+    pub(in crate::game::sim) fn things_in(&self, pos: P, size: P) -> Vec<EntityInfo> {
+        let mut entities = Vec::new();
+        let lo = [pos[0] as f64, pos[1] as f64, pos[2] as f64];
+        // `getEntitiesOfClass` over the box of full blocks: whatever touches it.
+        let area = Aabb { min: lo, max: std::array::from_fn(|i| lo[i] + size[i] as f64) };
+        for e in self.ents_near(&area, false).into_iter().filter_map(|id| self.ent(id)).filter(|e| e.alive) {
+            let Some(nbt) = self.ent_nbt(e.id) else { continue };
+            let rel = [e.pos[0] - lo[0], e.pos[1] - lo[1], e.pos[2] - lo[2]];
+            // A painting counts for the block it hangs in, not for its middle.
+            let hung = self.mob(e.id).filter(|m| m.ty == mob::types_gen::id::PAINTING).and_then(mob::decor::hang).map(|h| h.pos);
+            let at = hung.map_or(rel.map(|v| v.floor() as i32), |h| std::array::from_fn(|i| h[i] - pos[i]));
+            let block_pos = GP::new(at[0], at[1], at[2]);
+            entities.push(EntityInfo { pos: rel, block_pos, nbt });
+        }
+        entities
     }
 
     /// `handleSetStructureBlock`: the editor's buttons. Only game masters may.

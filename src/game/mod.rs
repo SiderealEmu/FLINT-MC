@@ -69,7 +69,7 @@ pub mod rules;
 pub mod scene;
 pub mod sequences;
 pub(crate) mod player;
-mod sim;
+pub(crate) mod sim;
 pub mod command_out;
 pub mod time;
 pub mod trade;
@@ -80,11 +80,11 @@ pub mod stats;
 pub mod trial;
 pub mod vibration;
 pub mod post;
-mod wire;
+pub(crate) mod wire;
 pub use wire::sound_id;
 
 pub use item::ItemStack;
-pub(crate) use sim::{api_stack, game_stack};
+pub(crate) use sim::{api_stack, block_input, game_stack, state_string};
 pub(crate) use sim::splash_data;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
 pub mod plugin_packs;
@@ -882,8 +882,12 @@ impl Event {
     }
 
     /// The player is put somewhere else: what its client said before it knew no longer counts.
-    pub fn places(&self) -> bool {
-        matches!(self, Event::Teleport(_) | Event::TeleportBy { .. } | Event::ChangeDimension(_) | Event::YouRespawned { .. })
+    pub fn places(&self) -> Option<&Pos> {
+        match self {
+            Event::Teleport(pos) | Event::TeleportBy { pos, .. } | Event::YouRespawned { pos, .. } => Some(pos),
+            Event::ChangeDimension(d) => Some(&d.pos),
+            _ => None,
+        }
     }
 }
 
@@ -994,8 +998,9 @@ pub enum ToGame {
     /// properties Java viewers get.
     SetSkin { id: i32, bedrock: Option<Arc<[u8]>>, java: Option<Arc<[crate::java::auth::Property]>> },
     /// `placed`: how many times the client's connection had been put somewhere by the game
-    /// (`Event::places`) when it took this position.
-    Move { id: i32, pos: Pos, placed: u32 },
+    /// (`Event::places`) when it took this position. `turns`: which way it looks counts even
+    /// if the place is out of date by now.
+    Move { id: i32, pos: Pos, placed: u32, turns: bool },
     /// Where a client looks that has yet to answer a teleport: nothing else it says of its place
     /// counts till then.
     Turn { id: i32, yaw: f32, pitch: f32 },

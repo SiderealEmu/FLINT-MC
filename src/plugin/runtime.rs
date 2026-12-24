@@ -30,7 +30,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.93.0";
+pub const API_VERSION: &str = "0.94.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -2533,6 +2533,14 @@ impl State {
         r
     }
 
+    /// Work that needs nothing of the world, so that a job can have it done too.
+    fn away_from_the_world<R>(&mut self, work: impl FnOnce() -> R) -> R {
+        let began = Instant::now();
+        let r = work();
+        self.not_mine(began);
+        r
+    }
+
     /// The time since `began` does not count towards how long this call may take, within reason:
     /// a plugin that has the server work without end is stopped too.
     fn not_mine(&mut self, began: Instant) {
@@ -3625,6 +3633,31 @@ impl server::Host for State {
     fn save_template(&mut self, name: String, from: BlockPos, to: BlockPos, entities: bool) -> Result<(), String> {
         let plugin = self.id.clone();
         self.build(|h| h.save_template(&plugin, &name, from, to, entities))
+    }
+
+    fn read_building(&mut self, file: Vec<u8>) -> Result<Building, String> {
+        self.away_from_the_world(|| super::buildings::read(&file))
+    }
+
+    fn write_building(&mut self, what: Building, format: BuildingFormat) -> Result<Vec<u8>, String> {
+        self.away_from_the_world(|| super::buildings::write(&what, format))
+    }
+
+    fn template_building(&mut self, id: String) -> Result<Building, String> {
+        self.away_from_the_world(|| super::buildings::of_template(&id))
+    }
+
+    fn copy_building(&mut self, from: BlockPos, to: BlockPos, entities: bool) -> Result<Building, String> {
+        self.build(|h| h.copy_building(from, to, entities))
+    }
+
+    fn place_building(&mut self, at: BlockPos, what: Building, how: AreaPlacing) -> Result<u32, String> {
+        self.build(|h| h.place_building(at, &what, how))
+    }
+
+    fn save_building(&mut self, name: String, what: Building) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.build(|h| h.save_building(&plugin, &name, &what))
     }
 
     fn remove_template(&mut self, name: String) -> Result<bool, String> {

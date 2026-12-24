@@ -206,7 +206,7 @@ mod flora;
 mod growth;
 mod buckets;
 mod campfire;
-mod commands;
+pub(crate) mod commands;
 mod dispenser;
 mod effects;
 mod fluids;
@@ -342,6 +342,9 @@ mod plugin_times;
 #[cfg(test)]
 mod plugin_time_tests;
 mod plugin_areas;
+mod plugin_buildings;
+#[cfg(test)]
+mod plugin_building_tests;
 #[cfg(test)]
 mod plugin_area_tests;
 #[cfg(test)]
@@ -371,7 +374,7 @@ mod debug_views;
 #[cfg(test)]
 mod debug_views_tests;
 mod plugins;
-pub(crate) use plugins::{api_stack, game_stack, named_state};
+pub(crate) use plugins::{api_stack, block_input, game_stack, named_state, state_string};
 mod rails;
 mod shoulders;
 mod shoves;
@@ -2004,17 +2007,14 @@ impl Sim {
                 let _ = reply.send(self.admit(uuid, &name, ip));
             }
             ToGame::Leave { id } => self.leave(id),
-            ToGame::Move { id, pos, placed } => {
+            ToGame::Move { id, pos, placed, turns } => {
                 if self.players.get_mut(&id).is_some_and(|p| !p.stale_move(placed)) {
                     self.moved(id, pos);
+                } else if turns {
+                    self.only_turned(id, pos.yaw, pos.pitch);
                 }
             }
-            ToGame::Turn { id, yaw, pitch } => {
-                if let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) {
-                    (p.snap.pos.yaw, p.snap.pos.pitch, p.moved) = (yaw, pitch, true);
-                    self.any_moved = true;
-                }
-            }
+            ToGame::Turn { id, yaw, pitch } => self.only_turned(id, yaw, pitch),
             ToGame::Chat { id, msg, signed } => {
                 if let Some(msg) = self.plugin_chat(id, msg) {
                     self.player_chat(id, msg, signed);
@@ -2760,6 +2760,14 @@ impl Sim {
 
     // ---------- movement, falling, hunger from movement ----------
 
+    /// `updateAwaitingTeleport`: who has yet to answer a teleport may still look around.
+    fn only_turned(&mut self, id: i32, yaw: f32, pitch: f32) {
+        if let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) {
+            (p.snap.pos.yaw, p.snap.pos.pitch, p.moved) = (yaw, pitch, true);
+            self.any_moved = true;
+        }
+    }
+
     fn moved(&mut self, id: i32, pos: Pos) {
         let Some(p) = self.players.get_mut(&id) else { return };
         // The client is in the new dimension once it moves there (vanilla
@@ -2859,7 +2867,7 @@ impl Sim {
         });
         self.walked(id, [pos.x - old.x, pos.y - old.y, pos.z - old.z], [pos.x, pos.y, pos.z], on_foot);
         if let Some(p) = self.players.get_mut(&id) {
-            p.melee.grounded = pos.on_ground;
+            p.stands(pos.on_ground, [pos.x, pos.y, pos.z], [pos.x - old.x, pos.y - old.y, pos.z - old.z]);
         }
         if pos.on_ground && !held_up {
             // (Where the server's own move went: not far within a cobweb.)
@@ -2930,6 +2938,7 @@ impl Sim {
             if !self.level_ticks(d) && d != self.dim() && let Some(l) = &mut self.levels[d.index()] {
                 // (Its chunks may unload.)
                 l.eng.living = Default::default();
+                l.mobs.early_spawns = None;
             }
         }
         self.players_have_their_turns(&ticked, runs);
@@ -2969,6 +2978,7 @@ impl Sim {
         let last = self.players.nobody() && !self.awake_while_empty();
         if last {
             self.eng.living = Default::default();
+            self.mobs.early_spawns = None;
         }
         if self.cmd.control.about_to_save.swap(false, std::sync::atomic::Ordering::AcqRel) || last {
             self.each_level(|s| s.store_machines());
@@ -3023,15 +3033,6 @@ impl Sim {
         } else {
             self.tick_frozen_entities();
         }
-        // How players look and where they are, and what hits and pushes left them with, before
-        // they move on.
-        self.tell_of_players();
-        self.track_entities();
-        self.track_lights();
-        // The level's locator bar connections (vanilla updates them as entities move).
-        self.tick_waypoints();
-        self.tick_plugin_marks();
-        self.tick_disguises();
         self.refresh_tickers();
         if runs {
             self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
@@ -3043,6 +3044,18 @@ impl Sim {
             self.tick_listeners();
             self.plugins.cause = None;
         }
+        // Where everything is by now, also what pistons have just pushed (vanilla tells it as
+        // the next tick begins).
+        self.track_mobs();
+        // How players look and where they are, and what hits and pushes left them with, before
+        // they move on.
+        self.tell_of_players();
+        self.track_entities();
+        self.track_lights();
+        // The level's locator bar connections (vanilla updates them as entities move).
+        self.tick_waypoints();
+        self.tick_plugin_marks();
+        self.tick_disguises();
     }
 
     /// The players' own turns (`ServerPlayer.doTick`), which vanilla gives them with their
@@ -3218,7 +3231,7 @@ impl Sim {
             }
             self.tickers.turn(i);
             if !self.containers.contains_key(&pos) {
-                let state = self.world.get_block(x, y, z);
+                let state = self.bs(pos);
                 if kind::of(state) == Kind::MovingPiston {
                     // Moving blocks tick in tick_pistons; this picks up ones saved mid-move.
                     self.adopt_moving(pos);

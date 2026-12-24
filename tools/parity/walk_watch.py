@@ -120,7 +120,7 @@ class Walker(java_diff.Bot):
 
     def send(self, what, data=b''):
         # (Vanilla looks at what came once a tick: someone sent back is there no sooner than in the next one.)
-        if what == 0 and self.tick: self.back.append(data)
+        if what in (0, 44) and self.tick: self.back.append((what, data))
         else: super().send(what, data)
 
     def pump(self, secs):
@@ -128,7 +128,7 @@ class Walker(java_diff.Bot):
         # (Once that tick is surely over.)
         while self.due and time.time() >= self.due[0][0]:
             t = self.due.pop(0)[1]
-            while self.back: super().send(0, self.back.pop(0))
+            while self.back: super().send(*self.back.pop(0))
             if t == self.up: self.send(12, vi(0))
             for a in self.does.get(t, ()):
                 if t > self.dead: self.act(a)
@@ -193,7 +193,7 @@ def run(kind, folder, where, out):
         clock.setdefault(1, []).append(f'summon {ride} {x + 4}.5 {y} {z + 4}.5 {{Tags:[r{n}],UUID:[I;{n},1,0,7],NoAI:1b,{RIDES[ride]}Silent:1b}}')
         for w in WHO:
             _, orders, mode, _ = lives[w, n]
-            clock[1].extend([f'gamemode {mode} {w}{n}', f'execute in overworld run tp {w}{n} {x + 7}.5 {y} {z + 7}.5 0 0'])
+            clock[1].extend([f'gamemode {mode} {w}{n}', f'execute in overworld run tp {w}{n} {x + 7}.5 {y} {z + 7 + (w == "V")}.5 0 0'])
             for t, c in orders.items(): clock.setdefault(t, []).extend(c)
             # (Where the server has what they steer is where they go on from.)
             if STEER:
@@ -238,7 +238,7 @@ def run(kind, folder, where, out):
             walkers[w, n] = b = join(lambda: Walker(f'{w}{n}', n))
             b.does = lives[w, n][0]
             s.cmd(f'execute in the_nether run tp {w}{n} {n % 8 + 4} 100 {n // 8 % 8 + 4}')
-            s.cmd(f'spawnpoint {w}{n} {x + 7} {y} {z + 7}')
+            s.cmd(f'spawnpoint {w}{n} {x + 7} {y} {z + 7 + (w == "V")}')
             for e in eyes: e.lane_of[b.id], e.ents[b.id], e.usual[b.id] = n, f'{w}{n}', 2
         if PAIRS: walkers['W', n].other, walkers['V', n].other = walkers['V', n], walkers['W', n]
     pump(5)

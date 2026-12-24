@@ -3,12 +3,16 @@
 //! among them, with the thread's number, and comes back when all are done. The closure shares the work out itself (as a
 //! rule with a counter: whoever is free takes the next piece), so a thread that wakes late
 //! costs nothing: the others have done its part by then.
+//!
+//! What is left of their time, while the game's thread does what has to be done one after another
+//! and until the next tick, goes to work that can be done early (`Crew::later`).
 
 use parking_lot::{Condvar, Mutex};
 use std::any::Any;
+use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 type Job = &'static (dyn Fn(usize) + Sync);
 
@@ -20,6 +24,8 @@ struct State {
     /// Helpers at work on it.
     busy: usize,
     panic: Option<Box<dyn Any + Send>>,
+    /// Work for when there is no job.
+    later: VecDeque<Arc<Later>>,
 }
 
 #[derive(Default)]
@@ -46,6 +52,17 @@ impl Crew {
     /// How many threads help.
     pub fn helpers(&self) -> usize {
         self.helpers
+    }
+
+    /// Have `piece` called for 0 up to `pieces` by the helpers when they have time.
+    /// `Later::finish` sees to it that they are through.
+    pub fn later(&self, pieces: usize, piece: impl Fn(usize) + Send + Sync + 'static) -> Arc<Later> {
+        let work = Arc::new(Later { piece: Box::new(piece), pieces, next: AtomicUsize::new(0), done: AtomicUsize::new(0), broken: AtomicBool::new(false) });
+        if self.helpers > 0 && pieces > 0 {
+            self.shared.state.lock().later.push_back(work.clone());
+            self.shared.go.notify_all();
+        }
+        work
     }
 
     /// `f` on this thread (number 0) and on every helper that is free, until all of them are
@@ -80,12 +97,68 @@ impl Crew {
     }
 }
 
+/// Work in pieces that somebody will need later on. The helpers do it whenever there is no job, one
+/// piece at a time, so that a job has to wait for a piece at the most.
+pub struct Later {
+    piece: Box<dyn Fn(usize) + Send + Sync>,
+    pieces: usize,
+    next: AtomicUsize,
+    done: AtomicUsize,
+    broken: AtomicBool,
+}
+
+impl Later {
+    /// Do the next piece: false when they are all taken.
+    fn go_on(&self) -> bool {
+        if self.next.load(Ordering::Relaxed) >= self.pieces {
+            return false;
+        }
+        let i = self.next.fetch_add(1, Ordering::Relaxed);
+        if i >= self.pieces {
+            return false;
+        }
+        if catch_unwind(AssertUnwindSafe(|| (self.piece)(i))).is_err() {
+            self.broken.store(true, Ordering::Relaxed);
+        }
+        self.done.fetch_add(1, Ordering::Release);
+        true
+    }
+
+    /// Now it is needed: everybody does what is left of it.
+    pub fn finish(&self, crew: &Crew) {
+        if self.next.load(Ordering::Relaxed) < self.pieces {
+            crew.run(&|_| while self.go_on() {});
+        }
+        // (Somebody may still be at the last pieces.)
+        let mut asked = 0;
+        while self.done.load(Ordering::Acquire) < self.pieces {
+            asked += 1;
+            if asked < 200 { std::hint::spin_loop() } else { std::thread::yield_now() }
+        }
+        assert!(!self.broken.load(Ordering::Relaxed), "work done early has failed");
+    }
+
+    /// Nobody needs it any more.
+    pub fn give_up(&self) {
+        self.next.fetch_max(self.pieces, Ordering::Relaxed);
+    }
+}
+
 fn help(shared: &Shared, number: usize) {
     let mut last = 0;
     let mut s = shared.state.lock();
     loop {
         let Some(job) = s.job.filter(|_| s.number != last) else {
-            shared.go.wait(&mut s);
+            let Some(work) = s.later.front().cloned() else {
+                shared.go.wait(&mut s);
+                continue;
+            };
+            drop(s);
+            let more = work.go_on();
+            s = shared.state.lock();
+            if !more && s.later.front().is_some_and(|w| Arc::ptr_eq(w, &work)) {
+                s.later.pop_front();
+            }
             continue;
         };
         last = s.number;
@@ -213,6 +286,33 @@ mod tests {
             sum += 1;
         }
         assert_eq!(sum, 2000);
+    }
+
+    #[test]
+    fn work_for_later_is_done_between_jobs() {
+        let crew = Crew::new(3);
+        for round in 0..500usize {
+            let sum = Arc::new(AtomicUsize::new(0));
+            let works: Vec<_> = (0..3)
+                .map(|_| {
+                    let sum = sum.clone();
+                    crew.later(50, move |i| _ = sum.fetch_add(i + 1, Ordering::Relaxed))
+                })
+                .collect();
+            let jobs = AtomicUsize::new(0);
+            crew.run(&|_| _ = jobs.fetch_add(1, Ordering::Relaxed));
+            assert!(jobs.into_inner() >= 1);
+            if round % 3 == 0 {
+                works[1].give_up();
+            }
+            works[0].finish(&crew);
+            works[2].finish(&crew);
+            let least = 2 * 50 * 51 / 2;
+            assert!((least..=least + 50 * 51 / 2).contains(&sum.load(Ordering::Relaxed)), "round {round}");
+        }
+        // They sleep when there is nothing left.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(crew.shared.state.lock().later.is_empty());
     }
 
     #[test]

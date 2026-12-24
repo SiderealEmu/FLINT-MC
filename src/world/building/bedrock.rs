@@ -1,0 +1,428 @@
+//! Bedrock's own structures (`.mcstructure`), as its structure blocks and `/structure` save them.
+
+use super::{Building, NONE, empty, old, settle, whole};
+use crate::bedrock::{item_disk_nbt, item_from_disk, le};
+use crate::data::blocks::registry;
+use crate::data::generated::DATA_VERSION;
+use crate::data::{bedrock_states, java_to_bedrock};
+use crate::game::banner::{self, DYES};
+use crate::game::mob::types;
+use crate::nbt::{Compound, Tag};
+use crate::world::worldgen::feature::level::{Dir, has_prop, prop_value, with_prop};
+use std::collections::HashMap;
+use std::sync::OnceLock;
+
+/// The file, if it is one of Bedrock's.
+pub fn root(raw: &[u8]) -> Option<Compound> {
+    if raw.first() != Some(&10) {
+        return None;
+    }
+    let c = le::read_root(&mut crate::net::buf::Reader::new(raw)).ok()?;
+    (c.compound("structure").is_some() && c.get("size").is_some()).then_some(c)
+}
+
+/// By Bedrock's network id: the Java state that says the least beyond what Bedrock knows of it (a
+/// fence that reaches nowhere, stairs that are no corner, nothing in water).
+fn plain() -> &'static HashMap<u32, u16> {
+    static T: OnceLock<HashMap<u32, u16>> = OnceLock::new();
+    T.get_or_init(|| {
+        let r = registry();
+        let mut t: HashMap<u32, (usize, u16)> = HashMap::new();
+        for (s, &id) in java_to_bedrock().iter().enumerate() {
+            let s = s as u16;
+            let usual = r.props(s).zip(r.props(r.block_of(s).default)).filter(|(a, b)| a == b).count();
+            let other = r.props(s).count() - usual;
+            // (Where blocks are one on Bedrock, the first of them.)
+            let better = |b: &(usize, u16)| r.block_index(b.1) == r.block_index(s) && other < b.0;
+            if t.get(&id).is_none_or(better) {
+                t.insert(id, (other, s));
+            }
+        }
+        t.into_iter().map(|(id, (_, s))| (id, s)).collect()
+    })
+}
+
+fn state(c: &Compound) -> Result<u16, String> {
+    let full = c.str("name").unwrap_or("?");
+    let name = full.strip_prefix("minecraft:").unwrap_or(full);
+    let mut props: Vec<(String, String)> = Vec::new();
+    for (k, v) in c.compound("states").map_or(&[][..], |s| &s.0) {
+        props.push((k.clone(), v.as_str().map_or_else(|| v.as_i64().unwrap_or(0).to_string(), str::to_string)));
+    }
+    props.sort_unstable();
+    let props: Vec<(&str, &str)> = props.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    let r = registry();
+    // A plugin's own block is the same on both editions.
+    if let Some(own) = r.block(name).filter(|b| b.name.contains(':')) {
+        return Ok(own.state(|k| props.iter().find(|p| p.0.strip_prefix("flint:") == Some(k)).map(|p| p.1)));
+    }
+    let java = |id: u32| plain().get(&id).copied();
+    let now = bedrock_states::closest(&format!("minecraft:{name}"), &props);
+    if let Some(s) = now.filter(|n| n.1).and_then(|n| java(n.0)) {
+        return Ok(s);
+    }
+    if let Some(was) = old::bedrock(name, &props) {
+        let (name, props) = old::split(was);
+        if let Some(s) = r.state(name, |k| props.iter().find(|p| p.0 == k).map(|p| p.1)) {
+            return Ok(java(java_to_bedrock()[s as usize]).unwrap_or(s));
+        }
+    }
+    now.and_then(|n| java(n.0)).ok_or_else(|| full.to_string())
+}
+
+/// The numbers of a layer: an array, or a list in older files.
+fn layer(t: &Tag) -> Vec<i32> {
+    match t {
+        Tag::IntArray(v) => v.clone(),
+        Tag::List(_, l) => l.iter().map(|n| n.as_i64().unwrap_or(-1) as i32).collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub fn read(c: &Compound) -> Result<Building, String> {
+    let size = whole(c.get("size")).ok_or("the file does not say its size")?.map(|v| v.max(0) as u32);
+    let mut b = empty(size)?;
+    let inner = c.compound("structure").expect("it was there");
+    let palette = inner.compound("palette").and_then(|p| p.compound("default").or_else(|| p.0.first()?.1.as_compound()));
+    let list = palette.and_then(|p| p.list("block_palette")).unwrap_or(&[]);
+    let states: Vec<Result<u16, String>> = list.iter().map(|t| t.as_compound().map_or(Err("?".into()), state)).collect();
+    // Frames are blocks there and hang there as things here.
+    let frames: Vec<bool> =
+        list.iter().map(|t| matches!(t.as_compound().and_then(|c| c.str("name")), Some("minecraft:frame" | "minecraft:glow_frame"))).collect();
+    let layers: Vec<Vec<i32>> = inner.list("block_indices").unwrap_or(&[]).iter().map(layer).collect();
+    let of = |k: usize, i: usize| layers.get(k).and_then(|l| l.get(i)).and_then(|&n| usize::try_from(n).ok());
+    let [w, h, d] = size.map(|v| v as usize);
+    if layers.first().is_some_and(|l| l.len() < w * h * d) {
+        return Err("the file has fewer blocks than it says".into());
+    }
+    let data = palette.and_then(|p| p.compound("block_position_data"));
+    let actor = |i: usize| data.and_then(|d| d.compound(&i.to_string())).and_then(|d| d.compound("block_entity_data"));
+    let air = registry().block("air").map_or(0, |b| b.default);
+    for x in 0..w {
+        for y in 0..h {
+            for z in 0..d {
+                let (i, cell) = ((x * h + y) * d + z, x + z * w + y * w * d);
+                let Some(n) = of(0, i) else { continue };
+                if frames.get(n) == Some(&true) {
+                    b.cells[cell] = air;
+                    let facing = list[n].as_compound().and_then(|c| c.compound("states")).and_then(|s| s.int("facing_direction")).unwrap_or(2);
+                    frame(&mut b, [x, y, z], facing as i8, list[n].as_compound().and_then(|c| c.str("name")) == Some("minecraft:glow_frame"), actor(i));
+                    continue;
+                }
+                b.put(cell, states.get(n).ok_or("a block is not in the palette")?);
+                let s = b.cells[cell];
+                if s == NONE {
+                    continue;
+                }
+                // What it stands in is a layer of its own.
+                let wet = of(1, i).and_then(|n| states.get(n)).is_some_and(|s| s.as_ref().is_ok_and(|&s| s != air));
+                if wet && has_prop(s, "waterlogged") {
+                    b.cells[cell] = with_prop(s, "waterlogged", "true");
+                }
+                if let Some(a) = actor(i) {
+                    tell(&mut b, cell, a);
+                }
+            }
+        }
+    }
+    let origin = whole(c.get("structure_world_origin")).unwrap_or_default();
+    for e in inner.list("entities").unwrap_or(&[]) {
+        let Some(e) = e.as_compound() else { continue };
+        let (Some(at), Some(e)) = (super::three(e.get("Pos")), living(e)) else { continue };
+        b.add(std::array::from_fn(|a| at[a] - origin[a] as f64), e, DATA_VERSION);
+    }
+    settle::settle(&mut b, false);
+    Ok(b)
+}
+
+/// A frame, and what is in it.
+fn frame(b: &mut Building, at: [usize; 3], facing: i8, glows: bool, actor: Option<&Compound>) {
+    let mut c = Compound::new();
+    c.insert("id", Tag::String(if glows { "minecraft:glow_item_frame" } else { "minecraft:item_frame" }.into()));
+    c.insert("Facing", Tag::Byte(facing));
+    c.insert("block_pos", Tag::IntArray(at.map(|v| v as i32).to_vec()));
+    if let Some(a) = actor {
+        if let Some(item) = a.compound("Item").map(item_from_disk).filter(|s| !s.is_empty()) {
+            c.insert("Item", Tag::Compound(item.to_nbt()));
+        }
+        let turned = a.float("ItemRotation").unwrap_or(0.0);
+        // Degrees today, eighths of a turn in older files.
+        c.insert("ItemRotation", Tag::Byte(if turned >= 8.0 { (turned / 45.0).round() as i8 % 8 } else { turned as i8 }));
+    }
+    let way = [[0.0, -1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0], [0.0, 0.0, 1.0], [-1.0, 0.0, 0.0], [1.0, 0.0, 0.0]][facing.clamp(0, 5) as usize];
+    b.add(std::array::from_fn(|a| at[a] as f64 + 0.5 - way[a] * 0.46875), c, DATA_VERSION);
+}
+
+/// The dye whose colour on Bedrock's signs this is.
+fn sign_color(argb: i64) -> &'static str {
+    let parts = |c: u32| [16, 8, 0].map(|s| (c >> s & 255) as i32);
+    let here = parts(argb as u32);
+    let far = |c: &u32| parts(*c).iter().zip(here).map(|(a, b)| (a - b).pow(2)).sum::<i32>();
+    let nearest = crate::game::blockfx::SIGN_COLORS.iter().enumerate().min_by_key(|(_, c)| far(c));
+    DYES[nearest.map_or(15, |n| n.0)]
+}
+
+/// One side of a sign.
+fn side(c: &Compound) -> Compound {
+    let mut lines = c.str("Text").unwrap_or("").split('\n').map(|l| Tag::String(l.into()));
+    let mut out = Compound::new();
+    out.insert("messages", Tag::List(8, (0..4).map(|_| lines.next().unwrap_or(Tag::String(String::new()))).collect()));
+    out.insert("color", Tag::String(c.int("SignTextColor").map_or("black", sign_color).into()));
+    out.insert("has_glowing_text", Tag::Byte(c.flag("IgnoreLighting") as i8));
+    out
+}
+
+/// Bedrock's list of the items in a block.
+fn items(list: &[Tag], slot: impl Fn(usize) -> usize) -> Tag {
+    let one = |(n, t): (usize, &Tag)| {
+        let c = t.as_compound()?;
+        let s = item_from_disk(c);
+        if s.is_empty() {
+            return None;
+        }
+        let mut out = s.to_nbt();
+        out.insert("Slot", Tag::Byte(slot(c.int("Slot").unwrap_or(n as i64).max(0) as usize) as i8));
+        Some(Tag::Compound(out))
+    };
+    Tag::List(10, list.iter().enumerate().filter_map(one).collect())
+}
+
+/// The potted plants of Java by the plant that Bedrock keeps beside the pot.
+fn potted(plant: &Compound) -> Option<u16> {
+    static T: OnceLock<Vec<(Compound, u16)>> = OnceLock::new();
+    let all = T.get_or_init(|| {
+        let pots = registry().blocks.iter().filter(|b| b.name.starts_with("potted_")).map(|b| b.default);
+        pots.filter_map(|s| Some((crate::game::blockfx::bedrock_block_actor(s, 0, 0, 0, None)?.compound("PlantBlock")?.clone(), s))).collect()
+    });
+    let named = |c: &Compound| c.str("name") == plant.str("name");
+    let same = all.iter().find(|(c, _)| named(c) && c.get("states") == plant.get("states"));
+    if let Some((_, s)) = same.or_else(|| all.iter().find(|(c, _)| named(c))) {
+        return Some(*s);
+    }
+    // By its Java name: older files have older names.
+    let flower = registry().block_of(state(plant).ok()?).name;
+    registry().block(&format!("potted_{flower}")).map(|b| b.default)
+}
+
+/// What Bedrock keeps beside a block, as Java has it: some of it is the block itself there.
+fn tell(b: &mut Building, cell: usize, a: &Compound) {
+    let s = b.cells[cell];
+    let r = registry();
+    let name = r.block_of(s).name;
+    // The same block in another colour.
+    let dyed = |n: i64, kind: &str| r.state(&format!("{}_{kind}", DYES[n.clamp(0, 15) as usize]), |k| r.prop(s, k)).unwrap_or(s);
+    let mut c = Compound::new();
+    match a.str("id").unwrap_or("") {
+        "Bed" if name.ends_with("_bed") => b.cells[cell] = dyed(a.int("color").unwrap_or(14), "bed"),
+        "Banner" => {
+            let kind = if name.ends_with("_wall_banner") { "wall_banner" } else { "banner" };
+            if name.ends_with(kind) {
+                b.cells[cell] = dyed(15 - a.int("Base").unwrap_or(15), kind);
+            }
+            let layer = |p: &Tag| {
+                let p = p.as_compound()?;
+                Some((banner::by_bedrock_code(p.str("Pattern")?)?, (15 - p.int("Color")?).clamp(0, 15) as u8))
+            };
+            let layers: Vec<(u16, u8)> = a.list("Patterns").unwrap_or(&[]).iter().filter_map(layer).collect();
+            if !layers.is_empty() {
+                c.insert("patterns", banner::layers_tag(&layers));
+            }
+        }
+        "Skull" => {
+            // (Before 1.21.40 one block was every head.)
+            let kinds = ["skeleton_skull", "wither_skeleton_skull", "zombie_head", "player_head", "creeper_head", "dragon_head", "piglin_head"];
+            let kind = a.int("SkullType").filter(|&k| k > 0 && name.starts_with("skeleton_")).and_then(|k| kinds.get(k as usize));
+            let mut now = s;
+            if let Some(kind) = kind {
+                let wall = kind.replace("_skull", "_wall_skull").replace("_head", "_wall_head");
+                let kind = if name.contains("_wall_") { wall.as_str() } else { kind };
+                now = r.state(kind, |k| r.prop(s, k)).unwrap_or(s);
+            }
+            if has_prop(now, "rotation") {
+                let turned = a.float("Rotation").map(|d| (d / 22.5).round() as i64).or_else(|| a.int("Rot")).unwrap_or(0);
+                now = with_prop(now, "rotation", &turned.rem_euclid(16).to_string());
+            }
+            b.cells[cell] = now;
+        }
+        "FlowerPot" => {
+            if let Some(pot) = a.compound("PlantBlock").and_then(potted) {
+                b.cells[cell] = pot;
+            }
+        }
+        "ShulkerBox" => {
+            let facing = ["down", "up", "north", "south", "west", "east"][a.int("facing").unwrap_or(1).clamp(0, 5) as usize];
+            b.cells[cell] = with_prop(s, "facing", facing);
+        }
+        "Music" => b.cells[cell] = with_prop(s, "note", &a.int("note").unwrap_or(0).clamp(0, 24).to_string()),
+        "Sign" | "HangingSign" => {
+            // (One side with its words beside the block, before 1.19.80.)
+            c.insert("front_text", Tag::Compound(side(a.compound("FrontText").unwrap_or(a))));
+            c.insert("back_text", Tag::Compound(side(a.compound("BackText").unwrap_or(&Compound::new()))));
+            c.insert("is_waxed", Tag::Byte(a.flag("IsWaxed") as i8));
+        }
+        "Lectern" => {
+            if let Some(book) = a.compound("book").map(item_from_disk).filter(|s| !s.is_empty()) {
+                c.insert("Book", Tag::Compound(book.to_nbt()));
+                c.insert("Page", Tag::Int(a.int("page").unwrap_or(0) as i32));
+            }
+        }
+        "Jukebox" => {
+            if let Some(disc) = a.compound("RecordItem").map(item_from_disk).filter(|s| !s.is_empty()) {
+                c.insert("RecordItem", Tag::Compound(disc.to_nbt()));
+            }
+        }
+        "Campfire" => {
+            let food: Vec<Tag> = (1..=4).map(|i| Tag::Compound(a.compound(&format!("Item{i}")).cloned().unwrap_or_default())).collect();
+            c.insert("Items", items(&food, |i| i));
+        }
+        "CommandBlock" => {
+            c.insert("Command", Tag::String(a.str("Command").unwrap_or("").into()));
+            c.insert("auto", Tag::Byte(a.flag("auto") as i8));
+        }
+        "MobSpawner" => {
+            let mob = a.str("EntityIdentifier").and_then(types::by_bedrock);
+            if let Some(mob) = mob {
+                let mut entity = Compound::new();
+                entity.insert("id", Tag::String(format!("minecraft:{}", mob.name)));
+                let mut data = Compound::new();
+                data.insert("entity", Tag::Compound(entity));
+                c.insert("SpawnData", Tag::Compound(data));
+            }
+        }
+        "DecoratedPot" => {
+            let sherds = a.list("sherds").unwrap_or(&[]).iter().filter_map(Tag::as_str);
+            let sides = ["back", "left", "right", "front"].into_iter().zip(sherds).map(|(k, v)| (k.to_string(), Tag::String(v.into())));
+            c.insert("sherds", Tag::Compound(Compound(sides.collect())));
+        }
+        "Chest" => pair(b, cell, a),
+        _ => {}
+    }
+    match a.list("Items") {
+        // What is brewed in comes first there, then the bottles.
+        Some(l) if name == "brewing_stand" => c.insert("Items", items(l, |i| [3, 0, 1, 2].get(i).copied().unwrap_or(i))),
+        Some(l) if !l.is_empty() => c.insert("Items", items(l, |i| i)),
+        _ => {}
+    }
+    if let Some(n) = a.str("CustomName").filter(|n| !n.is_empty()) {
+        c.insert("CustomName", Tag::String(n.into()));
+    }
+    b.hold(cell, c, DATA_VERSION);
+}
+
+/// A chest that is one with the chest beside it says where that is.
+fn pair(b: &mut Building, cell: usize, a: &Compound) {
+    let (Some(px), Some(pz), Some(x), Some(z)) = (a.int("pairx"), a.int("pairz"), a.int("x"), a.int("z")) else { return };
+    let s = b.cells[cell];
+    let Some(right) = prop_value(s, "facing").and_then(Dir::from_name).map(|f| f.clockwise().step()) else { return };
+    // The left half has the other one to its right as it looks.
+    let side = match ((px - x) as i32, (pz - z) as i32) {
+        at if at == (right.0, right.2) => "left",
+        at if at == (-right.0, -right.2) => "right",
+        _ => return,
+    };
+    b.cells[cell] = with_prop(s, "type", side);
+}
+
+/// An entity as Java saves it: its kind, how it stands, its name and the looks both keep alike.
+fn living(e: &Compound) -> Option<Compound> {
+    let ty = types::by_bedrock(e.str("identifier")?)?;
+    let mut c = Compound::new();
+    c.insert("id", Tag::String(format!("minecraft:{}", ty.name)));
+    if let Some(l @ Tag::List(..)) = e.get("Rotation") {
+        c.insert("Rotation", l.clone());
+    }
+    if let Some(n) = e.str("CustomName").filter(|n| !n.is_empty()) {
+        c.insert("CustomName", Tag::String(n.into()));
+        c.insert("CustomNameVisible", Tag::Byte(e.flag("CustomNameVisible") as i8));
+    }
+    if e.flag("IsBaby") {
+        c.insert("Age", Tag::Int(e.int("Age").filter(|&a| a < 0).unwrap_or(-24_000) as i32));
+        c.insert("IsBaby", Tag::Byte(1));
+    }
+    match ty.name {
+        "item" => {
+            let item = e.compound("Item").map(item_from_disk).filter(|s| !s.is_empty())?;
+            c.insert("Item", Tag::Compound(item.to_nbt()));
+        }
+        "sheep" => {
+            c.insert("Color", Tag::Byte(e.int("Color").unwrap_or(0) as i8));
+            c.insert("Sheared", Tag::Byte(e.flag("Sheared") as i8));
+        }
+        "chest_minecart" | "hopper_minecart" => c.insert("Items", items(e.list("ChestItems").unwrap_or(&[]), |i| i)),
+        _ => {}
+    }
+    Some(c)
+}
+
+/// The other way: a building as Bedrock saves it, with the frames that are things on Java.
+pub fn write(b: &Building) -> Vec<u8> {
+    let mut c = crate::bedrock::structure::structure(&b.template(), [0; 3]);
+    frames(b, &mut c);
+    let mut out = Vec::new();
+    le::write_root(&c, &mut out);
+    out
+}
+
+/// Puts frames into a structure as the blocks they are there, where nothing else stands.
+fn frames(b: &Building, c: &mut Compound) {
+    let Some(inner) = c.get_mut("structure").and_then(|t| if let Tag::Compound(c) = t { Some(c) } else { None }) else { return };
+    let (mut list, mut data) = (Vec::new(), Vec::new());
+    let [_, h, d] = b.size.map(|v| v as usize);
+    let mut put: Vec<(usize, usize)> = Vec::new();
+    for e in b.living() {
+        let glows = match e.nbt.str("id") {
+            Some("minecraft:item_frame") => false,
+            Some("minecraft:glow_item_frame") => true,
+            _ => continue,
+        };
+        let at = [e.block_pos.x, e.block_pos.y, e.block_pos.z];
+        let Some(cell) = b.place(at).filter(|&i| b.cells[i] == NONE || b.cells[i] == 0) else { continue };
+        let item = e.nbt.compound("Item").map(crate::game::item::ItemStack::from_nbt).filter(|s| !s.is_empty());
+        let mut states = Compound::new();
+        states.insert("facing_direction", Tag::Int(e.nbt.int("Facing").unwrap_or(2) as i32));
+        states.insert("item_frame_map_bit", Tag::Byte(item.as_ref().is_some_and(|s| s.info().name == "filled_map") as i8));
+        states.insert("item_frame_photo_bit", Tag::Byte(0));
+        let mut block = Compound::new();
+        block.insert("name", Tag::String(if glows { "minecraft:glow_frame" } else { "minecraft:frame" }.into()));
+        block.insert("states", Tag::Compound(states));
+        block.insert("version", Tag::Int(bedrock_states::VERSION));
+        let block = Tag::Compound(block);
+        let n = list.iter().position(|b| *b == block).unwrap_or_else(|| {
+            list.push(block);
+            list.len() - 1
+        });
+        let i = ((at[0] as usize) * h + at[1] as usize) * d + at[2] as usize;
+        put.push((i, n));
+        let mut actor = Compound::new();
+        actor.insert("id", Tag::String(if glows { "GlowItemFrame" } else { "ItemFrame" }.into()));
+        for (k, v) in ["x", "y", "z"].into_iter().zip(at) {
+            actor.insert(k, Tag::Int(v));
+        }
+        if let Some(item) = item.as_ref().and_then(item_disk_nbt) {
+            actor.insert("Item", Tag::Compound(item));
+            actor.insert("ItemRotation", Tag::Float(e.nbt.int("ItemRotation").unwrap_or(0) as f32 * 45.0));
+            actor.insert("ItemDropChance", Tag::Float(1.0));
+        }
+        let mut one = Compound::new();
+        one.insert("block_entity_data", Tag::Compound(actor));
+        data.push((i.to_string(), Tag::Compound(one)));
+        debug_assert!(cell < b.cells.len());
+    }
+    let mut first = 0;
+    if let Some(Tag::Compound(p)) = inner.get_mut("palette") {
+        if let Some(Tag::Compound(p)) = p.get_mut("default") {
+            if let Some(Tag::List(_, all)) = p.get_mut("block_palette") {
+                first = all.len();
+                all.extend(list);
+            }
+            if let Some(Tag::Compound(all)) = p.get_mut("block_position_data") {
+                data.into_iter().for_each(|(k, v)| all.insert(k, v));
+            }
+        }
+    }
+    if let Some(Tag::List(_, layers)) = inner.get_mut("block_indices") {
+        if let Some(Tag::IntArray(cells)) = layers.first_mut() {
+            put.iter().for_each(|&(i, n)| cells[i] = (first + n) as i32);
+        }
+    }
+}

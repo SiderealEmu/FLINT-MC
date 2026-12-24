@@ -59,7 +59,7 @@ pub(super) fn blocks(id: &str, turn: pl::TemplateTurn, mirror: pl::TemplateMirro
 }
 
 /// The id of a template of a plugin's own, and its file.
-fn own(plugin: &str, name: &str) -> Result<(String, std::path::PathBuf), String> {
+pub(super) fn own(plugin: &str, name: &str) -> Result<(String, std::path::PathBuf), String> {
     let id = format!("{plugin}:{name}");
     let file = template::generated_path(&id).ok_or_else(|| format!("\"{name}\" is no name for a template: lowercase letters, digits, - _ . and /"))?;
     Ok((id, file))

@@ -113,7 +113,7 @@ pub(super) fn strip_codes(s: &str) -> String {
 }
 
 /// A block state as text: `minecraft:oak_stairs[facing=east,half=bottom,...]`.
-pub(super) fn state_string(state: u16) -> String {
+pub(crate) fn state_string(state: u16) -> String {
     let reg = registry();
     let mut s = reg.block_of(state).id().into_owned();
     let props: Vec<String> = reg.props(state).map(|(k, v)| format!("{k}={v}")).collect();
@@ -141,7 +141,7 @@ pub(super) fn api_dim(d: Dim) -> pl::Dimension {
 }
 
 /// A block state as plugins write it, with what is in it if they say so.
-pub(super) fn block_input(block: &str) -> Result<crate::command::args::BlockInput, String> {
+pub(crate) fn block_input(block: &str) -> Result<crate::command::args::BlockInput, String> {
     match crate::command::args::parse(&Parser::BlockState, &mut Reader::new(block), &ParseCtx::new(4)) {
         Ok(Arg::Block(b)) => Ok(b),
         _ => Err(format!("unknown block {block}")),
@@ -4044,6 +4044,18 @@ impl pl::Host for Sim {
 
     fn save_template(&mut self, plugin: &str, name: &str, from: pl::BlockPos, to: pl::BlockPos, entities: bool) -> Result<(), String> {
         self.plug_save_template(plugin, name, from, to, entities)
+    }
+
+    fn copy_building(&mut self, from: pl::BlockPos, to: pl::BlockPos, entities: bool) -> Result<pl::Building, String> {
+        self.plug_copy_building(from, to, entities)
+    }
+
+    fn place_building(&mut self, at: pl::BlockPos, what: &pl::Building, how: pl::AreaPlacing) -> Result<u32, String> {
+        self.plug_place_building(at, what, how)
+    }
+
+    fn save_building(&mut self, plugin: &str, name: &str, what: &pl::Building) -> Result<(), String> {
+        super::plugin_buildings::save(plugin, name, what)
     }
 
     fn remove_template(&mut self, plugin: &str, name: &str) -> Result<bool, String> {
