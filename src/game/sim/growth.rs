@@ -314,6 +314,7 @@ impl Sim {
                 random: Random::legacy(fastrand::i64(..)),
                 frozen_wg: None,
                 log: None,
+                shift: 0,
             };
             f(&mut region, &mut rand)
         };

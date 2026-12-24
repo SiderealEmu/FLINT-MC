@@ -20,6 +20,9 @@ use super::terrain::{Generator, Proto};
 use super::volume::Volume;
 use crate::data::blocks::registry;
 
+/// The structures that reach a chunk: which, and the starts of each.
+pub type References = Vec<(usize, Vec<super::structure::Shared>)>;
+
 /// The generation steps that show from above: lakes, local modifications (rocks, ice
 /// spikes, icebergs), surface structures, vegetation and the top layer (snow and ice).
 /// Raw generation too: vanilla has nothing in it here, and what a pack puts there is land.
@@ -45,7 +48,7 @@ impl Generator {
     /// The highest solid block of each column of a chunk (index x + z * 16), as an index
     /// from the bottom of the noise, or -1 for a column with no solid block.
     pub fn surface_tops(&self, ctx: &mut Ctx, cx: i32, cz: i32) -> [i32; 256] {
-        let band = self.surface_band(ctx, cx, cz);
+        let band = self.surface_band(ctx, cx, cz, 1);
         ctx.release(band.density);
         band.tops
     }
@@ -56,48 +59,96 @@ impl Generator {
     /// The band is widened until every column has air at the band's top and a solid block
     /// inside it, and it reaches up to the sea wherever it starts below it. Solid blocks
     /// floating above an all-air band top are not seen.
-    fn surface_band(&self, ctx: &mut Ctx, cx: i32, cz: i32) -> Band {
+    ///
+    /// `step`: how many blocks apart the columns are; the chunk is as many times as wide. A wide one
+    /// has land of many heights, so each part of it is looked at in a band of its own, with solid
+    /// ground taken for granted below that and air above.
+    fn surface_band(&self, ctx: &mut Ctx, cx: i32, cz: i32, step: i32) -> Band {
         let s = &self.settings;
-        let (floor, ceil) = (s.min_y, s.min_y + s.height);
+        let (min_x, min_z) = ((cx << 4) * step, (cz << 4) * step);
         let mut tops = [-1i32; 256];
         if s.height < 16 {
-            return Band { vol: Volume::blocks(16, 0, 16, cx << 4, floor, cz << 4), density: Vec::new(), tops };
+            return Band { vol: Volume::blocks(16, 0, 16, min_x, s.min_y, min_z), density: Vec::new(), tops };
         }
         // Where the surface roughly is: the router's preliminary surface level.
-        let grid = Volume::stepped(5, 1, 5, cx << 4, 0, cz << 4, 4, 1, 4);
+        let parts = if step < 4 { 1 } else { 4 };
+        let (side, dots) = (16 / parts, if step < 4 { 5 } else { 9 });
+        let apart = 16 * step / (dots - 1);
+        let grid = Volume::stepped(dots, 1, dots, min_x, 0, min_z, apart, 1, apart);
         let mut est = ctx.acquire(grid.size());
         self.rs.router[router::SURFACE_LEVEL].sample_volume(ctx, &mut est, &grid);
-        let (mut lo, mut hi) = (i32::MAX, i32::MIN);
-        for &v in est.iter() {
-            let v = super::mth::floor(v as f64);
-            lo = lo.min(v);
-            hi = hi.max(v);
+        if parts == 1 {
+            let around = est.iter().fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+            ctx.release(est);
+            let (vol, density) = self.band_of(ctx, min_x, min_z, 16, step, around, &mut |x, z, y| tops[(x + z * 16) as usize] = y);
+            return Band { vol, density, tops };
         }
+        let parts: Vec<(i32, i32, Volume, Vec<f32>)> = (0..parts * parts)
+            .map(|i| (i % parts, i / parts))
+            .map(|(px, pz)| {
+                let dots = (0..9).map(|i| est[grid.index(px * 2 + i % 3, 0, pz * 2 + i / 3)]);
+                let around = dots.fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+                let (px, pz) = (px * side, pz * side);
+                let (vol, density) = self.band_of(ctx, min_x + px * step, min_z + pz * step, side, step, around, &mut |x, z, y| tops[(px + x + (pz + z) * 16) as usize] = y);
+                (px, pz, vol, density)
+            })
+            .collect();
         ctx.release(est);
+        let lo = parts.iter().map(|p| p.2.min_y).min().unwrap();
+        let mut hi = parts.iter().map(|p| p.2.min_y + p.2.size_y).max().unwrap();
+        if lo < s.sea_level {
+            hi = hi.max(s.sea_level.min(s.min_y + s.height));
+        }
+        let vol = Volume::stepped(16, hi - lo, 16, min_x, lo, min_z, step, 1, step);
+        let mut density = ctx.acquire(vol.size());
+        for (px, pz, part, of) in parts {
+            let under = (part.min_y - lo) as usize;
+            for x in 0..side {
+                for z in 0..side {
+                    let from = vol.index(px + x, 0, pz + z);
+                    let column = &mut density[from..from + vol.size_y as usize];
+                    column[..under].fill(1.0);
+                    let (there, above) = column[under..].split_at_mut(part.size_y as usize);
+                    there.copy_from_slice(&of[part.index(x, 0, z)..][..part.size_y as usize]);
+                    above.fill(-1.0);
+                }
+            }
+            ctx.release(of);
+        }
+        Band { vol, density, tops }
+    }
+
+    /// The band of a square of `side` columns, where the surface is about as low and as high as
+    /// `around` says. `top` hears of the top of each column.
+    #[allow(clippy::too_many_arguments)]
+    fn band_of(&self, ctx: &mut Ctx, min_x: i32, min_z: i32, side: i32, step: i32, around: (f32, f32), top: &mut dyn FnMut(i32, i32, i32)) -> (Volume, Vec<f32>) {
+        let s = &self.settings;
+        let (floor, ceil) = (s.min_y, s.min_y + s.height);
+        let (lo, hi) = (super::mth::floor(around.0 as f64), super::mth::floor(around.1 as f64));
         // Bands start and end on multiples of 16 from the noise floor (whole noise cells).
         let down = |y: i32| floor + (y.clamp(floor, ceil) - floor).div_euclid(16) * 16;
         let mut lo = down(lo - 16).min(ceil - 16);
         let mut hi = (down(hi + 24) + 16).clamp(lo + 16, ceil);
-        if lo < s.sea_level {
+        if side == 16 && lo < s.sea_level {
             hi = hi.max((down(s.sea_level - 1) + 16).min(ceil));
         }
         loop {
-            let vol = Volume::blocks(16, hi - lo, 16, cx << 4, lo, cz << 4);
+            let vol = Volume::stepped(side, hi - lo, side, min_x, lo, min_z, step, 1, step);
             let mut density = ctx.acquire(vol.size());
             self.rs.router[router::FINAL_DENSITY].sample_volume(ctx, &mut density, &vol);
             let (mut up, mut more) = (false, false);
-            for x in 0..16 {
-                for z in 0..16 {
+            for x in 0..side {
+                for z in 0..side {
                     let col = &density[vol.index(x, 0, z)..vol.index(x, 0, z) + vol.size_y as usize];
                     up |= col[col.len() - 1] > 0.0;
-                    let top = col.iter().rposition(|&d| d > 0.0);
-                    more |= top.is_none();
-                    tops[(x + z * 16) as usize] = top.map_or(-1, |y| lo + y as i32 - floor);
+                    let highest = col.iter().rposition(|&d| d > 0.0);
+                    more |= highest.is_none();
+                    top(x, z, highest.map_or(-1, |y| lo + y as i32 - floor));
                 }
             }
             let (new_lo, new_hi) = (if more { (lo - 32).max(floor) } else { lo }, if up { (hi + 32).min(ceil) } else { hi });
             if (new_lo, new_hi) == (lo, hi) {
-                return Band { vol, density, tops };
+                return (vol, density);
             }
             ctx.release(density);
             (lo, hi) = (new_lo, new_hi);
@@ -113,21 +164,32 @@ impl Generator {
     /// `generate_far` with the ground shaped around the structures that reach the chunk
     /// (`generate_shaped`'s beardifier).
     pub fn generate_far_shaped(&self, cx: i32, cz: i32, beardifier: Option<&dyn super::sampler::FieldSampler>) -> Proto {
+        self.generate_far_coarse(cx, cz, 1, beardifier)
+    }
+
+    /// `generate_far_shaped` for land that is so far away that only one column in so many shows:
+    /// `cx` and `cz` count in chunks `step` times as wide, whose columns are `step` blocks apart. Each
+    /// column is what the real land has there, but for its water: below the sea all that is open is
+    /// full of it.
+    pub fn generate_far_coarse(&self, cx: i32, cz: i32, step: i32, beardifier: Option<&dyn super::sampler::FieldSampler>) -> Proto {
         let s = &self.settings;
         let mut p = Proto::new(cx, cz, self.min_y, self.height);
-        if s.height <= 0 {
+        p.step = step;
+        if s.height <= 0 && step > 1 {
+            self.coarse_biomes(&mut p, None);
+        } else if s.height <= 0 {
             p.biomes = self.block_biomes(cx, cz);
         }
         if s.height > 0 {
             let mut ctx = Ctx::cached();
             ctx.beardifier = beardifier;
-            let band = self.surface_band(&mut ctx, cx, cz);
+            let band = self.surface_band(&mut ctx, cx, cz, step);
             let tops = band.tops;
             // The band as column indexes: lo..lo + size.
             let (lo, size) = (band.vol.min_y - s.min_y, band.vol.size_y);
             // Water as the real chunk has it: the sea, dry land below sea level and the
             // stone walls between waters of different levels all come from the aquifer.
-            let mut aquifer = Aquifer::new(&self.rs, &mut ctx, &band.vol, self.picker);
+            let mut aquifer = if step > 1 { Aquifer::Disabled(self.picker) } else { Aquifer::new(&self.rs, &mut ctx, &band.vol, self.picker) };
             let air_from = aquifer.air_from();
             let mut max_ys = [-1i32; 256];
             for z in 0..16 {
@@ -148,8 +210,12 @@ impl Generator {
                 }
             }
             let non_air = |x: i32, z: i32| max_ys[(x + z * 16) as usize];
-            self.fill_far_biomes(&mut p, *tops.iter().min().unwrap(), *max_ys.iter().max().unwrap());
-            let vol = Volume::blocks(16, 1, 16, cx << 4, s.min_y, cz << 4);
+            if step > 1 {
+                self.coarse_biomes(&mut p, Some(&max_ys));
+            } else {
+                self.fill_far_biomes(&mut p, *tops.iter().min().unwrap(), *max_ys.iter().max().unwrap());
+            }
+            let vol = Volume::stepped(16, 1, 16, p.block_x(0), s.min_y, p.block_z(0), step, 1, step);
             let mut st = State::without_veins(&self.rules, &self.rs, vol);
             let stone = crate::data::generated::STONE;
             let eroded = registry().biome("eroded_badlands");
@@ -170,9 +236,9 @@ impl Generator {
                 (0..(to - RULE_DEPTH + 7) / 16).map(|si| p.get(x, s.min_y + si * 16 + 8, z)).collect::<Vec<u16>>()
             };
             for x in 0..16 {
-                let bx = (cx << 4) + x;
+                let bx = p.block_x(x);
                 for z in 0..16 {
-                    let bz = (cz << 4) + z;
+                    let bz = p.block_z(z);
                     let top = tops[(x + z * 16) as usize];
                     // Rules run for the top of the column and for every block a lower
                     // neighbour leaves showing on its side; the rest is stone.
@@ -188,8 +254,8 @@ impl Generator {
                     if top_index < 0 {
                         continue;
                     }
-                    let grad_x = non_air((x + 1).min(15), z) - non_air((x - 1).max(0), z);
-                    let grad_z = non_air(x, (z + 1).min(15)) - non_air(x, (z - 1).max(0));
+                    let grad_x = (non_air((x + 1).min(15), z) - non_air((x - 1).max(0), z)) / step;
+                    let grad_z = (non_air(x, (z + 1).min(15)) - non_air(x, (z - 1).max(0))) / step;
                     let initial_height = s.min_y + top_index + 1;
                     let surface_biome = p.biome(x, initial_height, z);
                     if Some(surface_biome) == eroded {
@@ -251,6 +317,68 @@ impl Generator {
         });
     }
 
+    /// The biomes of a coarse chunk. `tops`: each column's highest block, as an index from the
+    /// bottom of the noise: the column has the biome that is on top of it. Without them there are
+    /// biomes at every height, by the section.
+    pub(super) fn coarse_biomes(&self, p: &mut Proto, tops: Option<&[i32; 256]>) {
+        let floor = self.settings.min_y;
+        // (Biomes are four blocks wide.)
+        let apart = p.step.max(4);
+        let side = 16 * p.step / apart;
+        let of = |x: usize| x as i32 * side / 16;
+        let (min_x, min_z) = (p.block_x(0), p.block_z(0));
+        let (from, layers) = match tops {
+            Some(tops) => {
+                let (lo, hi) = (tops.iter().min().unwrap(), tops.iter().max().unwrap());
+                ((floor + lo + 1) & !15, (hi - lo) / 16 + 3)
+            }
+            None => (self.min_y, (self.height / 16).max(1)),
+        };
+        let vol = Volume::stepped(side, layers, side, min_x, from, min_z, apart, 16, apart);
+        let mut ctx = Ctx::cached();
+        let many = matches!(self.source, biome::Source::MultiNoise(_));
+        let climate = self.source.volume_climates(&self.rs, &mut ctx, &vol);
+        let mut known = std::collections::HashMap::new();
+        let mut at = |x: i32, layer: i32, z: i32| {
+            if many {
+                return self.source.biome_of(&climate, vol.index(x, layer, z));
+            }
+            // Of the other kinds none changes within a chunk, or with the height.
+            let (qx, qz) = (vol.block_x(x) >> 2, vol.block_z(z) >> 2);
+            let wide = if matches!(self.source, biome::Source::End { .. }) { 2 } else { 0 };
+            *known.entry((qx >> wide, qz >> wide)).or_insert_with(|| self.source.noise_biome(&self.rs, &mut ctx, qx, 16, qz))
+        };
+        p.biomes = biome::with_block_buffer(self.height, |all| {
+            if let Some(tops) = tops {
+                let (first, rest) = all.split_at_mut(256);
+                for (i, b) in first.iter_mut().enumerate() {
+                    let y = floor + tops[i] + 1;
+                    *b = at(of(i & 15), (y - from + 15) >> 4, of(i >> 4));
+                }
+                rest.chunks_mut(256).for_each(|l| l.copy_from_slice(first));
+            } else {
+                for (layer, section) in all.chunks_mut(4096).enumerate() {
+                    let (first, rest) = section.split_at_mut(256);
+                    first.iter_mut().enumerate().for_each(|(i, b)| *b = at(of(i & 15), layer as i32, of(i >> 4)));
+                    rest.chunks_mut(256).for_each(|l| l.copy_from_slice(first));
+                }
+            }
+            Layers::from_slice(all)
+        });
+    }
+
+    /// The structures that stand in a coarse chunk, the centre of `chunks` (3x3), each of its
+    /// columns with what the real land has there. `of`: the real chunks there are in it that have
+    /// any, with their references.
+    pub fn build_coarse(&self, chunks: &mut [Box<Proto>], of: &[((i32, i32), References)]) {
+        for ((cx, cz), refs) in of {
+            let step = chunks[4].step;
+            let mut region = self.region(chunks.iter_mut().map(|b| &mut **b).collect(), *cx, *cz);
+            region.shift = step.trailing_zeros();
+            super::structure::place_all(self, &mut region, refs);
+        }
+    }
+
     /// The features that show from above, for the centre of a 3x3 of surface chunks (the
     /// `decorate` of far terrain). Trees and plants are the real kinds in the real numbers,
     /// and most stand where the real chunk has them. Not all: a tree that reads a block the
@@ -286,6 +414,44 @@ mod tests {
                     assert_eq!(tops[(x + z * 16) as usize], want, "chunk {cx},{cz} column {x},{z}");
                 }
             }
+        }
+    }
+
+    /// A column of a coarse chunk is what the real land has there: its height, what is on top and the
+    /// biome (but where the aquifers, or how steep the land is between columns, make a difference).
+    #[test]
+    fn coarse_columns_are_the_real_ones() {
+        let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), 12345, -64, 384).unwrap();
+        for step in [2, 4, 8, 16] {
+            let (mut all, mut high, mut blocks, mut biomes) = (0, 0, 0, 0);
+            let (mut coarse, mut fine) = (std::time::Duration::ZERO, std::time::Duration::ZERO);
+            for (x, z) in [(6, -2), (211, 350), (-140, 30), (37, 112), (-640, 95), (1000, -2000), (300, 300), (-5, 1774)] {
+                let (cx, cz) = (x / step, z / step);
+                let t = std::time::Instant::now();
+                let far = g.generate_far_coarse(cx, cz, step, None);
+                coarse += t.elapsed();
+                for i in 0..step * step {
+                    let (ix, iz) = (i % step, i / step);
+                    let t = std::time::Instant::now();
+                    let near = g.generate_far(cx * step + ix, cz * step + iz);
+                    fine += t.elapsed();
+                    for x in (0..16).step_by(step as usize) {
+                        for z in (0..16).step_by(step as usize) {
+                            let top = |p: &Proto, x: i32, z: i32| {
+                                let h = p.first_free(super::super::feature::level::Hm::WorldSurface, x, z);
+                                (h, p.get(x, h - 1, z), p.biome(x, h, z))
+                            };
+                            let (a, b) = (top(&far, (ix * 16 + x) / step, (iz * 16 + z) / step), top(&near, x, z));
+                            all += 1;
+                            high += (a.0 == b.0) as i32;
+                            blocks += (a.1 == b.1) as i32;
+                            biomes += (a.2 == b.2) as i32;
+                        }
+                    }
+                }
+            }
+            eprintln!("step {step}: of {all} columns {high} as high, {blocks} with the same block, {biomes} the same biome; {coarse:?} instead of {fine:?}");
+            assert!(high * 100 > all * 97 && blocks * 100 > all * 90 && biomes * 100 > all * 90);
         }
     }
 
@@ -339,7 +505,7 @@ mod tests {
         let mut checked = 0;
         for (cx, cz) in [(6, -2), (0, 0), (211, 350), (-140, 30), (37, 112), (-640, 95), (1000, -2000), (300, 300)] {
             let mut ctx = Ctx::cached();
-            let band = g.surface_band(&mut ctx, cx, cz);
+            let band = g.surface_band(&mut ctx, cx, cz, 1);
             let mut aquifer = Aquifer::new(&g.rs, &mut ctx, &band.vol, g.picker);
             let air_from = aquifer.air_from();
             for x in 0..16 {

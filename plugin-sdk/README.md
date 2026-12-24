@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.95.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.96.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -4440,6 +4440,11 @@ side are quicker than scattered ones. The Nether and the End have no surface to 
 inside and from below), so there it is the whole land and takes longer. Flat and empty worlds, land that a
 plugin makes and other dimensions than these three are an error.
 
+Of land that is very far away not every block shows, and `server::look_from_farther(&chunks, step)` makes
+only the columns that do: with a step of 8 one chunk stands for 8 by 8, its columns 8 blocks apart, and
+takes about as long as one instead of 64. Ground, biomes, structures and what is loaded or saved are the
+real ones; trees are fewer and wider, and cover as much of the land.
+
 ### Work on other cores
 
 A plugin's events run on the game's own thread, so what takes long there makes everybody wait.
@@ -4479,7 +4484,7 @@ fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) 
   Nothing the plugin keeps in memory is there, neither its fields nor a `static`: `input` says all
   the job needs to know. Input and result are bytes, up to 64 MiB each; text, JSON or numbers,
   as the plugin likes.
-- **What a job can do:** read whole chunks (`read_chunk`, `look_from_afar`, `saved_regions`,
+- **What a job can do:** read whole chunks (`read_chunk`, `look_from_afar`, `look_from_farther`, `saved_regions`,
   `saved_chunks`, `changed_chunks`), ask what there is (`items`, `recipes_for`, `would_make`, `loot_of`, `tag_members`,
   `name_of`, `dimensions`...), use the plugin's folder and its database, change pages of its web
   site, write to the log. A long query is no trouble there. A job that writes a lot into the database

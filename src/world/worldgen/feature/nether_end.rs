@@ -654,7 +654,7 @@ impl EndSpike {
             e.insert("beam_target", Tag::IntArray(vec![t.x, t.y, t.z]));
         }
         let cp = P::new(s.x, s.height + 1, s.z);
-        if l.can_write(cp) {
+        if l.can_write(cp) && l.shift == 0 {
             l.chunk_mut(cp.x, cp.z).extra.entities.push(e);
         }
         l.set3(cp.below(), default_state("bedrock"));
