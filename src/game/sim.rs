@@ -2437,6 +2437,20 @@ impl Sim {
                     }
                 }
             }
+            ToGame::DropFrom { id, what } => {
+                let Some(p) = self.players.get_mut(&id) else { return };
+                let may = !p.dead && p.gamemode != 3;
+                let there = |&(slot, n): &(usize, u8)| may && slot < inventory::MAIN_END && n > 0 && p.inv.slots[slot].count >= n;
+                if let Some((slot, n)) = what.map(|(slot, n)| (slot as usize, n)).filter(there) {
+                    let s = p.inv.remove(slot, n);
+                    p.attack_ticker = 0;
+                    self.toss(id, s);
+                } else {
+                    // Mojang's server does all of it or nothing. The client has taken it out already,
+                    // so it is told what it has.
+                    p.inv.all_dirty();
+                }
+            }
             ToGame::Guess { id, guess } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     p.guess = Some(guess);

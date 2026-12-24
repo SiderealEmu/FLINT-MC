@@ -166,3 +166,40 @@ fn dropping_nothing_costs_the_blow_its_strength() {
     s.take(ToGame::DropHeld { id, all: false });
     assert_eq!(s.players[&id].attack_ticker, 0);
 }
+
+/// A Bedrock player's drop key drops what it says if that is there, out of any slot. If not,
+/// nothing falls, and the client is told what it has, as it has taken the items out already.
+#[test]
+fn a_bedrock_drop_is_all_or_nothing() {
+    let (mut s, id, mut rx) = player("drop_from");
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    // How many fall, and which slots the client is told of.
+    let mut drop = |s: &mut Sim, what: Option<(u8, u8)>| {
+        let p = s.players.get_mut(&id).unwrap();
+        p.inv.set(3, stack("oak_planks", 5));
+        p.inv.set(20, stack("stone", 7));
+        p.inv.take_dirty();
+        s.entities.clear();
+        drain(&mut rx);
+        s.handle(ToGame::DropFrom { id, what });
+        let falls: u32 = s.entities.values().map(|e| if let Body::Item { stack, .. } = &e.body { stack.count as u32 } else { 0 }).sum();
+        let left = |i: usize| s.players[&id].inv.slots[i].count as u32;
+        assert_eq!(left(3) + left(20) + falls, 12, "{what:?}");
+        let told: Vec<u8> = drain(&mut rx)
+            .iter()
+            .filter_map(|e| if let Event::Inventory { slots, .. } = &**e { Some(slots.iter().map(|s| s.0)) } else { None })
+            .flatten()
+            .collect();
+        (falls, told)
+    };
+    for (slot, n) in [(3, 1), (3, 2), (3, 5), (20, 7)] {
+        assert_eq!(drop(&mut s, Some((slot, n))), (n as u32, vec![slot]));
+    }
+    for what in [None, Some((3, 6)), Some((3, 0)), Some((4, 1)), Some((36, 1)), Some((255, 255))] {
+        let (falls, told) = drop(&mut s, what);
+        assert!(falls == 0 && told.len() == inventory::SIZE, "{what:?}: {falls} fall, told of {told:?}");
+    }
+    // Spectators keep what they have.
+    s.players.get_mut(&id).unwrap().gamemode = 3;
+    assert_eq!(drop(&mut s, Some((3, 1))).0, 0);
+}

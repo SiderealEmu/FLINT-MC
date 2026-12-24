@@ -107,9 +107,10 @@ jobs:
         shell: bash
         working-directory: plugin-sdk/python
       # Plugins in Java and Kotlin: their examples (contest, homes, hello-java, hello-kotlin) for the tests below.
+      # (Not Temurin: its servers were shut on December 24, 2026, and Arm machines come without it.)
       - uses: actions/setup-java@v4
         with:
-          distribution: temurin
+          distribution: corretto
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
         with:

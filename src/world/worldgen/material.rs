@@ -4,7 +4,7 @@
 
 use super::biome::{self, BiomeId};
 use super::df::{Coord, DfRef, Loader};
-use super::noise::NoiseStack;
+use super::noise::{ColumnNoise, NoiseStack};
 use super::rand::{Positional, Random};
 use super::router::RandomState;
 use super::sampler::{Ctx, Sampler};
@@ -73,6 +73,8 @@ pub struct Stretch {
     pub stone_above: i32,
     pub stone_below: i32,
     pub water_height: i32,
+    /// That of all its blocks (`State::biome_run`).
+    pub biome: BiomeId,
 }
 
 /// The rules do not come to one answer for a whole stretch, or it is not worth finding out.
@@ -378,6 +380,8 @@ pub struct State<'r> {
     xz_in_volume: bool,
     noise2d: Vec<(i64, f64)>,
     noise3d: Vec<(i64, f64)>,
+    /// What stays the same down a column of each of those noises.
+    noise3d_columns: Vec<ColumnNoise>,
     update_xz: i64,
     update_y: i64,
     pub block_x: i32,
@@ -392,6 +396,9 @@ pub struct State<'r> {
     biome: Option<BiomeId>,
     /// Which biomes the chunk has (`see_biomes`).
     biomes: Vec<BiomeId>,
+    /// The last answer of `biome_run`: the column (as `update_xz`), its lowest and highest
+    /// block and their biome.
+    run: (i64, i32, i32, BiomeId),
     pub block_y: i32,
     water_height: i32,
     stone_below: i32,
@@ -436,6 +443,7 @@ impl<'r> State<'r> {
             xz_in_volume: false,
             noise2d: vec![(start - 1, 0.0); rules.noises.len()],
             noise3d: vec![(start - 1, 0.0); rules.noises.len()],
+            noise3d_columns: vec![ColumnNoise::default(); rules.noises.len()],
             update_xz: start,
             update_y: start,
             block_x: 0,
@@ -448,6 +456,7 @@ impl<'r> State<'r> {
             open: false,
             biome: None,
             biomes: Vec::new(),
+            run: (start - 1, 0, 0, 0),
             block_y: 0,
             water_height: 0,
             stone_below: 0,
@@ -546,7 +555,7 @@ impl<'r> State<'r> {
                 let v = if *is3d {
                     let s = &mut self.noise3d[*slot];
                     if s.0 != self.update_y {
-                        *s = (self.update_y, self.rules.noises[*slot].1.get(self.block_x as f64, self.block_y as f64, self.block_z as f64) as f64);
+                        *s = (self.update_y, self.noise3d_columns[*slot].get(&self.rules.noises[*slot].1, self.block_x, self.block_y, self.block_z) as f64);
                     }
                     s.1
                 } else {
@@ -627,7 +636,7 @@ impl<'r> State<'r> {
         if of == self.update_xz && surface <= y { cut.max(surface) } else { cut }
     }
 
-    /// The biomes the chunk's blocks are in: `over` needs to know which there are.
+    /// The biomes the chunk's blocks are in: with only one, `biome_run` need not look.
     pub fn see_biomes(&mut self, all: &super::layers::Layers<BiomeId>) {
         use super::layers::Values;
         self.biomes.clear();
@@ -645,6 +654,23 @@ impl<'r> State<'r> {
         if !self.biomes.contains(&b) {
             self.biomes.push(b);
         }
+    }
+
+    /// The biome of this column's block at `y`, and how far down, to `low` at most, the blocks
+    /// below have the same one.
+    pub fn biome_run(&mut self, y: i32, low: i32, biomes: &dyn Fn(i32, i32, i32) -> BiomeId) -> (BiomeId, i32) {
+        if let [only] = self.biomes[..] {
+            return (only, low);
+        }
+        let (column, from, to, biome) = self.run;
+        // (What is known of a run holds for each part of it.)
+        let known = column == self.update_xz && (from..=to).contains(&y);
+        let (biome, mut end) = if known { (biome, from) } else { (biomes(self.block_x, y, self.block_z), y) };
+        while end > low && biomes(self.block_x, end - 1, self.block_z) == biome {
+            end -= 1;
+        }
+        self.run = (self.update_xz, end, y, biome);
+        (biome, end.max(low))
     }
 
     /// What `apply` gives for every block of a stretch, if that is the same and can be told
@@ -694,10 +720,7 @@ impl<'r> State<'r> {
         let (low, high) = (s.low, s.high);
         let with_stone = |add: bool| if add { (high + s.stone_above, high + s.stone_above) } else { (low, high) };
         match c {
-            Cond::Biome(set) => {
-                let first = set[*self.biomes.first()? as usize];
-                self.biomes.iter().all(|&b| set[b as usize] == first).then_some(first)
-            }
+            Cond::Biome(set) => Some(set[s.biome as usize]),
             Cond::Noise { is3d: true, .. } | Cond::Temperature => None,
             Cond::VGrad { true_at, false_at, .. } => {
                 if high <= *true_at {
