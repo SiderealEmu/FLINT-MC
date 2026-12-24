@@ -386,7 +386,8 @@ what it sends.
   attack cooldown, critical hits, sweeping, knockback and armour, eating, death messages,
   death drops and respawn. Java and Bedrock players fight by one set of rules, Java's by
   default or Bedrock's ([Combat and reach](combat.md)), and a built-in
-  [anti-cheat](anti-cheat.md) undoes flying, speeding, far reach and too fast digging. Player data (inventory, health,
+  [anti-cheat](anti-cheat.md) undoes flying, speeding, far reach and too fast digging (for
+  Bedrock players it only writes them to the log by default). Player data (inventory, health,
   food, XP, position) is saved in vanilla's `players/data/<uuid>.dat` format, and vanilla
   26.4.1 reads Flint's saves.
 - Creative mode: Java creative inventory, and Bedrock's creative inventory with
@@ -1460,9 +1461,10 @@ bedrock_cooldown_indicator = "actionbar"   # dots for Bedrock players without th
 
 [anticheat]               # undoes what no honest game does, see docs/anti-cheat.md
 enabled = true
-movement = "correct"      # correct | watch (only tell) | off
+movement = "correct"      # correct | watch (only log) | off
 combat = "correct"
 blocks = "correct"
+bedrock = "watch"         # the most that happens to Bedrock players
 tolerance = 1.0           # higher: players get away with more before anything happens
 tell_operators = true
 kick_after = 0            # kick after this many corrections within a minute; 0 = never

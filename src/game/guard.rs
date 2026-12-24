@@ -7,12 +7,12 @@ use std::sync::Mutex;
 use std::time::Instant;
 
 /// What happens to something no client does by itself.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default)]
 pub enum Act {
     /// It is not looked for.
     #[default]
     Off,
-    /// It is told of, and goes through.
+    /// It is written to the log, and goes through.
     Watch,
     /// It does not happen: the player is put back, the blow or the block does not count.
     Correct,
@@ -24,6 +24,8 @@ pub struct Rules {
     pub movement: Act,
     pub combat: Act,
     pub blocks: Act,
+    /// The most that happens to Bedrock players, whatever the three say.
+    pub bedrock: Act,
     /// Times what a client may be off by.
     pub tolerance: f64,
     pub tell_operators: bool,
@@ -38,8 +40,8 @@ impl Default for Rules {
 }
 
 impl Rules {
-    pub const OFF: Rules = Rules { movement: Act::Off, combat: Act::Off, blocks: Act::Off, tolerance: 1.0, tell_operators: false, kick_after: 0 };
-    pub const ON: Rules = Rules { movement: Act::Correct, combat: Act::Correct, blocks: Act::Correct, tolerance: 1.0, tell_operators: true, kick_after: 0 };
+    pub const OFF: Rules = Rules { movement: Act::Off, combat: Act::Off, blocks: Act::Off, bedrock: Act::Off, tolerance: 1.0, tell_operators: false, kick_after: 0 };
+    pub const ON: Rules = Rules { movement: Act::Correct, combat: Act::Correct, blocks: Act::Correct, bedrock: Act::Watch, tolerance: 1.0, tell_operators: true, kick_after: 0 };
 
     pub fn any(&self) -> bool {
         [self.movement, self.combat, self.blocks].iter().any(|a| *a != Act::Off)

@@ -5,8 +5,9 @@ takes. The anti-cheat uses that: what no honest game does is undone. Someone who
 too fast is put back where they were in order, a hit through a wall does not count, and a block
 that was dug too fast stays until its time has come.
 
-It is on by default, for Java and Bedrock players, and nothing is installed on any client. It
-follows one rule above all: **an honest player must never notice it.** So
+It is on by default, and nothing is installed on any client. **Java players** are corrected.
+**Bedrock players** are only watched for now: what would have been undone is written to the log
+and goes through, because no real phone or console has played with it yet. It follows one rule above all: **an honest player must never notice it.** So
 
 - everyone is held to the most the game could allow, not to what is likely;
 - whatever the server cannot know (what a slow line has not delivered yet, land the client may
@@ -23,16 +24,21 @@ others; it does not catch every trick there is.
 ```toml
 [anticheat]
 enabled = true
-movement = "correct"      # "correct" (undo it), "watch" (only tell you) or "off"
+movement = "correct"      # "correct" (undo it), "watch" (only write it to the log) or "off"
 combat = "correct"
 blocks = "correct"
+bedrock = "watch"         # the most that happens to Bedrock players: "watch", "correct" or "off"
 tolerance = 1.0           # higher: players get away with more before anything happens
-tell_operators = true     # a line in operators' chat, once a minute per player and kind at most
+tell_operators = true     # a line in operators' chat for what was undone, once a minute per player and kind at most
 kick_after = 0            # kick after this many corrections within a minute; 0: never
 ```
 
-To see what it would do on your server before it does anything, set all three to `"watch"` and
-read the log. Each line says who, what and by how much:
+**To turn it off quickly**, set `enabled = false` and type `upgrade` on the console: Flint reads its
+settings again and nobody is disconnected. For movement alone `/gamerule player_movement_check false`
+does it at once.
+
+To see what it would do on your server before it does anything, set `movement`, `combat` and
+`blocks` to `"watch"` and read the log. Each line says who, what and by how much:
 
 ```
 Anti-cheat: Steve moves faster than the game allows (3 times): moved 0.600 0.000 0.000 in 1 tick(s) to ...

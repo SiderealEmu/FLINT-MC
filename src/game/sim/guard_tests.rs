@@ -334,6 +334,23 @@ fn nobody_flies() {
 }
 
 #[test]
+fn bedrock_players_are_only_watched_unless_asked() {
+    for (bedrock, act) in [(Act::Off, false), (Act::Watch, false), (Act::Correct, true)] {
+        let mut c = client("guard-bedrock");
+        assert_eq!(c.t.s.guard.bedrock, Act::Watch);
+        c.t.s.guard.bedrock = bedrock;
+        c.me().snap.edition = Edition::Bedrock;
+        for i in 0..150 {
+            let to = [0.5, FLOOR + 5.0, 0.5 + i as f64 * 0.8];
+            c.at = to;
+            c.says(to, false);
+        }
+        let seen = c.wrong(Wrong::Speed) + c.wrong(Wrong::Flight);
+        assert!((c.back > 0) == act && (seen > 0) == (bedrock != Act::Off), "{bedrock:?}: put back {}, seen {seen}", c.back);
+    }
+}
+
+#[test]
 fn a_hovering_client_that_says_nothing_comes_down() {
     let mut c = client("guard-hover");
     let me = c.p;

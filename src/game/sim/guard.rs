@@ -155,7 +155,11 @@ impl Sim {
             Wrong::Reach | Wrong::ThroughWall | Wrong::ManyAtOnce => rules.combat,
             Wrong::DigSpeed | Wrong::HiddenBlock | Wrong::FarSide => rules.blocks,
         };
-        let Some(p) = self.players.get_mut(&id).filter(|_| act != Act::Off) else { return false };
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        let act = if p.snap.edition == Edition::Java { act } else { act.min(rules.bedrock) };
+        if act == Act::Off {
+            return false;
+        }
         let t = &mut p.guard.tallies[what as usize];
         if tick >= t.since + LATELY {
             (t.lately, t.since) = (0, tick);
@@ -173,12 +177,12 @@ impl Sim {
         let log = due(&mut t.logged, LOG_AGAIN);
         // One blow from too far away is no news: lines are bad. Going where nobody can is.
         let enough = if matches!(what, Wrong::Speed | Wrong::Flight | Wrong::Pace | Wrong::Walls) { 2 } else { 5 };
-        let tell = rules.tell_operators && lately >= enough && due(&mut t.told, TELL_AGAIN);
+        let tell = rules.tell_operators && act == Act::Correct && lately >= enough && due(&mut t.told, TELL_AGAIN);
         let name = p.snap.name.clone();
         let all: u32 = p.guard.tallies.iter().filter(|t| tick < t.since + LATELY).map(|t| t.lately).sum();
         let times = if count > 1 { format!(" ({count} times)") } else { String::new() };
         if log {
-            log::warn!("Anti-cheat: {name} {}{times}: {}", what.text(), detail());
+            log::warn!("Anti-cheat: {name} {}{times}: {}{}", what.text(), detail(), if act == Act::Watch { " (only watched)" } else { "" });
         }
         if tell {
             let line = Arc::new(Text::plain(format!("[Anti-cheat] {name} {}{times}", what.text())).color("gray").italic());

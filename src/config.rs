@@ -253,6 +253,8 @@ pub struct AntiCheatConfig {
     pub movement: String,
     pub combat: String,
     pub blocks: String,
+    /// The most that happens to Bedrock players: only "watch" until real devices have played with it.
+    pub bedrock: String,
     /// Times how far off a client may be before anything happens.
     pub tolerance: f64,
     pub tell_operators: bool,
@@ -263,7 +265,7 @@ pub struct AntiCheatConfig {
 impl Default for AntiCheatConfig {
     fn default() -> Self {
         let on = || "correct".to_string();
-        Self { enabled: true, movement: on(), combat: on(), blocks: on(), tolerance: 1.0, tell_operators: true, kick_after: 0 }
+        Self { enabled: true, movement: on(), combat: on(), blocks: on(), bedrock: "watch".to_string(), tolerance: 1.0, tell_operators: true, kick_after: 0 }
     }
 }
 
@@ -284,6 +286,7 @@ impl AntiCheatConfig {
             movement: act("movement", &self.movement)?,
             combat: act("combat", &self.combat)?,
             blocks: act("blocks", &self.blocks)?,
+            bedrock: act("bedrock", &self.bedrock)?,
             tolerance: self.tolerance,
             tell_operators: self.tell_operators,
             kick_after: self.kick_after,
@@ -1026,13 +1029,17 @@ attack_indicator = "auto"
 # Nobody is kicked or banned for it unless you ask for that below.
 [anticheat]
 enabled = true
-# What happens for each kind of thing: "correct" (undo it), "watch" (only tell you) or "off".
+# What happens for each kind of thing: "correct" (undo it), "watch" (only write it to
+# the log) or "off".
 movement = "correct"
 combat = "correct"
 blocks = "correct"
+# The most that happens to Bedrock players, whatever stands above: "watch" until real phones and
+# consoles have played with it for a while, "correct" to treat them like Java players, or "off".
+bedrock = "watch"
 # Higher: players get away with more before anything happens (2 is twice as much).
 tolerance = 1.0
-# Tell operators in the chat what was found, once a minute per player at most. The log always
+# Tell operators in the chat what was undone, once a minute per player at most. The log always
 # has it.
 tell_operators = true
 # Kick a player after this many corrections within a minute. 0: never.

@@ -931,7 +931,8 @@ for what Flint already does):
 - [x] Built-in anti-cheat: movement, fights and digging held to the game's own physics, on both
   editions ([how it works](docs/anti-cheat.md))
 - [ ] Anti-cheat: hold it against real Bedrock devices (so far only scripted Bedrock players
-  tested it, so it is lenient with that edition)
+  tested it, so for Bedrock players it writes to the log and undoes nothing); then `bedrock =
+  "correct"` by default
 - [x] Instant backups while people play, and going back to one with everybody still connected
   ([how it works](docs/backups.md))
 - [x] Players on older Java versions can join, with nothing to install: 1.21 to 26.4

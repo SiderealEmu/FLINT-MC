@@ -197,7 +197,7 @@ lan_visibility = false
 	// Mojang's server also takes hits from 6 blocks away, which no game sends: the scripts try
 	// them, so the anti-cheat only watches fights. How the scripts move and dig it does check.
 	if !strings.Contains(more, "[anticheat]") {
-		cfg += "\n[anticheat]\ncombat = \"watch\"\n\n"
+		cfg += "\n[anticheat]\ncombat = \"watch\"\nbedrock = \"correct\"\n\n"
 	}
 	cfg += more + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "flint.toml"), []byte(cfg), 0o644); err != nil {
