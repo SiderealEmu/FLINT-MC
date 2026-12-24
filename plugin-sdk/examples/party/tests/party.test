@@ -1,0 +1,26 @@
+test A popper goes off
+  Alex joins in survival at 0 -60 0
+  Steve joins in survival at 6 -60 0
+  Alex runs /party
+  Alex sees "Three party poppers"
+  Alex has 3 party:popper
+  Alex selects party:popper
+  Alex uses
+  Alex sees party:paper particles
+  Steve sees party:paper particles
+  Steve sees party:puff particles
+  Steve hears minecraft:entity.firework_rocket.blast
+  Alex has 2 party:popper
+
+test Lights dance around one who asks for them
+  Alex joins at 0 -60 0
+  Alex runs /party lights
+  Alex sees party:light particles
+  Alex runs /party lights off
+  Alex sees "The lights are out"
+  Alex does not see party:light particles
+
+test Its particles work in the game's own command
+  Alex joins at 0 -60 0
+  console runs /particle party:puff{color:[1.0,0.5,0.5],scale:2.0} 0 -59 0 0.5 0.5 0.5 0 5
+  Alex sees party:puff particles
