@@ -102,7 +102,7 @@ impl Sim {
         self.plugins.runtime().map(|r| r.configs()).unwrap_or_default()
     }
 
-    fn config_of(&self, plugin: &str) -> Result<std::sync::Arc<Config>, String> {
+    pub(super) fn config_of(&self, plugin: &str) -> Result<std::sync::Arc<Config>, String> {
         let all = self.configs();
         let known = self.plugins.runtime().is_some_and(|r| r.ids().contains(plugin));
         match all.into_iter().find(|(id, _)| id == plugin) {
@@ -244,7 +244,7 @@ impl Sim {
     }
 
     /// The settings of a plugin: a form with all of them, or first which.
-    fn config_open(&mut self, id: i32, plugin: &str) -> Result<Vec<String>, String> {
+    pub(super) fn config_open(&mut self, id: i32, plugin: &str) -> Result<Vec<String>, String> {
         let c = self.config_of(plugin)?;
         let parts = parts(&c);
         if let [part] = &parts[..] {
@@ -385,8 +385,21 @@ impl Sim {
         self.config_page(id, Form::Input { title, fields, submit: "Save".into() }, page);
     }
 
-    /// An operator answered one of these forms.
+    /// An operator answered one of these forms. Whoever came from `/plugins menu` is back there
+    /// after the last.
     pub(super) fn config_answered(&mut self, id: i32, answer: FormResponse) {
+        let back = self.plugins.screens.settings_back.remove(&id);
+        self.config_goes_on(id, answer);
+        if let Some(plugin) = back {
+            if self.plugins.screens.settings.contains_key(&id) {
+                self.plugins.screens.settings_back.insert(id, plugin);
+            } else {
+                self.menu_do(id, crate::plugin::menu::Do::Show(plugin), Vec::new());
+            }
+        }
+    }
+
+    fn config_goes_on(&mut self, id: i32, answer: FormResponse) {
         let Some(page) = self.plugins.screens.settings.remove(&id) else { return };
         // (Their level may have been taken since. And no plugin may be at work: this calls one.)
         if self.level_of(id) < 4 || self.plugins.busy() {

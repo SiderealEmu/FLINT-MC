@@ -304,6 +304,9 @@ mod plants_tests;
 mod growth_tests;
 mod plugin_care;
 mod plugin_config;
+mod plugin_menu;
+#[cfg(test)]
+mod plugin_menu_tests;
 mod plugin_commands;
 mod plugin_duties;
 pub mod plugin_fights;

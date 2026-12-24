@@ -45,6 +45,7 @@ mod finds;
 mod lists;
 pub mod loot;
 pub mod marks;
+pub mod menu;
 pub mod mobs;
 pub mod mods;
 pub mod models;
@@ -1671,6 +1672,10 @@ pub struct Screens {
     pub sidebars: std::collections::BTreeMap<i32, Sidebar>,
     /// What operators have before them of `/plugins settings`.
     pub settings: std::collections::BTreeMap<i32, config::Page>,
+    /// The plugins whose page of `/plugins menu` those are to come back to.
+    pub settings_back: std::collections::BTreeMap<i32, String>,
+    /// What operators have before them of `/plugins menu`.
+    pub menu: std::collections::BTreeMap<i32, menu::Page>,
     /// Pictures by (plugin, the plugin's name for it). One boss bar carries all of a
     /// player's (`pictures`); it is there as long as there are any.
     pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), ScreenPicture>>,
@@ -1680,6 +1685,15 @@ pub struct Screens {
     pub fades: std::collections::BTreeMap<i32, crate::game::scene::Fade>,
     /// Counts forms, bars and marks, for their numbers and ids.
     pub next: u32,
+}
+
+impl Screens {
+    /// A player has nothing of `/plugins` before them any more.
+    pub fn no_pages(&mut self, id: i32) {
+        self.settings.remove(&id);
+        self.settings_back.remove(&id);
+        self.menu.remove(&id);
+    }
 }
 
 /// A command some plugin added.

@@ -31,6 +31,7 @@ log, by `/plugins`, and in one line when you join.
 | Command | What it does |
 | --- | --- |
 | `/plugins` | lists the plugins (for everyone); for level 4 also what is wrong and where plugins get in each other's way |
+| `/plugins menu`, `/plugins menu <plugin>` | [all of this on buttons](#looking-after-plugins-in-the-game), for players of level 4 on both editions |
 | `/plugins check` | says what the files in the folder would change, without changing anything: try a new or updated plugin's file there first |
 | `/plugins reload` | puts the files in the folder to use |
 | `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands, [what it may do](#what-a-plugin-may-do) |
@@ -52,6 +53,18 @@ permissions included. `/give`, `/setblock` and the like complete plugins' items 
 `flint --check-plugins`, with the server's program and in its folder, says whether that Flint
 runs the plugins that are there, without starting the server: ask a new version before you
 update to it.
+
+### Looking after plugins in the game
+
+`/plugins menu` puts the plugins before you as buttons, those that need a look first, with what is wrong
+above them. Behind each plugin is what `/plugins <plugin>` says, and buttons to change its settings, choose
+what it may do, see how much it takes of each tick, get its newest version, put the version from before
+back, or switch it off or on. When others need a plugin that you switch off, you are told which and asked
+first. What takes a moment, such as getting a newer version, says there how it went. Close the form instead
+of waiting, and the chat tells you.
+
+It is made for phones and controllers, where typing is slow, and is the same on Java. It does nothing that
+the commands do not, and what flint.toml forbids in `[plugins] downloads` it does not offer.
 
 ### Settings
 

@@ -1458,7 +1458,8 @@ what it sends.
   What an owner can set about a plugin is named in its description of itself. Flint
   (`src/plugin/config.rs`) writes `plugins/<id>/config.toml`, checks it line by line, changes single values
   without touching the owner's remarks, and looks twice a second whether a file was saved.
-  `/plugins settings` (`src/game/sim/plugin_config.rs`) shows the same as forms.
+  `/plugins settings` (`src/game/sim/plugin_config.rs`) shows the same as forms. `/plugins menu`
+  (`src/game/sim/plugin_menu.rs`) does with buttons what the other words of `/plugins` do.
   Which plugins run together, and in which order, is worked out by Flint
   (`src/plugin/fit.rs`) from what each says about itself: the plugins it needs or can use
   with their versions, what it does not go with, what it offers, and whether it wants to be

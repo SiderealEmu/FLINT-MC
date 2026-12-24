@@ -836,6 +836,9 @@ impl Sim {
         if plugin == plugin_config::MENU {
             return self.config_answered(id, answer);
         }
+        if plugin == plugin_menu::MENU {
+            return self.menu_answered(id, answer);
+        }
         if self.plugins.busy() {
             return self.plugins.queue.push(Queued::FormAnswer(id, plugin.to_string(), number, answer));
         }
@@ -870,6 +873,10 @@ impl Sim {
         let open = self.plugins.screens.forms.remove(&id).unwrap();
         if let Some(p) = self.players.get(&id) {
             p.send(Event::CloseForm);
+        }
+        if [plugin_config::MENU, plugin_menu::MENU].contains(&&*open.plugin) {
+            // (Nobody closed it: they are not to be led back to the page before.)
+            return self.plugins.screens.no_pages(id);
         }
         self.plugin_form_answered(id, &open.plugin, open.number, api_answer(open.form.closed()));
     }
@@ -1006,6 +1013,14 @@ impl Sim {
             }
         }
         let mut sc = std::mem::take(&mut self.plugins.screens);
+        // (What operators have before them of `/plugins` itself is no plugin's.)
+        let own = |f: &pl::OpenForm| [plugin_config::MENU, plugin_menu::MENU].contains(&&*f.plugin);
+        let (kept, forms) = std::mem::take(&mut sc.forms).into_iter().partition(|(_, f)| own(f));
+        sc.forms = forms;
+        self.plugins.screens.forms = kept;
+        self.plugins.screens.settings = std::mem::take(&mut sc.settings);
+        self.plugins.screens.settings_back = std::mem::take(&mut sc.settings_back);
+        self.plugins.screens.menu = std::mem::take(&mut sc.menu);
         self.plugin_scenes_gone(&mut sc);
         for id in sc.forms.keys() {
             if let Some(p) = self.players.get(id) {
@@ -1069,7 +1084,7 @@ impl Sim {
         if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
-            sc.settings.remove(&id);
+            sc.no_pages(id);
             sc.bars.remove(&id);
             sc.sidebars.remove(&id);
             sc.pictures.remove(&id);
@@ -1970,7 +1985,7 @@ impl Sim {
             pl::AskedBy::Console => Vec::new(),
             pl::AskedBy::Folder => self.players.all_ids().copied().filter(|id| self.level_of(*id) >= 4).collect(),
         };
-        let tell = |s: &mut Sim, what: String| told.iter().for_each(|id| s.send_to(Origin::Player(*id), Text::plain(what.clone())));
+        let tell = |s: &mut Sim, what: String| told.iter().for_each(|id| s.tell_who_asked(pl::AskedBy::Player(*id), what.clone()));
         self.stop_plugins(&[]);
         let s = self.plugin_settings.clone();
         let mut rt = ready.and_then(|r| pl::Runtime::start(&s, r)).map(Box::new);
@@ -2003,6 +2018,7 @@ impl Sim {
         for t in self.plugins.troubles() {
             tell(self, format!("§c{t}"));
         }
+        self.menu_done(by);
     }
 
     /// Java tab completion inside `/plugins`: where the last word starts (chars) and the
