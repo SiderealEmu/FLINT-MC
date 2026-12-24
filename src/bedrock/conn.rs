@@ -336,12 +336,16 @@ struct Conn {
     want_join: bool,
     /// The client has the pack that gives it Java's look (src/looks).
     java_look: bool,
+    /// The client has a pack with Flint's own hand for displays (`hand`).
+    own_hand: bool,
     /// A plugin has the camera (`scene`).
     in_scene: bool,
     /// The pictures plugins show, which go as titles, and whether it has their pack.
     titles: pictures::Titles,
     /// It took the pictures' pack over this connection.
     pictures_sent: bool,
+    /// The same of the pack with what plugins add.
+    plugins_sent: bool,
     /// The packs the client still waits for: they go one after the other.
     packs_asked: std::collections::VecDeque<&'static BedrockPack>,
     /// It took the look's pack over this connection.
@@ -699,6 +703,8 @@ impl Conn {
             joined: false,
             want_join: false,
             java_look: false,
+            own_hand: false,
+            plugins_sent: false,
             in_scene: false,
             titles: pictures::Titles::default(),
             pictures_sent: false,
@@ -1330,6 +1336,9 @@ impl Conn {
         let look = crate::looks::bedrock_pack().map(|p| taken(p, "java_on_bedrock", self.look_sent));
         self.titles.on = Self::pictures_pack().is_some_and(|p| taken(p, "pictures_on_bedrock", self.pictures_sent));
         self.java_look = look.unwrap_or(self.java_look);
+        // (Both of these packs have it.)
+        let plugins = content::get().and_then(|c| c.bedrock_pack()).is_some_and(|p| taken(p, "plugins_on_bedrock", self.plugins_sent));
+        self.own_hand = super::hand::offered() && (plugins || look == Some(true));
     }
 
     /// ResourcePackStack: the packs the client applies, in order, which ends the pack
@@ -1407,6 +1416,7 @@ impl Conn {
         if start + PACK_CHUNK >= p.zip.len() {
             self.look_sent |= crate::looks::bedrock_pack().is_some_and(|l| l.id == p.id);
             self.pictures_sent |= p.id == pictures::pack().id;
+            self.plugins_sent |= content::get().and_then(|c| c.bedrock_pack()).is_some_and(|l| l.id == p.id);
             self.next_pack();
         }
         Ok(())
@@ -1889,6 +1899,9 @@ impl Conn {
         for m in models.iter().filter(|m| m.leads()) {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::property_definitions(m), b));
         }
+        if self.own_hand {
+            self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&super::hand::property_definitions(), b));
+        }
         let paintings = crate::plugin::content::get().map_or(&[][..], |r| r.paintings());
         let shapes = || crate::plugin::mobs::shapes_of(crate::plugin::content::get().map_or(&[][..], |r| r.mobs()));
         for s in shapes() {
@@ -1906,7 +1919,8 @@ impl Conn {
         // What armour can be trimmed with (the smithing table, and trims worn by anyone).
         self.send(TRIM_DATA, super::item::trim_data);
         // Mojang's list of entity types, with those of plugins' models and mobs added.
-        self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(models, shapes(), paintings), b));
+        let hand = self.own_hand.then_some((super::hand::ACTOR, super::hand::RID));
+        self.send(AVAILABLE_ACTOR_IDENTIFIERS, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::actor_identifiers(hand, models, shapes(), paintings), b));
         self.send(CAMERA_PRESETS, super::camera::presets);
         self.send(CAMERA_AIM_ASSIST_PRESETS, super::camera::aim_assist);
         self.send(CAMERA_SPLINE, |b| b.uvar(0)); // none
@@ -2339,7 +2353,7 @@ impl Conn {
         if self.show_decor(m) {
             return;
         }
-        let mut shown = super::mobs::Shown::of(m);
+        let mut shown = super::mobs::Shown::of(m, self.own_hand);
         shown.dim = self.dim.bedrock_id();
         shown.any_pose = self.java_look && crate::looks::parts().stands;
         if shown.paddles != [false; 2] && !self.rowing.contains(&m.id) {
@@ -2349,7 +2363,7 @@ impl Conn {
         let mut body = match shown.form {
             Form::Hidden => Vec::new(),
             _ if mannequin => super::mobs::add_mannequin(m),
-            _ => super::mobs::add_actor(m),
+            _ => super::mobs::add_actor(m, shown.in_hand()),
         };
         body.extend(super::mobs::dress(m.id, &m.data, &shown));
         if shown.held.is_some() {

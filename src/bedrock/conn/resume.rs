@@ -101,6 +101,8 @@ pub struct Record {
     view_max: i32,
     /// The client has the pack that gives it Java's look.
     java_look: bool,
+    /// Which hand for displays the client has in its packs (`hand::mark`), 0 for none.
+    own_hand: u64,
     /// The pack that draws pictures, if the client has it: its id (another server may have
     /// another one, which this client does not).
     pictures: String,
@@ -458,6 +460,7 @@ impl Conn {
             view_asked: self.tune.tuner.asked().0,
             view_max: self.tune.tuner.asked().1,
             java_look: self.java_look,
+            own_hand: if self.own_hand { super::super::hand::mark() } else { 0 },
             pictures: if self.titles.on { pictures::pack().id.to_string() } else { String::new() },
             held_still: self.flight.still,
             in_scene: self.in_scene,
@@ -483,6 +486,7 @@ impl Conn {
         self.world = join.world.clone();
         self.events = Some(events);
         self.java_look = rec.java_look;
+        self.own_hand = rec.own_hand == super::super::hand::mark();
         self.tell_look();
         self.titles.on = !rec.pictures.is_empty() && rec.pictures == pictures::pack().id.to_string();
         if self.titles.on {
