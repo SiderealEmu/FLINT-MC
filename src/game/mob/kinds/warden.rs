@@ -541,7 +541,6 @@ impl Behavior for Warden {
         }
         m.ai.mind.set_activity_to_first_valid(&ACTIVITIES);
         brain::sync_target(m, cx);
-        m.data.set_attack_pose(0, false, m.target.unwrap_or(0));
     }
 
     // ----- its body -----

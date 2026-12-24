@@ -473,17 +473,16 @@ impl Data {
             self.riding_dirty = true;
         }
     }
-    pub fn set_attack_pose(&mut self, charge: u8, delayed_attack: bool, target: i32) {
+    pub fn set_attack_pose(&mut self, charge: u8, delayed_attack: bool) {
         let c = &self.cur;
-        if c.charge != charge || c.delayed_attack != delayed_attack || c.target != target {
+        if c.charge != charge || c.delayed_attack != delayed_attack {
             let c = Arc::make_mut(&mut self.cur);
             c.charge = charge;
             c.delayed_attack = delayed_attack;
-            c.target = target;
             self.riding_dirty = true;
         }
     }
-    /// Whom it is after, for mobs without an attack pose (`Synced.target`).
+    /// Whom it is after (`Synced.target`).
     pub fn set_target(&mut self, target: i32) {
         if self.cur.target != target {
             Arc::make_mut(&mut self.cur).target = target;

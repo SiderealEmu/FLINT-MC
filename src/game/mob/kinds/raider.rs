@@ -278,8 +278,8 @@ pub fn ents_allied(a: &Ent, b: &Ent) -> bool {
 }
 
 /// What Bedrock shows of an illager's attack, as Mojang's Bedrock server sends it (probe
-/// `illager` in tools/bedrock_diff): its target, how far a crossbow's string is drawn
-/// (rising 127/25 a tick, so 127 when loaded) and a ravager's bite. Called every tick.
+/// `illager` in tools/bedrock_diff): how far a crossbow's string is drawn (rising 127/25 a
+/// tick, so 127 when loaded) and a ravager's bite. Called every tick, for piglins too.
 pub fn sync_bedrock(m: &mut Mob) {
     let main = &m.equipment[slot::MAINHAND];
     let loaded = crossbow::is_crossbow(main) && !crossbow::charged(main).is_empty();
@@ -295,8 +295,7 @@ pub fn sync_bedrock(m: &mut Mob) {
     // goes out in the same update as the end of drawing, as BDS sends it.
     m.data.set_charged(loaded);
     let bite = m.ty == ty::RAVAGER && super::ravager::state(m).attack > 0;
-    let target = if m.alive() { m.target.unwrap_or(0) } else { 0 };
-    m.data.set_attack_pose(charge, bite, target);
+    m.data.set_attack_pose(charge, bite);
 }
 
 /// The goals every raider gets first (`PatrollingMonster.registerGoals`, then

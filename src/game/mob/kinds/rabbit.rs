@@ -230,7 +230,7 @@ impl Behavior for Rabbit {
         }
         cx.push(Action::EntityEvent { id: m.id, event: 1 });
         // What Bedrock's rabbits hop by (JumpDuration).
-        m.data.set_attack_pose(18, false, 0);
+        m.data.set_attack_pose(18, false);
         true
     }
     /// `customServerAiStep`: rest after landing, then hop on towards where it is going.
