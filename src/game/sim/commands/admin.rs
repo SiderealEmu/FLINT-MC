@@ -179,7 +179,7 @@ pub(in crate::game::sim) fn date_secs(s: &str) -> Option<i64> {
 }
 
 fn read_json(path: &Path) -> Vec<Value> {
-    match std::fs::read(path) {
+    match crate::files::read(path) {
         Ok(s) => match crate::data::packjson::read_first(&s) {
             Ok(Value::Array(a)) => a,
             _ => {
@@ -193,7 +193,7 @@ fn read_json(path: &Path) -> Vec<Value> {
 
 fn write_json(path: &Path, v: Value) {
     let text = serde_json::to_string_pretty(&v).unwrap_or_else(|_| "[]".into());
-    if let Err(e) = crate::config::replace(path, text.as_bytes()) {
+    if let Err(e) = crate::files::write(path, text.into_bytes()) {
         log::warn!("could not save {}: {e}", path.display());
     }
 }

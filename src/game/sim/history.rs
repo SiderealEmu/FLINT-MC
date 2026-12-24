@@ -180,6 +180,11 @@ fn tell(l: &Line) -> Text {
 }
 
 impl Scribe {
+    /// The world is being saved: what was noted so far is to be on the disk as well.
+    pub(super) fn save(&self) {
+        self.pen.ask(|log| log.firm_up().unwrap_or_else(|e| ::log::error!("The history of the world: {e}")));
+    }
+
     pub(super) fn new(pen: Pen) -> Self {
         Scribe { pen, by: By::Nobody, with: "", asking: HashSet::new(), answers: mpsc::channel(), mends: VecDeque::new(), aside: None }
     }

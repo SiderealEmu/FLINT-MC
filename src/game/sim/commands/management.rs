@@ -870,6 +870,7 @@ impl Sim {
         self.save_cmd();
         self.cmd.control.notify().send_bare("server/saving");
         self.worlds.open().iter().for_each(|w| drop(w.save_all()));
+        crate::files::settle(true);
         self.cmd.control.notify().send_bare("server/saved");
     }
 

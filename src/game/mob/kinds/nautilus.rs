@@ -7,8 +7,6 @@
 //! and dashes ahead with the jump key. Out of the water a nautilus dries out. A zombie
 //! nautilus burns in daylight unless armour covers it, never has young, and some drowned
 //! with a trident ride one (`bring_mount`).
-//!
-//! Not here: the world border as the limit of what they charge at.
 
 use super::animal::{self, ItemTag, animal_interact, use_item};
 use super::tame::{can_heal_naturally, feed, tame, taming_event};

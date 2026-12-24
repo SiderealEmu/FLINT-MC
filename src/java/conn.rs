@@ -8,6 +8,7 @@ use crate::config::Config;
 use crate::data::java_blocks::shown;
 use crate::data::{self, generated as ids};
 use crate::game::command_out::{CmdEvent, TeamInfo};
+use crate::game::hashed::Hashed;
 use crate::game::{ClientAsk, DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, EntityToldAt, Event, EventRx, GameHandle, PlayerSnapshot, Pos, SectionChange, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::net::pace::Pace;
@@ -2683,9 +2684,12 @@ impl Play {
                     }
                     return Ok(());
                 }
+                let near = (x - self.pos.x).abs().max((z - self.pos.z).abs()) <= crate::game::LONGEST_MOVE;
                 self.pos = Pos { x, y, z, yaw, pitch, on_ground: flags & 1 != 0 };
                 self.moves_to(id == sb::MOVE_PLAYER_POS_ROT);
-                self.update_chunks(false);
+                if near {
+                    self.update_chunks(false);
+                }
             }
             sb::CLIENT_TICK_END => {
                 self.moved_this_tick = false;
@@ -2874,17 +2878,18 @@ impl Play {
                 let slot = r.i16_be()?;
                 let button = r.u8()?;
                 let mode = r.var()?;
-                // The client's predicted changes and cursor: the server recomputes them.
+                // What the client thinks came of it: it is told of nothing it guessed right.
+                let mut guess = Box::<crate::game::hashed::Guess>::default();
                 let n = r.var()?;
                 if !(0..=128).contains(&n) {
                     return Err(err("too many changed slots"));
                 }
                 for _ in 0..n {
-                    r.i16_be()?;
-                    crate::game::item::skip_hashed_stack(&mut r)?;
+                    guess.slots.push((r.i16_be()?, Hashed::read(&mut r)?));
                 }
-                crate::game::item::skip_hashed_stack(&mut r)?;
+                guess.cursor = Hashed::read(&mut r)?;
                 if (0..=255).contains(&window) && (0..=6).contains(&mode) {
+                    self.game.send(ToGame::Guess { id: me, guess });
                     self.game.send(ToGame::Click { id: me, window: window as u8, state_id, slot, button, mode: mode as u8 });
                 }
             }

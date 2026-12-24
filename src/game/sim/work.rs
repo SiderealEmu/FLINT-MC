@@ -85,6 +85,14 @@ impl Sim {
                         self.beacon_chosen(b, primary, secondary);
                     }
                 }
+                Fx::Emptied => {
+                    if let Some(c) = block.and_then(|b| self.containers.get_mut(&b))
+                        && let Some(m) = &mut c.machine
+                    {
+                        m.slot_set(0, &ItemStack::EMPTY, &c.items[0]);
+                        c.machine_dirty = true;
+                    }
+                }
                 Fx::Spill(stack, own) => self.lets_go(id, stack, own),
                 Fx::Stat(stat, n) => self.award_stat(id, stat, n),
                 Fx::Bundle(kind) => self.bundle_sound(id, kind),

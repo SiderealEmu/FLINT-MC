@@ -44,6 +44,7 @@ impl Sim {
     /// is. The game goes on right after.
     pub(super) fn this_moment(&mut self, dirs: Vec<std::path::PathBuf>) -> Moment {
         let started = std::time::Instant::now();
+        let _hurry = crate::files::hurry();
         let mut m = Moment::default();
         m.at = backup::take::seconds();
         let (done, freezing) = std::sync::mpsc::channel();
@@ -66,6 +67,7 @@ impl Sim {
             }
         });
         self.save_cmd();
+        crate::files::settle(false);
         drop(done);
         // (What recordings are played in is nobody's.)
         let open: Vec<_> = self.worlds.open().into_iter().filter(|w| !self.replays.stages.contains(&w.dim)).collect();

@@ -3,6 +3,7 @@
 //! menu's `quickMoveStack`), applied by the server for any screen. Java clicks and Bedrock
 //! item stack requests both run through here.
 
+use super::hashed::Guess;
 use super::inventory::{self, Drops, Inventory, ReqSlot, StackAction, CRAFT, FEET, HEAD, MAIN_END, OFFHAND, RESULT};
 use super::item::ItemStack;
 use super::machine;
@@ -651,6 +652,35 @@ impl Menu {
         v
     }
 
+    /// A client says what a click came to (`setRemoteSlotUnsafe`): it is told of the slots it got
+    /// wrong, and of no others it named.
+    pub fn guessed(&mut self, guess: &Guess, cont: &[ItemStack], inv: &mut Inventory) {
+        for (i, h) in &guess.slots {
+            let Some((i, s)) = usize::try_from(*i).ok().and_then(|i| Some((i, self.slots.get(i)?))) else { continue };
+            let now = match s.at {
+                At::Inv(j) => {
+                    inv.dirty = inv.dirty & !(1u64 << j) | (!h.is(&inv.slots[j]) as u64) << j;
+                    continue;
+                }
+                At::Cont(c) => cont.get(c).cloned().unwrap_or_default(),
+                At::Own(o) => self.own[o].clone(),
+            };
+            if h.is(&now) {
+                self.sent[i] = now;
+            } else {
+                // (Nothing is like this, so the slot is told.)
+                self.sent[i] = ItemStack { id: u16::MAX, count: u8::MAX, components: None };
+                self.seen.fill(u32::MAX);
+            }
+        }
+        inv.cursor_dirty = !guess.cursor.is(&inv.cursor);
+    }
+
+    /// The slots of the inventory that this screen shows.
+    pub fn shows(&self) -> u64 {
+        self.slots.iter().fold(0, |m, s| if let At::Inv(i) = s.at { m | 1 << i } else { m })
+    }
+
     /// Screen slot showing an internal inventory slot, if any.
     pub fn slot_of_inv(&self, i: usize) -> Option<usize> {
         self.slots.iter().position(|s| s.at == At::Inv(i))
@@ -824,10 +854,6 @@ impl View<'_> {
             At::Inv(i) => self.inv.set(i, s),
             At::Cont(c) => self.cont[c] = s,
             At::Own(o) => self.menu.own[o] = s,
-        }
-        if !matches!(at, At::Inv(_)) {
-            // One state id per player covers every screen slot.
-            self.inv.state_id = self.inv.state_id.wrapping_add(1) & 0x7fff;
         }
     }
 
@@ -1799,7 +1825,7 @@ impl View<'_> {
         count.iter().for_each(|&a| account(&self.at(a).clone()));
         let assign = |n: u32| -> Option<Vec<Stock>> { pick(&ings, &counts, n) };
         if assign(1).is_none() {
-            self.clear_grid(&clear);
+            self.lay_free(&clear);
             self.update_result();
             return true;
         }
@@ -1832,7 +1858,7 @@ impl View<'_> {
                 None => return false,
             }
         }
-        self.clear_grid(&clear);
+        self.lay_free(&clear);
         for (entry, gi) in place_positions(gw, gh, rw, rh, slot_ing.len()) {
             let e = slot_ing[entry];
             if e < 0 {
@@ -1885,6 +1911,14 @@ impl View<'_> {
             }
         }
         true
+    }
+
+    /// `clearGrid`: room for a recipe from the book.
+    fn lay_free(&mut self, clear: &[At]) {
+        self.clear_grid(clear);
+        if self.menu.kind.is_furnace() {
+            self.fx.push(Fx::Emptied);
+        }
     }
 
     /// Put the grid's items back in the inventory (thrown when there is no room).

@@ -71,6 +71,8 @@ struct Slot {
     lit: bool,
     /// What was saved of it half made is all there is (`Pipeline::save_begun`).
     saved: bool,
+    /// Nobody needed it when `Pipeline::tidy` looked last.
+    idle: bool,
     /// Nobody made its land (`worldgen::own::Made::missing`).
     missing: u32,
     /// Most urgent request that needs this chunk (lower is sooner).
@@ -163,10 +165,22 @@ struct Inner {
     /// When a worker last looked for requests to call off.
     tidied: Option<Instant>,
     stop: bool,
+    /// Threads that have not ended.
+    workers: usize,
+    /// Nobody needs any of this once they have.
+    unneeded: bool,
     /// How often `release_memory` was asked for.
     releases: u32,
     /// A far pipeline (see `Pipeline::far`).
     far: bool,
+}
+
+impl Inner {
+    fn let_go(&mut self) {
+        if self.unneeded && self.workers == 0 {
+            *self = Inner { stop: true, far: self.far, ..Inner::default() };
+        }
+    }
 }
 
 /// What the world has of a chunk.
@@ -347,7 +361,7 @@ impl Pipeline {
             dim,
             structures,
             host: std::sync::OnceLock::new(),
-            inner: Mutex::new(Inner { far, ..Inner::default() }),
+            inner: Mutex::new(Inner { far, workers: threads.max(1), ..Inner::default() }),
             work: Condvar::new(),
             done: Condvar::new(),
             seq: AtomicU64::new(FIRST_SEQ),
@@ -394,6 +408,14 @@ impl Pipeline {
     pub fn stop(&self) {
         self.inner.lock().stop = true;
         self.work.notify_all();
+    }
+
+    /// `stop`, and what was made so far is not needed any more.
+    pub fn let_go(&self) {
+        self.stop();
+        let mut g = self.inner.lock();
+        g.unneeded = true;
+        g.let_go();
     }
 
     /// Ask for a full chunk (nothing happens if it was asked for already).
@@ -481,7 +503,7 @@ impl Pipeline {
             }
             match g.slots.get_mut(&q) {
                 None => {
-                    g.slots.insert(q, Slot { stage: Stage::Pending, chunk: None, proto: None, busy: true, lit: false, saved: false, missing: 0, prio });
+                    g.slots.insert(q, Slot { stage: Stage::Pending, chunk: None, proto: None, busy: true, lit: false, saved: false, idle: false, missing: 0, prio });
                     out.push(q);
                 }
                 Some(s) if s.prio > prio => {
@@ -715,6 +737,8 @@ impl Pipeline {
                 let mut g = self.inner.lock();
                 loop {
                     if g.stop {
+                        g.workers -= 1;
+                        g.let_go();
                         return;
                     }
                     if !self.far && !g.wanted.is_empty() && g.tidied.is_none_or(|t| t.elapsed() >= TIDY_EVERY) {
@@ -1052,7 +1076,8 @@ impl Pipeline {
     /// chunks, where what features already wrote to must stay: making such a chunk again
     /// would lose the parts its neighbours put into it, or build its own parts in them twice.
     /// So only untouched terrain and steps not begun are dropped, and finished chunks, which
-    /// the world has. The rest (the rim of what was made) waits, packed, for the next visit.
+    /// the world has. The rest (the rim of what was made) waits, packed, until it is saved as
+    /// it is (`save_begun`): from then on it comes back from there.
     pub fn tidy(&self) {
         if self.far {
             return;
@@ -1100,14 +1125,19 @@ impl Pipeline {
             });
             let needed = |p: ChunkPos, r: i32| viewed(p, r) || alone.get(&p).is_some_and(|&d| d <= r);
             let mut drop_them = Vec::new();
+            let mut idle = HashSet::new();
+            // Untouched terrain is known by having no such neighbours: what they did to it has to
+            // be saved before they go.
+            let parts_saved = |p: ChunkPos| around(p, 1).all(|q| g.slots.get(&q).is_none_or(|n| n.stage > Stage::Terrain || n.saved && !n.busy));
             for (&p, s) in &g.slots {
                 if s.busy || needed(p, 3) {
                     continue;
                 }
+                idle.insert(p);
                 let out = match s.stage {
                     Stage::Pending => true,
-                    Stage::Terrain => !around(p, 1).any(|q| g.slots.get(&q).is_some_and(|n| matches!(n.stage, Stage::Decorating | Stage::Featured))),
-                    Stage::Decorating | Stage::Featured => false,
+                    Stage::Terrain => s.saved || !around(p, 1).any(|q| g.slots.get(&q).is_some_and(|n| matches!(n.stage, Stage::Decorating | Stage::Featured))),
+                    Stage::Decorating | Stage::Featured => s.saved && parts_saved(p),
                     Stage::Full => !g.wanted.contains_key(&p),
                 };
                 if out {
@@ -1125,6 +1155,7 @@ impl Pipeline {
             }
             for (p, s) in &mut g.slots {
                 s.prio = if urgent.contains(p) { 0 } else { rank(*p) };
+                s.idle = idle.contains(p);
             }
             // A chunk that stays but is not needed now is queued again by the next request
             // around it (`plan`).
@@ -1149,12 +1180,13 @@ impl Pipeline {
     /// same if it were begun anew: parts of its neighbours' features are in it, and those are
     /// done. (Only what changed since it was last asked for.) A chunk is not touched while it is
     /// being saved. With it come its `TERRAIN_HEIGHTS`, if they can still be asked for.
-    pub fn save_begun(&self, save: impl Fn(ChunkPos, Chunk, Option<[[i32; 256]; 2]>)) -> usize {
+    /// `only_idle`: only of those nobody needs. `save` says whether it could.
+    pub fn save_begun(&self, only_idle: bool, save: impl Fn(ChunkPos, Chunk, Option<[[i32; 256]; 2]>) -> bool) -> usize {
         let has_features = |s: &Slot| matches!(s.stage, Stage::Decorating | Stage::Featured);
         let mut list: Vec<ChunkPos> = {
             let g = self.inner.lock();
             let touched = |p: ChunkPos| around(p, 1).any(|q| g.slots.get(&q).is_some_and(has_features));
-            g.slots.iter().filter(|(p, s)| !s.saved && s.missing == 0 && s.stage != Stage::Pending && s.stage != Stage::Full && touched(**p)).map(|(p, _)| *p).collect()
+            g.slots.iter().filter(|(p, s)| !s.saved && (s.idle || !only_idle) && s.missing == 0 && s.stage != Stage::Pending && s.stage != Stage::Full && touched(**p)).map(|(p, _)| *p).collect()
         };
         list.sort_unstable_by_key(|p| (p.x, p.z));
         let mut n = 0;
@@ -1182,15 +1214,15 @@ impl Pipeline {
                 (None, None) => unreachable!("a begun chunk has blocks"),
             };
             c.extra.insert("status", Tag::String(if stage == Stage::Featured { "minecraft:features" } else { "minecraft:terrain" }.into()));
-            save(p, c, heights);
+            let saved = save(p, c, heights);
             let mut g = self.inner.lock();
             let s = g.slots.get_mut(&p).unwrap();
             s.proto = proto;
             s.busy = false;
-            s.saved = true;
+            s.saved = saved;
             drop(g);
             self.work.notify_all();
-            n += 1;
+            n += saved as usize;
         }
         n
     }
@@ -1461,7 +1493,7 @@ pub(super) mod tests {
     #[test]
     fn features_wait_for_terrain_made_again() {
         let mut g = Inner::default();
-        let slot = |stage| Slot { stage, chunk: None, proto: None, busy: false, lit: false, saved: false, missing: 0, prio: 1 };
+        let slot = |stage| Slot { stage, chunk: None, proto: None, busy: false, lit: false, saved: false, idle: false, missing: 0, prio: 1 };
         let (p, corner) = (ChunkPos { x: 5, z: 5 }, ChunkPos { x: 6, z: 6 });
         for far in [false, true] {
             g.far = far;

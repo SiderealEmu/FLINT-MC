@@ -107,6 +107,7 @@ impl Sim {
             | ToGame::Dismount { id }
             | ToGame::Respawn { id }
             | ToGame::Click { id, .. }
+            | ToGame::Guess { id, .. }
             | ToGame::StackRequest { id, .. }
             | ToGame::Button { id, .. }
             | ToGame::RequestStats { id }
