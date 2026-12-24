@@ -35,6 +35,7 @@ pub mod follow;
 pub mod hung;
 pub mod in_hand;
 pub mod item_uses;
+mod java;
 pub mod jobs;
 pub mod land;
 pub mod languages;

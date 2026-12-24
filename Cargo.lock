@@ -1004,6 +1004,7 @@ dependencies = [
  "wasmparser 0.263.0",
  "wasmtime",
  "wasmtime-wasi",
+ "wat",
  "webpki-roots",
  "wit-component",
  "wit-parser",

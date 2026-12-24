@@ -1499,6 +1499,14 @@ what it sends.
   from the types the plugin's file names and those of `plugin-sdk/wit/flint.wit`, where a comment
   says what a new field is to older plugins if it is not simply off, none or empty. The rest of the
   server, and the kept code, know only plugins of this version.
+  Plugins in Java and Kotlin come from TeaVM, which makes no component but a module that expects a
+  browser's JavaScript around it, with objects that the WebAssembly engine looks after. The SDK
+  (`plugin-sdk/java`) makes the classes of the API and the code that takes them apart into numbers out of
+  `flint.wit`, and puts the text of that file into the plugin's. As such a file is loaded, Flint makes a
+  component of it (`src/plugin/java.rs`): the clock, `Math` and the like become calls of its own, and what
+  really needs a browser is refused with its name. It also has the module count the bytes of its
+  objects, and gives them more room as soon as those in use fill half of it. The engine by itself would
+  wait until nearly nothing can be freed, and spend a plugin's whole time on looking for it.
 
 ## Not done yet
 

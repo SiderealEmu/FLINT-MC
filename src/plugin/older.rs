@@ -267,7 +267,7 @@ fn wrap(plugin: &[u8], mut r: Resolve, world: WorldId, package: PackageId, (then
 }
 
 /// A core module as a component of the world it was made for.
-fn component(mut module: Vec<u8>, r: &Resolve, world: WorldId) -> Result<Vec<u8>, String> {
+pub(super) fn component(mut module: Vec<u8>, r: &Resolve, world: WorldId) -> Result<Vec<u8>, String> {
     embed_component_metadata(&mut module, r, world, StringEncoding::UTF8, false).map_err(|e| format!("{e:#}"))?;
     let mut encoder = ComponentEncoder::default();
     encoder.validate(cfg!(debug_assertions)).module(&module).map_err(|e| format!("{e:#}"))?;

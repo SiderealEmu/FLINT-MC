@@ -928,6 +928,8 @@ side ([guide](plugin-sdk/README.md)).
   Bedrock. The example plugins' tests run with Flint's own.
 - [x] Plugins in Python: an SDK with a build tool, commands made of functions, types for editors, `async`/`await`,
   an example and a guide ([page](plugin-sdk/python/README.md)). Tested with scripted clients of both editions.
+- [x] Plugins in Java and Kotlin: an SDK for Gradle with the whole API as classes, `flint --new-plugin <folder> java`,
+  examples and a guide ([page](plugin-sdk/java/README.md)). Small files, compiled like Rust's.
 - [ ] SDKs and tested examples for more languages (C#, Go)
 
 ## Performance

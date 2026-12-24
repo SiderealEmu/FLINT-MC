@@ -1,0 +1,5 @@
+/build/
+/*/build/
+/examples/*/build/
+.gradle/
+.kotlin/

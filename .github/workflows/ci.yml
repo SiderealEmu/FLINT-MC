@@ -99,6 +99,22 @@ jobs:
           flint-plugin build examples/quiz --out ../target/wasm32-wasip2/release/quiz.wasm
         shell: bash
         working-directory: plugin-sdk/python
+      # Plugins in Java and Kotlin: their examples (contest, homes, hello-java, hello-kotlin) for the tests below.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.4'
+      - name: Java plugin SDK
+        run: |
+          for example in contest homes hello-java hello-kotlin; do
+            gradle --console=plain -p "examples/$example" build
+            cp "examples/$example/build/$example.wasm" ../target/wasm32-wasip2/release/
+          done
+        shell: bash
+        working-directory: plugin-sdk/java
       - name: Build tests
         run: cargo test --profile ci --locked --no-run
       - name: Test
@@ -107,6 +123,7 @@ jobs:
           FLINT_REQUIRE_PLUGIN_TESTS: 1
           FLINT_REQUIRE_JS_PLUGIN: 1
           FLINT_REQUIRE_PYTHON_PLUGIN: 1
+          FLINT_REQUIRE_JAVA_PLUGIN: 1
       # The SCTP library has Flint's own way of sending (vendor/sctp-proto/FLINT.md).
       - name: Test the SCTP library
         if: matrix.name == 'linux-x86_64'
