@@ -1228,6 +1228,10 @@ impl Player {
         }
         self.warden = super::vibration::WardenTracker::load(c.compound("warden_spawn_tracker"));
         self.extra = c;
+        // (Large, and always written from what was read of it here.)
+        for k in ["recipeBook", "Inventory", "EnderItems"] {
+            self.extra.remove(k);
+        }
         self.fly_speed = self.saved_speeds().0;
         super::attribute::walk_as_able(&mut self.extra);
         if self.extra.int("XpSeed").unwrap_or(0) == 0 {
@@ -1252,6 +1256,21 @@ impl Player {
 
     /// The fields of the save that somebody asks for.
     pub fn save_some(&self, want: Want) -> Compound {
+        self.gather(want, true)
+    }
+
+    /// The save as it is now, for a thread to finish: more than a thousand names of recipes are
+    /// most of the work.
+    pub fn save_later(&self) -> impl FnOnce() -> Compound + Send + 'static {
+        let (mut c, book, recipes) = (self.gather(Want::ALL, false), self.book.clone(), super::recipe::recipes());
+        move || {
+            c.insert("recipeBook", Tag::Compound(book.written(recipes)));
+            in_order(&mut c);
+            c
+        }
+    }
+
+    fn gather(&self, want: Want, book: bool) -> Compound {
         let mut c = Picked::from(&self.extra, want);
         // (Whoever watches something is saved as they were before.)
         let back = self.watching.as_ref().map(|w| w.back);
@@ -1317,7 +1336,9 @@ impl Player {
             // (`PlayerEquipment.isEmpty` asks the hand, which is not among them, as well.)
             c.put_or_remove("equipment", || (!eq.0.is_empty() || !self.inv.held().is_empty()).then_some(Tag::Compound(eq)));
         }
-        c.put("recipeBook", || Tag::Compound(self.book.to_nbt()));
+        if book {
+            c.put("recipeBook", || Tag::Compound(self.book.to_nbt()));
+        }
         // What vanilla always writes, though nothing of it is ever so for a player here.
         c.put("Brain", || {
             let mut brain = Compound::new();
@@ -1352,9 +1373,14 @@ impl Player {
             }
             c.data.insert("abilities", Tag::Compound(ab));
         }
-        c.data.0.sort_by_cached_key(|(k, _)| FIELDS.iter().position(|f| f == k).unwrap_or(FIELDS.len()));
+        in_order(&mut c.data);
         c.data
     }
+}
+
+/// The fields of a player as vanilla orders them.
+fn in_order(c: &mut Compound) {
+    c.0.sort_by_cached_key(|(k, _)| FIELDS.iter().position(|f| f == k).unwrap_or(FIELDS.len()));
 }
 
 pub fn data_path(world: &Path, uuid: &uuid::Uuid) -> PathBuf {
@@ -1401,12 +1427,7 @@ pub fn write_file(path: &Path, c: &Compound) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let mut raw = Vec::new();
-    nbt::write_root(c, &mut raw);
-    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    gz.write_all(&raw)?;
-    let bytes = gz.finish()?;
-    crate::files::replace_keeping(path, bytes, &path.with_extension("dat_old"))
+    crate::files::replace_keeping(path, crate::world::gzip_nbt(c), &path.with_extension("dat_old"))
 }
 
 #[cfg(test)]

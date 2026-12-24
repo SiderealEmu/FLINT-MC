@@ -185,7 +185,7 @@ fn load_tree(pack_files: &BTreeMap<String, serde_json::Value>) -> (Tree, Trigger
 // ---------------------------------------------------------------- progress
 
 /// A set of small numbers, one bit each.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Bits(Box<[u64]>);
 
 impl Bits {
@@ -204,7 +204,7 @@ impl Bits {
 /// One player's `AdvancementProgress` of every advancement. Vanilla keeps a map of all
 /// criterion names for each advancement and player; here the names are in the tree, the
 /// player has a bit for each criterion and the times (ms since 1970) of those obtained.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Progress {
     /// By criterion number.
     criteria: Bits,
@@ -216,6 +216,31 @@ struct Progress {
 }
 
 impl Progress {
+    /// The progress file (`asData`, Gson's pretty print).
+    fn to_json(&self, tree: &Tree) -> String {
+        // The times are in the order of the tree: those of one advancement are together.
+        let mut started: Vec<(usize, Vec<(&str, i64)>)> = Vec::new();
+        for (&n, &time) in &self.times {
+            let i = tree.owner(n);
+            let name = tree.list[i].criteria[(n - tree.list[i].first) as usize].as_str();
+            match started.last_mut() {
+                Some((last, list)) if *last == i => list.push((name, time)),
+                _ => started.push((i, vec![(name, time)])),
+            }
+        }
+        let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
+        let mut out = String::from("{\n");
+        for (i, times) in started {
+            let a = &tree.list[i];
+            out.push_str(&format!("  {}: {{\n    \"criteria\": {{", q(&a.id)));
+            let crits: Vec<String> = times.iter().map(|(n, d)| format!("\n      {}: {}", q(n), q(&format_date(*d)))).collect();
+            out.push_str(&crits.join(","));
+            out.push_str(&format!("\n    }},\n    \"done\": {}\n  }},\n", self.is_done(i)));
+        }
+        out.push_str(&format!("  \"DataVersion\": {}\n}}", crate::data::generated::DATA_VERSION));
+        out
+    }
+
     fn new(tree: &Tree) -> Progress {
         Progress { criteria: Bits::new(tree.criteria), done: Bits::new(tree.list.len()), times: BTreeMap::new(), changes: 0 }
     }
@@ -390,31 +415,6 @@ impl PlayerAdv {
             self.roots.insert(tree.root(i));
         }
     }
-
-    /// The progress file (`asData`, Gson's pretty print).
-    fn to_json(&self, tree: &Tree) -> String {
-        // The times are in the order of the tree: those of one advancement are together.
-        let mut started: Vec<(usize, Vec<(&str, i64)>)> = Vec::new();
-        for (&n, &time) in &self.progress.times {
-            let i = tree.owner(n);
-            let name = tree.list[i].criteria[(n - tree.list[i].first) as usize].as_str();
-            match started.last_mut() {
-                Some((last, list)) if *last == i => list.push((name, time)),
-                _ => started.push((i, vec![(name, time)])),
-            }
-        }
-        let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
-        let mut out = String::from("{\n");
-        for (i, times) in started {
-            let a = &tree.list[i];
-            out.push_str(&format!("  {}: {{\n    \"criteria\": {{", q(&a.id)));
-            let crits: Vec<String> = times.iter().map(|(n, d)| format!("\n      {}: {}", q(n), q(&format_date(*d)))).collect();
-            out.push_str(&crits.join(","));
-            out.push_str(&format!("\n    }},\n    \"done\": {}\n  }},\n", self.progress.is_done(i)));
-        }
-        out.push_str(&format!("  \"DataVersion\": {}\n}}", crate::data::generated::DATA_VERSION));
-        out
-    }
 }
 
 impl Sim {
@@ -433,9 +433,7 @@ impl Sim {
     /// A player left: save their progress.
     pub(in crate::game::sim) fn adv_leave(&mut self, id: i32) {
         if let Some(pa) = self.cmd.adv.players.remove(&id) {
-            let file = path(&self.world.dir, &pa.uuid);
-            let text = pa.to_json(&self.cmd.adv.tree);
-            write_file(&file, &text);
+            write_file(&path(&self.world.dir, &pa.uuid), pa.progress, self.cmd.adv.tree.clone());
         }
     }
 
@@ -444,7 +442,7 @@ impl Sim {
         let adv = &mut self.cmd.adv;
         for pa in adv.players.values_mut() {
             if std::mem::take(&mut pa.unsaved) {
-                write_file(&path(&self.world.dir, &pa.uuid), &pa.to_json(&adv.tree));
+                write_file(&path(&self.world.dir, &pa.uuid), pa.progress.clone(), adv.tree.clone());
             }
         }
     }
@@ -792,11 +790,11 @@ impl Sim {
     }
 }
 
-fn write_file(path: &std::path::Path, text: &str) {
+fn write_file(path: &std::path::Path, progress: Progress, tree: Arc<Tree>) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Err(e) = crate::files::write(path, text.into()) {
+    if let Err(e) = crate::files::write_made(path, move || progress.to_json(&tree).into()) {
         log::error!("Couldn't save player advancements to {}: {e}", path.display());
     }
 }
@@ -843,7 +841,7 @@ mod tests {
     /// Progress is one bit for each criterion; the saved file holds what was obtained.
     #[test]
     fn progress_is_kept_by_criterion_number() {
-        let (t, _) = load_tree(&BTreeMap::new());
+        let t = Arc::new(load_tree(&BTreeMap::new()).0);
         let i = t.get("minecraft:adventure/adventuring_time").unwrap();
         let a = &t.list[i];
         assert!(a.criteria.len() > 50);
@@ -865,7 +863,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("flint-adv-progress-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("p.json");
-        write_file(&file, &pa.to_json(&t));
+        write_file(&file, pa.progress.clone(), t.clone());
         let mut back = PlayerAdv::new(Uuid::nil(), &t);
         back.load(&t, &file);
         std::fs::remove_dir_all(&dir).unwrap();

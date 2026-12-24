@@ -67,8 +67,7 @@ impl Sim {
         self.award_custom(id, custom::LEAVE_GAME, 1);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.stats.unsaved = false;
-        let (file, text) = (stats::path(&self.world.dir, &p.snap.uuid), p.stats.to_json());
-        stats::write_file(&file, &text);
+        stats::write_file(&stats::path(&self.world.dir, &p.snap.uuid), (*p.stats).clone());
     }
 
     /// Save the counters of every player whose file is out of date.
@@ -76,7 +75,7 @@ impl Sim {
         let dir = self.world.dir.clone();
         for p in self.players.all_mut() {
             if std::mem::take(&mut p.stats.unsaved) {
-                stats::write_file(&stats::path(&dir, &p.snap.uuid), &p.stats.to_json());
+                stats::write_file(&stats::path(&dir, &p.snap.uuid), (*p.stats).clone());
             }
         }
     }

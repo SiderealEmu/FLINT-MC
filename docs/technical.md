@@ -356,7 +356,10 @@ what it sends.
 - A world outlives a crash, a power cut and a full disk: whatever happens while Flint saves, each
   file has what it had before or what it was to have, never half of either. Small files are made
   beside the old ones and take their places once they are on the disk (`src/files.rs`; a thread
-  waits for the disk, the game does not). A chunk goes beside its older self in the region file,
+  waits for the disk, the game does not). That thread also puts together and packs what is large,
+  players, scores, data packs' storages, statistics and advancements, from a copy that shares its
+  memory with the game's own: with 40 players and a data pack that keeps 170,000 names, an
+  autosave holds the game for some 10 ms instead of 330. A chunk goes beside its older self in the region file,
   whose header names the new one once it is on the disk (`src/world/region.rs`). Players, mobs,
   chunks, scores and plugins' data are saved together, so what went from a chest to a player is in
   one of them. A player's file or `level.dat` that cannot be read is kept under another name, and
