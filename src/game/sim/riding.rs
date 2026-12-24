@@ -726,7 +726,8 @@ impl Sim {
                     None if self.entities.contains_key(p) => [0.0; 3],
                     None => ride::player_vehicle(self.players.get(p).map_or(1.0, |p| p.scale())),
                 };
-                [(seat[0] - point[0]) as f32, (seat[1] - point[1]) as f32, (seat[2] - point[2]) as f32]
+                // (Turning there and back leaves a trace of either sign where there was nothing.)
+                [0, 1, 2].map(|k| Some((seat[k] - point[k]) as f32).filter(|v| v.abs() >= 1e-3).unwrap_or(0.0))
             })
             .collect()
     }
