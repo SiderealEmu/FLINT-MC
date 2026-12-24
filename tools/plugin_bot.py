@@ -6611,6 +6611,53 @@ def masks(op, user):
     fresh(); op.run('mask as fox', 0.4); reload(op); user.pump(0.5)
     expect(came(user, op)[-1:] == [PLAYER], f'who is disguised is themself once the plugin stops ({came(user, op)})')
 
+def watchman(op, user):
+    """The watchman plugin (API 0.95): a bell and note blocks a plugin may keep silent, and raids."""
+    RINGS = 8
+    x, y, z = 370, -60, 340
+    pos_long = javabot.pos_long
+    plain = lambda lines: [re.sub('§.', '', l) for l in lines]
+    user.send(12, vi(0)); user.pump(0.3)   # (main() has had them killed)
+    op.run('clear PlugOp'); op.run('time set noon'); op.run('difficulty easy')
+    op.run(f'tp PlugUser {x + 4}.5 {y} {z}.5', 0.2); op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 0', 0.8)
+    r = plain(op.run('watchman'))
+    expect(r == ['Somebody keeps watch here now'], f'/watchman ({r})')
+    eid = [rvi(d, 0)[0] for d in op.got(1) if rvi(d, rvi(d, 0)[1] + 16)[0] == 86]
+    if eid:
+        op.chat.clear(); op.send(26, vi(eid[0]) + vi(0) + b'\0' + b'\0'); op.pump(0.4)
+    expect(eid and plain(op.chat) == ['Watchman: All is quiet'], f'a click on them has their news ({eid}, {op.chat})')
+    op.run(f'setblock {x} {y} {z + 3} bell[attachment=floor,facing=south]'); op.run(f'setblock {x + 2} {y} {z + 2} note_block')
+    def hit(px, pz, height=0.5):
+        """Clicks on a block's north side; what was said, and how often the block did something."""
+        op.chat.clear(); op.pk.clear(); op.dig_seq += 1
+        op.send(66, vi(0) + pos_long(px, y, pz) + vi(2) + struct.pack('>fff', 0.5, height, 0.0) + b'\0\0' + vi(op.dig_seq)); op.pump(0.5)
+        return plain(op.chat), sum(d[:8] == pos_long(px, y, pz) for d in op.got(RINGS))
+    a, b = hit(x, z + 3), hit(x, z + 3)
+    expect(a == (['PlugOp rings the bell!'], 1), f'a bell that is rung calls everybody ({a})')
+    expect(b == ([], 0), f'and is silent for a while then ({b})')
+    a = hit(x + 2, z + 2); op.run('time set midnight'); b = hit(x + 2, z + 2)
+    tuned = op.run(f'execute if block {x + 2} {y} {z + 2} note_block[note=2]')
+    expect(a[1] == 1 and b[1] == 0, f'a note block plays by day and not at night ({a}, {b})')
+    expect(any('passed' in t for t in tuned), f'a click tunes it all the same ({tuned})')
+    r = plain(op.run('siege'))
+    expect(len(r) == 1 and 'village' in r[0], f'there is no raid where there is no village ({r})')
+    # A village: a bed, and somebody who lives there.
+    op.run('time set noon'); op.run(f'setblock {x + 6} {y} {z + 6} red_bed[part=head,facing=south]'); op.run(f'setblock {x + 6} {y} {z + 5} red_bed[part=foot,facing=south]')
+    op.run(f'summon villager {x + 6}.5 {y} {z + 8}.5')
+    for _ in range(40):
+        r = plain(op.run('siege 2', 0.5))
+        if not any('village' in t and 'no' in t for t in r): break
+    expect('A siege begins!' in r and any(t.startswith('A raid of ') for t in r), f'/siege in a village brings a raid ({r})')
+    op.chat.clear()
+    for _ in range(60):
+        op.pump(0.5)
+        if any(t.startswith('Wave 1 of ') for t in plain(op.chat)): break
+    expect(any(re.fullmatch(r'Wave 1 of \d: [1-9]\d* raiders', t) for t in plain(op.chat)), f'and its first wave is told ({op.chat})')
+    r = plain(op.run('difficulty peaceful', 1.5))
+    expect('The raiders went home' in r, f'a raid that is called off, too ({r})')
+    op.run('difficulty easy'); op.run('kill @e[type=villager,distance=..60]'); op.run('kill @e[type=mannequin,distance=..60]')
+    op.run(f'fill {x} {y} {z + 2} {x + 6} {y} {z + 6} air')
+
 def wardrobe(op, user, out, folder):
     """The wardrobe plugin (API 0.91): players in other skins, which others and their own games are told of. Gives the
     second player, who comes back meanwhile. A server whose flint.toml has what `skin_bot.py config <port>` prints finds
@@ -7426,11 +7473,12 @@ def main():
     has_cinema = any('cinema' in x for x in r)
     has_masks = any('masks' in x for x in r)
     has_wardrobe = any('wardrobe' in x for x in r)
+    has_watchman = any('watchman' in x for x in r)
     has_gallery = any('gallery' in x for x in r)
     has_sheriff = any('sheriff' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     op.run(f'tp PlugOp 20 {y + 5} 20', 0.4)
     r = op.run('spawn', 0.8)
@@ -7438,7 +7486,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -7588,6 +7636,8 @@ def main():
         cinema(op, user)
     if has_masks and 'masks' in parts:
         masks(op, user)
+    if has_watchman and 'watchman' in parts:
+        watchman(op, user)
     if has_wardrobe and 'wardrobe' in parts:
         user = wardrobe(op, user, out, folder)
     if has_gallery and 'gallery' in parts:

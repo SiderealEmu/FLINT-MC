@@ -3817,6 +3817,52 @@ async function masks(c, run, eye) {
   await run('/gamemode creative'); await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
 }
 
+// The watchman plugin (API 0.95): what the button of touch screens says, and a bell that is kept silent.
+async function watchman(c, run, eye, me) {
+  const [X, Y, Z] = [370, -60, 370]
+  await run('/clear'); await run('/time set noon'); await run('/kill @e[type=mannequin]')
+  await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 3.5} 0 0`, 900)
+  c.got.add_player = []; c.got.add_entity = []
+  let r = await run('/watchman', 600)
+  const who = [...(c.got.add_player || []), ...(c.got.add_entity || [])].filter(p => BigInt(p.runtime_id) !== me)
+  check('/watchman puts somebody there', r.some(t => t.includes('Somebody keeps watch here now')) && who.length === 1, short([r, who.length]))
+  await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 0.5} 0 0`, 600)
+  // Pointing at somebody, as the game tells it; the button's text is data of the player's own.
+  const button = async id => {
+    c.got.set_entity_data = []
+    c.queue('interact', { action_id: 'mouse_over_entity', target_entity_id: id, has_position: id !== 0n, position: id === 0n ? undefined : { x: 0, y: 1, z: 0 } })
+    await sleep(400)
+    return (c.got.set_entity_data || []).filter(p => BigInt(p.runtime_entity_id) === me).flatMap(p => p.metadata).filter(m => m.key === 'interact_text').map(m => m.value)
+  }
+  if (!who.length) return
+  const id = BigInt(who[0].runtime_id)
+  const seen = [await button(id), await button(0n)]
+  check('the button of touch screens says what the plugin wrote, while one points at them', short(seen) === short([['Any news?'], ['']]), short(seen))
+  await button(id)
+  const at = { x: X + 0.5, y: Y + 1.62, z: Z + 0.5 }, none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }
+  c.got.text = []
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+    transaction_data: { entity_runtime_id: id, action_type: 'interact', hotbar_slot: 0, hand: 'main_hand', held_item: none, player_pos: at, click_pos: { x: 0, y: 0, z: 0 } } } })
+  await sleep(500)
+  const said = (c.got.text || []).map(t => t.message.replace(/§./g, ''))
+  check('and pressing it asks them', short(said) === short(['Watchman: All is quiet']), short(said))
+  await run(`/setblock ${X + 2} ${Y} ${Z + 3} bell[attachment=floor,facing=south]`)
+  const ring = async () => {
+    c.got.text = []; c.got.level_sound_event = []; c.got.play_sound = []; c.got.block_entity_data = []
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { x: X + 2, y: Y, z: Z + 3 }, face: 2, hotbar_slot: 0, hand: 'main_hand',
+        held_item: none, player_pos: at, click_pos: { x: 0.5, y: 0.5, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(600)
+    const heard = [...(c.got.level_sound_event || []).map(p => String(p.sound_id)), ...(c.got.play_sound || []).map(p => p.name)].filter(n => /bell/i.test(n))
+    return [(c.got.text || []).map(t => t.message.replace(/§./g, '')).filter(t => t.includes('bell')).length, heard.length > 0, (c.got.block_entity_data || []).length > 0]
+  }
+  const first = await ring(), second = await ring()
+  check('a bell calls everybody', short(first) === short([1, true, true]), short(first))
+  check('and is silent when a plugin says so', short(second) === short([0, false, false]), short(second))
+  await run(`/setblock ${X + 2} ${Y} ${Z + 3} air`); await run('/kill @e[type=mannequin]')
+  await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
+}
+
 // The wardrobe plugin (API 0.91): a player in another skin, for everybody and themself.
 async function wardrobe(c, run) {
   await run('/gamemode creative')
@@ -4288,6 +4334,7 @@ async function main() {
   if (has('wardrobe')) await wardrobe(c, run)
   if (has('gallery')) await gallery(c, run, eye)
   if (has('sheriff')) await sheriff(c, run)
+  if (has('watchman')) await watchman(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('votes')) await votes(c, run)
   if (has('wagon')) await wagon(c, run)
   if (has('bakery')) await care(c, run, cmds)
