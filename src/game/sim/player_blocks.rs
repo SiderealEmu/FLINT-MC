@@ -305,6 +305,10 @@ impl Sim {
         }
         moves.clear();
         p.env.moves = moves;
+        if ignited {
+            self.plugins_mind_fire(id);
+        }
+        let Some(p) = self.players.get_mut(&id) else { return };
         if extinguished && p.env.extinguish_cooldown <= 0 {
             // `playEntityOnFireExtinguishedSound`.
             p.env.extinguish_cooldown = 20;
@@ -373,6 +377,7 @@ impl Sim {
             Deed::Is(EffectKind::FireIgnite) => {
                 // `BaseFireBlock.fireIgnite` for players: 1 or 2 ticks closer to catching fire,
                 // then 8 seconds of burning.
+                let out = p.env.fire <= 0;
                 if p.env.fire < 0 {
                     p.env.fire += 1;
                 } else {
@@ -380,10 +385,13 @@ impl Sim {
                     set_fire(p, f);
                 }
                 if p.env.fire >= 0 {
-                    ignite_for(p, 160);
+                    ignite_for(p, 160, None);
+                    if out && p.survival_like() {
+                        p.env.lit = Some(crate::plugin::FireCause::Fire.into());
+                    }
                 }
             }
-            Deed::Is(EffectKind::LavaIgnite) => ignite_for(p, 300),
+            Deed::Is(EffectKind::LavaIgnite) => ignite_for(p, 300, Some(crate::plugin::FireCause::Lava.into())),
             Deed::Is(EffectKind::Extinguish) => p.env.fire = p.env.fire.min(0),
             Deed::Burn(amount) => {
                 self.hurt(id, amount, DamageKind::InFire, None, 0.0);

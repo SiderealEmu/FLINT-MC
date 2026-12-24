@@ -432,8 +432,8 @@ impl Sim {
             return false; // bypasses_invulnerability damage can't be cheated
         }
         let Some(p) = self.players.get_mut(&id) else { return false };
-        let held = [p.inv.selected, inventory::OFFHAND].into_iter().find_map(|s| Some((s, effect::death_protection(&p.inv.slots[s])?)));
-        let Some((slot, list)) = held else { return false };
+        let Some(slot) = totem(p) else { return false };
+        let Some(list) = effect::death_protection(&p.inv.slots[slot]) else { return false };
         let totem = p.inv.slots[slot].clone();
         let mut s = totem.clone();
         s.shrink(1);
@@ -450,6 +450,11 @@ impl Sim {
         self.broadcast(Event::Totem { id });
         true
     }
+}
+
+/// The slot in a hand with a totem of undying (or whatever else has `death_protection`).
+pub(super) fn totem(p: &Player) -> Option<usize> {
+    [p.inv.selected, inventory::OFFHAND].into_iter().find(|&s| effect::death_protection(&p.inv.slots[s]).is_some())
 }
 
 /// `Player.isEquipped(TURTLE_HELMET)`: one is worn where its own `equippable` says it goes.

@@ -3931,7 +3931,57 @@ async function claims(c, run, eye) {
   await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
 }
 
-// The kennel plugin (API 0.97): a pet that a stranger on Bedrock neither leads nor hurts, until it is given to them.
+// The brawl plugin (API 0.99): a player on Bedrock is knocked out instead of dying, helped up by another one, and
+// thrown half as far or twice as far.
+async function brawl(c, run, eye) {
+  const [X, Y, Z] = [520, -60, 370]
+  await run('/gamemode creative'); await run('/clear'); await run(`/fill ${X - 8} ${Y} ${Z - 8} ${X + 8} ${Y + 2} ${Z + 12} air`)
+  await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 0.5} 0 0`, 900)
+  const d = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedFighter', raknetBackend: 'jsp-raknet', version: '1.26.70' })
+  d.got = {}
+  d.on('error', e => console.log('ERR', e && e.message))
+  d.on('packet', des => { const n = des.data.name; (d.got[n] = d.got[n] || []).push(des.data.params) })
+  await new Promise(ok => d.once('spawn', ok))
+  await sleep(900)
+  await run('/gamemode survival BedFighter'); await run('/clear BedFighter'); await run('/gamemode survival BedPlug')
+  await run('/gamerule natural_health_regeneration false')
+  const start = d.got.start_game[0], them = BigInt(start.runtime_entity_id)
+  const attr = name => (d.got.update_attributes || []).filter(p => BigInt(p.runtime_entity_id) === them).flatMap(p => p.attributes).filter(a => a.name === name).map(a => a.current).pop()
+  const health = () => attr('minecraft:health')
+  const use = action => c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+    transaction_data: { entity_runtime_id: them, action_type: action, hotbar_slot: 0, hand: 'main_hand', held_item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined },
+      player_pos: { x: X + 0.5, y: Y + 1.62, z: Z + 0.5 }, click_pos: { x: 0, y: 0, z: 0 } } } })
+  const stand = async () => {
+    await run('/effect give BedFighter instant_health 1 4', 100); await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 0.5} 0 0`, 200); await run(`/tp BedFighter ${X + 0.5} ${Y} ${Z + 2.5} 180 0`, 1200)
+    d.got.set_entity_motion = []
+  }
+  const speeds = {}
+  for (const rules of ['normal', 'combos', 'sumo']) {
+    await run('/brawl ' + rules); await stand()
+    use('attack'); await sleep(500)
+    speeds[rules] = (d.got.set_entity_motion || []).filter(p => BigInt(p.runtime_entity_id) === them).map(p => p.velocity)
+  }
+  const near = (a, b) => Math.abs(a - b) < 0.002, [usual, half, double] = ['normal', 'combos', 'sumo'].map(r => speeds[r][0])
+  const once = Object.values(speeds).every(s => s.length === 1)
+  check('a blow throws them back, told once', once && usual.z > 0.3 && usual.y > 0.2, short(speeds))
+  check('/brawl combos: half as far, /brawl sumo: twice as far', once && near(half.z, usual.z / 2) && near(double.z, usual.z * 2) && near(half.y, usual.y), short(speeds))
+  await run('/brawl normal'); await stand()
+  for (const n of ['death_info', 'set_title', 'respawn', 'entity_event']) d.got[n] = []
+  await run('/damage BedFighter 100 generic', 600)
+  const titles = (d.got.set_title || []).map(p => (p.text || '').replace(/§./g, ''))
+  check('who would die is knocked out, and sees no death screen', health() === 2 && !d.got.death_info.length && !d.got.respawn.length && titles.some(t => t.includes('Knocked out')), short([health(), d.got.death_info, titles]))
+  use('interact'); await sleep(700)
+  check('a friend helps them up, with golden hearts', health() === 8 && attr('minecraft:absorption') === 8, short([health(), attr('minecraft:absorption')]))
+  await run('/brawl final')
+  await run('/damage BedFighter 100 generic', 800)
+  check('in the last round whoever falls is out', d.got.death_info.length + d.got.respawn.length > 0, short([health(), d.got.death_info.length, d.got.respawn.length]))
+  await run('/brawl normal'); await run('/gamerule natural_health_regeneration true')
+  d.close(); await sleep(300)
+  await run('/gamemode creative'); await run('/kill @e[type=item,distance=..60]')
+  await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
+}
+
+// The kennel plugin (API 0.98): a pet that a stranger on Bedrock neither leads nor hurts, until it is given to them.
 async function kennel(c, run, eye) {
   const [X, Y, Z] = [470, -60, 370]
   const passed = async test => (await run('/execute ' + test)).some(t => t.includes('Test passed'))
@@ -4452,6 +4502,7 @@ async function main() {
   if (has('gallery')) await gallery(c, run, eye)
   if (has('sheriff')) await sheriff(c, run)
   if (has('kennel')) await kennel(c, run, eye)
+  if (has('brawl')) await brawl(c, run, eye)
   if (has('watchman')) await watchman(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('claims')) await claims(c, run, eye)
   if (has('votes')) await votes(c, run)

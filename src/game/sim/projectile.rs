@@ -1318,6 +1318,13 @@ impl Sim {
     }
 
     fn impact(&mut self, m: Impact, owner: Option<Owner>, t: Target, kind: DamageKind, amount: f32, push: [f64; 3]) -> bool {
+        let outer = self.blow_begins(t.id, owner.map(|o| o.id), crate::plugin::KnockbackCause::Shot);
+        let hurt = self.impact_now(m, owner, t, kind, amount, push);
+        self.blow_ends(outer);
+        hurt
+    }
+
+    fn impact_now(&mut self, m: Impact, owner: Option<Owner>, t: Target, kind: DamageKind, amount: f32, push: [f64; 3]) -> bool {
         // A shulker bullet goes at any hit (`ShulkerBullet.hurtServer`).
         if !t.player && self.mobs.list.get(&t.id).is_some_and(|o| o.ty == ty::SHULKER_BULLET) {
             return self.bullet_hurt(t.id);
@@ -1396,14 +1403,13 @@ impl Sim {
     fn hurt_player_lightly(&mut self, id: i32, kind: DamageKind, attacker: Option<i32>) -> bool {
         let from = self.eng.damage_from.take();
         let Some(p) = self.players.get_mut(&id) else { return false };
-        if p.dead || !p.survival_like() || p.spawn_protection > 0 || p.invulnerable > 10 {
+        if p.dead || !p.survival_like() || p.spawn_protection > 0 || p.rests() {
             return false;
         }
         let blocked = self.apply_item_blocking(id, 0.0, kind, attacker, from);
         let Some(p) = self.players.get_mut(&id) else { return false };
         p.last_hurt = 0.0;
-        p.invulnerable = 20;
-        p.hurt_time = 10;
+        p.rest_begins();
         let pos = p.snap.pos;
         if let Some(b) = blocked {
             // A shield in the way: the block sound, and no push.
@@ -1455,7 +1461,7 @@ impl Sim {
         let on_fire = m.fire_ticks > 0;
         let fire_before = self.fire_ticks_of(t);
         if on_fire {
-            self.ignite_target(t, 100);
+            self.ignite_target(t, 100, owner.map(|o| o.id));
         }
         // Punch: knockback 1 + 1 a level after the first, times 0.6.
         let punch = pj::proj(m).unwrap().weapon.as_ref().map_or(0, |w| w.enchantment("punch"));
@@ -1750,11 +1756,12 @@ impl Sim {
     }
 
     /// `igniteForTicks`.
-    fn ignite_target(&mut self, t: Target, ticks: i32) {
+    fn ignite_target(&mut self, t: Target, ticks: i32, by: Option<i32>) {
+        let lit = Some(super::plugin_fights::Lit::by(crate::plugin::FireCause::Shot, by));
         if let Some(p) = self.players.get_mut(&t.id).filter(|_| t.player) {
-            super::environment::ignite_for(p, ticks);
+            super::environment::ignite_for(p, ticks, lit);
         } else if let Some(m) = self.mobs.list.get_mut(&t.id).filter(|_| !t.player) {
-            mob::motion::ignite_for_ticks(m, ticks);
+            mob::motion::ignite_for_ticks(m, ticks, lit);
         }
     }
 
@@ -2089,7 +2096,7 @@ impl Sim {
         }
         // `shouldBurn`: fireballs burn as they fly (`igniteForSeconds(1)`).
         if pj::is_fireball(m.ty) {
-            mob::motion::ignite_for_ticks(m, 20);
+            mob::motion::ignite_for_ticks(m, 20, None);
         }
         if let Some(h) = hit {
             if !m.removed {
@@ -2156,7 +2163,7 @@ impl Sim {
         match hit {
             Hit::Entity(t, _) => {
                 let before = self.fire_ticks_of(t);
-                self.ignite_target(t, 100);
+                self.ignite_target(t, 100, owner.map(|o| o.id));
                 let kind = if owner.is_some() { DamageKind::Fireball } else { DamageKind::UnattributedFireball };
                 if !self.projectile_hurt(m, owner, t, kind, 5.0, [0.0; 3]) {
                     self.set_fire_ticks_of(t, before);

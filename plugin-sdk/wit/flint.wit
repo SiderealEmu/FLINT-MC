@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.98.0;
+package flint:plugin@0.99.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3442,6 +3442,67 @@ interface types {
         change(list<item-stack>),
     }
 
+    /// What throws somebody back.
+    enum knockback-cause {
+        /// A blow: a fist, a sword, claws, the horns of a ram.
+        blow,
+        /// The sweep of a sword that hit somebody beside them.
+        sweep,
+        /// An arrow, a snowball or another shot.
+        shot,
+        /// They struck a raised shield and are thrown off it (Bedrock's rules of combat).
+        shield,
+        /// Harm that nobody did.
+        other,
+    }
+
+    /// A plugin's answer to a knockback.
+    variant knockback-outcome {
+        unhandled,
+        allow,
+        /// They stay where they are.
+        cancel,
+        /// They are thrown like this instead (blocks a tick, added to the speed they had). Plugins
+        /// asked after this one see the new push.
+        change(vec3),
+    }
+
+    /// What sets somebody alight.
+    enum fire-cause {
+        /// Flames, on the ground or of a campfire.
+        fire,
+        lava,
+        /// Daylight, for zombies, skeletons and phantoms.
+        sun,
+        lightning,
+        /// A blow: Fire Aspect, the hands of a burning zombie.
+        blow,
+        /// A burning arrow, a fireball.
+        shot,
+        other,
+    }
+
+    /// A plugin's answer to somebody's death.
+    variant dying-outcome {
+        unhandled,
+        /// It goes as it goes: a totem saves them, or they die.
+        allow,
+        /// They live on with so many half hearts (at least 1, at most all they can have). A totem
+        /// they hold stays whole.
+        save(f32),
+        /// They die, totem or not. It stays whole and drops with the rest.
+        die,
+    }
+
+    /// The breath of a player or mob.
+    record breath {
+        /// Ticks until they drown, or until a fish on land chokes. At -20 it hurts, and it starts
+        /// at 0 again.
+        left: s32,
+        /// How much it holds: 300 for most.
+        most: u32,
+    }
+
     /// A plugin's answer to a number about to change something.
     variant amount-outcome {
         unhandled,
@@ -3870,7 +3931,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4373,6 +4434,26 @@ interface server {
     /// down, from 140 on the cold hurts. Outside powder snow it thaws by 2 each tick, so
     /// a higher number (at most 72000) lasts longer.
     set-frozen-ticks: func(entity: s32, ticks: u32);
+    /// How much breath a player or mob has left. None for what does not breathe (items, boats).
+    get-breath: func(entity: s32) -> option<breath>;
+    /// Give a player or mob breath, or take it away: 0 is none at all. In the open, or under water
+    /// with Water Breathing, it comes back by itself (4 a tick). More than they can hold becomes
+    /// that.
+    set-breath: func(entity: s32, ticks: u32) -> result<_, string>;
+    /// The golden hearts of a player or mob, in half hearts: harm takes these first.
+    get-absorption: func(entity: s32) -> f32;
+    /// Give a player or mob golden hearts (at most 2048 half hearts), or take them away with 0.
+    /// They stay until harm has used them up. Those of the Absorption effect are counted in, and
+    /// when that ends, only what is above what this set goes with it.
+    set-absorption: func(entity: s32, half-hearts: f32) -> result<_, string>;
+    /// For how many ticks after a blow another one does nothing to a player or mob, unless it is
+    /// stronger, and then only by as much as it is stronger: 10, half a second. None for what is not
+    /// alive.
+    rest-after-hurt: func(entity: s32) -> option<u32>;
+    /// Make that time shorter or longer (at most 200 ticks): with 0 every blow counts, as fast as
+    /// they come. None: as the game has it. For a player it holds until they leave; the world keeps
+    /// it with a mob.
+    set-rest-after-hurt: func(entity: s32, ticks: option<u32>) -> result<_, string>;
     /// Health in half hearts of a player or mob, clamped to 0..max-health (0 kills).
     set-health: func(entity: s32, health: f32);
     /// Hunger, 0 to 20.
@@ -5415,7 +5496,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -5663,6 +5744,14 @@ interface events {
     /// damage. `cause` and `attacker` are as in `on-damage`, which came before. Can be
     /// cancelled: the hit goes past the shield, which takes no harm.
     on-shield-block: func(player: player, shield: item-stack, amount: f32, cause: string, attacker: option<s32>) -> outcome;
+    /// A player or a mob is about to die of `cause`, a damage type; a player comes as a
+    /// `minecraft:player` entity whose id is their player id. `attacker` is who did it. `totem` is
+    /// the totem of undying in their hand if it would save them. A plugin can save them itself, so
+    /// that nobody dies and no death screen comes up (a player who is only knocked out, somebody who
+    /// is out of a game), or let them die in spite of the totem. Whoever is saved from the void falls on
+    /// unless they are teleported. Not asked about `/kill`, what plugins do (`set-health`), the ender
+    /// dragon and armor stands.
+    on-dying: func(entity: entity, cause: string, attacker: option<s32>, totem: option<item-stack>) -> dying-outcome;
     /// A player died, with the death message shown to everyone.
     on-death: func(player: player, message: string) -> outcome;
     /// A player came back to life.
@@ -5741,6 +5830,18 @@ interface events {
     /// `on-entity-damage`): whoever is not hurt is pushed all the same. A player comes as a
     /// `minecraft:player` entity whose id is their player id. Can be cancelled.
     on-push: func(entity: entity, push: vec3, blast: location) -> outcome;
+    /// A blow, a shot or other harm is about to throw a player or mob back. `push` is what is added
+    /// to their speed, in blocks a tick, with everything that belongs to the blow: the attacker's
+    /// sprint, Knockback, Punch, a hoglin's toss. `by` is the entity id of who did it. A player comes
+    /// as a `minecraft:player` entity whose id is their player id. The harm is done already
+    /// (`on-damage`, `on-entity-damage`). Can be cancelled or changed. For blasts there is
+    /// `on-push`; what plugins do themselves is not told.
+    on-knockback: func(entity: entity, push: vec3, cause: knockback-cause, by: option<s32>) -> knockback-outcome;
+    /// A player or mob that did not burn is about to, for so many ticks. `by` is the entity id of
+    /// who did it, if anybody did. Can be cancelled, or made shorter or longer; whoever stays in
+    /// the flames is asked about again soon, and is hurt by them all the same
+    /// (`on-damage`). What plugins set alight is not told.
+    on-ignite: func(entity: entity, ticks: u32, cause: fire-cause, by: option<s32>) -> amount-outcome;
 
     // ----- the world -----
 

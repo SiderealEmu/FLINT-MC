@@ -67,15 +67,16 @@ pub use bindings::flint::plugin::types::{
 
 pub use bindings::flint::plugin::types::{
     Advancement, AdvancementProgress, AmountOutcome, AreaPlacing, ArmMotion, ArmMotionKind, AttributeChange, Ban, BedBlock, BlockArea, BlockClick, BlockSounds,
-    Blow, BoltCause, Border, BorderMove, Building, BuildingEntity, BuildingFormat, CameraShot, Click, CreativeTab, CustomEnchantment, DamageOutcome,
-    DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome,
-    FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits,
-    ItemUse, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, LeadEnd, Leftover, LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made,
-    MadeChunk, MadeOutcome, Mark, MarkPlace, MenuKeeping, MessagePart, MobState, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers,
-    OpenSlot, Operator, OreBed, Origin, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay,
-    Product, Raid, RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts,
-    SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent,
-    Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
+    Blow, BoltCause, Border, BorderMove, Breath, Building, BuildingEntity, BuildingFormat, CameraShot, Click, CreativeTab, CustomEnchantment, DamageOutcome,
+    DataHolder, Disguise, Drops, DropsOutcome, DyingOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound, ExperienceOutcome,
+    FireCause, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand,
+    ItemInfo, ItemTraits, ItemUse, KnockbackCause, KnockbackOutcome, KnownPlayer, KnownTrade, LanguageTexts, LayeredOre, LeadEnd, Leftover, LightLevel,
+    LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark, MarkPlace, MenuKeeping, MessagePart, MobState, NameTag, Named,
+    NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed, Origin, OwnLand, PackEdition, PackFile, PlaceKind, PlainMove,
+    PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay, Product, Raid, RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec,
+    ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent, SocketMessage, StructureClick,
+    StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn,
+    TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
 
 mod area;
@@ -180,13 +181,14 @@ pub mod server {
 pub mod prelude {
     pub use crate::server;
     pub use crate::{
-        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, BoltCause, Border, Building, BuildingFormat, CameraShot,
-        Click, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentFound,
-        ExperienceOutcome, FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, LeadEnd,
-        Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose,
-        NpcSkin, Objective, Onlookers, OreBed, Origin, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, Raid, RaidState, RaidStep,
-        Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructureHit,
-        StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, BlockArea, BlockClick, Blow, BoltCause, Border, Breath, Building, BuildingFormat,
+        CameraShot, Click, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, DyingOutcome, Ease, EnchantOffer, EnchantOutcome,
+        EnchantmentFound, ExperienceOutcome, FireCause, FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits,
+        ItemUse, KnockbackCause, KnockbackOutcome, KnownTrade, LeadEnd, Leftover, LootCondition, LootLine, MachineOutcome, Made, MadeOutcome, Mark, MarkPlace,
+        MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OreBed, Origin, PlainMove, PlayerDrops,
+        PlayerDropsOutcome, PortalWay, PressedBy, Product, Raid, RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot,
+        ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause,
+        TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, Ban, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
@@ -598,6 +600,26 @@ pub trait Plugin: 'static {
     fn on_player_drops(&mut self, player: Player, drops: PlayerDrops) -> PlayerDropsOutcome {
         PlayerDropsOutcome::Unhandled
     }
+    /// A player or mob is about to die. Save them ([`DyingOutcome::Save`], with so many half hearts):
+    /// nobody dies, and no death screen comes up. `totem` is the totem of undying in their hand, if it
+    /// would save them; with [`DyingOutcome::Die`] it does not.
+    ///
+    /// ```no_run
+    /// # use flint_plugin::prelude::*;
+    /// # struct P;
+    /// # impl P {
+    /// fn on_dying(&mut self, entity: Entity, _: String, _: Option<i32>, _: Option<ItemStack>) -> DyingOutcome {
+    ///     if entity.kind != "minecraft:player" {
+    ///         return DyingOutcome::Allow;
+    ///     }
+    ///     server::send_title(entity.id, "Knocked out", "", 10, 40, 10);
+    ///     DyingOutcome::Save(entity.max_health)
+    /// }
+    /// # }
+    /// ```
+    fn on_dying(&mut self, entity: Entity, cause: String, attacker: Option<i32>, totem: Option<ItemStack>) -> DyingOutcome {
+        DyingOutcome::Unhandled
+    }
     /// A player died.
     fn on_death(&mut self, player: Player, message: String) -> Outcome {
         Outcome::Unhandled
@@ -726,6 +748,17 @@ pub trait Plugin: 'static {
     /// `push` is what is added to their speed. [`server::get_origin`] says who is behind it.
     fn on_push(&mut self, entity: Entity, push: Vec3, blast: Location) -> Outcome {
         Outcome::Unhandled
+    }
+    /// A blow or a shot is about to throw a player or mob back: `push` is what is added to their speed,
+    /// sprinting, Knockback and Punch included. Can be cancelled or changed
+    /// ([`KnockbackOutcome::Change`]).
+    fn on_knockback(&mut self, entity: Entity, push: Vec3, cause: KnockbackCause, by: Option<i32>) -> KnockbackOutcome {
+        KnockbackOutcome::Unhandled
+    }
+    /// A player or mob that did not burn is about to, for so many ticks (cancellable, or shorter or
+    /// longer with [`AmountOutcome::Change`]).
+    fn on_ignite(&mut self, entity: Entity, ticks: u32, cause: FireCause, by: Option<i32>) -> AmountOutcome {
+        AmountOutcome::Unhandled
     }
     /// A player is about to put something on a lead (`to` is that player), to tie what they lead to
     /// a fence or another mob, or to take the lead off (None), with shears too (cancellable).
@@ -1762,6 +1795,34 @@ impl Player {
 }
 
 impl Player {
+    /// Health in half hearts, at most what they can have; 0 kills (what they have: [`Player::health`]).
+    pub fn set_health(&self, half_hearts: f32) {
+        server::set_health(self.id, half_hearts)
+    }
+    /// How much breath they have left, or None for what does not breathe.
+    pub fn breath(&self) -> Option<Breath> {
+        server::get_breath(self.id)
+    }
+    /// Give them breath, in ticks, or take it away with 0.
+    pub fn set_breath(&self, ticks: u32) -> Result<(), String> {
+        server::set_breath(self.id, ticks)
+    }
+    /// Their golden hearts, in half hearts.
+    pub fn absorption(&self) -> f32 {
+        server::get_absorption(self.id)
+    }
+    /// Give them golden hearts, which last until harm has used them up, or take them away.
+    pub fn set_absorption(&self, half_hearts: f32) -> Result<(), String> {
+        server::set_absorption(self.id, half_hearts)
+    }
+    /// For how many ticks after a blow another one does nothing to them unless it is stronger (10).
+    pub fn rest_after_hurt(&self) -> Option<u32> {
+        server::rest_after_hurt(self.id)
+    }
+    /// Make that time shorter (0: every blow counts) or longer; None: as the game has it.
+    pub fn set_rest_after_hurt(&self, ticks: Option<u32>) -> Result<(), String> {
+        server::set_rest_after_hurt(self.id, ticks)
+    }
     /// Where their eyes are, and the way they look.
     pub fn eyes(&self) -> Location {
         server::eye_location(self.id).unwrap_or(Location { y: self.location.y + 1.62, ..self.location })
@@ -2060,6 +2121,34 @@ impl Entity {
     /// Saddle it, or take the saddle off.
     pub fn set_saddle(&self, item: Option<&ItemStack>) -> Result<(), String> {
         server::set_saddle(self.id, item)
+    }
+    /// Health in half hearts, at most what it can have; 0 kills (what it has: [`Entity::health`]).
+    pub fn set_health(&self, half_hearts: f32) {
+        server::set_health(self.id, half_hearts)
+    }
+    /// How much breath it has left, or None for what does not breathe.
+    pub fn breath(&self) -> Option<Breath> {
+        server::get_breath(self.id)
+    }
+    /// Give it breath, in ticks, or take it away with 0.
+    pub fn set_breath(&self, ticks: u32) -> Result<(), String> {
+        server::set_breath(self.id, ticks)
+    }
+    /// Its golden hearts, in half hearts.
+    pub fn absorption(&self) -> f32 {
+        server::get_absorption(self.id)
+    }
+    /// Give it golden hearts, which last until harm has used them up, or take them away.
+    pub fn set_absorption(&self, half_hearts: f32) -> Result<(), String> {
+        server::set_absorption(self.id, half_hearts)
+    }
+    /// For how many ticks after a blow another one does nothing to it unless it is stronger (10).
+    pub fn rest_after_hurt(&self) -> Option<u32> {
+        server::rest_after_hurt(self.id)
+    }
+    /// Make that time shorter (0: every blow counts) or longer; None: as the game has it.
+    pub fn set_rest_after_hurt(&self, ticks: Option<u32>) -> Result<(), String> {
+        server::set_rest_after_hurt(self.id, ticks)
     }
     /// Horse or wolf armour, a llama's carpet, a happy ghast's harness; None takes it off.
     pub fn set_body_gear(&self, item: Option<&ItemStack>) -> Result<(), String> {
@@ -5578,6 +5667,9 @@ pub mod rt {
         fn on_shield_block(player: Player, shield: ItemStack, amount: f32, cause: String, attacker: Option<i32>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_shield_block(player, shield, amount, cause, attacker))
         }
+        fn on_dying(entity: Entity, cause: String, attacker: Option<i32>, totem: Option<ItemStack>) -> DyingOutcome {
+            with(DyingOutcome::Unhandled, |p| p.on_dying(entity, cause, attacker, totem))
+        }
         fn on_death(player: Player, message: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_death(player, message))
         }
@@ -5854,6 +5946,12 @@ pub mod rt {
         }
         fn on_push(entity: Entity, push: Vec3, blast: Location) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_push(entity, push, blast))
+        }
+        fn on_knockback(entity: Entity, push: Vec3, cause: KnockbackCause, by: Option<i32>) -> KnockbackOutcome {
+            with(KnockbackOutcome::Unhandled, |p| p.on_knockback(entity, push, cause, by))
+        }
+        fn on_ignite(entity: Entity, ticks: u32, cause: FireCause, by: Option<i32>) -> AmountOutcome {
+            with(AmountOutcome::Unhandled, |p| p.on_ignite(entity, ticks, cause, by))
         }
         fn on_lead(player: Player, entity: Entity, to: Option<LeadEnd>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_lead(player, entity, to))
