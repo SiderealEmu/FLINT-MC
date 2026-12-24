@@ -283,8 +283,7 @@ impl Sim {
             }
             list.append(&mut parts);
             tell(Event::MobsShown(list));
-            let mut things: Vec<i32> = self.mobs.seen_entities.get(&id).into_iter().flatten().copied().collect();
-            things.sort_unstable();
+            let things: Vec<i32> = self.mobs.seen_entities.get(&id).cloned().unwrap_or_default();
             for t in things {
                 if let Some(e) = self.entities.get(&t) {
                     tell(Event::EntitySpawned(e.snapshot(t)));

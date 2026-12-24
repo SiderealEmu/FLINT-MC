@@ -480,6 +480,15 @@ impl SectionChange {
     }
 }
 
+/// A falling block that became a block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Landing {
+    pub id: i32,
+    pub at: [i32; 3],
+    pub state: u16,
+}
+
 /// Many blocks that changed together.
 #[derive(Debug)]
 pub struct ManyBlocks {
@@ -610,8 +619,7 @@ pub enum Event {
     /// Cracks on a block someone is mining: stage 0 to 9, anything else for none (vanilla
     /// counts on past 9); `ticks` is the expected total break time.
     BreakProgress { by: i32, x: i32, y: i32, z: i32, stage: i8, ticks: u16 },
-    /// A falling block became a block here: Java draws it until its chunk is built anew, or
-    /// there would be nothing for a moment.
+    /// What `FallsLanded` was in recordings from before it.
     FallLanded { x: i32, y: i32, z: i32, state: u16 },
     /// One tick of mining at a side of a block (the first after the click is 1): splinters, and now and then
     /// the sound of the blow.
@@ -1016,6 +1024,9 @@ pub enum Event {
     /// section by section, in the order they changed: `BlockChanged`, `BlocksChanged`.)
     #[serde(skip)]
     ManyBlocks(ManyBlocks),
+    /// Falling blocks that became blocks: Java draws them until their chunk is built anew, or
+    /// there would be nothing for a moment. For those who saw them fall.
+    FallsLanded(Vec<Landing>),
 }
 
 impl Event {
