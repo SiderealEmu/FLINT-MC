@@ -59,7 +59,7 @@ impl Sim {
                 }
             }
             ClientAsk::Spectate(target) => {
-                if let Some(t) = target.filter(|_| spectator) {
+                if let Some(t) = target.filter(|&t| spectator && !(self.body_is_away(id) && self.watcher_clicks(id, t))) {
                     self.look_through(id, t);
                 }
             }

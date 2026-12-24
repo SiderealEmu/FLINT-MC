@@ -2983,6 +2983,7 @@ dependencies = [
  "getrandom 0.4.4",
  "js-sys",
  "md-5",
+ "serde_core",
  "wasm-bindgen",
 ]
 

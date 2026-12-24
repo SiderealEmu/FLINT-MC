@@ -162,6 +162,7 @@ pub struct Config {
     pub status_heartbeat_interval: u32,
     pub rcon: RconConfig,
     pub plugins: PluginsConfig,
+    pub replays: ReplaysConfig,
     pub combat: CombatConfig,
     pub tuning: TuningConfig,
     pub far_terrain: FarTerrainConfig,
@@ -398,6 +399,28 @@ impl FarTerrainConfig {
     }
 }
 
+/// Recording the game, to watch it again (`/replay`).
+#[derive(Deserialize, Clone, Debug)]
+#[serde(default)]
+pub struct ReplaysConfig {
+    /// Where the recordings are kept.
+    pub folder: String,
+    /// How far around each recorded player the land is kept, in chunks (2 to 32).
+    pub chunks: u32,
+    /// Record everything as long as somebody is online, an hour a file.
+    pub automatic: bool,
+    /// Automatic recordings older than this many days are deleted (0: none for that).
+    pub keep_days: u32,
+    /// So much room automatic recordings may take, in MB: the oldest go first (0: no limit).
+    pub max_size_mb: u32,
+}
+
+impl Default for ReplaysConfig {
+    fn default() -> Self {
+        Self { folder: "replays".into(), chunks: 8, automatic: false, keep_days: 7, max_size_mb: 10_240 }
+    }
+}
+
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
 pub struct PluginsConfig {
@@ -587,6 +610,7 @@ impl Default for Config {
             status_heartbeat_interval: 0,
             rcon: RconConfig::default(),
             plugins: PluginsConfig::default(),
+            replays: ReplaysConfig::default(),
             combat: CombatConfig::default(),
             tuning: TuningConfig::default(),
             far_terrain: FarTerrainConfig::default(),
@@ -837,6 +861,18 @@ tls_key = ""
 enabled = false
 bind = "0.0.0.0:25575"
 password = ""
+
+# Recordings: /replay start records what everybody does, /replay plays it back on Java and
+# Bedrock alike (docs/replays.md). Nothing is recorded unless somebody starts it.
+[replays]
+folder = "replays"
+# How far around each recorded player the land is kept, in chunks.
+chunks = 8
+# Record by itself as long as somebody is online, an hour a file. Old files of these are
+# deleted after so many days, or when all of them take more room than this (0: never).
+automatic = false
+keep_days = 7
+max_size_mb = 10240
 
 # Plugins: drop Flint plugins (*.wasm) into the folder and they load at start-up, or with
 # /plugins reload. They run on the server only and work for Java and Bedrock players alike.

@@ -4,6 +4,7 @@
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Property {
     pub name: String,
     pub value: String,

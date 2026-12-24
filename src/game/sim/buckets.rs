@@ -217,6 +217,8 @@ impl Sim {
     pub(super) fn bucket_sound(&self, user: Option<i32>, at: [f64; 3], java: &'static str, bedrock: &'static str) {
         let ev_j = std::sync::Arc::new(Event::Sound { java, bedrock: "", pos: at, volume: 1.0, pitch: 1.0 });
         let ev_b = std::sync::Arc::new(Event::Sound { java: "", bedrock, pos: at, volume: 1.0, pitch: 1.0 });
+        self.players.overhear(&ev_j);
+        self.players.overhear(&ev_b);
         for p in self.players.values() {
             let (dx, dy, dz) = (p.snap.pos.x - at[0], p.snap.pos.y - at[1], p.snap.pos.z - at[2]);
             if dx * dx + dy * dy + dz * dz > 256.0 {
