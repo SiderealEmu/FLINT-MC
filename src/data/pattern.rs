@@ -136,7 +136,7 @@ const STEPS: u32 = 2_000_000;
 impl Pattern {
     /// `Pattern.compile`. Err: what is wrong with it.
     pub fn new(text: &str) -> Result<Pattern, String> {
-        let mut p = Reader { text: text.chars().collect(), at: 0, groups: 0, any_case: false, dot_all: false, depth: 0 };
+        let mut p = Reader { text: text.chars().collect(), at: 0, groups: 0, any_case: false, dot_all: false, comments: false, depth: 0 };
         let tree = p.either()?;
         if p.at < p.text.len() {
             return Err(format!("Unmatched closing ')' near index {}", p.at));
@@ -172,6 +172,8 @@ struct Reader {
     groups: usize,
     any_case: bool,
     dot_all: bool,
+    /// `(?x)`: blanks and what follows a `#` do not count.
+    comments: bool,
     depth: u32,
 }
 
@@ -209,7 +211,7 @@ impl Reader {
 
     fn seq(&mut self) -> Result<Node, String> {
         let mut out = Vec::new();
-        while let Some(c) = self.peek() {
+        while let Some(c) = self.comment() {
             if c == '|' || c == ')' {
                 break;
             }
@@ -366,7 +368,7 @@ impl Reader {
 
     /// What is in `(...)`, whose `(` has been read.
     fn group(&mut self) -> Result<Option<Node>, String> {
-        let before = (self.any_case, self.dot_all);
+        let before = (self.any_case, self.dot_all, self.comments);
         let look = |ahead, not| move |of| Node::Look { ahead, not, of: Box::new(of) };
         let wrap: Box<dyn FnOnce(Node) -> Node> = if self.eat("?:") {
             Box::new(|n| n)
@@ -389,6 +391,7 @@ impl Reader {
                     '-' => on = false,
                     'i' => self.any_case = on,
                     's' => self.dot_all = on,
+                    'x' => self.comments = on,
                     'u' | 'U' | 'd' | 'm' => {}
                     ')' => return Ok(None),
                     ':' => break,
@@ -408,12 +411,26 @@ impl Reader {
         if !self.eat(")") {
             return Err(format!("Unclosed group near index {}", self.at));
         }
-        (self.any_case, self.dot_all) = before;
+        (self.any_case, self.dot_all, self.comments) = before;
         Ok(Some(wrap(of)))
     }
 
+    /// The next character that counts.
+    fn comment(&mut self) -> Option<char> {
+        while let Some(c) = self.peek().filter(|_| self.comments) {
+            match c {
+                '#' => while self.peek().is_some_and(|c| c != '\n') {
+                    self.at += 1;
+                },
+                '\t'..='\r' | ' ' => self.at += 1,
+                _ => break,
+            }
+        }
+        self.peek()
+    }
+
     fn repeated(&mut self, of: Node) -> Result<Node, String> {
-        let (min, max) = match self.peek() {
+        let (min, max) = match self.comment() {
             Some('*') => (0, u32::MAX),
             Some('+') => (1, u32::MAX),
             Some('?') => (0, 1),
@@ -611,6 +628,7 @@ mod tests {
             ("(a|b)*?c", "abac"),
             ("(?>a|ab)c|abd", "abd"),
             ("^recipe/\\p{Lower}+\\.", "recipe/stick.json"),
+            ("(?x) ^ recipe / # the folder\n st + (?-x:i)ck", "recipe/stick.json"),
             ("^\\pL+/[\\p{IsLatin}\\p{Punct}]+$", "recipe/iron_ingot.json"),
             ("(?i)^\\p{Lu}\\P{Upper}/$", "a1/"),
             ("\\p{gc=Nd}\\h\\p{script=latin}", "1 b"),
@@ -636,7 +654,7 @@ mod tests {
         for (p, text) in no {
             assert!(!Pattern::new(p).unwrap_or_else(|e| panic!("{p}: {e}")).find(text), "{p} in {text}");
         }
-        for bad in ["(", "a)", "[a", "*a", "a{", "a{x}", "a{3,2}", "[z-a]", "\\", "\\y", "(?x", "\\xg0", "a{1", "\\p{lower}", "\\p{Lower", "\\p{^L}", "\\p{isLatin}"] {
+        for bad in ["(", "a)", "[a", "*a", "a{", "a{x}", "a{3,2}", "[z-a]", "\\", "\\y", "(?x", "(?q)a", "\\xg0", "a{1", "\\p{lower}", "\\p{Lower", "\\p{^L}", "\\p{isLatin}"] {
             assert!(Pattern::new(bad).is_err(), "{bad}");
         }
     }

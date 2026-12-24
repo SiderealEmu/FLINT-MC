@@ -74,7 +74,7 @@ impl Sim {
                 mods.extend(amount.map(|amount| Modifier { id: name.into(), amount, op: 0 }));
             });
         } else {
-            self.edit_mob_attr(id, at, |m, _| match amount {
+            self.edit_mob_attr(id, |m, _| match amount {
                 Some(amount) => m.set_modifier(at, name, amount, 0),
                 None => m.remove_modifier(at, name),
             });

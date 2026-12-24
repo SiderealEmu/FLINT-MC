@@ -170,7 +170,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
         let key = format!("{reg}/{}", id.strip_prefix("minecraft:").unwrap_or(id));
         Some(files.get(&key).map_or_else(|| vanilla.contains(&key), |f| f.is_some()))
     };
-    let merged = packtags::merge_checked(tags, vanilla_at, &gone, &|reg| start_files::REGISTRIES.contains(&reg), &exists, true);
+    let merged = packtags::merge_checked(tags, vanilla_at, &gone, &|reg| start_files::REGISTRIES.contains(&reg), &exists, Some(&selected));
     files.extend(merged);
     Ok(Gathered { files, patches, structures, gone_templates, tags: packtags::merge_unasked(own_tags, vanilla_at, &gone).into_iter().collect() })
 }

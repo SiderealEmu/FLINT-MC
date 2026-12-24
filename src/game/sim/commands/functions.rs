@@ -295,7 +295,7 @@ impl Functions {
         // Install the new entries (references between them must resolve), check every file,
         // and put the old ones back if anything fails. Tags come first: the rest names them.
         let vanilla_at = selected.iter().position(|s| s == "vanilla");
-        let mut tags = packtags::merge(tag_lists, vanilla_at, &gone);
+        let mut tags = packtags::merge(tag_lists, vanilla_at, &gone, &selected);
         packtags::settle(&mut tags, vanilla_at.is_some());
         tags.extend(gone.iter().filter(|p| packtags::KINDS.iter().any(|kind| p.strip_prefix(kind).is_some_and(|p| p.starts_with('/')))).map(|p| (p.to_string(), None)));
         if vanilla_at.is_none() {
