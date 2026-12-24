@@ -58,6 +58,7 @@ pub mod pictures;
 pub mod player_moves;
 pub mod powers;
 pub mod recipes;
+pub mod room;
 mod runtime;
 pub mod shapes;
 pub mod shields;

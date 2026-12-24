@@ -1182,7 +1182,12 @@ what it sends.
   bare ones) or a sculk sensor's (which looks the same whatever its power). A plugin's plant
   is sent as one of 72 states of vanilla plants that all look alike (a sugar cane's age, a
   sapling's stage, most of a tripwire's), which players walk through and break at a touch, as
-  they do the plant; its item is a flat picture on both editions. Stairs and slabs of a plugin
+  they do the plant; its item is a flat picture on both editions. Where plugins have more full
+  cubes or plants than there are such states, those with the most looks are all sent as one state
+  of which the pack draws nothing, and each has an item display that holds its look
+  (`src/java/conn/apart.rs`): only Java players are told of it, only while other blocks do not shut
+  the block in, and it stands beside a solid block, since the client draws an entity in the light
+  at its feet. Moving structures' parts go the same way. Stairs and slabs of a plugin
   have vanilla's states and go through vanilla's code for placing, corners, merging and water
   (they are read as a vanilla block of the same form, `Shape::kin`), and are sent as waxed cut
   copper, whose real blocks are sent without the wax, which looks the same: room for four kinds

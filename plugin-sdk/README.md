@@ -37,6 +37,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
 | `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them and what for |
+| `/plugins room` | how many blocks, items and pictures the plugins add, and [how many more there can be](#room-for-more-blocks) |
 | `/plugins updates` | asks which plugins there is a newer version of |
 | `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
 | `/plugins back <plugin>` | puts the version back that was there before; once more, and the newer one is back |
@@ -135,6 +136,20 @@ The game has 20 ticks a second, so 50 ms for each. The time of a plugin is that 
 and of what it has the server do. `/plugins times guards` has a line for each kind of call. The
 log tells you without being asked when a plugin takes 15 ms of every tick, or keeps the game
 waiting for 150 ms at once.
+
+### Room for more blocks
+
+Java's game takes no new blocks from a server. Flint shows each plugin block as a state of one of the
+game's own blocks that nobody would miss, and there are only so many of those: about 1,300 for
+solid blocks, fewer for see-through ones, and few for plants, stairs or doors. A block takes one for
+each way it turns and looks. `/plugins room` says how many are taken, kind by kind, and which plugins
+add the most. When a kind is nearly full, `/plugins` says so, too.
+
+Full cubes and plants go on past the last one. The blocks with the most looks are then
+drawn for Java players by an entity each, which they cannot tell from a block but for small things
+(such blocks show no cracks while they are dug). It takes more of their computers, though: a few thousand of
+them in sight are fine, a mountain range of them is not. `/plugins room` names these blocks. Bedrock
+players get real blocks, however many there are.
 
 ### What Flint sorts out by itself
 
@@ -2434,16 +2449,16 @@ How they reach players, with nothing installed on their side:
 
 What follows from that on Java, for a game with nothing installed:
 
-- A server holds at most 1,325 plugin block states: that is how many note block states
-  are spare. A block that turns uses one for each way (three for an axis, four or six
-  for a front), times the values of each property of its own. More are left out with an error in the log. Blocks light goes through
-  have 182 states of their own, spare states of leaves; an unseen block needs only one
-  of them for each value, whatever ways it turns (an unseen rod one for each axis it can
-  lie along). There are as many again of each kind, solid cubes aside, for blocks that
-  [stand in water](#blocks-of-your-own).
+- There are 1,324 spare note block states for solid blocks. A block that turns uses one for each
+  way (three for an axis, four or six for a front), times the values of each property of its own.
+  Blocks light goes through have 181 states of their own, spare states of leaves; an unseen block
+  needs only one of them for each value, whatever ways it turns (an unseen rod one for each axis it
+  can lie along). There are as many again of each kind, solid cubes aside, for blocks that
+  [stand in water](#blocks-of-your-own). Past those, an entity is a block's look
+  ([room for more blocks](#room-for-more-blocks)), up to 8,192 states of all plugins' blocks together.
 - A block light goes through is a leaf block to the player's game, which shows in small
   ways: water drips from under it in the rain, a leaf may fall from one now and then
-  (never from the first 13 states of a server), the bits that fly when it breaks may be
+  (never from the first 12 states of a server), the bits that fly when it breaks may be
   tinted green, and walking on it sounds like leaves (grass, for most kinds). With the video option "Cutout
   Leaves" off, the game draws leaves solid, and see-through blocks with them: their
   holes are filled in. An unseen block shows nothing either way. Slabs and rods have
@@ -2613,10 +2628,11 @@ CustomBlock::tall_plant(
   block. It cannot turn, hold items or stand in water, and its material, hardness and tool do
   not matter: it sounds like grass and burns like a flower.
 - **Java** players see a plant as a state of a vanilla one that their game does not need:
-  sugar canes of other ages, saplings, then tripwires that hang free. There are 72 of those,
+  sugar canes of other ages, saplings, then tripwires that hang free. There are 71 of those,
   and a plant takes one for each way to combine the values of its properties, and a tall one two,
-  so 72 flowers or 18 crops with four ages fit on one server. More are left out, and `/plugins` says so. The
-  first 24 sound like grass to break, the others like stone; the real canes, saplings and
+  so that is 71 flowers or 17 crops with four ages. An entity shows any more
+  ([room for more blocks](#room-for-more-blocks)). The
+  first 23 sound like grass to break, the others like stone; the real canes, saplings and
   tripwires keep working and look as always. **Bedrock** players get real plants of
   the plugin's, as many as there are.
 - Checked with unit tests and scripted clients of both editions, and seen in the real Java game, not yet in a real Bedrock game.

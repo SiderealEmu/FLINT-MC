@@ -8,14 +8,15 @@ use super::plugins::strip_codes;
 use super::*;
 use crate::game::sim::commands::Origin;
 use crate::plugin::powers::{self, EVERY, EVERYTHING, Power, Powers, Rules};
+use crate::plugin::room;
 use crate::plugin::updates::{self, Answer, Have, Wish};
 use crate::plugin::{self as pl, API_VERSION, Asked, AskedBy, Downloads, Standing};
 use crate::text::Text;
 
-const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|times [<plugin>]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|<plugin>]";
+const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|room|times [<plugin>]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|<plugin>]";
 
 /// What `/plugins` takes besides plugins' names.
-const WORDS: [&str; 14] = ["allow", "back", "check", "forbid", "get", "list", "off", "on", "reload", "stopped", "times", "update", "updates", "words"];
+const WORDS: [&str; 15] = ["allow", "back", "check", "forbid", "get", "list", "off", "on", "reload", "room", "stopped", "times", "update", "updates", "words"];
 
 /// `3 s`, `5 min`, `2 h`.
 fn ago(secs: u64) -> String {
@@ -51,6 +52,36 @@ fn powers_told(p: &Standing) -> Vec<String> {
     out
 }
 
+/// How much of the room for what plugins add is taken, and by whom.
+fn room_told() -> Vec<String> {
+    let rooms = room::rooms();
+    if rooms.is_empty() {
+        return vec!["§7The plugins add no blocks, items or pictures".into()];
+    }
+    let mut out = vec!["What the plugins add, and how much of it there can be:".to_string()];
+    out.extend(rooms.iter().map(|r| format!("  {}", r.said())));
+    let takers = room::takers();
+    if !takers.is_empty() {
+        let most: Vec<String> = takers.iter().take(5).map(|(id, n)| format!("{id} {n}")).collect();
+        out.push(format!("Most ways blocks can be: {}", most.join(", ")));
+    }
+    let some = |all: &[&str]| {
+        let more = if all.len() > 8 { format!(" and {} more", all.len() - 8) } else { String::new() };
+        format!("{}{more}", all.iter().copied().take(8).collect::<Vec<_>>().join(", "))
+    };
+    let (plain, apart) = room::without();
+    if !apart.is_empty() {
+        out.push(format!("Past the room Java's game has, and shown to its players in a way that asks more of their computers: {}", some(&apart)));
+    }
+    if !plain.is_empty() {
+        out.push(format!("§eNo room was left for the looks of {}: Java players see them as the game's own", some(&plain)));
+    }
+    if rooms.iter().any(|r| r.is_tight()) {
+        out.push("§7What is red is nearly full: blocks of that kind in further plugins will be left out, or look like the game's own to Java players".into());
+    }
+    out
+}
+
 impl Sim {
     pub(super) fn cmd_plugins(&mut self, who: Option<i32>, origin: Origin, args: &[String]) {
         let owner = who.is_none_or(|id| self.level_of(id) >= 4);
@@ -61,6 +92,7 @@ impl Sim {
             ["check"] => return self.load_plugins_again(origin, true),
             ["reload"] => return self.load_plugins_again(origin, false),
             ["stopped"] => self.plugins_stopped(),
+            ["room"] => room_told(),
             ["times"] => self.plugin_times(),
             ["times", id] => self.times_of_plugin(id),
             [way @ ("on" | "off"), id] => return self.switch_plugin(origin, id, way == "on"),
@@ -118,6 +150,9 @@ impl Sim {
         if owner {
             out.extend(self.plugins.troubles().into_iter().map(|t| format!("§c{t}")));
             out.extend(self.heavy_plugins().into_iter().chain(rt.notes()).map(|n| format!("§e{n}")));
+            if room::rooms().iter().any(|r| r.is_tight()) {
+                out.push("§eThe room for plugins' blocks is nearly taken: /plugins room".into());
+            }
         }
         out
     }
