@@ -270,3 +270,36 @@ fn an_arm_that_is_back_leaves_no_ledge() {
     tick(&mut s);
     assert!(s.world.movers.boxes_at(p).is_empty());
 }
+
+/// What a piston has pushed is told where it is then, not a tick later.
+#[test]
+fn what_a_piston_pushes_is_seen_in_place() {
+    use crate::game::mob::track::MobUpdate;
+    let mut s = sim("piston_told");
+    let (_, mut rx) = super::environment_tests::join(&mut s, [4.5, -60.0, 4.5]);
+    s.put([0, -60, 0], st("piston", &[("facing", "up")]));
+    let id = super::minecart_tests::cart(&mut s, "minecart", [0.5, -59.0, 0.5], 0.0, "");
+    for _ in 0..8 {
+        s.run_tick();
+    }
+    while rx.try_recv().is_ok() {}
+    s.put([-1, -60, 0], st("redstone_block", &[]));
+    let mut pushed = 0;
+    for _ in 0..6 {
+        let before = s.mobs.list[&id].pos[1];
+        s.run_tick();
+        let now = s.mobs.list[&id].pos[1];
+        while let Ok(e) = rx.try_recv() {
+            let Event::MobUpdates(l) = &*e else { continue };
+            for u in l.iter() {
+                if let MobUpdate::Move { id: i, to, pos: true, .. } = u
+                    && *i == id
+                {
+                    assert_eq!(to[1], now);
+                    pushed += (now > before) as i32;
+                }
+            }
+        }
+    }
+    assert!(pushed > 0, "it was told while the piston moved it");
+}
