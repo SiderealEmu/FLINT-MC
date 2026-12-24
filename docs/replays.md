@@ -53,8 +53,8 @@ folder to those who should see it.
 
 The land around each recorded player (8 chunks each way unless you change it), every block that
 changes in it, players with their skins, armour and movements, mobs, items, sounds, particles, the
-time, the weather and public chat. Private messages, inventories, open chests, boss bars and
-scoreboards are not recorded.
+time, the weather and public chat. Private messages, inventories, open chests, boss bars, the world
+border and scoreboards are not recorded.
 
 Recordings are files in the `replays` folder. Each one is written a few seconds at a time, so if the
 server crashes, only the last seconds are missing. A recording can be watched by a server of the same
