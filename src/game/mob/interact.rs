@@ -96,11 +96,28 @@ fn name_tag(m: &mut Mob, item: &ItemStack) -> Interact {
     Interact::Consume(left)
 }
 
+/// Bedrock's side of a meal a player gave `m`, whose interaction pushed `out`: its clients play the
+/// chewing themselves once they are told what it is (BDS 1.26.71). `grows`: it was young.
+pub fn meal(id: i32, item: &ItemStack, grows: bool, out: &mut Vec<Action>) {
+    for a in out.iter_mut() {
+        if let Action::Sound { bedrock, .. } | Action::SoundFrom { bedrock, .. } = a
+            && *bedrock == "eat"
+        {
+            *bedrock = "";
+        }
+    }
+    out.push(Action::Fed { id, item: item.with_count(1), grows });
+}
+
 /// `Mob.checkAndHandleImportantInteractions`: an egg of the mob's own kind used on it makes
 /// a baby.
 fn spawn_egg(m: &mut Mob, cx: &mut Cx, player: &Ent, item: &ItemStack) -> Interact {
     let Some(mut child) = super::from_item::egg_baby(m, cx, item) else { return Interact::Pass };
     m.b.egg_child(m, &mut child, player);
+    super::kinds::animal::born_heard(&child, cx);
+    if m.t.is_a(super::types_gen::base::ANIMAL) {
+        cx.push(Action::Hearts { id: m.id });
+    }
     cx.push(Action::Spawn(Spawned(Box::new(child))));
     let mut left = item.clone();
     left.shrink(1);

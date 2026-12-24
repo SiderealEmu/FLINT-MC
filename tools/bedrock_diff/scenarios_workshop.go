@@ -102,7 +102,7 @@ var works = []work{
 	}, craft: func(*Client) protocol.StackRequestAction {
 		return &protocol.CraftLoomRecipeStackRequestAction{Pattern: "bs", TimesCrafted: 1}
 	}},
-	{name: "a named sword on the anvil", bedrock: `anvil ["minecraft:cardinal_direction"="north"]`, java: "anvil[facing=north]", in: []put{
+	{name: "a named sword on the anvil", bedrock: `anvil ["minecraft:cardinal_direction"="south"]`, java: "anvil[facing=north]", in: []put{
 		{item: "iron_sword 1", container: protocol.ContainerAnvilInput, slot: 1, n: 1},
 	}, craft: func(*Client) protocol.StackRequestAction {
 		return &protocol.CraftRecipeOptionalStackRequestAction{}

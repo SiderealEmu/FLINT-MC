@@ -17,15 +17,17 @@ Flint is measured every week against vanilla and the fastest other servers that 
 version of Minecraft, with the same bots on the same machine. All results, the settings and the past weeks are on the [benchmark page](benchmarks.md).
 
 <!-- benchmark:start (written by bench/compare.py) -->
-| | Flint | Vanilla | Paper | Pumpkin |
-|---|---:|---:|---:|---:|
-| Starting up with a new world | **0.02 s** | 9.5 s | 12.0 s | 0.04 s |
-| Until the first player is in the new world | **0.30 s** | 11.7 s | 15.4 s | 0.76 s |
-| Memory with nobody online | **57 MB** | 1,095 MB | 1,414 MB | 82 MB |
-| CPU with 100 players | **24 %** | 335 % | 323 % | 166 % |
-| Memory with 100 players | **137 MB** | 1,728 MB | 1,726 MB | 540 MB |
-| Time per game tick with 100 players | **5.5 ms** | 56.5 ms | 43.9 ms | 27.1 ms |
-| CPU with 10 players flying over new land | **123 %** | 293 % | 206 % | 168 % |
+| | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Starting up with a new world | **0.06 s** | 18.0 s | 24.4 s | 20.9 s | 25.9 s | 22.3 s | 0.23 s |
+| Until the first player is in the new world | **0.68 s** | 21.4 s | 29.9 s | 27.3 s | 31.6 s | 32.0 s | 1.5 s |
+| Memory with nobody online | **57 MB** | 1,092 MB | 1,171 MB | 1,388 MB | 1,439 MB | 1,416 MB | 77 MB |
+| CPU with 100 players | **38 %** | 316 % | 357 % | 309 % | 303 % | 343 % | 284 % |
+| Memory with 100 players | **126 MB** | 1,476 MB | 2,591 MB | 1,875 MB | 1,714 MB | 2,404 MB | 620 MB |
+| Time per game tick with 100 players | **8.8 ms** | 89.7 ms | 199 ms | 121 ms | 109 ms | 280 ms | 76.6 ms |
+| CPU with 10 players flying over new land | **241 %** | 337 % | 345 % | 202 % (land missing) | 206 % (land missing) | 198 % (land missing) | 277 % |
+
+"Land missing": the server sent flying players less than half of the land that came into view.
 
 Measured on December 24, 2026.
 <!-- benchmark:end -->
@@ -631,8 +633,9 @@ what it sends.
   disc after the other out of the chest, puts the finished one back in its place, and the
   chest opens as vanilla's playlist screen showing the slot being played. The song's
   position is saved, so a song goes on where it was after a restart. Java hears it through
-  vanilla's level events; Bedrock gets its record sounds and the "Now playing" line over
-  the hotbar.
+  vanilla's level events. A Bedrock player is played it as soon as the jukebox is in view, from
+  where the song is by then, until it ends or is out of view; who put the disc in sees the "Now
+  playing" line over the hotbar.
 - Decorated pots, chiseled bookshelves and shelves (both editions), ported from vanilla's
   blocks. A pot takes one kind of item up to a full stack, nods when it takes one (the
   sound a little higher each time) and shakes its head when it refuses; a tool from the
@@ -2319,6 +2322,13 @@ identity, so a login naming a player who is already on the console is taken as a
   (`bedrock_diff hands`), and by a Java player on vanilla: the world has to end up the same. After
   each click the tool also asks what the player believes to be in the bag. `DIG=1` breaks blocks,
   `AIR=1` uses items by aiming (buckets, boats, bottles, throwables), on either edition.
+- **What Bedrock hears and sees of a click.** `bedrock_diff run -only meddle` uses items on mobs of
+  40 kinds, `-only tinker` on 70 kinds of blocks, next to Mojang's Bedrock server, and says what
+  the player and a bystander are told of each; `-only records` listens to jukeboxes, `-only devices`
+  to dispensers with 60 kinds of items and to what redstone sets going, `-only wield` to items
+  thrown, shot, eaten and worn, and `-only events` to what falls, burns, explodes and dies by
+  itself. `-only build` places every block of the creative inventory on both servers and compares
+  what comes of it.
 - **Enchanting tables.** [`tools/parity/enchant_fuzz.py`](../tools/parity/enchant_fuzz.py) gives a
   player the same enchantment seed on both servers, then compares costs and hints for 34 random
   items among 0 to 15 bookshelves, and what one offer makes of the last.

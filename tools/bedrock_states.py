@@ -32,6 +32,9 @@ def sibling(name, props):
     return None
 
 
+OPPOSITE = {'north': 'south', 'south': 'north', 'west': 'east', 'east': 'west'}
+
+
 def states(name, props):
     """(Bedrock name or None for the table's, {state: value}) to set over the table's row."""
     p = props
@@ -62,6 +65,19 @@ def states(name, props):
         return f'minecraft:{sticky}piston_arm_collision', {'facing_direction': way}
     if name in ('water_cauldron', 'powder_snow_cauldron') and p['level'] == '1':
         return None, {'fill_level': 2}
+    if name == 'mangrove_propagule' and p['hanging'] == 'false':
+        # (A planted one is of no age; Java's is a full-grown one.)
+        return None, {'propagule_stage': 0}
+    if name.endswith('anvil'):
+        # (They look the same from both sides; a player's own game puts them down this way round.)
+        return None, {'minecraft:cardinal_direction': OPPOSITE[p['facing']]}
+    if name == 'grindstone' and p['face'] != 'wall':
+        return None, {'direction': {'south': 2, 'west': 3, 'north': 0, 'east': 1}[p['facing']]}
+    if name == 'small_dripleaf':
+        # (The table has them a quarter turned.)
+        return None, {'minecraft:cardinal_direction': p['facing']}
+    if name.endswith('_wall_hanging_sign'):
+        return None, {'attached_bit': False, 'ground_sign_direction': 0}
     if name == 'brittle_ice':
         return 'minecraft:brittle_ice', {'age': int(p['age'])}
     if name == 'shelf_mushroom':

@@ -282,7 +282,6 @@ boat@*/place/SetActorData[mob]:EntityMetadata.Flag.* (*)  # as above: and moves 
 *boat@*/place*/SetActorData[mob*] (*)  # Mojang repeats a new actor's data
 minecart@*/place */SetActorData[mob*] (never-sent)  # as above
 *boat@*/*/LevelSoundEvent[mob* mount]:Position[*] (value)  # follows from where the boat was put and how it bobs
-*boat@*/place*/Animate[player:* action 1] (only-flint)  # Flint shows the others the arm of whoever placed something; on Mojang's server that comes from the player's own game, which the test client does not play
 boat@*/*/SetActorData[mob] (only-flint)  # the Moving flag goes on and off with each server's own ticks
 boat@*/*/SetActorData[mob] (count)  # as above, and one paddle step more or less
 boat@*/*/SetActorData[mob]:EntityMetadata.RowTime* (*)  # as above: which steps pair up depends on it (the script measures the paddles)
@@ -294,7 +293,6 @@ boat@Mate/*/LevelSoundEvent[player:Rower attack.strong] (never-sent)  # the boat
 *boat@*/*/SetActorData[player:*]:EntityMetadata.Flag.* (*)  # Mojang sends a player's flags again when they get off, split in another way (see the players script for the flags)
 *boat@*/*/SetActorData[player:*]:EntityMetadata.Height (extra)  # as above
 minecart@*/*/SetActorData[player:*]:EntityMetadata.Flag.* (*)  # as above
-minecart@*/place */Animate[player:* action 1] (only-flint)  # as with boats: the arm of whoever placed it
 boat@*/break/RemoveActor[mob] (*)  # the dropped boat is picked up or removed a moment earlier or later
 chestboat@*/break */RemoveActor[mob] (*)  # as above
 */ContainerOpen:ContainerEntityUniqueID (value)  # each server numbers its entities its own way
@@ -335,12 +333,7 @@ lead@*/*/ActorEvent[mob* event 69] (*)  # leads on the ground that join, which d
 stand@*/*/RemoveActor[mob*] (*)  # as above
 lead@*/*/AddItemActor[mob*] (*)  # as above
 lead@*/*/LevelSoundEvent[lead.*]:Position[*] (value)  # heard at the pig, which walks about on Mojang's server
-painting@*/place/Animate[player:* action 1] (only-flint)  # the arm of whoever placed something, as with boats
-frame@*/*/Animate[player:* action 1] (only-flint)  # as above
-stand@*/place/Animate[player:* action 1] (only-flint)  # as above
 stand@*/break/LevelSoundEvent[player:Tailor attack.nodamage] (only-flint)  # the second quick hit is a weak one by Java's recharge rule, which Bedrock players hear as a miss
-lead@*/knot/Animate[player:* action 1] (only-flint)  # as above
-lead@*/break the knot/Animate[player:* action 1] (count)  # as above
 *@*/*/MobEquipment[player:*] (count)  # Flint tells what a player holds each time it changes; Mojang leaves out what a command changed
 *@*/*/MobEquipment[player:*] (never-sent)  # as above
 *@*/*/MobEquipment[player:*]:* (*)  # as above: so other updates pair up
@@ -354,7 +347,7 @@ stand@*/*/AddActor[mob]:EntityMetadata.AlwaysShowNameTag (value)  # as with boat
 stand@*/*/AddActor[mob]:Attributes.* (*)  # a Java stand has 20 health, a Bedrock one 6; two hits break either
 stand@*/*/AddActor[mob]:Velocity[*] (value)  # Flint includes gravity's pull on a standing thing
 stand@*/place/AddActor[mob]:*Yaw (value)  # Mojang turns the body first and the head a tick later (180 and -180 are the same way)
-stand@*/*/LevelSoundEvent[mob spawn] (never-sent)  # no sound is heard for it
+stand@*/summon/LevelSoundEvent[mob spawn] (never-sent)  # one put there by a command is silent on Java
 stand@*/*/MobEquipment[mob] (never-sent)  # Mojang repeats what the stand holds (nothing) with every piece of armour
 stand@*/stick/* (*)  # the stand takes no stick, as above
 stand@*/pose/* (*)  # a sneaking tap changes a Bedrock stand's pose; on Flint it takes a piece of armour for players of both editions, as in Java, where a stand keeps the pose its maker gave it

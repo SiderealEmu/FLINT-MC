@@ -1331,12 +1331,26 @@ impl Sim {
         }
     }
 
+    /// The same for the players of one edition only, where that is asked for.
+    fn broadcast_only(&self, only: Option<Edition>, ev: Event) {
+        let Some(edition) = only else { return self.broadcast(ev) };
+        let ev = Arc::new(ev);
+        // (A recording holds what Java players hear.)
+        if edition == Edition::Java {
+            self.players.overhear(&ev);
+        }
+        for p in self.players.values().filter(|p| p.snap.edition == edition && in_earshot(p, &ev) && self.notices(p, &ev)) {
+            let _ = p.tx.send(ev.clone());
+        }
+    }
+
     /// A live update starts (`ToGame::Freeze`): take everyone out as if they had left, but
     /// quietly, and save everything.
     fn freeze(&mut self) -> super::Frozen {
         // (Players wait: the next process finds the files as this one left them, on the disk or not.)
         let _hurry = crate::files::hurry();
         self.shows_end();
+        self.each_level(|s| s.arrivals_told());
         self.recordings_end();
         let of = |p: &Player| {
             let Pos { x, y, z, yaw, pitch, .. } = p.snap.pos;
@@ -1747,13 +1761,33 @@ impl Sim {
     }
 
     /// A player put a block down (`BlockItem.place`): the place sound of its sound group.
-    fn place_sound(&self, by: i32, p: [i32; 3], state: u16) {
+    fn place_sound(&self, by: i32, p: [i32; 3], state: u16, item: u16) {
         let at = pos_f(p);
         if let Some(s) = crate::data::sounds::block_sounds(state).filter(|s| !s.place.is_empty()) {
             let ev = Event::Sound { java: s.place, bedrock: "", pos: at, volume: (s.volume + 1.0) / 2.0, pitch: s.pitch * 0.8 };
             self.broadcast_near_except(Some(by), at, 16.0, ev);
         }
-        self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name: "place", extra: -1, state, entity: "" });
+        // Bedrock names the block the item carries, whichever way the new one looks, and what
+        // stands there where the item is a plain one (doors, signs, beds, and heads all the
+        // same). Candles, pickles and layers of snow are items used on a block to it.
+        let r = registry();
+        let (name, block) = match r.block_of(state).name {
+            "bamboo_sapling" => ("block.bamboo_sapling.place", None),
+            "snow" | "sea_pickle" => ("item.use.on", Some(item)),
+            n if n.ends_with("candle") => ("item.use.on", Some(item)),
+            n if n.ends_with("_head") || n.ends_with("_skull") => ("place", Some(0)),
+            _ => ("place", Some(item)),
+        };
+        if r.block_of(state).name.ends_with("campfire") && r.prop(state, "lit") == Some("false") {
+            // One put down in water goes out as it is placed.
+            self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name: "extinguish.fire", extra: -1, state: 0, entity: "" });
+        }
+        let (extra, state) = match block.map(crate::bedrock::carried_block) {
+            None => (-1, 0),
+            Some(0) => (-1, state),
+            Some(id) => (id as i32, 0),
+        };
+        self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name, extra, state, entity: "" });
     }
 
     /// Apply something to a player's open screen with the storage behind it.
@@ -3377,6 +3411,7 @@ impl Sim {
         } else {
             // Chunks still load while the game is frozen, and new ones settle at once.
             self.post_process_chunks();
+            self.arrivals_told();
             self.send_block_changes();
         }
         // (As they came into the level, like all entities.)
@@ -3406,7 +3441,7 @@ impl Sim {
         self.refresh_tickers();
         if runs {
             self.changes_by(Some(crate::plugin::BlockCause::Piston));
-            self.tick_pistons();
+            self.pistons_turn();
             self.tick_box_lids();
             self.changes_by(Some(crate::plugin::BlockCause::BlockTick));
             self.tick_machines();
@@ -4023,7 +4058,11 @@ impl Sim {
                 let used = tick - u.start;
                 // (`onUseTick` counts from nothing. A Bedrock game goes by its own clock.)
                 let elapsed = used.saturating_sub((p.snap.edition == Edition::Java) as u64);
-                if let Some(total) = stack.consume_ticks().map(u64::from) {
+                if let Some(mut total) = stack.consume_ticks().map(u64::from) {
+                    // (A Bedrock game drinks honey as fast as anything else.)
+                    if info.name == "honey_bottle" && total == 40 && p.snap.edition == Edition::Bedrock {
+                        total = 32;
+                    }
                     if used >= total {
                         self.finish_using(id, false);
                     } else if elapsed > (total as f32 * 0.21875) as u64 && (total - elapsed) % 4 == 0 {
@@ -4854,23 +4893,23 @@ impl Sim {
             // alone.)
             let bare = hand == 0;
             if bare && (self.command_block_use(id, [x, y, z], clicked) || self.game_master_block_use(id, [x, y, z], clicked)) {
-                self.swing_java(id);
+                self.swing(id);
                 return self.adv_block_answers([x, y, z]);
             }
             if let Some(kind) = menu::screen_of(registry().block_of(clicked).name).filter(|_| bare) {
                 self.open_screen(id, kind, first);
-                self.swing_java(id);
+                self.swing(id);
                 return self.adv_block_answers([x, y, z]);
             }
             if bare && self.sit_where_clicked(id, first, [x as f64 + cursor[0] as f64, y as f64 + cursor[1] as f64, z as f64 + cursor[2] as f64]) {
-                self.swing_java(id);
+                self.swing(id);
                 return self.adv_block_answers([x, y, z]);
             }
             let may_build = self.players.get(&id).is_some_and(|p| p.gamemode != 2);
             if bare && self.redstone_use([x, y, z], clicked, may_build) {
                 // (A button that is in already takes the click without an answer.)
                 if kind::of(clicked) != Kind::Button || !kind::get_bool(clicked, "powered") {
-                    self.swing_java(id);
+                    self.swing(id);
                 }
                 return self.adv_block_answers([x, y, z]);
             }
@@ -4918,7 +4957,7 @@ impl Sim {
                     self.swing_sound(Some(id), clicked, [x, y, z], open);
                     self.game_event_at(if open { GameEvent::BlockOpen } else { GameEvent::BlockClose }, [x, y, z], GameCtx::by(id));
                 }
-                self.swing_java(id);
+                self.swing(id);
                 return self.adv_block_answers([x, y, z]);
             }
         }
@@ -5181,13 +5220,13 @@ impl Sim {
             if snow {
                 self.powder_snow_sound(Some(id), at);
             } else {
-                self.place_sound(id, at, main.3);
+                self.place_sound(id, at, main.3, stack.id);
             }
             self.game_event_at(GameEvent::BlockPlace, at, GameCtx::by_block(Some(id), main.3));
             stack
         } else {
             let there = self.bs(at);
-            self.place_sound(id, at, there);
+            self.place_sound(id, at, there, stack.id);
             self.game_event_at(GameEvent::BlockPlace, at, GameCtx::by_block(Some(id), there));
             stack
         };
@@ -5439,6 +5478,16 @@ impl Sim {
             // Mojang's Bedrock server places it at the mouth.
             let mouth = [pos[0], pos[1] + 1.52, pos[2]];
             self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: mouth, name: "burp", extra: -1 });
+        }
+        // (BDS 1.26.71.)
+        let end = match stack.info().name {
+            "potion" => "bottle.empty",
+            "ominous_bottle" => "ominous_bottle.end_use",
+            _ => "",
+        };
+        if !end.is_empty() && let Some(p) = self.players.get(&id) {
+            let pos = [p.snap.pos.x, p.snap.pos.y + 1.42, p.snap.pos.z];
+            self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: end, extra: -1, state: 0, entity: "" });
         }
         // Food and drink count as used.
         self.award_item_stat(id, super::stats::USED, stack.id, 1);

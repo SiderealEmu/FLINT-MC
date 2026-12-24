@@ -221,7 +221,7 @@ impl Sim {
             p.send(Event::RecipesUnlocked(new));
         }
         self.award_item_stat(id, stats::USED, stack.id, 1);
-        self.swing_java(id);
+        self.swing(id);
         true
     }
 

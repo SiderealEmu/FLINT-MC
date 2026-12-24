@@ -147,6 +147,9 @@ impl Sim {
         if is_campfire(name) {
             if machine::campfire_recipe(&stack).is_some() {
                 if self.campfire_place_food(Some(id), pos, &stack) {
+                    // (Java's game does not sound this.)
+                    let [x, y, z] = pos;
+                    self.broadcast(Event::LevelEvent { x, y, z, java: 0, bedrock: 1040, data: 0 });
                     self.award_custom(id, crate::game::stats::custom::INTERACT_WITH_CAMPFIRE, 1);
                     if let Some(p) = self.players.get_mut(&id) {
                         if p.gamemode != 1 {
@@ -205,15 +208,14 @@ impl Sim {
         let [x, y, z] = pos;
         match class {
             "FlintAndSteelItem" | "FireChargeItem" if can_light(state) => {
-                let (java, bedrock, pitch) = if class == "FlintAndSteelItem" {
-                    ("item.flintandsteel.use", "ignite", fastrand::f32() * 0.4 + 0.8)
+                let (java, pitch) = if class == "FlintAndSteelItem" {
+                    ("item.flintandsteel.use", fastrand::f32() * 0.4 + 0.8)
                 } else {
-                    ("item.firecharge.use", "", (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0)
+                    ("item.firecharge.use", (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0)
                 };
-                self.broadcast_near(pos_f(pos), 16.0, Event::Sound { java, bedrock, pos: pos_f(pos), volume: 1.0, pitch });
+                self.broadcast_near(pos_f(pos), 16.0, Event::Sound { java, bedrock: "ignite", pos: pos_f(pos), volume: 1.0, pitch });
                 if class == "FireChargeItem" {
-                    // Bedrock plays the fire charge through a level event (blaze fireball).
-                    self.broadcast(Event::LevelEvent { x, y, z, java: 0, bedrock: 1009, data: 0 });
+                    self.fire_charge_heard(pos);
                 }
                 self.set_block(x, y, z, r.with_prop(state, "lit", "true"), true);
                 self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by(id));
