@@ -90,6 +90,11 @@ impl DebugViews {
 
     /// Whether anybody wants to be told of this.
     #[inline]
+    /// Somebody wants anything.
+    pub(super) fn watched(&self) -> bool {
+        self.on != 0
+    }
+
     pub(super) fn wants(&self, what: u8) -> bool {
         self.on & 1 << what != 0
     }

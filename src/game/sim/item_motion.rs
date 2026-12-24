@@ -625,7 +625,7 @@ impl Sim {
         let Some(e) = self.entities.get(&id) else { return };
         let pos = e.pos;
         let dist2 = |p: &Player| (p.snap.pos.x - pos[0]).powi(2) + (p.snap.pos.y - pos[1]).powi(2) + (p.snap.pos.z - pos[2]).powi(2);
-        let keep = e.following.and_then(|f| self.players.get(&f)).is_some_and(|p| p.snap.dim == self.dim() && p.picks_up() && dist2(p) <= 64.0);
+        let keep = e.following.and_then(|f| self.players.get_near(&f)).is_some_and(|p| p.snap.dim == self.dim() && p.picks_up() && dist2(p) <= 64.0);
         let following = if keep {
             e.following
         } else {

@@ -65,7 +65,7 @@ impl Sim {
                 }
             }
         });
-        self.cmd.save();
+        self.save_cmd();
         drop(done);
         // (What recordings are played in is nobody's.)
         let open: Vec<_> = self.worlds.open().into_iter().filter(|w| !self.replays.stages.contains(&w.dim)).collect();

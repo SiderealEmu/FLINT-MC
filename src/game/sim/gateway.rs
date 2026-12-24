@@ -341,7 +341,8 @@ impl Sim {
         }
         self.place_feature_json(&json, at, crate::world::worldgen::rand::Random::legacy(fastrand::i64(..)));
         // The block entity the feature wrote is the one to use from now on.
-        self.gateways.remove(&(self.dim(), at));
+        let d = self.dim();
+        self.gateways.remove(&(d, at));
     }
 
     /// Run an inline configured feature on the live world (as `/place feature` does).
@@ -368,7 +369,8 @@ impl Sim {
     fn write_gateway(&mut self, p: P) {
         let Some(g) = self.gateways.get(&(self.dim(), p)).cloned() else { return };
         if !is(self.bs(p), "end_gateway") {
-            self.gateways.remove(&(self.dim(), p));
+            let d = self.dim();
+            self.gateways.remove(&(d, p));
             return;
         }
         let mut c = self.world.block_entity(p[0], p[1], p[2]).unwrap_or_default();
@@ -387,7 +389,8 @@ impl Sim {
         }
         self.write_gateway(p);
         if forget {
-            self.gateways.remove(&(self.dim(), p));
+            let d = self.dim();
+            self.gateways.remove(&(d, p));
         }
     }
 

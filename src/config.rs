@@ -41,7 +41,7 @@ pub struct Config {
     pub generate_structures: bool,
     /// Threads generating terrain; 0 = one fewer than the CPU cores.
     pub generation_threads: usize,
-    /// Mobs think side by side on several cores (sim/ahead.rs); off: one core does it all.
+    /// A tick uses several cores (docs/multicore-ticking.md); off: one core does it all.
     pub multi_core_ticking: bool,
     /// Threads a tick may use then, the game's own among them; 0 = one for each core (at most 12).
     pub tick_threads: usize,
@@ -733,8 +733,9 @@ generator_settings = "{}"
 generate_structures = true
 # Threads that generate terrain; 0 = one fewer than the CPU cores.
 generation_threads = 0
-# Use several CPU cores for each tick of a world: mobs think side by side. The world does
-# exactly the same with it on or off. false = one core does it all.
+# Use several CPU cores for each tick of a world: for mobs, redstone, water and lava, and for
+# the overworld, the Nether and the End side by side. The world does exactly the same with it on
+# or off. false = one core does it all.
 multi_core_ticking = true
 # How many threads a tick may use then; 0 = one for each core (at most 12).
 tick_threads = 0

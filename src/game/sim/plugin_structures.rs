@@ -90,6 +90,7 @@ impl Sim {
             }
             moving::relight(m, |p| light_at(&world, p));
             let n = moving::parts(m);
+            self.reach(None);
             let first = self.next_id;
             for _ in 0..n {
                 self.alloc_id();
