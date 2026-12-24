@@ -5,6 +5,7 @@ Minecraft, measured again every week. This page is written by
 [`bench/compare.py`](../bench/compare.py); the numbers behind it are in [`benchmarks/`](benchmarks). Big
 redstone machines, blasts, floods and crowds of mobs have a page of their own:
 [stress scenes](stress.md).
+The same on a desktop computer: [benchmarks-desktop.md](benchmarks-desktop.md).
 
 ## 2026-12-24, Minecraft 26.4.1
 
@@ -159,7 +160,8 @@ machines with different processors, so only the servers within a row can be comp
   mods people add to make it faster, all that have a build for this version and work together.
 - **Same machine:** 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.80GHz), 16 GB of memory, Ubuntu 24.04.5 LTS, kernel 6.18.44.
   It is a virtual machine in the cloud, and the bots run on it too. Each server was measured 3 times, taking turns, and the tables show the median.
-  Nothing else was using the CPU; what was measured while something did was measured again.
+  Whatever else ran on it used less than a quarter of one core meanwhile; if it was more, the
+  server was measured again.
   Machines and days differ: compare the servers within one table first, and a server's own numbers
   from different days hardly at all.
 - **A small machine.** A server that uses about as much CPU as the bots leave of the machine is
