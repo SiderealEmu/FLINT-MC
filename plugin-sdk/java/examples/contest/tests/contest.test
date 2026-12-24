@@ -1,0 +1,49 @@
+before every test
+  Alex joins as an operator in creative
+  Steve joins in creative
+
+test Who digs the most wins
+  Alex runs /contest start 10s
+  Steve sees "Who breaks the most blocks?" in chat
+  Steve sees "Most blocks: 0:10" in the boss bar
+  Alex breaks 2 -61 0
+  Alex breaks 3 -61 0
+  Steve breaks 0 -61 2
+  Steve sees "Alex: 2" in the boss bar
+  wait 11 seconds
+  Steve sees "Alex wins with 2!"
+  Alex has 1 contest:medal
+  Alex has 3 minecraft:diamond
+  Steve has no contest:medal
+  Steve does not see "Most blocks" in the boss bar
+
+test Only the block that was named counts
+  console runs /setblock 2 -60 0 minecraft:oak_log[axis=x]
+  Alex runs /contest start 60s oak_log
+  Alex breaks 2 -60 0
+  Alex breaks 3 -61 0
+  Alex runs /contest
+  Alex sees "Alex: 1" in the form
+  Alex closes
+  Alex runs /contest stop
+  Steve sees "Alex wins with 1!"
+
+test Wins are remembered
+  Alex runs /contest start 60s
+  Alex breaks 2 -61 0
+  Alex runs /contest stop
+  the server restarts
+  Steve joins
+  Steve runs /contest
+  Steve sees "There is no contest now." in the form
+  Steve presses "Who has won the most?"
+  Steve sees "Alex has won 1."
+
+test What does not go is said
+  Steve runs /contest start 10s
+  Steve sees "Only operators"
+  Alex runs /contest stop
+  Alex sees "There is no contest."
+  Alex runs /contest start 10s
+  Alex runs /contest start 10s
+  Alex sees "One contest at a time."

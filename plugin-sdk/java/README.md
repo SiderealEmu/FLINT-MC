@@ -1,0 +1,248 @@
+# Flint plugins in Java and Kotlin
+
+A plugin written in Java or Kotlin is a `.wasm` file like any other: it runs on every system Flint runs on, for Java
+Edition and Bedrock Edition players, and nobody installs anything but that file. No Java is needed on the server.
+[TeaVM](https://teavm.org) turns the classes into WebAssembly, with what they use of Java's library, which makes a small
+plugin about 350 kB.
+
+Everything in the [plugin guide](../README.md) goes for these plugins too: what there is to know about items, blocks,
+events, menus and so on is written there once, with examples in Rust. This page says how the same things look in Java.
+
+These are Flint's own plugins. Those made for Bukkit, Paper, Fabric or Forge do not run on Flint, but much of what you know
+from them is here under similar names.
+
+## A first plugin
+
+You need a JDK, 21 or newer ([Adoptium](https://adoptium.net) has them), and [Gradle](https://gradle.org/install) 9.1 or
+newer (8.14 will do with JDK 21 to 24). IntelliJ IDEA brings both: open the folder that the first command makes.
+
+```sh
+flint --new-plugin my-plugin java      # or kotlin
+cd my-plugin
+gradle build
+```
+
+That makes `build/my-plugin.wasm`. Put it into the server's `plugins/` folder and type `/plugins reload`.
+`flint --test-plugin` in the plugin's folder plays its tests, without a game: files in `tests` that say in plain words what
+players do and see ([Testing a plugin](../README.md#testing-a-plugin)).
+
+The folder has a copy of this SDK in `flint-plugin`. `flint --new-plugin my-plugin` with a newer Flint renews it, for what
+newer versions of the API have. Plugins go on running on newer servers without that.
+
+This is what a plugin can look like:
+
+```java
+package rubies;
+
+import flint.*;
+
+public class RubiesPlugin extends Plugin {
+    @Override
+    public Content content() {
+        CustomItem ruby = new CustomItem("ruby", "Ruby", Resources.bytes("ruby.png"))
+            .withTraits(new ItemTraits().withRarity(Rarity.RARE));
+        return new Content().withItems(ruby);
+    }
+
+    @Override
+    public void onEnable() {
+        new Command("ruby").description("A ruby for whoever dares").run(call -> {
+            Player player = call.player();
+            if (player == null) {
+                call.refuse("Only for players.");
+                return;
+            }
+            Forms.ask(player, new ConfirmForm("Do you dare?"), yes -> {
+                if (yes) player.giveItem(new ItemStack("rubies:ruby"));
+            });
+        });
+    }
+
+    @Override
+    public Outcome onJoin(Player player) {
+        int visits = Storage.get(player.uuid(), 0) + 1;
+        Storage.set(player.uuid(), visits);
+        player.sendMessage("§eWelcome, " + player.name() + "! Visit number " + visits + ".");
+        return Outcome.ALLOW;
+    }
+
+    @Override
+    public Outcome onBlockBreak(Player player, BlockPos pos, String block) {
+        return block.equals("minecraft:gold_block") ? Outcome.CANCEL : Outcome.ALLOW;
+    }
+}
+```
+
+and this its `build.gradle.kts`:
+
+```kotlin
+plugins { id("flint.plugin") }
+
+version = "0.1.0"
+description = "Rubies"
+
+repositories { mavenCentral() }
+
+flint {
+    main = "rubies.RubiesPlugin"
+    name = "Rubies"                    // what players see it called; its id if this is not said
+    authors = listOf("Alex")
+}
+```
+
+The plugin's id is the project's name in `settings.gradle.kts`. What else there is to say about it, such as `needs`,
+`clashes` and `offers` ([Plugins that go together](../README.md#plugins-that-go-together)) or where
+[newer versions](../README.md#newer-versions-of-your-plugin) are, is said in its class:
+
+```java
+@Override
+public PluginInfo info() {
+    return super.info().withNeeds(new PluginNeed("bank"));
+}
+```
+
+Two whole plugins: [`examples/contest`](examples/contest/src/main/java/contest/ContestPlugin.java) in Java (digging contests
+with a medal, a settings file and a bar across the screen) and
+[`examples/homes`](examples/homes/src/main/kotlin/homes/HomesPlugin.kt) in Kotlin (`/home`, with a database and a menu).
+
+## How things are named and written
+
+Names are those of [`flint.wit`](../wit/flint.wit) and of the guide, the way Java writes them. Every class and method has its
+description where your editor shows it.
+
+| In the guide | In Java |
+| --- | --- |
+| `server::send_message(&player, ..)` | `player.sendMessage(...)`, or `Server.sendMessage(player, ...)`. What is about a player, an entity or a place is a method there too. |
+| `CustomItem::new("ruby", "Ruby", png).max_stack(16)` | `new CustomItem("ruby", "Ruby", png).withMaxStack(16)`. A `with...` gives a changed copy: go on with what it returns. |
+| `player.name`, `item.count` | `player.name()`, `item.count()` |
+| `Direction::North`, `Rarity::Epic` | `Direction.NORTH`, `Rarity.EPIC` |
+| `ItemBehaviour::Food(FoodSpec::new(2, 0.4))` | `ItemBehaviour.food(new FoodSpec(2, 0.4f))` |
+| `match event { TcpEvent::Data(bytes) => .. }` | `switch (event) { case TcpEvent.Data d -> d.value() ... }`, or `event.data()`, which is null for another kind of event |
+| `Option<String>`: `None` | `null` |
+| `Vec<u8>`, `include_bytes!("ruby.png")` | `byte[]`, `Resources.bytes("ruby.png")` for a file in `src/main/resources` |
+| `Result<T, String>` | the `T`; what cannot be done throws a `ServerError` that says why |
+
+- Where a player or an entity is asked for, a `Player` and an `Entity` both do.
+- A list can be given as such or one after another: `withItems(ruby, sapphire)`.
+- Records are equal if what is in them is, so they can be keys of a map. A `Player` says how they were when it was made: keep
+  `player.uuid()` or `player.id()` rather than the object, and ask `Server.getPlayer(id)` how they are now (null if they left).
+
+In Kotlin it is all the same, with `Command("home").run { call -> ... }` and `val name = call.player()?.name()`.
+
+## Events
+
+A plugin has the methods of `Events` that it wants to hear of: `onJoin`, `onBlockBreak`, `onChat` and
+[all the others](../README.md#events). What one returns decides:
+
+- `Outcome.ALLOW`: it happens, as if the plugin were not there;
+- `Outcome.CANCEL`: it does not, where the event can be cancelled;
+- for those that take more, what they take: `ChatOutcome.rewrite(message.toUpperCase())`, `LoginOutcome.deny("Closed today")`.
+
+A plugin is not even asked about events it has no method for, so they cost nothing.
+
+`onEnable` is for what is to happen when the server starts (or the plugin is loaded again), `onDisable` for when it stops.
+If `onEnable` throws something, the plugin does not run. If another method does, the log has the exception with the methods it
+came through, and the event goes on.
+
+## Commands
+
+`form` says one way to write a command, part by part. The game reads each part as what it is said to be, both editions show
+and complete it, and a line that does not fit never gets to the plugin:
+
+```java
+new Command("reward")
+    .description("Gives somebody diamonds")
+    .opLevel(2)
+    .form(Part.player("who"), Part.whole("count", 1, 64))
+    .form(Part.word("everyone"))
+    .run(call -> {
+        if (call.has("everyone")) Server.onlinePlayers().forEach(p -> p.giveItem(new ItemStack("minecraft:diamond")));
+        else call.player("who").giveItem(new ItemStack("minecraft:diamond", call.whole("count")));
+        call.reply("§bDone.");
+    });
+```
+
+| Part | Typed | Read with |
+| --- | --- | --- |
+| `Part.word("set")` | the word itself | `call.has("set")` |
+| `Part.choice("mode", "on", "off")` | one of these words | `call.text("mode")` |
+| `Part.whole("count", 1, 64)`, `Part.number(...)`, `Part.yesNo("loud")` | a number, `true` or `false` | `call.whole`, `call.number`, `call.yesNo` |
+| `Part.time("time")` | `90s`, `2d` or ticks | `call.whole`: the ticks |
+| `Part.player("who")`, `Part.players("who")` | somebody who is here; `@a[distance=..5]` | `call.player("who")`, `call.players("who")` |
+| `Part.entity("what")`, `Part.entities("what")` | `@n[type=cow]` | `call.entity`, `call.entities` |
+| `Part.position("at")`, `Part.blockPosition("at")` | `10 64 -3.5`, `~ ~1 ~` | `call.position`, `call.blockPosition` |
+| `Part.item("item")`, `Part.block("block")`, `Part.dimension("world")` | `gems:ruby`, `oak_stairs[facing=east]`, `the_nether` | `call.item`, `call.text`, `call.dimension` |
+| `Part.name("home", "homes")` | a word, completed from the list that `Server.setCommandNames("homes", ...)` keeps | `call.text` |
+| `Part.text("title")`, `Part.rest("message")` | a word or `"several words"`; the rest of the line | `call.text` |
+
+A command without a form gets its words as they are, in `call.args()` and `call.arg(0, otherwise)`, and `complete` can say which
+words could come next (Java Edition only). `call.reply` answers whoever ran it, also later; `call.refuse` tells them why
+not, in red, and the command has failed; `call.player()` is the player, or null for the console and command blocks.
+There are `aliases`, `usage` and `permission` besides.
+
+## Later, and answers that take a while
+
+Nothing in a plugin may wait: the game would stand still. What takes a while is given something to do when it is there.
+
+| | |
+| --- | --- |
+| `Timers.after(20, () -> ...)` | a second later (20 ticks); `.cancel()` on what it returns ends it |
+| `Timers.every(20, () -> ...)` | again and again |
+| `Forms.ask(player, form, answer -> ...)` | asks with a [form](../README.md#menus-and-the-screen): the number of the button, yes or no, or what each field holds |
+| `Http.send(new HttpRequest(url), answer -> ...)` | a [web request](../README.md#web-requests) to the hosts the owner allows: `answer.worked()`, `answer.get().text()` |
+| `Jobs.start("count", input, made -> ...)` | long work [on another core](../README.md#work-on-other-cores), done by `runJob` in a copy of the plugin |
+| `Places.find(near, PlaceKind.BIOME, "minecraft:desert", found -> ...)` | the nearest [biome or structure](../README.md#records-borders-and-finding-places) |
+
+After a wait the world has moved on, and a player may have left. [Web sockets](../README.md#web-sockets) and
+[TCP lines](../README.md#tcp-lines) are there as in the guide: `Server.tcpConnect(...)`, then `onTcp` hears of each line.
+
+## Keeping things
+
+`Storage` keeps small things under names, also when the server stops: `Storage.set("round", 3)`, `Storage.get("round", 0)`. For
+more, there is the [database](../README.md#a-database):
+
+```java
+Db.batch("CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))");
+Db.execute("INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?, ?)", player.uuid(), "home", at.x(), at.y(), at.z());
+for (var row : Db.query("SELECT name, x FROM homes WHERE owner = ?", player.uuid()).rows()) {
+    String name = row.get(0).text();
+    double x = row.get(1).real();
+}
+```
+
+The plugin's folder on the server is the current one: `new FileReader("settings.properties")` reads the file there, as does
+`Files.text("settings.properties")`. No other files are to be seen.
+
+An owner writes `Hello {player}, you have {bank.balance|no} coins` in your plugin's settings, and `Words.fillIn(text, player)`
+fills it in, with the game's words and those of other plugins
+([the guide](../README.md#words-that-stand-for-something) has the rules). `Words.add` makes a word of your own.
+
+## What there is of Java
+
+TeaVM has its own version of Java's library, with what most plugins need: collections and streams, `String.format`,
+regular expressions, records, sealed types, `BigInteger`, `Random`, `Base64`, `java.io` with files, `Properties`,
+`SimpleDateFormat`, and Kotlin's standard library. If something is missing, the build says so and names the place in your
+code. What to know:
+
+- `java.time` and `java.nio.file` are not there (use `System.currentTimeMillis()`, `java.util.Calendar`, `java.io.File`), nor is `java.net`
+  (use `Http`).
+- There are no threads, and `Thread.sleep` and `wait` do not build. Use `Timers` and `Jobs`.
+- Libraries work if they are plain Java: add them to `dependencies` as usual. Those that look into classes at run time (Gson,
+  Jackson, dependency injection) mostly do not. For JSON, `com.eclipsesource.minimal-json:minimal-json:0.9.5` does well.
+- `new Random(5)` gives other numbers than on a computer's Java, though always the same ones.
+- `System.out.println` writes into the server's log, as `Log.info` does.
+
+## What it costs
+
+- A plugin starts in a few hundredths of a second. The first time Flint sees a new file it makes machine code of it, which
+  takes a second or two.
+- A call such as `Server.getBlock` takes about 2 microseconds. For many blocks at once use `Server.readBlocks`,
+  `Server.fillBlocks` and the like ([Many blocks at once](../README.md#many-blocks-at-once)).
+- Java's objects are looked after by Flint: those that nobody needs any more go by themselves. At most half of the memory
+  that the owner allows (`max_memory_mb` in `[plugins]`, 64 if nothing is said) can be taken by objects that are in use, which is
+  room for some hundred thousand entries of a map. Keep more than that in the database.
+- An endless loop, an endless recursion or too many objects stop the plugin and not the server. The log then names the
+  methods that were running.
+
+What TeaVM and Kotlin put into your file of their libraries is under the Apache License 2.0; your plugin can have any
+license.

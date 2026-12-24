@@ -1,0 +1,38 @@
+before every test
+  Alex joins at 5 -60 5
+
+test There and back
+  Alex runs /home set
+  Alex sees "home is here now."
+  Alex walks to 0 -60 0
+  Alex runs /home
+  Alex sees "Stand still for 3 seconds."
+  wait 4 seconds
+  Alex sees "Welcome back."
+  Alex is at 5 -60 5
+
+test Whoever moves stays
+  Alex runs /home set mine
+  Alex runs /home mine
+  Alex walks to 0 -60 0
+  Alex sees "You moved."
+  wait 4 seconds
+  Alex does not see "Welcome back."
+  Alex is at 0 -60 0
+
+test Homes are remembered, and picked from a list
+  Alex runs /home list
+  Alex sees "You have no home yet"
+  Alex runs /home set mine
+  the server restarts
+  Alex joins at 0 -60 0
+  Alex runs /home list
+  Alex presses "mine"
+  wait 4 seconds
+  Alex is at 5 -60 5
+
+test What does not go is said
+  Alex runs /home cabin
+  Alex sees "You have no home called cabin."
+  console runs /home
+  console sees "Only players have a home."

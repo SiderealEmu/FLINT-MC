@@ -14,8 +14,8 @@ and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
 The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.106.0). This folder
-also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
-[Python](python/README.md), and example plugins.
+also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
+[JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
 Flint's official plugins are in their own repository,
 [FLINT-MC-PLUGINS](https://github.com/SiderealEmu/FLINT-MC-PLUGINS).
@@ -3593,6 +3593,11 @@ Content::new()
   would stay for good. The owner can start without the plugin (its id in `plugins/off.txt`),
   or with vanilla's files alone (`--safeMode`).
 
+Nobody appears on top of a huge tree or a pillar of rock in such land: as soon as a plugin shapes it
+(with files like these, with something that grows on the surface, or by making the land itself), Flint
+looks for safe ground for new players and for those who come back without a bed. A plugin has nothing
+to do for that. Trees are known by the tags `leaves` and `logs`, so put blocks of your own into them.
+
 ### Worlds of your own
 
 A plugin can make a world while the server runs and everybody plays on: an arena for each
@@ -5385,6 +5390,10 @@ The [`examples/`](examples) folder shows all of this.
   form to write fortunes on, and a database that keeps them.
 - [`quiz`](python/examples/quiz/plugin.py) is written in Python: questions in the chat, a trophy for whoever
   knows the answer first, and how high the land is as a riddle.
+- [`contest`](java/examples/contest/src/main/java/contest/ContestPlugin.java) is written in Java: digging contests with
+  a medal to win, a settings file and a bar across the screen.
+- [`homes`](java/examples/homes/src/main/kotlin/homes/HomesPlugin.kt) is written in Kotlin: `/home`, with a database and a
+  menu to choose from.
 - [`misbehave`](examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 
@@ -5466,7 +5475,7 @@ If you change the API in Flint itself:
    `@older: stone`, or `@older: from plant.picture` for one that was elsewhere before. In the
    comment of a new case that plugins are told, name the one that older plugins see:
    `@older: arrow`. What a number or a choice is when a new plugin leaves it out goes into
-   [`defaults.json`](defaults.json), for the SDKs of JavaScript and Python.
+   [`defaults.json`](defaults.json), for the SDKs of Java, JavaScript and Python.
 4. `FLINT_KEEP_API=1 cargo test this_version_is_kept` writes the new version into
    [`older/`](older), where it stays. Commit that file too.
 5. `cargo test plugin::older` makes a plugin of every version since 0.51 that uses all there was
@@ -5475,7 +5484,19 @@ If you change the API in Flint itself:
 
 ## Other languages
 
-**JavaScript and TypeScript** have an SDK of their own, with `async` and `await`, types for editors and an
+**Java and Kotlin** have an SDK of their own, with events and names that you may know from other servers, IntelliJ IDEA or
+any other editor, and `flint --new-plugin my-plugin java` (or `kotlin`) to begin with: see [its page](java/README.md). It makes
+files of less than 1 MB, compiled like Rust's: no interpreter comes along in them.
+
+```java
+@Override
+public Outcome onJoin(Player player) {
+    player.sendMessage("§eWelcome, " + player.name() + "!");
+    return Outcome.ALLOW;
+}
+```
+
+**JavaScript and TypeScript** have one too, with `async` and `await`, types for editors and an
 example: see [its page](js/README.md). It makes files of about 3 MB.
 
 ```js
@@ -5486,7 +5507,7 @@ export default plugin({
 })
 ```
 
-**Python** has one too, with all that and most of Python's standard library: see [its page](python/README.md). It makes
+**Python** has one as well, with all that and most of Python's standard library: see [its page](python/README.md). It makes
 files of about 25 MB.
 
 ```python

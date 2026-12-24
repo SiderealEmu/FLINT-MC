@@ -5,7 +5,7 @@ use super::jobs::{self, Jobs, Line, News, Pool, Seen};
 use super::powers::{self, Power, Powers, Rules};
 use super::times::{For, Load, Ticks, Times};
 use super::fill::Said;
-use super::{fill, ground, *};
+use super::{fill, ground, java, *};
 use crate::game::plugin_packs::PluginPack;
 use crate::plugin::older;
 use crate::world::worldgen::own::{self, Land, MakesLand, Trouble, Wanted};
@@ -82,6 +82,8 @@ pub struct State {
     wasi: WasiCtx,
     table: ResourceTable,
     limits: StoreLimits,
+    /// The objects of a plugin in Java, once it has made some.
+    heap: Option<java::Heap>,
     commands: Vec<CommandSpec>,
     /// Permissions the plugin declared (with `register-permission` or a command's).
     permissions: Vec<PermissionSpec>,
@@ -212,6 +214,7 @@ impl State {
             wasi,
             table: ResourceTable::new(),
             limits: StoreLimitsBuilder::new().memory_size(max_memory).instances(64).tables(64).memories(64).build(),
+            heap: None,
             commands: Vec::new(),
             permissions: Vec::new(),
             words: BTreeMap::new(),
@@ -588,6 +591,8 @@ pub struct Standing {
 fn engine() -> wasmtime::Result<Engine> {
     let mut cfg = wasmtime::Config::new();
     cfg.epoch_interruption(true);
+    // (What plugins in Java are made of.)
+    cfg.wasm_function_references(true).wasm_gc(true).wasm_exceptions(true);
     let engine = Engine::new(&cfg)?;
     // Moves the epoch on while the engine lives; a call past its deadline traps.
     let weak = engine.weak();
@@ -608,7 +613,9 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<State>> {
     let mut linker = Linker::<State>::new(engine);
     wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
     Bindings::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)?;
+    java::add_to_linker(&mut linker, |s| &mut s.heap)?;
     no_sleep(&mut linker)?;
+    no_links(&mut linker)?;
     Ok(linker)
 }
 
@@ -639,6 +646,19 @@ fn no_sleep(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     }
     linker.allow_shadowing(true);
     monotonic_clock::add_to_linker::<State, NoSleep>(linker, |s| View(s.clocks()))?;
+    linker.allow_shadowing(false);
+    Ok(())
+}
+
+/// Plugins make no links in their folders. They could not follow one that leads out of there
+/// themselves, but the server would, which keeps files there for them (`storage.json`).
+fn no_links(linker: &mut Linker<State>) -> wasmtime::Result<()> {
+    use wasmtime_wasi::p2::bindings::sync::filesystem::types::{Descriptor, ErrorCode};
+    linker.allow_shadowing(true);
+    type Asked = (wasmtime::component::Resource<Descriptor>, String, String);
+    linker
+        .instance("wasi:filesystem/types@0.2.12")?
+        .func_wrap("[method]descriptor.symlink-at", |_, _: Asked| Ok((Err::<(), _>(ErrorCode::NotPermitted),)))?;
     linker.allow_shadowing(false);
     Ok(())
 }
@@ -2826,7 +2846,16 @@ impl Maker {
 
 /// Why a call into a plugin did not end well.
 fn trapped(e: &wasmtime::Error) -> String {
-    if e.downcast_ref::<wasmtime::Trap>() == Some(&wasmtime::Trap::Interrupt) { "it ran for too long".to_string() } else { format!("{e:?}") }
+    let mut why = if e.downcast_ref::<wasmtime::Trap>() == Some(&wasmtime::Trap::Interrupt) {
+        "it ran for too long".to_string()
+    } else if e.is::<java::Full>() || e.is::<wasmtime::GcHeapOutOfMemory<()>>() {
+        java::Full.to_string()
+    } else {
+        return format!("{e:?}");
+    };
+    // (The first few say it: an endless recursion has thousands.)
+    java::methods(e).iter().take(8).for_each(|m| why += &format!("\n    at {m}"));
+    why
 }
 
 impl State {

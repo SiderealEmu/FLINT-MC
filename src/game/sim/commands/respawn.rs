@@ -1,13 +1,15 @@
 //! Where players appear around the world spawn (vanilla `PlayerSpawnFinder`): a random dry
 //! spot within the game rule `respawn_radius`, for new players and for players who die with
-//! no bed or anchor of their own.
+//! no bed or anchor of their own. In land that plugins shape it is a safe one
+//! (`world::safe_spawn`).
 
 use super::super::update::P;
 use super::super::Sim;
 use crate::data::blocks::{flag, registry};
 use crate::game::mob::view;
 use crate::game::physics::Aabb;
-use crate::world::{ChunkPos, SpawnPoint};
+use crate::world::safe_spawn::Safe;
+use crate::world::{ChunkPos, SpawnPoint, ready};
 
 /// A player's box (`EntityTypes.PLAYER.getDimensions()`).
 const PLAYER: (f64, f64) = (0.6, 1.8);
@@ -53,7 +55,38 @@ impl Sim {
             2 => return self.fixup_spawn_height(spawn),
             _ => {}
         }
+        if self.world.wants_safe_spawns()
+            && let Some(p) = self.find_safe_spawn(spawn)
+        {
+            return p;
+        }
         self.spawn_columns(spawn).find_map(|(x, z)| self.world.respawn_pos_at(x, z).map(|(x, y, z)| [x, y, z]).filter(|&p| self.spawn_spot_free(p))).unwrap_or_else(|| self.fixup_spawn_height(spawn))
+    }
+
+    /// The same in land that plugins shape, where treetops and pillars can be a hundred blocks up:
+    /// the first safe column of the square, else the nearest one further away. None when there is
+    /// none, and vanilla's place has to do.
+    fn find_safe_spawn(&self, spawn: P) -> Option<P> {
+        if self.rules.int("respawn_radius") <= 0 {
+            // The owner wants everybody right here, whatever is here: only not on the tree above.
+            return self.world.below_tree(spawn).then_some(spawn);
+        }
+        let around = |how| self.spawn_columns(spawn).take_while(|_| !ready::missed()).find_map(|(x, z)| self.world.safe_spot(x, z, how));
+        if let Some(p) = [Safe::Open, Safe::BelowTrees, Safe::Dry].into_iter().find_map(around) {
+            return Some(p);
+        }
+        // (Searched for once: most often it is the sea that is around.)
+        let known = self.land.refuge(self.dim(), spawn);
+        if let Some(known) = known
+            && known.is_none_or(|[x, y, z]| [Safe::Open, Safe::BelowTrees].into_iter().any(|how| self.world.safe_spot(x, z, how) == Some([x, y, z])))
+        {
+            return known;
+        }
+        let found = self.world.safe_spot_near(spawn[0], spawn[2]);
+        if !ready::missed() {
+            self.land.set_refuge(self.dim(), spawn, found);
+        }
+        found
     }
 
     /// The column `find_spawn` looks at first.
@@ -158,5 +191,51 @@ mod tests {
         assert_eq!(spot(&mut t), [sx as f64 + 0.5, sy.floor(), sz as f64 + 0.5]);
         t.s.gamemode = 2;
         assert_eq!(spot(&mut t), [sx as f64 + 0.5, -58.0, sz as f64 + 0.5]);
+    }
+
+    /// Fills blocks of the overworld.
+    fn fill(t: &mut crate::game::sim::Sim, name: &str, [x0, y0, z0]: [i32; 3], [x1, y1, z1]: [i32; 3]) {
+        for (x, y, z) in (x0..=x1).flat_map(|x| (y0..=y1).flat_map(move |y| (z0..=z1).map(move |z| (x, y, z)))) {
+            t.set_block(x, y, z, st(name, &[]), false);
+        }
+    }
+
+    #[test]
+    fn nobody_appears_on_a_treetop_in_land_of_plugins() {
+        let mut t = sim("respawn-safe");
+        let (sx, _, sz) = t.worlds.overworld.spawn();
+        let (sx, sz) = (sx.floor() as i32, sz.floor() as i32);
+        t.rules.set("respawn_radius", 10);
+        // A huge tree over half of the square, thirty blocks high.
+        fill(&mut t, "oak_leaves", [sx - 10, -30, sz - 10], [sx, -30, sz + 10]);
+        fill(&mut t, "oak_log", [sx - 5, -60, sz], [sx - 5, -31, sz]);
+        let heights = |t: &mut crate::game::sim::Sim| (0..100).map(|_| spot(t)[1] as i32).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(heights(&mut t), [-60, -29].into(), "vanilla's way, in vanilla's land");
+        t.world.want_safe_spawns(true);
+        for _ in 0..100 {
+            let at = spot(&mut t);
+            assert!(at[1] == -60.0 && at[0] > sx as f64 + 1.0, "under the open sky: {at:?}");
+        }
+        // Over all of it: on the ground below.
+        fill(&mut t, "oak_leaves", [sx - 10, -30, sz - 10], [sx + 10, -30, sz + 10]);
+        assert_eq!(heights(&mut t), [-60].into());
+        // In the sea, a tree and no more: the shore is the nearest place.
+        fill(&mut t, "water", [sx - 18, -61, sz - 18], [sx + 18, -61, sz + 18]);
+        let shore = spot(&mut t);
+        assert!(shore[1] == -60.0 && (shore[0] - 0.5 - sx as f64).abs().max((shore[2] - 0.5 - sz as f64).abs()) == 20.0, "{shore:?}");
+        assert_eq!(spot(&mut t), shore);
+        // It was made unsafe: the next one.
+        t.set_block(shore[0].floor() as i32, -61, shore[2].floor() as i32, st("magma_block", &[]), false);
+        let other = spot(&mut t);
+        assert!(other[1] == -60.0 && other != shore, "{other:?}");
+        // A platform that somebody built at the spawn is good enough, though nothing leads away.
+        fill(&mut t, "stone", [sx - 2, -20, sz - 2], [sx + 2, -20, sz + 2]);
+        assert_eq!(heights(&mut t), [-19].into());
+        // Radius 0 is the spawn column, also with a roof over it; but not the tree above.
+        t.console_command("gamerule respawn_radius 0", false);
+        assert_eq!(spot(&mut t), [sx as f64 + 0.5, -19.0, sz as f64 + 0.5]);
+        fill(&mut t, "air", [sx - 2, -20, sz - 2], [sx + 2, -20, sz + 2]);
+        fill(&mut t, "grass_block", [sx, -61, sz], [sx, -61, sz]);
+        assert_eq!(spot(&mut t), [sx as f64 + 0.5, -60.0, sz as f64 + 0.5]);
     }
 }

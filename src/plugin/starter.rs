@@ -1,8 +1,10 @@
-//! `flint --new-plugin <folder>`: a folder to write a plugin in, ready to build.
+//! `flint --new-plugin <folder> [java | kotlin]`: a folder to write a plugin in, ready to build.
 //!
-//! The folder gets a copy of the Rust SDK this Flint was made with, so what is built there
+//! The folder gets a copy of the SDK this Flint was made with (Rust's if no other language is said), so what is built there
 //! fits this server, the guide is at hand, and nobody fetches Flint's whole history for it.
 //! Run once more on the same folder, the command renews that copy and nothing else.
+
+mod java;
 
 use super::runtime::{API, API_VERSION};
 use std::path::Path;
@@ -33,13 +35,17 @@ fn text(s: &str) -> String {
     s.replace("\r\n", "\n")
 }
 
+/// The guide, with links that lead to Flint's pages where the copy does not have what they are about.
+fn guide() -> String {
+    let guide = text(GUIDE).replace("](../", &format!("]({PAGES}/"));
+    ["examples/", "js/", "python/", "java/", "defaults.json"].iter().fold(guide, |g, d| g.replace(&format!("]({d}"), &format!("]({PAGES}/plugin-sdk/{d}")))
+}
+
 /// The files of the SDK's copy.
 fn sdk() -> Vec<(String, String)> {
     let cargo = text(SDK_CARGO);
     // Without the examples and how those are built.
     let cargo = cargo.split_once("\n# The SDK and the example plugins build together").map_or(cargo.as_str(), |(own, _)| own);
-    let guide = text(GUIDE).replace("](../", &format!("]({PAGES}/"));
-    let guide = ["examples/", "js/"].iter().fold(guide, |g, d| g.replace(&format!("]({d}"), &format!("]({PAGES}/plugin-sdk/{d}")));
     [
         ("Cargo.toml", cargo.to_string()),
         ("src/lib.rs", text(SDK_CODE)),
@@ -50,7 +56,7 @@ fn sdk() -> Vec<(String, String)> {
         ("src/words.rs", text(SDK_WORDS)),
         ("src/land.rs", text(SDK_LAND)),
         ("wit/flint.wit", text(API)),
-        ("README.md", guide),
+        ("README.md", guide()),
         ("LICENSE-MIT", text(SDK_MIT)),
         ("LICENSE-APACHE", text(SDK_APACHE)),
     ]
@@ -139,7 +145,15 @@ use flint_plugin::prelude::*;{code}"
 
 /// Make the folder, or renew the SDK in one that was made before. Says what was done and what
 /// comes next.
-pub fn make(folder: &Path) -> Result<String, String> {
+pub fn make(folder: &Path, language: Option<&str>) -> Result<String, String> {
+    let kotlin = match language.map(str::to_lowercase).as_deref() {
+        None | Some("rust") => None,
+        Some("java") => Some(false),
+        Some("kotlin") => Some(true),
+        Some("javascript" | "js" | "typescript" | "ts") => return Err(format!("for JavaScript and TypeScript see {PAGES}/plugin-sdk/js/README.md")),
+        Some("python") => return Err(format!("for Python see {PAGES}/plugin-sdk/python/README.md")),
+        Some(other) => return Err(format!("no plugins are made in \"{other}\" this way: rust, java or kotlin")),
+    };
     let shown = folder.display();
     let there = std::fs::read_dir(folder).is_ok_and(|mut d| d.next().is_some());
     let write = |files: Vec<(String, String)>| {
@@ -150,12 +164,14 @@ pub fn make(folder: &Path) -> Result<String, String> {
         })
     };
     if there {
-        let has = std::fs::read_to_string(folder.join(SDK).join("Cargo.toml")).unwrap_or_default();
-        if !has.contains("name = \"flint-plugin\"") {
+        let read = |name: &str| std::fs::read_to_string(folder.join(SDK).join(name)).unwrap_or_default();
+        let rust = read("Cargo.toml").contains("name = \"flint-plugin\"");
+        if !rust && !read("settings.gradle.kts").contains("rootProject.name = \"flint-plugin\"") {
             return Err(format!("{shown} is not empty: name a new folder, or one that was made this way to renew the SDK in it"));
         }
-        let old = has.lines().find_map(|l| l.strip_prefix("version = ")).map_or("?", |v| v.trim_matches('"'));
-        write(sdk())?;
+        let api = read("wit/flint.wit");
+        let old = api.lines().find_map(|l| l.strip_prefix("package flint:plugin@")).map_or("?", |v| v.trim_end_matches(';'));
+        write(if rust { sdk() } else { java::sdk() })?;
         return Ok(format!("{shown}/{SDK} is the SDK of plugin API {API_VERSION} now (it was {old}); nothing else was changed"));
     }
     let full = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
@@ -163,6 +179,17 @@ pub fn make(folder: &Path) -> Result<String, String> {
     let good = id.starts_with(|c: char| c.is_ascii_lowercase()) && id.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '-' | '_'));
     if !good || id == SDK {
         return Err(format!("\"{id}\" cannot be a plugin's name, which the folder's is: a small letter first, then a to z, 0 to 9, _ and -"));
+    }
+    if let Some(kotlin) = kotlin {
+        let files = java::plugin(&id, kotlin);
+        let code = files.iter().find(|f| f.0.starts_with("src/")).map_or("src", |f| &f.0).to_string();
+        write(files)?;
+        write(java::sdk())?;
+        return Ok(format!(
+            "{shown} is a plugin now, for plugin API {API_VERSION}. It says hello; the code is in {shown}/{code}, the guide in {shown}/{SDK}/README.md. Next:\n  \
+             cd {shown}\n  gradle build\n  flint --test-plugin\nand put build/{id}.wasm into the server's plugins folder. (That takes a JDK, 21 or newer, from \
+             https://adoptium.net and Gradle from https://gradle.org/install. IntelliJ IDEA has both: open the folder with it.)"
+        ));
     }
     write(plugin(&id))?;
     write(sdk())?;
@@ -193,9 +220,77 @@ mod tests {
         let cargo: toml::Table = files["flint-plugin/Cargo.toml"].parse().unwrap();
         assert_eq!(cargo["package"]["version"].as_str(), Some(API_VERSION));
         assert!(cargo.contains_key("dependencies") && !cargo.contains_key("workspace") && !cargo.contains_key("profile"));
-        // The guide's links that led to other files of Flint's lead there still.
-        let guide = &files["flint-plugin/README.md"];
-        assert!(!guide.contains("](examples/") && !guide.contains("](js/") && !guide.contains("](../") && guide.contains("/blob/main/plugin-sdk/examples/"));
+        links_lead_somewhere(&files, "flint-plugin/README.md");
+    }
+
+    /// The links of a page in a copy lead to files that are in it, or to Flint's own pages.
+    fn links_lead_somewhere(files: &std::collections::HashMap<String, String>, page: &str) {
+        let text = &files[page];
+        assert!(text.contains("](https://github.com/SiderealEmu/FLINT-MC/blob/main/plugin-sdk/"));
+        for link in text.split("](").skip(1).filter_map(|l| l.split([')', '#']).next()) {
+            let there = link.is_empty() || link.starts_with("http") || files.contains_key(&format!("{SDK}/{link}")) || !link.contains(['.', '/']);
+            assert!(there, "{page} has a link to {link}");
+            if let Some(ours) = link.strip_prefix(PAGES) {
+                assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join(&ours[1..]).exists(), "{page} has a link to {link}");
+            }
+        }
+    }
+
+    /// The same for Java and Kotlin.
+    #[test]
+    fn the_copy_has_the_whole_java_sdk() {
+        fn walk(dir: &Path, name: &str, into: &mut Vec<String>) {
+            for f in std::fs::read_dir(dir).unwrap() {
+                let f = f.unwrap();
+                let own = f.file_name().to_string_lossy().into_owned();
+                let whole = if name.is_empty() { own.clone() } else { format!("{name}/{own}") };
+                if !f.file_type().unwrap().is_dir() {
+                    into.push(whole);
+                } else if !["build", ".gradle", ".kotlin", "examples", ".idea"].contains(&own.as_str()) {
+                    walk(&f.path(), &whole, into);
+                }
+            }
+        }
+        let mut have = Vec::new();
+        walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/java"), "", &mut have);
+        have.extend(["GUIDE.md", "LICENSE-APACHE", "LICENSE-MIT", "defaults.json", "wit/flint.wit"].map(String::from));
+        have.sort();
+        let files: std::collections::HashMap<_, _> = java::sdk().into_iter().collect();
+        let mut copied: Vec<String> = files.keys().map(|n| n[SDK.len() + 1..].to_string()).collect();
+        copied.sort();
+        assert_eq!(have, copied);
+        links_lead_somewhere(&files, "flint-plugin/README.md");
+        links_lead_somewhere(&files, "flint-plugin/GUIDE.md");
+    }
+
+    #[test]
+    fn a_new_plugins_folder_in_java() {
+        let dir = std::env::temp_dir().join(format!("flint-starter-java-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (language, code) in [("java", "src/main/java/rubyshop/RubyShopPlugin.java"), ("Kotlin", "src/main/kotlin/rubyshop/RubyShopPlugin.kt")] {
+            let folder = dir.join(language).join("ruby-shop");
+            let said = make(&folder, Some(language)).unwrap();
+            assert!(said.contains(code) && said.contains("build/ruby-shop.wasm"), "{said}");
+            let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap();
+            assert!(read("settings.gradle.kts").contains("\nrootProject.name = \"ruby-shop\"\n"));
+            assert_eq!(read("settings.gradle.kts").matches("includeBuild(\"flint-plugin\")").count(), 2);
+            assert!(read("build.gradle.kts").contains("main = \"rubyshop.RubyShopPlugin\""));
+            assert!(read(code).starts_with("package rubyshop") && read(code).contains("class RubyShopPlugin") && !read(code).contains("HelloPlugin"));
+            assert!(!crate::playtest::script::Script::read(&read("tests/hello.test")).unwrap().tests.is_empty());
+
+            // Once more, and it need not be said again which language it is.
+            std::fs::write(folder.join(code), "// mine").unwrap();
+            std::fs::write(folder.join("flint-plugin/wit/flint.wit"), "package flint:plugin@0.60.0;\n").unwrap();
+            let said = make(&folder, None).unwrap();
+            assert!(said.contains("(it was 0.60.0)"), "{said}");
+            assert!(read(code) == "// mine" && read("flint-plugin/wit/flint.wit").contains(API_VERSION));
+        }
+        assert!(make(&dir.join("x"), Some("cobol")).unwrap_err().contains("rust, java or kotlin"));
+        let _ = std::fs::remove_dir_all(&dir);
+        // A package has no name that is a word of the language.
+        let first = |id: &str| java::plugin(id, false)[2].0.clone();
+        assert_eq!(first("new"), "src/main/java/newplugin/NewPlugin.java");
+        assert_eq!(first("my-plugin"), "src/main/java/myplugin/MyPlugin.java");
     }
 
     #[test]
@@ -203,7 +298,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("flint-starter-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let folder = dir.join("ruby-shop");
-        let said = make(&folder).unwrap();
+        let said = make(&folder, None).unwrap();
         assert!(said.contains("release/ruby_shop.wasm"), "{said}");
         let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap();
         let cargo: toml::Table = read("Cargo.toml").parse().unwrap();
@@ -218,16 +313,16 @@ mod tests {
 
         // Once more: only the SDK is written again.
         std::fs::write(folder.join("src/lib.rs"), "// mine").unwrap();
-        let sdk = folder.join("flint-plugin/Cargo.toml");
-        std::fs::write(&sdk, read("flint-plugin/Cargo.toml").replace(API_VERSION, "0.60.0")).unwrap();
-        let said = make(&folder).unwrap();
+        let api = folder.join("flint-plugin/wit/flint.wit");
+        std::fs::write(&api, read("flint-plugin/wit/flint.wit").replace(API_VERSION, "0.60.0")).unwrap();
+        let said = make(&folder, None).unwrap();
         assert!(said.contains("(it was 0.60.0)"), "{said}");
         assert_eq!(read("src/lib.rs"), "// mine");
-        assert!(read("flint-plugin/Cargo.toml").contains(API_VERSION));
+        assert!(read("flint-plugin/wit/flint.wit").contains(API_VERSION));
 
         // Not over somebody's files, and not under a name no plugin can have.
-        assert!(make(&dir).unwrap_err().contains("is not empty"));
-        assert!(make(&dir.join("Ruby Shop")).unwrap_err().contains("cannot be a plugin's name"));
+        assert!(make(&dir, None).unwrap_err().contains("is not empty"));
+        assert!(make(&dir.join("Ruby Shop"), None).unwrap_err().contains("cannot be a plugin's name"));
         assert!(!dir.join("Ruby Shop").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
