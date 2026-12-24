@@ -166,6 +166,7 @@ fn main() {
             std::process::exit(1);
         }
     };
+    cfg.remarks.iter().for_each(|r| log::warn!("{r}"));
     if let Some(wanted) = backups {
         std::process::exit(match wanted.and_then(|w| backup::shell::run(w, &cfg.backup, std::path::Path::new(&cfg.world))) {
             Ok(said) => {
@@ -364,6 +365,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
             broadcast_rcon_to_ops: cfg.broadcast_rcon_to_ops,
             force_gamemode: cfg.force_gamemode,
             online_mode: cfg.online_mode,
+            services_server: cfg.java.services_server.clone(),
             cross_save: cfg.cross_save,
             pause_when_empty_seconds: cfg.pause_when_empty_seconds,
             spawn_protection: cfg.spawn_protection,

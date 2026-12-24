@@ -709,14 +709,7 @@ impl Sim {
     pub(in crate::game::sim) fn arg_profiles(&mut self, a: &Args, name: &str, src: &Source) -> CResult<Vec<(Uuid, String)>> {
         let sel = a.sel(name).ok_or_else(|| CmdError::key("argument.player.unknown"))?;
         if let Target::Name(n) = &sel.target {
-            if let Some(id) = self.player_by_name(n) {
-                let p = &self.players[&id];
-                return Ok(vec![(p.snap.uuid, p.snap.name.to_string())]);
-            }
-            return match self.cmd.admin.profile_of(n) {
-                Some(known) => Ok(vec![known]),
-                None => Err(CmdError::key("argument.player.unknown")),
-            };
+            return Ok(vec![self.named_account(n, &a.path())?]);
         }
         let list: Vec<(Uuid, String)> = self.select(sel, src)?.into_iter().filter_map(|id| self.players.get(&id)).map(|p| (p.snap.uuid, p.snap.name.to_string())).collect();
         if list.is_empty() {

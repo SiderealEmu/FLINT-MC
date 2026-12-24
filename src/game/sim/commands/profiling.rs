@@ -10,6 +10,8 @@ use std::time::Instant;
 pub(in crate::game::sim) enum Later {
     Ok(Source, Text),
     Fail(Source, Text),
+    /// Whose a name is, as Mojang says.
+    Who(String, Result<Option<(Uuid, String)>, String>),
 }
 
 /// A recording of tick times (`/perf`, `/jfr`).
@@ -60,6 +62,12 @@ pub(in crate::game::sim) struct Profiling {
 }
 
 impl Profiling {
+    /// Something is asked beside the game, with so many answers to come: where they go.
+    pub fn asking(&mut self, answers: usize) -> Arc<parking_lot::Mutex<Vec<Later>>> {
+        self.jobs += answers;
+        self.later.clone()
+    }
+
     /// Something needs the tick loop even with nobody online (Flint stops ticking then;
     /// vanilla keeps its loop, and these, running while paused).
     pub fn active(&self) -> bool {
@@ -74,11 +82,6 @@ fn file_stamp(sep_date: &str, sep_time: &str, time_fmt_dots: bool) -> String {
     let time = &rest[1..9];
     let time = if time_fmt_dots { time.replace(':', ".") } else { time.replace(':', "") };
     format!("{date}{sep_date}{time}{sep_time}")
-}
-
-/// Vanilla `StringUtil.isValidPlayerName`.
-fn valid_player_name(name: &str) -> bool {
-    name.chars().count() <= 16 && !name.chars().any(|c| (c as u32) <= 32 || (c as u32) >= 127)
 }
 
 /// A stored game profile (vanilla `ExtraCodecs.STORED_GAME_PROFILE`): id, name and
@@ -136,30 +139,45 @@ fn resolved_message(key: &str, arg: Text, profile: &Tag) -> Text {
 }
 
 /// Mojang's profile lookups, off the game thread.
-mod mojang {
+pub(super) mod mojang {
     use crate::java::auth::Profile;
     use uuid::Uuid;
 
-    fn agent() -> ureq::Agent {
+    fn agent(seconds: u64) -> ureq::Agent {
         #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
-        ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(10))).http_status_as_error(false).build().into()
+        ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(seconds))).http_status_as_error(false).build().into()
     }
 
-    /// Name -> UUID (`api.mojang.com`); `None` when Mojang has no such player.
-    pub fn uuid_of(name: &str) -> Option<Uuid> {
-        let mut resp = agent().get(&format!("https://api.mojang.com/users/profiles/minecraft/{name}")).call().ok()?;
-        if resp.status().as_u16() != 200 {
-            return None;
-        }
-        let v: serde_json::Value = serde_json::from_str(&resp.body_mut().read_to_string().ok()?).ok()?;
-        Uuid::parse_str(v["id"].as_str()?).ok()
+    /// The account of a name (`MinecraftServicesProfileRepository.findProfileByName`): none, when
+    /// Mojang has no such player.
+    pub fn account(services: &str, name: &str) -> Result<Option<(Uuid, String)>, String> {
+        let lower = name.to_lowercase();
+        let safe: String = lower.bytes().map(|b| if b.is_ascii_alphanumeric() || b"_-.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+        let ask = |url: String| -> Result<Option<(Uuid, String)>, String> {
+            let mut resp = agent(5).get(&url).call().map_err(|e| e.to_string())?;
+            match resp.status().as_u16() {
+                200 => {}
+                204 | 404 => return Ok(None),
+                other => return Err(format!("the answer was {other}")),
+            }
+            let v: serde_json::Value = serde_json::from_str(&resp.body_mut().read_to_string().map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            let uuid = v["id"].as_str().and_then(|id| Uuid::parse_str(id).ok()).ok_or("an answer without an account")?;
+            // (Only whom was asked for: an answer about somebody else is none.)
+            let real = v["name"].as_str().filter(|n| n.eq_ignore_ascii_case(name)).ok_or("an answer about another name")?;
+            Ok(Some((uuid, real.to_string())))
+        };
+        let services = services.trim_end_matches('/');
+        ask(format!("{services}/minecraft/profile/lookup/name/{safe}")).or_else(|e| {
+            // Mojang's older address knows the same names, and is not always down at the same time.
+            if services == "https://api.minecraftservices.com" { ask(format!("https://api.mojang.com/users/profiles/minecraft/{safe}")).map_err(|_| e) } else { Err(e) }
+        })
     }
 
     /// The session server's signed profile for an id.
     pub fn profile(base: &str, id: Uuid) -> Option<Profile> {
         let url = format!("{}/session/minecraft/profile/{}?unsigned=false", base.trim_end_matches('/'), id.simple());
-        let mut resp = agent().get(&url).call().ok()?;
+        let mut resp = agent(10).get(&url).call().ok()?;
         if resp.status().as_u16() != 200 {
             return None;
         }
@@ -178,8 +196,13 @@ impl Sim {
         for l in later {
             let origin = match &l {
                 Later::Ok(src, _) | Later::Fail(src, _) => src.origin,
+                Later::Who(..) => Origin::Quiet,
             };
             match l {
+                Later::Who(name, answer) => {
+                    self.mojang_said(name, answer);
+                    continue;
+                }
                 Later::Ok(src, msg) => ok!(self, &src, msg, false),
                 Later::Fail(src, msg) => self.fail(&src, msg),
             }
@@ -390,14 +413,15 @@ impl Sim {
         match p.get(1).copied() {
             Some("name") => {
                 let name = a.str("name").unwrap_or("").to_string();
-                let cached = self.cmd.admin.cache.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)).map(|(_, u)| *u);
+                let cached = self.cmd.admin.cached_profile(&name).map(|k| k.0);
                 let offline = !self.cmd.admin.settings.online_mode;
+                let services = self.cmd.admin.settings.services_server.clone();
                 let arg = Text::plain(name.clone());
                 self.cmd.prof.jobs += 1;
                 std::thread::spawn(move || {
-                    let found = valid_player_name(&name)
+                    let found = super::whois::java_name(&name)
                         .then(|| {
-                            let id = cached.or_else(|| mojang::uuid_of(&name)).or_else(|| offline.then(|| super::admin::offline_uuid(&name)))?;
+                            let id = cached.or_else(|| mojang::account(&services, &name).ok().flatten().map(|a| a.0)).or_else(|| offline.then(|| super::admin::offline_uuid(&name)))?;
                             mojang::profile(SESSION_SERVER, id)
                         })
                         .flatten();

@@ -1,7 +1,15 @@
 //! `flint.toml` configuration. A commented default file is written on first start.
 
+mod check;
+mod file;
+
+pub use file::{replace, save_setting, toml_string};
 use serde::Deserialize;
 use std::path::Path;
+
+/// The game modes and difficulties by their numbers.
+pub const GAMEMODES: [&str; 4] = ["survival", "creative", "adventure", "spectator"];
+pub const DIFFICULTIES: [&str; 4] = ["peaceful", "easy", "normal", "hard"];
 
 #[derive(Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -173,6 +181,9 @@ pub struct Config {
     pub history: crate::history::Settings,
     pub skins: SkinsConfig,
     pub looks: LooksConfig,
+    /// What the file says that Flint knows nothing of, to be told at the start.
+    #[serde(skip)]
+    pub remarks: Vec<String>,
 }
 
 /// One set of fighting rules for Java and Bedrock players alike (game/combat.rs).
@@ -674,6 +685,7 @@ impl Default for Config {
             history: Default::default(),
             skins: SkinsConfig::default(),
             looks: LooksConfig::default(),
+            remarks: Vec::new(),
         }
     }
 }
@@ -713,9 +725,9 @@ view_distance = 36
 # How far around each player the world runs: mobs move and spawn, crops grow, redstone and
 # furnaces work (vanilla's simulation-distance). Chunks farther away are only shown.
 simulation_distance = 10
-# survival | creative | adventure | spectator
+# survival | creative | adventure | spectator (/defaultgamemode changes it here)
 gamemode = "survival"
-# peaceful | easy | normal | hard
+# peaceful | easy | normal | hard (/difficulty changes it here)
 difficulty = "easy"
 # Whether players can hurt each other.
 pvp = true
@@ -758,7 +770,8 @@ compression_level = 4
 # 3 multiplayer management (kick, ban, op), 4 everything (stop, save).
 op_permission_level = 4
 function_permission_level = 2
-# Only players on the whitelist may join; enforce_whitelist kicks the rest when it changes.
+# Only players on the whitelist may join (/whitelist on and off change this here);
+# enforce_whitelist kicks the rest when it changes.
 white_list = false
 enforce_whitelist = false
 # Show console and RCON commands to online operators.
@@ -1150,28 +1163,19 @@ pub fn pack_list(s: &str) -> Vec<String> {
 
 impl Config {
     pub fn gamemode_id(&self) -> u8 {
-        match self.gamemode.to_ascii_lowercase().as_str() {
-            "creative" => 1,
-            "adventure" => 2,
-            "spectator" => 3,
-            _ => 0,
-        }
+        GAMEMODES.iter().position(|n| n.eq_ignore_ascii_case(&self.gamemode)).unwrap_or(0) as u8
     }
 
     pub fn difficulty_id(&self) -> u8 {
-        match self.difficulty.to_ascii_lowercase().as_str() {
-            "peaceful" => 0,
-            "normal" => 2,
-            "hard" => 3,
-            _ => 1,
-        }
+        DIFFICULTIES.iter().position(|n| n.eq_ignore_ascii_case(&self.difficulty)).unwrap_or(1) as u8
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
-        let _ = CONFIG_PATH.set(path.to_path_buf());
+        let _ = file::READ.set(path.to_path_buf());
         match std::fs::read_to_string(path) {
             Ok(s) => {
-                let cfg: Self = toml::from_str(&s).map_err(|e| format!("{}: {e}", path.display()))?;
+                let mut cfg = check::read(&s).map_err(|e| format!("{}: {e}", path.display()))?;
+                cfg.remarks.iter_mut().for_each(|r| *r = format!("{}: {r}", path.display()));
                 cfg.combat.rules().map_err(|e| format!("{}: {e}", path.display()))?;
                 cfg.anticheat.rules().map_err(|e| format!("{}: {e}", path.display()))?;
                 cfg.looks.read(&cfg.combat).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1184,57 +1188,6 @@ impl Config {
             Err(e) => Err(format!("{}: {e}", path.display())),
         }
     }
-}
-
-/// The file `Config::load` read, for `save_setting`.
-static CONFIG_PATH: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-
-/// Write one top-level setting back to flint.toml, keeping the rest of the file (vanilla
-/// saves server.properties when the management server changes a setting). `value` is TOML
-/// text: use `toml_string` for strings.
-pub fn save_setting(key: &str, value: &str) {
-    let Some(path) = CONFIG_PATH.get() else { return };
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    if let Err(e) = std::fs::write(path, set_top_level(&text, key, value)) {
-        log::warn!("Could not save {key} to {}: {e}", path.display());
-    }
-}
-
-/// A TOML basic string.
-pub fn toml_string(s: &str) -> String {
-    let mut out = String::with_capacity(s.len() + 2);
-    out.push('"');
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            c if (c as u32) < 0x20 || c == '\u{7f}' => out.push_str(&format!("\\u{:04X}", c as u32)),
-            c => out.push(c),
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// `text` with the top-level `key = ...` line (before any `[table]`) replaced, or added after
-/// the last top-level setting.
-fn set_top_level(text: &str, key: &str, value: &str) -> String {
-    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let table = lines.iter().position(|l| l.trim_start().starts_with('[')).unwrap_or(lines.len());
-    let line = format!("{key} = {value}");
-    let is_key = |l: &str| l.trim_start().strip_prefix(key).is_some_and(|r| r.trim_start().starts_with('='));
-    if let Some(i) = lines[..table].iter().position(|l| is_key(l)) {
-        lines[i] = line;
-    } else {
-        let at = lines[..table].iter().rposition(|l| { let t = l.trim(); !t.is_empty() && !t.starts_with('#') }).map_or(0, |i| i + 1);
-        lines.insert(at, line);
-    }
-    let mut out = lines.join("\n");
-    out.push('\n');
-    out
 }
 
 #[cfg(test)]
@@ -1289,15 +1242,5 @@ mod tests {
         assert!(!read("[anticheat]\nenabled = false").unwrap().any());
         assert_eq!(read("[anticheat]\nmovement = \"Watch\"").unwrap().movement, Act::Watch);
         assert!(read("[anticheat]\ncombat = \"ban\"").is_err() && read("[anticheat]\ntolerance = 0").is_err());
-    }
-
-    #[test]
-    fn settings_are_saved_in_place() {
-        let text = "# top\nmotd = \"old\" # note\nmax_players = 20\n\n[java]\nmotd = \"not this\"\n";
-        let t = set_top_level(text, "motd", &toml_string("a \"b\""));
-        assert_eq!(t, "# top\nmotd = \"a \\\"b\\\"\"\nmax_players = 20\n\n[java]\nmotd = \"not this\"\n");
-        let t = set_top_level(&t, "pause_when_empty_seconds", "5");
-        assert!(t.contains("max_players = 20\npause_when_empty_seconds = 5\n\n[java]"), "{t}");
-        assert_eq!(set_top_level("", "a", "1"), "a = 1\n");
     }
 }
