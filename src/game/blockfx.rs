@@ -342,7 +342,8 @@ pub fn bedrock_block_actor(state: u16, x: i32, y: i32, z: i32, be: Option<&Compo
         BedrockKind::Pot | BedrockKind::Potted => Some(flower_pot_actor(state, x, y, z)),
         // Sent with what the game knows of the conduit; a bare block update carries none.
         BedrockKind::Conduit => be.map(|be| conduit_actor(x, y, z, be)),
-        BedrockKind::Jukebox => Some(jukebox_actor(x, y, z, be)),
+        // The same: a bare update must not silence it.
+        BedrockKind::Jukebox => be.map(|be| jukebox_actor(x, y, z, be)),
         BedrockKind::GolemStatue => Some(golem_statue_actor(state, x, y, z)),
         BedrockKind::Bed => Some(bed_actor(state, x, y, z)),
         BedrockKind::Skull => Some(skull_actor(state, x, y, z)),
@@ -406,15 +407,15 @@ fn golem_statue_actor(state: u16, x: i32, y: i32, z: i32) -> Compound {
 
 /// Bedrock's `Jukebox` block actor, as Mojang's server (1.26.71) sends it: the disc, and for how
 /// long it has played. The client lets the notes rise by it.
-fn jukebox_actor(x: i32, y: i32, z: i32, be: Option<&Compound>) -> Compound {
+fn jukebox_actor(x: i32, y: i32, z: i32, be: &Compound) -> Compound {
     let mut c = Compound::new();
     c.insert("id", Tag::String("Jukebox".into()));
     c.insert("x", Tag::Int(x));
     c.insert("y", Tag::Int(y));
     c.insert("z", Tag::Int(z));
     c.insert("BlockEntityVersion", Tag::Int(0));
-    let disc = be.and_then(|be| be.compound("RecordItem")).map(super::item::ItemStack::from_nbt).filter(|s| !s.is_empty());
-    let ticks = be.and_then(|be| be.int("ticks_since_song_started")).filter(|_| disc.is_some());
+    let disc = be.compound("RecordItem").map(super::item::ItemStack::from_nbt).filter(|s| !s.is_empty());
+    let ticks = be.int("ticks_since_song_started").filter(|_| disc.is_some());
     if let Some(disc) = disc.as_ref().and_then(crate::bedrock::item_disk_nbt) {
         c.insert("RecordItem", Tag::Compound(disc));
     }

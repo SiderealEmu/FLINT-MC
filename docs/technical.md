@@ -597,8 +597,9 @@ what it sends.
   disc after the other out of the chest, puts the finished one back in its place, and the
   chest opens as vanilla's playlist screen showing the slot being played. The song's
   position is saved, so a song goes on where it was after a restart. Java hears it through
-  vanilla's level events; Bedrock gets its record sounds and the "Now playing" line over
-  the hotbar.
+  vanilla's level events. A Bedrock player is played it as soon as the jukebox is in view, from
+  where the song is by then, until it ends or is out of view; who put the disc in sees the "Now
+  playing" line over the hotbar.
 - Decorated pots, chiseled bookshelves and shelves (both editions), ported from vanilla's
   blocks. A pot takes one kind of item up to a full stack, nods when it takes one (the
   sound a little higher each time) and shakes its head when it refuses; a tool from the

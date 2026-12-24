@@ -1745,7 +1745,11 @@ impl Sim {
             let ev = Event::Sound { java: s.place, bedrock: "", pos: at, volume: (s.volume + 1.0) / 2.0, pitch: s.pitch * 0.8 };
             self.broadcast_near_except(Some(by), at, 16.0, ev);
         }
-        self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name: "place", extra: -1, state, entity: "" });
+        // One candle or pickle more is an item used on a block to Bedrock.
+        let r = registry();
+        let more = ["candles", "pickles"].iter().any(|k| r.prop(state, k).is_some_and(|n| n != "1"));
+        let name = if more { "item.use.on" } else { "place" };
+        self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name, extra: -1, state, entity: "" });
     }
 
     /// Apply something to a player's open screen with the storage behind it.

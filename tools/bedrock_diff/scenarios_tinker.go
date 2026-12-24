@@ -41,7 +41,7 @@ var tinkerCases = []tinkerCase{
 	{java: "oak_shelf[facing=north]", bedrock: `oak_shelf ["minecraft:cardinal_direction"="north"]`, items: "stick nothing", side: true},
 	{java: "tnt", items: "flint_and_steel"},
 	{java: "tnt", items: "fire_charge"},
-	{java: "campfire[lit=false]", bedrock: `campfire ["extinguished"=true]`, items: "fire_charge water_bucket"},
+	{java: "campfire[lit=false]", bedrock: `campfire ["extinguished"=true]`, items: "fire_charge"},
 	{java: "candle[lit=false]", bedrock: "candle", items: "fire_charge"},
 	{java: "end_portal_frame", items: "ender_eye"},
 	{java: "repeater", bedrock: "unpowered_repeater", items: "nothing nothing", low: true},

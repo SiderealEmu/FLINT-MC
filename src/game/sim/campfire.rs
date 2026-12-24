@@ -208,12 +208,12 @@ impl Sim {
         let [x, y, z] = pos;
         match class {
             "FlintAndSteelItem" | "FireChargeItem" if can_light(state) => {
-                let (java, bedrock, pitch) = if class == "FlintAndSteelItem" {
-                    ("item.flintandsteel.use", "ignite", fastrand::f32() * 0.4 + 0.8)
+                let (java, pitch) = if class == "FlintAndSteelItem" {
+                    ("item.flintandsteel.use", fastrand::f32() * 0.4 + 0.8)
                 } else {
-                    ("item.firecharge.use", if is_campfire(r.block_of(state).name) { "ignite" } else { "" }, (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0)
+                    ("item.firecharge.use", (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0)
                 };
-                self.broadcast_near(pos_f(pos), 16.0, Event::Sound { java, bedrock, pos: pos_f(pos), volume: 1.0, pitch });
+                self.broadcast_near(pos_f(pos), 16.0, Event::Sound { java, bedrock: "ignite", pos: pos_f(pos), volume: 1.0, pitch });
                 if class == "FireChargeItem" {
                     self.fire_charge_heard(pos);
                 }

@@ -73,6 +73,8 @@ fn a_disc_goes_in_plays_and_pops_out() {
     assert_eq!(level_events(&evs), [(1010, song_id("cat"))]);
     let shows = "shows minecraft:music_disc_cat 1 0";
     assert_eq!(bedrock_music(&evs)[..3], ["starts cat", shows, "named cat"]);
+    let state = s.bs(B);
+    assert!(crate::world::encode::bedrock_block_actor(B[0], B[1], B[2], state, None).is_none(), "the block sent again by itself does not silence it");
     // It powers the blocks around it while it plays; a comparator reads the disc.
     assert_eq!(s.jukebox_signal(B), 15);
     assert_eq!(s.jukebox_comparator(B), song(song_by_name("cat").unwrap()).unwrap().comparator as i32);
