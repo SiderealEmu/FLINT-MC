@@ -27,7 +27,7 @@ test('the types say what belongs where', { timeout: 120_000 }, () => {
   try {
     writeFileSync(
       join(folder, 'plugin.ts'),
-      `import { after, ask, plugin, server, sleep, type Player, type Location } from 'flint-plugin'
+      `import { after, ask, plugin, server, settings, sleep, type Player, type Location } from 'flint-plugin'
 const at: Location = server.spawnLocation()
 export default plugin({
   content: { items: [{ name: 'ruby', displayName: 'Ruby', texture: new Uint8Array() }], tags: [{ kind: 'item', tag: 'minecraft:planks', members: [] }] },
@@ -39,7 +39,19 @@ export default plugin({
     // @ts-expect-error a command has to do something
     two: {},
   },
+  settings: {
+    welcome: { toggle: true, about: 'Greet players who join.' },
+    most: { whole: 3, least: 1, most: 20 },
+    wait: { time: '30s' },
+    prices: { numbers: { dirt: 0.5 } },
+    // @ts-expect-error a number, not a text
+    rate: { number: 'much' },
+    // @ts-expect-error it takes nothing
+    odd: { about: 'x' },
+  },
+  onSettingsChange: names => console.log(names.join()),
   async onJoin(player: Player) {
+    if (settings.welcome) settings.most = 5
     server.sendMessage(player, 'hi')
     server.sendMessage(player.id, 'hi')
     server.giveItem(player, 'minecraft:stone')

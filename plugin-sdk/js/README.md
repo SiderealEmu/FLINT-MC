@@ -72,7 +72,7 @@ players see), `needs`, `clashes`, `offers` and `asked` can stand in the object i
 [newer versions](../README.md#newer-versions-of-your-plugin) are.
 
 [`examples/fortune`](examples/fortune/plugin.js) is a whole plugin: fortune cookies with a recipe,
-a command, a form to fill in and a database.
+a command, a form to fill in, settings and a database.
 
 ## How things are named and written
 
@@ -299,6 +299,39 @@ commands: {
 server.setCommandNames('places', ['mine', 'shop'])   // in enable, and whenever there are others
 ```
 
+## Settings for the server's owner
+
+What an owner can set stands under `settings`. Flint writes `plugins/<id>/config.toml` with it, checks what is put there, and
+shows operators forms for it in the game ([the guide](../README.md#settings-for-the-servers-owner) has the rest):
+
+```js
+import { plugin, server, settings } from 'flint-plugin'
+
+export default plugin({
+  settings: {
+    welcome: { toggle: true, about: 'Greet players who join.' },
+    'homes.most': { whole: 3, least: 1, most: 20, about: 'How many homes a player may have.' },
+    'homes.wait': { time: '3s', about: 'How long to stand still before going home.' },
+  },
+  onJoin(player) {
+    if (settings.welcome) server.sendMessage(player, `Welcome! You may have ${settings['homes.most']} homes.`)
+  },
+  onSettingsChange(names) {},   // only if something has to be done about it
+})
+```
+
+| | What it is as `settings.name` |
+| --- | --- |
+| `{ toggle: true }` | true or false |
+| `{ whole: 3 }`, `{ number: 1.5 }`, with `least` and `most` | a number |
+| `{ text: 'Hello' }`, `{ secret: true }` (a password or a token, which nobody is shown) | a text |
+| `{ choice: ['easy', 'hard'] }` | one of them; the first, unless `initial` says another |
+| `{ time: '30s' }`, also `'1h 30m'` | ticks, for `sleep` and `after` |
+| `{ texts: ['give @s diamond'] }` | a list |
+| `{ numbers: { 'minecraft:dirt': 0.5 } }`, `{ words: { lobby: 'play.example.org' } }` | an object: `settings.prices['minecraft:dirt']` |
+
+`settings.welcome = false` changes one, in the owner's file, too.
+
 ## Words in texts
 
 An owner writes `Hello {player}, you have {bank.balance|no} coins` in your plugin's settings, and
@@ -363,4 +396,4 @@ written on, a call such as `server.getBlock` takes about 10 microseconds and a l
 steps some 80 milliseconds. That is plenty for commands, menus, shops, claims and most games. For work on
 every block of a chunk, use the calls that do many at once (`Area`, `server.fillBlocks`, `server.readChunk`), or Rust.
 
-A plugin in JavaScript cannot read and write files in its folder: use `storage` or the database.
+A plugin in JavaScript cannot read and write files in its folder: use `settings`, `storage` or the database.

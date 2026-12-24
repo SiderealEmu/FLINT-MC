@@ -19,7 +19,7 @@ test('what is left out is filled in', async () => {
     needs: [{ id: 'bank' }],
     updates: 'github:someone/test',
   }`)
-  assert.deepEqual(plain(plugin.info()), { id: 'test', name: 'test', version: '1.0.0', description: '', authors: [], needs: [{ id: 'bank', versions: '*', optional: false }], clashes: [], offers: [], asked: 'normally', updates: 'github:someone/test' })
+  assert.deepEqual(plain(plugin.info()), { id: 'test', name: 'test', version: '1.0.0', description: '', authors: [], needs: [{ id: 'bank', versions: '*', optional: false }], clashes: [], offers: [], asked: 'normally', updates: 'github:someone/test', settings: [] })
   const { items, recipes, worldFiles, blocks } = plugin.content()
   assert.deepEqual([items[0].maxStack, items[0].glint, items[0].enchanting, blocks], [64, false, undefined, []])
   assert.deepEqual(items[0].behaviour, { tag: 'food', val: { nutrition: 2, saturation: 1, eatTicks: 32, alwaysEdible: false, drink: false, effects: [] } })
@@ -70,6 +70,64 @@ test('shorter ways to say it, and mistakes told in words', async () => {
   ])
   assert.equal(asked.length, 0)
   delete globalThis.did
+})
+
+test('settings', async () => {
+  const kept = { 'homes.most': { tag: 'whole', val: 3n }, wait: { tag: 'time', val: 60 }, prices: { tag: 'numbers', val: [['dirt', 0.5]] } }
+  const { plugin, asked } = await run(
+    `import { settings } from 'flint-plugin'
+    export default {
+      settings: {
+        welcome: { toggle: true, about: 'Greet players who join.' },
+        'homes.most': { whole: 3, least: 1, most: 20 },
+        rate: { number: 1.5 },
+        mode: { choice: ['easy', 'hard'] },
+        token: { secret: true },
+        wait: { time: '1m 1.5s' },
+        rewards: { texts: ['say hi'] },
+        prices: { numbers: { dirt: 0.5 } },
+        servers: { words: {} },
+      },
+      enable() { did(settings) },
+    }`,
+    { getSetting: name => kept[name] },
+  )
+  const named = plugin.info().settings
+  assert.deepEqual(named[1], { name: 'homes.most', about: '', takes: { tag: 'whole', val: { initial: 3n, least: 1n, most: 20n } }, secret: false })
+  assert.deepEqual(plain(named.filter((_, i) => i !== 1).map(s => [s.name, s.takes.val, s.secret])), [
+    ['welcome', true, false],
+    ['rate', { initial: 1.5 }, false],
+    ['mode', { initial: 'easy', options: ['easy', 'hard'] }, false],
+    ['token', '', true],
+    ['wait', 1230, false],
+    ['rewards', ['say hi'], false],
+    ['prices', [['dirt', 0.5]], false],
+    ['servers', [], false],
+  ])
+  assert.equal(named[0].about, 'Greet players who join.')
+  globalThis.did = settings => {
+    assert.deepEqual([settings['homes.most'], settings.wait, settings.prices], [3, 60, { dirt: 0.5 }])
+    assert.throws(() => settings.welcom, /names no setting "welcom", only welcome, homes.most/)
+    asked.length = 0
+    settings['homes.most'] = 5
+    settings.mode = 'hard'
+    settings.wait = '2s'
+    settings.servers = { lobby: 'a:1' }
+    assert.throws(() => (settings.welcome = 'yes'), /setSetting: value.toggle is "yes", not true or false/)
+  }
+  plugin.enable()
+  delete globalThis.did
+  assert.deepEqual(asked.map(a => a.slice(1)), [
+    ['homes.most', { tag: 'whole', val: 5n }],
+    ['mode', { tag: 'text', val: 'hard' }],
+    ['wait', { tag: 'time', val: 40 }],
+    ['servers', { tag: 'words', val: [['lobby', 'a:1']] }],
+  ])
+  for (const [spec, said] of [
+    [`{ whole: 3, last: 1 }`, /settings\['a'\] has "last", which means nothing there: it can have whole, about, least, most/],
+    [`{ about: 'x' }`, /settings\['a'\] has to have one of toggle, whole/],
+    [`{ time: 'soon' }`, /settings\['a'\] is "soon", not a time such as '30s'/],
+  ]) await assert.rejects(run(`export default { settings: { a: ${spec} } }`), said)
 })
 
 test('answers to events', async () => {

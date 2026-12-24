@@ -10,6 +10,7 @@ import { LandChunk } from './land.js'
 import { socketNews, tcpNews } from './lines.js'
 import { runJobs } from './promise.js'
 import { nowRunning, server } from './server.js'
+import { known as settings, settingsOf } from './settings.js'
 import { dueTask } from './time.js'
 import { arrived, gone } from './waiting.js'
 import { answered } from './web.js'
@@ -29,8 +30,10 @@ for (const name of Object.keys(plugin)) {
 // ----- who it is and what it adds: made once, when the plugin is built -----
 
 const said = Object.fromEntries(about.filter(key => plugin[key] !== undefined).map(key => [key, plugin[key]]))
-const who = { ...project, ...said }
+const who = { ...project, ...said, settings: settingsOf(plugin.settings ?? {}) }
 const self = convert('PluginInfo', { ...who, name: who.name ?? who.id }, 'the plugin')
+
+for (const { name, takes } of self.settings) settings.set(name, takes.tag === 'choice' ? 'text' : takes.tag)
 
 const folders = { block: 'block', item: 'item', 'entity-type': 'entity_type', fluid: 'fluid', biome: 'worldgen/biome', 'damage-type': 'damage_type' }
 function tagFile({ kind, tag, members }, i) {

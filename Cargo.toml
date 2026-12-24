@@ -25,6 +25,8 @@ uuid = { version = "1", features = ["v3", "v4", "serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
 serde_json = { version = "1", features = ["unbounded_depth"] }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
+# Changes plugins' settings files and leaves the owner's words in them (`toml` reads with it, too).
+toml_edit = { version = "0.22", default-features = false, features = ["parse", "display"] }
 # Tells which settings of flint.toml nothing reads.
 serde_ignored = "0.1"
 base64 = "0.22"

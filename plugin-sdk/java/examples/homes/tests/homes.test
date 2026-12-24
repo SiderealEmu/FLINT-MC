@@ -36,3 +36,15 @@ test What does not go is said
   Alex sees "You have no home called cabin."
   console runs /home
   console sees "Only players have a home."
+
+test The owner says how long it takes, and how many there may be
+  console runs /plugins settings homes wait 1s
+  console runs /plugins settings homes most 1
+  Alex runs /home set
+  Alex runs /home set mine
+  Alex sees "You have 1 homes, and no more fit."
+  Alex runs /home set
+  Alex sees "home is here now."
+  Alex runs /home
+  Alex sees "Stand still for 1 seconds."
+  Alex sees "Welcome back."

@@ -5,6 +5,9 @@ knew how many.
   /quiz land    how high is the highest place around? The closest guess wins
   /quiz top     who knew the most
   /quiz add     a form for a question of your own (operators)
+
+The server's owner says how long there is for an answer, and what whoever wins gets
+(`/plugins settings quiz`).
 """
 
 import asyncio
@@ -13,9 +16,10 @@ import random
 import re
 from typing import Literal
 
-from flint_plugin import CustomItem, InputForm, ItemTraits, TextField, ask, command, content, db, file, job, on, server, storage
+from flint_plugin import CustomItem, InputForm, ItemTraits, TextField, ask, command, content, db, file, job, on, server, settings, storage
 
-SECONDS = 20
+settings.time("time", "20s", "How long there is for an answer.")
+settings.texts("prizes", ["quiz:trophy"], "The items that whoever wins gets.")
 
 known = [[part.strip() for part in line.split("|")] for line in file("questions.txt").decode().splitlines()]
 
@@ -71,14 +75,15 @@ def won(player, how):
         player.name,
     )
     server.broadcast(f"§6{player.name}§r {how}")
-    server.give_item(player, "quiz:trophy")
+    for prize in settings["prizes"]:
+        server.give_item(player, prize)
 
 
 async def knowledge(heard):
     question, *answers = random.choice(known + storage.get("added", []))
     server.broadcast(f"§eQuiz: {question}")
     try:
-        async with asyncio.timeout(SECONDS):
+        async with asyncio.timeout(settings["time"] / 20):
             player = await first_to_know(heard, answers)
     except TimeoutError:
         server.broadcast(f"§7Nobody knew it: {answers[0]}")
@@ -98,10 +103,11 @@ async def land(heard, player):
     height = await highest(at.dimension, math.floor(at.x / 16), math.floor(at.z / 16))
     if height is None:
         return server.broadcast("§7There is no land here.")
-    server.broadcast(f"§eQuiz: how high is the highest place around {player.name}? You have {SECONDS} seconds to guess")
+    seconds = settings["time"] / 20
+    server.broadcast(f"§eQuiz: how high is the highest place around {player.name}? You have {seconds:g} seconds to guess")
     found: dict = {}
     try:
-        async with asyncio.timeout(SECONDS):
+        async with asyncio.timeout(seconds):
             await guesses(heard, found)
     except TimeoutError:
         pass
