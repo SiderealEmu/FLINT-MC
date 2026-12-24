@@ -33,7 +33,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.99.0";
+pub const API_VERSION: &str = "0.100.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -2048,6 +2048,11 @@ impl Runtime {
         self.ask(host, Ev::Lead, |b, s| b.flint_plugin_events().call_on_lead(s, player, entity, to))
     }
 
+    /// A mob is where a plugin sent it (`there`), or gave up on the way.
+    pub fn on_arrive(&mut self, host: &mut (dyn Host + 'static), mob: &Entity, place: Vec3, there: bool) {
+        self.tell(host, Ev::Arrive, |b, s| b.flint_plugin_events().call_on_arrive(s, mob, place, there));
+    }
+
     /// Somebody is about to die, whom `totem` would save.
     pub fn on_dying(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, cause: &str, attacker: Option<i32>, totem: Option<&ItemStack>) -> Dying {
         let mut end = Dying::Usual;
@@ -3561,6 +3566,22 @@ impl server::Host for State {
 
     fn enchantment_level(&mut self, entity: i32, id: String) -> u8 {
         self.host().enchantment_level(entity, &id)
+    }
+
+    fn set_task(&mut self, id: i32, task: Option<MobTask>) -> Result<(), String> {
+        self.host().set_task(id, task.as_ref())
+    }
+
+    fn get_task(&mut self, id: i32) -> Option<MobTask> {
+        self.host().get_task(id)
+    }
+
+    fn set_fighter(&mut self, id: i32, fighter: Option<Fighter>) -> Result<(), String> {
+        self.host().set_fighter(id, fighter.as_ref())
+    }
+
+    fn get_fighter(&mut self, id: i32) -> Option<Fighter> {
+        self.host().get_fighter(id)
     }
 
     fn get_breath(&mut self, entity: i32) -> Option<Breath> {

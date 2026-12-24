@@ -63,7 +63,7 @@ pub fn variant(m: &Mob) -> i32 {
     m.data.int(meta::RABBIT_TYPE)
 }
 
-fn evil(m: &Mob) -> bool {
+pub fn evil(m: &Mob) -> bool {
     variant(m) == EVIL
 }
 

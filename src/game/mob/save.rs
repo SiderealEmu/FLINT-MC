@@ -351,6 +351,7 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     m.data.set_int(meta::ENTITY_TICKS_FROZEN, m.frozen_ticks);
     m.tags = read_tags(c).into();
     m.custom_data = c.compound("data").filter(|d| !d.0.is_empty()).map(|d| Box::new(d.clone()));
+    super::duty::load(&mut m);
     if m.t.has(MobType::LIVING) {
         load_living(&mut m, c);
     } else if m.t.is_a(base::LEASHABLE) {
