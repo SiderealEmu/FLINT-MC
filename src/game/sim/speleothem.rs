@@ -158,11 +158,6 @@ impl Sim {
         valid_placement(&|q| self.sup(q), p, block, tip)
     }
 
-    /// `SpeleothemBlock.canSurvive`.
-    pub(super) fn speleothem_can_survive(&self, state: u16, p: P) -> bool {
-        self.sp_valid_placement(p, state, tip_dir(state))
-    }
-
     /// `SpeleothemBlock.updateShape`.
     pub(super) fn speleothem_update_shape(&mut self, state: u16, p: P, dir: u8, nstate: u16) -> Option<u16> {
         kind_of(state)?;

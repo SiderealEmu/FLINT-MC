@@ -128,7 +128,7 @@ pub fn registry_has(dir: &str, id: &str) -> bool {
         return true;
     }
     let path = format!("{dir}/{}", full.strip_prefix("minecraft:").unwrap_or(&full));
-    crate::data::start_files::get(&path).is_some_and(|f| f.is_some()) || crate::vanilla::datapack().contains(&path)
+    crate::data::start_files::get(&path).is_some_and(|f| f.is_some()) || crate::vanilla::datapack().contains(&path) && !crate::data::items::hidden(&path)
 }
 
 fn full(id: &str) -> String {
@@ -686,7 +686,7 @@ pub fn element_exists(reg: &str, id: &str) -> bool {
         return match reg {
             "block" => crate::data::blocks::registry().block(id).is_some(),
             "item" => crate::plugin::content::get().is_some_and(|c| c.item(id).is_some()),
-            _ => crate::data::start_files::REGISTRIES.contains(&reg) && registry_has(reg, id),
+            _ => (PACK_DIRS.contains(&reg) || crate::data::start_files::REGISTRIES.contains(&reg)) && registry_has(reg, id),
         };
     };
     match reg {

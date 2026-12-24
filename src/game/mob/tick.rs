@@ -186,6 +186,12 @@ pub fn lives(m: &mut Mob, cx: &mut Cx) {
     if m.t.has(MobType::LIVING) && m.health > m.max_health() {
         m.set_health(m.max_health());
     }
+    if m.absorption > 0.0 && m.t.has(MobType::LIVING) {
+        let most = m.attr(super::types_gen::attr::MAX_ABSORPTION) as f32;
+        if m.absorption > most {
+            super::combat::set_absorption(m, most);
+        }
+    }
     b.tick(m, cx);
     // `KineticWeapon.damageEntities` (vanilla: the first thing in the next tick).
     if m.using.is_some() && super::goals::spear::held_spear(m).is_some() {

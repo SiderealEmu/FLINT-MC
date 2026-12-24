@@ -681,6 +681,15 @@ impl<'a> Region<'a> {
         let i = self.slot(x, z);
         &mut self.chunks[i]
     }
+    /// The chunk of a block, None further away. Vanilla lets a chunk that is decorated look
+    /// at those up to 8 away, which have no blocks yet: a big building of a data pack asks its
+    /// processors about all its blocks, also those beyond what this chunk may change.
+    #[inline]
+    pub(super) fn near(&self, x: i32, z: i32) -> Option<&Proto> {
+        let s = self.shift;
+        let (dx, dz, r) = ((x >> (4 + s)) - (self.cx >> s), (z >> (4 + s)) - (self.cz >> s), self.r);
+        (dx.abs() <= r && dz.abs() <= r).then(|| &*self.chunks[((dz + r) * (2 * r + 1) + (dx + r)) as usize])
+    }
     /// Whether a chunk (by chunk coordinates) is in the region (`hasChunk`).
     pub fn has_chunk(&self, cx: i32, cz: i32) -> bool {
         (cx - self.cx).abs() <= self.r && (cz - self.cz).abs() <= self.r
@@ -690,7 +699,11 @@ impl<'a> Region<'a> {
     pub fn get(&self, p: P) -> u16 {
         #[cfg(test)]
         trace_read(self.cx, self.cz, p);
-        self.chunk(p.x, p.z).block(self.col(p.x), p.y, self.col(p.z))
+        match self.near(p.x, p.z) {
+            Some(c) => c.block(self.col(p.x), p.y, self.col(p.z)),
+            None if self.is_outside_build_height(p.y) => blocks().s_void_air,
+            None => blocks().s_air,
+        }
     }
     #[inline]
     pub fn fluid(&self, p: P) -> Fluid {
@@ -711,6 +724,9 @@ impl<'a> Region<'a> {
     /// `getHeight(type, x, z)`: the first free y.
     #[inline]
     pub fn height_at(&self, hm: Hm, x: i32, z: i32) -> i32 {
+        if self.near(x, z).is_none() {
+            return self.min_y;
+        }
         if let Some(frozen) = &self.frozen_wg {
             let (which, now) = match hm {
                 Hm::WorldSurfaceWg => (0, Hm::WorldSurface),
@@ -727,10 +743,13 @@ impl<'a> Region<'a> {
     pub fn heightmap_pos(&self, hm: Hm, p: P) -> P {
         p.at_y(self.height_at(hm, p.x, p.z))
     }
-    /// `getBiome`.
+    /// `getBiome`. (Beyond the region, where nothing is built: that of its edge.)
     #[inline]
     pub fn biome(&self, p: P) -> BiomeId {
-        self.chunk(p.x, p.z).biome(self.col(p.x), p.y, self.col(p.z))
+        let s = self.shift;
+        let within = |v: i32, c: i32| v.clamp(((c >> s) - self.r) << (4 + s), (((c >> s) + self.r + 1) << (4 + s)) - 1);
+        let (x, z) = (within(p.x, self.cx), within(p.z, self.cz));
+        self.chunk(x, z).biome(self.col(x), p.y, self.col(z))
     }
     pub fn can_write(&self, p: P) -> bool {
         ((p.x >> 4) - self.cx).abs() <= self.r && ((p.z >> 4) - self.cz).abs() <= self.r
@@ -804,7 +823,7 @@ impl<'a> Region<'a> {
     }
 
     pub fn mark_post(&mut self, p: P) {
-        if self.shift > 0 {
+        if self.shift > 0 || !self.can_write(p) {
             return;
         }
         let ch = self.chunk_mut(p.x, p.z);
@@ -827,7 +846,7 @@ impl<'a> Region<'a> {
     }
 
     pub fn schedule_fluid_tick(&mut self, p: P, fluid_state: u16, delay: i32) {
-        if self.shift > 0 {
+        if self.shift > 0 || !self.can_write(p) {
             return;
         }
         let ch = self.chunk_mut(p.x, p.z);
@@ -837,7 +856,7 @@ impl<'a> Region<'a> {
         }
     }
     pub fn schedule_block_tick(&mut self, p: P, block_state: u16, delay: i32) {
-        if self.shift > 0 {
+        if self.shift > 0 || !self.can_write(p) {
             return;
         }
         let ch = self.chunk_mut(p.x, p.z);
@@ -849,10 +868,7 @@ impl<'a> Region<'a> {
 
     /// `getBlockTicks().hasScheduledTick(pos, block)`.
     pub fn has_block_tick(&self, p: P, block: u16) -> bool {
-        let ch = self.chunk(p.x, p.z);
-        if self.shift > 0 || p.y < ch.min_y || p.y >= ch.min_y + ch.height {
-            return false;
-        }
+        let Some(ch) = self.near(p.x, p.z).filter(|c| self.shift == 0 && p.y >= c.min_y && p.y < c.min_y + c.height) else { return false };
         let i = ch.idx(p.x & 15, p.y, p.z & 15) as u32;
         ch.extra.block_ticks.iter().any(|&(at, s, _)| at == i && block_of(s) == block)
     }
@@ -869,13 +885,15 @@ impl<'a> Region<'a> {
         let pos: Vec<f64> = e.list("Pos").map(|l| l.iter().filter_map(|t| t.as_f64()).collect()).unwrap_or_default();
         if pos.len() == 3 {
             let (x, z) = (pos[0].floor() as i32, pos[2].floor() as i32);
-            self.chunk_mut(x, z).extra.entities.push(e);
+            if self.can_write(P::new(x, 0, z)) {
+                self.chunk_mut(x, z).extra.entities.push(e);
+            }
         }
     }
 
     /// Stores block entity data (replacing a DUMMY marker).
     pub fn set_block_entity(&mut self, p: P, data: crate::nbt::Compound) {
-        if self.shift > 0 {
+        if self.shift > 0 || !self.can_write(p) {
             return;
         }
         let ch = self.chunk_mut(p.x, p.z);
@@ -885,8 +903,8 @@ impl<'a> Region<'a> {
         }
     }
     pub fn has_block_entity_at(&self, p: P) -> bool {
-        let ch = self.chunk(p.x, p.z);
-        self.shift == 0 && p.y >= ch.min_y && p.y < ch.min_y + ch.height && ch.extra.block_entities.contains_key(&(ch.idx(p.x & 15, p.y, p.z & 15) as u32))
+        let Some(ch) = self.near(p.x, p.z).filter(|c| self.shift == 0 && p.y >= c.min_y && p.y < c.min_y + c.height) else { return false };
+        ch.extra.block_entities.contains_key(&(ch.idx(p.x & 15, p.y, p.z & 15) as u32))
     }
 
     /// `isStateAtPosition` style helpers.
@@ -1359,12 +1377,14 @@ mod tests {
     use super::*;
     use crate::nbt::{Compound, Tag};
 
-    /// Water that flows into a ruined portal's chest leaves its loot alone; another block does not.
-    #[test]
-    fn a_changed_block_keeps_its_data() {
+    fn protos() -> Vec<Proto> {
         let mut protos: Vec<Proto> = (0..9).map(|i| Proto::new(i % 3 - 1, i / 3 - 1, 0, 64)).collect();
         protos.iter_mut().for_each(Proto::prime);
-        let mut w = Region {
+        protos
+    }
+
+    fn region(protos: &mut [Proto]) -> Region<'_> {
+        Region {
             chunks: protos.iter_mut().collect(),
             cx: 0,
             cz: 0,
@@ -1378,7 +1398,33 @@ mod tests {
             frozen_wg: None,
             log: None,
             shift: 0,
-        };
+        }
+    }
+
+    /// What lies two chunks away is empty and stays so.
+    #[test]
+    fn beyond_the_region_is_air() {
+        let mut protos = protos();
+        let mut w = region(&mut protos);
+        let (near, far) = (P::new(31, 10, 5), P::new(32, 10, 5));
+        assert!(w.set2(near, default_state("chest")) && !w.set2(far, default_state("chest")));
+        assert_eq!((w.get(near), w.get(far)), (default_state("chest"), blocks().s_air));
+        assert_eq!((w.get(near.at_y(-1)), w.get(far.at_y(-1))), (blocks().s_void_air, blocks().s_void_air));
+        assert_eq!((w.height_at(Hm::WorldSurface, 31, 5), w.height_at(Hm::WorldSurface, 32, 5)), (11, 0));
+        assert_eq!(w.biome(far), w.biome(near));
+        w.mark_post(far);
+        w.schedule_block_tick(far, default_state("chest"), 1);
+        w.schedule_fluid_tick(far, default_state("water"), 1);
+        w.set_block_entity(far, Compound::default());
+        w.add_entity(Compound(vec![("Pos".into(), Tag::List(6, [32.5, 10.0, 5.5].map(Tag::Double).to_vec()))]));
+        assert!(!w.has_block_tick(far, block_of(default_state("chest"))) && !w.has_block_entity_at(far));
+    }
+
+    /// Water that flows into a ruined portal's chest leaves its loot alone; another block does not.
+    #[test]
+    fn a_changed_block_keeps_its_data() {
+        let mut protos = protos();
+        let mut w = region(&mut protos);
         let p = P::new(3, 10, 5);
         let chest = |wet: &str| with_prop(default_state("chest"), "waterlogged", wet);
         w.set2(p, chest("false"));

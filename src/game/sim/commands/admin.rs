@@ -166,8 +166,8 @@ pub(in crate::game::sim) fn date_secs(s: &str) -> Option<i64> {
 }
 
 fn read_json(path: &Path) -> Vec<Value> {
-    match std::fs::read_to_string(path) {
-        Ok(s) => match serde_json::from_str::<Value>(&s) {
+    match std::fs::read(path) {
+        Ok(s) => match crate::data::packjson::read_first(&s) {
             Ok(Value::Array(a)) => a,
             _ => {
                 log::warn!("{} is not a JSON list; ignoring it", path.display());

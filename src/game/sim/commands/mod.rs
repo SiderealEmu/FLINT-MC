@@ -50,6 +50,7 @@ mod modifier_tests;
 mod mobcmd;
 mod mobslots;
 mod packcheck;
+mod packmeta;
 pub(crate) mod packs;
 mod packtags;
 pub mod start_packs;

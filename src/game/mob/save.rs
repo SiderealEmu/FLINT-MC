@@ -202,7 +202,7 @@ fn save_living(m: &Mob, c: &mut Compound) {
         c.insert("ticks_since_last_hurt_by_mob", Tag::Int(m.age.wrapping_sub(m.last_hurt_by_mob_time) as i32));
     }
     c.insert("AbsorptionAmount", Tag::Float(m.absorption));
-    c.insert("attributes", m.attrs.to_nbt(m.t, |a| m.usual_attr(a)));
+    c.insert("attributes", m.attrs.to_nbt(m.t, m.age > 0, |a| m.usual_attr(a)));
     if !m.effects.is_empty() {
         c.insert("active_effects", Tag::List(10, m.effects.iter().map(|e| Tag::Compound(e.write())).collect()));
     }
@@ -376,8 +376,9 @@ pub fn keep_unread(old: &Mob, c: &mut Compound) {
     if old.t.has(MobType::LIVING) {
         // `AttributeMap.apply`: attributes and modifiers it says nothing about stay.
         let mut all = old.attrs.clone();
+        super::kinds::cube::attrs_before(old.ty, &mut all, c);
         all.load_nbt(c.list("attributes").unwrap_or(&[]));
-        c.insert("attributes", all.to_nbt(old.t, |_| None));
+        c.insert("attributes", all.to_nbt(old.t, old.age > 0, |_| None));
         // (Of one that can be read, only the memories it names are left.)
         if c.compound("Brain").and_then(|b| b.compound("memories")).is_none() {
             c.insert("Brain", Tag::Compound(old.ai.mind.save()));

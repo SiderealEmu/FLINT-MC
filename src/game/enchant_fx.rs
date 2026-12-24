@@ -147,6 +147,13 @@ pub struct Heard {
     pub id: String,
 }
 
+/// How far the files' sounds carry that say so themselves (`range` of a sound event).
+static RANGES: std::sync::LazyLock<parking_lot::Mutex<HashMap<String, f32>>> = std::sync::LazyLock::new(Default::default);
+
+pub fn sound_range(id: &str) -> Option<f32> {
+    RANGES.lock().get(id).copied()
+}
+
 /// A place a particle appears at along one axis.
 #[derive(Clone, Copy, Debug)]
 pub struct Place {
@@ -863,11 +870,15 @@ fn set(v: &Value, registry: &'static str) -> R<Vec<String>> {
 }
 
 fn sound(v: &Value) -> R<Heard> {
-    match v {
-        Value::Object(o) => o.get("sound_id").ok_or_else(|| format!("No key sound_id in {v}")).and_then(id_of),
-        _ => id_of(v),
-    }
-    .map(|id| Heard { id })
+    let id = match v {
+        Value::Object(o) => o.get("sound_id").ok_or_else(|| format!("No key sound_id in {v}")).and_then(id_of)?,
+        _ => id_of(v)?,
+    };
+    match v.get("range").and_then(Value::as_f64) {
+        Some(r) => RANGES.lock().insert(id.clone(), r as f32),
+        None => RANGES.lock().remove(&id),
+    };
+    Ok(Heard { id })
 }
 
 /// A number provider whose results stay within bounds (`FloatProviders.codec`).
@@ -962,6 +973,15 @@ mod tests {
 
     fn per(v: Value) -> PerLevel {
         PerLevel::parse(&v).unwrap()
+    }
+
+    /// `SoundEvent`: by its name, or written out with how far it carries.
+    #[test]
+    fn sounds_say_how_far_they_carry() {
+        assert_eq!(sound(&json!({"sound_id": "test:far", "range": 48})).unwrap().id, "test:far");
+        assert_eq!((sound_range("test:far"), sound_range("minecraft:entity.pig.hurt")), (Some(48.0), None));
+        assert_eq!(sound(&json!({"sound_id": "test:far"})).unwrap().id, "test:far");
+        assert_eq!(sound_range("test:far"), None);
     }
 
     #[test]

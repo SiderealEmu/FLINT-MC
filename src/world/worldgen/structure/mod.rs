@@ -754,7 +754,8 @@ impl<'a> Gc<'a> {
 
     /// `getFirstFreeHeight`.
     pub fn first_free_height(&self, x: i32, z: i32, hm: Hm) -> i32 {
-        self.g.first_free_height(x, z, hm == Hm::WorldSurfaceWg)
+        // (What there is yet is stone, water or lava, and any map but the ocean floor's counts all three.)
+        self.g.first_free_height(x, z, !matches!(hm, Hm::OceanFloorWg | Hm::OceanFloor))
     }
 
     /// `getFirstOccupiedHeight`.
@@ -1441,7 +1442,7 @@ pub fn place_step(g: &Generator, w: &mut Region, refs: &[(usize, Vec<Shared>)], 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::world::worldgen::biome;
 
@@ -1586,14 +1587,28 @@ mod tests {
         check_starts(&g, &text);
     }
 
-    fn check_starts(g: &Generator, text: &str) {
-        let state = State::new(&g.source, 12345);
+    /// The chunks nearest to the middle, up to `r` away, where each structure starts.
+    pub(crate) fn nearest_starts(g: &Generator, r: i32) -> std::collections::BTreeMap<String, (i32, i32)> {
+        let state = g.structure_state();
+        let mut found = std::collections::BTreeMap::new();
+        for d in 0..=r {
+            for (cx, cz) in (-d..=d).flat_map(|a| [(a, -d), (a, d), (-d, a), (d, a)]) {
+                for s in starts(g, state, cx, cz) {
+                    found.entry(registry().defs[s.structure].id.clone()).or_insert((cx, cz));
+                }
+            }
+        }
+        found
+    }
+
+    pub(crate) fn check_starts(g: &Generator, text: &str) {
+        let state = State::new(&g.source, g.seed);
         let reg = registry();
-        let sets: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("set minecraft:")).collect();
+        let sets: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("set ")).map(|s| s.trim_start_matches("minecraft:")).collect();
         let ours: Vec<&str> = state.possible.iter().map(|&i| reg.sets[i].id.as_str()).collect();
         assert_eq!(ours, sets);
         // "only minecraft:x" (GENDUMP_SET): the dump covers that set alone
-        let only: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("only minecraft:")).collect();
+        let only: Vec<&str> = text.lines().filter_map(|l| l.strip_prefix("only ")).map(|s| s.trim_start_matches("minecraft:")).collect();
         let mut want = std::collections::BTreeMap::new();
         let (mut x0, mut z0, mut x1, mut z1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
         for l in text.lines() {
@@ -1639,7 +1654,8 @@ mod tests {
                     match (kind.as_str(), start) {
                         ("none", None) => {}
                         ("start", Some(s)) => {
-                            let name = format!("minecraft:{}", reg.defs[s.structure].id);
+                            let own = &reg.defs[s.structure].id;
+                            let name = if own.contains(':') { own.clone() } else { format!("minecraft:{own}") };
                             if &name != id {
                                 bad += 1;
                                 eprintln!("chunk {cx} {cz}: {name}, vanilla {id}");

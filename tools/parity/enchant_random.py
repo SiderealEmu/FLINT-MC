@@ -74,6 +74,10 @@ class Enchantments:
             lambda: {"type": "lookup", "values": [r.choice(values) for _ in range(r.randint(0, 3))], "fallback": sub()},
         )()
 
+    def near(self, *values):
+        """The same for a radius: vanilla's server stands still for 20 seconds over a disk of a thousand blocks."""
+        return {"type": "clamped", "value": self.per(*values), "min": 0, "max": 6}
+
     def change(self, deep=1):
         """`EnchantmentValueEffect`."""
         kinds = [
@@ -148,11 +152,11 @@ class Enchantments:
             lambda: {"type": "apply_exhaustion", "amount": self.per(0.5, 1, 0)},
             lambda: {"type": "apply_impulse", "direction": [r.choice((0, 1, -0.5)) for _ in range(3)], "coordinate_scale": [r.choice((0, 1, 2)) for _ in range(3)], "magnitude": self.per(0.5, 1, -0.2)},
             lambda: {"type": "replace_block", "block_state": state(), "offset": offset(), **only()},
-            lambda: {"type": "replace_disk", "block_state": state(), "offset": offset(), "radius": self.per(1, 2, 0), "height": self.per(1, 0, 2), **only()},
+            lambda: {"type": "replace_disk", "block_state": state(), "offset": offset(), "radius": self.near(1, 2, 0), "height": self.per(1, 0, 2), **only()},
             lambda: {"type": "set_block_properties", "offset": self.pick([0, -1, 0], offset()), "properties": self.pick({"lit": "true"}, {"axis": "x"}, {"facing": "south", "lit": "true"}, {"snowy": "true"})},
             lambda: {"type": "summon_entity", "entity": "minecraft:" + self.pick("armor_stand", "marker", "minecart"), "join_team": self.p.yes()},
             lambda: {"type": "play_sound", "sound": "minecraft:block.anvil.land", "volume": 1.0, "pitch": 1.0},
-            lambda: {"type": "explode", "attribute_to_user": self.p.yes(), "radius": self.per(1, 2, 0.5), "offset": offset(), "block_interaction": self.pick("none", "trigger"), "small_particle": {"type": "minecraft:explosion"},
+            lambda: {"type": "explode", "attribute_to_user": self.p.yes(), "radius": self.near(1, 2, 0.5), "offset": offset(), "block_interaction": self.pick("none", "trigger"), "small_particle": {"type": "minecraft:explosion"},
                      "large_particle": {"type": "minecraft:explosion_emitter"}, "sound": "minecraft:entity.generic.explode", **({"damage_type": "minecraft:explosion"} if r.random() < 0.7 else {}), **({"knockback_multiplier": self.per(0, 1, 2)} if r.random() < 0.5 else {})},
         ]
         if deep:
