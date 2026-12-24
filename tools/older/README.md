@@ -24,6 +24,9 @@ The version that was the newest becomes one of the older ones:
    `STREAM_CODEC`, `write` and `read` of a packet that differs needs a step in
    `src/java/older/` (outgoing in `play.rs` and its neighbours, incoming in `said.rs`).
 3. Add stand-ins for what is new, run `gen.py`, and check as below.
+4. Look through the new client's uses of `getDeltaMovement` for what it does with the motion of
+   mobs, and bring `by_kind` in `src/game/mob/felt.rs` up to date. (A kind that is not listed
+   there is told everything, so a new mob is right without it.)
 
 ## Checking
 

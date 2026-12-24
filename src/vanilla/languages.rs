@@ -22,6 +22,8 @@ const MAX: u64 = 8 << 20;
 const KEPT: usize = 16;
 /// How long after a failure Mojang is asked again.
 const AGAIN: Duration = Duration::from_secs(600);
+/// How long a plugin's job waits for a language.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The texts of one language, by the game's keys (`block.minecraft.stone`).
 pub struct Words(Vec<(Box<str>, Box<str>)>);
@@ -102,6 +104,15 @@ pub fn words(language: &str) -> Option<Arc<Words>> {
     }
     shelf.want(language);
     None
+}
+
+/// Wait until a language is there, if it can be had at all, for no longer than `PATIENCE`. (Not
+/// for the game's own thread.)
+pub fn wait(language: &str, stopped: &dyn Fn() -> bool) {
+    let until = Instant::now() + PATIENCE;
+    while words(language).is_none() && SHELF.lock().wanted.iter().any(|l| l == language) && Instant::now() < until && !stopped() {
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Have a language at hand soon: a player speaks it.
