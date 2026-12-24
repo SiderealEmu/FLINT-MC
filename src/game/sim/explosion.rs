@@ -264,6 +264,7 @@ impl Sim {
         let ev = Event::Explosion { center, radius: power, blocks: blocks.len() as i32, small, blast, silent };
         // (To the level's players: whose body is gone is none of them.)
         let ev = Arc::new(ev);
+        self.players.overhear(&ev);
         for p in self.players.values().filter(|p| !p.body_gone()) {
             let d = [p.snap.pos.x - center[0], p.snap.pos.y - center[1], p.snap.pos.z - center[2]];
             if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 4096.0 {

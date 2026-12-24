@@ -1101,13 +1101,8 @@ impl Sim {
         // Displays stay shown and hear only what changed (their changes are animated), and
         // so do mannequins (map makers pose them with /data merge).
         let inert = mob::decor::display::is_inert(old.ty, old.t.base) || old.ty == mob::types_gen::id::MANNEQUIN;
-        // Which wall it hangs on and the like only comes with the spawn packet.
-        let hangs = |m: &Mob| mob::decor::hang(m).map(|h| h.pos);
-        let stays = m.b.spawn_data(&m) == old.b.spawn_data(old) && hangs(&m) == hangs(old);
         if inert {
             mob::decor::display::carry_over(old, &mut m);
-        } else if !stays {
-            m.tracker = track::Tracker::start(&m);
         } else if let Some(old) = self.mobs.list.remove(&id) {
             mob::save::carry_on(*old, &mut m);
         }
@@ -1120,17 +1115,6 @@ impl Sim {
         self.raider_entered(id);
         if inert {
             self.resolve_display_text(id);
-        }
-        if inert || stays {
-            return true;
-        }
-        for (pid, seen) in self.mobs.seen.iter_mut() {
-            if let Ok(at) = seen.binary_search(&id) {
-                seen.remove(at);
-                if let Some(p) = self.players.get(pid) {
-                    p.send(Event::MobsHidden(vec![id]));
-                }
-            }
         }
         true
     }
@@ -1826,6 +1810,7 @@ impl Sim {
                 Action::SoundExcept { except, java, bedrock, pos, volume, pitch } => {
                     let java_player = self.players.get(&except).is_some_and(|p| p.snap.edition == crate::game::Edition::Java);
                     let ev = Arc::new(Event::Sound { java, bedrock, pos, volume, pitch });
+                    self.players.overhear(&ev);
                     for (pid, p) in &self.players {
                         if (*pid != except || !java_player) && super::in_earshot(p, &ev) {
                             let _ = p.tx.send(ev.clone());

@@ -86,13 +86,14 @@ impl Sim {
     }
 
     /// `Entity.forceSetRotation` for anything but a player, in degrees.
-    pub(super) fn turn_ent(&mut self, id: i32, [yaw, pitch]: [f32; 2]) {
+    pub(in crate::game::sim) fn turn_ent(&mut self, id: i32, [yaw, pitch]: [f32; 2]) {
         if let Some(e) = self.light_ent_mut(id) {
             e.rot = [yaw, pitch];
         }
         // (One that was just killed turns too, as `ent` still knows it.)
         let Some(m) = self.mobs.list.get_mut(&id) else { return };
-        (m.yaw, m.old_yaw, m.head_yaw, m.pitch) = (yaw, yaw, yaw, pitch);
+        (m.yaw, m.old_yaw, m.pitch) = (yaw, yaw, pitch);
+        m.turn_head(yaw);
         m.ai.look.held = true;
     }
 

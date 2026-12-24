@@ -815,11 +815,32 @@ impl Sim {
 
     /// Tell the plugin that showed a form what the player answered.
     fn plugin_form_answered(&mut self, id: i32, plugin: &str, number: u32, answer: pl::FormResponse) {
+        if plugin == replays::MENU {
+            return self.button_pressed(id, &answer);
+        }
         if self.plugins.busy() {
             return self.plugins.queue.push(Queued::FormAnswer(id, plugin.to_string(), number, answer));
         }
         let Some(p) = self.api_player(id) else { return };
         self.with_plugins(|rt, h| rt.on_form_response(h, plugin, &p, number, &answer));
+    }
+
+    /// Put a form on a player's screen. Its number.
+    pub(super) fn open_form(&mut self, plugin: &str, id: i32, form: Arc<form::Form>) -> u32 {
+        // A Bedrock game shows no form while a chest or menu is open: it says it is busy
+        // until that closes. Java shows the form over it.
+        if self.players.get(&id).is_some_and(|p| p.snap.edition == crate::game::Edition::Bedrock) {
+            self.close_screen(id, true);
+        }
+        // One form at a time: the one before is closed, and answered so.
+        self.plugin_form_close(id, None);
+        self.plugins.screens.next += 1;
+        let number = self.plugins.screens.next;
+        if let Some(p) = self.players.get(&id) {
+            p.send(Event::Form { id: number, form: form.clone() });
+        }
+        self.plugins.screens.forms.insert(id, pl::OpenForm { number, plugin: plugin.to_string(), form });
+        number
     }
 
     /// Close the form a player has open, if `plugin` showed it (None: whoever did). Its
@@ -3995,20 +4016,7 @@ impl pl::Host for Sim {
         if !self.players.contains_key(&id) {
             return Err("that player is not online".into());
         }
-        // A Bedrock game shows no form while a chest or menu is open: it says it is busy
-        // until that closes. Java shows the form over it.
-        if self.players.get(&id).is_some_and(|p| p.snap.edition == crate::game::Edition::Bedrock) {
-            self.close_screen(id, true);
-        }
-        // One form at a time: the one before is closed, and answered so.
-        self.plugin_form_close(id, None);
-        self.plugins.screens.next += 1;
-        let number = self.plugins.screens.next;
-        if let Some(p) = self.players.get(&id) {
-            p.send(Event::Form { id: number, form: form.clone() });
-        }
-        self.plugins.screens.forms.insert(id, pl::OpenForm { number, plugin: plugin.to_string(), form });
-        Ok(number)
+        Ok(self.open_form(plugin, id, form))
     }
 
     fn close_form(&mut self, plugin: &str, id: i32) {

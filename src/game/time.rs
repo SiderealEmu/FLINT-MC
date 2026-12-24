@@ -54,6 +54,7 @@ impl Default for Clock {
 
 /// A clock as the client sees it (ClockNetworkState): rate 0 while it stands still.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ClockNet {
     pub total: i64,
     pub partial: f32,
@@ -150,6 +151,7 @@ impl Weather {
 /// A time update for clients (ClientboundSetTimePacket): the game time and the clocks that
 /// changed (every clock when a player joins, usually none in the once-a-second sync).
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct TimeSync {
     pub game_time: i64,
     pub clocks: Vec<(usize, ClockNet)>,
@@ -165,6 +167,7 @@ impl TimeSync {
 /// A weather update for clients, in vanilla's order: the start/stop event first (true: rain
 /// started), then the new rain and thunder strengths where they changed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct WeatherUpdate {
     pub started: Option<bool>,
     pub rain: Option<f32>,

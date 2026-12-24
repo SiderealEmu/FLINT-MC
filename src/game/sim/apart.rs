@@ -525,6 +525,10 @@ impl Sim {
         self.rules.follow(&of.rules);
         self.time.clone_from(&of.time);
         self.plugins.keep_up_with(&of.plugins);
+        // (Recordings go on: each event says which level it was in.)
+        self.players.tape.clone_from(&of.players.tape);
+        self.replays.stages.clone_from(&of.replays.stages);
+        self.replays.watchers = of.replays.watchers;
         self.blocks.never = of.blocks.never;
         match &of.log {
             Some(l) if self.log.is_none() => self.log = Some(Box::new(l.aside())),

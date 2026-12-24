@@ -49,6 +49,9 @@ impl Sim {
         let (done, freezing) = std::sync::mpsc::channel();
         m.freezing = Some(freezing);
         self.save_all_with(|s| {
+            if s.on_stage() {
+                return;
+            }
             let strays = s.write_mobs(false);
             let dir = s.world.entities_dir();
             if !strays.is_empty() {
@@ -64,14 +67,15 @@ impl Sim {
         });
         self.save_cmd();
         drop(done);
-        for w in self.worlds.open() {
+        // (What recordings are played in is nobody's.)
+        let open: Vec<_> = self.worlds.open().into_iter().filter(|w| !self.replays.stages.contains(&w.dim)).collect();
+        for w in &open {
             let held = w.hold_still();
             let (dir, store) = held.store();
             m.stores.insert(dir, store);
             m.worlds.push(held);
         }
         // Those nobody has open yet: somebody may, before the backup gets to them.
-        let open = self.worlds.open();
         let of_open = open.iter().flat_map(|w| [w.entities_dir(), w.entities_dir().with_file_name("poi")]);
         for dir in dirs.into_iter().chain(of_open) {
             m.stores.entry(dir).or_insert_with_key(|dir| {

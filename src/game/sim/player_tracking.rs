@@ -161,29 +161,36 @@ impl Sim {
 
     /// A player's body for someone who did not have it, with what it is doing.
     fn show_body(&self, viewer: i32, id: i32) {
-        let (Some(to), Some(p)) = (self.players.get(&viewer), self.players.get(&id)) else { return };
-        to.send(Event::PlayerShown(p.snap.clone(), p.told_at()));
+        let Some(to) = self.players.get(&viewer) else { return };
+        self.body_events(id).into_iter().for_each(|ev| to.send(ev));
+    }
+
+    /// What somebody is told of a player's body who did not have it.
+    pub(super) fn body_events(&self, id: i32) -> Vec<Event> {
+        let Some(p) = self.players.get(&id) else { return Vec::new() };
+        let mut out = vec![Event::PlayerShown(p.snap.clone(), p.told_at())];
         if let Some(u) = &p.using {
-            to.send(Event::Using { id, hand: Some(u.hand) });
+            out.push(Event::Using { id, hand: Some(u.hand) });
         }
         if self.eng.spins.contains_key(&id) {
-            to.send(Event::SpinAttack { id, on: true });
+            out.push(Event::SpinAttack { id, on: true });
         }
         if let Some(&(play, _)) = self.plugins.playing.get(&id) {
-            to.send(Event::PlayerMove {
+            out.push(Event::PlayerMove {
                 id,
                 play: Some(play),
             });
         }
         if let Some(bed) = p.sleep.bed {
-            to.send(Event::Sleeping { id, bed: Some(bed) });
+            out.push(Event::Sleeping { id, bed: Some(bed) });
         }
         // `ServerEntity.sendPairingData`: who sits on the vehicle, in case the viewer had it first.
         if let Some(v) = p.vehicle {
             let mut u = mob::track::MobUpdate::Passengers { id: v, list: self.passengers_shown(v), seats: Default::default() };
             self.fill_riding(None, Some(&mut u));
-            to.send(Event::MobUpdates(vec![u].into()));
+            out.push(Event::MobUpdates(vec![u].into()));
         }
+        out
     }
 
     /// Take a player's body away from everyone who has it: it left the level, or is about to

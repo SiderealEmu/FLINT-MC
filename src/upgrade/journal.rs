@@ -49,6 +49,14 @@ pub fn note(text: &str) {
     }
 }
 
+/// The server was told to stop. Written down where updates were asked for before: whoever looks
+/// for what became of one also sees why no server runs any more.
+pub fn note_stop(by: &str) {
+    if Path::new(FILE).exists() {
+        note(&format!("The server stops: told to by {by}"));
+    }
+}
+
 /// Keep a file open that `note` can do without, in case there are too many to open another.
 pub fn keep_spare() {
     *SPARE.lock() = std::fs::File::open(".").ok();

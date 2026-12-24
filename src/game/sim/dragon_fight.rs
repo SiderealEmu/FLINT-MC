@@ -323,6 +323,7 @@ impl Sim {
             return;
         }
         let list: Vec<Arc<Event>> = list.into_iter().map(Arc::new).collect();
+        list.iter().for_each(|ev| self.players.overhear(ev));
         for p in self.players.values().filter(|p| matches!(p.snap.edition, Edition::Bedrock)) {
             for ev in &list {
                 let _ = p.tx.send(ev.clone());

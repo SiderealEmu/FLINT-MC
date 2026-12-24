@@ -173,7 +173,7 @@ impl Sim {
     }
 
     /// What the game keeps for each dimension starts from nothing in `d`.
-    fn fresh_level(&mut self, d: Dim) {
+    pub(super) fn fresh_level(&mut self, d: Dim) {
         self.levels[d.index()] = None;
         self.players.sleep[d.index()] = Default::default();
         let dir = self.worlds.overworld.dir.clone();
@@ -256,7 +256,7 @@ impl Sim {
     }
 
     /// Put a player who is in `from` at the world spawn.
-    fn send_to_spawn(&mut self, id: i32, from: Dim) {
+    pub(super) fn send_to_spawn(&mut self, id: i32, from: Dim) {
         let Some((dead, credits)) = self.players.get(&id).map(|p| (p.dead, p.portal.won_game)) else { return };
         if credits {
             self.credits_respawn(id);
