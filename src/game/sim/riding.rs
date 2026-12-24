@@ -601,7 +601,7 @@ impl Sim {
         } else if self.mobs.list.get(&passenger).is_some_and(|m| m.removed) {
             self.stop_riding(passenger);
             return false;
-        } else if self.entity_position(passenger).is_some_and(|at| t.awake.at(&self.forced, &t.region, at)) {
+        } else if self.entity_position(passenger).is_some_and(|at| t.awake.at(&t.region, at)) {
             // Entity.rideTick: no motion of its own, a normal tick, then the seat.
             let dry_below = self.dry_below(vehicle);
             if let Some(m) = self.mobs.list.get_mut(&passenger) {

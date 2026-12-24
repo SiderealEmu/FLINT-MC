@@ -300,6 +300,14 @@ fn places(places: &[Place], name: &str, seed: u64, alone: bool, plugins: &[&str]
             if let Some(store) = &s.mobs.store {
                 store.wait_read();
             }
+            // (What a pearl or a portal keeps going, as well.)
+            for c in s.forced.held().collect::<Vec<_>>() {
+                for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (c.0 + x, c.1 + z))) {
+                    while !s.world.load_if_ready(crate::world::ChunkPos { x, z }) {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
+            }
         }
         s.enter(Dim::Overworld);
         s.run_tick();
@@ -323,6 +331,10 @@ fn same(seed: u64, a: &[String], b: &[String]) {
         return;
     };
     let tick = a[..=at].iter().rfind(|l| l.starts_with("tick")).unwrap();
+    if let Ok(name) = std::env::var("KEEP") {
+        // (To be looked at side by side.)
+        std::fs::write(format!("{name}-one"), a.join("\n")).and_then(|()| std::fs::write(format!("{name}-many"), b.join("\n"))).unwrap();
+    }
     if std::env::var("BLOCKS").is_ok() {
         a.iter().zip(b).filter(|(a, b)| a != b).take(40).for_each(|(a, b)| eprintln!("ONE {a}\nMANY {b}"));
     }

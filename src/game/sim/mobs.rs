@@ -351,6 +351,9 @@ pub(super) struct AwakeRules {
     world: Option<Arc<World>>,
     dist: i32,
     near: Vec<(i32, i32)>,
+    /// What tickets keep going. (As of now: those that come while entities have their turns, a
+    /// pearl's say, count from the next tick on, whoever asks first.)
+    held: rustc_hash::FxHashSet<(i32, i32)>,
     arena: bool,
 }
 
@@ -361,20 +364,25 @@ fn chunk_at(pos: [f64; 3]) -> (i32, i32) {
 }
 
 impl Awake {
-    pub fn at(&self, forced: &super::commands::forceload::Forced, region: &Region, pos: [f64; 3]) -> bool {
-        self.rules.at(&mut self.known.borrow_mut(), forced, region, pos)
+    pub fn at(&self, region: &Region, pos: [f64; 3]) -> bool {
+        self.rules.at(&mut self.known.borrow_mut(), region, pos)
     }
 }
 
 impl AwakeRules {
-    /// The same with somebody's own list of what is `known`.
-    pub fn at(&self, known: &mut Known, forced: &super::commands::forceload::Forced, region: &Region, pos: [f64; 3]) -> bool {
-        *known.entry(chunk_at(pos)).or_insert_with_key(|&c| self.ask(forced, region, c))
+    /// Only the land around players, and where dragons are fought.
+    pub fn without_tickets(self) -> AwakeRules {
+        AwakeRules { held: Default::default(), ..self }
     }
 
-    fn ask(&self, forced: &super::commands::forceload::Forced, region: &Region, (cx, cz): (i32, i32)) -> bool {
+    /// The same with somebody's own list of what is `known`.
+    pub fn at(&self, known: &mut Known, region: &Region, pos: [f64; 3]) -> bool {
+        *known.entry(chunk_at(pos)).or_insert_with_key(|&c| self.ask(region, c))
+    }
+
+    fn ask(&self, region: &Region, (cx, cz): (i32, i32)) -> bool {
         (self.near.iter().any(|&(px, pz)| (cx - px).abs() <= self.dist && (cz - pz).abs() <= self.dist)
-            || forced.entities_tick((cx, cz))
+            || self.held.contains(&(cx, cz))
             || (self.arena && cx.abs() <= super::dragon_fight::ARENA_RADIUS - 2 && cz.abs() <= super::dragon_fight::ARENA_RADIUS - 2))
             && region.loaded(cx << 4, cz << 4)
             // What is next to it may be asked for any moment: nothing comes to the end of the land.
@@ -1414,6 +1422,7 @@ impl Sim {
             world: (!self.land.all_wait()).then(|| self.world.clone()),
             dist: self.s.simulation_distance,
             near: self.kept_going(),
+            held: self.forced.whose_entities_tick().collect(),
             arena: self.arena_active(),
         };
         Awake { rules, known: Default::default() }
