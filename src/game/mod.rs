@@ -69,7 +69,7 @@ pub mod rules;
 pub mod scene;
 pub mod sequences;
 pub(crate) mod player;
-mod sim;
+pub(crate) mod sim;
 pub mod command_out;
 pub mod time;
 pub mod trade;
@@ -80,7 +80,7 @@ pub mod stats;
 pub mod trial;
 pub mod vibration;
 pub mod post;
-mod wire;
+pub(crate) mod wire;
 pub use wire::sound_id;
 
 pub use item::ItemStack;

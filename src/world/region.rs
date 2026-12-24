@@ -6,7 +6,8 @@
 //! region-file-compression and sync-chunk-writes).
 
 use flate2::read::GzDecoder;
-use flate2::{Compression, Decompress, FlushDecompress, Status, write::ZlibEncoder};
+use crate::net::deflate::with_deflater;
+use flate2::{Decompress, FlushDecompress, Status};
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -316,12 +317,18 @@ impl Raw {
             3 => nbt.to_vec(),
             4 => lz4_stream(nbt),
             _ => {
-                let mut enc = ZlibEncoder::new(Vec::with_capacity(nbt.len() / 3), Compression::new(4));
-                enc.write_all(nbt)?;
-                enc.finish()?
+                let mut out = Vec::new();
+                with_deflater(4, |d| d.zlib(nbt, &mut out));
+                out
             }
         };
         Ok(Self { kind, data, from: 0 })
+    }
+
+    /// How many bytes it takes.
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.data.len() - self.from
     }
 
     /// The NBT bytes.

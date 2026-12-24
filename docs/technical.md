@@ -8,6 +8,7 @@ tested, and how the repository is laid out. What is still missing is on the
 | | Version | Protocol |
 |---|---|---|
 | Java Edition | 26.4.1 | 779 |
+| Older Java versions that can join | 26.1 to 26.4 ([how](older-java.md)) | 775 to 778 |
 | Bedrock Edition | 1.26.71 | 2259 (NetherNet and RakNet) |
 
 ## Performance
@@ -39,6 +40,12 @@ what it sends.
   plus packed indices, so a typical section takes about 2 KB instead of 8 KB, and the Java
   encoding is mostly a copy. Chunks load lazily from the region files and unload once no
   player is near. Terrain that does not exist on disk is one shared, copy-on-write template.
+- **Chunks are saved and read without a detour.** A saved chunk is a tree of thousands of named
+  tags. Flint writes the sections, which are nearly all of it, straight to bytes
+  ([`src/world/written.rs`](../src/world/written.rs)), and leaves out sky light that follows from
+  the section above, as vanilla does: half as many bytes to compress. When it reads one, it goes
+  over each section's blocks once to check and count them. Saving takes about 0.45 ms a chunk
+  and reading 0.2 (`chunk_save_bench`); before, it was 0.8 and 0.35.
 - **Tables that never change are one block of memory.** The names of vanilla's 10,000 data
   files and the game's texts are needed all the time but never change. Instead of a hash map
   with three allocations for each entry, each table is one block with all names and values
@@ -98,6 +105,10 @@ what it sends.
   blocks that can stand anywhere in a stream, and that piece goes into the batch of every player
   watching, also when the players see different mobs around it. With 20 Bedrock players
   among 200 mobs the connections cost about a quarter of what they did before.
+- **Leaving and touching the ground costs a third.** Vanilla sends Java players an absolute position
+  (44 bytes) of whoever does. The game does the same with a relative move (14 bytes), so it gets that,
+  and the last bits of the place (1/8192 block, half a degree) once they have stood still for 1.5
+  seconds. 50 players who run and jump: 17% fewer bytes besides chunks (`Owed` in `game/mob/track.rs`).
 - **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
   blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
   keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first
@@ -183,6 +194,14 @@ what it sends.
 - Java: status ping, online and offline login, the configuration phase with vanilla registries and
   tags, chunk streaming and unloading, movement, other players (tab list, spawning,
   movement, arm swing), chat, commands with tab completion, block breaking and placing.
+- Older Java versions ([how it looks to their players](older-java.md)): the server writes and
+  reads today's packets only, and `src/java/older` turns each one for a client on an older
+  version: numbers of blocks, items, mobs, sounds and particles, what later versions added as its
+  closest relative, and packets whose form changed. Login, encryption, signed chat and live updates
+  work as on the newest version. A connection on the newest version pays one check for a missing
+  translator per packet. Checked by reading a tour of the whole game (67,000 packets) with the
+  decoders of each old game itself, and by the real games playing with mouse and keys
+  (`tools/older`, `tools/java_client`).
 - Bedrock: both transports. NetherNet (WebRTC), the only one Bedrock 1.26.60 and newer use:
   the HTTP join endpoint on the game port, LAN discovery on UDP 7551 with LAN signaling,
   identity assertions in both directions, and NetherNet's message framing. RakNet for
@@ -2674,6 +2693,7 @@ src/
   world/             chunks (packed palettes), region files, light engine, encoders
   net/               byte buffers, deflate splicing, thread-local compression, per-player tuning
   java/              TCP framing, login/config/play state machine
+    older/           what is said to and by clients on older versions, turned from and into today's
   bedrock/           RakNet, NetherNet (WebRTC, signaling, LAN discovery), login/StartGame/play
   data/              generated ids and mappings (from tools/gen_assets.py)
   plugin/            WebAssembly plugin runtime (wasmtime): loading, sandbox, server calls
@@ -2693,6 +2713,8 @@ tools/
   survival_bot.py    two scripted Java players for the survival checks
   *_bot.py, javabot.py  scripted Java players for the container, work block and command checks
   interactbot.py     javabot with block entity NBT, chat and sounds by id, so a bot runs on vanilla too
+  older/             tables of the older Java versions (assets/older.z) and their checks
+  java_client/       the real Java game of any version without a screen, played by a script
   gen_interact.py    regenerates the composter, flower pot and music disc tables (src/data/interact_gen.rs)
   gen_commands.py    regenerates the command tree and translations from the vanilla jar
   parity/            runs the same redstone and entity scenarios on vanilla and Flint and compares them

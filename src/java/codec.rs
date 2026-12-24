@@ -121,11 +121,13 @@ pub struct FrameWriter {
     level: u32,
     body: Vec<u8>,
     tmp: Vec<u8>,
+    /// The client is of an older version: what goes to it (and what comes) is turned.
+    pub older: Option<Box<super::older::Older>>,
 }
 
 impl FrameWriter {
     pub fn new(level: u32) -> Self {
-        Self { out: Vec::with_capacity(4 * 1024), cipher: None, threshold: None, level, body: Vec::with_capacity(256), tmp: Vec::new() }
+        Self { out: Vec::with_capacity(4 * 1024), cipher: None, threshold: None, level, body: Vec::with_capacity(256), tmp: Vec::new(), older: None }
     }
 
     pub fn enable_encryption(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
@@ -185,7 +187,25 @@ impl FrameWriter {
     }
 
     /// Frame a complete packet body (id + payload).
+    #[inline]
     pub fn frame(&mut self, body: &[u8]) {
+        if self.older.is_some() {
+            return self.turned(body);
+        }
+        self.put(body);
+    }
+
+    /// The same for a client of an older version, which may get another packet, or several.
+    #[cold]
+    fn turned(&mut self, body: &[u8]) {
+        let Some(mut o) = self.older.take() else { return };
+        for b in o.outgoing(body) {
+            self.put(&b);
+        }
+        self.older = Some(o);
+    }
+
+    fn put(&mut self, body: &[u8]) {
         match self.threshold {
             None => {
                 self.out.uvar(body.len() as u32);
@@ -216,6 +236,16 @@ impl FrameWriter {
     /// Frame a packet whose body is `head ++ tail`, where `tail` is shared and
     /// precompressed. No compression work happens here.
     pub fn frame_spliced(&mut self, head: &[u8], tail_raw: &[u8], tail: &SplicedTail) {
+        if self.older.is_some() {
+            let mut body = head.to_vec();
+            if tail_raw.len() == tail.len {
+                body.extend_from_slice(tail_raw);
+            } else if !tail.unpack(&mut body) {
+                log::warn!("a shared packet could not be unpacked for a client of an older version");
+                return;
+            }
+            return self.turned(&body);
+        }
         let total = head.len() + tail.len;
         debug_assert!(tail_raw.len() == tail.len || total >= self.threshold.unwrap_or(usize::MAX));
         match self.threshold {
@@ -248,7 +278,7 @@ impl FrameWriter {
         if body == end {
             return;
         }
-        if frame == body || wire.threshold != self.threshold {
+        if frame == body || wire.threshold != self.threshold || self.older.is_some() {
             self.end_shared(wire, run);
             self.frame(&wire.bytes[body as usize..end as usize]);
         } else if run.end == frame as usize {
