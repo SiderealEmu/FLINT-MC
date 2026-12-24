@@ -336,13 +336,13 @@ pub fn entity_type_exists(id: &str) -> bool {
 }
 
 /// A player's name in quotes (Bedrock players' names may have blanks; vanilla, which knows no
-/// such names, reads up to the first blank). Without a closing quote it is none, and nothing is
-/// read.
-fn quoted_name(r: &mut Reader) -> Option<String> {
+/// such names, reads up to the first blank). Without a closing quote, or if it does not fit, it is
+/// none, and nothing is read.
+fn quoted_name(r: &mut Reader, fits: fn(&str) -> bool) -> Option<String> {
     let start = r.pos;
     if r.can_read() && r.peek() == '"' {
         if let Ok(name) = r.read_quoted()
-            && !name.is_empty()
+            && fits(&name)
             && (!r.can_read() || r.peek() == ' ')
         {
             return Some(name);
@@ -415,7 +415,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                     return Err(CmdError::key("argument.player.entities").at(r));
                 }
                 Arg::Profiles(s.into())
-            } else if let Some(name) = quoted_name(r) {
+            } else if let Some(name) = quoted_name(r, |n| !n.is_empty()) {
                 Arg::Profiles(Selector::named(name).into())
             } else {
                 let start = r.pos;
@@ -432,7 +432,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                     return Err(CmdError::key("argument.entity.toomany").at(r));
                 }
                 Arg::ScoreHolder(ScoreHolder::Selector(s.into()))
-            } else if let Some(name) = quoted_name(r).filter(|n| n.contains(' ')) {
+            } else if let Some(name) = quoted_name(r, |n| n.contains(' ')) {
                 Arg::ScoreHolder(ScoreHolder::Name(name.into()))
             } else {
                 let start = r.pos;
@@ -1524,6 +1524,11 @@ mod tests {
         assert_eq!(p(Parser::Time(Some(0)), "2.5s").unwrap(), Arg::Time(50));
         let Arg::Path(path) = p(Parser::NbtPath, "Inventory[0].components.\"minecraft:damage\"").unwrap() else { panic!() };
         assert_eq!(path.nodes.len(), 4);
+        // Quotes are a part of a score holder's name, but for names with blanks.
+        let holder = |s| p(Parser::ScoreHolder { multiple: true }, s).unwrap();
+        for (given, name) in [("\"q\" 5", "\"q\""), ("\"\"", "\"\""), ("\"q", "\"q"), ("\"a b\" 5", "a b")] {
+            assert_eq!(holder(given), Arg::ScoreHolder(ScoreHolder::Name(name.into())));
+        }
         assert_eq!(p(Parser::ItemSlot, "armor.head").unwrap(), Arg::Slots(vec![103]));
         assert_eq!(p(Parser::IntRange, "1..").unwrap(), Arg::IntRange((Some(1), None)));
         assert!(matches!(p(Parser::Component, "{text:\"hi\",color:red}").unwrap(), Arg::Text(_)));
