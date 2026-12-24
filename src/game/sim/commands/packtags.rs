@@ -373,7 +373,7 @@ fn net_known(reg: &str) -> bool {
 fn net_tags(reg: &str, names: impl IntoIterator<Item = String>) -> Vec<(String, Vec<u32>)> {
     let names: Vec<String> = names.into_iter().collect();
     let ids = crate::game::crew::map(&names, 8, |name| {
-        let members = crate::game::predicate::tag_members(reg, name)?;
+        let members = crate::game::predicate::read_tag(reg, name)?;
         let mut ids: Vec<u32> = members.iter().filter_map(|m| net_id(reg, m)).collect();
         ids.sort_unstable();
         ids.dedup();

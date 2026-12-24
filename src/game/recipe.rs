@@ -331,6 +331,8 @@ pub struct Recipes {
     pub order: Vec<u16>,
     /// Plugins' recipes by the items that teach them to who holds one.
     teaches: Teaches,
+    /// What `install_known` was told of the files, and what is in the tags the recipes name.
+    made_of: (u64, Vec<(String, u64)>),
 }
 
 /// Which items teach which of plugins' recipes: any the recipe takes, or, when some of
@@ -710,10 +712,36 @@ fn remainders(root: &Compound) -> HashMap<u16, ItemStack> {
 /// the book follow vanilla's order (by path, then namespace).
 /// `None` goes back to vanilla's own set.
 pub fn install(pack: Option<BTreeMap<String, Compound>>) {
-    let Some(pack) = pack else {
-        set_current(std::ptr::null_mut());
+    set_current(pack.map_or(std::ptr::null_mut(), |pack| Box::into_raw(Box::new(made_of(pack)))));
+}
+
+/// `install`; `files` is another number when anything in the packs' recipe files is, or which of
+/// vanilla's are gone. The set in use stays if it was made of the same.
+pub fn install_known(pack: Option<BTreeMap<String, Compound>>, files: u64) {
+    let now = current();
+    // SAFETY: as in `recipes`.
+    if pack.is_some() && !now.is_null() && unsafe { &(*now).made_of }.0 == files && unsafe { &(*now).made_of }.1.iter().all(|(t, mark)| tags().item_tag_mark(t) == *mark) {
         return;
-    };
+    }
+    let made = pack.map(|pack| {
+        let mut set = made_of(pack);
+        set.made_of.0 = files;
+        Box::into_raw(Box::new(set))
+    });
+    set_current(made.unwrap_or(std::ptr::null_mut()));
+}
+
+/// The item tags a recipe names.
+fn tags_in(t: &Tag, out: &mut std::collections::BTreeSet<String>) {
+    match t {
+        Tag::String(s) if s.starts_with('#') && !out.contains(s) => drop(out.insert(s.clone())),
+        Tag::List(_, l) => l.iter().for_each(|t| tags_in(t, out)),
+        Tag::Compound(c) => c.0.iter().for_each(|(_, t)| tags_in(t, out)),
+        _ => {}
+    }
+}
+
+fn made_of(pack: BTreeMap<String, Compound>) -> Recipes {
     let root = vanilla_root();
     let mut raws: Vec<(String, Compound)> = codec_entries(&root);
     raws.retain(|(k, _)| !crate::data::items::hidden(&format!("recipe/{}", k.strip_prefix("minecraft:").unwrap_or(k))));
@@ -726,6 +754,8 @@ pub fn install(pack: Option<BTreeMap<String, Compound>>) {
         }
     }
     raws.extend(extra);
+    let mut named = Default::default();
+    raws.iter().flat_map(|(_, r)| r.0.iter()).for_each(|(_, t)| tags_in(t, &mut named));
     let mut list = Vec::with_capacity(raws.len());
     let mut kept = Vec::with_capacity(raws.len());
     for (key, r) in raws {
@@ -746,8 +776,9 @@ pub fn install(pack: Option<BTreeMap<String, Compound>>) {
     let mut displays: Vec<Display> = net.displays.into_iter().map(|d| Display { recipe: d.recipe, entry: d.entry.into(), display: d.display.into() }).collect();
     let (mut stonecutter, mut update_recipes) = (net.stonecutter, net.update_recipes.into());
     let teaches = add_plugin_recipes(&mut list, &mut order, &mut displays, &mut stonecutter, &mut update_recipes);
-    let set = Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root), teaches);
-    set_current(Box::into_raw(Box::new(set)));
+    let mut set = Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root), teaches);
+    set.made_of.1 = named.into_iter().map(|t| (tags().item_tag_mark(&t), t)).map(|(mark, t)| (t, mark)).collect();
+    set
 }
 
 impl Recipes {
@@ -814,7 +845,7 @@ impl Recipes {
                 }
             }
         }
-        Recipes { list, by_key, crafting, displays, displays_of, update_recipes, stonecutter, remainders, brewing, brewing_reagents, brewing_inputs, smithing, trimmed, cook, order: order.to_vec(), teaches }
+        Recipes { list, by_key, crafting, displays, displays_of, update_recipes, stonecutter, remainders, brewing, brewing_reagents, brewing_inputs, smithing, trimmed, cook, order: order.to_vec(), teaches, made_of: Default::default() }
     }
 
     pub fn get(&self, i: u16) -> &Recipe {
