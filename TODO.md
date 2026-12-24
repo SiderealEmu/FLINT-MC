@@ -945,9 +945,8 @@ for what Flint already does):
 - [x] Fitting the machine: the first start measures the processor and memory, and chooses the view
   distance and the numbers of threads that flint.toml leaves open
   ([how it works](docs/technical.md#fitting-the-machine))
-- [ ] Resource pack variants per device (a lighter pack for weak devices). Needs Bedrock
-  resource packs first: Java clients, the only ones Flint can offer a pack today, say
-  nothing about their device.
+- [ ] Resource pack variants per device (a lighter pack for weak devices). For Bedrock
+  players only: Java clients say nothing about their device.
 
 ## After vanilla parity
 

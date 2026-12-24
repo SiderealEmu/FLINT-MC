@@ -19,7 +19,7 @@ Flint is a Minecraft server built from scratch in Rust. It is made to use as lit
 memory and bandwidth as possible. Java Edition and Bedrock Edition players join the same
 world directly, with no proxy and no plugins needed.
 
-It runs on Windows, macOS and Linux as a single file (45 to 65 MB). You don't need to install
+It runs on Windows, macOS and Linux as a single file (50 to 70 MB). You don't need to install
 Java.
 
 Supports **Java Edition 26.4.1** and **Bedrock Edition 1.26.71**. Java players on 1.20 to 26.4

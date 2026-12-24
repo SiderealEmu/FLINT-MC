@@ -133,7 +133,7 @@ fn look(folder: &Path, at: &str, found: &mut Found, deep: u32) -> io::Result<()>
         } else if RegionStore::named(name).is_some() {
             found.dirs.insert(at.to_string());
         } else {
-            let passing = [crate::files::PASSING, ".dat_old", ".dat_new", ".dat_tmp", ".json.tmp", ".mca.new", ".json.new", ".linking"];
+            let passing = [crate::files::PASSING, crate::files::BEFORE, ".dat_old", ".dat_new", ".dat_tmp", ".json.tmp", ".mca.new", ".json.new", ".linking"];
             if name != "session.lock" && !passing.iter().any(|p| name.ends_with(p)) {
                 found.files.insert(path);
             }
@@ -328,8 +328,9 @@ pub fn take(place: &Place, world: &Path, ask: Ask, stop: &AtomicBool, moment: Op
             let there = store.lock().frozen_table(r)?;
             let before = base_regions.get(&(name.as_str(), r.0, r.1));
             let print = if fresh.is_empty() { there.as_ref().map_or(0, |t| t.print) } else { 0 };
-            if print == 0 && fresh.is_empty() {
-                // (It came later.)
+            if fresh.is_empty() && there.as_ref().is_none_or(|t| t.written.iter().all(|w| w.is_none())) {
+                // (It came later, or has no chunk: a server that died may leave such a file.)
+                store.lock().frozen_done(r);
                 continue;
             }
             let known = before.map(|b| old.table(b.table)).transpose();
@@ -364,7 +365,13 @@ pub fn take(place: &Place, world: &Path, ask: Ask, stop: &AtomicBool, moment: Op
                     }
                     Ok(())
                 })?;
-                if known == table { (table, before.expect("known from there").table) } else { let at = out.table(&table)?; (table, at) }
+                match before {
+                    Some(b) if known == table => (table, b.table),
+                    _ => {
+                        let at = out.table(&table)?;
+                        (table, at)
+                    }
+                }
             };
             store.lock().frozen_done(r);
             head.chunks += table.len() as u64;
