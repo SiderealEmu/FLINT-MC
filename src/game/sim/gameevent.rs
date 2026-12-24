@@ -558,7 +558,7 @@ impl Sim {
     /// player steering it, or the player who shot it, wherever they are by now.
     pub(super) fn player_behind(&self, id: Option<i32>) -> Option<i32> {
         let id = id?;
-        if self.players.contains_key(&id) {
+        if self.is_online(id) {
             return Some(id);
         }
         if let Some(g) = self.eng.listeners.guest.filter(|g| g.id == id) {

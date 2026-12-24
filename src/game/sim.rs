@@ -3975,6 +3975,11 @@ impl Sim {
         if p.laid_to_rest() {
             return;
         }
+        // (Whoever was taken far away goes on digging where they were: that may be another area's.)
+        let far = |d: &super::player::Dig| !self.world.is_ours(ChunkPos::of_block(d.x, d.z));
+        if self.players.get(&id).is_some_and(|p| p.dig.iter().chain(&p.late_dig).any(far)) {
+            return self.with_whole_level(|s| s.doing(id, |s| s.dig_tick(id)));
+        }
         self.doing(id, |s| s.dig_tick(id));
     }
 
