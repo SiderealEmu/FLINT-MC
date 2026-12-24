@@ -84,11 +84,14 @@ fn like_vanilla() {
                 k => Kind::Saved(["scoreboard", "map", "raids", "random_sequences", "chunks", "world_border", "custom_boss_events", ""].into_iter().find(|n| *n == k || n.is_empty()).unwrap()),
             };
             let mut ours = old.clone();
-            upgrade(as_kind, &mut ours, version);
+            match as_kind {
+                Kind::Structure => folder::structure(&mut ours, version),
+                k => upgrade(k, &mut ours, version),
+            }
             let mut out = Vec::new();
             differ(&Tag::Compound(ours), &Tag::Compound(new), kind, &mut out);
             // (Vanilla leaves some fields of entities that nobody reads any more.)
-            let left = |path: &str| ["ArmorItems", "HandItems", "CatType", "saddle", "body_armor_item", "Type", "Particle", "Trident", "shards"].iter().any(|f| path.ends_with(&format!(").{f}")));
+            let left = |path: &str| ["ArmorItems", "HandItems", "CatType", "saddle", "body_armor_item", "Type", "Particle", "Trident", "Potion", "shards"].iter().any(|f| path.ends_with(&format!(").{f}")));
             for (path, what) in out.into_iter().filter(|(p, w)| !(left(p) && w.starts_with("nothing for"))) {
                 let e = found.entry(path).or_insert_with(|| (0, format!("{what}   <{name} of {version}>")));
                 e.0 += 1;
@@ -242,4 +245,38 @@ fn leaves_worlds_it_cannot_read() {
     folder::upgrade_world(&dir).unwrap();
     assert!(dir.join("region").exists());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Structure templates of data packs go back further than worlds do.
+#[test]
+fn old_structures() {
+    let up = |text: &str| {
+        let mut c = nbt(text);
+        folder::record(Kind::Structure, &mut c);
+        c
+    };
+    let c = up(
+        "{DataVersion:2230,palette:[{Name:'minecraft:grass_path'},{Name:'minecraft:cobblestone_wall',Properties:{east:'true',north:'false'}},\
+         {Name:'minecraft:jigsaw',Properties:{facing:up}},{Name:'minecraft:redstone_wire',Properties:{east:'none',west:'none',north:'none',south:'none'}},\
+         {Name:'minecraft:cauldron',Properties:{level:'2'}}],entities:[{nbt:{id:'minecraft:zombie_pigman',UUIDMost:1L,UUIDLeast:2L}}],\
+         blocks:[{nbt:{id:'minecraft:mob_spawner',SpawnData:{id:'minecraft:armor_stand',Silent:1b},SpawnPotentials:[{Weight:3,Entity:{id:'minecraft:pig'}}]}},\
+         {nbt:{id:'minecraft:sign',Text1:'{\"text\":\"Build by\"}',Text2:'\"\"',Text3:'',Text4:'\"x\"',Color:red}},\
+         {nbt:{id:'minecraft:jigsaw',attachement_type:'a:b',target_pool:'c:d',final_state:'minecraft:grass_path'}}]}",
+    );
+    let palette = format!("{:?}", c.list("palette").unwrap());
+    for there in ["dirt_path", "\"low\"", "up_north", "\"side\"", "water_cauldron"] {
+        assert!(palette.contains(there), "{there} in {palette}");
+    }
+    let data = |i: usize| c.list("blocks").unwrap()[i].as_compound().unwrap().compound("nbt").unwrap();
+    assert_eq!(data(0).compound("SpawnData"), Some(&nbt("{entity:{id:'minecraft:armor_stand',Silent:1b}}")));
+    assert_eq!(data(0).list("SpawnPotentials").unwrap()[0], Tag::Compound(nbt("{data:{entity:{id:'minecraft:pig'}},weight:3}")));
+    let front = data(1).compound("front_text").unwrap();
+    assert_eq!((front.str("color"), front.list("messages").unwrap().len()), (Some("red"), 4));
+    assert_eq!((data(2).str("name"), data(2).str("pool"), data(2).str("final_state")), (Some("a:b"), Some("c:d"), Some("minecraft:dirt_path")));
+    let mob = c.list("entities").unwrap()[0].as_compound().unwrap().compound("nbt").unwrap();
+    assert_eq!((mob.str("id"), mob.get("UUID")), (Some("minecraft:zombified_piglin"), Some(&Tag::IntArray(vec![0, 1, 0, 2]))));
+
+    // No version: as old as can be, so kelp is a plant of its top; ids of today were none then.
+    let c = up("{palette:[{Name:'minecraft:kelp'}],blocks:[{nbt:{id:'minecraft:jigsaw',name:'a:b'}}]}");
+    assert_eq!(c, nbt("{palette:[{id:'minecraft:kelp_plant'}],blocks:[{nbt:{id:'minecraft:jigsaw',name:'a:b'}}]}"));
 }

@@ -204,6 +204,11 @@ pub struct Synced {
     /// Part of a moving structure (Java clients draw it from the display's own data; Bedrock
     /// has no way to turn a block and is told how each stands).
     pub piece: Option<super::decor::moving::Piece>,
+    /// A block display of a plugin's block that Java clients have no state for
+    /// (`java_blocks::is_apart`): to them it is an item display that holds the block's look. It
+    /// stays one for as long as it is there.
+    #[serde(default)]
+    pub apart: bool,
     /// Has a shape of its own, a plugin's: what it is and what it does (Java clients are sent
     /// its bones, and see nothing of the mob itself).
     #[serde(skip)]
@@ -247,6 +252,7 @@ impl Synced {
             tilt: 0,
             recline: [0; 2],
             piece: None,
+            apart: false,
             shape: None,
             grown: 1.0,
         }
@@ -423,6 +429,12 @@ impl Data {
         }
     }
     /// Set `Synced.piece`.
+    /// Set `Synced.apart`: before anybody is shown it.
+    pub fn set_apart(&mut self, apart: bool) {
+        if self.cur.apart != apart {
+            Arc::make_mut(&mut self.cur).apart = apart;
+        }
+    }
     pub fn set_piece(&mut self, piece: super::decor::moving::Piece) {
         if self.cur.piece != Some(piece) {
             Arc::make_mut(&mut self.cur).piece = Some(piece);

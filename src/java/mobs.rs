@@ -4,9 +4,13 @@
 use super::packets::{JavaPut, angle};
 use crate::game::mob::data::{Synced, Value, flag};
 use crate::game::mob::track::{MobSpawn, MobUpdate, pack_degrees};
-use crate::game::mob::types_gen::{meta, ser};
+use crate::game::mob::types_gen::{id as types_id, meta, ser};
 use crate::game::mob::{MobType, attrs, body, own, types};
+use crate::data::blocks::registry;
+use crate::data::java_blocks::is_apart;
+use crate::game::ItemStack;
 use crate::net::buf::Put;
+use crate::plugin::{content, models};
 
 /// Clientbound play packet ids (26.4.1) used only here.
 pub mod id {
@@ -48,7 +52,7 @@ fn has_head(ty: u16) -> bool {
 pub fn add_entity(b: &mut Vec<u8>, s: &MobSpawn) {
     b.var(s.id);
     b.uuid(&s.uuid);
-    b.var(entity_type(stand_in(&s.data).unwrap_or(s.ty)));
+    b.var(entity_type(if s.data.apart { types_id::ITEM_DISPLAY } else { stand_in(&s.data).unwrap_or(s.ty) }));
     b.f64_be(s.pos[0]);
     b.f64_be(s.pos[1]);
     b.f64_be(s.pos[2]);
@@ -68,6 +72,9 @@ pub fn entity_data(b: &mut Vec<u8>, id: i32, data: &Synced, mut mask: u64) -> bo
         return false;
     }
     b.var(id);
+    if data.apart {
+        look_apart(b, data, &mut mask);
+    }
     let mut m = mask;
     while m != 0 {
         let i = m.trailing_zeros() as u8;
@@ -87,6 +94,44 @@ pub fn entity_data(b: &mut Vec<u8>, id: i32, data: &Synced, mut mask: u64) -> bo
     }
     b.u8(0xff);
     true
+}
+
+/// The values of a block display that Java clients know as an item display (`Synced.apart`): what it
+/// holds, and how that is to be moved and turned to be where the block would be. Those written
+/// here go from `mask`.
+fn look_apart(b: &mut Vec<u8>, data: &Synced, mask: &mut u64) {
+    const TURNED: u64 = 1 << meta::DISPLAY_TRANSLATION | 1 << meta::DISPLAY_LEFT_ROTATION | 1 << meta::DISPLAY_SCALE | 1 << meta::DISPLAY_RIGHT_ROTATION;
+    const STATE: u64 = 1 << meta::BLOCK_DISPLAY_BLOCK_STATE;
+    if *mask & (TURNED | STATE) == 0 {
+        return;
+    }
+    let Value::State(state) = data.get(meta::BLOCK_DISPLAY_BLOCK_STATE) else { return };
+    // (Of a block it was not made with, the item.)
+    let look = content::get().filter(|_| is_apart(*state)).and_then(|c| c.look_apart(*state));
+    let (stack, (x, y)) = look.unwrap_or_else(|| {
+        let item = crate::data::items::item_id(registry().block_of(*state).name);
+        (item.map_or(ItemStack::EMPTY, |id| ItemStack::new(id, 1)), (0, 0))
+    });
+    if *mask & STATE != 0 {
+        b.u8(meta::ITEM_DISPLAY_ITEM_STACK);
+        b.var(ser::ITEM_STACK as i32);
+        stack.write_java_plain(b);
+        *mask &= !STATE;
+    }
+    if let (Value::Vec3(at), Value::Quat(left), Value::Vec3(scale), Value::Quat(right)) =
+        (data.get(meta::DISPLAY_TRANSLATION), data.get(meta::DISPLAY_LEFT_ROTATION), data.get(meta::DISPLAY_SCALE), data.get(meta::DISPLAY_RIGHT_ROTATION))
+    {
+        // A block display draws from the block's corner, an item display round its middle.
+        let turned = models::qmul(*right, models::left_rotation([x as f32, y as f32], 1, 0.0));
+        let middle = models::moved([0.5; 3], *left, *scale, *right);
+        b.u8(meta::DISPLAY_TRANSLATION);
+        b.var(ser::VECTOR3 as i32);
+        (0..3).for_each(|i| b.f32_be(at[i] + middle[i]));
+        b.u8(meta::DISPLAY_RIGHT_ROTATION);
+        b.var(ser::QUATERNION as i32);
+        models::qmul(turned, models::RIGHT_ROTATION).iter().for_each(|v| b.f32_be(*v));
+        *mask &= !(1 << meta::DISPLAY_TRANSLATION | 1 << meta::DISPLAY_RIGHT_ROTATION);
+    }
 }
 
 fn write_value(b: &mut Vec<u8>, s: u8, v: &Value) {

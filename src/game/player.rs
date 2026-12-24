@@ -1160,7 +1160,7 @@ impl Player {
             }
             _ => None,
         };
-        self.effects = c.list("active_effects").map_or_else(Vec::new, |l| l.iter().filter_map(|t| super::effect::Effect::read(t.as_compound()?)).collect());
+        self.effects = super::effect::Effect::read_all(&c);
         self.effects_dirty = true;
         super::attribute::take_effect_modifiers(&mut c);
         self.health = c.float("Health").unwrap_or(20.0).clamp(0.0, 1024.0) as f32;
