@@ -768,7 +768,7 @@ impl Sim {
         match look.land.get() {
             Some((last, there)) if last == c => there,
             _ => {
-                let there = self.chunk_held(ChunkPos { x: c.0, z: c.1 });
+                let there = self.chunk_shown(ChunkPos { x: c.0, z: c.1 });
                 look.land.set(Some((c, there)));
                 there
             }
