@@ -57,7 +57,11 @@ impl Sim {
         if self.is_player(id) {
             self.edit_player_attr(id, at, |b, _| *b = base);
         } else {
-            self.edit_mob_attr(id, at, |m, _| m.set_base(at, base));
+            self.edit_mob_attr(id, |m, _| m.set_base(at, base));
+            // A plugin that asks for less health sees it at once.
+            if let Some(m) = self.mob_mut(id).filter(|m| m.health > m.max_health()) {
+                m.set_health(m.max_health());
+            }
         }
         Ok(())
     }
@@ -73,14 +77,11 @@ impl Sim {
         p.refresh_attrs();
     }
 
-    fn edit_mob_attr(&mut self, id: i32, a: u8, f: impl FnOnce(&mut crate::game::mob::attrs::Attrs, &'static MobType)) {
+    fn edit_mob_attr(&mut self, id: i32, f: impl FnOnce(&mut crate::game::mob::attrs::Attrs, &'static MobType)) {
         let Some(m) = self.mob_mut(id) else { return };
         let t = m.t;
+        // (A lower maximum takes health away at the end of its tick: `refreshDirtyAttributes`.)
         f(&mut m.attrs, t);
-        if a == crate::game::mob::types_gen::attr::MAX_HEALTH && m.health > m.max_health() {
-            let h = m.max_health();
-            m.set_health(h);
-        }
     }
 
     pub(super) fn cmd_attribute(&mut self, a: &Args, src: &Source) -> CResult<i32> {
@@ -123,7 +124,7 @@ impl Sim {
                 if player {
                     self.edit_player_attr(target, at, |b, _| *b = v);
                 } else {
-                    self.edit_mob_attr(target, at, |m, _| m.set_base(at, v));
+                    self.edit_mob_attr(target, |m, _| m.set_base(at, v));
                 }
                 ok!(self, src, Text::tr("commands.attribute.base_value.set.success", vec![desc, who, jd(v)]), false);
                 Ok(1)
@@ -139,7 +140,7 @@ impl Sim {
                 } else {
                     let d = self.mob(target).map(|m| m.usual_attr(at).unwrap_or(INFO[at as usize].1)).unwrap_or(0.0);
                     if view.base != d {
-                        self.edit_mob_attr(target, at, |m, _| m.set_base(at, d));
+                        self.edit_mob_attr(target, |m, _| m.set_base(at, d));
                     }
                     d
                 };
@@ -156,7 +157,7 @@ impl Sim {
                 if player {
                     self.edit_player_attr(target, at, |_, mods| mods.push(Modifier { id: mid, amount, op }));
                 } else {
-                    self.edit_mob_attr(target, at, |m, _| m.set_modifier(at, mid, amount, op));
+                    self.edit_mob_attr(target, |m, _| m.set_modifier(at, mid, amount, op));
                 }
                 ok!(self, src, Text::tr("commands.attribute.modifier.add.success", vec![t(&modifier_id), desc, who]), false);
                 Ok(1)
@@ -178,9 +179,9 @@ impl Sim {
                     let has = view.mods.iter().any(|m| m.id == modifier_id);
                     if has {
                         let mid = modifier_id.clone();
-                        self.edit_mob_attr(target, at, |m, _| m.remove_modifier(at, &mid));
+                        self.edit_mob_attr(target, |m, _| m.remove_modifier(at, &mid));
                     } else {
-                        self.edit_mob_attr(target, at, |m, _| m.touch(at));
+                        self.edit_mob_attr(target, |m, _| m.touch(at));
                     }
                     has
                 };

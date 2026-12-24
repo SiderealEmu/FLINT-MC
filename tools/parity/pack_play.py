@@ -391,6 +391,7 @@ def main():
     p.add_argument("-a", action="store_true", help="only functions")
     p.add_argument("-v", action="store_true")
     a = p.parse_args()
+    sys.stdout.reconfigure(line_buffering=True)
     tf.Bot.names = {v["protocol_id"]: k.removeprefix("minecraft:") for k, v in json.load(open(f"{a.reports}/packets.json"))["play"]["clientbound"].items()}
     for reg, v in json.load(open(f"{a.reports}/registries.json")).items():
         tf.Bot.kinds[reg.removeprefix("minecraft:")] = {e["protocol_id"]: n for n, e in v["entries"].items()}

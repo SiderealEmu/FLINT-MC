@@ -2808,7 +2808,7 @@ impl Sim {
             pj::shoot(&mut m, d, power, uncertainty);
             Some(m)
         } else {
-            let mut m = pj::new(t, at);
+            let mut m = if t == ty::WIND_CHARGE { pj::thrown_wind(t, at) } else { pj::new(t, at) };
             if t != ty::WIND_CHARGE {
                 pj::set_item(&mut m, stack.with_count(1));
             }

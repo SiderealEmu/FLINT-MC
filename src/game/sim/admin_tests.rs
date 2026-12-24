@@ -334,6 +334,47 @@ fn the_dead_take_effects() {
     assert_eq!(has(&s), []);
 }
 
+/// `execute unless score`: nobody to compare with is a mistake, also when the first has no score.
+#[test]
+fn a_score_is_compared_with_somebody() {
+    let mut s = sim("compared-with-nobody");
+    run(&mut s, "scoreboard objectives add a dummy");
+    run(&mut s, "scoreboard players set c a 5");
+    assert_eq!(run(&mut s, "execute unless score b a = c a"), "Test passed");
+    assert_eq!(run(&mut s, "execute unless score b a = @e[tag=nobody,limit=1] a"), "No entity was found");
+    run(&mut s, "summon marker 0 -60 0");
+    assert_eq!(run(&mut s, "execute as @e[type=marker] unless score @s a = @e[tag=nobody,limit=1] a"), "");
+}
+
+/// Something summoned without data is read from data that says nothing.
+#[test]
+fn a_cloud_without_data_has_a_colour() {
+    use crate::game::mob::{data::{Particle, Value}, types_gen::meta};
+    let mut s = sim("plain-cloud");
+    run(&mut s, "summon area_effect_cloud 0 -60 0");
+    let m = s.mobs.list.values().next().unwrap();
+    assert_eq!(m.data.get(meta::AREA_EFFECT_CLOUD_PARTICLE), &Value::Particle(Particle { ty: 28, color: 0xff385dc6u32 as i32 }));
+}
+
+/// Health above a lower maximum goes at the end of the tick, not with the command.
+#[test]
+fn a_lower_maximum_takes_health_in_the_tick() {
+    let mut s = sim("lower-maximum");
+    let (_p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let cow = s.summon("cow", [0.5, -60.0, 4.5]).unwrap();
+    run(&mut s, "attribute @n[type=cow] max_health base set 4");
+    assert_eq!(s.mobs.list[&cow].health, 10.0);
+    run(&mut s, "attribute @n[type=cow] max_health base set 10");
+    s.run_tick();
+    assert_eq!(s.mobs.list[&cow].health, 10.0);
+    run(&mut s, "attribute @n[type=cow] max_health base set 4");
+    s.run_tick();
+    assert_eq!(s.mobs.list[&cow].health, 4.0);
+    assert!(run(&mut s, "data get entity @n[type=cow] attributes").contains("movement_speed"));
+    s.summon("pig", [0.5, -60.0, 8.5]).unwrap();
+    assert!(!run(&mut s, "data get entity @n[type=pig] attributes").contains("movement_speed"), "nobody looked at its speed yet");
+}
+
 /// Clients hear of a block's data once a tick, after the blocks, and not of a block that is gone.
 #[test]
 fn stored_data_is_told_once_a_tick() {

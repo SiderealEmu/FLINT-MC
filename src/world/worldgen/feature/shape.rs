@@ -75,13 +75,12 @@ pub fn update_shape(l: &mut Region, s: u16, p: P, d: Dir, ns: u16) -> u16 {
             if class(s) == "SmallDripleafBlock" {
                 water_tick(l, p, s);
             }
+            // Its other half is gone, or (from whichever side it is asked) it cannot stay. A
+            // young pitcher crop has no other half.
             let lower = prop_value(s, "half") == Some("lower");
-            let vertical = d.axis() == 1;
-            if !vertical || lower != (d == Dir::Up) || (block_of(ns) == b && prop_value(ns, "half") != prop_value(s, "half")) {
-                if lower && d == Dir::Down && !can_survive(l, p, s) { air } else { s }
-            } else {
-                air
-            }
+            let alone = d == if lower { Dir::Up } else { Dir::Down } && !(block_of(ns) == b && prop_value(ns, "half") != prop_value(s, "half"));
+            let whole = class(s) == "PitcherCropBlock" && prop_int(s, "age").is_some_and(|a| a < 3);
+            if alone && !whole || !can_survive(l, p, s) { air } else { s }
         }
         "VineBlock" => {
             if d == Dir::Down {

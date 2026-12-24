@@ -173,6 +173,11 @@ const SCALE: C = Then(&Float, |t| match t {
 /// `ParticleTypes.CODEC`.
 const PARTICLE: C = By("type", &Named("particle_type"), particle_fields);
 
+/// A particle as entities save it, written the way vanilla writes it back.
+pub fn particle(t: &Tag) -> Read {
+    read(&PARTICLE, t)
+}
+
 /// A particle's options, read as `/particle` does (`ParticleArgument.readParticle`).
 pub fn particle_options(kind: &str, given: &Compound) -> Read<Compound> {
     read_fields(particle_fields(kind), given)

@@ -21,7 +21,7 @@ pub struct Cloud {
     /// The `potion_contents` component as the item carries it (None for `PotionContents.EMPTY`).
     pub potion: Option<Tag>,
     pub duration_scale: f32,
-    /// `custom_particle` as saved, kept only when Flint can send it.
+    /// `custom_particle` as saved.
     pub custom_particle: Option<Tag>,
     /// Entities already hit, with the tick count when they may be hit again.
     pub victims: Vec<(i32, i32)>,
@@ -101,14 +101,13 @@ fn update_particle(m: &mut Mob) {
     let Some(c) = cloud(m) else { return };
     let p = c.custom_particle.as_ref().and_then(sendable_particle).unwrap_or_else(|| {
         let color = super::projectile::potion_color(c.potion.as_ref()).unwrap_or(EMPTY_COLOR);
-        Particle { ty: ENTITY_EFFECT, color: color | 0xff00_0000u32 as i32 }
+        Value::Particle(Particle { ty: ENTITY_EFFECT, color: color | 0xff00_0000u32 as i32 })
     });
-    m.data.set(meta::AREA_EFFECT_CLOUD_PARTICLE, Value::Particle(p));
+    m.data.set(meta::AREA_EFFECT_CLOUD_PARTICLE, p);
 }
 
-/// A saved particle (`{type: "minecraft:...", ...options}`) as entity data can carry it:
-/// `entity_effect` with its colour or a type without options.
-fn sendable_particle(t: &Tag) -> Option<Particle> {
+/// A saved particle (`{type: "minecraft:...", ...options}`) as entity data carries it.
+fn sendable_particle(t: &Tag) -> Option<Value> {
     let c = t.as_compound()?;
     let ty = crate::game::particle::by_name(c.str("type")?)?;
     let parsed = crate::game::particle::parse(ty, Some(c)).ok()?;
@@ -116,9 +115,9 @@ fn sendable_particle(t: &Tag) -> Option<Particle> {
     crate::net::buf::Put::var(&mut head, ty as i32);
     if (ty as i32 == ENTITY_EFFECT || crate::game::effect::particle_has_power(ty)) && parsed.java.len() == head.len() + 4 {
         let b = &parsed.java[head.len()..];
-        return Some(Particle { ty: ty as i32, color: i32::from_be_bytes([b[0], b[1], b[2], b[3]]) });
+        return Some(Value::Particle(Particle { ty: ty as i32, color: i32::from_be_bytes([b[0], b[1], b[2], b[3]]) }));
     }
-    (parsed.java.len() == head.len()).then_some(Particle { ty: ty as i32, color: 0 })
+    Some(if parsed.java.len() == head.len() { Value::Particle(Particle { ty: ty as i32, color: 0 }) } else { Value::AnyParticle(std::sync::Arc::new(parsed)) })
 }
 
 /// The cloud a lingering potion leaves (`ThrownLingeringPotion.onHitAsPotion`): radius 3
@@ -259,7 +258,7 @@ impl Behavior for CloudBehavior {
         k.radius_per_tick = f("RadiusPerTick", 0.0);
         k.owner = owner;
         k.owner_id = 0;
-        k.custom_particle = c.get("custom_particle").filter(|t| sendable_particle(t).is_some()).cloned();
+        k.custom_particle = c.get("custom_particle").and_then(|t| crate::game::env_format::particle(t).val).filter(|t| sendable_particle(t).is_some());
         let potion = c.get("potion_contents").cloned();
         set_potion(m, potion, f("potion_duration_scale", 1.0));
     }
@@ -281,6 +280,25 @@ mod tests {
         assert_eq!(m.width(), 6.0);
         // Poison's colour, opaque.
         assert_eq!(m.data.get(meta::AREA_EFFECT_CLOUD_PARTICLE), &Value::Particle(Particle { ty: ENTITY_EFFECT, color: 0xff87a363u32 as i32 }));
+    }
+
+    #[test]
+    fn clouds_of_any_particle() {
+        let load = |typed: &str| {
+            let mut m = Mob::new(id::AREA_EFFECT_CLOUD, 0, [0.0; 3], SpawnReason::Triggered);
+            CLOUD.load(&mut m, &crate::command::snbt::parse_str(typed).unwrap().as_compound().unwrap());
+            let mut c = Compound::new();
+            CLOUD.save(&m, &mut c);
+            (m.data.get(meta::AREA_EFFECT_CLOUD_PARTICLE).clone(), c.get("custom_particle").map(crate::command::snbt::to_snbt))
+        };
+        let (Value::AnyParticle(p), saved) = load(r#"{custom_particle:{type:"block",block_state:"air"}}"#) else { panic!() };
+        assert_eq!(p.java, [1, 0]);
+        assert!(p.shows_nothing());
+        assert_eq!(saved.as_deref(), Some(r#"{block_state:"minecraft:air",type:"minecraft:block"}"#));
+        let (Value::AnyParticle(p), _) = load(r#"{custom_particle:{type:"block",block_state:"stone"}}"#) else { panic!() };
+        assert!(!p.shows_nothing());
+        assert!(matches!(load(r#"{custom_particle:{type:"flame"}}"#).0, Value::Particle(Particle { color: 0, .. })));
+        assert!(matches!(load(r#"{custom_particle:{type:"nothing"}}"#), (Value::Particle(Particle { ty: ENTITY_EFFECT, .. }), None)));
     }
 
     #[test]

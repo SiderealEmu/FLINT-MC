@@ -15,6 +15,13 @@ pub struct Particle {
     pub always: bool,
 }
 
+impl Particle {
+    /// Crumbs of air, which clients draw as nothing (`TerrainParticle.createTerrainParticle`).
+    pub fn shows_nothing(&self) -> bool {
+        matches!(name(self.ty), "block" | "dust_pillar" | "block_crumble") && self.java.last() == Some(&0) && self.java.len() == 1 + varint_len(&self.java)
+    }
+}
+
 pub fn by_name(name: &str) -> Option<u16> {
     let n = name.strip_prefix("minecraft:")?;
     NAMES.iter().position(|&x| x == n).map(|i| i as u16)

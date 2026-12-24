@@ -36,6 +36,8 @@ pub enum Value {
     /// BLOCK_STATE and OPTIONAL_BLOCK_STATE (0, air, is "none").
     State(u16),
     Particle(Particle),
+    /// PARTICLE with other options than a colour or a power (a block's crumbs, dust, an item).
+    AnyParticle(Arc<crate::game::particle::Particle>),
     Particles(Arc<[Particle]>),
     Villager {
         ty: i32,

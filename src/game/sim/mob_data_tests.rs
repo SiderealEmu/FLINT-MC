@@ -22,8 +22,11 @@ fn mobs_save_what_vanilla_saves() {
             .collect::<Vec<_>>()
     };
     let g = t.summon_nbt("ravager", [0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    assert_eq!(speed(&t, g), [], "nobody looked at it before its first tick");
+    t.mobs.list.get_mut(&g).unwrap().age = 1;
     assert_eq!(speed(&t, g), [("movement_speed".to_string(), 0.3)], "the speed, as the double it is, and no other default");
     let z = t.summon_nbt("husk", [0.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    t.mobs.list.get_mut(&z).unwrap().age = 1;
     assert_eq!(speed(&t, z), [("movement_speed".to_string(), 0.23_f32 as f64)]);
     // Every living thing has a brain, only those that can be babies an age.
     let c = t.mob_nbt(z).unwrap();

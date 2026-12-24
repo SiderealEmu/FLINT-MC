@@ -1698,7 +1698,9 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     // turned off (Java's Float.MIN_VALUE), so the radius and colour come from the Java data.
     let (mut width, mut height) = unscaled_box(d);
     if d.ty == ty::AREA_EFFECT_CLOUD {
-        let r = d.get(m::AREA_EFFECT_CLOUD_RADIUS).as_float().clamp(0.5, 32.0);
+        // Crumbs of air: a cloud nobody sees, which data packs use as a mark.
+        let unseen = matches!(d.get(m::AREA_EFFECT_CLOUD_PARTICLE), Value::AnyParticle(p) if p.shows_nothing());
+        let r = if unseen { 0.0 } else { d.get(m::AREA_EFFECT_CLOUD_RADIUS).as_float().clamp(0.5, 32.0) };
         width = 2.0 * r;
         out.put(key::CLOUD_DURATION, META_T_I32, |b| b.zz32(i32::MAX));
         out.put(key::CLOUD_RADIUS, META_T_F32, |b| b.f32_le(r));
@@ -1712,6 +1714,11 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
                 let c = p.color;
                 out.put(key::EFFECT_COLOR, META_T_I32, |b| b.zz32(c));
             }
+        }
+        if let Value::AnyParticle(p) = d.get(m::AREA_EFFECT_CLOUD_PARTICLE)
+            && let Some(bp) = cloud_particle(p.ty as i32)
+        {
+            out.put(key::CLOUD_PARTICLE, META_T_I32, |b| b.zz32(bp));
         }
     }
     if let Some(c) = custom_display {
