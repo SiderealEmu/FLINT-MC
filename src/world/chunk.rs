@@ -892,7 +892,7 @@ impl Chunk {
     /// A saved chunk of dimension `dim` (sections outside its range are ignored).
     pub fn from_nbt_in(c: &Compound, dim: super::dim::Dim) -> Result<Self, &'static str> {
         let mut ch = Self::read_nbt(c, dim)?;
-        ch.extra = Compound(c.0.iter().filter(|(k, _)| is_extra(k)).cloned().collect());
+        ch.extra = Compound::of(c.0.iter().filter(|(k, _)| is_extra(k)).cloned().collect());
         Ok(ch)
     }
 

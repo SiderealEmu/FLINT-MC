@@ -595,7 +595,7 @@ pub(crate) fn smallest(t: &Tag) -> Tag {
         Tag::Double(d) if d.fract() == 0.0 && (-(2f64.powi(63))..2f64.powi(63)).contains(d) => whole(*d as i64),
         Tag::Double(d) if *d as f32 as f64 == *d => Tag::Float(*d as f32),
         Tag::List(_, l) => super::codec::list_of(l.iter().map(smallest).collect()),
-        Tag::Compound(c) => Tag::Compound(Compound(c.0.iter().map(|(k, v)| (k.clone(), smallest(v))).collect())),
+        Tag::Compound(c) => Tag::Compound(Compound::of(c.0.iter().map(|(k, v)| (k.clone(), smallest(v))).collect())),
         t => t.clone(),
     }
 }

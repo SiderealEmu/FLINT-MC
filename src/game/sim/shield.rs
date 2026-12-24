@@ -26,12 +26,14 @@ pub(super) struct DamageFrom {
     pub breach: u8,
     /// Which way the hit throws, when not away from `pos`: a projectile's motion.
     pub along: Option<[f64; 2]>,
+    /// The middle of a blast: shields turn towards it, but nobody is told of it.
+    pub blast: bool,
 }
 
 impl DamageFrom {
     /// From a place, by whatever living thing is there.
     pub fn at(pos: [f64; 3], direct_living: Option<i32>) -> DamageFrom {
-        DamageFrom { pos, direct_living, shot: None, piercing: false, breach: 0, along: None }
+        DamageFrom { pos, direct_living, shot: None, piercing: false, breach: 0, along: None, blast: false }
     }
 }
 
@@ -50,7 +52,7 @@ pub(super) fn cause(kind: DamageKind, attacker: Option<i32>, direct: Option<i32>
 pub(super) fn told(id: i32, kind: DamageKind, attacker: Option<i32>, from: Option<DamageFrom>, pos: Pos) -> Event {
     let direct = from.and_then(|f| f.shot.or(f.direct_living)).or(attacker);
     let attacker = cause(kind, attacker, direct);
-    let from = from.filter(|_| direct.is_none() && kind != DamageKind::Explosion).map(|f| f.pos);
+    let from = from.filter(|f| direct.is_none() && !f.blast).map(|f| f.pos);
     Event::Hurt { id, kind, attacker, direct, from, pos }
 }
 

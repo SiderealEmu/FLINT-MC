@@ -76,6 +76,19 @@ pub struct BlockPredicate {
     pub tag: bool,
     pub props: Vec<(String, String)>,
     pub nbt: Option<Compound>,
+    /// Of a block, not a tag (whose blocks change with the packs): its first state, and a bit
+    /// for each of its states, set if it has the properties.
+    pub fits: Option<(u16, Box<[u64]>)>,
+}
+
+impl BlockPredicate {
+    /// Whether a state is of this block with these properties; `None` for a tag.
+    #[inline]
+    pub fn fits(&self, state: u16) -> Option<bool> {
+        let (first, bits) = self.fits.as_ref()?;
+        let n = state.wrapping_sub(*first) as usize;
+        Some(bits.get(n >> 6).is_some_and(|w| w >> (n & 63) & 1 != 0))
+    }
 }
 
 /// `item_stack`: an item with its component patch.
@@ -1098,7 +1111,14 @@ fn block_predicate(r: &mut Reader) -> CResult<BlockPredicate> {
     }
     let props = if r.can_read() && r.peek() == '[' { props(r, def, &id)? } else { Vec::new() };
     let nbt = if r.can_read() && r.peek() == '{' { Some(snbt::parse_compound(r)?) } else { None };
-    Ok(BlockPredicate { id: name, tag, props, nbt })
+    let fits = def.map(|d| {
+        let mut bits = vec![0; (d.state_count() as usize).div_ceil(64)].into_boxed_slice();
+        for n in (0..d.state_count()).filter(|n| props.iter().all(|(k, v)| reg.prop(d.base + n, k) == Some(v.as_str()))) {
+            bits[n as usize >> 6] |= 1u64 << (n & 63);
+        }
+        (d.base, bits)
+    });
+    Ok(BlockPredicate { id: name, tag, props, nbt, fits })
 }
 
 /// The name of a component an item can be given (`ItemParser.readComponentType`).

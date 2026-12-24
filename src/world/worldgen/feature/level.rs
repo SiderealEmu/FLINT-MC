@@ -1416,7 +1416,7 @@ mod tests {
         w.schedule_block_tick(far, default_state("chest"), 1);
         w.schedule_fluid_tick(far, default_state("water"), 1);
         w.set_block_entity(far, Compound::default());
-        w.add_entity(Compound(vec![("Pos".into(), Tag::List(6, [32.5, 10.0, 5.5].map(Tag::Double).to_vec()))]));
+        w.add_entity(Compound::of(vec![("Pos".into(), Tag::List(6, [32.5, 10.0, 5.5].map(Tag::Double).to_vec()))]));
         assert!(!w.has_block_tick(far, block_of(default_state("chest"))) && !w.has_block_entity_at(far));
     }
 
@@ -1428,7 +1428,7 @@ mod tests {
         let p = P::new(3, 10, 5);
         let chest = |wet: &str| with_prop(default_state("chest"), "waterlogged", wet);
         w.set2(p, chest("false"));
-        w.set_block_entity(p, Compound(vec![("id".into(), Tag::String("minecraft:chest".into())), ("LootTable".into(), Tag::String("minecraft:chests/ruined_portal".into()))]));
+        w.set_block_entity(p, Compound::of(vec![("id".into(), Tag::String("minecraft:chest".into())), ("LootTable".into(), Tag::String("minecraft:chests/ruined_portal".into()))]));
         let i = w.chunks[4].idx(3, 10, 5) as u32;
         let loot = |w: &Region| w.chunks[4].extra.block_entities.get(&i).cloned().map(|e| e.is_some_and(|e| e.str("LootTable").is_some()));
         w.set2(p, chest("true"));

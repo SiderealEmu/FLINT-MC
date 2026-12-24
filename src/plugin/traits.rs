@@ -97,7 +97,7 @@ impl Traits {
     /// The components that tell a Java client. (Its rarity goes with every item: see
     /// `java_rarity`.)
     pub fn java(&self, info: &ItemInfo) -> Vec<(&'static str, Tag)> {
-        let object = |fields: Vec<(&str, Tag)>| Tag::Compound(Compound(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect()));
+        let object = |fields: Vec<(&str, Tag)>| Tag::Compound(Compound::of(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect()));
         let mut out = Vec::new();
         if !self.lines.is_empty() {
             out.push(("lore", Tag::List(10, self.java_lines().collect())));

@@ -222,7 +222,7 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
                 }
                 13 if tick > 80 => {
                     // (Everybody online hears of it.)
-                    let _ = s.summon_nbt("wither", at, &crate::nbt::Compound(vec![("Invul".into(), crate::nbt::Tag::Int(4))]));
+                    let _ = s.summon_nbt("wither", at, &crate::nbt::Compound::of(vec![("Invul".into(), crate::nbt::Tag::Int(4))]));
                 }
                 14 => drop(s.set_block_flags(p, st("sculk_shrieker", &[("can_summon", "true")]), 3)),
                 15 => drop(s.set_block_flags(p, st("sculk_sensor", &[]), 3)),

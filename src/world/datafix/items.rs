@@ -152,7 +152,7 @@ fn take_apart(p: &mut Parts) {
     block_predicates(p, "CanPlaceOn", "can_place_on", hides(16));
     if let Some(m) = p.tag.remove("AttributeModifiers") {
         let all = elements(m).iter().map(|m| modifier(m.as_compound().unwrap_or(&Compound::new()))).collect();
-        let c = Compound(vec![("modifiers".into(), walk::list(all))]);
+        let c = Compound::of(vec![("modifiers".into(), walk::list(all))]);
         p.set("attribute_modifiers", shown(c, hides(2)));
     }
     match p.tag.remove("Trim") {
@@ -196,7 +196,7 @@ fn take_apart(p: &mut Parts) {
             let pages = book_pages(p);
             let title = p.tag.remove("title").and_then(|t| t.as_str().map(str::to_string)).unwrap_or_default();
             let filtered = p.tag.remove("filtered_title").filter(|t| t.as_str().is_some());
-            let mut c = Compound(vec![("title".into(), with_filtered(&title, filtered))]);
+            let mut c = Compound::of(vec![("title".into(), with_filtered(&title, filtered))]);
             for k in ["author", "resolved", "generation"] {
                 p.into(k, &mut c, k);
             }
@@ -287,7 +287,7 @@ fn block_entity(p: &mut Parts, b: &mut Compound, id: &str) {
     let lock = b.remove("Lock");
     p.set_some("lock", lock);
     if let Some(table) = b.remove("LootTable") {
-        let mut c = Compound(vec![("loot_table".into(), table)]);
+        let mut c = Compound::of(vec![("loot_table".into(), table)]);
         let seed = b.remove("LootTableSeed").and_then(|t| t.as_i64()).unwrap_or(0);
         if seed != 0 {
             c.insert("seed", Tag::Long(seed));
@@ -344,7 +344,7 @@ fn enchantments(p: &mut Parts, field: &str, component: &str, hidden: bool) {
     }
     let none = levels.0.is_empty();
     if !none || hidden {
-        p.set(component, shown(Compound(vec![("levels".into(), Tag::Compound(levels))]), hidden));
+        p.set(component, shown(Compound::of(vec![("levels".into(), Tag::Compound(levels))]), hidden));
     }
     if had && none {
         p.set("enchantment_glint_override", Tag::Byte(1));
@@ -361,7 +361,7 @@ fn display(p: &mut Parts, d: &mut Compound, hide_dye: bool) {
     }
     let color = d.remove("color").and_then(|t| t.as_f64()).map(|c| c as i32);
     if color.is_some() || hide_dye {
-        p.set("dyed_color", shown(Compound(vec![("rgb".into(), Tag::Int(color.unwrap_or(10_511_680)))]), hide_dye));
+        p.set("dyed_color", shown(Compound::of(vec![("rgb".into(), Tag::Int(color.unwrap_or(10_511_680)))]), hide_dye));
     }
     if let Some(Tag::String(key)) = d.remove("LocName") {
         p.set("item_name", string(serde_json::json!({ "translate": key }).to_string()));
@@ -375,14 +375,14 @@ fn display(p: &mut Parts, d: &mut Compound, hide_dye: bool) {
 fn block_predicates(p: &mut Parts, field: &str, component: &str, hidden: bool) {
     let Some(old) = p.tag.remove(field) else { return };
     let all = elements(old).into_iter().map(|t| t.as_str().map(block_predicate).unwrap_or(t)).collect();
-    p.set(component, shown(Compound(vec![("predicates".into(), walk::list(all))]), hidden));
+    p.set(component, shown(Compound::of(vec![("predicates".into(), walk::list(all))]), hidden));
 }
 
 /// `stone[a=b]{nbt}`.
 fn block_predicate(s: &str) -> Tag {
     let (props, nbt) = (s.find('['), s.find('{'));
     let end = props.unwrap_or(s.len()).min(nbt.unwrap_or(s.len()));
-    let mut c = Compound(vec![("blocks".into(), string(s[..end].trim()))]);
+    let mut c = Compound::of(vec![("blocks".into(), string(s[..end].trim()))]);
     if let (Some(from), Some(to)) = (props, s.find(']')) {
         let mut state = Compound::new();
         for part in s.get(from + 1..to).unwrap_or("").split(',') {
@@ -399,7 +399,7 @@ fn block_predicate(s: &str) -> Tag {
 }
 
 fn modifier(m: &Compound) -> Tag {
-    let mut c = Compound(vec![("name".into(), string("")), ("amount".into(), Tag::Double(0.0)), ("operation".into(), string("add_value"))]);
+    let mut c = Compound::of(vec![("name".into(), string("")), ("amount".into(), Tag::Double(0.0)), ("operation".into(), string("add_value"))]);
     for (old, new) in [("AttributeName", "type"), ("Slot", "slot"), ("UUID", "uuid"), ("Name", "name"), ("Amount", "amount")] {
         if let Some(v) = m.get(old) {
             c.insert(new, v.clone());
@@ -435,7 +435,7 @@ fn map_mark(m: &Compound) -> Tag {
 }
 
 fn with_filtered(raw: &str, filtered: Option<Tag>) -> Tag {
-    let mut c = Compound(vec![("raw".into(), string(raw))]);
+    let mut c = Compound::of(vec![("raw".into(), string(raw))]);
     if let Some(f) = filtered {
         c.insert("filtered", f);
     }
@@ -507,7 +507,7 @@ pub fn profile(t: Tag) -> Tag {
                 for (key, values) in all.0 {
                     for v in elements(values) {
                         let of = |k| v.as_compound().and_then(|v| v.str(k));
-                        let mut one = Compound(vec![("name".into(), string(&*key)), ("value".into(), string(of("Value").unwrap_or("")))]);
+                        let mut one = Compound::of(vec![("name".into(), string(&*key)), ("value".into(), string(of("Value").unwrap_or("")))]);
                         if let Some(s) = of("Signature") {
                             one.insert("signature", string(s));
                         }

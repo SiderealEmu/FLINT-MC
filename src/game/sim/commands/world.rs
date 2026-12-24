@@ -53,18 +53,12 @@ impl Laying {
 impl Sim {
     /// Whether the block at a position matches a block predicate (block or tag, states, data).
     pub(in crate::game::sim) fn block_matches(&mut self, p: &BlockPredicate, pos: [i32; 3]) -> bool {
-        let r = registry();
         let state = self.bs(pos);
-        let name = r.block_of(state).name;
-        let hit = if p.tag {
-            tags().block(crate::command::reader::short_id(&p.id)).is_some_and(|b| b.contains(r.block_index(state)))
-        } else {
-            crate::command::reader::short_id(&p.id) == name
-        };
+        let hit = p.fits(state).unwrap_or_else(|| {
+            let r = registry();
+            tags().block(&p.id).is_some_and(|b| b.contains(r.block_index(state))) && p.props.iter().all(|(k, v)| r.prop(state, k) == Some(v.as_str()))
+        });
         if !hit {
-            return false;
-        }
-        if !p.props.iter().all(|(k, v)| r.prop(state, k) == Some(v.as_str())) {
             return false;
         }
         if let Some(nbt) = &p.nbt {
