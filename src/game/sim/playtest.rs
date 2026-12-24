@@ -1324,7 +1324,13 @@ mod tests {
     /// Test a plugin as its author does: whether all went well, and what was said.
     fn tested(plugin: &str, tests: &Path) -> Option<(bool, Vec<String>)> {
         let wasm = crate::plugin::runtime_tests::built(plugin)?;
-        if !wasm.exists() && std::env::var_os("FLINT_REQUIRE_PLUGIN_TESTS").is_none() {
+        // CI builds those in JavaScript and Python on fewer systems than those in Rust.
+        let must = match plugin {
+            "fortune" => "FLINT_REQUIRE_JS_PLUGIN",
+            "quiz" => "FLINT_REQUIRE_PYTHON_PLUGIN",
+            _ => "FLINT_REQUIRE_PLUGIN_TESTS",
+        };
+        if !wasm.exists() && std::env::var_os(must).is_none() {
             eprintln!("{plugin} is not built, so it is not tested");
             return None;
         }
