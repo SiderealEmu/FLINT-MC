@@ -213,10 +213,12 @@ def edits(tick):
 
 
 class Scene:
-    def __init__(self, title, build, soon_over=False, probes=(), alive=None, blocks=None, bots=None, every=None, wait=0):
+    def __init__(self, title, build, soon_over=False, probes=(), later=None, alive=None, blocks=None, bots=None, every=None, wait=0):
         self.title, self.build, self.soon_over = title, build, soon_over
-        # `check` asks after every tick whether these blocks are there (`x y z block[state]`).
+        # `check` asks after every tick whether these are so (as `execute if` has it) ...
         self.probes = probes
+        # ... and how many of these are after 30 seconds: (places looked at, what may be so there).
+        self.later = later
         # Entities to count when it has been measured: (selector, how many there should be).
         self.alive = alive
         # A box whose blocks (all but air) are counted in the end.
@@ -225,7 +227,7 @@ class Scene:
 
 def at(dx, dy, dz, block, plot, corner=0):
     x, z = grid(*plot)[corner]
-    return f'{x + dx} {Y + dy} {z + dz} {block}'
+    return f'block {x + dx} {Y + dy} {z + dz} {block}'
 
 SCENES = {
     'calm': Scene('Nothing built, 10 players in the air', lambda: []),
@@ -238,9 +240,10 @@ SCENES = {
     'pistons': Scene('517 pistons moving rows of 10 slime blocks', pistons, probes=[
         at(13, 0, 0, 'slime_block', (17, 4)), at(12, 0, 0, 'slime_block', (17, 4)), at(3, 0, 0, 'moving_piston', (17, 4)), at(2, 0, 0, 'sticky_piston[facing=east,extended=true]', (17, 4))]),
     'bulbs': Scene('961 copper bulbs going on and off', bulbs, probes=[at(2, 0, 0, 'copper_bulb[lit=true]', (6, 6), c) for c in (0, 300)]),
-    'hoppers': Scene('15,376 hoppers passing items round', hoppers),
+    'hoppers': Scene('15,376 hoppers passing items round', hoppers, probes=[f'data block {x} {Y} {z} {{TransferCooldown:{n}}}' for x, z in ((-94, -94), (-93, -93)) for n in (1, 4, 8)]),
     'storage': Scene('Storage hall at rest: 17,672 hoppers between 35,344 chests', storage),
-    'furnaces': Scene('11,844 furnaces smelting', furnaces, probes=[f'-94 {Y} -94 furnace[lit=true]', f'89 {Y} 90 furnace[lit=true]']),
+    'furnaces': Scene('11,844 furnaces smelting', furnaces, probes=[f'block -94 {Y} -94 furnace[lit=true]', f'block 89 {Y} 90 furnace[lit=true]'],
+                      later=(49, [f'data block {x} {Y} {z} Items[{{id:"minecraft:iron_ingot",count:{n}}}]' for x in range(-94, 94, 30) for z in range(-94, 94, 30) for n in (3, 4)])),
     'streams': Scene('3,100 stacks of items in running water', streams, alive=('item', 3100)),
     'carts': Scene('529 minecarts going round', carts, alive=('minecart', 529)),
     'tnt_100': Scene('100 TNT going off at once in a hill', tnt_100, soon_over=True, alive=('tnt', 0), blocks=(-24, Y, -24, 23, Y + 11, 23)),
@@ -251,7 +254,7 @@ SCENES = {
     'crowd': Scene('400 cows in a pen of 20 by 20', crowd, alive=('cow', 400)),
     'siege': Scene('300 zombies after 16 villagers behind glass', siege, alive=('zombie', 300)),
     'village': Scene('150 villagers with beds and work', village, alive=('villager', 150)),
-    'crops': Scene('35,344 wheat plants, growing 33 times as fast', crops),
+    'crops': Scene('35,344 wheat plants, growing 33 times as fast', crops, later=(256, [f'block {x} {Y} {z} wheat[age={n}]' for x in range(-94, 94, 12) for z in range(-94, 94, 12) for n in range(1, 8)])),
     'edits': Scene('32,768 blocks changed twice a second', lambda: [], every=(0.5, edits), blocks=(-32, Y, -32, 31, Y + 7, 31)),
     'builders': Scene('50 players placing and breaking 10 blocks a second each', lambda: [], bots=(50, 'build'), blocks=(-50, Y, -34, 50, Y, 34), wait=8),
 }
@@ -438,9 +441,21 @@ class Field:
             self.ask('tick step 1')
             while self.game_time()[0] == before:
                 pass
-            said = self.ask(*(f'execute if block {p}' for p in scene.probes))
-            rows.append(''.join('1' if 'passed' in l else '0' for l in said if 'Test ' in l))
+            said = [l for l in self.ask(*(f'execute if {p}' for p in scene.probes)) if 'Test ' in l]
+            if len(said) != len(scene.probes):  # (Pumpkin does not say each time that a test failed.)
+                said = [''.join(self.ask(f'execute if {p}')) for p in scene.probes]
+            rows.append(''.join('1' if 'passed' in l else '0' for l in said))
         return rows
+
+    def look_later(self, scene):
+        self.build(scene)
+        start = self.game_time()[0]
+        self.ask('tick unfreeze')
+        time.sleep(30)
+        self.ask('tick freeze')
+        places, may_be = scene.later
+        said = self.ask(*(f'execute if {p}' for p in may_be))
+        return {'ticks': self.game_time()[0] - start, 'so': sum('passed' in l for l in said), 'of': places}
 
 
 # ---- run and check ----
@@ -500,33 +515,42 @@ def run(work, servers, scenes, rounds, minutes):
                 json.dump(old | new, f, indent=1)
 
 def check(work, servers, scenes):
-    scenes = [n for n in scenes if SCENES[n].probes]
+    def look(name, scene):
+        out = {}
+        if scene.probes:
+            out['ticks'] = field.trace(scene)
+        if scene.later:
+            out['later'] = field.look_later(scene)
+        return out
+    scenes = [n for n in scenes if SCENES[n].probes or SCENES[n].later]
     for s in servers:
         field = Field(work, s)
-        got = each(field, scenes, 120 * len(scenes), lambda n, scene: field.trace(scene))
+        got = each(field, scenes, 120 * len(scenes), look)
         path = os.path.join(results(work, 'stress'), f'check-{s}.json')
         if os.path.exists(path):
             with open(path) as f:
                 got = json.load(f) | got
         with open(path, 'w') as f:
             json.dump(got, f, indent=1)
-    compare_traces(work, servers)
+    for n, r in same_ticks(work, servers).items():
+        print(n, r)
 
-def compare_traces(work, servers):
-    with open(os.path.join(work, 'stress', 'check-vanilla.json')) as f:
-        right = json.load(f)
-    for s in servers:
-        with open(os.path.join(work, 'stress', f'check-{s}.json')) as f:
-            got = json.load(f)
-        for n, rows in got.items():
-            if n not in right:
-                continue
-            if isinstance(rows, dict) or isinstance(right.get(n), dict):
-                print(s, n, rows)
-                continue
-            same = sum(a == b for a, b in zip(rows, right[n]))
-            changes = sum(a != b for a, b in zip(rows, rows[1:]))
-            print(f'{s:8} {n:12} {same} of {len(right[n])} ticks as in vanilla; something changed in {changes}')
+def same_ticks(work, servers):
+    """What `check` found: {scene: {server: {ticks just as in vanilla, of how many, later}}}."""
+    seen, out = {}, {}
+    for s in {'vanilla', *servers}:
+        path = os.path.join(work, 'stress', f'check-{s}.json')
+        if os.path.exists(path):
+            with open(path) as f:
+                seen[s] = json.load(f)
+    for s, got in seen.items():
+        for n, r in got.items():
+            right = seen.get('vanilla', {}).get(n, {}).get('ticks')
+            if n in SCENES and right and r.get('ticks'):
+                out.setdefault(n, {}).setdefault(s, {})['same'] = [sum(a == b for a, b in zip(r['ticks'], right)), len(right)]
+            if n in SCENES and r.get('later'):
+                out.setdefault(n, {}).setdefault(s, {})['later'] = [r['later']['so'], r['later']['of']]
+    return out
 
 
 # ---- report ----
@@ -539,7 +563,7 @@ GROUPS = [
 ]
 WHAT = {
     'tick_ms': 'Average time per tick. A server that cannot keep up runs slower than the 20 ticks a second the game should have: then the speed it reached stands behind.',
-    'worst_ms': 'The slowest tick of all, which is the hitch players feel. The second table has the CPU over the 12 seconds from the start.',
+    'worst_ms': 'The slowest tick of all, which is the hitch players feel. The second table has the CPU over the first 12 seconds.',
     'cpu_pct': "CPU in percent of one core. (Flint carries out commands and clicks between its ticks and the others within them, so times per tick would not be fair here.)",
 }
 
@@ -547,7 +571,7 @@ def collect(work, servers, rounds):
     with open(os.path.join(work, 'servers.json')) as f:
         about = json.load(f)
     doc = {'date': datetime.date.today().isoformat(), 'minecraft': compare.supported_version(), 'machine': compare.machine(), 'rounds': rounds,
-           'servers': {s: about[s]['about'] for s in servers}, 'results': {}, 'failed': [], 'same_ticks': {}}
+           'servers': {s: about[s]['about'] for s in servers}, 'results': {}, 'failed': []}
     for s in servers:
         seen = {}
         for r in range(1, rounds + 1):
@@ -566,24 +590,22 @@ def collect(work, servers, rounds):
                                 seen.setdefault(name, {}).setdefault(m, []).append(v)
         # Each number: the median of the rounds, the lowest and the highest.
         doc['results'][s] = {n: {m: [round(statistics.median(v), 2), min(v), max(v)] for m, v in ms.items()} for n, ms in seen.items()}
-    traces = {}
-    for s in servers:
-        path = os.path.join(work, 'stress', f'check-{s}.json')
-        if os.path.exists(path):
-            with open(path) as f:
-                traces[s] = json.load(f)
-    for s, got in traces.items():
-        for n, rows in got.items():
-            right = traces.get('vanilla', {}).get(n)
-            if n in SCENES and isinstance(rows, list) and isinstance(right, list):
-                doc['same_ticks'].setdefault(n, {})[s] = [sum(a == b for a, b in zip(rows, right)), len(right)]
+    doc['check'] = same_ticks(work, servers)
     return doc
 
-def cell(metric, r):
+def not_done(doc, name, s):
+    """Why a server's number is not for the same work as the others'."""
+    if SCENES[name].soon_over and doc['results'][s][name].get('alive', [0])[0] > 0:
+        return 'not finished'
+    later = {k: r['later'][0] for k, r in doc['check'].get(name, {}).items() if 'later' in r}
+    if later.get(s, 0) < later.get('vanilla', 0) / 2:
+        return 'work not done'
+
+def cell(metric, r, why):
     v = r[metric][0]
     text = f'{v:,.0f} %' if metric == 'cpu_pct' else f'{v:,.1f} ms' if v < 100 else f'{v:,.0f} ms'
     tps = r['tps'][0]
-    return text + (f' ({tps:.1f} ticks a second)' if tps < 19 else '')
+    return text + (f' ({why})' if why else f' ({tps:.1f} ticks a second)' if tps < 19 else '')
 
 def table(doc, names, metric):
     servers = [s for s in compare.SERVERS if s in doc['results']]
@@ -593,21 +615,25 @@ def table(doc, names, metric):
         if not any(got.values()):
             continue
         # (Whoever falls behind has not done the work: it cannot be the best.)
-        kept_up = {s: r[metric][0] for s, r in got.items() if r and r['tps'][0] >= 19}
+        why = {s: not_done(doc, n, s) for s, r in got.items() if r}
+        kept_up = {s: r[metric][0] for s, r in got.items() if r and r['tps'][0] >= 19 and not why[s]}
         best = min(kept_up.values(), default=None)
-        cells = ['failed' if not got[s] else f'**{cell(metric, got[s])}**' if kept_up.get(s) == best and best is not None else cell(metric, got[s]) for s in servers]
+        cells = ['failed' if not got[s] else f'**{cell(metric, got[s], why[s])}**' if kept_up.get(s) == best and best is not None else cell(metric, got[s], why[s]) for s in servers]
         out.append(f'| {SCENES[n].title} | ' + ' | '.join(cells) + ' |')
     return '\n'.join(out)
+
+LATER = {'furnaces': 'furnaces that made 3 or 4 ingots in 30 seconds', 'crops': 'plants that have grown after 30 seconds'}
 
 def work_done(doc):
     """What was left at the end of a scene, for those where it can be counted."""
     servers = [s for s in compare.SERVERS if s in doc['results']]
     out = ['| | ' + ' | '.join(compare.NAMES[s] for s in servers) + ' |', '|---|' + '---:|' * len(servers)]
     for n, scene in SCENES.items():
-        ticks = doc['same_ticks'].get(n)
-        if ticks:
-            out.append(f"| {scene.title}: ticks just as in vanilla | " + ' | '.join('{} of {}'.format(*ticks[s]) if s in ticks else 'n/a' for s in servers) + ' |')
-        for m, label in (('alive', {'tnt': 'TNT', 'falling_block': 'falling blocks'}.get(scene.alive[0], 'mobs, items or carts') + ' left' if scene.alive else ''), ('blocks', 'blocks there at the end')):
+        found = doc['check'].get(n, {})
+        for key, label in (('same', 'ticks just as in vanilla'), ('later', LATER.get(n))):
+            if any(key in r for r in found.values()):
+                out.append(f'| {scene.title}: {label} | ' + ' | '.join('{} of {}'.format(*found[s][key]) if key in found.get(s, {}) else 'n/a' for s in servers) + ' |')
+        for m, label in (('alive', {'tnt': 'TNT still to go off', 'falling_block': 'blocks still falling'}.get(scene.alive[0], 'still there') if scene.alive else ''), ('blocks', 'blocks there at the end')):
             v = {s: doc['results'][s].get(n, {}).get(m) for s in servers}
             if any(v.values()):
                 out.append(f'| {scene.title}: {label} | ' + ' | '.join(f'{v[s][0]:,.0f}' if v[s] else 'n/a' for s in servers) + ' |')
@@ -652,7 +678,9 @@ in them, so small differences there are normal.
   once to warm up, and measured from its first tick the second time.
 - Times per tick come from each server's own `tick query`, CPU from the system.
 - One server runs all scenes in a row, so Java has compiled most of what it needs. All servers use
-  their default settings; Paper's leave out some of the work for mobs far from players.
+  their default settings. Paper's leave out some of the work for mobs far from players and set
+  off at most 100 TNT a tick, which spreads a big blast out.
+- "Work not done": the check above found less than half of what vanilla got done.
 - **Same machine:** {doc['machine']}, a virtual machine in the cloud. Players and server share it.
 
 To run it yourself: `bench/compare.py setup`, then `bench/stress.py check`, `run` and `report`.
