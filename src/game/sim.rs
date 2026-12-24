@@ -176,6 +176,11 @@ mod player_blocks;
 #[cfg(test)]
 mod player_blocks_tests;
 pub mod player_moves;
+mod guard;
+mod guard_moves;
+mod guard_blows;
+#[cfg(test)]
+mod guard_tests;
 #[cfg(test)]
 mod player_moves_tests;
 mod entity_save;
@@ -635,6 +640,8 @@ pub struct Settings {
     pub show_death_messages: bool,
     /// The fighting rules everyone plays by (`[combat]` in flint.toml).
     pub combat: super::combat::Rules,
+    /// What is done about cheating (`[anticheat]` in flint.toml).
+    pub guard: super::guard::Rules,
     /// Operators, whitelist and other command settings.
     pub cmd: CmdSettings,
     /// WebAssembly plugins.
@@ -661,7 +668,7 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 impl Default for Settings {
     fn default() -> Self {
         Settings {
-            replays: Default::default(), max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None }
+            replays: Default::default(), max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), guard: super::guard::Rules::OFF, cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None }
     }
 }
 
@@ -1999,6 +2006,13 @@ impl Sim {
             }
             ToGame::Stamp { id, stamp } => self.saw_tick(id, stamp),
             ToGame::Stepped { id } => self.tick_over(id),
+            ToGame::Clock { id, tick, there } => self.guard_clock(id, tick, there),
+            ToGame::Fenced { id, stamp } => self.guard_fenced(id, stamp),
+            ToGame::Blind { id, on } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.guard.blind = on;
+                }
+            }
             ToGame::Sneak { id, sneaking } => {
                 self.plugin_sneak(id, sneaking);
                 if let Some(p) = self.players.get_mut(&id) {
@@ -2059,10 +2073,16 @@ impl Sim {
             }
             ToGame::Leave { id } => self.leave(id),
             ToGame::Move { id, pos, placed, turns } => {
+                self.guard_ticked(id);
                 if self.players.get_mut(&id).is_some_and(|p| !p.stale_move(placed)) {
                     self.moved(id, pos);
-                } else if turns {
-                    self.only_turned(id, pos.yaw, pos.pitch);
+                } else {
+                    if let Some(p) = self.players.get_mut(&id) {
+                        p.guard.unheard |= pos.on_ground;
+                    }
+                    if turns {
+                        self.only_turned(id, pos.yaw, pos.pitch);
+                    }
                 }
             }
             ToGame::Turn { id, yaw, pitch } => self.only_turned(id, yaw, pitch),
@@ -2441,7 +2461,7 @@ impl Sim {
             ToGame::PickSlot { id, slot } => self.pick_slot(id, slot as usize),
             ToGame::Attack { id, target } => {
                 self.plugin_struck(id);
-                if !self.grip_clicked(id, target, 0, true) && self.within_border(id, target) {
+                if !self.grip_clicked(id, target, 0, true) && self.within_border(id, target) && self.guard_blow(id, target) {
                     let blow = self.blow_at(id, target);
                     self.attack(id, target);
                     if let Some((whom, charge)) = blow {
@@ -2883,7 +2903,9 @@ impl Sim {
                     let feet = p.feet();
                     self.tell_support(id, feet);
                 }
-                self.stays(id, pos);
+                if let Some(pos) = self.guard_move(id, pos) {
+                    self.stays(id, pos);
+                }
             }
             return;
         }
@@ -2912,6 +2934,7 @@ impl Sim {
             return;
         }
         let (old, java, held_up) = (p.snap.pos, p.snap.edition == Edition::Java, p.melee.stopped_below);
+        let Some(pos) = self.guard_move(id, pos) else { return };
         let (pos, went) = if java {
             if self.moves_too_fast(id, pos) {
                 let Some(p) = self.players.get(&id) else { return };
@@ -3090,6 +3113,7 @@ impl Sim {
         self.players_hold_chunks();
         self.plugin_tick();
         self.flush();
+        self.guard_tick();
         self.tick_replays();
         self.tick_rate_end(started);
         self.debug.tick_done(started);
@@ -4016,6 +4040,10 @@ impl Sim {
             }
             return;
         }
+        if !self.guard_dig(id, action, [x, y, z], state) {
+            self.resend_block(id, [x, y, z]);
+            return;
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         match action {
             // (`blockActionRestricted`: also what is air goes back to them.)
@@ -4121,7 +4149,9 @@ impl Sim {
                     return;
                 }
                 let progress = destroy_progress(&world, p, state) * (self.tick - start + 1) as f32;
-                if progress >= 0.7 {
+                let too_soon = progress >= 0.7 && self.guard_too_soon(id, [x, y, z], state);
+                let Some(p) = self.players.get_mut(&id) else { return };
+                if progress >= 0.7 && !too_soon {
                     let java = p.snap.edition == Edition::Java;
                     p.dig = None;
                     self.broadcast(Event::BreakProgress { by: id, x, y, z, stage: -1, ticks: 0 });
@@ -4482,6 +4512,9 @@ impl Sim {
         let world = self.world.clone();
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.dead || !in_reach(p, x, y, z, self.s.combat.block_reach_buffer) || face > 5 {
+            return;
+        }
+        if !self.guard_click(id, [x, y, z], face) {
             return;
         }
         // Spawn protection and the world border (vanilla `handleUseItemOn`: outside the
@@ -6031,6 +6064,15 @@ fn in_reach(p: &Player, x: i32, y: i32, z: i32, buffer: f64) -> bool {
 
 /// Vanilla `BlockBehaviour.getDestroyProgress`: the fraction of a block mined per tick.
 fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
+    progress_of(world, p, state, false)
+}
+
+/// The same for one who stands on dry land.
+fn destroy_progress_at_best(world: &World, p: &Player, state: u16) -> f32 {
+    progress_of(world, p, state, true)
+}
+
+fn progress_of(world: &World, p: &Player, state: u16, best: bool) -> f32 {
     let reg = registry();
     let info = reg.info(state);
     let hardness = info.hardness;
@@ -6058,10 +6100,10 @@ fn destroy_progress(world: &World, p: &Player, state: u16) -> f32 {
     speed *= p.attr(mob::types_gen::attr::BLOCK_BREAK_SPEED) as f32;
     let e = p.eye();
     let head = world.get_block(e[0].floor() as i32, e[1].floor() as i32, e[2].floor() as i32);
-    if is_water(head) {
+    if is_water(head) && !best {
         speed *= p.attr(attribute::SUBMERGED_MINING_SPEED) as f32;
     }
-    if !p.on_ground() {
+    if !p.on_ground() && !best {
         speed /= 5.0;
     }
     let correct = !info.has(flag::REQUIRES_TOOL) || t.is_some_and(|t| t.correct_for_drops(block));
