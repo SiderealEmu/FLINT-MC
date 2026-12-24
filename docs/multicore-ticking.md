@@ -1,7 +1,7 @@
 # Multi-core world ticking
 
 Status: **being built, stage by stage.** Built so far: mobs, redstone, water and lava think
-ahead on every core ([what is built](#what-is-built)). The rest of this page is the plan. The
+ahead on every core, and the overworld, the Nether and the End tick side by side ([what is built](#what-is-built)). The rest of this page is the plan. The
 [coding rules](#coding-rules-for-every-thread-starting-now) at the end apply to all code.
 
 It is on by default. `multi_core_ticking = false` in flint.toml turns it off, and
@@ -606,6 +606,41 @@ found have a turn at all.
 30 players on natural land with 3,000 mobs, four cores that also serve the players: 42 ms a tick
 before, 36 after.
 
+**The overworld, the Nether and the End tick side by side** (src/game/sim/apart.rs, December
+2026). Each level that ticks gets a simulation of its own for that time, with the level, its
+players and its tickets, and all of them go at once, each on a core. What they share goes from one
+to the next in vanilla's order:
+
+- What a level only seldom needs (scores, advancements, maps, gateways, plugins, the cooldowns of items) is
+  fetched when it is first asked for (`Baton`). That waits until the levels before are through. So
+  each level finds it as in vanilla, and the code that asks does not have to know. The world's
+  random sequences (loot) wait in the same way.
+- A level that has to do with another one after all takes the whole server for itself
+  (`Sim::reach`; `Sim::enter` does it by itself). The levels before are through by then. If it is
+  about a later one, those go first. An example is a wolf that dies while its owner is in another
+  dimension, or something that a plugin wants to hear of. After such a tick the levels go one after
+  another for a second, and for longer each time it happens again: at most half a minute. So a
+  server with a plugin that listens to every block loses nothing.
+- What is read all the time but changes only by commands (teams, a few settings, whether a player
+  in another level lives) is known to each level from before the tick (`Seen`, `Away`).
+- Ids of entities are given out in turns, and each level has dice of its own.
+- What everybody is to be told goes to the players of other levels once all are through, in order.
+- With one core the same is done, only that one thread goes from level to level. So the outcome
+  never depends on the number of cores.
+- When something is likely to travel or a command to run, the levels tick one after another as
+  before (`Sim::keeps_apart`): something stands in a portal or is about to fly into one, a command
+  block or a scheduled function is due, somebody sleeps. What goes into the next level then still
+  has its turn there in the same tick, as in vanilla.
+- In tests a level that looks for a player who is elsewhere fails at once. Random levels with mobs,
+  lava, TNT, portals, pearls and command blocks come out the same with one thread and with many, and
+  every player is told the same in the same order (60 such worlds while it was written, some of them
+  with teams, some with up to five plugins).
+- The helpers take part in several jobs at once (src/game/crew.rs), so the mobs of each level are
+  still thought ahead on every core that is free.
+
+10 players in each of the three, four cores that also serve the players: 29 ms a tick before, 19
+after. The busiest level alone takes 17.
+
 **What clients are told of mobs** (`track_mobs`) is worked out on every core too, and the picture
 of all entities is kept from one tick to the next.
 
@@ -636,7 +671,7 @@ Each stage ships on its own, keeps the one-core result, and is checked by the te
 |---|---|---|
 | 0. Determinism | Keyed random streams, fixed orders everywhere, buffered output joined in order, the state hash, tests 1 and 2 as CI | Low: mechanical |
 | 1. Think in parallel | Mob thinking, what clients are told of mobs, spawning, which blocks have a random tick (all **built**); who sees which mob, encoding on all cores | Low: no shared writes |
-| 2. Light pass and levels | Light in one pass after the tick (**built**), then on all cores; the three levels tick side by side when nothing travels | Medium |
+| 2. Light pass and levels | Light in one pass after the tick and the three levels side by side when nothing travels (both **built**); light on all cores | Medium |
 | 3. Ledger and tickets | Wrappers, guard, undo record; scheduler for block entities and random ticks, then scheduled ticks and block events with circuits | High: the core of the work |
 | 4. Apply and input | Entity actions and player packets through the scheduler | Medium |
 | 5. Machines | Shards, ghost rims, moving borders, front tier | Its own project |
@@ -691,6 +726,13 @@ These keep new code ready and cost nothing today.
    something global (scoreboard, statistics, advancements, time, weather, game rules),
    call a function of the module that owns it instead of editing its fields in place, so
    there is one spot to hook later.
+
+9. **A level may be on its own.** While the levels tick side by side, a level's code only has its
+   own players: `self.players.all()` is for code that runs between the levels' ticks or for all of
+   them (tests fail where it is not). To reach another level, call `enter` or `reach` first. A new
+   field of `Sim` belongs to a level (`Level`), or all levels share it (then make it a `Baton`, or
+   have `keep_up_with` copy it if no level changes it). What is read every tick from something
+   behind a `Baton` goes into `Seen`, or the levels wait for each other all the time.
 
 Known spots that break rules 1 and 2 today and will be fixed in stage 0 (no need to touch
 them now): the 238 `fastrand::` calls; `Sim.entities` and `Players` iteration order;

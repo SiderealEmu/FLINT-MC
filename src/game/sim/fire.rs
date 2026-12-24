@@ -243,10 +243,7 @@ impl Sim {
         if kind::block(old) != kind::block(state) {
             let lit = self.portal_dimension()
                 && match self.find_empty_portal(p, true) {
-                    Some(shape) => {
-                        self.create_portal_blocks(shape);
-                        true
-                    }
+                    Some(shape) => self.create_portal_blocks(shape),
                     None => false,
                 };
             if !lit && !self.fire_survives(state, p) {
@@ -587,16 +584,18 @@ impl Sim {
 
     /// `PortalShape.createPortalBlocks`: fills the frame with flags 18 (`betweenClosed`
     /// order: x fastest, then y, then z).
-    fn create_portal_blocks(&mut self, shape: PortalShape) {
+    fn create_portal_blocks(&mut self, shape: PortalShape) -> bool {
         let state = kind::set_str(def("nether_portal"), "axis", if shape.axis_x { "x" } else { "z" });
         let a = shape.bottom_left;
         let b = offset([a[0], a[1] + shape.height - 1, a[2]], shape.right, shape.width - 1);
-        for z in a[2].min(b[2])..=a[2].max(b[2]) {
-            for y in a[1].min(b[1])..=a[1].max(b[1]) {
-                for x in a[0].min(b[0])..=a[0].max(b[0]) {
-                    self.set_block_flags([x, y, z], state, fl::CLIENTS | fl::KNOWN_SHAPE);
-                }
+        let along = |i: usize| a[i].min(b[i])..=a[i].max(b[i]);
+        let blocks: Vec<P> = along(2).flat_map(|z| along(1).flat_map(move |y| along(0).map(move |x| [x, y, z]))).collect();
+        let may = self.plugin_portal_open(crate::plugin::PortalWay::Lit, blocks.iter().copied());
+        if may {
+            for p in blocks {
+                self.set_block_flags(p, state, fl::CLIENTS | fl::KNOWN_SHAPE);
             }
         }
+        may
     }
 }

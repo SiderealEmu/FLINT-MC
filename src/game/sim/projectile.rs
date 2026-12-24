@@ -25,6 +25,7 @@ use crate::game::mob::view::Region;
 use crate::game::mob::way::Move;
 use crate::game::mob::{self, Damage, Mob, MobType, combat};
 use crate::game::player::PortalKind;
+use crate::plugin::{Behind, ShotOutcome};
 use crate::nbt::Tag;
 
 mod blocks;
@@ -545,6 +546,10 @@ impl Sim {
         self.mobs.list.settle();
         // Out of the list while it flies, so it never finds itself.
         let Some(mut m) = self.mobs.list.remove(&id) else { return };
+        if let Some(shooter) = pj::proj(&m).filter(|p| p.owner.is_some()).map(|p| p.owner_id) {
+            // (What it does is that one's doing.)
+            self.plugins.behind = Behind::who(shooter);
+        }
         m.old_pos = m.pos;
         m.old_yaw = m.yaw;
         m.age = m.age.wrapping_add(1);
@@ -571,7 +576,7 @@ impl Sim {
         }
         self.mobs.list.insert(id, m);
         // Advancements that test the projectile wait until it is back in the list.
-        if !self.cmd.adv.later.is_empty() {
+        if !self.adv_later.is_empty() {
             self.adv_fire_later();
         }
     }
@@ -642,7 +647,7 @@ impl Sim {
         let uuid = p.owner?;
         let cached = p.owner_id;
         if cached != 0 {
-            if let Some(pl) = self.players.get(&cached) {
+            if let Some(pl) = self.players.get_near(&cached) {
                 if pl.snap.uuid == uuid && pl.snap.dim == self.players.dim {
                     return Some(Owner { id: cached, player: true });
                 }
@@ -664,7 +669,7 @@ impl Sim {
 
     /// Who has this UUID, among the mobs here and all players online.
     fn owner_by_uuid(&self, uuid: Uuid) -> Option<i32> {
-        self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id).or_else(|| self.mobs.list.by_uuid(uuid))
+        self.players.within_reach().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id).or_else(|| self.mobs.list.by_uuid(uuid))
     }
 
     /// An entity's box, if it is one projectiles can hit (`canBeHitByProjectile`).
@@ -848,7 +853,7 @@ impl Sim {
     /// where one of the two is no player.
     pub(super) fn players_may_harm(&self, a: i32, b: i32) -> bool {
         let (Some(a), Some(b)) = (self.players.get(&a), self.players.get(&b)) else { return true };
-        self.s.pvp && (a.team.is_none() || a.team != b.team || self.cmd.scores.team_of(&a.snap.name).is_none_or(|t| t.friendly_fire))
+        self.s.pvp && (a.team.is_none() || a.team != b.team || self.teams().team_of(&a.snap.name).is_none_or(|t| t.friendly_fire))
     }
 
     /// `ProjectileUtil.computeMargin`: how much entity boxes grow for a projectile of this age.
@@ -1164,8 +1169,22 @@ impl Sim {
             }
             // Every kind's `onHitBlock` starts with `Projectile.onHitBlock`, unless plugins say that
             // the block does nothing (`on-projectile-hit`).
-            if self.plugin_projectile_hit(m, owner.map(|o| o.id), Some(b.block), None) {
-                self.projectile_hit_block(m, owner, b);
+            match self.plugin_projectile_hit(m, owner.map(|o| o.id), Some(b.block), None) {
+                ShotOutcome::Hits => self.projectile_hit_block(m, owner, b),
+                // It does nothing either: an arrow only sticks there, a potion is only broken.
+                ShotOutcome::Spent => {
+                    match pj::class(m.ty) {
+                        Some(Class::Arrow) => self.arrow_hit_block(m, b),
+                        Some(Class::Bobber) => self.bobber_hit(m, hit),
+                        Some(Class::Eye) | None => {}
+                        _ => {
+                            self.thrown_item_breaks(m, b.pos);
+                            m.removed = true;
+                        }
+                    }
+                    return false;
+                }
+                ShotOutcome::Idle => {}
             }
         }
         // `Entity.deflection`: who turns shots back, each once in a row. Breezes, the only ones
@@ -1188,7 +1207,7 @@ impl Sim {
         }
         // Plugins hear of the hit, and may let it fly on.
         if let Hit::Entity(t, _) = hit
-            && !self.plugin_projectile_hit(m, owner.map(|o| o.id), None, Some(t.id))
+            && self.plugin_projectile_hit(m, owner.map(|o| o.id), None, Some(t.id)) != ShotOutcome::Hits
         {
             if let Some(p) = pj::proj_mut(m) {
                 p.passed.push(t.id);
@@ -2499,6 +2518,10 @@ impl Sim {
         let c = cl::cloud(m)?;
         let uuid = c.owner?;
         let cached = c.owner_id;
+        if cached != 0 {
+            // (Who has left since it was last looked for still counts.)
+            self.reach_player(uuid);
+        }
         let here =
             |s: &Self, id: i32| s.players.get(&id).is_some_and(|p| p.snap.uuid == uuid) || s.mobs.list.get(&id).is_some_and(|o| o.uuid == uuid && !o.removed);
         if cached != 0 && here(self, cached) {

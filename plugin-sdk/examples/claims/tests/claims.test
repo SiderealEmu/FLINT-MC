@@ -1,0 +1,57 @@
+test Strangers cannot change what is somebody's
+  console runs /setblock 2 -60 2 minecraft:chest
+  console runs /setblock 3 -61 2 minecraft:stone
+  Alex joins in survival at 0 -60 0
+  Steve joins in survival at 4 -60 0
+  Alex runs /claim 6
+  Alex sees "your land now, 13 by 13"
+  Steve breaks 2 -60 2
+  Steve sees "This is Alex's land" in the action bar
+  check block 2 -60 2 minecraft:chest
+  Steve uses 2 -60 2
+  Steve does not see "Chest"
+  console runs /give Steve minecraft:water_bucket
+  Steve selects minecraft:water_bucket
+  Steve looks at 3 -61 2
+  Steve uses 3 -61 2
+  wait 1 second
+  check not block 3 -60 2 minecraft:water
+  Steve has minecraft:water_bucket
+
+test Friends may
+  console runs /setblock 2 -60 2 minecraft:dirt
+  Alex joins in survival at 0 -60 0
+  Steve joins in survival at 4 -60 0
+  Alex runs /claim 6
+  Alex runs /claim trust Steve
+  Alex sees "Steve may do things on this land now"
+  Steve breaks 2 -60 2
+  check block 2 -60 2 minecraft:air
+  Alex runs /claim untrust Steve
+  console runs /setblock 2 -60 2 minecraft:dirt
+  Steve breaks 2 -60 2
+  check block 2 -60 2 minecraft:dirt
+
+test Two claims do not meet
+  Alex joins at 0 -60 0
+  Steve joins at 9 -60 0
+  Alex runs /claim 4
+  Steve runs /claim 5
+  Steve sees "Some of this is Alex's already"
+  Steve runs /claim 4
+  Steve sees "your land now, 9 by 9"
+  Alex runs /claim remove
+  Alex sees "nobody's land again"
+  Alex runs /claim remove
+  Alex sees "This is not your land"
+
+test Water stays on its side of the border
+  Alex joins at 0 -60 0
+  Alex runs /claim 3
+  console runs /setblock 5 -60 0 minecraft:water
+  wait 4 seconds
+  check block 4 -60 0 minecraft:water
+  check block 3 -60 0 minecraft:air
+  console runs /setblock 0 -60 2 minecraft:water
+  wait 4 seconds
+  check block 1 -60 2 minecraft:water

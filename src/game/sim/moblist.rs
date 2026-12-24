@@ -20,10 +20,10 @@ use uuid::Uuid;
 const LONGEST: usize = 1 << 16;
 
 /// The ids lent out to be changed, in order. Nothing is written while nobody has a mark.
-#[derive(Default)]
 pub struct Touched {
     on: bool,
-    /// Goes up when any of them may have changed; marks from before are worth nothing then.
+    /// Another one when any of them may have changed; marks from before are worth nothing then.
+    /// No two logs have the same: a mark may come to a level's data from another simulation's.
     era: u64,
     ids: Vec<i32>,
     /// How long the log was at the last mark.
@@ -35,6 +35,17 @@ pub struct Touched {
 pub struct Mark {
     era: u64,
     at: usize,
+}
+
+impl Default for Touched {
+    fn default() -> Touched {
+        Touched { on: false, era: era(), ids: Vec::new(), marked: 0 }
+    }
+}
+
+fn era() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
 impl Touched {
@@ -59,7 +70,7 @@ impl Touched {
     #[inline]
     pub fn all(&mut self) {
         if self.on {
-            *self = Touched { on: false, era: self.era + 1, ids: std::mem::take(&mut self.ids), marked: 0 };
+            *self = Touched { on: false, era: era(), ids: std::mem::take(&mut self.ids), marked: 0 };
             self.ids.clear();
         }
     }

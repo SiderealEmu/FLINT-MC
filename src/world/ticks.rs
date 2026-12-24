@@ -394,6 +394,11 @@ impl Ticks {
         self.level(k).collect(now, max, ticking)
     }
 
+    /// Whether a tick of one of these kinds of blocks is due.
+    pub fn block_due(&self, now: u64, kind: impl Fn(u16) -> bool) -> bool {
+        self.blocks.due_chunks(now).iter().filter_map(|c| self.blocks.chunks.get(c)).any(|c| c.iter().any(|t| t.trigger <= now && kind(t.ty)))
+    }
+
     pub fn end_tick(&mut self) {
         self.blocks.this_tick.clear();
         self.fluids.this_tick.clear();

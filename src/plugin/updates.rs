@@ -11,6 +11,7 @@
 //! keeps the version that was there before.
 
 use super::net::public;
+use super::powers::Powers;
 use super::{AskedBy, Ready, Settings, fit, valid_name};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap};
@@ -283,6 +284,8 @@ pub struct Have {
     pub file: String,
     /// Where it says that newer versions of it are.
     pub updates: String,
+    /// What it may ask for beyond the game itself, if its file tells.
+    pub wants: Option<Powers>,
 }
 
 /// What the owner wants.
@@ -310,6 +313,8 @@ impl Wish {
 pub struct Got {
     pub id: String,
     pub version: String,
+    /// What it may ask for beyond the game itself, if its file tells.
+    pub wants: Option<Powers>,
     /// Where it is now.
     at: PathBuf,
     /// Where the owner had it got from.
@@ -464,12 +469,12 @@ fn load(s: &Settings, asker: &Asker, offer: &Offer, id: Option<&str>) -> Result<
     let name = id.map(String::from).or_else(|| offer.file.rsplit('/').next()?.split('.').next().map(|n| n.to_ascii_lowercase())).filter(|n| valid_name(n));
     let at = folder.join(format!("{}.wasm", name.as_deref().unwrap_or("plugin")));
     std::fs::write(&at, file).map_err(|e| format!("cannot write {}: {e}", at.display()))?;
-    let info = Ready::look_at(s, &at).and_then(|info| match id {
+    let info = Ready::look_at(s, &at).and_then(|(info, wants)| match id {
         Some(id) if info.id != id => Err(format!("the file there is another plugin, {}", info.id)),
-        _ => Ok(info),
+        _ => Ok((info, wants)),
     });
     match info {
-        Ok(info) => Ok(Got { id: info.id, version: info.version, at, from: None }),
+        Ok((info, wants)) => Ok(Got { id: info.id, version: info.version, wants, at, from: None }),
         Err(why) => {
             let _ = std::fs::remove_file(&at);
             Err(why)

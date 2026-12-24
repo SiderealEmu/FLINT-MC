@@ -50,6 +50,7 @@ If it ever touches somebody who plays fair, please
 Players in creative or spectator mode, players a plugin or a command lets fly, and servers with
 `allow_flight = true` or the game rule `player_movement_check` off are left out of the movement
 checks. So are servers whose tick rate was changed with `/tick`.
+Next to blocks that a plugin shows only to them, how players move is not judged either.
 
 ## What is checked
 

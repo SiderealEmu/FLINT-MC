@@ -113,6 +113,8 @@ fn part(plugin: &str, p: &CommandPart) -> Part {
 pub const PLUGINS: &str = "plugin_id";
 pub const GROUPS: &str = "permission_group";
 pub const PERMISSIONS: &str = "permission";
+/// What a plugin may be forbidden (`powers`).
+pub const POWERS: &str = "plugin_power";
 
 pub fn word(name: &'static str) -> Part {
     Part { name, kind: Kind::Literal, suggest: None, level: 0 }
@@ -131,6 +133,7 @@ pub fn plugins_forms() -> Arc<[Vec<Part>]> {
     let mut owners = vec![vec![word("times"), plugin()], vec![word("update"), word("all")], vec![word("get"), address], vec![plugin()]];
     owners.extend(["check", "reload", "stopped", "times", "updates"].map(|w| vec![word(w)]));
     owners.extend(["on", "off", "update", "back"].map(|w| vec![word(w), plugin()]));
+    owners.extend(["forbid", "allow"].map(|w| vec![word(w), plugin(), one_of("what", POWERS)]));
     owners.iter_mut().flatten().for_each(|p| p.level = 4);
     [vec![], vec![word("list")]].into_iter().chain(owners).collect()
 }

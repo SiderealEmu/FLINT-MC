@@ -20,7 +20,7 @@ fn world(dir: &Path, test: &str) -> Option<(TestSim, i32)> {
     start_packs::check().unwrap();
     crate::game::enchant_fx::reload();
     let mut s = sim(test);
-    s.plugins = pl::Plugins::load(&settings);
+    s.plugins = pl::Plugins::load(&settings).into();
     s.with_plugins(|rt, h| rt.enable_all(h));
     s.rules.set("spawn_mobs", 0);
     s.rules.set("natural_health_regeneration", 0);

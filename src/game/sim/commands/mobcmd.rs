@@ -109,7 +109,7 @@ impl Sim {
     /// Keep the team of a player or a mob (allies, pushes) in step with the scoreboard after
     /// its name or UUID joins or leaves a team.
     pub(in crate::game::sim) fn sync_team(&mut self, holder: &str) {
-        let team: Option<Arc<str>> = self.cmd.scores.team_of(holder).map(|t| Arc::from(t.name.as_str()));
+        let team: Option<Arc<str>> = self.teams().team_of(holder).map(|t| Arc::from(t.name.as_str()));
         if let Some(p) = self.players.all_mut().find(|p| &*p.snap.name == holder) {
             if p.team != team {
                 p.team = team;

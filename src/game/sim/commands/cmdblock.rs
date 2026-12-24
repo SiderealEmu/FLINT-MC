@@ -52,6 +52,12 @@ pub(in crate::game::sim) struct Run {
     successes: i32,
 }
 
+/// Whether a kind of block runs commands.
+pub(in crate::game::sim) fn is_command_block(kind: u16) -> bool {
+    static ALL: std::sync::LazyLock<Vec<u16>> = std::sync::LazyLock::new(|| [Mode::Sequence, Mode::Auto, Mode::Redstone].iter().filter_map(|m| crate::data::blocks::registry().block(m.block()).map(|b| crate::game::kind::block(b.default))).collect());
+    ALL.contains(&kind)
+}
+
 /// The saved fields of `BaseCommandBlock` and `CommandBlockEntity`.
 #[derive(Clone, Debug, PartialEq)]
 struct Cb {
@@ -424,9 +430,9 @@ impl Sim {
         src.origin = Origin::Block;
         src.told = chain::counted();
         let outer = self.cmd.block.replace(Run { track, name, out: None, successes: 0 });
-        let cause = self.plugins.cause;
+        let (cause, behind) = (self.plugins.cause, self.plugins.behind);
         self.own_chain(|s| s.run_command(src, command));
-        self.plugins.cause = cause;
+        (self.plugins.cause, self.plugins.behind) = (cause, behind);
         self.enter(dim);
         let run = std::mem::replace(&mut self.cmd.block, outer);
         run.map_or((0, None), |r| (r.successes, r.out.map(|t| t.0)))

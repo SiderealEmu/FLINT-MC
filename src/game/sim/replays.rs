@@ -760,7 +760,7 @@ impl Sim {
                         s.blocks.retain(|b| b.0 != block.0);
                         s.blocks.push(block);
                     }
-                    None => sections.push(SectionChange { section, blocks: vec![block] }),
+                    None => sections.push(SectionChange::new(section, vec![block])),
                 }
             }
             for sec in sections {
