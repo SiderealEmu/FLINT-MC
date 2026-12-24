@@ -152,6 +152,8 @@ pub(super) struct PluginsHere {
     pub hopper_kept: bool,
     /// The plugin a player is breaking a block for right now.
     pub breaking_for: Option<String>,
+    /// The blow that is falling on somebody right now.
+    pub blow: Option<super::plugin_fights::Blow>,
 }
 
 impl PluginsHere {
@@ -186,6 +188,7 @@ impl PluginsHere {
         swap(&mut self.gardener, &mut other.gardener);
         swap(&mut self.hopper_kept, &mut other.hopper_kept);
         swap(&mut self.breaking_for, &mut other.breaking_for);
+        swap(&mut self.blow, &mut other.blow);
     }
 
     /// Before the levels tick on their own. Without plugins each has a set of none.

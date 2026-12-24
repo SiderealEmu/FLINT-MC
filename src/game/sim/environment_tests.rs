@@ -386,13 +386,13 @@ fn fire_protection_puts_the_fire_out() {
     let burns = |t: &mut TestSim, value: f64| {
         t.console_command(&format!("attribute p1000 burning_time base set {value}"), false);
         t.players.get_mut(&id).unwrap().env.fire = -20;
-        t.ignite_player(id, 80);
+        t.ignite_player(id, 80, crate::plugin::FireCause::Other.into());
         t.players[&id].env.fire
     };
     assert_eq!([1.0, 0.4, 0.0].map(|v| burns(&mut t, v)), [80, 32, 0]);
     // A zombie as well.
     t.console_command("summon zombie 2 1 0 {NoAI:1b,attributes:[{id:burning_time,base:0.25}]}", false);
     let z = t.mobs.list.values_mut().next().unwrap();
-    crate::game::mob::motion::ignite_for_ticks(z, 80);
+    crate::game::mob::motion::ignite_for_ticks(z, 80, None);
     assert_eq!(z.fire_ticks, 20);
 }

@@ -1422,7 +1422,7 @@ impl Behavior for DragonBehavior {
         let mut amount = amount;
         if phase.perched() && dmg.kind.cannot_hurt_perching_ender_dragon() {
             if let Some(direct) = dmg.direct {
-                cx.push(Action::Ignite { target: direct, ticks: 20 });
+                cx.push(Action::Ignite { target: direct, ticks: 20, lit: None });
             }
             amount = 0.0;
         }

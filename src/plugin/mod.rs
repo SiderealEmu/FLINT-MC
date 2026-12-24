@@ -432,6 +432,9 @@ pub enum Ev {
     Push,
     Lead,
     Lightning,
+    Dying,
+    Knockback,
+    Ignite,
     WeatherChange,
 }
 
@@ -489,6 +492,17 @@ pub enum Say<T> {
     Usual,
     Nothing,
     Other(T),
+}
+
+/// What plugins made of somebody's death.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Dying {
+    /// Nobody touched it.
+    Usual,
+    /// They live, with this much health.
+    Saved(f32),
+    /// No totem saves them.
+    Dies,
 }
 
 /// What plugins made of a line the game is about to announce.
@@ -937,6 +951,24 @@ pub trait Host {
     }
     fn enchantment_level(&mut self, entity: i32, id: &str) -> u8 {
         0
+    }
+    fn get_breath(&mut self, entity: i32) -> Option<Breath> {
+        None
+    }
+    fn set_breath(&mut self, entity: i32, ticks: u32) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn get_absorption(&mut self, entity: i32) -> f32 {
+        0.0
+    }
+    fn set_absorption(&mut self, entity: i32, half_hearts: f32) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn rest_after_hurt(&mut self, entity: i32) -> Option<u32> {
+        None
+    }
+    fn set_rest_after_hurt(&mut self, entity: i32, ticks: Option<u32>) -> Result<(), String> {
+        Err("not supported".into())
     }
     fn set_attribute(&mut self, entity: i32, name: &str, base: f64) -> Result<(), String> {
         Err("not supported".into())
@@ -2201,6 +2233,9 @@ impl Ev {
             Ev::Push => "a blast's push",
             Ev::Lead => "a lead",
             Ev::Lightning => "a lightning bolt",
+            Ev::Dying => "somebody about to die",
+            Ev::Knockback => "a knockback",
+            Ev::Ignite => "somebody catching fire",
             _ => "something else",
         }
     }

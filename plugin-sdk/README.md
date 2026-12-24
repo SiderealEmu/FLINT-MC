@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.98.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.99.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -515,6 +515,9 @@ of these again".
 | `on_damage` | a player is about to be hurt (`cause` is the vanilla damage type, `amount` is before armor) | `DamageOutcome::Cancel`, or another amount (`Change`) |
 | `on_shield_block` | a player's raised shield, vanilla's or a plugin's, is about to stop `amount` of a hit (`on_damage` came before) | yes (the hit goes past the shield, which takes no harm) |
 | `on_player_drops` | a player died and is about to drop what they had (see [what is left behind](#what-is-left-behind)) | `PlayerDropsOutcome::Cancel` (they keep it all), or some of it (`Change`) |
+| `on_dying` | a player or a mob is about to die (`totem`: what would save them; see [fights](#fights)) | `DyingOutcome::Save` (they live on), or `Die` in spite of a totem |
+| `on_knockback` | a blow or a shot is about to throw a player or a mob back (`push` is what it adds to their speed; see [fights](#fights)) | `KnockbackOutcome::Cancel` (they stay), or another push (`Change`) |
+| `on_ignite` | a player or a mob that did not burn is about to (`FireCause`: flames, lava, the sun, a blow, a shot, lightning) | `AmountOutcome::Cancel`, or for longer or shorter (`Change`) |
 | `on_death`, `on_respawn` | a player died (`Player::killer` tells by whose hand) or came back | |
 | `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
@@ -679,7 +682,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **Players:** `online_players`, `get_player`, `find_player`, `player_by_uuid`, `kick`,
   `teleport` (also across dimensions), `set_game_mode`, `set_health`, `set_food`,
   `add_exhaustion` (tires them, which costs hunger), `set_experience`, `give_experience`,
-  `set_frozen_ticks` (mobs too), `ping`, `language` (see [Several languages](#several-languages)).
+  `set_frozen_ticks`, `breath`, `set_breath`, `absorption` (golden hearts), `set_absorption`,
+  `rest_after_hurt`, `set_rest_after_hurt` ([fights](#fights); all of them for mobs too), `ping`, `language` (see [Several languages](#several-languages)).
   `Player::looking_at(range)`, `target_block` and `target_entity` tell what they point
   at.
 - **One player at a time:** `set_flight` and `get_flight`, `hold_still`, `hide_player`, `show_player`,
@@ -3928,6 +3932,46 @@ boss.set_stays(true)?;                                  // does not vanish when 
 The example [`kennel`](examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their
 owner, and lightning away from them; `/pets` calls them, has them stay and gives them away.
 
+### Fights
+
+What a fight feels like is made of three things, and plugins have a say in each: how far a blow throws
+somebody, how soon the next one counts, and what happens when nothing is left.
+
+```rust
+fn on_dying(&mut self, entity: Entity, _cause: String, _attacker: Option<i32>, totem: Option<ItemStack>) -> DyingOutcome {
+    if entity.kind == "minecraft:player" && totem.is_none() && self.falls(entity.id) {
+        return DyingOutcome::Save(2.0);                     // knocked out: they live, with one heart
+    }
+    DyingOutcome::Allow                                     // `Die` would not even let a totem help
+}
+
+fn on_knockback(&mut self, _entity: Entity, push: Vec3, cause: KnockbackCause, _by: Option<i32>) -> KnockbackOutcome {
+    match cause {
+        KnockbackCause::Shot => KnockbackOutcome::Cancel,   // arrows throw nobody
+        _ => KnockbackOutcome::Change(Vec3 { x: push.x * 0.5, y: push.y, z: push.z * 0.5 }),
+    }
+}
+
+player.set_rest_after_hurt(Some(0))?;                       // every blow counts; None: as the game has it
+player.set_absorption(8.0)?;                                // four golden hearts, until harm uses them up
+player.set_breath(300)?;                                    // and `breath()` says how much is left
+```
+
+- `push` is all that belongs to one blow, whichever way the server's rules of combat work it out:
+  sprinting, Knockback, Punch, the resistance of armour. It is asked about once, and the same on both
+  editions. What a player does themselves (jump, run) is not in it.
+- After a blow the game lets nobody be hurt for half a second, except by something stronger, and then
+  only by as much as it is stronger. That time is what `set_rest_after_hurt` changes: 0 for fights with
+  fast blows, longer for calmer ones. A mob keeps it, a player has it until they leave.
+- Whoever is saved is saved where they are: in the void or in lava they are asked about again soon, so
+  put them somewhere else. `/kill` and what plugins do themselves ask nobody, and neither do the ender
+  dragon and armour stands.
+- `on_ignite` is about the burning, not about the flames: who stands in them is hurt by them anyway
+  (`on_damage`, `minecraft:in_fire`).
+
+The example [`brawl`](examples/brawl/src/lib.rs) has players knocked out until a friend helps them up, and
+`/brawl` changes the rules: combos, sumo, or a last round in which no totem helps.
+
 ### Protecting land
 
 Land that strangers cannot change is asked of plugins more than anything else, and it has many doors: a
@@ -4998,6 +5042,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`kennel`](examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their owner: `/pets`
   tells whose one is, `/pets come` and `stay` call them, `/pets give` gives one away
   (see [pets and leads](#pets-young-ones-and-leads)).
+- [`brawl`](examples/brawl/src/lib.rs) has players knocked out instead of dead until a friend helps them up, and
+  has rules of its own for the ring: `/brawl combos`, `sumo` and `final` (see [fights](#fights)).
 - [`watchman`](examples/watchman/src/lib.rs) keeps watch over a village: a person with news and a button for
   phones, `/siege` for a raid with waves told to all, a bell that calls everybody but not all the time, and
   note blocks that are silent at night.

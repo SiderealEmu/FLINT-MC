@@ -143,6 +143,8 @@ pub struct Player {
     /// `hurtTime`: 10 after a blow in full, then down to nothing.
     pub hurt_time: u8,
     pub invulnerable: u32,
+    /// For how long after a blow another one does nothing, where a plugin has said so.
+    pub rest_after_hurt: Option<u32>,
     pub last_hurt: f32,
     /// Mob memories (game time): the last damage, who last hurt the player and whom the
     /// player last hurt (tamed animals avenge and help their owner with these).
@@ -344,6 +346,8 @@ pub const MAX_AIR: i32 = 300;
 #[derive(Clone, Debug)]
 pub struct Env {
     pub fire: i32,
+    /// What set them alight, until plugins are asked about it (sim/plugin_fights.rs).
+    pub lit: Option<super::sim::plugin_fights::Lit>,
     /// Whether it was seen burning after its last turn (vanilla's shared flag, set in `baseTick`).
     pub burns: bool,
     pub air: i32,
@@ -435,7 +439,7 @@ pub struct PortalState {
 
 impl Default for Env {
     fn default() -> Env {
-        Env { fire: 0, burns: false, air: 300, steps: Default::default(), frozen: 0, in_powder_snow: false, in_water: false, under: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, moves: Vec::new(), moves_since: 0, held: [0.0; 3], touched_water: false, lava_depth: 0.0, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
+        Env { fire: 0, lit: None, burns: false, air: 300, steps: Default::default(), frozen: 0, in_powder_snow: false, in_water: false, under: false, in_lava: false, sneaking: false, extinguish_cooldown: 0, moves: Vec::new(), moves_since: 0, held: [0.0; 3], touched_water: false, lava_depth: 0.0, air_sent: 300, arrows: 0, stingers: 0, stuck: Default::default() }
     }
 }
 
@@ -626,6 +630,7 @@ impl Player {
             last_death: None,
             hurt_time: 0,
             invulnerable: 0,
+            rest_after_hurt: None,
             last_hurt: 0.0,
             last_damage: None,
             hurt_by: None,

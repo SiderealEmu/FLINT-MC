@@ -23,7 +23,9 @@ use crate::game::mob::scene::Ent;
 use crate::game::mob::track::{self, MobSpawn, MobUpdate};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
+use crate::game::sim::plugin_fights::Lit;
 use crate::nbt::Tag;
+use crate::plugin::{Ev, FireCause, KnockbackCause};
 use crate::world::worldgen::rand::Random;
 use crate::world::worldgen::structure::FINALIZE;
 use rustc_hash::FxHashMap;
@@ -177,6 +179,8 @@ pub(super) struct Env {
     fight: Option<mob::dragon::FightInfo>,
     /// A plugin listens for mobs being hurt (`Cx::ask_damage`).
     ask_damage: bool,
+    /// And for those who die (`Cx::ask_dying`).
+    ask_dying: bool,
     /// A plugin listens for whom mobs go after (`Cx::ask_targets`).
     ask_targets: bool,
     /// An operator's client asked for mobs' paths (`Cx::tell_paths`)...
@@ -213,6 +217,7 @@ impl Env {
             hive_full: &|_| false,
             out,
             ask_damage: self.ask_damage,
+            ask_dying: self.ask_dying,
             ask_targets: self.ask_targets,
             tell_paths: self.tell_paths,
             tell_blocks: self.tell_blocks,
@@ -482,7 +487,9 @@ impl Sim {
             dim: Dim::of(self.dim()),
             sea_level: self.world.sea_level(),
             fight: self.fight_info(),
-            ask_damage: self.plugins.wants(crate::plugin::Ev::EntityDamage),
+            // (What throws or kills it is no less for the simulation to ask about.)
+            ask_damage: [Ev::EntityDamage, Ev::Dying, Ev::Knockback].iter().any(|e| self.plugins.wants(*e)),
+            ask_dying: self.plugins.wants(Ev::Dying),
             ask_targets: self.plugins.wants(crate::plugin::Ev::Target),
             tell_paths: self.paths_are_watched(),
             tell_blocks: self.passes_are_watched(),
@@ -1002,6 +1009,13 @@ impl Sim {
 
     /// The same, for damage that comes from somewhere else than the attacker's hand.
     pub(super) fn hurt_mob_with(&mut self, id: i32, amount: f32, d: mob::Damage) -> bool {
+        let outer = self.harm_begins(id, &d);
+        let hurt = self.hurt_mob_now(id, amount, d);
+        self.blow_ends(outer);
+        hurt
+    }
+
+    fn hurt_mob_now(&mut self, id: i32, amount: f32, d: mob::Damage) -> bool {
         let mob::Damage { kind, attacker, .. } = d;
         let Some(m) = self.mobs.list.get(&id).filter(|m| !m.removed) else { return false };
         if m.ty == mob::types_gen::id::SHULKER_BULLET && kind != DamageKind::Kill {
@@ -1388,6 +1402,7 @@ impl Sim {
                 Action::Hurt { target, amount, damage, knockback, event_only, on_hit } => {
                     let source = damage.attacker;
                     let mut hit = false;
+                    let outer = if event_only { None } else { Some(self.harm_begins(target, &damage)) };
                     let packs = crate::game::enchant_fx::any();
                     let (amount, knockback) = match source.filter(|_| packs && on_hit.weapon) {
                         Some(id) => self.fx_mob_blow(id, target, &damage, amount, knockback),
@@ -1434,7 +1449,7 @@ impl Sim {
                     // Post-attack effects of a landed hit (fire aspect, burning zombies, husks).
                     if hit {
                         if on_hit.ignite > 0 {
-                            more.push(Action::Ignite { target, ticks: on_hit.ignite });
+                            more.push(Action::Ignite { target, ticks: on_hit.ignite, lit: Some(Lit::by(FireCause::Blow, source)) });
                         }
                         if let Some(effect) = on_hit.effect {
                             more.push(Action::AddEffect { target, effect, source });
@@ -1458,6 +1473,9 @@ impl Sim {
                             self.push_target(target, v);
                         }
                     }
+                    if let Some(outer) = outer {
+                        self.blow_ends(outer);
+                    }
                     if packs {
                         if hit && (on_hit.weapon || matches!(damage.kind, DamageKind::MobAttack | DamageKind::MobAttackNoAggro | DamageKind::Sting | DamageKind::Spear)) {
                             self.post_attack(target, &damage, None);
@@ -1468,6 +1486,7 @@ impl Sim {
                         region.forget();
                     }
                 }
+                Action::LastBreath { id, damage, full } => self.mob_is_dying(id, damage, full),
                 Action::SpearCharge { id } => self.mob_spear_charge(id),
                 Action::RamKnockback { id, target, amount, power, direction } => {
                     let blow = self.scene_now().get(id).map(|e| combat::Blow::by(e, amount, false));
@@ -1848,12 +1867,13 @@ impl Sim {
                 Action::AxolotlSupport { id, target } => self.axolotl_support(id, target),
                 Action::FindTreasure { id } => self.dolphin_treasure(id),
                 Action::SitOnShoulder { parrot, player } => self.land_on_shoulder(player, parrot),
-                Action::Ignite { target, ticks } => {
+                Action::Ignite { target, ticks, lit } => {
                     if let Some(m) = self.mobs.list.get_mut(&target) {
-                        mob::motion::ignite_for_ticks(m, ticks);
+                        mob::motion::ignite_for_ticks(m, ticks, lit);
                     } else if let Some(p) = self.players.get_mut(&target) {
-                        super::environment::ignite_for(p, ticks);
+                        super::environment::ignite_for(p, ticks, lit);
                     }
+                    self.plugins_mind_fire(target);
                 }
                 // Not wired yet: explosions, conversions, item pickup, portals, block
                 // reactions to mobs (milestone 6 work in progress).
@@ -2268,12 +2288,14 @@ impl Sim {
 
     /// The knockback of `RamTarget.tick`.
     fn ram_knockback(&mut self, id: i32, target: i32, blow: Option<mob::combat::Blow>, amount: f32, power: f64, [x, z]: [f64; 2]) {
+        let outer = self.blow_begins(target, Some(id), KnockbackCause::Blow);
         if let Some(m) = self.mobs.list.get_mut(&target) {
             mob::combat::knockback(m, power, x, z, blow);
         } else if self.players.contains_key(&target) {
             let blocked = self.apply_item_blocking(target, amount, DamageKind::MobAttack, Some(id), None).is_some();
             self.knock_player(target, if blocked { power * 0.5 } else { power }, x, z);
         }
+        self.blow_ends(outer);
     }
 
     /// `IronGolem.doHurtTarget`'s toss and `SonicBoom`'s push: `v` times what the target's
@@ -2332,7 +2354,10 @@ impl Sim {
                 Self::melee_knock_mob(m, &h, &rules, by);
             }
         };
-        let Some((hurt, dealt, total)) = self.strike_mob(id, target, part, blow, h.sw.total, fire, push) else { return };
+        let outer = self.blow_begins(target, Some(id), KnockbackCause::Blow);
+        let struck = self.strike_mob(id, target, part, blow, h.sw.total, fire, push);
+        self.blow_ends(outer);
+        let Some((hurt, dealt, total)) = struck else { return };
         self.melee_end(id, &h, hurt, target, &bb);
         self.post_piercing(id);
         if !hurt {
@@ -2387,7 +2412,7 @@ impl Sim {
         let by = combat::Blow::of(&cx, Some(id), amount, true);
         push(m, hurt, by);
         if hurt && fire > 0 {
-            mob::motion::ignite_for_ticks(m, fire as i32 * 80);
+            mob::motion::ignite_for_ticks(m, fire as i32 * 80, Some(Lit::by(FireCause::Blow, Some(id))));
         }
         if hurt && bane > 0 && m.tagged("sensitive_to_bane_of_arthropods") {
             // Slowness IV for one and a half seconds, up to half a second more a level.

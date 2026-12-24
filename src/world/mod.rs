@@ -37,7 +37,7 @@ pub mod flat;
 mod packing;
 pub mod pipeline;
 pub mod ready;
-mod stow;
+pub mod stow;
 pub mod region;
 pub mod sites;
 pub mod ticks;
@@ -1649,6 +1649,12 @@ impl World {
     pub fn chunk_if_loaded(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
         self.light_up_around(pos);
         self.shards[pos.shard()].read().get(&pos).map(|l| l.chunk.read().clone())
+    }
+
+    /// A chunk in memory as it is now, for somebody who looks at it later on another thread.
+    pub fn chunk_as_is(&self, pos: ChunkPos) -> Option<stow::AsIs> {
+        self.light_up_around(pos);
+        self.shards[pos.shard()].read().get(&pos).map(|l| l.chunk.as_is())
     }
 
     /// `ChunkAccess.incrementInhabitedTime`, for so many ticks at once.

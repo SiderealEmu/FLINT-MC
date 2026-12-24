@@ -25,10 +25,14 @@ pub(super) fn set_fire(p: &mut Player, ticks: i32) {
     p.env.fire = if invulnerable(p) { ticks.min(1) } else { ticks };
 }
 
-/// `LivingEntity.igniteForTicks`: the burning time (fire protection cuts it) says how long.
-pub(super) fn ignite_for(p: &mut Player, ticks: i32) {
+/// `LivingEntity.igniteForTicks`: the burning time (fire protection cuts it) says how long. `lit`:
+/// what does it, where plugins are to be asked.
+pub(super) fn ignite_for(p: &mut Player, ticks: i32, lit: Option<super::plugin_fights::Lit>) {
     let ticks = (ticks as f64 * p.attr(crate::game::attribute::BURNING_TIME)).ceil() as i32;
     if p.env.fire < ticks {
+        if p.env.fire <= 0 && !invulnerable(p) {
+            p.env.lit = lit;
+        }
         set_fire(p, ticks);
     }
     p.env.frozen = 0;

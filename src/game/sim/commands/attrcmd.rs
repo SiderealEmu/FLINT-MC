@@ -66,6 +66,21 @@ impl Sim {
         Ok(())
     }
 
+    /// A modifier of Flint's own (which adds): this much, or none any more.
+    pub(in crate::game::sim) fn own_modifier(&mut self, id: i32, at: u8, name: &'static str, amount: Option<f64>) {
+        if self.is_player(id) {
+            self.edit_player_attr(id, at, |_, mods| {
+                mods.retain(|m| m.id != name);
+                mods.extend(amount.map(|amount| Modifier { id: name.into(), amount, op: 0 }));
+            });
+        } else {
+            self.edit_mob_attr(id, at, |m, _| match amount {
+                Some(amount) => m.set_modifier(at, name, amount, 0),
+                None => m.remove_modifier(at, name),
+            });
+        }
+    }
+
     /// Change a player's saved attribute entry (vanilla keeps base values and permanent
     /// modifiers in the player's `attributes` list), then work the values out again.
     fn edit_player_attr(&mut self, id: i32, a: u8, f: impl FnOnce(&mut f64, &mut Vec<Modifier>)) {
