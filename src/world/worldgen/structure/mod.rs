@@ -1568,7 +1568,7 @@ pub(crate) mod tests {
         // (All but the kinds that stand in the Nether and the End.)
         assert!(kinds.len() >= 13, "{kinds:?}");
         let mut none = Compound::new();
-        none.insert("minecraft:igloo", Tag::Compound(Compound(vec![("id".into(), Tag::String("INVALID".into()))])));
+        none.insert("minecraft:igloo", Tag::Compound(Compound::of(vec![("id".into(), Tag::String("INVALID".into()))])));
         assert!(saved_starts(&g, &none, u32::MAX).is_empty());
     }
 

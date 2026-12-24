@@ -79,7 +79,9 @@ impl Sim {
             let to = self.display_name(id);
             let out = chat::Line::new(chat::Kind::MsgOutgoing, from.clone(), Some(to), msg.clone()).signed(signed.clone());
             match player {
-                Some(p) => lines.push((Some(p), out)),
+                // (In a function they are not told, `CommandSourceStack.sendChatMessage`.)
+                Some(p) if !src.silent => lines.push((Some(p), out)),
+                Some(_) => {}
                 None => self.tell(src, out.text()),
             }
             lines.push((Some(id), chat::Line::new(chat::Kind::MsgIncoming, from.clone(), None, msg.clone()).signed(signed.clone())));

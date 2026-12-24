@@ -310,6 +310,20 @@ mod tests {
         assert!(t.right[3].abs() < 1.0e-6);
     }
 
+    /// A rotation that comes to -0.0 is saved as 0.0 (`FloatTag.valueOf`), and is that once the
+    /// entity is read again.
+    #[test]
+    fn a_saved_zero_has_no_sign() {
+        let m = [1.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0];
+        let bits = |t: &Transformation| t.right.map(f32::to_bits);
+        let t = read(&floats_tag(&m)).unwrap();
+        assert_eq!(bits(&t)[..3], [(-0.0f32).to_bits(); 3]);
+        assert_eq!(bits(&read(&Tag::Compound(write(&t))).unwrap())[..3], [0; 3]);
+        let mut out = Vec::new();
+        crate::nbt::put_payload(&mut out, &Tag::Double(-0.0));
+        assert_eq!(out, [0; 8]);
+    }
+
     #[test]
     fn a_plain_matrix_comes_apart_into_its_scale_and_translation() {
         // Rows: scale 2, 3, 4 and a move by (5, 6, 7).

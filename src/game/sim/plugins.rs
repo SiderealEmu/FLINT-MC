@@ -259,7 +259,7 @@ pub(crate) fn game_stack(s: &pl::ItemStack) -> Result<ItemStack, String> {
     };
     if let Some(c) = &s.components {
         let named = parse_snbt(c)?.0.into_iter().map(|(k, v)| (if k.starts_with('!') { k } else { namespaced(&k) }, v));
-        stack.add_components(Compound(named.collect()));
+        stack.add_components(Compound::of(named.collect()));
     }
     if let Some(n) = &s.name {
         stack.set_component("custom_name", Tag::String(n.clone()));
@@ -4408,7 +4408,7 @@ impl pl::Host for Sim {
             display: Text::plain(title),
             hearts: false,
             // Java shows the lines without the numbers that order them.
-            format: Some(Tag::Compound(Compound(vec![("type".into(), Tag::String("minecraft:blank".into()))]))),
+            format: Some(Tag::Compound(Compound::of(vec![("type".into(), Tag::String("minecraft:blank".into()))]))),
         };
         let old = self.plugins.screens.sidebars.get(&id);
         match old {

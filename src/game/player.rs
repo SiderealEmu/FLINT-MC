@@ -1408,7 +1408,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("flint-player-old-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("p.dat");
-        let of = |n: i32| Compound([("n".into(), Tag::Int(n))].into_iter().collect());
+        let of = |n: i32| Compound::of([("n".into(), Tag::Int(n))].into_iter().collect());
         let n = |path: &Path| read_file(path).and_then(|c| c.get("n")?.as_i64());
         assert!(!is_there(&path) && n(&path).is_none());
         write_file(&path, &of(1)).unwrap();

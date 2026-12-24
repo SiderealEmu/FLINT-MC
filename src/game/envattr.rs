@@ -172,7 +172,7 @@ pub(super) fn argb(c: i32) -> Val {
 }
 
 fn data(fields: &[(&str, Tag)]) -> Val {
-    Val::Data(Arc::new(Tag::Compound(Compound(fields.iter().map(|(k, v)| ((*k).into(), v.clone())).collect()))))
+    Val::Data(Arc::new(Tag::Compound(Compound::of(fields.iter().map(|(k, v)| ((*k).into(), v.clone())).collect()))))
 }
 
 /// `BedRule.CAN_SLEEP_WHEN_DARK` and `DESTROY_ON_LEAVE`.

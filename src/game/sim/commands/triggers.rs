@@ -176,7 +176,7 @@ fn field(k: K, t: &Tag) -> Result<F, String> {
         K::Tables => F::Holders(ids(t, "loot_table")),
         K::Potion => {
             // (Read as the same test of an item is: short ids and the like.)
-            let test = |ty: &str, v: Tag| Tag::Compound(crate::nbt::Compound(vec![(ty.into(), v)]));
+            let test = |ty: &str, v: Tag| Tag::Compound(crate::nbt::Compound::of(vec![(ty.into(), v)]));
             F::Component(Box::new(pred::item_pred(&test("predicates", test("potion_contents", t.clone())))?.partial.pop().ok_or("Not a potion test")?))
         }
         K::Effects => F::Effects(pred::effects(t)?),

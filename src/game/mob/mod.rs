@@ -1983,7 +1983,8 @@ impl Mob {
         if self.ty == types_gen::id::SHULKER {
             return kinds::shulker::bb(self, pos);
         }
-        Aabb::at([pos[0], pos[1] - self.sunk(), pos[2]], self.width(), self.height())
+        let (w, h, _) = self.dims();
+        Aabb::at([pos[0], pos[1] - self.sunk(), pos[2]], w, h)
     }
     pub fn eye(&self) -> [f64; 3] {
         [self.pos[0], self.pos[1] + self.eye_height(), self.pos[2]]

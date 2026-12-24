@@ -322,7 +322,7 @@ mod tests {
     use super::*;
 
     fn compound(pairs: Vec<(&str, Tag)>) -> Compound {
-        Compound(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
+        Compound::of(pairs.into_iter().map(|(k, v)| (k.to_string(), v)).collect())
     }
 
     #[test]

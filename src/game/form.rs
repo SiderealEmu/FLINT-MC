@@ -98,7 +98,7 @@ fn text(s: &str) -> Tag {
 }
 
 fn compound(entries: Vec<(&str, Tag)>) -> Tag {
-    Tag::Compound(Compound(entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
+    Tag::Compound(Compound::of(entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
 }
 
 /// A dialog button that tells the server `what` about form `id`.
