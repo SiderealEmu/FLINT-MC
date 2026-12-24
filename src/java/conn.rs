@@ -1161,6 +1161,8 @@ pub struct Record {
     chat_index: i32,
     /// Whether the player has text filtering on.
     text_filter: bool,
+    /// The client shows the screen of the dead.
+    dead: bool,
     /// Signed chat: the player's key and where client and server are in step.
     chat: signed::Record,
     dim: String,
@@ -1342,6 +1344,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
         game.send(ToGame::ChatKey { id: join.id, key: key.clone() });
     }
     p.sneaking = rec.sneaking;
+    p.death_told = rec.dead && rec.dim == p.dim.key();
     p.teleport_id = rec.teleport_id.max(1);
     p.answers_the_last = true;
     p.companion = rec.companion;
@@ -1579,6 +1582,8 @@ struct Play {
     /// The walking keys last passed on (`ToGame::Input`).
     ride_keys: u8,
     dead: bool,
+    /// The screen of the dead stands from before a live update, with what the player died of.
+    death_told: bool,
     /// Absorption hearts the client was last told about.
     absorption: f32,
     /// The health, food and "nothing behind the food" the client was told last
@@ -1711,6 +1716,7 @@ impl Play {
             has_pack: false,
             ride_keys: 0,
             dead: false,
+            death_told: false,
             absorption: 0.0,
             told_health: None,
             screen: None,
@@ -1767,6 +1773,7 @@ impl Play {
             chat_mode: self.chat_mode,
             chat_index: self.chat_index,
             text_filter: self.text_filter,
+            dead: self.dead,
             chat: self.chat.record(),
             dim: self.dim.key().to_string(),
             sneaking: self.sneaking,
@@ -2639,12 +2646,20 @@ impl Play {
         // confirms these (nearest first, so a player on the move gets what matters).
         let room = self.chunk_room().min(self.tune.at_once());
         let real = self.real_chunks();
+        let hurries = self.viewer.hurries();
         let mut ready = Vec::new();
         for p in list {
             // Near the player the real chunk; further out what it looks like from afar.
             let near = real.has(*p, 0);
             let change = world.edits_begun();
-            let Some(e) = (if near { world.java_chunk_ready(*p) } else { world.java_far_ready(*p) }) else { continue };
+            let (e, near) = match if near { world.java_chunk_ready(*p) } else { world.java_far_ready(*p) } {
+                Some(e) => (e, near),
+                None if near && hurries && !self.loaded.contains(p) => match world.java_meanwhile(*p) {
+                    Some(e) => (e, false),
+                    None => continue,
+                },
+                None => continue,
+            };
             if ready.len() >= room {
                 self.tune.blocked = true;
                 break;
@@ -4185,6 +4200,9 @@ impl Play {
             }
             Event::YouDied { message, .. } => {
                 self.dead = true;
+                if std::mem::take(&mut self.death_told) {
+                    return;
+                }
                 let id = self.id;
                 self.c.send(cb::PLAYER_COMBAT_KILL, |b| {
                     b.var(id);
@@ -4468,8 +4486,13 @@ impl Play {
                         self.c.wr.end_shared(wire, &mut run);
                         self.c.send(pid, |b| b.extend_from_slice(&body));
                     }
-                    if passes {
-                        self.c.wr.shared(wire, i, &mut run);
+                    match u {
+                        crate::game::mob::track::MobUpdate::Unfelt { id, vel } if self.c.wr.older.is_some() => {
+                            self.c.wr.end_shared(wire, &mut run);
+                            self.c.send(cb::SET_ENTITY_MOTION, |b| super::mobs::motion(b, *id, *vel));
+                        }
+                        _ if passes => self.c.wr.shared(wire, i, &mut run),
+                        _ => {}
                     }
                 }
                 self.c.wr.end_shared(wire, &mut run);

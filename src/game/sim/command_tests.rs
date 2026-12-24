@@ -340,8 +340,11 @@ fn a_forced_chunk_is_there_at_once() {
         "forceload add 3000 3000\n".into(),
         look("g", 3000, 3000) + &look("h", 984, 1000) + &look("i", 1064, 1000),
         "setblock 3000 0 3000 stone\nexecute if block 3000 0 3000 stone run scoreboard players set set o 1\n".into(),
+        // (Who is in a chunk that came just now is not found before the next tick.)
+        "summon armor_stand 3000 1 3000 {Tags:[\"zz\"],NoGravity:1b}\nscoreboard players set found o 0\nexecute if entity @e[tag=zz] run scoreboard players add found o 1\n".into(),
     ];
     let second = [
+        "execute if entity @e[tag=zz] run scoreboard players add found o 2\n".into(),
         look("a", 3000, 3000) + &look("b", 3032, 3000),
         "forceload add 3032 3000\n".into(),
         look("c", 3032, 3000),
@@ -350,15 +353,26 @@ fn a_forced_chunk_is_there_at_once() {
         "forceload remove 3032 3000\n".into(),
         look("f", 3032, 3000),
     ];
-    super::tag_tests::write_pack(&s, "p", &[("a/function/first.mcfunction", &first.concat()), ("a/function/second.mcfunction", &second.concat())]);
+    // (Chunks beside a forced one are there, but not finished: they are waited for as well.)
+    let third = [
+        "forceload add 7000 7000 7032 7000\n".into(),
+        look("a", 7064, 7000) + &look("b", 7080, 7000),
+        "forceload add 9000 9000\nforceload add 9016 9000\n".into(),
+        look("c", 9048, 9000) + &look("d", 9064, 9000),
+    ];
+    let files = [("a/function/first.mcfunction", first.concat()), ("a/function/second.mcfunction", second.concat()), ("a/function/third.mcfunction", third.concat())];
+    super::tag_tests::write_pack(&s, "p", &files.each_ref().map(|(name, text)| (*name, text.as_str())));
     cmd(&mut s, "datapack list");
     cmd(&mut s, "datapack enable \"file/p\"");
     let scores = |s: &mut Sim, names: &str| -> String {
         names.split(' ').map(|n| cmd(s, &format!("scoreboard players get {n} o")).split(' ').nth(2).unwrap_or("?").to_string()).collect()
     };
     cmd(&mut s, "function a:first");
-    assert_eq!(scores(&mut s, "a b c d e f g h i set"), "0110011011");
+    assert_eq!(scores(&mut s, "a b c d e f g h i set found"), "01100110110");
     s.run_tick();
     cmd(&mut s, "function a:second");
-    assert_eq!(scores(&mut s, "a b c d e f"), "311313");
+    assert_eq!(scores(&mut s, "a b c d e f found"), "3113132");
+    s.run_tick();
+    cmd(&mut s, "function a:third");
+    assert_eq!(scores(&mut s, "a b c d"), "1010");
 }

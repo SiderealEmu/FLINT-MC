@@ -1106,6 +1106,9 @@ impl Behavior for Piglin {
     }
     /// What Bedrock needs to pose it: a crossbow in the main hand, whether it is loaded, and
     /// gold in the off hand.
+    fn ai_step(&self, m: &mut Mob, _cx: &mut Cx) {
+        super::raider::sync_bedrock(m);
+    }
     fn equipment_changed(&self, m: &mut Mob, _cx: &mut Cx) {
         let main = &m.equipment[slot::MAINHAND];
         let (holds, loaded) = (crossbow::is_crossbow(main), !crossbow::charged(main).is_empty());

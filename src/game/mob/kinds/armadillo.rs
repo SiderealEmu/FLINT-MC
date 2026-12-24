@@ -320,7 +320,7 @@ impl Behavior for Armadillo {
         s.in_state += 1;
         s.peek = if curled { (s.peek - 1).max(0) } else { 0 };
         let peeking = s.peek > 0;
-        m.data.set_attack_pose(peeking as u8, false, 0);
+        m.data.set_attack_pose(peeking as u8, false);
     }
     // A baby has its own size (`BABY_DIMENSIONS`).
     fn age_scale(&self, _m: &Mob) -> f64 {

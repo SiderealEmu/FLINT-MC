@@ -40,6 +40,7 @@ pub mod cloud;
 pub mod lightning;
 pub mod crystal;
 pub mod fangs;
+mod felt;
 pub mod decor;
 mod defaults;
 pub mod ominous;
@@ -386,6 +387,18 @@ pub enum Action {
     /// Hearts over a mob in love (Bedrock only: Java clients got entity event 18 once).
     Hearts {
         id: i32,
+    },
+    /// The sparks an enderman leaves on its way when it teleports (Bedrock only: Java clients
+    /// draw them for a level event).
+    TeleportTrail {
+        from: [f64; 3],
+        to: [f64; 3],
+    },
+    /// An actor event only Bedrock players are sent.
+    ActorEvent {
+        id: i32,
+        event: u8,
+        data: i32,
     },
     /// A level event only Bedrock players are sent.
     BedrockEvent {
@@ -1267,6 +1280,8 @@ pub struct FluidContact {
     pub eyes: bool,
     pub was_in: bool,
     pub touched: bool,
+    /// At its edge, inside or out (water only; `felt::by_the_edge`).
+    pub near: bool,
     /// A block of this fluid the mob touches.
     pub pos: Option<[i32; 3]>,
 }

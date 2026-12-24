@@ -90,6 +90,8 @@ pub struct Record {
     subs: Vec<Record>,
     /// A sub-client was sprinting (the first player's comes with the session).
     sprinting: bool,
+    /// What a sub-client's hands were at (likewise).
+    busy: crate::game::Busy,
     /// Where it was, if the world is another one now.
     from: Option<crate::upgrade::At>,
     /// Device-aware tuning: what the client said it runs on (None: a record from before
@@ -99,6 +101,8 @@ pub struct Record {
     view_max: i32,
     /// The client has the pack that gives it Java's look.
     java_look: bool,
+    /// Which hand for displays the client has in its packs (`hand::mark`), 0 for none.
+    own_hand: u64,
     /// The pack that draws pictures, if the client has it: its id (another server may have
     /// another one, which this client does not).
     pictures: String,
@@ -156,6 +160,7 @@ impl Parked {
         for sub in &mut self.rec.subs {
             if let Some(p) = transient.get(&sub.entity_id) {
                 (sub.sprinting, sub.sneaking) = (p.sprinting, p.sneaking);
+                sub.busy = if rewound { Default::default() } else { p.busy };
                 sub.from = rewound.then(|| p.at.into());
             }
         }
@@ -283,6 +288,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: Resume, rx: mpsc::Rec
     (c.seal, c.open) = (seal, open);
     c.restore(&rec, uuid);
     resume_game.id = rec.entity_id;
+    c.digging = cracks::Digging::going_on(&resume_game.busy);
     let (tx, events) = crate::game::post::post();
     let skin = c.java_skin();
     c.say_language();
@@ -365,7 +371,8 @@ impl Conn {
         sub.compression = true;
         sub.stage = Stage::Spawning;
         sub.restore(rec, uuid);
-        let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking, from: rec.from.as_ref().and_then(|a| a.there()) };
+        sub.digging = cracks::Digging::going_on(&rec.busy);
+        let resume_game = Resume { id: rec.entity_id, sprinting: rec.sprinting, sneaking: rec.sneaking, from: rec.from.as_ref().and_then(|a| a.there()), busy: rec.busy };
         let (tx, events) = crate::game::post::post();
         let skin = sub.java_skin();
         sub.say_language();
@@ -447,11 +454,13 @@ impl Conn {
             // The players in the game; one still logging in or on the way out is not.
             subs: self.split.subs.iter().flatten().filter(|s| s.joined && !s.link.closed() && !s.view.kicked).map(|s| s.record()).collect(),
             sprinting: false,
+            busy: Default::default(),
             from: None,
             device: Some(self.tune.tuner.device.clone()),
             view_asked: self.tune.tuner.asked().0,
             view_max: self.tune.tuner.asked().1,
             java_look: self.java_look,
+            own_hand: if self.own_hand { super::super::hand::mark() } else { 0 },
             pictures: if self.titles.on { pictures::pack().id.to_string() } else { String::new() },
             held_still: self.flight.still,
             in_scene: self.in_scene,
@@ -477,6 +486,7 @@ impl Conn {
         self.world = join.world.clone();
         self.events = Some(events);
         self.java_look = rec.java_look;
+        self.own_hand = rec.own_hand == super::super::hand::mark();
         self.tell_look();
         self.titles.on = !rec.pictures.is_empty() && rec.pictures == pictures::pack().id.to_string();
         if self.titles.on {

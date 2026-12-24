@@ -146,12 +146,14 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Display entities (text, block, item), interaction entities and markers
 - [x] Display entities on Bedrock: item displays, turned and stretched block displays, displays
   that turn to the viewer, gliding from one transformation to the next, and names on displays
-  and interactions, without a resource pack
-  - [ ] See them on a real Bedrock client (none of it has been yet), and the exact line gap of
-    text
+  and interactions. An invisible fox holds up what is shown; seen on an Xbox: right at rest, in
+  steps and after a glide, not where glides follow each other all the time (short ones are steps)
+  - [ ] See the other way on a real Bedrock client, an entity of Flint's own in the packs Flint
+    sends (`display_entity`, off until then), and whether a furnace's front is where Java has it
+    there; the exact line gap of text
   - [ ] Displays no item or falling block can stand for: turned blocks with a flat item (doors,
-    flowers, rails), blocks with three different sizes (shown with the nearest shape), mirrored
-    ones, brightness and glow
+    flowers, rails), mirrored ones, brightness and glow; bows, crossbows, tridents, shields and
+    spears, which Bedrock holds in ways of their own, stand askew
 - [x] Mannequins (26.x player figures: profile, hidden skin layers, main hand, pose,
   immovable, description; posed with `/data merge`)
   - [x] On Bedrock (shown as players with the profile's skin) the description line, the
@@ -284,6 +286,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Digging any block with any tool, enchantment and effect, let go too early or given up
   (`tools/parity/dig_fuzz.py`): the wrong tool makes nobody hungry, cracks are for those near and
   grow as in vanilla, and one can give up from afar
+- [x] Digging on Bedrock, held to Mojang's server (`digpace`, `digways` and `digmove` of
+  `tools/bedrock_diff`): the pace of every block with every tool; the cracks go along when a
+  player moves to another block, come back with them, and make up for a slow line
+- [x] Sleepers on Bedrock, held to Mojang's Bedrock server: villagers lie in their beds, and other
+  players in bed lie on the mattress instead of floating above it.
 - [x] Explosions of all kinds next to two players behind random cover, in armour, under effects,
   under water (`tools/parity/blast_fuzz.py`): harm and push are vanilla's to the last digit;
   clients are told what hit whom, the dead are thrown about, fireballs keep their pace
@@ -373,6 +380,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   vanilla
 - [x] `/loot ... loot <table>` turns down tables made for another place (a block's table that
   asks for the block's data): "Argument validation failed", and so does `/item`
+- [x] Bedrock players see whom a mob is after, how it takes aim and when it is angry, as on Mojang's
+  server; a crossbow is drawn, then loaded; squids, ghasts and endermen have Bedrock's own events
+- [x] On Bedrock a broken bed is heard once, pots and turtle eggs break with their own sounds
+- [x] On Bedrock pandas and foxes make crumbs when they eat; mobs that nobody fights compared with
+  Mojang's server in 19 scenes (`peace`)
 
 ## Players
 

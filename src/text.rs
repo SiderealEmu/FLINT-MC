@@ -178,15 +178,20 @@ impl Text {
     }
     /// Put `cmd` in the chat box when clicked.
     pub fn suggest(self, cmd: &str) -> Text {
-        let mut h = Compound::new();
-        h.insert("action", Tag::String("suggest_command".into()));
-        h.insert("command", Tag::String(cmd.to_string()));
-        self.with("click_event", Tag::Compound(h))
+        self.command_on_click("suggest_command", cmd)
     }
     /// Run `cmd` (as the player) when clicked.
     pub fn run_on_click(self, cmd: &str) -> Text {
+        self.command_on_click("run_command", cmd)
+    }
+    /// The same text, not to be clicked, where `cmd` holds what nobody can type in Java's chat:
+    /// a Java client that reads such a click leaves the server.
+    fn command_on_click(self, action: &str, cmd: &str) -> Text {
+        if cmd.chars().any(|c| c == '§' || c < ' ' || c == '\u{7f}') {
+            return self;
+        }
         let mut h = Compound::new();
-        h.insert("action", Tag::String("run_command".into()));
+        h.insert("action", Tag::String(action.to_string()));
         h.insert("command", Tag::String(cmd.to_string()));
         self.with("click_event", Tag::Compound(h))
     }
@@ -660,6 +665,16 @@ mod tests {
         // A language that is not at hand yet.
         let _reader = read_by(Some(&"xx_none".into()));
         assert_eq!(stick.to_bedrock(), "Stick");
+    }
+
+    #[test]
+    fn clicks_hold_only_what_can_be_typed() {
+        let text = || Text::plain("x");
+        assert_ne!(text().suggest("/say hi"), text());
+        assert_ne!(text().run_on_click("/say ü"), text());
+        for bad in ["/say §chi", "/say a\nb", "/say \u{7f}"] {
+            assert_eq!([text().suggest(bad), text().run_on_click(bad)], [text(), text()], "{bad:?}");
+        }
     }
 
     #[test]

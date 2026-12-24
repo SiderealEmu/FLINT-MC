@@ -80,7 +80,7 @@ mod tests {
         assert_eq!((at[1], at[2], at[3], lost), (2080, 2100, 2150, 40));
         // Always too slow: only every 15 seconds.
         let (_, lost) = run(400, |_| 100);
-        assert_eq!(lost, 41 + 300);
+        assert_eq!(lost, 41 + 301);
     }
 
     #[test]

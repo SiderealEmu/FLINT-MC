@@ -144,6 +144,9 @@ impl Older {
             cb::CONTAINER_CLOSE => drop(p.window()?),
             cb::CONTAINER_SET_DATA => {
                 let window = p.window()?;
+                if self.mute == Some(window) {
+                    return Ok(false);
+                }
                 if let Some(cuts) = self.cuts(window) {
                     // Which cut was chosen, by its place there.
                     p.bytes(2)?;
@@ -234,10 +237,20 @@ impl Older {
                 }
             }
             cb::OPEN_SCREEN => {
+                use crate::game::menu::MenuKind;
                 let window = p.var()?;
-                let menu = p.reg("menu")?;
-                let cuts = crate::game::menu::MenuKind::Stonecutter.java_type() == Some(menu);
-                self.cutter = cuts.then_some((window, crate::game::ItemStack::EMPTY));
+                let menu = p.r.var()?;
+                let is = |kind: MenuKind| kind.java_type() == Some(menu);
+                // The chest on a jukebox, which has a screen of its own since 26.4, is a chest.
+                let number = |menu: i32| p.t.number("menu", menu);
+                let there = number(menu).or_else(|| number(MenuKind::Chest(3).java_type().filter(|_| is(MenuKind::Playlist))?));
+                let there = there.ok_or(NOTHING)?;
+                p.w.var(there);
+                self.cutter = is(MenuKind::Stonecutter).then_some((window, crate::game::ItemStack::EMPTY));
+                // A value past those a screen has is an error there. Until 1.21.2 a smithing table
+                // had none, and another screen that stands in for one has not this one's.
+                let itself = p.t.our_number("menu", there) == Some(menu);
+                self.mute = (!itself || (is(MenuKind::Smithing) && p.v < V1_21_2)).then_some(window);
                 p.text()?;
             }
             cb::MOUNT_SCREEN_OPEN => {

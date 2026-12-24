@@ -353,26 +353,49 @@ pub struct Pool {
 impl Pool {
     /// The stages of a line, each the same as that of a line before where the text is the same.
     pub fn share(&mut self, line: &Arc<str>, parts: Vec<Part>) -> Arc<[Arc<Stage>]> {
-        // (Places in the text are counted in characters.)
-        let ascii = line.is_ascii();
-        let byte = |at: usize| if ascii { at } else { line.char_indices().nth(at).map_or(line.len(), |(i, _)| i) };
-        parts
-            .into_iter()
-            .map(|Part { stage, start, end }| {
-                let (start, end) = (byte(start), byte(end));
-                let text = &line[start..end];
-                let mut h = FxHasher::default();
-                (stage.root, text).hash(&mut h);
-                let alike = self.known.entry(h.finish()).or_default();
-                // (`tp @s` at the end of a line and before a place are different nodes.)
-                if let Some((.., s)) = alike.iter().find(|(l, at, s)| l[at.start as usize..at.end as usize] == *text && s.root == stage.root && s.words == stage.words) {
-                    return s.clone();
-                }
-                let stage = Arc::new(stage);
-                alike.push((line.clone(), start as u32..end as u32, stage.clone()));
-                stage
-            })
-            .collect()
+        share(line, parts, |hash, at, stage| self.one(line, hash, at, stage).unwrap_or_else(|s| s.0))
+    }
+
+    /// Err: it was known (and the one that was given comes back too).
+    fn one(&mut self, line: &Arc<str>, hash: u64, at: std::ops::Range<usize>, stage: Stage) -> Result<Arc<Stage>, (Arc<Stage>, Stage)> {
+        let alike = self.known.entry(hash).or_default();
+        // (`tp @s` at the end of a line and before a place are different nodes.)
+        if let Some((.., s)) = alike.iter().find(|(l, was, s)| l[was.start as usize..was.end as usize] == line[at.clone()] && s.root == stage.root && s.words == stage.words) {
+            return Err((s.clone(), stage));
+        }
+        let stage = Arc::new(stage);
+        alike.push((line.clone(), at.start as u32..at.end as u32, stage.clone()));
+        Ok(stage)
+    }
+}
+
+/// `known` for each part of a line: a hash of what it is, where it stands (in bytes) and its stage.
+fn share(line: &Arc<str>, parts: Vec<Part>, mut known: impl FnMut(u64, std::ops::Range<usize>, Stage) -> Arc<Stage>) -> Arc<[Arc<Stage>]> {
+    // (Places in the text are counted in characters.)
+    let ascii = line.is_ascii();
+    let byte = |at: usize| if ascii { at } else { line.char_indices().nth(at).map_or(line.len(), |(i, _)| i) };
+    let parts = parts.into_iter().map(|Part { stage, start, end }| {
+        let at = byte(start)..byte(end);
+        let mut h = FxHasher::default();
+        (stage.root, &line[at.clone()]).hash(&mut h);
+        known(h.finish(), at, stage)
+    });
+    parts.collect()
+}
+
+/// A pool for lines that are read by many threads at a time.
+#[derive(Default)]
+pub struct SharedPool {
+    parts: [parking_lot::Mutex<Pool>; 32],
+}
+
+impl SharedPool {
+    pub fn share(&self, line: &Arc<str>, parts: Vec<Part>) -> Arc<[Arc<Stage>]> {
+        share(line, parts, |hash, at, stage| {
+            let known = self.parts[(hash >> 32) as usize % self.parts.len()].lock().one(line, hash, at, stage);
+            // (One that is not needed is taken apart when the lock is free again.)
+            known.unwrap_or_else(|s| s.0)
+        })
     }
 }
 

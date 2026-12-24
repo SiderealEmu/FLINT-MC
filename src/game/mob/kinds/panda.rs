@@ -256,7 +256,9 @@ fn handle_eating(m: &mut Mob, cx: &mut Cx) {
     if n % 5 == 0 {
         let volume = 0.5 + 0.5 * m.rng.int(2) as f32;
         let pitch = (m.rng.float() - m.rng.float()) * 0.2 + 1.0;
-        combat::mob_sound(m, cx, "entity.panda.eat", "eat", volume, pitch);
+        combat::mob_sound(m, cx, "entity.panda.eat", "", volume, pitch);
+        // (Bedrock's crumbs crunch by themselves.)
+        cx.push(Action::Fed { id: m.id, item: held(m).with_count(1), grows: false });
     }
     if n > 80 && m.rng.int(20) == 1 {
         if n > 100 && EATS_FROM_GROUND.has(held(m).id) {

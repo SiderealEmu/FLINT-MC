@@ -439,6 +439,7 @@ def main():
     p.add_argument("-n", type=int, default=60)
     p.add_argument("-s", type=int, default=1)
     p.add_argument("-o", default="", help="only these functions")
+    p.add_argument("-w", default="", help="without these functions (those that never end)")
     p.add_argument("-a", action="store_true", help="only functions")
     p.add_argument("-x", default="", help="storages not to look at (too large to be printed at every step)")
     p.add_argument("-v", action="store_true")
@@ -462,6 +463,7 @@ def main():
     r = random.Random(a.s)
     todo = [] if a.a or a.o else list(scenes(r))
     names = sorted(pack.functions)
+    names = [n for n in names if n not in a.w.split(",")]
     names = [n for n in names if n in a.o.split(",")] if a.o else r.sample(names, min(a.n, len(names)))
     todo += [(f"function {n}", [f"execute as Ann at @s run function {n}{pack.arguments(n)}"]) for n in names]
     both(lambda s: s.reset())

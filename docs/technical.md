@@ -81,6 +81,14 @@ what it sends.
   new land: 266 MB at the peak before, 244 MB now. All cubes of a chunk lie in one block of memory
   that its copies share ([`src/world/bricks.rs`](../src/world/bricks.rs)): as some thirty blocks
   of all sizes they left gaps between them.
+- **A loaded chunk is two pieces of memory.** The palettes lie behind the cubes they belong to,
+  the height maps beside them, and a section of one block is just that block's number
+  ([`src/world/slim.rs`](../src/world/slim.rs)); it used to be some forty pieces a chunk, most
+  of them a few bytes long. The villages and mines that reach into a chunk are kept compressed until somebody
+  asks ([`src/world/extra.rs`](../src/world/extra.rs)). And a saved chunk is read straight from
+  the bytes of its file ([`src/world/read.rs`](../src/world/read.rs)), without building a tree of
+  tags first, and cut into cubes before the next one is read. Thirty players far
+  apart in explored land: 505 MB before, 440 MB now, and 690 and 610 MB at the peak.
 - **The edge of explored land stays packed until it is needed.** To go on with the land beside a
   chunk, the generator has to know which of the 48 chunks around it exist, and how far they were
   made. It used to open all of them, for every player at once. Now each stays the few kilobytes
@@ -184,6 +192,16 @@ what it sends.
   of what a client has from land it does not have. Vanilla sends such a chunk's light every time it
   changes. A client draws a chunk once it has all those around it, so Flint sends the light once, at
   that moment.
+- **How fast a mob goes is said when it matters.** Vanilla sends the motion of a mob with nearly every
+  move, about a seventh of what a Java player in the middle of living land gets besides chunks. The
+  game does not move mobs by it. It needs it for the bubbles and drops of who comes into water or
+  drowns, the dust of who sprints, who glides, who is mounted, and to draw some kinds: squids,
+  dolphins, bees, guardians, rabbits, dragons and a few more. Flint tells it in those cases
+  (`src/game/mob/felt.rs`), with the last motion the moment one of them begins, so the game always finds the
+  motion that vanilla would have told. Half of these packets are left:
+  everything but chunks went from 31.7 to 28.2 MB with 50 players walking over flat land for 25 seconds,
+  and from 16.9 to 15.7 MB with 20 around one place in natural land for 90. Older versions of the Java
+  game and Bedrock are told every motion.
 - **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
   blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
   keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first
@@ -1010,12 +1028,24 @@ what it sends.
   without a resource pack (`bedrock/held.rs`): an invisible fox holds the item, and animations
   every client has put it where Java draws the display, with its turn, size, stretch, the pose
   of its `item_display` context, turning to the viewer, and gliding from one transformation to
-  the next on the client. The item always shows the side Java shows, for blocks turned by
-  their state too. One axis can have a size of its own; with three different sizes the block
-  gets the nearest shape. A name on a display or an interaction is an actor of its own. None
-  of this has been seen on a real Bedrock client yet: the maths is held to the published
-  formulas by unit tests that run the animations' expressions, and the packets to what
-  `/playanimation` sends on Mojang's server (script `display` of `tools/bedrock_diff`).
+  the next on the client (one of up to 4 ticks is a step: an Xbox does not follow glides that
+  are cut short by the next all the time). The item always shows the side Java shows, for
+  blocks turned by their state too. One axis can have a size of its own; with three different
+  sizes the block gets the nearest shape. A name on a display or an interaction is an actor of
+  its own. Seen on an Xbox: displays at rest and turning in steps are right. The maths is held
+  to the published formulas by unit tests that run the animations' expressions, and the packets
+  to what `/playanimation` sends on Mojang's server (script `display` of `tools/bedrock_diff`).
+  Another way is there to be tried (`display_entity = true` under `[bedrock]`, off by default
+  because nobody has seen it on a real Bedrock client yet): an entity type of Flint's own
+  (`flint:hand`, `bedrock/hand.rs`) in the packs Flint sends (Java's look and what plugins add),
+  nothing but bones, the last of which is a hand. A display's whole transformation is in the
+  entity's properties (at most 150 bytes, and after that only what changed), and the client
+  does with it what Java's does: place, left rotation, size and right rotation by themselves,
+  the turns by the same way between quaternions, the turn of the entity on a clock of its own,
+  turning to the viewer, and the pose of its context. So glides of any length and three
+  different sizes come out as on Java. Bedrock draws what a hand holds small and askew, by the
+  steps of the old Java client; the last bone undoes that. Unit tests run the pack's own files
+  as a client would and compare every kind of display with Java's maths, at rest and gliding.
 - Cushions (both editions), the seats new in 26.x, ported from vanilla 26.4.1: the cushion
   items set a cushion down on top of the clicked block, at the height of the click (inside
   cauldrons, hoppers and composters, where the click meets their insides), facing the way
@@ -1105,6 +1135,10 @@ what it sends.
   list with the names of items, blocks, mobs, effects, sounds and so on, and of this world's
   teams, objectives, boss bars and functions, which are told again when they change. RCON
   speaks vanilla's protocol.
+- Late ticks are made up for as in vanilla (`game/sim/clock.rs`): what a large `/fill` or a slow
+  plugin held up is run right after each other until the game is on time again. Only a game that is
+  more than two seconds behind lets ticks go, at most every 15 seconds, and the log says so
+  ("Can't keep up!").
 - Data packs and functions: packs in the world's `datapacks` folder (folders or zip files,
   with `pack.mcmeta` overlays, and a `filter` that takes away files of the packs below, vanilla's
   among them) are enabled like vanilla (level.dat `DataPacks`, new packs switched on). Their `.mcfunction` files run with `/function`, macros (`$` lines with
@@ -1676,6 +1710,7 @@ compression_threshold = 256
 nethernet = true              # NetherNet (WebRTC), how Bedrock 1.26.60+ joins; RakNet stays on
 lan_visibility = true         # answer LAN discovery (UDP 7551) to appear under LAN games
 split_screen = true           # let a console's extra split-screen players join
+display_entity = false        # item displays by an entity of Flint's own (not seen on a device yet)
 public_address = ""           # IPs to offer NetherNet clients (comma-separated); empty = the
                               # address the client reached plus the local address
 tls_cert = ""                 # PEM certificate chain for HTTPS signaling (no trust prompt)
@@ -1976,6 +2011,17 @@ server can make a game show more. A view of 96 chunks is 29,000 of them, eight t
 36: a chunk is compressed in memory once its packet is made, a packet is dropped a minute
 after it was last sent, and a player asks for 1,024 at a time, so that players who come to new
 land at the same time take turns.
+
+**Flying faster than land can be made.** What a player sees fills evenly on every side of them,
+the nearest first: surface chunks still to be made are put in order anew five times a second as
+players move, and those nobody sees any more are given up (`Pipeline::follow`). For a player who is
+in the next chunk within a second and still waits for more than a row of their view, two more
+things hold until they slow down (`Viewer::hurries`, `Far::behind`): a chunk near them is shown as
+it looks from afar until the real one is there, and the real chunks only they are near wait, as
+the player will be past them soon. Measured with `nethernet_bot farfly`, a view of 28 chunks and
+70 blocks a second over new land, the server on 2 cores: 84% of what lies straight ahead is there
+at any time, 81% of what lies aslant and 83% of what lies beside, where it was 19%, 24% and 41%
+with everything made in the order it was asked for. At 22 blocks a second it was and is 99%.
 
 **No flashing.** Bedrock seems to throw a chunk away and draw it anew when it is sent whole a
 second time, which looks like a flash at the edge of the real chunks as one walks. So a Bedrock
@@ -2358,6 +2404,10 @@ identity, so a login naming a player who is already on the console is taken as a
   [`tools/parity/roam_watch.py`](../tools/parity/roam_watch.py) has a Java player go to and fro over
   chunk borders while blocks and lamps change in and out of view, and works out with vanilla's own
   light engine whether both end up with the same blocks and light.
+- **Does what is left unsaid show?** `src/game/sim/felt_tests.rs` throws mobs of 14 kinds about over
+  pools, banks and springs, and plays a Java client's part twice, once told every motion of theirs and once
+  told what Flint sends. Whenever a mob comes into water or drowns in the client's picture, both must
+  have the same motion. 52 random courses with 94,000 splashes agree (`FLINT_FELT=SEED,TICKS` for more).
 - **What is somebody told on arrival?** [`tools/parity/join_fuzz.py`](../tools/parity/join_fuzz.py)
   changes a player (effects, attributes, experience, recipes ...), and once they left the world
   (rules, difficulty, border, scores, teams, boss bars, the clock ...), at random on both servers,
@@ -2698,9 +2748,9 @@ identity, so a login naming a player who is already on the console is taken as a
   wrap). [`tools/display_bot.py`](../tools/display_bot.py) (20 checks: the spawn and data
   packets of each kind, with only the values that differ from the defaults, updates after
   `/data merge`, markers never sent, and clicks on an interaction) passes against Flint and
-  against the vanilla server alike, and `bdisplay.js` (33 checks) covers the Bedrock side:
+  against the vanilla server alike, and `bdisplay.js` (33 checks, for a client with Flint's packs and one without) covers the Bedrock side:
   the text shape with its text, colours, scale, place and holder, its update and removal,
-  block displays as falling blocks with the right block and size or held by a fox, item
+  block displays as falling blocks with the right block and size or held up, item
   displays with their item, name and glide, and taps on an interaction.
 - **Cushions.** One scenario (`cushions.txt`: 19 cushions on the ground, slabs, a fence and
   water, buried in stone, in lava and fire, pushed by a piston, by a blast, killed, changed
@@ -3020,7 +3070,9 @@ identity, so a login naming a player who is already on the console is taken as a
   told of (Bedrock). `nethernet_bot farwalk` walks through a wide view and then compares every
   block near it with those a player gets who has just joined there. `nethernet_bot cavefly` flies
   through the longest cave it finds and looks in 1,500 directions at every step: at most 1
-  look in 2,000 may end at rock that is a cave on a second server without far terrain. `nethernet_bot farview` (Bedrock) asks for 96
+  look in 2,000 may end at rock that is a cave on a second server without far terrain. `nethernet_bot farfly`
+  flies fast over new land and shows how much of the view is there straight ahead, to the sides and
+  behind. `nethernet_bot farview` (Bedrock) asks for 96
   chunks, times them, and has a tower built 72 chunks away, of which every block must arrive.
   Unit tests: a tower at the side of a chunk is there from afar and the packet is under half
   the size; a house with a window keeps its inside and a closed one does not

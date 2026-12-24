@@ -2692,6 +2692,9 @@ fn sandbox_holds_against_a_misbehaving_plugin() {
     assert_eq!(out, ["console no /etc/passwd, no ../../etc/passwd, no /../misbehave.wasm, no ../misbehave.wasm, no network, no links"]);
     let (out, _) = run(&mut rt, &mut g, "badcmd");
     assert_eq!(out, ["console all refused"]);
+    let (out, _) = run(&mut rt, &mut g, "tune");
+    let heard = ["minecraft:", "minecraft:block.bell.use", "gems:chime"].map(|n| [format!("sound {n} None"), format!("quiet 1 Some({n:?})")]);
+    assert_eq!(out, [heard.concat(), vec!["quiet 1 None".into()]].concat());
     // Sleeping does not stall the game.
     let (out, took) = run(&mut rt, &mut g, "nap");
     assert!(took < Duration::from_millis(250), "{took:?}");

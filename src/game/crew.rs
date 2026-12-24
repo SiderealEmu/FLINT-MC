@@ -346,6 +346,35 @@ pub fn crew() -> &'static Crew {
     })
 }
 
+const LONG: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// What `f` makes of each of `items`, in their order. The crew shares the work, `piece` of them at a
+/// time (no more than that: this thread does them alone). Whoever of the crew was at it for long
+/// gives back the memory that lies free then.
+pub fn map<T: Sync, R: Send>(items: &[T], piece: usize, f: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    if items.len() <= piece {
+        return items.iter().map(f).collect();
+    }
+    let (next, done) = (AtomicUsize::new(0), Mutex::new(Vec::new()));
+    crew().run(&|me| {
+        let since = std::time::Instant::now();
+        loop {
+            let at = next.fetch_add(piece, Ordering::Relaxed);
+            if at >= items.len() {
+                break;
+            }
+            let made: Vec<R> = items[at..items.len().min(at + piece)].iter().map(&f).collect();
+            done.lock().push((at, made));
+        }
+        if me > 0 && since.elapsed() > LONG {
+            crate::memory::give_up_pages();
+        }
+    });
+    let mut done = done.into_inner();
+    done.sort_unstable_by_key(|(at, _)| *at);
+    done.into_iter().flat_map(|(_, made)| made).collect()
+}
+
 /// More threads than this are not used unless asked for: what is left to do one after another
 /// takes longer than what they share by then.
 const MOST: usize = 12;
@@ -353,6 +382,15 @@ const MOST: usize = 12;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_made_of_many_things_keeps_their_order() {
+        let many: Vec<u32> = (0..1000).collect();
+        for piece in [1, 7, 1000] {
+            assert_eq!(map(&many, piece, |n| n * 2), many.iter().map(|n| n * 2).collect::<Vec<_>>());
+        }
+        assert!(map(&many[..0], 1, |n| *n).is_empty());
+    }
 
     #[test]
     fn everybody_works_and_nobody_works_on() {

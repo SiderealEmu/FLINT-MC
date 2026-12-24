@@ -301,7 +301,7 @@ impl Sim {
         let look = |(x, z)| {
             let of = DebugOf::Chunk(x, z);
             let known = told.get(&of).cloned();
-            let v = known.or_else(|| self.world.with_loaded_chunk(crate::world::ChunkPos { x, z }, |c| structures_of(&c.extra)))?;
+            let v = known.or_else(|| self.world.with_loaded_chunk(crate::world::ChunkPos { x, z }, |c| structures_of(&c.extra.see())))?;
             Some((of, v))
         };
         view.chunks().filter_map(look).collect()

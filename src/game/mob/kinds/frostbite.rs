@@ -128,14 +128,12 @@ impl Goal for ThrowIceBalls {
         m.set_aggressive(false);
         st(m).ranged = false;
         m.data.set_ranged(false);
-        m.data.set_attack_pose(0, false, 0);
     }
     fn every_tick(&self) -> bool {
         true
     }
     fn tick(&mut self, m: &mut Mob, cx: &mut Cx) {
         m.data.set_ranged(true);
-        m.data.set_attack_pose(0, false, m.target.unwrap_or(0));
         self.0.tick(m, cx);
     }
     goal_any!();
