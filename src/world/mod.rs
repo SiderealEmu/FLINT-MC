@@ -121,6 +121,9 @@ impl ChunkPos {
 /// How long a chunk's network encodings are kept after a player was sent one.
 const ENCODED_SECS: u32 = 60;
 
+/// At most so many chunks are packed harder at once (`stow::Keep::harden`).
+const HARDENED: usize = 300;
+
 /// An encoding that went to this many players was worth making small.
 const MANY_USES: u32 = 8;
 
@@ -162,6 +165,8 @@ pub struct LiveChunk {
     /// The `edit` after which its contents were laid out in cubes (`Chunk::settle`), or one
     /// of `FRESH` and `STAYING`.
     settled: AtomicU64,
+    /// It was only looked into to finish what its generation left to do.
+    in_passing: AtomicBool,
     ticking: Mutex<Ticking>,
     /// The last round of each listener (`World::listen`) in which it changed.
     touched: [AtomicU32; 2],
@@ -231,6 +236,7 @@ impl LiveChunk {
             walks: RwLock::new(None),
             edit: AtomicU64::new(0),
             settled: AtomicU64::new(FRESH),
+            in_passing: AtomicBool::new(false),
             ticking: Default::default(),
             touched: Default::default(),
         }
@@ -428,6 +434,8 @@ pub struct World {
     pending: Vec<Mutex<HashMap<ChunkPos, Option<u32>>>>,
     /// What players are being sent (see `Viewer`).
     views: view::Views,
+    /// How far around players the game goes on (`goes_on_within`). -1: not known yet.
+    near: AtomicI32,
     /// The chunks on their way to players.
     packing: packing::Packing,
     /// Which chunks have their neighbours.
@@ -1027,6 +1035,7 @@ impl World {
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
+            near: AtomicI32::new(-1),
             packing,
             ready: Default::default(),
             saving: Mutex::new(()),
@@ -1132,6 +1141,7 @@ impl World {
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
+            near: AtomicI32::new(-1),
             packing,
             ready: Default::default(),
             saving: Mutex::new(()),
@@ -1416,11 +1426,20 @@ impl World {
         if let Some(l) = w.get(&pos) {
             return l.clone();
         }
-        self.ticks.lock().load_chunk(pos, &chunk.extra, self.game_time());
+        {
+            let mut all = self.ticks.lock();
+            all.load_chunk(pos, &chunk.extra, self.game_time());
+            if let Some(fresh) = &chunk.fresh {
+                all.add_fresh(pos, fresh, self.dim, self.game_time());
+            }
+        }
         // (They are kept there from now on: as saved lists they weigh more than the blocks.)
         if ticks::SAVED.iter().any(|k| chunk.extra.get(k).is_some()) {
             let extra = &mut Arc::make_mut(&mut chunk).extra;
             ticks::SAVED.iter().for_each(|k| drop(extra.remove(k)));
+        }
+        if chunk.fresh.is_some() {
+            Arc::make_mut(&mut chunk).fresh = None;
         }
         let found = if generated { Vec::new() } else { find_tickers(&chunk) };
         let portals = if generated { Vec::new() } else { find_portals(pos, &chunk) };
@@ -1459,6 +1478,7 @@ impl World {
         let Some(Tag::List(_, secs)) = Arc::make_mut(&mut *l.chunk.write()).extra.remove("PostProcessing") else { return Vec::new() };
         l.dirty.store(true, Ordering::Relaxed);
         l.generated.store(false, Ordering::Release);
+        l.in_passing.store(true, Ordering::Relaxed);
         let mut out = Vec::new();
         for (i, sec) in secs.iter().enumerate() {
             let Tag::List(_, v) = sec else { continue };
@@ -1719,6 +1739,18 @@ impl World {
                 }
             }
         }
+    }
+
+    /// The game goes on in the chunks within `radius` of each player, and reads their
+    /// neighbours at most.
+    pub fn goes_on_within(&self, radius: i32) {
+        self.near.store(radius, Ordering::Relaxed);
+    }
+
+    /// Whether a chunk is only there to be seen: the game does nothing in it.
+    fn only_seen(&self, pos: ChunkPos) -> bool {
+        let near = self.near.load(Ordering::Relaxed);
+        near >= 0 && !self.views.near(pos, near + 1)
     }
 
     /// Look at a whole chunk (loading it if needed) under one read lock.
@@ -2577,11 +2609,14 @@ impl World {
     /// for the next player who comes along. Returns how many chunks were stowed away.
     pub fn stow_idle(&self) -> usize {
         let now = self.look_at_clock();
-        let mut n = 0;
+        let (mut n, mut hard) = (0, 0);
         for shard in &self.shards {
-            let all: Vec<Arc<LiveChunk>> = shard.read().values().cloned().collect();
-            for l in all {
-                if l.chunk.stow() {
+            let all: Vec<(ChunkPos, Arc<LiveChunk>)> = shard.read().iter().map(|(p, l)| (*p, l.clone())).collect();
+            for (pos, l) in all {
+                // (New land far out was packed already, and is opened once more for what its
+                // generation left to do. Nobody will look into it again.)
+                let done = l.in_passing.swap(false, Ordering::Relaxed) && self.only_seen(pos);
+                if l.chunk.stow() || done && l.chunk.put_away() {
                     n += 1;
                 } else {
                     // Near players: it stays as it can be read, but what was built or lit
@@ -2598,10 +2633,13 @@ impl World {
                     l.bedrock.write().take();
                     l.java_uses.store(MANY_USES, Ordering::Relaxed);
                     l.bedrock_uses.store(MANY_USES, Ordering::Relaxed);
+                    if hard < HARDENED && l.chunk.harden() {
+                        hard += 1;
+                    }
                 }
             }
         }
-        n + self.fars().map(|f| f.stow(now, ENCODED_SECS)).sum::<usize>()
+        n + hard + self.fars().map(|f| f.stow(now, ENCODED_SECS)).sum::<usize>()
     }
 
     /// What holds surface chunks, for players and for plugins.
