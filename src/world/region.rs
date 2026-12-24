@@ -611,7 +611,7 @@ impl RegionStore {
             if create {
                 std::fs::create_dir_all(&self.dir)?;
             }
-            if self.open.len() >= 256 {
+            if self.open.len() >= crate::open_files::for_one_store() {
                 self.open.clear(); // keep the fd count bounded
             }
             self.open.insert(key, RegionFile::open(&path, create)?);

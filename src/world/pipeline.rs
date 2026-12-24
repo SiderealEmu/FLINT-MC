@@ -375,10 +375,18 @@ impl Pipeline {
 
     /// Hand a finished chunk to the world, then let waiters and listeners know.
     fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
+        let asked = self.inner.lock().wanted.get(&pos).copied();
         if let Some(h) = self.host() {
             h.deliver(pos, chunk);
         }
-        self.inner.lock().wanted.remove(&pos);
+        {
+            // (A surface chunk can be thrown away and asked for again in between: the new request
+            // has a number of its own, and stays.)
+            let mut g = self.inner.lock();
+            if !self.far || g.wanted.get(&pos).copied() == asked {
+                g.wanted.remove(&pos);
+            }
+        }
         self.done.notify_all();
         let _ = self.ready.send(pos);
     }
@@ -1209,8 +1217,11 @@ impl LightView for Area<'_> {
     fn chunk_mut(&mut self, slot: usize) -> &mut Chunk {
         self.chunks[slot]
     }
-    fn corner(&self) -> (i32, i32) {
-        (self.cx * 16, self.cz * 16)
+    fn origin(&self) -> (i32, i32) {
+        (self.cx * 16 - 16, self.cz * 16 - 16)
+    }
+    fn dim(&self) -> super::dim::Dim {
+        self.chunks[4].dim
     }
     fn column_top(&self, x: i32, z: i32) -> i32 {
         self.slot(x, z).map_or(i32::MAX, |i| self.chunks[i].column_top(x & 15, z & 15))
@@ -1473,6 +1484,56 @@ pub(super) mod tests {
         }
         fn deliver(&self, pos: ChunkPos, chunk: Chunk) {
             self.0.lock().insert(pos, chunk);
+        }
+    }
+
+    /// A host that throws the first chunk away at once and wants it again.
+    #[derive(Default)]
+    struct Fickle(std::sync::OnceLock<Arc<Pipeline>>, AtomicU64);
+    impl Host for Fickle {
+        fn existing(&self, _: ChunkPos) -> Option<Found> {
+            None
+        }
+        fn deliver(&self, pos: ChunkPos, _: Chunk) {
+            if self.1.fetch_add(1, Ordering::Relaxed) == 0 {
+                let p = self.0.get().unwrap();
+                p.trim(|_| false);
+                p.request(pos);
+            }
+        }
+    }
+
+    /// A surface chunk that is asked for again while the last request for it is being ended is
+    /// made again.
+    #[test]
+    fn a_new_request_outlives_the_last_one() {
+        let dim = super::super::dim::Dim::Overworld;
+        let generator = || {
+            use crate::world::worldgen::own::Plan;
+            Plan::parse(&Plan::to_json("pipe-anew", "x", &["minecraft:forest".into()], false)).unwrap().generator(5, dim).unwrap()
+        };
+        crate::world::worldgen::own::set_maker("pipe-anew", Arc::new(Flat));
+        let real = Pipeline::for_dim(generator(), 1, false, dim);
+        let p = Pipeline::scouting(generator(), 2, &real);
+        let fickle = Arc::new(Fickle::default());
+        let host: Arc<dyn Host> = fickle.clone();
+        p.set_host(Arc::downgrade(&host));
+        let _ = fickle.0.set(p.clone());
+        let pos = ChunkPos { x: 3, z: -2 };
+        p.request(pos);
+        let since = Instant::now();
+        while fickle.1.load(Ordering::Relaxed) < 2 || p.is_wanted(pos) {
+            assert!(since.elapsed().as_secs() < 30, "the new request was forgotten");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        p.stop();
+        real.stop();
+    }
+
+    struct Flat;
+    impl crate::world::worldgen::own::MakesLand for Flat {
+        fn make(&self, _: &crate::world::worldgen::own::Wanted) -> Result<crate::world::worldgen::own::Land, crate::world::worldgen::own::Trouble> {
+            Ok(crate::world::worldgen::own::Land { blocks: vec![1; 256 * 70], dressed: true, ..Default::default() })
         }
     }
 
