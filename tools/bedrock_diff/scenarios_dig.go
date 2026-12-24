@@ -95,3 +95,217 @@ func digAll(e *Env, a, b *Client, some []creative, spots []protocol.BlockPos) {
 	}
 	e.Console("gamemode creative Builder")
 }
+
+// What else sets the pace: enchantments, effects, water, being in the air.
+var digWays = []struct {
+	name   string
+	before []string
+	water  bool
+	air    bool
+}{
+	{name: "plain"},
+	{name: "efficiency 1", before: []string{"enchant Builder efficiency 1"}},
+	{name: "efficiency 3", before: []string{"enchant Builder efficiency 3"}},
+	{name: "efficiency 5", before: []string{"enchant Builder efficiency 5"}},
+	{name: "haste 1", before: []string{"effect Builder haste 60 0 true"}},
+	{name: "haste 2", before: []string{"effect Builder haste 60 1 true"}},
+	{name: "haste 3", before: []string{"effect Builder haste 60 2 true"}},
+	{name: "conduit power 1", before: []string{"effect Builder conduit_power 60 0 true"}},
+	{name: "conduit power 2", before: []string{"effect Builder conduit_power 60 1 true"}},
+	{name: "haste 2 and conduit power 1", before: []string{"effect Builder haste 60 1 true", "effect Builder conduit_power 60 0 true"}},
+	{name: "fatigue 1", before: []string{"effect Builder mining_fatigue 60 0 true"}},
+	{name: "fatigue 2", before: []string{"effect Builder mining_fatigue 60 1 true"}},
+	{name: "fatigue 3", before: []string{"effect Builder mining_fatigue 60 2 true"}},
+	{name: "fatigue 4", before: []string{"effect Builder mining_fatigue 60 3 true"}},
+	{name: "haste 2 and fatigue 1", before: []string{"effect Builder haste 60 1 true", "effect Builder mining_fatigue 60 0 true"}},
+	{name: "efficiency 3 and haste 2", before: []string{"enchant Builder efficiency 3", "effect Builder haste 60 1 true"}},
+	{name: "under water", water: true},
+	{name: "under water with aqua affinity", water: true, before: []string{"replaceitem"}},
+	{name: "under water, efficiency 3", water: true, before: []string{"enchant Builder efficiency 3"}},
+	{name: "in the air", air: true},
+}
+
+func init() {
+	scenarios = append(scenarios, &Scenario{
+		Name: "digways", What: "how fast stone, dirt and obsidian give way with enchantments, effects, under water and in the air (run with -only)",
+		Measure: true,
+		Spot:    [2]int{2100, 900},
+		Run:     digWaysRun,
+	})
+}
+
+func digWaysRun(e *Env) {
+	a := e.Join("Builder")
+	b := e.Join("Bystander")
+	sx, sz := int32(e.Scn.Spot[0]), int32(e.Scn.Spot[1])
+	e.Place(a, float64(sx)+0.5, float64(sz)+0.5)
+	e.Place(b, float64(sx)-5.5, float64(sz)+0.5)
+	a.Look(0, 30)
+	kinds := []string{"stone", "dirt", "obsidian"}
+	for _, w := range digWays {
+		e.Phase(w.name)
+		e.Console("fill %d -60 %d %d -56 %d air", sx-4, sz-5, sx+6, sz+6)
+		if w.water {
+			// (A basin around the player and what it digs at.)
+			e.Console("fill %d -60 %d %d -57 %d glass", sx-3, sz-2, sx+3, sz+4)
+			e.Console("fill %d -60 %d %d -57 %d water", sx-2, sz-1, sx+2, sz+3)
+		}
+		for i, k := range kinds {
+			e.Console("setblock %d -60 %d %s", sx-1+int32(i), sz+2, k)
+		}
+		e.Cmd("effect Builder clear")
+		e.Console("clear Builder")
+		e.Console("give Builder diamond_pickaxe")
+		a.WaitFor(60, func() bool { return a.has("minecraft:diamond_pickaxe") >= 0 })
+		if w.name == "under water with aqua affinity" {
+			// (Enchanted in the hand, then put on by using it.)
+			e.Console("clear Builder")
+			e.Console("give Builder diamond_helmet")
+			a.WaitFor(60, func() bool { return a.has("minecraft:diamond_helmet") >= 0 })
+			e.Console("enchant Builder aqua_affinity 1")
+			a.Ticks(5)
+			a.useInAir()
+			a.Ticks(5)
+			e.Console("give Builder diamond_pickaxe")
+			a.WaitFor(60, func() bool { return a.has("minecraft:diamond_pickaxe") >= 0 })
+		} else {
+			for _, line := range w.before {
+				e.Cmd("%s", line)
+			}
+		}
+		a.Ticks(15)
+		var said []string
+		for i, k := range kinds {
+			at := protocol.BlockPos{sx - 1 + int32(i), -60, sz + 2}
+			mark := b.seq()
+			if w.air {
+				a.Hold(Controls{Jump: true})
+				a.Ticks(4)
+				a.Hold(Controls{})
+			}
+			a.QueueBlockAction(protocol.PlayerActionStartBreak, at, 1)
+			a.Ticks(1)
+			a.QueueBlockAction(protocol.PlayerActionAbortBreak, at, 1)
+			a.Ticks(2)
+			seen := "-"
+			b.State(func() {
+				for _, r := range b.recs[mark:] {
+					if p, ok := r.Pk.(*packet.LevelEvent); ok && p.EventType == 3600 {
+						seen = fmt.Sprint(p.EventData)
+					}
+				}
+			})
+			said = append(said, k+" "+seen)
+			a.Ticks(12)
+		}
+		e.Check(w.name+", pace", true, "%s", strings.Join(said, ", "))
+	}
+	e.Cmd("effect Builder clear")
+	e.Console("fill %d -60 %d %d -56 %d air", sx-4, sz-5, sx+6, sz+6)
+}
+
+// A player who holds the button and looks from one block to the next: what becomes of the
+// cracks. In which order the game says "given up" and "going on there" differs with how it is
+// played, so all orders are tried. A step is `action block`, `+` puts two into one packet.
+var digMoves = []struct{ name, steps string }{
+	{"given up, then a new start", "start a;crack a*6;abort a;start b;crack b*6;abort b"},
+	{"given up and a new start at once", "start a;crack a*6;abort a+start b;crack b*6;abort b"},
+	{"given up and going on at once", "start a;crack a*6;abort a+go b;crack b*6;abort b"},
+	{"going on, given up in the same packet", "start a;crack a*6;go b+abort a;crack b*6;abort b"},
+	{"going on, given up a tick later", "start a;crack a*6;go b;abort a+crack b;crack b*6;abort b"},
+	{"only going on", "start a;crack a*6;go b;crack b*6;abort b"},
+	{"only a new start", "start a;crack a*6;start b;crack b*6;abort b"},
+	{"only cracks there", "start a;crack a*6;crack b*6;abort b"},
+	{"there and back", "start a;crack a*4;go b;crack b*4;go a;crack a*6;abort a"},
+	{"there and back, each given up", "start a;crack a*4;abort a+go b;crack b*4;abort b+go a;crack a*6;abort a"},
+	{"the same block twice", "start a;crack a*4;abort a;start a;crack a*6;abort a"},
+	{"the same block twice, never given up", "start a;crack a*4;wait;start a;crack a*6;abort a"},
+	{"start and going on", "start a+go a;crack a*6;abort a"},
+	{"let go without a word, then another", "start a;crack a*4;wait*12;start b;crack b*6;abort b"},
+}
+
+func init() {
+	scenarios = append(scenarios, &Scenario{
+		Name: "digmove", What: "digging that moves from one log to the next: where the cracks are that the digger and a bystander see (run with -only)",
+		Measure: true,
+		Spot:    [2]int{2100, 900},
+		Run: func(e *Env) {
+			a := e.Join("Builder")
+			b := e.Join("Bystander")
+			sx, sz := int32(e.Scn.Spot[0]), int32(e.Scn.Spot[1])
+			e.Place(a, float64(sx)+0.5, float64(sz)+0.5)
+			e.Place(b, float64(sx)-5.5, float64(sz)+0.5)
+			a.Look(0, 30)
+			at := map[string]protocol.BlockPos{"a": {sx, -59, sz + 2}, "b": {sx, -60, sz + 2}}
+			acts := map[string]int32{"start": protocol.PlayerActionStartBreak, "crack": protocol.PlayerActionCrackBreak,
+				"abort": protocol.PlayerActionAbortBreak, "go": protocol.PlayerActionContinueDestroyBlock}
+			for _, m := range digMoves {
+				e.Phase(m.name)
+				for _, p := range at {
+					e.Console("setblock %d %d %d air", p[0], p[1], p[2])
+					e.Console("setblock %d %d %d oak_log", p[0], p[1], p[2])
+				}
+				a.Ticks(10)
+				ma, mb := a.seq(), b.seq()
+				for _, step := range strings.Split(m.steps, ";") {
+					times := 1
+					if s, n, ok := strings.Cut(step, "*"); ok {
+						step = s
+						fmt.Sscan(n, &times)
+					}
+					for range times {
+						for _, act := range strings.Split(step, "+") {
+							if what, where, ok := strings.Cut(act, " "); ok {
+								a.QueueBlockAction(acts[what], at[where], 2)
+							}
+						}
+						a.Ticks(1)
+					}
+				}
+				a.Ticks(6)
+				// How long after the first action the digger heard of the cracks.
+				var asked, told int64
+				a.State(func() {
+					for _, r := range a.recs[ma:] {
+						switch p := r.Pk.(type) {
+						case *packet.PlayerAuthInput:
+							if l, ok := p.BlockActions.Value(); ok && asked == 0 && len(l) > 0 {
+								asked = r.Ms
+							}
+						case *packet.LevelEvent:
+							if asked != 0 && told == 0 && p.EventType == 3600 {
+								told = r.Ms
+							}
+						}
+					}
+				})
+				e.Check(m.name+", first after ms", true, "%d", told-asked)
+				said := func(c *Client, mark int) string {
+					var out []string
+					c.State(func() {
+						for _, r := range c.recs[mark:] {
+							p, ok := r.Pk.(*packet.LevelEvent)
+							if !ok || p.EventType < 3600 || p.EventType > 3602 {
+								continue
+							}
+							where := "?"
+							for n, q := range at {
+								if p.Position[1] == float32(q[1]) && p.Position[0] == float32(q[0]) {
+									where = n
+								}
+							}
+							what := map[int32]string{3600: "cracks", 3601: "ends", 3602: "pace"}[p.EventType]
+							if p.EventData != 0 {
+								what += fmt.Sprintf(" %d", p.EventData)
+							}
+							out = append(out, where+" "+what)
+						}
+					})
+					return strings.Join(out, ", ")
+				}
+				e.Check(m.name+", itself", true, "%s", said(a, ma))
+				e.Check(m.name+", bystander", true, "%s", said(b, mb))
+			}
+		},
+	})
+}

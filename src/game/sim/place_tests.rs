@@ -334,6 +334,37 @@ fn digging_makes_cracks_and_hungry() {
     assert!(s.players[&id].dig.is_none());
 }
 
+/// A Bedrock game goes on to the next block and only then says that it gave up the first, which
+/// does not end the new dig; and what it has dug before a jump still counts.
+#[test]
+fn bedrock_games_go_on_to_the_next_block() {
+    let mut s = sim("place-dig-on");
+    let (id, mut rx) = super::environment_tests::join(&mut s, [2.5, -58.0, 0.5]);
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    s.players.get_mut(&id).unwrap().melee.grounded = true;
+    let up = rel(P0, UP);
+    around(&mut s, &[([0, 0, 0], "oak_log"), ([0, 1, 0], "oak_log")]);
+    let mut cracks = |s: &mut Sim, n: u32| {
+        for _ in 0..n {
+            s.tick += 1;
+            s.dig_tick(id);
+        }
+        std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::BreakProgress { y, stage, ticks, .. } = *e { Some((y - P0[1], stage, ticks)) } else { None }).collect::<Vec<_>>()
+    };
+    s.dig(id, Dig::Start, P0[0], P0[1], P0[2]);
+    assert_eq!(cracks(&mut s, 7), [(0, 0, 60), (0, 1, 60)]);
+    s.dig(id, Dig::Start, up[0], up[1], up[2]);
+    s.dig(id, Dig::Abort, P0[0], P0[1], P0[2]);
+    // 29 more ticks are half of it. A jump makes the pace slower, not what is done less.
+    assert_eq!(cracks(&mut s, 30), [(1, 0, 60), (1, 1, 60), (1, 2, 60), (1, 3, 60), (1, 4, 60), (1, 5, 60)]);
+    s.players.get_mut(&id).unwrap().melee.grounded = false;
+    assert_eq!(cracks(&mut s, 2), [(1, 5, 300)]);
+    s.players.get_mut(&id).unwrap().melee.grounded = true;
+    assert_eq!(cracks(&mut s, 28), [(1, 5, 60), (1, 6, 60), (1, 7, 60), (1, 8, 60), (1, 9, 60)]);
+    s.dig(id, Dig::Finish, up[0], up[1], up[2]);
+    assert_eq!([s.bs(P0), s.bs(up)], [state("oak_log"), ids::AIR]);
+}
+
 /// Nothing goes on when a player digs where only their own game sees a block, and whoever has no
 /// speed at all does not even break a flower.
 #[test]
