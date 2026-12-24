@@ -494,9 +494,10 @@ impl Player {
         (drops, closed)
     }
 
-    /// The next container id (1..=99, like vanilla's 1..=100 but valid for Bedrock too).
+    /// The next container id (vanilla's 1..=100; Bedrock's end at 99).
     pub fn next_window(&mut self) -> u8 {
-        self.window = self.window % 99 + 1;
+        let most = if self.snap.edition == Edition::Java { 100 } else { 99 };
+        self.window = self.window % most + 1;
         self.window
     }
 
@@ -772,6 +773,11 @@ impl Player {
         self.swinging = None;
         (self.fall_flying, self.fall_fly_ticks) = (false, 0);
         (self.impulse_grace, self.boarding_cooldown, self.portal.cooldown) = (0, 0, 0);
+        // Its screens are counted anew.
+        if java {
+            self.window = 0;
+            self.inv.count_anew();
+        }
     }
 
     /// Tell the client whether and how it may fly.
@@ -1412,7 +1418,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("flint-player-old-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("p.dat");
-        let of = |n: i32| Compound([("n".into(), Tag::Int(n))].into_iter().collect());
+        let of = |n: i32| Compound::of([("n".into(), Tag::Int(n))].into_iter().collect());
         let n = |path: &Path| read_file(path).and_then(|c| c.get("n")?.as_i64());
         assert!(!is_there(&path) && n(&path).is_none());
         write_file(&path, &of(1)).unwrap();

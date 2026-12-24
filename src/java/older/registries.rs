@@ -18,10 +18,10 @@ pub fn all(t: &'static Tables) -> Compound {
         for (i, &from) in n.back.iter().enumerate() {
             let Some(name) = ours.get(from as usize) else { continue };
             let Some(v) = element(t, registry, name) else { continue };
-            l.push(Tag::Compound(Compound(vec![("name".into(), string(format!("minecraft:{name}"))), ("id".into(), Tag::Int(i as i32)), ("element".into(), Tag::Compound(v))])));
+            l.push(Tag::Compound(Compound::of(vec![("name".into(), string(format!("minecraft:{name}"))), ("id".into(), Tag::Int(i as i32)), ("element".into(), Tag::Compound(v))])));
         }
         let key = format!("minecraft:{registry}");
-        out.insert(key.clone(), Tag::Compound(Compound(vec![("type".into(), string(key)), ("value".into(), Tag::List(10, l))])));
+        out.insert(key.clone(), Tag::Compound(Compound::of(vec![("type".into(), string(key)), ("value".into(), Tag::List(10, l))])));
     }
     out
 }
@@ -41,7 +41,7 @@ pub fn element(t: &'static Tables, registry: &str, name: &str) -> Option<Compoun
             let (index, of) = MATERIALS.iter().find(|m| m.0 == name).map(|m| (m.1, m.2))?;
             let asset = c.remove("palette_id").and_then(|p| p.as_str().and_then(|p| p.rsplit('/').next()).map(str::to_string)).unwrap_or(name.into());
             if matches!(name, "iron" | "gold" | "diamond" | "netherite") {
-                c.insert("override_armor_materials", Tag::Compound(Compound(vec![(name.into(), string(format!("{asset}_darker")))])));
+                c.insert("override_armor_materials", Tag::Compound(Compound::of(vec![(name.into(), string(format!("{asset}_darker")))])));
             }
             c.insert("asset_name", string(asset));
             c.insert("ingredient", string(format!("minecraft:{of}")));
@@ -146,7 +146,7 @@ fn biome(name: &str, now: &Compound) -> Compound {
     }
     let sounds = attributes.compound("minecraft:audio/ambient_sounds").unwrap_or(&empty);
     let mood = sounds.get("mood").cloned().unwrap_or_else(|| {
-        Tag::Compound(Compound(vec![("sound".into(), string("minecraft:ambient.cave")), ("tick_delay".into(), Tag::Int(6000)), ("block_search_extent".into(), Tag::Int(8)), ("offset".into(), Tag::Double(2.0))]))
+        Tag::Compound(Compound::of(vec![("sound".into(), string("minecraft:ambient.cave")), ("tick_delay".into(), Tag::Int(6000)), ("block_search_extent".into(), Tag::Int(8)), ("offset".into(), Tag::Double(2.0))]))
     });
     e.insert("mood_sound", mood);
     for (k, then) in [("loop", "ambient_sound"), ("additions", "additions_sound")] {
@@ -164,7 +164,7 @@ fn biome(name: &str, now: &Compound) -> Compound {
     let particles = attributes.get("minecraft:visual/ambient_particles").map(|p| p.as_compound().and_then(|p| p.list("argument")).or(p.as_list()).unwrap_or_default());
     if let Some(p) = particles.and_then(|l| l.first()).and_then(Tag::as_compound) {
         if let (Some(what), Some(often)) = (p.get("particle"), p.get("probability")) {
-            e.insert("particle", Tag::Compound(Compound(vec![("options".into(), what.clone()), ("probability".into(), often.clone())])));
+            e.insert("particle", Tag::Compound(Compound::of(vec![("options".into(), what.clone()), ("probability".into(), often.clone())])));
         }
     }
     c.insert("effects", Tag::Compound(e));

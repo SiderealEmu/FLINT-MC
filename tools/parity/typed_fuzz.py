@@ -147,7 +147,7 @@ class Bot(java_diff.Bot):
 
     def __init__(self, name):
         self.died, self.told, self.lock, self.ways, self.blocks = False, set(), threading.Condition(), {}, {}
-        self.teams = {}
+        self.teams, self.left, self.mark = {}, ("", "", 0), 0
         super().__init__(name)
 
     def back(self):
@@ -223,6 +223,15 @@ class Bot(java_diff.Bot):
             # (Vanilla tells a new team twice.)
             n, j = rvi(d, 0)
             team, how = d[j:j + n], d[j + n]
+            if how == 4:
+                self.left = (team, d[j + n + 1:], len(self.log))
+            elif how == 3 and self.left[:2] == (team, d[j + n + 1:]):
+                # (Who joins the team it is on leaves it first on vanilla. Flint says nothing.)
+                at, self.left = self.left[2], ("", "", 0)
+                if self.log[at:at + 1] and self.log[at][1] == name:
+                    del self.log[at]
+                    self.mark -= at < self.mark
+                    return []
             if how in (0, 2):
                 rest, j = [], j + n + 1
                 for _ in range(3):

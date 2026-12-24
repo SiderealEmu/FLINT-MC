@@ -212,7 +212,7 @@ fn mobs_wear_the_boots_too() {
     let mut s = sim("mob_boots");
     fill(&mut s, -50, 4, st("soul_sand", &[]));
     // With data, so that it is no baby that comes riding a chicken.
-    let z = s.summon_nbt("zombie", [0.5, -49.0, 0.5], &crate::nbt::Compound(vec![("IsBaby".into(), crate::nbt::Tag::Byte(0))])).unwrap();
+    let z = s.summon_nbt("zombie", [0.5, -49.0, 0.5], &crate::nbt::Compound::of(vec![("IsBaby".into(), crate::nbt::Tag::Byte(0))])).unwrap();
     let speed = |s: &Sim| s.mobs.list[&z].attrs.get(attr::MOVEMENT_SPEED);
     let plain = speed(&s);
     let m = s.mobs.list.get_mut(&z).unwrap();

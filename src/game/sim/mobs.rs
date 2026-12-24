@@ -1135,6 +1135,11 @@ impl Sim {
             (old.vehicle, old.passengers.clone(), old.controller, old.controlled_by_mob, old.boarding_cooldown);
         mob::decor::carry_over(old, &mut m);
         mob::kinds::carry_over(old, &mut m);
+        // Whoever looks into it sees what is in it now.
+        m.gear_version = m.gear_version.wrapping_add(mob::gear::version(old)).wrapping_add(1);
+        if let (Some(was), Some(chest)) = (mob::vehicle::chest(old), mob::vehicle::chest_mut(&mut m)) {
+            chest.version = chest.version.wrapping_add(was.version);
+        }
         m.removed = old.removed;
         m.fitted = old.fitted;
         if m.fitted != [0.0; 2] {
@@ -1161,6 +1166,7 @@ impl Sim {
         if mob::decor::is_frame(ty) {
             self.with_mob(id, mob::decor::data_read);
         }
+        self.offers_read(id);
         true
     }
 

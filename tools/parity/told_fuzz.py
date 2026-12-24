@@ -49,6 +49,7 @@ class Ear(java_diff.Bot):
     def __init__(self, name):
         self.at, self.marks, self.notes, self.died, self.stands, self.was, self.held, self.teams, self.turning, self.hurting, self.dots, self.shown = (-1, 0), 0, [], False, {}, {}, {}, {}, False, False, {}, {}
         self.level, self.clocks, self.book, self.blocks = 0, {}, [], {}
+        self.on, self.was_on = {}, {}  # who is on which team
         super().__init__(name)
 
     def back(self):
@@ -72,6 +73,9 @@ class Ear(java_diff.Bot):
         self.book = []
         for team, said in self.teams.items(): self.notes.append((*self.at, 'set_player_team', f'{team}: {said}'))
         self.teams.clear()
+        for who in sorted(self.on.keys() | self.was_on.keys()):
+            if self.on.get(who) != self.was_on.get(who): self.notes.append((*self.at, 'set_player_team', f'{who if len(who) < 36 else 'an entity'} on {self.on.get(who)}'))
+        self.was_on = dict(self.on)
 
     def waypoint(self, d):
         """The dots on the locator bar: what is told of one that is there may be said in two ways."""
@@ -144,6 +148,15 @@ class Ear(java_diff.Bot):
         if name == 'set_player_team':
             i, j = rvi(d, 0)
             team, how = d[j:j + i].decode(), d[j + i]
+            if how in (3, 4):
+                # (Who joins the team it is on leaves it first on vanilla. Flint says nothing.)
+                n, j = rvi(d, j + i + 1)
+                for _ in range(n):
+                    i, j = rvi(d, j)
+                    who, j = d[j:j + i].decode(), j + i
+                    if how == 3: self.on[who] = team
+                    elif self.on.get(who) == team: del self.on[who]
+                return []
             if how in (0, 2):
                 j, texts = j + i + 1, []
                 for _ in range(3):
@@ -153,6 +166,7 @@ class Ear(java_diff.Bot):
                 self.teams[team] = f"{texts} {rest[:-2] if how == 0 and rest.endswith('00') else rest}"
                 return []
             self.teams.pop(team, None)
+            self.on = {who: t for who, t in self.on.items() if t != team}
         if name == 'container_set_slot' and d[0] == 0 and d[2:] == bytes(3): return []  # (Nothing comes of what they craft.)
         if name == 'block_entity_data':
             # (What clients take for granted Flint leaves out.)

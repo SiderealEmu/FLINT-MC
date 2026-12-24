@@ -155,7 +155,7 @@ pub fn get_count() -> u16 {
 
 /// Entity type id by name ("zombie" or "minecraft:zombie").
 pub fn by_name(name: &str) -> Option<u16> {
-    static M: OnceLock<HashMap<&'static str, u16>> = OnceLock::new();
+    static M: OnceLock<rustc_hash::FxHashMap<&'static str, u16>> = OnceLock::new();
     let m = M.get_or_init(|| TYPES.iter().enumerate().map(|(i, t)| (t.name, i as u16)).collect());
     m.get(name.strip_prefix("minecraft:").unwrap_or(name)).copied()
 }
@@ -168,7 +168,7 @@ pub fn by_bedrock(identifier: &str) -> Option<&'static MobType> {
 /// Members of one of vanilla's entity type tags ("undead", "skeletons"...) as the data packs
 /// have them now, by id; empty if unknown.
 pub fn tag(name: &str) -> &'static [u16] {
-    static M: Reloaded<HashMap<&'static str, Vec<u16>>> = Reloaded::new();
+    static M: Reloaded<rustc_hash::FxHashMap<&'static str, Vec<u16>>> = Reloaded::new();
     let m = M.get_or_init(|| {
         TAGS.iter().map(|&(n, _)| (n, crate::data::entity_tags::get(n).types().to_vec())).collect()
     });

@@ -11,7 +11,7 @@ fn text(s: &str) -> Tag {
 }
 
 fn compound<const N: usize>(fields: [(&str, Tag); N]) -> Tag {
-    Tag::Compound(Compound(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
+    Tag::Compound(Compound::of(fields.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
 }
 
 fn list(l: Vec<Tag>) -> Tag {
@@ -108,7 +108,7 @@ fn schematic(b: &Building) -> Vec<u8> {
             (
                 "Blocks",
                 compound([
-                    ("Palette", Tag::Compound(Compound(states.iter().enumerate().map(|(i, &s)| (named(s), Tag::Int(i as i32))).collect()))),
+                    ("Palette", Tag::Compound(Compound::of(states.iter().enumerate().map(|(i, &s)| (named(s), Tag::Int(i as i32))).collect()))),
                     ("Data", Tag::ByteArray(data)),
                     ("BlockEntities", list(held.collect())),
                 ]),
@@ -159,7 +159,7 @@ fn litematic(b: &Building) -> Vec<u8> {
         c.insert("Name", Tag::String(registry().block_of(s).id().into_owned()));
         let props: Vec<(String, Tag)> = registry().props(s).map(|(k, v)| (k.to_string(), text(v))).collect();
         if !props.is_empty() {
-            c.insert("Properties", Tag::Compound(Compound(props)));
+            c.insert("Properties", Tag::Compound(Compound::of(props)));
         }
         Tag::Compound(c)
     };
@@ -204,6 +204,6 @@ fn litematic(b: &Building) -> Vec<u8> {
             ("TimeModified", Tag::Long(0)),
         ]),
     );
-    root.insert("Regions", Tag::Compound(Compound(vec![(name.to_string(), region)])));
+    root.insert("Regions", Tag::Compound(Compound::of(vec![(name.to_string(), region)])));
     zipped(root)
 }

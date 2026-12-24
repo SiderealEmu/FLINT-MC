@@ -259,7 +259,11 @@ impl Sim {
 
     /// `addPlayerToTeam`: false if already on it.
     pub(crate) fn join_team(&mut self, holder: &str, team: &str) -> bool {
-        // (Who is on the team already leaves it and joins again, which counts.)
+        // (Who is on the team already leaves it and joins again in vanilla, and all players are
+        // told both. It counts, but there is nothing to say: packs do this every tick with every mob.)
+        if self.cmd.scores.team_of(holder).is_some_and(|t| t.name == team) {
+            return true;
+        }
         let left = self.tell_leaving(holder);
         if !self.cmd.scores.join(holder, team) {
             if left {

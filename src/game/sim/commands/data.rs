@@ -847,7 +847,7 @@ impl Storage {
 
     /// What a storage holds: an empty compound if there is none.
     pub fn get(&self, id: &str) -> &Tag {
-        static NONE: Tag = Tag::Compound(Compound(Vec::new()));
+        static NONE: Tag = Tag::Compound(Compound::new());
         let (ns, path) = split_id(id);
         self.spaces.get(ns).and_then(|m| m.get(path)).unwrap_or(&NONE)
     }
@@ -1054,7 +1054,7 @@ impl Sim {
         self.store_live_block(pos);
         let mut c = self.block_entity_filled(pos)?;
         let v = c.remove(field).or_else(|| (field == "components").then(|| Tag::Compound(Compound::new())));
-        let mut one = Tag::Compound(Compound(v.into_iter().map(|v| (field.to_string(), v)).collect()));
+        let mut one = Tag::Compound(Compound::of(v.into_iter().map(|v| (field.to_string(), v)).collect()));
         crate::nbt::java_map_order(&mut one);
         let Tag::Compound(one) = one else { unreachable!() };
         #[cfg(test)]

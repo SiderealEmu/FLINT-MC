@@ -22,6 +22,12 @@ impl Sim {
         }
     }
 
+    /// Nothing deals the next damage (`/damage` that names nobody): its death message has no
+    /// arrow or TNT in it either, whatever the kind of damage.
+    pub(in crate::game::sim) fn note_nobody(&mut self) {
+        self.note_direct(Text::empty());
+    }
+
     /// The direct entity `note_direct` left, taken by `Sim::hurt` whether it hurts or not.
     pub(in crate::game::sim) fn take_direct(&mut self) -> Option<Text> {
         self.cmd.damage_direct.take()
@@ -35,7 +41,7 @@ impl Sim {
         let living = causing.as_ref().is_some_and(|c| self.players.contains_key(&c.id) || self.mobs.list.get(&c.id).is_some_and(|m| m.t.has(mob::MobType::LIVING)));
         let direct = match causing {
             Some(_) => None,
-            None => direct.or_else(|| usual_direct(kind).map(|t| Text::key(&format!("entity.minecraft.{t}")))),
+            None => direct.or_else(|| usual_direct(kind).map(|t| Text::key(&format!("entity.minecraft.{t}")))).filter(|t| !t.is_empty()),
         };
         let fell_from = self.fell_from(id);
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -193,6 +199,7 @@ impl Sim {
             Some(_) => None,
             None => match damage.direct.filter(|&d| self.ent(d).is_some()) {
                 Some(d) => Some(self.display_name(d)),
+                None if self.cmd.damage_direct.as_ref().is_some_and(Text::is_empty) => None,
                 None => usual_direct(damage.kind).map(|t| Text::key(&format!("entity.minecraft.{t}"))),
             },
         };
