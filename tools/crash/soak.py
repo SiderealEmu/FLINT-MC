@@ -6,7 +6,7 @@
 from common import *
 from bot import vi
 
-SECS = ROUNDS
+SECS = ROUNDS; PACE = float(os.environ.get('PACE', 0.5))   # (seconds between two things that happen)
 UPDATES = float(os.environ.get('UPDATES', 900)); BACKUPS = float(os.environ.get('BACKUPS', 600))
 MOBS = 'zombie skeleton creeper spider enderman cow sheep villager bee wolf cat blaze ghast piglin slime witch iron_golem horse phantom allay warden breeze drowned guardian'.split()
 class Life:
@@ -24,6 +24,13 @@ def usage(pid):
     s = {l.split(':')[0]: int(l.split()[1]) for l in open(f'/proc/{pid}/smaps_rollup').read().split('\n')[1:] if l}
     st = open(f'/proc/{pid}/stat').read().rsplit(')', 1)[1].split()
     return s['Rss'] // 1024, s['Pss_Anon'] // 1024, (int(st[11]) + int(st[12])) / 100, int(st[17]), len(os.listdir(f'/proc/{pid}/fd'))
+def stacks(s):
+    """The game stands still: where all threads are goes into <work folder>/stacks.txt (needs gdb)."""
+    print('no answer', flush=True)
+    for p in s.pids():
+        try: out = subprocess.run(['gdb', '-p', str(p), '-batch', '-ex', 'set width 0', '-ex', 'thread apply all bt 45'], capture_output=True, text=True).stdout
+        except OSError: return
+        with open(f'{WORK}/stacks.txt', 'a') as f: f.write(out)
 def main_soak():
     if not os.path.exists(f'{W}/level.dat'): folder(view=10, simulation=8)
     s = Server()
@@ -34,7 +41,8 @@ def main_soak():
         r = None
         for l in lines:
             try: r = ask(s.rc, l)
-            except (OSError, EOFError, struct.error):
+            except (OSError, EOFError, struct.error) as e:
+                if isinstance(e, TimeoutError): stacks(s)
                 for _ in range(200):
                     try: s.rc = rcon_open(); break
                     except OSError: time.sleep(.05)
@@ -71,7 +79,7 @@ def main_soak():
                 f.seek(seen); new_ = f.read(); seen += len(new_)
             for l in new_.decode('utf-8', 'replace').split('\n'):
                 if re.search(r'panick|ERROR|WARN|unreadable|behind|slow', l) and not re.search(r'moved (wrongly|too quickly)|offline mode', l) and errors < 200: errors += 1; print(int(now - t0), l, flush=True)
-        time.sleep(0.5)
+        time.sleep(PACE)
     bed.kill()
     for l in lives:
         if l.bot: l.bot.stop = True

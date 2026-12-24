@@ -1351,7 +1351,7 @@ pub fn write_file(path: &Path, c: &Compound) -> std::io::Result<()> {
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
     gz.write_all(&raw)?;
     let bytes = gz.finish()?;
-    crate::files::replace_keeping(path, &bytes, &path.with_extension("dat_old"))
+    crate::files::replace_keeping(path, bytes, &path.with_extension("dat_old"))
 }
 
 #[cfg(test)]

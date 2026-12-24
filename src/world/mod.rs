@@ -1787,10 +1787,10 @@ impl World {
         near >= 0 && !self.views.near(pos, near + 1)
     }
 
-    /// Look at a whole chunk (loading it if needed) under one read lock.
+    /// Look at a whole chunk as it is now (loading it if needed). `f` holds no lock: it may
+    /// wait for others who want to change the chunk, or light it.
     pub fn read_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> R {
-        let live = self.live(pos);
-        let c = live.chunk.read();
+        let c = self.live(pos).chunk.read().clone();
         f(&c)
     }
 
@@ -2019,18 +2019,16 @@ impl World {
         }
     }
 
-    /// Look at a chunk under one read lock if it is in memory (never loads it).
+    /// `read_chunk` if the chunk is in memory (never loads it).
     pub fn with_loaded_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> Option<R> {
-        let l = self.loaded(pos)?;
-        let c = l.chunk.read();
+        let c = self.loaded(pos)?.chunk.read().clone();
         Some(f(&c))
     }
 
     /// Like `with_loaded_chunk`, reading the chunk from disk when it is not in memory
     /// (never generates one): vanilla's structure lookups load the chunks holding starts.
     pub fn with_existing_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> Option<R> {
-        let l = self.existing(pos)?;
-        let c = l.chunk.read();
+        let c = self.existing(pos)?.chunk.read().clone();
         Some(f(&c))
     }
 

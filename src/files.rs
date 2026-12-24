@@ -21,6 +21,8 @@ pub const PASSING: &str = ".part";
 struct Waiting {
     /// What is to be written, by the file's path.
     files: BTreeMap<PathBuf, Arc<Vec<u8>>>,
+    /// The one that is taking the place of another right now.
+    under_way: Option<(PathBuf, Arc<Vec<u8>>)>,
     /// What could not be written (the disk is full), for another try with the next one.
     failed: BTreeMap<PathBuf, Arc<Vec<u8>>>,
     /// Whose trouble the log knows of.
@@ -42,7 +44,7 @@ impl Waiting {
     }
 }
 
-static WAITING: Mutex<Waiting> = Mutex::new(Waiting { files: BTreeMap::new(), failed: BTreeMap::new(), told: BTreeSet::new(), loose: BTreeSet::new(), thread: false });
+static WAITING: Mutex<Waiting> = Mutex::new(Waiting { files: BTreeMap::new(), under_way: None, failed: BTreeMap::new(), told: BTreeSet::new(), loose: BTreeSet::new(), thread: false });
 static MORE: Condvar = Condvar::new();
 /// Held by whoever writes a file. (Taken before `WAITING`, never after.)
 static WRITING: Mutex<()> = Mutex::new(());
@@ -126,9 +128,15 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 /// The same, and what was there goes on as the file `old`. (For a moment there may be that one
 /// only.)
-pub fn replace_keeping(path: &Path, bytes: &[u8], old: &Path) -> io::Result<()> {
+pub fn replace_keeping(path: &Path, bytes: Vec<u8>, old: &Path) -> io::Result<()> {
     crate::backup::gate::pass();
-    now(path, bytes, Some(old))
+    let _one = WRITING.lock();
+    // (Whoever reads it meanwhile gets the new one, also in the moment when there is none.)
+    let bytes = Arc::new(bytes);
+    WAITING.lock().under_way = Some((path.to_path_buf(), bytes.clone()));
+    let done = now(path, &bytes, Some(old));
+    WAITING.lock().under_way = None;
+    done
 }
 
 fn now(path: &Path, bytes: &[u8], old: Option<&Path>) -> io::Result<()> {
@@ -180,11 +188,19 @@ pub fn write(path: &Path, bytes: Vec<u8>) -> io::Result<()> {
 pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     {
         let w = WAITING.lock();
-        if let Some(b) = w.files.get(path).or_else(|| w.failed.get(path)) {
+        let under_way = || w.under_way.as_ref().filter(|(p, _)| p == path).map(|(_, b)| b);
+        if let Some(b) = w.files.get(path).or_else(|| w.failed.get(path)).or_else(under_way) {
             return Ok(b.to_vec());
         }
     }
-    std::fs::read(path)
+    match std::fs::read(path) {
+        // (Another one may have begun to take its place since: then it is there afterwards.)
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let _one = WRITING.lock();
+            std::fs::read(path)
+        }
+        r => r,
+    }
 }
 
 /// `read`, as text.
