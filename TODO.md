@@ -166,7 +166,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   honey, stuck items working free, stacks and orbs merging on vanilla's schedule, boats,
   shulkers, happy ghasts and the world border in their way
 - [x] Entities around pistons as in vanilla: blocks are solid on their way, what they push
-  meets cobwebs, fire, water and the like at once, and honey takes along what stands on it
+  meets cobwebs, fire, water and the like at once, and honey takes along what stands on it.
+  Java players too: one whose game is too slow to follow is put where the piston has them
 - [x] Blocks on the way of mobs, items and shots in vanilla's exact order, however fast they
   are: through fire and then powder snow, over plates and tripwires, bubble columns, cauldrons
 - [x] The same for players, however fast they run or fall, and vanilla's checks of where Java
