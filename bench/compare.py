@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark Flint against vanilla, Paper and Pumpkin, and write the results into the docs.
+"""Benchmark Flint against other Minecraft servers, and write the results into the docs.
 
 usage: compare.py setup  [options]   fetch every server and get its settings ready; forgets earlier
                                      measurements
@@ -10,20 +10,30 @@ usage: compare.py setup  [options]   fetch every server and get its settings rea
 
 options: --work DIR       where servers, worlds and raw results go (default ~/flint-bench)
          --flint BIN      a Flint to measure instead of the published development build
-         --servers LIST   default flint,vanilla,paper,pumpkin
+         --servers LIST   default: all of them (SERVERS below)
          --rounds N       how often everything is measured (default 3); the docs show the median
          --minutes N      `run` starts nothing new after N minutes, so that a long run can be
                           done in pieces: exit code 3 means there is more to do
+         --port N         the port the servers listen on (default 25565; `setup` writes it down)
+         --machine NAME   which machine this is (WHERE below, default cloud): each has a page and
+                          results of its own
 
-What is measured: the newest development build of Flint, Mojang's server of the version Flint
-supports, Paper's newest build for that version and Pumpkin's newest nightly build, all in
-offline mode with the same view distance, seed and bots. A round measures every server on a
-superflat and on a generated world, a new one each time; the order changes from round to round.
+What is measured: the newest development build of Flint, and the newest build of every other
+server for the Minecraft version that Flint supports, all in offline mode with the same view
+distance, seed and bots. A server without a build for that version is left out, and the page says
+so. A round measures every server on a superflat and on a generated world, a new one each time; the
+order changes from round to round.
 
-Needs Linux on x86-64, a Java new enough for the vanilla server (Ubuntu: openjdk-25-jre-headless)
-and tools/bench built (cargo build --release --manifest-path tools/bench/Cargo.toml).
+The machine has to be free: before every start `run` waits until nothing else uses the CPU, and
+what was measured while something did is measured again. If that does not end, it stops (exit code
+4) and says what it was; run it again to carry on. Nothing outside --work is changed.
+
+Needs Linux on x86-64, a Java new enough for the vanilla server (Ubuntu: openjdk-25-jre-headless;
+or one unpacked in the folder java of --work) and tools/bench built (cargo build --release
+--manifest-path tools/bench/Cargo.toml).
 """
-import datetime, glob, hashlib, json, os, re, shutil, statistics, subprocess, sys, time, urllib.request
+import datetime, glob, hashlib, json, os, platform, re, resource, shutil, socket, statistics, subprocess, sys, time
+import urllib.error, urllib.request, xml.etree.ElementTree, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -33,15 +43,28 @@ import run_bench
 PORT = 25565
 SEED = '20261221'
 VIEW = 10
-SERVERS = ['flint', 'vanilla', 'paper', 'pumpkin']
-NAMES = {'flint': 'Flint', 'vanilla': 'Vanilla', 'paper': 'Paper', 'pumpkin': 'Pumpkin'}
-READY = {'flint': 'Flint ready', 'vanilla': r'Done \(', 'paper': r'Done \(', 'pumpkin': 'Started server'}
+SERVERS = ['flint', 'vanilla', 'fabric', 'paper', 'purpur', 'folia', 'canvas', 'pumpkin', 'minestom']
+NAMES = {'flint': 'Flint', 'vanilla': 'Vanilla', 'fabric': 'Fabric with mods', 'paper': 'Paper', 'purpur': 'Purpur', 'folia': 'Folia', 'canvas': 'Canvas',
+         'pumpkin': 'Pumpkin', 'minestom': 'Minestom'}
+READY = dict.fromkeys(SERVERS, r'Done \(') | {'flint': 'Flint ready', 'pumpkin': 'Started server'}
+# What to ask a server for its tick time. Folia has a tick for every region, and tells the slowest.
+TICK_COMMAND = dict.fromkeys(SERVERS, 'tick query') | {'folia': 'tps', 'canvas': 'tps'}
+# Made from Paper, with its settings.
+PAPER_KIN = ('paper', 'purpur', 'folia', 'canvas')
+# A library for building games, not a game: only measured on the superflat world, where standing and
+# walking is all there is to do, and never in one table with the others.
+LIBRARY = 'minestom'
 HEAP = ['-Xms1G', '-Xmx4G']
 # What the bots do on each world, and what the results call it.
 WORLDS = {
     'flat': [('walk100', '100@walk'), ('run50', '50@explore')],
     'terrain': [('near25', '25@hover:40'), ('near100', '100@hover:40'), ('fly10', '10@fly:280:10')],
 }
+# The machines this has run on. The results of HOME are the ones in the README.
+HOME = 'cloud'
+WHERE = {HOME: 'a virtual machine in the cloud', 'desktop': 'a desktop computer'}
+# In percent of one core: what may be used by others while a server is measured.
+QUIET = 25
 # A server too busy to follow the bots sends them back now and then. More often than this (times per
 # bot) it spends its time on that instead of on the same work as the others, and the part is left out.
 MAX_CORRECTIONS = 20
@@ -51,7 +74,15 @@ NEWER_UBUNTU = 'resolute'
 
 DEV_BUILD = 'https://api.github.com/repos/SiderealEmu/FLINT-MC/releases/tags/dev-build'
 VANILLA_VERSIONS = 'https://piston-meta.mojang.com/mc/game/version_manifest_v2.json'
-PAPER_BUILDS = 'https://fill.papermc.io/v3/projects/paper/versions/{}/builds'
+PAPER_BUILDS = 'https://fill.papermc.io/v3/projects/{}/versions/{}/builds'
+PURPUR = 'https://api.purpurmc.org/v2/purpur/{}'
+CANVAS = 'https://canvasmc.io/api/v2/builds?project=canvas&experimental=true'
+FABRIC = 'https://maven.fabricmc.net/'
+MODRINTH = 'https://api.modrinth.com/v2/project/{}/version'
+# Google's copy of Maven Central, which does not mind being asked for many files at once.
+MAVEN = 'https://maven-central.storage-download.googleapis.com/maven2/'
+# The mods that make a Fabric server faster and leave the game as it is, those that work together.
+FABRIC_MODS = ['lithium', 'c2me-fabric', 'scalablelux', 'vmp-fabric', 'ferrite-core', 'alternate-current', 'servercore', 'fabric-api']
 PUMPKIN = 'https://github.com/Pumpkin-MC/Pumpkin'
 
 
@@ -73,20 +104,23 @@ def download(url, path, algo=None, digest=None):
         f.write(data)
     os.chmod(path, 0o755)
 
+class LeftOut(Exception):
+    """There is nothing to measure of a server, and why."""
+
 def supported_version():
     """The Java Edition version this Flint speaks."""
     with open(os.path.join(REPO, 'src', 'java', 'mod.rs')) as f:
         return re.search(r'VERSION_NAME: &str = "([^"]+)"', f.read()).group(1)
 
-def find_java(major):
-    """The newest installed Java, if it is at least `major`: (its path, its version)."""
+def find_java(work, major):
+    """The newest Java installed here or unpacked in work/java, if it is at least `major`: (its path, its version)."""
     best = (0, None, None)
-    for j in {os.path.realpath(p) for p in glob.glob('/usr/lib/jvm/*/bin/java') + [shutil.which('java') or ''] if p}:
+    for j in {os.path.realpath(p) for p in glob.glob('/usr/lib/jvm/*/bin/java') + glob.glob(os.path.join(work, 'java', '**', 'bin', 'java'), recursive=True) + [shutil.which('java') or ''] if p}:
         m = re.search(r'version "((\d+)[^"]*)"', subprocess.run([j, '-version'], capture_output=True, text=True).stderr)
         if m and int(m.group(2)) > best[0]:
             best = (int(m.group(2)), j, m.group(1))
     if best[0] < major:
-        sys.exit(f'needs Java {major} (Ubuntu: apt-get install openjdk-{major}-jre-headless)')
+        sys.exit(f'needs Java {major} (Ubuntu: apt-get install openjdk-{major}-jre-headless; or unpack one in {work}/java)')
     return best[1], best[2]
 
 def newer_libc(work):
@@ -95,6 +129,8 @@ def newer_libc(work):
     root = os.path.join(d, 'root', 'usr', 'lib', 'x86_64-linux-gnu')
     loader = os.path.join(root, 'ld-linux-x86-64.so.2')
     if not os.path.exists(loader):
+        if not shutil.which('apt-get'):
+            raise LeftOut('its build needs a newer C library than this system has')
         for sub in ('state/lists/partial', 'cache/archives/partial'):
             os.makedirs(os.path.join(d, sub), exist_ok=True)
         with open(os.path.join(d, 'sources.list'), 'w') as f:
@@ -107,62 +143,175 @@ def newer_libc(work):
             subprocess.run(['dpkg-deb', '-x', deb, os.path.join(d, 'root')], check=True)
     return [loader, '--library-path', root]
 
-def fetch_servers(work, servers, flint):
-    """Download what is measured. What each server is and how to start it goes in servers.json."""
+def maven_jars(name, folder):
+    """Download a library of Maven Central ("group:artifact:version") and all it needs: the jars."""
+    jars, seen, todo = [], set(), [name.split(':')]
+    while todo:  # (breadth first: of two versions, the one asked for closer to `name` counts)
+        group, artifact, version = todo.pop(0)
+        if (group, artifact) in seen:
+            continue
+        seen.add((group, artifact))
+        base = f"{MAVEN}{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}"
+        pom = xml.etree.ElementTree.fromstring(fetch(base + '.pom'))
+        for e in pom.iter():
+            e.tag = e.tag.split('}')[-1]
+        if pom.findtext('packaging') != 'pom':
+            jars.append(os.path.join(folder, f'{artifact}-{version}.jar'))
+            download(base + '.jar', jars[-1])
+        for d in pom.findall('dependencies/dependency'):
+            if d.findtext('scope', 'compile') in ('compile', 'runtime') and d.findtext('optional') != 'true':
+                todo.append((d.findtext('groupId'), d.findtext('artifactId'), d.findtext('version').replace('${project.version}', version)))
+    return jars
+
+def empty_folder(*path):
+    d = os.path.join(*path)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    return d
+
+def fabric(bin_dir, mc, vanilla):
+    """Mojang's server with the newest Fabric and the mods for speed: (what it is, what Java is to run)."""
+    d = empty_folder(bin_dir, 'fabric')
+    loader = re.search(r'<release>([^<]+)', fetch(FABRIC + 'net/fabricmc/fabric-loader/maven-metadata.xml').decode()).group(1)
+    needs = fetch_json(f'{FABRIC}net/fabricmc/fabric-loader/{loader}/fabric-loader-{loader}.json')
+    jars, mods, names = [], [], []
+    for lib in needs['libraries']['common'] + needs['libraries'].get('server', []) + [{'name': f'net.fabricmc:fabric-loader:{loader}'}]:
+        group, artifact, version = lib['name'].split(':')
+        jars.append(os.path.join(d, f'{artifact}-{version}.jar'))
+        download(f"{lib.get('url', FABRIC)}{group.replace('.', '/')}/{artifact}/{version}/{artifact}-{version}.jar", jars[-1])
+    for mod in FABRIC_MODS:
+        builds = fetch_json(MODRINTH.format(mod) + f'?loaders=%5B%22fabric%22%5D&game_versions=%5B%22{mc}%22%5D')
+        if not builds:
+            print(f'no {mod} for {mc}')
+            continue
+        build = max(builds, key=lambda b: b['date_published'])
+        file = next((f for f in build['files'] if f['primary']), build['files'][0])
+        mods.append(os.path.join(d, os.path.basename(file['filename'])))
+        download(file['url'], mods[-1], 'sha512', file['hashes']['sha512'])
+        with zipfile.ZipFile(mods[-1]) as z:
+            about = json.loads(z.read('fabric.mod.json'), strict=False)
+        names.append(f"{about.get('name', mod)} {about['version'].split('+')[0]}")
+    if not mods:
+        raise LeftOut(f'none of the mods has a build for {mc} yet')
+    with open(os.path.join(d, 'mods.txt'), 'w') as f:
+        f.write('\n'.join(mods) + '\n')
+    return f"{mc}, Fabric {loader} with {', '.join(names)}", [
+        f'-Dfabric.gameJarPath={vanilla}', f'-Dfabric.addMods=@{d}/mods.txt', '-cp', ':'.join(jars), needs['mainClass']['server'], '--nogui']
+
+def minestom(bin_dir, mc, java):
+    """The newest Minestom with the little server in bench/minestom: (what it is, what Java is to run)."""
+    d = empty_folder(bin_dir, 'minestom')
+    versions = re.findall(r'<version>([^<]+)', fetch(MAVEN + 'net/minestom/minestom/maven-metadata.xml').decode())
+    version = next((v for v in reversed(versions) if v.endswith('-' + mc)), None)
+    if not version:
+        raise LeftOut(f'no build for {mc} yet')
+    jars = maven_jars('net.minestom:minestom:' + version, d)
+    # A compiler that a Java without one can run.
+    ecj = re.search(r'<release>([^<]+)', fetch(MAVEN + 'org/eclipse/jdt/ecj/maven-metadata.xml').decode()).group(1)
+    compiler = os.path.join(d, 'ecj.jar')
+    download(f'{MAVEN}org/eclipse/jdt/ecj/{ecj}/ecj-{ecj}.jar', compiler)
+    done = subprocess.run([java, '-jar', compiler, '-25', '-nowarn', '-proc:none', '-cp', ':'.join(jars), '-d', d, os.path.join(HERE, 'minestom', 'Flat.java')], capture_output=True, text=True)
+    if done.returncode:
+        sys.exit('bench/minestom does not compile any more:\n' + done.stdout + done.stderr)
+    return version, [f'-Dminestom.chunk-view-distance={VIEW}', f'-Dminestom.entity-view-distance={VIEW}', '-cp', ':'.join([d, *jars]), 'Flat', str(PORT)]
+
+def fetch_server(work, s, mc, flint, vanilla, java, java_version):
+    """Download one server: {what it is, the command that starts it, ...}."""
     bin_dir = os.path.join(work, 'bin')
-    os.makedirs(bin_dir, exist_ok=True)
-    mc, out = supported_version(), {}
+    def on_java(about, args):
+        return {'about': f'{about}, Java {java_version}', 'cmd': [java, *HEAP, *args]}
+    if s == 'flint':
+        path = os.path.join(bin_dir, 'flint')
+        if flint:
+            shutil.copy(flint, path)
+            about = 'a local build'
+        else:
+            rel = fetch_json(DEV_BUILD)
+            asset = next(a for a in rel['assets'] if a['name'] == 'flint-linux-x86_64')
+            download(asset['browser_download_url'], path, *asset['digest'].split(':'))
+            about = 'development build of commit ' + rel['target_commitish'][:8]
+        # (The jar is handed to it so that every world folder does not download it again.)
+        return {'about': about, 'cmd': [path], 'env': {'FLINT_SERVER_JAR': vanilla}, 'size_mb': round(os.path.getsize(path) / 1e6)}
+    if s == 'vanilla':
+        return on_java(mc, ['-jar', vanilla, '--nogui'])
+    if s == 'fabric':
+        return on_java(*fabric(bin_dir, mc, vanilla))
+    if s in ('paper', 'folia'):
+        try:
+            build = max(fetch_json(PAPER_BUILDS.format(s, mc)), key=lambda b: b['id'], default=None)
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            build = None
+        if not build:
+            raise LeftOut(f'no build for {mc} yet')
+        d = build['downloads']['server:default']
+        path = os.path.join(bin_dir, os.path.basename(d['name']))
+        download(d['url'], path, 'sha256', d['checksums']['sha256'])
+        channel = '' if build['channel'] == 'STABLE' else f" ({build['channel'].lower()})"
+        return on_java(f"{mc} build {build['id']}{channel}", ['-jar', path, '--nogui'])
+    if s == 'purpur':
+        try:
+            build = fetch_json(PURPUR.format(mc) + '/latest')
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+            raise LeftOut(f'no build for {mc} yet')
+        path = os.path.join(bin_dir, 'purpur.jar')
+        download(PURPUR.format(mc) + f"/{build['build']}/download", path, 'md5', build['md5'])
+        kind = build['metadata'].get('type')
+        return on_java(f"{mc} build {build['build']}" + (f' ({kind})' if kind else ''), ['-jar', path, '--nogui'])
+    if s == 'canvas':
+        builds = [b for b in fetch_json(CANVAS)['builds'] if b['channelVersion'] == mc and b['result'] == 'SUCCESS' and b['downloadUrl']]
+        if not builds:
+            raise LeftOut(f'no build for {mc} yet')
+        build = max(builds, key=lambda b: b['buildNumber'])
+        path = os.path.join(bin_dir, 'canvas.jar')
+        download(build['downloadUrl'], path)
+        channel = '' if build['channelName'] == 'stable' else f" ({build['channelName']})"
+        # (Its log asks for the first of these.)
+        return on_java(f"{mc} build {build['buildNumber']}{channel}", ['--add-modules=jdk.incubator.vector', '-jar', path, '--nogui'])
+    if s == 'pumpkin':
+        path = os.path.join(bin_dir, 'pumpkin')
+        download(PUMPKIN + '/releases/download/nightly/pumpkin-X64-Linux', path)
+        commit = subprocess.run(['git', 'ls-remote', PUMPKIN + '.git', 'refs/tags/nightly'], capture_output=True, text=True).stdout[:8]
+        ldd = subprocess.run(['ldd', path], capture_output=True, text=True)
+        missing = 'not found' in ldd.stdout + ldd.stderr
+        return {'about': f'nightly build of commit {commit}', 'cmd': (newer_libc(work) if missing else []) + [path]}
+    if s == 'minestom':
+        return on_java(*minestom(bin_dir, mc, java))
+    raise LeftOut('not known')
+
+def fetch_servers(work, servers, flint):
+    """Download what is measured. What each server is and how to start it goes in servers.json, and
+    why there is nothing of one in absent.json."""
+    os.makedirs(os.path.join(work, 'bin'), exist_ok=True)
+    mc, out, absent = supported_version(), {}, {}
     wanted = next((v for v in fetch_json(VANILLA_VERSIONS)['versions'] if v['id'] == mc), None)
     if not wanted:
         sys.exit(f'Mojang has no version {mc}')
     info = fetch_json(wanted['url'])
-    java, java_version = find_java(info['javaVersion']['majorVersion'])
-    vanilla = os.path.join(bin_dir, f'vanilla-{mc}.jar')
+    java, java_version = find_java(work, info['javaVersion']['majorVersion'])
+    vanilla = os.path.join(work, 'bin', f'vanilla-{mc}.jar')
     download(info['downloads']['server']['url'], vanilla, 'sha1', info['downloads']['server']['sha1'])
     for s in servers:
         print('fetching', s, flush=True)
-        if s == 'flint':
-            path = os.path.join(bin_dir, 'flint')
-            if flint:
-                shutil.copy(flint, path)
-                about = 'a local build'
-            else:
-                rel = fetch_json(DEV_BUILD)
-                asset = next(a for a in rel['assets'] if a['name'] == 'flint-linux-x86_64')
-                download(asset['browser_download_url'], path, *asset['digest'].split(':'))
-                about = 'development build of commit ' + rel['target_commitish'][:8]
-            # (The jar is handed to it so that every world folder does not download it again.)
-            out[s] = {'about': about, 'cmd': [path], 'env': {'FLINT_SERVER_JAR': vanilla}, 'size_mb': round(os.path.getsize(path) / 1e6)}
-        elif s == 'vanilla':
-            out[s] = {'about': f'{mc}, Java {java_version}', 'cmd': [java, *HEAP, '-jar', vanilla, '--nogui']}
-        elif s == 'paper':
-            build = max(fetch_json(PAPER_BUILDS.format(mc)), key=lambda b: b['id'], default=None)
-            if not build:
-                print(f'Paper has no build for {mc}: left out')
-                continue
-            d = build['downloads']['server:default']
-            path = os.path.join(bin_dir, d['name'])
-            download(d['url'], path, 'sha256', d['checksums']['sha256'])
-            channel = '' if build['channel'] == 'STABLE' else f" ({build['channel'].lower()})"
-            out[s] = {'about': f"{mc} build {build['id']}{channel}, Java {java_version}", 'cmd': [java, *HEAP, '-jar', path, '--nogui']}
-        elif s == 'pumpkin':
-            path = os.path.join(bin_dir, 'pumpkin')
-            download(PUMPKIN + '/releases/download/nightly/pumpkin-X64-Linux', path)
-            commit = subprocess.run(['git', 'ls-remote', PUMPKIN + '.git', 'refs/tags/nightly'], capture_output=True, text=True).stdout[:8]
-            ldd = subprocess.run(['ldd', path], capture_output=True, text=True)
-            missing = 'not found' in ldd.stdout + ldd.stderr
-            out[s] = {'about': f'nightly build of commit {commit}', 'cmd': (newer_libc(work) if missing else []) + [path]}
-    known = os.path.join(work, 'servers.json')
-    others = {}
-    if os.path.exists(known):
-        with open(known) as f:
-            others = {s: v for s, v in json.load(f).items() if s not in servers}
-    with open(known, 'w') as f:
-        json.dump(others | out, f, indent=1)
+        try:
+            out[s] = fetch_server(work, s, mc, flint, vanilla, java, java_version)
+        except LeftOut as e:
+            print(f'{NAMES[s]} left out: {e}')
+            absent[s] = str(e)
+    for name, new in (('servers.json', out), ('absent.json', absent)):
+        path, others = os.path.join(work, name), {}
+        if os.path.exists(path):
+            with open(path) as f:
+                others = {s: v for s, v in json.load(f).items() if s not in servers}
+        with open(path, 'w') as f:
+            json.dump(others | new, f, indent=1)
     return out
 
 def write_settings(d, server, world):
-    flat = world == 'flat'
+    flat, bedrock = world == 'flat', PORT - 25565 + 19132
     mode = 'survival' if flat else 'creative'
     if server == 'flint':
         name, text = 'flint.toml', f'''motd = "bench"
@@ -181,6 +330,14 @@ fit_to_machine = false
 
 [tuning]
 adaptive = false
+
+[java]
+bind = "0.0.0.0:{PORT}"
+lan_visibility = false
+
+[bedrock]
+bind = "0.0.0.0:{bedrock}"
+lan_visibility = false
 '''
     elif server == 'pumpkin':
         name, text = 'pumpkin.toml', f'''seed = "{SEED}"
@@ -189,17 +346,24 @@ spawn_protection = 0
 allow_flight = true
 
 [networking.java]
+address = "0.0.0.0:{PORT}"
 encryption = false
 online_mode = false
 max_players = 300
 view_distance = {VIEW}
 simulation_distance = {VIEW}
 
+[networking.bedrock.nethernet]
+address = "0.0.0.0:{bedrock}"
+
 [telemetry]
 enabled = false
 '''
+    elif server == LIBRARY:
+        return  # (its settings are in its command and its code)
     else:
         name, text = 'server.properties', f'''motd=bench
+server-port={PORT}
 max-players=300
 view-distance={VIEW}
 simulation-distance={VIEW}
@@ -234,15 +398,41 @@ def start(about, server, d):
     os.environ.update(about.get('env', {}))
     return run_bench.Server(about['cmd'], d, re.compile(READY[server]))
 
+def worlds(server):
+    """What is measured on a server: {world: [(name in the results, `<bots>@<mode>`)]}."""
+    return {w: phases for w, phases in WORLDS.items() if server != LIBRARY or w == 'flat'}
+
+def use_port(work, port):
+    """Take the port asked for (writing it down), or the one that was written down before."""
+    global PORT
+    path = os.path.join(work, 'port')
+    if port:
+        PORT = int(port)
+        with open(path, 'w') as f:
+            f.write(port)
+    elif os.path.exists(path):
+        with open(path) as f:
+            PORT = int(f.read())
+    for kind in (socket.SOCK_STREAM, socket.SOCK_DGRAM):
+        for p in (PORT, PORT - 25565 + 19132):
+            with socket.socket(socket.AF_INET, kind) as test:
+                if kind == socket.SOCK_STREAM:
+                    test.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                try:
+                    test.bind(('0.0.0.0', p))
+                except OSError:
+                    sys.exit(f'port {p} is in use: give another with `setup --port N`')
+
 def setup(work, servers, flint):
     # What was measured before was another build.
     for s in servers:
         for old in glob.glob(os.path.join(work, 'results', f'*-{s}-*.json*')):
             os.remove(old)
+        shutil.rmtree(os.path.join(work, 'run', f'{s}-stress'), ignore_errors=True)
     about = fetch_servers(work, servers, flint)
     # Vanilla first: Pumpkin's superflat world is made from its.
     for s in sorted(about, key=lambda s: s != 'vanilla'):
-        for w in WORLDS:
+        for w in worlds(s):
             print('first start of', s, w, flush=True)
             d = os.path.join(work, 'run', f'{s}-{w}')
             shutil.rmtree(d, ignore_errors=True)
@@ -264,18 +454,81 @@ def setup(work, servers, flint):
                 os.makedirs(os.path.join(t, 'data', 'minecraft'))
                 for f in ('level.dat', 'data/minecraft/world_gen_settings.dat'):
                     shutil.copy(os.path.join(d, 'world', f), os.path.join(t, f))
-            if s == 'paper':
+            if s in PAPER_KIN:
                 # All bots come from one address.
                 p = os.path.join(d, 'config', 'paper-global.yml')
                 with open(p) as f:
                     text, n = re.subn(r'(\n  connection-throttle:) -?\d+', r'\1 -1', f.read())
                 if n != 1:
-                    sys.exit('Paper: no connection-throttle setting found')
+                    sys.exit(f'{s}: no connection-throttle setting found')
                 with open(p, 'w') as f:
                     f.write(text)
 
 
 # ---- run ----
+
+def cpu_used():
+    """Seconds of CPU that all programs of this machine have used, since it was started."""
+    with open('/proc/stat') as f:
+        user, nice, system = f.readline().split()[1:4]
+    return (int(user) + int(nice) + int(system)) / run_bench.TICK
+
+class Others:
+    """How much CPU everything but the benchmark uses, from when this is made. (Its own programs
+    count when they have ended, so ask when the server and the bots have.)"""
+    def __init__(self):
+        self.t0, self.all0, self.own0 = time.time(), cpu_used(), self.own()
+
+    def own(self):
+        use = [resource.getrusage(who) for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)]
+        return sum(u.ru_utime + u.ru_stime for u in use)
+
+    def percent(self):
+        """In percent of one core."""
+        return round(100 * (cpu_used() - self.all0 - (self.own() - self.own0)) / (time.time() - self.t0), 1)
+
+def busiest(seconds=3):
+    """The programs that use the most CPU right now, to say what is in the way."""
+    def look():
+        out = {}
+        for pid in filter(str.isdigit, os.listdir('/proc')):
+            try:
+                with open(f'/proc/{pid}/comm') as f:
+                    out[pid] = (run_bench.proc_cpu(pid), f.read().strip())
+            except OSError:
+                pass  # it has ended
+        return out
+    before = look()
+    time.sleep(seconds)
+    used = sorted(((t - before[pid][0], name) for pid, (t, name) in look().items() if pid in before), reverse=True)
+    return ', '.join(f'{name} {100 * t / seconds:.0f} %' for t, name in used[:4] if t > 0)
+
+def wait_until_free(minutes=10):
+    """Return when nothing else uses the CPU; if that takes too long, stop the benchmark."""
+    end = time.time() + 60 * minutes
+    while True:
+        others = Others()
+        time.sleep(4)
+        if others.percent() <= QUIET:
+            return
+        if time.time() > end:
+            print(f'Something else is using this machine ({busiest()}). Stopped; run this again when it is free, to carry on.')
+            sys.exit(4)
+        time.sleep(4)
+
+def undisturbed(measure, tries=3):
+    """measure(), when nothing else uses the machine, and again if something did meanwhile:
+    (its result, how much of a core others used)."""
+    for _ in range(tries):
+        wait_until_free()
+        others = Others()
+        got = measure()
+        used = others.percent()
+        if used <= QUIET:
+            return got, used
+        print(f'others used {used} % of a core meanwhile ({busiest()}): once more', flush=True)
+    print('Something else keeps using this machine. Stopped; run this again when it is free, to carry on.')
+    sys.exit(4)
 
 def results_dir(work):
     d = os.path.join(work, 'results')
@@ -299,6 +552,23 @@ def first_player(about, server, d):
     finally:
         srv.stop()
 
+def measure(work, about, server, world):
+    """Everything on one new world of a server: (the results, its log)."""
+    d = new_world(work, server, world)
+    os.environ.update(about.get('env', {}))
+    first = None
+    try:
+        if world == 'terrain':
+            first = first_player(about, server, d)
+            new_world(work, server, world)
+            time.sleep(3)
+        res, log = run_bench.measure(server, PORT, READY[server], d, about['cmd'], [p for _, p in WORLDS[world]], tick_cmd=TICK_COMMAND[server])
+    except Exception as e:  # it died while it was being measured
+        res, log = {'server': server, 'error': repr(e)}, []
+    if first is not None:
+        res['first_player_s'] = first
+    return res, log
+
 def run(work, servers, rounds, minutes):
     if not os.path.exists(run_bench.BENCH):
         sys.exit('build the bots first: cargo build --release --manifest-path tools/bench/Cargo.toml')
@@ -308,29 +578,16 @@ def run(work, servers, rounds, minutes):
     t0, out = time.time(), results_dir(work)
     for r in range(rounds):
         order = servers[r % len(servers):] + servers[:r % len(servers)]
-        for w, phases in WORLDS.items():
+        for w in WORLDS:
             for s in order:
                 path = os.path.join(out, f'{r + 1}-{s}-{w}.json')
-                if os.path.exists(path):
+                if w not in worlds(s) or os.path.exists(path):
                     continue
                 if minutes and time.time() - t0 > minutes * 60:
                     print('out of time, run again for the rest')
                     sys.exit(3)
-                while os.getloadavg()[0] > 1:  # the last server's work has died down
-                    time.sleep(2)
-                d = new_world(work, s, w)
-                os.environ.update(about[s].get('env', {}))
-                first = None
-                try:
-                    if w == 'terrain':
-                        first = first_player(about[s], s, d)
-                        new_world(work, s, w)
-                        time.sleep(3)
-                    res, log = run_bench.measure(s, PORT, READY[s], d, about[s]['cmd'], [p for _, p in phases])
-                except Exception as e:  # it died while it was being measured
-                    res, log = {'server': s, 'error': repr(e)}, []
-                if first is not None:
-                    res['first_player_s'] = first
+                (res, log), others = undisturbed(lambda: measure(work, about[s], s, w))
+                res['others_cpu_pct'] = others
                 with open(path + '.log', 'w') as f:
                     f.writelines(log)
                 with open(path, 'w') as f:
@@ -346,7 +603,7 @@ def summary(res):
 def scenarios(work, server, r):
     """One round of one server: {scenario: {metric: number}}, and what went wrong."""
     out, wrong = {}, []
-    for w, phases in WORLDS.items():
+    for w, phases in worlds(server).items():
         path = os.path.join(results_dir(work), f'{r}-{server}-{w}.json')
         if not os.path.exists(path):
             continue
@@ -377,15 +634,32 @@ def scenarios(work, server, r):
 
 def machine():
     with open('/proc/cpuinfo') as f:
-        cpu = re.search(r'model name\s*:\s*(.+)', f.read())
+        info = f.read()
+    cpu = re.search(r'model name\s*:\s*(.+)', info)
+    cores = len(set(re.findall(r'physical id\s*:\s*(\d+).*?core id\s*:\s*(\d+)', info, flags=re.S)))
     with open('/proc/meminfo') as f:
         ram = int(re.search(r'MemTotal:\s*(\d+)', f.read()).group(1)) / 1024 ** 2
-    return f"{os.cpu_count()} vCPUs ({cpu.group(1).strip() if cpu else 'unknown'}), {ram:.0f} GB of memory"
+    virtual = re.search(r'^flags\s*:.*\bhypervisor\b', info, flags=re.M)
+    count = f'{os.cpu_count()} vCPUs' if virtual or not cores else f'{cores} cores, {os.cpu_count()} threads'
+    return f"{count} ({cpu.group(1).strip() if cpu else 'unknown'}), {ram:.0f} GB of memory"
 
-def collect(work, servers, rounds):
+def system():
+    """The operating system, and how the CPU's clock is governed where that can be seen."""
+    out = [platform.freedesktop_os_release().get('PRETTY_NAME', 'Linux'), f'kernel {platform.release()}']
+    try:
+        with open('/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor') as f:
+            out.append(f'CPU governor "{f.read().strip()}"')
+    except OSError:
+        pass
+    return ', '.join(out)
+
+def collect(work, servers, rounds, where):
     with open(os.path.join(work, 'servers.json')) as f:
         about = json.load(f)
-    doc = {'date': datetime.date.today().isoformat(), 'minecraft': supported_version(), 'machine': machine(), 'rounds': rounds, 'servers': {}, 'results': {}, 'left_out': {}}
+    with open(os.path.join(work, 'absent.json')) as f:
+        absent = json.load(f)
+    doc = {'date': datetime.date.today().isoformat(), 'minecraft': supported_version(), 'where': where, 'machine': machine(), 'system': system(), 'rounds': rounds,
+           'servers': {}, 'absent': {s: absent[s] for s in servers if s in absent}, 'results': {}, 'left_out': {}}
     for s in servers:
         if s not in about:
             continue
@@ -432,9 +706,19 @@ FULL = [
     ('Superflat world, 50 players running apart (10 blocks a second)', [(a, 'run50', b, c) for a, b, c in LOAD + [CHUNKS]]),
 ]
 
-def table(doc, rows):
+# The row of the library, which has only been on the superflat world.
+LIBRARY_ROWS = [('Starting up, new superflat world', 'start-flat', 'startup_s', 's'), ('Memory with nobody online', 'start-flat', 'ram_mb', 'MB')] + [
+    (f'{a}, {what}', name, b, c) for name, what in (('walk100', '100 players walking'), ('run50', '50 players running apart')) for a, b, c in LOAD]
+# Servers that people ask about and that are not measured. (Looked up on December 24, 2026.)
+NOT_HERE = """- **Leaf, Pufferfish, Leaves, Gale, DivineMC** (made from Paper) and **Luminol** (made from Folia): none has
+  a build for 26.4 yet.
+- **SteelMC** (written in Rust, like Flint): its newest build is for 26.3, and it says itself that
+  survival mode is not finished.
+- **Forge and NeoForge:** made for mods that add to the game, not for speed."""
+
+def table(doc, rows, servers=None):
     """A markdown table; the best of each row is bold (where less is better)."""
-    servers = [s for s in SERVERS if s in doc['results']]
+    servers = [s for s in servers or SERVERS if s in doc['results'] and (servers or s != LIBRARY)]
     out = ['| | ' + ' | '.join(NAMES[s] for s in servers) + ' |', '|---|' + '---:|' * len(servers)]
     for label, scenario, metric, unit in rows:
         v = {s: doc['results'][s].get(scenario, {}).get(metric, [None])[0] for s in servers}
@@ -445,33 +729,52 @@ def table(doc, rows):
         out.append(f'| {label} | ' + ' | '.join(cells) + ' |')
     return '\n'.join(out)
 
-def history(docs):
+def history(docs, folder):
     """What each benchmark found with 100 players on a normal world, newest first."""
-    servers = SERVERS
+    servers = [s for s in SERVERS if any('near100' in d['results'].get(s, {}) for d in docs)]
     out = ['| Date | ' + ' | '.join(NAMES[s] for s in servers) + ' |', '|---|' + '---:|' * len(servers)]
     for d in docs:
         cells = []
         for s in servers:
             m = d['results'].get(s, {}).get('near100')
             cells.append('n/a' if not m else ' · '.join(UNITS[u](m[k][0]) for k, u in (('cpu_pct', '%'), ('ram_mb', 'MB'), ('tick_ms', 'ms')) if k in m))
-        out.append(f"| [{d['date']}](benchmarks/{d['date']}.json) | " + ' | '.join(cells) + ' |')
+        out.append(f"| [{d['date']}]({folder}/{d['date']}.json) | " + ' | '.join(cells) + ' |')
     return '\n'.join(out)
 
-def page(docs):
+def page(docs, where, others):
+    """The page of one machine. `others`: the machines that have one too."""
     d = docs[0]
+    folder = 'benchmarks' + ('' if where == HOME else '/' + where)
     versions = '\n'.join(f"- **{NAMES[s]}:** {a['about']}" + (f" ({a['size_mb']} MB download)" if 'size_mb' in a else '') for s, a in d['servers'].items())
     tables = '\n\n'.join(f'### {title}\n\n{table(d, rows)}' for title, rows in FULL)
     left = ''.join(f'\n- {NAMES[s]}, {w}' for s, ws in d['left_out'].items() for w in ws)
     left = f'\n\nLeft out, because the server did not keep up with the bots or failed:\n{left}' if left else ''
+    library = '' if LIBRARY not in d['results'] else f"""
+
+## Next to a library: Minestom
+
+[Minestom](https://minestom.net) is not a server to play vanilla on but a library to build one of your
+own with, and it is known for being light. It brings no mobs, no crafting, no redstone, no terrain, no
+furnaces or chests that work and no saved worlds: whoever uses it writes what their game needs. So it
+stands apart here, with a [server of 80 lines](../bench/minestom/Flat.java) that has vanilla's
+superflat world and nothing else, and only with players who walk about on it. Flint runs its whole
+game meanwhile, mobs included.
+
+{table(d, LIBRARY_ROWS, ['flint', LIBRARY])}"""
+    absent = ''.join(f'\n- **{NAMES[s]}:** {why}.' for s, why in d.get('absent', {}).items())
     rounds = 'Each server was measured once, so treat small differences as noise.'
     if d['rounds'] > 1:
         rounds = f"Each server was measured {d['rounds']} times, taking turns, and the tables show the median."
-    return f'''# Benchmarks
+    seen_from = 'measured again every week' if where == HOME else f'on {WHERE[where]}'
+    stress = page_name(where if results_of(where, 'stress') else HOME, 'stress')
+    elsewhere = ''.join(f'\nThe same on {WHERE[o]}: [{page_name(o)}]({page_name(o)}).' for o in others)
+    return f'''# Benchmarks{'' if where == HOME else f': {WHERE[where]}'}
 
-Flint next to Mojang's own server (vanilla), Paper and Pumpkin, measured again every week. This
-page is written by [`bench/compare.py`](../bench/compare.py); the numbers behind it are in
-[`benchmarks/`](benchmarks). Big redstone machines, blasts, floods and crowds of mobs have a page of
-their own: [stress scenes](stress.md).
+Flint next to Mojang's own server (vanilla) and the fastest other servers for the same version of
+Minecraft, {seen_from}. This page is written by
+[`bench/compare.py`](../bench/compare.py); the numbers behind it are in [`{folder}/`]({folder}). Big
+redstone machines, blasts, floods and crowds of mobs have a page of their own:
+[stress scenes]({stress}).{elsewhere}
 
 ## {d['date']}, Minecraft {d['minecraft']}
 
@@ -482,13 +785,19 @@ as long as a tick takes less than 50 ms. The best of each row is bold.
 Chunks are 16 blocks wide; a server that sends more of them to running or flying players shows
 them more of the world on the way.
 
-{tables}{left}
+{tables}{left}{library}
 
-## Week by week
+## Not measured
+
+What a table does not show, it says nothing about. Missing for Minecraft {d['minecraft']}:
+{absent}
+{NOT_HERE}
+
+## Over time
 
 100 players near spawn on a normal world: CPU, memory and average time per tick.
 
-{history(docs)}
+{history(docs, folder)}
 
 ## How it is measured
 
@@ -499,21 +808,25 @@ them more of the world on the way.
 - **Starting up** ends when the server says that it is ready. That does not mean the same
   everywhere: some servers are ready while they still look for a new world's spawn point. The
   row for the first player is the time from the start until somebody who joins at once is in.
-- **The builds people download:** Flint's development build, Paper's newest build, Pumpkin's
-  nightly build. Vanilla and Paper run with `{' '.join(HEAP)}`.
-- **Same machine:** {d['machine']}.
-  It is a virtual machine in the cloud, and the bots run on it too. {rounds}
-  From one week to the next the machine can be faster or slower, so compare the servers within a
-  week first, and a server's own weeks only roughly.
-- **A small machine.** A server at 300 % CPU or more has used up what the bots leave of the
-  machine. Its ticks take long because of that, and would take less on a bigger machine.
+- **The builds people download:** Flint's development build, Pumpkin's nightly build and the newest
+  build of the others, on Java with `{' '.join(HEAP)}`. "Fabric with mods" is Mojang's server with the
+  mods people add to make it faster, all that have a build for this version and work together.
+- **Same machine:** {d['machine']}{', ' + d['system'] if 'system' in d else ''}.
+  It is {WHERE[where]}, and the bots run on it too. {rounds}
+  Nothing else was using the CPU; what was measured while something did was measured again. Machines and days differ: compare the servers within one table
+  first, and a server's own numbers from different days only roughly.
+- **A small machine.** A server that uses about as much CPU as the bots leave of the machine is
+  out of breath. Its ticks take long because of that, and would take less on a bigger machine.
 - **Not the same amount of game.** Flint and Pumpkin are still being built and leave out parts of
-  what vanilla and Paper do ([what is left for Flint](../TODO.md)). The bots on this
-  page only move: they do not fight, build or run farms. The [stress scenes](stress.md) show how
+  what the others do ([what is left for Flint](../TODO.md)). The bots on this
+  page only move: they do not fight, build or run farms. The [stress scenes]({stress}) show how
   the servers do with big machines, building and crowds of mobs.
 
 To run it yourself: `bench/compare.py setup`, `run` and `report` (its first lines say what it needs).
 '''
+
+def page_name(where, page='benchmarks'):
+    return f'{page}.md' if where == HOME else f'{page}-{where}.md'
 
 def put_between(path, text):
     """Replace what is between the benchmark markers of a page."""
@@ -525,31 +838,41 @@ def put_between(path, text):
     with open(path, 'w') as f:
         f.write(new)
 
-def report(work, servers, rounds):
-    docs_dir = os.path.join(REPO, 'docs')
-    os.makedirs(os.path.join(docs_dir, 'benchmarks'), exist_ok=True)
-    doc = collect(work, servers, rounds)
-    with open(os.path.join(docs_dir, 'benchmarks', doc['date'] + '.json'), 'w') as f:
+def folder_of(where, page='benchmarks'):
+    """Where the published results of one machine are."""
+    d = os.path.join(REPO, 'docs', page, *([] if where == HOME else [where]))
+    os.makedirs(d, exist_ok=True)
+    return d
+
+def results_of(where, page='benchmarks'):
+    """The published results of one machine, newest first."""
+    docs = []
+    for p in sorted(glob.glob(os.path.join(REPO, 'docs', page, *([] if where == HOME else [where]), '*.json')), reverse=True):
+        with open(p) as f:
+            docs.append(json.load(f))
+    return docs
+
+def report(work, servers, rounds, where):
+    doc = collect(work, servers, rounds, where)
+    with open(os.path.join(folder_of(where), doc['date'] + '.json'), 'w') as f:
         json.dump(doc, f, indent=1)
         f.write('\n')
     write_pages()
 
 def write_pages():
     docs_dir = os.path.join(REPO, 'docs')
-    docs = []
-    for p in sorted(glob.glob(os.path.join(docs_dir, 'benchmarks', '*.json')), reverse=True):
-        with open(p) as f:
-            docs.append(json.load(f))
-    with open(os.path.join(docs_dir, 'benchmarks.md'), 'w') as f:
-        f.write(page(docs))
-    d = docs[0]
+    docs = {w: found for w in WHERE if (found := results_of(w))}
+    for w in docs:
+        with open(os.path.join(docs_dir, page_name(w)), 'w') as f:
+            f.write(page(docs[w], w, [o for o in docs if o != w]))
+    d = docs[HOME][0]
     day = datetime.date.fromisoformat(d['date'])
     short = table(d, SHORT)
     put_between(os.path.join(REPO, 'README.md'), f'''{short}
 
 Measured on {day:%B} {day.day}, {day.year} with bots on a normal world; 100 % CPU is one
 core fully busy. Flint does not do everything vanilla does yet. The [benchmark page](docs/benchmarks.md)
-is updated every week and has more numbers and how they are measured.''')
+is updated every week and has more numbers, how they are measured, and which servers are missing.''')
     put_between(os.path.join(docs_dir, 'technical.md'), f'{short}\n\nMeasured on {day:%B} {day.day}, {day.year}.')
 
 
@@ -557,21 +880,24 @@ def main():
     a = sys.argv[1:]
     if not a or a[0] not in ('setup', 'run', 'report', 'pages') or len(a) % 2 == 0:
         sys.exit(__doc__)
-    opts = {'--work': os.path.expanduser('~/flint-bench'), '--flint': '', '--servers': ','.join(SERVERS), '--rounds': '3', '--minutes': '0'}
+    opts = {'--work': os.path.expanduser('~/flint-bench'), '--flint': '', '--servers': ','.join(SERVERS), '--rounds': '3', '--minutes': '0', '--port': '', '--machine': HOME}
     for k, v in zip(a[1::2], a[2::2]):
         if k not in opts:
             sys.exit(__doc__)
         opts[k] = v
     work, servers, rounds = os.path.abspath(opts['--work']), opts['--servers'].split(','), int(opts['--rounds'])
+    if opts['--machine'] not in WHERE:
+        sys.exit(f"--machine is one of {', '.join(WHERE)} (WHERE in compare.py has them)")
+    if a[0] == 'pages':
+        return write_pages()
     os.makedirs(work, exist_ok=True)
+    if a[0] == 'report':
+        return report(work, servers, rounds, opts['--machine'])
+    use_port(work, opts['--port'])
     if a[0] == 'setup':
         setup(work, servers, opts['--flint'] and os.path.abspath(opts['--flint']))
-    elif a[0] == 'run':
-        run(work, servers, rounds, float(opts['--minutes']))
-    elif a[0] == 'report':
-        report(work, servers, rounds)
     else:
-        write_pages()
+        run(work, servers, rounds, float(opts['--minutes']))
 
 if __name__ == '__main__':
     main()
