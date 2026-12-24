@@ -15,7 +15,7 @@ import struct
 import time
 
 import told_fuzz as tf
-from javabot import pos_long, st, vi
+from javabot import pos_long, rvi, st, vi
 
 SEED, LENGTH = tf.SEED, tf.LENGTH
 AT = {'impulse': (-2, -60, 2), 'chain': (-4, -60, 2), 'repeating': (-6, -60, 2), 'save': (-2, -60, 5), 'load': (-6, -60, 5), 'jigsaw': (-4, -60, 5),
@@ -109,11 +109,13 @@ class Maker:
 
     def chat(self):
         self.chats += 1
-        return 9, st(self.of('hello', '§cred', 'x' * 256, ' two  words ', '😀')) + struct.pack('>qq', 1790000000000 + self.chats, 0) + b'\0' + vi(0) + b'\0\0\0' + b'\1'
+        return 9, st(self.of('hello', '%s red', 'x' * 256, ' two  words ', '😀')) + struct.pack('>qq', 1790000000000 + self.chats, 0) + b'\0' + vi(0) + b'\0\0\0' + b'\1'
 
     def powers(self):
-        one = lambda: b'\0' if self.r.random() < 0.3 else b'\1' + vi(self.of(0, 0, 2, 4, 7, 9, 10, 10, 1, 20))
-        return 53, one() + one()
+        # (Resistance and regeneration are seen on nobody. What a beacon does not give or nobody paid for gets a client thrown out.)
+        one = lambda i: b'\0' if i is None else b'\1' + vi(i)
+        first = self.of(None, 10, 10)
+        return 53, one(first) + one(self.of(None, 9, 9, first))
 
     def button(self):
         return 'button', vi(self.of(1, 2, 2, 3, 100, 101, 102, 150, 0, -1))
@@ -136,7 +138,7 @@ class Maker:
         if self.next: return self.next.pop()
         who = 'Ann' if r.random() < 0.8 else 'Bob'
         if r.random() < 0.22:
-            name = self.of(*AT)
+            name = self.of(*(k for k in AT if k != 'beacon'))
             x, y, z = AT[name]
             return self.of(f'gamemode {self.of("survival", "adventure", "spectator")} {who}', f'gamemode creative {who}', f'gamemode creative {who}', f'op {who}', f'op {who}', f'deop {who}', 'gamerule command_blocks_work ' + self.of('true', 'false'),
                            f'setblock {x} {y} {z} {BLOCKS[name]}', f'setblock {x} {y} {z} {BLOCKS[name]}', f'fill {x} {y + 1} {z} {x} {y + 1} {z} ' + self.of('redstone_block', 'air'),
@@ -164,8 +166,31 @@ def steps(n):
     return [m.step() for _ in range(LENGTH)]
 
 
+class Ear(tf.Ear):
+    def norm(self, name, d):
+        # (A beacon looks after its players every 80 ticks: when that is, is chance.)
+        if name == 'update_mob_effect' or name == 'system_chat' and b'commands.title.show.actionbar' in d: return []
+        if name == 'player_chat':
+            # (A message that is not signed has the server's time.)
+            j = rvi(d, 0)[1] + 16
+            j = rvi(d, j)[1] + 1
+            n, j = rvi(d, j)
+            self.notes.append((*self.at, name, f'{d[j:j + n].decode()!r} {len(d) - j - n - 16} {sum(d[j + n + 16:])}'))
+            return []
+        said = super().norm(name, d)
+        # (So are the bubbles of its effects.)
+        if name == 'set_entity_data': self.notes[:] = [n for n in self.notes if not re.match('(me|player) 1[01][:=]', n[3])]
+        self.notes[:] = [n for n in self.notes if 'block.beacon' not in n[3]] if name == 'sound' else self.notes
+        return said
+
+
+tf.Ear = Ear
+
+
 class Side(tf.Side):
     shown = {}
+    # (Who has the chat off hears this too.)
+    marker = f'title @a actionbar "{tf.MARK}"'
 
     def begin(self):
         s, self.shown = self.server, {}
@@ -175,6 +200,7 @@ class Side(tf.Side):
         for c in ('op Ann', 'op Bob', 'gamemode creative Ann', 'gamemode creative Bob', 'gamerule command_blocks_work true', 'gamerule command_block_output true', 'tp Ann -5.5 -60 6.5 90 20', 'tp Bob -4.5 -60 3.5 0 20',
                   'item replace entity Ann hotbar.0 with writable_book', 'item replace entity Ann hotbar.1 with writable_book', 'item replace entity Bob hotbar.0 with writable_book',
                   'summon command_block_minecart -8.5 -60 8.5 {NoGravity:1b,UUID:[I;0,0,0,77]}'): s.cmd(c)
+        s.cmd('fill -13 -64 2 -5 -61 10 iron_block')
         for k, (x, y, z) in AT.items(): s.cmd(f'setblock {x} {y} {z} {BLOCKS[k]}')
         super().begin()
 
@@ -190,6 +216,8 @@ class Side(tf.Side):
             bot.send(17, vi(bot.window) + bytes.fromhex(more[0]))
         elif what == 'close':
             bot.close()
+        elif what == '53' and (bot.data.get((bot.window, 0), 0) < 4 or not bot.slots.get((bot.window, 0), (0, 0))[1]):
+            pass
         elif what == 'cart':
             ids = [i for i, _ in list(bot.stands.items()) if bot.ent(i) == 'command_block_minecart']
             if ids: bot.send(56, vi(ids[-1]) + bytes.fromhex(more[0]))

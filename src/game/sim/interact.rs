@@ -43,6 +43,8 @@ pub(super) enum Ib {
     Bookshelf,
     Shelf,
     Lectern,
+    /// Test blocks (commands/gametest.rs).
+    Test,
     /// Suspicious sand and gravel (brush.rs).
     Brushable,
     /// Conduits (conduit.rs).
@@ -116,6 +118,7 @@ fn table() -> &'static [Ib] {
                 "ChiseledBookShelfBlock" => Ib::Bookshelf,
                 "ShelfBlock" => Ib::Shelf,
                 "LecternBlock" => Ib::Lectern,
+                "TestBlock" => Ib::Test,
                 "BrushableBlock" => Ib::Brushable,
                 "ConduitBlock" => Ib::Conduit,
                 "CreakingHeartBlock" => Ib::CreakingHeart,
@@ -215,7 +218,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn block_use(&mut self, id: i32, hand: u8, slot: usize, pos: P, state: u16, face: u8, cursor: [f32; 3]) -> Use {
         match ib(state) {
-            Ib::None => Use::Pass,
+            Ib::None | Ib::Test => Use::Pass,
             k @ (Ib::StandingSign | Ib::WallSign | Ib::CeilingHangingSign | Ib::WallHangingSign) => self.sign_use(id, hand, slot, pos, state, k, face),
             Ib::Cake => self.cake_use(id, hand, slot, pos, state),
             Ib::CandleCake => self.candle_cake_use(id, hand, slot, pos, state, cursor),
@@ -433,6 +436,10 @@ impl Sim {
             if kind::block(old) != kind::block(new) {
                 self.broadcast_near(pos_f(pos), 16.0, beacon::sound(pos, beacon::DEACTIVATE));
             }
+        } else if k == Ib::Test {
+            if kind::block(old) != kind::block(new) {
+                self.test_block_gone(pos);
+            }
         } else if k.is_sign() {
             // Whoever wrote on the old sign does not write on one that comes in its place.
             if kind::block(old) != kind::block(new) {
@@ -452,15 +459,15 @@ impl Sim {
     }
 
     /// Give a player a stack, or drop it at their feet when it does not fit (vanilla
-    /// `Inventory.add`, then `Player.drop`).
-    pub(super) fn give_or_drop(&mut self, id: i32, stack: ItemStack) {
+    /// `Inventory.add`, then `Player.drop`; `own`: see `lets_go`).
+    pub(super) fn give_or_drop(&mut self, id: i32, stack: ItemStack, own: bool) {
         if stack.is_empty() {
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
         let left = p.add_item(stack);
         if !left.is_empty() {
-            self.throw_from(id, left, false);
+            self.lets_go(id, left, own);
         }
     }
 

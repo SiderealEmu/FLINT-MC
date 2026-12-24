@@ -97,7 +97,7 @@ class Ear(java_diff.Bot):
         return []
 
     def hears(self, name, d):
-        if name == 'set_action_bar_text' and MARK.encode() in d:
+        if name in ('system_chat', 'set_action_bar_text') and MARK.encode() in d:
             self.place()
             self.marks += 1
             return []
@@ -229,6 +229,8 @@ class Ear(java_diff.Bot):
 
 
 class Side(cz.Side):
+    marker = f'tellraw @a "{MARK}"'
+
     def __init__(self, kind, folder, where):
         shutil.rmtree(folder, ignore_errors=True)
         os.makedirs(f'{folder}/world')
@@ -268,8 +270,8 @@ class Side(cz.Side):
     def settle(self):
         time.sleep(WAIT / RATE)
         want = self.bots[0].marks + 1
-        # (Commands may set rules, or the crowd elsewhere: everybody hears a title, also who has the chat off.)
-        self.server.cmd(f'title @a actionbar "{MARK}"')
+        # (Commands may set rules, or the crowd elsewhere: everybody hears a tellraw.)
+        self.server.cmd(self.marker)
         for _ in range(100):
             if all(b.marks >= want for b in self.bots): break
             time.sleep(0.01)
