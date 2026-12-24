@@ -380,7 +380,7 @@ fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage) -> bool {
         if m.on_fire() {
             cause_damage(m, cx, &d, 0.15);
         } else {
-            motion::ignite_for_ticks(m, 100);
+            motion::ignite_for_ticks(m, 100, None);
         }
         return false;
     }

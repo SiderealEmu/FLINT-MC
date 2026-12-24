@@ -294,6 +294,11 @@ impl Sim {
         }
     }
 
+    #[cfg(test)]
+    pub(super) fn recorder_gate(&self) -> Arc<parking_lot::Mutex<()>> {
+        self.replays.recordings[0].recorder.gate()
+    }
+
     fn stop_recording(&mut self, i: usize) -> Text {
         let r = self.replays.recordings.remove(i);
         r.recorder.stop();
@@ -329,13 +334,13 @@ impl Sim {
         let mut here: Vec<Here> = self.players.all().filter(|p| p.watching.is_none() && !self.replays.stages.contains(&p.snap.dim)).map(|p| self.recorded(p)).collect();
         here.sort_unstable_by_key(|h| h.id);
         let dims: BTreeSet<Dim> = here.iter().map(|h| h.dim).collect();
-        let worlds = dims.into_iter().filter_map(|d| Some((d, self.worlds.opened(d)?))).collect();
-        let batch = Arc::new(Batch { told, here, worlds });
+        let worlds: Vec<_> = dims.into_iter().filter_map(|d| Some((d, self.worlds.opened(d)?))).collect();
+        let batch = Arc::new(Batch { told, here });
         let mut broken = Vec::new();
-        for (i, r) in self.replays.recordings.iter().enumerate() {
+        for (i, r) in self.replays.recordings.iter_mut().enumerate() {
             let wanted = |h: &&Here| r.of.is_empty() || self.players.get(&h.id).is_some_and(|p| r.of.contains(&p.snap.uuid));
             let of: Vec<i32> = batch.here.iter().filter(wanted).map(|h| h.id).collect();
-            r.recorder.tick((self.tick - r.began) as u32, batch.clone(), of.into());
+            r.recorder.tick((self.tick - r.began) as u32, batch.clone(), of.into(), &worlds);
             if let Some(e) = r.recorder.trouble() {
                 broken.push((i, e));
             }

@@ -12,6 +12,7 @@
 
 use super::enchant_fx::InUse;
 use super::melee::enchant_bonus;
+use super::plugin_fights::Lit;
 use super::projectile::{clip_aabb, clip_flight};
 use super::sections::shot_to_hit;
 use super::*;
@@ -23,6 +24,7 @@ use crate::game::item_ways::AttackRange;
 use crate::nbt::Compound;
 use crate::game::mob::Mob;
 use crate::game::mob::track::MobUpdate;
+use crate::plugin::{FireCause, KnockbackCause};
 use crate::game::mob::types::{self, MobType};
 use crate::game::mob::types_gen::{attr as mob_attr, id as ty};
 
@@ -374,6 +376,13 @@ impl Sim {
 
     /// `Player.stabAttack`. Whether it did anything.
     fn stab(&mut self, id: i32, target: i32, st: &Stab) -> bool {
+        let outer = self.blow_begins(target, Some(id), KnockbackCause::Blow);
+        let hit = self.stab_now(id, target, st);
+        self.blow_ends(outer);
+        hit
+    }
+
+    fn stab_now(&mut self, id: i32, target: i32, st: &Stab) -> bool {
         // An interaction entity notes who hit it; the hit goes on only if it responds.
         if self.interaction_hit(id, target) {
             return false;
@@ -407,7 +416,7 @@ impl Sim {
             if hurt {
                 self.dealt_stats(id, target, before - self.players.get(&target).map_or(0.0, |t| t.health.max(0.0)));
                 if fire > 0 {
-                    self.ignite_player(target, fire as i32 * 80);
+                    self.ignite_player(target, fire as i32 * 80, Lit::by(FireCause::Blow, Some(id)));
                 }
             }
             if st.pushes || hurt {
@@ -617,6 +626,13 @@ impl Sim {
 
     /// `LivingEntity.stabAttack` for a mob's charge. Whether it did anything.
     fn mob_stab(&mut self, id: i32, target: i32, st: &Stab) -> bool {
+        let outer = self.blow_begins(target, Some(id), KnockbackCause::Blow);
+        let hit = self.mob_stab_now(id, target, st);
+        self.blow_ends(outer);
+        hit
+    }
+
+    fn mob_stab_now(&mut self, id: i32, target: i32, st: &Stab) -> bool {
         let Some(m) = self.mobs.list.get(&id) else { return false };
         let weapon = m.equipment[mob::slot::MAINHAND].clone();
         let (feet, eyes, aim) = (m.pos, m.eye(), mob::motion::view_vector(m.pitch, m.yaw));
@@ -638,7 +654,7 @@ impl Sim {
             hurt = st.hurts && self.hurt(target, total, kind, Some(id), 0.0);
             self.eng.damage_from = None;
             if hurt && fire > 0 {
-                self.ignite_player(target, fire as i32 * 80);
+                self.ignite_player(target, fire as i32 * 80, Lit::by(FireCause::Blow, Some(id)));
             }
             for f in pushes.clone() {
                 self.knock_player(target, f, look[0], look[1]);

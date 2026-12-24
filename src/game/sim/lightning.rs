@@ -207,7 +207,7 @@ impl Sim {
                 let f = p.env.fire + 1;
                 super::environment::set_fire(p, f);
                 if p.env.fire == 0 {
-                    super::environment::ignite_for(p, 160);
+                    super::environment::ignite_for(p, 160, Some(crate::plugin::FireCause::Lightning.into()));
                 }
                 self.hurt(id, 5.0, DamageKind::LightningBolt, None, 0.0);
             }
@@ -220,7 +220,7 @@ impl Sim {
                 // for longer than a tick.
                 m.fire_ticks += 1;
                 if m.fire_ticks == 0 {
-                    motion::ignite_for_ticks(m, 160);
+                    motion::ignite_for_ticks(m, 160, Some(crate::plugin::FireCause::Lightning.into()));
                 }
                 self.hurt_mob(id, 5.0, DamageKind::LightningBolt, None);
             }
