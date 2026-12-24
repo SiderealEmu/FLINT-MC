@@ -1197,14 +1197,22 @@ what it sends.
   plugin. A patch for one of the world's own dimensions is applied to the saved entry as the
   world opens (`world/dimgen.rs`) and not saved. The packs stand in the order the plugins
   start, and `plugin_packs::clashes` finds the files and keys two of them set differently.
-- Two keys of Flint's own in world files; vanilla passes over both. A jigsaw structure with
+- Three keys of Flint's own in world files; vanilla passes over them. A jigsaw structure with
   `"flint:level_ground": {"radius": 40, "max_difference": 12, "max_step": 6}` starts only where
   the ground within that many blocks of its middle differs by no more than that many blocks in
   height, and by no more than `max_step` between places six blocks apart, so not at the edge of
   a cliff, and lies under no more than `max_water` blocks of water (the last two may be left
   out); its set then tries its other structures, as when the biome is wrong. It
   looks at the heightmap of `project_start_to_heightmap` (`WORLD_SURFACE_WG` without one).
-  `/place` does not ask for it. A structure set's placement takes `"flint:exclusion_zones"`, a list
+  `/place` does not ask for it. Another key of a jigsaw structure, `"flint:even_ground": {"max_slope": 0.34, "max_change": 7,
+  "stairs": "minecraft:cobblestone_stairs", "bridge": "minecraft:oak_planks", "posts":
+  "minecraft:oak_log"}`, fits a village to hills (`structure/even.rs`): its `terrain_matching` pieces,
+  the streets, get heights of their own that climb no more than `max_slope` blocks in one, with
+  `stairs` where they climb; the ground is cut to streets and houses, and filled up by no more than two
+  blocks; where the land falls away further, streets go over it on `bridge` and all stands on
+  `posts`. Nothing is built where the land lies more than `max_change` blocks higher or lower. The
+  last three may be left out. It takes the place of the beard of `terrain_adaptation`, which must not be
+  `none`, and is passed over in land that a plugin makes. A structure set's placement takes `"flint:exclusion_zones"`, a list
   of more zones like vanilla's one `exclusion_zone`.
 - Dimensions (`world/dim.rs`) are a list settled as the world opens, with 64 places behind
   it for worlds that plugins make while the server runs. Everything that differs
@@ -1309,6 +1317,8 @@ what it sends.
   library do). The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
   on while they are on the server. Look settings, names with numbers, go to Java players on
   `flint:look` before they join; the companion mod puts them into its own shaders.
+  A plugin can lay fogs of the pack over the biome's for one Bedrock player (`set-fogs`). A client is
+  told all its fogs at once, so the border's red one goes along with them (`src/bedrock/conn/border.rs`).
   Where a plugin wants it, players see their own body when they look down
   (`src/plugin/own_body.rs`). Bedrock draws only a hand in first person, with a model that hangs
   on the camera, so the pack adds a body without head and arms to Mojang's file of the player and

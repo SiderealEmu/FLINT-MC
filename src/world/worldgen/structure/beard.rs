@@ -2,6 +2,7 @@
 //! raised ground, ancient cities get a hollow box and trail ruins end up buried.
 
 use super::bb::BoundingBox;
+use super::even::Ground;
 use super::jigsaw::{JigsawPiece, Junction, Projection};
 use super::{Adapt, Shared, registry};
 use crate::world::worldgen::sampler::FieldSampler;
@@ -67,6 +68,8 @@ pub struct Beardifier {
     rigids: Vec<Rigid>,
     junctions: Vec<Junction>,
     affected: BoundingBox,
+    /// For structures with `flint:even_ground`, which stand on ground made for them instead.
+    even: Option<Ground>,
 }
 
 impl Beardifier {
@@ -83,6 +86,7 @@ impl Beardifier {
         let mut rigids = Vec::new();
         let mut junctions = Vec::new();
         let mut any: Option<BoundingBox> = None;
+        let mut even: Option<Ground> = None;
         let mut include = |b: BoundingBox| match &mut any {
             Some(a) => a.encapsulate(&b),
             None => any = Some(b),
@@ -94,12 +98,21 @@ impl Beardifier {
             }
             for s in starts {
                 let s = s.lock().unwrap();
+                let jigsaw = |p: &'_ dyn super::Piece| p.as_any().downcast_ref::<JigsawPiece>().is_some_and(|j| j.street.is_some());
+                let evened = s.pieces.iter().any(|p| jigsaw(&**p));
                 for p in &s.pieces {
                     let bb = *p.bb();
                     if !bb.intersects_xz(x0 - RADIUS, z0 - RADIUS, x0 + last + RADIUS, z0 + last + RADIUS) {
                         continue;
                     }
                     match p.as_any().downcast_ref::<JigsawPiece>() {
+                        Some(j) if evened => {
+                            let even = even.get_or_insert_with(|| Ground::new(x0, z0, side));
+                            match &j.street {
+                                Some(street) => even.street(street, &j.cells()),
+                                None => even.house(&bb, bb.min_y + j.ground_level_delta),
+                            }
+                        }
                         Some(j) => {
                             if j.element.projection() == Projection::Rigid {
                                 rigids.push(Rigid { bb, adapt, ground_level_delta: j.ground_level_delta });
@@ -121,8 +134,13 @@ impl Beardifier {
                 }
             }
         }
-        let affected = any?.inflated(24, 24, 24);
-        Some(Beardifier { rigids, junctions, affected })
+        let even = even.filter(|e| !e.is_empty());
+        if any.is_none() && even.is_none() {
+            return None;
+        }
+        // (Without any others it is far from everything.)
+        let affected = any.map_or(BoundingBox::new(0, i32::MIN / 2, 0, 0, i32::MIN / 2, 0), |a| a.inflated(24, 24, 24));
+        Some(Beardifier { rigids, junctions, affected, even })
     }
 
     fn value(&self, x: i32, y: i32, z: i32) -> f32 {
@@ -176,6 +194,10 @@ impl FieldSampler for Beardifier {
                 }
             }
         }
+    }
+
+    fn even_ground(&self) -> Option<&Ground> {
+        self.even.as_ref()
     }
 
     fn max_y(&self) -> i32 {

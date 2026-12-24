@@ -1696,6 +1696,13 @@ impl Player {
     pub fn show_own_body(&self, shown: bool) {
         server::show_own_body(self.id, shown)
     }
+    /// Lay fogs over those of the biome, for a Bedrock player: each by the identifier in its file
+    /// ([`Content::bedrock_file`]), the later ones on top; none: the biome's again. It takes the
+    /// place of what was laid before, and lasts until they leave or the plugins stop. Java players
+    /// notice nothing.
+    pub fn set_fogs(&self, fogs: &[&str]) -> Result<(), String> {
+        server::set_fogs(self.id, &fogs.iter().map(|f| f.to_string()).collect::<Vec<_>>())
+    }
     /// What the button says with which others click on this player on a phone or tablet
     /// ([`Entity::set_touch_button`]).
     pub fn set_touch_button(&self, text: Option<&str>) -> Result<(), String> {
