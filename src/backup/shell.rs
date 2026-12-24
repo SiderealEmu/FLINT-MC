@@ -126,6 +126,34 @@ mod tests {
         out
     }
 
+    /// Regions with nothing to be had: a server that died left one with no chunk yet, and in
+    /// another one no chunk can be read.
+    #[test]
+    fn regions_without_a_chunk() {
+        let root = std::env::temp_dir().join(format!("flint-backup-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let world = root.join("world");
+        let s = Settings { folder: root.join("backups"), ..Settings::default() };
+        std::fs::create_dir_all(world.join("region")).unwrap();
+        std::fs::write(world.join("level.dat"), "one").unwrap();
+        std::fs::write(world.join("region/r.5.5.mca"), [0; 8192]).unwrap();
+        let mut broken = vec![0; 3 * 4096];
+        broken[..4].copy_from_slice(&(2u32 << 8 | 1).to_be_bytes());
+        broken[4096] = 1;
+        broken[8192..8200].fill(99);
+        std::fs::write(world.join("region/r.6.6.mca"), broken).unwrap();
+        RegionStore::shared(&take::within(&world, "region")).lock().write(3, 3, b"a chunk").unwrap();
+        for _ in 0..2 {
+            run(Wanted::Take(None), &s, &world).unwrap();
+        }
+        let dir = folder(&s, &world);
+        // (The second time the regions are the same as before, so nobody reads them.)
+        assert_eq!(Place::list(&dir).iter().map(|h| (h.chunks, h.new_chunks, h.broken)).collect::<Vec<_>>(), [(1, 1, 1), (1, 0, 0)]);
+        run(Wanted::Restore(1, Some(root.join("copy"))), &s, &world).unwrap();
+        assert!(!root.join("copy/region/r.5.5.mca").exists());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// Three backups of a world, back to each of them, and what goes when one does.
     #[test]
     fn there_and_back() {
