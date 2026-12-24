@@ -1,0 +1,41 @@
+test A kit from a menu of buttons
+  Alex joins
+  Alex has no minecraft:iron_pickaxe
+  Alex runs /kits
+  Alex sees "Pick the kit you want." in the form
+  Alex presses "Miner"
+  Alex sees "You picked the Miner kit"
+  Alex has 1 minecraft:iron_pickaxe
+
+test A kit is given back after a question
+  Alex joins
+  Alex runs /kits
+  Alex presses "Farmer"
+  Alex has 16 minecraft:wheat_seeds
+  Alex runs /leave-kit
+  Alex presses "No, keep them"
+  Alex sees "You keep your kit"
+  Alex runs /leave-kit
+  Alex presses "Yes, take them"
+  Alex sees "Took 16 kit items back"
+  Alex has no minecraft:wheat_seeds
+
+test A form that is closed gives nothing
+  Alex joins
+  Alex runs /kits
+  Alex closes
+  Alex sees "Never mind then"
+
+test A profile is filled in, and remembered
+  Alex joins
+  Alex runs /profile
+  Alex fills "Nickname" with "Lex"
+  Alex fills "Show my nickname" with "off"
+  Alex fills "Favourite colour" with "Blue"
+  Alex fills "Level" with "7"
+  Alex sends
+  Alex sees "Saved: Lex, hidden, Blue, level 7"
+  the server restarts
+  Alex joins
+  Alex runs /profile
+  Alex sees "Lex" in the form

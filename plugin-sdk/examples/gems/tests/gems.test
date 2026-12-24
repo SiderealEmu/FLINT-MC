@@ -1,0 +1,67 @@
+test The wand turns a ruby into speed
+  Alex joins as an operator
+  Alex runs /gems
+  Alex has 8 gems:ruby
+  Alex selects gems:wand
+  Alex uses
+  Alex sees "Rubies left: 7" in the action bar
+  Alex has 7 gems:ruby
+  Alex hears gems:chime
+  check entity @a[name=Alex,nbt={active_effects:[{id:"minecraft:speed"}]}]
+
+test Without a ruby the wand does nothing
+  Alex joins
+  console runs /give Alex gems:wand
+  Alex holds gems:wand
+  Alex uses
+  Alex sees "The wand needs a ruby" in the action bar
+
+test The wand digs nothing
+  Alex joins
+  console runs /setblock 2 -60 0 minecraft:oak_log
+  console runs /give Alex gems:wand
+  Alex hits 2 -60 0 on the west
+  Alex sees "The wand taps the west side of minecraft:oak_log*, a log"
+  check block 2 -60 0 minecraft:oak_log
+  Alex sneaks
+  Alex uses 2 -60 0 on the west
+  Alex sees "The wand points at the west side, 0.00 0.50 0.50 into the block"
+
+test Redstone ore holds a ruby
+  Alex joins in survival
+  console runs /setblock 2 -60 0 minecraft:redstone_ore
+  console runs /give Alex minecraft:iron_pickaxe
+  Alex breaks 2 -60 0
+  Alex walks to 2 -60 0
+  Alex has 1 gems:ruby
+
+test Blocks of ruby make a wall
+  Alex joins as an operator in survival
+  Alex runs /gems
+  Alex selects gems:ruby_block
+  Alex uses 2 -61 0
+  check block 2 -60 0 gems:ruby_block
+  Alex uses 2 -60 0 on the west
+  Alex sees "A ruby wall!" in the action bar
+  Alex has 2 gems:ruby_block
+
+test A gem crusher makes three rubies of an ore
+  Alex joins in survival
+  console runs /setblock 2 -60 0 gems:crusher
+  console runs /give Alex gems:ruby_ore 2
+  Alex selects slot 5
+  Alex uses 2 -60 0 on the west
+  Alex clicks gems:ruby_ore in the inventory with shift
+  Alex clicks gems:ruby with shift
+  Alex has 3 gems:ruby
+  Alex clicks gems:ruby with shift
+  Alex has 6 gems:ruby
+
+test The ruby bow is drawn for a second
+  Alex joins in survival
+  console runs /give Alex gems:ruby_bow
+  Alex uses
+  wait 1 second
+  Alex releases
+  check entity @e[type=arrow]
+  Alex hears minecraft:entity.arrow.shoot

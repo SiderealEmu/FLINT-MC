@@ -1,0 +1,35 @@
+test A warp is a place with a name
+  Alex joins as an operator at 5 -60 5
+  Alex runs /setwarp home
+  Alex sees "home is at 5.5 -60.0 5.5 now"
+  Alex walks to 9 -60 5
+  Alex runs /warp home
+  Alex is at 5 -60 5
+  Alex sees "home" in the action bar
+
+test Only operators set warps
+  Alex joins
+  Alex runs /setwarp home
+  Alex does not see "home is at"
+  console runs /warps
+  console sees "There are no warps"
+
+test Others are sent there, from the console too
+  Alex joins
+  Steve joins
+  console runs /setwarp arena 10 -60 10
+  console runs /warp arena @a
+  console sees "2 players are at arena now"
+  Alex is at 10 -60 10
+  Steve is at 10 -60 10
+
+test A warp there is not
+  Alex joins
+  console runs /warp nowhere @a
+  console sees "There is no warp called nowhere"
+
+test Warps outlive a restart
+  console runs /setwarp home 3 -60 3
+  the server restarts
+  console runs /warps
+  console sees "Warps: home"

@@ -1,0 +1,39 @@
+before every test
+  console runs /setblock 2 -60 0 minecraft:chest[facing=west]
+  console runs /item replace block 2 -60 0 container.0 with minecraft:diamond 3
+  Alex joins in survival at 0 -60 0
+  Alex looks at 2 -60 0
+  Alex runs /lock
+  Alex sees "Only you take things out of it now."
+
+test Who locked a chest takes out of it
+  Alex uses 2 -60 0 on the west
+  Alex sees "Diamond" in the menu
+  Alex clicks "Diamond" with shift
+  Alex has 3 minecraft:diamond
+
+test Others may look, and leave something, but not take
+  Steve joins in survival at 0 -60 1
+  Steve uses 2 -60 0 on the west
+  Steve sees "Diamond" in the menu
+  Steve clicks "Diamond" with shift
+  Steve sees "This is Alex's." in the action bar
+  Steve has no minecraft:diamond
+  console runs /give Steve minecraft:apple 2
+  Steve clicks minecraft:apple in the inventory with shift
+  Steve sees "Apple" in the menu
+  Steve has no minecraft:apple
+
+test Only its owner breaks the chest
+  Steve joins in survival at 0 -60 1
+  Steve breaks 2 -60 0
+  check block 2 -60 0 minecraft:chest
+  Alex breaks 2 -60 0
+  check block 2 -60 0 minecraft:air
+
+test A hopper takes nothing out of a locked chest
+  console runs /setblock 2 -61 0 minecraft:hopper
+  wait 2 seconds
+  check items block 2 -60 0 container.0 minecraft:diamond[count=3]
+  Alex runs /unlock
+  check not items block 2 -60 0 container.* minecraft:diamond

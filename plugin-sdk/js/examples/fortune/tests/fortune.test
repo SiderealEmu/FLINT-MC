@@ -1,0 +1,37 @@
+test Whoever eats a cookie reads a fortune
+  Alex joins as an operator in survival
+  Alex runs /fortune
+  Alex has 4 fortune:cookie
+  Alex selects fortune:cookie
+  Alex uses
+  Alex sees "There is a paper in it..." in the action bar
+  Alex has 3 fortune:cookie
+  wait 1 second
+  Alex sees "\"*\"" in chat
+  Alex runs /fortune eaters
+  Alex sees "Alex ate 1"
+
+test A fortune of one's own
+  Alex joins
+  Alex runs /fortune write
+  Alex sees "What does it say?" in the form
+  Alex fills "What does it say?" with "You will find a bug"
+  Alex fills "Sign it with my name" with "on"
+  Alex sends
+  Alex sees "Somebody will find it in a cookie."
+  Alex runs /fortune write
+  Alex closes
+  Alex sees "The paper stays empty."
+
+test Cookies are baked
+  Alex joins
+  Alex runs /fortune
+  Alex sees "Bake them: wheat, cocoa beans and paper."
+  Alex has no fortune:cookie
+
+test The ripe wheat around is counted
+  Alex joins
+  console runs /fill 1 -61 1 3 -61 3 minecraft:farmland[moisture=7]
+  console runs /fill 1 -60 1 3 -60 3 minecraft:wheat[age=7]
+  Alex runs /fortune wheat
+  Alex sees "The ripe wheat around is good for 36 cookies."

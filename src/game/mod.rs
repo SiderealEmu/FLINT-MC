@@ -724,7 +724,7 @@ pub enum Event {
     CommandCartScreen { entity: i32 },
     /// What the interact button of a Bedrock touch screen says for the entity the player
     /// points at (`action.interact.*`; empty: no button). Java has no such button.
-    InteractText { text: &'static str },
+    InteractText { text: std::borrow::Cow<'static, str> },
     /// Every slot of the open screen (Java slot order) and the cursor, for a full resend.
     ScreenContent { window: u8, state_id: i32, slots: Vec<ItemStack>, cursor: ItemStack },
     /// Changed slots of the open screen that are not player inventory slots.
@@ -980,6 +980,8 @@ impl std::fmt::Debug for DimChange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dig {
     Start,
+    /// They hit another side of the block by now.
+    Side,
     Abort,
     Finish,
     /// Said for a client that can't know how long the block takes (a plugin's, on Java): it breaks

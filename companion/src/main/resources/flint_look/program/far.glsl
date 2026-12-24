@@ -1,9 +1,9 @@
 // Land from afar, which the mod Distant Horizons draws: blocks of one colour, without pictures.
 // Like the rest it only says what is there (solid.glsl, clear.glsl); the light comes later.
 #include "/lib/common.glsl"
-uniform mat4 gbufferModelViewInverse;
 uniform vec3 cameraPosition;
 #ifdef VSH
+uniform mat4 gbufferModelViewInverse;
 out vec4 tint;
 out vec2 lit;
 out vec3 player;
@@ -19,6 +19,10 @@ void main() {
     gl_Position = gl_ProjectionMatrix * view;
 }
 #else
+#ifdef CLEAR
+#include "/lib/sky.glsl"
+#include "/lib/light.glsl"
+#endif
 #include "/lib/water.glsl"
 uniform float far;
 uniform float viewWidth;
@@ -56,8 +60,20 @@ void main() {
     // What the pictures would do: a little change from block to block, up close.
     vec3 at = floor(player + cameraPosition - n * 0.01);
     c *= 1.0 + (hash12(at.xz + at.y * 17.0) - 0.5) * 0.14 * (1.0 - smoothstep(200.0, 900.0, away));
+    #ifdef CLEAR
+    // Glass and ice are lit as they are drawn, as close by (clear.glsl).
+    Surface s = Surface(toLinear(c), n, 0.16, vec3(0.05), 0.0, 0.0, 0.5);
+    vec3 seen = s.albedo * (skyAmbient(n) * skyLight(lit.y) + LOOK_LAMP_COLOR * blockLight(lit.x) + LOOK_DARK);
+    #ifdef HAS_SUN
+    seen += directLight(s, -normalize(player), mat3(gbufferModelViewInverse) * normalize(shadowLightPosition)) * sunColor() * smoothstep(0.0, 0.2, lit.y);
+    #endif
+    color = vec4(seen, tint.a);
+    facing = vec4(packNormal(n), lit.y, lit.x);
+    material = vec4(0.6, 0.05, 0.0, 0.5 / 16.0);
+    return;
+    #endif
     int kind = stuff == DH_BLOCK_LEAVES ? KIND_LEAVES : stuff == DH_BLOCK_LAVA ? KIND_LAVA : KIND_PLAIN;
-    float glow = stuff == DH_BLOCK_LAVA ? 0.8 : stuff == DH_BLOCK_ILLUMINATED ? 0.6 : 0.0;
+    float glow = stuff == DH_BLOCK_LAVA ? 0.8 : stuff == DH_BLOCK_ILLUMINATED ? 0.6 * smoothstep(0.35, 0.85, lit.x) : 0.0; // (an amethyst bud is no lamp)
     color = vec4(c, 1.0);
     facing = vec4(packNormal(n), lit.y, lit.x);
     material = vec4(0.0, 0.0, glow, (float(kind) + 0.5) / 16.0);

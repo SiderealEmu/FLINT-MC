@@ -1,0 +1,17 @@
+before every test
+  Alex joins as an operator
+  Alex runs /scene add intro 1s 1s
+  Alex walks to 5 -60 5
+  Alex runs /scene add intro 1s 1s
+
+test A scene is a list of places
+  Alex runs /scene list
+  Alex sees "intro"
+  Alex runs /scene remove intro
+  Alex runs /scene list
+  Alex does not see "intro"
+
+test Whoever has watched is where they were
+  Alex runs /scene play intro
+  wait 5 seconds
+  Alex is at 5 -60 5

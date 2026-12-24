@@ -2871,6 +2871,7 @@ impl Play {
                             self.game.send(ToGame::Dig { id: me, action: Dig::WhenDue, x, y, z, face, seq: 0 });
                         }
                     }
+                    1 => self.game.send(dig(Dig::Side)),
                     2 => {
                         self.end_slow_dig();
                         self.game.send(dig(Dig::Abort));
@@ -2884,7 +2885,7 @@ impl Play {
                     9 => self.game.send(ToGame::Stab { id: me }),
                     _ => {}
                 }
-                if seq > 0 && !matches!(action, 0 | 2 | 3) {
+                if seq > 0 && !matches!(action, 0..=3) {
                     self.c.send(cb::BLOCK_CHANGED_ACK, |b| b.var(seq));
                 }
             }

@@ -149,6 +149,12 @@ impl View<'_> {
         }
     }
 
+    /// Every slot of a screen as its window numbers them: what is in it, and which of the
+    /// player's own slots it is, if it is one.
+    pub fn window(&self) -> Vec<(ItemStack, Option<usize>)> {
+        self.menu.slots.iter().map(|s| (self.at(s.at).clone(), if let At::Inv(n) = s.at { Some(n) } else { None })).collect()
+    }
+
     /// The slots of a screen that hold things of their own, by their number in `cont` or `own`:
     /// what is in them, leaving out the preview of a result.
     pub fn screen_items(&self) -> Vec<(usize, ItemStack)> {
