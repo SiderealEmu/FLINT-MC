@@ -517,7 +517,7 @@ mod tests {
             let (now, mut seen) = (rng.u64(..1 << 40), HashSet::new());
             let mut want: Vec<Scheduled> = Vec::new();
             for _ in 0..rng.usize(2..300) {
-                let pos = [cp.x * 16 + rng.i32(..16), rng.i32(-64..320), cp.z * 16 + rng.i32(..16)];
+                let pos = [cp.x * 16 + rng.i32(0..16), rng.i32(-64..320), cp.z * 16 + rng.i32(0..16)];
                 let (trigger, priority, ty) = (now + rng.u64(..500), rng.i8(-3..4), rng.u16(..900));
                 if seen.insert((pos, ty)) {
                     want.push(Scheduled { trigger, priority, sub: t.sub, pos, ty });
@@ -536,7 +536,7 @@ mod tests {
             t.blocks.add_chunk(cp, want.clone());
             want.sort_unstable();
             let c = &t.blocks.chunks[&cp];
-            assert_eq!(c.waiting.is_some(), i % 4 != 0);
+            assert_eq!(c.waiting.is_some(), i % 4 != 0, "round {i}");
             assert_eq!(c.iter().collect::<Vec<_>>(), want);
             assert!(want.iter().filter(|w| ChunkPos::of_block(w.pos[0], w.pos[2]) == cp).all(|w| t.blocks.has(w.pos, w.ty)));
             assert_eq!(t.blocks.remove_chunk(cp).unwrap(), want);
