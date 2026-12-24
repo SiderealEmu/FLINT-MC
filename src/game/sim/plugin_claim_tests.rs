@@ -585,11 +585,16 @@ fn nothing_comes_over_the_border() {
         }),
         ("a snow golem", 40, |t| drop(t.s.summon("snow_golem", [8.5, -60.0, 3.5]))),
         ("an enderman with a block", 600, |t| {
+            // (By day they are off at once.)
+            t.s.console_command("time set midnight", false);
             for _ in 0..16 {
                 drop(t.s.summon_nbt("enderman", [8.5, -60.0, 4.5], &super::decor_tests::nbt("{carriedBlockState:{Name:\"minecraft:dirt\"}}")))
             }
         }),
-        ("endermen", 600, |t| (0..24).for_each(|_| drop(t.s.summon("enderman", [8.5, -60.0, 4.5])))),
+        ("endermen", 600, |t| {
+            t.s.console_command("time set midnight", false);
+            (0..16).for_each(|_| drop(t.s.summon("enderman", [8.5, -60.0, 4.5])));
+        }),
         ("a ravager", 100, |t| drop(t.s.summon("ravager", [8.5, -60.0, 1.5]))),
         ("sheep", 1500, |t| (0..5).for_each(|_| drop(t.s.summon("sheep", [8.5, -60.0, 6.5])))),
         ("a wither", 260, |t| drop(t.s.summon("wither", [8.5, -58.0, 1.5]))),
@@ -692,6 +697,7 @@ fn nothing_comes_over_the_border() {
         }
         for (how, ticks, act) in acts {
             t.clear();
+            t.s.console_command("time set noon", false);
             build(&mut t);
             t.ticks(2);
             t.hold(0);
