@@ -1492,6 +1492,15 @@ impl Sim {
         };
         let (seed, bookcases) = if kind == MenuKind::Enchanting { (self.xp_seed(id), self.bookcases(block)) } else { (0, 0) };
         self.close_for_next(id);
+        // (If that was a screen of the same block, what is in it was just put away.)
+        for s in &sources {
+            if let Store::Block(pos) = *s {
+                self.load_container(pos);
+            }
+        }
+        if kind == MenuKind::Beacon {
+            self.load_container(block);
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         let window = p.next_window();
         p.menu = match kind {
