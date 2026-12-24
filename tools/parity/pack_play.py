@@ -429,8 +429,9 @@ def main():
     sides = list(pool.map(lambda i: Side(("vanilla", "flint")[i], a.ports[i], a.ports[i + 2], pack), (0, 1)))
     both = lambda f: list(pool.map(f, sides))  # noqa: E731
     # The worlds were not made at the same moment: the younger one catches up, for packs that count.
+    # (And then some: packs begin a few seconds after they see a player.)
     ages = both(lambda s: s.now())
-    both(lambda s: s.step(max(ages) - ages[sides.index(s)]) if s.now() < max(ages) else None)
+    both(lambda s: s.step(max(ages) + 130 - ages[sides.index(s)]))
     r = random.Random(a.s)
     todo = [] if a.a or a.o else list(scenes(r))
     names = sorted(pack.functions)
