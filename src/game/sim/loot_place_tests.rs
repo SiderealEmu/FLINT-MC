@@ -35,7 +35,7 @@ fn probe() -> Value {
     json!({"type": "generic", "pools": [
         {"rolls": 1, "entries": [{"type": "item", "name": "paper", "modifier": notes}]},
         {"rolls": 1, "entries": [{"type": "dynamic", "name": "contents"}]},
-        {"rolls": 1, "entries": [{"type": "slots", "slot_source": {"type": "slot_range", "source": "block_entity", "slots": "container.*"}}]},
+        {"rolls": 1, "entries": [{"type": "slots", "slot_source": "p:all"}]},
     ]})
 }
 
@@ -87,6 +87,11 @@ fn packs_tables_are_told_who_and_where() {
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(file, probe().to_string()).unwrap();
     }
+    // Slot sources may name each other.
+    let slots = s.dir.join("datapacks/p/data/p/slot_source");
+    std::fs::create_dir_all(&slots).unwrap();
+    std::fs::write(slots.join("all.json"), r#"{"type": "group", "terms": ["p:box"]}"#).unwrap();
+    std::fs::write(slots.join("box.json"), r#"{"type": "slot_range", "source": "block_entity", "slots": "container.*"}"#).unwrap();
     std::fs::write(s.dir.join("datapacks/p/pack.mcmeta"), r#"{"pack": {"min_format": 129, "max_format": 129, "description": "test"}}"#).unwrap();
     run(&mut s, "reload");
     run(&mut s, "datapack enable \"file/p\"");

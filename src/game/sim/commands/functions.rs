@@ -7,6 +7,7 @@
 
 use super::packs::{self, Pack};
 use super::packcheck;
+use super::share::Share;
 use super::packtags;
 use super::*;
 use crate::command::args::NbtPath;
@@ -28,12 +29,16 @@ pub(in crate::game::sim) struct Line {
     pub stages: Arc<[Stage]>,
     /// What runs the last of them.
     pub run: Runner,
+    /// What that may change (`share`).
+    pub changes: super::share::Kinds,
 }
 
 /// The commands of a function.
 pub(super) struct Commands {
     pub id: Arc<str>,
     lines: Vec<Line>,
+    /// What each line has in common with those around it (empty: nothing).
+    shares: Box<[Share]>,
     /// Made of a macro: a number for the names of its arguments (`List.hashCode`), which is
     /// in the name that `/debug function` writes.
     pub made: Option<i32>,
@@ -47,9 +52,14 @@ impl std::ops::Deref for Commands {
 }
 
 impl Commands {
-    /// Just a command somebody typed.
-    pub fn one(line: Line) -> Commands {
-        Commands { id: "".into(), lines: vec![line], made: None }
+    pub fn new(id: Arc<str>, lines: Vec<Line>, made: Option<i32>) -> Commands {
+        Commands { id, shares: super::share::shares(&lines), lines, made }
+    }
+
+    /// What a line has in common with those around it, if anything.
+    #[inline]
+    pub fn share(&self, line: u32) -> Option<Share> {
+        self.shares.get(line as usize).copied().filter(|s| s.same != 0 || s.keep != 0)
     }
 }
 
@@ -238,7 +248,8 @@ impl Functions {
         let mut tag_lists: BTreeMap<(String, String), Vec<(usize, serde_json::Value)>> = BTreeMap::new();
         // "ns:name" -> (pack, JSON).
         let mut recipe_files: BTreeMap<String, (String, serde_json::Value)> = BTreeMap::new();
-        let packs::Counting { files, gone, gone_templates, .. } = packs::counting(found, selected);
+        let packs::Counting { files, gone, gone_templates, ignored, .. } = packs::counting(found, selected);
+        ignored.iter().for_each(|why| log::warn!("{why}"));
         for (path, stack) in files {
             let Some((ns, rest)) = path.split_once('/') else { continue };
             if let Some(name) = rest.strip_prefix("tags/function/").and_then(|r| r.strip_suffix(".json")) {
@@ -265,11 +276,7 @@ impl Functions {
             let named = |d: &str| rest.strip_prefix(d).and_then(|r| r.strip_prefix('/')).and_then(|r| r.strip_suffix(".json"));
             if let Some(name) = rest.strip_prefix("function/").and_then(|r| r.strip_suffix(".mcfunction")) {
                 let fid = format!("{ns}:{name}");
-                if valid_id(&fid) {
-                    sources.insert(fid, String::from_utf8_lossy(&bytes).into_owned());
-                } else {
-                    log::error!("Invalid function name {fid} in data pack {id}");
-                }
+                sources.insert(fid, String::from_utf8_lossy(&bytes).into_owned());
             } else if let Some((dir, name)) = crate::game::predicate::PACK_DIRS.iter().find_map(|d| Some((*d, named(d)?))) {
                 let key = format!("{dir}/{ns}:{name}");
                 if let Some(v) = json(dir, name, &mut errors) {
@@ -450,8 +457,15 @@ impl Functions {
             let (Some(trigger), Some(id), Some(cb)) = (e.long("trigger_time"), e.str("id"), e.compound("callback")) else { continue };
             let tag = cb.str("type") == Some("minecraft:function_tag");
             let Some(name) = cb.str("id") else { continue };
+            self.schedule(trigger, id.to_string(), tag, name.to_string());
+        }
+    }
+
+    /// `TimerQueue.schedule`: what is already to come at that very time does not come twice.
+    fn schedule(&mut self, trigger: i64, id: String, tag: bool, name: String) {
+        if !self.events.iter().any(|e| e.trigger == trigger && e.id == id) {
             self.seq += 1;
-            self.events.push(Event { trigger, id: id.to_string(), tag, name: name.to_string(), seq: self.seq });
+            self.events.push(Event { trigger, id, tag, name, seq: self.seq });
         }
     }
 
@@ -500,15 +514,6 @@ impl Functions {
     pub fn tag_names(&self) -> impl Iterator<Item = &String> {
         self.tags.keys()
     }
-}
-
-/// Vanilla `Identifier.isValidNamespace`/`isValidPath`.
-fn valid_id(id: &str) -> bool {
-    let Some((ns, path)) = id.split_once(':') else { return false };
-    !ns.is_empty()
-        && !path.is_empty()
-        && ns.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-.".contains(c))
-        && path.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-./".contains(c))
 }
 
 /// `BufferedReader.readLine`: a line ends with "\n", "\r" or both.
@@ -580,7 +585,7 @@ fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx) -> Result<F
     }
     let plain = if entries.iter().all(|e| matches!(e, Entry::Cmd(_))) {
         let lines = entries.iter().map(|e| if let Entry::Cmd(s) = e { s.clone() } else { unreachable!() }).collect();
-        Some(Arc::new(Commands { id: id.into(), lines, made: None }))
+        Some(Arc::new(Commands::new(id.into(), lines, None)))
     } else {
         None
     };
@@ -811,7 +816,7 @@ impl Sim {
             }
         }
         let made = f.params.iter().fold(1i32, |h, v| h.wrapping_mul(31).wrapping_add(super::hashorder::java_hash(v)));
-        let body: Body = Arc::new(Commands { id: f.id.clone(), lines: out, made: Some(made) });
+        let body: Body = Arc::new(Commands::new(f.id.clone(), out, Some(made)));
         let cache = self.cmd.fns.macros.entry(f.id.clone()).or_default();
         if cache.len() >= 8 {
             cache.pop_front();
@@ -845,7 +850,7 @@ impl Sim {
         let kind = p.get(i + 1).copied().unwrap_or("storage");
         let target = self.data_target(a, kind, "source", src)?;
         let Some(Arg::Path(path)) = a.get("path") else { return Ok(Some(self.data_get_root(&target)?)) };
-        self.with_data(&target, |root| single_compound(path, root)).map(Some)
+        self.with_data(&target, Some(path), |root| single_compound(path, root)).map(Some)
     }
 
     pub(super) fn cmd_function(&mut self, frame: &Arc<chain::Frame>, a: &Args, src: &Source, shared: Option<&Arc<Source>>, alone: bool, returning: bool) -> CResult<()> {
@@ -968,9 +973,7 @@ impl Sim {
         if !a.has("append") {
             self.cmd.fns.events.retain(|e| e.id != key);
         }
-        self.cmd.fns.seq += 1;
-        let seq = self.cmd.fns.seq;
-        self.cmd.fns.events.push(Event { trigger, id: key, tag, name: name.clone(), seq });
+        self.cmd.fns.schedule(trigger, key, tag, name.clone());
         self.cmd.fns.events_dirty = true;
         let msg = if tag { "commands.schedule.created.tag" } else { "commands.schedule.created.function" };
         ok!(self, src, Text::tr(msg, vec![t(&name), t(time), t(trigger)]), true);
@@ -1274,6 +1277,22 @@ mod tests {
         assert_eq!(score(&mut s, "#ran"), Some(2));
     }
 
+    /// `execute store` keeps what its path made on the way also where the value found no place;
+    /// `/data modify` does not (both as vanilla).
+    #[test]
+    fn a_store_keeps_the_way_to_nowhere() {
+        let mut s = with_functions("store-nowhere", &[]);
+        let mut said = |c: &str| s.console_command(c, false).concat();
+        said("summon marker 0 1 0 {Tags:[m],data:{k:1}}");
+        for (to, name) in [("storage t:new", "Storage t:new"), ("entity @e[tag=m,limit=1]", "Marker")] {
+            let at = if name == "Marker" { "data." } else { "" };
+            said(&format!("data modify {to} {at}x.y[2] set value 1"));
+            assert!(!said(&format!("data get {to}")).contains("x: "), "{name}");
+            said(&format!("execute store result {to} {at}a.b[2] int 1 run seed"));
+            assert!(said(&format!("data get {to}")).contains("a: {b: []}"), "{name}");
+        }
+    }
+
     /// `return run` ends the function before its command runs: also when that fails. A
     /// function that returned nothing leaves nothing to `execute store`, one whose command
     /// failed 0; if there was no such command (a macro without its arguments), nothing again.
@@ -1299,6 +1318,82 @@ mod tests {
         s.console_command("scoreboard players set #ran s 10", false);
         s.console_command("execute store result score #r s run function t:first", false);
         assert_eq!((score(&mut s, "#r"), score(&mut s, "#ran"), score(&mut s, "#after")), (Some(11), Some(11), None));
+    }
+
+    /// Lines that begin the same way work that out once (`share`). Random functions do all that
+    /// they do where each line stands for itself, and end at the same command of the chain.
+    #[test]
+    fn shared_beginnings_change_nothing() {
+        const PARTS: &[&str] = &[
+            "as @e[tag=many,sort=nearest]", "as @e[tag=odd,sort=nearest]", "at @s", "if score #a s matches 1..2", "if score #a s matches 3", "unless score @s s matches 1..",
+            "if score #a s < #b s", "if data storage t:t x", "if data storage t:t {x:1}", "unless entity @e[tag=odd]", "if entity @s[scores={s=1..}]", "positioned ~1 ~ ~",
+            "if block ~ -61 ~ stone", "in the_nether", "store result score #b s", "store success storage t:t x int 1", "if function t:one", "if predicate {type:random_chance,chance:1}",
+            "as @s[tag=many]", "if entity @s[nbt={Tags:[odd]}]", "rotated 10 20", "align xz", "as @e[tag=many,sort=nearest,limit=1]", "if score #none s matches 1",
+        ];
+        const ENDS: &[&str] = &[
+            "scoreboard players add #a s 1", "scoreboard players remove #a s 2", "scoreboard players add @s s 1", "scoreboard players set #a s 1", "tag @s add odd", "tag @s remove odd",
+            "data modify storage t:t x set value 1", "data remove storage t:t x", "setblock ~ -61 ~ stone", "setblock ~ -61 ~ dirt", "tp @s ~1 ~ ~", "function t:inner", "return 3",
+            "return run scoreboard players get #a s", "return fail", "particle flame ~ ~ ~", "scoreboard players get #a s", "function t:last", "tag @s add many", "kill @s",
+        ];
+        let mut r = fastrand::Rng::with_seed(std::env::var("SHARE").ok().and_then(|s| s.parse().ok()).unwrap_or(7));
+        let mut made = |lines: usize| {
+            let (mut text, mut parts) = (String::new(), Vec::<&str>::new());
+            for i in 0..lines {
+                if r.u8(..8) == 0 {
+                    text.push_str("scoreboard players add #a s 1\n");
+                }
+                // Most of what the line before began with, and something of its own.
+                parts.truncate(if r.u8(..4) == 0 { r.usize(..=parts.len()) } else { parts.len().saturating_sub(r.usize(..3)) });
+                for _ in 0..r.usize(..3) {
+                    parts.push(PARTS[r.usize(..PARTS.len())]);
+                }
+                let end = if r.u8(..3) == 0 { ENDS[r.usize(..ENDS.len())].to_string() } else { format!("data modify storage t:t l append value {i}") };
+                // (`store` wants a command, a condition may be the end.)
+                match parts.last() {
+                    None => text.push_str(if end.starts_with("return") { "function t:one" } else { &end }),
+                    Some(p) if (p.starts_with("if") || p.starts_with("unless")) && !p.contains("function") && r.u8(..9) == 0 => text.push_str(&format!("execute {}", parts.join(" "))),
+                    Some(_) => text.push_str(&format!("execute {} run {end}", parts.join(" "))),
+                }
+                text.push('\n');
+            }
+            text
+        };
+        let (mut shared, mut passed) = (0, 0);
+        for round in 0..150 {
+            let texts = [("t:outer", made(24)), ("t:inner", made(10)), ("t:last", made(6)), ("t:one", "return 1\n".to_string())];
+            let list: Vec<(&str, &str)> = texts.iter().map(|(a, b)| (*a, b.as_str())).collect();
+            let limit = [5000, 300, 60, 17][round % 4];
+            let mut ran = |alone: bool| {
+                let mut s = with_functions(&format!("shared-{round}-{alone}"), &list);
+                for f in s.cmd.fns.fns.values_mut() {
+                    let body = Arc::get_mut(f).and_then(|f| Arc::get_mut(f.plain.as_mut()?)).expect("nobody runs it");
+                    shared += body.shares.iter().filter(|s| s.same > 0).count();
+                    if alone {
+                        body.shares = Box::default();
+                    }
+                }
+                for c in ["scoreboard players set #a s 1", "scoreboard players set #b s 3", "data modify storage t:t l set value []"] {
+                    s.console_command(c, false);
+                }
+                for x in 0..3 {
+                    s.console_command(&format!("summon marker {x} 1 0 {{Tags:[many],UUID:[I;1,2,3,{x}]}}"), false);
+                }
+                s.console_command(&format!("gamerule max_command_sequence_length {limit}"), false);
+                s.console_command("gamerule max_command_forks 40", false);
+                let mut said = s.console_command("execute positioned 0 1 0 run function t:outer", false).concat();
+                let left = s.cmd.chain.left();
+                s.console_command("gamerule max_command_sequence_length 65536", false);
+                for c in ["data get storage t:t", "scoreboard players get #a s", "scoreboard players get #b s", "execute as @e[type=marker,sort=nearest] run data get entity @s", "scoreboard players list"] {
+                    said.push_str(&s.console_command(c, false).concat());
+                    said.push('\n');
+                }
+                passed += said.matches("Tags").count();
+                (left, said)
+            };
+            let (a, b) = (ran(false), ran(true));
+            assert_eq!(a, b, "round {round}, limit {limit}:\n{}", list.iter().map(|(n, t)| format!("--- {n}\n{t}")).collect::<String>());
+        }
+        assert!(shared > 5000 && passed > 300, "{shared} {passed}");
     }
 
     /// What a function calls is done before its next line, for each of several entities and
@@ -1404,6 +1499,20 @@ mod tests {
         assert_eq!(there(&s), "cactus");
         s.run(1);
         assert_eq!(there(&s), "air");
+    }
+
+    /// `append` twice for the same time is one call, as in vanilla's table of them.
+    #[test]
+    fn scheduled_twice_for_one_time_runs_once() {
+        let mut s = with_functions("scheduled-twice", &[("t:a", "scoreboard players add ran s 1\n"), ("t:b", "scoreboard players add ran s 100\n")]);
+        for c in ["schedule function t:a 2t append", "schedule function t:a 2t append", "schedule function t:b 2t append", "schedule function t:a 3t append"] {
+            s.console_command(c, false);
+        }
+        assert_eq!(s.cmd.fns.events.len(), 3);
+        s.run(2);
+        assert_eq!(score(&mut s, "ran"), Some(101));
+        s.run(1);
+        assert_eq!(score(&mut s, "ran"), Some(102));
     }
 
     /// `#minecraft:tick` runs before the clocks go on, and not at all while the game is frozen.

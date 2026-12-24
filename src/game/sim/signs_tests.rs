@@ -459,3 +459,22 @@ fn bedrock_chunks_carry_sign_text() {
     assert!(has(b"FrontText"), "the sign's block actor is in the chunk");
     assert!(has(b"Chunked\ntext"), "with its text");
 }
+
+/// Data packs read a player's name out of a sign: with an operator's rights it fills in its
+/// lines when it reads its data, as vanilla's does.
+#[test]
+fn a_sign_with_rights_fills_in_its_lines() {
+    let (mut s, id, _rx) = sign_and_player("sign_resolves");
+    let name = s.players[&id].snap.name.to_string();
+    let text = r#"front_text:{messages:[{selector:"@p"},{score:{name:"@p",objective:"n"}},"plain",{selector:"@e[type=pig]"}]}"#;
+    for c in ["scoreboard objectives add n dummy", &format!("scoreboard players set {name} n 7"), &format!("setblock 5 -60 5 oak_sign{{{text},allow_op_features:1b}}"), &format!("setblock 6 -60 5 oak_sign{{{text}}}")] {
+        s.console_command(c, false);
+    }
+    assert_eq!(lines(&s, [5, -60, 5], true), four(&name, "7", "plain", ""));
+    assert!(s.console_command("data get block 5 -60 5 front_text.messages[0].insertion", false).concat().contains(&format!("\"{name}\"")));
+    // Without them they stay as they were written, until it gets them.
+    let written = SignText::read(&be(&s, [6, -60, 5]), true).messages[0].clone();
+    assert_eq!(written.as_compound().and_then(|c| c.str("selector")), Some("@p"));
+    s.console_command("data merge block 6 -60 5 {allow_op_features:1b}", false);
+    assert_eq!(lines(&s, [6, -60, 5], true), four(&name, "7", "plain", ""));
+}

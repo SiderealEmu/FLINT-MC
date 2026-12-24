@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::command::args::{NbtPath, PathNode};
-use crate::nbt::{Compound, Tag};
+use crate::nbt::{Compound, Tag, Want};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -19,7 +19,7 @@ pub(in crate::game::sim) enum DataTarget {
 
 /// Vanilla's partial NBT match (`NbtUtils.compareNbt(pattern, tag, true)`).
 fn matches(pattern: &Compound, tag: &Tag) -> bool {
-    select::nbt_matches(&Tag::Compound(pattern.clone()), tag)
+    matches!(tag, Tag::Compound(c) if c.holds(pattern))
 }
 
 fn matches_ref(pattern: &Compound, tag: Option<&Tag>) -> bool {
@@ -854,8 +854,8 @@ impl Storage {
 
     /// Change a storage where it is: `f` says how many tags it changed. A storage that was there
     /// is changed as a path is followed, also when that comes to nothing in the end; a new one
-    /// is only kept when something was. (Vanilla works on the compound in the map, too.)
-    fn change(&mut self, id: &str, f: impl FnOnce(&mut Tag) -> CResult<i32>) -> CResult<i32> {
+    /// is only kept when something was, or `always`. (Vanilla works on the compound in the map, too.)
+    fn change(&mut self, id: &str, always: bool, f: impl FnOnce(&mut Tag) -> CResult<i32>) -> CResult<i32> {
         let (ns, path) = split_id(id);
         if let Some(root) = self.spaces.get_mut(ns).and_then(|m| m.get_mut(path)) {
             let n = f(root);
@@ -868,7 +868,7 @@ impl Storage {
         }
         let mut root = Tag::Compound(Compound::new());
         let n = f(&mut root)?;
-        if n > 0 && root.as_compound().is_some_and(|c| !c.0.is_empty()) {
+        if (n > 0 || always) && root.as_compound().is_some_and(|c| !c.0.is_empty()) {
             self.spaces.entry(ns.to_string()).or_default().insert(path.to_string(), root);
             self.stained(ns);
         }
@@ -913,6 +913,116 @@ fn split_id(id: &str) -> (&str, &str) {
 
 // ---------------------------------------------------------------- targets and /data
 
+/// A block entity's data with the fields vanilla always writes, at their defaults where Flint has not
+/// stored them.
+fn with_defaults(mut c: Compound, state: u16) -> Compound {
+    // Containers whose `saveAdditional` always writes the list (`saveAllItems` with
+    // `alwaysPutTag`), unless a loot table is still waiting.
+    const ALWAYS_ITEMS: [&str; 14] = ["chest", "trapped_chest", "barrel", "dispenser", "dropper", "hopper", "furnace", "blast_furnace", "smoker", "brewing_stand", "crafter", "chiseled_bookshelf", "campfire", "shelf"];
+    let id = c.str("id").map(|i| i.strip_prefix("minecraft:").unwrap_or(i).to_string()).unwrap_or_default();
+    if c.get("Items").is_none() && c.get("LootTable").is_none() && ALWAYS_ITEMS.contains(&id.as_str()) {
+        c.insert("Items", Tag::List(0, Vec::new()));
+    }
+    let empty = || Tag::List(0, Vec::new());
+    // A `VibrationSystem.Data` that has heard nothing.
+    let quiet = || {
+        let (mut listener, mut selector) = (Compound::new(), Compound::new());
+        selector.insert("tick", Tag::Long(-1));
+        listener.insert("event_delay", Tag::Int(0));
+        listener.insert("selector", Tag::Compound(selector));
+        Tag::Compound(listener)
+    };
+    fn compound(of: &[(&str, Tag)]) -> Tag {
+        let mut c = Compound::new();
+        for (k, v) in of {
+            c.insert(*k, v.clone());
+        }
+        Tag::Compound(c)
+    }
+    let vault = || compound(&[("key_item", compound(&[("id", Tag::String("minecraft:trial_key".into())), ("count", Tag::Int(1))]))]);
+    let unloaded = || {
+        compound(&[
+            ("size", Tag::IntArray(vec![0; 3])),
+            ("rotation", Tag::String("none".into())),
+            ("ignore_entities", Tag::Byte(0)),
+            ("status", Tag::String("cleared".into())),
+        ])
+    };
+    let defaults: &[(&str, fn() -> Tag)] = match id.as_str() {
+        "end_gateway" => &[("Age", || Tag::Long(0))],
+        "vault" => &[("config", vault), ("shared_data", || Tag::Compound(Compound::new())), ("server_data", || Tag::Compound(Compound::new()))],
+        "test_block" => &[("powered", || Tag::Byte(0)), ("message", || Tag::String(String::new()))],
+        "test_instance_block" => &[("data", unloaded)],
+        "shelf" => &[("align_items_to_bottom", || Tag::Byte(0))],
+        "sign" | "hanging_sign" => &[("front_text", crate::game::container::blank_side), ("back_text", crate::game::container::blank_side), ("is_waxed", || Tag::Byte(0))],
+        "beacon" => &[("Levels", || Tag::Int(0))],
+        "beehive" => &[("bees", empty)],
+        "potent_sulfur" => &[("countdown", || Tag::Int(-1))],
+        "sculk_catalyst" => &[("cursors", empty)],
+        "sculk_sensor" | "calibrated_sculk_sensor" => &[("last_vibration_frequency", || Tag::Int(0)), ("listener", quiet)],
+        "sculk_shrieker" => &[("warning_level", || Tag::Int(0)), ("listener", quiet)],
+        "hopper" => &[("TransferCooldown", || Tag::Int(-1))],
+        "furnace" | "blast_furnace" | "smoker" => &[
+            ("cooking_time_spent", || Tag::Int(0)),
+            ("cooking_total_time", || Tag::Int(0)),
+            ("lit_time_remaining", || Tag::Int(0)),
+            ("lit_total_time", || Tag::Int(0)),
+            ("speed_multiplier", || Tag::Float(1.0)),
+            ("RecipesUsed", || Tag::Compound(Compound::new())),
+        ],
+        "brewing_stand" => &[
+            ("BrewTime", || Tag::Int(0)),
+            ("total_brew_time", || Tag::Int(0)),
+            ("Fuel", || Tag::Int(0)),
+            ("total_fuel", || Tag::Int(0)),
+            ("speed_multiplier", || Tag::Float(1.0)),
+        ],
+        "crafter" => &[("crafting_ticks_remaining", || Tag::Int(0)), ("triggered", || Tag::Int(0)), ("disabled_slots", || Tag::IntArray(Vec::new()))],
+        "chiseled_bookshelf" => &[("last_interacted_slot", || Tag::Int(-1))],
+        // Flint stores a comparator's output once it first changes.
+        "comparator" => &[("OutputSignal", || Tag::Int(0))],
+        "campfire" => &[("CookingTimes", || Tag::IntArray(vec![0; 4])), ("CookingTotalTimes", || Tag::IntArray(vec![0; 4]))],
+        _ => &[],
+    };
+    for (k, v) in defaults {
+        if c.get(k).is_none() {
+            c.insert(*k, v());
+        }
+    }
+    if id == "mob_spawner" {
+        for (k, v) in crate::game::spawner::MobSpawner::load(Some(&c)).save().0 {
+            if c.get(&k).is_none() {
+                c.insert(k, v);
+            }
+        }
+    }
+    if id == "test_block" && c.get("mode").is_none() {
+        c.insert("mode", Tag::String(registry().prop(state, "mode").unwrap_or("start").into()));
+    }
+    if id == "command_block" {
+        super::cmdblock::data_defaults(&mut c);
+    }
+    if matches!(id.as_str(), "structure_block" | "jigsaw") {
+        super::structblock::data_defaults(&mut c, state);
+    }
+    c
+}
+
+fn in_java_order(mut c: Compound) -> Compound {
+    // Vanilla's insertion order (it decides the order of keys sharing a hash bucket):
+    // the block entity's own fields, its components, then id and position. Furnaces write their
+    // timers before the items.
+    if c.get("components").is_none() {
+        c.insert("components", Tag::Compound(Compound::new()));
+    }
+    const LAST: [&str; 6] = ["Items", "components", "id", "x", "y", "z"];
+    c.0.sort_by_key(|(k, _)| LAST.iter().position(|l| l == k).map_or(0, |i| i + 1));
+    let mut t = Tag::Compound(c);
+    crate::nbt::java_map_order(&mut t);
+    let Tag::Compound(c) = t else { unreachable!() };
+    c
+}
+
 impl Sim {
     /// The block, entity or storage a `/data` argument names. `kind` is the literal before
     /// it ("block", "entity" or "storage") and `name` the argument's name.
@@ -920,7 +1030,8 @@ impl Sim {
         match kind {
             "block" => {
                 let pos = self.arg_loaded_pos(a, name, src)?;
-                if self.block_entity_data(pos).is_none() {
+                self.store_live_block(pos);
+                if !self.world.has_block_entity(pos[0], pos[1], pos[2]) {
                     return Err(CmdError::key("commands.data.block.invalid"));
                 }
                 Ok(DataTarget::Block(pos))
@@ -934,6 +1045,35 @@ impl Sim {
     /// A block entity's data as vanilla's `saveWithFullMetadata` gives it: with its
     /// (possibly empty) components, keys in Java `HashMap` order.
     pub(in crate::game::sim) fn block_entity_data(&mut self, pos: [i32; 3]) -> Option<Compound> {
+        self.store_live_block(pos);
+        self.block_entity_view(pos)
+    }
+
+    /// The same with only one of its fields in it.
+    fn block_entity_field(&mut self, pos: [i32; 3], field: &str) -> Option<Compound> {
+        self.store_live_block(pos);
+        let mut c = self.block_entity_filled(pos)?;
+        let v = c.remove(field).or_else(|| (field == "components").then(|| Tag::Compound(Compound::new())));
+        let mut one = Tag::Compound(Compound(v.into_iter().map(|v| (field.to_string(), v)).collect()));
+        crate::nbt::java_map_order(&mut one);
+        let Tag::Compound(one) = one else { unreachable!() };
+        #[cfg(test)]
+        assert_eq!(format!("{:?}", one.get(field)), format!("{:?}", self.block_entity_view(pos).unwrap().get(field)), "{field} asked for alone");
+        Some(one)
+    }
+
+    /// Whether a block entity has all of this data.
+    pub(super) fn block_entity_has(&mut self, pos: [i32; 3], wanted: &Compound) -> bool {
+        self.store_live_block(pos);
+        let Some(mut c) = self.block_entity_filled(pos) else { return false };
+        if c.get("components").is_none() {
+            c.insert("components", Tag::Compound(Compound::new()));
+        }
+        c.holds(wanted)
+    }
+
+    /// Writes back what a block at work keeps beside its data.
+    fn store_live_block(&mut self, pos: [i32; 3]) {
         if self.containers.contains_key(&pos) {
             self.store_container(pos, false);
         }
@@ -941,12 +1081,15 @@ impl Sim {
         self.flush_spawner(pos);
         // And a sculk block what it last heard.
         self.store_listener(pos);
-        self.block_entity_view(pos)
     }
 
     /// The same without writing anything back first: what a reader that may not change
     /// the world sees (an `nbt` text component). A running spawner shows what was last stored.
     pub(in crate::game::sim) fn block_entity_view(&self, pos: [i32; 3]) -> Option<Compound> {
+        self.block_entity_filled(pos).map(in_java_order)
+    }
+
+    fn block_entity_filled(&self, pos: [i32; 3]) -> Option<Compound> {
         let mut c = self.world.block_entity(pos[0], pos[1], pos[2])?;
         // (And so would a container.)
         if let Some(live) = self.containers.get(&pos).filter(|l| l.unsaved() && c.str("id").is_some_and(|id| crate::command::reader::short_id(id) == l.ty)) {
@@ -956,137 +1099,35 @@ impl Sim {
                 v.map(|v| c.insert(k, v));
             }
         }
-        Some(self.block_entity_as_saved(c, self.bs(pos)))
+        Some(with_defaults(c, self.bs(pos)))
     }
 
     /// What a block entity keeps, as vanilla writes it.
-    pub(super) fn block_entity_as_saved(&self, mut c: Compound, state: u16) -> Compound {
-        // Containers whose `saveAdditional` always writes the list (`saveAllItems` with
-        // `alwaysPutTag`), unless a loot table is still waiting.
-        const ALWAYS_ITEMS: [&str; 14] = ["chest", "trapped_chest", "barrel", "dispenser", "dropper", "hopper", "furnace", "blast_furnace", "smoker", "brewing_stand", "crafter", "chiseled_bookshelf", "campfire", "shelf"];
-        let id = c.str("id").map(|i| i.strip_prefix("minecraft:").unwrap_or(i).to_string()).unwrap_or_default();
-        if c.get("Items").is_none() && c.get("LootTable").is_none() && ALWAYS_ITEMS.contains(&id.as_str()) {
-            c.insert("Items", Tag::List(0, Vec::new()));
-        }
-        // Fields vanilla always writes, at their defaults when Flint has not stored them.
-        let empty = || Tag::List(0, Vec::new());
-        // A `VibrationSystem.Data` that has heard nothing.
-        let quiet = || {
-            let (mut listener, mut selector) = (Compound::new(), Compound::new());
-            selector.insert("tick", Tag::Long(-1));
-            listener.insert("event_delay", Tag::Int(0));
-            listener.insert("selector", Tag::Compound(selector));
-            Tag::Compound(listener)
-        };
-        fn compound(of: &[(&str, Tag)]) -> Tag {
-            let mut c = Compound::new();
-            for (k, v) in of {
-                c.insert(*k, v.clone());
-            }
-            Tag::Compound(c)
-        }
-        let vault = || compound(&[("key_item", compound(&[("id", Tag::String("minecraft:trial_key".into())), ("count", Tag::Int(1))]))]);
-        let unloaded = || {
-            compound(&[
-                ("size", Tag::IntArray(vec![0; 3])),
-                ("rotation", Tag::String("none".into())),
-                ("ignore_entities", Tag::Byte(0)),
-                ("status", Tag::String("cleared".into())),
-            ])
-        };
-        let defaults: &[(&str, fn() -> Tag)] = match id.as_str() {
-            "end_gateway" => &[("Age", || Tag::Long(0))],
-            "vault" => &[("config", vault), ("shared_data", || Tag::Compound(Compound::new())), ("server_data", || Tag::Compound(Compound::new()))],
-            "test_block" => &[("powered", || Tag::Byte(0)), ("message", || Tag::String(String::new()))],
-            "test_instance_block" => &[("data", unloaded)],
-            "shelf" => &[("align_items_to_bottom", || Tag::Byte(0))],
-            "sign" | "hanging_sign" => &[("front_text", crate::game::container::blank_side), ("back_text", crate::game::container::blank_side), ("is_waxed", || Tag::Byte(0))],
-            "beacon" => &[("Levels", || Tag::Int(0))],
-            "beehive" => &[("bees", empty)],
-            "potent_sulfur" => &[("countdown", || Tag::Int(-1))],
-            "sculk_catalyst" => &[("cursors", empty)],
-            "sculk_sensor" | "calibrated_sculk_sensor" => &[("last_vibration_frequency", || Tag::Int(0)), ("listener", quiet)],
-            "sculk_shrieker" => &[("warning_level", || Tag::Int(0)), ("listener", quiet)],
-            "hopper" => &[("TransferCooldown", || Tag::Int(-1))],
-            "furnace" | "blast_furnace" | "smoker" => &[
-                ("cooking_time_spent", || Tag::Int(0)),
-                ("cooking_total_time", || Tag::Int(0)),
-                ("lit_time_remaining", || Tag::Int(0)),
-                ("lit_total_time", || Tag::Int(0)),
-                ("speed_multiplier", || Tag::Float(1.0)),
-                ("RecipesUsed", || Tag::Compound(Compound::new())),
-            ],
-            "brewing_stand" => &[
-                ("BrewTime", || Tag::Int(0)),
-                ("total_brew_time", || Tag::Int(0)),
-                ("Fuel", || Tag::Int(0)),
-                ("total_fuel", || Tag::Int(0)),
-                ("speed_multiplier", || Tag::Float(1.0)),
-            ],
-            "crafter" => &[("crafting_ticks_remaining", || Tag::Int(0)), ("triggered", || Tag::Int(0)), ("disabled_slots", || Tag::IntArray(Vec::new()))],
-            "chiseled_bookshelf" => &[("last_interacted_slot", || Tag::Int(-1))],
-            // Flint stores a comparator's output once it first changes.
-            "comparator" => &[("OutputSignal", || Tag::Int(0))],
-            "campfire" => &[("CookingTimes", || Tag::IntArray(vec![0; 4])), ("CookingTotalTimes", || Tag::IntArray(vec![0; 4]))],
-            _ => &[],
-        };
-        for (k, v) in defaults {
-            if c.get(k).is_none() {
-                c.insert(*k, v());
-            }
-        }
-        if id == "mob_spawner" {
-            for (k, v) in crate::game::spawner::MobSpawner::load(Some(&c)).save().0 {
-                if c.get(&k).is_none() {
-                    c.insert(k, v);
-                }
-            }
-        }
-        if id == "test_block" && c.get("mode").is_none() {
-            c.insert("mode", Tag::String(registry().prop(state, "mode").unwrap_or("start").into()));
-        }
-        if id == "command_block" {
-            super::cmdblock::data_defaults(&mut c);
-        }
-        if matches!(id.as_str(), "structure_block" | "jigsaw") {
-            super::structblock::data_defaults(&mut c, state);
-        }
-        // Vanilla's insertion order (it decides the order of keys sharing a hash bucket):
-        // the block entity's own fields, its components, then id and position.
-        let mut ordered = Compound::new();
-        for (k, v) in &c.0 {
-            if !matches!(k.as_str(), "Items" | "components" | "id" | "x" | "y" | "z") {
-                ordered.insert(k.clone(), v.clone());
-            }
-        }
-        // Furnaces write their timers before the items.
-        if let Some(items) = c.get("Items") {
-            ordered.insert("Items", items.clone());
-        }
-        ordered.insert("components", c.get("components").cloned().unwrap_or_else(|| Tag::Compound(Compound::new())));
-        for k in ["id", "x", "y", "z"] {
-            if let Some(v) = c.get(k) {
-                ordered.insert(k, v.clone());
-            }
-        }
-        let mut t = Tag::Compound(ordered);
-        crate::nbt::java_map_order(&mut t);
-        let Tag::Compound(c) = t else { unreachable!() };
-        c
+    pub(super) fn block_entity_as_saved(&self, c: Compound, state: u16) -> Compound {
+        in_java_order(with_defaults(c, state))
     }
 
     pub(in crate::game::sim) fn data_get_root(&mut self, target: &DataTarget) -> CResult<Compound> {
         match target {
             DataTarget::Block(pos) => self.block_entity_data(*pos).ok_or_else(|| CmdError::key("commands.data.block.invalid")),
-            DataTarget::Entity(id) => self.in_ent_level(*id, |s| s.ent_compare_nbt(*id)).ok_or_else(|| CmdError::key("argument.entity.notfound.entity")),
+            DataTarget::Entity(id) => self.in_ent_level(*id, |s| s.ent_compare_nbt(*id, Want::ALL)).ok_or_else(|| CmdError::key("argument.entity.notfound.entity")),
             DataTarget::Storage(id) => Ok(self.cmd.storage.get(id).as_compound().cloned().unwrap_or_default()),
         }
     }
 
-    /// Looks at a target's data: that of a storage is not copied for it.
-    pub(in crate::game::sim) fn with_data<R>(&mut self, target: &DataTarget, f: impl FnOnce(&Tag) -> CResult<R>) -> CResult<R> {
+    /// Looks at a target's data, or only at what is on a path: that of a storage is not copied for
+    /// it, and of a block or an entity only the path's field is worked out.
+    pub(in crate::game::sim) fn with_data<R>(&mut self, target: &DataTarget, path: Option<&NbtPath>, f: impl FnOnce(&Tag) -> CResult<R>) -> CResult<R> {
         match target {
             DataTarget::Storage(id) => f(self.cmd.storage.get(id)),
+            DataTarget::Block(pos) if let Some(field) = path.and_then(NbtPath::field) => {
+                let some = self.block_entity_field(*pos, field);
+                f(&Tag::Compound(some.ok_or_else(|| CmdError::key("commands.data.block.invalid"))?))
+            }
+            DataTarget::Entity(id) if let Some(field) = path.and_then(NbtPath::field) => {
+                let some = self.in_ent_level(*id, |s| s.ent_compare_nbt(*id, Want::only(&[field])));
+                f(&Tag::Compound(some.ok_or_else(|| CmdError::key("argument.entity.notfound.entity"))?))
+            }
             _ => f(&Tag::Compound(self.data_get_root(target)?)),
         }
     }
@@ -1095,7 +1136,7 @@ impl Sim {
     /// only told when it was any.
     fn change_data(&mut self, target: &DataTarget, f: impl FnOnce(&mut Tag) -> CResult<i32>) -> CResult<i32> {
         if let DataTarget::Storage(id) = target {
-            return self.cmd.storage.change(id, f);
+            return self.cmd.storage.change(id, false, f);
         }
         let mut root = Tag::Compound(self.data_get_root(target)?);
         let n = f(&mut root)?;
@@ -1122,8 +1163,10 @@ impl Sim {
                 let was_auto = self.command_block_auto(*pos, state);
                 crate::game::be_data::keep_unread(ty, || self.world.block_entity(x, y, z), &mut c);
                 crate::game::container::settle_items(ty, &mut c);
-                if ty == "lectern" {
-                    self.lectern_loaded(*pos, &mut c);
+                match ty {
+                    "lectern" => self.lectern_loaded(*pos, &mut c),
+                    "sign" | "hanging_sign" => self.sign_loaded(*pos, &mut c),
+                    _ => {}
                 }
                 // A sculk block reads its data anew.
                 self.forget_listener(*pos);
@@ -1175,7 +1218,7 @@ impl Sim {
                 });
                 Ok(())
             }
-            DataTarget::Storage(id) => self.cmd.storage.change(id, |root| {
+            DataTarget::Storage(id) => self.cmd.storage.change(id, false, |root| {
                 *root = Tag::Compound(c);
                 Ok(1)
             }).map(drop),
@@ -1192,9 +1235,19 @@ impl Sim {
         }
     }
 
-    /// Set a path in a target (`execute store`): the number of tags changed.
-    pub(in crate::game::sim) fn data_set_path(&mut self, target: &DataTarget, path: &NbtPath, value: Tag) -> CResult<i32> {
-        self.change_data(target, |root| path_set(path, root, value))
+    /// Set a path in a target (`execute store`, vanilla `storeData`). What following the path
+    /// made on the way is kept also when there was no place for the value in the end (`a[2]` of
+    /// an empty list).
+    pub(in crate::game::sim) fn data_set_path(&mut self, target: &DataTarget, path: &NbtPath, value: Tag) -> CResult<()> {
+        if let DataTarget::Storage(id) = target {
+            return self.cmd.storage.change(id, true, |root| path_set(path, root, value)).map(|_| ());
+        }
+        let mut root = Tag::Compound(self.data_get_root(target)?);
+        let same = path_set(path, &mut root, value)? == 0 && !path_get(path, &root).is_empty();
+        match root {
+            Tag::Compound(c) if !same => self.data_put_root(target, c),
+            _ => Ok(()),
+        }
     }
 
     fn data_modified(&mut self, target: &DataTarget) -> Text {
@@ -1237,14 +1290,14 @@ impl Sim {
             "get" => {
                 let loud = !src.silent;
                 let Some(Arg::Path(path)) = a.get("path") else {
-                    let all = self.with_data(&target, |root| Ok(loud.then(|| root.clone())))?;
+                    let all = self.with_data(&target, None, |root| Ok(loud.then(|| root.clone())))?;
                     if let Some(all) = all {
                         ok!(self, src, self.data_query(&target, &all), false);
                     }
                     return Ok(1);
                 };
                 let scale = a.has("scale").then(|| a.double("scale").unwrap_or(1.0));
-                let (result, found) = self.with_data(&target, |root| {
+                let (result, found) = self.with_data(&target, Some(path), |root| {
                     let found = path_get_checked(path, root)?;
                     let [tag] = &found[..] else { return Err(CmdError::key("commands.data.get.multiple")) };
                     if let Some(scale) = scale {
@@ -1308,10 +1361,11 @@ impl Sim {
             "from" | "string" => {
                 let skind = p.get(src_at + 1).copied().unwrap_or("storage");
                 let st = self.data_target(a, skind, "source", src)?;
-                let tags: Vec<Tag> = self.with_data(&st, |root| {
-                    Ok(match a.get("sourcePath") {
-                        Some(Arg::Path(sp)) => path_get_checked(sp, root)?.into_iter().map(Cow::into_owned).collect(),
-                        _ => vec![root.clone()],
+                let path = if let Some(Arg::Path(sp)) = a.get("sourcePath") { Some(sp) } else { None };
+                let tags: Vec<Tag> = self.with_data(&st, path, |root| {
+                    Ok(match path {
+                        Some(sp) => path_get_checked(sp, root)?.into_iter().map(Cow::into_owned).collect(),
+                        None => vec![root.clone()],
                     })
                 })?;
                 if how == "string" {

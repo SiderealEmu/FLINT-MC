@@ -93,6 +93,12 @@ fn parse(id: &str, v: &serde_json::Value) -> Result<Loaded, String> {
     Ok(Loaded { adv, parent, criteria })
 }
 
+/// A text as the game writes it once it has read it: `{"text":"a"}` is only `"a"`.
+fn display_text(v: &serde_json::Value) -> Text {
+    let as_file = packs::json_text(v);
+    crate::game::component_format::component("custom_name", &as_file.0).val.map_or(as_file, Text)
+}
+
 fn parse_display(d: &serde_json::Value) -> Result<Display, String> {
     let icon = match d.get("icon") {
         Some(serde_json::Value::String(s)) => {
@@ -109,8 +115,8 @@ fn parse_display(d: &serde_json::Value) -> Result<Display, String> {
     if icon.is_empty() {
         return Err("Unknown icon item".into());
     }
-    let title = packs::json_text(d.get("title").ok_or("No key title")?);
-    let description = packs::json_text(d.get("description").ok_or("No key description")?);
+    let title = display_text(d.get("title").ok_or("No key title")?);
+    let description = display_text(d.get("description").ok_or("No key description")?);
     let frame = match d.get("frame").and_then(|f| f.as_str()).unwrap_or("task") {
         "task" => Frame::Task,
         "challenge" => Frame::Challenge,
@@ -788,6 +794,16 @@ pub(super) fn load_tree_for_tests() -> (Tree, Triggers) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Clients get texts as the game writes them, not as the file has them.
+    #[test]
+    fn texts_are_written_shortly() {
+        let d = parse_display(&serde_json::json!({"icon": {"id": "stone"}, "title": {"text": "", "extra": [{"text": "a"}, {"text": "b", "color": "red"}]}, "description": {"text": "..."}})).unwrap();
+        assert_eq!(d.description.0, Tag::String("...".into()));
+        let Tag::List(_, extra) = d.title.0.as_compound().unwrap().get("extra").unwrap() else { panic!() };
+        assert_eq!(extra.len(), 2);
+    }
+
 
     #[test]
     fn dates_round_trip() {

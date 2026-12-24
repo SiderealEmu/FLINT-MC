@@ -337,6 +337,15 @@ impl Near {
         Near { thinks: true, ..Default::default() }
     }
 
+    /// Whether it holds this chunk.
+    pub fn has(&self, pos: ChunkPos) -> bool {
+        self.chunks.borrow()[Near::place(pos)].as_ref().is_some_and(|(p, _)| *p == pos)
+    }
+
+    fn place(pos: ChunkPos) -> usize {
+        ((pos.x & 7) << 3 | (pos.z & 7)) as usize
+    }
+
     /// Let go of all chunks.
     pub fn forget(&self) {
         if let Some(r) = &self.read {
@@ -2137,7 +2146,7 @@ impl World {
     fn read_chunk_near(&self, near: &Near, x: i32, y: i32, z: i32, find: impl FnOnce(ChunkPos) -> Option<Arc<LiveChunk>>) -> Option<u16> {
         let pos = ChunkPos::of_block(x, z);
         let mut chunks = near.chunks.borrow_mut();
-        let i = ((pos.x & 7) << 3 | (pos.z & 7)) as usize;
+        let i = Near::place(pos);
         let place = &mut chunks[i];
         let l = match place {
             Some((p, l)) if *p == pos => l,
@@ -2433,6 +2442,10 @@ impl World {
                 self.portals_known.lock().insert(p);
             }
         }
+    }
+
+    pub fn has_block_entity(&self, x: i32, y: i32, z: i32) -> bool {
+        self.dim.contains_y(y) && self.live(ChunkPos::of_block(x, z)).chunk.read().block_entities.contains_key(&chunk::be_key(x, y, z))
     }
 
     /// A block entity's saved data (vanilla form, with id and position), if any.

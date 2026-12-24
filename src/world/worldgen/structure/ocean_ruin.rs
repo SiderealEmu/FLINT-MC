@@ -27,7 +27,7 @@ fn archy(cold: bool) -> Arc<Processor> {
         let v = json!({"processor_type": "minecraft:capped", "limit": 5, "delegate": {"processor_type": "minecraft:rule", "rules": [{
             "input_predicate": {"predicate_type": "minecraft:block_match", "block": from},
             "location_predicate": {"predicate_type": "minecraft:always_true"},
-            "output_state": {"Name": to},
+            "output_state": to,
             "block_entity_modifier": {"type": "minecraft:append_loot", "loot_table": loot}
         }]}});
         Arc::new(Processor::parse(&v).expect("archaeology processor"))

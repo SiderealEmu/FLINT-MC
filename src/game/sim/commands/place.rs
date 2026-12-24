@@ -372,6 +372,9 @@ impl Sim {
                     c.remove(k);
                 }
                 self.containers.remove(&pos);
+                if matches!(ty, "sign" | "hanging_sign") {
+                    self.sign_loaded(pos, &mut c);
+                }
                 self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c.clone());
                 if ty == "command_block" {
                     self.command_block_loaded(pos, None);

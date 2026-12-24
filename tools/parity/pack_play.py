@@ -84,6 +84,8 @@ class Watcher(tf.Bot):
 
     def norm(self, name, d):
         said = super().norm(name, d)
+        if name == "respawn":  # (The client forgets them all; vanilla takes each away first.)
+            self.now.clear()
         if name not in ("add_entity", "set_entity_data", "remove_entities"):
             return said
         if name == "remove_entities":
@@ -94,6 +96,7 @@ class Watcher(tf.Bot):
             return []
         e = self.now.setdefault(rvi(d, 0)[0], {})
         if name == "add_entity":
+            e.clear()
             e["new"] = said
         for x in said if name == "set_entity_data" else ():
             m = re.match(r"(\S+) (\d+)(.*)", x, re.S)
@@ -136,7 +139,12 @@ class Side:
 
     def step(self, n):
         """So many ticks."""
-        now = lambda: int(re.sub(r"\D", "", self.r.cmd("time query gametime")) or 0)
+        def now():
+            said = self.r.cmd("time query gametime")
+            if len(said) > 60:
+                raise RuntimeError(f"asked for the time, was told {len(said)} characters: {said[:600]}")
+            return int(re.sub(r"\D", "", said) or 0)
+
         goal = now() + n
         self.r.cmd(f"tick step {n}")
         for _ in range(400):

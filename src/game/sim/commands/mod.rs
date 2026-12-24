@@ -66,6 +66,7 @@ mod ride;
 mod rules;
 pub(super) mod scoreboard;
 mod scores;
+mod share;
 pub(in crate::game::sim) use holder::{Holder, Holders};
 pub(in crate::game::sim) use scoreboard::{Objective, Team};
 pub(in crate::game::sim) use scores::{READ_ONLY, valid_criteria};

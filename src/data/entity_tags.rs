@@ -10,6 +10,8 @@ use std::sync::{Arc, OnceLock};
 #[derive(Default, Debug)]
 pub struct EntityTag {
     names: Vec<String>,
+    /// Their numbers (`mob::types`), smallest first.
+    types: Vec<u16>,
 }
 
 impl EntityTag {
@@ -18,6 +20,9 @@ impl EntityTag {
     }
     pub fn names(&self) -> &[String] {
         &self.names
+    }
+    pub fn types(&self) -> &[u16] {
+        &self.types
     }
 }
 
@@ -57,7 +62,9 @@ pub fn get(tag: &str) -> Arc<EntityTag> {
     expand(tag, &mut names, 0);
     names.sort_unstable();
     names.dedup();
-    let t = Arc::new(EntityTag { names });
+    let mut types: Vec<u16> = names.iter().filter_map(|n| crate::game::mob::types::by_name(n)).collect();
+    types.sort_unstable();
+    let t = Arc::new(EntityTag { names, types });
     let mut k = known.write();
     if k.0 != load {
         *k = (load, FxHashMap::default());

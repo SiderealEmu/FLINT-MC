@@ -8,6 +8,7 @@
 //! ticks every sign to forget an editor who walked away; here that check runs only when
 //! someone else touches the sign or the text arrives, so idle signs cost nothing.
 
+use super::commands::{Origin, Source};
 use super::interact::{Ib, Use};
 use super::textfilter::Writing;
 use super::update::P;
@@ -211,6 +212,40 @@ impl Sim {
     fn sign_entity(&self, pos: P) -> Option<(&'static str, Compound)> {
         let ty = crate::data::block_entities::of_block(registry().block_of(self.bs(pos)).name)?;
         matches!(ty, "sign" | "hanging_sign").then(|| (ty, self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default()))
+    }
+
+    /// A sign in the world reads its data (`SignBlockEntity.resolveLines`): where it has an
+    /// operator's rights, the selectors, scores and data in its lines are filled in there and
+    /// then. (Data packs get the names of players that way.)
+    pub(super) fn sign_loaded(&mut self, pos: P, be: &mut Compound) {
+        use crate::game::mob::decor::display::needs_resolving;
+        if !be.flag("allow_op_features") {
+            return;
+        }
+        let src = Source {
+            origin: Origin::Quiet,
+            level: 2,
+            entity: None,
+            pos: [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5],
+            rot: [0.0; 2],
+            eyes: false,
+            silent: true,
+            told: Default::default(),
+            dim: self.world.dim(),
+        };
+        for front in [true, false] {
+            let mut text = SignText::read(be, front);
+            let mut changed = false;
+            for line in text.messages.iter_mut().chain(text.filtered.iter_mut().flatten()).filter(|l| needs_resolving(l)) {
+                // (One that cannot be filled in stays as it was written.)
+                if let Ok(t) = self.resolve_text(&Text(line.clone()), &src, None, 0) {
+                    (*line, changed) = (t.0, true);
+                }
+            }
+            if changed {
+                be.insert(key(front), Tag::Compound(text.to_nbt()));
+            }
+        }
     }
 
     /// Save a sign and tell everyone who sees it (vanilla `markUpdated`: the block is sent

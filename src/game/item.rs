@@ -278,6 +278,20 @@ impl ItemStack {
         c
     }
 
+    /// Whether its saved form (`to_nbt`) has this in the field `name`, without making that form.
+    pub fn shows(&self, name: &str, wanted: &Tag) -> bool {
+        match (name, wanted) {
+            _ if self.is_empty() => false,
+            ("id", Tag::String(id)) => id.strip_prefix("minecraft:") == Some(self.info().name),
+            ("count", Tag::Int(n)) => *n == self.count as i32,
+            ("components", Tag::Compound(all)) => self.components.as_ref().is_some_and(|have| {
+                let saved = |k: &str| k != "minecraft:map_post_processing";
+                have.0.iter().any(|(k, _)| saved(k)) && all.0.iter().all(|(k, v)| saved(k) && have.get(k).is_some_and(|is| crate::nbt::has_all(v, is)))
+            }),
+            _ => false,
+        }
+    }
+
     /// The same as an `ItemStackTemplate`, for items inside of components: a count of one is
     /// left out.
     pub fn to_template(&self) -> Compound {

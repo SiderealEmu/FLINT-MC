@@ -1535,5 +1535,13 @@ mod tests {
             let id = p.strip_prefix("worldgen/processor_list/").unwrap();
             processor_list(&Value::String(format!("minecraft:{id}"))).unwrap_or_else(|e| panic!("{id}: {e}"));
         }
+        // A block as older versions wrote it is no block (a pack with one does not load).
+        let rule = |to: Value| {
+            let always = |k: &str| serde_json::json!({k: "minecraft:always_true"});
+            processor_list(&serde_json::json!({"processors": [{"processor_type": "minecraft:rule", "rules": [{"input_predicate": always("predicate_type"), "location_predicate": always("predicate_type"), "output_state": to}]}]})).err()
+        };
+        assert_eq!(rule(serde_json::json!("minecraft:oak_slab")), None);
+        assert_eq!(rule(serde_json::json!({"id": "minecraft:oak_slab", "properties": {"type": "top"}})), None);
+        assert!(rule(serde_json::json!({"Name": "minecraft:oak_slab"})).unwrap().starts_with("No key id"));
     }
 }
