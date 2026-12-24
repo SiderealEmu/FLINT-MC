@@ -2797,7 +2797,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             out.push(move_absolute(*id, shown, false));
         }
         MobUpdate::Power { .. } | MobUpdate::Exact { .. } => {}
-        MobUpdate::Motion { id, vel } => {
+        MobUpdate::Motion { id, vel } | MobUpdate::Unfelt { id, vel } => {
             let mut b = Vec::with_capacity(24);
             put_motion(&mut b, *id, *vel);
             out.push((SET_ACTOR_MOTION, b));

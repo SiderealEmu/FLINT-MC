@@ -250,6 +250,12 @@ pub enum MobUpdate {
         id: i32,
         steps: Vec<super::vehicle::minecart::CartStep>,
     },
+    /// As `Motion`, of a mob whose motion today's Java client does nothing with (`felt.rs`):
+    /// only for Bedrock clients and older Java ones.
+    Unfelt {
+        id: i32,
+        vel: [f64; 3],
+    },
 }
 
 impl MobUpdate {
@@ -274,7 +280,8 @@ impl MobUpdate {
             | MobUpdate::Passengers { id, .. }
             | MobUpdate::Flight { id, .. }
             | MobUpdate::Leash { id, .. }
-            | MobUpdate::CartSteps { id, .. } => *id,
+            | MobUpdate::CartSteps { id, .. }
+            | MobUpdate::Unfelt { id, .. } => *id,
         }
     }
 }
@@ -378,11 +385,13 @@ pub struct Tracker {
     pub steps: Steps,
     /// The last bits of where it is.
     pub owed: Owed,
+    /// Whether Java clients need its motion.
+    pub felt: super::felt::Felt,
 }
 
 crate::clone_fields!(Tracker {
     base, yaw, pitch, head, vel, ticks, teleport_delay, was_on_ground, was_riding, precise, passengers, force, sync_velocity, started, early,
-    equipment, worn, leash, steered, last, bounced, steps, owed,
+    equipment, worn, leash, steered, last, bounced, steps, owed, felt,
 });
 
 impl Tracker {
@@ -413,6 +422,7 @@ impl Tracker {
             bounced: false,
             steps: Steps::default(),
             owed: Owed::default(),
+            felt: Default::default(),
         }
     }
 }
@@ -517,6 +527,7 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     // Nobody saw it before this pass: what it has now came along with its spawn.
     let first = m.tracker.ticks == 0;
     out.append(&mut m.tracker.early);
+    super::felt::tick(m, out);
     // `handleEquipmentChanges`: what a mob spawned with came along with it, so only a later
     // change is sent: the slots that hold something else.
     if std::mem::take(&mut m.tracker.equipment) || first {
@@ -600,7 +611,7 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
                 let dd = (v[0] - l[0]).powi(2) + (v[1] - l[1]).powi(2) + (v[2] - l[2]).powi(2);
                 if dd > 1.0e-7 || (dd > 0.0 && v[0] * v[0] + v[1] * v[1] + v[2] * v[2] == 0.0) {
                     m.tracker.vel = v;
-                    out.push(MobUpdate::Motion { id: m.id, vel: v });
+                    out.push(m.tracker.felt.motion(m.id, v));
                     if super::projectile::class(m.ty) == Some(super::projectile::Class::Hurting)
                         && let Some(p) = super::projectile::proj(m)
                     {
@@ -654,7 +665,7 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     m.tracker.ticks += 1;
     if m.tracker.sync_velocity {
         m.tracker.sync_velocity = false;
-        out.push(MobUpdate::Motion { id: m.id, vel: m.vel });
+        out.push(m.tracker.felt.motion(m.id, m.vel));
     }
     // `setLeashedTo` and `dropLeash` tell the viewers at once (after the data, where
     // Bedrock clients have the holder). A lead it was first shown with needs no second word.

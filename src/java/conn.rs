@@ -4436,8 +4436,13 @@ impl Play {
                         self.c.wr.end_shared(wire, &mut run);
                         self.c.send(pid, |b| b.extend_from_slice(&body));
                     }
-                    if passes {
-                        self.c.wr.shared(wire, i, &mut run);
+                    match u {
+                        crate::game::mob::track::MobUpdate::Unfelt { id, vel } if self.c.wr.older.is_some() => {
+                            self.c.wr.end_shared(wire, &mut run);
+                            self.c.send(cb::SET_ENTITY_MOTION, |b| super::mobs::motion(b, *id, *vel));
+                        }
+                        _ if passes => self.c.wr.shared(wire, i, &mut run),
+                        _ => {}
                     }
                 }
                 self.c.wr.end_shared(wire, &mut run);
