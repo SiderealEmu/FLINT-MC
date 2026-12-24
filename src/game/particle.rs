@@ -1,25 +1,28 @@
 //! Particle types (vanilla `ParticleTypes`) and their options, encoded for Java's
 //! `ParticleTypes.STREAM_CODEC`, plus the closest Bedrock particle for each.
 
+use crate::replay::pack::Known;
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::Put;
 
 /// A particle ready to send: the Java type id with its options, and the Bedrock name.
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Particle {
     pub ty: u16,
     /// Java wire form: type VarInt then the options.
     pub java: Vec<u8>,
-    pub bedrock: &'static str,
+    #[serde(deserialize_with = "crate::replay::pack::known")]
+    pub bedrock: Known,
     /// `alwaysShow`: shown even with a Java client's particles set to minimal.
     pub always: bool,
 }
 
-impl Particle {
-    /// Crumbs of air, which clients draw as nothing (`TerrainParticle.createTerrainParticle`).
-    pub fn shows_nothing(&self) -> bool {
-        matches!(name(self.ty), "block" | "dust_pillar" | "block_crumble") && self.java.last() == Some(&0) && self.java.len() == 1 + varint_len(&self.java)
-    }
+/// Whether what Java clients are told is crumbs of air, which they draw as nothing
+/// (`TerrainParticle.createTerrainParticle`).
+pub fn shows_nothing(java: &[u8]) -> bool {
+    let (kind, rest) = java.split_at(varint_len(java));
+    rest == [0] && crate::net::buf::Reader::new(kind).var().is_ok_and(|ty| matches!(name(ty as u16), "block" | "dust_pillar" | "block_crumble"))
 }
 
 pub fn by_name(name: &str) -> Option<u16> {

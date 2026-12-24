@@ -21,8 +21,8 @@ pub struct Cloud {
     /// The `potion_contents` component as the item carries it (None for `PotionContents.EMPTY`).
     pub potion: Option<Tag>,
     pub duration_scale: f32,
-    /// `custom_particle` as saved.
-    pub custom_particle: Option<Tag>,
+    /// `custom_particle` as saved, with what it is to clients.
+    pub custom_particle: Option<(Tag, Value)>,
     /// Entities already hit, with the tick count when they may be hit again.
     pub victims: Vec<(i32, i32)>,
     /// -1 is infinite.
@@ -99,25 +99,31 @@ pub fn set_potion(m: &mut Mob, contents: Option<Tag>, scale: f32) {
 /// `updateParticle`: the custom particle, else `entity_effect` in the potion's colour.
 fn update_particle(m: &mut Mob) {
     let Some(c) = cloud(m) else { return };
-    let p = c.custom_particle.as_ref().and_then(sendable_particle).unwrap_or_else(|| {
+    let p = c.custom_particle.as_ref().map(|p| p.1.clone()).unwrap_or_else(|| {
         let color = super::projectile::potion_color(c.potion.as_ref()).unwrap_or(EMPTY_COLOR);
         Value::Particle(Particle { ty: ENTITY_EFFECT, color: color | 0xff00_0000u32 as i32 })
     });
     m.data.set(meta::AREA_EFFECT_CLOUD_PARTICLE, p);
 }
 
-/// A saved particle (`{type: "minecraft:...", ...options}`) as entity data carries it.
-fn sendable_particle(t: &Tag) -> Option<Value> {
+/// A particle as data writes it (`{type: "...", ...options}`, `ParticleTypes.CODEC`): how it is saved, and how
+/// entity data carries it. None: there is no such particle, or its options are wrong.
+fn read_particle(t: &Tag) -> Option<(Tag, Value)> {
+    use crate::game::{effect, env_format, particle};
     let c = t.as_compound()?;
-    let ty = crate::game::particle::by_name(c.str("type")?)?;
-    let parsed = crate::game::particle::parse(ty, Some(c)).ok()?;
+    let id = crate::data::start_files::full(c.str("type")?);
+    let ty = particle::by_name(&id)?;
+    let mut options = env_format::particle_options(particle::name(ty), c).val?;
+    let java = particle::parse(ty, Some(&options)).ok()?.java;
     let mut head = Vec::new();
     crate::net::buf::Put::var(&mut head, ty as i32);
-    if (ty as i32 == ENTITY_EFFECT || crate::game::effect::particle_has_power(ty)) && parsed.java.len() == head.len() + 4 {
-        let b = &parsed.java[head.len()..];
-        return Some(Value::Particle(Particle { ty: ty as i32, color: i32::from_be_bytes([b[0], b[1], b[2], b[3]]) }));
-    }
-    Some(if parsed.java.len() == head.len() { Value::Particle(Particle { ty: ty as i32, color: 0 }) } else { Value::AnyParticle(std::sync::Arc::new(parsed)) })
+    let value = match java[head.len()..] {
+        [] => Value::Particle(Particle { ty: ty as i32, color: 0 }),
+        [a, b, c, d] if ty as i32 == ENTITY_EFFECT || effect::particle_has_power(ty) => Value::Particle(Particle { ty: ty as i32, color: i32::from_be_bytes([a, b, c, d]) }),
+        _ => Value::ParticleWith(java.into()),
+    };
+    options.insert("type", Tag::String(id));
+    Some((Tag::Compound(options), value))
 }
 
 /// The cloud a lingering potion leaves (`ThrownLingeringPotion.onHitAsPotion`): radius 3
@@ -182,7 +188,7 @@ pub fn breath(pos: [f64; 3], owner: Option<(Uuid, i32)>, radius: f32, duration: 
     let mut particle = Compound::new();
     particle.insert("type", Tag::String("minecraft:dragon_breath".into()));
     particle.insert("power", Tag::Float(1.0));
-    c.custom_particle = Some(Tag::Compound(particle));
+    c.custom_particle = read_particle(&Tag::Compound(particle));
     c.duration = duration;
     c.radius_per_tick = radius_per_tick;
     let mut effect = Compound::new();
@@ -231,7 +237,7 @@ impl Behavior for CloudBehavior {
         c.insert("RadiusPerTick", Tag::Float(k.radius_per_tick));
         c.insert("Radius", Tag::Float(radius(m)));
         if let Some(p) = &k.custom_particle {
-            c.insert("custom_particle", p.clone());
+            c.insert("custom_particle", p.0.clone());
         }
         if let Some(o) = k.owner {
             c.insert("Owner", super::save::uuid_tag(o));
@@ -258,7 +264,7 @@ impl Behavior for CloudBehavior {
         k.radius_per_tick = f("RadiusPerTick", 0.0);
         k.owner = owner;
         k.owner_id = 0;
-        k.custom_particle = c.get("custom_particle").and_then(|t| crate::game::env_format::particle(t).val).filter(|t| sendable_particle(t).is_some());
+        k.custom_particle = c.get("custom_particle").and_then(read_particle);
         let potion = c.get("potion_contents").cloned();
         set_potion(m, potion, f("potion_duration_scale", 1.0));
     }
@@ -283,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn clouds_of_any_particle() {
+    fn clouds_of_typed_particles() {
         let load = |typed: &str| {
             let mut m = Mob::new(id::AREA_EFFECT_CLOUD, 0, [0.0; 3], SpawnReason::Triggered);
             CLOUD.load(&mut m, &crate::command::snbt::parse_str(typed).unwrap().as_compound().unwrap());
@@ -291,12 +297,12 @@ mod tests {
             CLOUD.save(&m, &mut c);
             (m.data.get(meta::AREA_EFFECT_CLOUD_PARTICLE).clone(), c.get("custom_particle").map(crate::command::snbt::to_snbt))
         };
-        let (Value::AnyParticle(p), saved) = load(r#"{custom_particle:{type:"block",block_state:"air"}}"#) else { panic!() };
-        assert_eq!(p.java, [1, 0]);
-        assert!(p.shows_nothing());
+        let (Value::ParticleWith(p), saved) = load(r#"{custom_particle:{type:"block",block_state:"air"}}"#) else { panic!() };
+        assert_eq!(*p, [1, 0]);
+        assert!(crate::game::particle::shows_nothing(&p));
         assert_eq!(saved.as_deref(), Some(r#"{block_state:"minecraft:air",type:"minecraft:block"}"#));
-        let (Value::AnyParticle(p), _) = load(r#"{custom_particle:{type:"block",block_state:"stone"}}"#) else { panic!() };
-        assert!(!p.shows_nothing());
+        let (Value::ParticleWith(p), _) = load(r#"{custom_particle:{type:"block",block_state:"stone"}}"#) else { panic!() };
+        assert!(!crate::game::particle::shows_nothing(&p));
         assert!(matches!(load(r#"{custom_particle:{type:"flame"}}"#).0, Value::Particle(Particle { color: 0, .. })));
         assert!(matches!(load(r#"{custom_particle:{type:"nothing"}}"#), (Value::Particle(Particle { ty: ENTITY_EFFECT, .. }), None)));
     }
@@ -322,5 +328,27 @@ mod tests {
         assert_eq!(b.owner, Some(Uuid::from_u128(7)));
         assert_eq!(b.potion, a.potion);
         assert_eq!(n.data.get(meta::AREA_EFFECT_CLOUD_PARTICLE), m.data.get(meta::AREA_EFFECT_CLOUD_PARTICLE));
+    }
+
+    #[test]
+    fn clouds_of_any_particle() {
+        let shown = |particle: &[(&str, Tag)]| {
+            let (mut c, mut p) = (Compound::new(), Compound::new());
+            particle.iter().for_each(|(k, v)| p.insert(*k, v.clone()));
+            c.insert("custom_particle", Tag::Compound(p));
+            let mut m = Mob::new(id::AREA_EFFECT_CLOUD, 0, [0.0; 3], SpawnReason::Triggered);
+            CLOUD.load(&mut m, &c);
+            let mut c = Compound::new();
+            CLOUD.save(&m, &mut c);
+            (m.data.get(meta::AREA_EFFECT_CLOUD_PARTICLE).clone(), c.compound("custom_particle").and_then(|p| p.str("type")).map(str::to_string))
+        };
+        let id = |n: &str| crate::game::particle::by_name(n).unwrap() as i32;
+        let word = |s: &str| Tag::String(s.into());
+        assert_eq!(shown(&[("type", word("flame"))]), (Value::Particle(Particle { ty: id("minecraft:flame"), color: 0 }), Some("minecraft:flame".into())));
+        let (v, saved) = shown(&[("type", word("minecraft:block")), ("block_state", word("minecraft:stone"))]);
+        let Value::ParticleWith(all) = v else { panic!("{v:?}") };
+        assert_eq!((all[0] as i32, all.len() > 1, saved.as_deref()), (id("minecraft:block"), true, Some("minecraft:block")));
+        // One that nobody knows is as good as none.
+        assert!(matches!(shown(&[("type", word("minecraft:nothing"))]), (Value::Particle(Particle { ty: ENTITY_EFFECT, .. }), None)));
     }
 }

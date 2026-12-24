@@ -86,15 +86,84 @@ pub fn notify_main_pid(_pid: u32) -> bool {
 /// Replace this process (same process id, same child) with `flint --upgrade-wait <child>`:
 /// a few hundred kilobytes that stand in for the server process until it ends. Only
 /// returns if that could not be done.
+///
+/// A signal that arrives meanwhile is not lost and does not end this process: until the
+/// switch it is passed on from here, during the switch it waits, and then `wait_for` gets it.
 #[cfg(unix)]
-pub fn become_waiter(child: u32) -> io::Error {
+pub async fn become_waiter(child: u32, stop: &mut tokio::sync::mpsc::UnboundedReceiver<&str>) -> io::Error {
     use std::os::unix::process::CommandExt;
+    WAITED.store(child as i32, std::sync::atomic::Ordering::Relaxed);
+    pass_signals_on();
+    // What came just before that is on its way through the runtime.
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    if stop.try_recv().is_ok() {
+        pass_signal(libc::SIGTERM);
+    }
+    hold_signals(true);
     // The file this process runs, even if a newer one took its name since.
     let exe = if cfg!(target_os = "linux") { Ok(std::path::PathBuf::from("/proc/self/exe")) } else { std::env::current_exe() };
-    match exe {
+    let e = match exe {
         Ok(exe) => std::process::Command::new(exe).arg(super::WAIT_ARG).arg(child.to_string()).exec(),
         Err(e) => e,
+    };
+    hold_signals(false);
+    e
+}
+
+/// The signals that ask a server for something: to stop, or to update.
+#[cfg(unix)]
+const ASKING: [libc::c_int; 3] = [libc::SIGTERM, libc::SIGINT, libc::SIGHUP];
+
+/// Whether those signals wait instead of reaching this thread. (A process keeps this across
+/// `exec`, and the signals that wait too.)
+#[cfg(unix)]
+fn hold_signals(hold: bool) {
+    // SAFETY: the set is initialised by sigemptyset before it is used.
+    unsafe {
+        let mut set: libc::sigset_t = std::mem::zeroed();
+        libc::sigemptyset(&mut set);
+        for sig in ASKING {
+            libc::sigaddset(&mut set, sig);
+        }
+        libc::pthread_sigmask(if hold { libc::SIG_BLOCK } else { libc::SIG_UNBLOCK }, &set, std::ptr::null_mut());
     }
+}
+
+/// From now on every such signal goes to the process in `WAITED`.
+#[cfg(unix)]
+fn pass_signals_on() {
+    let handler = pass_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    for sig in ASKING {
+        // SAFETY: the handler only calls kill.
+        unsafe { libc::signal(sig, handler) };
+    }
+}
+
+/// Signals that came before the server could act on them, a bit each.
+#[cfg(unix)]
+static EARLY: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+#[cfg(unix)]
+extern "C" fn note_signal(sig: libc::c_int) {
+    EARLY.fetch_or(1 << sig, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Remember a reload signal (or, with `stop`, a stop signal) from here on, until the server
+/// listens to them itself and asks `came_early`. Unhandled, each would end the process.
+#[cfg(unix)]
+pub fn note_early(stop: bool) {
+    let handler = note_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
+    for sig in ASKING.into_iter().filter(|&s| (s != libc::SIGHUP) == stop) {
+        // SAFETY: the handler only sets a bit.
+        unsafe { libc::signal(sig, handler) };
+    }
+}
+
+/// Whether a reload signal (or, with `stop`, a stop signal) came since `note_early`.
+#[cfg(unix)]
+pub fn came_early(stop: bool) -> bool {
+    let came = EARLY.load(std::sync::atomic::Ordering::Relaxed);
+    ASKING.into_iter().any(|s| (s != libc::SIGHUP) == stop && came & 1 << s != 0)
 }
 
 #[cfg(unix)]
@@ -167,11 +236,8 @@ fn newest_child() -> Option<i32> {
 pub fn wait_for(pid: i32) -> i32 {
     use std::sync::atomic::Ordering::Relaxed;
     WAITED.store(pid, Relaxed);
-    let handler = pass_signal as extern "C" fn(libc::c_int) as libc::sighandler_t;
-    for sig in [libc::SIGTERM, libc::SIGINT, libc::SIGHUP] {
-        // SAFETY: the handler only calls kill.
-        unsafe { libc::signal(sig, handler) };
-    }
+    pass_signals_on();
+    hold_signals(false);
     let code = |status: libc::c_int| {
         if libc::WIFEXITED(status) {
             Some(libc::WEXITSTATUS(status))

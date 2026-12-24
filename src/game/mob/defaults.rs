@@ -29,6 +29,9 @@ pub fn define(d: &mut Data, t: &MobType, ty: u16) {
     if t.is_a(base::ABSTRACTCUBEMOB) {
         d.define(meta::ABSTRACT_CUBE_MOB_ID_SIZE, Value::Int(1));
     }
+    if t.is_a(base::HANGINGENTITY) {
+        d.define(meta::HANGING_ENTITY_DIRECTION, Value::Int(3)); // south
+    }
     for (_, value, registry, name) in VARIANTS.iter().filter(|v| v.0 == ty) {
         // (The first there is, where a pack has none of that name.)
         d.define(*value, Value::Int(variant_id(registry, name).unwrap_or(0)));

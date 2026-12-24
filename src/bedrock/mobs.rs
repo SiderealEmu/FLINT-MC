@@ -1699,26 +1699,26 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let (mut width, mut height) = unscaled_box(d);
     if d.ty == ty::AREA_EFFECT_CLOUD {
         // Crumbs of air: a cloud nobody sees, which data packs use as a mark.
-        let unseen = matches!(d.get(m::AREA_EFFECT_CLOUD_PARTICLE), Value::AnyParticle(p) if p.shows_nothing());
+        let unseen = matches!(d.get(m::AREA_EFFECT_CLOUD_PARTICLE), Value::ParticleWith(p) if crate::game::particle::shows_nothing(p));
         let r = if unseen { 0.0 } else { d.get(m::AREA_EFFECT_CLOUD_RADIUS).as_float().clamp(0.5, 32.0) };
         width = 2.0 * r;
         out.put(key::CLOUD_DURATION, META_T_I32, |b| b.zz32(i32::MAX));
         out.put(key::CLOUD_RADIUS, META_T_F32, |b| b.f32_le(r));
         out.put(key::CLOUD_CHANGE_RATE, META_T_F32, |b| b.f32_le(f32::from_bits(1)));
         out.put(key::CLOUD_CHANGE_ON_PICKUP, META_T_F32, |b| b.f32_le(f32::from_bits(1)));
-        if let Value::Particle(p) = d.get(m::AREA_EFFECT_CLOUD_PARTICLE) {
-            if let Some(bp) = cloud_particle(p.ty) {
+        let particle = match d.get(m::AREA_EFFECT_CLOUD_PARTICLE) {
+            Value::Particle(p) => Some((p.ty, p.color)),
+            // (It carries something Bedrock's has no room for.)
+            Value::ParticleWith(all) => crate::net::buf::Reader::new(all).var().ok().map(|ty| (ty, -1)),
+            _ => None,
+        };
+        if let Some((ty, c)) = particle {
+            if let Some(bp) = cloud_particle(ty) {
                 out.put(key::CLOUD_PARTICLE, META_T_I32, |b| b.zz32(bp));
             }
-            if crate::game::effect::particle_has_color(p.ty as u16) {
-                let c = p.color;
+            if crate::game::effect::particle_has_color(ty as u16) {
                 out.put(key::EFFECT_COLOR, META_T_I32, |b| b.zz32(c));
             }
-        }
-        if let Value::AnyParticle(p) = d.get(m::AREA_EFFECT_CLOUD_PARTICLE)
-            && let Some(bp) = cloud_particle(p.ty as i32)
-        {
-            out.put(key::CLOUD_PARTICLE, META_T_I32, |b| b.zz32(bp));
         }
     }
     if let Some(c) = custom_display {

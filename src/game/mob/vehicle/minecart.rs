@@ -233,6 +233,7 @@ pub enum Cargo {
 /// One stretch of a cart's way along the track (`NewMinecartBehavior.MinecartStep`): Java
 /// clients in a world with the `minecart_improvements` experiment draw the cart along these.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct CartStep {
     pub pos: [f64; 3],
     pub vel: [f64; 3],

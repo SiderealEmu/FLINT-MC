@@ -407,6 +407,11 @@ impl Sim {
         if from.command("crosssave").is_none() {
             all.push(extra("crosssave", if everyone { 0 } else { RUNS_IT }, "One save for linked Java and Bedrock accounts: on, off, list, unlink"));
         }
+        for (name, description) in [("replay", "Record the game and watch it again"), ("watch", "See what another player sees")] {
+            if from.command(name).is_none() {
+                all.push(extra(name, super::replays::NEEDS, description));
+            }
+        }
         all.extend(super::backups::commands().into_iter().filter(|e| from.command(&e.name).is_none()));
         if from.command("source").is_none() {
             all.push(source::extra());
@@ -435,7 +440,7 @@ impl Sim {
             ("crosssave", []) => vec!["link".into(), "unlink".into()],
             ("crosssave", ["unlink"]) if runs_it => self.cmd.control.links.all().iter().map(|l| l.java.name.to_string()).collect(),
             ("link" | "unlink" | "crosssave", _) => Vec::new(),
-            _ => return None,
+            _ => self.replay_suggestions(id, line)?,
         };
         let typed = last.to_lowercase();
         let start = (line.chars().count() - last.chars().count()) as u32;

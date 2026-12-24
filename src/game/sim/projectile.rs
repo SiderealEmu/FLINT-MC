@@ -620,6 +620,7 @@ impl Sim {
     pub(super) fn tell_flights(&mut self, flights: Flights) {
         if !flights.0.is_empty() {
             let ev = Arc::new(Event::MobUpdates(flights.0.into()));
+            self.players.overhear(&ev);
             for p in self.players.values().filter(|p| matches!(p.snap.edition, Edition::Bedrock)) {
                 let _ = p.tx.send(ev.clone());
             }
@@ -2055,8 +2056,8 @@ impl Sim {
             p.no_deflect = (p.no_deflect - 1).max(0);
         }
         // `shouldBurn`: fireballs burn as they fly (`igniteForSeconds(1)`).
-        if pj::is_fireball(m.ty) && m.fire_ticks < 20 {
-            m.fire_ticks = 20;
+        if pj::is_fireball(m.ty) {
+            mob::motion::ignite_for_ticks(m, 20);
         }
         if let Some(h) = hit {
             if !m.removed {

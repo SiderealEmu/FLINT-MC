@@ -422,3 +422,90 @@ fn of_data_that_is_partly_wrong_mobs_take_the_rest() {
         assert_eq!(merged(kind, data.as_slice(), "VillagerDataFinalized"), is(settled), "{kind}");
     }
 }
+
+/// A goat's head goes no further than 15 degrees from its body, also when it is summoned, turned
+/// and changed by commands. Camels say they are tame, and hold themselves to be once that was read.
+#[test]
+fn goats_keep_their_heads_and_camels_their_word() {
+    use crate::game::mob::{kinds::horse, types_gen::id as ty};
+    let mut t = sim("mob-data-heads");
+    let goat = t.summon_nbt("goat", [0.5, -60.0, 0.5], &nbt("{NoAI:1b,Rotation:[-124f,0f]}")).unwrap();
+    let head = |t: &TestSim| t.mobs.list[&goat].head_yaw;
+    assert_eq!(head(&t), -15.0, "its body still pointed south as it was read");
+    t.mobs.list.get_mut(&goat).unwrap().body_yaw = -30.0;
+    let c = t.mob_nbt(goat).unwrap();
+    assert!(t.load_mob_nbt(goat, &c));
+    assert_eq!((head(&t), t.mobs.list[&goat].body_yaw), (-45.0, -124.0));
+    t.turn_ent(goat, [160.0, 0.0]);
+    assert_eq!(head(&t), -139.0);
+    let camel = t.summon_nbt("camel", [4.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
+    assert!(!horse::flagged_tame(&t.mobs.list[&camel]));
+    let c = t.mob_nbt(camel).unwrap();
+    assert!(t.load_mob_nbt(camel, &c));
+    assert!(t.mobs.list[&camel].ty == ty::CAMEL && horse::flagged_tame(&t.mobs.list[&camel]));
+}
+
+/// What `/data merge` leaves as it was, because vanilla reads it only if it knows it, or tells
+/// nobody that it is gone.
+#[test]
+fn what_data_does_not_know_stays() {
+    use crate::game::mob::data::{Value, flag};
+    use crate::game::mob::kinds::animal::variant_id;
+    use crate::game::mob::types_gen::meta;
+    let mut t = sim("mob-data-unread");
+    let (_a, _rx) = join(&mut t, [4.5, -60.0, 0.5]);
+    let merge = |t: &mut TestSim, id: i32, s: &str| {
+        let mut c = t.mob_nbt(id).unwrap();
+        for (k, v) in nbt(s).0 {
+            c.insert(&k, v);
+        }
+        assert!(t.load_mob_nbt(id, &c));
+    };
+    let cat = t.summon_nbt("cat", [0.5, -60.0, 0.5], &nbt("{NoAI:1b,variant:\"red\"}")).unwrap();
+    merge(&mut t, cat, "{variant:\"none\"}");
+    assert_eq!(t.mobs.list[&cat].data.int(meta::CAT_VARIANT), variant_id("cat_variant", "red").unwrap());
+    merge(&mut t, cat, "{variant:\"jellie\"}");
+    assert_eq!(t.mobs.list[&cat].data.int(meta::CAT_VARIANT), variant_id("cat_variant", "jellie").unwrap());
+    // Clients see the swirls of effects that data took away till there is another effect.
+    let swirls = |t: &TestSim| matches!(t.mobs.list[&cat].data.get(meta::LIVING_ENTITY_EFFECT_PARTICLES), Value::Particles(l) if !l.is_empty());
+    let hidden = |t: &TestSim| t.mobs.list[&cat].data.flag(meta::ENTITY_SHARED_FLAGS, flag::INVISIBLE);
+    merge(&mut t, cat, "{active_effects:[{id:\"minecraft:invisibility\",duration:100}]}");
+    run(&mut t, 1);
+    assert!(swirls(&t) && hidden(&t));
+    merge(&mut t, cat, "{active_effects:[]}");
+    run(&mut t, 2);
+    assert!(t.mobs.list[&cat].effects.is_empty() && swirls(&t) && hidden(&t));
+    // Nobody glides without wings.
+    merge(&mut t, cat, "{FallFlying:1b}");
+    let glides = |t: &TestSim| t.mobs.list[&cat].data.flag(meta::ENTITY_SHARED_FLAGS, flag::FALL_FLYING);
+    assert!(glides(&t));
+    run(&mut t, 1);
+    assert!(!glides(&t));
+}
+
+/// A frame that data turns to another wall stays the entity it was to clients: they hear which way it hangs.
+#[test]
+fn a_frame_is_turned_by_data() {
+    use crate::game::mob::track::MobUpdate;
+    use crate::game::mob::types_gen::meta;
+    let mut t = sim("mob-data-frame");
+    let (_a, mut rx) = join(&mut t, [4.5, -60.0, 0.5]);
+    let frame = t.summon_nbt("item_frame", [0.5, -60.0, 0.5], &nbt("{Fixed:1b,Facing:3b}")).unwrap();
+    run(&mut t, 2);
+    while rx.try_recv().is_ok() {}
+    let mut c = t.mob_nbt(frame).unwrap();
+    c.insert("Facing", Tag::Byte(4));
+    assert!(t.load_mob_nbt(frame, &c));
+    run(&mut t, 2);
+    let mut turned = false;
+    while let Ok(e) = rx.try_recv() {
+        match &*e {
+            crate::game::Event::MobsHidden(l) => assert!(!l.contains(&frame)),
+            crate::game::Event::MobUpdates(l) => {
+                turned |= l.iter().any(|u| matches!(u, MobUpdate::Data { id, data, .. } if *id == frame && data.get(meta::HANGING_ENTITY_DIRECTION).as_int() == 4));
+            }
+            _ => {}
+        }
+    }
+    assert!(turned);
+}

@@ -10,12 +10,14 @@ use uuid::Uuid;
 /// A particle as entity data carries it: its type id and, for the colour particles
 /// (`entity_effect`, `dust`...), an ARGB colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Particle {
     pub ty: i32,
     pub color: i32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Value {
     Byte(u8),
     /// INT, and every serializer that is a VarInt on the wire: registry holders (variants),
@@ -36,8 +38,8 @@ pub enum Value {
     /// BLOCK_STATE and OPTIONAL_BLOCK_STATE (0, air, is "none").
     State(u16),
     Particle(Particle),
-    /// PARTICLE with other options than a colour or a power (a block's crumbs, dust, an item).
-    AnyParticle(Arc<crate::game::particle::Particle>),
+    /// A particle that carries more than a colour, as it goes to Java clients: its type, then the rest.
+    ParticleWith(Arc<[u8]>),
     Particles(Arc<[Particle]>),
     Villager {
         ty: i32,
@@ -115,6 +117,7 @@ impl Value {
 /// One entity's data values by Java data id, and which of them were ever set (those are
 /// what a client gets when the entity appears).
 #[derive(Clone, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Synced {
     pub ty: u16,
     pub vals: Vec<Value>,
@@ -189,6 +192,7 @@ pub struct Synced {
     pub piece: Option<super::decor::moving::Piece>,
     /// Has a shape of its own, a plugin's: what it is and what it does (Java clients are sent
     /// its bones, and see nothing of the mob itself).
+    #[serde(skip)]
     pub shape: Option<super::body::Shown>,
     /// The `scale` attribute (Java clients have attributes; Bedrock ones get it as the
     /// actor's size).

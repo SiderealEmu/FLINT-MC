@@ -183,6 +183,9 @@ impl Sim {
             }
             let masked = (!mask.is_pass()).then(|| Arc::new(Event::ChatLine(Arc::new(line.clone().masked(mask.clone())))));
             let whole = Arc::new(Event::ChatLine(Arc::new(line)));
+            if to.is_none() {
+                self.players.overhear_all(masked.as_ref().unwrap_or(&whole));
+            }
             for p in self.players.all().filter(|p| to.is_none_or(|t| t == p.snap.id)) {
                 match &masked {
                     Some(_) if from == Some(p.snap.id) || !(strict || p.text_filter) => {}

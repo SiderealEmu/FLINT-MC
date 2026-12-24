@@ -39,6 +39,10 @@ mod history_tests;
 mod cross_save;
 mod source;
 #[cfg(test)]
+mod replay_tests;
+mod replays;
+pub(in crate::game) mod watch;
+#[cfg(test)]
 mod cross_save_tests;
 #[cfg(test)]
 mod away_tests;
@@ -246,7 +250,7 @@ mod around;
 mod pistons;
 mod pearl;
 mod projectile;
-mod elytra;
+pub(crate) mod elytra;
 #[cfg(test)]
 mod firework_tests;
 #[cfg(test)]
@@ -614,6 +618,7 @@ use levels::Players;
 /// Server rules that affect gameplay.
 #[derive(Clone, Debug)]
 pub struct Settings {
+    pub replays: crate::config::ReplaysConfig,
     pub max_players: usize,
     /// The longest chunk radius a client is sent.
     pub view_distance: i32,
@@ -655,7 +660,8 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None }
+        Settings {
+            replays: Default::default(), max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None }
     }
 }
 
@@ -901,6 +907,7 @@ struct Sim {
     /// Players who are not here, whom plugins ask for.
     aways: away::Aways,
     cross_save: cross_save::CrossSave,
+    replays: replays::Replays,
     plugin_settings: crate::plugin::Settings,
     /// Items each player can't use yet (`ItemCooldowns`): (player, item) to the tick it ends.
     item_cooldowns: HashMap<(i32, std::borrow::Cow<'static, str>), u64>,
@@ -1093,6 +1100,8 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     }
     sim.finish_taking_back();
     crate::world::worldgen::own::close();
+    sim.shows_end();
+    sim.recordings_end();
     sim.stop_plugins(&[]);
     // Like vanilla's PlayerList.removeAll on shutdown: everyone is told, players take their
     // pearls in the air with them, riders their mounts.
@@ -1156,7 +1165,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: commands::CmdState, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: super::map::Maps) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps, eng: Default::default(), cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps, eng: Default::default(), cmd, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: HashMap::new(), gateways: HashMap::new(), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -1166,10 +1175,12 @@ fn broadcast_to(players: &Players, ev: Event) {
     let ev = Arc::new(ev);
     if is_global(&ev) {
         let about = plugin_players::shows(&ev);
+        players.overhear_all(&ev);
         for p in players.all().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
             let _ = p.tx.send(ev.clone());
         }
     } else {
+        players.overhear(&ev);
         for p in players.values().filter(|p| in_earshot(p, &ev)) {
             let _ = p.tx.send(ev.clone());
         }
@@ -1220,6 +1231,7 @@ impl Sim {
         }
         if self.doer.is_some() && self.players.values().any(|p| !self.notices(p, &ev)) {
             let ev = Arc::new(ev);
+            self.players.overhear(&ev);
             for p in self.players.values().filter(|p| in_earshot(p, &ev) && self.notices(p, &ev)) {
                 let _ = p.tx.send(ev.clone());
             }
@@ -1231,6 +1243,8 @@ impl Sim {
     /// A live update starts (`ToGame::Freeze`): take everyone out as if they had left, but
     /// quietly, and save everything.
     fn freeze(&mut self) -> super::Frozen {
+        self.shows_end();
+        self.recordings_end();
         let of = |p: &Player| {
             let Pos { x, y, z, yaw, pitch, .. } = p.snap.pos;
             super::FrozenPlayer { sprinting: p.sprinting, sneaking: p.env.sneaking, at: super::Whereabouts { dim: p.snap.dim, pos: [x, y, z], yaw, pitch, dead: p.dead } }
@@ -1546,6 +1560,7 @@ impl Sim {
             let [x, y, z] = pos;
             let ev = Arc::new(Event::BlockAction { x, y, z, action: 1, param: open.min(255) as u8, block: r.block_index(state) });
             // (Bedrock's server says it once.)
+            self.players.overhear(&ev);
             for p in self.players.values().filter(|p| p.snap.edition == Edition::Java) {
                 let _ = p.tx.send(ev.clone());
             }
@@ -1583,6 +1598,7 @@ impl Sim {
             _ => pos,
         };
         let ev = Arc::new(ev);
+        self.players.overhear(&ev);
         for p in self.players.values() {
             let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
             if dx * dx + dy * dy + dz * dz <= range * range && self.notices(p, &ev) {
@@ -1600,6 +1616,7 @@ impl Sim {
             return;
         }
         let ev = Arc::new(ev);
+        self.players.overhear(&ev);
         for (&id, p) in self.players.iter() {
             let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
             if Some(id) != except && dx * dx + dy * dy + dz * dz <= range * range && self.notices(p, &ev) {
@@ -3073,6 +3090,7 @@ impl Sim {
         self.players_hold_chunks();
         self.plugin_tick();
         self.flush();
+        self.tick_replays();
         self.tick_rate_end(started);
         self.debug.tick_done(started);
         self.prof_tick_end(started);
@@ -3080,6 +3098,9 @@ impl Sim {
 
     /// One tick of the active level (vanilla `ServerLevel.tick`).
     fn tick_one_level(&mut self, runs: bool) {
+        if self.on_stage() {
+            return self.tick_stage();
+        }
         self.settle_players();
         // Enough players asleep: morning (bed.rs).
         self.sleep_level_tick();
@@ -5420,6 +5441,7 @@ impl Sim {
             self.plugin_announce_death(id, message.clone());
         }
         let ev = Arc::new(Event::Died { id });
+        self.players.overhear(&ev);
         for o in self.players.values().filter(|o| o.snap.id != id || o.snap.edition == super::Edition::Java) {
             let _ = o.tx.send(ev.clone());
         }

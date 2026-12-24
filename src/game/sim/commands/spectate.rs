@@ -89,6 +89,9 @@ impl Sim {
 
     /// The player pressed or let go of sneak: spectators stop spectating.
     pub(in crate::game::sim) fn player_sneak(&mut self, id: i32, sneaking: bool) {
+        if sneaking {
+            self.watcher_sneaks(id);
+        }
         if sneaking && self.cmd.cameras.contains_key(&id) {
             self.set_camera(id, None);
         }
