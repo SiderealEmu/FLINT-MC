@@ -20,6 +20,7 @@ use super::transform::{self, Transformation};
 use crate::game::ItemStack;
 use crate::game::gameevent::GameEvent;
 use crate::nbt::{Compound, Tag};
+use crate::text::parts;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -125,8 +126,11 @@ fn stored_text(t: Tag) -> Tag {
             if c.0.len() == 1 && matches!(c.0.first(), Some((k, Tag::String(_))) if k == "text") {
                 return c.0.pop().map_or(Tag::String(String::new()), |(_, v)| v);
             }
-            if let Some(Tag::List(_, items)) = c.remove("extra") {
-                c.insert("extra", parts(items.into_iter().map(stored_text).collect()));
+            for k in ["extra", "with"] {
+                if let Some(t @ Tag::List(..)) = c.get_mut(k) {
+                    let Tag::List(_, items) = std::mem::replace(t, Tag::Byte(0)) else { continue };
+                    *t = parts(items.into_iter().map(stored_text).collect());
+                }
             }
             Tag::Compound(c)
         }
@@ -156,13 +160,6 @@ fn stored_text(t: Tag) -> Tag {
         }
         other => other,
     }
-}
-
-/// The parts of a text as one list: strings and compounds may share it (the list is then
-/// kept as a list of compounds, which is how mixed lists are held and saved).
-fn parts(items: Vec<Tag>) -> Tag {
-    let ty = if items.iter().all(|t| matches!(t, Tag::String(_))) { 8 } else { 10 };
-    Tag::List(ty, items)
 }
 
 /// Whether a text component has parts only the server can fill in (`selector`, `score`,
@@ -625,6 +622,9 @@ mod tests {
         let Tag::Compound(c) = stored_text(Tag::List(8, vec![Tag::String("a".into()), Tag::String("b".into())])) else { panic!("a compound") };
         assert_eq!(c.str("text"), Some("a"));
         assert_eq!(c.get("extra"), Some(&Tag::List(8, vec![Tag::String("b".into())])));
+        let with = Compound::of(vec![("translate".into(), Tag::String("a.b".into())), ("with".into(), Tag::List(10, vec![lit(""), Tag::Int(3)]))]);
+        let Tag::Compound(c) = stored_text(Tag::Compound(with)) else { panic!("a compound") };
+        assert_eq!(c.list("with"), Some(&[Tag::String("".into()), Tag::Int(3)][..]));
         let mut sel = Compound::new();
         sel.insert("selector", Tag::String("@p".into()));
         assert!(needs_resolving(&Tag::Compound(sel)));

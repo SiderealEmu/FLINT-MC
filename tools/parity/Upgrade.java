@@ -1,7 +1,7 @@
 // Vanilla's own upgrade of saved data, for comparing with Flint's (src/world/datafix):
 //   Upgrade OUT IN...
-// IN: a world's folder (its chunks, mobs, points of interest, players and data files), a jar with
-// structure templates, or a .txt with lines "KIND VERSION SNBT". OUT gets every record twice: as
+// IN: a world's folder (its chunks, mobs, points of interest, players and data files), a jar or a
+// data pack (.zip) with structure templates, or a .txt with lines "KIND VERSION SNBT". OUT gets every record twice: as
 // it was and as vanilla makes it. Compile and run with the server's jar and libraries.
 import com.mojang.datafixers.DSL;
 import com.mojang.datafixers.DataFixUtils;
@@ -22,7 +22,7 @@ public class Upgrade {
     static int written, failed;
 
     static void put(String kind, String name, CompoundTag old) throws IOException {
-        put(kind, name, old, old.getIntOr("DataVersion", -1));
+        put(kind, name, old, old.getIntOr("DataVersion", kind.equals("structure") ? 500 : -1));
     }
 
     static void put(String kind, String name, CompoundTag old, int version) throws IOException {
@@ -152,8 +152,13 @@ public class Upgrade {
             String n = e.getName();
             if (n.startsWith("META-INF/versions/") && n.endsWith(".jar")) {
                 jar(new ByteArrayInputStream(z.readAllBytes()), name);
-            } else if (n.startsWith("data/minecraft/structure") && n.endsWith(".nbt")) {
-                put("structure", name + "!" + n, read(new GZIPInputStream(new ByteArrayInputStream(z.readAllBytes()))));
+            } else if (n.startsWith("data/") && n.contains("/structure") && n.endsWith(".nbt")) {
+                byte[] file = z.readAllBytes();
+                try {
+                    put("structure", name + "!" + n, read(new GZIPInputStream(new ByteArrayInputStream(file))));
+                } catch (ZipException broken) {
+                    System.err.println(name + "!" + n + ": " + broken.getMessage());
+                }
             }
         }
     }
@@ -169,7 +174,7 @@ public class Upgrade {
             }
             if (Files.isDirectory(p)) {
                 world(p);
-            } else if (a.endsWith(".jar")) {
+            } else if (a.endsWith(".jar") || a.endsWith(".zip")) {
                 jar(Files.newInputStream(p), a);
             } else {
                 int n = 0;
