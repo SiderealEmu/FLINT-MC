@@ -1,8 +1,11 @@
 # Flint to-do list
 
-What is left before Flint does everything vanilla Minecraft does on both editions, and what
-comes after that. A ticked box means the work is done and on `main`. Items get ticked as work
-lands, so this page always shows where Flint stands.
+What Flint does, what is left to do, and what comes after that. No feature of vanilla's Java server
+is known to be missing. What is open is mostly how a few Java things look on Bedrock, tries with
+real devices, and Flint's own extras. Small differences from vanilla are fixed as tests find them.
+
+A ticked box means the work is done and on `main`. Items get ticked as work lands, so this page
+always shows where Flint stands.
 
 Last updated: 24 December 2026.
 
@@ -315,7 +318,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   charges, fireballs, fireworks, items and orbs against any block, frames, boats, mobs and players
 - [x] What players' games are told, packet by packet, at random (`told_fuzz.py`, `forms_fuzz.py`,
   `edges_fuzz.py`, `guess_fuzz.py`, `decor_fuzz.py`, `rules_fuzz.py`,
-  `states_fuzz.py`, `made_fuzz.py`, `rush_fuzz.py` and `brew_fuzz.py` in `tools/parity`): commands, editors and menus, the edges of the world, clicks a game foretells, what
+  `states_fuzz.py`, `made_fuzz.py`, `rush_fuzz.py`, `brew_fuzz.py` and `herd_fuzz.py` in `tools/parity`): commands, editors and menus, the edges of the world, clicks a game foretells, what
   hangs and stands, game rules, players who are dead, asleep, riding, spectating or busy,
   items as data packs make them
 - [x] The world stands still around a player who stays on the death screen: dropped things wait

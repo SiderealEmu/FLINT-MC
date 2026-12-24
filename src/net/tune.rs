@@ -311,6 +311,8 @@ pub struct Tuner {
     /// Smoothed round trip in milliseconds, and the lowest seen (drifting up slowly).
     rtt: Option<f32>,
     rtt_floor: f32,
+    /// The last two as they were measured, the newest first.
+    last: [f32; 2],
     trip: Option<Duration>,
     /// Chunks per second the client took in while it had more waiting.
     chunk_rate: Option<f32>,
@@ -332,7 +334,7 @@ pub struct Tuner {
 impl Tuner {
     pub fn new(limits: Limits, device: Device, local: bool) -> Self {
         let class = device.class();
-        Self { limits, device, class, local, requested: 0, client_max: 0, pressure: 0, only_late: false, rtt: None, rtt_floor: f32::INFINITY, trip: None, chunk_rate: None, speeds: Default::default(), filling: false, pace: 0, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
+        Self { limits, device, class, local, requested: 0, client_max: 0, pressure: 0, only_late: false, rtt: None, rtt_floor: f32::INFINITY, last: [0.0; 2], trip: None, chunk_rate: None, speeds: Default::default(), filling: false, pace: 0, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
     }
 
     /// The server's view distance is another one now.
@@ -443,6 +445,12 @@ impl Tuner {
             None => ms,
         });
         self.rtt_floor = self.rtt_floor.min(ms);
+        self.last = [ms, self.last[0]];
+    }
+
+    /// Goes by the latency another one measured, for a player who shares their connection.
+    pub fn share_latency(&mut self, of: &Tuner) {
+        (self.rtt, self.rtt_floor, self.last) = (of.rtt, of.rtt_floor, of.last);
     }
 
     /// The client took in `chunks` in `elapsed` while more were waiting for it.
@@ -504,9 +512,14 @@ impl Tuner {
     }
 
     /// Latency well above this connection's own best (by `expected` ms more than usual) means
-    /// something is queueing.
+    /// something is queueing. (Not once an answer came quickly again: the average still tells
+    /// of a late one half a minute later.)
     fn lagging(&self, expected: f32) -> bool {
-        self.rtt.is_some_and(|r| r > self.rtt_floor * 2.0 + 150.0 + expected)
+        self.rtt.is_some_and(|r| r.min(self.last[0]) > self.late(expected))
+    }
+
+    fn late(&self, expected: f32) -> f32 {
+        self.rtt_floor * 2.0 + 150.0 + expected
     }
 
     fn slow_chunks(&self, waiting: bool) -> bool {
@@ -519,7 +532,10 @@ impl Tuner {
 
     fn in_trouble(&self, waiting: bool) -> bool {
         // The chunks on their way alone take some time while there are more to come.
-        self.slow_chunks(waiting) || self.lagging(if waiting { WINDOW_SECS * 2000.0 } else { 0.0 })
+        let expected = if waiting { WINDOW_SECS * 2000.0 } else { 0.0 };
+        // One late answer alone is a game that stood still for a moment, as each does while it
+        // builds the world after joining: for many seconds on a phone.
+        self.slow_chunks(waiting) || self.lagging(expected) && self.last[1] > self.late(expected)
     }
 
     /// Whether an [`EPOCH`] has passed since the last look: time to hand over fresh
@@ -1002,6 +1018,39 @@ mod tests {
             }
         });
         assert_eq!(changes.first(), Some(&Change { from: 0, to: 1 }));
+    }
+
+    /// A phone that stood still for 11 seconds while it built the world, as one in a log did
+    /// (it was told 12, 7 and 5 chunks within 26 seconds of joining, with every later answer
+    /// there in no time): one late answer is no trouble, however late. Two in a row are.
+    #[test]
+    fn one_late_answer_costs_nothing() {
+        let mut t = Tuner::new(Limits::of(&Config::default()), bedrock(os::IOS, 3, 0), false);
+        t.request(12, 0);
+        t.latency(Duration::from_millis(5));
+        t.latency(Duration::from_millis(11_481));
+        assert_eq!(t.latency_ms(), Some(2874), "as in the log");
+        let mut now = Instant::now();
+        // (An answer comes every 5 seconds, and it is looked at every 2.)
+        let mut answers = |t: &mut Tuner, ms: &[u64]| {
+            let mut out = Vec::new();
+            for ms in ms {
+                out.extend(run_with(t, &mut now, 2, false, |_| {}));
+                t.latency(Duration::from_millis(*ms));
+            }
+            out
+        };
+        assert_eq!(answers(&mut t, &[26, 40, 40, 40, 40]), []);
+        assert_eq!(t.view(), 12);
+        // Late now and then, as at every chunk it draws.
+        assert_eq!(answers(&mut t, &[3000, 40, 3000, 40, 3000, 40]), []);
+        // Late for good.
+        assert_eq!(answers(&mut t, &[3000, 3000, 3000]).first(), Some(&Change { from: 0, to: 1 }));
+        // And over: what the average still says does not hold the way back up.
+        answers(&mut t, &[40]);
+        let steps = t.pressure() as u32;
+        run_with(&mut t, &mut now, RECOVER_EPOCHS * steps, false, |t| t.latency(Duration::from_millis(40)));
+        assert_eq!((t.pressure(), t.view()), (0, 12));
     }
 
     #[test]

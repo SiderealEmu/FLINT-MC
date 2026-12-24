@@ -536,7 +536,7 @@ impl Sim {
                 }
                 let key = if add { "added" } else { "removed" };
                 match changed.len() {
-                    0 => Err(CmdError::key(&format!("commands.forceload.{key}.failure"))),
+                    0 => Err(CmdError::key(format!("commands.forceload.{key}.failure"))),
                     1 => {
                         let (x, z) = changed[0];
                         ok!(self, src, Text::tr(&format!("commands.forceload.{key}.single"), vec![t(chunk_str(x, z)), t(dimension)]), true);

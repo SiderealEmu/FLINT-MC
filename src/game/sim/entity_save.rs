@@ -67,6 +67,7 @@ impl Body {
             "tnt" => Body::Tnt(Box::new(explosion::Tnt { fuse: 80, power: 4.0, owner: None, state: default_state("tnt"), used_portal: false })),
             _ => Body::Falling(Box::new(falling::Falling {
                 state: default_state("sand"),
+                start: [0; 3],
                 time: 0,
                 drop_item: true,
                 cancel_drop: false,

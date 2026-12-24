@@ -482,6 +482,7 @@ pub fn known(reg: &str, id: &str) -> bool {
         ("activity", s) => s.is_some_and(super::env_format::is_activity),
         ("particle_type", _) => super::particle::by_name(id).is_some(),
         ("position_source_type", s) => matches!(s, Some("block" | "entity")),
+        ("worldgen/feature_type", _) => crate::world::worldgen::feature::has_type(id),
         ("int_provider_type", s) => {
             s.is_some_and(|s| ["constant", "uniform", "biased_to_bottom", "very_biased_to_bottom", "clamped", "weighted_list", "clamped_normal", "trapezoid"].contains(&s))
         }

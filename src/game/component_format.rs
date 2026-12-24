@@ -638,11 +638,10 @@ fn typed_data(t: &Tag, reg: &'static str) -> Read {
 
 /// `CommandSyntaxException.getMessage`.
 pub fn syntax_message(e: &CmdError) -> String {
-    let mut s = e.msg.to_plain();
+    let mut s = e.msg().to_plain();
     if let Some(input) = &e.input {
-        let at = e.cursor.min(input.chars().count());
-        let from = at.saturating_sub(10);
-        let near: String = input.chars().skip(from).take(at - from).collect();
+        let at = e.cursor.min(input.len());
+        let near: String = input[at.saturating_sub(10)..at].iter().collect();
         s.push_str(&format!(" at position {}: {}{near}<--[HERE]", e.cursor, if at > 10 { "..." } else { "" }));
     }
     s

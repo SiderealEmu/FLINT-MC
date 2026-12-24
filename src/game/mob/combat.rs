@@ -20,6 +20,12 @@ pub fn mob_sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str
     cx.push(Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 });
 }
 
+/// `Level.playSound(null, mob, ..)`: a sound that goes along with the mob on Java clients, and that
+/// one who is told to be silent makes as well.
+pub fn sound_along(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
+    cx.push(Action::SoundFrom { id: m.id, java, bedrock, pos: m.pos, volume, pitch, source: 6, mob: Some((m.ty, m.is_baby())), except: None });
+}
+
 /// A sound a plugin gave its mob, by its full id; "" is silence.
 pub fn own_sound(m: &mut Mob, cx: &mut Cx, id: &'static str) {
     if m.silent || id.is_empty() {

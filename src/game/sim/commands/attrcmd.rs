@@ -5,11 +5,10 @@ use crate::game::attribute::{self, Modifier, OPERATIONS};
 use crate::game::mob::types_gen::attr::INFO;
 use crate::game::mob::MobType;
 
-/// What one attribute looks like on an entity: value, base, modifiers.
+/// What one attribute looks like on an entity.
 pub(super) struct View {
     value: f64,
     base: f64,
-    pub mods: Vec<Modifier>,
 }
 
 /// The attribute with a name, with or without `minecraft:` in front.
@@ -26,18 +25,25 @@ impl Sim {
                 return Ok(None);
             }
             let at = p.attrs.iter().find(|x| x.id == a);
-            return Ok(Some(View { value: p.attr(a), base: at.map_or(attribute::player_default(a), |x| x.base), mods: at.map(|x| x.mods.clone()).unwrap_or_default() }));
+            return Ok(Some(View { value: p.attr(a), base: at.map_or(attribute::player_default(a), |x| x.base) }));
         }
         match self.mob(id) {
             Some(m) if m.t.has(MobType::LIVING) => {
                 if !m.attrs.has(a) {
                     return Ok(None);
                 }
-                let mods = m.attrs.modifiers().iter().filter(|x| x.attr == a).map(|x| Modifier { id: x.id.to_string(), amount: x.amount, op: x.op }).collect();
-                Ok(Some(View { value: m.attrs.get(a), base: m.attrs.base(a), mods }))
+                Ok(Some(View { value: m.attrs.get(a), base: m.attrs.base(a) }))
             }
             _ => Err(()),
         }
+    }
+
+    /// The modifiers of an attribute on an entity: names and amounts.
+    pub(super) fn attr_modifiers(&self, id: i32, a: u8) -> impl Iterator<Item = (&str, f64)> {
+        let player = self.players.get(&id).and_then(|p| p.attrs.iter().find(|x| x.id == a));
+        let of_player = player.into_iter().flat_map(|x| x.mods.iter().map(|m| (m.id.as_str(), m.amount)));
+        let of_mob = self.mob(id).into_iter().flat_map(move |m| m.attrs.modifiers().iter().filter(move |x| x.attr == a).map(|x| (&*x.id, x.amount)));
+        of_player.chain(of_mob)
     }
 
     /// What an attribute comes to, for a plugin.
@@ -104,14 +110,15 @@ impl Sim {
         // Everything below is about the target, in its own level.
         self.enter_ent(target);
         let name = match a.get("attribute") {
-            Some(Arg::Id(id)) => id.clone(),
+            Some(Arg::Id(id)) => id,
             _ => return Err(CmdError::key("argument.id.invalid")),
         };
-        let short = crate::command::reader::short_id(&name);
-        let Some(at) = attr_named(&name) else {
-            return Err(CmdError::tr("argument.resource.not_found", vec![t(&name), t("minecraft:attribute")]));
+        let short = crate::command::reader::short_id(name);
+        let Some(at) = attr_named(name) else {
+            return Err(CmdError::tr("argument.resource.not_found", vec![t(name), t("minecraft:attribute")]));
         };
-        let desc = if src.silent { Text::empty() } else { Text::key(&format!("attribute.name.{short}")) };
+        let quiet = self.unheard(src);
+        let desc = if quiet { Text::empty() } else { Text::key(&format!("attribute.name.{short}")) };
         let who = self.name_told(target, src);
         let view = match self.attr_view(target, at) {
             Err(()) => return Err(CmdError::tr("commands.attribute.failed.entity", vec![who])),
@@ -122,9 +129,12 @@ impl Sim {
         let path = a.path();
         let scale = a.double("scale").unwrap_or(1.0);
         let modifier_id = match a.get("id") {
-            Some(Arg::Id(id)) => id.clone(),
-            _ => String::new(),
+            Some(Arg::Id(id)) => id.as_str(),
+            _ => "",
         };
+        let there = self.attr_modifiers(target, at).find(|m| m.0 == modifier_id).map(|m| m.1);
+        // (Packs take away what may be there from everybody, tick after tick.)
+        let failed = |key, args: fn(Text, Text, Text) -> Vec<Text>, desc, who| if quiet { CmdError::key(key) } else { CmdError::tr(key, args(t(modifier_id), desc, who)) };
         match (path.get(3).copied(), path.get(4).copied()) {
             (Some("get"), _) => {
                 ok!(self, src, Text::tr("commands.attribute.value.get.success", vec![desc, who, jd(view.value)]), false);
@@ -163,18 +173,18 @@ impl Sim {
                 Ok(1)
             }
             (Some("modifier"), Some("add")) => {
-                if view.mods.iter().any(|m| m.id == modifier_id) {
-                    return Err(CmdError::tr("commands.attribute.failed.modifier_already_present", vec![t(&modifier_id), desc, who]));
+                if there.is_some() {
+                    return Err(failed("commands.attribute.failed.modifier_already_present", |id, desc, who| vec![id, desc, who], desc, who));
                 }
                 let amount = a.double("value").unwrap_or(0.0);
                 let op = OPERATIONS.iter().position(|o| path.contains(o)).unwrap_or(0) as u8;
-                let mid = modifier_id.clone();
+                let mid = modifier_id.to_string();
                 if player {
                     self.edit_player_attr(target, at, |_, mods| mods.push(Modifier { id: mid, amount, op }));
                 } else {
                     self.edit_mob_attr(target, |m, _| m.set_modifier(at, mid, amount, op));
                 }
-                ok!(self, src, Text::tr("commands.attribute.modifier.add.success", vec![t(&modifier_id), desc, who]), false);
+                ok!(self, src, Text::tr("commands.attribute.modifier.add.success", vec![t(modifier_id), desc, who]), false);
                 Ok(1)
             }
             (Some("modifier"), Some("remove")) => {
@@ -186,32 +196,28 @@ impl Sim {
                     }
                     let has = saved.iter().any(|s| s.0 == at && s.2.iter().any(|m| m.id == modifier_id));
                     if has {
-                        let mid = modifier_id.clone();
-                        self.edit_player_attr(target, at, |_, mods| mods.retain(|m| m.id != mid));
+                        self.edit_player_attr(target, at, |_, mods| mods.retain(|m| m.id != modifier_id));
                     }
                     has
                 } else {
-                    let has = view.mods.iter().any(|m| m.id == modifier_id);
-                    if has {
-                        let mid = modifier_id.clone();
-                        self.edit_mob_attr(target, |m, _| m.remove_modifier(at, &mid));
-                    } else {
+                    if there.is_some() {
+                        self.edit_mob_attr(target, |m, _| m.remove_modifier(at, modifier_id));
+                    } else if self.mob(target).is_some_and(|m| !m.attrs.is_touched(at)) {
                         self.edit_mob_attr(target, |m, _| m.touch(at));
                     }
-                    has
+                    there.is_some()
                 };
                 if !removed {
-                    return Err(CmdError::tr("commands.attribute.failed.no_modifier", vec![desc, who, t(&modifier_id)]));
+                    return Err(failed("commands.attribute.failed.no_modifier", |id, desc, who| vec![desc, who, id], desc, who));
                 }
-                ok!(self, src, Text::tr("commands.attribute.modifier.remove.success", vec![t(&modifier_id), desc, who]), false);
+                ok!(self, src, Text::tr("commands.attribute.modifier.remove.success", vec![t(modifier_id), desc, who]), false);
                 Ok(1)
             }
             (Some("modifier"), Some("value")) => {
-                let Some(m) = view.mods.iter().find(|m| m.id == modifier_id) else {
-                    return Err(CmdError::tr("commands.attribute.failed.no_modifier", vec![desc, who, t(&modifier_id)]));
+                let Some(v) = there else {
+                    return Err(failed("commands.attribute.failed.no_modifier", |id, desc, who| vec![desc, who, id], desc, who));
                 };
-                let v = m.amount;
-                ok!(self, src, Text::tr("commands.attribute.modifier.value.get.success", vec![t(&modifier_id), desc, who, jd(v)]), false);
+                ok!(self, src, Text::tr("commands.attribute.modifier.value.get.success", vec![t(modifier_id), desc, who, jd(v)]), false);
                 Ok((v * scale) as i32)
             }
             _ => Err(CmdError::key("command.unknown.command")),

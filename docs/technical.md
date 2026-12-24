@@ -2,7 +2,7 @@
 
 This page has the details behind the [README](../README.md): how Flint was measured, why it
 is cheap to run, everything that works so far, every configuration option, how it was
-tested, and how the repository is laid out. What is still missing is on the
+tested, and how the repository is laid out. What is left to do is on the
 [to-do list](../TODO.md).
 
 | | Version | Protocol |
@@ -30,8 +30,8 @@ machine. All results, the settings and the past weeks are on the [benchmark page
 Measured on December 24, 2026.
 <!-- benchmark:end -->
 
-**This is not a like-for-like comparison of features.** Vanilla and Paper simulate the whole
-game, and Flint still leaves out some of it (see the [to-do list](../TODO.md)). The benchmark
+**The servers are not exactly alike.** No feature of vanilla is known to be missing from Flint, but
+small differences remain (see the [to-do list](../TODO.md)). The benchmark
 runs in offline mode; with online mode on, every Java server also spends CPU time encrypting
 what it sends.
 
@@ -242,12 +242,26 @@ what it sends.
   or forced chunks move. With five popular packs, one player and nothing going on, a tick takes
   4.7 instead of 27.1 ms, 3.4 instead of 5.9, 2.4 instead of 4.9, 1.7 instead of 3.9 and 1.2
   instead of 1.3; the vanilla server takes 26.3, 6.1, 6.2, 7.5 and 2.6. Test builds work
-  the looks out the long way as well and compare.
+  the looks out the long way as well and compare. A selector starts from the shortest list there
+  is: those with the tag, of the kind, near the place or with the score it asks for, and it passes
+  over dimensions where nobody is. Advancements that only ask for the player's other advancements
+  are looked at when one of those changed, not every tick. The words of an answer or an error are
+  put together only if there is somebody to hear them.
 - **Data is shared until somebody changes it.** Items, command storage, texts and saved entities
   are trees of named values, and copying them was a quarter of the work of packs whose items
   carry much data. A copy now shares its branches with the original; the first change gives the
   changed branch entries of its own and leaves the rest shared ([`nbt.rs`](../src/nbt.rs)). Two
   copies nobody touched are known to be equal without looking inside.
+- **The commands of data packs are read once and kept once.** The lines of a pack are made of the
+  same parts over and over. A part that was read before (`as @a[tag=x]`, `run return 0`) is
+  kept once and shared by every line that has it, so a pack with 165,000 commands takes 80 MB
+  instead of 800 ([`dispatch.rs`](../src/command/dispatch.rs), `Pool`). A function macro gets its commands from
+  values that are only known when it runs. The line reader follows the only path that can match without
+  copies, plain data is read at a look and only text that is wrong goes through the full
+  grammar (which is what finds the words for the error), lines whose values stayed the same are taken
+  over, and a macro that is asked for the same values again and again gets room for up
+  to 256 of them, where vanilla keeps 8
+  ([`made.rs`](../src/game/sim/commands/made.rs)).
 - **Compression state lives per thread, not per player.** zlib state takes hundreds of KB.
   Each worker thread keeps one copy that every connection borrows.
 - **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only
@@ -933,7 +947,10 @@ what it sends.
   text (Bedrock's own text shape, the primitive shapes packet, on an invisible holder, placed
   and wrapped with Java's maths and glyph widths), for a block display that stands straight (a
   falling block that does not fall, at its size; the client drops one without gravity too,
-  unless it has the "no AI" flag as well) and for an interaction (an invisible stand
+  unless it has the "no AI" flag as well, and then never moves it, whatever it is told: one
+  that moves or turns into another block is sent anew where it is now, in steps of a quarter
+  block or more, five times a second at most, and the old one goes when the new one is drawn;
+  `bedrock/conn/steps.rs`) and for an interaction (an invisible stand
   with the same box, so a tap on it reaches the server and swings the arm). Item displays, and
   block displays that are turned or stretched, are shown the way Bedrock's map makers do it,
   without a resource pack (`bedrock/held.rs`): an invisible fox holds the item, and animations
@@ -1457,7 +1474,7 @@ what it sends.
 
 ## Not done yet
 
-The [to-do list](../TODO.md) has everything that is still missing, by area, with what is
+The [to-do list](../TODO.md) has everything that is left to do, by area, with what is
 being worked on now.
 
 ## Running and configuration
@@ -1775,7 +1792,8 @@ distances, as vanilla tells them.
 every 5 seconds) and how fast chunks are taken in (Java: the client confirms every batch;
 Bedrock: how fast the transport drains). Every 2 seconds it looks at both. Chunks arriving
 slower than a new row of the view (of 32 chunks at most) per second while more are waiting, or latency well above
-the connection's own best (twice the best plus 150 ms), count as trouble. Four seconds of
+the connection's own best (twice the best plus 150 ms) in two answers in a row, count as trouble.
+(One late answer is none: a game stands still while it builds the world.) Four seconds of
 trouble take detail down a step; 30 quiet seconds bring a step back, and the wait doubles
 each time a returned step does not hold.
 
@@ -2337,6 +2355,8 @@ identity, so a login naming a player who is already on the console is taken as a
   donkeys, and carts and boats with chests).
   [`brew_fuzz.py`](../tools/parity/brew_fuzz.py) puts effects on players and mobs in every way there is:
   commands, potions, arrows, clouds, food, milk, totems.
+  [`herd_fuzz.py`](../tools/parity/herd_fuzz.py) lets two players feed, tame, dye, saddle, leash, ride and hit
+  mobs that have anything written into them (`KIND=wolf,cat` picks kinds).
   [`guess_fuzz.py`](../tools/parity/guess_fuzz.py) clicks in screens as the real game does, which
   tells the server what it thinks each click has changed.
 - **What rolls dice.** [`tools/parity/growth_stats.py`](../tools/parity/growth_stats.py) stands 118
@@ -2763,7 +2783,7 @@ identity, so a login naming a player who is already on the console is taken as a
   Files that are not plugins, and plugins built for a newer API version, are refused.
   A plugin of every API version since 0.51, made in the test from what is kept of that version
   (`plugin-sdk/older`) and using all of it, is fitted to this server's (`src/plugin/older.rs`).
-  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (518 checks) and `bplugin.js` (223 checks)
+  [`tools/plugin_bot.py`](../tools/plugin_bot.py) (518 checks) and `bplugin.js` (225 checks)
   play the [`showcase`](../plugin-sdk/examples/showcase/src/lib.rs),
   [`warden`](../plugin-sdk/examples/warden/src/lib.rs),
   [`gems`](../plugin-sdk/examples/gems/src/lib.rs),

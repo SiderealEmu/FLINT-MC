@@ -136,6 +136,9 @@ impl Attrs {
     pub fn touch(&mut self, a: u8) {
         self.touched |= 1 << a;
     }
+    pub fn is_touched(&self, a: u8) -> bool {
+        self.touched >> a & 1 != 0
+    }
     pub fn modifiers(&self) -> &[Modifier] {
         &self.mods
     }

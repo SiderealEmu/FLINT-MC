@@ -101,6 +101,7 @@ class Ear(java_diff.Bot):
             if COME.match(one): continue
             # (What the commands themselves make has any name.)
             one = re.sub(r'(?!00000000-0000-00)[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[0-9a-f]{4}-[0-9a-f]{12}', 'a uuid', one)
+            one = re.sub(r'"uuid": \{"extra": \[[^]]*\][^}]*\}', '"uuid": "a uuid"', one)
             # (Mobs make themselves heard by chance.)
             if name == 'sound' and re.search(r'\.(ambient|pant|growl|whine) source [56] ', one): continue
             self.notes.append((*self.at, name, one))
