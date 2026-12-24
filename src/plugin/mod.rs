@@ -70,6 +70,7 @@ pub mod traits;
 pub mod updates;
 mod watch;
 pub mod web;
+pub mod whole;
 pub mod words;
 pub mod zip;
 pub use runtime::{API_VERSION, Ready, Runtime, Standing, count_ticks, next_tick};
@@ -1064,6 +1065,15 @@ pub trait Host {
     fn set_block_property(&mut self, pos: BlockPos, name: &str, value: &str) -> Result<(), String> {
         Err("not supported".into())
     }
+    fn whole_block(&mut self, pos: BlockPos) -> Vec<BlockPos> {
+        vec![pos]
+    }
+    fn sit_down(&mut self, id: i32, pos: BlockPos, seat: u32) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn sitters(&mut self, pos: BlockPos) -> Vec<Option<i32>> {
+        Vec::new()
+    }
     fn spawn_structure(&mut self, blocks: &[StructureBlock], at: Location) -> Result<i32, String> {
         Err("not supported".into())
     }
@@ -1944,6 +1954,11 @@ impl Plugins {
     /// Whether a plugin waits for something that does not come with the game's ticks.
     pub fn waits(&self) -> bool {
         self.rt.as_ref().is_some_and(|rt| rt.waits()) || !self.awaited.is_empty() || !self.copies.is_empty()
+    }
+
+    /// Whether something is being done for a plugin that comes to an end by itself.
+    pub fn at_work(&self) -> bool {
+        self.rt.as_ref().is_some_and(|rt| rt.at_work()) || !self.awaited.is_empty() || !self.copies.is_empty()
     }
 
     /// Lend out the runtime for a call (None: no plugins, or already busy).

@@ -3506,7 +3506,7 @@ impl Play {
             Event::BlockBroken { by, x, y, z, state } => {
                 // The one who broke it has seen it break, unless the server did the
                 // digging for them (a plugin's block).
-                let own = *by == self.id && !self.shows_own_break([*x, *y, *z]);
+                let own = *by == self.id && !self.shows_own_break([*x, *y, *z], *state);
                 let off = [self.pos.x - *x as f64, self.pos.y - *y as f64, self.pos.z - *z as f64];
                 let near = off.iter().map(|d| d * d).sum::<f64>() < 64.0 * 64.0; // (`levelEvent`)
                 if !own && near && self.loaded.contains(&ChunkPos::of_block(*x, *z)) && !self.plugin_break_effect([*x, *y, *z], *state) {
@@ -3522,9 +3522,10 @@ impl Play {
             }
             Event::BreakProgress { by, x, y, z, stage, .. } => {
                 if *by != self.id {
+                    let [x, y, z] = self.cracks_at([*x, *y, *z]);
                     self.c.send(cb::BLOCK_DESTRUCTION, |b| {
                         b.var(*by);
-                        b.block_pos(*x, *y, *z);
+                        b.block_pos(x, y, z);
                         b.u8(*stage as u8);
                     });
                 } else {

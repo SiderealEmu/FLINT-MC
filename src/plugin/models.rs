@@ -186,7 +186,7 @@ pub fn parse(model: &str, keys: &[String]) -> Result<Vec<Element>, String> {
                 (angle != 0.0).then_some((axis, angle, origin))
             }
         };
-        let mut faces = Vec::new();
+        let (mut faces, mut plain) = (Vec::new(), Vec::new());
         if let Some(fs) = e.get("faces").and_then(Json::as_object) {
             for (name, face) in FACES {
                 let Some(f) = fs.get(name) else { continue };
@@ -196,7 +196,10 @@ pub fn parse(model: &str, keys: &[String]) -> Result<Vec<Element>, String> {
                     return Err(bad(&format!("has a {name} face with the picture \"{key}\", which the model was not given")));
                 };
                 let uv = match f.get("uv") {
-                    None => face.default_uv(from, to),
+                    None => {
+                        plain.push(face);
+                        face.default_uv(from, to)
+                    }
                     Some(u) => match floats::<4>(Some(u)) {
                         Some(uv) if uv.iter().all(|c| (0.0..=16.0).contains(c)) => uv,
                         _ => return Err(bad(&format!("has a {name} face whose \"uv\" is not four numbers from 0 to 16"))),
@@ -209,7 +212,7 @@ pub fn parse(model: &str, keys: &[String]) -> Result<Vec<Element>, String> {
                 faces.push((face, FaceTex { key: k, uv, rotation }));
             }
         }
-        out.push(Element { from, to, rotation, faces });
+        out.extend(super::whole::tiled(Element { from, to, rotation, faces }, &plain));
     }
     Ok(out)
 }

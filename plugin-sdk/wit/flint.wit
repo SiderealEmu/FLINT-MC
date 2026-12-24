@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.104.0;
+package flint:plugin@0.105.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -536,6 +536,7 @@ interface types {
 
     /// Where on a block a player clicked (`clicked`).
     record block-click {
+        /// The very place they clicked, of a block that takes several (`custom-block.places`), too.
         pos: block-pos,
         /// The side they clicked.
         face: direction,
@@ -1585,6 +1586,41 @@ interface types {
         climbable: bool,
         /// What it sounds like. None: like the vanilla block it behaves like (see `material`).
         sounds: option<block-sounds>,
+        /// The places it takes besides its own: of a table two blocks long, a wardrobe, a statue, a
+        /// large machine. Each is told as how far it is from its own place, -1 to 1 each way: to the
+        /// east, up and to the south, as its `model` stands as made (the front is to the north). The
+        /// model goes over all of them, so it can be three blocks wide each way. The block needs one,
+        /// unless it is `unseen`.
+        ///
+        /// It is one block with one item: it is placed where there is room for all of it, with the
+        /// lowest of its places on the ground that was clicked (the highest one under a ceiling), it
+        /// goes as a whole whichever of its places is broken, and drops once. Pistons cannot push it.
+        /// It is a full cube to walk against in each of its places, so name only those the model
+        /// fills, and it turns four ways at most (`horizontal`).
+        ///
+        /// In the world each place is a block of its own, which says in a property `part` which one it
+        /// is: `0` is its own place, `1` the first in this list and so on. All that belongs to the
+        /// block (its data, the items it holds, its redstone output) is in the first place, and the
+        /// events about it (`on-interact`, `on-block-break` and others) tell of that one,
+        /// whichever a player clicked. `whole-block` tells its places from any of them, and
+        /// `set-block` puts it down whole. Its item is shown as a picture that Flint draws of the
+        /// model, unless it has an `item-texture`.
+        places: list<tuple<s8, s8, s8>>,
+        /// Where one sits on it, up to 16 seats. Whoever right-clicks the block and does not sneak
+        /// sits down on the free seat nearest to the click, and gets up again by sneaking. A block that
+        /// `holds` items opens instead: seat its players with `sit-down`.
+        seats: list<block-seat>,
+    }
+
+    /// A seat of a `custom-block`.
+    record block-seat {
+        /// A point in blocks from the lower corner of the block's own place, as its model stands as
+        /// made: `0.5, 0.5, 0.5` is in its middle, x goes to the east and z to the south.
+        at: vec3,
+        /// Which way they look when they sit down: 0 is where the block's front is (the north, as the
+        /// model stands as made), 90 a quarter turn clockwise from there, seen from above, 180 the
+        /// other way. They may look around from there.
+        turned: f32,
     }
 
     /// What a block of a plugin's own sounds like: ids of the game's sounds
@@ -4976,6 +5012,14 @@ interface server {
     vehicle: func(entity: s32) -> option<s32>;
     /// Who rides an entity, the first seat first.
     passengers: func(entity: s32) -> list<s32>;
+    /// Sit a player or mob down on a seat of a block of a plugin's own (`custom-block.seats`): the
+    /// first one is 0. `pos` is any place the block takes. It gets off what it rode before. Fails when
+    /// there is no such seat, somebody sits on it, or they are somewhere else. Whoever sits
+    /// rides an entity that nobody sees (`vehicle`, `on-mount` and `on-dismount` tell of it), which
+    /// is gone when they get up (`dismount`), and so are they when the block goes.
+    sit-down: func(entity: s32, pos: block-pos, seat: u32) -> result<_, string>;
+    /// Who sits on each of the seats of a block, the first seat first. Empty for a block without any.
+    sitters: func(pos: block-pos) -> list<option<s32>>;
     /// The movement keys a player holds right now, for steering a vehicle of the plugin's
     /// own, a machine, a game. They are followed on both editions, in any seat and on foot, for
     /// one who is held still (`hold-still`) too. Nothing for anyone who is not online.
@@ -5144,6 +5188,9 @@ interface server {
     /// own. Fails when the block there has no such property or value, or nothing is loaded
     /// there.
     set-block-property: func(pos: block-pos, name: string, value: string) -> result<_, string>;
+    /// The places that the block at `pos` takes, its own first (`custom-block.places`), whichever of
+    /// them `pos` is. Of any other block just that place.
+    whole-block: func(pos: block-pos) -> list<block-pos>;
     /// The water, lava or plugin's liquid at a position, also the water in a block that stands in
     /// some. None where it is dry or nothing is loaded.
     get-fluid: func(pos: block-pos) -> option<fluid>;
@@ -5782,6 +5829,8 @@ interface events {
     /// servers before API 0.96 told nobody of). Can be cancelled (the item stays in their hand).
     /// `face` is the side of the clicked block it goes against: `up` for one put on the
     /// floor, `north` for one on the north side of a wall.
+    /// For a block that takes several places (`custom-block.places`) this is asked of each of them,
+    /// with its `part` in `block`, and one no is enough for all of it.
     on-block-place: func(player: player, pos: block-pos, block: string, face: direction) -> outcome;
     /// A player used an item or right-clicked a block (`block` is the block clicked).
     /// Can be cancelled (nothing happens: no door opens, nothing is placed or used).

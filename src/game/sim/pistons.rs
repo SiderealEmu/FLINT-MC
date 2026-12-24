@@ -283,7 +283,7 @@ impl Sim {
             return false;
         }
         if !is_piston_base(state) {
-            if info.hardness == -1.0 {
+            if info.hardness == -1.0 || info.has(flag::WHOLE) {
                 return false;
             }
             match behavior::push(state) {
