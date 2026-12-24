@@ -212,14 +212,35 @@ fn wear(stack: &mut ItemStack, amount: i32) {
     }
 }
 
-/// The Bedrock LevelSoundEvent name for a transformer's Java sound.
-pub(super) fn bedrock_transform_sound(java: &str) -> &'static str {
-    match java {
-        "item.honeycomb.wax_on" => "copper.wax.on",
-        "item.axe.wax_off" => "copper.wax.off",
-        "item.axe.scrape" => "scrape",
-        _ => "",
+/// What Mojang's Bedrock server says along with a dispenser's click.
+enum Click {
+    Data(i32),
+    Block(u16),
+}
+
+/// Which way that smoke goes, as Bedrock counts it.
+fn smoke_data(dir: u8) -> i32 {
+    match dir {
+        DOWN | UP => 4,
+        NORTH => 1,
+        SOUTH => 7,
+        WEST => 3,
+        _ => 5,
     }
+}
+
+/// Where a dispenser at `p` smokes and clicks for Bedrock players: just out of its mouth.
+pub(super) fn smoke_from(p: P, dir: u8) -> [f64; 3] {
+    let c = center(p);
+    let off = match dir {
+        DOWN => [0.0, -0.9, 0.0],
+        UP => [0.0, 0.5, 0.0],
+        NORTH => [0.0, -0.2, -0.7],
+        SOUTH => [0.0, -0.2, 0.7],
+        WEST => [-0.7, -0.2, 0.0],
+        _ => [0.7, -0.2, 0.0],
+    };
+    [c[0] + off[0], c[1] + off[1], c[2] + off[2]]
 }
 
 impl Sim {
@@ -246,6 +267,7 @@ impl Sim {
         }
         let Some(slot) = slot else {
             self.dispense_sound(p, false);
+            self.bedrock_click(p.map(f64::from), false, Click::Block(state));
             self.game_event_at(GameEvent::BlockActivate, p, GameCtx::block(state));
             return;
         };
@@ -257,6 +279,10 @@ impl Sim {
         }
         let list = if k == Kind::Dropper { Cow::Borrowed(behaviors("dropper")) } else { item_behaviors(&stack) };
         let mut out = self.dispense(&list, &src, stack);
+        if k == Kind::Dropper && self.container_at(src.front()).is_none() {
+            // (Mojang's dropper clicks once more by itself.)
+            self.bedrock_click(p.map(f64::from), true, Click::Block(state));
+        }
         // `setItem` cuts a stack that a command made too big (`limitSize`).
         out.count = out.count.min(out.max_stack());
         self.inv_put(&inv, slot, out);
@@ -264,6 +290,7 @@ impl Sim {
 
     /// Vanilla `DispenseBehavior.dispense`: the first behaviour that does something wins.
     fn dispense(&mut self, list: &[Behavior], src: &Src, mut stack: ItemStack) -> ItemStack {
+        let fired = stack.info().name;
         for b in list {
             match self.run_behavior(b, src, &mut stack) {
                 Res::Failure => continue,
@@ -271,15 +298,17 @@ impl Sim {
                     if !matches!(b, Behavior::InsertIntoContainer) {
                         self.dispense_smoke(src.p, src.facing);
                         self.dispense_sound(src.p, false);
+                        self.bedrock_click(smoke_from(src.p, src.facing), false, Click::Data(1000));
                     }
                     return stack;
                 }
                 Res::Success(rest) => {
+                    self.bedrock_success(b, src, fired);
                     match b {
                         Behavior::InsertIntoContainer => {}
                         Behavior::Ignite => {
                             self.dispense_smoke(src.p, src.facing);
-                            self.flint_and_steel_sound(src.front());
+                            self.flint_and_steel_sound(src.front(), false);
                         }
                         // The projectile's own sound played as it left.
                         Behavior::ShootProjectile(_) => self.dispense_smoke(src.p, src.facing),
@@ -287,7 +316,7 @@ impl Sim {
                             self.dispense_smoke(src.p, src.facing);
                             let (dx, dy, dz) = place::DIRS[src.facing as usize];
                             let c = center(src.p);
-                            self.sound_at([c[0] + 0.5 * dx as f64, c[1] + 0.5 * dy as f64, c[2] + 0.5 * dz as f64], "item.bottle.fill", "bottle.fill", 1.0, 1.0);
+                            self.sound_at([c[0] + 0.5 * dx as f64, c[1] + 0.5 * dy as f64, c[2] + 0.5 * dz as f64], "item.bottle.fill", "", 1.0, 1.0);
                         }
                         _ => {
                             self.dispense_smoke(src.p, src.facing);
@@ -300,7 +329,37 @@ impl Sim {
         }
         self.dispense_sound(src.p, false);
         self.dispense_smoke(src.p, src.facing);
+        // (Shears that find nothing to cut are silent there.)
+        match list {
+            [Behavior::Shear] => {}
+            [Behavior::Ignite] => self.bedrock_click(smoke_from(src.p, src.facing), false, Click::Data(-1)),
+            _ => self.bedrock_click(smoke_from(src.p, src.facing), false, Click::Data(1000)),
+        }
         stack
+    }
+
+    /// What Bedrock players hear of an item that went well: Mojang's server clicks for most of
+    /// them, and has no sound for what a bucket, a bottle or an igniter does there.
+    fn bedrock_success(&self, b: &Behavior, src: &Src, fired: &str) {
+        let extra = match b {
+            // They only have a launch (`shoot_sound`), or are put down without a sound.
+            Behavior::ShootProjectile(_) if !matches!(fired, "arrow" | "spectral_arrow" | "tipped_arrow" | "firework_rocket" | "wind_charge") => return,
+            Behavior::InsertIntoContainer | Behavior::PlaceBlock => return,
+            // The block it falls out at.
+            Behavior::DropItem => Click::Block(self.bs(src.front())),
+            Behavior::EmptyBucket => Click::Data(1000),
+            _ => Click::Data(-1),
+        };
+        self.bedrock_click(smoke_from(src.p, src.facing), true, extra);
+    }
+
+    /// The click of a dispenser as Mojang's Bedrock server sends it.
+    fn bedrock_click(&self, at: [f64; 3], ok: bool, of: Click) {
+        let extra = match of {
+            Click::Data(n) => n,
+            Click::Block(state) => crate::data::java_to_bedrock()[state as usize] as i32,
+        };
+        self.broadcast_near(at, 64.0, Event::LevelSound { pos: at, name: if ok { "block.click" } else { "block.click.fail" }, extra, state: 0, entity: "" });
     }
 
     fn run_behavior(&mut self, b: &Behavior, src: &Src, stack: &mut ItemStack) -> Res {
@@ -406,7 +465,9 @@ impl Sim {
                     return Res::Failure;
                 }
                 self.water_splashes(src.p);
-                self.sound_at(center(src.p), "item.bottle.empty", "bottle.empty", 1.0, 1.0);
+                self.sound_at(center(src.p), "item.bottle.empty", "", 1.0, 1.0);
+                let at = smoke_from(src.p, src.facing);
+                self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name: "splash", extra: 8_388_607, state: 0, entity: "" });
                 self.game_event_at(GameEvent::FluidPlace, src.p, GameCtx::NONE);
                 if let Some(mud) = registry().block("mud") {
                     self.set_block_flags(f, mud.default, fl::ALL);
@@ -464,8 +525,8 @@ impl Sim {
                 if !crate::data::behavior::bucket_pickup(kind::block(st)) {
                     return Res::Failure;
                 }
-                let Some((filled, java, bedrock)) = self.pickup_block(f, st, false) else { return Res::Failure };
-                self.sound_at(center(f), java, bedrock, 1.0, 1.0);
+                let Some((filled, java, _)) = self.pickup_block(f, st, false) else { return Res::Failure };
+                self.sound_at(center(f), java, "", 1.0, 1.0);
                 self.game_event_at(GameEvent::FluidPickup, f, GameCtx::NONE);
                 self.consume_with_remainder(src, stack, super::buckets::bucket_named(filled))
             }
@@ -508,6 +569,7 @@ impl Sim {
                     self.game_event_at(GameEvent::BlockPlace, f, GameCtx::NONE);
                 } else if super::campfire::can_light(target) {
                     self.set_and_update(f, kind::set_bool(target, "lit", true));
+                    self.broadcast_near(center(f), 16.0, Event::LevelSound { pos: f.map(f64::from), name: "ignite", extra: -1, state: 0, entity: "" });
                     self.game_event_at(GameEvent::BlockChange, f, GameCtx::NONE);
                 } else if !(kind::of(target) == Kind::Tnt && self.prime_tnt(f, None)) {
                     return Res::Failure;
@@ -561,7 +623,7 @@ impl Sim {
                 let t = rel(src.p, src.facing);
                 let pos = [t[0] as f64 + 0.5, t[1] as f64, t[2] as f64 + 0.5];
                 self.spawn_primed_tnt(pos, None, None);
-                self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.tnt.primed", bedrock: "fuse", pos, volume: 1.0, pitch: 1.0 });
+                self.tnt_hiss(pos, smoke_from(src.p, src.facing));
                 self.game_event_at(GameEvent::EntityPlace, t, GameCtx::NONE);
                 stack.shrink(1);
                 Res::Success(stack.clone())
@@ -595,6 +657,7 @@ impl Sim {
             self.spawn_item_from(src.p, src.facing, rest);
             self.dispense_sound(src.p, true);
             self.dispense_smoke(src.p, src.facing);
+            self.bedrock_click(smoke_from(src.p, src.facing), true, Click::Block(self.bs(src.front())));
         }
         Res::Success(stack.clone())
     }
@@ -647,29 +710,17 @@ impl Sim {
         self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 0 });
     }
 
-    /// Level events 1000 (click) and 1001 (failed click).
+    /// Level events 1000 (click) and 1001 (failed click), for Java players (`bedrock_click`).
     fn dispense_sound(&self, p: P, ok: bool) {
         let [x, y, z] = p;
-        let (event, data) = if ok { (1000, 1000) } else { (1001, 1200) };
-        self.broadcast_near(center(p), 64.0, Event::LevelEvent { x, y, z, java: event, bedrock: 0, data: 0 });
-        // Bedrock's data is the pitch.
-        self.broadcast_near(center(p), 64.0, Event::LevelEvent { x, y, z, java: 0, bedrock: event, data });
+        self.broadcast_near(center(p), 64.0, Event::LevelEvent { x, y, z, java: if ok { 1000 } else { 1001 }, bedrock: 0, data: 0 });
     }
 
     /// Level event 2000: smoke out of the face. Bedrock places it itself (as Geyser does).
     fn dispense_smoke(&self, p: P, dir: u8) {
         let c = center(p);
         self.broadcast_near(c, 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 2000, bedrock: 0, data: dir as i32 });
-        let (data, off) = match dir {
-            DOWN => (4, [0.0, -0.9, 0.0]),
-            UP => (4, [0.0, 0.5, 0.0]),
-            NORTH => (1, [0.0, -0.2, -0.7]),
-            SOUTH => (7, [0.0, -0.2, 0.7]),
-            WEST => (3, [-0.7, -0.2, 0.0]),
-            _ => (5, [0.7, -0.2, 0.0]),
-        };
-        let pos = [(c[0] + off[0]) as f32, (c[1] + off[1]) as f32, (c[2] + off[2]) as f32];
-        self.broadcast_near(c, 64.0, Event::BedrockLevelEvent { pos, id: 2000, data });
+        self.broadcast_near(c, 64.0, Event::BedrockLevelEvent { pos: smoke_from(p, dir).map(|v| v as f32), id: 2000, data: smoke_data(dir) });
     }
 
     /// A sound at a point for both editions (Bedrock: a LevelSoundEvent name).
@@ -825,7 +876,7 @@ impl Sim {
     /// The click of a crafter that makes nothing.
     fn crafter_fails(&mut self, p: P) {
         self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1050, bedrock: 0, data: 0 });
-        self.sound_at(center(p), "", "crafter.fail", 1.0, 1.0);
+        self.broadcast_near(center(p), 16.0, Event::LevelSound { pos: p.map(f64::from), name: "crafter.fail", extra: -1, state: self.bs(p), entity: "" });
     }
 
     /// `CrafterBlock.dispenseItem`: true when something was thrown out into the world.
@@ -853,7 +904,9 @@ impl Sim {
         if !left.is_empty() {
             self.spawn_item_from(p, dir, left);
             self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1049, bedrock: 0, data: 0 });
-            self.sound_at(center(p), "", "crafter.craft", 1.0, 1.0);
+            self.broadcast_near(center(p), 16.0, Event::LevelSound { pos: p.map(f64::from), name: "crafter.craft", extra: -1, state: self.bs(p), entity: "" });
+            // (BDS 1.26.71: white smoke.)
+            self.broadcast_near(center(p), 64.0, Event::BedrockLevelEvent { pos: smoke_from(p, dir).map(|v| v as f32), id: 3609, data: smoke_data(dir) });
             self.broadcast_near(center(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 2010, bedrock: 0, data: dir as i32 });
             return true;
         }

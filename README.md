@@ -48,7 +48,7 @@ to install.
 **For server owners**
 
 - **Light and fast.** Flint needs a fraction of the memory and CPU that vanilla and Paper use
-  for the same players, and it starts in under a second.
+  for the same players, and it starts in under a second.<!-- benchmark-claim:start --> It is the fastest full Minecraft server in [our benchmark](#how-it-compares).<!-- benchmark-claim:end -->
 - **Your worlds just work.** Bring a vanilla world (1.18 or later) and take it back to vanilla
   26.4.1 any time. Older worlds are upgraded the way vanilla does it.
 - **Careful with your world.** Saving is built so that a crash, a power cut or a full disk doesn't
@@ -91,20 +91,51 @@ blocks feel like real ones and can show a server's own lighting and shadows.
 ## How it compares
 
 <!-- benchmark:start (written by bench/compare.py) -->
-| | Flint | Vanilla | Paper | Pumpkin |
-|---|---:|---:|---:|---:|
-| Starting up with a new world | **0.02 s** | 9.5 s | 12.0 s | 0.04 s |
-| Until the first player is in the new world | **0.30 s** | 11.7 s | 15.4 s | 0.76 s |
-| Memory with nobody online | **57 MB** | 1,095 MB | 1,414 MB | 82 MB |
-| CPU with 100 players | **24 %** | 335 % | 323 % | 166 % |
-| Memory with 100 players | **137 MB** | 1,728 MB | 1,726 MB | 540 MB |
-| Time per game tick with 100 players | **5.5 ms** | 56.5 ms | 43.9 ms | 27.1 ms |
-| CPU with 10 players flying over new land | **123 %** | 293 % | 206 % | 168 % |
+**In our benchmark, Flint is the fastest full Minecraft server for 26.4.1.** On a desktop computer
+and a virtual machine in the cloud it had the shortest ticks and used the least CPU and memory of
+all servers that did the whole work. The others were vanilla, Fabric with mods for speed, Paper,
+Purpur, Canvas and Pumpkin.
 
-Measured on December 24, 2026 with bots on a normal world; 100 % CPU is one
-core fully busy. No feature of vanilla is known to be missing from Flint, but small differences
-remain. The [benchmark page](docs/benchmarks.md) is updated every week and has more numbers and how
-they are measured.
+It is our own benchmark, and Flint doesn't win everything:
+
+- In 2 of the 22 [stress scenes](docs/stress.md), measured with vanilla, Paper and Pumpkin, another
+  server is faster: 517 pistons moving rows of 10 slime blocks (Paper); 961 copper bulbs going on
+  and off (vanilla and Paper).
+- [Minestom](docs/benchmarks.md#next-to-a-library-minestom) has shorter ticks on flat land. It is a
+  library to build a server with, not one to play vanilla on.
+
+On a desktop computer: 6 cores, 12 threads (AMD Ryzen 5 5500), 31 GB of memory. Measured on December 24, 2026.
+
+| | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Starting up with a new world | **0.02 s** | 7.2 s | 10.4 s | 8.5 s | 9.0 s | 8.6 s | 0.03 s |
+| Until the first player is in the new world | **0.16 s** | 8.7 s | 11.8 s | 10.0 s | 10.6 s | 10.2 s | 0.27 s |
+| Memory with nobody online | **70 MB** | 1,192 MB | 1,230 MB | 1,462 MB | 1,463 MB | 1,461 MB | 93 MB |
+| CPU with 100 players | **19 %** | 504 % | 480 % | 421 % | 420 % | 282 % | 188 % |
+| Memory with 100 players | **154 MB** | 1,568 MB | 1,709 MB | 2,393 MB | 2,084 MB | 1,772 MB | 450 MB |
+| Time per game tick with 100 players | **4.3 ms** | 78.7 ms | 23.1 ms | 27.7 ms | 26.8 ms | 35.0 ms | 13.4 ms |
+| CPU with 10 players flying over new land | **156 %** | 390 % | 311 % | 230 % | 223 % | 243 % | 165 % |
+
+<details>
+<summary>On a virtual machine in the cloud: 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.80GHz), 16 GB of memory. Measured on December 24, 2026.</summary>
+
+| | Flint | Vanilla | Fabric with mods | Paper | Purpur | Canvas | Pumpkin |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Starting up with a new world | **0.06 s** | 18.0 s | 24.4 s | 20.9 s | 25.9 s | 22.3 s | 0.23 s |
+| Until the first player is in the new world | **0.68 s** | 21.4 s | 29.9 s | 27.3 s | 31.6 s | 32.0 s | 1.5 s |
+| Memory with nobody online | **57 MB** | 1,092 MB | 1,171 MB | 1,388 MB | 1,439 MB | 1,416 MB | 77 MB |
+| CPU with 100 players | **38 %** | 316 % | 357 % | 309 % | 303 % | 343 % | 284 % |
+| Memory with 100 players | **126 MB** | 1,476 MB | 2,591 MB | 1,875 MB | 1,714 MB | 2,404 MB | 620 MB |
+| Time per game tick with 100 players | **8.8 ms** | 89.7 ms | 199 ms | 121 ms | 109 ms | 280 ms | 76.6 ms |
+| CPU with 10 players flying over new land | **241 %** | 337 % | 345 % | 202 % (land missing) | 206 % (land missing) | 198 % (land missing) | 277 % |
+
+"Land missing": the server sent flying players less than half of the land that came into view.
+
+</details>
+
+The players are bots on a normal world; 100 % CPU is one core fully busy. No feature of vanilla is
+known to be missing from Flint, but small differences remain. The [benchmark page](docs/benchmarks.md)
+is updated every week and has more numbers, how they are measured, and which servers are missing.
 <!-- benchmark:end -->
 
 ## Where it's at

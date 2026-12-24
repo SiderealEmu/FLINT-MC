@@ -32,7 +32,7 @@ pub(crate) mod structure;
 
 pub use conn::{Parked, frame_block, resume_relayed};
 pub(crate) use item::creative as creative_inventory;
-pub(crate) use item::disk_nbt as item_disk_nbt;
+pub(crate) use item::{carried_block, disk_nbt as item_disk_nbt};
 pub(crate) use item::from_disk as item_from_disk;
 pub(crate) use item::le;
 #[cfg(test)]

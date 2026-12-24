@@ -54,6 +54,8 @@ pub struct Prepared {
     range: Interval,
     axes: u8,
     input: Arc<Sampler>,
+    /// Whether a `domain_warp` is in it.
+    warps: bool,
 }
 
 impl std::fmt::Debug for Prepared {
@@ -175,6 +177,8 @@ pub enum Df {
     Land(OfLand),
     Upscale(DfRef, [(Mode, i32); 3]),
     Slice(Axis, i32, DfRef),
+    /// `DomainWarpFunction`: the first one, at a place moved by what the other three say (x, y, z).
+    Warp(DfRef, [DfRef; 3]),
     FindTopSurface(DfRef, DfRef, i32, i32),
     Spline(Spline<DfRef>),
     Gradient(Axis, Tiling, Coord, Coord, f32, f32),
@@ -397,6 +401,13 @@ impl Loader {
                         Df::Upscale(child(self, "input")?, [ax("x")?, ax("y")?, ax("z")?])
                     }
                     "slice" => Df::Slice(parse_axis(v.get("axis"))?, i(v, "coordinate")?, child(self, "input")?),
+                    "domain_warp" => {
+                        let by = [self.opt(v, "offset_x")?, self.opt(v, "offset_y")?, self.opt(v, "offset_z")?];
+                        if by.iter().all(|o| is_zero(o)) {
+                            return Err("At least one of offset_x, offset_y, or offset_z must be specified".into());
+                        }
+                        Df::Warp(child(self, "input")?, by)
+                    }
                     "find_top_surface" => Df::FindTopSurface(child(self, "density")?, child(self, "upper_bound")?, i(v, "lower_bound")?, i(v, "cell_height")?),
                     "old_blended_noise" => Df::OldBlended {
                         xz_scale: f(v, "xz_scale")?,
@@ -499,7 +510,7 @@ impl Df {
                 r = upscale::modify_range(r, ax[0].1, ax[0].0);
                 upscale::modify_range(r, ax[1].1, ax[1].0)
             }
-            Slice(_, _, i) => i.range(),
+            Slice(_, _, i) | Warp(i, _) => i.range(),
             FindTopSurface(_, upper, lower, _) => Interval::of(*lower as f32, super::interval::jmax(*lower as f32, upper.range().max)),
             Spline(s) => s.range(&|c: &DfRef| c.range()),
             Gradient(_, _, _, _, a, b) => Interval::encapsulating2(*a, *b),
@@ -539,6 +550,7 @@ impl Df {
             IntervalSelect(i, _, fs) => fs.iter().fold(i.axes(), |a, f| a | f.axes()),
             Prepared(p) => p.axes,
             Slice(ax, _, i) => i.axes() & !ax.bit(),
+            Warp(i, by) => by.iter().fold(i.axes(), |a, o| a | o.axes()),
             FindTopSurface(d, u, _, _) => (d.axes() | u.axes()) & !2,
             Spline(s) => {
                 let mut a = 0;
@@ -654,6 +666,14 @@ impl Df {
                 }
                 Slice(*ax, *c, a)
             }
+            Warp(i, by) => {
+                let a = r(i);
+                let nb = [r(&by[0]), r(&by[1]), r(&by[2])];
+                if same(&a, i) && nb.iter().zip(by).all(|(x, y)| same(x, y)) {
+                    return self.clone();
+                }
+                Warp(a, nb)
+            }
             FindTopSurface(d, u, lo, cell) => {
                 let (a, b) = (r(d), r(u));
                 if same(&a, d) && same(&b, u) {
@@ -726,11 +746,13 @@ pub struct Compiler {
     prepared: Vec<(DfRef, DfRef)>,
     compiled: Vec<(DfRef, Arc<Sampler>)>,
     next_id: usize,
+    /// Whether what was compiled since this was last put to false has a `domain_warp` in it.
+    warps: bool,
 }
 
 impl Compiler {
     pub fn new(ctx: CompileCtx) -> Self {
-        Self { ctx, prepared: Vec::new(), compiled: Vec::new(), next_id: 0 }
+        Self { ctx, prepared: Vec::new(), compiled: Vec::new(), next_id: 0, warps: false }
     }
 
     /// `getSampler`: compile once per distinct function.
@@ -739,7 +761,12 @@ impl Compiler {
             return s.clone();
         }
         let opt = self.optimize(f);
-        let s = Arc::new(self.compile(&opt));
+        self.warps = false;
+        let mut s = self.compile(&opt);
+        if self.warps {
+            s = Sampler::Undivided(Box::new(s));
+        }
+        let s = Arc::new(s);
         self.compiled.push((f.clone(), s.clone()));
         s
     }
@@ -767,8 +794,9 @@ impl Compiler {
         let id = self.next_id;
         self.next_id += 1;
         let opt = self.optimize(input);
+        self.warps = false;
         let sampler = Arc::new(self.compile(&opt));
-        let p: DfRef = Arc::new(Df::Prepared(Arc::new(Prepared { id, range: opt.range(), axes: opt.axes(), input: sampler })));
+        let p: DfRef = Arc::new(Df::Prepared(Arc::new(Prepared { id, range: opt.range(), axes: opt.axes(), input: sampler, warps: self.warps })));
         self.prepared.push((input.clone(), p.clone()));
         p
     }
@@ -915,7 +943,20 @@ impl Compiler {
                 }
             }
             Cache(_) => panic!("cache compiled before deduplication"),
-            Prepared(p) => Sampler::Cache(p.id, p.input.clone()),
+            Prepared(p) => {
+                self.warps |= p.warps;
+                Sampler::Cache(p.id, p.input.clone())
+            }
+            Warp(i, by) => {
+                self.warps = true;
+                let input = b(self.compile(i));
+                if let [Some(x), Some(y), Some(z)] = [konst(&by[0]), konst(&by[1]), konst(&by[2])] {
+                    return Sampler::Moved(input, [x as i32, y as i32, z as i32]);
+                }
+                let (x, z) = (b(self.compile(&by[0])), b(self.compile(&by[2])));
+                let y = (i.axes() & 2 != 0).then(|| b(self.compile(&by[1])));
+                Sampler::Warp { input, x, y, z }
+            }
             BlendDensity(i) => Sampler::Blend(b(self.compile(i))),
             BlendAlpha => Sampler::BlendAlpha,
             BlendOffset => Sampler::BlendOffset,
@@ -1059,4 +1100,47 @@ fn slice_uniform(f: &DfRef, parent: u8) -> DfRef {
         out = Arc::new(Df::Slice(Axis::Y, 0, out));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::sampler::Ctx;
+    use super::super::volume::Volume;
+    use super::*;
+
+    /// `domain_warp` gives what its input has at the place it moves to, asked for one block or for
+    /// a chunk, whether the places lie close together or far apart.
+    #[test]
+    fn a_warp_looks_elsewhere() {
+        let grad = |axis: &str| serde_json::json!({"type": "gradient", "axis": axis, "from_coordinate": -4096, "to_coordinate": 4096, "from_value": -4096, "to_value": 4096});
+        let input = serde_json::json!({"type": "add", "left": {"type": "mul", "left": grad("x"), "right": 100}, "right": grad("z")});
+        let deep = serde_json::json!({"type": "add", "left": input, "right": {"type": "mul", "left": grad("y"), "right": 0.25}});
+        let anchors = Anchors { min_y: 0, height: 256, sea_level: 63 };
+        let mut made = Compiler::new(CompileCtx::new(1, false, anchors));
+        let mut check = |json: Value, to: &dyn Fn(i32, i32, i32) -> f32| {
+            let f = Loader::default().parse(&json).unwrap();
+            let s = made.sampler(&f);
+            for vol in [Volume::blocks(16, 8, 16, -32, 4, 48), Volume::stepped(5, 3, 5, -8, 0, 16, 4, 8, 4)] {
+                let mut parts = vec![0.0; vol.size()];
+                s.sample_in_parts(&mut Ctx::cached(), &mut parts, &vol);
+                for x in 0..vol.size_x {
+                    for z in 0..vol.size_z {
+                        for y in 0..vol.size_y {
+                            let (bx, by, bz) = (vol.block_x(x), vol.block_y(y), vol.block_z(z));
+                            assert_eq!(parts[vol.index(x, y, z)], to(bx, by, bz), "{json} at {bx} {by} {bz}");
+                            assert_eq!(s.sample_value(&mut Ctx::uncached(), bx, by, bz), to(bx, by, bz), "{json} at {bx} {by} {bz}");
+                        }
+                    }
+                }
+            }
+        };
+        let at = |x: i32, y: i32, z: i32| x as f32 * 100.0 + z as f32 + y as f32 * 0.25;
+        check(serde_json::json!({"type": "domain_warp", "input": deep, "offset_x": 3.9, "offset_z": -2.9}), &|x, y, z| at(x + 3, y, z - 2));
+        check(serde_json::json!({"type": "domain_warp", "input": deep, "offset_y": grad("x")}), &|x, y, z| at(x, y + x, z));
+        check(serde_json::json!({"type": "domain_warp", "input": input, "offset_x": {"type": "mul", "left": grad("z"), "right": 0.5}, "offset_y": 7}), &|x, _, z| at(x + z / 2, 0, z));
+        // So far apart that every block is asked for by itself.
+        check(serde_json::json!({"type": "domain_warp", "input": input, "offset_x": {"type": "mul", "left": grad("z"), "right": 9}, "offset_z": grad("x")}), &|x, _, z| at(x + z * 9, 0, z + x));
+        let none = serde_json::json!({"type": "domain_warp", "input": 1, "offset_y": 0});
+        assert_eq!(Loader::default().parse(&none).unwrap_err(), "At least one of offset_x, offset_y, or offset_z must be specified");
+    }
 }

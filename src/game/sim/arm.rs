@@ -102,19 +102,16 @@ impl Sim {
         self.click_swing(id, true);
     }
 
-    /// `swing` for a click a Bedrock client swings at by itself anyway.
-    pub(super) fn swing_java(&mut self, id: i32) {
-        self.click.done = true;
-        if self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Java) {
-            self.swing(id);
-        }
-    }
-
-    /// `ServerPlayer.swingAndResetAttackStrength`.
+    /// `ServerPlayer.swingAndResetAttackStrength`. Not for Bedrock players: their game swings at
+    /// blocks and with items by itself and says so (`ToGame::SwingFor`), and Mojang's server
+    /// tells the others no more than that.
     fn click_swing(&mut self, id: i32, own: bool) {
         self.click.done = true;
+        if self.players.get(&id).is_none_or(|p| p.snap.edition != Edition::Java) {
+            return;
+        }
         if self.arm_swing(id, self.click.offhand, self.click.motion, own) {
-            if let Some(p) = self.players.get_mut(&id).filter(|p| p.snap.edition == Edition::Java) {
+            if let Some(p) = self.players.get_mut(&id) {
                 p.attack_ticker = 0;
             }
         }

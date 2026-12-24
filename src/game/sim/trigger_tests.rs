@@ -4,6 +4,8 @@
 use super::environment_tests::join;
 use super::redstone_tests::{TestSim, sim, stack, st};
 use super::*;
+use crate::game::codec::of_json;
+use crate::game::predicate::{json_tag, tag_json};
 use crate::nbt::Tag;
 use serde_json::{Value, json};
 
@@ -19,8 +21,8 @@ impl Watched {
         let mut s = sim(world);
         for (name, trigger, conditions) in watch {
             let v = json!({"criteria": {"a": {"trigger": trigger, "conditions": conditions}}});
-            crate::game::advancement_format::advancement(&crate::game::predicate::json_tag(&v)).result().unwrap_or_else(|e| panic!("{name}: {e}"));
-            s.cmd.fns.adv_files.insert(format!("test:{name}"), v);
+            let read = of_json(|| crate::game::advancement_format::advancement(&json_tag(&v))).result().unwrap_or_else(|e| panic!("{name}: {e}"));
+            s.cmd.fns.adv_files.insert(format!("test:{name}"), tag_json(&read));
         }
         s.cmd.fns.generation += 1;
         run(&mut s, "gamerule spawn_mobs false");
@@ -108,6 +110,28 @@ fn buckets_and_hands() {
     assert_eq!(w.told(), ["placed", "used on"]);
     assert_eq!(w.held(), "1 bucket");
     assert_eq!(w.s.world.get_block(2, -60, 0), st("powder_snow", &[]));
+}
+
+/// A number a file asks for in an item's data is of the smallest kind that holds it, unless the
+/// data is written as a string: `21` is `21b`.
+#[test]
+fn numbers_in_the_data_of_items() {
+    let has = |data: Value| json!({"items": [{"predicates": {"custom_data": data}}]});
+    let mut w = Watched::new(
+        "trigger-data",
+        &[
+            ("byte", "inventory_changed", has(json!({"a:kind": 21}))),
+            ("short", "inventory_changed", has(json!({"a:kind": 300}))),
+            ("int", "inventory_changed", has(json!("{\"a:kind\":21}"))),
+            ("in hand", "inventory_changed", json!({"player": who(json!({"equipment": {"mainhand": {"predicates": {"custom_data": {"a:kind": 21}}}}}))})),
+        ],
+    );
+    for (data, met) in [("21b", &["byte", "in hand"][..]), ("21", &["int"]), ("300s", &["short"]), ("300", &[]), ("21s", &[])] {
+        run(&mut w.s, "clear @a");
+        w.told();
+        run(&mut w.s, &format!("item replace entity @a weapon.mainhand with clock[custom_data={{\"a:kind\":{data}}}]"));
+        assert_eq!(w.told(), met, "{data}");
+    }
 }
 
 /// Effects are told of when they come, change and go, with who gave them.

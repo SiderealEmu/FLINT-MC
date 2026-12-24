@@ -404,7 +404,8 @@ impl Sim {
     /// Particles for a bone meal use (level event 1505; Bedrock "crop growth" particles).
     pub(super) fn bonemeal_particles(&self, p: P) {
         let [x, y, z] = p;
-        self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x, y, z, java: 1505, bedrock: 2005, data: 15 });
+        self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x, y, z, java: 1505, bedrock: 0, data: 15 });
+        self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x, y, z, java: 0, bedrock: 2005, data: 0 });
     }
 }
 

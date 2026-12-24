@@ -272,6 +272,7 @@ pub fn about(ev: &Event) -> About {
         | Event::Totem { id }
         | Event::Teleported { id }
         | Event::KineticHit { id }
+        | Event::BedrockPlayerEvent { id, .. }
         | Event::HoneyDrops { id, .. }
         | Event::PlayerSound { id, .. }
         | Event::PlayerBlockSound { id, .. }
@@ -292,7 +293,7 @@ pub fn about(ev: &Event) -> About {
             use crate::game::blockfx::Fx as F;
             match f {
                 F::BedrockSound { pos, .. } | F::Call { pos, .. } => Place(*pos),
-                F::Record { pos, .. } | F::RecordEnds { pos, .. } | F::Brushed { pos, .. } => at(*pos),
+                F::Record { pos, .. } | F::RecordGoes { pos, .. } | F::RecordEnds { pos, .. } | F::Brushed { pos, .. } => at(*pos),
                 _ => Private,
             }
         }
@@ -384,6 +385,9 @@ fn update(u: &mut MobUpdate) {
         | MobUpdate::Drank { id: n, .. }
         | MobUpdate::BedrockAttack { id: n }
         | MobUpdate::LandingDust { id: n }
+        | MobUpdate::Fed { id: n, .. }
+        | MobUpdate::Hearts { id: n }
+        | MobUpdate::BedrockEvent { id: n, .. }
         | MobUpdate::Shrugged { id: n, .. }
         | MobUpdate::Swing { id: n, .. }
         | MobUpdate::Flight { id: n, .. }
@@ -474,6 +478,7 @@ pub fn set_apart(ev: &mut Event) {
         | Event::Totem { id: n }
         | Event::Teleported { id: n }
         | Event::KineticHit { id: n }
+        | Event::BedrockPlayerEvent { id: n, .. }
         | Event::HoneyDrops { id: n, .. }
         | Event::PlayerSound { id: n, .. }
         | Event::PlayerBlockSound { id: n, .. }

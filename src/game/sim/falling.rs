@@ -6,7 +6,7 @@
 use super::item_motion::{AIR_DRAG, Room};
 use super::update::*;
 use super::*;
-use crate::game::Landing;
+use crate::game::{Fall, Landing};
 use crate::game::mob::MobType;
 
 /// The falling block entity's width and height.
@@ -163,7 +163,9 @@ impl Sim {
         }
         let f = Falling { state: carried, start: p, time: 0, drop_item: true, cancel_drop: false, hurt };
         let pos = [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5];
-        Some(self.spawn_entity(pos, [0.0; 3], Body::Falling(Box::new(f))))
+        let id = self.spawn_entity(pos, [0.0; 3], Body::Falling(Box::new(f)));
+        self.eng.falls.push(Fall { id, at: p, state: self.bs(p), landed: false });
+        Some(id)
     }
 
     /// `FallingBlockEntity.tick`.
@@ -194,6 +196,7 @@ impl Sim {
             self.entities.remove(&id);
             return;
         }
+        self.falling_splash(id, old);
         self.falling_end(id, old);
     }
 
@@ -249,7 +252,7 @@ impl Sim {
         let k = fallable(state);
         if cancel_drop {
             self.remove_falling(id, false);
-            self.broken_after_fall(state, bp, id, epos);
+            self.broken_after_fall(state, bp, id, epos, true);
             return;
         }
         // (`canBeReplaced`: more than one layer of snow stays.)
@@ -267,6 +270,7 @@ impl Sim {
             if self.set_and_update(bp, state) {
                 // (The clients lose the entity once they have the block.)
                 self.eng.landed.push(Landing { id, at: bp, state: self.bs(bp) });
+                self.eng.falls.push(Fall { id, at: bp, state: self.bs(bp), landed: true });
                 let tile = self.remove_light(id).and_then(|mut e| e.more.as_mut().and_then(|m| m.tile.take()));
                 self.on_land(state, bp, here);
                 if let Some(t) = tile {
@@ -274,13 +278,13 @@ impl Sim {
                 }
             } else if drops {
                 self.remove_falling(id, false);
-                self.broken_after_fall(state, bp, id, epos);
+                self.broken_after_fall(state, bp, id, epos, false);
                 self.drop_falling_item(state, epos);
             }
         } else {
             self.remove_falling(id, false);
             if drops {
-                self.broken_after_fall(state, bp, id, epos);
+                self.broken_after_fall(state, bp, id, epos, false);
                 self.drop_falling_item(state, epos);
             }
         }
@@ -316,17 +320,37 @@ impl Sim {
         let _ = self.data_put_root(&target, c);
     }
 
-    /// `Fallable.onBrokenAfterFall`.
-    fn broken_after_fall(&mut self, state: u16, p: P, id: i32, pos: [f64; 3]) {
+    /// `Fallable.onBrokenAfterFall`. `worn`: it broke of the fall, and not for want of a place.
+    fn broken_after_fall(&mut self, state: u16, p: P, id: i32, pos: [f64; 3], worn: bool) {
+        let broken = Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 0, bedrock: 2001, data: crate::data::java_to_bedrock()[state as usize] as i32 };
         match fallable(state) {
-            Some(Fb::Anvil) => self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1029, bedrock: 1020, data: 0 }),
+            Some(Fb::Anvil) => {
+                // (Bedrock shows an anvil without a place as any block that breaks.)
+                self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1029, bedrock: if worn { 1020 } else { 0 }, data: 0 });
+                if !worn {
+                    self.broadcast_near(pos_f(p), 64.0, broken);
+                }
+            }
             // Suspicious sand and gravel crumble where they land.
             Some(Fb::Brushable) => {
                 self.broadcast(Event::BlockBroken { by: -1, x: p[0], y: p[1], z: p[2], state });
                 // (The middle of the falling block, which is 0.98 high.)
                 self.game_event(GameEvent::BlockDestroy, [pos[0], pos[1] + 0.49, pos[2]], GameCtx::by(id));
             }
-            _ => self.speleothem_broken_after_fall(state, p, false),
+            _ if super::speleothem::kind_of(state).is_some() => self.speleothem_broken_after_fall(state, p, false),
+            // Java shows nothing but the item.
+            _ => self.broadcast_near(pos_f(p), 64.0, broken),
+        }
+    }
+
+    /// What falls into water splashes on Bedrock. (On Java it makes no sound.)
+    fn falling_splash(&self, id: i32, old: [f64; 3]) {
+        let Some(e) = self.entities.get(&id) else { return };
+        let wet = |p: [f64; 3]| is_water(self.bs(p.map(|c| c.floor() as i32)));
+        if wet(e.pos) && !wet(old) {
+            let speed = (e.vel[1].abs() * 0.2).min(1.0) as f32;
+            let pos = [e.pos[0], e.pos[1] + 0.49, e.pos[2]];
+            self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: "splash", extra: crate::game::splash_data(speed), state: 0, entity: "minecraft:falling_block" });
         }
     }
 

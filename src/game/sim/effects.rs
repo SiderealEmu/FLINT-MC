@@ -405,7 +405,11 @@ impl Sim {
                 self.broadcast(Event::Teleported { id });
                 self.game_event(GameEvent::Teleport, [from.x, from.y, from.z], GameCtx::by(id));
                 let at = [x, y, z];
-                self.broadcast_near(at, 16.0, Event::Sound { java: "item.chorus_fruit.teleport", bedrock: "teleport", pos: at, volume: 1.0, pitch: 1.0 });
+                self.broadcast_near(at, 16.0, Event::Sound { java: "item.chorus_fruit.teleport", bedrock: "", pos: at, volume: 1.0, pitch: 1.0 });
+                // Mojang's Bedrock server has it heard at both ends.
+                for at in [[from.x, from.y, from.z], at] {
+                    self.broadcast_near(at, 16.0, Event::PlayerSound { id, pos: [at[0], at[1] + 1.62, at[2]], name: "teleport", extra: -1 });
+                }
                 if directional {
                     let block = |v: [f64; 3]| v.map(|c| c.floor() as i32);
                     let origin = block([from.x, from.y, from.z]);

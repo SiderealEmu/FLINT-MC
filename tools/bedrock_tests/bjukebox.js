@@ -76,8 +76,11 @@ c.once('spawn', async () => {
   }
   const at = (p, x, y, z) => p.position.x === x && p.position.y === y && p.position.z === z
   const block = (n, x, y, z) => { const u = since('update_block', n).filter(p => at(p, x, y, z)).pop(); return u ? u.block_runtime_id >>> 0 : undefined }
-  // The sounds played at a block since packet number n of level_sound_event.
-  const sounds = (n, x, y, z) => since('level_sound_event', n).filter(p => Math.floor(p.position.x) === x && Math.floor(p.position.y) === y && Math.floor(p.position.z) === z).map(p => p.sound_id)
+  // The music started at a block since packet number n of play_sound (places in eighths), and the
+  // sounds that were stopped since number n of clientbound_update_sound_data.
+  const music = (n, x, y, z) => since('play_sound', n).filter(p => Math.floor(p.coordinates.x / 8) === x && Math.floor(p.coordinates.y / 8) === y && Math.floor(p.coordinates.z / 8) === z)
+  const sounds = (n, x, y, z) => music(n, x, y, z).map(p => p.name)
+  const stops = n => count('clientbound_update_sound_data') - n
   // The "Now playing" popups since packet number n of text.
   const popups = n => since('text', n).filter(p => p.type === 'jukebox_popup')
   const playing = (p, name) => p && p.message === 'record.nowPlaying' && short(p.parameters) === short([`%item.record_${name}.desc`])
@@ -88,23 +91,25 @@ c.once('spawn', async () => {
   use(bx, by - 1, bz, 1); await sleep(400)
   check('a jukebox was placed', block(upd, bx, by, bz) === blockId('minecraft:jukebox', {}), short(since('update_block', upd)))
   await hold('minecraft:music_disc_13')
-  let snd = count('level_sound_event'), txt = count('text')
+  let snd = count('play_sound'), txt = count('text')
   use(bx, by, bz, 1); await sleep(500)
-  check('a disc clicked into the jukebox starts its record', short(sounds(snd, bx, by, bz)) === short(['record.13']), short(since('level_sound_event', snd)))
+  check('a disc clicked into the jukebox starts its record', short(sounds(snd, bx, by, bz)) === short(['record.13']), short(since('play_sound', snd)))
   check('with the "Now playing" popup over the hotbar', popups(txt).length === 1 && playing(popups(txt)[0], '13'), short(since('text', txt)))
+  check('and the client is told that it is a record', count('record_started') === 1)
   await hold(null)
-  snd = count('level_sound_event'); txt = count('text'); let ents = count('add_item_entity')
+  const stopped = count('clientbound_update_sound_data')
+  snd = count('play_sound'); txt = count('text'); let ents = count('add_item_entity')
   use(bx, by, bz, 1); await sleep(500)
-  check('a click silences the jukebox', short(sounds(snd, bx, by, bz)) === short(['record.null']), short(since('level_sound_event', snd)))
+  check('a click silences the jukebox', stops(stopped) === 1 && sounds(snd, bx, by, bz).length === 0, short(since('play_sound', snd)))
   const drop = since('add_item_entity', ents).pop()
   check('and the disc pops out', drop && drop.item.network_id === ids['minecraft:music_disc_13'], short(since('add_item_entity', ents)))
   check('with no popup', popups(txt).length === 0, short(popups(txt)))
 
   // ---- a stick does nothing ----
   await hold('minecraft:stick')
-  snd = count('level_sound_event')
+  snd = count('play_sound')
   use(bx, by, bz, 1); await sleep(400)
-  check('a stick starts nothing', sounds(snd, bx, by, bz).length === 0, short(since('level_sound_event', snd)))
+  check('a stick starts nothing', sounds(snd, bx, by, bz).length === 0, short(since('play_sound', snd)))
 
   // ---- a chest on top makes a playlist ----
   await hold('minecraft:chest')
@@ -117,12 +122,12 @@ c.once('spawn', async () => {
   use(bx, by + 1, bz, 1); await sleep(500)
   const o = since('container_open', opens).pop()
   check('the chest opens as a chest', o && o.window_type === 'container', short(since('container_open', opens)))
-  snd = count('level_sound_event'); txt = count('text'); let inv = count('inventory_slot')
+  snd = count('play_sound'); txt = count('text'); let inv = count('inventory_slot')
   const r = await request([{ type_id: 'place', legacy_type_id: 1, count: 1, source: slot('hotbar', 1, cat), destination: slot('container', 5, 0) }])
   check('a disc goes into the chest', r && r.status === 'ok', short(r))
   await sleep(700)
-  check('the jukebox takes it and plays it', short(sounds(snd, bx, by, bz)) === short(['record.cat']), short(since('level_sound_event', snd)))
-  check('with its popup', popups(txt).length === 1 && playing(popups(txt)[0], 'cat'), short(since('text', txt)))
+  check('the jukebox takes it and plays it', short(sounds(snd, bx, by, bz)) === short(['record.cat']), short(since('play_sound', snd)))
+  check('without a popup, as nobody put it in', popups(txt).length === 0, short(since('text', txt)))
   const gone = since('inventory_slot', inv).filter(p => p.slot === 5 && o && p.window_id === o.window_id).pop()
   check('and the open chest shows the slot empty', gone && gone.item.network_id === 0, short(since('inventory_slot', inv)))
   finish()
