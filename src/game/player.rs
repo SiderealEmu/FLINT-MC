@@ -801,12 +801,16 @@ impl Player {
 
     #[inline]
     pub fn send(&self, ev: super::Event) {
+        self.send_shared(Arc::new(ev));
+    }
+
+    /// Send what others are sent as well.
+    pub fn send_shared(&self, ev: Arc<super::Event>) {
         if let Some(pos) = ev.places() {
             self.placed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.placed_facing.store(pos.yaw.to_bits(), std::sync::atomic::Ordering::Relaxed);
         }
         self.guard.hears(&ev);
-        let ev = Arc::new(ev);
         if let Some(t) = &self.tape {
             t.take_shown(self.snap.id, self.snap.dim, &ev);
         }
@@ -1159,7 +1163,7 @@ impl Player {
             }
             _ => None,
         };
-        self.effects = c.list("active_effects").map_or_else(Vec::new, |l| l.iter().filter_map(|t| super::effect::Effect::read(t.as_compound()?)).collect());
+        self.effects = super::effect::Effect::read_all(&c);
         self.effects_dirty = true;
         super::attribute::take_effect_modifiers(&mut c);
         self.health = c.float("Health").unwrap_or(20.0).clamp(0.0, 1024.0) as f32;

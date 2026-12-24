@@ -181,6 +181,8 @@ impl Ticks {
 pub struct Load {
     pub id: String,
     pub runs: bool,
+    /// How long it took to start, if it did.
+    pub start: Option<Duration>,
     /// In the game's own time, and besides it on other cores, what took the most time first.
     pub game: Vec<(For, Spent)>,
     pub away: Vec<(For, Spent)>,

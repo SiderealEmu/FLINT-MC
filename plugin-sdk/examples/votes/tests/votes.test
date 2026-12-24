@@ -1,0 +1,36 @@
+test Whoever votes is rewarded, and everybody hears of it
+  Alex joins in survival
+  Steve joins as an operator
+  Steve runs /votes test Alex
+  Steve sees "Alex voted for the server on a test. Thank you!"
+  Alex has 1 minecraft:diamond
+  Alex hears minecraft:entity.player.levelup
+  Steve has no minecraft:diamond
+  Alex runs /votes
+  Alex sees "Votes: Alex 1"
+  Alex sees "Yours: 1"
+
+test Votes of somebody who is away wait for them
+  console runs /votes test alex
+  console runs /votes test Alex
+  the server restarts
+  Alex joins in survival
+  Alex sees "Thank you for 2 votes while you were away!"
+  Alex has 2 minecraft:diamond
+  Alex leaves
+  Alex joins
+  Alex does not see "Thank you"
+
+test The dead get it once they live again
+  Alex joins in survival
+  console runs /kill Alex
+  console runs /votes test Alex
+  Alex respawns
+  Alex sees "Thank you for 1 vote while you were away!"
+  Alex has 1 minecraft:diamond
+
+test Only operators try the rewards out
+  Alex joins in survival
+  Alex runs /votes test Alex
+  Alex does not see "voted for"
+  Alex has no minecraft:diamond

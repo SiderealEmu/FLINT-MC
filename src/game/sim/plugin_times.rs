@@ -89,6 +89,7 @@ impl Sim {
         if !l.away.is_empty() {
             out.push(format!("§7Besides the game, on other cores: {}", away(l)));
         }
+        out.extend(l.start.map(|t| format!("§7It took {} ms to start", ms(t))));
         out
     }
 

@@ -77,8 +77,10 @@ class Pack:
 def unordered(x):
     """Effects and enchantments lie in tables by address in vanilla, another order in each run: the
     particles of a mob's effects (17: how many, each 1c and a colour) and an item's enchantments (0d:
-    how many, each a number and a level) are put in order here."""
+    how many, each a number and a level) are put in order here. A display that is not turned (0d28,
+    0e28) says so if it was summoned otherwise and changed at once: Flint tells only what it is."""
     in_order = lambda m, size: m[1] + "".join(sorted(m[2][i:i + size] for i in range(0, len(m[2]), size)))
+    x = re.sub(r"0[de]280{24}3f800000", "", x)
     x = re.sub(r"(t17=0[2-9])((?:1cff[0-9a-f]{6}){2,})", lambda m: in_order(m, 10), x)
     return re.sub(r"(0d0([2-9]))([0-9a-f]+)", lambda m: m[1] + "".join(sorted(m[3][i:i + 4] for i in range(0, 4 * int(m[2]), 4))) + m[3][4 * int(m[2]):] if x.startswith("set_equipment") else m[0], x)
 
@@ -146,16 +148,18 @@ class Side:
     def join(self):
         self.bot, self.seen = tf.join(self.game, ("Ann",), Watcher)[0], 0
 
-    def step(self, n):
-        """So many ticks."""
+    def now(self):
         # (Vanilla puts what RCON asks while a function waits for land into that function's queue, says
         # nothing, and gives all the answers at once later.)
-        now = lambda: int((re.findall(r"is (\d+) tick", self.r.cmd("time query gametime")) or [0])[-1])
-        goal = now() + n
+        return int((re.findall(r"is (\d+) tick", self.r.cmd("time query gametime")) or [0])[-1])
+
+    def step(self, n):
+        """So many ticks."""
+        goal = self.now() + n
         self.r.cmd(f"tick step {n}")
-        for _ in range(400):
+        for _ in range(400 + n):
             time.sleep(0.004)
-            if now() >= goal:
+            if self.now() >= goal:
                 break
         if self.bot.died:
             self.bot.back()
@@ -424,6 +428,9 @@ def main():
     pool = concurrent.futures.ThreadPoolExecutor(2)
     sides = list(pool.map(lambda i: Side(("vanilla", "flint")[i], a.ports[i], a.ports[i + 2], pack), (0, 1)))
     both = lambda f: list(pool.map(f, sides))  # noqa: E731
+    # The worlds were not made at the same moment: the younger one catches up, for packs that count.
+    ages = both(lambda s: s.now())
+    both(lambda s: s.step(max(ages) - ages[sides.index(s)]) if s.now() < max(ages) else None)
     r = random.Random(a.s)
     todo = [] if a.a or a.o else list(scenes(r))
     names = sorted(pack.functions)

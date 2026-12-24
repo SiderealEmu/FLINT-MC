@@ -350,6 +350,8 @@ mod structure_clicks;
 mod structure_shots;
 mod structure_solids;
 #[cfg(test)]
+mod plugin_apart_tests;
+#[cfg(test)]
 mod structure_click_tests;
 #[cfg(test)]
 mod structure_shot_tests;
@@ -602,6 +604,9 @@ mod stats_tests;
 mod trial;
 mod playtest;
 mod vault;
+mod whole;
+#[cfg(test)]
+mod whole_tests;
 #[cfg(test)]
 mod spawners_tests;
 #[cfg(test)]
@@ -862,7 +867,7 @@ impl Entity {
         let kind = match &self.body {
             Body::Item { stack, .. } => EntityKind::Item(stack.clone()),
             Body::Xp { value, .. } => EntityKind::Xp(*value),
-            Body::Falling(f) => EntityKind::FallingBlock(f.state),
+            Body::Falling(f) => EntityKind::FallingBlock(f.state, f.start),
             Body::Tnt(t) => EntityKind::Tnt { fuse: t.fuse, state: t.state },
         };
         let look = self.more.as_ref().filter(|m| m.look != EntityLook::default()).map(|m| Box::new(m.look.clone()));
@@ -4433,6 +4438,8 @@ impl Sim {
 
     /// A player breaks a block: drops, experience, tool wear, hunger.
     fn destroy_block(&mut self, id: i32, x: i32, y: i32, z: i32) {
+        // (A plugin block that takes several places breaks at its first one, whichever was dug.)
+        let [x, y, z] = self.first_place([x, y, z]);
         let world = self.world.clone();
         let reg = registry();
         let state = world.get_block(x, y, z);
@@ -4793,7 +4800,9 @@ impl Sim {
             }
             return;
         }
-        if !self.plugin_interact(id, hand, Some([x, y, z])) {
+        // (Of a plugin block that takes several places, the first one is meant, whichever is clicked.)
+        let first = self.first_place([x, y, z]);
+        if !self.plugin_interact(id, hand, Some(first)) {
             return;
         }
         let Some(p) = self.players.get_mut(&id) else { return };
@@ -4803,7 +4812,7 @@ impl Sim {
             let state = world.get_block(x, y, z);
             // (An ender chest is no `MenuProvider`.)
             if let Some(kind) = menu::screen_of(registry().block_of(state).name).filter(|k| !java || *k != MenuKind::EnderChest) {
-                self.open_screen(id, kind, [x, y, z]);
+                self.open_screen(id, kind, first);
                 self.block_answered = Some((commands::triggers::kind::ANY_BLOCK_USE, [x, y, z], ItemStack::EMPTY));
             } else if lectern::has_book(state) {
                 self.lectern_open(id, [x, y, z]);
@@ -4858,7 +4867,11 @@ impl Sim {
                 return self.adv_block_answers([x, y, z]);
             }
             if let Some(kind) = menu::screen_of(registry().block_of(clicked).name).filter(|_| bare) {
-                self.open_screen(id, kind, [x, y, z]);
+                self.open_screen(id, kind, first);
+                self.swing_java(id);
+                return self.adv_block_answers([x, y, z]);
+            }
+            if bare && self.sit_where_clicked(id, first, [x as f64 + cursor[0] as f64, y as f64 + cursor[1] as f64, z as f64 + cursor[2] as f64]) {
                 self.swing_java(id);
                 return self.adv_block_answers([x, y, z]);
             }
@@ -5122,6 +5135,19 @@ impl Sim {
         let main = changes[0];
         if !self.plugin_block_place(id, [main.0, main.1, main.2], main.3, c.face, slot) {
             return;
+        }
+        let whole = crate::data::places::of(main.3).is_some();
+        if whole {
+            // Each of the places of a plugin block that takes several is asked for.
+            for &(x, y, z, s) in &changes[1..] {
+                if !self.plugin_block_place(id, [x, y, z], s, c.face, slot) {
+                    return;
+                }
+            }
+            let all: Vec<_> = changes.drain(..).map(|(x, y, z, s)| ([x, y, z], s)).collect();
+            if !self.put_whole(&all, update::fl::ALL | update::fl::IMMEDIATE) {
+                return;
+            }
         }
         if info.class == "DoubleHighBlockItem" {
             // The upper half's block goes first, unseen by its neighbours: water stays water,
@@ -5934,11 +5960,18 @@ impl Sim {
     /// at the end of the tick (`track_entities`).
     pub(super) fn show_entity(&mut self, id: i32) {
         let Some(e) = self.entities.get(&id) else { return };
-        let (tracking, pos, snap, gift, only) = (e.tracking(), e.pos, e.snapshot(id), e.is_gift(), e.seen_by().cloned());
+        let mut told = None;
         for w in self.watchers() {
-            if w.sees(tracking, pos) && !(gift && !w.java) && only.as_deref().is_none_or(|by| by.contains(&w.uuid)) && self.mobs.seen_entities.entry(w.id).or_default().insert(id) {
+            if w.sees(e.tracking(), e.pos) && !(e.is_gift() && !w.java) && e.seen_by().is_none_or(|by| by.contains(&w.uuid)) {
+                let seen = self.mobs.seen_entities.entry(w.id).or_default();
+                // (Mostly the newest of all.)
+                let at = if seen.last().is_none_or(|l| *l < id) { seen.len() } else { seen.partition_point(|s| *s < id) };
+                if seen.get(at) == Some(&id) {
+                    continue;
+                }
+                seen.insert(at, id);
                 if let Some(p) = self.players.get(&w.id) {
-                    p.send(Event::EntitySpawned(snap.clone()));
+                    p.send_shared(told.get_or_insert_with(|| Arc::new(Event::EntitySpawned(e.snapshot(id)))).clone());
                 }
             }
         }
@@ -5957,31 +5990,41 @@ impl Sim {
         let mut all = std::mem::take(&mut self.mobs.seen_entities);
         all.retain(|id, _| watchers.iter().any(|w| w.id == *id));
         let on = self.shown_on_bedrock(&watchers);
+        if watchers.is_empty() {
+            self.mobs.seen_entities = all;
+            return;
+        }
+        // In id order, the order they were made. What is told of one to many is made once.
+        let mut here: Vec<(i32, &Entity, Option<Arc<Event>>)> = self.entities.iter().map(|(&id, e)| (id, e, None)).collect();
+        here.sort_unstable_by_key(|e| e.0);
         for w in &watchers {
             let seen = all.entry(w.id).or_default();
-            // Removed ones: everyone was told (`EntitiesRemoved`).
-            seen.retain(|id| self.entities.contains_key(id));
+            let before = std::mem::replace(seen, Vec::with_capacity(seen.len()));
+            // (Those of `before` that are gone: everyone was told, `EntitiesRemoved`.)
+            let mut before = before.into_iter().peekable();
             let (mut shown, mut hidden) = (Vec::new(), Vec::new());
-            for (&id, e) in &self.entities {
+            for (i, &(id, e, _)) in here.iter().enumerate() {
+                while before.next_if(|b| *b < id).is_some() {}
+                let known = before.next_if_eq(&id).is_some();
                 let inside = w.sees(e.tracking(), e.pos) && (w.java || !e.is_gift() && on.as_ref().is_none_or(|on| on.contains(e.chunk()))) && e.seen_by().is_none_or(|by| by.contains(&w.uuid));
-                if inside && seen.insert(id) {
-                    shown.push(e.snapshot(id));
-                } else if !inside && seen.remove(&id) {
+                if inside {
+                    seen.push(id);
+                    if !known {
+                        shown.push(i);
+                    }
+                } else if known {
                     hidden.push(id);
                 }
             }
             let Some(p) = self.players.get(&w.id) else { continue };
-            // In id order (the order they were made), whatever order the map holds them in.
-            shown.sort_by_key(|s| s.id);
-            for snap in shown {
-                let id = snap.id;
-                p.send(Event::EntitySpawned(snap));
-                for ev in self.stack_events(id) {
+            for i in shown {
+                let (id, e, told) = &mut here[i];
+                p.send_shared(told.get_or_insert_with(|| Arc::new(Event::EntitySpawned(e.snapshot(*id)))).clone());
+                for ev in self.stack_events(*id) {
                     p.send(ev);
                 }
             }
             if !hidden.is_empty() {
-                hidden.sort_unstable();
                 p.send(Event::EntitiesRemoved(hidden));
             }
         }

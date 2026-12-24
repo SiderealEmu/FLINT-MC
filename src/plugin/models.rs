@@ -186,7 +186,7 @@ pub fn parse(model: &str, keys: &[String]) -> Result<Vec<Element>, String> {
                 (angle != 0.0).then_some((axis, angle, origin))
             }
         };
-        let mut faces = Vec::new();
+        let (mut faces, mut plain) = (Vec::new(), Vec::new());
         if let Some(fs) = e.get("faces").and_then(Json::as_object) {
             for (name, face) in FACES {
                 let Some(f) = fs.get(name) else { continue };
@@ -196,7 +196,10 @@ pub fn parse(model: &str, keys: &[String]) -> Result<Vec<Element>, String> {
                     return Err(bad(&format!("has a {name} face with the picture \"{key}\", which the model was not given")));
                 };
                 let uv = match f.get("uv") {
-                    None => face.default_uv(from, to),
+                    None => {
+                        plain.push(face);
+                        face.default_uv(from, to)
+                    }
                     Some(u) => match floats::<4>(Some(u)) {
                         Some(uv) if uv.iter().all(|c| (0.0..=16.0).contains(c)) => uv,
                         _ => return Err(bad(&format!("has a {name} face whose \"uv\" is not four numbers from 0 to 16"))),
@@ -209,7 +212,7 @@ pub fn parse(model: &str, keys: &[String]) -> Result<Vec<Element>, String> {
                 faces.push((face, FaceTex { key: k, uv, rotation }));
             }
         }
-        out.push(Element { from, to, rotation, faces });
+        out.extend(super::whole::tiled(Element { from, to, rotation, faces }, &plain));
     }
     Ok(out)
 }
@@ -371,7 +374,18 @@ pub fn wrap(deg: f32) -> f32 {
     if d.is_finite() && d < 360.0 { d } else { 0.0 }
 }
 
-fn qmul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+/// Where a display with these rotations and this scale draws a point.
+pub fn moved(p: [f32; 3], left: [f32; 4], scale: [f32; 3], right: [f32; 4]) -> [f32; 3] {
+    let turn = |q: [f32; 4], [x, y, z]: [f32; 3]| {
+        let [x, y, z, _] = qmul(qmul(q, [x, y, z, 0.0]), [-q[0], -q[1], -q[2], q[3]]);
+        [x, y, z]
+    };
+    let p = turn(right, p);
+    turn(left, [0, 1, 2].map(|i| p[i] * scale[i]))
+}
+
+/// The turn `b`, then the turn `a`.
+pub fn qmul(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
     let [ax, ay, az, aw] = a;
     let [bx, by, bz, bw] = b;
     [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz]

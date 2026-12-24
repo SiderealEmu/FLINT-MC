@@ -2442,7 +2442,10 @@ impl Sim {
                         self.splash_instant(t, e.id, e.amplifier, scale, m, attacker);
                     } else {
                         let mut e = e.clone();
-                        e.duration = (scale * e.duration as f64 * duration_scale + 0.5) as i32;
+                        // (`mapDuration`: what never ends does not end sooner, either.)
+                        if e.duration > 0 {
+                            e.duration = (scale * e.duration as f64 * duration_scale + 0.5) as i32;
+                        }
                         e.hidden = None;
                         if e.duration > 20 || e.duration == -1 {
                             self.give_effect_by(m, thrower, t, e);

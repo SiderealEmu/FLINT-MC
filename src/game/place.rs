@@ -906,6 +906,9 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             s = set(s, "lit", "false");
         }
     }
+    if let Some(whole) = crate::data::places::of(s) {
+        return room_for(world, whole, [px, py, pz], target, block, c.face == DOWN && !replace_clicked);
+    }
     if !can_survive(world, px, py, pz, s) {
         return None;
     }
@@ -915,6 +918,31 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
         s = shape(world, px, py, pz, s);
     }
     Some(vec![(px, py, pz, s)])
+}
+
+/// Where a plugin block goes that takes several places, and what it is in each, its first place
+/// first: with one of its lowest at `p` (of its highest where it `hangs`), its first if that is
+/// one of them and there is room for the others. None: there is no room for it.
+fn room_for(world: &World, whole: crate::data::places::Whole, p: [i32; 3], target: u16, block: u16, hangs: bool) -> Option<Vec<Change>> {
+    let r = registry();
+    let places: Vec<([i32; 3], u16)> = whole.all([0; 3]).collect();
+    let level = places.iter().map(|(at, _)| at[1]);
+    let level = if hangs { level.max() } else { level.min() }?;
+    let room = |first: [i32; 3]| -> Option<Vec<Change>> {
+        let here = |&(at, s): &([i32; 3], u16)| {
+            let [x, y, z] = [first[0] + at[0], first[1] + at[1], first[2] + at[2]];
+            if !world.dim.contains_y(y) || !world.border().contains_block([x, y, z]) {
+                return None;
+            }
+            let there = world.get_block(x, y, z);
+            if [x, y, z] != p && !also_replaced(there, target, block) {
+                return None;
+            }
+            Some((x, y, z, r.with_prop(s, "waterlogged", if is_water_source(there) { "true" } else { "false" })))
+        };
+        places.iter().map(here).collect()
+    };
+    places.iter().filter(|(at, _)| at[1] == level).find_map(|(at, _)| room([p[0] - at[0], p[1] - at[1], p[2] - at[2]]))
 }
 
 fn look_any(c: &Ctx) -> u8 {

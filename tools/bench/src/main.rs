@@ -18,6 +18,9 @@
 //!   explore          a straight line on the ground at 10 blocks/s (flat worlds)
 //!   hover[:H]        rises H blocks (default 30) above its spawn point, then circles in the
 //!                    air; for generated terrain, needs a creative-mode server
+//!   home[:R]         rises 30 blocks as well, then goes about as somebody does who works
+//!                    around one place: walks to one spot after another within R blocks
+//!                    (default 24) and rests a while at each; the same way for the same name
 //!   fly[:Y[:SPEED]]  rises to height Y (default 280), then flies a straight line at SPEED
 //!                    blocks/s (default 10); needs a creative-mode server
 //!   build            flies to a plot of its own, then places and breaks blocks there, ten a
@@ -86,6 +89,7 @@ enum Mode {
     Run,
     Explore,
     Hover(f64),
+    Home(f64),
     Fly(f64, f64),
     Build,
 }
@@ -98,6 +102,7 @@ fn parse_mode(s: &str) -> Option<Mode> {
         "run" => Mode::Run,
         "explore" => Mode::Explore,
         "hover" => Mode::Hover(num(it.next(), 30.0)?),
+        "home" => Mode::Home(num(it.next(), 24.0)?),
         "fly" => Mode::Fly(num(it.next(), 280.0)?, num(it.next(), 10.0)?),
         "build" => Mode::Build,
         _ => return None,
@@ -341,6 +346,11 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
                 c.queue(4, &d);
                 c.flush().await?;
             }
+            5 => {
+                // ping, which every game client answers (Fabric waits for it)
+                c.queue(5, &d);
+                c.flush().await?;
+            }
             9 => {
                 // resource_pack_push (a server with plugins): accepted, downloaded, loaded.
                 for status in [3, 4, 0] {
@@ -370,6 +380,9 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
     let dir = fastrand::f64() * std::f64::consts::TAU;
     // Height the bot climbs to before it moves sideways (hover and fly modes).
     let mut climb_to: Option<f64> = None;
+    // Where somebody at home goes next, and how many ticks they rest once they are there.
+    let mut ways = fastrand::Rng::with_seed(name.bytes().fold(7, |h, b| h * 31 % 1_000_003 + b as u64));
+    let (mut goal, mut rest) = ((0.0, 0.0), 0u32);
     // Builders: how often they have clicked, and their ticks at the plot.
     let (mut clicks, mut waited) = (0usize, 0u32);
     // A jump: how far above the ground, and how fast it goes up.
@@ -434,6 +447,11 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
                             cz = z + oz;
                             climb_to = match mode {
                                 Mode::Hover(h) => Some(y + h),
+                                Mode::Home(_) => {
+                                    (cx, cz) = (x, z);
+                                    goal = (x, z);
+                                    Some(y + 30.0)
+                                }
                                 Mode::Fly(top, _) => Some(top),
                                 Mode::Build => Some(y + 2.0),
                                 _ => None,
@@ -477,6 +495,20 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
                             Mode::Fly(_, speed) => {
                                 x += dir.cos() * speed / 20.0;
                                 z += dir.sin() * speed / 20.0;
+                            }
+                            Mode::Home(r) => {
+                                let (dx, dz) = (goal.0 - x, goal.1 - z);
+                                let d = dx.hypot(dz);
+                                if rest > 0 {
+                                    rest -= 1;
+                                } else if d < 0.01 {
+                                    goal = (cx + (ways.f64() * 2.0 - 1.0) * r, cz + (ways.f64() * 2.0 - 1.0) * r);
+                                    rest = ways.u32(0..100);
+                                } else {
+                                    let step = d.min(4.317 / 20.0); // as fast as a player walks
+                                    x += dx / d * step;
+                                    z += dz / d * step;
+                                }
                             }
                             Mode::Build => {
                                 let d = (cx - x).hypot(cz - z);
@@ -549,7 +581,7 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
 async fn main() {
     let a: Vec<String> = std::env::args().collect();
     if a.len() < 4 {
-        eprintln!("usage: flint-bench <host:port> <bots> <seconds> [walk|run|explore|hover[:H]|fly[:Y[:SPEED]]|build] [join_interval_ms] [name_prefix] [session host:port]");
+        eprintln!("usage: flint-bench <host:port> <bots> <seconds> [walk|run|explore|hover[:H]|home[:R]|fly[:Y[:SPEED]]|build] [join_interval_ms] [name_prefix] [session host:port]");
         std::process::exit(2);
     }
     let addr = a[1].clone();

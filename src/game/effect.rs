@@ -295,6 +295,19 @@ impl Effect {
         Some(Self::read_details(id, c, 0))
     }
 
+    /// The `active_effects` of whoever `c` is saved for. One effect listed twice counts once,
+    /// as the later one says: vanilla puts them into a map.
+    pub fn read_all(c: &Compound) -> Vec<Effect> {
+        let mut all: Vec<Effect> = Vec::new();
+        for e in c.list("active_effects").unwrap_or(&[]).iter().filter_map(|t| Effect::read(t.as_compound()?)) {
+            match all.iter_mut().find(|o| o.id == e.id) {
+                Some(o) => *o = e,
+                None => all.push(e),
+            }
+        }
+        all
+    }
+
     fn read_details(id: u8, c: &Compound, depth: u8) -> Effect {
         let particles = c.int("show_particles").map_or(true, |v| v != 0);
         Effect {
@@ -620,8 +633,7 @@ pub fn potion_is_instant(contents: Option<&Tag>) -> bool {
 }
 
 /// The ARGB particle colour of a set of effects (`PotionContents.getColorOptional`):
-/// colours averaged, weighted by level.
-#[allow(dead_code)] // lingering potion clouds and tipped arrows (with projectiles)
+/// colours averaged, weighted by level. Those that show no particles are left out by the caller.
 pub fn mix_color(effects: &[(u8, u8)]) -> Option<u32> {
     let (mut r, mut g, mut b, mut w) = (0u32, 0u32, 0u32, 0u32);
     for &(id, amp) in effects {
@@ -718,6 +730,13 @@ mod tests {
         assert!(POTIONS.iter().zip(items::POTION_TYPES).all(|((a, _), b)| a == b), "potion order matches the registry");
         let e = potion_effects(Some(&Tag::String("minecraft:strong_swiftness".into())), 1.0);
         assert_eq!(e, vec![Effect::new(SPEED, 1800, 1)]);
+    }
+
+    #[test]
+    fn an_effect_listed_twice_counts_once() {
+        let one = |level: i32| Tag::Compound(Compound::of(vec![("id".into(), Tag::String("speed".into())), ("amplifier".into(), Tag::Byte(level as i8))]));
+        let all = Effect::read_all(&Compound::of(vec![("active_effects".into(), Tag::List(10, vec![one(1), one(3)]))]));
+        assert_eq!(all.iter().map(|e| (e.id, e.amplifier)).collect::<Vec<_>>(), [(SPEED, 3)]);
     }
 
     #[test]

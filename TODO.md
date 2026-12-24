@@ -1,8 +1,11 @@
 # Flint to-do list
 
-What is left before Flint does everything vanilla Minecraft does on both editions, and what
-comes after that. A ticked box means the work is done and on `main`. Items get ticked as work
-lands, so this page always shows where Flint stands.
+What Flint does, what is left to do, and what comes after that. No feature of vanilla's Java server
+is known to be missing. What is open is mostly how a few Java things look on Bedrock, tries with
+real devices, and Flint's own extras. Small differences from vanilla are fixed as tests find them.
+
+A ticked box means the work is done and on `main`. Items get ticked as work lands, so this page
+always shows where Flint stands.
 
 Last updated: 24 December 2026.
 
@@ -315,7 +318,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   charges, fireballs, fireworks, items and orbs against any block, frames, boats, mobs and players
 - [x] What players' games are told, packet by packet, at random (`told_fuzz.py`, `forms_fuzz.py`,
   `edges_fuzz.py`, `guess_fuzz.py`, `decor_fuzz.py`, `rules_fuzz.py`,
-  `states_fuzz.py`, `made_fuzz.py` and `rush_fuzz.py` in `tools/parity`): commands, editors and menus, the edges of the world, clicks a game foretells, what
+  `states_fuzz.py`, `made_fuzz.py`, `rush_fuzz.py`, `brew_fuzz.py` and `herd_fuzz.py` in `tools/parity`): commands, editors and menus, the edges of the world, clicks a game foretells, what
   hangs and stands, game rules, players who are dead, asleep, riding, spectating or busy,
   items as data packs make them
 - [x] The world stands still around a player who stays on the death screen: dropped things wait
@@ -327,7 +330,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   two carriers, banners, item frames, markers, and maps of the Nether and the End
 - [x] Worlds saved by older versions of the game, from 1.18 on, are upgraded as vanilla does it
   (`src/world/datafix`): checked with vanilla's own code on over 20,000 records and with whole worlds made
-  by nine old servers (`tools/parity/old_worlds.py`)
+  by nine old servers (`tools/parity/old_worlds.py`); structure files of data packs from 1.14 on
 - [x] The seam between chunks of an old world and new land next to them is smoothed as in vanilla
   (terrain blending), and structures that began in old land go on there (`tools/parity/seam.py`)
 - [x] Chunks at the edge of explored land are saved half made, with the parts of trees and ores their
@@ -527,10 +530,12 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   clients started with debug renderers show: mobs' goals, brains and paths, bees, breezes, hives,
   points of interest, village sections, raids, structures, game events and who listens to them,
   neighbour updates, redstone experiments, the blocks things go through
-- [ ] Test with the official Java and Bedrock games. So far every test used scripted
-  clients.
-- [ ] Log in with real Mojang and Xbox Live accounts. So far online mode was tested against
-  stand-ins for those services.
+- [x] The official games join and play: Java (26.4.1, and older ones from 1.20 on) and Bedrock on an
+  iPhone and an Xbox
+- [ ] Longer play with the official games, above all on Bedrock, and a first try with Bedrock on
+  other consoles. Most tests still use scripted clients.
+- [ ] A check of online mode with a real Java account (a real Xbox has logged in with Microsoft
+  accounts; for Java the tests use a stand-in for Mojang's service)
 - [x] `flint-bench` joins online mode servers with the 26.4 key exchange (X25519 + HKDF-SHA256)
 - [x] Bedrock compared with Mojang's own server: `tools/bedrock_diff` plays the same scripted
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
@@ -567,13 +572,13 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Players are sent to others only within range and, as spectators, only to spectators,
   on both editions; everything is seen as far as the view reaches (it was a chunk less)
 - [x] NetherNet (WebRTC), the only way Bedrock 1.26.60 and newer join: by address and from
-  the LAN games list. Tested with a scripted client; the official game still to be tried.
+  the LAN games list. Tested with a scripted client and with the official game on an iPhone and
+  an Xbox.
 - [x] Java's LAN games list: Flint announces itself like a world opened to LAN. Tested with the
   game's own scanning code from another (virtual) machine.
 - [x] Bedrock split screen: a console's extra players (up to three more) join on the same
   connection, each as a full player. Tested with a scripted client against Flint and
-  Mojang's server, and on a real Xbox with a signed-in second player; guests on a real
-  console still to be confirmed.
+  Mojang's server, and on a real Xbox, with a signed-in second player and with guests.
 
 ## Plugins
 
@@ -695,14 +700,11 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Moving structures with blocks one can click on, change and reach into on the way (levers,
   chests), on both editions (API 0.50). Tested with scripted clients.
 - [x] Stairs and slabs of a plugin's own, which are placed, make corners and are laid two in one
-  place as vanilla's are, on both editions (API 0.51; Java has room for four of each with a look
-  of their own). Tested with scripted clients.
+  place as vanilla's are, on both editions (API 0.51). Tested with scripted clients.
 - [x] Doors, trapdoors and fence gates of a plugin's own, opened by hand or by redstone alone, on
-  both editions (API 0.52; Java has room for 17 doors, 17 trapdoors and eight gates with a look
-  of their own). Tested with scripted clients.
+  both editions (API 0.52). Tested with scripted clients.
 - [x] Fences, walls and panes of a plugin's own, which join what is beside them as vanilla's do, on
-  both editions (API 0.54; Java has room for 16 fences and walls and four panes with a look of
-  their own). Tested with scripted clients.
+  both editions (API 0.54). Tested with scripted clients.
 - [x] Moving structures one can stand on, ride and bump into: lifts, ships, trains (API 0.55).
   Tried in the official Java game; on Bedrock with scripted clients only.
 - [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
@@ -712,13 +714,15 @@ side ([guide](plugin-sdk/README.md)).
 - [ ] Mobs that find their way on moving structures
 - [x] Bedrock players see each other's emotes, and plugins hear of them (API 0.86; tried with scripted clients only)
 - [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
-  vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API 0.57; Java
-  has room for 76 looks of them). Tested with scripted clients, on Java in the official game too.
+  vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API
+  0.57). Tested with scripted clients, on Java in the official game too.
 - [x] What hangs and what one climbs, of a plugin's own: ladders, chains and ropes, lanterns, boards on
   walls (gauges, pictures) and climbing plants, and sounds of a block's own, on both editions (API
-  0.76; Java has room for 4 chains, 4 lanterns, 75 looks of ladders and vines and 39 of boards).
-  Tested with scripted clients.
+  0.76). Tested with scripted clients.
 - [ ] More shapes for plugin blocks (buttons, levers, torches, beds)
+- [x] More blocks of plugins, of every shape but liquids, than Java's game has states to spare for:
+  entities show Java players the ones beyond, and `/plugins room` says how much room is taken. Tried
+  in the official Java game.
 - [x] Plugins that make a player vanish for good: mobs, sculk, plates, sleepers, commands of others and
   the player list take no notice of them, and plugins that are told of redstone their own calls cause
   (API 0.77). Tested with scripted clients.
@@ -792,6 +796,13 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins that follow blocks: a machine's plugin knows where all its machines are, whatever put them
   there or took them away, also after a restart; with the `sprinkler` example (API 0.104). Tested with
   scripted players of both editions.
+- [x] Furniture of plugins: blocks that take several places (tables, wardrobes, statues, large
+  machines) and are placed, broken and clicked as one, and blocks that players and mobs sit on, with
+  the `parlour` example (API 0.105). Tested with scripted players of both editions and seen in the real
+  Java game; not seen on a Bedrock device yet.
+- [x] Pictures on the buttons of plugins' forms, beside their words: items and blocks of the game's or of
+  a plugin's, and plugins' icons (API 0.106). Tested with scripted players of both editions and seen in
+  the real Java game; not seen on a Bedrock device yet. Players' faces on buttons are still to come.
 - [x] TCP connections for plugins, and ports they listen on, where the server's owner allows them,
   with a plugin that rewards votes from server lists as the example (API 0.83). Tested with a
   scripted server list.
@@ -921,8 +932,8 @@ side ([guide](plugin-sdk/README.md)).
 
 ## Performance
 
-Ideas planned but not built yet (see [technical details](docs/technical.md#why-it-is-cheap)
-for what Flint already does):
+What has been built since the list began, and the ideas that are left (see
+[technical details](docs/technical.md#why-it-is-cheap) for how Flint works today):
 
 - [x] Encode each mob's movement once for all players watching it, as chunks already are
   (both editions; for Bedrock a farm or crowd is also compressed once)
@@ -952,16 +963,18 @@ for what Flint already does):
 
 ## After vanilla parity
 
-- [x] Benchmark every week against vanilla, Paper and Pumpkin ([results](docs/benchmarks.md)),
+- [x] Benchmark every week against vanilla, Fabric with mods for speed, Paper, Purpur, Canvas, Pumpkin
+  and Minestom ([results](docs/benchmarks.md)),
   also with big machines, blasts, floods and crowds of mobs ([results](docs/stress.md))
-- [ ] Add Folia to the weekly benchmark once it has a build for the version Flint supports
+- [ ] Folia in the weekly benchmark (it joins by itself once it has a build for the version Flint
+  supports; Canvas, which is made from it, is in)
 - [x] Live updates: a new Flint version takes over a running server while Java and Bedrock
   players stay connected ([how it works](docs/live-updates.md))
-- [x] Multi-core ticking, third part: the overworld, the Nether and the End tick side by side
-- [x] Multi-core ticking, fourth part: mobs think while blocks, growth and spawning have their turns
 - [x] Multi-core ticking, first part: mobs think on every core, with the same results as on one
   (`multi_core_ticking` in flint.toml turns it off)
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results
+- [x] Multi-core ticking, third part: the overworld, the Nether and the End tick side by side
+- [x] Multi-core ticking, fourth part: mobs think while blocks, growth and spawning have their turns
 - [x] Built-in anti-cheat: movement, fights and digging held to the game's own physics, on both
   editions ([how it works](docs/anti-cheat.md))
 - [ ] Anti-cheat: hold it against real Bedrock devices (so far only scripted Bedrock players

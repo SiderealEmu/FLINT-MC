@@ -10,8 +10,9 @@
 //! - Java: block displays riding the structure's own, so that one packet moves them all.
 //!   Turning is a transformation for each. Clients are told where the structure will be a
 //!   few ticks on and glide there (`LEAD`), so it moves smoothly at any frame rate.
-//! - Bedrock: falling blocks that do not fall, moved one by one (`MobUpdate::Flight`). They
-//!   cannot be turned, so each goes round with the structure standing the nearest way that
+//! - Bedrock: falling blocks that do not fall, told where they are one by one
+//!   (`MobUpdate::Flight`) and sent anew there in short steps, for the client never moves one
+//!   (`bedrock::conn::steps`). They cannot be turned, so each goes round with the structure standing the nearest way that
 //!   blocks can stand (`turn::Quarter`).
 //!
 //! It passes through everything, unless it is made solid: then players and mobs stand on it,
@@ -26,6 +27,7 @@ use super::super::types_gen::{id, meta};
 use super::super::{Mob, slot};
 use super::solid::Shape;
 use crate::data::blocks::{flag, registry};
+use crate::data::java_blocks::is_apart;
 use crate::data::{behavior, outlines};
 use crate::game::ItemStack;
 use crate::game::collide;
@@ -45,8 +47,7 @@ const LEAD: u32 = 5;
 /// How far a structure may turn on in one glide (degrees): clients take each block there in
 /// a straight line, which cuts the corner of its arc by a hair.
 const LEAD_TURN: f64 = 15.0;
-/// Bedrock clients are told where the blocks are every this many ticks (they smooth over
-/// three).
+/// Bedrock connections are told where the blocks are every this many ticks.
 const BEDROCK_EVERY: u32 = 2;
 /// How far players see the blocks (Java's view range: 1 is 64 blocks). The entity is
 /// tracked for 160.
@@ -256,7 +257,8 @@ pub fn settle(m: &mut Mob) -> bool {
     s.solid = s.solid.is_some().then(|| s.shape());
     let now: Vec<([i32; 3], u16)> = s.drawn.iter().map(|&i| &s.parts[i as usize]).map(|p| (p.at, p.state)).collect();
     let was = std::mem::replace(&mut s.shown, now);
-    if was.len() == s.shown.len() && was.iter().zip(&s.shown).all(|(a, b)| a.0 == b.0) {
+    let same = |(a, b): (&([i32; 3], u16), &([i32; 3], u16))| a.0 == b.0 && is_apart(a.1) == is_apart(b.1);
+    if was.len() == s.shown.len() && was.iter().zip(&s.shown).all(same) {
         s.restated.extend((0..was.len()).filter(|&n| was[n].1 != s.shown[n].1).map(|n| n as u16));
         s.restated.sort_unstable();
         s.restated.dedup();
@@ -475,6 +477,7 @@ impl Moving {
         let mut d = Data::new(id::BLOCK_DISPLAY);
         super::display::define(&mut d, id::BLOCK_DISPLAY);
         d.set(meta::BLOCK_DISPLAY_BLOCK_STATE, Value::State(p.state));
+        d.set_apart(is_apart(p.state));
         // A block display draws its block from the corner.
         let corner = turn::turned(self.lead_turn, p.at.map(|v| v as f64 - 0.5));
         d.set(meta::DISPLAY_TRANSLATION, Value::Vec3(corner.map(|v| v as f32)));

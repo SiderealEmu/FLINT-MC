@@ -225,8 +225,7 @@ impl Sim {
         let players = std::mem::take(&mut p.sees);
         bodies_gone(p, players, &self.plugins.disguises);
         let mobs = self.mobs.seen.remove(&id).unwrap_or_default();
-        let mut things: Vec<i32> = self.mobs.seen_entities.remove(&id).into_iter().flatten().collect();
-        things.sort_unstable();
+        let things = self.mobs.seen_entities.remove(&id).unwrap_or_default();
         self.hide_mobs(id, mobs);
         self.players[&id].send(Event::EntitiesRemoved(things));
     }

@@ -5,7 +5,7 @@ use super::packets::{JavaPut, angle, cb, offline_uuid, sb, status_json, unpack_b
 use super::signed;
 use farewell::{Listens, Stage};
 use crate::config::Config;
-use crate::data::java_blocks::shown;
+use crate::data::java_blocks::{shown, shown_moving};
 use crate::data::{self, generated as ids};
 use crate::game::command_out::{CmdEvent, TeamInfo};
 use crate::game::hashed::Hashed;
@@ -15,7 +15,7 @@ use crate::net::pace::Pace;
 use crate::plugin::{content, mods};
 use crate::world::{ChunkPos, view::View};
 use crate::world::dim::Dim;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::SocketAddr;
@@ -29,16 +29,20 @@ use uuid::Uuid;
 /// The team of what must not shove the client's player (`Event::ShoveNobody`).
 const STILL: &str = "flint.still";
 
+pub(crate) mod apart;
 mod blockfx;
 mod bossbars;
 mod cmd;
 mod farewell;
+mod held;
 mod shown;
 mod plugin_blocks;
 mod plugin_screen;
 mod scene;
 mod sounds;
 mod tune;
+
+pub use held::KEPT;
 
 /// Data shared by all Java connections, built once at startup.
 pub struct Shared {
@@ -1397,6 +1401,7 @@ mod ser {
     pub const FLOAT: i32 = 3;
     pub const ITEM_STACK: i32 = 7;
     pub const BOOLEAN: i32 = 8;
+    pub const BLOCK_POS: i32 = 10;
     pub const OPTIONAL_BLOCK_POS: i32 = 11;
     pub const BLOCK_STATE: i32 = 14;
     pub const PARTICLES: i32 = 17;
@@ -1467,7 +1472,14 @@ fn entity_values(e: &EntitySnapshot, since: Since) -> Vec<u8> {
                 b.var(*v as i32);
             }
         }
-        EntityKind::FallingBlock(_) => {}
+        EntityKind::FallingBlock(_, start) => {
+            let told = if let Some(EntityKind::FallingBlock(_, told)) = was { *told } else { [0; 3] };
+            if *start != told {
+                b.u8(8);
+                b.var(ser::BLOCK_POS);
+                b.block_pos(start[0], start[1], start[2]);
+            }
+        }
         EntityKind::Tnt { fuse, state } => {
             // Data 8 is the fuse, 9 the block it shows (`PrimedTnt`).
             let (old_fuse, old_state) = match was {
@@ -1482,7 +1494,7 @@ fn entity_values(e: &EntitySnapshot, since: Since) -> Vec<u8> {
             if *state != old_state {
                 b.u8(9);
                 b.var(ser::BLOCK_STATE);
-                b.var(shown(*state) as i32);
+                b.var(shown_moving(*state) as i32);
             }
         }
     }
@@ -1516,12 +1528,15 @@ struct Play {
     /// Device-aware tuning: view distance, chunk window, mob update rate (conn/tune.rs).
     tune: tune::Tune,
     center: ChunkPos,
-    loaded: FxHashSet<ChunkPos>,
+    /// The chunks the client has, some of them out of view.
+    loaded: held::Held,
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// real chunk follows when the player comes near.
     far_sent: HashSet<ChunkPos>,
     /// The blocks the client is shown in place of the real ones.
     mirages: crate::game::mirage::Mirages,
+    /// The entities that are the looks of some of the plugins' blocks.
+    apart: apart::Apart,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -1667,6 +1682,7 @@ impl Play {
             loaded: Default::default(),
             far_sent: HashSet::new(),
             mirages: Default::default(),
+            apart: Default::default(),
             viewer: Default::default(),
             chunks_rx: Some(join.world.chunks_ready()),
             dim: join.dim,
@@ -1725,7 +1741,7 @@ impl Play {
 
     /// Everything the next server process needs to carry this connection on.
     fn record(&self, peer: SocketAddr) -> Record {
-        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).collect();
+        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).chain(self.apart.ids()).collect();
         entities.sort_unstable();
         entities.dedup();
         Record {
@@ -1923,6 +1939,7 @@ impl Play {
         self.loaded.clear();
         self.far_sent.clear();
         self.mirages.clear();
+        self.apart.clear();
         self.view_for_world();
         self.entities.clear();
         self.mobs.clear();
@@ -2446,11 +2463,11 @@ impl Play {
         let ty = match e.kind {
             EntityKind::Item(_) => data::items::entity_type("item"),
             EntityKind::Xp(_) => data::items::entity_type("experience_orb"),
-            EntityKind::FallingBlock(_) => data::items::entity_type("falling_block"),
+            EntityKind::FallingBlock(..) => data::items::entity_type("falling_block"),
             EntityKind::Tnt { .. } => data::items::entity_type("tnt"),
         };
         // A falling block's spawn data is the block state it shows.
-        let spawn_data = if let EntityKind::FallingBlock(s) = e.kind { shown(s) as i32 } else { 0 };
+        let spawn_data = if let EntityKind::FallingBlock(s, _) = e.kind { shown_moving(s) as i32 } else { 0 };
         self.c.send(cb::ADD_ENTITY, |b| {
             b.var(e.id);
             b.uuid(&e.uuid);
@@ -2531,28 +2548,78 @@ impl Play {
         if !force && new_center == self.center {
             return;
         }
+        // (Before the client hears where the player is now: it only drops what it still has
+        // room for.)
+        let view = View::java(new_center, self.view as i32);
+        let (gone, back) = self.loaded.turn(view);
+        for p in gone {
+            self.far_sent.remove(&p);
+            self.forget_chunk(p);
+        }
+        self.apart_beyond(|p| !view.has(p, held::KEPT));
         self.center = new_center;
         let (cx, cz) = (new_center.x, new_center.z);
         self.c.send(cb::SET_CHUNK_CACHE_CENTER, |b| {
             b.var(cx);
             b.var(cz);
         });
-        let view = self.chunks_in_view();
-        let far: Vec<ChunkPos> = self.loaded.iter().copied().filter(|p| !view.has(*p, 0)).collect();
-        for p in far {
-            self.loaded.remove(&p);
-            self.far_sent.remove(&p);
-            self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
+        for p in back {
+            // A chunk that was unloaded while the player was away is sent again, and so loaded.
+            if !self.far_sent.contains(&p) && !self.world.is_loaded(p) {
+                self.loaded.remove(&p);
+            }
         }
         self.viewer.see(&self.world, self.real_chunks());
         self.send_missing_chunks();
+    }
+
+    fn forget_chunk(&mut self, p: ChunkPos) {
+        self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
+        self.apart_out(p);
+    }
+
+    /// These chunks are not what the client has any more: they are sent again.
+    fn chunks_again(&mut self, list: &[ChunkPos]) {
+        let view = self.chunks_in_view();
+        let mut any = false;
+        for p in list {
+            if self.loaded.remove(p) {
+                any = true;
+                if !view.has(*p, 0) {
+                    self.forget_chunk(*p);
+                }
+            }
+        }
+        if any {
+            self.update_chunks(true);
+        }
+    }
+
+    /// Send the light of the chunks that were at the edge of what the client has and are not any
+    /// more, if it is not what the client has there.
+    fn send_light(&mut self) {
+        let change = self.world.edits_begun();
+        for (p, known, lost) in self.loaded.surrounded() {
+            if self.far_sent.contains(&p) || !(self.world.light_since(p, known) || lost && self.world.light_from_beside(p)) {
+                continue;
+            }
+            let Some(light) = self.world.java_light(p) else { continue };
+            self.c.send(cb::LIGHT_UPDATE, |b| {
+                b.var(p.x);
+                b.var(p.z);
+                b.bytes(&light);
+            });
+            self.loaded.lit(p, change);
+        }
     }
 
     /// Send the chunks of the view the client does not have, nearest first.
     fn send_missing_chunks(&mut self) {
         let mut want = self.chunks_in_view().chunks();
         want.retain(|p| self.wants_chunk(*p));
-        if !want.is_empty() {
+        if want.is_empty() {
+            self.send_light();
+        } else {
             self.send_chunks(&want);
         }
     }
@@ -2568,27 +2635,29 @@ impl Play {
         for p in list {
             // Near the player the real chunk; further out what it looks like from afar.
             let near = real.has(*p, 0);
+            let change = world.edits_begun();
             let Some(e) = (if near { world.java_chunk_ready(*p) } else { world.java_far_ready(*p) }) else { continue };
             if ready.len() >= room {
                 self.tune.blocked = true;
                 break;
             }
-            ready.push((*p, e, near));
+            ready.push((*p, e, near, change));
         }
         if ready.is_empty() {
+            self.send_light();
             return;
         }
         let mut head = [0u8; 9];
         head[0] = cb::LEVEL_CHUNK_WITH_LIGHT as u8; // single-byte VarInt id
-        self.c.wr.reserve(ready.iter().map(|(_, e, _)| 40 + e.raw.len().max(e.spliced.deflated.len())).sum());
+        self.c.wr.reserve(ready.iter().map(|(_, e, ..)| 40 + e.raw.len().max(e.spliced.deflated.len())).sum());
         for batch in ready.chunks(self.tune.batch()) {
             self.batch_sent(batch.len());
             self.c.send(cb::CHUNK_BATCH_START, |_| {});
-            for (p, enc, near) in batch {
+            for (p, enc, near, change) in batch {
                 head[1..5].copy_from_slice(&p.x.to_be_bytes());
                 head[5..9].copy_from_slice(&p.z.to_be_bytes());
                 self.c.wr.frame_spliced(&head, &enc.raw, &enc.spliced);
-                self.loaded.insert(*p);
+                self.loaded.insert(*p, *change);
                 if *near {
                     self.far_sent.remove(p);
                 } else {
@@ -2603,7 +2672,9 @@ impl Play {
         }
         for (p, ..) in &ready {
             self.show_mirages(*p, &self.mirages.of_chunk(*p, &self.world));
+            self.apart_in(*p);
         }
+        self.send_light();
     }
 
     /// Show what became of the structures the client sees from afar.
@@ -2613,6 +2684,7 @@ impl Play {
             let [x, _, z] = part[0].0;
             self.show_mirages(ChunkPos::of_block(x, z), part);
         }
+        self.apart_changed(list.iter().map(|(pos, _)| *pos));
     }
 
     /// Show the client blocks that are not there, in a chunk it has as it really is.
@@ -3211,6 +3283,16 @@ impl Play {
         });
     }
 
+    /// A block that fell is a block again: drawn like that until its chunk is built anew.
+    fn fall_landed(&mut self, [x, y, z]: [i32; 3], state: u16) {
+        if self.loaded.contains(&ChunkPos::of_block(x, z)) {
+            self.c.send(cb::ADD_TRANSIENT_BLOCK, |b| {
+                b.block_pos(x, y, z);
+                b.var(shown(state) as i32);
+            });
+        }
+    }
+
     fn block_changed(&mut self, at @ [x, y, z]: [i32; 3], state: u16) {
         if self.loaded.contains(&ChunkPos::of_block(x, z)) {
             let state = self.mirages.shown(at, state);
@@ -3218,6 +3300,7 @@ impl Play {
                 b.block_pos(x, y, z);
                 b.var(shown(state) as i32);
             });
+            self.apart_changed(std::iter::once(at));
         }
         self.slow_dig_block_changed(at);
     }
@@ -3226,6 +3309,7 @@ impl Play {
     fn blocks_changed(&mut self, s: &SectionChange) {
         if self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
             super::sections::send(s, &self.mirages, &mut self.c.wr);
+            self.apart_changed(s.blocks.iter().map(|&(at, ..)| s.pos(at)));
         }
         if self.in_slow_dig() {
             for &(at, ..) in &s.blocks {
@@ -3325,12 +3409,12 @@ impl Play {
             Event::Cmd(ev) => self.cmd_event(ev),
             Event::Fx(fx) => self.fx_event(fx),
             Event::BlockChanged { x, y, z, state, .. } => self.block_changed([*x, *y, *z], *state),
-            Event::FallLanded { x, y, z, state } => {
-                if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {
-                    self.c.send(cb::ADD_TRANSIENT_BLOCK, |b| {
-                        b.block_pos(*x, *y, *z);
-                        b.var(shown(*state) as i32);
-                    });
+            Event::FallLanded { x, y, z, state } => self.fall_landed([*x, *y, *z], *state),
+            Event::FallsLanded(list) => {
+                for l in list {
+                    if self.entities.contains(&l.id) {
+                        self.fall_landed(l.at, l.state);
+                    }
                 }
             }
             Event::BlocksChanged(s) => self.blocks_changed(s),
@@ -3346,21 +3430,18 @@ impl Play {
                 let changes = self.mirages.shades.set(s);
                 self.shades_changed(changes);
             }
-            Event::ChunksAgain(list) => {
-                if list.iter().filter(|p| self.loaded.remove(p)).count() > 0 {
-                    self.update_chunks(true);
-                }
-            }
+            Event::ChunksAgain(list) => self.chunks_again(list),
             Event::Mirages(list) => {
                 for &(pos, state) in list.iter() {
                     self.mirages.set(pos, state);
                     let chunk = ChunkPos::of_block(pos[0], pos[2]);
                     if let Some(state) = state {
                         self.show_mirages(chunk, &[(pos, state)]);
-                    } else if !self.world.is_loaded(chunk) && self.loaded.remove(&chunk) {
+                        self.apart_changed(std::iter::once(pos));
+                    } else if !self.world.is_loaded(chunk) {
                         // The game does not have the real one at hand: the client gets the whole
                         // chunk again when it is there.
-                        self.update_chunks(true);
+                        self.chunks_again(&[chunk]);
                     }
                 }
             }
@@ -3506,7 +3587,7 @@ impl Play {
             Event::BlockBroken { by, x, y, z, state } => {
                 // The one who broke it has seen it break, unless the server did the
                 // digging for them (a plugin's block).
-                let own = *by == self.id && !self.shows_own_break([*x, *y, *z]);
+                let own = *by == self.id && !self.shows_own_break([*x, *y, *z], *state);
                 let off = [self.pos.x - *x as f64, self.pos.y - *y as f64, self.pos.z - *z as f64];
                 let near = off.iter().map(|d| d * d).sum::<f64>() < 64.0 * 64.0; // (`levelEvent`)
                 if !own && near && self.loaded.contains(&ChunkPos::of_block(*x, *z)) && !self.plugin_break_effect([*x, *y, *z], *state) {
@@ -3522,9 +3603,10 @@ impl Play {
             }
             Event::BreakProgress { by, x, y, z, stage, .. } => {
                 if *by != self.id {
+                    let [x, y, z] = self.cracks_at([*x, *y, *z]);
                     self.c.send(cb::BLOCK_DESTRUCTION, |b| {
                         b.var(*by);
-                        b.block_pos(*x, *y, *z);
+                        b.block_pos(x, y, z);
                         b.u8(*stage as u8);
                     });
                 } else {

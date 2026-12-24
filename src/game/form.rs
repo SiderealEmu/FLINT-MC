@@ -8,6 +8,7 @@
 //! dropped.
 
 use crate::nbt::{Compound, Tag};
+use crate::plugin::pictured::Picture;
 use serde_json::{Value as Json, json};
 
 /// One row of an input form.
@@ -41,8 +42,8 @@ pub enum Field {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Form {
-    /// A text and buttons to pick from.
-    Buttons { title: String, body: String, buttons: Vec<String> },
+    /// A text and buttons to pick from. The pictures are those of the first buttons, in order.
+    Buttons { title: String, body: String, buttons: Vec<String>, pictures: Vec<Option<Picture>> },
     /// A question with two answers.
     Confirm { title: String, body: String, yes: String, no: String },
     /// Fields to fill in and a button that sends them.
@@ -99,6 +100,13 @@ fn text(s: &str) -> Tag {
 
 fn compound(entries: Vec<(&str, Tag)>) -> Tag {
     Tag::Compound(Compound::of(entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
+}
+
+/// What is on a dialog's button: its words, behind the picture if it has one.
+fn pictured(words: &str, picture: Option<&Option<Picture>>) -> Tag {
+    let Some(shown) = picture.and_then(|p| p.as_ref()?.java()) else { return text(words) };
+    let words = if words.is_empty() { Vec::new() } else { vec![compound(vec![("text", Tag::String(format!(" {words}")))])] };
+    compound(vec![("text", text("")), ("extra", Tag::List(10, [shown].into_iter().chain(words).collect()))])
 }
 
 /// A dialog button that tells the server `what` about form `id`.
@@ -168,13 +176,17 @@ impl Form {
     /// Whether the form can be shown: an error says what is wrong with it.
     pub fn check(&self) -> Result<(), String> {
         match self {
-            Form::Buttons { title, body, buttons } => {
+            Form::Buttons { title, body, buttons, pictures } => {
                 short("the title", title, MAX_TEXT)?;
                 short("the text", body, MAX_BODY)?;
                 if buttons.is_empty() || buttons.len() > MAX_ROWS {
                     return Err(format!("a form has 1 to {MAX_ROWS} buttons, not {}", buttons.len()));
                 }
-                buttons.iter().try_for_each(|b| short("a button", b, MAX_TEXT))
+                if pictures.len() > buttons.len() {
+                    return Err(format!("the form has more pictures ({}) than buttons ({})", pictures.len(), buttons.len()));
+                }
+                buttons.iter().try_for_each(|b| short("a button", b, MAX_TEXT))?;
+                pictures.iter().flatten().try_for_each(Picture::check)
             }
             Form::Confirm { title, body, yes, no } => {
                 short("the title", title, MAX_TEXT)?;
@@ -196,7 +208,7 @@ impl Form {
     /// All that can be read on it.
     pub fn words(&self) -> Vec<&str> {
         match self {
-            Form::Buttons { title, body, buttons } => [title, body].into_iter().chain(buttons).map(String::as_str).collect(),
+            Form::Buttons { title, body, buttons, .. } => [title, body].into_iter().chain(buttons).map(String::as_str).collect(),
             Form::Confirm { title, body, yes, no } => vec![title, body, yes, no],
             Form::Input { title, fields, submit } => {
                 let mut words = vec![title.as_str()];
@@ -291,15 +303,16 @@ impl Form {
         };
         let lines = |b: &str| if b.is_empty() { vec![] } else { vec![b.to_string()] };
         match self {
-            Form::Buttons { title, body, buttons } if buttons.len() == 1 => {
+            Form::Buttons { title, body, buttons, pictures } if buttons.len() == 1 => {
                 let l = lines(body);
                 common(&mut d, "minecraft:notice", title, &l.iter().map(String::as_str).collect::<Vec<_>>());
-                d.insert("action", button(text(&buttons[0]), id, ("button", Tag::Int(0))));
+                d.insert("action", button(pictured(&buttons[0], pictures.first()), id, ("button", Tag::Int(0))));
             }
-            Form::Buttons { title, body, buttons } => {
+            Form::Buttons { title, body, buttons, pictures } => {
                 let l = lines(body);
                 common(&mut d, "minecraft:multi_action", title, &l.iter().map(String::as_str).collect::<Vec<_>>());
-                d.insert("actions", Tag::List(10, buttons.iter().enumerate().map(|(i, b)| button(text(b), id, ("button", Tag::Int(i as i32)))).collect()));
+                let action = |(i, b): (usize, &String)| button(pictured(b, pictures.get(i)), id, ("button", Tag::Int(i as i32)));
+                d.insert("actions", Tag::List(10, buttons.iter().enumerate().map(action).collect()));
                 d.insert("columns", Tag::Int(1));
                 d.insert("exit_action", cancel(id));
             }
@@ -385,12 +398,14 @@ impl Form {
     /// The form as the JSON a Bedrock client lays out.
     pub fn bedrock(&self) -> String {
         match self {
-            Form::Buttons { title, body, buttons } => json!({
-                "type": "form",
-                "title": title,
-                "content": body,
-                "buttons": buttons.iter().map(|b| json!({ "text": b })).collect::<Vec<_>>(),
-            }),
+            Form::Buttons { title, body, buttons, pictures } => {
+                let picture = |i: usize| pictures.get(i)?.as_ref()?.bedrock();
+                let button = |(i, b): (usize, &String)| match picture(i) {
+                    Some(path) => json!({ "text": b, "image": { "type": "path", "data": path } }),
+                    None => json!({ "text": b }),
+                };
+                json!({ "type": "form", "title": title, "content": body, "buttons": buttons.iter().enumerate().map(button).collect::<Vec<_>>() })
+            }
             Form::Confirm { title, body, yes, no } => json!({ "type": "modal", "title": title, "content": body, "button1": yes, "button2": no }),
             Form::Input { title, fields, submit } => {
                 let rows: Vec<Json> = fields
@@ -519,7 +534,7 @@ mod tests {
     use crate::game::Edition;
 
     fn menu() -> Form {
-        Form::Buttons { title: "Kits".into(), body: "Pick one".into(), buttons: vec!["Miner".into(), "Farmer".into(), "§cNone".into()] }
+        Form::Buttons { title: "Kits".into(), body: "Pick one".into(), buttons: vec!["Miner".into(), "Farmer".into(), "§cNone".into()], pictures: Vec::new() }
     }
 
     fn settings() -> Form {
@@ -545,10 +560,45 @@ mod tests {
     }
 
     #[test]
+    fn buttons_have_pictures_beside_their_words() {
+        let sword = Some(Picture::Item("minecraft:iron_sword".into()));
+        let shown = |buttons: &[&str], pictures| Form::Buttons {
+            title: "Kits".into(),
+            body: String::new(),
+            buttons: buttons.iter().map(|b| b.to_string()).collect(),
+            pictures,
+        };
+        let form = shown(&["Miner", "Fighter", "Nobody"], vec![None, sword.clone()]);
+        assert_eq!(form.check(), Ok(()));
+        let json: Json = serde_json::from_str(&form.bedrock()).unwrap();
+        assert_eq!(
+            json["buttons"],
+            json!([{ "text": "Miner" }, { "text": "Fighter", "image": { "type": "path", "data": "textures/items/iron_sword" } }, { "text": "Nobody" }])
+        );
+        // Java has them in the words of the button.
+        let labels = |form: &Form| -> Vec<Tag> {
+            let Tag::Compound(d) = form.java(7) else { panic!() };
+            let of = |t: &Tag| if let Tag::Compound(a) = t { a.get("label").unwrap().clone() } else { panic!() };
+            match d.get("actions") {
+                Some(Tag::List(_, l)) => l.iter().map(of).collect(),
+                _ => vec![of(d.get("action").unwrap())],
+            }
+        };
+        let picture = sword.as_ref().and_then(Picture::java).unwrap();
+        let with = |words: &str| compound(vec![("text", text("")), ("extra", Tag::List(10, vec![picture.clone(), compound(vec![("text", text(words))])]))]);
+        assert_eq!(labels(&form), [text("Miner"), with(" Fighter"), text("Nobody")]);
+        assert_eq!(labels(&shown(&["OK"], vec![sword.clone()])), [with(" OK")]);
+        // A picture nobody has, and one too many.
+        let none = Some(Picture::Item("minecraft:nothing".into()));
+        assert_eq!(shown(&["A"], vec![none]).check().unwrap_err(), "a button cannot show \"minecraft:nothing\": there is no such item");
+        assert_eq!(shown(&["A"], vec![None, sword]).check().unwrap_err(), "the form has more pictures (2) than buttons (1)");
+    }
+
+    #[test]
     fn forms_with_mistakes_are_refused_with_the_reason() {
         assert_eq!(menu().check(), Ok(()));
         assert_eq!(settings().check(), Ok(()));
-        let none = Form::Buttons { title: "t".into(), body: String::new(), buttons: vec![] };
+        let none = Form::Buttons { title: "t".into(), body: String::new(), buttons: vec![], pictures: vec![] };
         assert_eq!(none.check().unwrap_err(), "a form has 1 to 32 buttons, not 0");
         let bad = |f: Field| Form::Input { title: "t".into(), fields: vec![f], submit: "ok".into() }.check().unwrap_err();
         assert_eq!(
@@ -598,7 +648,7 @@ mod tests {
         assert_eq!((exit.int("form"), exit.int("closed")), (Some(7), Some(1)));
 
         // A single button is a notice; a question a confirmation.
-        let one = Form::Buttons { title: "Hi".into(), body: String::new(), buttons: vec!["OK".into()] };
+        let one = Form::Buttons { title: "Hi".into(), body: String::new(), buttons: vec!["OK".into()], pictures: vec![] };
         let Tag::Compound(d) = one.java(1) else { panic!() };
         assert_eq!(d.get("type").and_then(Tag::as_str), Some("minecraft:notice"));
         assert!(d.get("body").is_none() && d.get("action").is_some());
@@ -667,7 +717,7 @@ mod tests {
         assert_eq!(ask.answer(1, &bedrock("true")), Some(Answer::Confirmed(true)));
         assert_eq!(ask.answer(1, &bedrock("false")), Some(Answer::Confirmed(false)));
         assert_eq!(ask.answer(1, &Raw::Bedrock(None)), Some(Answer::Confirmed(false)), "closing a question is a no");
-        let one = Form::Buttons { title: "Hi".into(), body: String::new(), buttons: vec!["OK".into()] };
+        let one = Form::Buttons { title: "Hi".into(), body: String::new(), buttons: vec!["OK".into()], pictures: vec![] };
         assert_eq!(one.answer(1, &Raw::Bedrock(None)), Some(Answer::Button(0)), "closing a notice is its button");
 
         let s = settings();

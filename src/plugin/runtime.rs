@@ -34,7 +34,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.104.0";
+pub const API_VERSION: &str = "0.106.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -323,6 +323,8 @@ struct Loaded {
     land: Option<Landmaker>,
     /// What it spent the game's time on.
     times: Times,
+    /// How long it took to start (its `enable`), when it was last started.
+    start_took: Option<Duration>,
 }
 
 /// Makes land with a plugin: with as many instances of it as threads ask at once.
@@ -1099,7 +1101,9 @@ impl Runtime {
             web::site(&p.info.id).clear();
             let timeout = p.store.data().timeout;
             p.store.data_mut().timeout = timeout * START;
+            let began = Instant::now();
             let started = call(p, host, deadline, For::Itself, None, |b, s| b.call_enable(s));
+            p.start_took = Some(began.elapsed().saturating_sub(p.store.data().others));
             p.store.data_mut().timeout = timeout;
             match started {
                 Some(Ok(())) => {
@@ -1174,9 +1178,14 @@ impl Runtime {
     /// Some plugin waits for what does not come with the game's ticks: a web answer, a job, a line
     /// to somewhere else.
     pub fn waits(&self) -> bool {
+        self.at_work() || self.plugins.iter().any(|p| p.enabled && !p.failed && (!p.store.data().sockets.is_empty() || !p.store.data().lines.is_empty()))
+    }
+
+    /// The same without the lines, which may stay open for good.
+    pub fn at_work(&self) -> bool {
         self.plugins.iter().any(|p| {
             let st = p.store.data();
-            p.enabled && !p.failed && (st.net_in_flight > 0 || st.finding > 0 || !st.sockets.is_empty() || !st.lines.is_empty() || !st.jobs.is_empty())
+            p.enabled && !p.failed && (st.net_in_flight > 0 || st.finding > 0 || !st.jobs.is_empty())
         })
     }
 
@@ -1394,6 +1403,7 @@ impl Runtime {
         let load = |p: &Loaded| Load {
             id: p.info.id.clone(),
             runs: p.enabled && !p.failed,
+            start: p.start_took,
             game: p.times.all(),
             away: p.store.data().pool.as_ref().map(|(_, maker)| maker.away.lock().all()).unwrap_or_default(),
         };
@@ -2714,7 +2724,7 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
     let maker = Arc::new(maker);
     state.pool = Some((pool.clone(), maker.clone()));
     let (store, bindings) = maker.make(state, deadline(s))?;
-    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, land: None, times: Times::default() })
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, land: None, times: Times::default(), start_took: None })
 }
 
 /// What a plugin prints by itself goes where the log goes, and like the log it waits for no
@@ -3850,6 +3860,18 @@ impl server::Host for State {
 
     fn set_block_property(&mut self, pos: BlockPos, name: String, value: String) -> Result<(), String> {
         self.host().set_block_property(pos, &name, &value)
+    }
+
+    fn whole_block(&mut self, pos: BlockPos) -> Vec<BlockPos> {
+        self.host().whole_block(pos)
+    }
+
+    fn sit_down(&mut self, entity: i32, pos: BlockPos, seat: u32) -> Result<(), String> {
+        self.host().sit_down(entity, pos, seat)
+    }
+
+    fn sitters(&mut self, pos: BlockPos) -> Vec<Option<i32>> {
+        self.host().sitters(pos)
     }
 
     fn spawn_structure(&mut self, blocks: Vec<StructureBlock>, at: Location) -> Result<i32, String> {

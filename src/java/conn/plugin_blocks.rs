@@ -74,7 +74,7 @@ pub(super) fn companion_table() -> Option<Vec<u8>> {
         .map(|(custom, template, _)| {
             let def = r.block(custom.name).expect("a plugin block");
             let mut states: Vec<u16> = (def.base..def.base + def.state_count()).collect();
-            states.retain(|&s| crate::data::java_blocks::has_own_look(s));
+            states.retain(|&s| crate::data::java_blocks::is_known_by_look(s));
             // (Those that look the same need not follow each other: a trapdoor's with redstone
             // power and without have others between them, that are in water.)
             let mut seen = std::collections::BTreeSet::new();
@@ -160,7 +160,7 @@ impl Play {
             return false;
         }
         // The companion mod digs the plugin blocks it was told of at their own speed.
-        if self.companion == companion_version() && crate::data::java_blocks::has_own_look(state) {
+        if self.companion == companion_version() && crate::data::java_blocks::is_known_by_look(state) {
             return false;
         }
         // A plant breaks at a touch, as the one the client takes it for does.
@@ -216,14 +216,23 @@ impl Play {
 
     /// Whether this player is to see and hear its own break of the block at `pos`: only
     /// when the server did the digging (otherwise the client has shown it already).
-    pub(super) fn shows_own_break(&mut self, pos: [i32; 3]) -> bool {
-        self.slow_dig == Some(pos) || self.slow_broke.take_if(|p| *p == pos).is_some()
+    pub(super) fn shows_own_break(&mut self, pos: [i32; 3], state: u16) -> bool {
+        // (A block that takes several places breaks at the first, which nobody need have dug at,
+        // and the client has seen nothing of it at the others.)
+        crate::data::places::of(state).is_some() || self.slow_dig == Some(pos) || self.slow_broke.take_if(|p| *p == pos).is_some()
+    }
+
+    /// Where the cracks of the block at `pos` are seen: at the first place of one that takes
+    /// several, which is the one that is drawn.
+    pub(super) fn cracks_at(&self, pos: [i32; 3]) -> [i32; 3] {
+        self.world.loaded_block(pos[0], pos[1], pos[2]).map_or(pos, |state| crate::data::places::first(pos, state))
     }
 
     /// The cracks of this player's own digging, drawn by the server during a slow dig.
     pub(super) fn own_break_progress(&mut self, pos: [i32; 3], stage: i8) {
         if self.slow_dig == Some(pos) {
             let id = crack_id(self.id);
+            let pos = self.cracks_at(pos);
             self.c.send(cb::BLOCK_DESTRUCTION, |b| {
                 b.var(id);
                 b.block_pos(pos[0], pos[1], pos[2]);
@@ -243,13 +252,8 @@ impl Play {
             return false;
         }
         let centre = [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5];
-        if let Some(ty) = crate::game::particle::by_name("minecraft:block") {
-            let mut java = Vec::with_capacity(8);
-            java.var(ty as i32);
-            java.var(shown(state) as i32);
-            let particle = crate::game::particle::Particle { ty, java, bedrock: "", always: false };
-            self.cmd_event(&crate::game::command_out::CmdEvent::Particle { particle, force: false, pos: centre, delta: [0.25; 3], speed: 0.0, count: 48 });
-        }
+        let particle = crate::game::particle::of_block(state);
+        self.cmd_event(&crate::game::command_out::CmdEvent::Particle { particle, force: false, pos: centre, delta: [0.25; 3], speed: 0.0, count: 48 });
         if let Some(snd) = crate::data::sounds::block_sounds(state) {
             self.block_sound(pos, snd.break_sound, (snd.volume + 1.0) / 2.0, snd.pitch * 0.8);
         }
@@ -365,15 +369,17 @@ mod tests {
         let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
         // (Doors look the same with redstone power and without, and walls in states none has by
         // itself as in others: the first of those that do is told. Two rails that found no room in water
-        // are shown as vanilla's there, and not told.)
+        // are entities' looks there, and not told.)
         let mut told = std::collections::BTreeSet::new();
-        states.retain(|&s| crate::data::java_blocks::has_own_look(s) && told.insert(shown(s)));
+        states.retain(|&s| crate::data::java_blocks::is_known_by_look(s) && told.insert(shown(s)));
         let flat = 4 + 2 + 2 + 20 + 12 + 12;
         let green = 2 + 1 + 2 + 1;
         // A chain, a ladder, a lantern, a board and a vine.
         let hung = 6 + 8 + 4 + 16 + 1;
+        // Of the bench the first of three places: that turned, in water and with its property.
+        let bench = 4 * 2 * 2;
         // (And two liquids of ten looks.)
-        let all = 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green + hung + 2 * 10;
+        let all = 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green + hung + 2 * 10 + bench;
         assert_eq!((count, states.len()), (all, all));
         let mut seen = Vec::new();
         for state in states {

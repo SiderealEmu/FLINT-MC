@@ -494,7 +494,7 @@ impl Behavior for Sniffer {
     }
     fn eating_sound(&self, m: &mut Mob, cx: &mut Cx) {
         let pitch = m.rng.float() * 0.4 + 0.8;
-        combat::mob_sound(m, cx, "entity.sniffer.eat", "", 1.0, pitch);
+        combat::sound_along(m, cx, "entity.sniffer.eat", "", 1.0, pitch);
     }
     fn step_sound(&self, m: &mut Mob, cx: &mut Cx, _pos: [i32; 3], _state: u16) {
         combat::mob_sound(m, cx, "entity.sniffer.step", "step", 0.15, 1.0);

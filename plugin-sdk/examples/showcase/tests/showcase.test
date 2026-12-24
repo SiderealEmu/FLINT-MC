@@ -1,0 +1,76 @@
+before every test
+  Alex joins in survival
+
+test A welcome that counts
+  Alex sees "Welcome, Alex! You joined from * Edition (join #1)."
+  Alex sees "Hi Alex" as a title
+  the server restarts
+  Alex joins
+  Alex sees "(join #2)."
+
+test What is said is seen by others, if it may
+  Steve joins
+  Alex says what a darn day
+  Steve sees "what a d*rn day"
+  Alex says !my diamonds are under the tree
+  Alex sees "(only you can see this) my diamonds are under the tree"
+  Steve does not see "diamonds"
+
+test Gold and TNT
+  console runs /setblock 2 -60 0 minecraft:gold_block
+  console runs /give Alex minecraft:diamond_pickaxe
+  Alex breaks 2 -60 0
+  Alex sees "Gold blocks are protected" in the action bar
+  check block 2 -60 0 minecraft:gold_block
+  console runs /give Alex minecraft:tnt
+  Alex selects minecraft:tnt
+  Alex uses 2 -61 2
+  Alex sees "No TNT here!"
+  check block 2 -60 2 minecraft:air
+  Alex has 1 minecraft:tnt
+
+test Commands for everybody, and one for operators
+  Alex runs /hello Steve
+  Alex sees "Hello, Steve!"
+  Alex runs /kit
+  Alex sees "You now have 3 diamonds"
+  Alex has 5 minecraft:bread
+  Alex runs /later
+  Alex sees "See you in half a second"
+  Alex runs /setblock-here minecraft:glass
+  check block 0 -61 0 minecraft:grass_block
+  console runs /perm player Alex add showcase.setblock
+  Alex runs /setblock-here minecraft:glass
+  Alex sees "Now minecraft:glass"
+  check block 0 -61 0 minecraft:glass
+  Alex runs /whereami
+  Alex sees "You are at 0 -60 0 in Survival mode, standing on minecraft:glass"
+
+test Glass drops itself, and iron ore ingots
+  console runs /setblock 2 -60 0 minecraft:glass
+  console runs /setblock 2 -60 1 minecraft:iron_ore
+  console runs /give Alex minecraft:iron_pickaxe
+  Alex breaks 2 -60 0
+  Alex breaks 2 -60 1
+  Alex walks to 2 -60 0
+  Alex walks to 2 -60 1
+  Alex has 1 minecraft:glass
+  Alex has 1 minecraft:iron_ingot
+
+test Somebody here is allergic to birches
+  console runs /setblock 2 -60 0 minecraft:birch_sapling[stage=1]
+  console runs /give Alex minecraft:bone_meal 64
+  Alex uses 2 -60 0
+  Alex uses 2 -60 0
+  Alex uses 2 -60 0
+  Alex uses 2 -60 0
+  Alex uses 2 -60 0
+  Alex uses 2 -60 0
+  Alex uses 2 -60 0
+  Alex uses 2 -60 0
+  Alex uses 2 -60 0
+  Alex uses 2 -60 0
+  Alex uses 2 -60 0
+  Alex uses 2 -60 0
+  check block 2 -60 0 minecraft:birch_sapling
+  check block 2 -59 0 minecraft:air

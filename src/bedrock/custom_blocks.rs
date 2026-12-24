@@ -235,7 +235,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     // (laid out as BDS writes the components `item_visual` and `destruction_particles`).
     let unseen = b.look == Look::Unseen;
     let first = &b.drawn[0];
-    let faces = if unseen { materials(vec![("*", material(content::UNSEEN, "alpha_test_single_sided"))]) } else { pictures(b, first) };
+    let faces = if unseen { materials(vec![("*", material(content::UNSEEN, content::HOLES))]) } else { pictures(b, first) };
     // Light loses one level in a cube one can see through and none in anything smaller, as on
     // Java (see `data::blocks::Look`).
     let small = b.shape != Shape::Cube;
@@ -461,7 +461,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     }
     for (i, d) in b.drawn.iter().enumerate() {
         let mut components = Vec::new();
-        if !unseen && !d.looks_like(first) {
+        if !unseen && !d.looks_like_on_bedrock(first) {
             components.extend([
                 ("minecraft:destruction_particles", bits(b, d)),
                 ("minecraft:geometry", geometry(&d.geometry)),
@@ -654,6 +654,8 @@ pub(crate) mod tests {
             item: 0,
             climbs: false,
             sounds: None,
+            places: Vec::new(),
+            seats: Vec::new(),
         };
         let mut b = Vec::new();
         crate::nbt::write_bedrock_network(&definition(&twin, 0), &mut b);
@@ -776,7 +778,7 @@ pub(crate) mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 34);
+        assert_eq!(list.len(), 125 + 35);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let of = |name: &str| &list.iter().find(|(n, _)| n.strip_prefix("flint_test:") == Some(name)).unwrap().1;
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
@@ -883,7 +885,7 @@ pub(crate) mod tests {
         let wet = ["window", "axle", "herb", "yard_fence", "yard_hatch", "yard_pane", "yard_slab", "yard_stairs", "yard_wall"].into_iter();
         let wet: Vec<String> = wet
             .chain(["yard_chain", "yard_ladder", "yard_lantern", "yard_panel"])
-            .chain(["yard_rail", "yard_rail_booster", "yard_rail_detector", "yew_sapling", "yew_shrub", "yew_sprout", "yew_vine", "yolk", "zest"])
+            .chain(["yard_rail", "yard_rail_booster", "yard_rail_detector", "yew_sapling", "yew_shrub", "yew_sprout", "yew_vine", "yolk", "zest", "zinc_bench"])
             .map(|n| format!("flint_test:{n}"))
             .collect();
         assert!(list.iter().all(|(n, l)| l.iter().any(|l| l.contains("liquid_detection")) == wet.contains(n) || !n.starts_with("flint_test:")));

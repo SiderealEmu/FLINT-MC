@@ -486,3 +486,101 @@ for v in (V118, V1204, V1206, V1213):
         a = 'attributes:[{id:"minecraft:generic.max_health",base:20.0d,modifiers:[{id:"a:b",amount:1.0d,operation:"add_value"}]},{id:"minecraft:player.luck",base:1.0d}]'
     entity(v, '{id:"minecraft:zombie",%s}' % a)
     out("player", v, "{%s}" % a)
+
+# ---- structure templates, back to 1.14 (src/world/datafix/early.rs)
+V114, V1144, V115, V1161, V1165, V117 = 1952, 1976, 2230, 2567, 2586, 2730
+OLD = [V114, V1144, V115, V1161, V1165, V117]
+
+
+def template(version, blocks="", nbt="", entities=""):
+    out("structure", version, "{DataVersion:%d,size:[1,1,1],palette:[%s],blocks:[%s],entities:[%s]}" % (version, blocks, nbt, entities))
+
+
+def old_state(version, *names):
+    for n in names:
+        name, _, props = n.partition(" ")
+        props = ",".join('%s:"%s"' % tuple(p.split("=")) for p in props.split(",") if p)
+        template(version, '{Name:"minecraft:%s"%s}' % (name, ",Properties:{%s}" % props if props else ""))
+
+
+def old_block_entity(version, *snbt):
+    for b in snbt:
+        template(version, '{Name:"minecraft:stone"}', "{pos:[0,0,0],state:0,nbt:%s}" % b)
+
+
+def old_entity(version, *snbt):
+    for e in snbt:
+        template(version, entities="{pos:[0.5d,0.0d,0.5d],blockPos:[0,0,0],nbt:%s}" % e)
+
+
+def old_item(version, *snbt):
+    old_block_entity(version, *['{id:"minecraft:chest",Items:[{Slot:3b,%s]}' % i[1:] for i in snbt])
+
+
+UUID = "UUIDMost:81985529216486895L,UUIDLeast:-81985529216486896L"
+ML = "{M:81985529216486895L,L:-81985529216486896L}"
+WRITTEN = '"01234567-89ab-cdef-fedc-ba9876543210"'
+for v in OLD:
+    old_state(
+        v, "cobblestone_wall east=true,west=false,north=true,south=false,up=true,waterlogged=false", "stone_brick_wall east=low,west=none", "blackstone_wall east=true",
+        "redstone_wire east=none,west=none,north=none,south=none,power=0", "redstone_wire east=side,west=none,north=none,south=none,power=3",
+        "redstone_wire east=none,west=none,north=up,south=none", "redstone_wire east=side,west=none,north=none,south=side", "redstone_wire power=4",
+        "jigsaw facing=down", "jigsaw facing=west", "jigsaw", "jigsaw orientation=up_north", "cauldron level=0", "cauldron level=2", "cauldron", "grass_path",
+        "oak_stairs facing=east,half=top,shape=straight,waterlogged=false", "soul_fire_wall_torch facing=east", "soul_fire_torch", "warped_fungi", "bee_hive facing=north,honey_level=3",
+        "weathered_copper_block", "semi_weathered_copper_block", "lightly_weathered_cut_copper_stairs facing=east", "waxed_copper", "waxed_semi_weathered_copper", "exposed_copper_block",
+        "grimstone_slab type=top", "chiseled_grimstone", "cave_vines_head age=3,berries=true", "cave_vines_body berries=true", "azalea_leaves_flowers distance=3",
+        "chain axis=y", "grass", "creaking_heart creaking=active")
+    old_block_entity(
+        v, '{id:"minecraft:mob_spawner",Delay:20s,SpawnData:{id:"minecraft:zombie",HandItems:[{id:"minecraft:grass",Count:1b},{}]},'
+        'SpawnPotentials:[{Weight:3,Entity:{id:"minecraft:zombie",CustomName:\'"Z"\'}},{Weight:1b,Entity:{id:"minecraft:pig"}},{Entity:{id:"minecraft:cow"}}]}',
+        '{id:"minecraft:mob_spawner",SpawnData:{entity:{id:"minecraft:zombie"}},SpawnPotentials:[{weight:2,data:{entity:{id:"minecraft:pig"}}}]}', '{id:"minecraft:mob_spawner"}',
+        '{id:"minecraft:jigsaw",attachement_type:"mine:door",target_pool:"mine:pool",final_state:"minecraft:grass_path"}', '{id:"minecraft:jigsaw",final_state:"minecraft:cauldron[level=3]"}',
+        '{id:"minecraft:jigsaw",name:"a:b",target:"c:d",pool:"e:f",joint:"rollable",final_state:"minecraft:jigsaw[facing=up]"}',
+        '{id:"minecraft:sign",Text1:\'{"text":"one"}\',Text2:\'"two"\',Text3:\'\',Text4:\'{"text":"","extra":["x"]}\',Color:"black"}',
+        '{id:"minecraft:furnace",BurnTime:5s,CookTime:3s,CookTimeTotal:200s,RecipesUsedSize:2s,RecipeLocation0:"minecraft:stone",RecipeAmount0:3,RecipeLocation1:"glass",RecipeAmount1:0,Items:[]}',
+        '{id:"minecraft:smoker",RecipesUsedSize:1s,RecipeLocation0:"baked_potato",RecipeAmount0:7}', '{id:"minecraft:blast_furnace"}',
+        '{id:"minecraft:skull",Owner:{Id:%s,Name:"Ann"}}' % WRITTEN, '{id:"minecraft:skull",Owner:{Name:"Ann"}}', '{id:"minecraft:skull",SkullOwner:{Id:[I;1,2,3,4],Name:"Ann"}}',
+        '{id:"minecraft:conduit",target_uuid:%s}' % ML, '{id:"minecraft:conduit",Target:[I;1,2,3,4]}',
+        '{id:"minecraft:banner",CustomName:\'{"color":"gold","translate":"block.minecraft.illager_banner"}\',Patterns:[{Pattern:"mr",Color:9}]}')
+    if v >= V115:
+        old_block_entity(v, '{id:"minecraft:beehive",Bees:[{MinOccupationTicks:600,TicksInHive:3,EntityData:{id:"minecraft:bee",HurtBy:%s,%s}}],FlowerPos:{X:1,Y:2,Z:3}}' % (WRITTEN, UUID))
+    old_item(
+        v, '{id:"minecraft:white_banner",Count:1b,tag:{display:{Name:\'{"color":"gold","translate":"block.minecraft.illager_banner"}\'},BlockEntityTag:{Patterns:[{Pattern:"mr",Color:9}]}}}',
+        '{id:"minecraft:grass_path",Count:2b}', '{id:"minecraft:zombie_pigman_spawn_egg",Count:1b,tag:{EntityTag:{id:"minecraft:zombie_pigman"}}}', '{id:"minecraft:bee_hive",Count:1b}',
+        '{id:"minecraft:warped_fungi",Count:1b}', '{id:"minecraft:soul_fire_lantern",Count:1b}', '{id:"minecraft:waxed_copper",Count:1b}', '{id:"minecraft:weathered_copper_block",Count:1b}',
+        '{id:"minecraft:grimstone_tiles",Count:1b}', '{id:"minecraft:azalea_leaves_flowers",Count:1b}',
+        '{id:"minecraft:player_head",Count:1b,tag:{SkullOwner:{Id:%s,Name:"Ann"}}}' % WRITTEN, '{id:"minecraft:player_head",Count:1b,tag:{SkullOwner:"Ann"}}',
+        '{id:"minecraft:iron_sword",Count:1b,tag:{Damage:3,AttributeModifiers:[{AttributeName:"generic.attackDamage",Name:"x",Amount:3.0d,Operation:0,%s,Slot:"mainhand"},'
+        '{AttributeName:"generic.maxHealth",Name:"y",Amount:2.0d,Operation:1,%s}]}}' % (UUID, UUID))
+    old_entity(
+        v, '{id:"minecraft:villager",VillagerData:{type:"minecraft:plains",profession:"minecraft:farmer",level:1},Offers:{Recipes:[%s]},%s,Gossips:[{Type:"golem",Value:3,TargetMost:1L,TargetLeast:2L},'
+        '{Type:"trading",Value:4,TargetMost:3L,TargetLeast:4L}],Brain:{memories:{"minecraft:home":{pos:[I;1,2,3],dimension:"minecraft:overworld"}}},Attributes:[{Name:"generic.followRange",Base:16.0d},'
+        '{Name:"generic.maxHealth",Base:20.0d,Modifiers:[{Name:"m",Amount:1.0d,Operation:0,%s}]}]}'
+        % (",".join('{buy:{id:"minecraft:wheat",Count:20b},sell:{id:"minecraft:emerald",Count:1b},maxUses:16}' for _ in range(5)), UUID, UUID),
+        '{id:"minecraft:villager",VillagerData:{level:3},Xp:80}', '{id:"minecraft:villager",VillagerData:{level:4}}', '{id:"minecraft:villager"}', '{id:"minecraft:zombie_villager",VillagerData:{level:5}}',
+        '{id:"minecraft:zombie_villager",Xp:3,ConversionPlayerMost:5L,ConversionPlayerLeast:6L,Gossips:[{Type:"trading",Value:4,TargetMost:3L,TargetLeast:4L}]}',
+        '{id:"minecraft:armor_stand",%s,ArmorItems:[{},{},{},{id:"minecraft:grass_path",Count:1b}],Attributes:[{Name:"generic.armorToughness",Base:1.0d}],Pose:{Head:[1.0f,2.0f,3.0f]}}' % UUID,
+        '{id:"minecraft:arrow",OwnerUUIDMost:7L,OwnerUUIDLeast:8L,player:0b}', '{id:"minecraft:trident",Trident:{id:"minecraft:trident",Count:1b}}', '{id:"minecraft:spectral_arrow",pickup:2b,player:1b}',
+        '{id:"minecraft:egg",owner:%s}' % ML, '{id:"minecraft:potion",owner:%s,Potion:{id:"minecraft:splash_potion",Count:1b,tag:{Potion:"minecraft:healing"}}}' % ML,
+        '{id:"minecraft:llama_spit",Owner:{OwnerUUIDMost:7L,OwnerUUIDLeast:8L}}', '{id:"minecraft:item",Owner:%s,Thrower:%s,Item:{id:"minecraft:grass_path",Count:1b}}' % (ML, ML),
+        '{id:"minecraft:wolf",OwnerUUID:%s,LoveCauseMost:7L,LoveCauseLeast:8L,Leash:{UUIDMost:7L,UUIDLeast:8L},CollarColor:3b}' % WRITTEN, '{id:"minecraft:horse",OwnerUUID:"nobody",Leash:{X:1,Y:2,Z:3}}',
+        '{id:"minecraft:shulker_bullet",Owner:%s,Target:%s}' % (ML, ML), '{id:"minecraft:evoker_fangs",OwnerUUIDMost:7L,OwnerUUIDLeast:8L}',
+        '{id:"minecraft:area_effect_cloud",OwnerUUIDMost:7L,OwnerUUIDLeast:8L,Radius:3.0f}', '{id:"minecraft:fox",TrustedUUIDs:[%s,{M:0L,L:0L}],Type:"snow"}' % ML,
+        '{id:"minecraft:shulker",Rotation:[180.0f,0.0f],AttachFace:0b,Color:16b}', '{id:"minecraft:spawner_minecart",SpawnData:{id:"minecraft:%s"},SpawnPotentials:[{Weight:2,Entity:{id:"minecraft:pig"}}]}' % ("zombie_pigman" if v < 2509 else "zombified_piglin"),
+        '{id:"minecraft:item_frame",Facing:2b,TileX:1,TileY:2,TileZ:3,Item:{id:"minecraft:soul_fire_torch",Count:1b}}', '{id:"minecraft:painting",Facing:1b,Motive:"minecraft:kebab",TileX:1,TileY:2,TileZ:3}',
+        '{id:"minecraft:falling_block",BlockState:{Name:"minecraft:grass_path"},Time:1}', '{id:"minecraft:pig",Passengers:[{id:"minecraft:%s",%s}]}' % ("zombie_pigman" if v < 2509 else "zombified_piglin", UUID))
+    if v < 2509:
+        old_entity(v, '{id:"minecraft:zombie_pigman",HurtBy:%s,Anger:3s}' % WRITTEN)
+    else:
+        old_entity(v, '{id:"minecraft:zombified_piglin",HurtBy:"",%s}' % UUID, '{id:"minecraft:strider",NoGravity:1b,Attributes:[{Name:"minecraft:generic.max_health",Base:20.0d}]}',
+                   '{id:"minecraft:piglin",Brain:{memories:{"minecraft:angry_at":{value:%s,ttl:30L}}}}' % WRITTEN)
+
+# (A file that does not say its version is taken to be of 1.9.)
+old_state(500, "kelp age=3", "kelp_plant", "stone_slab type=top,waterlogged=false", "tube_coral_fan waterlogged=true", "tube_coral_wall_fan facing=east", "stone", "oak_stairs facing=east,half=top",
+          "melon", "melon_stem age=3", "spawner", "nether_portal axis=x", "oak_sign rotation=3", "cobblestone_wall east=low,west=none,up=true", "redstone_wire power=4,east=none,west=none,north=none,south=none",
+          "cauldron", "water_cauldron level=2", "jigsaw orientation=up_north", "snow layers=1", "vine east=true,north=false,south=false,up=false,west=false", "oak_leaves distance=7,persistent=true", "grass_block snowy=false",
+          "short_grass", "chain axis=y", "iron_chain axis=y", "lever face=wall,facing=east,powered=false", "chest facing=north,type=single", "torch", "redstone_torch lit=true", "pumpkin", "carved_pumpkin facing=east",
+          "wheat age=7", "farmland moisture=7", "oak_door facing=east,half=lower,hinge=left,open=false,powered=false", "hopper enabled=true,facing=down", "end_portal_frame eye=false,facing=east")
+old_block_entity(500, '{id:"minecraft:chest",Items:[{Slot:0b,id:"minecraft:grass",count:1}]}', '{id:"minecraft:jigsaw",name:"a:b",target:"c:d",pool:"e:f",final_state:"minecraft:stone"}',
+                 '{id:"minecraft:mob_spawner",SpawnData:{entity:{id:"minecraft:pig"}}}')
+old_entity(500, '{id:"minecraft:pig",Health:3.0f}', '{id:"minecraft:villager"}')

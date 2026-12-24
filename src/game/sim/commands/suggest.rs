@@ -65,7 +65,7 @@ impl Sim {
             let mut b = Builder::new(&input, at.start.min(input.len()));
             match &node.kind {
                 Kind::Literal => complete::literal(&mut b, &node.name),
-                Kind::Argument(parser) if node.suggest == Some(Suggest::Plugin) => self.suggest_of_plugin(&mut b, &at.stage, src, &input, at.start, parser),
+                Kind::Argument(parser) if node.suggest == Some(Suggest::Plugin) => self.suggest_of_plugin(&mut b, &at, src, &input, parser),
                 Kind::Argument(parser) => {
                     if !self.suggest_own(&mut b, &args, src, &node.name, parser, node.suggest.as_ref()) && !complete::argument(&mut b, parser) {
                         self.suggest_known(&mut b, src, parser);
@@ -289,8 +289,7 @@ impl Sim {
     fn suggested_modifiers(&mut self, a: &Args, src: &Source) -> Vec<String> {
         let Some(at) = a.str("attribute").and_then(super::attrcmd::attr_named) else { return Vec::new() };
         let targets = self.suggested_entities(a, "target", src);
-        let view = |s: &mut Sim, id: i32| s.attr_view(id, at).ok().flatten().map_or(Vec::new(), |v| v.mods);
-        targets.into_iter().flat_map(|id| self.in_ent_level(id, |s| view(s, id))).map(|m: attribute::Modifier| m.id).collect()
+        targets.into_iter().flat_map(|id| self.in_ent_level(id, |s| s.attr_modifiers(id, at).map(|m| m.0.to_string()).collect::<Vec<_>>())).collect()
     }
 }
 

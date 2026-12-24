@@ -52,17 +52,17 @@ pub mod bindings {
 
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
-    BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockShape, BlockTurn, BlockValue, Book, BossBar, BrewingInput,
-    ButtonForm, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec, CommandTakes, CommandValue,
-    ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel, CustomPainting, CustomRecipe,
-    CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect, Enchanting, Enchantment, Entity,
-    EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand, HeldKeys, HttpRequest, HttpResponse,
-    InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange, LootEdit, LootEntry, LootPool,
-    MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget, Outcome, PermissionSpec,
-    PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock,
-    RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome, SliderField, SmithingInput,
-    SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather,
-    Workstation, WorldFile, WorldFileMode, WornLook,
+    BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BossBar,
+    BrewingInput, ButtonForm, ButtonPicture, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec,
+    CommandTakes, CommandValue, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel,
+    CustomPainting, CustomRecipe, CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField, Edition, Effect,
+    Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, GameMode, Hand,
+    HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel, LoginOutcome, LootChange,
+    LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore, OreSpread, OreTarget,
+    Outcome, PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed, PluginStanding, PluginState,
+    ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput, ShieldSpec, SignOutcome,
+    SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind, ToolLevel, ToolSpec,
+    ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, GroupMember, PlayerGroup, WordSpec};
@@ -347,6 +347,7 @@ pub trait Plugin: 'static {
     /// A player is placing a block (cancellable). `face` is the side of the clicked block
     /// it goes against: `Up` for one put on the floor. A bucket that is poured out comes here too, with
     /// water or lava for `block`. A bed is asked about at its foot: [`server::other_half`] is its head.
+    /// Of a block that takes several places ([`CustomBlock::takes`]) each is asked about.
     fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
         Outcome::Unhandled
     }
@@ -1001,7 +1002,7 @@ impl Form {
     /// A text with buttons under it; add them with [`Form::button`]. The answer is
     /// [`FormResponse::Button`] with the button's place, counted from 0.
     pub fn menu(title: &str, body: &str) -> Form {
-        Form::Buttons(ButtonForm { title: title.to_string(), body: body.to_string(), buttons: Vec::new() })
+        Form::Buttons(ButtonForm { title: title.to_string(), body: body.to_string(), buttons: Vec::new(), pictures: Vec::new() })
     }
     /// A question with two answers. The answer is [`FormResponse::Confirmed`].
     pub fn confirm(title: &str, body: &str, yes: &str, no: &str) -> Form {
@@ -1020,6 +1021,25 @@ impl Form {
             b.buttons.push(text.to_string());
         }
         self
+    }
+    fn picture(mut self, p: ButtonPicture) -> Form {
+        if let Form::Buttons(b) = &mut self {
+            if let Some(last) = b.buttons.len().checked_sub(1) {
+                b.pictures.resize(last, None);
+                b.pictures.push(Some(p));
+            }
+        }
+        self
+    }
+    /// The button added last shows this item beside its words: one of the game's
+    /// (`minecraft:diamond`) or a plugin's (`gems:ruby`), blocks among them.
+    pub fn with_item(self, id: &str) -> Form {
+        self.picture(ButtonPicture::Item(id.to_string()))
+    }
+    /// The button added last shows this icon of a plugin's (`gems:coin`, see
+    /// [`Content::icon`]) beside its words.
+    pub fn with_icon(self, id: &str) -> Form {
+        self.picture(ButtonPicture::Icon(id.to_string()))
     }
     fn field(mut self, f: FormField) -> Form {
         if let Form::Input(i) = &mut self {
@@ -3019,15 +3039,16 @@ impl CustomBlock {
             fluid: None,
             climbable: false,
             sounds: None,
+            places: Vec::new(),
+            seats: Vec::new(),
         }
     }
     /// Stairs that go with this block: made of the same, as hard, with its pictures. They are
     /// placed, turned upside down, joined at corners and filled with water as vanilla's are, and
     /// join vanilla's too. `Content::block_with_cuts` adds them with their recipe.
     ///
-    /// Up to four plugin blocks can have stairs with a look of their own on Java, all plugins of
-    /// a server together, and four can have slabs. Those past that look like vanilla's to Java
-    /// players.
+    /// Java's game has room for four kinds of stairs and four of slabs, all plugins of a server
+    /// together. Entities show Java players any more ("Room for more blocks" in the guide).
     pub fn stairs(&self, name: &str, display_name: &str) -> CustomBlock {
         self.cut(name, display_name, BlockShape::Stairs)
     }
@@ -3043,8 +3064,8 @@ impl CustomBlock {
     /// content.block(bricks.wall("ruby_brick_wall", "Ruby Brick Wall"))
     /// ```
     ///
-    /// Java players can see 16 fences and walls with a look of their own, all plugins of a server
-    /// together. Those past that look like vanilla's to them.
+    /// Java's game has room for 16 fences and walls, all plugins of a server together. Entities
+    /// show Java players any more.
     pub fn wall(&self, name: &str, display_name: &str) -> CustomBlock {
         CustomBlock { top: None, bottom: None, ..self.cut(name, display_name, BlockShape::Wall) }
     }
@@ -3058,8 +3079,8 @@ impl CustomBlock {
     }
     /// A pane of this plugin's own, as of glass or iron bars. The picture lies across all of it
     /// and may have holes; `edge` is the one its narrow sides have the middle of. It breaks as
-    /// easily as glass until [`CustomBlock::hardness`] says otherwise. Java players can see four
-    /// with a look of their own, all plugins of a server together.
+    /// easily as glass until [`CustomBlock::hardness`] says otherwise. Java's game has room for
+    /// four, all plugins of a server together; entities show Java players any more.
     pub fn pane(name: &str, display_name: &str, texture: &[u8], edge: &[u8]) -> CustomBlock {
         CustomBlock { waterlogs: true, top: Some(edge.to_vec()), ..CustomBlock::swinging(name, display_name, texture, BlockShape::Pane) }
             .material(BlockMaterial::Stone)
@@ -3069,9 +3090,9 @@ impl CustomBlock {
     /// a carpet. It lies on anything but air and drops when that goes. It starts out like wool, and
     /// can have a model, turns and properties like any other block.
     ///
-    /// Java players can see 76 looks of sheets, plates and rails, all plugins of a server together:
-    /// a sheet takes one for each way it turns and each value of its properties, a plate two, a
-    /// plain rail ten and any other rail twelve. The server's log says when there is no room left.
+    /// Java's game has room for 76 looks of sheets, plates and rails, all plugins of a server
+    /// together: a sheet takes one for each way it turns and each value of its properties, a plate
+    /// two, a plain rail ten and any other rail twelve. Entities show Java players any more.
     pub fn thin(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
         CustomBlock { shape: BlockShape::Thin, look: BlockLook::SeeThrough, ..CustomBlock::new(name, display_name, texture) }
             .material(BlockMaterial::Wool)
@@ -3134,9 +3155,9 @@ impl CustomBlock {
     /// ([`CustomBlock::redstone_only`]) like iron. Its item has a picture made of the two, or
     /// its own ([`CustomBlock::item_texture`]).
     ///
-    /// Eight plugin doors that sound like oak can have a look of their own on Java, eight like
-    /// copper and one like iron, all plugins of a server together, and as many trapdoors. Those
-    /// past that look like vanilla's to Java players.
+    /// Java's game has room for eight plugin doors that sound like oak, eight like copper and one
+    /// like iron, all plugins of a server together, and for as many trapdoors. Entities show Java
+    /// players any more.
     pub fn door(name: &str, display_name: &str, lower: &[u8], upper: &[u8]) -> CustomBlock {
         CustomBlock { top: Some(upper.to_vec()), ..CustomBlock::swinging(name, display_name, lower, BlockShape::Door) }
     }
@@ -3147,7 +3168,7 @@ impl CustomBlock {
         CustomBlock { waterlogs: true, ..CustomBlock::swinging(name, display_name, texture, BlockShape::Trapdoor) }
     }
     /// A fence gate of this plugin's own, with the picture of what it is made of (planks). It
-    /// always opens by hand and sounds like oak. Eight can have a look of their own on Java.
+    /// always opens by hand and sounds like oak. Java's game has room for eight; entities show Java players any more.
     pub fn gate(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
         CustomBlock::swinging(name, display_name, texture, BlockShape::Gate)
     }
@@ -3162,9 +3183,9 @@ impl CustomBlock {
     /// A ladder of this plugin's own, with one picture that has holes between its rungs. It hangs on
     /// the sides of full blocks, and everybody climbs on it. It starts out like vanilla's.
     ///
-    /// 18 of them can have a look of their own on Java, all plugins of a server together: they share
-    /// 75 with plants one climbs in ([`CustomBlock::climbable`]) and take 4 each. Those past that look
-    /// like vanilla's to Java players.
+    /// Java's game has room for 18 of them, all plugins of a server together: they share 75 looks with
+    /// plants one climbs in ([`CustomBlock::climbable`]) and take 4 each. Entities show Java players
+    /// any more.
     pub fn ladder(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
         CustomBlock { waterlogs: true, ..CustomBlock::swinging(name, display_name, texture, BlockShape::Ladder) }.hardness(0.4)
     }
@@ -3172,14 +3193,15 @@ impl CustomBlock {
     /// nothing to hold on to. Its picture is laid out as vanilla's: the first three columns of pixels
     /// are the links seen from one side, the next three those from the other. It is of metal unless
     /// [`CustomBlock::material`] says otherwise, and nobody climbs on it unless it is
-    /// [`CustomBlock::climbable`]. Java players can see 4, all plugins of a server together.
+    /// [`CustomBlock::climbable`]. Java's game has room for 4, all plugins of a server together;
+    /// entities show Java players any more, who do not climb on those.
     pub fn chain(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
         CustomBlock { waterlogs: true, ..CustomBlock::swinging(name, display_name, texture, BlockShape::Chain) }.material(BlockMaterial::Metal).hardness(5.0)
     }
     /// A lantern of this plugin's own, which stands or hangs. Its picture is laid out as vanilla's: its
     /// lid and its glass from the side in the upper left corner, their ends below them, the chain on
-    /// the right. It is as bright as vanilla's unless [`CustomBlock::light`] says otherwise. Java
-    /// players can see 4, all plugins of a server together.
+    /// the right. It is as bright as vanilla's unless [`CustomBlock::light`] says otherwise. Java's
+    /// game has room for 4, all plugins of a server together; entities show Java players any more.
     pub fn lantern(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
         CustomBlock { waterlogs: true, ..CustomBlock::swinging(name, display_name, texture, BlockShape::Lantern) }
             .material(BlockMaterial::Metal)
@@ -3197,8 +3219,8 @@ impl CustomBlock {
     /// ])
     /// ```
     ///
-    /// There is room for 39 looks each way it faces, all plugins of a server together: each way to
-    /// combine the values of its properties is one. One past that is a full cube for everybody.
+    /// Java's game has room for 39 looks each way it faces, all plugins of a server together: each
+    /// way to combine the values of its properties is one. Entities show Java players any more.
     pub fn panel(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
         CustomBlock { turns: BlockTurn::Horizontal, ..CustomBlock::swinging(name, display_name, texture, BlockShape::Panel) }.hardness(1.0)
     }
@@ -3206,6 +3228,39 @@ impl CustomBlock {
     /// [`CustomBlock::ladder`] they do so anyway.)
     pub fn climbable(mut self) -> CustomBlock {
         self.climbable = true;
+        self
+    }
+    /// It takes more than one place: a table two blocks long, a wardrobe, a statue. The places are
+    /// told as how far each is from the one it is put at, -1 to 1 to the east, up and to the south, as
+    /// its model stands as made: with its front to the north, so that the east is to the left of who
+    /// looks at it. The model goes over all of them.
+    ///
+    /// ```ignore
+    /// CustomBlock::new("sofa", "Sofa", cloth)
+    ///     .model("sofa")
+    ///     .turns(BlockTurn::Horizontal)
+    ///     .takes(&[(1, 0, 0)])
+    ///     .seat(0.5, 0.5, 0.5)
+    ///     .seat(1.5, 0.5, 0.5)
+    /// ```
+    ///
+    /// It is placed where there is room for all of it, breaks as a whole and drops once. Events
+    /// tell of its first place, whichever a player clicked, and [`server::whole_block`] tells all
+    /// of them.
+    pub fn takes(mut self, places: &[(i8, i8, i8)]) -> CustomBlock {
+        self.places.extend_from_slice(places);
+        self
+    }
+    /// One can sit on it, there: a point in blocks from the lower corner of its own place, as its
+    /// model stands as made. Whoever right-clicks the block sits down, looking to where its front is,
+    /// and gets up by sneaking. Call it again for more seats, up to 16. See [`server::sit_down`] too.
+    pub fn seat(self, x: f64, y: f64, z: f64) -> CustomBlock {
+        self.seat_turned(x, y, z, 0.0)
+    }
+    /// A [`seat`](CustomBlock::seat) that looks another way than the block's front: so many degrees
+    /// clockwise from there, seen from above. (180 for the bench on the far side of a table.)
+    pub fn seat_turned(mut self, x: f64, y: f64, z: f64, turned: f32) -> CustomBlock {
+        self.seats.push(BlockSeat { at: Vec3 { x, y, z }, turned });
         self
     }
     /// What it sounds like, where that is not like what it is made of.

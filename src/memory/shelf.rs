@@ -31,7 +31,7 @@ const LONGEST: usize = 64;
 const STRETCH: usize = 1024;
 const WORDS: usize = STRETCH / 64;
 /// The sizes of the blocks that are kept here.
-const SIZES: std::ops::RangeInclusive<usize> = 4 * STEP + 1..=LONGEST * STEP;
+const SIZES: std::ops::RangeInclusive<usize> = 2 * STEP..=LONGEST * STEP;
 
 const ROWS: usize = 8;
 /// How much address space is asked for, for all rows. Only what is written to takes memory. (A

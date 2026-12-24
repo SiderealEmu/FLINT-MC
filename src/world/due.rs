@@ -257,7 +257,9 @@ impl World {
             drop(area);
             drop(guards);
             for i in written {
-                self.changed(lives[i].as_ref().expect("it was written"));
+                let live = lives[i].as_ref().expect("it was written");
+                self.changed(live);
+                live.lit.store(live.edit.load(Ordering::Acquire), Ordering::Release);
             }
         }
         due.list.lock().now.clear();

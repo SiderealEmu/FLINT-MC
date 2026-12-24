@@ -160,7 +160,7 @@ pub struct Extra {
 pub struct Tree {
     pub nodes: Vec<Node>,
     /// Literal children of each node by name.
-    literal_index: Vec<HashMap<&'static str, u32>>,
+    literal_index: Vec<rustc_hash::FxHashMap<&'static str, u32>>,
     /// Argument children of each node.
     arg_children: Vec<Vec<u32>>,
 }
@@ -462,7 +462,7 @@ impl Tree {
         self.literal_index.clear();
         self.arg_children.clear();
         for n in &self.nodes {
-            let mut lit = HashMap::new();
+            let mut lit = rustc_hash::FxHashMap::default();
             let mut args = Vec::new();
             for &c in &n.children {
                 match self.nodes[c as usize].kind {

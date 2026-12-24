@@ -119,6 +119,31 @@ impl std::fmt::Debug for Compound {
     }
 }
 
+impl Compound {
+    /// Let go of the room it was read into and does not need, for one that is kept for long.
+    pub fn fit(&mut self) {
+        if self.0.is_empty() {
+            self.0 = Entries::default();
+            return;
+        }
+        self.0.shrink_to_fit();
+        self.0.iter_mut().for_each(|(_, t)| t.fit());
+    }
+}
+
+impl Tag {
+    fn fit(&mut self) {
+        match self {
+            Tag::Compound(c) => c.fit(),
+            Tag::List(_, all) => {
+                all.shrink_to_fit();
+                all.iter_mut().for_each(Tag::fit);
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The same entries, in whatever order they stand.
 impl PartialEq for Compound {
     fn eq(&self, other: &Compound) -> bool {

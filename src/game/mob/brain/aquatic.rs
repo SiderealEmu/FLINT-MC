@@ -219,7 +219,7 @@ pub fn try_lay_spawn() -> Box<dyn Task> {
                 cx.push(Action::SetBlock { pos: above, state: spawn });
                 let center = above.map(|c| c as f64 + 0.5);
                 cx.push(Action::GameEvent { event: GameEvent::BlockPlace, pos: center, by: Some(m.id), state: Some(spawn) });
-                cx.push(Action::Sound { java: "entity.frog.lay_spawn", bedrock: "lay_spawn", pos: m.pos, volume: 1.0, pitch: 1.0, source: 4, mob: Some((m.ty, false)), block: 0 });
+                cx.push(Action::SoundFrom { id: m.id, java: "entity.frog.lay_spawn", bedrock: "lay_spawn", pos: m.pos, volume: 1.0, pitch: 1.0, source: 4, mob: Some((m.ty, false)), except: None });
                 m.ai.mind.erase(Mem::IsPregnant);
                 return true;
             }

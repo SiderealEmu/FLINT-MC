@@ -201,6 +201,8 @@ pub(in crate::game::sim) struct Crit {
     /// Its number among all criteria (`Advancement::first` + `place`).
     pub number: u32,
     player: Option<Box<Cond>>,
+    /// Its condition asks for nothing but the player's own advancements.
+    by_progress: bool,
     f: Vec<(&'static str, F)>,
 }
 
@@ -283,6 +285,8 @@ pub(in crate::game::sim) struct Triggers {
     /// inventory_changed criteria with one item predicate naming items: the item id they
     /// can match (vanilla tests only the changed stack then) -> criteria.
     inv_by_item: HashMap<u16, Vec<u32>>,
+    /// The same of plugins' items, which have no number of their own, by their ids.
+    inv_by_own: HashMap<String, Vec<u32>>,
     /// The other inventory_changed criteria (slot counts, several items).
     inv_rest: Vec<u32>,
     /// recipe_unlocked criteria by recipe id.
@@ -328,13 +332,16 @@ pub(super) fn build(tree: &Tree, mut read: HashMap<String, Vec<(usize, Crit)>>) 
     for (n, c) in t.by[kind::INVENTORY_CHANGED].iter().enumerate() {
         let items = c.items("items");
         let named = match items {
-            [one] => one.items.as_ref().map(|h| h.0.iter().filter_map(|id| crate::data::items::item_id(crate::command::reader::short_id(id))).collect::<Vec<_>>()),
+            [one] => one.items.as_ref().map(|h| &h.0),
             _ => None,
         };
         match named {
             Some(list) => {
                 for id in list {
-                    t.inv_by_item.entry(id).or_default().push(n as u32);
+                    match crate::data::items::item_id(crate::command::reader::short_id(id)) {
+                        Some(item) => t.inv_by_item.entry(item).or_default().push(n as u32),
+                        None => t.inv_by_own.entry(id.clone()).or_default().push(n as u32),
+                    }
                 }
             }
             None => t.inv_rest.push(n as u32),
@@ -367,7 +374,8 @@ fn parse_crit(place: usize, trigger: &str, asked: Option<&serde_json::Value>) ->
             None => {}
         }
     }
-    Ok(Crit { adv: 0, place, number: 0, player, f: exact(f) })
+    let by_progress = player.as_ref().is_some_and(|c| c.only_advancements());
+    Ok(Crit { adv: 0, place, number: 0, player, by_progress, f: exact(f) })
 }
 
 // ---------------------------------------------------------------- watching
@@ -384,6 +392,9 @@ pub(in crate::game::sim) struct Track {
     lava_start: Option<[f64; 3]>,
     /// `currentExplosionImpactPos`: the last blast that hit the player, until a fall starts.
     explosion: Option<Impact>,
+    /// How far the player's advancements were when the criteria of a trigger that comes over and
+    /// over (`tick`, `location`) were last asked (`Advancements::changes`).
+    pub asked: [Option<u64>; 2],
 }
 
 /// Where the player's file keeps the last blast that hit them, and where they entered the Nether.
@@ -439,12 +450,23 @@ impl Sim {
         if list.is_empty() || !self.cmd.adv.has_player(id) {
             return;
         }
+        // Packs that count what one has collected ask for finished advancements every tick, some of
+        // them thousands. The answers stay the same until the player's advancements change.
+        let again = [kind::TICK, kind::LOCATION].iter().position(|&k| k == t).is_some_and(|slot| {
+            let now = self.cmd.adv.changes(id);
+            self.cmd.adv.track(id).is_some_and(|track| std::mem::replace(&mut track.asked[slot], now) == now)
+        });
         let due: Vec<usize> = self.in_ent_level(id, |s| {
             let Some(pos) = s.players.get(&id).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) else { return Vec::new() };
             let ctx = LootCtx { this: Some(id), origin: Some(pos), ..Default::default() };
             let mut out = Vec::new();
             let mut check = |n: usize| {
                 let c = &list[n];
+                if again && c.by_progress {
+                    #[cfg(test)]
+                    assert!(!s.adv_listening(id, c) || !s.test_cond(c.player.as_ref().unwrap(), &ctx, 0), "a criterion came true and nobody asked");
+                    return;
+                }
                 if s.adv_listening(id, c) && test(s, &Ev { player: id, pos, crit: c }) && c.player.as_ref().is_none_or(|pc| s.test_cond(pc, &ctx, 0)) {
                     out.push(n);
                 }
@@ -609,7 +631,11 @@ impl Sim {
             }
             let mut only: Vec<u32> = trig.inv_rest.clone();
             if !changed.is_empty() {
-                if let Some(l) = trig.inv_by_item.get(&changed.id) {
+                let theirs = match crate::plugin::content::item_id_of(&changed) {
+                    Some(own) => trig.inv_by_own.get(own),
+                    None => trig.inv_by_item.get(&changed.id),
+                };
+                if let Some(l) = theirs {
                     only.extend_from_slice(l);
                 }
             }
@@ -1119,7 +1145,7 @@ impl Sim {
         }
         let Some(at) = self.players.get(&id).map(|p| [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) else { return };
         match cause {
-            Some(c) if self.ent(c).is_none() => self.adv_later.push(Later::Explosion { id, at, cause: c }),
+            Some(c) if !self.has_ent(c) => self.adv_later.push(Later::Explosion { id, at, cause: c }),
             _ => self.adv_explosion_hit(id, at, cause),
         }
     }
