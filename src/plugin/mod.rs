@@ -404,6 +404,9 @@ pub enum Ev {
     Ban,
     Allow,
     Operator,
+    Bell,
+    Note,
+    Raid,
     WeatherChange,
 }
 
@@ -813,6 +816,22 @@ pub trait Host {
     }
     fn set_equipment(&mut self, id: i32, slot: EquipmentSlot, item: Option<&ItemStack>, drop_chance: Option<f32>) -> Result<(), String> {
         Err("not supported".into())
+    }
+    /// (Checked: a short line. Empty: no button.)
+    fn set_touch_button(&mut self, id: i32, text: Option<String>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn touch_button(&mut self, id: i32) -> Option<String> {
+        None
+    }
+    fn raids(&mut self, dimension: Dimension) -> Vec<Raid> {
+        Vec::new()
+    }
+    fn start_raid(&mut self, at: BlockPos, omen: u32) -> Result<Raid, String> {
+        Err("not supported".into())
+    }
+    fn stop_raid(&mut self, dimension: Dimension, id: i32) -> bool {
+        false
     }
     fn killer(&mut self, id: i32) -> Option<i32> {
         None
@@ -1376,6 +1395,8 @@ pub enum News {
     Allow(KnownPlayer, bool),
     /// An operator as they are now (level 0: none any more), and the level they had.
     Operator(Operator, u8),
+    /// What became of a raid that goes on.
+    Raid(Raid, RaidStep),
 }
 
 impl News {
@@ -1386,7 +1407,7 @@ impl News {
             News::Jump(p) | News::Landed(p) | News::Sprint(p, ..) | News::Wear(p, ..) | News::ItemBreak(p, ..) | News::EffectEnd(p, ..) => Some(p.id),
             News::Trade(p, ..) | News::Offer(p, ..) | News::Skin(p, ..) | News::Advancement(p, ..) | News::Close(p, ..) | News::Tame(p, ..) => Some(p.id),
             News::Breed { .. } | News::Dismount(..) | News::Make(..) | News::Redstone { .. } => None,
-            News::Ban(..) | News::Allow(..) | News::Operator(..) => None,
+            News::Ban(..) | News::Allow(..) | News::Operator(..) | News::Raid(..) => None,
         }
     }
 }
@@ -2114,6 +2135,9 @@ impl Ev {
             Ev::Ban => "a ban",
             Ev::Allow => "the allow list",
             Ev::Operator => "an operator's rights",
+            Ev::Bell => "a bell",
+            Ev::Note => "a note block",
+            Ev::Raid => "a raid",
             _ => "something else",
         }
     }

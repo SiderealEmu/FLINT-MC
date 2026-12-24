@@ -598,6 +598,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Bans, the allow list, operators and the server's settings for plugins, and events for them (API 0.93)
 - [x] Buildings from the files of WorldEdit, Litematica, MCEdit and both editions' structure blocks, and into
   them (API 0.94)
+- [x] A button on touch screens for whom a plugin lets players click on, bells, note blocks and raids for
+  plugins (API 0.95)
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes

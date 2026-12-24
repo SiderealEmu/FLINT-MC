@@ -174,10 +174,12 @@ pub enum Spot {
     Death,
     /// Why somebody was sent away.
     Goodbye,
+    /// The one of touch screens, for whom they look at.
+    Button,
 }
 
 impl Spot {
-    const ALL: [(Spot, &'static str); 13] = [
+    const ALL: [(Spot, &'static str); 14] = [
         (Spot::Chat, "chat"),
         (Spot::Title, "title"),
         (Spot::Subtitle, "subtitle"),
@@ -191,6 +193,7 @@ impl Spot {
         (Spot::PlayerList, "player list"),
         (Spot::Death, "death screen"),
         (Spot::Goodbye, "goodbye"),
+        (Spot::Button, "button"),
     ];
 
     pub fn name(self) -> &'static str {
@@ -656,6 +659,7 @@ mod tests {
         assert_eq!(does("Alex runs /pay Bob 5"), Act::Run("pay Bob 5".into()));
         assert_eq!(does("Alex says \"hello there\""), Act::Say("hello there".into()));
         assert_eq!(does("Alex sees \"5 \\\"coins\\\"\" in the action bar"), Act::See(Words("5 \"coins\"".into()), Some(Spot::ActionBar), true));
+        assert_eq!(does("Alex sees \"Talk\" on the button"), Act::See(Words("Talk".into()), Some(Spot::Button), true));
         assert_eq!(does("Alex does not see \"Hi\" as a title"), Act::See(Words("Hi".into()), Some(Spot::Title), false));
         assert_eq!(does("Alex has 3 minecraft:emerald"), Act::Have(Some(3), "minecraft:emerald".into()));
         assert_eq!(does("Alex has gems:ruby"), Act::Have(None, "gems:ruby".into()));
