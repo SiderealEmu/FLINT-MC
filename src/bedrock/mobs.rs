@@ -3448,6 +3448,36 @@ mod tests {
         crate::net::buf::Reader::new(&sent.values[e.2.clone()]).zz64().unwrap() as u64
     }
 
+    /// What a mob after somebody shows (BDS 1.26.71, script `deeds` of tools/bedrock_diff).
+    #[test]
+    fn who_hunts_is_angry_and_who_shoots_takes_aim() {
+        let two = |d: &Synced| {
+            let sent = metadata(d, 9, [0.0; 2]);
+            let e = sent.entries.iter().find(|e| e.0 == key::FLAGS_TWO).unwrap();
+            crate::net::buf::Reader::new(&sent.values[e.2.clone()]).zz64().unwrap() as u64
+        };
+        let shows = |kind: u16, target: i32| {
+            let mut d = Synced::new(kind);
+            d.target = target;
+            (flags_of(&d) >> bf::ANGRY & 1 != 0, two(&d) >> (bf::FACING_TARGET_TO_RANGE_ATTACK - 64) & 1 != 0)
+        };
+        for (kind, hunting) in [
+            (ty::HOGLIN, (true, false)),
+            (ty::PIGLIN, (true, false)),
+            (ty::POLAR_BEAR, (true, false)),
+            (ty::LLAMA, (true, true)),
+            (ty::GHAST, (false, true)),
+            (ty::BLAZE, (false, true)),
+            (ty::WITCH, (false, true)),
+            (ty::COW, (false, false)),
+        ] {
+            assert_eq!((shows(kind, 0), shows(kind, 5)), ((false, false), hunting), "{kind}");
+        }
+        let mut d = Synced::new(ty::GHAST);
+        d.vals[m::GHAST_IS_CHARGING as usize] = Value::Bool(true);
+        assert!(flags_of(&d) >> bf::CHARGED & 1 != 0);
+    }
+
     #[test]
     fn a_block_that_hangs_in_the_air_does_not_fall_on_the_client() {
         let mut d = Synced::new(ty::BLOCK_DISPLAY);
