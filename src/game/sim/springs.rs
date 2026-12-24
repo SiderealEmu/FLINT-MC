@@ -261,6 +261,8 @@ impl Sim {
         for p in self.players.values_mut() {
             if !p.dead && p.gamemode != 3 && player_box(p).intersects(&area) {
                 p.fall_distance = p.fall_distance.min(1.0);
+                // (Its client pushes it up.)
+                p.guard.geyser = now + 40;
             }
         }
     }

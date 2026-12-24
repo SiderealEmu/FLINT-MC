@@ -228,6 +228,11 @@ impl FrameWriter {
         }
     }
 
+    /// Whether packets framed for others may be copied to `out` (given the same threshold).
+    pub fn takes_shared(&self) -> bool {
+        self.older.is_none() && self.level != 0
+    }
+
     /// Make room for what is about to be framed, all at once.
     pub fn reserve(&mut self, n: usize) {
         self.out.reserve(n);

@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.96.0;
+package flint:plugin@0.97.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -329,10 +329,15 @@ interface types {
         fluid,
         /// A piston moving blocks (cannot be cancelled here).
         piston,
-        /// A mob or another entity: endermen, falling blocks landing, sheep eating grass.
+        /// A mob or another entity: endermen, falling blocks landing, sheep eating grass, players who
+        /// trample crops or walk on water with Frost Walker.
         entity,
         /// An explosion breaking the block.
         explosion,
+        /// What a player's deed does to blocks beyond the one they clicked: the plants that bone
+        /// meal grows, the water a sponge soaks up, the new place of a dragon egg that jumps.
+        /// @older: other
+        deed,
         /// Anything else, mostly a player's action and what follows from it at once,
         /// such as redstone dust next to a lever (cannot be cancelled here: cancel the
         /// player's own event).
@@ -639,6 +644,27 @@ interface types {
         /// The block, as `set-block` takes it (`minecraft:glass`, `gems:ruby_ore`). None: the
         /// real one again.
         block: option<string>,
+    }
+
+    /// What is behind something that happens (`get-origin`).
+    record origin {
+        /// The block it comes from: the water that flows on, the fire that spreads, the plant whose
+        /// turn it is to grow, the machine, the block that got bone meal or that a player clicked.
+        block: option<block-pos>,
+        /// Who it comes from: the player who clicked, dug or walked there, the mob, the falling
+        /// block. For an explosion whoever caused it, such as the player who lit the TNT. A player
+        /// comes as a `minecraft:player` entity whose id is their player id.
+        entity: option<entity>,
+    }
+
+    /// Why a portal is being made (`on-portal-open`).
+    enum portal-way {
+        /// Fire in an obsidian frame.
+        lit,
+        /// Somebody goes through a nether portal, and there is none near the other end yet.
+        exit,
+        /// Somebody arrives in the End: the platform of obsidian is made anew.
+        platform,
     }
 
     /// What a block is like (`get-block-info`).
@@ -3798,7 +3824,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4924,8 +4950,20 @@ interface server {
     /// (an axe in `minecraft:axes`).
     has-tag: func(kind: tag-kind, id: string, tag: string) -> bool;
     /// Which side of a block a player clicked and where, while the server handles that click:
-    /// ask in `on-interact` or `on-block-place`. None at any other time.
+    /// ask in `on-interact` or `on-block-place`. None at any other time. When `on-interact` says
+    /// that an item is used in the air, it is where a bucket, a boat, a lily pad and the like are
+    /// about to act.
     clicked: func() -> option<block-click>;
+    /// What is behind that which this plugin is being told of: ask in `on-block-change`,
+    /// `on-explode`, `on-push`, `on-portal-open`, or wherever else something comes of something.
+    /// Water that comes over a border flows from outside, and a player who treads on farmland has a
+    /// name.
+    get-origin: func() -> origin;
+    /// Where the other half of a block is that takes up two places: the head of a bed, the upper
+    /// part of a door or a tall plant, the second chest of a large one, the head of a piston.
+    /// `block` is its state, as `get-block` and the events give it. None for all other blocks.
+    /// Whoever puts a bed down is asked about its foot alone (`on-block-place`).
+    other-half: func(pos: block-pos, block: string) -> option<block-pos>;
     /// Show the cracks of a block being dug to everyone near it, for a machine that digs.
     /// `progress` is how far it is, 0.0 to 1.0; call again as it goes on (the cracks have
     /// ten steps, and nothing is sent in between). None takes them away; so does the block
@@ -5291,7 +5329,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -5337,7 +5375,8 @@ interface events {
     /// (`attack`), or with the button that uses things. `block` is what they see there. The click
     /// is over with this: nothing happens in the world, and no other event is told.
     on-shown-block-click: func(player: player, pos: block-pos, block: string, attack: bool) -> outcome;
-    /// A player is placing a block. Can be cancelled (the item stays in their hand).
+    /// A player is placing a block, or pours out a bucket: `block` is then water or lava (which
+    /// servers before API 0.96 told nobody of). Can be cancelled (the item stays in their hand).
     /// `face` is the side of the clicked block it goes against: `up` for one put on the
     /// floor, `north` for one on the north side of a wall.
     on-block-place: func(player: player, pos: block-pos, block: string, face: direction) -> outcome;
@@ -5589,13 +5628,26 @@ interface events {
     /// hit a block or an entity; `shooter` is the entity id of who shot or threw it. Can be
     /// cancelled: it flies on through that entity as if nobody were there, or the block does
     /// nothing (a target gives no signal, a bell does not ring, a pot does not break, TNT is not
-    /// lit; the projectile still ends there).
+    /// lit; the projectile still ends there). What was to come of its end does not come either: a
+    /// thrown potion breaks without a cloud, an egg without a chick, a pearl takes nobody along, a
+    /// wind charge is spent. (Before API 0.96 all that still happened.)
     on-projectile-hit: func(projectile: entity, shooter: option<s32>, hit: projectile-hit) -> outcome;
     /// A player or another entity is about to go through a portal: a nether portal, an
     /// end portal or an end gateway (`to` is then the same dimension). A player comes as
     /// a `minecraft:player` entity whose id is their player id. Can be cancelled (they
     /// stay where they are).
     on-portal: func(entity: entity, to: dimension) -> outcome;
+    /// A portal is about to be made. `blocks` are all the blocks that change for it, frame and
+    /// empty room included, in the dimension where it will be; `get-origin` says who lit it or who
+    /// is on their way. Can be cancelled: the fire burns on in its frame, or whoever wanted to go
+    /// stays where they are (in the End they arrive all the same).
+    on-portal-open: func(way: portal-way, blocks: list<block-pos>) -> outcome;
+    /// A blast or a mace's smash is about to push somebody or something: TNT, a creeper, a wind
+    /// charge. `push` is what is added to their speed (blocks a tick), `blast` where it comes from;
+    /// `get-origin` says who is behind it. The harm it does is another matter (`on-damage`,
+    /// `on-entity-damage`): whoever is not hurt is pushed all the same. A player comes as a
+    /// `minecraft:player` entity whose id is their player id. Can be cancelled.
+    on-push: func(entity: entity, push: vec3, blast: location) -> outcome;
 
     // ----- the world -----
 

@@ -141,6 +141,7 @@ interface types {
         piston,
         entity,
         explosion,
+        deed,
         other,
     }
     enum direction { down, up, north, south, west, east }
@@ -298,6 +299,15 @@ interface types {
     record shown-block {
         pos: block-pos,
         block: option<string>,
+    }
+    record origin {
+        block: option<block-pos>,
+        entity: option<entity>,
+    }
+    enum portal-way {
+        lit,
+        exit,
+        platform,
     }
     record block-info {
         hardness: f32,
@@ -1683,7 +1693,7 @@ interface types {
     }
 }
 interface server {
-    use types.{camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
     log: func(level: log-level, message: string);
     get-server-info: func() -> server-info;
     plugins: func() -> list<plugin-info>;
@@ -1975,10 +1985,11 @@ interface server {
     tag-members: func(kind: tag-kind, tag: string) -> option<list<string>>;
     has-tag: func(kind: tag-kind, id: string, tag: string) -> bool;
     clicked: func() -> option<block-click>;
+    get-origin: func() -> origin;
+    other-half: func(pos: block-pos, block: string) -> option<block-pos>;
     show-cracks: func(pos: block-pos, progress: option<f32>) -> result<_, string>;
     read-chunk: func(chunk: chunk-pos) -> option<chunk-blocks>;
     look-from-afar: func(chunks: list<chunk-pos>) -> result<list<chunk-blocks>, string>;
-    look-from-farther: func(chunks: list<chunk-pos>, step: u32) -> result<list<chunk-blocks>, string>;
     saved-regions: func(dimension: dimension) -> list<tuple<s32, s32>>;
     saved-chunks: func(dimension: dimension, region-x: s32, region-z: s32) -> list<chunk-pos>;
     changed-chunks: func(dimension: dimension, since: u64) -> chunk-changes;
@@ -2052,7 +2063,7 @@ interface server {
     ask: func(who: string, question: string, details: string) -> result<option<string>, string>;
 }
 interface events {
-    use types.{tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
     on-login: func(name: string, uuid: string, edition: edition, address: option<string>) -> login-outcome;
     on-join: func(player: player) -> outcome;
     on-quit: func(player: player) -> outcome;
@@ -2132,6 +2143,8 @@ interface events {
     on-launch: func(projectile: entity, shooter: entity) -> outcome;
     on-projectile-hit: func(projectile: entity, shooter: option<s32>, hit: projectile-hit) -> outcome;
     on-portal: func(entity: entity, to: dimension) -> outcome;
+    on-portal-open: func(way: portal-way, blocks: list<block-pos>) -> outcome;
+    on-push: func(entity: entity, push: vec3, blast: location) -> outcome;
     on-explode: func(at: location, power: f32, source: option<entity>) -> explode-outcome;
     on-plate-press: func(pos: block-pos, block: string, by: entity) -> outcome;
     on-fluid-touch: func(entity: entity, pos: block-pos, fluid: string, eyes: bool) -> outcome;

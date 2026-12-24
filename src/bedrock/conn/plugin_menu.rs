@@ -134,10 +134,7 @@ impl Conn {
         }
         self.screen_block = blocks[0];
         let skip = self.tune.probe_out() as u8;
-        self.send(NETWORK_STACK_LATENCY, |b| {
-            b.i64_le(0);
-            b.bool(true); // needs a response
-        });
+        self.ask_latency(None);
         self.fake_chest = Some(FakeChest { blocks, window, kind, waiting: Some(Waiting { until: Instant::now() + PATIENCE, skip: Some(skip) }), content: None, shown: None, refused: 0 });
     }
 

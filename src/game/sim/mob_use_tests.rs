@@ -132,4 +132,67 @@ fn whose_arm_the_server_swings() {
     assert!(own(&mut t, "cow_spawn_egg", "cow", "{NoAI:1b}"), "a calf");
     assert!(!own(&mut t, "pig_spawn_egg", "cow", "{NoAI:1b}"), "another kind's egg makes no young");
     assert!(!own(&mut t, "golden_dandelion", "cow", "{NoAI:1b,Age:-9000}"));
+    // Whoever clicks a cart gets on, whatever they hold.
+    assert!(own(&mut t, "name_tag[custom_name=Bo]", "minecart", "{}"));
+    // A lead that comes off is no surprise, sneaking or not; that it goes to another mob is.
+    let held = |t: &mut TestSim| {
+        let cow = t.summon_nbt("cow", [0.5, -60.0, 2.5], &nbt("{NoAI:1b}")).unwrap();
+        t.leash_to(cow, p);
+        t.players.get_mut(&p).unwrap().env.sneaking = true;
+        cow
+    };
+    t.console_command("item replace entity @p weapon.mainhand with stick", false);
+    let mut swings = |t: &mut TestSim, m: i32| {
+        t.tick += 20;
+        while rx.try_recv().is_ok() {}
+        t.interact_mob(p, m, 0);
+        std::iter::from_fn(|| rx.try_recv().ok()).find_map(|e| if let Event::Swing { id, own, .. } = &*e { (*id == p).then_some(*own) } else { None })
+    };
+    let cow = held(&mut t);
+    assert_eq!(swings(&mut t, cow), Some(false));
+    held(&mut t);
+    let pig = t.summon_nbt("pig", [1.5, -60.0, 2.5], &nbt("{NoAI:1b}")).unwrap();
+    assert_eq!(swings(&mut t, pig), Some(true));
+    // A villager without a job shakes its head, and no arm moves.
+    let nitwit = t.summon_nbt("villager", [0.5, -60.0, 1.5], &nbt("{NoAI:1b,VillagerData:{profession:nitwit,level:1,type:plains}}")).unwrap();
+    assert_eq!(swings(&mut t, nitwit), None);
+}
+
+/// What the random clicks on mobs (tools/parity/walk_watch.py, TOUCH=1) found different.
+#[test]
+fn hits_on_what_takes_none() {
+    let (mut t, p) = world("mob-use-hits");
+    let health = |t: &TestSim, m: i32| t.mobs.list[&m].health;
+    // Creative players hurt what nobody else can.
+    let cow = t.summon_nbt("cow", [0.5, -60.0, 2.0], &nbt("{NoAI:1b,Invulnerable:1b}")).unwrap();
+    let full = health(&t, cow);
+    t.handle(ToGame::Attack { id: p, target: cow });
+    assert_eq!(health(&t, cow), full);
+    t.set_gamemode(p, 1);
+    t.handle(ToGame::Attack { id: p, target: cow });
+    assert!(health(&t, cow) < full);
+    // Knockback pushes a cart along, and hardly up.
+    t.set_gamemode(p, 0);
+    let cart = t.summon_nbt("minecart", [0.5, -60.0, 2.0], &nbt("{}")).unwrap();
+    t.console_command("item replace entity @p weapon.mainhand with stick[enchantments={knockback:1}]", false);
+    t.players.get_mut(&p).unwrap().attack_ticker = 100;
+    t.handle(ToGame::Attack { id: p, target: cart });
+    assert_eq!(t.mobs.list[&cart].vel[1], 0.1);
+    // A llama that gets its chest has another inventory: the screen of the old one closes.
+    let llama = t.summon_nbt("llama", [0.5, -60.0, 2.0], &nbt("{NoAI:1b,Tame:1b,Strength:3}")).unwrap();
+    t.open_vehicle(p, llama);
+    assert!(matches!(t.players[&p].menu.kind, MenuKind::Mount { .. }));
+    hold(&mut t, p, "chest", 1);
+    t.interact_mob(p, llama, 0);
+    t.finish_level();
+    assert_eq!(t.players[&p].menu.kind, MenuKind::Inventory);
+    // A pet told to sit does so once data says it again.
+    let uuid = t.players[&p].snap.uuid;
+    let cat = t.summon_nbt("cat", [0.5, -60.0, 2.0], &nbt("{NoAI:1b}")).unwrap();
+    t.mobs.list.get_mut(&cat).unwrap().set_owner(Some(uuid));
+    t.interact_mob(p, cat, 0);
+    assert!(t.mobs.list[&cat].sitting && !t.mobs.list[&cat].in_sitting_pose());
+    let c = t.mob_nbt(cat).unwrap();
+    t.load_mob_nbt(cat, &c);
+    assert!(t.mobs.list[&cat].in_sitting_pose());
 }

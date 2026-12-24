@@ -48,6 +48,9 @@ can join too, with nothing to install ([how](docs/older-java.md)).
 - **Undo a griefer.** Flint can keep a history of who changed what. `/rollback player Steve 2h`
   takes back what one player did and leaves everyone else's work alone
   ([how](docs/rollbacks.md)).
+- **Built-in anti-cheat.** Flint knows how the game moves players, so flying, speeding and hitting
+  through walls are undone, and players who play fair don't notice it. For Bedrock players it only
+  writes to the log for now ([how](docs/anti-cheat.md)).
 
 ## Plugins
 
@@ -132,8 +135,6 @@ These come after vanilla parity, in roughly this order:
   ([the design](docs/multicore-ticking.md)).
 - **Elastic scaling.** One world shared across several machines, where everyone still sees
   everyone. It's optional: Flint will run just as well on one small machine.
-- **Built-in anti-cheat.** Movement and actions checked against exact vanilla physics, on both
-  editions.
 - **Automatic TPS-target scaling.** Pick a tick rate, and Flint adjusts its own settings to
   hold it.
 
@@ -141,10 +142,11 @@ These come after vanilla parity, in roughly this order:
 
 - [Technical details](docs/technical.md): how Flint works, everything it does, how it's tested
   and all settings.
-- [Benchmarks](docs/benchmarks.md): all the numbers, measured again every week.
+- [Benchmarks](docs/benchmarks.md): all the numbers, measured again every week, and the
+  [stress scenes](docs/stress.md): big redstone machines, blasts, floods and crowds of mobs.
 - [To-do list](TODO.md): what's done and what's left.
 - Guides: [skins](docs/skins.md), [cross-save](docs/cross-save.md), [combat](docs/combat.md),
-  [replays](docs/replays.md), [consoles](docs/consoles.md),
+  [anti-cheat](docs/anti-cheat.md), [replays](docs/replays.md), [consoles](docs/consoles.md),
   [live updates](docs/live-updates.md), [backups](docs/backups.md),
   [history and rollbacks](docs/rollbacks.md) and
   [writing plugins](plugin-sdk/README.md).

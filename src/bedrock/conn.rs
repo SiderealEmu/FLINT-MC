@@ -445,6 +445,11 @@ struct Conn {
     /// A teleport the client has not shown it took yet: where to, and how many inputs came
     /// since (`auth_input` ignores their positions meanwhile).
     tp_wait: Option<(Pos, u8)>,
+    /// The latency questions on their way, oldest first: the anti-cheat's with their stamp
+    /// (`Event::Fence`), None for the others.
+    pings: std::collections::VecDeque<Option<u32>>,
+    /// The client's ticks as the anti-cheat counts them.
+    clock: crate::game::guard::ClientClock,
     /// How often the game put the player somewhere (`Event::places`), as told by its events.
     placed: u32,
     /// The last input moved the player.
@@ -717,6 +722,8 @@ impl Conn {
             cracking: HashMap::new(),
             attacked: None,
             tp_wait: None,
+            pings: Default::default(),
+            clock: Default::default(),
             placed: 0,
             stepping: false,
             punches: 0,
@@ -1389,8 +1396,14 @@ impl Conn {
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
             (Stage::Playing, NETWORK_STACK_LATENCY) => {
-                if !self.fake_chest_answer() {
-                    self.latency_answer()
+                // (Answers come in the order of the questions.)
+                match self.pings.pop_front() {
+                    Some(Some(stamp)) => {
+                        self.acts_now();
+                        self.game.send(ToGame::Fenced { id: self.id, stamp });
+                    }
+                    _ if self.fake_chest_answer() => {}
+                    _ => self.latency_answer(),
                 }
             }
             // The player picked another skin in the pause menu.
@@ -1496,6 +1509,8 @@ impl Conn {
                 let kind = r.zz32().map_err(derr)?;
                 let screen = if r.bool().map_err(derr)? { Some(r.u32_le().map_err(derr)?) } else { None };
                 if kind == 2 && screen == Some(self.loading_screen) {
+                    let tick = self.clock.moves();
+                    self.tell_clock(tick);
                     self.game.send(ToGame::Move { id: self.id, pos: self.pos, placed: self.placed, turns: false });
                 }
             }
@@ -2701,6 +2716,10 @@ impl Conn {
             return Err(DecodeError("bad position"));
         }
         let has = |f: u32| flags & (1u128 << f) != 0;
+        if self.stage == Stage::Playing {
+            let tick = self.clock.tick();
+            self.tell_clock(tick);
+        }
         let sneaking = has(INPUT_SNEAKING);
         if sneaking != self.sneaking && self.stage == Stage::Playing {
             self.game.send(ToGame::Sneak { id: self.id, sneaking });
@@ -2763,6 +2782,8 @@ impl Conn {
         let stopped = !stale && std::mem::replace(&mut self.stepping, moved) && !moved;
         if self.stage == Stage::Playing && !stale && (moved || turned || stopped || on_ground != self.pos.on_ground) {
             self.pos = pos;
+            let tick = self.clock.moves();
+            self.tell_clock(tick);
             self.game.send(ToGame::Move { id: self.id, pos, placed: self.placed, turns: false });
             if moved {
                 self.update_chunks();
@@ -2826,6 +2847,7 @@ impl Conn {
                 };
                 if let Some(action) = dig {
                     if self.stage == Stage::Playing {
+                        self.acts_now();
                         self.game.send(ToGame::Dig { id: self.id, action, x: bx, y: by, z: bz, face: (face as u8).min(5), seq: 0 });
                     }
                 }
@@ -3703,6 +3725,7 @@ impl Conn {
             Event::Impulse(v) => self.velocity_event(self.id, *v),
             Event::Together(list) => list.iter().for_each(|e| self.event(e)),
             Event::Stamp(_) | Event::ShoveNobody(_) => {} // Java only
+            Event::Fence(n) => self.ask_when_seen(*n),
             Event::MountImpulse { id, push: _, vel } => self.velocity_event(*id, *vel),
             Event::GameEvent { event, value: _ } => self.game_event(*event),
             Event::Cooldown { group, ticks } => {

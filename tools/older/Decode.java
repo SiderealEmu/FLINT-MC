@@ -62,7 +62,7 @@ public class Decode {
                 else if (p instanceof ClientboundUpdateTagsPacket t && phase == 1) collector.appendTags((Map) get(t, "getTags", "tags"));
                 else if (p instanceof ClientboundLevelChunkWithLightPacket c) chunk(c, registries);
                 ok++;
-                if (a.length > 1 && p.getClass().getSimpleName().toLowerCase().contains(a[1].toLowerCase())) System.out.println(at + " " + show(p));
+                if (a.length > 1 && (a[1].equals("values") || p.getClass().getSimpleName().toLowerCase().contains(a[1].toLowerCase()))) System.out.println(at + " " + (a[1].equals("values") ? Values.of(p) : show(p)));
             } catch (Throwable t) {
                 bad++;
                 Throwable c = t;

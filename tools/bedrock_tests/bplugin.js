@@ -580,6 +580,11 @@ async function care(c, run, cmds) {
   check('/plugins check finds nothing to change', r.some(t => t.includes('Nothing would change')), short(r))
   r = await run('/plugins times', 900)
   check('/plugins times says how much of a tick the plugins take', r.some(t => /the plugins took .*[\d.]+ ms.* of each tick/.test(t)) && r.some(t => t.includes('showcase')), short(r))
+  r = [...await run('/plugins bank', 900), ...await run('/plugins forbid bank network', 900), ...await run('/plugins bank', 900), ...await run('/plugins allow bank network', 900)]
+  check('/plugins says what a plugin may do, forbids it and allows it again',
+    ['It may use the network', 'bank may not use the network', 'You do not let it use the network', 'bank may use the network'].every(w => r.some(t => t.includes(w))), short(r))
+  r = ((cmds().find(d => d.name === 'plugins') || {}).overloads || []).map(o => o.parameters.map(p => p.parameter_name).join(' '))
+  check('and the game knows how that is written', r.includes('plugins plugin what'), short(r))
   r = await run('/plugins off bank', 15000, 'bakery does not run')
   await sleep(1000)
   check('a plugin whose need is switched off stays off, and the owner reads why',
@@ -3817,6 +3822,115 @@ async function masks(c, run, eye) {
   await run('/gamemode creative'); await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
 }
 
+// The watchman plugin (API 0.95): what the button of touch screens says, and a bell that is kept silent.
+async function watchman(c, run, eye, me) {
+  const [X, Y, Z] = [370, -60, 370]
+  await run('/clear'); await run('/time set noon'); await run('/kill @e[type=mannequin]')
+  await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 3.5} 0 0`, 900)
+  c.got.add_player = []; c.got.add_entity = []
+  let r = await run('/watchman', 600)
+  const who = [...(c.got.add_player || []), ...(c.got.add_entity || [])].filter(p => BigInt(p.runtime_id) !== me)
+  check('/watchman puts somebody there', r.some(t => t.includes('Somebody keeps watch here now')) && who.length === 1, short([r, who.length]))
+  await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 0.5} 0 0`, 600)
+  // Pointing at somebody, as the game tells it; the button's text is data of the player's own.
+  const button = async id => {
+    c.got.set_entity_data = []
+    c.queue('interact', { action_id: 'mouse_over_entity', target_entity_id: id, has_position: id !== 0n, position: id === 0n ? undefined : { x: 0, y: 1, z: 0 } })
+    await sleep(400)
+    return (c.got.set_entity_data || []).filter(p => BigInt(p.runtime_entity_id) === me).flatMap(p => p.metadata).filter(m => m.key === 'interact_text').map(m => m.value)
+  }
+  if (!who.length) return
+  const id = BigInt(who[0].runtime_id)
+  const seen = [await button(id), await button(0n)]
+  check('the button of touch screens says what the plugin wrote, while one points at them', short(seen) === short([['Any news?'], ['']]), short(seen))
+  await button(id)
+  const at = { x: X + 0.5, y: Y + 1.62, z: Z + 0.5 }, none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }
+  c.got.text = []
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use_on_entity', actions: [],
+    transaction_data: { entity_runtime_id: id, action_type: 'interact', hotbar_slot: 0, hand: 'main_hand', held_item: none, player_pos: at, click_pos: { x: 0, y: 0, z: 0 } } } })
+  await sleep(500)
+  const said = (c.got.text || []).map(t => t.message.replace(/§./g, ''))
+  check('and pressing it asks them', short(said) === short(['Watchman: All is quiet']), short(said))
+  await run(`/setblock ${X + 2} ${Y} ${Z + 3} bell[attachment=floor,facing=south]`)
+  const ring = async () => {
+    c.got.text = []; c.got.level_sound_event = []; c.got.play_sound = []; c.got.block_entity_data = []
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: { x: X + 2, y: Y, z: Z + 3 }, face: 2, hotbar_slot: 0, hand: 'main_hand',
+        held_item: none, player_pos: at, click_pos: { x: 0.5, y: 0.5, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(600)
+    const heard = [...(c.got.level_sound_event || []).map(p => String(p.sound_id)), ...(c.got.play_sound || []).map(p => p.name)].filter(n => /bell/i.test(n))
+    return [(c.got.text || []).map(t => t.message.replace(/§./g, '')).filter(t => t.includes('bell')).length, heard.length > 0, (c.got.block_entity_data || []).length > 0]
+  }
+  const first = await ring(), second = await ring()
+  check('a bell calls everybody', short(first) === short([1, true, true]), short(first))
+  check('and is silent when a plugin says so', short(second) === short([0, false, false]), short(second))
+  await run(`/setblock ${X + 2} ${Y} ${Z + 3} air`); await run('/kill @e[type=mannequin]')
+  await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
+}
+
+// The claims plugin (API 0.96): what a stranger on Bedrock may not do on somebody's land, and what their own game is
+// told, which has done it already.
+async function claims(c, run, eye) {
+  const [X, Y, Z] = [420, -60, 370]
+  await run('/gamemode creative'); await run('/clear'); await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 0.5} 0 0`, 900)
+  await run(`/fill ${X - 6} ${Y} ${Z - 6} ${X + 6} ${Y + 2} ${Z + 6} air`); await run('/claim remove')
+  const chest = { x: X + 2, y: Y, z: Z + 3 }, torch = { x: X, y: Y, z: Z + 3 }, ground = { x: X + 1, y: Y - 1, z: Z + 3 }, above = { ...ground, y: Y }
+  await run(`/setblock ${chest.x} ${Y} ${chest.z} chest[facing=north]`); await run(`/setblock ${torch.x} ${Y} ${torch.z} torch`)
+  let r = await run('/claim 4')
+  check('/claim 4 makes the land theirs', r.some(t => t.includes('is your land now, 9 by 9')), short(r))
+  const d = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedThief', raknetBackend: 'jsp-raknet', version: '1.26.70' })
+  d.got = {}
+  d.on('error', e => console.log('ERR', e && e.message))
+  d.on('packet', des => { const n = des.data.name; (d.got[n] = d.got[n] || []).push(des.data.params) })
+  await new Promise(ok => d.once('spawn', ok))
+  await sleep(900)
+  await run('/gamemode survival BedThief'); await run('/clear BedThief'); await run('/effect give BedThief resistance infinite 4 true')
+  await run(`/tp BedThief ${X + 1.5} ${Y} ${Z + 1.5} 0 40`, 900)
+  const at = { x: X + 1.5, y: Y + 1.62, z: Z + 1.5 }, me = BigInt(d.got.start_game[0].runtime_entity_id)
+  const none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }
+  const same = (a, b) => a.x === b.x && a.y === b.y && a.z === b.z
+  let held = none
+  // With an item in the hand: the blocks they are told of afterwards, what is in their hand then, and the chests that open.
+  const does = async (what, item) => {
+    d.got.inventory_slot = []; d.got.inventory_content = []
+    await run(`/item replace entity BedThief hotbar.0 with ${item || 'air'}`, 500)
+    const given = [...(d.got.inventory_slot || []).filter(p => p.slot === 0).map(p => p.item), ...(d.got.inventory_content || []).filter(p => p.window_id === 'inventory').map(p => p.input[0])].pop()
+    held = item ? given : none
+    if (item) d.queue('mob_equipment', { runtime_entity_id: me, item: held, slot: 0, selected_slot: 0, window_id: 'inventory' })
+    await sleep(200)
+    for (const n of ['update_block', 'inventory_slot', 'inventory_content', 'container_open', 'text']) d.got[n] = []
+    await what(); await sleep(600)
+    return { blocks: p => (d.got.update_block || []).filter(u => same(u.position, p) && u.layer === 0).map(u => u.block_runtime_id >>> 0), opened: (d.got.container_open || []).length,
+      hand: [...(d.got.inventory_slot || []).filter(p => p.slot === 0).map(p => p.item), ...(d.got.inventory_content || []).filter(p => p.window_id === 'inventory').map(p => p.input[0])].map(i => i.network_id) }
+  }
+  const click = (p, face) => d.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: p, face, hotbar_slot: 0, hand: 'main_hand', held_item: held, player_pos: at,
+      click_pos: { x: 0.5, y: face === 1 ? 1 : 0.5, z: face === 1 ? 0.5 : 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  const dig = async p => { for (const action of ['start_break', 'predict_break']) { input(d, at, { pitch: 40, block_action: [{ action, position: p, face: 1 }] }); await sleep(100) } }
+  const there = async (p, block) => (await run(`/execute if block ${p.x} ${p.y} ${p.z} ${block}`)).some(t => t.includes('Test passed'))
+  const air = blockHash('minecraft:air')
+  let a = await does(() => dig(torch))
+  check('a stranger breaks nothing, and their game is given the torch back', a.blocks(torch).length && !a.blocks(torch).includes(air) && await there(torch, 'torch'), short(a.blocks(torch)))
+  a = await does(() => click(chest, 2))
+  check('opens no chest', !a.opened, a.opened)
+  a = await does(() => click(ground, 1), 'stone')
+  check('places nothing, and keeps their stone', a.blocks(above).pop() === air && await there(above, 'air') && a.hand.pop() === held.network_id, short([a.blocks(above), a.hand]))
+  a = await does(() => click(ground, 1), 'water_bucket')
+  const full = await run('/execute if items entity BedThief hotbar.0 water_bucket')
+  check('pours nothing out, and their bucket is full again in their game', full.some(t => t.includes('Test passed')) && await there(above, 'air') && a.hand.pop() === held.network_id, short([full, a.hand, held.network_id]))
+  r = await run('/claim trust BedThief')
+  check('the owner trusts them', r.some(t => t.includes('BedThief may do things on this land now')), short(r))
+  a = await does(() => dig(torch))
+  const gone = await there(torch, 'air')
+  a = await does(() => click(chest, 2))
+  check('and then they may, and open the chest as well', gone && a.opened === 1, short([gone, a.opened]))
+  d.close()
+  r = await run('/claim remove')
+  check('/claim remove gives the land up', r.some(t => t.includes("nobody's land again")), short(r))
+  await run(`/fill ${X - 6} ${Y} ${Z - 6} ${X + 6} ${Y + 2} ${Z + 6} air`)
+  await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
+}
+
 // The wardrobe plugin (API 0.91): a player in another skin, for everybody and themself.
 async function wardrobe(c, run) {
   await run('/gamemode creative')
@@ -4288,6 +4402,8 @@ async function main() {
   if (has('wardrobe')) await wardrobe(c, run)
   if (has('gallery')) await gallery(c, run, eye)
   if (has('sheriff')) await sheriff(c, run)
+  if (has('watchman')) await watchman(c, run, eye, BigInt(start.runtime_entity_id))
+  if (has('claims')) await claims(c, run, eye)
   if (has('votes')) await votes(c, run)
   if (has('wagon')) await wagon(c, run)
   if (has('bakery')) await care(c, run, cmds)

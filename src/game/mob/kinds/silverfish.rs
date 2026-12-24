@@ -184,7 +184,7 @@ impl Behavior for Silverfish {
     /// `MovementEmission.EVENTS`: no step sounds.
     fn step_sound(&self, _m: &mut Mob, _cx: &mut Cx, _pos: [i32; 3], _state: u16) {}
     fn hurt_server(&self, m: &mut Mob, cx: &mut Cx, d: Damage, _amount: f32) -> Option<bool> {
-        if combat::invulnerable_to(m, cx, d.kind) {
+        if combat::invulnerable_to(m, cx, &d) {
             return Some(false);
         }
         // An entity's doing, or `#always_triggers_silverfish` (magic).

@@ -11,9 +11,11 @@ STEER=1 has them ride most of the time, on what they steer: boats, saddled horse
 TERRAIN=1 has them walk on, in and against all kinds of blocks, water and lava, instead of in an empty box.
 ITEMS=1 has them use what they hold (food, drinks, bows, shields, armour, made up things), place blocks and dig, all while they walk.
 OWN=1 also compares what the players themselves are told (with ITEMS=1).
+TOUCH=1 puts a mob or a thing that stands still beside each of them: they click it with whatever it takes, hit it and sit on it.
 PAIRS=1 puts a second player into every lane: they walk about each other, get in each other's way and hit each other.
 """
 import collections
+import hashlib
 import json
 import os
 import random
@@ -23,6 +25,7 @@ import struct
 import sys
 import threading
 import time
+import uuid
 
 import course_fuzz as cf
 import world_swap as ws
@@ -33,9 +36,66 @@ import javabot
 from javabot import rvi, vi
 
 TICKS = 130
-SPEEDS, PAIRS, STEER, TERRAIN, ITEMS, OWN = (os.environ.get(k) for k in ('SPEEDS', 'PAIRS', 'STEER', 'TERRAIN', 'ITEMS', 'OWN'))
+SPEEDS, PAIRS, STEER, TERRAIN, ITEMS, OWN, TOUCH = (os.environ.get(k) for k in ('SPEEDS', 'PAIRS', 'STEER', 'TERRAIN', 'ITEMS', 'OWN', 'TOUCH'))
+ITEMS = ITEMS or TOUCH
 SADDLED = 'Tame:1b,equipment:{saddle:{id:saddle}},'
 RIDES = {'oak_boat': '', 'bamboo_chest_raft': '', 'horse': SADDLED, 'camel': SADDLED, 'pig': SADDLED, 'strider': SADDLED, 'nautilus': SADDLED, 'skeleton_horse': SADDLED} if STEER else {k: '' for k in ('pig', 'oak_boat', 'minecart', 'horse', 'armor_stand')}
+# What takes what (TOUCH=1).
+OWNED = 'Tame:1b,Owner:{owner},'
+TAKES = '''sheep shears wheat red_dye blue_dye white_dye
+cow bucket wheat
+mooshroom bucket bowl shears wheat poppy
+goat bucket wheat
+pig carrot saddle carrot_on_a_stick potato
+chicken wheat_seeds egg
+rabbit carrot dandelion
+wolf beef red_dye wolf_armor shears bone armadillo_scute
+cat cod red_dye string
+parrot wheat_seeds cookie
+horse saddle golden_apple golden_carrot sugar iron_horse_armor leather_horse_armor[dyed_color=255] shears
+donkey chest saddle wheat golden_carrot
+mule chest saddle apple
+llama red_carpet chest hay_block
+trader_llama blue_carpet hay_block
+camel cactus saddle
+skeleton_horse saddle
+zombie_horse saddle red_mushroom iron_horse_armor
+strider warped_fungus saddle warped_fungus_on_a_stick
+happy_ghast red_harness snowball blue_harness shears
+nautilus pufferfish saddle iron_nautilus_armor
+axolotl water_bucket tropical_fish_bucket
+cod water_bucket
+tadpole water_bucket slime_ball
+frog slime_ball
+bee poppy honey_bottle
+turtle seagrass
+panda bamboo
+fox sweet_berries
+armadillo brush spider_eye
+allay stone amethyst_shard
+dolphin cod
+snow_golem shears carved_pumpkin snowball
+iron_golem iron_ingot
+copper_golem honeycomb iron_axe shears poppy
+creeper flint_and_steel fire_charge
+bogged shears
+zombie_villager golden_apple
+piglin gold_ingot
+villager emerald bread
+sulfur_cube stone oak_planks shears slime_ball ice
+armor_stand iron_helmet diamond_chestplate leather_boots iron_sword shield stone carved_pumpkin
+item_frame stone clock filled_map iron_sword
+oak_boat stone
+minecart stone
+chest_minecart stone
+furnace_minecart coal charcoal
+tnt_minecart flint_and_steel
+interaction stone
+end_crystal stone
+slime slime_ball
+ghast snowball'''.split('\n')
+HORSES = 'horse donkey mule llama trader_llama skeleton_horse zombie_horse'.split()
+ANYTHING = 'name_tag[custom_name="Bob"] name_tag lead lead shears golden_dandelion stick stick iron_sword mace golden_axe[enchantments={fire_aspect:2}] stick[enchantments={knockback:1}] potion[potion_contents={potion:swiftness}] apple glass_bottle flint_and_steel stone bundle air'.split()
 WHO = 'WV' if PAIRS else 'W'
 START = 14  # (By then everybody has arrived.)
 ORDERS = ['tp {w} {at}', 'tp {w} {at} {yaw} {pitch}', 'tp {w} ~ ~ ~ {yaw} {pitch}', 'rotate {w} {yaw} {pitch}', 'damage {w} {hurt} player_attack at ~-2 ~ ~1', 'damage {w} {hurt} player_attack at ~3 ~1 ~2', 'damage {w} {hurt} fall at ~ ~ ~5', 'effect give {w} {effect} {n} {amp}',
@@ -56,6 +116,7 @@ def life(n, who='W'):
     r = random.Random(cf.SEED * 7919 + n + 'WV'.index(who) * 500009)
     name = f'{who}{n}'
     does, orders, mode = {}, {}, r.choice(('creative', 'survival', 'survival'))
+    if TOUCH: return touches(r, n, name, does, orders, mode)
     calm = r.random() < 0.4
     way, down = [0.0, 0.0], False
     # (Where they stand once they are there is told first.)
@@ -101,6 +162,38 @@ def life(n, who='W'):
     return does, orders, mode, ride
 
 
+def touches(r, n, name, does, orders, mode):
+    """They stay beside it, click and hit it. What falls or flies out of it goes where chance takes it: it is gone at once."""
+    kind, *takes = TAKES[(n + cf.SEED * 13) % len(TAKES)].split()
+    its = f'@e[tag=r{n},limit=1]'
+    RIDES[kind] = 'attributes:[{id:max_health,base:20d},{id:movement_speed,base:0.2d},{id:jump_strength,base:0.6d}],Strength:3,' * (kind in HORSES) + r.choice(('', '', 'Age:-24000,', OWNED, OWNED, OWNED, 'Health:1f,', 'equipment:{{saddle:{{id:saddle}}}},' + OWNED)).format(owner=uuid_of(name))
+    does[START - 4] = [('move', None, None, False)]
+    for t in range(START, TICKS):
+        does[t] = acts = []
+        k = r.random()
+        if k < 0.5: acts.append(('touch', int(r.random() < 0.2), r.random() < 0.15))
+        elif k < 0.6: acts.append(('strike',))
+        elif k < 0.65: acts.append(('use', int(r.random() < 0.2)))
+        elif k < 0.68: acts.append(('hand', r.choice((6, 8))))
+        elif k < 0.73: acts.append(('move', (r.uniform(-0.3, 0.3), -0.5, r.uniform(-0.3, 0.3)), (r.uniform(-60, 60), r.uniform(-20, 20)), True))
+        if t % 10 == 9 and 'move' not in [a[0] for a in acts]: acts.append(('move', (0, -2, 0), None, True))
+        # (Off its back again, and the screens shut.)
+        if t % 16 == 0: acts.append(('input', 0x20))
+        if t % 16 == 2: acts.append(('input', 0))
+        if t % 5 == 0: acts.append(('shut',))
+    for t in range(START - 1, TICKS):
+        orders[t] = [f'execute at {name} run kill @e[type=item,distance=..12]', f'execute at {name} run kill @e[type=experience_orb,distance=..12]']
+        if (t - START) % 9 == 0: orders[t] += [f'item replace entity {name} {r.choice(("weapon.mainhand", "weapon.mainhand", "weapon.offhand"))} with {r.choice(takes * 3 + ANYTHING)}{r.choice(("", " 5"))}']
+        if (t - START) % 20 == 0: orders[t] += [f'execute unless predicate {{type:entity_properties,entity:this,predicate:{{vehicle:{{}}}}}} at {its} run tp {name} ~1.6 ~ ~{r.choice((0, 0.5, -0.5))}'.replace('execute unless', f'execute as {name} unless')]
+        if r.random() < 0.02: orders[t] += [f'data merge entity {its} {{{r.choice(("Age:0", "Age:-24000", "InLove:600", "Health:1f", "Sheared:0b", "Sheared:1b", "Fire:40s", "Invulnerable:1b", "Invulnerable:0b"))}}}']
+    return does, orders, mode, kind
+
+
+def uuid_of(name):
+    u = uuid.UUID(bytes=hashlib.md5(b'OfflinePlayer:' + name.encode()).digest(), version=3).bytes
+    return '[I;' + ','.join(map(str, struct.unpack('>iiii', u))) + ']'
+
+
 def some_use(r):
     k = r.random()
     if k < 0.4: return ('use', int(r.random() < 0.3))
@@ -138,7 +231,7 @@ class Eye(cw.Watcher):
 
     def norm(self, name, d):
         if name == 'system_chat' and b'a tick' in d: self.marked = time.time()
-        late = ITEMS and self.tick and time.time() > self.marked + 0.11
+        late = bool(ITEMS and self.tick) and time.time() > self.marked + 0.11
         self.tick += 1.5 * late
         try: return super().norm(name, d)
         finally: self.tick -= 1.5 * late
@@ -209,10 +302,10 @@ class Walker(java_diff.Bot):
 
     def __init__(self, name, lane):
         self.tick, self.does, self.dead = 0, {}, 0
-        low = (0.3, 0.0, 0.3) if TERRAIN else (1.0, 1.0, 1.0)
+        low = (0.3, 0.0, 0.3) if TERRAIN or TOUCH else (1.0, 1.0, 1.0)
         self.box = [(c + b, c + top) for c, b, top in zip(cw.corner(lane), low, (cf.W - 1.0, cf.H - 2.5, cf.W - 1.0))]
         self.due, self.late, self.other, self.under, self.back, self.up, self.at = [], (0.06 if name[0] == 'W' else 0.09) + 0.07 * bool(ITEMS), None, None, [], None, (0, 0, 0)
-        self.own = None
+        self.own, self.beside, self.mine = None, None, lane
         self.name = name
         self.own = Own(self, lane)
         super().__init__(name)
@@ -238,6 +331,10 @@ class Walker(java_diff.Bot):
         if name == 'system_chat' and b'a tick' in d:
             self.tick += 1
             self.due.append((time.time() + self.late, self.tick))
+        elif TOUCH and name == 'add_entity':
+            i, j = rvi(d, 0)
+            if struct.unpack_from('>iiii', d, j) == (self.mine, 1, 0, 7): self.beside = i
+        elif name == 'mount_screen_open': self.window = rvi(d, 0)[0]
         elif name == 'system_chat' and b'mount is' in d:
             self.under = [float(v) for v in re.findall(r'(-?[\d.]+(?:E-?\d+)?)d', cw.pieces(d))]
         elif ITEMS and name == 'player_rotation':
@@ -255,6 +352,11 @@ class Walker(java_diff.Bot):
         if a[0] == 'input': self.send(43, bytes([a[1]]))
         elif a[0] == 'command': self.send(42, vi(self.id) + vi(a[1]) + vi(0))
         elif a[0] == 'swing': self.send(46)
+        elif a[0] == 'touch':
+            if self.beside: self.send(26, vi(self.beside) + vi(a[1]) + b'\0' + bytes([a[2]]))
+        elif a[0] == 'strike':
+            if self.beside: self.send(1, vi(self.beside))
+        elif a[0] == 'shut': self.send(19, vi(self.window or 0))
         elif a[0] in ('use', 'hand', 'click', 'dig'):
             self.dig_seq += 1
             seq = vi(self.dig_seq)
@@ -305,7 +407,7 @@ def run(kind, folder, where, out):
             # (What cannot stay there falls off, anywhere.)
             for t in (START - 6, START - 3): clock.setdefault(t, []).append('kill @e[type=item]')
         # They come from elsewhere: what is told of them starts to count then.
-        clock.setdefault(1, []).append(f'summon {ride} {x + 4}.5 {y} {z + 4}.5 {{Tags:[r{n}],UUID:[I;{n},1,0,7],NoAI:1b,{RIDES[ride]}Silent:1b}}')
+        clock.setdefault(1, []).append(f'summon {ride} {x + 4}.5 {y} {z + 4}.5 {{Tags:[r{n}],UUID:[I;{n},1,0,7],NoAI:1b,{RIDES[ride]}Silent:{int(not TOUCH)}b}}')
         for w in WHO:
             _, orders, mode, _ = lives[w, n]
             clock[1].extend([f'gamemode {mode} {w}{n}', f'execute in overworld run tp {w}{n} {x + 7}.5 {y} {z + 7 + (w == "V")}.5 0 0'])
@@ -360,7 +462,11 @@ def run(kind, folder, where, out):
     s.cmd(f'tick rate {4 if ITEMS else 5}')
     if 'Failed to load function' in open(f'{folder}/server.log').read(): print(f'A FUNCTION IS WRONG: {folder}/server.log', flush=True)
     s.cmd('function s:start')
-    while eyes[0].tick <= TICKS: pump(0.1)
+    try:
+        while eyes[0].tick <= TICKS: pump(0.1)
+    except EOFError:
+        s.stop()
+        raise
     for mine, bot in [({b * 16 + a * 2, b * 16 + a * 2 + 1, b * 16 + 8 + a * 2, b * 16 + 9 + a * 2}, eye) for (a, b), eye in zip(groups, eyes)] + [({n}, b.own) for (_, n), b in walkers.items() if OWN]:
         for t, late, lane, who, name, said in ((int(n[0]), n[0] % 1 > 0, *n[1:]) for n in bot.notes):
             said = re.sub(r'<(\d+)>', lambda m: bot.ents.get(int(m[1]), '?'), said)
@@ -373,6 +479,9 @@ def run(kind, folder, where, out):
             if name == 'set_entity_data' and said.endswith(' 8=2'): said = said[:-1] + '0'
             # (Flint says it at once when an item is used up.)
             if kind == 'flint' and who[0] in WHO and said.endswith(' 8=0') and not late: t += 1
+            # (What falls out of it flies where chance has it.)
+            if TOUCH and (who in ('item?', 'experience_orb?', 'player?') or 'sound' in name and '.ambient' in said): continue
+            if name == 'player_position': said = ' '.join(f'{v:.5f}' for v in struct.unpack_from('>6d', bytes.fromhex(said))) + said[96:]
             if name == 'explode': said = said[:48]  # (How many blocks it reached is a throw of dice.)
             if lane in mine and START <= t <= TICKS and not (cw.BUT and re.search(cw.BUT, f'{who} {name} {said}')): out[lane].append((t, who, name, said))
     s.stop()

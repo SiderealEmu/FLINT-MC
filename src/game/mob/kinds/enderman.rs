@@ -479,7 +479,7 @@ impl Behavior for Enderman {
         }
     }
     fn hurt_server(&self, m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32) -> Option<bool> {
-        if combat::invulnerable_to(m, cx, d.kind) {
+        if combat::invulnerable_to(m, cx, &d) {
             return Some(false);
         }
         if d.kind.is_projectile() && m.vehicle.is_none() {
@@ -494,7 +494,7 @@ impl Behavior for Enderman {
         Some(hurt)
     }
     fn potion_hurt(&self, m: &mut Mob, cx: &mut Cx, d: Damage, amount: f32, water: bool) -> bool {
-        if combat::invulnerable_to(m, cx, d.kind) {
+        if combat::invulnerable_to(m, cx, &d) {
             return false;
         }
         // Only water (`hurts_water_sensitive_entities`) hurts it; any splash makes it go.

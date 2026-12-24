@@ -207,6 +207,16 @@ impl Sim {
     /// one block (the anchor's `ExplosionDamageCalculator`), or a blast of another kind.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::game) fn explode_ext(&mut self, center: [f64; 3], power: f32, fire: bool, interaction: Interaction, source: Option<i32>, by: Option<i32>, special: Special) {
+        let behind = self.plugins.behind;
+        if let Some(who) = by.or(source) {
+            self.plugins.behind = crate::plugin::Behind::who(who);
+        }
+        self.explode_now(center, power, fire, interaction, source, by, special);
+        self.plugins.behind = behind;
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn explode_now(&mut self, center: [f64; 3], power: f32, fire: bool, interaction: Interaction, source: Option<i32>, by: Option<i32>, special: Special) {
         // Plugins may stop the explosion, or keep it from breaking blocks.
         let Some((interaction, fire)) = self.plugin_explode(center, power, source, interaction, fire) else { return };
         let noted = self.blast_noted(source, by, interaction == Interaction::Tnt);
@@ -373,14 +383,16 @@ impl Sim {
                         self.hurt(id, damage, kind, by, 0.0);
                     }
                     // (The dead are thrown about as well.)
-                    let Some(p) = self.players.get_mut(&id) else { continue };
+                    let Some(p) = self.players.get(&id) else { continue };
                     let resist = p.attr(super::attribute::EXPLOSION_KNOCKBACK_RESISTANCE);
                     // `SimpleExplosionDamageCalculator.getKnockbackMultiplier`: not who flies.
                     let k = if blast != Blast::Normal && p.is_flying() { 0.0 } else { push * (1.0 - resist) };
                     let v = [dir[0] * k, dir[1] * k, dir[2] * k];
                     // `Player.isPushedByExplosions`: not who sits on something, nor who flies
                     // in creative.
-                    if p.vehicle.is_none() && !(p.gamemode == 1 && p.is_flying()) {
+                    let goes = p.vehicle.is_none() && !(p.gamemode == 1 && p.is_flying()) && self.plugin_push(id, v, center);
+                    let Some(p) = self.players.get_mut(&id) else { continue };
+                    if goes {
                         p.pushed(v);
                         p.send(Event::Impulse(v));
                     }
@@ -412,15 +424,19 @@ impl Sim {
                             mob::projectile::set_owner(m, owner);
                         }
                     }
+                    let push = [dir[0] * push, dir[1] * push, dir[2] * push];
+                    if !self.plugin_push(id, push, center) {
+                        continue;
+                    }
                     // `Entity.push` on something hanging on a wall knocks it off.
-                    if push != 0.0 && dir != [0.0; 3] && self.knock_off_hanging(id) {
+                    if push != [0.0; 3] && self.knock_off_hanging(id) {
                         continue;
                     }
                     // `Creaking.push`: not one that stands still.
                     if self.mobs.list.get(&id).is_some_and(|m| m.b.frozen(m)) {
                         continue;
                     }
-                    self.push_from_explosion(id, [dir[0] * push, dir[1] * push, dir[2] * push]);
+                    self.push_from_explosion(id, push);
                 }
                 Target::Simple(id) => {
                     // (`entity_hurt` knows what takes harm: items and orbs, not TNT or falling blocks.)
@@ -428,8 +444,12 @@ impl Sim {
                     if damages && !(is_item && spares_things) {
                         self.entity_hurt(id, kind, damage, None);
                     }
+                    let push = [dir[0] * push, dir[1] * push, dir[2] * push];
+                    if !self.plugin_push(id, push, center) {
+                        continue;
+                    }
                     let Some(e) = self.entities.get_mut(&id) else { continue };
-                    e.vel = [e.vel[0] + dir[0] * push, e.vel[1] + dir[1] * push, e.vel[2] + dir[2] * push];
+                    e.vel = [e.vel[0] + push[0], e.vel[1] + push[1], e.vel[2] + push[2]];
                     e.sent_vel = [f64::NAN; 3];
                     e.told.due = true;
                 }
@@ -530,9 +550,13 @@ impl Sim {
     }
 
     /// `TntBlock.prime`: TNT at `p` lights (the caller removes the block). False when the
-    /// game rule keeps TNT from exploding.
+    /// game rule keeps TNT from exploding, or a plugin the block where it is.
     pub(super) fn prime_tnt(&mut self, p: P, by: Option<i32>) -> bool {
         if !self.rules.bool("tnt_explodes") {
+            return false;
+        }
+        let state = self.bs(p);
+        if kind::of(state) == Kind::Tnt && self.plugins.wants(crate::plugin::Ev::BlockChange) && !self.plugin_block_destroy(p, state) {
             return false;
         }
         let pos = [p[0] as f64 + 0.5, p[1] as f64, p[2] as f64 + 0.5];
@@ -614,6 +638,11 @@ impl Sim {
             return true;
         }
         if !self.prime_tnt(p, Some(id)) {
+            if self.rules.bool("tnt_explodes") {
+                // (A plugin keeps the block as it is.)
+                self.swing(id);
+                return true;
+            }
             // The use passes on (flint and steel then lights the face) with a notice.
             if let Some(pl) = self.players.get(&id) {
                 pl.send(Event::Message { text: Arc::new(crate::text::Text::tr("block.minecraft.tnt.disabled", vec![])), overlay: true });

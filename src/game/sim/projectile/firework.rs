@@ -268,6 +268,7 @@ impl Sim {
             self.broadcast(Event::MobSound { java: "", bedrock: "lead.break", pos: s.pos, volume: 1.0, pitch: 1.0, source: 6, entity: "", baby: false, block: 0 });
         }
         let m = pj::firework_attached(stack.clone(), &s);
+        let lasts = pj::proj(&m).map_or(0, |p| p.lifetime.max(0)) as u64;
         let shot = self.add_mob(m);
         self.shot_fx(shot, &stack);
         self.used_stat(id, slot);
@@ -280,7 +281,10 @@ impl Sim {
                 p.send(Event::Velocity(v));
             }
         }
+        let now = self.tick;
         let p = self.players.get_mut(&id).unwrap();
+        // (Its client hears of the rocket, and of its end, a bit later.)
+        p.guard.rocket = p.guard.rocket.max(now + lasts + 40);
         if p.gamemode != 1 {
             let mut st = stack;
             st.shrink(1);
