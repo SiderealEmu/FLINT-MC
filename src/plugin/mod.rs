@@ -420,6 +420,8 @@ pub enum Ev {
     Raid,
     PortalOpen,
     Push,
+    Lead,
+    Lightning,
     WeatherChange,
 }
 
@@ -840,6 +842,34 @@ pub trait Host {
         Vec::new()
     }
     fn set_equipment(&mut self, id: i32, slot: EquipmentSlot, item: Option<&ItemStack>, drop_chance: Option<f32>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn get_mob(&mut self, id: i32) -> Option<MobState> {
+        None
+    }
+    fn set_owner(&mut self, id: i32, player: Option<&str>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn set_sitting(&mut self, id: i32, sitting: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn set_baby(&mut self, id: i32, grows_in: Option<u32>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn set_in_love(&mut self, id: i32, ticks: u32, by: Option<i32>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn set_lead(&mut self, id: i32, to: Option<LeadEnd>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn set_thinks(&mut self, id: i32, thinks: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn set_stays(&mut self, id: i32, stays: bool) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// On its back (`saddle`), or on its body.
+    fn set_gear(&mut self, id: i32, saddle: bool, item: Option<&ItemStack>) -> Result<(), String> {
         Err("not supported".into())
     }
     /// (Checked: a short line. Empty: no button.)
@@ -2179,6 +2209,8 @@ impl Ev {
             Ev::Raid => "a raid",
             Ev::PortalOpen => "a new portal",
             Ev::Push => "a blast's push",
+            Ev::Lead => "a lead",
+            Ev::Lightning => "a lightning bolt",
             _ => "something else",
         }
     }

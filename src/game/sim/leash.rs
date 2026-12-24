@@ -6,6 +6,7 @@
 //! walk over the level's mobs. That walk happens only when a player clicks with leads in
 //! play or a lead comes off, never in a tick.
 
+use super::plugin_creatures::LeadTo;
 use super::sections::turn;
 use super::update::P;
 use super::*;
@@ -61,7 +62,7 @@ impl Sim {
         d <= leash::distances(m.ty).0 && leash::can_be_leashed(m)
     }
 
-    fn can_leash_to(&self, mob: i32, holder: i32) -> bool {
+    pub(super) fn can_leash_to(&self, mob: i32, holder: i32) -> bool {
         self.leash_center(holder).is_some_and(|c| self.can_leash_at(mob, holder, c))
     }
 
@@ -119,13 +120,24 @@ impl Sim {
     }
 
     /// `LeashFenceKnotEntity.getOrCreateKnot`.
-    fn knot_on(&mut self, pos: P) -> i32 {
+    pub(super) fn knot_on(&mut self, pos: P) -> i32 {
         if let Some(k) = self.knot_at(pos) {
             return k;
         }
         let id = self.alloc_id();
         let m = Mob::new(ty::LEASH_KNOT, id, leash::knot_pos(pos), mob::SpawnReason::Triggered);
         self.add_mob(m)
+    }
+
+    /// The knot on the fence at `pos` that a plugin ties `mob` to.
+    pub(super) fn knot_for(&mut self, mob: i32, pos: P) -> Result<i32, String> {
+        if !decor::knot::is_fence(self.bs(pos)) {
+            return Err(format!("there is no fence at {} {} {}", pos[0], pos[1], pos[2]));
+        }
+        if !self.can_leash_at(mob, 0, knot_center(pos)) {
+            return Err("too far away for a lead".into());
+        }
+        Ok(self.knot_on(pos))
     }
 
     /// A sound where an entity is, in its own sound category (`Entity.playSound`). Bedrock's
@@ -161,6 +173,11 @@ impl Sim {
         if fit.is_empty() {
             return false;
         }
+        let fit: Vec<i32> = fit.into_iter().filter(|&id| self.plugin_lead(player, id, Some(LeadTo::Fence(pos)))).collect();
+        if fit.is_empty() {
+            // (A plugin keeps them in hand: the click does nothing else either.)
+            return true;
+        }
         let knot = self.knot_on(pos);
         for id in fit {
             self.leash_to(id, knot);
@@ -175,9 +192,10 @@ impl Sim {
     /// by and the ones it holds. False when it had none.
     pub(super) fn drop_all_leash_connections(&mut self, entity: i32, by: Option<i32>) -> bool {
         let Some(c) = self.leash_center(entity) else { return false };
-        let held = self.leashed_to(entity, c);
+        let mut may = |s: &mut Sim, id: i32| by.is_none_or(|p| s.plugin_lead(p, id, None));
+        let held: Vec<i32> = self.leashed_to(entity, c).into_iter().filter(|&id| may(self, id)).collect();
         let mut dropped = !held.is_empty();
-        if self.mobs.list.get(&entity).is_some_and(|m| m.leash.is_some_and(|l| l.holder().is_some())) {
+        if self.mobs.list.get(&entity).is_some_and(|m| m.leash.is_some_and(|l| l.holder().is_some())) && may(self, entity) {
             self.leash_drop(entity, true);
             dropped = true;
         }
@@ -272,7 +290,7 @@ impl Sim {
             let c = box_center(&m.bb());
             let mut any = false;
             for id in self.leashed_to(player, c) {
-                if self.can_leash_to(id, target) {
+                if self.can_leash_to(id, target) && self.plugin_lead(player, id, Some(LeadTo::Entity(target))) {
                     self.leash_to(id, target);
                     any = true;
                 }
@@ -292,6 +310,9 @@ impl Sim {
         }
         let holder = self.mobs.list.get(&target)?.leash.and_then(|l| l.holder());
         if holder == Some(player) {
+            if !self.plugin_lead(player, target, None) {
+                return Some(Interact::Success);
+            }
             // Creative players get no lead back.
             self.leash_drop(target, !creative);
             self.entity_game_event_by(GameEvent::EntityInteract, target, Some(player));
@@ -300,6 +321,11 @@ impl Sim {
         }
         let held_by_player = holder.is_some_and(|h| self.players.contains_key(&h));
         if !item.is_empty() && name == "lead" && !held_by_player && self.can_leash_to(target, player) {
+            if !self.plugin_lead(player, target, Some(LeadTo::Entity(player))) {
+                // (Its game has taken the lead out of the hand already.)
+                self.resync(player);
+                return Some(Interact::Success);
+            }
             if holder.is_some() {
                 self.leash_drop(target, true);
             }
@@ -322,7 +348,7 @@ impl Sim {
         }
         let mut attached = false;
         for id in self.leashed_to(player, self.leash_center(player)?) {
-            if self.can_leash_to(id, knot) {
+            if self.can_leash_to(id, knot) && self.plugin_lead(player, id, Some(LeadTo::Entity(knot))) {
                 self.leash_to(id, knot);
                 attached = true;
             }
@@ -331,7 +357,7 @@ impl Sim {
         if !attached && !sneaking {
             let c = self.leash_center(knot)?;
             for id in self.leashed_to(knot, c) {
-                if self.can_leash_to(id, player) {
+                if self.can_leash_to(id, player) && self.plugin_lead(player, id, Some(LeadTo::Entity(player))) {
                     self.leash_to(id, player);
                     taken = true;
                 }

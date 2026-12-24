@@ -308,6 +308,7 @@ mod plugin_items;
 mod plugin_liquids;
 mod plugin_machines;
 mod plugin_mirages;
+mod plugin_creatures;
 mod plugin_marks;
 #[cfg(test)]
 mod plugin_mark_tests;
@@ -346,6 +347,8 @@ mod plugin_raids;
 mod plugin_raid_tests;
 #[cfg(test)]
 mod plugin_claim_tests;
+#[cfg(test)]
+mod plugin_creature_tests;
 mod plugin_reads;
 mod plugin_rights;
 #[cfg(test)]

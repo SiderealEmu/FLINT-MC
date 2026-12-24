@@ -1,0 +1,14 @@
+[package]
+name = "kennel"
+version = "0.1.0"
+edition = "2024"
+description = "Pets that are safe from everybody but their owner, come when they are called and can be given away"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }
