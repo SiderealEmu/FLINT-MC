@@ -364,6 +364,7 @@ impl Effect {
 /// What others see of a player's effects (vanilla `updateInvisibilityStatus` and
 /// `updateGlowingStatus`): invisibility, the glowing outline and swirling particles.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Look {
     pub invisible: bool,
     /// In spectator mode: Java's own body is invisible then.

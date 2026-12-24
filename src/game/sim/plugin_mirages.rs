@@ -97,6 +97,13 @@ impl Sim {
         p.mirages.get(&(p.snap.dim, pos)).copied()
     }
 
+    /// Whether the player is shown something else than there is anywhere in this box.
+    pub(super) fn mirage_near(&self, p: &Player, lo: [i32; 3], hi: [i32; 3]) -> bool {
+        let dim = p.snap.dim;
+        let end = (dim, [hi[0], i32::MAX, i32::MAX]);
+        !p.mirages.is_empty() && p.mirages.range((dim, [lo[0], i32::MIN, i32::MIN])..=end).any(|(&(_, at), _)| (0..3).all(|a| (lo[a]..=hi[a]).contains(&at[a])))
+    }
+
     /// A player digs. True when it is at a block that only they are shown: the plugins hear of it,
     /// and nothing else comes of it.
     pub(super) fn mirage_dug(&mut self, id: i32, pos: [i32; 3], action: Dig) -> bool {

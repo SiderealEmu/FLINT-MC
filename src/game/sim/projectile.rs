@@ -25,6 +25,7 @@ use crate::game::mob::view::Region;
 use crate::game::mob::way::Move;
 use crate::game::mob::{self, Damage, Mob, MobType, combat};
 use crate::game::player::PortalKind;
+use crate::plugin::{Behind, ShotOutcome};
 use crate::nbt::Tag;
 
 mod blocks;
@@ -545,6 +546,10 @@ impl Sim {
         self.mobs.list.settle();
         // Out of the list while it flies, so it never finds itself.
         let Some(mut m) = self.mobs.list.remove(&id) else { return };
+        if let Some(shooter) = pj::proj(&m).filter(|p| p.owner.is_some()).map(|p| p.owner_id) {
+            // (What it does is that one's doing.)
+            self.plugins.behind = Behind::who(shooter);
+        }
         m.old_pos = m.pos;
         m.old_yaw = m.yaw;
         m.age = m.age.wrapping_add(1);
@@ -620,6 +625,7 @@ impl Sim {
     pub(super) fn tell_flights(&mut self, flights: Flights) {
         if !flights.0.is_empty() {
             let ev = Arc::new(Event::MobUpdates(flights.0.into()));
+            self.players.overhear(&ev);
             for p in self.players.values().filter(|p| matches!(p.snap.edition, Edition::Bedrock)) {
                 let _ = p.tx.send(ev.clone());
             }
@@ -1163,8 +1169,22 @@ impl Sim {
             }
             // Every kind's `onHitBlock` starts with `Projectile.onHitBlock`, unless plugins say that
             // the block does nothing (`on-projectile-hit`).
-            if self.plugin_projectile_hit(m, owner.map(|o| o.id), Some(b.block), None) {
-                self.projectile_hit_block(m, owner, b);
+            match self.plugin_projectile_hit(m, owner.map(|o| o.id), Some(b.block), None) {
+                ShotOutcome::Hits => self.projectile_hit_block(m, owner, b),
+                // It does nothing either: an arrow only sticks there, a potion is only broken.
+                ShotOutcome::Spent => {
+                    match pj::class(m.ty) {
+                        Some(Class::Arrow) => self.arrow_hit_block(m, b),
+                        Some(Class::Bobber) => self.bobber_hit(m, hit),
+                        Some(Class::Eye) | None => {}
+                        _ => {
+                            self.thrown_item_breaks(m, b.pos);
+                            m.removed = true;
+                        }
+                    }
+                    return false;
+                }
+                ShotOutcome::Idle => {}
             }
         }
         // `Entity.deflection`: who turns shots back, each once in a row. Breezes, the only ones
@@ -1187,7 +1207,7 @@ impl Sim {
         }
         // Plugins hear of the hit, and may let it fly on.
         if let Hit::Entity(t, _) = hit
-            && !self.plugin_projectile_hit(m, owner.map(|o| o.id), None, Some(t.id))
+            && self.plugin_projectile_hit(m, owner.map(|o| o.id), None, Some(t.id)) != ShotOutcome::Hits
         {
             if let Some(p) = pj::proj_mut(m) {
                 p.passed.push(t.id);
@@ -2052,8 +2072,8 @@ impl Sim {
             p.no_deflect = (p.no_deflect - 1).max(0);
         }
         // `shouldBurn`: fireballs burn as they fly (`igniteForSeconds(1)`).
-        if pj::is_fireball(m.ty) && m.fire_ticks < 20 {
-            m.fire_ticks = 20;
+        if pj::is_fireball(m.ty) {
+            mob::motion::ignite_for_ticks(m, 20);
         }
         if let Some(h) = hit {
             if !m.removed {
@@ -3121,6 +3141,7 @@ impl Sim {
             }
         }
         if riptide != 0.0 {
+            let now = self.tick;
             let p = self.players.get_mut(&id).unwrap();
             p.inv.set(slot, thrown.clone());
             if riptide < 0.0 {
@@ -3130,6 +3151,9 @@ impl Sim {
             // runs the spin attack.
             let look = mob::motion::view_vector(s.pitch, s.yaw);
             p.pushed(look.map(|c| c * riptide as f64));
+            if p.guard.on {
+                p.guard.pushes.push((crate::game::guard::Push::Burst(riptide as f64), now));
+            }
             self.start_spin_attack(id, 20, 8.0, thrown);
             play(self, id, s.pos);
             return;

@@ -1334,8 +1334,10 @@ fn owners_look_after_plugins_from_inside_the_game() {
     assert_eq!(asked(&mut s, rx, id, "plugins check"), ["Nothing would change: the plugins that run are the ones in the folder, and they go together"]);
     let about = asked(&mut s, rx, id, "plugins bakery");
     assert_eq!(about[0], "bakery 0.1.0 by SiderealEmu, from bakery.wasm");
-    assert_eq!(about[2..], ["It runs", "Needs: economy (bank 0.1.0 is here)", "Commands: /bread"]);
-    assert_eq!(asked(&mut s, rx, id, "plugins bank")[2..], ["It runs", "Used by: bakery", "Commands: /bank"]);
+    let nothing = "It cannot type commands, ban players, make operators or change settings";
+    assert_eq!(about[2..], ["It runs", "Needs: economy (bank 0.1.0 is here)", "Commands: /bread", nothing]);
+    let web = "It may use the network, as far as flint.toml lets it";
+    assert_eq!(asked(&mut s, rx, id, "plugins bank")[2..], ["It runs", "Used by: bakery", "Commands: /bank", web]);
     s.tell_of_plugin_troubles(id);
     assert!(rx.try_recv().is_err(), "nothing to tell");
 
@@ -1364,6 +1366,74 @@ fn owners_look_after_plugins_from_inside_the_game() {
     assert!(runs(&s, "showcase"));
     asked(&mut s, rx, id, "plugins on bank");
     assert!(runs(&s, "bank") && runs(&s, "bakery") && !runs(&s, "showcase"));
+    let _ = std::fs::remove_dir_all(&settings.folder);
+}
+
+/// An owner sees what each plugin can do beyond the game itself, and forbids what it should not do.
+#[test]
+fn owners_say_what_plugins_may_do() {
+    let mut s = sim("plugin_powers");
+    let Some(settings) = pl::runtime_tests::settings_with("sim-powers", &["gems", "sheriff", "staff"]) else { return };
+    s.start_plugins(&settings);
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let rx = &mut rx;
+    // Not for everyone.
+    assert_eq!(asked(&mut s, rx, id, "plugins forbid sheriff settings"), ["Usage: /plugins"]);
+    let (uuid, name) = (s.players[&id].snap.uuid, s.players[&id].snap.name.clone());
+    s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level: 4, bypasses_limit: false });
+    let about = |s: &mut Sim, rx: &mut interact_tests::Rx, plugin: &str| {
+        let told = asked(s, rx, id, &format!("plugins {plugin}"));
+        told.into_iter().filter(|t| t.starts_with("It may ") || t.starts_with("It cannot ") || t.starts_with("You do not let it ")).collect::<Vec<_>>()
+    };
+    assert_eq!(about(&mut s, rx, "gems"), ["It cannot type commands, ban players, make operators or change settings"]);
+    assert_eq!(about(&mut s, rx, "sheriff"), ["It may kick and ban players and change the allow list; change server settings and game rules"]);
+    assert_eq!(about(&mut s, rx, "staff"), ["It may type any command, as the console or as a player; look into and change what players have who are away"]);
+
+    // What is forbidden does not happen, and the plugin hears why.
+    let guests = "sheriff guests false";
+    assert_eq!(asked(&mut s, rx, id, "plugins forbid sheriff settings"), ["sheriff may not change server settings and game rules"]);
+    assert_eq!(asked(&mut s, rx, id, guests), ["the owner of this server does not let sheriff change server settings and game rules"]);
+    assert_eq!(s.server_setting("use_allowlist").as_deref(), Some("false"));
+    let told = about(&mut s, rx, "sheriff");
+    assert_eq!(told, ["It may kick and ban players and change the allow list", "You do not let it change server settings and game rules"]);
+    // It is kept, and another plugin is not meant by it.
+    asked(&mut s, rx, id, "plugins reload");
+    assert_eq!(about(&mut s, rx, "sheriff"), told);
+    assert_eq!(asked(&mut s, rx, id, guests), ["the owner of this server does not let sheriff change server settings and game rules"]);
+    assert_eq!(asked(&mut s, rx, id, "plugins allow sheriff settings"), ["sheriff may change server settings and game rules"]);
+    asked(&mut s, rx, id, guests);
+    assert_eq!(s.server_setting("use_allowlist").as_deref(), Some("true"));
+
+    // To all of them, but for one: then `staff` switches nothing off for the player, and does later.
+    let runs = |s: &Sim, name: &str| s.plugins.list().iter().any(|(n, _, runs)| n == name && *runs);
+    assert_eq!(asked(&mut s, rx, id, "plugins forbid all everything")[0].split(';').next(), Some("No plugin may type any command, as the console or as a player"));
+    asked(&mut s, rx, id, "lineup off gems");
+    assert!(runs(&s, "gems"));
+    assert_eq!(asked(&mut s, rx, id, "plugins allow staff commands"), ["staff may type any command, as the console or as a player"]);
+    let kept = std::fs::read_to_string(settings.folder.join("forbidden.txt")).unwrap();
+    assert!(kept.contains("\nforbid all commands\n") && kept.contains("\nforbid all network\n") && kept.ends_with("\nallow staff commands\n"), "{kept}");
+    asked(&mut s, rx, id, "lineup off gems");
+    assert!(!runs(&s, "gems") && runs(&s, "staff"));
+
+    // Only people say so, no plugin.
+    s.plugins.replace(None);
+    let mut rt = pl::Runtime::load(&settings).unwrap();
+    s.with_plugins(|_, _| ());
+    rt.enable_all(&mut *s);
+    s.plugins.replace(Some(Box::new(rt)));
+    s.with_plugins(|_, h| h.run_command_as(id, "plugins allow all everything"));
+    s.plugin_tick();
+    assert_eq!(std::fs::read_to_string(settings.folder.join("forbidden.txt")).unwrap(), kept);
+
+    assert_eq!(asked(&mut s, rx, id, "plugins forbid nobody bans"), ["There is no plugin nobody"]);
+    let told = asked(&mut s, rx, id, "plugins forbid staff flying");
+    assert!(told[0].starts_with("What may be forbidden: commands (type any command") && told[0].ends_with("everything"), "{told:?}");
+    let words = s.plugins_words(id, &["forbid".into(), "".into()]);
+    assert!(words.len() == 4 && ["gems", "sheriff", "staff", "all"].iter().all(|w| words.iter().any(|x| x == w)), "{words:?}");
+    let words = s.plugins_words(id, &["allow".into(), "staff".into(), "".into()]);
+    assert!(words.len() == 10 && words[0] == "commands" && words[9] == "everything", "{words:?}");
+    asked(&mut s, rx, id, "plugins allow all everything");
+    assert_eq!(about(&mut s, rx, "staff").len(), 1);
     let _ = std::fs::remove_dir_all(&settings.folder);
 }
 

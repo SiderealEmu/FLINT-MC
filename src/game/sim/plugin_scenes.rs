@@ -205,10 +205,10 @@ impl Sim {
     /// Whether a player in a scene did this with their body: it does nothing. Their client is told
     /// what is there instead of what it thinks it did.
     pub(super) fn only_watches(&mut self, msg: &ToGame) -> bool {
-        if self.plugins.screens.scenes.is_empty() {
+        if self.plugins.screens.scenes.is_empty() && self.replays.watchers == 0 {
             return false;
         }
-        let watches = |s: &Sim, id: &i32| s.players.get(id).is_some_and(|p| p.in_scene);
+        let watches = |s: &Sim, id: &i32| s.players.get(id).is_some_and(|p| p.in_scene || p.watching.is_some());
         let near = |s: &Sim, id: &i32, [x, y, z]: [i32; 3]| s.players.get(id).is_some_and(|p| in_reach(p, x, y, z, 1.0));
         match msg {
             ToGame::Dig { id, x, y, z, seq, .. } if watches(self, id) => {

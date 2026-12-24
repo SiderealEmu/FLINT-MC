@@ -239,3 +239,15 @@ fn pets_come_along() {
     let back = s.load_with_passengers(&saved).unwrap();
     assert_eq!(s.mobs.list[&back].owner, Some(JAVA), "one whose land was not there");
 }
+
+/// `/source` is there for everybody, on both editions, and names the license and the address.
+#[test]
+fn everybody_can_ask_for_the_source_code() {
+    let (_threads, mut s, mut j, mut b) = both("source");
+    for p in [&mut j, &mut b] {
+        let told = say(&mut s, p, "source");
+        assert!(told.contains("GNU AGPL") && told.ends_with(env!("CARGO_PKG_REPOSITORY")), "{told}");
+    }
+    let tree = s.with_cross_save(None).unwrap();
+    assert!(tree.command("source").is_some());
+}

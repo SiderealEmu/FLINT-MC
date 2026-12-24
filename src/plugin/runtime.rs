@@ -2,6 +2,7 @@
 //! their events.
 
 use super::jobs::{self, Jobs, Line, News, Pool, Seen};
+use super::powers::{self, Power, Powers, Rules};
 use super::times::{For, Load, Ticks, Times};
 use super::{ground, *};
 use crate::game::plugin_packs::PluginPack;
@@ -16,6 +17,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, Weak};
 use std::sync::mpsc::{Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
+use wasmtime::component::types::ComponentItem;
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
 use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxView, WasiView};
@@ -31,7 +33,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.95.0";
+pub const API_VERSION: &str = "0.96.0";
 
 /// The plugin API itself.
 pub const API: &str = include_str!("../../plugin-sdk/wit/flint.wit");
@@ -68,6 +70,11 @@ pub struct State {
     id: String,
     /// The version of the plugin API it was built for (the 85 of 0.85), when that is an older one.
     older: Option<u32>,
+    /// What the owner forbids it, and what it has done of what they could forbid.
+    forbidden: Powers,
+    done: Powers,
+    /// What the log knows it wanted to do all the same.
+    refused: Powers,
     host: HostPtr,
     /// The command being handled.
     used: Option<Used>,
@@ -191,6 +198,9 @@ impl State {
             others: Duration::ZERO,
             id: id.to_string(),
             older: None,
+            forbidden: Powers::NONE,
+            done: Powers::NONE,
+            refused: Powers::NONE,
             host: HostPtr::default(),
             used: None,
             wasi,
@@ -290,6 +300,8 @@ struct Loaded {
     modified: Option<SystemTime>,
     /// The version of the plugin API it was built for, when that is an older one.
     older: Option<String>,
+    /// What it may ask for beyond the game itself. None: its file does not tell.
+    wants: Option<Powers>,
     /// Why it does not run: it is held back, did not start, or stopped.
     why: Option<String>,
     /// The owner switched it off.
@@ -507,6 +519,11 @@ pub struct Standing {
     pub why: Option<String>,
     /// The names of its commands.
     pub commands: Vec<String>,
+    /// What it may ask for beyond the game itself (None: its file does not tell), what of that
+    /// it has done, and what the owner forbids it.
+    pub wants: Option<Powers>,
+    pub done: Powers,
+    pub forbidden: Powers,
 }
 
 fn engine() -> wasmtime::Result<Engine> {
@@ -579,6 +596,20 @@ fn api_versions(c: &Component, engine: &Engine) -> Vec<String> {
     v.sort();
     v.dedup();
     v
+}
+
+/// What a component may ask for beyond the game itself, by the calls it names. None: that does
+/// not tell.
+fn wanted_powers(c: &Component, engine: &Engine) -> Option<Powers> {
+    let mut calls = Vec::new();
+    for (name, item) in c.component_type().imports(engine) {
+        if let ComponentItem::ComponentInstance(i) = item.ty
+            && name.starts_with("flint:plugin/server@")
+        {
+            calls.extend(i.exports(engine).map(|(call, _)| call.to_string()));
+        }
+    }
+    Powers::of_calls(&calls)
 }
 
 /// The plugin files in the folder, in the order of their names.
@@ -664,9 +695,12 @@ impl Ready {
         // One after the other: worker threads would keep the memory they freed.
         for f in &files {
             let file = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            match compiled::component(&engine, f, &s.code_folder).and_then(|c| identify(&engine, &linker, &c, s)) {
+            let code_of = compiled::component(&engine, f, &s.code_folder);
+            let wants = code_of.as_ref().ok().map(|c| wanted_powers(c, &engine));
+            match code_of.and_then(|c| identify(&engine, &linker, &c, s)) {
                 Ok((pre, info, older)) => {
-                    found.push(fit::Found { file, modified: f.metadata().and_then(|m| m.modified()).ok(), older, info });
+                    let wants = wants.flatten();
+                    found.push(fit::Found { file, modified: f.metadata().and_then(|m| m.modified()).ok(), older, info, wants });
                     code.push(pre);
                 }
                 Err(why) => broken.push((file, why)),
@@ -677,12 +711,12 @@ impl Ready {
     }
 
     /// Who the plugin in this file is, once it is known that it runs here. Its code is kept for
-    /// when it is put to use.
-    pub fn look_at(s: &Settings, file: &std::path::Path) -> Result<PluginInfo, String> {
+    /// when it is put to use. And what it may ask for beyond the game itself, if its file tells.
+    pub fn look_at(s: &Settings, file: &std::path::Path) -> Result<(PluginInfo, Option<Powers>), String> {
         let engine = engine().map_err(|e| format!("cannot start the WebAssembly engine: {e}"))?;
         let linker = linker(&engine).map_err(|e| e.to_string())?;
         let code = compiled::component(&engine, file, &s.code_folder)?;
-        identify(&engine, &linker, &code, s).map(|(_, info, _)| info)
+        identify(&engine, &linker, &code, s).map(|(_, info, _)| (info, wanted_powers(&code, &engine)))
     }
 
     /// What becomes of each plugin file, a line for each, and whether every one that is to run does.
@@ -700,6 +734,7 @@ impl Ready {
                 }
             };
             out.push(format!("{}: {} {} (plugin API {}) {what}", f.file, f.info.id, f.info.version, f.older.as_deref().unwrap_or(API_VERSION)));
+            out.extend(powers::news(None, f.wants).map(|n| format!("  {n}")));
         }
         out.extend(self.broken.iter().map(|(file, why)| format!("{file}: cannot be loaded: {why}")));
         (out, good)
@@ -719,13 +754,14 @@ impl Ready {
         let runs = |id: &str| now.iter().find(|n| n.runs && n.info.id == id);
         let starts: BTreeSet<&str> = self.plan.start.iter().map(|&i| self.found[i].info.id.as_str()).collect();
         for &i in &self.plan.start {
-            let new = &self.found[i].info;
+            let (new, wants) = (&self.found[i].info, self.found[i].wants);
             match runs(&new.id) {
                 Some(n) if n.info.version == new.version && n.modified == self.found[i].modified => {}
                 Some(n) if n.info.version == new.version => out.push(format!("§a{} {} starts anew: its file has changed", new.id, new.version)),
                 Some(n) => out.push(format!("§a{} goes from {} to {}", new.id, n.info.version, new.version)),
                 None => out.push(format!("§a{} {} starts", new.id, new.version)),
             }
+            out.extend(powers::news(runs(&new.id).map(|n| n.wants), wants).map(|n| format!("§e  {n}")));
         }
         let held = |id: &str| self.plan.held.iter().find(|(i, h)| self.found[**i].info.id == id && !matches!(h, fit::Held::Copy(_)));
         for n in now.iter().filter(|n| n.runs && !starts.contains(n.info.id.as_str()) && held(&n.info.id).is_none()) {
@@ -767,12 +803,13 @@ impl Runtime {
         let fit::Plan { start, asked, held, notes } = plan;
         let mut plugins: Vec<Loaded> = Vec::new();
         let mut unused = broken.clone();
+        let rules = Rules::read(&s.folder);
         let pool = Pool::new(s.job_threads);
         // Where each of the found plugins ended up.
         let mut place: BTreeMap<usize, usize> = BTreeMap::new();
         let back = held.iter().filter(|(_, h)| !matches!(h, fit::Held::Copy(_))).map(|(&i, _)| i);
         for i in asked.iter().copied().chain(back) {
-            let fit::Found { file, info, modified, older } = &found[i];
+            let fit::Found { file, info, modified, older, wants } = &found[i];
             match instantiate(engine, &code[i], info, file, s, &pool) {
                 Ok(mut p) => {
                     match held.get(&i) {
@@ -780,7 +817,8 @@ impl Runtime {
                         Some(fit::Held::Unfit(why)) => p.why = Some(why.clone()),
                         Some(fit::Held::Copy(_)) | None => {}
                     }
-                    (p.modified, p.older) = (*modified, older.clone());
+                    (p.modified, p.older, p.wants) = (*modified, older.clone(), *wants);
+                    p.store.data_mut().forbidden = rules.forbidden(&info.id);
                     p.store.data_mut().older = older.as_ref().and_then(|v| v.split('.').nth(1)?.parse().ok());
                     place.insert(i, plugins.len());
                     plugins.push(p);
@@ -1199,8 +1237,21 @@ impl Runtime {
             off: p.off,
             why: p.why.clone(),
             commands: p.store.data().commands.iter().map(|c| c.name.clone()).collect(),
+            wants: p.wants,
+            done: p.store.data().done,
+            forbidden: p.store.data().forbidden,
         };
         self.plugins.iter().map(|p| standing(&p)).collect()
+    }
+
+    /// The owner forbids or allows something: that counts from now on.
+    pub fn set_rules(&self, rules: &Rules) {
+        for mut p in self.plugins.iter_mut() {
+            let forbidden = rules.forbidden(&p.info.id);
+            let s = p.store.data_mut();
+            s.refused = s.refused.without(Power::ALL.into_iter().filter(|x| !forbidden.has(*x)).collect());
+            s.forbidden = forbidden;
+        }
     }
 
     /// Files in the plugins folder that are not used, and why.
@@ -1773,7 +1824,14 @@ impl Runtime {
         self.each(
             host,
             Ev::Login,
-            |b, s| b.flint_plugin_events().call_on_login(s, name, uuid, edition, address),
+            |b, s| {
+                let address = address.filter(|_| !s.data().forbidden.has(Power::Addresses));
+                let said = b.flint_plugin_events().call_on_login(&mut *s, name, uuid, edition, address);
+                if address.is_some() && !matches!(said, Ok(LoginOutcome::Unhandled)) {
+                    s.data_mut().done.add(Power::Addresses);
+                }
+                said
+            },
             |o| match o {
                 LoginOutcome::Unhandled => Answer::Unhandled,
                 LoginOutcome::Allow => Answer::Go,
@@ -1847,12 +1905,21 @@ impl Runtime {
         self.ask(host, Ev::BookSign, |b, s| b.flint_plugin_events().call_on_book_sign(s, player, title, pages))
     }
 
-    pub fn on_projectile_hit(&mut self, host: &mut (dyn Host + 'static), projectile: &Entity, shooter: Option<i32>, hit: &ProjectileHit) -> bool {
-        self.ask(host, Ev::ProjectileHit, |b, s| {
+    pub fn on_projectile_hit(&mut self, host: &mut (dyn Host + 'static), projectile: &Entity, shooter: Option<i32>, hit: &ProjectileHit) -> ShotOutcome {
+        let mut spent = false;
+        let goes = self.ask(host, Ev::ProjectileHit, |b, s| {
             let said = b.flint_plugin_events().call_on_projectile_hit(&mut *s, projectile, shooter, hit)?;
-            // (There was nothing to cancel before API 0.86.)
-            Ok(if said == Outcome::Cancel && s.data().older.is_some_and(|v| v < 86) { Outcome::Allow } else { said })
-        })
+            // (There was nothing to cancel before API 0.86, and before 0.96 a potion broke all the
+            // same.)
+            let older = s.data().older.unwrap_or(u32::MAX);
+            spent |= said == Outcome::Cancel && older >= 96;
+            Ok(if said == Outcome::Cancel && older < 86 { Outcome::Allow } else { said })
+        });
+        match (goes, spent) {
+            (true, _) => ShotOutcome::Hits,
+            (false, false) => ShotOutcome::Idle,
+            (false, true) => ShotOutcome::Spent,
+        }
     }
 
     pub fn on_portal(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, to: Dimension) -> bool {
@@ -1961,7 +2028,20 @@ impl Runtime {
     }
 
     pub fn on_block_change(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, old: &str, new: &str, cause: BlockCause) -> bool {
-        self.ask(host, Ev::BlockChange, |b, s| b.flint_plugin_events().call_on_block_change(s, pos, old, new, cause))
+        self.ask(host, Ev::BlockChange, |b, s| {
+            // (Before API 0.96 a player's deed was one of the `other` causes, which nobody can cancel.)
+            let only_told = cause == BlockCause::Deed && s.data().older.is_some_and(|v| v < 96);
+            let says = b.flint_plugin_events().call_on_block_change(s, pos, old, new, cause)?;
+            Ok(if only_told && says == Outcome::Cancel { Outcome::Allow } else { says })
+        })
+    }
+
+    pub fn on_portal_open(&mut self, host: &mut (dyn Host + 'static), way: PortalWay, blocks: &[BlockPos]) -> bool {
+        self.ask(host, Ev::PortalOpen, |b, s| b.flint_plugin_events().call_on_portal_open(s, way, blocks))
+    }
+
+    pub fn on_push(&mut self, host: &mut (dyn Host + 'static), entity: &Entity, push: Vec3, blast: Location) -> bool {
+        self.ask(host, Ev::Push, |b, s| b.flint_plugin_events().call_on_push(s, entity, push, blast))
     }
 
     pub fn on_sleep(&mut self, host: &mut (dyn Host + 'static), player: &Player, bed: BlockPos) -> bool {
@@ -2481,7 +2561,46 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
     let maker = Arc::new(maker);
     state.pool = Some((pool.clone(), maker.clone()));
     let (store, bindings) = maker.make(state, deadline(s))?;
-    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, land: None, times: Times::default() })
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, land: None, times: Times::default() })
+}
+
+/// What a plugin prints by itself goes where the log goes, and like the log it waits for no
+/// terminal that takes nothing.
+#[derive(Clone, Copy)]
+struct Prints;
+
+impl wasmtime_wasi::cli::IsTerminal for Prints {
+    fn is_terminal(&self) -> bool {
+        std::io::IsTerminal::is_terminal(&std::io::stderr())
+    }
+}
+
+impl wasmtime_wasi::cli::StdoutStream for Prints {
+    fn async_stream(&self) -> Box<dyn tokio::io::AsyncWrite + Send + Sync> {
+        Box::new(tokio::io::sink())
+    }
+    // (All a plugin of this kind ever asks for.)
+    fn p2_stream(&self) -> Box<dyn wasmtime_wasi::p2::OutputStream> {
+        Box::new(*self)
+    }
+}
+
+impl wasmtime_wasi::p2::OutputStream for Prints {
+    fn write(&mut self, bytes: bytes::Bytes) -> wasmtime_wasi::p2::StreamResult<()> {
+        crate::logger::show(String::from_utf8_lossy(&bytes).into_owned());
+        Ok(())
+    }
+    fn flush(&mut self) -> wasmtime_wasi::p2::StreamResult<()> {
+        Ok(())
+    }
+    fn check_write(&mut self) -> wasmtime_wasi::p2::StreamResult<usize> {
+        Ok(64 << 10)
+    }
+}
+
+#[wasmtime_wasi::async_trait]
+impl wasmtime_wasi::p2::Pollable for Prints {
+    async fn ready(&mut self) {}
 }
 
 impl Maker {
@@ -2490,7 +2609,7 @@ impl Maker {
         let data = self.folder.join(&self.info.id);
         std::fs::create_dir_all(&data).map_err(|e| format!("cannot make its folder {}: {e}", data.display()))?;
         let mut wasi = WasiCtx::builder();
-        wasi.inherit_stdout().inherit_stderr().allow_blocking_current_thread(true);
+        wasi.stdout(Prints).stderr(Prints).allow_blocking_current_thread(true);
         wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;
         let mut state = State::new(&self.info.id, wasi.build(), self.max_memory);
         // Outside the plugin's own folder: the plugin can put any bytes into that one.
@@ -2559,6 +2678,19 @@ impl State {
             (_, true) => Err("the plugin cannot do that while it makes land".into()),
             _ => Ok(()),
         }
+    }
+
+    /// Whether the plugin may do this: an error when the owner forbids it.
+    fn may(&mut self, power: Power) -> Result<(), String> {
+        if !self.forbidden.has(power) {
+            self.done.add(power);
+            return Ok(());
+        }
+        let (id, name) = (&self.id, power.name());
+        if self.refused.add(power) {
+            log::warn!("plugin {id} wants to {}, which it may not (/plugins allow {id} {name})", power.said());
+        }
+        Err(format!("the owner of this server does not let {id} {}", power.said()))
     }
 
     /// What a job may read, when this is one.
@@ -2687,12 +2819,13 @@ impl server::Host for State {
     }
 
     fn add_ban(&mut self, who: String, reason: Option<String>, seconds: Option<u64>, source: Option<String>) -> Result<Ban, String> {
+        self.may(Power::Bans)?;
         let source = source.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| self.id.clone());
         self.host().add_ban(&who, reason, seconds, source)
     }
 
     fn lift_ban(&mut self, who: String) -> bool {
-        self.host().lift_ban(&who)
+        self.may(Power::Bans).is_ok() && self.host().lift_ban(&who)
     }
 
     fn allow_list(&mut self) -> Vec<KnownPlayer> {
@@ -2700,6 +2833,7 @@ impl server::Host for State {
     }
 
     fn set_allowed(&mut self, who: String, allowed: bool) -> Result<bool, String> {
+        self.may(Power::Bans)?;
         self.host().set_allowed(&who, allowed)
     }
 
@@ -2708,10 +2842,12 @@ impl server::Host for State {
     }
 
     fn set_operator(&mut self, who: String, level: u8) -> Result<(), String> {
+        self.may(Power::Operators)?;
         self.host().set_operator(&who, level)
     }
 
     fn player_address(&mut self, player: i32) -> Option<String> {
+        self.may(Power::Addresses).ok()?;
         self.host().player_address(player)
     }
 
@@ -2720,6 +2856,7 @@ impl server::Host for State {
     }
 
     fn set_server_setting(&mut self, name: String, value: String) -> Result<(), String> {
+        self.may(Power::Settings)?;
         let plugin = self.id.clone();
         self.host().set_server_setting(&plugin, &name, &value)
     }
@@ -2729,18 +2866,22 @@ impl server::Host for State {
     }
 
     fn away_items(&mut self, uuid: String, items: PlayerItems) -> Result<Vec<Option<ItemStack>>, String> {
+        self.may(Power::Away)?;
         self.host().away_items(&uuid, items)
     }
 
     fn set_away_slot(&mut self, uuid: String, items: PlayerItems, slot: u8, item: Option<ItemStack>) -> Result<(), String> {
+        self.may(Power::Away)?;
         self.host().set_away_slot(&uuid, items, slot, item.as_ref())
     }
 
     fn open_away_items(&mut self, viewer: i32, uuid: String, items: PlayerItems, can_change: bool) -> Result<(), String> {
+        self.may(Power::Away)?;
         self.host().open_away_items(viewer, &uuid, items, can_change)
     }
 
     fn move_away_player(&mut self, uuid: String, to: Location) -> Result<(), String> {
+        self.may(Power::Away)?;
         self.host().move_away_player(&uuid, to)
     }
 
@@ -2779,11 +2920,13 @@ impl server::Host for State {
 
     fn transfer(&mut self, player: i32, host: String, port: u16) -> bool {
         let host = host.trim();
-        !host.is_empty() && host.len() <= 255 && self.host().transfer(player, host, port)
+        !host.is_empty() && host.len() <= 255 && self.may(Power::Transfers).is_ok() && self.host().transfer(player, host, port)
     }
 
     fn kick(&mut self, player: i32, reason: String) {
-        self.host().kick(player, &reason)
+        if self.may(Power::Bans).is_ok() {
+            self.host().kick(player, &reason)
+        }
     }
 
     fn get_server_info(&mut self) -> ServerInfo {
@@ -2801,6 +2944,7 @@ impl server::Host for State {
     }
 
     fn create_world(&mut self, world: NewWorld) -> Result<Dimension, String> {
+        self.may(Power::Worlds)?;
         let id = self.id.clone();
         self.host().create_world(&id, &world)
     }
@@ -3947,7 +4091,19 @@ impl server::Host for State {
     }
 
     fn clicked(&mut self) -> Option<BlockClick> {
+        // (Before API 0.96 it told of clicks on blocks alone.)
+        if self.older.is_some_and(|v| v < 96) && self.host().aimed() {
+            return None;
+        }
         self.host().clicked()
+    }
+
+    fn get_origin(&mut self) -> Origin {
+        self.host().origin()
+    }
+
+    fn other_half(&mut self, pos: BlockPos, block: String) -> Option<BlockPos> {
+        self.host().other_half(pos, &block)
     }
 
     fn get_block_info(&mut self, block: String) -> Option<BlockInfo> {
@@ -4026,6 +4182,7 @@ impl server::Host for State {
     }
 
     fn set_game_rule(&mut self, name: String, value: String) -> Result<(), String> {
+        self.may(Power::Settings)?;
         self.host().set_game_rule(&name, &value)
     }
 
@@ -4089,7 +4246,7 @@ impl server::Host for State {
             if !valid_name(n) {
                 return Err(format!("\"{n}\" is not a valid command name (lowercase letters, digits, - and _)"));
             }
-            if n == "plugins" || n == "perm" || n == "crosssave" {
+            if n == "plugins" || n == "perm" || n == "crosssave" || n == "replay" || n == "watch" {
                 return Err(format!("/{n} belongs to the server"));
             }
         }
@@ -4127,11 +4284,16 @@ impl server::Host for State {
     }
 
     fn run_command(&mut self, line: String) -> Vec<String> {
-        self.build(|h| h.run_command(&line))
+        match self.may(Power::Commands) {
+            Ok(()) => self.build(|h| h.run_command(&line)),
+            Err(why) => vec![why],
+        }
     }
 
     fn run_command_as(&mut self, player: i32, line: String) {
-        self.build(|h| h.run_command_as(player, &line))
+        if self.may(Power::Commands).is_ok() {
+            self.build(|h| h.run_command_as(player, &line))
+        }
     }
 
     fn show_form(&mut self, player: i32, form: Form) -> Result<u32, String> {
@@ -4389,6 +4551,7 @@ impl server::Host for State {
 
     fn http_send(&mut self, req: HttpRequest) -> Result<u32, String> {
         self.not_in_a_job()?;
+        self.may(Power::Network)?;
         if self.net_in_flight >= net::IN_FLIGHT_MAX {
             return Err(format!("{} requests are already under way: wait for an answer", net::IN_FLIGHT_MAX));
         }
@@ -4407,6 +4570,7 @@ impl server::Host for State {
 
     fn socket_open(&mut self, url: String, headers: Vec<(String, String)>) -> Result<u32, String> {
         self.not_in_a_job()?;
+        self.may(Power::Network)?;
         self.sockets.open(&self.net_policy, &self.id, &url, headers)
     }
 
@@ -4424,11 +4588,13 @@ impl server::Host for State {
 
     fn tcp_connect(&mut self, host: String, port: u16, tls: bool) -> Result<u32, String> {
         self.not_in_a_job()?;
+        self.may(Power::Network)?;
         self.lines.connect(&self.net_policy, &self.id, &host, port, tls)
     }
 
     fn tcp_listen(&mut self, port: u16) -> Result<(), String> {
         self.not_in_a_job()?;
+        self.may(Power::Network)?;
         self.lines.listen(&self.net_policy, &self.id, port)
     }
 

@@ -1550,6 +1550,10 @@ struct Play {
     /// For how many more of the client's ticks the game is told when one is over
     /// (`ToGame::Stepped`): for a while after each `Event::Stamp`.
     stamped: u8,
+    /// Its ticks as the anti-cheat counts them, and whether the game thinks that it lacks the
+    /// land around it.
+    clock: crate::game::guard::ClientClock,
+    blind: bool,
     /// Kicked: the disconnect packet is queued; close once it is written.
     kicked: bool,
     /// The view distance the game was told, and the client's "Allow Server Listings".
@@ -1664,6 +1668,8 @@ impl Play {
             answers_the_last: false,
             moved_this_tick: false,
             stamped: 0,
+            clock: Default::default(),
+            blind: false,
             kicked: false,
             chat_mode: 0,
             language: String::new(),
@@ -2559,6 +2565,9 @@ impl Play {
             }
             let n = batch.len() as i32;
             self.c.send(cb::CHUNK_BATCH_FINISHED, |b| b.var(n));
+            if batch.iter().any(|(p, ..)| (p.x - self.center.x).abs() <= 1 && (p.z - self.center.z).abs() <= 1) {
+                self.near_sent();
+            }
         }
         for (p, ..) in &ready {
             self.show_mirages(*p, &self.mirages.of_chunk(*p, &self.world));
@@ -2625,11 +2634,17 @@ impl Play {
                     return Ok(());
                 }
                 self.pos = Pos { x, y, z, yaw, pitch, on_ground: flags & 1 != 0 };
-                self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed, turns: id == sb::MOVE_PLAYER_POS_ROT });
+                self.moves_to(id == sb::MOVE_PLAYER_POS_ROT);
                 self.update_chunks(false);
             }
             sb::CLIENT_TICK_END => {
                 self.moved_this_tick = false;
+                // (Before 1.21.2 there was no word for it: here is one after each move.)
+                let tick = if self.c.protocol() < super::older::V1_21_2 { None } else { self.clock.tick() };
+                if tick.is_some() {
+                    self.tell_blind();
+                    self.tell_clock(tick);
+                }
                 if self.stamped > 0 {
                     self.stamped -= 1;
                     self.game.send(ToGame::Stepped { id: me });
@@ -2647,7 +2662,7 @@ impl Play {
                     self.only_turns(yaw, pitch);
                 } else {
                     (self.pos.yaw, self.pos.pitch, self.pos.on_ground) = (yaw, pitch, on_ground);
-                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed, turns: true });
+                    self.moves_to(true);
                 }
             }
             sb::MOVE_PLAYER_STATUS_ONLY if self.awaiting_tp == 0 => {
@@ -2655,7 +2670,7 @@ impl Play {
                 // (Said again it still counts: the server may have thought the player falls.)
                 if !self.dead {
                     self.pos.on_ground = on_ground;
-                    self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed, turns: false });
+                    self.moves_to(false);
                 }
             }
             sb::KEEP_ALIVE => {
@@ -2864,6 +2879,7 @@ impl Play {
                 let (x, y, z) = unpack_block_pos(r.i64_be()?);
                 let face = r.u8()? % 6;
                 let seq = r.var()?;
+                self.acts_now();
                 let dig = |a| ToGame::Dig { id: me, action: a, x, y, z, face, seq };
                 match action {
                     0 => {
@@ -2907,6 +2923,7 @@ impl Play {
                     self.game.send(ToGame::ClickTooSoon { id: me, x, y, z, face: face as u8, seq });
                     return Ok(());
                 }
+                self.acts_now();
                 self.game.send(ToGame::UseItemOn { id: me, hand: hand as u8, x, y, z, face: face as u8, cursor, sneaking: self.sneaking, seq });
             }
             sb::USE_ITEM => {
@@ -2941,6 +2958,7 @@ impl Play {
             }
             sb::ATTACK => {
                 let target = r.var()?;
+                self.acts_now();
                 self.game.send(ToGame::Attack { id: me, target });
             }
             sb::INTERACT => {
@@ -3009,8 +3027,14 @@ impl Play {
                 self.game.send(ToGame::CartCommand { id: me, entity, command, track_output });
             }
             sb::PONG => {
-                let stamp = r.i32_be()? as u32;
-                self.game.send(ToGame::Stamp { id: me, stamp });
+                // (The anti-cheat's questions are the ones below zero.)
+                let stamp = r.i32_be()?;
+                if stamp < 0 {
+                    self.acts_now();
+                    self.game.send(ToGame::Fenced { id: me, stamp: !stamp as u32 });
+                } else {
+                    self.game.send(ToGame::Stamp { id: me, stamp: stamp as u32 });
+                }
             }
             sb::PLAYER_INPUT => {
                 // Input: forward 1, backward 2, left 4, right 8, jump 16, shift 32, sprint 64.
@@ -3073,7 +3097,7 @@ impl Play {
                         }
                         let [yaw, pitch] = turned(yaw, pitch);
                         self.pos = Pos { x: at[0].clamp(-3.0e7, 3.0e7), y: at[1].clamp(-2.0e7, 2.0e7), z: at[2].clamp(-3.0e7, 3.0e7), yaw, pitch, on_ground: false };
-                        self.game.send(ToGame::Move { id: me, pos: self.pos, placed: self.placed, turns: false });
+                        self.moves_to(false);
                     }
                 }
             }
@@ -3241,19 +3265,13 @@ impl Play {
                 }
             }
             Event::BlocksChanged(s) => {
-                let [sx, sy, sz] = s.section;
-                if self.loaded.contains(&ChunkPos { x: sx, z: sz }) {
-                    self.c.send(cb::SECTION_BLOCKS_UPDATE, |b| {
-                        b.i64_be((sx as i64 & 0x3f_ffff) << 42 | (sz as i64 & 0x3f_ffff) << 20 | (sy as i64 & 0xf_ffff));
-                        b.var(s.blocks.len() as i32);
-                        for &(at, state, _) in &s.blocks {
-                            let state = self.mirages.shown(s.pos(at), state);
-                            b.uvar64((shown(state) as u64) << 12 | at as u64);
-                        }
-                    });
+                if self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
+                    super::sections::send(s, &self.mirages, &mut self.c.wr);
                 }
-                for &(at, ..) in &s.blocks {
-                    self.slow_dig_block_changed(s.pos(at));
+                if self.in_slow_dig() {
+                    for &(at, ..) in &s.blocks {
+                        self.slow_dig_block_changed(s.pos(at));
+                    }
                 }
             }
             Event::Shade(s) => {
@@ -3956,6 +3974,7 @@ impl Play {
                 self.stamped = 100;
                 self.c.send(cb::PING, |b| b.i32_be(*n as i32));
             }
+            Event::Fence(n) => self.c.send(cb::PING, |b| b.i32_be(!(*n as i32))),
             Event::Turned { pos, by, rel } => {
                 (self.pos.yaw, self.pos.pitch) = (pos.yaw, pos.pitch);
                 self.c.send(cb::PLAYER_ROTATION, |b| {

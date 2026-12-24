@@ -135,6 +135,7 @@ fn table() -> &'static [Ib] {
                 "MossyCarpetBlock" => Ib::MossCarpet,
                 "DriedGhastBlock" => Ib::DriedGhast,
                 "MovingPistonBlock" => Ib::MovingPiston,
+                "PistonHeadBlock" => Ib::None,
                 c if c.ends_with("SkullBlock") || c.ends_with("HeadBlock") => Ib::Skull,
                 "BannerBlock" | "WallBannerBlock" => Ib::Banner,
                 "CampfireBlock" => Ib::Campfire,
@@ -534,6 +535,7 @@ impl Sim {
             };
             let data = Arc::new(self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default());
             let ev = Arc::new(Event::BlockEntityData { x: pos[0], y: pos[1], z: pos[2], state, ty, data });
+            self.players.overhear(&ev);
             for p in self.players.values().filter(|p| p.snap.edition == Edition::Java) {
                 let _ = p.tx.send(ev.clone());
             }

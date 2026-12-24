@@ -911,6 +911,9 @@ fn plugins_rule_on_entities_blocks_and_items() {
     let why = rt.on_login(&mut g, "Griefer99", "u-1", Edition::Bedrock, Some("10.0.0.9"));
     assert_eq!(why.as_deref(), Some("The warden does not let griefers in"));
     assert_eq!(rt.on_login(&mut g, "Alex", "u-2", Edition::Java, None), None);
+    // (Who hears of logins has seen the addresses, and the owner reads that.)
+    let seen: Vec<(String, bool)> = rt.standings().into_iter().map(|p| (p.info.id, p.done.has(powers::Power::Addresses))).collect();
+    assert!(seen.contains(&("warden".into(), true)), "{seen:?}");
 
     // Any command a player types, vanilla ones too.
     assert!(!rt.on_player_command(&mut g, &steve, "me likes spam"));

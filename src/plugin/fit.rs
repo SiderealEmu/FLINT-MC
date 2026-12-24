@@ -21,6 +21,8 @@ pub struct Found {
     /// The version of the plugin API it was built for, when that is an older one.
     pub older: Option<String>,
     pub info: PluginInfo,
+    /// What it may ask for beyond the game itself. None: its file does not tell.
+    pub wants: Option<super::powers::Powers>,
 }
 
 /// Why a plugin that could be loaded does not run.
@@ -282,7 +284,7 @@ mod tests {
             updates: String::new(),
         };
         more(&mut info);
-        Found { file: file.into(), modified: None, older: None, info }
+        Found { file: file.into(), modified: None, older: None, info, wants: None }
     }
 
     fn need(id: &str, versions: &str) -> PluginNeed {

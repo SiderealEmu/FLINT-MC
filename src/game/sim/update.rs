@@ -169,6 +169,8 @@ pub struct Engine {
     /// Positions whose blocks changed and are not sent yet (vanilla sends each changed block
     /// once, with its state at that moment, after the tick's block work).
     pub pending: Vec<P>,
+    /// What changed lately, for the anti-cheat.
+    pub recent: crate::game::guard::Recent,
     pub pending_set: rustc_hash::FxHashSet<P>,
     /// Of those, the ones that held water before the change (`WAS_*` bits, looked up only):
     /// Bedrock clients keep water in a second block layer that has to be sent as well.
@@ -443,6 +445,9 @@ impl Sim {
         }
         let list = std::mem::take(&mut self.eng.pending);
         self.eng.pending_set.clear();
+        if self.s.guard.any() {
+            self.eng.recent.note(self.tick, list.iter().copied());
+        }
         let water = std::mem::take(&mut self.eng.pending_water);
         // By chunk section, in the order they changed (`ChunkHolder.broadcastChanges`).
         let mut sections: Vec<SectionChange> = Vec::new();
@@ -455,7 +460,7 @@ impl Sim {
             let i = match sections.last() {
                 Some(s) if s.section == section => sections.len() - 1,
                 _ => *index.entry(section).or_insert_with(|| {
-                    sections.push(SectionChange { section, blocks: Vec::new() });
+                    sections.push(SectionChange::new(section, Vec::new()));
                     sections.len() - 1
                 }),
             };
@@ -743,7 +748,7 @@ impl Sim {
         self.post_process_chunks();
         self.eng.pistons.handling_tick = true;
         for k in [ticks::Kind::Block, ticks::Kind::Fluid] {
-            self.plugins.cause = Some(if matches!(k, ticks::Kind::Block) { crate::plugin::BlockCause::BlockTick } else { crate::plugin::BlockCause::Fluid });
+            self.changes_by(Some(if matches!(k, ticks::Kind::Block) { crate::plugin::BlockCause::BlockTick } else { crate::plugin::BlockCause::Fluid }));
             let due = {
                 let me = &*self;
                 // Never ask the world (chunk locks) while holding the ticks lock: see due_chunks.
@@ -755,12 +760,12 @@ impl Sim {
             self.world.ticks.lock().end_tick();
         }
         self.eng.pistons.handling_tick = false;
-        self.plugins.cause = Some(crate::plugin::BlockCause::RandomTick);
+        self.changes_by(Some(crate::plugin::BlockCause::RandomTick));
         self.random_ticks();
         self.send_block_changes();
-        self.plugins.cause = Some(crate::plugin::BlockCause::Piston);
+        self.changes_by(Some(crate::plugin::BlockCause::Piston));
         self.run_block_events();
-        self.plugins.cause = None;
+        self.changes_by(None);
     }
 
     /// `ServerLevel.runBlockEvents`. What is to happen where blocks don't tick waits till they do.
@@ -772,6 +777,7 @@ impl Sim {
                 continue;
             }
             let state = self.bs(p);
+            self.turn_of_block(p);
             if kind::block(state) == block && self.trigger_event(state, p, a, b) {
                 self.broadcast_near(pos_f(p), 64.0, Event::BlockAction { x: p[0], y: p[1], z: p[2], action: a as u8, param: b as u8, block });
             }

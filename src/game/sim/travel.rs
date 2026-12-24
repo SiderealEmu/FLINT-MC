@@ -441,7 +441,7 @@ impl Sim {
     /// The exit of the portal block `at` for a mob or projectile standing in it, unless a
     /// plugin, a game rule or its riders keep it here.
     fn mob_exit(&mut self, m: &Mob, kind: PortalKind, at: P) -> Option<Trip> {
-        let t = Traveller { pos: m.pos, width: m.width(), height: m.height(), centred: m.t.has(MobType::LIVING) || m.t.is_a(mob::types_gen::base::VEHICLEENTITY), player: None, spectator: false };
+        let t = Traveller { pos: m.pos, width: m.width(), height: m.height(), id: m.id, centred: m.t.has(MobType::LIVING) || m.t.is_a(mob::types_gen::base::VEHICLEENTITY), player: None, spectator: false };
         let exit = self.portal_exit(&t, kind, at)?;
         if !self.may_leave(&m.passengers, exit.dim) {
             return None;
@@ -552,7 +552,7 @@ impl Sim {
         }
         let e = self.entities.get(&id)?;
         let size = e.size();
-        let t = Traveller { pos: e.pos, width: size, height: size, centred: false, player: None, spectator: false };
+        let t = Traveller { pos: e.pos, width: size, height: size, id, centred: false, player: None, spectator: false };
         let exit = self.portal_exit(&t, kind, at)?;
         if !self.may_leave(self.riders(id), exit.dim) {
             return None;

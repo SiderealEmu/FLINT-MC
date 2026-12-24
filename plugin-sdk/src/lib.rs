@@ -71,9 +71,9 @@ pub use bindings::flint::plugin::types::{
     Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound, ExperienceOutcome, FishOutcome, FishWaitOutcome,
     FlatLayer, FluidMeeting, FluidSpec, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnownPlayer,
     KnownTrade, LanguageTexts, LayeredOre, Leftover, LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark,
-    MarkPlace, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed, OwnLand,
-    PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, Product, Raid, RaidState, RaidStep, Rarity, RecipeInfo,
-    RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent,
+    MarkPlace, MenuKeeping, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed, Origin, OwnLand,
+    PackEdition, PackFile, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay, Product, Raid, RaidState, RaidStep, Rarity,
+    RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, SkinParts, SlotChange, SlotUse, SocketEnd, SocketEvent,
     SocketMessage, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent, Team, TeamSide, TeleportCause, TemplateMirror,
     TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
@@ -184,9 +184,9 @@ pub mod prelude {
         CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentFound, ExperienceOutcome,
         FishOutcome, FishWaitOutcome, FoundPlace, HealCause, HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnownTrade, Leftover, LootCondition,
         LootLine, MachineOutcome, Made, MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective,
-        Onlookers, OreBed, PlainMove, PlayerDrops, PlayerDropsOutcome, PressedBy, Product, Raid, RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply,
-        ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, Team, TeamSide,
-        TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        Onlookers, OreBed, Origin, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, Raid, RaidState, RaidStep, Rarity, RecipeInfo,
+        RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StructureClick, StructureClicks, StructureHit, StructurePos,
+        TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, Ban, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
@@ -319,7 +319,8 @@ pub trait Plugin: 'static {
         Outcome::Unhandled
     }
     /// A player is placing a block (cancellable). `face` is the side of the clicked block
-    /// it goes against: `Up` for one put on the floor.
+    /// it goes against: `Up` for one put on the floor. A bucket that is poured out comes here too, with
+    /// water or lava for `block`. A bed is asked about at its foot: [`server::other_half`] is its head.
     fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
         Outcome::Unhandled
     }
@@ -713,6 +714,17 @@ pub trait Plugin: 'static {
     /// A note block is about to play (cancellable): `note` is 0 to 24, half a tone each, `instrument`
     /// what the block says (`harp`, `bass`, `bell`...). No `player`: redstone.
     fn on_note(&mut self, block: BlockPos, instrument: String, note: u32, player: Option<Player>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A portal is about to be made (cancellable): `blocks` are all that change for it, frame and
+    /// empty room included, where it will be. [`server::get_origin`] says who lit it or is on the
+    /// way.
+    fn on_portal_open(&mut self, way: PortalWay, blocks: Vec<BlockPos>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A blast or a mace's smash is about to push somebody or something (cancellable), hurt or not:
+    /// `push` is what is added to their speed. [`server::get_origin`] says who is behind it.
+    fn on_push(&mut self, entity: Entity, push: Vec3, blast: Location) -> Outcome {
         Outcome::Unhandled
     }
     /// A raid begins, sends a wave or ends. That it starts can be cancelled; `player` is whose omen
@@ -5769,6 +5781,12 @@ pub mod rt {
         }
         fn on_raid(raid: Raid, step: RaidStep, player: Option<Player>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_raid(raid, step, player))
+        }
+        fn on_portal_open(way: PortalWay, blocks: Vec<BlockPos>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_portal_open(way, blocks))
+        }
+        fn on_push(entity: Entity, push: Vec3, blast: Location) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_push(entity, push, blast))
         }
         fn on_weather_change(weather: Weather) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_weather_change(weather))

@@ -6,7 +6,8 @@
 A Java client hangs between every four lanes (so 80 lanes at most) and notes each packet about what is in them: where a
 cart is said to be and how fast, what it looks like, who sits in it, blocks, sounds and particles. A second vanilla runs
 beside, and lanes in which those two disagree are left out. ONLY=zoo stands every kind of entity there instead (40 lanes
-show all), ONLY=deeds has commands move, hurt, dress and mount them as well. LANE, ONLY and NEW_CARTS=1 as in course_fuzz.py,
+show all), ONLY=deeds has commands move, hurt, dress and mount them as well, ONLY=traits has
+`/data merge` change what is their own. LANE, ONLY and NEW_CARTS=1 as in course_fuzz.py,
 SHOW=1 prints all that was said of the lane, LINES=n how much of each lane is shown, BUT=regex leaves out lines, DICE=1 shows
 where the two vanillas differ instead (the second as `flint`).
 """
@@ -24,6 +25,7 @@ import world_swap as ws
 import java_diff
 import json
 import math
+import traits
 import javabot
 from javabot import rvi
 
@@ -31,7 +33,7 @@ LANE, SHOW, LINES = os.environ.get('LANE'), os.environ.get('SHOW'), int(os.envir
 TICKS = 112
 BUT = os.environ.get('BUT')
 # What a player starts with, which vanilla tells all the same.
-USUAL = {f'player? minecraft:{k}': v for k, v in (('movement_speed', '0.1'), ('block_interaction_range', '4.5'), ('entity_interaction_range', '3'), ('scale', '1'))}
+USUAL = {f'player? minecraft:{k}': v for k, v in (('movement_speed', '0.1'), ('block_interaction_range', '4.5'), ('entity_interaction_range', '3'), ('scale', '1'))} | {'player? 6': '0'}
 REPEATS = os.environ.get('REPEATS')  # values told again as they were count too
 # (Chunks are chunk_compare.py's; the rest is told by the clock.)
 SKIP = set('''set_time keep_alive level_chunk_with_light light_update chunk_batch_start chunk_batch_finished forget_level_chunk bundle_delimiter
@@ -75,9 +77,20 @@ def deeds(r, n):
     return blocks, things, clock
 
 
+def its_own(r, n):
+    """The same, and `/data merge` changes what is each one's own."""
+    blocks, things, _ = zoo(r, n)
+    kinds, clock = ZOO[n * 4 % len(ZOO):][:4], []
+    for t in range(4, 100, 2):
+        k = r.randrange(len(things))
+        clock.append((t, None, f'data merge entity @e[tag=t{n}x{k},limit=1] {{{traits.merge(r, kinds[k])}}}'))
+    return blocks, things, clock
+
+
 ZOO = []
 cf.SCENE_OF['zoo'] = zoo
 cf.SCENE_OF['deeds'] = deeds
+cf.SCENE_OF['traits'] = its_own
 
 
 def corner(n): return n % 8 * cf.APART + 1, cf.BASE, n // 8 * cf.APART + 1
@@ -294,7 +307,9 @@ def run(kind, folder, where, out):
         s.cmd(f'tick step {n}')
         while now() < end: pump(0.05)
         pump(0.4)
-    if 'Failed to load function' in open(f'{folder}/server.log').read(): sys.exit(f'a function is wrong: {folder}/server.log')
+    if 'Failed to load function' in open(f'{folder}/server.log').read():
+        s.stop()
+        sys.exit(f'a function is wrong: {folder}/server.log')
     s.cmd('function s:build')
     step(60)
     s.cmd('function s:start')

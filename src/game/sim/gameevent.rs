@@ -885,7 +885,9 @@ impl Sim {
                     keep.push(p);
                     continue;
                 }
-                if l.kind == BlockListener::Catalyst {
+                let kind = l.kind;
+                self.turn_of_block(p);
+                if kind == BlockListener::Catalyst {
                     self.catalyst_tick(p);
                 } else {
                     self.tick_block_vibration(p);

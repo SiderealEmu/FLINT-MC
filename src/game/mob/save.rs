@@ -320,7 +320,8 @@ pub fn read(c: &Compound, id: i32) -> Option<Mob> {
     }
     if let Some(r) = c.numbers::<2>("Rotation") {
         let [y, p] = r.map(|v| if (v as f32).is_finite() { v as f32 } else { 0.0 });
-        (m.old_yaw, m.head_yaw, m.body_yaw) = (y, y, y);
+        m.turn_head(y);
+        (m.old_yaw, m.body_yaw) = (y, y);
         m.yaw = y % 360.0;
         m.pitch = (p % 360.0).clamp(-90.0, 90.0);
         m.old_look[1] = m.pitch;
@@ -382,6 +383,25 @@ pub fn keep_unread(old: &Mob, c: &mut Compound) {
         }
     }
     let number = |c: &Compound, k: &str| c.long(k).is_some();
+    let saved = save(old);
+    // (`VariantUtils.readVariant(..).ifPresent(..)`: a variant nobody knows changes nothing.)
+    let (coat, voice) = match old.ty {
+        id::CAT => ("cat_variant", "cat_sound_variant"),
+        id::CHICKEN => ("chicken_variant", "chicken_sound_variant"),
+        id::COW => ("cow_variant", "cow_sound_variant"),
+        id::PIG => ("pig_variant", "pig_sound_variant"),
+        id::WOLF => ("wolf_variant", "wolf_sound_variant"),
+        id::FROG => ("frog_variant", ""),
+        id::ZOMBIE_NAUTILUS => ("zombie_nautilus_variant", ""),
+        id::PAINTING => ("painting_variant", ""),
+        _ => ("", ""),
+    };
+    for (key, registry) in [("variant", coat), ("sound_variant", voice)] {
+        let known = |c: &Compound| c.str(key).is_some_and(|n| super::kinds::animal::variant_id(registry, n).is_some());
+        if !registry.is_empty() && !known(c) && let Some(t) = saved.get(key) {
+            c.insert(key, t.clone());
+        }
+    }
     let (key, read) = match old.ty {
         id::CHICKEN => ("EggLayTime", number(c, "EggLayTime")),
         id::ARMADILLO => ("scute_time", number(c, "scute_time")),
@@ -393,7 +413,7 @@ pub fn keep_unread(old: &Mob, c: &mut Compound) {
         id::VILLAGER | id::PILLAGER | id::PIGLIN | id::ALLAY => ("Inventory", c.list("Inventory").is_some()),
         _ => return,
     };
-    if !read && let Some(t) = save(old).get(key) {
+    if !read && let Some(t) = saved.get(key) {
         c.insert(key, t.clone());
     }
 }
@@ -411,12 +431,41 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
         }
     }
     let settled = super::kinds::villager::finalized(new);
+    // (Camels say they are tame, and are once that was read.)
+    let camel = matches!(new.ty, super::types_gen::id::CAMEL | super::types_gen::id::CAMEL_HUSK).then(|| super::kinds::horse::flagged_tame(new));
     let same = load(&save(&old), old.id).map_or_else(|| super::data::Data::new(new.ty), |m| m.data);
+    if camel.is_some() && new.pose() != super::data::pose::SITTING {
+        // (`LastPoseTick` makes it sit, but not get up.)
+        new.set_pose(old.pose());
+    }
+    if new.effects.is_empty() && !old.effects.is_empty() {
+        // (Nothing tells clients that its effects are gone until it has another one.)
+        for key in [meta::LIVING_ENTITY_EFFECT_PARTICLES, meta::LIVING_ENTITY_EFFECT_AMBIENCE] {
+            new.data.set(key, same.get(key).clone());
+        }
+        for flag in [super::data::flag::INVISIBLE, super::data::flag::GLOWING] {
+            if same.flag(meta::ENTITY_SHARED_FLAGS, flag) {
+                new.set_shared_flag(flag, true);
+            }
+        }
+    }
     new.data = {
         let mut data = std::mem::replace(&mut old.data, super::data::Data::new(new.ty));
         data.become_like(&new.data, &same);
         data
     };
+    if new.t.is_a(base::TAMABLEANIMAL) {
+        // (Reading makes those sit at once that were told to.)
+        new.set_in_sitting_pose(new.sitting);
+    }
+    if let Some(tame) = camel {
+        super::kinds::horse::set_tamed(new, tame);
+    }
+    if new.ty == super::types_gen::id::GOAT {
+        let body = std::mem::replace(&mut new.body_yaw, old.body_yaw);
+        new.turn_head(new.yaw);
+        new.body_yaw = body;
+    }
     if settled {
         // (Data says what a villager is, so reading it settles that, also where it's the same.)
         super::kinds::villager::set_finalized(new, true);

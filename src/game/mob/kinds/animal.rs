@@ -534,7 +534,7 @@ pub(super) fn milk_with_bucket(m: &Mob, cx: &mut Cx, player: &Ent, item: &ItemSt
     if !BUCKET.is(item.id) || m.is_baby() {
         return None;
     }
-    cx.push(Action::SoundExcept { except: player.id, java: "entity.cow.milk", bedrock: "milk", pos: player.pos, volume: 1.0, pitch: 1.0 });
+    cx.push(Action::SoundExcept { except: player.id, java: "entity.cow.milk", bedrock: "milk", pos: player.pos, volume: 1.0, pitch: 1.0, source: 7 });
     Some(Interact::Fill(ItemStack::new(MILK_BUCKET.id(), 1)))
 }
 
