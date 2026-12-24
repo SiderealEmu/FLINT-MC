@@ -13,8 +13,8 @@ from them is here under similar names.
 
 ## A first plugin
 
-You need a JDK, 21 or newer ([Adoptium](https://adoptium.net) has them), and [Gradle](https://gradle.org/install) 9.1 or
-newer (8.14 will do with JDK 21 to 24). IntelliJ IDEA brings both: open the folder that the first command makes.
+You need a JDK, 21 or newer ([Amazon Corretto](https://aws.amazon.com/corretto/) is one), and
+[Gradle](https://gradle.org/install) 9.1 or newer (8.14 will do with JDK 21 to 24). IntelliJ IDEA brings both: open the folder that the first command makes.
 
 ```sh
 flint --new-plugin my-plugin java      # or kotlin

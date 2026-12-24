@@ -3973,6 +3973,46 @@ async function claims(c, run, eye) {
   await run(`/tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 700)
 }
 
+// The party plugin (plugin-sdk/examples/party): particles of a plugin's own. The pack describes them, and
+// each burst says in the variables of its formulas how many fly where, in which colour. Checked in the
+// Nether too: the packet names the player's dimension there, as Mojang's server does.
+async function party(c, run, pack, eye) {
+  const files = unzip(Buffer.concat(pack.all[0].chunks.map(p => Buffer.from(p.payload))))
+  const kinds = ['paper', 'puff', 'light'].map(n => {
+    const e = JSON.parse((files[`particles/party/${n}.particle.json`] || '{}').toString()).particle_effect
+    return e && e.description.identifier === 'party:' + n && files[e.description.basic_render_parameters.texture + '.png'] ? Object.keys(e.components).length : 0
+  })
+  check('the pack has the particles of a plugin and their pictures', kinds.every(n => n >= 8), short(kinds))
+
+  const said = p => Object.fromEntries(JSON.parse(p.molang_variables).map(v => [v.name.replace('variable.flint_', ''), v.value.value]))
+  const sent = name => (c.got.spawn_particle_effect || []).filter(p => p.particle_name === 'party:' + name)
+  await run('/clear'); await run('/party', 700)
+  const at = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id).pop()
+  c.got.spawn_particle_effect = []
+  c.queue('player_hotbar', { selected_slot: at.slot, window_id: 0, select_slot: true })
+  c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_air', trigger_type: 'player_input', block_position: { x: 0, y: 0, z: 0 }, face: 255, hotbar_slot: at.slot, hand: 'main_hand',
+      held_item: at.item, player_pos: eye, click_pos: { x: 0, y: 0, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(700)
+  const paper = sent('paper'), first = paper.length ? said(paper[0]) : {}
+  const colours = new Set(paper.map(said).map(v => [v.r, v.g, v.b].map(x => Math.round(x * 255)).join()))
+  check('a popper throws thirty scraps of paper in five colours', paper.length === 30 && colours.size === 5 && first.n === 1 && Math.hypot(first.vx, first.vy, first.vz) > 1, short([paper.length, [...colours], first]))
+  const puff = sent('puff').map(said)
+  check('and a puff of smoke, in one packet', puff.length === 1 && puff[0].n === 5 && Math.abs(puff[0].x - 0.1) < 1e-4 && puff[0].vx === 0, short(puff))
+
+  c.got.spawn_particle_effect = []
+  await run('/particle party:light{color:16711680,scale:2} ~ ~1 ~ 0.5 0 0.5 0.1 200 force', 500)
+  let light = sent('light')
+  const v = light.length ? said(light[0]) : {}
+  check('the game\'s own command makes them, at most 64 at a time', light.length === 1 && v.n === 64 && v.r === 1 && v.g === 0 && v.s === 2 && light[0].dimension === 0, short([light, v]))
+  await run('/execute in minecraft:the_nether run tp BedPlug 8.5 100 8.5', 2500)
+  c.got.spawn_particle_effect = []
+  await run('/particle party:light ~ ~1 ~', 500); await run('/particle minecraft:flame ~ ~1 ~', 500)
+  light = c.got.spawn_particle_effect || []
+  check('in the Nether, particles are said to be there', light.length >= 2 && light.every(p => p.dimension === 1), short(light.map(p => [p.particle_name, p.dimension])))
+  await run(`/execute in minecraft:overworld run tp BedPlug ${eye.x} ${(eye.y - 1.62).toFixed(2)} ${eye.z}`, 2500)
+}
+
 // The brawl plugin (API 0.99): a player on Bedrock is knocked out instead of dying, helped up by another one, and
 // thrown half as far or twice as far.
 async function brawl(c, run, eye) {
@@ -4728,6 +4768,7 @@ async function main() {
   if (has('sheriff')) await sheriff(c, run)
   if (has('kennel')) await kennel(c, run, eye)
   if (has('brawl')) await brawl(c, run, eye)
+  if (has('party')) await party(c, run, pack, eye)
   if (has('board') && there.some(t => t.includes('bank'))) await board(c, run, chat, BigInt(start.runtime_entity_id))
   if (has('garrison')) await garrison(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('watchman')) await watchman(c, run, eye, BigInt(start.runtime_entity_id))

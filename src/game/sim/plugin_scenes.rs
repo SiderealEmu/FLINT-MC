@@ -230,8 +230,8 @@ impl Sim {
                 self.ack(*id, *seq);
                 true
             }
-            // (Java's has taken it out of the hand already.)
-            ToGame::DropHeld { id, .. } if watches(self, id) => {
+            // (The client has taken it out of the hand already.)
+            ToGame::DropHeld { id, .. } | ToGame::DropFrom { id, .. } if watches(self, id) => {
                 self.resync(*id);
                 true
             }

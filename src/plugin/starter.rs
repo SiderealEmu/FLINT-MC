@@ -190,7 +190,7 @@ pub fn make(folder: &Path, language: Option<&str>) -> Result<String, String> {
         return Ok(format!(
             "{shown} is a plugin now, for plugin API {API_VERSION}. It says hello; the code is in {shown}/{code}, the guide in {shown}/{SDK}/README.md. Next:\n  \
              cd {shown}\n  gradle build\n  flint --test-plugin\nand put build/{id}.wasm into the server's plugins folder. (That takes a JDK, 21 or newer, from \
-             https://adoptium.net and Gradle from https://gradle.org/install. IntelliJ IDEA has both: open the folder with it.)"
+             https://aws.amazon.com/corretto and Gradle from https://gradle.org/install. IntelliJ IDEA has both: open the folder with it.)"
         ));
     }
     write(plugin(&id))?;
