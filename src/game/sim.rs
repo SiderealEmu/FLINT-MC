@@ -621,6 +621,8 @@ mod admin_tests;
 #[cfg(test)]
 mod farewell_tests;
 #[cfg(test)]
+mod whois_tests;
+#[cfg(test)]
 mod suggest_tests;
 #[cfg(test)]
 mod textfilter_tests;
@@ -680,6 +682,7 @@ pub struct Settings {
 pub use commands::CmdSettings;
 pub(in crate::game) use commands::predicate::{provided_float, provided_int};
 use commands::predicate::LootCtx;
+use commands::whois::Job;
 pub(in crate::game) use commands::{copy_data, item_key, item_name, loot_float, loot_int, macro_template, nbt_matches};
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
@@ -2029,6 +2032,10 @@ impl Sim {
         if self.only_watches(&msg) {
             return;
         }
+        // Nobody has land loaded or made by naming a block in it.
+        if msg.edits().is_some_and(|p| !self.world.is_loaded(crate::world::ChunkPos::of_block(p[0], p[2]))) {
+            return;
+        }
         // Vanilla counts chat and commands against the spam limits after handling them.
         let spam = match &msg {
             ToGame::Chat { id, .. } => Some((*id, false)),
@@ -2038,18 +2045,9 @@ impl Sim {
         match msg {
             ToGame::Join { uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply } => self.join(uuid, name, edition, properties, bedrock, skin, ip, saved, resume, tx, reply),
             ToGame::SetSkin { id, bedrock, java } => self.skin_ready(id, bedrock, java),
-            ToGame::Command { id, line, signed } => {
-                self.cmd.signed = signed;
-                self.player_command(id, &line);
-            }
-            ToGame::ServerCommand { line, rcon, reply } => {
-                let out = self.console_command(&line, rcon);
-                let _ = reply.send(out);
-            }
-            ToGame::Management { method, param, conn, reply } => {
-                let out = self.management(method, param, conn);
-                let _ = reply.send(out);
-            }
+            ToGame::Command { id, line, signed } => self.take_job(Job::Typed { id, line, signed }),
+            ToGame::ServerCommand { line, rcon, reply } => self.take_job(Job::Server { line, rcon, reply }),
+            ToGame::Management { method, param, conn, reply } => self.take_job(Job::Management { method, param, conn, reply }),
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, text),
             ToGame::FormAnswer { id, form, answer } => self.plugin_form_answer(id, form, answer),
             ToGame::Act { id, act } => self.block_act(id, act),
@@ -2652,7 +2650,9 @@ impl Sim {
             Some(r) => r,
             None => linked.and_then(|l| banned(self, l.java).or_else(|| banned(self, l.bedrock)))?,
         };
-        log::info!("{name} was refused: {}", reason.to_plain());
+        let admin = &self.cmd.admin;
+        let hint = if admin.knocked.first().is_some_and(|k| k.0 == uuid) { format!(" (whitelist add {} lets them in)", admin.typed_name(uuid, name)) } else { String::new() };
+        log::info!("{name} was refused: {}{hint}", reason.to_plain());
         Some(reason)
     }
 
@@ -3052,6 +3052,11 @@ impl Sim {
             }
             (pos, Some(went))
         } else {
+            let far = (pos.x - old.x).abs().max((pos.y - old.y).abs()).max((pos.z - old.z).abs());
+            if far > super::LONGEST_MOVE && self.rules.bool("player_movement_check") {
+                self.put_back(id, old);
+                return;
+            }
             (self.border_stop(id, pos), None)
         };
         if self.plugins.wants(crate::plugin::Ev::Move) && !self.plugin_move(id, old, pos) {

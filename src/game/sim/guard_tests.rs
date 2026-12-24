@@ -374,6 +374,21 @@ fn bedrock_players_are_only_watched_unless_asked() {
     }
 }
 
+/// However little is asked of Bedrock players, nobody is on the other side of the world at once.
+#[test]
+fn bedrock_players_go_no_further_than_one_can() {
+    for (far, back) in [(200.0, false), (400.0, true), (2.9e7, true)] {
+        let mut c = client("guard-bedrock-far");
+        c.t.s.guard.bedrock = Act::Off;
+        c.me().snap.edition = Edition::Bedrock;
+        let from = c.me().feet();
+        c.at = [0.5, FLOOR, 0.5 + far];
+        c.says(c.at, true);
+        assert_eq!(c.back > 0, back, "{far}");
+        assert_eq!(c.me().feet() == from, back, "{far}");
+    }
+}
+
 #[test]
 fn a_hovering_client_that_says_nothing_comes_down() {
     let mut c = client("guard-hover");
