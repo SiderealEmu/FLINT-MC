@@ -52,7 +52,7 @@ public final class Flat {
                 TICKS[ticks++ % TICKS.length] = e.getTickMonitor().getTickTime();
             }
         });
-        server.start("0.0.0.0", Integer.parseInt(args[0]));
+        server.start("127.0.0.1", Integer.parseInt(args[0]));
         System.out.printf(Locale.ROOT, "Done (%.3fs)!%n", (System.nanoTime() - start) / 1e9);
         for (Scanner in = new Scanner(System.in); in.hasNextLine(); ) {
             switch (in.nextLine().strip()) {

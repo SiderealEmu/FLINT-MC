@@ -26,7 +26,8 @@ order changes from round to round.
 
 The machine has to be free: before every start `run` waits until nothing else uses the CPU, and
 what was measured while something did is measured again. If that does not end, it stops (exit code
-4) and says what it was; run it again to carry on. Nothing outside --work is changed.
+4) and says what it was; run it again to carry on. Nothing outside --work is changed, and the
+servers can only be reached from the machine itself.
 
 Needs Linux on x86-64, a Java new enough for the vanilla server (Ubuntu: openjdk-25-jre-headless;
 or one unpacked in the folder java of --work) and tools/bench built (cargo build --release
@@ -344,11 +345,11 @@ fit_to_machine = false
 adaptive = false
 
 [java]
-bind = "0.0.0.0:{PORT}"
+bind = "127.0.0.1:{PORT}"
 lan_visibility = false
 
 [bedrock]
-bind = "0.0.0.0:{bedrock}"
+bind = "127.0.0.1:{bedrock}"
 lan_visibility = false
 '''
     elif server == 'pumpkin':
@@ -358,7 +359,7 @@ spawn_protection = 0
 allow_flight = true
 
 [networking.java]
-address = "0.0.0.0:{PORT}"
+address = "127.0.0.1:{PORT}"
 encryption = false
 online_mode = false
 max_players = 300
@@ -366,7 +367,7 @@ view_distance = {VIEW}
 simulation_distance = {VIEW}
 
 [networking.bedrock.nethernet]
-address = "0.0.0.0:{bedrock}"
+address = "127.0.0.1:{bedrock}"
 
 [telemetry]
 enabled = false
@@ -375,6 +376,7 @@ enabled = false
         return  # (its settings are in its command and its code)
     else:
         name, text = 'server.properties', f'''motd=bench
+server-ip=127.0.0.1
 server-port={PORT}
 max-players=300
 view-distance={VIEW}
