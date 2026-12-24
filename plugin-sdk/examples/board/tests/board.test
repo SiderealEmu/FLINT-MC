@@ -1,0 +1,24 @@
+test Players see what the owner wrote
+  Alex joins in survival at 5 -60 5
+  Alex sees "Name: Alex" in the sidebar
+  Alex sees "Coins: none" in the sidebar
+  Alex sees "Online: 1 of" in the sidebar
+  Alex sees "Place: 5 -60 5" in the sidebar
+  Alex sees "Welcome, Alex" in the player list
+  Alex runs /board
+  Alex sees "Your sidebar is away"
+  wait 2 seconds
+  Alex does not see "Name: Alex" in the sidebar
+  Alex runs /board
+  Alex sees "Name: Alex" in the sidebar
+
+test A group's prefix is before its players' names
+  Alex joins
+  Steve joins
+  Steve says hello
+  Alex sees "Steve: hello" in chat
+  console runs /perm player Steve group add vip
+  console runs /perm group vip set prefix "&6[VIP] "
+  Steve says hello again
+  Alex sees "[VIP] Steve: hello again" in chat
+  Alex does not see "<Steve>" in chat

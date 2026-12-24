@@ -20,6 +20,10 @@
 //! their level; refusing one takes it from an operator. Inside a command, vanilla's
 //! level rules still hold. Entity selectors (`@a`) need level 2 or
 //! `minecraft.command.selector`.
+//!
+//! Players and groups can have values too, words under a name such as `prefix` that say nothing
+//! about rights: plugins show them (`{player.prefix}`). The first who has one decides, in the order
+//! above.
 
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
@@ -53,10 +57,14 @@ fn vanilla_level(name: &str) -> Option<u8> {
     t.command(name).map(|c| t.node(c).level)
 }
 
+/// What is said about a group or a player, by its name.
+pub type Values = BTreeMap<String, String>;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Group {
     pub permissions: Vec<String>,
     pub parents: Vec<String>,
+    pub values: Values,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -65,6 +73,7 @@ pub struct Member {
     pub name: String,
     pub groups: Vec<String>,
     pub permissions: Vec<String>,
+    pub values: Values,
 }
 
 /// A node a plugin declared.
@@ -103,6 +112,14 @@ pub fn valid_node(node: &str) -> bool {
 /// A group name: lowercase letters, digits, `-` and `_`.
 pub fn valid_group(name: &str) -> bool {
     !name.is_empty() && name.len() <= 32 && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+/// So many bytes a value may have.
+pub const LONGEST_VALUE: usize = 1024;
+
+/// Whether a group or a player can have this value: its name is a word's, and it is one line.
+pub fn valid_value(key: &str, value: &str) -> bool {
+    super::fill::valid(key) && value.len() <= LONGEST_VALUE && !value.contains(['\n', '\r'])
 }
 
 /// What one set of entries says about a node: Some(true) granted, Some(false) refused,
@@ -147,9 +164,13 @@ impl Permissions {
         let strings = |v: Option<&Value>| -> Vec<String> {
             v.and_then(Value::as_array).map(|a| a.iter().filter_map(|s| s.as_str()).map(str::to_string).collect()).unwrap_or_default()
         };
+        let values = |v: Option<&Value>| -> Values {
+            v.and_then(Value::as_object).into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), v.as_str()?.to_string()))).collect()
+        };
         if let Some(groups) = v.get("groups").and_then(Value::as_object) {
             for (name, g) in groups {
-                p.groups.insert(name.to_ascii_lowercase(), Group { permissions: strings(g.get("permissions")), parents: strings(g.get("parents")) });
+                let g = Group { permissions: strings(g.get("permissions")), parents: strings(g.get("parents")), values: values(g.get("values")) };
+                p.groups.insert(name.to_ascii_lowercase(), g);
             }
         }
         if let Some(players) = v.get("players").and_then(Value::as_object) {
@@ -159,7 +180,8 @@ impl Permissions {
                     continue;
                 };
                 let name = m.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-                p.players.insert(uuid, Member { name, groups: strings(m.get("groups")), permissions: strings(m.get("permissions")) });
+                let m = Member { name, groups: strings(m.get("groups")), permissions: strings(m.get("permissions")), values: values(m.get("values")) };
+                p.players.insert(uuid, m);
             }
         }
         p
@@ -168,13 +190,19 @@ impl Permissions {
     /// Write the file back (after `/perm` changed something).
     pub fn save(&self) {
         let Some(file) = &self.file else { return };
+        let with = |mut v: Value, values: &Values| {
+            if !values.is_empty() {
+                v["values"] = json!(values);
+            }
+            v
+        };
         let mut groups = Map::new();
         for (name, g) in &self.groups {
-            groups.insert(name.clone(), json!({"permissions": g.permissions, "parents": g.parents}));
+            groups.insert(name.clone(), with(json!({"permissions": g.permissions, "parents": g.parents}), &g.values));
         }
         let mut players = Map::new();
         for (uuid, m) in &self.players {
-            players.insert(uuid.to_string(), json!({"name": m.name, "groups": m.groups, "permissions": m.permissions}));
+            players.insert(uuid.to_string(), with(json!({"name": m.name, "groups": m.groups, "permissions": m.permissions}), &m.values));
         }
         let text = serde_json::to_string_pretty(&json!({"groups": groups, "players": players})).unwrap_or_default();
         if let Err(e) = std::fs::write(file, text) {
@@ -224,6 +252,27 @@ impl Permissions {
         g.parents.iter().find_map(|p| self.group_decides(p, node, depth + 1, seen))
     }
 
+    /// What is said about a player under this name: about them, or else about the first of their
+    /// groups (or of those it inherits from) that says something, `default` last.
+    pub fn value(&self, uuid: Uuid, key: &str) -> Option<&str> {
+        let own = self.players.get(&uuid);
+        if let Some(v) = own.and_then(|m| m.values.get(key)) {
+            return Some(v);
+        }
+        let mut seen = Vec::new();
+        let groups = own.into_iter().flat_map(|m| &m.groups).map(String::as_str).chain([DEFAULT_GROUP]);
+        groups.into_iter().find_map(|g| self.group_value(g, key, 0, &mut seen))
+    }
+
+    fn group_value(&self, name: &str, key: &str, depth: usize, seen: &mut Vec<String>) -> Option<&str> {
+        if depth > MAX_DEPTH || seen.iter().any(|s| s == name) {
+            return None;
+        }
+        seen.push(name.to_string());
+        let g = self.groups.get(name)?;
+        g.values.get(key).map(String::as_str).or_else(|| g.parents.iter().find_map(|p| self.group_value(p, key, depth + 1, seen)))
+    }
+
     /// Note the nodes the plugins declared (replacing the last list).
     pub fn set_declared(&mut self, list: BTreeMap<String, Declared>) {
         self.declared = list;
@@ -247,10 +296,23 @@ impl Permissions {
         m
     }
 
+    /// Take a group away, also from its players and from the groups that inherit from it. False:
+    /// nobody has said anything about one of that name.
+    pub fn remove_group(&mut self, name: &str) -> bool {
+        let mut had = self.groups.remove(name).is_some();
+        let lists = self.players.values_mut().map(|m| &mut m.groups).chain(self.groups.values_mut().map(|g| &mut g.parents));
+        for list in lists {
+            let n = list.len();
+            list.retain(|g| g != name);
+            had |= list.len() < n;
+        }
+        had
+    }
+
     /// Drop entries that say nothing any more.
     pub fn tidy(&mut self) {
-        self.players.retain(|_, m| !m.groups.is_empty() || !m.permissions.is_empty());
-        self.groups.retain(|name, g| name == DEFAULT_GROUP || !g.permissions.is_empty() || !g.parents.is_empty());
+        self.players.retain(|_, m| !m.groups.is_empty() || !m.permissions.is_empty() || !m.values.is_empty());
+        self.groups.retain(|name, g| name == DEFAULT_GROUP || !g.permissions.is_empty() || !g.parents.is_empty() || !g.values.is_empty());
     }
 }
 
@@ -353,9 +415,10 @@ mod tests {
         assert!(!p.has(steve, 0, "gems.give") && p.has(op, 2, "gems.give"));
         assert!(!p.has(op, 3, "warden.reload") && p.has(op, 4, "warden.reload"));
         // Groups, inheritance (with a loop) and the default group.
-        p.groups.insert("default".into(), Group { permissions: s(&["-gems.use"]), parents: vec![] });
-        p.groups.insert("vip".into(), Group { permissions: s(&["gems.give"]), parents: s(&["builder"]) });
-        p.groups.insert("builder".into(), Group { permissions: s(&["build.*"]), parents: s(&["vip"]) });
+        let values = |list: &[(&str, &str)]| -> Values { list.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+        p.groups.insert("default".into(), Group { permissions: s(&["-gems.use"]), parents: vec![], values: values(&[("prefix", "§7"), ("chat", "grey")]) });
+        p.groups.insert("vip".into(), Group { permissions: s(&["gems.give"]), parents: s(&["builder"]), values: values(&[("prefix", "§6VIP ")]) });
+        p.groups.insert("builder".into(), Group { permissions: s(&["build.*"]), parents: s(&["vip"]), values: values(&[("prefix", "§2B "), ("homes", "5")]) });
         p.member(steve, "Steve").groups.push("vip".into());
         p.member(alex, "Alex").permissions.push("-build.wand".into());
         p.member(alex, "Alex").groups.push("builder".into());
@@ -365,6 +428,12 @@ mod tests {
         assert!(p.has(alex, 0, "gems.give"), "builder inherits vip");
         assert!(!p.has(op, 4, "gems.use"), "the default group even over operators");
         assert_eq!(p.groups_of(steve), vec!["vip".to_string(), "default".to_string()]);
+        // What is said about them, in the same order.
+        p.member(alex, "Alex").values.insert("nick".into(), "Lexi".into());
+        assert_eq!(["prefix", "homes", "chat", "nick"].map(|k| p.value(steve, k)), [Some("§6VIP "), Some("5"), Some("grey"), None]);
+        assert_eq!(["prefix", "nick"].map(|k| p.value(alex, k)), [Some("§2B "), Some("Lexi")]);
+        assert_eq!(p.value(op, "prefix"), Some("§7"));
+        assert!(valid_value("prefix", "") && !valid_value("Prefix", "a") && !valid_value("a", "b\nc"));
         // Saved and read back the same.
         p.save();
         let back = Permissions::load(&dir);

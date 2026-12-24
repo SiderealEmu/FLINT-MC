@@ -84,6 +84,9 @@ impl Signed {
 /// came without any word on signatures.
 pub type SignedArgs = Option<Vec<(Box<str>, Signed)>>;
 
+/// What stands for the message in a line a plugin wrote (`Line::format`).
+pub const MESSAGE: &str = "{message}";
+
 /// One chat message for one or more players.
 #[derive(Clone, Debug)]
 pub struct Line {
@@ -96,13 +99,15 @@ pub struct Line {
     /// Set for a player's own words, in chat or in a command their client signed (a player
     /// chat packet on Java); other commands' messages go out disguised.
     pub player: Option<Signed>,
+    /// The whole line as a plugin wants it, with `{message}` where the content is.
+    pub format: Option<String>,
     /// What the chat filter took out, in what players who filter get.
     pub mask: Mask,
 }
 
 impl Line {
     pub fn new(kind: Kind, name: Text, target: Option<Text>, content: Text) -> Line {
-        Line { kind, name, target, content, player: None, mask: Mask::Pass }
+        Line { kind, name, target, content, player: None, format: None, mask: Mask::Pass }
     }
 
     /// With the words of the player who said it, if their client sent them signed.
@@ -146,7 +151,10 @@ impl Line {
 
     /// What Bedrock players and the log see.
     pub fn text(&self) -> Text {
-        self.kind.decorate(&self.name, self.target.as_ref(), &self.shown())
+        match &self.format {
+            Some(format) => Text::plain(format.replacen(MESSAGE, &self.shown().to_plain(), 1)),
+            None => self.kind.decorate(&self.name, self.target.as_ref(), &self.shown()),
+        }
     }
 }
 

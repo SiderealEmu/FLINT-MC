@@ -21,6 +21,7 @@ pub mod arts;
 mod biome_looks;
 pub mod buildings;
 mod compiled;
+pub mod fill;
 mod fit;
 mod ground;
 pub mod content;
@@ -527,6 +528,14 @@ pub enum Blast {
 
 /// Looks for a place away from the game thread (`Host::find_place`).
 pub type Finder = Box<dyn FnOnce() -> Option<FoundPlace> + Send>;
+
+/// Whether plugins changed something about groups and players since that was saved, and whether
+/// it was about what they may do.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct PermsTold {
+    pub changed: bool,
+    pub rights: bool,
+}
 
 /// What plugins may do to the game. The simulation implements it; every method works the
 /// same for both editions. (The defaults do nothing: tests implement what they check.)
@@ -1362,6 +1371,37 @@ pub trait Host {
     fn has_permission(&self, id: i32, node: &str) -> bool {
         false
     }
+    fn groups(&self) -> Vec<PlayerGroup> {
+        Vec::new()
+    }
+    fn set_group(&mut self, group: PlayerGroup) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn remove_group(&mut self, name: &str) -> bool {
+        false
+    }
+    /// What the owner said about a player; None: that is no UUID.
+    fn member(&self, uuid: &str) -> Option<GroupMember> {
+        None
+    }
+    fn set_member(&mut self, member: GroupMember) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// What is said about a player under a name, by them or their groups.
+    fn value_of(&self, uuid: &str, name: &str) -> Option<String> {
+        None
+    }
+    fn set_value(&mut self, uuid: &str, name: &str, value: Option<&str>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// What the game has to say for a word in a text (`fill`); `about`: the player it is about.
+    fn word(&mut self, name: &str, detail: &str, about: Option<i32>) -> fill::Said {
+        fill::Said::Unknown
+    }
+    /// The game's own words.
+    fn known_words(&self) -> Vec<WordSpec> {
+        Vec::new()
+    }
     /// Show player `id` a form on behalf of `plugin`: the form's number, or what is
     /// wrong with it.
     fn show_form(&mut self, plugin: &str, id: i32, form: Form) -> Result<u32, String> {
@@ -1714,6 +1754,8 @@ pub struct Plugins {
     quiet_tree: Option<Arc<Tree>>,
     /// Set when the commands changed: players get their command lists again.
     pub commands_changed: bool,
+    /// What plugins changed about groups and players, which is still to be saved.
+    pub perms_told: PermsTold,
     /// The names plugins keep for parts of their commands (`set-command-names`), as they are
     /// typed.
     pub names: Arc<OwnLists>,
@@ -1990,7 +2032,11 @@ impl Plugins {
         let groups = self.perms.groups.keys().cloned().chain([perms::DEFAULT_GROUP.to_string()]).collect();
         let nodes = self.perms.declared.keys().cloned().collect();
         let powers = powers::Power::ALL.iter().map(|p| p.name()).chain([powers::EVERYTHING]).map(String::from).collect();
-        for (list, now) in [(typed::PLUGINS, ids), (typed::GROUPS, groups), (typed::PERMISSIONS, nodes), (typed::POWERS, powers)] {
+        let used = self.perms.groups.values().flat_map(|g| g.values.keys()).chain(self.perms.players.values().flat_map(|m| m.values.keys()));
+        let values = std::collections::BTreeSet::from_iter(used.cloned().chain(["prefix", "suffix"].map(String::from))).into_iter().collect();
+        for (list, now) in
+            [(typed::PLUGINS, ids), (typed::GROUPS, groups), (typed::PERMISSIONS, nodes), (typed::POWERS, powers), (typed::VALUES, values)]
+        {
             if self.names.get(list).is_none_or(|had| !had.iter().eq(&now)) {
                 Arc::make_mut(&mut self.names).insert(list.into(), Arc::new(now.into_iter().collect()));
             }
@@ -2013,6 +2059,13 @@ impl Plugins {
                 self.timers = self.reloading.is_some() || self.fetching.is_some();
             }
         }
+    }
+
+    /// A plugin has changed something about groups and players (`changed`), also what they may do
+    /// (`rights`).
+    pub fn perms_told(&mut self, changed: bool, rights: bool) {
+        self.perms_told.changed |= changed;
+        self.perms_told.rights |= rights;
     }
 
     /// The plugin commands now: the lookup table and the tree players get.

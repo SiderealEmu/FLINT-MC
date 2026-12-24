@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.102.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.103.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -41,6 +41,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
 | `/plugins back <plugin>` | puts the version back that was there before; once more, and the newer one is back |
 | `/plugins get <address> [<plugin>]` | installs a plugin from the network |
+| `/plugins words`, `/plugins words <text>` | lists the [words](#words-that-stand-for-something) texts can hold, such as `{player.health}`, or says what becomes of a text |
 | `/plugins forbid <plugin> <what>`, `/plugins allow <plugin> <what>` | what a plugin may not do, such as ban players, and that it may again |
 
 Both editions complete these, and `/perm` below, word by word: the plugins you have, groups and
@@ -88,7 +89,7 @@ is more than most plugins need. `/plugins <plugin>` says which of these a plugin
 | `<what>` | A plugin that has it may |
 | --- | --- |
 | `commands` | type any command, as the console or as a player |
-| `operators` | make operators |
+| `operators` | make operators and change permissions (`set-group`, `set-member`) |
 | `bans` | kick and ban players and change the allow list |
 | `settings` | change server settings and game rules |
 | `worlds` | make worlds of its own |
@@ -467,7 +468,7 @@ of these again".
 | `on_login` | someone is about to join (name, UUID, edition, address) | `LoginOutcome::Deny(reason)` |
 | `on_join`, `on_quit` | a player joined or is leaving | |
 | `on_announce` | the server is about to tell everyone that a player joined, left or died (`Announcement`) | yes (nothing is said), or other words (`ChatOutcome::Rewrite`) |
-| `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`) |
+| `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`), or say how the whole line looks (`ChatOutcome::Format("§6[VIP] Alex§7: §f{message}")`) |
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
 | `on_player_command` | a player runs any command, vanilla ones too | yes |
 | `on_block_break`, `on_block_place` | a player breaks or places a block, or pours out a bucket (`face`: the side of the clicked block a new one goes against) | yes |
@@ -847,6 +848,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **Other plugins:** `ask(who, question, details)` asks one of them and has the answer at
   once, `publish(topic, payload)` tells all of them something (`on_message`): see
   [asking another plugin](#asking-another-plugin).
+- **Words in texts:** `words::fill_in` puts in what stands for `{player}` or `{bank.balance}`,
+  whoever knows it: see [words that stand for something](#words-that-stand-for-something).
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
   plugin's id.
 
@@ -996,6 +999,7 @@ them in `permissions.json` in the server's folder:
 /perm player Steve group add builders     put a player in a group
 /perm group builders parent add helpers   a group has what another group has
 /perm check Steve gems.give               see whether a player has it
+/perm group builders delete               a group is gone, and nobody is in it
 /perm player Steve | group builders | groups | nodes | reload
 ```
 
@@ -1019,6 +1023,71 @@ editions, also through `/execute`. Inside a command vanilla's own rules still ho
 player below level 2 cannot use entity selectors such as `@p`, so they give names or
 coordinates. A `*` entry covers vanilla's commands as well. The console, RCON, command
 blocks and functions keep their own levels.
+
+**What there is to say about a group or a player** is kept there, too: a prefix, a suffix, or anything
+else under a name of its own. It gives nobody a right; plugins show it.
+
+```
+/perm group vip set prefix "&6[VIP] "     &6 is a colour; the quotes keep the space at the end
+/perm player Steve set prefix "&c[Boss] " a player's own comes before their groups'
+/perm player Steve unset prefix           and the group's is back
+```
+
+Plugins read them with `player.value("prefix")`, which goes by the same order as permissions, or
+with `{player.prefix}` in a text (below). `set_value` says something about a player, such as a title
+they earned. `player.groups()`, `join_group` and `leave_group` are for shops that sell ranks and
+the like; `server::groups`, `set_group`, `remove_group`, `get_member` and `set_member` are all
+there is, for players who are away as well. An owner can forbid a plugin to change permissions and
+groups (`/plugins forbid shop operators`).
+
+### Words that stand for something
+
+An owner writes in your plugin's settings: `Hello {player}, you have {bank.balance} coins`. You have
+never heard of a bank, but one is running, and it knows. One call puts it all in:
+
+```rust
+let line = words::fill_in(self, &self.greeting, Some(&player));
+```
+
+- The game has words of its own: `{player}`, `{player.health}`, `{player.world}`, `{player.ping}`,
+  `{player.prefix}`, `{player.score:kills}`, `{player.statistic:custom/deaths}`, `{server.online}`,
+  `{server.tps}`, `{server.time}` and more. `/plugins words` lists them with those of all plugins,
+  and `/plugins words Hello {player}` tries a text out. `server::known_words` has the list.
+- `{word|otherwise}` says what stands there when there is nothing to say, or no such word:
+  `{bank.balance|no bank}`. Without that, a word nobody knows stays as it is, so a mistake is
+  seen; so do braces that are no word, such as JSON.
+- `{word:more}` tells the word more: which score, which place on a list.
+- The last value is the player the text is about, if there is one.
+- Fill in what owners and plugins wrote, never what a player typed: they could ask about others.
+  What a word stands for is not looked through again, so a name with braces in it does nothing.
+
+A plugin that knows something others may want to show has words, too. Their names begin with its id
+and a dot:
+
+```rust
+fn enable() -> Result<Self, String> {
+    words::register("bank.balance", "how many coins the player has")?;
+    // …
+}
+
+fn on_word(&mut self, word: String, detail: String, about: Option<Player>) -> Option<String> {
+    match word.as_str() {
+        "bank.balance" => Some(self.coins(&about?).to_string()),
+        "bank.richest" => self.richest(detail.parse().unwrap_or(1)), // {bank.richest:3}
+        _ => None, // nothing to say
+    }
+}
+```
+
+- What a plugin `offers` works as well: whatever bank a server has, `{economy.balance}` is the
+  `balance` of the one that offers an `economy`.
+- Answer from what you know: texts on the screen are filled in again and again.
+- `fill_in` does your own words itself. `server::fill_in` leaves them as they are, because a plugin
+  cannot be called while it is calling.
+- A plugin that waits for an answer itself cannot be asked meanwhile: its words are unknown then.
+
+The [`board`](examples/board/src/lib.rs) example is all this at once: a sidebar, the player list, names
+above heads and lines of chat, as the owner writes them in a text file.
 
 ### Words to click on
 
@@ -5151,6 +5220,9 @@ The [`examples/`](examples) folder shows all of this.
 - [`mason`](examples/mason/src/lib.rs) is a small world editor: mark a box with an axe, then `/mason set`,
   `replace`, `walls`, `copy`, `paste right` and `undo`; `load` and `save` for the files of WorldEdit,
   Litematica and structure blocks of both editions.
+- [`board`](examples/board/src/lib.rs) shows a sidebar, texts around the player list, names and lines
+  of chat as the owner writes them in `plugins/board/board.txt`, with [words](#words-that-stand-for-something)
+  such as `{bank.balance}` that any other plugin fills in.
 - [`survey`](examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
   chunks if you like, on other cores while the game goes on.
 - [`outlook`](examples/outlook/src/lib.rs) shows land from far away, before anyone was there: to a mod in

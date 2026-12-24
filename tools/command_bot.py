@@ -90,12 +90,28 @@ def render(c):
 # How chat types show in English, by registry id (`minecraft:chat_type`, in id order).
 CHAT_TYPES = ['<{0}> {1}', '* {0} {1}', '{0} whispers to you: {1}', 'You whisper to {2}: {1}', '[{0}] {1}', '{2} <{0}> {1}', '-> {2} <{0}> {1}']
 
+def chat_type(b, i):
+    """The chat type at b[i:], as a format for the sender, the content and the target, and the
+    index after it: one of the registry, or one that is written out (what the chat shows, then
+    what the narrator reads: a text or its key, which of the three it takes, and a style)."""
+    ty, i = rvi(b, i)
+    if ty: return CHAT_TYPES[ty - 1], i
+    both = []
+    for _ in range(2):
+        n, i = rvi(b, i); key = b[i:i + n].decode(); i += n
+        n, i = rvi(b, i); takes = []
+        for _ in range(n):
+            t, i = rvi(b, i); takes.append(['{0}', '{2}', '{1}'][t])
+        style, i = nbt(b, i + 1, b[i])
+        both.append(render({'translate': key, 'with': takes}))
+    return both[0], i
+
 def decorated(b, i, content):
     """The chat type, sender and target at b[i:], put around the content."""
-    ty, i = rvi(b, i)
+    kind, i = chat_type(b, i)
     name, i = text(b, i)
     target = text(b, i + 1)[0] if b[i] else ''
-    return CHAT_TYPES[ty - 1].format(name, content, target)
+    return kind.format(name, content, target)
 
 def player_chat(b):
     """PLAYER_CHAT as the client shows it."""

@@ -162,6 +162,8 @@ mod plugin_command_tests;
 #[cfg(test)]
 mod plugin_news_tests;
 #[cfg(test)]
+mod plugin_word_tests;
+#[cfg(test)]
 mod plugin_world_tests;
 #[cfg(test)]
 mod plugin_score_tests;
@@ -384,6 +386,7 @@ mod plugin_building_tests;
 mod plugin_area_tests;
 #[cfg(test)]
 mod plugin_records_tests;
+mod plugin_words;
 mod plugin_worlds;
 mod plugin_disguises;
 pub mod plugin_skins;
@@ -2143,8 +2146,8 @@ impl Sim {
             }
             ToGame::Turn { id, yaw, pitch } => self.only_turned(id, yaw, pitch),
             ToGame::Chat { id, msg, signed } => {
-                if let Some(msg) = self.plugin_chat(id, msg) {
-                    self.player_chat(id, msg, signed);
+                if let Some((msg, format)) = self.plugin_chat(id, msg) {
+                    self.player_chat(id, msg, format, signed);
                 }
             }
             ToGame::ChatKey { id, key } => self.chat_key(id, key),
