@@ -11,7 +11,7 @@
   "border": { "warning-blocks": 5, "warning-ticks": 300, "safe-blocks": 5, "damage-per-block": 0.2 },
   "boss-bar": { "progress": 1, "color": "purple", "style": "solid" },
   "building": { "entities": [], "offset": [0, 0, 0], "name": "", "author": "", "unknown": [] },
-  "button-form": { "body": "" },
+  "button-form": { "body": "", "pictures": [] },
   "camera-shot": { "ticks": 0, "ease": "smooth", "stay": 0 },
   "chunk-pos": { "dimension": "overworld" },
   "command-part": { "takes": "word" },
