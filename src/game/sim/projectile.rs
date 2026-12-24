@@ -735,6 +735,11 @@ impl Sim {
         player || self.mobs.list.get(&id).is_some_and(|o| o.t.has(MobType::LIVING))
     }
 
+    /// `getOwner() instanceof LivingEntity`: a boat or a crystal that shoots is nobody.
+    fn alive_at_all(&self, owner: Option<Owner>) -> Option<Owner> {
+        owner.filter(|o| self.is_living(o.id, o.player))
+    }
+
     fn is_projectile(&self, t: Target) -> bool {
         !t.player && self.mobs.list.get(&t.id).is_some_and(|o| pj::is_flown(o.ty))
     }
@@ -919,7 +924,7 @@ impl Sim {
                 m.fire_ticks = 0;
             } else {
                 if m.fire_ticks % 20 == 0 && m.lava.height <= 0.0 {
-                    self.shot_hurt(m);
+                    self.shot_hurt(m, true);
                 }
                 m.fire_ticks -= 1;
             }
@@ -1257,6 +1262,9 @@ impl Sim {
     /// thrown damage source). Knockback goes the way the projectile flew. Returns whether
     /// it was hurt.
     fn projectile_hurt(&mut self, m: &mut Mob, owner: Option<Owner>, t: Target, kind: DamageKind, amount: f32, push: [f64; 3]) -> bool {
+        if m.age == 1 {
+            self.show_at_once(m); // (The blow names it.)
+        }
         let p = pj::proj(m);
         static FELT: ItemTag = ItemTag::new("knocks_back_players_even_with_zero_damage");
         let shot = Impact {
@@ -2102,7 +2110,7 @@ impl Sim {
     fn wind_hit(&mut self, m: &mut Mob, owner: Option<Owner>, hit: Hit) {
         match hit {
             Hit::Entity(t, _) => {
-                self.projectile_hurt(m, owner, t, DamageKind::WindCharge, 1.0, [0.0; 3]);
+                self.projectile_hurt(m, self.alive_at_all(owner), t, DamageKind::WindCharge, 1.0, [0.0; 3]);
                 self.wind_burst(m, owner, m.pos);
             }
             Hit::Block(b) => {
@@ -2153,7 +2161,7 @@ impl Sim {
     /// `WitherSkull.onHitEntity`: 8 damage from a living owner (who heals 5 on a kill), else
     /// 5 magic damage; then Wither II for 10 seconds on normal, 40 on hard.
     fn skull_hit_entity(&mut self, m: &mut Mob, owner: Option<Owner>, t: Target) {
-        let hurt = match owner {
+        let hurt = match self.alive_at_all(owner) {
             Some(o) => {
                 let hurt = self.projectile_hurt(m, owner, t, DamageKind::WitherSkull, 8.0, [0.0; 3]);
                 let alive = if t.player { self.players.get(&t.id).is_some_and(|p| !p.dead) } else { self.mobs.list.get(&t.id).is_some_and(|tm| tm.alive()) };
@@ -2201,7 +2209,7 @@ impl Sim {
         }
         let p = pj::proj(m).unwrap();
         // `cloud.setOwner` only takes a living owner.
-        let owner = owner.and_then(|o| p.owner.map(|u| (u, o.id)));
+        let owner = self.alive_at_all(owner).and_then(|o| p.owner.map(|u| (u, o.id)));
         let cloud = cl::dragon_breath(at, owner);
         let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
         // Level event 2006 (the splash and its sound; Bedrock shows ender eye particles and
@@ -2407,7 +2415,7 @@ impl Sim {
                 Hit::Entity(t, _) => t.pos,
                 Hit::Block(_) => m.pos,
             };
-            let by = owner.and_then(|o| pj::proj(m).and_then(|p| p.owner).map(|u| (u, o.id)));
+            let by = self.alive_at_all(owner).and_then(|o| pj::proj(m).and_then(|p| p.owner).map(|u| (u, o.id)));
             self.add_mob(cl::lingering(at, by, &item));
         }
         let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];

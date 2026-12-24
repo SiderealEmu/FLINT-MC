@@ -5467,7 +5467,7 @@ impl Sim {
         p.health = 0.0;
         p.using = None;
         p.fall_distance = 0.0;
-        (p.env.fire, p.env.frozen) = (0, 0);
+        (p.env.fire, p.env.burns, p.env.frozen) = (0, false, 0);
         p.health_dirty = true;
         let at = p.died_here();
         p.send(Event::YouDied { message: Arc::new(message.clone()), at });

@@ -6,6 +6,7 @@ use super::environment_tests::join;
 use super::redstone_tests::sim;
 use super::*;
 use crate::game::mob::projectile as pj;
+use crate::game::mob::track::MobUpdate;
 use crate::game::mob::types_gen::{id as ty, meta};
 
 /// Projectile ticks, clearing what was removed.
@@ -15,6 +16,12 @@ fn fly(s: &mut Sim, n: u32) {
         s.tick_projectiles();
         s.mobs.list.retain(|_, m| !m.removed);
     }
+}
+
+/// A tick in which players are told of what flies, too.
+fn turn(s: &mut Sim) {
+    s.tick_projectiles();
+    super::decor_tests::step(s, 1);
 }
 
 fn speed(v: [f64; 3]) -> f64 {
@@ -233,14 +240,23 @@ fn summoned(s: &mut Sim, what: &str, at: [f64; 3], vel: [f64; 3], more: &str) ->
 #[test]
 fn a_shot_nobody_fired_answers_for_itself_or_nobody() {
     let mut s = sim("fb_nobody");
-    let _p = join(&mut s, [0.5, -60.0, -3.5]);
+    let (_id, mut rx) = join(&mut s, [0.5, -60.0, -3.5]);
     for (x, what, cause, direct) in [(0.5, "small_fireball", true, true), (10.5, "wither_skull", false, false), (20.5, "arrow", true, true)] {
-        let pig = s.summon("cow", [x, -60.0, 5.5]).unwrap();
-        s.mobs.list.get_mut(&pig).unwrap().no_ai = true;
+        let cow = s.summon("cow", [x, -60.0, 5.5]).unwrap();
+        s.mobs.list.get_mut(&cow).unwrap().no_ai = true;
+        turn(&mut s); // (The player sees the cow.)
         let shot = summoned(&mut s, what, [x, -59.5, 2.5], [0.0, 0.0, 1.0], "");
-        fly(&mut s, 6);
-        let d = s.mobs.list[&pig].last_damage.unwrap_or_else(|| panic!("{what} hit"));
-        assert_eq!((d.attacker, d.direct), (cause.then_some(shot), direct.then_some(shot)), "{what}");
+        let mut first = None;
+        for _ in 0..6 {
+            turn(&mut s);
+            // (The skull blows up beside it right after.)
+            let hurts = |e: &Event| match e {
+                Event::MobUpdates(l) => l.iter().find_map(|u| if let MobUpdate::Damage { id, attacker, direct, .. } = u { (*id == cow).then_some((*attacker, *direct)) } else { None }),
+                _ => None,
+            };
+            first = first.or_else(|| std::iter::from_fn(|| rx.try_recv().ok()).find_map(|e| hurts(&e)));
+        }
+        assert_eq!(first, Some((cause.then_some(shot), direct.then_some(shot))), "{what}");
     }
 }
 
@@ -252,10 +268,23 @@ fn a_dragon_fireball_that_reaches_its_owner_leaves_its_cloud() {
     let m = s.mobs.list.get_mut(&cow).unwrap();
     m.no_ai = true;
     let uuid = m.uuid;
-    let ball = summoned(&mut s, "dragon_fireball", [0.5, -59.5, 0.5], [0.0, 0.0, 1.0], "");
+    let ball = summoned(&mut s, "dragon_fireball", [0.5, -59.5, 0.9], [0.0, 0.0, 1.0], "");
     pj::set_owner(s.mobs.list.get_mut(&ball).unwrap(), Some((cow, uuid, false)));
     fly(&mut s, 10);
     assert_eq!(s.mobs.list.values().filter(|m| m.ty == ty::AREA_EFFECT_CLOUD).count(), 1);
+}
+
+#[test]
+fn fire_that_burns_a_shot_has_its_motion_told() {
+    let mut s = sim("fb_burns");
+    let _p = join(&mut s, [0.5, -60.0, -3.5]);
+    let ball = summoned(&mut s, "snowball", [0.5, -58.5, 1.5], [0.0, 0.0, 0.2], ",Fire:41s");
+    // (`markHurt`, once a second.)
+    let told = [0; 3].map(|_| {
+        fly(&mut s, 1);
+        std::mem::take(&mut s.mobs.list.get_mut(&ball).unwrap().tracker.sync_velocity)
+    });
+    assert_eq!(told, [false, true, false]);
 }
 
 #[test]

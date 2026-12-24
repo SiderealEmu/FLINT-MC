@@ -160,6 +160,7 @@ fn whose_arm_the_server_swings() {
     assert_eq!(swings(&mut t, hen), Some(false));
     assert!(!t.players[&p].inv.slots[t.players[&p].inv.selected].is_empty());
     // A villager without a job shakes its head, and no arm moves.
+    t.console_command("item replace entity @p weapon.mainhand with stick", false);
     let nitwit = t.summon_nbt("villager", [0.5, -60.0, 1.5], &nbt("{NoAI:1b,VillagerData:{profession:nitwit,level:1,type:plains}}")).unwrap();
     assert_eq!(swings(&mut t, nitwit), None);
 }

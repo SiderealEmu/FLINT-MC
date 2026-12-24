@@ -283,6 +283,7 @@ def run(kind, folder, where, out):
     for name, lines in files: open(f'{pack}/data/s/function/{name}.mcfunction', 'w').write('\n'.join(lines) + '\n')
     s = ws.Server(kind, folder, where, 'flat', 'false', packs='vanilla,minecart_improvements' if os.environ.get('NEW_CARTS') else 'vanilla')
     for c in ('spawn_mobs false', 'random_tick_speed 0', 'advance_time false', 'max_block_modifications 100000', 'max_entity_cramming 0', 'command_block_output false', 'spectators_generate_chunks true', *(('block_drops false', 'mob_drops false', 'entity_drops false') if 'shots' in cf.SCENES else ())): s.cmd(f'gamerule {c}')
+    s.cmd('time set midnight')  # (Nobody burns.)
     s.cmd('tick unfreeze')
     rows = (cf.COUNT + 7) // 8
     for row in range(rows): s.cmd(f'forceload add 0 {row * cf.APART} 255 {row * cf.APART + 31}')

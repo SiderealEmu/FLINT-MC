@@ -88,6 +88,11 @@ impl Sim {
                 m.mark_moved();
             }
         }
+        // (Also one that burst on the way.)
+        if pj::proj(m).is_some_and(|p| p.life == 0) && !m.silent {
+            let java = "entity.firework_rocket.launch";
+            self.broadcast_near(m.pos, 48.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: m.pos, volume: 3.0, pitch: 1.0 });
+        }
         if m.removed {
             return;
         }
@@ -97,11 +102,6 @@ impl Sim {
         m.pitch = lerp_rotation(m.pitch, angle_of(v[1], sd));
         m.yaw = lerp_rotation(m.yaw, angle_of(v[0], v[2]));
         m.head_yaw = m.yaw;
-        let p = pj::proj_mut(m).unwrap();
-        if p.life == 0 && !m.silent {
-            let java = "entity.firework_rocket.launch";
-            self.broadcast_near(m.pos, 48.0, Event::Sound { java, bedrock: bedrock_sound(java), pos: m.pos, volume: 3.0, pitch: 1.0 });
-        }
         let p = pj::proj_mut(m).unwrap();
         p.life += 1;
         if p.life > p.lifetime {

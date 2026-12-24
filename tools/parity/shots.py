@@ -1,4 +1,4 @@
-"""Things that fly at mobs, at things and at blocks (for course_watch.py, ONLY=shots)."""
+"""Things that fly at mobs, at things and at blocks (for course_watch.py, ONLY=shots) and at players (for walk_watch.py, SHOTS=1)."""
 import math
 
 import course_fuzz as cf
@@ -38,6 +38,12 @@ note_block candle_cake[lit=false] white_shulker_box soul_campfire[lit=false] swe
 daylight_detector'''.split()
 
 
+def aimed(start, end, speed):
+    way = [b - a for a, b in zip(start, end)]
+    fast = speed / math.sqrt(sum(v * v for v in way))
+    return '[' + ','.join(f'{v * fast:.4f}d' for v in way) + ']'
+
+
 def scene(r, n):
     """Three without a will, blocks between them and behind, and something that flies at them every few ticks."""
     x, y, z = n % 8 * cf.APART + 1, cf.BASE, n // 8 * cf.APART + 1
@@ -55,10 +61,8 @@ def scene(r, n):
         what, _, more = r.choice(FLYING).partition(' ')
         start = r.uniform(1, 13), r.uniform(1.5, 4), 12.5
         end = (2.5 + 4 * r.randrange(3), r.uniform(1.1, 2.6), 2.5) if r.random() < 0.7 else (r.uniform(1, 13), r.uniform(1, 4), r.uniform(1, 9))
-        way = [b - a for a, b in zip(start, end)]
-        fast = r.choice((0.6, 1.2, 2, 3)) / math.sqrt(sum(v * v for v in way))
+        motion = aimed(start, end, r.choice((0.6, 1.2, 2, 3)))
         owner = f',Owner:[I;{n},{r.randrange(3)},0,7]' if r.random() < 0.4 else ''
-        motion = ','.join(f'{v * fast:.4f}d' for v in way)
         at = ' '.join(f'{a + b:.4f}' for a, b in zip((x, y, z), start))
-        clock.append((t, None, f'summon {what} {at} {{UUID:[I;{n},{10 + i},0,7],Tags:[t],Motion:[{motion}]{owner}{"," * bool(more)}{more}}}'))
+        clock.append((t, None, f'summon {what} {at} {{UUID:[I;{n},{10 + i},0,7],Tags:[t],Motion:{motion}{owner}{"," * bool(more)}{more}}}'))
     return blocks, things, clock

@@ -13,6 +13,7 @@ ITEMS=1 has them use what they hold (food, drinks, bows, shields, armour, made u
 OWN=1 also compares what the players themselves are told (with ITEMS=1).
 TOUCH=1 puts a mob or a thing that stands still beside each of them: they click it with whatever it takes, hit it and sit on it.
 PAIRS=1 puts a second player into every lane: they walk about each other, get in each other's way and hit each other.
+SHOTS=1 shoots at them with all that flies (with ITEMS=1 they also raise shields).
 """
 import collections
 import hashlib
@@ -33,10 +34,11 @@ import course_watch as cw
 import java_diff
 import hold_fuzz
 import javabot
+import shots
 from javabot import rvi, vi
 
 TICKS = 130
-SPEEDS, PAIRS, STEER, TERRAIN, ITEMS, OWN, TOUCH = (os.environ.get(k) for k in ('SPEEDS', 'PAIRS', 'STEER', 'TERRAIN', 'ITEMS', 'OWN', 'TOUCH'))
+SPEEDS, PAIRS, STEER, TERRAIN, ITEMS, OWN, TOUCH, SHOTS = (os.environ.get(k) for k in ('SPEEDS', 'PAIRS', 'STEER', 'TERRAIN', 'ITEMS', 'OWN', 'TOUCH', 'SHOTS'))
 ITEMS = ITEMS or TOUCH
 SADDLED = 'Tame:1b,equipment:{saddle:{id:saddle}},'
 RIDES = {'oak_boat': '', 'bamboo_chest_raft': '', 'horse': SADDLED, 'camel': SADDLED, 'pig': SADDLED, 'strider': SADDLED, 'nautilus': SADDLED, 'skeleton_horse': SADDLED} if STEER else {k: '' for k in ('pig', 'oak_boat', 'minecart', 'horse', 'armor_stand')}
@@ -158,6 +160,13 @@ def life(n, who='W'):
             what = r.choice(USED) if r.random() < 0.75 else r.choice(('stick', 'stone', 'iron_sword')) + f'[{",".join(hold_fuzz.made_up(r))}]'
             orders.setdefault(t, []).append(f'item replace entity {name} {r.choice(("weapon.mainhand", "weapon.mainhand", "weapon.offhand", "hotbar.3"))} with {what}{r.choice(("", " 3")) if "[" not in what else ""}')
             if r.random() < 0.2: orders[t].append(f'effect give {name} hunger 1 255 true')
+    for t in range(START, TICKS - 6, 5) if SHOTS else ():
+        what, _, more = r.choice(shots.FLYING).partition(' ')
+        start, end = [r.uniform(-4, 4), r.uniform(-0.5, 3), r.uniform(-4, 4)], [r.uniform(-0.5, 0.5), r.uniform(0.1, 2), r.uniform(-0.5, 0.5)]
+        motion = shots.aimed(start, end, r.choice((0.3, 0.6, 1.2, 2, 3)))
+        owner = f',Owner:{uuid_of(name)}' if r.random() < 0.2 else ''
+        orders.setdefault(t, []).append(f'execute at {name} run summon {what} {" ".join(f"~{v:.3f}" for v in start)} {{UUID:[I;{n},{100 + t + 200 * (who == "V")},0,7],Motion:{motion}{owner}{"," * bool(more)}{more}}}')
+        if r.random() < 0.15: orders[t].append(f'effect give {name} instant_health')
     if STEER: orders[START - 2] = [f'item replace entity {name} weapon.offhand with {"warped_fungus" if ride == "strider" else "carrot"}_on_a_stick', f'ride {name} mount @e[tag=r{n},limit=1]']
     return does, orders, mode, ride
 
