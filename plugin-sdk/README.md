@@ -2805,6 +2805,18 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
   `merge_entity_data(id, "{transformation:{scale:[4f,4f,4f]}}")`. Bedrock's entities have one
   size for every direction, so they take the middle number (up and down). Players on both
   editions then see the same size, and one model can stand for a picture many blocks wide.
+- It may also stand off its entity's place, and glide there: give it a translation and the
+  ticks it takes, as for any Java display:
+  `{start_interpolation:0,interpolation_duration:10,transformation:{translation:[0f,2f,0f]}}`.
+  Both editions draw the way there by themselves, and the server does such a change quickly, so
+  a plugin can keep many hundred models moving with a few changes a second each. Turn one at
+  once with `Rotation` (without a `teleport_duration`). Bedrock leaves out other changes of the
+  transformation (its own rotations, or a size that is not the same in every direction).
+- Models whose names differ only in a number at the end (`wave0`, `wave1`, up to 64 of them) are
+  one family: a model can go from one of them to another by getting the other's `item`
+  (`entity_data` of one that shows it) without vanishing for a moment on Bedrock.
+- Pictures may be half see-through, as water or coloured glass is; both editions blend them
+  with what is behind.
 - A model is lit by the block its middle is in. Inside a solid block it is drawn dark on
   Java, so make the block of a machine `unseen()` or `see_through()` when the model stands
   in its place (the gems example's drive shaft), or put the model beside it (its gem

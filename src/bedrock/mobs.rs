@@ -411,6 +411,8 @@ pub struct Shown {
     /// The actor data, properties and health the client has: only what differs is sent again.
     sent: Sent,
     props: Box<[u8]>,
+    /// The same of a plugin model.
+    model: Option<crate::plugin::models::Told>,
     health: [f32; 2],
 }
 
@@ -545,6 +547,7 @@ impl Shown {
                 super::properties::write(&mut b, &s.data);
                 b.into()
             },
+            model: super::display::model_told(&s.data, s.yaw, crate::plugin::models::wall_ticks()),
             health: [s.health, s.max_health],
         };
         shown.stand_still(s.id, s.vehicle.filter(|_| s.data.piece.is_some()).unwrap_or(0));
@@ -2076,7 +2079,7 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     let shape = s.data.shape.and_then(|x| x.own.shape.as_ref());
     let held = super::display::form(&s.data, s.yaw, s.pitch) == Form::Held;
     let display = if held { Some("minecraft:fox") } else { super::display::bedrock_type(s.ty) };
-    b.str(model.as_ref().map(|(m, _)| m.id.as_str()).or(shape.map(|x| x.actor.as_str())).or(display).unwrap_or(kind));
+    b.str(model.as_ref().map(|(m, _)| m.actor.as_str()).or(shape.map(|x| x.actor.as_str())).or(display).unwrap_or(kind));
     let turn = yaw_offset(s.ty);
     let sleep = sleep_of(&s.data);
     let (dx, dz) = sleep.map_or((0.0, 0.0), |o| (o.0, o.1));
@@ -2096,7 +2099,8 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
         // (Its animations turn what it holds.)
         (0.0, 0.0, 0.0)
     } else {
-        (shown_pitch(&s.data, s.pitch), s.yaw + turn, s.head_yaw + turn)
+        let less = super::display::model_yaw(&s.data, s.yaw);
+        (shown_pitch(&s.data, s.pitch), s.yaw + turn - less, s.head_yaw + turn - less)
     };
     b.f32_le(pitch);
     b.f32_le(yaw);
@@ -2124,9 +2128,9 @@ pub fn add_actor(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
         meta.put(key::OWNER, META_T_I64, |b| b.zz64(s.spawn_data as i64));
     }
     meta.write(&mut b);
-    match &model {
-        // (AddActor: the client draws it from now.)
-        Some((_, look)) => crate::plugin::models::write_properties(&mut b, look, crate::plugin::models::wall_ticks()),
+    // (AddActor: the client draws it from now.)
+    match super::display::model_told(&s.data, s.yaw, crate::plugin::models::wall_ticks()) {
+        Some(told) => told.write(&mut b, None),
         None => super::properties::write(&mut b, &s.data),
     }
     b.uvar(0); // links: sent on their own (the connection seats passengers it shows)
@@ -2456,7 +2460,8 @@ fn move_absolute(id: i32, s: &Shown, teleport: bool) -> (u32, Vec<u8>) {
     } else if s.held.is_some() {
         (0.0, 0.0, 0.0)
     } else {
-        (s.pitch, s.yaw + turn, s.head_yaw + turn)
+        let less = s.display.as_deref().map_or(0.0, |d| super::display::model_yaw(d, s.yaw));
+        (s.pitch, s.yaw + turn - less, s.head_yaw + turn - less)
     };
     let mut b = Vec::with_capacity(24);
     put_place(&mut b, id, s.on_ground, teleport, at, turned);
@@ -2674,9 +2679,15 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
     };
     let data_came = matches!(u, MobUpdate::Data { .. });
     let turned = turned != (shown.yaw, shown.pitch);
+    // (A model of another family is another entity type.)
+    let family = |d: &Synced| super::display::model(d).map(|(m, _)| &m.actor);
+    // (Its actor or its pose has the display's yaw, which can change with the data.)
+    let less = |d: &Synced| super::display::model_yaw(d, shown.yaw);
+    let swapped = data_came && shown.display.as_deref().is_some_and(|d| less(d) != less(&data));
+    let other = data_came && shown.form == Form::Own && shown.display.as_deref().and_then(family) != family(&data);
     shown.display = Some(data.clone());
     let form = super::display::form(&data, shown.yaw, shown.pitch);
-    if form != shown.form {
+    if form != shown.form || other {
         if shown.form != Form::Hidden {
             out.push(remove(actor(id, shown)));
         }
@@ -2688,6 +2699,7 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
         if form != Form::Hidden {
             shown.sent = metadata(&data, id, [shown.yaw, shown.pitch]).prints();
             shown.seen = crate::plugin::models::wall_ticks();
+            shown.model = super::display::model_told(&data, shown.yaw, shown.seen);
             out.extend(add_actor(&spawned(id, data.clone(), shown.pos, [shown.yaw, shown.pitch])));
             // (The name follows: it may have changed as well.)
             let tag = shown.tag.take();
@@ -2699,11 +2711,13 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
     if form == Form::Hidden {
         return;
     }
-    let mut moved = !data_came;
+    // (A model that turned at once has that in its properties.)
+    let only_turned = matches!(u, MobUpdate::Move { pos: false, sync: false, .. });
+    let mut moved = swapped || !data_came && !(only_turned && shown.pitch == 0.0 && super::display::model_yaw(&data, 1.0) != 0.0);
     if data_came || turned {
         // (Another block comes as a new actor.)
         if shown.still.is_none_or(|s| s.block == block_drawn(&data, shown.yaw, shown.pitch)) {
-            out.extend(changed_data(actor(id, shown), &data, shown));
+            out.extend(changed_data(actor(id, shown), &data, dirty, shown));
         }
         match form {
             Form::Held => moved |= pose_held(id, &data, dirty, data_came, shown, out),
@@ -2796,7 +2810,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
         // A block of a moving structure: the rest of its data is how Java clients turn it.
         MobUpdate::Data { data, .. } if data.piece.is_some() => shown.display = Some(data.clone()),
         MobUpdate::Data { id, data, health, max_health, .. } => {
-            out.extend(changed_data(*id, data, shown));
+            out.extend(changed_data(*id, data, 0, shown));
             if std::mem::replace(&mut shown.asleep, asleep(data)) && !shown.asleep {
                 out.push(wake_up(*id));
             }
@@ -2965,23 +2979,29 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
 
 /// SetActorData with what changed in an actor's data since the client was last told, if
 /// anything did.
-fn changed_data(id: i32, data: &Synced, shown: &mut Shown) -> Option<(u32, Vec<u8>)> {
+fn changed_data(id: i32, data: &Synced, dirty: u64, shown: &mut Shown) -> Option<(u32, Vec<u8>)> {
     let mut meta = metadata(data, id, [shown.yaw, shown.pitch]);
     lie_down(&mut meta, data, shown.pos);
     meta.only_new(&mut shown.sent);
-    let model = super::display::model(data);
+    let mut model = super::display::model_told(data, shown.yaw, shown.seen);
+    if let (Some(new), Some(last)) = (&mut model, &shown.model) {
+        *new = new.after(last, super::display::glide_time(data, dirty));
+    }
     let mut props = Vec::new();
     super::properties::write(&mut props, data);
     let new_props = *props != *shown.props;
-    if meta.entries.is_empty() && model.is_none() && !new_props {
+    if meta.entries.is_empty() && model == shown.model && !new_props {
         return None;
     }
     let mut b = Vec::with_capacity(16 + meta.values.len());
     b.uvar64(id as u64);
     meta.write(&mut b);
     match model {
-        // A plugin model's pose and spin.
-        Some((_, look)) => crate::plugin::models::write_properties(&mut b, &look, shown.seen),
+        // How a plugin model stands, moves and spins.
+        Some(told) => {
+            told.write(&mut b, shown.model.as_ref());
+            shown.model = model;
+        }
         None if new_props => {
             b.extend_from_slice(&props);
             shown.props = props.into();
@@ -3196,11 +3216,11 @@ mod tests {
     fn only_new_actor_data_is_sent() {
         let mut data = Synced::new(ty::OAK_BOAT);
         let mut shown = Shown::of(&spawn(data.clone()));
-        assert!(changed_data(9, &data, &mut shown).is_none(), "the client has it from the spawn");
+        assert!(changed_data(9, &data, 0, &mut shown).is_none(), "the client has it from the spawn");
         data.moving = true;
-        let (_, b) = changed_data(9, &data, &mut shown).unwrap();
+        let (_, b) = changed_data(9, &data, 0, &mut shown).unwrap();
         assert_eq!(keys(&b), 1, "the flags");
-        assert!(changed_data(9, &data, &mut shown).is_none());
+        assert!(changed_data(9, &data, 0, &mut shown).is_none());
     }
 
     /// A mannequin lies down in its own block when posed asleep and gets up again, and a
@@ -3465,6 +3485,33 @@ mod tests {
         d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(ItemStack::EMPTY);
         assert_eq!(change(&mut shown, &d, 0), [REMOVE_ACTOR]);
         assert!(gone(9, &shown).is_empty());
+    }
+
+    /// A model's yaw is in its pose or, if its display glides round, its actor's: from one to the other
+    /// both are told.
+    #[test]
+    fn a_turned_model_that_begins_to_glide_stays_turned() {
+        let _content = crate::plugin::content::tests::with_test_blocks();
+        let reg = crate::plugin::content::get().unwrap();
+        let wheel = reg.model("flint_test:wheel").unwrap();
+        let look = crate::plugin::models::Look { model: wheel.id.clone(), pose: [0.0, 0.0], axis: 1, spin: 0.0 };
+        let mut d = Synced::new(ty::ITEM_DISPLAY);
+        d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([1.0; 3]);
+        d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(wheel.stack(reg.carrier, &look));
+        let mut s = spawn(d.clone());
+        s.yaw = 90.0;
+        let mut shown = Shown::of(&s);
+        for ticks in [3, 0] {
+            d.vals[m::DISPLAY_POS_ROT_INTERPOLATION_DURATION as usize] = Value::Int(ticks);
+            let mut out = Vec::new();
+            let mut tell = || {
+                out.clear();
+                update(&MobUpdate::Data { id: 9, data: std::sync::Arc::new(d.clone()), dirty: 0, health: 0.0, max_health: 0.0 }, &mut shown, &mut out);
+                kinds(&out)
+            };
+            assert_eq!(tell(), [SET_ACTOR_DATA, MOVE_ACTOR_ABSOLUTE], "{ticks}");
+            assert!(tell().is_empty());
+        }
     }
 
     /// The packets every client gets in the same words leave a mob as those of its own would.

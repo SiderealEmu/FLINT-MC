@@ -1885,7 +1885,7 @@ impl Conn {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&d, b));
         }
         let models = crate::plugin::content::get().map_or(&[][..], |r| &r.models[..]);
-        for m in models {
+        for m in models.iter().filter(|m| m.leads()) {
             self.send(SYNC_ACTOR_PROPERTY, |b| crate::nbt::write_bedrock_network(&crate::plugin::models::property_definitions(m), b));
         }
         let paintings = crate::plugin::content::get().map_or(&[][..], |r| r.paintings());

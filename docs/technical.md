@@ -13,8 +13,8 @@ tested, and how the repository is laid out. What is left to do is on the
 
 ## Performance
 
-Flint is measured every week against vanilla, Paper and Pumpkin, with the same bots on the same
-machine. All results, the settings and the past weeks are on the [benchmark page](benchmarks.md).
+Flint is measured every week against vanilla and the fastest other servers that run the same
+version of Minecraft, with the same bots on the same machine. All results, the settings and the past weeks are on the [benchmark page](benchmarks.md).
 
 <!-- benchmark:start (written by bench/compare.py) -->
 | | Flint | Vanilla | Paper | Pumpkin |
@@ -3066,8 +3066,9 @@ tools/
   fly_bot.py         fast flight at large render distances, with slow frames
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
-bench/compare.py     the weekly benchmark: sets up and measures Flint, vanilla, Paper and Pumpkin,
+bench/compare.py     the weekly benchmark: sets up and measures Flint and the other servers,
                      writes docs/benchmarks.md
+bench/minestom/      a small Minestom server for it
 bench/stress.py      the weekly stress scenes: big machines, blasts, floods and crowds on the same
                      servers, writes docs/stress.md
 ```
