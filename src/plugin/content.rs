@@ -3280,6 +3280,7 @@ fn bedrock_pack(
     }
     files.extend(super::marks::bedrock_files(icons, icon_textures));
     models::bedrock_files(models, &mut files);
+    files.extend(crate::bedrock::hand::files().iter().cloned());
     arts::bedrock_files(paintings, &mut files);
     sparks::bedrock_files(particles, &mut files);
     for shape in mobs::shapes_of(own_mobs) {

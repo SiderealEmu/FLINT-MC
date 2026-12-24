@@ -6,6 +6,7 @@
 //! - The sweep of a sword, the dark hearts of a good hit and the sparkles of an enchanted one,
 //!   which Bedrock does not have: particles of the pack's own with Java's pictures, sizes and
 //!   speeds (`particle` names them).
+//! - What holds item displays, and block displays that are turned (`crate::bedrock::hand`).
 //! - Armor stands in any pose, the illusioner, the killer rabbit and the spectral arrow
 //!   (`mobs`), the world border (`border`) and the sounds of a blow (`sounds`).
 //!
@@ -125,6 +126,7 @@ pub fn build(from: &Sources) -> Result<(BedrockPack, Parts), String> {
     add("illusioner", mobs::illusioner(from));
     add("killer rabbit", mobs::killer_rabbit(from));
     add("spectral arrow", mobs::spectral_arrow(from));
+    files.extend(crate::bedrock::hand::files().iter().cloned());
     files.push(("pack_icon.png".into(), include_bytes!("../../docs/logo/flint-icon-512.png").to_vec()));
     Ok((BedrockPack::seal("Java's look (Flint)", "Makes the game look as it does on Java Edition, whose rules this server plays by", &files), parts))
 }
@@ -308,7 +310,7 @@ pub mod tests {
         let texture = |id: &str| if id.starts_with("misc") || id.starts_with("entity") { Err("gone".into()) } else { Ok(png.clone()) };
         let (pack, parts) = build(&Sources { texture: &texture, sample: &|_| Err("gone".into()), sound: &|_, _| Err("gone".into()) }).unwrap();
         assert_eq!(parts, Parts::default());
-        assert!(crate::plugin::zip::read(&pack.zip).iter().all(|(n, _)| !n.starts_with("entity") && !n.contains("border") && !n.contains("sound")));
+        assert!(crate::plugin::zip::read(&pack.zip).iter().all(|(n, _)| (!n.starts_with("entity") || n.ends_with("flint_hand.entity.json")) && !n.contains("border") && !n.contains("sound")));
     }
 
     #[test]

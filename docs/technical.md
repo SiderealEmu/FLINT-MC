@@ -1006,16 +1006,22 @@ what it sends.
   block or more, five times a second at most, and the old one goes when the new one is drawn;
   `bedrock/conn/steps.rs`) and for an interaction (an invisible stand
   with the same box, so a tap on it reaches the server and swings the arm). Item displays, and
-  block displays that are turned or stretched, are shown the way Bedrock's map makers do it,
-  without a resource pack (`bedrock/held.rs`): an invisible fox holds the item, and animations
-  every client has put it where Java draws the display, with its turn, size, stretch, the pose
-  of its `item_display` context, turning to the viewer, and gliding from one transformation to
-  the next on the client. The item always shows the side Java shows, for blocks turned by
-  their state too. One axis can have a size of its own; with three different sizes the block
-  gets the nearest shape. A name on a display or an interaction is an actor of its own. None
-  of this has been seen on a real Bedrock client yet: the maths is held to the published
-  formulas by unit tests that run the animations' expressions, and the packets to what
-  `/playanimation` sends on Mojang's server (script `display` of `tools/bedrock_diff`).
+  block displays that are turned or stretched, are held up by an entity type of Flint's own
+  (`flint:hand`, `bedrock/hand.rs`), which comes with the packs Flint sends anyway (Java's look
+  and what plugins add): nothing but bones, the last of which is a hand. A display's whole
+  transformation is in the entity's properties (at most 150 bytes, and after that only what
+  changed), and the client does with it what Java's does: place, left rotation, size and right
+  rotation by themselves, the turns by the same way between quaternions, the turn of the entity
+  on a clock of its own, turning to the viewer, and the pose of its `item_display` context.
+  Bedrock draws what a hand holds small and askew, by the steps of the old Java client; the last
+  bone undoes that. Unit tests run the pack's own files as a client would and compare every kind
+  of display with Java's maths, at rest and gliding. A client without the packs gets what
+  Bedrock's map makers do without one (`bedrock/held.rs`): an invisible fox holds the item, and
+  animations every client has put it in place; one axis can have a size of its own there, and
+  with three different sizes the block gets the nearest shape. (On an Xbox nothing of the fox's
+  was seen.) A name on a display or an interaction is an actor of its own. The entity has not
+  been seen on a real Bedrock client yet; how the client holds things agrees with what
+  GeyserDisplayEntity and the Bedrock wiki found by trying.
 - Cushions (both editions), the seats new in 26.x, ported from vanilla 26.4.1: the cushion
   items set a cushion down on top of the clicked block, at the height of the click (inside
   cauldrons, hoppers and composters, where the click meets their insides), facing the way
@@ -2698,9 +2704,9 @@ identity, so a login naming a player who is already on the console is taken as a
   wrap). [`tools/display_bot.py`](../tools/display_bot.py) (20 checks: the spawn and data
   packets of each kind, with only the values that differ from the defaults, updates after
   `/data merge`, markers never sent, and clicks on an interaction) passes against Flint and
-  against the vanilla server alike, and `bdisplay.js` (33 checks) covers the Bedrock side:
+  against the vanilla server alike, and `bdisplay.js` (33 checks, for a client with Flint's packs and one without) covers the Bedrock side:
   the text shape with its text, colours, scale, place and holder, its update and removal,
-  block displays as falling blocks with the right block and size or held by a fox, item
+  block displays as falling blocks with the right block and size or held up, item
   displays with their item, name and glide, and taps on an interaction.
 - **Cushions.** One scenario (`cushions.txt`: 19 cushions on the ground, slabs, a fence and
   water, buried in stone, in lava and fire, pushed by a piston, by a blast, killed, changed
