@@ -686,7 +686,7 @@ pub fn element_exists(reg: &str, id: &str) -> bool {
         return match reg {
             "block" => crate::data::blocks::registry().block(id).is_some(),
             "item" => crate::plugin::content::get().is_some_and(|c| c.item(id).is_some()),
-            _ => crate::data::start_files::REGISTRIES.contains(&reg) && registry_has(reg, id),
+            _ => (PACK_DIRS.contains(&reg) || crate::data::start_files::REGISTRIES.contains(&reg)) && registry_has(reg, id),
         };
     };
     match reg {

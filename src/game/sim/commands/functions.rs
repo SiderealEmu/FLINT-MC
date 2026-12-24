@@ -375,11 +375,13 @@ impl Functions {
         self.fns.clear();
         self.unread = sources.into_iter().map(|(id, text)| (id, text, String::new())).collect();
         self.tag_files = tag_files;
+        self.adv_files = adv_files.into_iter().map(|(id, (_, v))| (id, v)).collect();
+        // (They may name advancements of the packs, which come to life in the next tick.)
+        advcmd::expect(&self.adv_files);
         self.read_functions();
         if self.settled {
             self.tell_unread();
         }
-        self.adv_files = adv_files.into_iter().map(|(id, (_, v))| (id, v)).collect();
         crate::world::worldgen::structure::template::set_sources(self.dir.join("generated"), structures, vanilla_at.is_none());
         self.macros.clear();
         self.post_reload = true;

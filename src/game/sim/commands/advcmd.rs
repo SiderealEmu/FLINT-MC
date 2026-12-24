@@ -130,10 +130,8 @@ fn parse_display(d: &serde_json::Value) -> Result<Display, String> {
     })
 }
 
-/// Every advancement: the vanilla ones, then the enabled packs' (a pack's file replaces
-/// one with the same id). Files are read one at a time, so that only what is kept from
-/// them takes memory.
-fn load_tree(pack_files: &BTreeMap<String, serde_json::Value>) -> (Tree, Triggers) {
+/// The advancements there are, and where vanilla's are found.
+fn all_files(pack_files: &BTreeMap<String, serde_json::Value>) -> BTreeMap<String, Option<&'static str>> {
     let mut files: BTreeMap<String, Option<&'static str>> = BTreeMap::new();
     for path in crate::data::items::datapack_list("advancement/") {
         let name = path.trim_start_matches("advancement/").trim_end_matches(".json");
@@ -142,6 +140,19 @@ fn load_tree(pack_files: &BTreeMap<String, serde_json::Value>) -> (Tree, Trigger
     for id in pack_files.keys() {
         files.entry(id.clone()).or_insert(None);
     }
+    files
+}
+
+/// What `load_tree` will load can be named in commands from now on.
+pub(super) fn expect(pack_files: &BTreeMap<String, serde_json::Value>) {
+    *adv::ids().write() = Arc::new(all_files(pack_files).into_keys().map(Arc::from).collect());
+}
+
+/// Every advancement: the vanilla ones, then the enabled packs' (a pack's file replaces
+/// one with the same id). Files are read one at a time, so that only what is kept from
+/// them takes memory.
+fn load_tree(pack_files: &BTreeMap<String, serde_json::Value>) -> (Tree, Triggers) {
+    let files = all_files(pack_files);
     let mut pending = Vec::with_capacity(files.len());
     let mut criteria = HashMap::with_capacity(files.len());
     let mut files: Vec<_> = files.into_iter().collect();

@@ -16,8 +16,30 @@ use std::sync::Arc;
 pub(super) fn split(rest: &str) -> Option<(&str, &str)> {
     let cut = if rest.starts_with("worldgen/") { rest.match_indices('/').nth(1)?.0 } else { rest.find('/')? };
     let (reg, path) = (&rest[..cut], &rest[cut + 1..]);
-    (!path.is_empty()).then_some((reg, path))
+    (!path.is_empty() && is_registry(reg)).then_some((reg, path))
 }
+
+/// Whether anything looks for tags in `tags/<reg>/`. (Packs for several versions of the game
+/// bring the folders of older ones too, such as `tags/blocks/`.)
+fn is_registry(reg: &str) -> bool {
+    BUILT_IN.split(' ').any(|r| r == reg) || crate::data::start_files::REGISTRIES.contains(&reg) || KINDS.contains(&reg)
+}
+
+/// The registries that are part of the game itself (`BuiltInRegistries`).
+const BUILT_IN: &str = "activity attribute attribute_type block block_entity_type block_predicate_type chunk_status command_argument_type command_suggestion_type \
+    consume_effect_type context_float_provider_type context_int_provider_type context_key_set creative_mode_tab custom_stat data_component_predicate_type \
+    data_component_type debug_subscription dialog_action_type dialog_body_type dialog_type dispense_behavior_type enchantment_effect_component_type \
+    enchantment_entity_effect_type enchantment_level_based_value_type enchantment_location_based_effect_type enchantment_provider_type \
+    enchantment_value_effect_type entity_sub_predicate_type entity_type environment_attribute float_provider_type fluid game_event game_rule \
+    height_provider_type incoming_rpc_methods input_control_type int_provider_type item loot_condition_type loot_function_type loot_nbt_provider_type \
+    loot_pool_entry_type loot_score_provider_type map_decoration_type memory_module_type menu mob_effect number_format_type outgoing_rpc_methods \
+    particle_type permission_check_type permission_type point_of_interest_type pos_rule_test position_source_type potion recipe_book_category \
+    recipe_display recipe_serializer recipe_type rule_block_entity_modifier rule_test_type sensor_type slot_display slot_source_type sound_event \
+    spawn_condition_type stat_type test_environment_definition_type test_function test_instance_type ticket_type trigger_type villager_profession \
+    villager_type worldgen/biome_source worldgen/block_state_provider_type worldgen/carver_type worldgen/chunk_generator worldgen/density_function_type \
+    worldgen/feature_size_type worldgen/feature_type worldgen/foliage_placer_type worldgen/material_condition_type worldgen/material_rule_type \
+    worldgen/placement_modifier_type worldgen/pool_alias_binding worldgen/root_placer_type worldgen/structure_piece worldgen/structure_placement \
+    worldgen/structure_pool_element worldgen/structure_processor worldgen/structure_type worldgen/tree_decorator_type worldgen/trunk_placer_type";
 
 /// The overlay path of a tag: vanilla's own path for `minecraft:`, else with the namespace.
 fn key(reg: &str, ns: &str, path: &str) -> String {
@@ -42,14 +64,19 @@ fn full(id: &str) -> String {
 /// Merge the packs' tag files. `files`: (registry, "ns:path") -> the files in pack order,
 /// each with its pack's position in the selection; `vanilla_at`: the vanilla pack's position.
 pub(super) fn merge(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>) -> Overlay {
-    merge_checked(files, vanilla_at, &checked_element)
+    merge_checked(files, vanilla_at, &checked_element, true)
 }
 
 /// Whether a registry has an element (None: not a registry that can be asked).
 type Exists<'a> = &'a dyn Fn(&str, &str) -> Option<bool>;
 
-/// `merge`, with the registries' elements known by `exists`.
-pub(super) fn merge_checked(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>, exists: Exists) -> Overlay {
+/// `merge` for tags whose registries cannot be asked yet: what is wrong with them is told later.
+pub(super) fn merge_unasked(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>) -> Overlay {
+    merge_checked(files, vanilla_at, &|_, _| None, false)
+}
+
+/// `merge`, with the registries' elements known by `exists`. `tell`: log what does not load.
+pub(super) fn merge_checked(files: BTreeMap<(String, String), Vec<(usize, Value)>>, vanilla_at: Option<usize>, exists: Exists, tell: bool) -> Overlay {
     let mut merged: BTreeMap<(String, String), Vec<Value>> = BTreeMap::new();
     for ((reg, id), mut list) in files {
         let (ns, path) = id.split_once(':').unwrap_or(("minecraft", &id));
@@ -108,7 +135,7 @@ pub(super) fn merge_checked(files: BTreeMap<(String, String), Vec<(usize, Value)
     for (reg, id) in merged.keys() {
         let mut missing = Vec::new();
         let good = loads(reg, id, &merged, &mut ok, 0, &mut missing, exists, vanilla_at.is_some());
-        if !good && !missing.is_empty() {
+        if tell && !good && !missing.is_empty() {
             log::error!("Couldn't load tag {id} as it is missing following references: {}", missing.join(", "));
         }
         let (ns, path) = id.split_once(':').unwrap_or(("minecraft", id));
@@ -374,9 +401,7 @@ pub(super) fn install(overlay: Overlay) -> Overlay {
         for reg in ["block", "item"] {
             if let Some(name) = k.strip_prefix("tags/").and_then(|r| r.strip_prefix(reg)).and_then(|r| r.strip_prefix('/')) {
                 touched = true;
-                if name.contains(':') {
-                    extra.push((reg, name.to_string()));
-                }
+                extra.push((reg, name.to_string()));
             }
         }
     }
@@ -394,6 +419,14 @@ pub(super) fn install(overlay: Overlay) -> Overlay {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Folders of older versions, which packs for several versions still have, are not looked at.
+    #[test]
+    fn tags_lie_in_the_folders_of_registries() {
+        assert_eq!(split("worldgen/biome/is_ocean"), Some(("worldgen/biome", "is_ocean")));
+        assert_eq!(["block/mineable/axe", "damage_type/a", "potion/a", "item/a/b"].map(|p| split(p).map(|s| s.1)), [Some("mineable/axe"), Some("a"), Some("a"), Some("a/b")]);
+        assert_eq!(["blocks/a", "items/a", "entity_types/a", "functions/a", "block/", "worldgen/a"].map(split), [None; 6]);
+    }
 
     /// Rebuilt from the vanilla tag files, every registry whose ids Flint knows gives the
     /// packet vanilla sends.

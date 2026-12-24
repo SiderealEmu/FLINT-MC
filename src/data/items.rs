@@ -266,8 +266,8 @@ pub fn tags() -> &'static Tags {
 }
 
 /// Rebuild the block and item tags from the data pack files (`datapack_json`, which sees the
-/// packs' merged tags), after the data packs changed. `extra` lists the tags the packs add
-/// in other namespaces ("ns:path", by registry "block" or "item"). With no pack tags at all
+/// packs' merged tags), after the data packs changed. `extra` lists the tags the packs have
+/// (`minecraft:` left out), by registry "block" or "item". With no pack tags at all
 /// vanilla's own set comes back.
 pub fn rebuild_tags(pack_tags: bool, extra: &[(&str, String)]) {
     use std::sync::atomic::Ordering;
@@ -528,6 +528,9 @@ pub fn datapack_json(path: &str) -> Option<serde_json::Value> {
         if let Some(v) = super::start_files::get(path) {
             return v.map(|v| (**v).clone());
         }
+        if let Some(v) = super::start_files::early_tag(path) {
+            return v.map(|v| (*v).clone());
+        }
     }
     serde_json::from_slice(&crate::vanilla::datapack().get(path)?).ok()
 }
@@ -583,7 +586,9 @@ pub fn datapack_overlay_keys() -> Overlay {
 /// Replace the data packs' files (the commands' pack loader calls this on every reload that
 /// changes them), returning the ones they replace. `tags_changed` is to follow.
 pub fn replace_datapack_overlay(files: Overlay) -> Overlay {
-    OVERLAY_HAS_TAGS.store(true, std::sync::atomic::Ordering::Release);
+    if !OVERLAY_HAS_TAGS.swap(true, std::sync::atomic::Ordering::AcqRel) {
+        super::start_files::install_tags(Default::default());
+    }
     let off: Vec<String> = files.keys().filter_map(|k| k.strip_prefix('-')).map(str::to_string).collect();
     ANY_HIDDEN.store(!off.is_empty(), std::sync::atomic::Ordering::Release);
     *HIDDEN.write() = off;

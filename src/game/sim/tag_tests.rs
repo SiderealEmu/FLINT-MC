@@ -183,6 +183,46 @@ fn write_pack(s: &TestSim, name: &str, files: &[(&str, &str)]) {
     std::fs::write(root.join("pack.mcmeta"), r#"{"pack": {"min_format": 129, "max_format": 129, "description": "test"}}"#).unwrap();
 }
 
+/// What the files of a pack say of each other counts from its first load on: functions name its
+/// advancements, predicates other predicates.
+#[test]
+fn a_packs_files_know_each_other_at_once() {
+    let Some(_) = own_process(module_path!(), "a_packs_files_know_each_other_at_once") else { return };
+    let mut s = sim("know-each-other");
+    s.run_tick();
+    let done = |what: &str| format!(r#"{{"type": "any_of", "terms": [{what}]}}"#);
+    let (one, two) = (done(r#""a:two""#), done(r#"{"type": "weather_check"}"#));
+    let click = r#"{"criteria": {"x": {"trigger": "impossible"}}}"#;
+    let grant = |name: &str| format!("advancement grant @a only a:{name}\nexecute if predicate a:one if block 0 -62 0 #soils run scoreboard players add #ran o 1\n");
+    // (Many packs put tags of their own into the game's namespace.)
+    let recipe = r##"{"type": "crafting_shapeless", "ingredients": ["#minecraft:clods"], "result": "stone"}"##;
+    write_pack(&s, "p", &[("minecraft/tags/block/soils.json", r#"{"values": ["dirt"]}"#), ("minecraft/tags/item/clods.json", r#"{"values": ["clay_ball"]}"#), ("a/recipe/clod.json", recipe)]);
+    write_pack(&s, "p", &[("a/advancement/click.json", click), ("a/function/f.mcfunction", &grant("click")), ("a/function/g.mcfunction", &grant("clack")), ("a/predicate/one.json", &one), ("a/predicate/two.json", &two)]);
+    run(&mut s, "scoreboard objectives add o dummy");
+    let (p, _rx) = join(&mut s, [8.5, -60.0, 0.5]);
+    s.adv_join(p);
+    run(&mut s, "forceload add 0 0");
+    s.run_tick();
+    run(&mut s, "datapack list");
+    run(&mut s, "datapack enable \"file/p\"");
+    let ran = |s: &mut TestSim, f: &str| {
+        run(s, "advancement revoke @a everything");
+        run(s, "scoreboard players set #ran o 0");
+        run(s, &format!("function a:{f}"));
+        let has = ["click", "clack"].map(|a| run(s, &format!("execute if entity @a[advancements={{a:{a}=true}}]")).starts_with("Test passed"));
+        (run(s, "scoreboard players get #ran o").contains("has 1 "), has)
+    };
+    assert_eq!(ran(&mut s, "f"), (true, [true, false]));
+    assert!(crate::game::recipe::recipes().by_name("a:clod").is_some());
+    assert_eq!(ran(&mut s, "g"), (false, [false, false]));
+    // An advancement that comes with a reload, and one that goes.
+    write_pack(&s, "p", &[("a/advancement/clack.json", click)]);
+    std::fs::remove_file(s.dir.join("datapacks/p/data/a/advancement/click.json")).unwrap();
+    run(&mut s, "reload");
+    assert_eq!(ran(&mut s, "g"), (true, [false, true]));
+    assert_eq!(ran(&mut s, "f"), (false, [false, false]));
+}
+
 /// Like on vanilla's server (Dec 2026, 26.4.1): the vanilla pack can be switched off; its loot,
 /// recipes, advancements and templates go with it, while tags stay until some pack has others.
 #[test]

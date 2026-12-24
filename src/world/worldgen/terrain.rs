@@ -200,8 +200,7 @@ impl Generator {
         let rs = RandomState::new(&settings, seed);
         let rule_json = settings.json.get("material_rule").cloned().ok_or("noise settings without material_rule")?;
         let rules = Rules::new(&rs, &mut loader, &rule_json, settings.sea_level, settings.anchors())?;
-        let fluid = settings.json.get("default_fluid").and_then(|f| f.as_str().map(String::from).or_else(|| f.get("Name").and_then(|n| n.as_str()).map(String::from)));
-        let default_fluid = fluid.and_then(|f| registry().state(&f, |_| None)).unwrap_or(crate::data::generated::WATER);
+        let default_fluid = super::feature::predicate::parse_state(settings.json.get("default_fluid").ok_or("No key default_fluid")?)?;
         let picker = FluidPicker { sea_level: settings.sea_level, default_fluid };
         let mut spawn_target = Vec::new();
         for point in settings.json.get("spawn_target").and_then(|v| v.as_array()).into_iter().flatten() {

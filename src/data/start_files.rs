@@ -9,9 +9,10 @@
 //! "worldgen/biome/ns:path"; the biome list and the registries Java clients are told of
 //! include them too.
 
+use parking_lot::RwLock;
 use serde_json::Value;
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 /// The registries, by their folder below `data/<namespace>/`.
@@ -85,16 +86,20 @@ struct Start {
 }
 
 static START: OnceLock<Start> = OnceLock::new();
-static BLOCK_TAGS: OnceLock<BTreeSet<String>> = OnceLock::new();
 
-/// Settle which block tags the packs bring (by their whole ids). What is in them is read
-/// later, but dimension types name them.
-pub fn install_block_tags(ids: BTreeSet<String>) {
-    let _ = BLOCK_TAGS.set(ids);
+/// The packs' tags of blocks, items, kinds of entities and so on. All tags are read again right
+/// after the start, but the files that are only read at the start name them (enchantments, world
+/// generation, dimension types).
+static TAGS: RwLock<Files> = RwLock::new(Files::new());
+
+pub fn install_tags(tags: Files) {
+    *TAGS.write() = tags;
 }
 
-pub fn has_block_tag(id: &str) -> bool {
-    BLOCK_TAGS.get().is_some_and(|t| t.contains(id))
+/// A tag's file by its path, until the packs' tags are read for good (None: no pack has it;
+/// Some(None): it could not be loaded).
+pub fn early_tag(path: &str) -> Option<Option<Arc<Value>>> {
+    TAGS.read().get(path).cloned()
 }
 
 /// Put the packs' files in place, once, before anything reads the game's data. `patches`:
