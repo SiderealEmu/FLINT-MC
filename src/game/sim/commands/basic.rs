@@ -132,11 +132,7 @@ impl Sim {
         }
         let Tag::Compound(c) = &text.0 else {
             if let Tag::List(_, items) = &text.0 {
-                let mut out = Vec::new();
-                for i in items {
-                    out.push(Tag::Compound(self.resolve_text(&Text(i.clone()), src, target, depth + 1)?.into_compound()));
-                }
-                return Ok(Text(Tag::List(10, out)));
+                return self.resolve_all(items, src, target, depth).map(Text);
             }
             return Ok(text.clone());
         };
@@ -186,20 +182,10 @@ impl Sim {
         }
         // Children: translation arguments and siblings.
         if let Some(Tag::List(_, with)) = c.get("with").cloned() {
-            let mut out = Vec::new();
-            for w in with {
-                out.push(Tag::Compound(self.resolve_text(&Text(w), src, target, depth + 1)?.into_compound()));
-            }
-            c.insert("with", Tag::List(10, out));
+            c.insert("with", self.resolve_all(&with, src, target, depth)?);
         }
         let extra = match c.remove("extra") {
-            Some(Tag::List(_, e)) => {
-                let mut out = Vec::new();
-                for x in e {
-                    out.push(Tag::Compound(self.resolve_text(&Text(x), src, target, depth + 1)?.into_compound()));
-                }
-                Some(out)
-            }
+            Some(Tag::List(_, e)) => Some(self.resolve_all(&e, src, target, depth)?),
             _ => None,
         };
         if let Some(b) = body {
@@ -207,10 +193,10 @@ impl Sim {
             // itself; this component's siblings follow its own, and this component's style
             // goes on top of it.
             let mut r = b.into_compound();
-            if let Some(e) = extra.filter(|e| !e.is_empty()) {
+            if let Some(Tag::List(ty, e)) = extra.filter(|e| e.as_list().is_some_and(|e| !e.is_empty())) {
                 match r.get_mut("extra") {
                     Some(Tag::List(_, own)) => own.extend(e),
-                    _ => r.insert("extra", Tag::List(10, e)),
+                    _ => r.insert("extra", Tag::List(ty, e)),
                 }
             }
             for k in ["color", "font", "bold", "italic", "underlined", "strikethrough", "obfuscated", "shadow_color", "insertion", "click_event", "hover_event"] {
@@ -220,9 +206,15 @@ impl Sim {
             }
             return Ok(Text(Tag::Compound(r)).stored());
         } else if let Some(e) = extra {
-            c.insert("extra", Tag::List(10, e));
+            c.insert("extra", e);
         }
         Ok(Text(Tag::Compound(c)))
+    }
+
+    /// The parts of a text (arguments, siblings), each filled in and as vanilla writes it back.
+    fn resolve_all(&mut self, parts: &[Tag], src: &Source, target: Option<i32>, depth: u32) -> CResult<Tag> {
+        let all: CResult<Vec<Tag>> = parts.iter().map(|t| Ok(self.resolve_text(&Text(t.clone()), src, target, depth + 1)?.stored().0)).collect();
+        all.map(crate::text::parts)
     }
 
     /// `NbtContents.resolve`: the values a path finds in the data of entities, a block

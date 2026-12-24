@@ -13,6 +13,9 @@ pub enum Kind {
     PoiChunk,
     /// A structure template.
     Structure,
+    /// One from before 1.11, or one that does not say its version: its entities and the data of
+    /// its blocks had other ids then (`Chest`), so with those of today they are left alone.
+    OldStructure,
     /// `data/*.dat`, by name.
     Saved(&'static str),
     WorldGen,
@@ -64,6 +67,7 @@ fn places(k: Kind) -> Places {
         ],
         EntityChunk => &[("Entities[]", Entity)],
         Structure => &[("entities[].nbt", Entity), ("blocks[].nbt", BlockEntity), ("palette[]", State), ("palettes[][]", State)],
+        OldStructure => &[("palette[]", State), ("palettes[][]", State)],
         Saved("custom_boss_events") => &[("data{}.Name", Text)],
         Saved("map") => &[("data.banners[].Name", Text), ("data.banners[].name", Text)],
         Saved("scoreboard") => &[

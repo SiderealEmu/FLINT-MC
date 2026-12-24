@@ -1,9 +1,11 @@
 //! Worlds saved by older versions of the game: every record (a chunk, a player, a file of
 //! `data/`) carries the version that wrote it, and is brought to today's form when it is read,
 //! step by step as vanilla's data fixer does (`DataFixers`). The steps from 1.18 on are here;
-//! an older world has to be opened with an older Minecraft first.
+//! an older world has to be opened with an older Minecraft first. Structure templates may be
+//! older (`early`).
 
 mod blocks;
+mod early;
 pub(crate) mod entities;
 pub mod folder;
 pub(crate) mod items;
@@ -48,7 +50,7 @@ pub fn upgrade_to(kind: Kind, v: &mut Tag, from: i32, to: i32) {
         Tag::String(s) if !s.contains(':') && !s.starts_with('#') => s.insert_str(0, "minecraft:"),
         _ => {}
     });
-    for (_, step) in steps::STEPS.iter().filter(|(v, _)| *v > from && *v <= to) {
+    for (_, step) in early::STEPS.iter().copied().chain([steps::STEPS]).flatten().filter(|(v, _)| *v > from && *v <= to) {
         let mut go = |k: Kind, f: &mut dyn FnMut(&mut Tag)| walk::each(kind, v, k, f);
         match step {
             Do::Each(k, f) => go(*k, &mut |t| f(t)),

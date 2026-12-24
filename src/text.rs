@@ -356,7 +356,7 @@ fn natural(t: Tag) -> Tag {
 
 /// Components as one list (`extra`, `with`): strings and compounds may share it, the way
 /// vanilla's codec lists them (the NBT writer wraps the strings of a mixed list).
-fn parts(items: Vec<Tag>) -> Tag {
+pub fn parts(items: Vec<Tag>) -> Tag {
     let ty = if !items.is_empty() && items.iter().all(|t| matches!(t, Tag::String(_))) { 8 } else { 10 };
     Tag::List(ty, items)
 }

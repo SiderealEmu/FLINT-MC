@@ -436,8 +436,18 @@ pub fn chunk(c: &mut Compound, dimension: &str) {
 /// The same for mobs, points of interest and structures.
 pub fn record(kind: Kind, c: &mut Compound) {
     let from = version(c);
+    if kind == Kind::Structure {
+        return structure(c, from);
+    }
     if (OLDEST..DATA_VERSION).contains(&from) {
         upgrade(kind, c, from);
         c.each("Entities", container::settle_entity);
     }
+}
+
+/// A structure template of version `from`, -1 if it does not say: then it is taken to be of 1.9
+/// (`NbtUtils.getDataVersion(tag, 500)`).
+pub(super) fn structure(c: &mut Compound, from: i32) {
+    let from = if from < 0 { 500 } else { from };
+    upgrade(if from < 704 { Kind::OldStructure } else { Kind::Structure }, c, from);
 }
