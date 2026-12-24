@@ -633,12 +633,15 @@ impl Sim {
         true
     }
 
-    /// Lava fizzing (level event 1501; Bedrock: evaporation and the extinguish sound).
+    /// Lava fizzing (level event 1501; Bedrock has one with the pitch in thousandths, which is
+    /// 2.6 and up to 0.8 more or less).
     pub(super) fn fizz(&mut self, p: P) {
         let [x, y, z] = p;
         self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x, y, z, java: 1501, bedrock: 0, data: 0 });
-        self.broadcast_near(pos_f(p), 64.0, Event::BedrockLevelEvent { pos: [x as f32, y as f32 + 1.2, z as f32], id: 2016, data: 0 });
-        self.play(p, "", "extinguish.fire", 1.0, 1.0);
+        // (Any will do, but no dice: the clients' ears are no reason to throw them.)
+        let any = |by: i64| (self.tick as i64 * by + x as i64 * 31 + z as i64 * 17 + y as i64).rem_euclid(801) as i32;
+        let pitch = 2600 + any(7919) - any(104_729);
+        self.broadcast_near(pos_f(p), 64.0, Event::BedrockLevelEvent { pos: [x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5], id: 1004, data: pitch });
     }
 
     /// Vanilla `LavaFluid.getSpreadDelay`: rising lava sometimes waits four times longer.

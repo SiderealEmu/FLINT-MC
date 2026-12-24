@@ -17,6 +17,10 @@ use crate::game::container::BlockInv;
 use crate::game::machine::{Jukebox, Machine};
 use crate::nbt::Compound;
 
+/// Farther than any client sees: Bedrock players are told of a jukebox's music as long as they
+/// have its chunk (their connection knows), and their game makes it fainter with the distance.
+const IN_VIEW: f64 = 2048.0;
+
 /// Block entity types whose items a playlist can come from (vanilla: any `Container` on
 /// top; a jukebox only gets into playlist mode under a chest).
 const CONTAINERS: [&str; 12] = ["chest", "trapped_chest", "barrel", "shulker_box", "dispenser", "dropper", "hopper", "furnace", "blast_furnace", "smoker", "brewing_stand", "crafter"];
@@ -98,7 +102,11 @@ impl Sim {
             let stack = p.inv.slots[slot].clone();
             if song_of(&stack).is_some() {
                 self.consume_one(id, slot);
+                let song = song_of(&stack);
                 self.jukebox_set(pos, stack.with_count(1));
+                if let (Some(p), Some(song)) = (self.players.get(&id), song) {
+                    p.send(Event::Fx(Fx::NowPlaying { song }));
+                }
                 self.game_event_at(GameEvent::BlockChange, pos, GameCtx::by_block(Some(id), state));
                 self.award_custom(id, crate::game::stats::custom::PLAY_RECORD, 1);
                 self.swing(id);
@@ -177,14 +185,25 @@ impl Sim {
         let [x, y, z] = pos;
         let corner = pos.map(|v| v as f64);
         self.broadcast_near(corner, 64.0, Event::LevelEvent { x, y, z, java: 1010, bedrock: 0, data: id as i32 });
-        if let Some(s) = song(id) {
-            // Bedrock plays a record by its level sound and names it in a popup.
-            if let Some(name) = s.bedrock {
-                self.broadcast_near(corner, 64.0, Event::LevelSound { pos: pos_f(pos), name, extra: -1, state: 0, entity: "" });
-            }
-            self.broadcast_near(corner, 64.0, Event::Fx(Fx::Record { pos, song: id }));
-        }
+        self.broadcast_near(corner, IN_VIEW, Event::Fx(Fx::Record { pos, song: id }));
+        self.jukebox_shown(pos);
         self.jukebox_song_changed(pos);
+    }
+
+    /// Bedrock players see by its block actor what the jukebox holds and that it plays.
+    fn jukebox_shown(&mut self, pos: P) {
+        if let Some(c) = self.containers.get_mut(&pos) {
+            c.machine_dirty = true;
+        }
+        self.store_container(pos, false);
+        if let Some(shown) = self.jukebox_actor_event(pos, self.bs(pos)) {
+            self.broadcast_near(pos.map(|v| v as f64), IN_VIEW, shown);
+        }
+    }
+
+    pub(super) fn jukebox_actor_event(&self, pos: P, state: u16) -> Option<Event> {
+        let data = Arc::new(self.world.block_entity(pos[0], pos[1], pos[2])?);
+        Some(Event::Fx(Fx::BlockActor { pos, state, data }))
     }
 
     /// `JukeboxSongPlayer.stop`.
@@ -193,6 +212,7 @@ impl Sim {
         let Some(song) = j.song.take() else { return };
         j.ticks = 0;
         self.jukebox_silence(pos, state, Some(song));
+        self.jukebox_shown(pos);
         self.jukebox_song_changed(pos);
     }
 
@@ -203,8 +223,7 @@ impl Sim {
         let [x, y, z] = pos;
         let corner = pos.map(|v| v as f64);
         self.broadcast_near(corner, 64.0, Event::LevelEvent { x, y, z, java: 1011, bedrock: 0, data: 0 });
-        self.broadcast_near(corner, 64.0, Event::LevelSound { pos: pos_f(pos), name: "record.null", extra: -1, state: 0, entity: "" });
-        self.broadcast_near(corner, 64.0, Event::Fx(Fx::RecordEnds { pos, song }));
+        self.broadcast_near(corner, IN_VIEW, Event::Fx(Fx::RecordEnds { pos, song }));
     }
 
     /// `onSongChanged`: a playlist moves on when the music stops; the blocks around hear
@@ -298,7 +317,7 @@ impl Sim {
             self.jukebox_stop(pos, state);
             return;
         }
-        let beat = j.ticks % 20 == 0;
+        let (beat, ticks) = (j.ticks % 20 == 0, j.ticks);
         j.ticks += 1;
         c.machine_dirty = true;
         if beat {
@@ -307,7 +326,9 @@ impl Sim {
             let y = 1.2f32 + if self.jukebox_should_loop(pos) { 1.0 } else { 0.0 };
             let at = [pos[0] as f64 + 0.5, pos[1] as f64 + y as f64, pos[2] as f64 + 0.5];
             let colour = (fastrand::i32(0..4) as f32 / 24.0) as f64;
-            self.send_particles("minecraft:note", at, 0, [colour, 0.0, 0.0], 1.0);
+            self.java_specks("minecraft:note", at, 0, [colour, 0.0, 0.0], 1.0);
+            // (Bedrock's game makes its notes by itself.)
+            self.broadcast_near(pos.map(|v| v as f64), IN_VIEW, Event::Fx(Fx::RecordGoes { pos, song: id, ticks }));
         }
     }
 

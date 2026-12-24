@@ -117,6 +117,8 @@ pub const PERMISSIONS: &str = "permission";
 pub const VALUES: &str = "permission_value";
 /// What a plugin may be forbidden (`powers`).
 pub const POWERS: &str = "plugin_power";
+/// The names of plugins' settings.
+pub const SETTINGS: &str = "plugin_setting";
 
 pub fn word(name: &'static str) -> Part {
     Part { name, kind: Kind::Literal, suggest: None, level: 0 }
@@ -134,10 +136,13 @@ pub fn plugins_forms() -> Arc<[Vec<Part>]> {
     let address = Part { name: "address", kind: Kind::Argument(Parser::Greedy), suggest: None, level: 0 };
     let text = Part { name: "text", kind: Kind::Argument(Parser::Greedy), suggest: None, level: 0 };
     let mut owners =
-        vec![vec![word("words"), text], vec![word("times"), plugin()], vec![word("update"), word("all")], vec![word("get"), address], vec![plugin()]];
-    owners.extend(["check", "reload", "room", "stopped", "times", "updates", "words"].map(|w| vec![word(w)]));
+        vec![vec![word("words"), text], vec![word("times"), plugin()], vec![word("menu"), plugin()], vec![word("update"), word("all")], vec![word("get"), address], vec![plugin()]];
+    owners.extend(["check", "menu", "reload", "room", "settings", "stopped", "times", "updates", "words"].map(|w| vec![word(w)]));
     owners.extend(["on", "off", "update", "back"].map(|w| vec![word(w), plugin()]));
     owners.extend(["forbid", "allow"].map(|w| vec![word(w), plugin(), one_of("what", POWERS)]));
+    let value = Part { name: "value", kind: Kind::Argument(Parser::Greedy), suggest: None, level: 0 };
+    let set = [word("settings"), plugin(), one_of("setting", SETTINGS), value];
+    owners.extend((2..=4).map(|n| set[..n].to_vec()));
     owners.iter_mut().flatten().for_each(|p| p.level = 4);
     [vec![], vec![word("list")]].into_iter().chain(owners).collect()
 }

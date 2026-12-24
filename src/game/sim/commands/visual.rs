@@ -80,28 +80,12 @@ impl Sim {
 
     // ------------------------------------------------------------ /posteffect
 
-    /// A player's post effects (vanilla `ServerPlayer.postEffects`, saved as `post_effects`).
-    fn post_effects(&self, id: i32) -> Vec<String> {
-        let Some(p) = self.players.get(&id) else { return Vec::new() };
-        match p.extra.get("post_effects") {
-            Some(crate::nbt::Tag::List(_, l)) => l.iter().filter_map(|t| t.as_str().map(str::to_string)).collect(),
-            _ => Vec::new(),
-        }
-    }
-
-    /// Store a player's post effects and send them (`sendPostEffects`).
-    fn set_post_effects(&mut self, id: i32, list: Vec<String>) {
-        let Some(p) = self.players.get_mut(&id) else { return };
-        let tags = list.iter().map(|s| crate::nbt::Tag::String(s.clone())).collect();
-        p.extra.insert("post_effects", crate::nbt::Tag::List(8, tags));
-        p.send(Event::Cmd(Arc::new(command_out::CmdEvent::PostEffects(list))));
-    }
-
     /// Send a player their post effects: on joining, after a dimension change and to a new
     /// body, which keeps them.
     pub(in crate::game::sim) fn send_post_effects(&mut self, id: i32) {
-        let list = self.post_effects(id);
-        self.set_post_effects(id, list);
+        if let Some(p) = self.players.get_mut(&id) {
+            p.tell_post_effects();
+        }
     }
 
     /// `/posteffect add|remove|clear|list` (vanilla `PostEffectCommand`).
@@ -110,7 +94,7 @@ impl Sim {
         let op = p.get(1).copied().unwrap_or("");
         if op == "list" {
             let id = *self.arg_players(a, "target", src)?.first().ok_or_else(|| CmdError::key("argument.entity.notfound.player"))?;
-            let list = self.post_effects(id);
+            let list = self.players.get(&id).map(Player::post_effects).unwrap_or_default();
             let name = self.display_name(id);
             if list.is_empty() {
                 ok!(self, src, Text::tr("commands.posteffect.list.empty", vec![name]), false);
@@ -123,7 +107,8 @@ impl Sim {
         let effect = a.str("posteffect").map(|s| if s.contains(':') { s.to_string() } else { format!("minecraft:{s}") });
         let mut tr = super::entity::Tracker::new();
         for id in targets {
-            let mut list = self.post_effects(id);
+            let Some(p) = self.players.get_mut(&id) else { continue };
+            let mut list = p.post_effects();
             let changed = match (op, &effect) {
                 ("add", Some(e)) => !list.contains(e) && {
                     list.push(e.clone());
@@ -135,8 +120,9 @@ impl Sim {
                     true
                 },
             };
+            // (Its client hears of it once a tick, however often a function changes them.)
             if changed {
-                self.set_post_effects(id, list);
+                p.set_post_effects(list);
             }
             tr.track(id, changed as i32);
         }
@@ -157,5 +143,42 @@ impl Sim {
             |name, _| if with_effect { Text::tr(single, vec![e.clone(), name]) } else { Text::tr(single, vec![name]) },
             |n, _| if with_effect { Text::tr(multiple, vec![e2.clone(), t(n.to_string())]) } else { Text::tr(multiple, vec![t(n.to_string())]) },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::super::environment_tests::join;
+    use super::super::super::redstone_tests::sim;
+    use super::*;
+
+    /// A fade changes the effect every tick by taking one away and giving the next: the client
+    /// hears of the outcome, not of the moment without any (`postEffectsDirty`).
+    #[test]
+    fn post_effects_are_told_once_a_tick() {
+        let mut s = sim("post-effects");
+        let (_, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        let mut told = |s: &mut Sim| {
+            s.tell_of_players();
+            let mut out = Vec::new();
+            while let Ok(e) = rx.try_recv() {
+                if let Event::Cmd(c) = &*e
+                    && let CmdEvent::PostEffects(l) = &**c
+                {
+                    out.push(l.join(" "));
+                }
+            }
+            out
+        };
+        told(&mut s);
+        s.console_command("posteffect add @a creeper", false);
+        assert_eq!(told(&mut s), ["minecraft:creeper"]);
+        s.console_command("posteffect remove @a creeper", false);
+        s.console_command("posteffect add @a spider", false);
+        assert_eq!(told(&mut s), ["minecraft:spider"]);
+        s.console_command("posteffect add @a spider", false);
+        assert!(told(&mut s).is_empty(), "nothing new");
+        s.console_command("posteffect clear @a", false);
+        assert_eq!(told(&mut s), [""]);
     }
 }

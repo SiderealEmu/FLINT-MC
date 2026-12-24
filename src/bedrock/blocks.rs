@@ -45,6 +45,14 @@ pub fn put_update(b: &mut Vec<u8>, [x, y, z]: [i32; 3], hash: u32, layer: bool) 
     b.uvar(layer as u32);
 }
 
+/// UpdateBlockSynced: the same of a block that something falling has just left or become. The
+/// client shows the one until it can show the other.
+pub fn put_synced(b: &mut Vec<u8>, at: [i32; 3], hash: u32, id: i32, landed: bool) {
+    put_update(b, at, hash, false);
+    b.uvar64(id as u64);
+    b.uvar64(1 + landed as u64);
+}
+
 /// What the second layer of a wet or a dry block holds.
 pub fn liquid(state: u16) -> u32 {
     data::java_to_bedrock()[if bedrock_water_layer(state) { data::generated::WATER } else { data::generated::AIR } as usize]

@@ -166,7 +166,7 @@ pub fn lives(m: &mut Mob, cx: &mut Cx) {
             animal::ageable_ai_step(m, cx);
             m.refit(cx.view);
             if m.t.is_a(base::ANIMAL) {
-                animal::animal_ai_step(m);
+                animal::animal_ai_step(m, cx);
             }
         }
         b.ai_step(m, cx);

@@ -406,11 +406,11 @@ pub fn path(world: &Path, uuid: &Uuid) -> PathBuf {
     world.join("players/stats").join(format!("{}.json", uuid.hyphenated()))
 }
 
-pub fn write_file(path: &Path, text: &str) {
+pub fn write_file(path: &Path, stats: Stats) {
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
-    if let Err(e) = crate::files::write(path, text.into()) {
+    if let Err(e) = crate::files::write_made(path, move || stats.to_json().into()) {
         log::error!("Couldn't save stats to {}: {e}", path.display());
     }
 }

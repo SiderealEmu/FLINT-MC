@@ -282,6 +282,7 @@ mod tests {
             offers: vec![],
             asked: Asked::Normally,
             updates: String::new(),
+            settings: Vec::new(),
         };
         more(&mut info);
         Found { file: file.into(), modified: None, older: None, info, wants: None }

@@ -377,6 +377,23 @@ pub enum Action {
     BedrockAttack {
         id: i32,
     },
+    /// Fed by a player (Bedrock only: its clients play the chewing and the crumbs, and the
+    /// sparkles of a young one that grows by it).
+    Fed {
+        id: i32,
+        item: ItemStack,
+        grows: bool,
+    },
+    /// Hearts over a mob in love (Bedrock only: Java clients got entity event 18 once).
+    Hearts {
+        id: i32,
+    },
+    /// A level event only Bedrock players are sent.
+    BedrockEvent {
+        pos: [f64; 3],
+        id: i32,
+        data: i32,
+    },
     /// A sound of the mob's own only Bedrock players get by name, for a sound the client
     /// picks by how the mob looks (what a sulfur cube swallowed); Java's goes in a `Sound`.
     ActorSound {

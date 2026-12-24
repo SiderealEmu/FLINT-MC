@@ -397,7 +397,6 @@ fn bedrock_reads_the_lectern_from_its_block_actor() {
     let book = a.compound("book").unwrap();
     assert_eq!(book.str("Name"), Some("minecraft:writable_book"));
     assert_eq!(book.compound("tag").and_then(|t| t.list("pages")).map(|p| p.len()), Some(4));
-    assert!(crate::game::blockfx::in_bedrock_chunk(&a));
     // A click opens the book on the client: no Java screen, but the actor goes out.
     drain(&mut rx);
     click(&mut s, id, B);

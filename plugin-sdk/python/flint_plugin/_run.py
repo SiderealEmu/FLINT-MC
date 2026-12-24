@@ -16,7 +16,7 @@ import flint_types as raw
 import wit
 from componentize_py_types import Err
 
-from . import _about, _commands, _convert, _jobs, _keep, _land, _lines, _loop, _words, on, server  # noqa: F401
+from . import _about, _commands, _convert, _jobs, _keep, _land, _lines, _loop, _settings, _words, on, server  # noqa: F401
 from ._loop import call, failed, loop, trace
 from .types import ChunkOutcome, CommandSender, JobEnd, Outcome
 

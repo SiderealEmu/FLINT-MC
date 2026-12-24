@@ -1337,7 +1337,7 @@ fn owners_look_after_plugins_from_inside_the_game() {
     let nothing = "It cannot type commands, ban players, make operators or change settings";
     assert_eq!(about[2..], ["It runs", "Needs: economy (bank 0.1.0 is here)", "Commands: /bread", nothing]);
     let web = "It may use the network, as far as flint.toml lets it";
-    assert_eq!(asked(&mut s, rx, id, "plugins bank")[2..], ["It runs", "Used by: bakery", "Commands: /bank", web]);
+    assert_eq!(asked(&mut s, rx, id, "plugins bank")[2..], ["It runs", "Used by: bakery", "Commands: /bank", web, "Settings: start, webhook (/plugins settings bank)"]);
     s.tell_of_plugin_troubles(id);
     assert!(rx.try_recv().is_err(), "nothing to tell");
 
@@ -1347,7 +1347,8 @@ fn owners_look_after_plugins_from_inside_the_game() {
     assert!(!runs(&s, "bank") && !runs(&s, "bakery") && runs(&s, "showcase"));
     let why = "it needs economy, and bank is switched off. Switch it on with /plugins on bank";
     let list = asked(&mut s, rx, id, "plugins");
-    assert_eq!(list, ["Plugins (3): showcase 0.1.0, bakery 0.1.0, bank 0.1.0".to_string(), format!("bakery does not run: {why}")]);
+    let menu = "/plugins menu has all there is to do about them on buttons".to_string();
+    assert_eq!(list, ["Plugins (3): showcase 0.1.0, bakery 0.1.0, bank 0.1.0".to_string(), format!("bakery does not run: {why}"), menu]);
     assert_eq!(asked(&mut s, rx, id, "plugins bakery")[2], format!("It does not run: {why}"));
     assert_eq!(asked(&mut s, rx, id, "plugins bank")[2], "It is switched off (/plugins on bank)");
     assert_eq!(asked(&mut s, rx, id, "plugins off bank"), ["bank is off already"]);

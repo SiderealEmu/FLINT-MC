@@ -1590,6 +1590,8 @@ struct Play {
     /// How often the game put the player somewhere (`Event::places`), as told by its events.
     placed: u32,
     keepalive_pending: Option<i64>,
+    /// The client has said something in this state (see `first_word`).
+    speaks: bool,
     /// After a live update: the client may still answer what the last process asked.
     answers_the_last: bool,
     /// The client said where it is since its last tick ended (`receivedPositionThisTick`).
@@ -1713,6 +1715,7 @@ impl Play {
             awaiting_tp: 0,
             placed: 0,
             keepalive_pending: None,
+            speaks: false,
             answers_the_last: false,
             moved_this_tick: false,
             stamped: 0,
@@ -1810,8 +1813,8 @@ impl Play {
             self.c.flush().await?;
         }
 
-        // The first keep-alive goes out at once: it measures the latency the tuner starts with.
-        let mut keepalive = tokio::time::interval(tune::KEEPALIVE_EVERY);
+        // (The first keep-alive goes out at the client's first word: `first_word`.)
+        let mut keepalive = tokio::time::interval_at(tokio::time::Instant::now() + tune::KEEPALIVE_EVERY, tune::KEEPALIVE_EVERY);
         // Vanilla's `Connection.tickSecond`: a smoothed count of the packets received each
         // second, which rate-limit kicks on.
         let mut second = tokio::time::interval(Duration::from_secs(1));
@@ -1890,17 +1893,17 @@ impl Play {
                     }
                 }
                 _ = keepalive.tick() => {
-                    if self.keepalive_pending.is_some() {
+                    if !self.speaks {
+                        // Some bots never say anything of their own.
+                        self.first_word();
+                    } else if self.keepalive_pending.is_some() {
                         if self.tune.keepalive_sent.elapsed() >= tune::KEEPALIVE_TIMEOUT {
                             self.c.send(cb::DISCONNECT, |b| crate::text::Text::key("disconnect.timeout").write_java(b));
                             self.c.flush().await?;
                             return Ok(());
                         }
                     } else {
-                        let k = fastrand::i64(..);
-                        self.keepalive_pending = Some(k);
-                        self.tune.keepalive_sent = std::time::Instant::now();
-                        self.c.send(cb::KEEP_ALIVE, |b| b.i64_be(k));
+                        self.ask_alive();
                     }
                 }
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
@@ -2664,8 +2667,9 @@ impl Play {
                     self.far_sent.insert(*p);
                 }
             }
-            let n = batch.len() as i32;
-            self.c.send(cb::CHUNK_BATCH_FINISHED, |b| b.var(n));
+            if self.speaks {
+                self.batch_ends(batch.len());
+            }
             if batch.iter().any(|(p, ..)| (p.x - self.center.x).abs() <= 1 && (p.z - self.center.z).abs() <= 1) {
                 self.near_sent();
             }
@@ -2721,10 +2725,32 @@ impl Play {
     }
 
     fn take_in(&mut self, id: i32, data: &[u8]) -> io::Result<()> {
+        if !self.speaks {
+            self.first_word();
+        }
         self.c.last = Some(id);
         self.handle(id, data)?;
         self.c.last = None;
         Ok(())
+    }
+
+    /// The client can answer now. Java's game confirms keep-alives and chunk batches on its
+    /// network thread the moment they arrive, but it is its main thread that ends the
+    /// configuration: it says so first and gets ready to say anything else after that. What
+    /// arrives in between throws the player out ("Pipeline has no outbound protocol
+    /// configured"). Its first word shows that it is past that.
+    fn first_word(&mut self) {
+        self.speaks = true;
+        self.batches_end();
+        // It also measures the latency the tuner starts with.
+        self.ask_alive();
+    }
+
+    fn ask_alive(&mut self) {
+        let k = fastrand::i64(..);
+        self.keepalive_pending = Some(k);
+        self.tune.keepalive_sent = std::time::Instant::now();
+        self.c.send(cb::KEEP_ALIVE, |b| b.i64_be(k));
     }
 
     /// `updateAwaitingTeleport`: who has yet to answer a teleport may still look around.
@@ -3547,7 +3573,7 @@ impl Play {
                 });
             }
             // Bedrock-only sounds and block events.
-            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockItemBreak { .. } | Event::BedrockLevelEventNbt { .. } | Event::PistonArm { .. } | Event::BedrockMovingBlock { .. } | Event::BedrockPistonHead { .. } | Event::DragonParts { .. } => {}
+            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockItemBreak { .. } | Event::BedrockLevelEventNbt { .. } | Event::BedrockFalls(_) | Event::PistonArm { .. } | Event::BedrockMovingBlock { .. } | Event::BedrockPistonHead { .. } | Event::DragonParts { .. } => {}
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {
@@ -3720,6 +3746,7 @@ impl Play {
                     self.entity_event(*id, 67);
                 }
             }
+            Event::BedrockPlayerEvent { .. } => {}
             Event::KineticHit { id } => {
                 if *id == self.id || self.entities.contains(id) {
                     self.entity_event(*id, 2);

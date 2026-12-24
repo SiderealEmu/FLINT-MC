@@ -1,6 +1,6 @@
 # Stress scenes
 
-Big machines, blasts, floods and crowds on Flint, vanilla, Paper and Pumpkin. This page is written
+Big machines, blasts, floods and crowds on Flint and other servers. This page is written
 by [`bench/stress.py`](../bench/stress.py); the numbers behind it, with memory and data sent, are in
 [`stress/`](stress). How the servers do with many players is on the [benchmark page](benchmarks.md).
 
@@ -115,6 +115,9 @@ in them, so small differences there are normal.
   their default settings. Paper's leave out some of the work for mobs far from players and set
   off at most 100 TNT a tick, which spreads a big blast out.
 - "Work not done": the check above found less than half of what vanilla got done.
-- **Same machine:** 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.10GHz), 16 GB of memory, a virtual machine in the cloud. Players and server share it.
+- **Not here:** Folia and Canvas have no `tick` command to freeze and step the game with, and Minestom
+  has no redstone, mobs or blasts of its own.
+- **Same machine:** 4 vCPUs (Intel(R) Xeon(R) Processor @ 2.10GHz), 16 GB of memory, a virtual machine in the cloud.
+  Players and server share it.
 
 To run it yourself: `bench/compare.py setup`, then `bench/stress.py check`, `run` and `report`.

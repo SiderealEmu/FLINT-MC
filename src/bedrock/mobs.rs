@@ -141,6 +141,7 @@ mod bf {
     pub const SPRINTING: u32 = 3;
     pub const USING_ITEM: u32 = 4;
     pub const INVISIBLE: u32 = 5;
+    pub const IN_LOVE: u32 = 7;
     pub const SADDLED: u32 = 8;
     pub const BABY: u32 = 11;
     pub const POWERED: u32 = 9;
@@ -265,6 +266,7 @@ pub mod ev {
     /// A dolphin on its way to a wreck.
     pub const TREASURE_HUNT: u8 = 72;
     pub const DRINK_MILK: u8 = 78;
+    pub const BABY_ANIMAL_FEED: u8 = 60;
     pub const VIBRATION_DETECTED: u8 = 77;
     pub const WETNESS_STOP: u8 = 79;
     /// Hit without harm, with the kind of damage (a sulfur cube with a block inside).
@@ -1040,6 +1042,7 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     let fish = t.is_a(base::ABSTRACTFISH) && d.ty != ty::TADPOLE;
     set(bf::HAS_GRAVITY, !fish && d.ty != ty::PHANTOM && d.ty != ty::HAPPY_GHAST && d.ty != ty::ALLAY && !d.get(m::ENTITY_NO_GRAVITY).as_bool() && display.as_ref().is_none_or(|l| l.gravity));
     set(bf::RIDING, d.riding);
+    set(bf::IN_LOVE, d.in_love);
     // A copper golem's flower is a property of its own (properties.rs).
     set(bf::SADDLED, d.saddled && d.ty != ty::COPPER_GOLEM);
     set(bf::LEASHED, d.leash != 0);
@@ -1673,6 +1676,8 @@ fn metadata(d: &Synced, id: i32, rot: [f32; 2]) -> Meta {
     }
     if d.ty == ty::ALLAY {
         set(bf::DANCING, d.get(m::ALLAY_DANCING).as_bool());
+        // (BDS 1.26.71: what it was given.)
+        set(bf::USING_ITEM, d.dressed);
     }
     if d.ty == ty::BAT {
         set(bf::RESTING, d.get(m::BAT_ID_FLAGS).as_byte() & 1 != 0);
@@ -2895,6 +2900,8 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
         // Broken thrown items: `Event::BedrockItemBreak`.
         MobUpdate::JavaEvent { .. } => {}
         MobUpdate::Event { event: 3, .. } if !types::get(shown.ty).has(types::MobType::LIVING) => {}
+        // An animal's hearts come one by one for as long as it is in love (`Hearts`).
+        MobUpdate::Event { event: 18, .. } if types::get(shown.ty).is_a(base::ANIMAL) => {}
         // A lowered spear hit something.
         MobUpdate::Event { id, event: 2 } => out.push(actor_event_data(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 1, None)),
         MobUpdate::Event { id, event } => {
@@ -2902,7 +2909,9 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
                 out.push(actor_event_packet(*id, e));
             }
             // Something it held or wore broke (`entityEventForEquipmentBreak`; BDS 1.26.71).
-            if matches!(event, 47..=52 | 65 | 68) && types::get(shown.ty).has(types::MobType::LIVING) {
+            if *event == 65 && shown.ty == ty::WOLF {
+                out.push(sound("armor.break_wolf", shown.pos, -1, types::get(shown.ty).bedrock, false));
+            } else if matches!(event, 47..=52 | 65 | 68) && types::get(shown.ty).has(types::MobType::LIVING) {
                 out.push(sound("break", shown.pos, -1, "", false));
             }
             // Java clients play evoker fangs' bite themselves (BDS 1.26.71 sends "throw" from a little above them, then
@@ -2917,6 +2926,16 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
         MobUpdate::Drank { id, milk } => out.push(actor_event_packet(*id, if *milk { ev::DRINK_MILK } else { ev::DRINK_POTION })),
         MobUpdate::Shrugged { id, kind } => out.push(actor_event_data(*id, ev::HURT_WITHOUT_DAMAGE, hurt_cause(*kind), None)),
         MobUpdate::BedrockAttack { id } => out.push(actor_event_packet(*id, ev::START_ATTACKING)),
+        // BDS 1.26.71: what it is fed, and that it grows by it.
+        MobUpdate::Fed { id, item, grows } => {
+            let (item, meta, _) = super::item::ids(item);
+            out.push(actor_event_data(*id, ACTOR_EVENT_FEED, (item as i32) << 16 | meta as i32, None));
+            if *grows {
+                out.push(actor_event_packet(*id, ev::BABY_ANIMAL_FEED));
+            }
+        }
+        MobUpdate::Hearts { id } => out.push(actor_event_packet(*id, ev::LOVE_HEARTS)),
+        MobUpdate::BedrockEvent { id, event, data } => out.push(actor_event_data(*id, *event, *data, None)),
         MobUpdate::LandingDust { id } => out.push(actor_event_packet(*id, ev::GROUND_DUST)),
         // /kill has no hurt animation on Bedrock, only the death.
         MobUpdate::Damage { kind: DamageKind::Kill, .. } => {}

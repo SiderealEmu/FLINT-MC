@@ -8,29 +8,16 @@
 //! - the list is given the server's address, that port and the token, which the plugin made up and
 //!   wrote to `plugins/votes/token.txt` when it first started.
 //!
-//! `plugins/votes/config.toml` says what a vote is worth. Who is away, or dead just then, gets it when
+//! The settings (`/plugins settings votes`) say what a vote is worth. Who is away, or dead just then, gets it when
 //! they are back.
 //! `/votes` shows who votes the most, `/votes test <player>` tries the rewards out.
 
 use base64::{Engine, engine::general_purpose::STANDARD as BASE64};
 use flint_plugin::prelude::*;
-use flint_plugin::{color, config_text, storage};
+use flint_plugin::{color, storage};
 use hmac::{Hmac, Mac};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-
-const CONFIG: &str = r#"# The port that server lists tell votes to. The server's owner must also allow it in flint.toml:
-#   [plugins.network]
-#   votes = ["listen 8192"]
-port = 8192
-# The commands that reward a vote, one a line. The player who voted runs them, with the console's
-# rights: @s is the player.
-reward = "give @s diamond 1"
-reward = "experience add @s 50 points"
-# What everybody is told about a vote; "" for nothing. {player} voted on {service}, {votes} times
-# by now.
-say = "§b{player}§7 voted for the server on §f{service}§7. Thank you!"
-"#;
 
 /// What a message of the second version of the protocol begins with. The first version sends 256
 /// bytes of RSA instead, and lists that know the second only use it for servers without a token.
@@ -51,19 +38,12 @@ struct Vote {
 }
 
 struct Votes {
+    /// The one that is open, or was to be.
     port: u16,
     /// Why the port is closed.
     closed: Option<String>,
     token: String,
-    rewards: Vec<String>,
-    say: String,
     callers: HashMap<TcpLine, Caller>,
-}
-
-/// All values of `key` in the config.
-fn settings(text: &str, key: &str) -> Vec<String> {
-    let lines = text.lines().filter(|l| !l.trim_start().starts_with('#')).filter_map(|l| l.split_once('='));
-    lines.filter(|(k, _)| k.trim() == key).map(|(_, v)| v.trim().trim_matches('"').to_string()).collect()
 }
 
 /// Letters and digits nobody can guess.
@@ -116,6 +96,14 @@ fn count(name: &str) -> u32 {
 }
 
 impl Votes {
+    fn listen(&mut self) {
+        self.port = settings::whole("port") as u16;
+        self.closed = tcp::listen(self.port).err();
+        if let Some(why) = &self.closed {
+            flint_plugin::warn!("no votes come in: {why}");
+        }
+    }
+
     /// A message is there as a whole: answer it.
     fn hear(&mut self, line: TcpLine, message: &[u8]) {
         let Some(caller) = self.callers.remove(&line) else { return };
@@ -137,8 +125,9 @@ impl Votes {
         let (name, votes) = (vote.player.to_lowercase(), count(&vote.player) + 1);
         flint_plugin::info!("{} voted on {} (vote {votes})", vote.player, vote.service);
         let _ = storage::set(&format!("votes/{name}"), format!("{votes} {}", vote.player));
-        if !self.say.is_empty() {
-            let words = self.say.replace("{service}", &vote.service).replace("{votes}", &votes.to_string());
+        let say = settings::text("say");
+        if !say.is_empty() {
+            let words = say.replace("{service}", &vote.service).replace("{votes}", &votes.to_string());
             server::broadcast(&words.replace("{player}", &vote.player));
         }
         match server::online_players().into_iter().find(|p| p.health > 0.0 && p.name.to_lowercase() == name) {
@@ -152,8 +141,8 @@ impl Votes {
 
     /// The name of a player never becomes part of a command here: it came from a web site.
     fn reward(&self, player: &Player) {
-        for reward in &self.rewards {
-            server::run_command(&format!("execute as {} at @s run {reward}", player.uuid));
+        for reward in settings::texts("rewards") {
+            server::run_command(&format!("execute as {} at @s run {}", player.uuid, reward.trim_start_matches('/')));
         }
         player.play_sound("minecraft:entity.player.levelup");
     }
@@ -179,17 +168,40 @@ impl Votes {
 }
 
 impl Plugin for Votes {
+    fn info(info: PluginInfo) -> PluginInfo {
+        info.settings([
+            Setting::whole(
+                "port",
+                8192,
+                1..=65535,
+                "The port that server lists tell votes to. It has to be allowed in flint.toml, too: [plugins.network], votes = [\"listen 8192\"].",
+            ),
+            Setting::texts(
+                "rewards",
+                &["give @s diamond 1", "experience add @s 50 points"],
+                "The commands that reward a vote. The player who voted runs them, with the console's rights: @s is the player.",
+            ),
+            Setting::text(
+                "say",
+                "§b{player}§7 voted for the server on §f{service}§7. Thank you!",
+                "What everybody is told about a vote, or nothing. {player} voted on {service}, {votes} times by now.",
+            ),
+        ])
+    }
+
     fn enable() -> Result<Self, String> {
-        let config = config_text(CONFIG);
-        let one = |key: &str| settings(&config, key).pop().unwrap_or_default();
-        let port = one("port").parse().map_err(|_| "`port` in config.toml is no port")?;
         Command::new("votes").description("Who votes for this server").usage("/votes [test <player>]").register()?;
-        let closed = tcp::listen(port).err();
-        if let Some(why) = &closed {
-            flint_plugin::warn!("no votes come in: {why}");
+        let mut votes = Votes { port: 0, closed: None, token: token()?, callers: HashMap::new() };
+        votes.listen();
+        Ok(votes)
+    }
+
+    fn on_settings_change(&mut self, settings: Vec<String>) -> Outcome {
+        if settings.iter().any(|s| s == "port") {
+            tcp::stop_listening(self.port);
+            self.listen();
         }
-        let rewards = settings(&config, "reward").into_iter().map(|r| r.trim_start_matches('/').to_string()).collect();
-        Ok(Votes { port, closed, token: token()?, rewards, say: one("say"), callers: HashMap::new() })
+        Outcome::Allow
     }
 
     fn on_tcp(&mut self, line: TcpLine, event: TcpEvent) -> Outcome {

@@ -200,10 +200,10 @@ impl Sim {
         }
         self.set_block_flags(pos, new, fl::ALL);
         if signal {
-            self.play_block(pos, "block.shelf.activate", "activate", new, 1.0, 1.0);
+            self.play_block(pos, "block.shelf.activate", "activate", state, 1.0, 1.0);
             self.game_event_at(GameEvent::BlockActivate, pos, GameCtx::block(new));
         } else {
-            self.play_block(pos, "block.shelf.deactivate", "deactivate", new, 1.0, 1.0);
+            self.play_block(pos, "block.shelf.deactivate", "deactivate", state, 1.0, 1.0);
             self.game_event_at(GameEvent::BlockDeactivate, pos, GameCtx::block(new));
         }
     }
@@ -263,7 +263,7 @@ impl Sim {
             self.shelf_changed(pos, (!silent).then_some(GameEvent::ItemInteractFinish));
             if !removed.is_empty() {
                 if held.is_empty() {
-                    self.play_block(pos, "block.shelf.take_item", "pickup", state, 1.0, 1.0);
+                    self.play_block(pos, "block.shelf.take_item", "place_item", state, 1.0, 1.0);
                 } else {
                     self.play_block(pos, "block.shelf.single_swap", "single_swap", state, 1.0, 1.0);
                 }

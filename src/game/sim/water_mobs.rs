@@ -42,6 +42,12 @@ impl Sim {
         }
     }
 
+    /// One particle that stays where it is, for Java players only (Bedrock's get a level or actor
+    /// event for the same thing).
+    pub(super) fn java_speck(&self, name: &str, pos: [f64; 3]) {
+        self.drifting(name, pos, [0.0; 3], [0.0; 3], 0);
+    }
+
     /// One particle of those the server sends to Java players only (`CmdEvent::Drifting`).
     fn drifting(&self, name: &str, pos: [f64; 3], spread: [f32; 3], speed: [f32; 3], random: u8) {
         if let Some(particle) = particle::by_name(&format!("minecraft:{name}")).and_then(|ty| particle::parse(ty, None).ok()) {
@@ -133,6 +139,10 @@ impl Sim {
         self.add_mob(m);
         drop(scene);
         self.run_mob_actions(&env, &region, out);
+        // (BDS 1.26.71: a cube that a dispenser lets go is not heard, a fish is.)
+        if user.is_some() || name != "sulfur_cube" {
+            self.spawn_heard(id);
+        }
         self.game_event_at(GameEvent::EntityPlace, p, GameCtx::maybe(user));
     }
 }

@@ -250,6 +250,22 @@ pub enum MobUpdate {
         id: i32,
         steps: Vec<super::vehicle::minecart::CartStep>,
     },
+    /// Fed by a player (`Action::Fed`; Bedrock only).
+    Fed {
+        id: i32,
+        item: ItemStack,
+        grows: bool,
+    },
+    /// Hearts over a mob in love (Bedrock only).
+    Hearts {
+        id: i32,
+    },
+    /// An actor event with its data (Bedrock only).
+    BedrockEvent {
+        id: i32,
+        event: u8,
+        data: i32,
+    },
     /// As `Motion`, of a mob whose motion today's Java client does nothing with (`felt.rs`):
     /// only for Bedrock clients and older Java ones.
     Unfelt {
@@ -280,6 +296,9 @@ impl MobUpdate {
             | MobUpdate::Passengers { id, .. }
             | MobUpdate::Flight { id, .. }
             | MobUpdate::Leash { id, .. }
+            | MobUpdate::Fed { id, .. }
+            | MobUpdate::Hearts { id }
+            | MobUpdate::BedrockEvent { id, .. }
             | MobUpdate::CartSteps { id, .. }
             | MobUpdate::Unfelt { id, .. } => *id,
         }

@@ -40,6 +40,7 @@ pub mod pipeline;
 pub mod ready;
 pub mod stow;
 pub mod region;
+pub mod safe_spawn;
 pub mod sites;
 pub mod ticks;
 pub mod view;
@@ -438,6 +439,8 @@ pub struct World {
     flat_world: bool,
     /// See `is_debug`.
     debug: bool,
+    /// Plugins shape the land: places to appear at have to be safe (`safe_spawn`).
+    safe_spawns: std::sync::atomic::AtomicBool,
     template: Arc<Chunk>,
     /// Terrain generation for worlds with vanilla terrain (None: superflat template).
     pipeline: Option<Arc<pipeline::Pipeline>>,
@@ -686,11 +689,17 @@ pub(crate) fn read_gzip_nbt(path: &Path) -> io::Result<Compound> {
 }
 
 pub(crate) fn write_gzip_nbt(path: &Path, c: &Compound) -> io::Result<()> {
+    // (The copy shares all there is with what the game goes on with.)
+    let c = c.clone();
+    crate::files::write_made(path, move || gzip_nbt(&c))
+}
+
+/// What a file with this data holds.
+pub(crate) fn gzip_nbt(c: &Compound) -> Vec<u8> {
     let mut raw = Vec::new();
     nbt::write_root(c, &mut raw);
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
-    gz.write_all(&raw)?;
-    crate::files::write(path, gz.finish()?)
+    gz.write_all(&raw).and_then(|()| gz.finish()).expect("memory takes it all")
 }
 
 /// Write vanilla saved data: `data/minecraft/<name>.dat` = `{data: ..., DataVersion}`.
@@ -1081,6 +1090,7 @@ impl World {
             dim: dim::Dim::Overworld,
             flat_world: flat.is_some(),
             debug: pipeline.as_ref().is_some_and(|p| p.generator.is_debug()),
+            safe_spawns: safe_spawn::shaped_by_plugins(pipeline.as_ref().or(flat_pipeline.as_ref())).into(),
             template,
             pipeline,
             flat_generator,
@@ -1142,7 +1152,7 @@ impl World {
     /// terrain. Whoever asks for the spawn meanwhile waits (`SpawnCell`).
     pub fn search_spawn(&self) {
         if !self.spawn.spawn.lock().searching {
-            return;
+            return self.mend_spawn();
         }
         let t = Instant::now();
         let (x, y, z) = self.find_spawn();
@@ -1156,6 +1166,22 @@ impl World {
         drop(s);
         self.spawn.found.notify_all();
         log::info!("Spawn point {x} {y} {z} ({:.1} s)", t.elapsed().as_secs_f64());
+    }
+
+    /// Where plugins shape the land, a world made before Flint looked for safe spawns can have
+    /// its spawn on top of a tree: bring it down. (Whoever joins meanwhile is put on safe ground
+    /// around the old one.)
+    fn mend_spawn(&self) {
+        let old = self.spawn_as_set();
+        if !self.wants_safe_spawns() || old.dim != self.dim {
+            return;
+        }
+        if let Some(pos) = self.down_from_the_tree(old.pos)
+            && self.spawn_as_set() == old
+        {
+            self.set_spawn(SpawnPoint { pos, ..old });
+            log::info!("The world spawn was on top of a tree ({} {} {}): it is on the ground at {} {} {} now", old.pos[0], old.pos[1], old.pos[2], pos[0], pos[1], pos[2]);
+        }
     }
 
     /// Another dimension of an open world, which holds the session lock for it. Its chunks
@@ -1188,6 +1214,7 @@ impl World {
             dim: d,
             flat_world: overworld.flat_world,
             debug: pipeline.as_ref().is_some_and(|p| p.generator.is_debug()),
+            safe_spawns: safe_spawn::shaped_by_plugins(pipeline.as_ref().or(flat_pipeline.as_ref())).into(),
             template,
             pipeline,
             flat_generator,
@@ -1345,7 +1372,8 @@ impl World {
     }
 
     /// Vanilla's initial spawn: the climate-based origin, then the first chunk of an 11x11
-    /// spiral around it with a dry spot to stand on.
+    /// spiral around it with a dry spot to stand on. In land that plugins shape, a safe spot,
+    /// if there is one.
     fn find_spawn(&self) -> (i32, i32, i32) {
         let p = self.pipeline.as_ref().unwrap();
         if self.debug {
@@ -1353,13 +1381,19 @@ impl World {
         }
         let (ox, oz) = p.generator.spawn_origin();
         let center = ChunkPos::of_block(ox, oz);
-        let mut spawn = (center.x * 16 + 8, 64, center.z * 16 + 8);
+        let safe = self.wants_safe_spawns().then(|| Self::spiral(center, |c| self.safe_spawn_in_chunk(c))).flatten();
+        safe.or_else(|| Self::spiral(center, |c| self.spawn_in_chunk(c))).unwrap_or((center.x * 16 + 8, 64, center.z * 16 + 8))
+    }
+
+    /// What `find` has for the first chunk it has something for, in vanilla's order around a
+    /// new world's origin.
+    fn spiral<R>(center: ChunkPos, find: impl Fn(ChunkPos) -> Option<R>) -> Option<R> {
         let (mut x, mut z, mut dx, mut dz) = (0i32, 0i32, 0i32, -1i32);
         for _ in 0..121 {
             if (-5..=5).contains(&x) && (-5..=5).contains(&z) {
-                if let Some(found) = self.spawn_in_chunk(ChunkPos { x: center.x + x, z: center.z + z }) {
-                    spawn = found;
-                    break;
+                let found = find(ChunkPos { x: center.x + x, z: center.z + z });
+                if found.is_some() {
+                    return found;
                 }
             }
             if x == z || (x < 0 && x == -z) || (x > 0 && x == 1 - z) {
@@ -1370,7 +1404,7 @@ impl World {
             x += dx;
             z += dz;
         }
-        spawn
+        None
     }
 
     /// `PlayerSpawnFinder.getSpawnPosInChunk`.

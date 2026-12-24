@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.106.0;
+package flint:plugin@0.107.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1581,8 +1581,8 @@ interface types {
         /// walks against something behind it. A `ladder` always does. Java players see such plants
         /// and ladders as a state of a vanilla vine that looks just like another, of which there
         /// are 75, all plugins of a server together: a plant takes one for each way its
-        /// properties can be combined, and a ladder 4. A plant past that is left out, and a
-        /// ladder looks like vanilla's to them.
+        /// properties can be combined, and a ladder 4. Past that their looks are shown by an
+        /// entity, which asks more of the players' computers.
         climbable: bool,
         /// What it sounds like. None: like the vanilla block it behaves like (see `material`).
         sounds: option<block-sounds>,
@@ -1730,7 +1730,8 @@ interface types {
     ///
     /// Java players see a plant as a state of a vanilla one that their game never uses, and
     /// there are 72 of those on one server: a plant takes one for each way to combine the
-    /// values of its properties, and a tall one two.
+    /// values of its properties, and a tall one two. Past that their looks are shown by an
+    /// entity, which asks more of the players' computers (`/plugins room` says how many there are).
     record plant-spec {
         /// The blocks it can stand on (`minecraft:sand`, `gems:ruby_soil`), and tags of blocks
         /// (`#minecraft:supports_vegetation`: grass, dirt, farmland and the like). Empty: what
@@ -3804,6 +3805,78 @@ interface types {
         /// the https address of a small file that names the newest version (see "Newer versions"
         /// in the guide) or of the plugin's file itself. Empty: nobody says.
         updates: string,
+        /// What the server's owner can set. Flint keeps it in `plugins/<id>/config.toml`, which it
+        /// writes itself, and asks operators for it in the game (`/plugins settings <id>`).
+        settings: list<setting>,
+    }
+
+    /// Something about a plugin that the server's owner decides. Flint sees to it that what they
+    /// put there fits: a plugin never gets another kind of value, nor one out of bounds.
+    record setting {
+        /// Lowercase letters, digits, `-` and `_`. A dot puts it into a table of the file:
+        /// `prices.sword` is `sword` under `[prices]`.
+        name: string,
+        /// What it is for, in a sentence to the owner. It stands above the setting in the file
+        /// and beside it in the game. What may be put there is added by itself.
+        about: string,
+        /// What it takes, and what it is until somebody changes it.
+        takes: setting-takes,
+        /// A password or the like: neither the game nor the log shows it.
+        secret: bool,
+    }
+
+    /// What a setting takes. Each case begins with what the setting is at first.
+    variant setting-takes {
+        /// Yes or no: `true` or `false`.
+        toggle(bool),
+        /// A number without a point.
+        whole(whole-setting),
+        number(number-setting),
+        text(string),
+        /// One of several words.
+        choice(choice-setting),
+        /// A length of time, in ticks (20 a second). In the file it is `"30s"`, `"10m"`,
+        /// `"1h 30m"` or `"7d"`.
+        time(u32),
+        /// Any number of texts: `["give @s diamond", "say hello"]`.
+        texts(list<string>),
+        /// Any number of names, each with a number: a table of prices.
+        numbers(list<tuple<string, f64>>),
+        /// Any number of names, each with a text: a table of servers and their addresses.
+        words(list<tuple<string, string>>),
+    }
+
+    record whole-setting {
+        initial: s64,
+        least: option<s64>,
+        most: option<s64>,
+    }
+
+    record number-setting {
+        initial: f64,
+        least: option<f64>,
+        most: option<f64>,
+    }
+
+    record choice-setting {
+        initial: string,
+        /// What there is to choose from (2 to 64 words).
+        options: list<string>,
+    }
+
+    /// What a setting is.
+    variant setting-value {
+        toggle(bool),
+        whole(s64),
+        number(f64),
+        /// A text, or the word that was chosen.
+        text(string),
+        /// Ticks.
+        time(u32),
+        texts(list<string>),
+        /// Each name once, in the order they stand in the file.
+        numbers(list<tuple<string, f64>>),
+        words(list<tuple<string, string>>),
     }
 
     /// Another plugin that a plugin needs or can use.
@@ -4143,7 +4216,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{setting-value, player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4309,6 +4382,17 @@ interface server {
     /// Change a setting at once, and in the server's flint.toml. An error says what is wrong with
     /// the name or the value.
     set-server-setting: func(name: string, value: string) -> result<_, string>;
+
+    // ----- the plugin's own settings -----
+
+    /// What one of the settings is that the plugin named in its `plugin-info`. It costs next to
+    /// nothing, and the owner may change it at any time: ask whenever it matters. The settings are
+    /// there from the beginning, in `content`, in jobs and where land is made, too. None: the
+    /// plugin named no such setting.
+    get-setting: func(name: string) -> option<setting-value>;
+    /// Change one of the plugin's settings, in its file, too. An error says why the value does not
+    /// fit, or that the file cannot be written. (The plugin hears nothing of what it did itself.)
+    set-setting: func(name: string, value: setting-value) -> result<_, string>;
 
     // ----- forms and the screen -----
 
@@ -6245,6 +6329,11 @@ interface events {
     /// things are then: a block that came and went within a tick is not among them. Only that
     /// plugin hears of it.
     on-followed-blocks: func(blocks: list<followed-block>) -> outcome;
+    /// The owner changed settings of this plugin while it runs, in the game or in the file: the
+    /// names of those that are not what they were. For a plugin that did something with them when
+    /// it started; whoever asks `get-setting` each time needs none of this. Only that plugin hears
+    /// of it.
+    on-settings-change: func(settings: list<string>) -> outcome;
 
     // ----- forms -----
 

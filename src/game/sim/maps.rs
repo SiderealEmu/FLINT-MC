@@ -12,7 +12,7 @@ use std::sync::Arc;
 /// Inventory slots vanilla ticks and syncs: the 36 inventory slots, armour and offhand.
 const SLOTS: usize = 41;
 
-const TAKE_RESULT: (&str, &str) = ("ui.cartography_table.take_result", "block.cartography_table.use");
+const TAKE_RESULT: &str = "ui.cartography_table.take_result";
 
 /// Items that carry a map id: filled maps and explorer maps.
 pub(super) fn is_map(s: &ItemStack) -> bool {
@@ -146,10 +146,8 @@ impl Sim {
                 self.lets_go(id, rest, true);
             }
         }
-        // A Bedrock client makes the sound of its own work.
-        let own = self.players.get(&id).filter(|p| p.snap.edition == Edition::Bedrock).map(|_| id);
-        self.sound_from(own, id, pos, TAKE_RESULT.0, 1.0, 1.0, 7);
-        self.broadcast_near_except(own, pos, 16.0, Event::Sound { java: "", bedrock: TAKE_RESULT.1, pos, volume: 1.0, pitch: 1.0 });
+        self.sound_from(None, id, pos, TAKE_RESULT, 1.0, 1.0, 7);
+        self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: TAKE_RESULT, extra: -1, state: 0, entity: "" });
         self.swing(id);
     }
 
