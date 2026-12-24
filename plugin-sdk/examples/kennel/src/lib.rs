@@ -2,9 +2,9 @@
 //!
 //! - Nobody but its owner hurts a pet or a horse, leads it away, gets on it or looks into its bags,
 //!   whichever way they try, and no lightning strikes where one is near.
-//! - `/pet`: whose the pet is that you look at, and how old.
-//! - `/pet stay` and `/pet come`: all of yours near you sit down, or get up and are with you.
-//! - `/pet give <player>` and `/pet free`: the one you look at belongs to somebody else, or to nobody.
+//! - `/pets`: whose the pet is that you look at, and how old.
+//! - `/pets stay` and `/pets come`: all of yours near you sit down, or get up and are with you.
+//! - `/pets give <player>` and `/pets free`: the one you look at belongs to somebody else, or to nobody.
 
 use flint_plugin::color;
 use flint_plugin::prelude::*;
@@ -92,7 +92,7 @@ fn free(p: &Player) -> Result<String, String> {
 
 impl Plugin for Kennel {
     fn enable() -> Result<Self, String> {
-        Command::new("pet")
+        Command::new("pets")
             .description("Your pets")
             .form([])
             .form([part::word("stay")])

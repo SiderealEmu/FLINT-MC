@@ -622,7 +622,7 @@ impl Sim {
     }
 
     /// Find a mob for a plugin to tell something: not a player, an item or an armour stand.
-    fn plug_mob(&mut self, id: i32) -> Result<(), String> {
+    pub(super) fn plug_mob(&mut self, id: i32) -> Result<(), String> {
         if !self.plug_find(id) {
             return Err("no such entity".into());
         }

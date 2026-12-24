@@ -68,6 +68,23 @@ struct Guest {
     book: Vec<String>,
 }
 
+/// What a click can change that a client knows of.
+#[derive(PartialEq)]
+struct Clickable {
+    hands: [ItemStack; 2],
+    window: u8,
+    form: Option<u32>,
+    block: Option<u16>,
+    /// Of a pet or a mount: gone, sitting, on a lead, tame, in love, and how many ride it.
+    mob: Option<([bool; 5], usize)>,
+}
+
+/// What a player uses.
+enum Clicked {
+    Block([i32; 3]),
+    Entity(i32),
+}
+
 struct Play<'a> {
     sim: &'a mut Sim,
     edition: Option<Edition>,
@@ -1055,30 +1072,45 @@ impl Play<'_> {
         crate::data::blocks::registry().block_of(self.sim.bs(pos)).id().into_owned()
     }
 
-    /// What a click can change that a client knows of.
-    fn state(&self, i: usize, pos: Option<[i32; 3]>) -> Option<(ItemStack, ItemStack, Option<u16>, u8, Option<u32>)> {
+    /// That, as it is now.
+    fn state(&self, i: usize, on: &Clicked) -> Option<Clickable> {
         let p = self.player(i).ok()?;
-        let form = self.guests[i].form.as_ref().map(|f| f.0);
-        Some((p.inv.held().clone(), p.inv.slots[inventory::OFFHAND].clone(), pos.map(|b| self.sim.bs(b)), p.menu.window, form))
+        let mut out = Clickable {
+            hands: [p.inv.held().clone(), p.inv.slots[inventory::OFFHAND].clone()],
+            window: p.menu.window,
+            form: self.guests[i].form.as_ref().map(|f| f.0),
+            block: None,
+            mob: None,
+        };
+        match *on {
+            Clicked::Block(b) => out.block = Some(self.sim.bs(b)),
+            Clicked::Entity(e) => {
+                out.mob = self.sim.mobs.list.get(&e).map(|m| ([m.removed, m.sitting, m.leash.is_some(), m.tame(), m.in_love > 0], m.passengers.len()));
+            }
+        }
+        Some(out)
     }
 
     /// The use button on a block or somebody. A Java client goes on to the item in the air, and
     /// to the other hand, as long as it does not expect anything to come of it (`startUseItem`).
-    fn press_use(&mut self, i: usize, pos: Option<[i32; 3]>, on: impl Fn(u8) -> ToGame) {
+    fn press_use(&mut self, i: usize, at: Clicked, on: impl Fn(u8) -> ToGame) {
         let id = self.guests[i].id;
         if self.guests[i].edition == Edition::Bedrock {
             return self.send(on(0));
         }
-        let before = self.state(i, pos);
+        let empty = |t: &Self, hand| {
+            let Ok(p) = t.player(i) else { return true };
+            if hand == 0 { p.inv.held().is_empty() } else { p.inv.slots[inventory::OFFHAND].is_empty() }
+        };
+        let before = self.state(i, &at);
         for hand in 0..2 {
             self.send(on(hand));
-            if !self.guests[i].online || self.state(i, pos) != before {
+            if !self.guests[i].online || self.state(i, &at) != before {
                 return;
             }
-            let empty = before.as_ref().is_none_or(|b| if hand == 0 { b.0.is_empty() } else { b.1.is_empty() });
-            if !empty {
+            if !empty(self, hand) {
                 self.send(ToGame::UseItem { id, hand, seq: 0 });
-                if !self.guests[i].online || self.state(i, pos) != before || self.player(i).is_ok_and(|p| p.using.is_some()) {
+                if !self.guests[i].online || self.state(i, &at) != before || self.player(i).is_ok_and(|p| p.using.is_some()) {
                     return;
                 }
             }
@@ -1088,14 +1120,14 @@ impl Play<'_> {
     fn use_block(&mut self, i: usize, pos: [i32; 3], face: u8) -> Done {
         let cursor = self.reach(i, pos, face)?;
         let (id, sneaking, [x, y, z]) = (self.guests[i].id, self.player(i)?.env.sneaking, pos);
-        self.press_use(i, Some(pos), |hand| ToGame::UseItemOn { id, hand, x, y, z, face, cursor, sneaking, seq: 0 });
+        self.press_use(i, Clicked::Block(pos), |hand| ToGame::UseItemOn { id, hand, x, y, z, face, cursor, sneaking, seq: 0 });
         Ok(())
     }
 
     fn use_entity(&mut self, i: usize, who: &str) -> Done {
         let (target, at) = self.face(i, who)?;
         let id = self.guests[i].id;
-        self.press_use(i, None, |hand| ToGame::InteractEntity { id, target, hand, at });
+        self.press_use(i, Clicked::Entity(target), |hand| ToGame::InteractEntity { id, target, hand, at });
         Ok(())
     }
 

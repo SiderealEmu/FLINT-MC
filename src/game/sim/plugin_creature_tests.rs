@@ -1,7 +1,7 @@
 //! What plugins know and decide of mobs (`plugin_creatures.rs`): whose they are, sitting, young
 //! ones, leads, saddles; and the kennel example, which keeps pets and horses safe.
 
-use super::brain_tests::calm;
+use super::brain_tests::{calm, run};
 use super::environment_tests::join;
 use super::interact_tests::{Rx, drain, give, survival};
 use super::plugin_mob_tests::new;
@@ -48,8 +48,8 @@ fn plugins_give_pets_and_horses_away() {
     s.set_sitting(wolf, true).unwrap();
     let now = state(&mut s, wolf);
     assert_eq!((now.owner.as_deref(), now.tame, now.sitting, now.stays), (Some(uuid.as_str()), true, true, true));
-    s.run(30);
-    assert!(state(&mut s, wolf).sitting && s.mobs.list[&wolf].in_sitting_pose);
+    run(&mut s, 30);
+    assert!(state(&mut s, wolf).sitting && s.mobs.list[&wolf].in_sitting_pose());
     // It goes to somebody who is away, sitting and hurt as it is.
     s.mobs.list.get_mut(&wolf).unwrap().health = 11.0;
     let other = Uuid::from_u128(7).to_string();
@@ -59,8 +59,8 @@ fn plugins_give_pets_and_horses_away() {
     s.set_owner(wolf, None).unwrap();
     let now = state(&mut s, wolf);
     assert_eq!((now.owner, now.tame, now.sitting), (None, false, false));
-    s.run(30);
-    assert!(!s.mobs.list[&wolf].in_sitting_pose);
+    run(&mut s, 30);
+    assert!(!s.mobs.list[&wolf].in_sitting_pose());
     // A horse is tame and belongs to somebody, but does not sit.
     let horse = new(&mut s, "minecraft:horse", 4.5, 0.5, None);
     s.set_owner(horse, Some(&uuid)).unwrap();
@@ -81,9 +81,9 @@ fn plugins_say_how_old_a_mob_is_and_when_it_is_in_love() {
     let now = state(&mut s, cow);
     assert_eq!((now.baby, now.grows_in, now.rests), (true, Some(40), 0));
     assert!(s.set_in_love(cow, 600, None).unwrap_err().contains("too young"));
-    s.run(20);
+    run(&mut s, 20);
     assert_eq!(state(&mut s, cow).grows_in, Some(20));
-    s.run(21);
+    run(&mut s, 21);
     assert_eq!((state(&mut s, cow).baby, state(&mut s, cow).grows_in), (false, None));
     // From one tick to the next, too.
     s.set_baby(cow, Some(24_000)).unwrap();
@@ -106,7 +106,7 @@ fn plugins_say_how_old_a_mob_is_and_when_it_is_in_love() {
     }
     let calves = |s: &TestSim| s.mobs.list.values().filter(|m| m.ty == ty::COW && m.is_baby()).count();
     for _ in 0..400 {
-        s.run(1);
+        run(&mut s, 1);
         if calves(&s) > 0 {
             break;
         }
@@ -130,10 +130,10 @@ fn plugins_put_mobs_on_leads() {
     s.set_lead(cow, Some(LeadEnd::Fence(here))).unwrap();
     assert_eq!((state(&mut s, cow).lead, knots(&s)), (Some(LeadEnd::Fence(here)), 1));
     s.set_lead(cow, Some(LeadEnd::Fence(there))).unwrap();
-    s.run(2);
+    run(&mut s, 2);
     assert_eq!((state(&mut s, cow).lead, knots(&s)), (Some(LeadEnd::Fence(there)), 1));
     s.set_lead(cow, None).unwrap();
-    s.run(2);
+    run(&mut s, 2);
     assert_eq!((state(&mut s, cow).lead, knots(&s)), (None, 0));
     assert!(s.entities.values().all(|e| !matches!(e.body, Body::Item { .. })), "no lead falls down");
     // What does not go.
@@ -172,7 +172,7 @@ fn plugins_saddle_mobs_and_have_them_stand_still() {
     s.set_thinks(cow, false).unwrap();
     assert!(!state(&mut s, cow).thinks);
     let was = s.mobs.list[&cow].pos;
-    s.run(600);
+    run(&mut s, 600);
     assert_eq!(s.mobs.list[&cow].pos, was);
     s.set_thinks(cow, true).unwrap();
     assert!(state(&mut s, cow).thinks);
@@ -202,7 +202,14 @@ fn reads(rx: &mut Rx) -> String {
 fn stand(s: &mut Sim, who: i32, at: [f64; 3], look: [f64; 3]) {
     let d = [look[0] - at[0], look[1] - at[1] - 1.62, look[2] - at[2]];
     let p = s.players.get_mut(&who).unwrap();
-    p.snap.pos = Pos { x: at[0], y: at[1], z: at[2], yaw: (-d[0]).atan2(d[2]).to_degrees() as f32, pitch: (-d[1]).atan2(d[0].hypot(d[2])).to_degrees() as f32 };
+    p.snap.pos = Pos {
+        x: at[0],
+        y: at[1],
+        z: at[2],
+        yaw: (-d[0]).atan2(d[2]).to_degrees() as f32,
+        pitch: (-d[1]).atan2(d[0].hypot(d[2])).to_degrees() as f32,
+        on_ground: true,
+    };
 }
 
 #[test]
@@ -229,14 +236,14 @@ fn a_kennel_keeps_pets_safe() {
     assert!(state(&mut s, horse).lead.is_none());
     give(&mut s, stranger, "stick", 1);
     s.handle(ToGame::InteractEntity { id: stranger, target: horse, hand: 0, at: [0.0; 3] });
-    s.run(2);
+    run(&mut s, 2);
     assert_eq!((health(&s), s.mobs.list[&horse].passengers.len()), (was, 0));
     // The owner does as they like, with a lead and with a bite of a sword.
     give(&mut s, me, "lead", 1);
     s.handle(ToGame::InteractEntity { id: me, target: horse, hand: 0, at: [0.0; 3] });
     assert_eq!(state(&mut s, horse).lead, Some(LeadEnd::Entity(me)));
     give(&mut s, me, "iron_sword", 1);
-    s.run(30);
+    run(&mut s, 30);
     s.handle(ToGame::Attack { id: me, target: horse });
     assert!(health(&s).1 < was.1);
     // Nobody ties the horse that is on its owner's lead to a fence but its owner: strangers who
@@ -252,7 +259,7 @@ fn a_kennel_keeps_pets_safe() {
     // And the knot, which they may click like any other: the horse stays on it.
     let knot = s.mobs.list.values().find(|m| m.ty == ty::LEASH_KNOT).unwrap().id;
     s.handle(ToGame::InteractEntity { id: stranger, target: knot, hand: 0, at: [0.0; 3] });
-    s.run(2);
+    run(&mut s, 2);
     assert_eq!(state(&mut s, horse).lead, Some(LeadEnd::Fence(post)));
 }
 
@@ -286,9 +293,9 @@ fn pets_come_stay_and_change_hands() {
         s.player_command(me, line);
         reads(&mut rx)
     };
-    assert!(asked(&mut s, "pet stay").contains("2 stay where they are"));
+    assert!(asked(&mut s, "pets stay").contains("2 stay where they are"));
     assert!(dogs.iter().all(|d| state(&mut s, *d).sitting));
-    assert!(asked(&mut s, "pet come").contains("2 came to you"));
+    assert!(asked(&mut s, "pets come").contains("2 came to you"));
     assert!(dogs.iter().all(|d| !state(&mut s, *d).sitting));
     assert!(dogs.iter().all(|d| (s.mobs.list[d].pos[0] - 0.5).abs() < 0.1));
     // The one that is looked at.
@@ -296,13 +303,13 @@ fn pets_come_stay_and_change_hands() {
     s.teleport(dogs[1], pl::Location { dimension: OVERWORLD, x: 0.5, y: -60.0, z: 9.5, yaw: 0.0, pitch: 0.0 });
     s.set_baby(dogs[0], Some(3000)).unwrap();
     stand(&mut s, me, [0.5, -60.0, 0.5], [4.5, -59.8, 0.5]);
-    let r = asked(&mut s, "pet");
+    let r = asked(&mut s, "pets");
     assert!(r.contains("This wolf is p1000's, grown up in 3 minutes"), "{r}");
-    assert!(asked(&mut s, "pet give p1001").contains("This wolf is p1001's now"));
+    assert!(asked(&mut s, "pets give p1001").contains("This wolf is p1001's now"));
     assert_eq!(state(&mut s, dogs[0]).owner, Some(theirs));
-    assert!(asked(&mut s, "pet free").contains("This wolf is not yours"));
-    assert!(asked(&mut s, "pet stay").contains("1 stay where they are"));
+    assert!(asked(&mut s, "pets free").contains("This wolf is not yours"));
+    assert!(asked(&mut s, "pets stay").contains("1 stay where they are"));
     s.set_owner(dogs[0], Some(&mine)).unwrap();
-    assert!(asked(&mut s, "pet free").contains("nobody's now"));
+    assert!(asked(&mut s, "pets free").contains("nobody's now"));
     assert!(state(&mut s, dogs[0]).owner.is_none());
 }

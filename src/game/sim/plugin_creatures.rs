@@ -36,7 +36,7 @@ impl Sim {
     /// A mob by its id, with the level it is in made the active one.
     fn creature(&mut self, id: i32) -> Result<&mut Mob, String> {
         self.plug_mob(id)?;
-        self.mobs.list.get_mut(&id).filter(|m| !m.removed).ok_or_else(|| "no such entity".into())
+        self.mobs.list.get_mut(&id).map(|m| &mut **m).filter(|m| !m.removed).ok_or_else(|| "no such entity".into())
     }
 
     pub(super) fn plug_get_mob(&mut self, id: i32) -> Option<pl::MobState> {
@@ -213,7 +213,7 @@ impl Sim {
         };
         let end = to.map(|to| match to {
             LeadTo::Fence(at) => pl::LeadEnd::Fence(plugins::api_pos(at, dim)),
-            LeadTo::Entity(h) => match self.mobs.list.get(&h).filter(|m| m.ty == ty::LEASH_KNOT).and_then(mob::decor::hang) {
+            LeadTo::Entity(h) => match self.mobs.list.get(&h).filter(|m| m.ty == ty::LEASH_KNOT).and_then(|m| mob::decor::hang(m)) {
                 Some(knot) => pl::LeadEnd::Fence(plugins::api_pos(knot.pos, dim)),
                 None => pl::LeadEnd::Entity(h),
             },

@@ -3944,12 +3944,12 @@ async function kennel(c, run, eye) {
   await sleep(900)
   await run('/gamemode survival BedThief'); await run('/clear BedThief'); await run(`/tp BedThief ${X + 2.5} ${Y} ${Z + 2.5} 90 15`, 900)
   const me = BigInt(d.got.start_game[0].runtime_entity_id), at = { x: X + 2.5, y: Y + 1.62, z: Z + 2.5 }
-  const ints = (await run('/data get entity BedPlug UUID')).join(' ').match(/\[I;[^\]]*\]/)[0]
   d.got.add_entity = []
-  await run(`/summon wolf ${X + 0.5} ${Y} ${Z + 2.5} {NoAI:1b,Owner:${ints}}`, 700)
+  await run(`/summon wolf ${X + 0.5} ${Y} ${Z + 2.5} {NoAI:1b}`, 700)
+  await run('/data modify entity @e[type=wolf,limit=1,sort=nearest] Owner set from entity BedPlug UUID')
   const wolf = (d.got.add_entity || []).filter(p => p.entity_type === 'minecraft:wolf').map(p => BigInt(p.runtime_id)).pop()
-  let r = await run('/pet')
-  check("/pet tells whose the wolf is", wolf !== undefined && r.some(t => t.includes("This wolf is BedPlug's")), short(r))
+  let r = await run('/pets')
+  check("/pets tells whose the wolf is", wolf !== undefined && r.some(t => t.includes("This wolf is BedPlug's")), short(r))
   const none = { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined }
   const use = async (action, item) => {
     d.got.inventory_slot = []; d.got.inventory_content = []
@@ -3971,8 +3971,8 @@ async function kennel(c, run, eye) {
   check('a stranger puts no lead on it, and keeps it', short(a.said) === short(["This is BedPlug's"]) && !await led() && kept, short([a, kept]))
   a = await use('attack')
   check('nor do they hurt it', short(a.said) === short(["This is BedPlug's"]) && !a.hurt, short(a))
-  r = await run('/pet give BedThief')
-  check('/pet give gives it away', r.some(t => t.includes("This wolf is BedThief's now")), short(r))
+  r = await run('/pets give BedThief')
+  check('/pets give gives it away', r.some(t => t.includes("This wolf is BedThief's now")), short(r))
   a = await use('interact', 'lead')
   check('and then they lead it', !a.said.length && await led(), short(a))
   d.close(); await sleep(300)

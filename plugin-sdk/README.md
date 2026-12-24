@@ -3926,7 +3926,7 @@ boss.set_stays(true)?;                                  // does not vanish when 
   before a bolt strikes. What plugins do themselves is not asked.
 
 The example [`kennel`](examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their
-owner, and lightning away from them; `/pet` calls them, has them stay and gives them away.
+owner, and lightning away from them; `/pets` calls them, has them stay and gives them away.
 
 ### Protecting land
 
@@ -4995,8 +4995,8 @@ The [`examples/`](examples) folder shows all of this.
   islands in the sky that the game puts grass, trees and ores on.
 - [`claims`](examples/claims/src/lib.rs) gives players land of their own, on which strangers can change
   nothing, from inside or from next door (see [protecting land](#protecting-land)).
-- [`kennel`](examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their owner: `/pet`
-  tells whose one is, `/pet come` and `stay` call them, `/pet give` gives one away
+- [`kennel`](examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their owner: `/pets`
+  tells whose one is, `/pets come` and `stay` call them, `/pets give` gives one away
   (see [pets and leads](#pets-young-ones-and-leads)).
 - [`watchman`](examples/watchman/src/lib.rs) keeps watch over a village: a person with news and a button for
   phones, `/siege` for a raid with waves told to all, a bell that calls everybody but not all the time, and

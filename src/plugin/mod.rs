@@ -91,6 +91,16 @@ impl PartialEq for Dimension {
     }
 }
 
+impl PartialEq for LeadEnd {
+    fn eq(&self, o: &LeadEnd) -> bool {
+        match (self, o) {
+            (LeadEnd::Entity(a), LeadEnd::Entity(b)) => a == b,
+            (LeadEnd::Fence(a), LeadEnd::Fence(b)) => (a.dimension, a.x, a.y, a.z) == (b.dimension, b.x, b.y, b.z),
+            _ => false,
+        }
+    }
+}
+
 impl PartialEq for NameTag {
     fn eq(&self, o: &NameTag) -> bool {
         (&self.prefix, &self.suffix, self.colour, self.hidden) == (&o.prefix, &o.suffix, o.colour, o.hidden)

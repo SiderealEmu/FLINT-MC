@@ -6691,8 +6691,8 @@ def kennel(op, user):
         op.pk.clear(); op.run('summon %s %d.5 %d %d.5 {NoAI:1b,Tame:1b,Owner:[I;%s]%s}' % (what, x + dx, y, z + dz, ints, more), 0.5)
         return [rvi(d, 0)[0] for d in op.got(1)][0]
     horse = summon('horse', 0, 2)
-    r = [plain(op.run('pet')), plain(user.run('pet'))]
-    expect(r == [["This horse is PlugOp's"]] * 2, f'/pet tells whose the horse is ({r})')
+    r = [plain(op.run('pets')), plain(user.run('pets'))]
+    expect(r == [["This horse is PlugOp's"]] * 2, f'/pets tells whose the horse is ({r})')
     def clicks(bot, item=None):
         name = 'PlugOp' if bot is op else 'PlugUser'
         op.run(f'item replace entity {name} hotbar.0 with {item or "air"}', 0.2); bot.send(54, struct.pack('>h', 0)); bot.pump(0.2)
@@ -6706,17 +6706,17 @@ def kennel(op, user):
     expect(said and not passed(op, 'as PlugUser on vehicle if entity @s'), f'nor ride it ({said})')
     clicks(op, 'lead'); led = passed(op, 'positioned %d %d %d as @e[type=horse,distance=..9] on leasher if entity @s[name=PlugOp]' % (x, y, z))
     expect(led, 'its owner leads it')
-    user.chat.clear(); r = plain(op.run('pet give PlugUser')); user.pump(0.3)
-    expect(r == ["This horse is PlugUser's now"] and plain(user.chat) == ['PlugOp gave you a horse'], f'/pet give gives it away ({r}, {user.chat})')
+    user.chat.clear(); r = plain(op.run('pets give PlugUser')); user.pump(0.3)
+    expect(r == ["This horse is PlugUser's now"] and plain(user.chat) == ['PlugOp gave you a horse'], f'/pets give gives it away ({r}, {user.chat})')
     said = clicks(op)
     expect(said == ["This is PlugUser's"], f'and then it is somebody else\'s ({said})')
     clicks(user); mounted = passed(op, 'as PlugUser on vehicle if entity @s[type=horse]')
     expect(mounted, 'who rides it')
     summon('wolf', 6, 6)
-    r = plain(op.run('pet stay')); sits = whose('type=wolf,nbt={Sitting:1b}')
-    expect(r == ['1 stay where they are'] and sits, f'/pet stay has a dog sit ({r}, {sits})')
-    r = plain(op.run('pet come')); there = passed(op, 'at PlugOp if entity @e[type=wolf,distance=..1,nbt={Sitting:0b}]')
-    expect(r == ['1 came to you'] and there, f'/pet come has it come ({r}, {there})')
+    r = plain(op.run('pets stay')); sits = whose('type=wolf,nbt={Sitting:1b}')
+    expect(r == ['1 stay where they are'] and sits, f'/pets stay has a dog sit ({r}, {sits})')
+    r = plain(op.run('pets come')); there = passed(op, 'at PlugOp if entity @e[type=wolf,distance=..1,nbt={Sitting:0b}]')
+    expect(r == ['1 came to you'] and there, f'/pets come has it come ({r}, {there})')
     op.run('kill @e[type=horse,distance=..60]'); op.run('kill @e[type=wolf,distance=..60]'); op.run('kill @e[type=item,distance=..60]')
     for name in ('PlugOp', 'PlugUser'): op.run(f'clear {name}')
     op.run('gamemode creative PlugOp')
