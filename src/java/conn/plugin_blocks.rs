@@ -139,7 +139,7 @@ impl Play {
     pub(super) fn begin_slow_dig(&mut self, pos: [i32; 3]) -> bool {
         self.end_slow_dig();
         self.slow_broke = None;
-        let state = self.world.get_block(pos[0], pos[1], pos[2]);
+        let Some(state) = self.world.loaded_block(pos[0], pos[1], pos[2]) else { return false };
         if !self.digs_slowly(state) || self.mirages.at(pos).is_some() {
             return false;
         }
@@ -260,7 +260,7 @@ impl Play {
     /// the game's own (level event 2020) is that of the block the client was shown. False when no
     /// plugin block is there.
     pub(super) fn plugin_hit_sound(&mut self, pos: [i32; 3]) -> bool {
-        let state = self.world.get_block(pos[0], pos[1], pos[2]);
+        let Some(state) = self.world.loaded_block(pos[0], pos[1], pos[2]) else { return false };
         if !registry().is_custom(state) {
             return false;
         }
