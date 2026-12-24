@@ -486,3 +486,37 @@ fn bedrock_place_sounds_name_the_items_block() {
         assert_eq!(heard, Some(want), "{item}");
     }
 }
+
+/// Whatever an item is used on: it is only spent for a block that then stands there, and what
+/// was clicked stays.
+#[test]
+fn no_item_is_spent_for_a_block_that_is_not_there() {
+    let (mut s, id, _rx) = with_player("spent_blocks", "stone");
+    survival(&mut s, id);
+    let r = registry();
+    let above = [B[0], B[1] + 1, B[2]];
+    let (mut placed, mut odd) = (std::collections::BTreeSet::new(), Vec::new());
+    let grounds = ["stone", "grass_block", "farmland[moisture=7]", "sand", "soul_sand", "end_stone", "clay", "mud", "crimson_nylium", "mycelium", "obsidian", "jungle_log"];
+    for info in items::ITEMS.iter().filter(|i| i.block != items::NONE && !matches!(i.class, "BucketItem" | "SolidBucketItem")) {
+        for ground in grounds {
+            for wet in [false, true] {
+                s.command_setblock(above, if wet { "water" } else { "air" });
+                s.command_setblock([above[0], above[1] + 1, above[2]], "air");
+                s.command_setblock(B, ground);
+                let (under, before) = (s.bs(B), s.bs(above));
+                give(&mut s, id, info.name, 2);
+                click_at(&mut s, id, B, 1.0);
+                let spent = held(&s, id) != (info.name, 2);
+                let now = r.block_of(s.bs(B)).name;
+                if spent != (s.bs(above) != before) || now != r.block_of(under).name && now != "dirt" {
+                    odd.push(format!("{} on {ground}, wet {wet}, spent {spent}: {} on {now}", info.name, block(&s, above)));
+                }
+                if spent {
+                    placed.insert(info.name);
+                }
+            }
+        }
+    }
+    assert!(odd.is_empty(), "{odd:#?}");
+    assert!(placed.len() > 900, "{}", placed.len());
+}

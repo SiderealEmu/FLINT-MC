@@ -26,6 +26,10 @@ func needs(name string) string {
 		return "soul_sand"
 	case name == "cactus" || name == "dead_bush" || name == "deadbush" || name == "sugar_cane":
 		return "sand"
+	case name == "small_dripleaf_block":
+		return "clay"
+	case name == "end_crystal":
+		return "obsidian"
 	case strings.HasPrefix(name, "chorus"):
 		return "end_stone"
 	case strings.HasPrefix(name, "crimson_") || strings.HasPrefix(name, "warped_") || name == "nether_sprouts":
@@ -40,15 +44,21 @@ func needs(name string) string {
 
 func init() {
 	// (Yaw, pitch and how the block is tapped.)
-	way := func(name, what string, yaw float32, wall bool) *Scenario {
+	way := func(name, what string, yaw float32, side string) *Scenario {
 		return &Scenario{
 			Name: name, What: "every item that places a block is placed " + what + " (run with -only; BUILD=\"stairs|door\" picks some, PART=0/4 a quarter of them)",
 			Measure: true,
 			Spot:    [2]int{2100, 900},
-			Run:     func(e *Env) { buildAll(e, yaw, wall, name == "unbuild") },
+			Run:     func(e *Env) { buildAll(e, yaw, side, name == "unbuild") },
 		}
 	}
-	scenarios = append(scenarios, way("build", "on the ground", 0, false), way("buildwall", "against a wall", 0, true), way("buildeast", "on the ground, looking east", -90, false), way("unbuild", "on the ground and broken again in creative mode", 0, false))
+	scenarios = append(scenarios,
+		way("build", "on the ground", 0, "ground"),
+		way("buildeast", "on the ground, looking east", -90, "ground"),
+		way("buildwall", "against a wall", 0, "wall"),
+		way("buildceiling", "against a ceiling", 0, "ceiling"),
+		way("buildwater", "in water", 0, "water"),
+		way("unbuild", "on the ground and broken again in creative mode", 0, "ground"))
 }
 
 type creative struct {
@@ -57,7 +67,7 @@ type creative struct {
 	item        protocol.ItemStack
 }
 
-func buildAll(e *Env, yaw float32, wall, unbuild bool) {
+func buildAll(e *Env, yaw float32, side string, unbuild bool) {
 	a := e.Join("Builder")
 	b := e.Join("Bystander")
 	sx, sz := int32(e.Scn.Spot[0]), int32(e.Scn.Spot[1])
@@ -95,7 +105,7 @@ func buildAll(e *Env, yaw float32, wall, unbuild bool) {
 	})
 	// Where things are placed: two rows of four, each with room around it.
 	spots := []protocol.BlockPos{{-3, 0, 2}, {-1, 0, 2}, {1, 0, 2}, {3, 0, 2}, {-3, 0, 4}, {-1, 0, 4}, {1, 0, 4}, {3, 0, 4}}
-	if wall {
+	if side == "wall" {
 		spots = spots[:4]
 	}
 	for i, p := range spots {
@@ -112,8 +122,13 @@ func buildAll(e *Env, yaw float32, wall, unbuild bool) {
 		e.Phase(fmt.Sprintf("set up %d", i))
 		e.Console("fill %d -60 %d %d -56 %d air", sx-4, sz-5, sx+6, sz+6)
 		e.Console("fill %d -61 %d %d -61 %d grass_block", sx-4, sz-5, sx+6, sz+6)
-		if wall {
+		switch side {
+		case "wall":
 			e.Console("fill %d -60 %d %d -57 %d stone", sx-4, sz+3, sx+4, sz+3)
+		case "ceiling":
+			e.Console("fill %d -57 %d %d -57 %d stone", sx-4, sz+1, sx+4, sz+5)
+		case "water":
+			e.Console("fill %d -62 %d %d -62 %d dirt", sx-4, sz-5, sx+6, sz+6)
 		}
 		e.Console("clear Builder")
 		e.Console("kill @e[type=!player]")
@@ -122,7 +137,16 @@ func buildAll(e *Env, yaw float32, wall, unbuild bool) {
 		a.Send(&packet.Interact{ActionType: packet.InteractActionOpenInventory, TargetEntityRuntimeID: a.RuntimeID})
 		a.Ticks(3)
 		for n, it := range some {
-			if on := needs(it.name); on != "" && !wall {
+			on := needs(it.name)
+			switch {
+			case side == "water":
+				if on != "" {
+					e.Console("setblock %d -62 %d %s", spots[n][0], spots[n][2], on)
+				}
+				e.Console("setblock %d -61 %d water", spots[n][0], spots[n][2])
+			case side == "wall" && it.name == "cocoa_beans":
+				e.Console("setblock %d -59 %d jungle_log", spots[n][0], spots[n][2]+1)
+			case side == "ground" && on != "":
 				e.Console("setblock %d -61 %d %s", spots[n][0], spots[n][2], on)
 			}
 			request -= 2
@@ -168,9 +192,6 @@ func buildAll(e *Env, yaw float32, wall, unbuild bool) {
 			has := a.inHand()
 			ma, mb := a.seq(), b.seq()
 			if unbuild {
-				if wall {
-					panic("not against a wall")
-				}
 				e.Phase("put down " + it.label)
 				a.useBlock(protocol.BlockPos{at[0], at[1] - 1, at[2]}, 1, [3]float32{0.5, 1, 0.5})
 				a.Ticks(3)
@@ -185,10 +206,17 @@ func buildAll(e *Env, yaw float32, wall, unbuild bool) {
 				continue
 			}
 			e.Phase(it.label)
-			if wall {
-				a.useBlock(protocol.BlockPos{at[0], at[1] + 1, at[2] + 1}, 2, [3]float32{0.5, 0.75, 0})
+			switch side {
+			case "wall":
 				at[1]++
-			} else {
+				a.useBlock(protocol.BlockPos{at[0], at[1], at[2] + 1}, 2, [3]float32{0.5, 0.75, 0})
+			case "ceiling":
+				at[1] = -58
+				a.useBlock(protocol.BlockPos{at[0], at[1] + 1, at[2]}, 0, [3]float32{0.5, 0, 0.5})
+			default:
+				if side == "water" {
+					at[1] = -61
+				}
 				a.useBlock(protocol.BlockPos{at[0], at[1] - 1, at[2]}, 1, [3]float32{0.5, 1, 0.5})
 			}
 			a.Ticks(4)
@@ -210,5 +238,6 @@ func buildAll(e *Env, yaw float32, wall, unbuild bool) {
 	e.Phase("clean up")
 	e.Console("fill %d -60 %d %d -56 %d air", sx-4, sz-5, sx+6, sz+6)
 	e.Console("fill %d -61 %d %d -61 %d grass_block", sx-4, sz-5, sx+6, sz+6)
+	e.Console("fill %d -62 %d %d -62 %d dirt", sx-4, sz-5, sx+6, sz+6)
 	e.Console("kill @e[type=!player]")
 }

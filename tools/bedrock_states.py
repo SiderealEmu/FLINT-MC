@@ -73,6 +73,9 @@ def states(name, props):
         return None, {'minecraft:cardinal_direction': OPPOSITE[p['facing']]}
     if name == 'grindstone' and p['face'] != 'wall':
         return None, {'direction': {'south': 2, 'west': 3, 'north': 0, 'east': 1}[p['facing']]}
+    if name == 'small_dripleaf':
+        # (The table has them a quarter turned.)
+        return None, {'minecraft:cardinal_direction': p['facing']}
     if name.endswith('_wall_hanging_sign'):
         return None, {'attached_bit': False, 'ground_sign_direction': 0}
     if name == 'brittle_ice':

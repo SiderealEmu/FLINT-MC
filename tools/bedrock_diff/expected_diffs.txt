@@ -347,7 +347,6 @@ stand@*/*/AddActor[mob]:EntityMetadata.AlwaysShowNameTag (value)  # as with boat
 stand@*/*/AddActor[mob]:Attributes.* (*)  # a Java stand has 20 health, a Bedrock one 6; two hits break either
 stand@*/*/AddActor[mob]:Velocity[*] (value)  # Flint includes gravity's pull on a standing thing
 stand@*/place/AddActor[mob]:*Yaw (value)  # Mojang turns the body first and the head a tick later (180 and -180 are the same way)
-stand@*/*/LevelSoundEvent[mob spawn] (never-sent)  # no sound is heard for it
 stand@*/*/MobEquipment[mob] (never-sent)  # Mojang repeats what the stand holds (nothing) with every piece of armour
 stand@*/stick/* (*)  # the stand takes no stick, as above
 stand@*/pose/* (*)  # a sneaking tap changes a Bedrock stand's pose; on Flint it takes a piece of armour for players of both editions, as in Java, where a stand keeps the pose its maker gave it

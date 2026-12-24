@@ -1758,6 +1758,10 @@ impl Sim {
             n if n.ends_with("_head") || n.ends_with("_skull") => ("place", Some(0)),
             _ => ("place", Some(item)),
         };
+        if r.block_of(state).name.ends_with("campfire") && r.prop(state, "lit") == Some("false") {
+            // One put down in water goes out as it is placed.
+            self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name: "extinguish.fire", extra: -1, state: 0, entity: "" });
+        }
         let (extra, state) = match block.map(crate::bedrock::carried_block) {
             None => (-1, 0),
             Some(0) => (-1, state),
