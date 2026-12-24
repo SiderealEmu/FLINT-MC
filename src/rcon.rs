@@ -69,7 +69,11 @@ fn pieces(text: &str) -> Vec<&str> {
 async fn client(mut sock: TcpStream, password: &str, game: &GameHandle) -> io::Result<()> {
     let mut authed = false;
     loop {
-        let len = sock.read_i32_le().await? as usize;
+        let len = tokio::select! {
+            biased;
+            n = sock.read_i32_le() => n? as usize,
+            _ = crate::upgrade::handed_over() => return Ok(()),
+        };
         if !(10..=MAX_PACKET).contains(&len) {
             return Err(io::Error::new(io::ErrorKind::InvalidData, "bad packet length"));
         }
@@ -98,6 +102,11 @@ async fn client(mut sock: TcpStream, password: &str, game: &GameHandle) -> io::R
                 };
                 for piece in pieces(&out) {
                     send(&mut sock, id, RESPONSE, piece).await?;
+                }
+                // (The next one to connect reaches the server that runs the game now. A program
+                // that keeps its connection would not notice otherwise.)
+                if crate::upgrade::is_handed_over() {
+                    return Ok(());
                 }
             }
             COMMAND => send(&mut sock, -1, AUTH_RESPONSE, "").await?,

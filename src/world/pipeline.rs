@@ -163,10 +163,22 @@ struct Inner {
     /// When a worker last looked for requests to call off.
     tidied: Option<Instant>,
     stop: bool,
+    /// Threads that have not ended.
+    workers: usize,
+    /// Nobody needs any of this once they have.
+    unneeded: bool,
     /// How often `release_memory` was asked for.
     releases: u32,
     /// A far pipeline (see `Pipeline::far`).
     far: bool,
+}
+
+impl Inner {
+    fn let_go(&mut self) {
+        if self.unneeded && self.workers == 0 {
+            *self = Inner { stop: true, far: self.far, ..Inner::default() };
+        }
+    }
 }
 
 /// What the world has of a chunk.
@@ -347,7 +359,7 @@ impl Pipeline {
             dim,
             structures,
             host: std::sync::OnceLock::new(),
-            inner: Mutex::new(Inner { far, ..Inner::default() }),
+            inner: Mutex::new(Inner { far, workers: threads.max(1), ..Inner::default() }),
             work: Condvar::new(),
             done: Condvar::new(),
             seq: AtomicU64::new(FIRST_SEQ),
@@ -394,6 +406,14 @@ impl Pipeline {
     pub fn stop(&self) {
         self.inner.lock().stop = true;
         self.work.notify_all();
+    }
+
+    /// `stop`, and what was made so far is not needed any more.
+    pub fn let_go(&self) {
+        self.stop();
+        let mut g = self.inner.lock();
+        g.unneeded = true;
+        g.let_go();
     }
 
     /// Ask for a full chunk (nothing happens if it was asked for already).
@@ -715,6 +735,8 @@ impl Pipeline {
                 let mut g = self.inner.lock();
                 loop {
                     if g.stop {
+                        g.workers -= 1;
+                        g.let_go();
                         return;
                     }
                     if !self.far && !g.wanted.is_empty() && g.tidied.is_none_or(|t| t.elapsed() >= TIDY_EVERY) {

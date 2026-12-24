@@ -1400,6 +1400,23 @@ impl World {
         }
     }
 
+    /// The world is another process's now (a live update): what this one holds of it goes, though
+    /// connections still know the world. Nothing is saved.
+    pub fn let_go(&self) {
+        self.stop_generation();
+        self.store.lock().close();
+        self.gen_pipeline().iter().for_each(|p| p.let_go());
+        self.fars().for_each(|f| f.let_go());
+        for shard in &self.shards {
+            let chunks = std::mem::take(&mut *shard.write());
+            drop(chunks);
+        }
+        *self.ticks.lock() = Default::default();
+        *self.tickers.lock() = Default::default();
+        *self.portals.lock() = Default::default();
+        *self.portals_known.lock() = Default::default();
+    }
+
     /// Seconds since the server started, as of the last look at the clock. Every read of a block
     /// notes this, and the computer's clock takes longer than the read.
     #[inline]

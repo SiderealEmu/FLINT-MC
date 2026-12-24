@@ -106,6 +106,12 @@ impl Far {
         self.pipeline.stop();
     }
 
+    /// Nobody will ask for any of them again.
+    pub fn let_go(&self) {
+        self.state.chunks.lock().clear();
+        self.pipeline.let_go();
+    }
+
     /// Have the surface chunk made, unless it is there or on its way.
     fn ask(&self, pos: ChunkPos) -> Option<Arc<FarChunk>> {
         if self.state.pending.lock().insert(pos) {

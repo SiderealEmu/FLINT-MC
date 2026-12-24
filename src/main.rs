@@ -676,12 +676,15 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         }
         // The new process runs the server. This one keeps the connections it holds and
         // passes their traffic on; it saves nothing and leaves when it can.
-        for w in worlds.open() {
-            w.stop_generation();
-        }
+        let open = worlds.open();
         drop(game);
         drop(worlds);
-        memory::release();
+        let _ = tokio::task::spawn_blocking(move || {
+            open.iter().for_each(|w| w.let_go());
+            drop(open);
+            memory::release();
+        })
+        .await;
         return upgrade::relay_until_done(stop_rx).await;
     }
     log::info!("Shutting down (told to by {})", stop.unwrap_or("nobody"));
