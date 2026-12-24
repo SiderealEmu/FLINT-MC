@@ -3,7 +3,7 @@
 
 use std::cell::Cell;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{Ordering, fence};
 
 #[derive(Clone, Debug)]
@@ -55,7 +55,53 @@ pub struct Compound(pub Entries);
 /// item, a storage or a text costs the same however much is in it, and a change costs what lies on
 /// the way to it. Whoever only looks must not ask for `&mut`: that alone makes a copy of its own.
 #[derive(Clone, Default)]
-pub struct Entries(Option<Arc<Vec<(String, Tag)>>>);
+pub struct Entries(Option<Arc<Body>>);
+
+type List = Vec<(String, Tag)>;
+
+/// (As large as the list alone.)
+#[derive(Clone)]
+enum Body {
+    Made(List),
+    Later(Box<Later>),
+}
+
+/// Entries that nobody has looked at yet: the numbers they are made from.
+#[derive(Clone)]
+struct Later {
+    make: fn([i32; 6]) -> List,
+    of: [i32; 6],
+    made: OnceLock<List>,
+}
+
+impl Body {
+    #[inline]
+    fn list(&self) -> &List {
+        match self {
+            Body::Made(l) => l,
+            Body::Later(l) => l.look(),
+        }
+    }
+
+    /// Made, and to be changed.
+    #[inline]
+    fn list_mut(&mut self) -> &mut List {
+        if let Body::Later(l) = self {
+            *self = Body::Made(l.look().clone());
+        }
+        match self {
+            Body::Made(l) => l,
+            Body::Later(_) => unreachable!(),
+        }
+    }
+}
+
+impl Later {
+    #[cold]
+    fn look(&self) -> &List {
+        self.made.get_or_init(|| (self.make)(self.of))
+    }
+}
 
 impl Entries {
     /// The very same entries, not only equal ones.
@@ -71,21 +117,21 @@ impl std::ops::Deref for Entries {
     type Target = Vec<(String, Tag)>;
     fn deref(&self) -> &Vec<(String, Tag)> {
         static NOTHING: Vec<(String, Tag)> = Vec::new();
-        self.0.as_deref().unwrap_or(&NOTHING)
+        self.0.as_deref().map_or(&NOTHING, Body::list)
     }
 }
 
 impl std::ops::DerefMut for Entries {
     fn deref_mut(&mut self) -> &mut Vec<(String, Tag)> {
-        let all = self.0.get_or_insert_default();
+        let all = self.0.get_or_insert_with(|| Arc::new(Body::Made(Vec::new())));
         if Arc::strong_count(all) != 1 {
-            *all = Arc::new((**all).clone());
+            *all = Arc::new(Body::Made(all.list().clone()));
         }
         fence(Ordering::Acquire);
         // SAFETY: `Arc::make_mut` without its locked instruction, as data is mostly written by who
         // made it. This is the only `Arc` to them, `&mut self` keeps others from copying it, and
         // nothing here ever makes a `Weak`. The fence shows what those who let go of it wrote.
-        unsafe { &mut *Arc::as_ptr(all).cast_mut() }
+        unsafe { &mut *Arc::as_ptr(all).cast_mut() }.list_mut()
     }
 }
 
@@ -93,7 +139,11 @@ impl IntoIterator for Entries {
     type Item = (String, Tag);
     type IntoIter = std::vec::IntoIter<(String, Tag)>;
     fn into_iter(self) -> Self::IntoIter {
-        self.0.map(Arc::unwrap_or_clone).unwrap_or_default().into_iter()
+        match self.0.map(Arc::unwrap_or_clone) {
+            Some(Body::Made(l)) => l.into_iter(),
+            Some(Body::Later(l)) => l.look().clone().into_iter(),
+            None => Vec::new().into_iter(),
+        }
     }
 }
 
@@ -120,6 +170,13 @@ impl std::fmt::Debug for Compound {
 }
 
 impl Compound {
+    /// One that is written down only when somebody looks into it: until then it is no more than
+    /// the numbers `make` makes it from. (For what a block keeps that changes all the time and is
+    /// hardly ever looked at.)
+    pub fn later(make: fn([i32; 6]) -> List, of: [i32; 6]) -> Compound {
+        Compound(Entries(Some(Arc::new(Body::Later(Box::new(Later { make, of, made: OnceLock::new() }))))))
+    }
+
     /// Let go of the room it was read into and does not need, for one that is kept for long.
     pub fn fit(&mut self) {
         if self.0.is_empty() {
@@ -365,7 +422,7 @@ impl Compound {
     }
     /// One of these entries, each name once.
     pub fn of(entries: Vec<(String, Tag)>) -> Self {
-        Self(Entries(if entries.is_empty() { None } else { Some(Arc::new(entries)) }))
+        Self(Entries(if entries.is_empty() { None } else { Some(Arc::new(Body::Made(entries))) }))
     }
     /// `has_all` for two compounds: all of `wanted` is in this one.
     pub fn holds(&self, wanted: &Compound) -> bool {

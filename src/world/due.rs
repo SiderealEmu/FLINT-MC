@@ -5,6 +5,10 @@
 //! pass over the places they light and not one for every block. (Vanilla puts light off as
 //! well: its light engine is a thread that comes after the game's.)
 //!
+//! Clients work out light themselves when a block changes, so mostly nobody asks: then it waits
+//! for some ticks (`light_up_in_time`). A machine has the same blocks in the same places again and
+//! again, and all of it costs one pass, or none if it is just as it was.
+//!
 //! What reads stored light has to call `World::light_up_around` first, and must not hold a
 //! chunk while it does.
 
@@ -14,15 +18,53 @@ use super::{ChunkPos, LiveChunk, World, chunk};
 use crate::data::generated as ids;
 use parking_lot::{MappedRwLockWriteGuard, Mutex};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+
+/// What nobody asks for is lit after so many ticks,
+const PATIENCE: u32 = 5;
+/// or when so many changes wait: one tick must not have the work of many big ones.
+const MANY: u32 = 40_000;
 
 #[derive(Default)]
 pub(super) struct Due {
     /// Whether there is anything in the list.
     waits: AtomicBool,
+    /// For so many ticks something has been.
+    ticks: AtomicU32,
+    /// So many changes went onto the list since it was empty.
+    many: AtomicU32,
+    /// A bit for each chunk near one with something due, for the places of 64 x 64 chunks (all
+    /// that lie 64 apart share it): most who ask are told so without a look at the list.
+    marks: Marks,
     list: Mutex<List>,
     /// Held by whoever is lighting; who comes second waits for them.
     working: Mutex<Queues>,
+}
+
+struct Marks([AtomicU64; 64]);
+
+impl Default for Marks {
+    fn default() -> Marks {
+        Marks([const { AtomicU64::new(0) }; 64])
+    }
+}
+
+impl Marks {
+    fn around(&self, pos: ChunkPos) {
+        for z in -1..=1 {
+            let bits = (-1..=1).fold(0, |b, x| b | 1 << (pos.x + x & 63));
+            self.0[(pos.z + z & 63) as usize].fetch_or(bits, Ordering::Release);
+        }
+    }
+
+    #[inline]
+    fn has(&self, pos: ChunkPos) -> bool {
+        self.0[(pos.z & 63) as usize].load(Ordering::Acquire) >> (pos.x & 63) & 1 != 0
+    }
+
+    fn clear(&self) {
+        self.0.iter().for_each(|m| m.store(0, Ordering::Release));
+    }
 }
 
 #[derive(Default)]
@@ -98,7 +140,11 @@ impl Due {
     /// with the chunk locked for writing.
     pub(super) fn add(&self, x: i32, ly: i32, z: i32, old: u16) {
         let mut l = self.list.lock();
-        let cells = l.cells.entry(ChunkPos::of_block(x, z)).or_default();
+        let pos = ChunkPos::of_block(x, z);
+        let cells = l.cells.entry(pos).or_insert_with(|| {
+            self.marks.around(pos);
+            Cells::default()
+        });
         // (Something may flicker very often in one tick.)
         if cells.list.len() >= 4096 && cells.list.len() == cells.list.capacity() {
             cells.tidy();
@@ -107,6 +153,7 @@ impl Due {
             }
         }
         cells.list.push((cell(x, ly, z), old));
+        self.many.fetch_add(1, Ordering::Relaxed);
         self.waits.store(true, Ordering::Release);
     }
 
@@ -117,7 +164,11 @@ impl Due {
             return;
         }
         let mut l = self.list.lock();
-        l.cells.entry(pos).or_default().list.extend(changed.map(|((x, ly, z), old)| (cell(x, ly, z), old)));
+        self.marks.around(pos);
+        let cells = l.cells.entry(pos).or_default();
+        let before = cells.list.len();
+        cells.list.extend(changed.map(|((x, ly, z), old)| (cell(x, ly, z), old)));
+        self.many.fetch_add((cells.list.len() - before) as u32, Ordering::Relaxed);
         self.waits.store(true, Ordering::Release);
     }
 
@@ -125,7 +176,7 @@ impl Due {
     /// (It goes no further than 15 blocks.)
     #[inline]
     pub(super) fn around(&self, pos: ChunkPos) -> bool {
-        self.waits.load(Ordering::Acquire) && self.is_near(pos)
+        self.waits.load(Ordering::Acquire) && self.marks.has(pos) && self.is_near(pos)
     }
 
     fn is_near(&self, pos: ChunkPos) -> bool {
@@ -148,6 +199,13 @@ impl World {
         }
     }
 
+    /// At the end of a tick: light what has been due for some time, or if it is very much.
+    pub fn light_up_in_time(&self) {
+        if self.due.waits.load(Ordering::Acquire) && (self.due.ticks.fetch_add(1, Ordering::Relaxed) + 1 >= PATIENCE || self.due.many.load(Ordering::Relaxed) >= MANY) {
+            self.light_what_is_due();
+        }
+    }
+
     /// Bring the light of a chunk up to date before it is read.
     #[inline]
     pub fn light_up_around(&self, pos: ChunkPos) {
@@ -164,6 +222,9 @@ impl World {
                 let l = self.due.list.lock();
                 if l.cells.is_empty() {
                     self.due.waits.store(false, Ordering::Release);
+                    self.due.ticks.store(0, Ordering::Relaxed);
+                    self.due.many.store(0, Ordering::Relaxed);
+                    self.due.marks.clear();
                     return;
                 }
                 l.cells.keys().copied().collect()
