@@ -1029,6 +1029,8 @@ pub enum ToGame {
     /// Mine a block. `seq` is echoed back in `Event::BlockAck` (Java; 0 for Bedrock).
     /// `face` is the side that is dug at.
     Dig { id: i32, action: Dig, x: i32, y: i32, z: i32, face: u8, seq: i32 },
+    /// A click on a block by a client that has yet to answer a teleport: nothing comes of it.
+    ClickTooSoon { id: i32, x: i32, y: i32, z: i32, face: u8, seq: i32 },
     /// Right-click on a block face with `hand` (0 main, 1 off). Cursor is within the block.
     UseItemOn { id: i32, hand: u8, x: i32, y: i32, z: i32, face: u8, cursor: [f32; 3], sneaking: bool, seq: i32 },
     /// The player pressed or let go of sneak (spectators stop spectating).
@@ -1171,6 +1173,10 @@ pub enum ToGame {
     VehicleInventory { id: i32 },
     /// Save everyone (shutdown); replies when done.
     Save { reply: oneshot::Sender<()> },
+    /// Hand over everything as it is right now, for a backup. `dirs`: all folders of region files.
+    Hold { dirs: Vec<std::path::PathBuf>, reply: oneshot::Sender<crate::backup::take::Moment> },
+    /// Something a player (or who else runs the server) asked for is done.
+    Tell { who: Option<Uuid>, text: Text },
     /// Shut down: the game loop ends, plugins stop, everything is saved, then the reply
     /// comes (so the runtime outlives the game thread's timers and plugin calls).
     Stop { reply: oneshot::Sender<()> },
@@ -1232,11 +1238,12 @@ impl ToGame {
     /// The player a request comes from (None for joins and server requests).
     pub fn player(&self) -> Option<i32> {
         match self {
-            ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Turn { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::FromMod { id, .. } | ToGame::Emote { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Clock { id, .. } | ToGame::Fenced { id, .. } | ToGame::Blind { id, .. } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::PickSlot { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::ClickTooSoon { id, .. } | ToGame::Leave { id, .. } | ToGame::Move { id, .. } | ToGame::Turn { id, .. } | ToGame::Chat { id, .. } | ToGame::ChatKey { id, .. } | ToGame::Swing { id, .. } | ToGame::FromMod { id, .. } | ToGame::Emote { id, .. } | ToGame::SwingFor { id, .. } | ToGame::Ping { id, .. } | ToGame::Stamp { id, .. } | ToGame::Stepped { id } | ToGame::Stab { id } | ToGame::Dig { id, .. } | ToGame::UseItemOn { id, .. } | ToGame::Sneak { id, .. } | ToGame::Flying { id, .. } | ToGame::ViewDistance { id, .. } | ToGame::SkinLayers { id, .. } | ToGame::ChunkRadius { id, .. } | ToGame::SeenAdvancements { id, .. } | ToGame::UseItem { id, .. } | ToGame::ReleaseUse { id, .. } | ToGame::CancelUse { id } | ToGame::SelectSlot { id, .. } | ToGame::SwapHands { id, .. } | ToGame::DropHeld { id, .. } | ToGame::Click { id, .. } | ToGame::CloseScreen { id, .. } | ToGame::Button { id, .. } | ToGame::Rename { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::CrafterSlot { id, .. } | ToGame::MapRequest { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } | ToGame::BookSettings { id, .. } | ToGame::RecipeSeen { id, .. } | ToGame::CreativeSet { id, .. } | ToGame::StackRequest { id, .. } | ToGame::PickBlock { id, .. } | ToGame::PickEntity { id, .. } | ToGame::PickSlot { id, .. } | ToGame::Attack { id, .. } | ToGame::InteractEntity { id, .. } | ToGame::Sprint { id, .. } | ToGame::Glide { id, .. } | ToGame::Respawn { id, .. } | ToGame::Command { id, .. } | ToGame::Suggest { id, .. } | ToGame::FormAnswer { id, .. } => Some(*id),
+            ToGame::Clock { id, .. } | ToGame::Fenced { id, .. } | ToGame::Blind { id, .. } => Some(*id),
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::Ask { id, .. } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
-            ToGame::Join { .. } | ToGame::Admit { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } => None,
+            ToGame::Join { .. } | ToGame::Admit { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Hold { .. } | ToGame::Tell { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } => None,
             ToGame::HasPack { id } | ToGame::HasLook { id } | ToGame::TextFiltering { id, .. } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
         }
     }
@@ -1249,6 +1256,27 @@ pub struct Resume {
     pub id: i32,
     pub sprinting: bool,
     pub sneaking: bool,
+    /// The world is another one than the client saw last (`/backup restore`): where it is.
+    pub from: Option<Whereabouts>,
+}
+
+/// Where a player's client is.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Whereabouts {
+    pub dim: crate::world::dim::Dim,
+    pub pos: [f64; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    /// It shows the screen of the dead.
+    pub dead: bool,
+}
+
+/// One of the players a frozen game had.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrozenPlayer {
+    pub sprinting: bool,
+    pub sneaking: bool,
+    pub at: Whereabouts,
 }
 
 /// What a frozen game hands to the process that continues it.
@@ -1256,8 +1284,8 @@ pub struct Resume {
 pub struct Frozen {
     /// Entity ids below this may still be known to clients.
     pub next_entity_id: i32,
-    /// Who was online: (entity id, sprinting, sneaking).
-    pub players: Vec<(i32, bool, bool)>,
+    /// Who was online, by entity id.
+    pub players: std::collections::BTreeMap<i32, FrozenPlayer>,
 }
 
 /// Server-wide switches the game controls but other tasks act on.

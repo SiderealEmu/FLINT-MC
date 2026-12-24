@@ -932,10 +932,12 @@ for what Flint already does):
   editions ([how it works](docs/anti-cheat.md))
 - [ ] Anti-cheat: hold it against real Bedrock devices (so far only scripted Bedrock players
   tested it, so it is lenient with that edition)
+- [x] Instant backups while people play, and going back to one with everybody still connected
+  ([how it works](docs/backups.md))
 - [x] Players on older Java versions can join, with nothing to install: 1.21 to 26.4
   ([how it looks to them](docs/older-java.md))
 - [ ] The same for Java 1.20 to 1.20.6
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
-  the rest of multi-core ticking, elastic scaling, backups and rollbacks, replays and
+  the rest of multi-core ticking, elastic scaling, rollbacks, replays and
   spectating, and automatic TPS-target scaling (Flint adjusts its own settings to hold a
   chosen tick rate; after the raw speed work)

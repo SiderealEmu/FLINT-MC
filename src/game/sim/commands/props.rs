@@ -90,6 +90,7 @@ impl Sim {
             ToGame::Sneak { id, .. }
             | ToGame::Dig { id, .. }
             | ToGame::UseItemOn { id, .. }
+            | ToGame::ClickTooSoon { id, .. }
             | ToGame::UseItem { id, .. }
             | ToGame::ReleaseUse { id }
             | ToGame::CancelUse { id }
