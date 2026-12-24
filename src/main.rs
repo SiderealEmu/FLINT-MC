@@ -36,6 +36,7 @@ mod management;
 mod memory;
 mod nbt;
 mod net;
+mod open_files;
 mod plugin;
 mod query;
 mod rcon;
@@ -109,6 +110,11 @@ fn main() {
         _ => {}
     }
     logger::init();
+    if upgrade::taking_over() {
+        // Until it has taken over, the running server wants to know what goes wrong here.
+        upgrade::journal::listen();
+    }
+    open_files::allow_many();
     // Take in the processes that later live updates leave behind, so that an old process
     // can end instead of waiting in a chain (the oldest one that does this stays as the
     // waiter for the server).
