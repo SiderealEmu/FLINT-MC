@@ -89,7 +89,7 @@ impl Sim {
                 complete::selector(b, self.may_select(src), &names);
             }
             Parser::Objective => b.words(self.cmd.scores.objectives.iter().map(|o| &o.name)),
-            Parser::Team => b.words(self.cmd.scores.teams.iter().map(|t| &t.name)),
+            Parser::Team => b.words(self.cmd.scores.sides.teams.iter().map(|t| &t.name)),
             _ => {}
         }
     }
@@ -209,7 +209,7 @@ impl Sim {
                 Live::Objectives => scores.objectives.iter().map(|o| o.name.clone()).collect(),
                 Live::Triggers => triggers().map(|o| o.name.clone()).collect(),
                 Live::OpenTriggers => triggers().filter(|o| o.scores.get(&me).is_some_and(|s| !s.locked)).map(|o| o.name.clone()).collect(),
-                Live::Teams => scores.teams.iter().map(|t| t.name.clone()).collect(),
+                Live::Teams => scores.sides.teams.iter().map(|t| t.name.clone()).collect(),
                 Live::BossBars => c.bars.bars.iter().map(|x| x.id.clone()).collect(),
                 Live::Stopwatches => c.stopwatches.ids().cloned().collect(),
                 Live::Storage => c.storage.keys(),

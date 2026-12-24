@@ -121,9 +121,26 @@ impl Deflater {
 // set and connections borrow it for the duration of a single (synchronous) call.
 thread_local! {
     static PACKER: RefCell<Packer> = RefCell::default();
+    static SMALL_PACKER: RefCell<Packer> = RefCell::default();
     static DEFLATER: RefCell<Vec<(u32, Deflater)>> = const { RefCell::new(Vec::new()) };
     static INFLATE_ZLIB: RefCell<Option<Decompress>> = const { RefCell::new(None) };
     static INFLATE_RAW: RefCell<Option<Decompress>> = const { RefCell::new(None) };
+}
+
+/// Appends `input` as a zlib stream made by Flint's own compressor: smaller than zlib's, for
+/// packets that many clients get. What it learns from them it keeps apart from what it knows of
+/// chunks.
+pub fn zlib_packed(input: &[u8], out: &mut Vec<u8>) {
+    out.extend_from_slice(&[0x78, 0x01]);
+    let from = out.len();
+    SMALL_PACKER.with_borrow_mut(|p| p.pack(input, 64, false, out));
+    if out.len() - from > input.len() + 5 && input.len() <= u16::MAX as usize {
+        out.truncate(from);
+        stored_block(input, out);
+        // (The last one.)
+        out[from] = 1;
+    }
+    out.extend_from_slice(&adler32(input).to_be_bytes());
 }
 
 /// The largest buffer a thread keeps.

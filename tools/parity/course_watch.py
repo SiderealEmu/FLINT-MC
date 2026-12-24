@@ -33,7 +33,7 @@ LANE, SHOW, LINES = os.environ.get('LANE'), os.environ.get('SHOW'), int(os.envir
 TICKS = 112
 BUT = os.environ.get('BUT')
 # What a player starts with, which vanilla tells all the same.
-USUAL = {f'player? minecraft:{k}': v for k, v in (('movement_speed', '0.1'), ('block_interaction_range', '4.5'), ('entity_interaction_range', '3'), ('scale', '1'))}
+USUAL = {f'player? minecraft:{k}': v for k, v in (('movement_speed', '0.1'), ('block_interaction_range', '4.5'), ('entity_interaction_range', '3'), ('scale', '1'))} | {'player? 6': '0'}
 REPEATS = os.environ.get('REPEATS')  # values told again as they were count too
 # (Chunks are chunk_compare.py's; the rest is told by the clock.)
 SKIP = set('''set_time keep_alive level_chunk_with_light light_update chunk_batch_start chunk_batch_finished forget_level_chunk bundle_delimiter

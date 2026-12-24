@@ -51,6 +51,7 @@ fn cause_name(c: BlockCause) -> &'static str {
         BlockCause::Piston => "piston",
         BlockCause::Entity => "entity",
         BlockCause::Explosion => "explosion",
+        BlockCause::Deed => "deed",
         BlockCause::Other => "other",
     }
 }

@@ -430,7 +430,7 @@ impl Sim {
     pub(super) fn cmd_save_all(&mut self, _a: &Args, src: &Source) -> CResult<i32> {
         ok!(self, src, Text::key("commands.save.saving"), false);
         self.save_all_blocking();
-        self.cmd.save();
+        self.save_cmd();
         // `saveAllChunks` tells management connections.
         self.cmd.control.notify().send_bare("server/saving");
         let saved: usize = self.worlds.open().iter().map(|w| w.save_all()).sum();

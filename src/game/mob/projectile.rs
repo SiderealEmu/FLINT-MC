@@ -936,7 +936,7 @@ impl Behavior for ProjectileBehavior {
 
     fn hurt_non_living(&self, m: &mut Mob, cx: &mut Cx, d: Damage, _amount: f32) -> bool {
         // `Projectile.hurtServer`: markHurt, never hurt. (An eye of ender is no `Projectile`.)
-        if m.ty != id::EYE_OF_ENDER && !super::combat::invulnerable_to(m, cx, d.kind) {
+        if m.ty != id::EYE_OF_ENDER && !super::combat::invulnerable_to(m, cx, &d) {
             m.tracker.sync_velocity = true;
         }
         false

@@ -257,12 +257,13 @@ impl Sim {
     /// `ServerLevel.globalLevelEvent`: every player online hears it, from its direction (32
     /// blocks away at most) in this level, or where they stand elsewhere. Without the
     /// `global_sound_events` rule it is an ordinary level event.
-    pub(super) fn global_level_event(&self, java: i32, pos: P, data: i32, bedrock: &'static str) {
+    pub(super) fn global_level_event(&mut self, java: i32, pos: P, data: i32, bedrock: &'static str) {
         let c = [pos[0] as f64 + 0.5, pos[1] as f64 + 0.5, pos[2] as f64 + 0.5];
         if !self.rules.bool("global_sound_events") {
             self.broadcast_near(c, 64.0, Event::GlobalLevelEvent { pos, java, data, bedrock, global: false });
             return;
         }
+        self.reach(None);
         let here = self.dim();
         for p in self.players.all() {
             let at = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];

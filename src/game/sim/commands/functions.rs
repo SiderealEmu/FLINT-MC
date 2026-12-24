@@ -117,6 +117,11 @@ pub(in crate::game::sim) struct Functions {
 }
 
 impl Functions {
+    /// Whether a scheduled call comes by then.
+    pub fn due_by(&self, now: i64) -> bool {
+        self.events.iter().any(|e| e.trigger <= now)
+    }
+
     pub fn load(dir: &Path, level: u8, features: Features) -> Functions {
         let mut f = Functions::blank(dir, level, features);
         f.load_events();
@@ -1360,7 +1365,7 @@ mod tests {
             s.console_command("scoreboard players reset * s", false);
             s.console_command("kill @e", false);
             s.run_tick();
-            assert!(s.cmd.scoreless.is_empty());
+            assert!(s.mobs.scoreless.is_empty());
         }
     }
 

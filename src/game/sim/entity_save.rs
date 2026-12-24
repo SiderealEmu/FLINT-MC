@@ -310,7 +310,7 @@ impl Sim {
     pub(super) fn light_nbt(&self, id: i32) -> Option<Compound> {
         let e = self.light_ent(id)?;
         let lit_by = match &e.body {
-            Body::Tnt(t) => t.owner.and_then(|o| self.ent(o)).map(|o| o.uuid).or_else(|| e.more.as_ref().and_then(|m| m.lit_by)),
+            Body::Tnt(t) => t.owner.and_then(|o| self.uuid_and_name(o).map(|p| p.0).or_else(|| self.ent(o).map(|o| o.uuid))).or_else(|| e.more.as_ref().and_then(|m| m.lit_by)),
             _ => None,
         };
         Some(e.save(lit_by))
@@ -448,7 +448,7 @@ impl Sim {
     pub(super) fn ticking_entities(&self) -> Vec<i32> {
         let dist = self.s.simulation_distance;
         let near = self.kept_going();
-        let forced = &*self.cmd.forced;
+        let forced = &*self.forced;
         let arena = if self.arena_active() { dragon_fight::ARENA_RADIUS - 2 } else { -1 };
         let ticks = |(cx, cz): (i32, i32)| {
             (self.eng.tick_all

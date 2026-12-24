@@ -507,14 +507,14 @@ impl Sim {
         let mut going = self.kept_going();
         going.sort_unstable();
         going.dedup();
-        let by = (self.world.travel(), going, self.s.simulation_distance, self.cmd.forced.version, self.eng.tick_all);
+        let by = (self.world.travel(), going, self.s.simulation_distance, self.forced.version, self.eng.tick_all);
         if self.eng.living.by != by {
             let mut at = self.world.loaded_positions();
             let loaded: ChunkSet = at.iter().map(|c| (c.x, c.z)).collect();
             let near = ChunkSet::around(by.1.iter().copied(), by.2);
             at.retain(|&cp| {
                 let c = (cp.x, cp.z);
-                (by.4 || near.contains(c) || self.cmd.forced.entities_tick(c)) && loaded.contains_with_neighbours(c)
+                (by.4 || near.contains(c) || self.forced.entities_tick(c)) && loaded.contains_with_neighbours(c)
             });
             at.sort_unstable_by_key(|c| (c.x, c.z));
             self.eng.living.here = Arc::new(Chunks { held: self.world.hold_all(&at), at });
@@ -654,8 +654,12 @@ impl Sim {
 
     fn meet(&mut self, turn: &Turn, meets: Meets) {
         match meets {
-            Meets::Sky(_, [x, z]) => self.tick_precipitation(x, z),
+            Meets::Sky(_, [x, z]) => {
+                self.plugins.behind = Default::default();
+                self.tick_precipitation(x, z)
+            }
             Meets::Block(draws, state, p) => {
+                self.turn_of_block(p);
                 if registry().info(state).has(flag::RANDOM_TICKS) {
                     self.random_tick_with(state, p, &mut turn.dice_of(p, &draws));
                 }

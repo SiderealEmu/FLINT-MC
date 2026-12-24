@@ -67,7 +67,13 @@ pub(super) struct Tune {
     no_acks: bool,
     /// When the keep-alive on its way was sent.
     pub keepalive_sent: Instant,
+    /// Batches sent and confirmed so far, and the last one with land right around the player.
+    batches: (usize, usize),
+    near: Option<(usize, Instant)>,
 }
+
+/// After this long without a word the client is taken to have the land it was sent.
+const LAND_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl Tune {
     /// How many chunks one batch may have.
@@ -100,7 +106,7 @@ impl Tune {
     pub fn new(cfg: &Config, peer: std::net::IpAddr, view: i32, particles: i32) -> Self {
         let mut tuner = Tuner::new(crate::net::tune::Limits::of(cfg), crate::net::tune::Device::java(), crate::net::tune::is_local(peer));
         tuner.request(view.min(MAX_VIEW), 0);
-        Self { tuner, throttle: Throttle::default(), particles, in_flight: VecDeque::new(), busy: Instant::now(), confirmed: 0, flying: 0, blocked: false, last_ack: None, acks_seen: false, no_acks: false, keepalive_sent: Instant::now() }
+        Self { tuner, throttle: Throttle::default(), particles, in_flight: VecDeque::new(), busy: Instant::now(), confirmed: 0, flying: 0, blocked: false, last_ack: None, acks_seen: false, no_acks: false, keepalive_sent: Instant::now(), batches: (0, 0), near: None }
     }
 }
 
@@ -131,6 +137,7 @@ impl Play {
 
     /// A chunk batch went out.
     pub(super) fn batch_sent(&mut self, n: usize) {
+        self.tune.batches.0 += 1;
         if !self.tune.no_acks {
             let sent = Instant::now();
             // The line and the client are at work from when the first of a row of batches
@@ -144,12 +151,56 @@ impl Play {
         }
     }
 
+    /// The last batch has land right around the player.
+    pub(super) fn near_sent(&mut self) {
+        self.tune.near = Some((self.tune.batches.0, Instant::now()));
+    }
+
+    /// Whether the client may lack the land its player stands on, or has yet to go where the
+    /// game put it: the anti-cheat hears when that changes.
+    pub(super) fn tell_blind(&mut self) {
+        if self.tune.near.is_some_and(|(n, at)| self.tune.batches.1 >= n || at.elapsed() > LAND_TIMEOUT) {
+            self.tune.near = None;
+        }
+        let (x, z) = (self.pos.x, self.pos.z);
+        let lacks = |x: f64, z: f64| !self.loaded.contains(&ChunkPos::of_block(x.floor() as i32, z.floor() as i32));
+        let blind = self.awaiting_tp != 0 || self.tune.near.is_some() || lacks(x - 0.5, z - 0.5) || lacks(x + 0.5, z + 0.5);
+        if std::mem::replace(&mut self.blind, blind) != blind {
+            self.game.send(ToGame::Blind { id: self.id, on: blind });
+        }
+    }
+
+    /// The game hears where the client's clock is, if it has to.
+    pub(super) fn tell_clock(&mut self, tick: Option<u32>) {
+        if let Some(tick) = tick {
+            self.game.send(ToGame::Clock { id: self.id, tick, there: (self.awaiting_tp == 0).then_some(self.placed) });
+        }
+    }
+
+    /// What the client does next counts by its own time.
+    pub(super) fn acts_now(&mut self) {
+        let tick = self.clock.acts();
+        if tick.is_some() {
+            self.tell_blind();
+        }
+        self.tell_clock(tick);
+    }
+
+    /// The client says where it is.
+    pub(super) fn moves_to(&mut self, turns: bool) {
+        self.tell_blind();
+        let tick = self.clock.moves();
+        self.tell_clock(tick);
+        self.game.send(ToGame::Move { id: self.id, pos: self.pos, placed: self.placed, turns });
+    }
+
     /// The client confirmed its oldest chunk batch.
     pub(super) fn batch_received(&mut self) {
         let now = Instant::now();
         // (A client written off as never confirming turns out to be only slow.)
         self.tune.acks_seen = true;
         self.tune.no_acks = false;
+        self.tune.batches.1 += 1;
         if let Some(b) = self.tune.in_flight.pop_front() {
             self.tune.flying -= b.chunks;
             self.tune.confirmed += b.chunks;

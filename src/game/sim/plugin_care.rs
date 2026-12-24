@@ -7,14 +7,15 @@
 use super::plugins::strip_codes;
 use super::*;
 use crate::game::sim::commands::Origin;
+use crate::plugin::powers::{self, EVERY, EVERYTHING, Power, Powers, Rules};
 use crate::plugin::updates::{self, Answer, Have, Wish};
 use crate::plugin::{self as pl, API_VERSION, Asked, AskedBy, Downloads, Standing};
 use crate::text::Text;
 
-const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|times [<plugin>]|on <plugin>|off <plugin>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|<plugin>]";
+const USAGE: &str = "§cUsage: /plugins [list|check|reload|stopped|times [<plugin>]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|<plugin>]";
 
 /// What `/plugins` takes besides plugins' names.
-const WORDS: [&str; 11] = ["back", "check", "get", "list", "off", "on", "reload", "stopped", "times", "update", "updates"];
+const WORDS: [&str; 13] = ["allow", "back", "check", "forbid", "get", "list", "off", "on", "reload", "stopped", "times", "update", "updates"];
 
 /// `3 s`, `5 min`, `2 h`.
 fn ago(secs: u64) -> String {
@@ -23,6 +24,31 @@ fn ago(secs: u64) -> String {
         60..3600 => format!("{} min", secs / 60),
         _ => format!("{} h", secs / 3600),
     }
+}
+
+/// What a plugin may do beyond the game itself, what it has done of that, and what its owner forbids.
+fn powers_told(p: &Standing) -> Vec<String> {
+    let mut out = Vec::new();
+    // (Every plugin that hears of logins sees the addresses, so what it did counts too.)
+    let wants = p.wants.map(|w| w.and(p.done));
+    match wants.map(|w| w.without(p.forbidden)) {
+        Some(may) if !may.is_empty() => out.push(format!("It may {}", may.said())),
+        Some(_) => {}
+        None => {
+            out.push("§7Its file does not tell what it may do beyond the game itself (a plugin in JavaScript or Python cannot say)".into());
+            if !p.done.is_empty() {
+                out.push(format!("What it did so far: {}", p.done.said()));
+            }
+        }
+    }
+    if wants == Some(Powers::NONE) {
+        out.push("§7It cannot type commands, ban players, make operators or change settings".into());
+    }
+    let forbidden = wants.map_or(p.forbidden, |w| w.without(w.without(p.forbidden)));
+    if !forbidden.is_empty() {
+        out.push(format!("§eYou do not let it {}", forbidden.said()));
+    }
+    out
 }
 
 impl Sim {
@@ -38,6 +64,7 @@ impl Sim {
             ["times"] => self.plugin_times(),
             ["times", id] => self.times_of_plugin(id),
             [way @ ("on" | "off"), id] => return self.switch_plugin(origin, id, way == "on"),
+            [way @ ("forbid" | "allow"), id, what] => self.forbid_plugin(id, what, way == "forbid"),
             ["updates"] => return self.fetch_plugins(origin, Wish::Look(self.plugins_here(|_| true))),
             ["update", "all"] => return self.fetch_plugins(origin, Wish::Update(self.plugins_here(|_| true))),
             ["update", id] => return self.fetch_plugins(origin, Wish::Update(self.plugins_here(|p| p.info.id == id))),
@@ -66,6 +93,8 @@ impl Sim {
             [way, _] if way == "times" => ids(&|p| p.runs),
             [way, _] if way == "update" => ids(&|_| true).into_iter().chain(["all".to_string()]).collect(),
             [way, _] if way == "back" => updates::kept(&self.plugin_settings),
+            [way, _] if way == "forbid" || way == "allow" => ids(&|_| true).into_iter().chain([EVERY.to_string()]).collect(),
+            [way, _, _] if way == "forbid" || way == "allow" => Power::ALL.iter().map(|p| p.name()).chain([EVERYTHING]).map(String::from).collect(),
             _ => Vec::new(),
         }
     }
@@ -144,6 +173,7 @@ impl Sim {
         if !p.commands.is_empty() {
             out.push(format!("Commands: /{}", p.commands.join(", /")));
         }
+        out.extend(powers_told(p));
         if let Some(from) = updates::source(&self.plugin_settings, i) {
             out.push(format!("Newer versions: {from}"));
         }
@@ -163,6 +193,31 @@ impl Sim {
         out
     }
 
+    /// Forbid a plugin, or all of them, something it may do beyond the game itself, or allow it.
+    fn forbid_plugin(&mut self, id: &str, what: &str, forbid: bool) -> Vec<String> {
+        let Some(rt) = self.plugins.runtime() else { return vec!["§7No plugins".into()] };
+        if id != EVERY && !rt.ids().contains(id) {
+            return vec![format!("§cThere is no plugin {id}")];
+        }
+        let Some(powers) = Powers::named(what) else {
+            let all = Power::ALL.iter().map(|p| format!("{} ({})", p.name(), p.said())).collect::<Vec<_>>().join(", ");
+            return vec![format!("§cWhat may be forbidden: {all}, {EVERYTHING}")];
+        };
+        let folder = &self.plugin_settings.folder;
+        let mut rules = Rules::read(folder);
+        rules.set(id, powers, forbid);
+        if let Err(e) = rules.write(folder) {
+            return vec![format!("§cCannot write down what is forbidden: {e}")];
+        }
+        rt.set_rules(&rules);
+        vec![match (id, forbid) {
+            (EVERY, true) => format!("§eNo plugin may {}", powers.said()),
+            (EVERY, false) => format!("§aPlugins may {}", powers.said()),
+            (_, true) => format!("§e{id} may not {}", powers.said()),
+            (_, false) => format!("§a{id} may {}", powers.said()),
+        }]
+    }
+
     fn switch_plugin(&mut self, origin: Origin, id: &str, on: bool) {
         let all = self.plugins.runtime().map(|r| r.standings()).unwrap_or_default();
         let answer = match all.iter().find(|p| p.info.id == id) {
@@ -180,7 +235,7 @@ impl Sim {
     /// The plugins there are, as far as getting newer ones goes.
     fn plugins_here(&self, which: impl Fn(&Standing) -> bool) -> Vec<Have> {
         let all = self.plugins.runtime().map(|r| r.standings()).unwrap_or_default();
-        all.into_iter().filter(|p| which(p)).map(|p| Have { id: p.info.id, version: p.info.version, file: p.file, updates: p.info.updates }).collect()
+        all.into_iter().filter(|p| which(p)).map(|p| Have { id: p.info.id, version: p.info.version, file: p.file, updates: p.info.updates, wants: p.wants }).collect()
     }
 
     /// Get plugins from the network, or ask there about newer versions, if the owner lets
@@ -226,11 +281,15 @@ impl Sim {
                 (Err(why), _) => lines.push(format!("§c{why}")),
                 (Ok(()), here) => {
                     changed = true;
+                    let before = here.as_ref().map(|h| h.wants);
                     lines.push(match here {
                         Some(h) if h.version == got.version => format!("§a{} {} is installed anew", got.id, got.version),
                         Some(h) => format!("§a{} goes from {} to {} (/plugins back {} undoes that)", got.id, h.version, got.version, got.id),
                         None => format!("§a{} {} is installed", got.id, got.version),
                     });
+                    if let Some(new) = powers::news(before, got.wants) {
+                        lines.push(format!("§e{new} (/plugins forbid {} ... if you do not want that)", got.id));
+                    }
                 }
             }
         }

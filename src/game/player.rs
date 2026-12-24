@@ -297,6 +297,8 @@ pub struct Player {
     pub name_tag: Option<crate::plugin::NameTag>,
     /// How long a message takes there and back, as last measured (milliseconds).
     pub ping: Option<u32>,
+    /// What the anti-cheat knows of how they play (sim/guard.rs).
+    pub guard: Box<super::guard::Guard>,
     /// Everything else from the save file, written back unchanged.
     pub extra: Compound,
     /// Hears every sound of the level, however far (tests of mobs that wander).
@@ -689,6 +691,7 @@ impl Player {
             own_weather: None,
             name_tag: None,
             ping: None,
+            guard: Default::default(),
             extra: Compound::new(),
             #[cfg(test)]
             all_ears: false,
@@ -760,6 +763,7 @@ impl Player {
             self.placed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             self.placed_facing.store(pos.yaw.to_bits(), std::sync::atomic::Ordering::Relaxed);
         }
+        self.guard.hears(&ev);
         let ev = Arc::new(ev);
         if let Some(t) = &self.tape {
             t.take_shown(self.snap.id, self.snap.dim, &ev);

@@ -106,6 +106,13 @@ what it sends.
   so it goes over the data once and not several times. Land that keeps changing is left to zlib:
   where water still runs or leaves fall, a chunk is packed again after each change, often for one
   or two players. The clients read both the same.
+- **Block changes are packed once, in the best order.** Redstone, water and `/fill` change many
+  blocks of a chunk section in one tick, and Java gets them as one packet. The client sets the blocks
+  one after the other, and vanilla sends them in the chance order of its hash set, so any order will do.
+  Flint sorts them by state and then by place, which makes neighbours look alike, and packs them with
+  the chunks' compressor. The first connection does so, the others copy the bytes
+  (`src/java/sections.rs`). With 12,400 repeaters passing signals on, a packet has 135 bytes; vanilla's
+  has 186.
 - **Mob movement is encoded once.** All mob updates of a tick are one shared message. The first
   connection of each edition that needs it writes the packets, and every other one copies the
   ranges its player sees. Clients that are slowed down (far mobs, weak devices) take theirs
@@ -385,7 +392,9 @@ what it sends.
   and exhaustion, natural regeneration and starvation, fall and void damage, melee PvP with
   attack cooldown, critical hits, sweeping, knockback and armour, eating, death messages,
   death drops and respawn. Java and Bedrock players fight by one set of rules, Java's by
-  default or Bedrock's ([Combat and reach](combat.md)). Player data (inventory, health,
+  default or Bedrock's ([Combat and reach](combat.md)), and a built-in
+  [anti-cheat](anti-cheat.md) undoes flying, speeding, far reach and too fast digging (for
+  Bedrock players it only writes them to the log by default). Player data (inventory, health,
   food, XP, position) is saved in vanilla's `players/data/<uuid>.dat` format, and vanilla
   26.4.1 reads Flint's saves.
 - Creative mode: Java creative inventory, and Bedrock's creative inventory with
@@ -1310,6 +1319,8 @@ what it sends.
   site on a thread of their own, and load, check and compile the file there; the game only moves
   files and keeps the version before. Addresses a plugin or a list names lead out into the internet
   by https and nowhere else.
+  What a plugin may ask for beyond the game itself (commands, bans, operators, settings) is read from
+  the calls its file imports, and `/plugins forbid` refuses it at the call (`src/plugin/powers.rs`).
   Which plugins run together, and in which order, is worked out by Flint
   (`src/plugin/fit.rs`) from what each says about itself: the plugins it needs or can use
   with their versions, what it does not go with, what it offers, and whether it wants to be
@@ -1419,7 +1430,7 @@ world = "world"           # world folder in vanilla format; point it at an exist
 level_type = "normal"     # terrain for a new world: normal (vanilla's) or flat
 seed = ""                 # seed for a new world; empty picks a random one
 generation_threads = 0    # terrain threads; 0 = one fewer than the CPU cores
-multi_core_ticking = true # mobs, redstone and fluids use several cores when there is much to do; the world does the same either way
+multi_core_ticking = true # mobs, redstone, fluids and the dimensions use several cores when there is much to do; the world does the same either way
 tick_threads = 0          # threads a tick may use then; 0 = one per CPU core (at most 12)
 online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; false for LAN or a proxy
 cross_save = true         # players may link their Java and Bedrock accounts to have one save (/link)
@@ -1456,6 +1467,16 @@ rules = "java"            # java | bedrock; single rules (attack_cooldown, sweep
 entity_reach_buffer = 3.0 # blocks past a player's own reach a hit still counts (lag)
 block_reach_buffer = 1.0  # the same for breaking, placing and using blocks
 bedrock_cooldown_indicator = "actionbar"   # dots for Bedrock players without the look: actionbar | title | off
+
+[anticheat]               # undoes what no honest game does, see docs/anti-cheat.md
+enabled = true
+movement = "correct"      # correct | watch (only log) | off
+combat = "correct"
+blocks = "correct"
+bedrock = "watch"         # the most that happens to Bedrock players
+tolerance = 1.0           # higher: players get away with more before anything happens
+tell_operators = true
+kick_after = 0            # kick after this many corrections within a minute; 0 = never
 
 [looks]                   # a resource pack gives one edition's players the other's look
 style = "rules"           # rules (follow [combat] rules) | java | bedrock | off
@@ -2758,11 +2779,14 @@ tools/
   link_bench.py      how a join goes over slow, far and lossy lines (network namespaces, Linux and root)
   tune_bot.py        scripted Java players for the device-aware tuning checks
   far_bot.py         scripted Java player for the far terrain checks
+  anticheat_bot.py   scripted cheats, and honest players on bad lines, against the anti-cheat
   fly_bot.py         fast flight at large render distances, with slow frames
   bedrock_diff/      compares Flint with Mojang's Bedrock server, packet by packet (see its README)
 bench/run_bench.py   benchmark harness (Linux; reads /proc)
 bench/compare.py     the weekly benchmark: sets up and measures Flint, vanilla, Paper and Pumpkin,
                      writes docs/benchmarks.md
+bench/stress.py      the weekly stress scenes: big machines, blasts, floods and crowds on the same
+                     servers, writes docs/stress.md
 ```
 
 ### Regenerating data

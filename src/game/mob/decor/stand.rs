@@ -368,7 +368,7 @@ fn hurt(m: &mut Mob, cx: &mut Cx, d: Damage) -> bool {
         kill(m, cx);
         return false;
     }
-    if combat::invulnerable_to(m, cx, d.kind) || is_invisible(m) || is_marker(m) {
+    if combat::invulnerable_to(m, cx, &d) || is_invisible(m) || is_marker(m) {
         return false;
     }
     if d.kind.is_explosion() {

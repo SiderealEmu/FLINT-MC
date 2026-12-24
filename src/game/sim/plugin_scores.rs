@@ -118,7 +118,7 @@ impl Sim {
     }
 
     pub(super) fn plug_teams(&self) -> Vec<pl::Team> {
-        self.cmd.scores.teams.iter().map(api_team).collect()
+        self.cmd.scores.sides.teams.iter().map(api_team).collect()
     }
 
     pub(super) fn plug_set_team(&mut self, new: &pl::Team) {

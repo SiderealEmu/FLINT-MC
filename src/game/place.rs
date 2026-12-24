@@ -49,7 +49,7 @@ pub fn facing_step(name: &str) -> (i32, i32, i32) {
     dir_by_name(name).map_or((0, 0, 0), |d| DIRS[d as usize])
 }
 
-fn step(x: i32, y: i32, z: i32, d: u8) -> (i32, i32, i32) {
+pub fn step(x: i32, y: i32, z: i32, d: u8) -> (i32, i32, i32) {
     let (dx, dy, dz) = DIRS[d as usize];
     (x + dx, y + dy, z + dz)
 }

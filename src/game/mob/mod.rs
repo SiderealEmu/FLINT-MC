@@ -583,6 +583,8 @@ pub enum Action {
         pos: [f64; 3],
         volume: f32,
         pitch: f32,
+        /// Whose sound it is (`SoundSource`).
+        source: u8,
     },
     /// Break a block as a mob would (dropping it if `drop`).
     DestroyBlock {

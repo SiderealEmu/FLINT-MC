@@ -2,7 +2,8 @@
 
 Flint next to Mojang's own server (vanilla), Paper and Pumpkin, measured again every week. This
 page is written by [`bench/compare.py`](../bench/compare.py); the numbers behind it are in
-[`benchmarks/`](benchmarks).
+[`benchmarks/`](benchmarks). Big redstone machines, blasts, floods and crowds of mobs have a page of
+their own: [stress scenes](stress.md).
 
 ## 2026-12-24, Minecraft 26.4.1
 
@@ -109,7 +110,8 @@ them more of the world on the way.
 - **A small machine.** A server at 300 % CPU or more has used up what the bots leave of the
   machine. Its ticks take long because of that, and would take less on a bigger machine.
 - **Not the same amount of game.** Flint and Pumpkin are still being built and leave out parts of
-  what vanilla and Paper do ([what is left for Flint](../TODO.md)). The bots only move: they do
-  not fight, build or run farms, so this says little about big redstone machines or mob farms.
+  what vanilla and Paper do ([what is left for Flint](../TODO.md)). The bots on this
+  page only move: they do not fight, build or run farms. The [stress scenes](stress.md) show how
+  the servers do with big machines, building and crowds of mobs.
 
 To run it yourself: `bench/compare.py setup`, `run` and `report` (its first lines say what it needs).

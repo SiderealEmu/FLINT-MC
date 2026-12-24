@@ -18,6 +18,7 @@ use crate::game::collide::Who;
 use crate::game::mob::free_spot;
 use crate::game::mob::view::Region;
 use crate::game::player::{PortalKind, PortalTimer, PortalTrip};
+use crate::plugin::PortalWay;
 use crate::world::dim::Dim;
 use crate::world::is_nether_portal;
 
@@ -63,6 +64,7 @@ pub(super) struct Traveller {
     pub pos: [f64; 3],
     pub width: f64,
     pub height: f64,
+    pub id: i32,
     /// Living entities, boats and minecarts come out in the middle of the frame's depth.
     pub centred: bool,
     pub player: Option<i32>,
@@ -343,6 +345,7 @@ impl Sim {
             pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
             width: p.width(),
             height,
+            id,
             centred: true,
             player: Some(id),
             spectator: p.gamemode == 3,
@@ -426,6 +429,10 @@ impl Sim {
     /// The far side of a portal for someone standing in it (`getPortalDestination`), building
     /// the exit portal or the End platform if need be. None when the trip can't happen.
     pub(super) fn portal_exit(&mut self, t: &Traveller, kind: PortalKind, entry: P) -> Option<Exit> {
+        if kind != PortalKind::Gateway {
+            // The way out is in another level.
+            self.reach(None);
+        }
         match kind {
             PortalKind::Nether => self.nether_exit(t, entry),
             PortalKind::End => self.end_exit(t),
@@ -453,6 +460,7 @@ impl Sim {
             return None;
         }
         if !t.spectator {
+            self.plugins.behind = crate::plugin::Behind::who(t.id);
             self.enter(Dim::End);
             self.end_platform([END_SPAWN[0], END_SPAWN[1] - 1, END_SPAWN[2]], true);
             self.enter(from);
@@ -465,18 +473,18 @@ impl Sim {
     /// active level.
     pub(super) fn end_platform(&mut self, origin: P, drops: bool) {
         let (obsidian, air) = (def("obsidian"), def("air"));
-        for dz in -2..=2 {
-            for dx in -2..=2 {
-                for dy in -1..3 {
-                    let q = [origin[0] + dx, origin[1] + dy, origin[2] + dz];
-                    let want = if dy == -1 { obsidian } else { air };
-                    if kind::block(self.bs(q)) != kind::block(want) {
-                        if drops {
-                            self.destroy_block_world(q, true, UPDATE_LIMIT);
-                        }
-                        self.set_and_update(q, want);
-                    }
+        let places = || (-2..=2).flat_map(move |dz| (-2..=2).flat_map(move |dx| (-1..3).map(move |dy| ([origin[0] + dx, origin[1] + dy, origin[2] + dz], if dy == -1 { obsidian } else { air }))));
+        let is = |s: &Self, q: P, want: u16| kind::block(s.bs(q)) == kind::block(want);
+        let anew: Vec<P> = places().filter(|&(q, want)| !is(self, q, want)).map(|(q, _)| q).collect();
+        if anew.is_empty() || !self.plugin_portal_open(PortalWay::Platform, anew) {
+            return;
+        }
+        for (q, want) in places() {
+            if !is(self, q, want) {
+                if drops {
+                    self.destroy_block_world(q, true, UPDATE_LIMIT);
                 }
+                self.set_and_update(q, want);
             }
         }
     }
@@ -504,6 +512,7 @@ impl Sim {
             (true, [0.5, 0.0, 0.0])
         };
         let approx = self.approximate_exit(t.pos, from, to);
+        self.plugins.behind = crate::plugin::Behind::who(t.id);
         self.enter(to);
         let found = self.find_exit_portal(to, approx);
         let rect = match found {
@@ -518,7 +527,6 @@ impl Sim {
             None => match self.create_portal(to, approx, along_x) {
                 Some(r) => r,
                 None => {
-                    log::error!("Unable to create a portal, likely target out of worldborder");
                     self.enter(from);
                     return None;
                 }
@@ -661,31 +669,41 @@ impl Sim {
             }
         }
         let (obsidian, air) = (def("obsidian"), def("air"));
-        let base = match full.or(partial) {
-            Some((_, b)) => b,
+        let found = full.or(partial).map(|f| f.1);
+        let base = match found {
+            Some(b) => b,
             None => {
                 let min_start = (min_y + 1).max(70);
                 let max_start = max_placeable - 9;
                 if max_start < min_start {
+                    log::error!("Unable to create a portal, likely target out of worldborder");
                     return None;
                 }
                 let (x, z) = self.world.border_of(d).clamp((origin[0] - dir[0]) as f64, (origin[2] - dir[2]) as f64);
-                let b = [x.floor() as i32, origin[1].clamp(min_start, max_start), z.floor() as i32];
-                for side in -1..2 {
-                    for w in 0..2 {
-                        for h in -1..3 {
-                            let q = [b[0] + w * dir[0] + side * cw[0], b[1] + h, b[2] + w * dir[2] + side * cw[2]];
-                            self.set_and_update(q, if h < 0 { obsidian } else { air });
-                        }
-                    }
-                }
-                b
+                [x.floor() as i32, origin[1].clamp(min_start, max_start), z.floor() as i32]
             }
         };
+        // Room for it where there is none, then the frame.
+        let sides = if found.is_none() { -1..2 } else { 0..0 };
+        let room = sides.flat_map(|side| (0..2).flat_map(move |w| (-1..3).map(move |h| (side, w, h))));
+        let room: Vec<(P, u16)> =
+            room.map(|(side, w, h)| ([base[0] + w * dir[0] + side * cw[0], base[1] + h, base[2] + w * dir[2] + side * cw[2]], if h < 0 { obsidian } else { air })).collect();
+        let at = |w: i32, h: i32| [base[0] + w * dir[0], base[1] + h, base[2] + w * dir[2]];
+        if self.plugins.subscribed(crate::plugin::Ev::PortalOpen) {
+            let mut blocks: Vec<P> = (-1..3).flat_map(|w| (-1..4).map(move |h| (w, h))).map(|(w, h)| at(w, h)).chain(room.iter().map(|r| r.0)).collect();
+            blocks.sort_unstable();
+            blocks.dedup();
+            if !self.plugin_portal_open(PortalWay::Exit, blocks) {
+                return None;
+            }
+        }
+        for (q, state) in room {
+            self.set_and_update(q, state);
+        }
         for w in -1..3 {
             for h in -1..4 {
                 if w == -1 || w == 2 || h == -1 || h == 3 {
-                    self.set_and_update([base[0] + w * dir[0], base[1] + h, base[2] + w * dir[2]], obsidian);
+                    self.set_and_update(at(w, h), obsidian);
                 }
             }
         }
