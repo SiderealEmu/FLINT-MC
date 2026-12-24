@@ -286,7 +286,7 @@ impl Sim {
         let open = Arc::new(open);
         let places = Places { env, world: &world, scene: &scene, lv: self.spawn_level(), players: &players, open: &open, biomes: &biomes, spawn_point, dice };
         // Every core looks: which kinds may find a place in which chunk.
-        let crew = (chunks.len() >= MANY).then(crew).filter(|c| c.helpers() > 0);
+        let crew = (chunks.len() >= MANY && !self.mobs.luck.never).then(crew).filter(|c| c.helpers() > 0);
         let early = self.mobs.early_spawns.take();
         let maybe = crew.map(|crew| {
             let early = early.and_then(|e| e.finish(crew, &places, &chunks));
@@ -308,12 +308,13 @@ impl Sim {
             let (i, c) = (i as usize, chunks[i as usize]);
             // (A plugin that hears of a new mob may change blocks. The rest is asked anew then.)
             let known = maybe.as_ref().filter(|_| world.edits() == edits).map(|m| m[i].load(Ordering::Relaxed));
-            if known == Some(0) && !cfg!(test) || State::players_near(&players, c).next().is_none() || !places.open(c, &region) {
+            if known == Some(0) && !cfg!(test) || State::players_near(&players, c).next().is_none() || !open.contains(c) {
                 continue;
             }
+            let Some(live) = world.look_in(ChunkPos { x: c.0, z: c.1 }) else { continue };
             for &cat in &cats {
                 let none = known.is_some_and(|k| k >> cat.index() & 1 == 0);
-                if none && !cfg!(test) || !st.local_ok(cat, c) {
+                if none && !cfg!(test) || !st.local_ok(cat, c) || known.is_none() && !cfg!(test) && ends_at_once(&world, &live, dice, cat, c) || !places.open(c, &region) {
                     continue;
                 }
                 places.search(&region, &mut out, cat, c, |place, rng, group, out| {
@@ -324,7 +325,7 @@ impl Sim {
         }
         if let Some(crew) = crew {
             // Who may still come in the next tick, as far as can be told.
-            let soon = |c: &Category| (monsters || c.friendly()) && ((env.tick + 1) % 400 == 0 || !c.persistent()) && st.counts[c.index()] < c.max() * st.chunk_count / MAGIC_NUMBER + 5;
+            let soon = |c: &Category| (monsters || c.friendly()) && ((env.tick + 1) % 400 == 0 || !c.persistent()) && st.counts[c.index()] < c.max() * st.chunk_count / MAGIC_NUMBER;
             let cats = Category::SPAWNING.into_iter().filter(soon).collect();
             self.mobs.early_spawns = Some(Early::begin(crew, &places, &world, players.clone(), open.clone(), chunks, cats, next, &st));
         }
@@ -482,12 +483,16 @@ impl Places<'_> {
                 let Some(piece) = left.get(from..left.len().min(from + PIECE)).filter(|p| !p.is_empty()) else { break };
                 for &i in piece {
                     let (c, found, early) = (chunks[i as usize], &found[i as usize], early.map_or(ANY, |e| e[i as usize]));
-                    if State::players_near(self.players, c).next().is_none() || !self.open(c, &region) {
+                    if State::players_near(self.players, c).next().is_none() || !self.open.contains(c) {
                         continue;
                     }
+                    let Some(live) = self.world.look_in(ChunkPos { x: c.0, z: c.1 }) else { continue };
                     let mut kinds = 0;
                     // (Counts only go up while mobs are added: who has no room now gets none.)
                     for &cat in cats.iter().filter(|&&cat| early >> cat.index() & 1 != 0 && st.local_ok(cat, c)) {
+                        if ends_at_once(self.world, &live, self.dice, cat, c) || !self.open(c, &region) {
+                            continue;
+                        }
                         self.search(&region, &mut out, cat, c, |_, _, _, _| {
                             kinds |= 1 << cat.index();
                             Then::Stop
@@ -532,6 +537,21 @@ struct Seek<'a, V: BlockView> {
     steps: f64,
 }
 
+/// Whether a search ends where it begins, inside a solid block: most do. (`Seek::search` throws the
+/// same dice.)
+fn ends_at_once(world: &World, live: &LiveChunk, dice: u64, cat: Category, chunk: (i32, i32)) -> bool {
+    let mut rng = Rng::of(dice, [chunk.0, chunk.1, cat.index() as i32]);
+    let floor = world.dim.min_y();
+    let (x, z) = (rng.int(16), rng.int(16));
+    let y = rng.int(live.read().top(view::HM_WORLD_SURFACE, x, z) - floor + 1) + floor;
+    let section = (y - crate::world::min_y()) >> 4;
+    y < floor + 1 || section >= 0 && live.is_solid(section as usize) || is_conductor(live.read().at(x, y, z))
+}
+
+fn is_conductor(state: u16) -> bool {
+    crate::data::blocks::registry().info(state).has(crate::data::blocks::flag::CONDUCTOR)
+}
+
 impl<V: BlockView> Seek<'_, V> {
     /// Whether nobody is within `d` of the spot. None: it depends on what the players do.
     #[inline]
@@ -557,7 +577,7 @@ impl<V: BlockView> Seek<'_, V> {
         if y0 < floor + 1 {
             return true;
         }
-        if crate::data::blocks::registry().info(self.view.block(start_x, y0, start_z)).has(crate::data::blocks::flag::CONDUCTOR) {
+        if is_conductor(self.view.block(start_x, y0, start_z)) {
             return true;
         }
         // The nearest player to any spot tried below: they all lie close to the start.
@@ -730,7 +750,7 @@ const ANY: u8 = u8::MAX;
 
 impl Early {
     /// `cats`: who may still come then. Whoever is not among them is not looked for, nor who has
-    /// far too many of his kind around already.
+    /// enough of his kind around already.
     fn begin(crew: &Crew, places: &Places, world: &Arc<World>, players: Arc<Nearby>, open: Arc<ChunkSet>, chunks: Vec<(i32, i32)>, cats: Vec<Category>, dice: u64, st: &State) -> Early {
         world.listen(Ear::Spawning);
         let chunks = Arc::new(chunks);
@@ -760,13 +780,13 @@ impl Early {
                 }
                 let mut kinds = ANY;
                 for &cat in &cats {
-                    // (Some may be gone by then.)
-                    let room = players.by_chunk(c).any(|i| local[i][cat.index()] < cat.max() + 3 && State::euclid_sqr(c, players.all[i]) < 144.0 * 144.0);
+                    // (Where there is no room now there will hardly be any then.)
+                    let room = players.by_chunk(c).any(|i| local[i][cat.index()] < cat.max() && State::euclid_sqr(c, players.all[i]) < 129.0 * 129.0);
                     if !room {
                         continue;
                     }
                     let mut place = false;
-                    let sure = seek.search(cat, c, |_, _, _| {
+                    let sure = land.with(c.0 * 16, c.1 * 16, |l| l.is_some_and(|l| ends_at_once(&world, l, dice, cat, c))) || seek.search(cat, c, |_, _, _| {
                         place = true;
                         Then::Stop
                     });

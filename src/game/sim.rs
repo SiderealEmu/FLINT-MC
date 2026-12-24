@@ -3193,7 +3193,7 @@ impl Sim {
             }
             self.tickers.turn(i);
             if !self.containers.contains_key(&pos) {
-                let state = self.world.get_block(x, y, z);
+                let state = self.bs(pos);
                 if kind::of(state) == Kind::MovingPiston {
                     // Moving blocks tick in tick_pistons; this picks up ones saved mid-move.
                     self.adopt_moving(pos);

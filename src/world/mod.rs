@@ -194,6 +194,7 @@ const STAYING: u64 = u64::MAX - 1;
 /// Which layers of a chunk's sections may have blocks that take random ticks: what
 /// `Section::ticking_layers` says, all in one place and 0 for a section with none. The random
 /// ticks ask every chunk near a player every tick, and need nothing else of most of them.
+/// Natural spawning does the same with `solid`.
 #[derive(Default)]
 struct Ticking {
     /// The chunk's `edit` this was read at (0: never).
@@ -201,6 +202,9 @@ struct Ticking {
     layers: [u16; 24],
     /// All of them, where a world is higher than vanilla's.
     more: Box<[u16]>,
+    /// The sections (the first 32, a bit each) without anything but redstone conductors: no mob
+    /// finds a place in there.
+    solid: u32,
 }
 
 impl LiveChunk {
@@ -249,6 +253,16 @@ impl LiveChunk {
     /// Calls `f` with a number for each section (at least 24): the layers with blocks that may
     /// take random ticks, a bit each.
     pub fn ticking_layers<R>(&self, f: impl FnOnce(&[u16]) -> R) -> R {
+        self.known(|t| f(if t.more.is_empty() { &t.layers } else { &t.more }))
+    }
+
+    /// Whether a section (0: the lowest) has only blocks that conduct redstone. (False: it may
+    /// have others.)
+    pub fn is_solid(&self, section: usize) -> bool {
+        self.known(|t| section < 32 && t.solid >> section & 1 != 0)
+    }
+
+    fn known<R>(&self, f: impl FnOnce(&Ticking) -> R) -> R {
         let mut t = self.ticking.lock();
         // (Asked before the chunk is read: what changes in between counts as a change after.)
         let edit = self.edit.load(Ordering::Acquire);
@@ -261,6 +275,8 @@ impl LiveChunk {
             } else {
                 t.layers.iter_mut().zip(layers).for_each(|(to, l)| *to = l);
             }
+            let other = |s: u16| !registry().info(s).has(flag::CONDUCTOR);
+            t.solid = c.sections.iter().take(32).enumerate().filter(|(_, s)| !s.blocks.may_have(&other)).fold(0, |bits, (i, _)| bits | 1 << i);
             t.edit = edit;
         }
         self.chunk.look();
@@ -271,7 +287,7 @@ impl LiveChunk {
             let told = || (0..200).any(|_| self.edit.load(Ordering::Acquire) != edit || { std::thread::sleep(std::time::Duration::from_millis(1)); false });
             assert!(s.ticking == 0 || known == s.ticking_layers || told(), "section {i} has changed and nobody was told");
         }
-        f(if t.more.is_empty() { &t.layers } else { &t.more })
+        f(&t)
     }
 }
 

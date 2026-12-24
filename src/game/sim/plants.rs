@@ -365,9 +365,42 @@ impl Turn {
         let (skies, mut draws) = self.of(cp);
         skies.filter(|&(_, at)| self.sky_acts(world, chunk, at)).for_each(|(i, at)| f(Meets::Sky(i, at)));
         while let Some((state, [x, y, z])) = draws.next(chunk) {
-            f(Meets::Block(draws, state, [cp.x * 16 + x, y, cp.z * 16 + z]));
+            let p = [cp.x * 16 + x, y, cp.z * 16 + z];
+            if !self.rests(chunk, state, p, &draws) {
+                f(Meets::Block(draws, state, p));
+            }
         }
     }
+
+    /// The dice of the block that was drawn last.
+    fn dice_of(&self, p: P, draws: &Draws) -> Rng {
+        Rng::of(self.dice, [p[0], draws.rand, p[2]])
+    }
+
+    /// Whether a block of the chunk does nothing with its turn, as is easily seen from the chunk
+    /// alone: grass between grass, and leaves on a tree. That is most of what is drawn.
+    fn rests(&self, chunk: &LiveChunk, state: u16, p: P, draws: &Draws) -> bool {
+        match plant(state) {
+            Plant::Leaves => !leaves_decay(state),
+            Plant::Spreading if !registry().is_custom(state) => {
+                let c = chunk.read();
+                let at = |q: P| c.at(q[0], q[1], q[2]);
+                can_stay_alive(state, at(rel(p, UP)), true)
+                    && spreads_to(p, &mut self.dice_of(p, draws)).iter().all(|&t| ChunkPos::of_block(t[0], t[2]) == ChunkPos::of_block(p[0], p[2]) && kind::block(at(t)) != names().dirt)
+            }
+            _ => false,
+        }
+    }
+}
+
+/// `LeavesBlock.isRandomlyTicking`'s other half, `decaying`.
+fn leaves_decay(state: u16) -> bool {
+    !kind::get_bool(state, "persistent") && int(state, "distance") == 7
+}
+
+/// Where grass tries to spread to in a turn.
+fn spreads_to(p: P, rng: &mut Rng) -> [P; 4] {
+    std::array::from_fn(|_| [p[0] + rng.int(3) - 1, p[1] + rng.int(5) - 3, p[2] + rng.int(3) - 1])
 }
 
 /// The chunks whose blocks tick at random, as long as nothing changes that it goes by, and what
@@ -382,6 +415,13 @@ pub struct Living {
     early: Option<Early>,
     /// The next tick's dice.
     dice: Option<u64>,
+}
+
+#[cfg(test)]
+impl Living {
+    pub fn looks_ahead(&self) -> bool {
+        self.early.is_some()
+    }
 }
 
 /// Chunks by their positions, sorted, and the chunks themselves.
@@ -505,7 +545,7 @@ impl Sim {
         self.eng.living.dice = Some(next);
         let here = self.chunks_that_live();
         let world = self.world.clone();
-        let Some(crew) = (here.at.len() >= MANY).then(crew).filter(|c| c.helpers() > 0) else {
+        let Some(crew) = (here.at.len() >= MANY && !self.mobs.luck.never).then(crew).filter(|c| c.helpers() > 0) else {
             for (&cp, chunk) in here.at.iter().zip(&here.held) {
                 let Some(chunk) = chunk else { continue };
                 world.still_held(chunk);
@@ -577,7 +617,7 @@ impl Sim {
         let mut last = None;
         if let Some(found) = found {
             for &(_, meets) in found {
-                self.meet(meets);
+                self.meet(turn, meets);
                 last = Some(meets);
                 if self.world.heard_of(Ear::RandomTicks, chunk) {
                     break;
@@ -595,23 +635,29 @@ impl Sim {
                 let from = if let Some(Meets::Sky(i, _)) = last { i + 1 } else { 0 };
                 for (i, at) in skies.skip(from) {
                     if turn.sky_acts(&self.world, chunk, at) {
-                        self.meet(Meets::Sky(i, at));
+                        self.meet(turn, Meets::Sky(i, at));
                     }
                 }
                 begin
             }
         };
         while let Some((state, [x, y, z])) = draws.next(chunk) {
-            self.meet(Meets::Block(draws, state, [cp.x * 16 + x, y, cp.z * 16 + z]));
+            let p = [cp.x * 16 + x, y, cp.z * 16 + z];
+            let rests = turn.rests(chunk, state, p, &draws);
+            if !rests || cfg!(test) {
+                let before = (self.world.block_changes(), fastrand::get_seed());
+                self.meet(turn, Meets::Block(draws, state, p));
+                assert!(!rests || before == (self.world.block_changes(), fastrand::get_seed()), "{p:?} was to rest");
+            }
         }
     }
 
-    fn meet(&mut self, meets: Meets) {
+    fn meet(&mut self, turn: &Turn, meets: Meets) {
         match meets {
             Meets::Sky(_, [x, z]) => self.tick_precipitation(x, z),
-            Meets::Block(_, state, p) => {
+            Meets::Block(draws, state, p) => {
                 if registry().info(state).has(flag::RANDOM_TICKS) {
-                    self.random_tick(state, p);
+                    self.random_tick_with(state, p, &mut turn.dice_of(p, &draws));
                 }
                 let state = self.bs(p);
                 if behavior::fluid(state).0 == LAVA {
@@ -623,6 +669,11 @@ impl Sim {
 
     /// `BlockState.randomTick`.
     pub(super) fn random_tick(&mut self, state: u16, p: P) {
+        self.random_tick_with(state, p, &mut Rng::seeded(fastrand::u64(..)));
+    }
+
+    /// Grass has its own dice for it: what comes of them can be seen before its turn.
+    fn random_tick_with(&mut self, state: u16, p: P, dice: &mut Rng) {
         if registry().is_custom(state) && self.plugin_random_tick(state, p) {
             return;
         }
@@ -678,14 +729,14 @@ impl Sim {
                 }
             }
             Plant::Vine => self.vine_random_tick(state, p),
-            Plant::Spreading => self.spreading_random_tick(state, p),
+            Plant::Spreading => self.spreading_random_tick(state, p, dice),
             Plant::Nylium => {
                 if !can_stay_alive(state, self.bs(rel(p, UP)), false) {
                     self.set_and_update(p, default_of(names().netherrack));
                 }
             }
             Plant::Leaves => {
-                if !kind::get_bool(state, "persistent") && int(state, "distance") == 7 {
+                if leaves_decay(state) {
                     self.drop_block_resources(state, p);
                     self.remove_block(p, false);
                 }
@@ -1316,7 +1367,7 @@ impl Sim {
 
     /// `SpreadingSnowyBlock.randomTick`: dies to dirt under an opaque block or water, else
     /// spreads to dirt nearby in good light.
-    fn spreading_random_tick(&mut self, state: u16, p: P) {
+    fn spreading_random_tick(&mut self, state: u16, p: P, dice: &mut Rng) {
         let n = names();
         let above = self.bs(rel(p, UP));
         if !can_stay_alive(state, above, true) {
@@ -1325,8 +1376,7 @@ impl Sim {
         }
         if self.max_local_raw_brightness(rel(p, UP)) >= 9 {
             let def = default_of(kind::block(state));
-            for _ in 0..4 {
-                let t = [p[0] + fastrand::i32(0..3) - 1, p[1] + fastrand::i32(0..5) - 3, p[2] + fastrand::i32(0..3) - 1];
+            for t in spreads_to(p, dice) {
                 if kind::block(self.bs(t)) == n.dirt {
                     let ta = self.bs(rel(t, UP));
                     if can_stay_alive(def, ta, true) && behavior::fluid(ta).0 != WATER {
