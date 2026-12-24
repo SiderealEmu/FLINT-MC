@@ -23,6 +23,7 @@ gamemode = "creative"
 world = "world"
 level_type = "normal"
 seed = "crash"
+fit_to_machine = false
 view_distance = 6
 simulation_distance = 4
 max_players = 50
