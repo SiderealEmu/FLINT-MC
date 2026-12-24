@@ -271,6 +271,10 @@ pub struct Player {
     pub held_still: bool,
     /// A plugin has their camera (`game::scene`): their body stands still and does nothing.
     pub in_scene: bool,
+    /// Where it is written down what the player gets to see, while a recording is made.
+    pub tape: Option<Arc<crate::replay::record::Tape>>,
+    /// They have left their body behind to watch somebody, or a recording (sim/watch.rs).
+    pub(in crate::game) watching: Option<Box<super::sim::watch::Watching>>,
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
     /// everyone without a permission.
     pub hidden: Option<Option<String>>,
@@ -674,6 +678,8 @@ impl Player {
             fly_speed: 1.0,
             held_still: false,
             in_scene: false,
+            tape: None,
+            watching: None,
             hidden: None,
             unnoticed_by: Onlookers::empty(),
             language: "en_us".into(),
@@ -743,7 +749,11 @@ impl Player {
             self.placed_facing.store(pos.yaw.to_bits(), std::sync::atomic::Ordering::Relaxed);
         }
         self.guard.hears(&ev);
-        let _ = self.tx.send(Arc::new(ev));
+        let ev = Arc::new(ev);
+        if let Some(t) = &self.tape {
+            t.take_shown(self.snap.id, self.snap.dim, &ev);
+        }
+        let _ = self.tx.send(ev);
     }
 
     /// Whether a position the client's connection took after `placed` teleports is from before
@@ -753,6 +763,11 @@ impl Player {
         let stale = placed != self.placed.load(std::sync::atomic::Ordering::Relaxed) && self.stale_moves < 40;
         self.stale_moves = if stale { self.stale_moves + 1 } else { 0 };
         stale
+    }
+
+    /// Whether they are in a recording's world, which has a time and a weather of its own.
+    pub fn at_a_show(&self) -> bool {
+        self.watching.as_ref().is_some_and(|w| matches!(w.what, super::sim::watch::What::Show(_)))
     }
 
     /// Survival or adventure: takes damage, gets hungry, drops what it mines.
@@ -1151,15 +1166,19 @@ impl Player {
 
     pub fn to_nbt(&self) -> Compound {
         let mut c = self.extra.clone();
-        let p = self.snap.pos;
+        // (Whoever watches something is saved as they were before.)
+        let back = self.watching.as_ref().map(|w| w.back);
+        let p = back.map_or(self.snap.pos, |b| b.pos);
+        let (dim, world) = back.map_or_else(|| (self.snap.dim, self.snap.dim.made()), |b| (b.dim, b.world));
+        let (gamemode, before) = back.map_or((self.gamemode, self.previous_gamemode), |b| (b.gamemode, b.before));
         c.insert("DataVersion", Tag::Int(crate::data::generated::DATA_VERSION));
         c.insert("Pos", Tag::List(6, vec![Tag::Double(p.x), Tag::Double(p.y), Tag::Double(p.z)]));
         c.insert("Rotation", Tag::List(5, vec![Tag::Float(p.yaw), Tag::Float(p.pitch)]));
         // The speed the server knows of (joining sets it to nothing, so it is never read back).
         c.insert("Motion", Tag::List(6, self.melee.server_vel.iter().map(|&v| Tag::Double(v)).collect()));
         c.insert("OnGround", Tag::Byte(self.melee.grounded as i8));
-        c.insert("Dimension", Tag::String(self.snap.dim.key().into()));
-        match self.snap.dim.made() {
+        c.insert("Dimension", Tag::String(dim.key().into()));
+        match world {
             0 => _ = c.remove(WORLD_NUMBER),
             n => c.insert(WORLD_NUMBER, Tag::Long(n as i64)),
         }
@@ -1215,8 +1234,8 @@ impl Player {
         c.insert("XpP", Tag::Float(self.xp_progress));
         c.insert("XpTotal", Tag::Int(self.xp_total));
         c.insert("Score", Tag::Int(self.score));
-        c.insert("playerGameType", Tag::Int(self.gamemode as i32));
-        match self.previous_gamemode {
+        c.insert("playerGameType", Tag::Int(gamemode as i32));
+        match before {
             Some(g) => c.insert("previousPlayerGameType", Tag::Int(g as i32)),
             None => {
                 c.remove("previousPlayerGameType");

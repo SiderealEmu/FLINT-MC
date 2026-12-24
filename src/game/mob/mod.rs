@@ -1840,10 +1840,10 @@ impl Mob {
         // Mobs start out facing a random way; an armor stand faces where it is put (a leash
         // knot faces nowhere), and so
         // does anything that is summoned or loaded (its data says where it looks, south
-        // when it says nothing).
+        // when it says nothing) and what does not live, clouds for example.
         if !matches!(ty, types_gen::id::ARMOR_STAND | types_gen::id::LEASH_KNOT) {
             let yaw = m.rng.float() * 360.0;
-            if !matches!(reason, SpawnReason::Command | SpawnReason::Load) {
+            if t.has(MobType::LIVING) && !matches!(reason, SpawnReason::Command | SpawnReason::Load) {
                 m.yaw = yaw;
             }
         }
@@ -1951,6 +1951,10 @@ impl Mob {
     pub fn dist_sqr(&self, p: [f64; 3]) -> f64 {
         let d = [self.pos[0] - p[0], self.pos[1] - p[1], self.pos[2] - p[2]];
         d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+    }
+    /// `setYHeadRot`: a goat's head goes no further than 15 degrees from where its body points.
+    pub fn turn_head(&mut self, yaw: f32) {
+        self.head_yaw = if self.ty == types_gen::id::GOAT { self.body_yaw + wrap_degrees(yaw - self.body_yaw).clamp(-15.0, 15.0) } else { yaw };
     }
 
     // ----- state -----

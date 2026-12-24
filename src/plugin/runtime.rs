@@ -2484,13 +2484,52 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
     Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, land: None, times: Times::default() })
 }
 
+/// What a plugin prints by itself goes where the log goes, and like the log it waits for no
+/// terminal that takes nothing.
+#[derive(Clone, Copy)]
+struct Prints;
+
+impl wasmtime_wasi::cli::IsTerminal for Prints {
+    fn is_terminal(&self) -> bool {
+        std::io::IsTerminal::is_terminal(&std::io::stderr())
+    }
+}
+
+impl wasmtime_wasi::cli::StdoutStream for Prints {
+    fn async_stream(&self) -> Box<dyn tokio::io::AsyncWrite + Send + Sync> {
+        Box::new(tokio::io::sink())
+    }
+    // (All a plugin of this kind ever asks for.)
+    fn p2_stream(&self) -> Box<dyn wasmtime_wasi::p2::OutputStream> {
+        Box::new(*self)
+    }
+}
+
+impl wasmtime_wasi::p2::OutputStream for Prints {
+    fn write(&mut self, bytes: bytes::Bytes) -> wasmtime_wasi::p2::StreamResult<()> {
+        crate::logger::show(String::from_utf8_lossy(&bytes).into_owned());
+        Ok(())
+    }
+    fn flush(&mut self) -> wasmtime_wasi::p2::StreamResult<()> {
+        Ok(())
+    }
+    fn check_write(&mut self) -> wasmtime_wasi::p2::StreamResult<usize> {
+        Ok(64 << 10)
+    }
+}
+
+#[wasmtime_wasi::async_trait]
+impl wasmtime_wasi::p2::Pollable for Prints {
+    async fn ready(&mut self) {}
+}
+
 impl Maker {
     /// The sandbox of an instance: the plugin's own folder, and its database.
     fn state(&self) -> Result<State, String> {
         let data = self.folder.join(&self.info.id);
         std::fs::create_dir_all(&data).map_err(|e| format!("cannot make its folder {}: {e}", data.display()))?;
         let mut wasi = WasiCtx::builder();
-        wasi.inherit_stdout().inherit_stderr().allow_blocking_current_thread(true);
+        wasi.stdout(Prints).stderr(Prints).allow_blocking_current_thread(true);
         wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;
         let mut state = State::new(&self.info.id, wasi.build(), self.max_memory);
         // Outside the plugin's own folder: the plugin can put any bytes into that one.
@@ -4089,7 +4128,7 @@ impl server::Host for State {
             if !valid_name(n) {
                 return Err(format!("\"{n}\" is not a valid command name (lowercase letters, digits, - and _)"));
             }
-            if n == "plugins" || n == "perm" || n == "crosssave" {
+            if n == "plugins" || n == "perm" || n == "crosssave" || n == "replay" || n == "watch" {
                 return Err(format!("/{n} belongs to the server"));
             }
         }

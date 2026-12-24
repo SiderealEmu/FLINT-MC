@@ -26,7 +26,8 @@ impl Sim {
         }
         if let Some(w) = changes.weather {
             let ev = Arc::new(Event::Weather(w));
-            for p in self.players.all().filter(|p| p.own_weather.is_none()) {
+            self.players.overhear_all(&ev);
+            for p in self.players.all().filter(|p| p.own_weather.is_none() && !p.at_a_show()) {
                 let _ = p.tx.send(ev.clone());
             }
         }
@@ -35,7 +36,8 @@ impl Sim {
     fn send_time(&self, clocks: Clocks) {
         let t = TimeSync { game_time: self.world.game_time() as i64, clocks };
         let ev = Arc::new(Event::Time(t.clone()));
-        for p in self.players.all() {
+        self.players.overhear_all(&ev);
+        for p in self.players.all().filter(|p| !p.at_a_show()) {
             if p.own_time.is_some() {
                 p.send(Event::Time(Self::time_for(p, t.clone())));
             } else {

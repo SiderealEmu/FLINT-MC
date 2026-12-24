@@ -14,7 +14,7 @@ use crate::nbt::Tag;
 /// Whether a stack lets its wearer glide from an armor slot (`LivingEntity.canGlideUsing`):
 /// it has the `glider` component (elytra do unless it was removed), it is worn in its
 /// equippable slot, and the next point of wear won't break it.
-pub(super) fn can_glide_using(s: &ItemStack, slot: usize) -> bool {
+pub(crate) fn can_glide_using(s: &ItemStack, slot: usize) -> bool {
     if s.is_empty() {
         return false;
     }

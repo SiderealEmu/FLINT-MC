@@ -95,6 +95,7 @@ pub enum Motion {
 
 /// How Bedrock shows an entity of a structure (`Synced::piece`).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Piece {
     /// The structure's own entity: not at all.
     Middle,
