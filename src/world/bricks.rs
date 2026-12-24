@@ -147,6 +147,62 @@ impl Bricks {
         }
     }
 
+    /// All of them as four bits each, sixteen in a number, the first lowest: a row of blocks.
+    /// (None may take more.) This is how clients and region files want light and most blocks.
+    pub fn nibbles(&self) -> [u64; 256] {
+        const ONES: u64 = 0x1111_1111_1111_1111;
+        /// Each bit in four of its own.
+        #[inline(always)]
+        fn bits(v: u16) -> u64 {
+            let mut v = v as u64;
+            v = (v | v << 24) & 0x0000_00ff_0000_00ff;
+            v = (v | v << 12) & 0x000f_000f_000f_000f;
+            v = (v | v << 6) & 0x0303_0303_0303_0303;
+            (v | v << 3) & ONES
+        }
+        /// Each two bits in four of their own.
+        #[inline(always)]
+        fn pairs(v: u16) -> u64 {
+            let mut v = v as u64;
+            v = (v | v << 8) & 0x00ff_00ff;
+            v = (v | v << 4) & 0x0f0f_0f0f;
+            (v | v << 2) & 0x3333_3333
+        }
+        let mut out = [0; 256];
+        for (n, &head) in self.0[..CUBES].iter().enumerate() {
+            let (z, x) = ((n & 0x30) << 2 | (n & 0xc), (n & 3) * 16);
+            let at = (head & (VALUES - 1)) as usize;
+            for y in 0..4 {
+                // A layer of the cube, all sixteen.
+                let layer = if head < VALUES {
+                    at as u64 * ONES
+                } else {
+                    let d = &self.0[at..];
+                    let times = |v: u16| v as u64 * ONES;
+                    match head >> AT {
+                        TWO => {
+                            let b = bits(d[1 + y]) * 15;
+                            times(d[0] & 0xff) & !b | times(d[0] >> 8) & b
+                        }
+                        FOUR => {
+                            let which = pairs(d[2 + y * 2]) | pairs(d[3 + y * 2]) << 32;
+                            let (b, c) = ((which & ONES) * 15, (which >> 1 & ONES) * 15);
+                            let low = times(d[0] & 0xff) & !b | times(d[0] >> 8) & b;
+                            let high = times(d[1] & 0xff) & !b | times(d[1] >> 8) & b;
+                            low & !c | high & c
+                        }
+                        NIBBLES => d[y * 4..y * 4 + 4].iter().rev().fold(0, |all, &row| all << 16 | row as u64),
+                        kind => (0..16).rev().fold(0, |all, i| all << 4 | self.within(kind, at, y << 4 | i) as u64),
+                    }
+                };
+                for (row, to) in out[y << 4 | z..][..4].iter_mut().enumerate() {
+                    *to |= (layer >> (row * 16) & 0xffff) << x;
+                }
+            }
+        }
+        out
+    }
+
     /// The whole of it, to write down.
     pub fn raw(&self) -> &[u16] {
         &self.0
@@ -242,6 +298,10 @@ mod tests {
             let mut out = [0; 4096];
             b.unpack(&mut out);
             assert!(out == v, "round {round}");
+            if kinds <= 16 {
+                let rows = b.nibbles();
+                assert!((0..4096).all(|i| (rows[i >> 4] >> ((i & 15) * 4) & 15) as u16 == v[i]), "round {round}");
+            }
             assert_eq!(Bricks::new(&v, b.size()).as_ref(), Some(&b));
             assert_eq!(Bricks::new(&v, b.size() - 1), None);
         }
