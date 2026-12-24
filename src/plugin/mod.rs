@@ -68,7 +68,7 @@ mod watch;
 pub mod web;
 pub mod words;
 pub mod zip;
-pub use runtime::{API_VERSION, Ready, Runtime, Standing};
+pub use runtime::{API_VERSION, Ready, Runtime, Standing, count_ticks, next_tick};
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
 
@@ -1765,6 +1765,11 @@ impl Plugins {
         if let Some(rt) = &mut self.rt {
             rt.count_tick();
         }
+    }
+
+    /// Whether a plugin waits for something that does not come with the game's ticks.
+    pub fn waits(&self) -> bool {
+        self.rt.as_ref().is_some_and(|rt| rt.waits()) || !self.awaited.is_empty() || !self.copies.is_empty()
     }
 
     /// Lend out the runtime for a call (None: no plugins, or already busy).

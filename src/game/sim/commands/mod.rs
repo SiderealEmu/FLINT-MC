@@ -82,7 +82,7 @@ pub(in crate::game::sim) mod world;
 pub(super) use admin::Admin;
 
 use super::*;
-pub(in crate::game::sim) use entity::{KEEP_MOTION, KEEP_TURN};
+pub(in crate::game::sim) use entity::{KEEP_MOTION, KEEP_TURN, item_matches};
 pub(in crate::game::sim) use forceload::Ticket;
 #[cfg(test)]
 pub(in crate::game::sim) use forceload::ForcedLevels;
@@ -204,6 +204,8 @@ pub(super) struct CmdState {
     pub distances: Option<[i32; 2]>,
     /// Feedback for the console or RCON command being run.
     pub out: Vec<String>,
+    /// Whether that command failed.
+    pub failed: bool,
     /// How many `nbt` parts the text being resolved has had filled in so far.
     pub nbt_parts: u32,
     pub scores: scoreboard::Scoreboard,
@@ -388,6 +390,7 @@ impl CmdState {
             control,
             distances: None,
             out: Vec::new(),
+            failed: false,
             nbt_parts: 0,
             scores: scoreboard::Scoreboard::load(dir),
             storage: data::Storage::load(dir),
@@ -588,6 +591,7 @@ impl Sim {
     pub(super) fn console_command(&mut self, line: &str, rcon: bool) -> Vec<String> {
         let src = self.server_source(if rcon { Origin::Rcon } else { Origin::Console });
         self.cmd.out.clear();
+        self.cmd.failed = false;
         if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) {
             return std::mem::take(&mut self.cmd.out);
         }
@@ -694,6 +698,7 @@ impl Sim {
     /// Vanilla `sendFailure`: the message in red.
     pub(super) fn fail(&mut self, src: &Source, msg: Text) {
         if !src.silent {
+            self.cmd.failed |= src.origin == Origin::Console;
             self.send_to(src.origin, Text::empty().append(msg).color("red"));
         }
     }

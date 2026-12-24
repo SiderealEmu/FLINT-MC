@@ -131,9 +131,9 @@ cargo build --release
 ```
 
 That is a whole plugin already: `target/wasm32-wasip2/release/my_plugin.wasm` greets players
-and has a command. The folder holds the plugin's code (`src/lib.rs`), a copy of the SDK as this
-Flint has it, with this guide (`flint-plugin/`), and the settings that make `cargo` build
-WebAssembly. With a newer Flint, `flint --new-plugin my-plugin` renews the SDK in the folder and
+and has a command. The folder holds the plugin's code (`src/lib.rs`) and its first tests (`tests/`,
+see [Testing a plugin](#testing-a-plugin)), a copy of the SDK as this Flint has it, with this guide
+(`flint-plugin/`), and the settings that make `cargo` build WebAssembly. With a newer Flint, `flint --new-plugin my-plugin` renews the SDK in the folder and
 touches nothing else. The folder's name is the plugin's id: lowercase letters, digits, `-` and
 `_`.
 
@@ -214,6 +214,128 @@ and the plugins it has go on meanwhile. The result is kept in `cache/plugins`, s
 start takes no such time. (That folder holds code the server runs as it is: never put a file
 from somebody else there. The `plugins` folder is the one for those.)
 The plugin's name, version, description and authors come from `Cargo.toml`.
+
+### Testing a plugin
+
+A plugin is tried out without a game, and without a server to look after:
+
+```sh
+cargo build --release
+flint --test-plugin
+```
+
+That plays the tests in the folder `tests`, each on a server of its own that is made for it and
+gone after it. A test is a few lines of plain words in a file that ends in `.test`:
+
+```text
+before every test
+  Alex joins
+
+test A kit from the menu
+  Alex runs /kits
+  Alex sees "Pick the kit you want." in the form
+  Alex presses "Miner"
+  Alex sees "You picked the Miner kit"
+  Alex has 1 minecraft:iron_pickaxe
+
+test The backpack keeps what is in it
+  console runs /give Alex minecraft:diamond 5
+  Alex runs /backpack
+  Alex clicks minecraft:diamond in the inventory with shift
+  Alex closes
+  the server restarts
+  Alex joins
+  Alex runs /backpack
+  Alex sees "Diamond" in the menu
+```
+
+Every test is played twice, once with Java players and once with Bedrock players (unless it says
+for everybody who joins which they are). When one fails, you read on which line, and what the player
+saw instead:
+
+```text
+tests/kits.test
+  ok    A kit from the menu (Java) (4 ticks, 0.14 s)
+  FAIL  A kit from the menu (Bedrock)
+        line 8: Alex sees "You picked the Miner kit"
+        Alex saw since line 7 (Alex presses "Miner"):
+          chat: Your inventory is full
+```
+
+`flint --test-plugin` takes the plugin that was built last. It can also be told what to test:
+plugins and tests, as files or folders, and words that are in a test's name
+(`flint --test-plugin shop.wasm tests/kits.test backpack`). It ends with an error if a test fails,
+so it works in GitHub's checks and the like as well. The first time it gets the game's data, as a
+server does.
+
+**What players do**
+
+| Line | |
+|---|---|
+| `Alex joins` | also `on java`, `on bedrock`, `as an operator`, `in survival` (`creative`, ...), `at 5 -60 5`, `speaking de_de` |
+| `Alex leaves` | |
+| `Alex says hello` | in the chat |
+| `Alex runs /shop` | |
+| `Alex walks to 5 -60 5` | over what is one block high, but not around things |
+| `Alex looks at 2 -60 0` | or at somebody: `Alex looks at @e[type=cow]` |
+| `Alex sneaks`, `Alex stands up`, `Alex jumps` | |
+| `Alex selects minecraft:stick` | takes it into the hand, from the hotbar; also `slot 3` |
+| `Alex uses` | what is in the hand; `Alex releases` lets go of it (a bow) |
+| `Alex uses 2 -60 0 on the west` | a side of a block (its `top`, if none is named), with whatever is in the hand |
+| `Alex uses @e[type=pig]` | the nearest one, or a player by name |
+| `Alex hits @e[type=pig]`, `Alex hits 2 -60 0` | |
+| `Alex breaks 2 -60 0` | for as long as that takes |
+| `Alex drops`, `Alex drops all` | what is in the hand |
+| `Alex respawns` | |
+
+**Forms and menus**
+
+| Line | |
+|---|---|
+| `Alex presses "Miner"` | a button of a form |
+| `Alex fills "Nickname" with "Lex"` | a field: a text, `on` or `off`, one of the choices, or a number |
+| `Alex sends` | a form with fields |
+| `Alex clicks "Free bread"` | an item of the open menu by the name it shows, `Alex clicks minecraft:bread` by what it is, `Alex clicks slot 11` by its place |
+| | after it: `with shift`, `with the right button`, and `in the inventory` for what the player has |
+| `Alex closes` | the form or the menu |
+
+**What is to be so**
+
+| Line | |
+|---|---|
+| `Alex sees "You have * coins"` | `*` stands for anything. Behind it, where: `in chat`, `in the action bar`, `sidebar`, `boss bar`, `form`, `menu`, `book`, `player list`, `death screen`, `goodbye` (why they were sent away), `as a title`, `subtitle`, `toast` |
+| `Alex does not see "coins"` | |
+| `Alex hears minecraft:block.bell.use` | and `does not hear` |
+| `Alex has 3 minecraft:emerald` | that many; `Alex has minecraft:emerald` some, `Alex has no minecraft:emerald` |
+| `Alex holds gems:wand` | or `nothing` |
+| `Alex is at 5 -60 5` | also `online`, `offline`, `alive`, `dead` |
+| `check block 2 -60 0 minecraft:chest` | any condition of `/execute if`; `check not entity @e[type=cow]` |
+| `console sees "Hello"` | in the answers to its commands, and in the log |
+
+**Everything else**: `console runs /give Alex minecraft:apple`, `wait 3 seconds` (or `5 ticks`),
+`the server restarts` (everybody is gone after it, and what was saved is there), and `#` before a
+remark.
+
+What to know:
+
+- A line that looks waits for it, up to five seconds of the game. `does not see` looks for one
+  second. What players see counts from the last line in which something was done.
+- The world is flat, and the grass is at `y = -61`. Players join in the middle, at `0 -60 0`; what is
+  32 blocks around it is there before anybody joins. It is noon, the weather is fine, and no animals or
+  monsters come by themselves.
+- Time does not take its time: a test goes as fast as it can, and a minute of the game takes a
+  fraction of a second. Only while the plugin waits for the web, a job or a line does it go at the
+  game's own speed.
+- An error in the log fails a test, and so does a command of the console that fails, unless
+  `console sees "..."` names it. So a plugin that crashes on the way is noticed.
+- Other plugins that yours needs, settings (`flint.toml`, `plugins/<id>/config.toml`), data packs
+  and whatever else the server should have go into `tests/server`: every server begins as a copy of
+  that folder. The tests run side by side, so a port that a plugin opens is free for only one of
+  them.
+- The players are not whole games. They are told what a game is told and answer as one of their
+  edition would, but nothing is drawn: look at models, pictures and sounds in the game.
+
+The [examples](examples) have tests too: see [`menus/tests`](examples/menus/tests).
 
 ### Plugins that go together
 

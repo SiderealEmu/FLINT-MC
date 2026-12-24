@@ -892,10 +892,10 @@ pub fn install_custom(list: Vec<Custom>) -> bool {
 }
 
 /// The blocks plugins add. Tests always run with a few of them, so that every table and
-/// every test meets states beyond vanilla's.
+/// every test meets states beyond vanilla's (but for one that is a whole server).
 fn custom_list() -> &'static [Custom] {
     #[cfg(test)]
-    {
+    if !crate::playtest::is_told() {
         /// What the flat ones have in common.
         const FLAT_ONE: Custom = Custom {
             name: "",
@@ -1503,9 +1503,8 @@ fn custom_list() -> &'static [Custom] {
                 ..FLAT_ONE
             },
         ];
-        &TEST
+        return &TEST;
     }
-    #[cfg(not(test))]
     CUSTOM.get().map_or(&[], |v| v.as_slice())
 }
 

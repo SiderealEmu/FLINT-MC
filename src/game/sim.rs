@@ -551,6 +551,7 @@ mod stats;
 #[cfg(test)]
 mod stats_tests;
 mod trial;
+mod playtest;
 mod vault;
 #[cfg(test)]
 mod spawners_tests;
@@ -630,6 +631,8 @@ pub struct Settings {
     pub features: super::features::Features,
     /// The chat filter service, if there is one.
     pub text_filter: Option<Arc<crate::textfilter::TextFilter>>,
+    /// The test of a plugin to play, instead of waiting for players.
+    pub playtest: Option<Arc<crate::playtest::Part>>,
 }
 
 pub use commands::CmdSettings;
@@ -642,7 +645,7 @@ pub use commands::structblock::{JigsawRequest, SbRequest, bedrock_actor as bedro
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA, text_filter: None }
+        Settings { max_players: 100, view_distance: 10, simulation_distance: 10, gamemode: 0, difficulty: 1, pvp: true, keep_inventory: false, natural_regeneration: true, fall_damage: true, show_death_messages: true, combat: super::combat::Rules::java(), cmd: CmdSettings::default(), plugins: crate::plugin::Settings::default(), first_entity_id: 0, features: super::features::Features::VANILLA, text_filter: None, playtest: None }
     }
 }
 
@@ -908,9 +911,16 @@ struct Sim {
 
 pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, settings: Settings, control: Arc<Control>) {
     let plugins = settings.plugins.clone();
+    let test = settings.playtest.clone();
     let mut sim = Sim::with_worlds(worlds.clone(), online, settings);
     sim.cmd.control = control;
+    if test.is_some() {
+        crate::plugin::count_ticks();
+    }
     sim.start_plugins(&plugins);
+    if let Some(part) = test {
+        playtest::play(&mut sim, &part);
+    }
     let mut tick = tokio::time::interval(Duration::from_millis(50));
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // `/tick rate` changes the period; `/tick sprint` runs ticks back to back.

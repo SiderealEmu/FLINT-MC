@@ -22,8 +22,23 @@ impl log::Log for Logger {
         // the other process's lines.
         let line = format!("[{h:02}:{m:02}:{s:02} {}] {}\n", r.level(), r.args());
         let _ = std::io::stderr().lock().write_all(line.as_bytes());
+        if let Some(kept) = &mut *KEPT.lock() {
+            kept.push((r.level(), r.args().to_string()));
+        }
     }
     fn flush(&self) {}
+}
+
+/// What was logged since somebody asked, where somebody does (`keep`).
+static KEPT: parking_lot::Mutex<Option<Vec<(log::Level, String)>>> = parking_lot::Mutex::new(None);
+
+/// Keep what is logged from now on for `taken`: a test of a plugin reads it.
+pub fn keep() {
+    *KEPT.lock() = Some(Vec::new());
+}
+
+pub fn taken() -> Vec<(log::Level, String)> {
+    KEPT.lock().as_mut().map(std::mem::take).unwrap_or_default()
 }
 
 pub fn init() {
