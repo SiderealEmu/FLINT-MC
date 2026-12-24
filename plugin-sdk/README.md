@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.92.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.94.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [JavaScript and TypeScript](js/README.md), one for
 [Python](python/README.md), and example plugins.
 
@@ -364,6 +364,9 @@ of these again".
 | `on_fluid_touch` | somebody or something is in a [liquid of a plugin's own](#liquids-of-your-own): within half a second of getting in, and every half second while they stay (`eyes`: in over their head) | |
 | `on_tame` | a player tamed an animal | |
 | `on_breed` | two animals had a young one, or laid eggs (`player` fed them) | (cancel the young one's `on_entity_spawn`) |
+| `on_ban` | somebody was banned or their ban was lifted, by a command, a plugin or a tool that manages the server | |
+| `on_allow` | somebody was put on the allow list (whitelist), or taken off it | |
+| `on_operator` | somebody became an operator, is one of another level now, or is none any more | |
 | `on_weather_change` | the weather is about to turn: by itself, by a command, or after a night's sleep | yes (it stays as it is) |
 | `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
 | `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
@@ -509,6 +512,9 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `set_list_order`, `set_name_tag`,
   `open_inventory`, `open_workstation`, `open_disposal`, and `known_players` and
   `get_away_player` for those who are not here: see "Looking after players" below.
+- **Who may come in, and the server's settings:** `bans`, `add_ban`, `lift_ban`, `allow_list`,
+  `set_allowed`, `operators`, `set_operator`, `player_address`, `server_setting` and
+  `set_server_setting`: see "Running the server" below.
 - **What the game counts, and where things are:** `statistic` and `set_statistic`,
   `advancements`, `get_advancement`, `grant_advancement` and `revoke_advancement`,
   `respawn_point`, `player_border` and `set_player_border`; `find_place`, `set_biome`, `light`,
@@ -599,7 +605,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `block_hardness` and `get_block_info` (hardness, tool, light and more of any block or
   state), `block_boxes` (the boxes it is made of: what one bumps into, or what one aims at),
   `break_block_as` (see [below](#breaking-blocks-for-a-player)), `show_cracks`, `clicked` (the side of a block being clicked). Many blocks at once:
-  `read_blocks` and `set_blocks` (see [below](#many-blocks-at-once)), `read_chunk`,
+  `read_blocks` and `set_blocks` (see [below](#many-blocks-at-once)); files of WorldEdit, Litematica and
+  others: `read_building`, `write_building` (see [below](#buildings-from-other-programs)); `read_chunk`,
   `changed_chunks`, `saved_chunks` (see [whole chunks](#whole-chunks)).
 - **Tags:** `has_tag(TagKind::Block, &block, "minecraft:logs")` and `tag_members`, for
   blocks, items, entity types, fluids, biomes and damage types, with what the server's data
@@ -981,7 +988,8 @@ template::show(&player, "market:stall", at, TemplatePlacing::default())?; // onl
 - A template of a plugin's own is called `<plugin>:<name>`, is at most 48 blocks a side, stays
   with the world, and is there for structure blocks and `/place template` too.
   `template::remove(name)` throws it away. `template::ids` and `template::size` are about all of
-  them.
+  them. Files of other programs become templates as [buildings](#buildings-from-other-programs), larger
+  ones too.
 - `pos.place_feature("minecraft:cherry")` lets a tree, a flower patch or a lump of ore grow at a
   block, `pos.place_structure("minecraft:igloo")` builds a whole structure in its chunk, and
   `pos.bone_meal()` helps what grows there.
@@ -1070,6 +1078,56 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   (`accepts_transfers = true` in Flint's `flint.toml`). Nothing goes along with them, so servers that
   share anything do it themselves, with web requests or a database. The example
   [`hub`](examples/hub/src/lib.rs) has a menu of servers.
+
+### Running the server
+
+Plugins see and change who may come in, who is an operator and how the server is set. The lists are the
+server's own: `/ban`, `/whitelist`, `/op` and tools that manage the server show and change the same ones, and
+they are in the same files as a vanilla server's.
+
+```rust
+let anna = KnownPlayer::find("Anna").ok_or("never been here")?;
+anna.ban("Griefing at spawn", Some(3 * 86_400), "Bodo")?;   // three days; `None` is for good
+server::add_ban("203.0.113.7", Some("a proxy"), None, None)?; // everybody at an address
+for ban in server::bans() {
+    // ban.name, ban.reason, ban.source, ban.created, ban.until, ban.left()
+}
+server::lift_ban("Anna");
+
+server::set_allowed("Anna", true)?;                          // on the allow list
+server::set_operator("Bodo", 3)?;                            // level 1 to 4, 0 for none
+server::set_server_setting("use_allowlist", "true")?;
+```
+
+- **Who:** a name in any letter case or a UUID, whether they are here or away. Where accounts are checked
+  (`online_mode = true`) a name that has never been here is an error: give the UUID. Of two
+  [linked accounts](../docs/cross-save.md) it is always the one that plays.
+- **Who is banned** leaves at once and reads the reason and when the ban ends, then and whenever they try
+  to come in. A ban with an end is lifted by itself, and nobody is told of that. Banning somebody again
+  puts the new ban in the old one's place.
+- **`source`** is who does it, as `/banlist` shows it: the name of the player who typed your command,
+  say. Left out, it is your plugin's id.
+- **`p.address()`** is where a player plays from. It is somebody's private matter: do not show it to
+  other players.
+- **Hearing of it:** `on_ban`, `on_allow` and `on_operator` tell of every change, whoever made it, your
+  own plugin too.
+
+`server::server_setting(name)` reads a setting as text, and `set_server_setting` changes it at once and in
+`flint.toml`, so it stays. What the setting cannot be is an error that says what it can.
+
+| Setting | What it is |
+| --- | --- |
+| `difficulty` | `peaceful`, `easy`, `normal`, `hard` |
+| `game_mode`, `force_game_mode` | the mode that new players start in, and whether everybody gets it whenever they join |
+| `max_players`, `motd`, `accept_transfers` | |
+| `use_allowlist`, `enforce_allowlist` | only who is on the allow list may come in; who is taken off it has to leave |
+| `view_distance`, `simulation_distance` | in chunks, 2 to 32 |
+| `player_idle_timeout`, `pause_when_empty_seconds` | minutes until who does nothing has to leave, and seconds until an empty server rests; 0 for never |
+| `spawn_protection_radius`, `allow_flight`, `operator_user_permission_level`, `entity_broadcast_range` | as in vanilla's `server.properties` |
+| `autosave`, `hide_online_players`, `status_replies`, `status_heartbeat_interval` | |
+
+The [`sheriff`](examples/sheriff/src/lib.rs) example has warnings that end in a ban, timeouts, a list of
+bans to press on, and a server closed to guests.
 
 ### What only one player sees
 
@@ -4131,9 +4189,54 @@ wall.place_as(at, AreaPlacing::turned(TemplateTurn::Right))?;
 - The chunks have to be loaded ([how](#chunks-that-stay-loaded)). A tick has 50 thousandths of a
   second for everything, so change some 50,000 to 100,000 blocks in one and go on in the next
   (`schedule`); a million at once is a jolt everybody feels. Mobs, items
-  and frames are not blocks: a [template](#templates-trees-and-structures) can have them.
+  and frames are not blocks: a [building](#buildings-from-other-programs) can have them.
 
 The example [`mason`](examples/mason/src/lib.rs) is a small world editor made of this.
+
+### Buildings from other programs
+
+A `Building` is an area with what lives in it: mobs, item frames, armor stands. It comes out of the
+files that other programs write, and goes into them:
+
+```rust
+let file = std::fs::read(flint_plugin::data_dir().join("castle.schem")).map_err(|e| e.to_string())?;
+let castle = Building::read(&file)?;                     // Flint sees by itself which kind it is
+castle.place(corner)?;                                   // up to 1,048,576 blocks at a time
+for (at, part) in castle.parts(corner, how) {            // or in parts, a few each tick
+    part.place_as(at, how)?;
+}
+let house = Building::copy(corner, other_corner)?;       // out of the world
+let file = house.write(BuildingFormat::Bedrock)?;        // for a structure block on Bedrock
+```
+
+| File | Whose | Read | Write |
+|---|---|---|---|
+| `.schem` | WorldEdit, FastAsyncWorldEdit (Sponge schematics 1 to 3) | yes | `Schematic` |
+| `.litematic` | Litematica; all its regions become one | yes | `Litematic` |
+| `.nbt` | Java's structure blocks and data packs | yes | `Structure` |
+| `.mcstructure` | Bedrock's structure blocks | yes | `Bedrock` |
+| `.schematic` | MCEdit and WorldEdit before 1.13 | yes | no |
+
+- **Old files:** blocks, items, signs and mobs become what they are called today, numbered blocks
+  included. Where a file does not say how fences, walls, panes and stairs join (before 1.13, and on
+  Bedrock), Flint works it out from what stands beside them.
+- Blocks the server does not have (those of mods) are left out, and `unknown` counts them by name.
+  A plugin's own blocks keep their names (`gems:ruby_block`) in every format.
+- `offset` is where the lowest corner was from whoever copied it, as WorldEdit keeps it: paste at
+  the player's feet plus `offset`, and it lies as it did.
+- `parts` cuts it along the lines between chunks. The parts that come last hold who lives there, once
+  the walls are up. Use the same `how` for all of them.
+- **Large files:** the server waits while one is read or written. A million blocks took 10 to 20 ms
+  as `.schem` and `.litematic`, but half a second to a second as `.nbt` and `.mcstructure`. For
+  such files, `read_building` and `write_building` work in a [job](#work-on-other-cores) as well,
+  away from the game. 16,777,216 blocks are the most.
+- `Building::of_template` turns a [template](#templates-trees-and-structures) into one, and
+  `save("castle")` keeps one as the template `<plugin>:castle`, for structure blocks and saplings.
+- Where players may give files, trust none of them: a file can hold chests full of diamonds,
+  command blocks and any mob. Look through `area.palette` and `entities` first.
+
+`/mason load castle.schem` in [`mason`](examples/mason/src/lib.rs) reads one from its folder to paste it,
+`/mason save castle.litematic` writes what was copied.
 
 ### Whole chunks
 
@@ -4562,6 +4665,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`masks`](examples/masks/src/lib.rs) makes a fox or a stranger of whoever puts on one of its masks.
 - [`wardrobe`](examples/wardrobe/src/lib.rs) gives players another skin: one of its own from a menu, or
   anybody's with `/skin of <player>`.
+- [`sheriff`](examples/sheriff/src/lib.rs) keeps order: warnings, timeouts, a list of bans, a server closed
+  to guests, and word to the staff of every ban and new operator.
 - [`gallery`](examples/gallery/src/lib.rs) has a music disc with a waltz of its own, a goat horn that
   musters, and two paintings.
 - [`hub`](examples/hub/src/lib.rs) takes players from one server of a network to another, from a menu
@@ -4594,7 +4699,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`realms`](examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end, and
   islands in the sky that the game puts grass, trees and ores on.
 - [`mason`](examples/mason/src/lib.rs) is a small world editor: mark a box with an axe, then `/mason set`,
-  `replace`, `walls`, `copy`, `paste right` and `undo`.
+  `replace`, `walls`, `copy`, `paste right` and `undo`; `load` and `save` for the files of WorldEdit,
+  Litematica and structure blocks of both editions.
 - [`survey`](examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
   chunks if you like, on other cores while the game goes on.
 - [`outlook`](examples/outlook/src/lib.rs) shows land from far away, before anyone was there: to a mod in

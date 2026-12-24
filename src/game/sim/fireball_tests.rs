@@ -65,7 +65,8 @@ fn large_fireballs_speed_up_and_blow_up_what_they_hit_with_mob_griefing() {
     assert!((s.mobs.list[&a].vel[2] - (0.2 * 0.95_f32 as f64 + 0.1) * 0.95_f32 as f64).abs() < 1e-9);
     fly(&mut s, 20);
     assert!(!s.mobs.list.contains_key(&a), "gone after hitting the dirt");
-    assert_eq!(name_at(&s, [0, -60, 8]), "air", "the blast broke the dirt");
+    // (And now and then left a fire there.)
+    assert!(matches!(name_at(&s, [0, -60, 8]), "air" | "fire"), "the blast broke the dirt");
     // Without mob griefing the blast breaks nothing.
     s.rules.set("mob_griefing", 0);
     let b = s.add_mob(pj::hurting_at(ty::FIREBALL, [6.5, -59.5, 0.5], [0.0, 0.0, 1.0]));
@@ -130,7 +131,7 @@ fn punching_a_fireball_sends_it_back_as_yours() {
     let p = pj::proj(m).unwrap();
     assert_eq!(p.owner, Some(uuid), "the player's now");
     assert!((p.acceleration - 0.1).abs() < 1e-12, "batted back: acceleration 0.1 again");
-    assert!(m.tracker.sync_velocity, "clients learn the new motion");
+    assert!(m.tracker.force, "clients learn the new motion");
     let mut sounds = Vec::new();
     while let Ok(e) = rx.try_recv() {
         if let Event::Sound { java, .. } = *e {

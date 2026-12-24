@@ -91,18 +91,19 @@ pub(super) fn in_entity_reach(p: &Player, bb: &Aabb, rules: &Rules) -> bool {
 }
 
 /// A player moved: what vanilla's server remembers of it for knockback and sweeping.
-pub(super) fn note_move(p: &mut Player, old: Pos, pos: Pos, tick: u64) {
+/// `power`: how hard it would jump there (`getJumpPower`).
+pub(super) fn note_move(p: &mut Player, old: Pos, pos: Pos, tick: u64, power: f32) {
     let m = &mut p.melee;
     m.known = [pos.x - old.x, pos.y - old.y, pos.z - old.z];
     m.known_tick = tick;
     // `handleMovePlayer`: leaving the ground upwards is a jump (`jumpFromGround`).
-    if p.melee.grounded && !pos.on_ground && pos.y > old.y {
-        let boost = p.effects.iter().find(|e| e.id == effect::JUMP_BOOST).map_or(0.0, |e| 0.1 * (e.amplifier as f64 + 1.0));
-        let power = p.attr_values[19] + boost; // jump_strength
+    if p.melee.grounded && !pos.on_ground && pos.y > old.y && power > 1.0e-5 {
         let m = &mut p.melee;
-        m.server_vel[1] = m.server_vel[1].max(power);
+        m.server_vel[1] = m.server_vel[1].max(power as f64);
+        p.tracker.force = true;
         if p.sprinting {
-            let r = (pos.yaw as f64).to_radians();
+            // (It turns after the jump.)
+            let r = (old.yaw as f64).to_radians();
             m.server_vel[0] -= r.sin() * 0.2;
             m.server_vel[2] += r.cos() * 0.2;
         }
@@ -275,7 +276,7 @@ impl Sim {
             sharp: enchant_bonus(rules.damage, &weapon, None),
             weapon,
         };
-        if sw.total <= 0.0 {
+        if !sw.strikes {
             return None;
         }
         if sw.sprint_knock {
@@ -319,7 +320,14 @@ impl Sim {
         a.add_exhaustion(0.1);
         if h.knock_extra() > 0.0 {
             (a.melee.server_vel[0], a.melee.server_vel[2]) = (a.melee.server_vel[0] * 0.6, a.melee.server_vel[2] * 0.6);
+            // (A Java client stops too, and says so; a Bedrock player runs on.)
+            if a.sprinting && a.snap.edition == Edition::Java {
+                a.sprinting = false;
+                a.refresh_attrs();
+                self.plugin_sprint(id, false);
+            }
         }
+        let Some(a) = self.players.get(&id) else { return };
         let slot = a.inv.selected;
         self.weapon_landed(id, slot, &h.weapon, h.lives, h.survival);
     }
@@ -481,7 +489,7 @@ impl Sim {
                 if self.hurt(pid, dmg, h.kind, Some(id), 0.0) {
                     // The hurt's own push, then 0.4 along the swing.
                     match rules.knockback {
-                        Flavor::Java => self.knock_player(pid, 0.4, h.look[0], h.look[1]),
+                        Flavor::Java => self.knock_player(pid, mob::combat::KNOCKBACK, h.look[0], h.look[1]),
                         Flavor::Bedrock => self.knock_player_bedrock(pid, h.apos, h.look, false, 0, old),
                     }
                     self.post_attack(pid, &d, None);
@@ -504,7 +512,7 @@ impl Sim {
             if self.hurt_mob(mid, dmg, h.kind, Some(id)) {
                 if let Some(m) = self.mobs.list.get_mut(&mid) {
                     let blow = me.as_ref().map(|e| mob::combat::Blow::by(e, dmg, false));
-                    mob::combat::knockback(m, 0.4, h.look[0], h.look[1], blow);
+                    mob::combat::knockback(m, mob::combat::KNOCKBACK, h.look[0], h.look[1], blow);
                 }
                 self.post_attack(mid, &d, None);
             }

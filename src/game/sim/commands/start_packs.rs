@@ -478,7 +478,7 @@ mod tests {
             &dir,
             &[
                 ("e/enchantment/hit.json", own(json!({"minecraft:damage": [{"effect": {"type": "minecraft:add", "value": 5}, "requirements": is("this", "minecraft:zombie")}],
-                    "minecraft:post_attack": on("attacker", "victim", slow), "minecraft:item_damage": one("multiply", "factor", 3.0)}))),
+                    "minecraft:post_attack": on("attacker", "victim", slow.clone()), "minecraft:item_damage": one("multiply", "factor", 3.0)}))),
                 ("e/enchantment/worn.json", own(json!({"minecraft:damage_immunity": [{"effect": {}, "requirements": fire}], "minecraft:damage_protection": one("add", "value", 5.0),
                     "minecraft:attributes": [{"id": "e:worn", "attribute": "minecraft:max_health", "amount": 4, "operation": "add_value"}],
                     "minecraft:post_attack": on("victim", "attacker", json!({"type": "minecraft:ignite", "duration": 4})),
@@ -487,6 +487,12 @@ mod tests {
                     "minecraft:equipment_drops": [{"enchanted": "victim", "effect": {"type": "minecraft:set", "value": 0}}]}))),
                 ("e/enchantment/fan.json", own(json!({"minecraft:projectile_count": one("add", "value", 2.0), "minecraft:ammo_use": [{"effect": {"type": "minecraft:set", "value": 0}}],
                     "minecraft:projectile_spawned": [{"effect": {"type": "minecraft:ignite", "duration": 10}}]}))),
+                ("e/enchantment/soft.json", own(json!({"minecraft:damage": [{"effect": {"type": "minecraft:multiply", "factor": 0}}]}))),
+                ("e/enchantment/hot.json", own(json!({"minecraft:tick": [{"effect": {"type": "minecraft:ignite", "duration": 1}}],
+                    "minecraft:armor_effectiveness": [{"effect": {"type": "minecraft:set", "value": 1}}]}))),
+                ("e/enchantment/worse.json", own(json!({"minecraft:location_changed": [{"effect": {"type": "minecraft:change_item_damage", "amount": 7}}]}))),
+                ("e/enchantment/here.json", own(json!({"minecraft:location_changed": [{"effect": slow}],
+                    "minecraft:tick": [{"effect": {"type": "minecraft:apply_impulse", "direction": [0, 0, 0], "coordinate_scale": [1, 1, 1], "magnitude": 1}}]}))),
             ],
         );
         read(&dir, None).unwrap();
@@ -521,6 +527,59 @@ mod tests {
             assert_eq!(run(&mut s, &format!("data get entity {T} active_effects[0].id")), "\"minecraft:slowness\"");
             assert_eq!(s.players[&id].inv.held().damage(), 3);
         }
+
+        // Even a blow whose harm an enchantment takes away is one: it throws and wears the sword.
+        summon(&mut s, "zombie", "");
+        run(&mut s, r#"item replace entity p1000 weapon.mainhand with iron_sword[enchantments={"e:soft":1}]"#);
+        ready(&mut s);
+        let m = *s.mobs.list.keys().next().unwrap();
+        s.attack(id, m);
+        let it = &s.mobs.list[&m];
+        assert_eq!((it.health, it.vel, s.players[&id].inv.held().damage()), (100.0, [0.0, 0.0, 0.4f32 as f64], 1));
+
+        // What begins in a place has begun once its other effects have had their tick when it has
+        // just put the thing on, and before that when it is in another block. New data takes nothing
+        // of it away, nor the armour of what it wears.
+        summon(&mut s, "zombie", "");
+        s.run_tick();
+        run(&mut s, &format!(r#"item replace entity {T} armor.chest with iron_chestplate[enchantments={{"e:here":1}}]"#));
+        let lasts = |s: &mut Sim| run(s, &format!("data get entity {T} active_effects[0].duration"));
+        s.run_tick();
+        assert_eq!(lasts(&mut s), "100");
+        s.run_tick();
+        assert_eq!(lasts(&mut s), "99");
+        run(&mut s, &format!("tp {T} 0.5 -60 3.5"));
+        s.run_tick();
+        assert_eq!(lasts(&mut s), "99");
+        s.run_tick();
+        run(&mut s, &format!("data merge entity {T} {{Motion:[0d,0d,0d]}}"));
+        assert_eq!(run(&mut s, &format!("attribute {T} armor get")).rsplit(' ').next(), Some("6.0"));
+        assert_eq!(run(&mut s, &format!("data get entity {T} current_impulse_context_reset_grace_time")), "9");
+        s.run_tick();
+        assert_eq!(run(&mut s, &format!("attribute {T} armor get")).rsplit(' ').next(), Some("6.0"));
+        assert_eq!(lasts(&mut s), "97");
+
+        // Wear by its own enchantment, on coming into a block, makes it another thing that has just
+        // been put on, once and not again with the wear that this gives it.
+        summon(&mut s, "husk", r#",equipment:{chest:{id:iron_chestplate,components:{enchantments:{"e:worse":1}}}}"#);
+        for wear in [14, 28] {
+            (0..4).for_each(|_| s.run_tick());
+            assert_eq!(s.mobs.list.values().next().unwrap().equipment[slot::CHEST].damage(), wear);
+            run(&mut s, &format!("tp {T} 0.5 -60 3.5"));
+        }
+
+        // Fire an enchantment sets hurts in the same tick, before that tick counts down, and what
+        // it makes of armour goes for all harm by who holds it.
+        summon(&mut s, "husk", r#",equipment:{mainhand:{id:iron_axe,components:{enchantments:{"e:hot":1}}}}"#);
+        s.run_tick();
+        let it = s.mobs.list.values().next().unwrap();
+        assert_eq!((it.health, it.fire_ticks, it.hurt_time, it.invulnerable_time), (99.0, 19, 9, 19));
+        let health = s.players[&id].health;
+        run(&mut s, &format!("damage p1000 5 arrow by {T}"));
+        assert_eq!(s.players[&id].health, health);
+        run(&mut s, "damage p1000 6 arrow");
+        assert_eq!(s.players[&id].health, health - 2.5, "the first took 3.5 of the shelter, as harm by a mob does here");
+        s.players.get_mut(&id).unwrap().health = health;
 
         // Worn by a zombie: more health, armour while it stands on stone, a fifth of the harm
         // less and none from fire, and whoever hits it burns. Its boots stay as new, and drop:

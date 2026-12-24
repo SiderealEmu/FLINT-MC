@@ -612,24 +612,50 @@ pub fn read_instance(r: &mut Reader) -> DResult<(ItemStack, i32)> {
     let mut d = Reader::new(data);
     if d.i16_le().ok() == Some(-1) && d.u8().ok() == Some(1) {
         if let Ok(c) = le::read_root(&mut d) {
-            if let Some(dmg) = c.int("Damage").filter(|&v| v > 0) {
-                s.set_damage(dmg.clamp(0, 65535) as u16);
-            }
-            if let Some(list) = c.list("ench") {
-                let mut e = Compound::new();
-                for en in list.iter().filter_map(Tag::as_compound) {
-                    if let Some(name) = en.int("id").and_then(|i| ENCHANTMENTS.get(i as usize)) {
-                        e.insert(format!("minecraft:{name}"), Tag::Int(en.int("lvl").unwrap_or(1).clamp(1, 255) as i32));
-                    }
-                }
-                if !e.0.is_empty() {
-                    let key = if s.info().name == "enchanted_book" { "stored_enchantments" } else { "enchantments" };
-                    s.set_component(key, Tag::Compound(e));
-                }
-            }
+            take_user_nbt(&mut s, &c);
         }
     }
     Ok((s, net))
+}
+
+/// The wear and the enchantments that Bedrock's data of an item says.
+fn take_user_nbt(s: &mut ItemStack, c: &Compound) {
+    if let Some(dmg) = c.int("Damage").filter(|&v| v > 0) {
+        s.set_damage(dmg.clamp(0, 65535) as u16);
+    }
+    if let Some(list) = c.list("ench") {
+        let mut e = Compound::new();
+        for en in list.iter().filter_map(Tag::as_compound) {
+            if let Some(name) = en.int("id").and_then(|i| ENCHANTMENTS.get(i as usize)) {
+                e.insert(format!("minecraft:{name}"), Tag::Int(en.int("lvl").unwrap_or(1).clamp(1, 255) as i32));
+            }
+        }
+        if !e.0.is_empty() {
+            let key = if s.info().name == "enchanted_book" { "stored_enchantments" } else { "enchantments" };
+            s.set_component(key, Tag::Compound(e));
+        }
+    }
+}
+
+/// The other way of [`disk_nbt`]: the stack that Bedrock saved, with its name, its wear and its
+/// enchantments. Empty for what Java does not have.
+pub fn from_disk(c: &Compound) -> ItemStack {
+    let (name, count) = (c.str("Name").unwrap_or(""), c.int("Count").unwrap_or(1).clamp(0, 99) as u8);
+    let mut s = match content::get().and_then(|own| Some(own.stack(own.item(name)?, count))) {
+        Some(own) => own,
+        None => {
+            let id = super::recipes::bedrock_id(name).and_then(|id| items::item_from_bedrock(id, c.int("Damage").unwrap_or(0) as u16));
+            let Some(id) = id.or_else(|| items::item_id(strip(name))).filter(|_| count > 0) else { return ItemStack::EMPTY };
+            ItemStack::new(id, count)
+        }
+    };
+    if let Some(tag) = c.compound("tag") {
+        take_user_nbt(&mut s, tag);
+        if let Some(n) = tag.compound("display").and_then(|d| d.str("Name")) {
+            s.set_component("custom_name", Tag::String(n.into()));
+        }
+    }
+    s
 }
 
 // ---------- plugin items ----------
@@ -909,8 +935,8 @@ pub fn creative_item(id: u32) -> Option<ItemStack> {
     Some(s.with_count(s.max_stack()))
 }
 
-/// Little-endian NBT (Bedrock item data): u16 string lengths, i32 list lengths.
-mod le {
+/// Little-endian NBT (Bedrock's item data and files): u16 string lengths, i32 list lengths.
+pub mod le {
     use super::*;
 
     pub fn write_root(c: &Compound, out: &mut Vec<u8>) {

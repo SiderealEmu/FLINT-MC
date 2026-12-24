@@ -381,7 +381,19 @@ impl Play {
                 });
             }
             CmdEvent::ClearTitle { reset } => self.c.send(cb::CLEAR_TITLES, |b| b.bool(*reset)),
-            CmdEvent::Sound { id, category, pos, volume, pitch, seed } => {
+            CmdEvent::SoundFrom { entity, id, category, volume, pitch, seed, .. } if *entity == self.id || self.entities.contains(entity) || self.mobs.contains(entity) => {
+                self.c.send(cb::SOUND_ENTITY, |b| {
+                    b.var(0); // inline sound event
+                    b.str(id);
+                    b.bool(false); // no fixed range
+                    b.var(*category as i32);
+                    b.var(*entity);
+                    b.f32_be(*volume);
+                    b.f32_be(*pitch);
+                    b.i64_be(*seed);
+                });
+            }
+            CmdEvent::Sound { id, category, pos, volume, pitch, seed } | CmdEvent::SoundFrom { id, category, pos, volume, pitch, seed, .. } => {
                 self.c.send(cb::SOUND, |b| {
                     b.var(0); // inline sound event
                     b.str(id);

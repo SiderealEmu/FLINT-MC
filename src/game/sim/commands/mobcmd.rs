@@ -93,6 +93,7 @@ impl Sim {
         // (One that was just killed turns too, as `ent` still knows it.)
         let Some(m) = self.mobs.list.get_mut(&id) else { return };
         (m.yaw, m.old_yaw, m.head_yaw, m.pitch) = (yaw, yaw, yaw, pitch);
+        m.ai.look.held = true;
     }
 
     // ---------------------------------------------------------------- teams

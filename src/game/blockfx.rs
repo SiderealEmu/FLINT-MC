@@ -95,7 +95,7 @@ use crate::nbt::{Compound, Tag};
 
 /// The text colour Bedrock gives a sign for each dye (ARGB), in dye order; black is pure
 /// black there.
-const SIGN_COLORS: [u32; 16] = [
+pub const SIGN_COLORS: [u32; 16] = [
     0xfff0f0f0, 0xfff9801d, 0xffc74ebd, 0xff3ab3da, 0xfffed83d, 0xff80c71f, 0xfff38baa, 0xff474f52, 0xff9d9d97, 0xff169c9c, 0xff8932b8, 0xff3c44aa, 0xff835432, 0xff5e7c16, 0xffb02e26,
     0xff000000,
 ];
@@ -280,6 +280,10 @@ enum BedrockKind {
     Brushable,
     Conduit,
     GolemStatue,
+    /// Every bed is the same Bedrock block, its colour is in its block actor.
+    Bed,
+    /// Heads and skulls: which way one on the floor looks is in its block actor.
+    Skull,
 }
 
 /// By block: one array read tells that a block is none of these.
@@ -298,6 +302,8 @@ fn bedrock_kind(state: u16) -> BedrockKind {
                 Some("brushable_block") => BedrockKind::Brushable,
                 Some("conduit") => BedrockKind::Conduit,
                 Some("copper_golem_statue") => BedrockKind::GolemStatue,
+                Some("skull") => BedrockKind::Skull,
+                _ if bed_color(b.name).is_some() => BedrockKind::Bed,
                 _ if b.name == "flower_pot" => BedrockKind::Pot,
                 _ if tables::potted(b.default).is_some() => BedrockKind::Potted,
                 _ => BedrockKind::None,
@@ -323,7 +329,45 @@ pub fn bedrock_block_actor(state: u16, x: i32, y: i32, z: i32, be: Option<&Compo
         // Sent with what the game knows of the conduit; a bare block update carries none.
         BedrockKind::Conduit => be.map(|be| conduit_actor(x, y, z, be)),
         BedrockKind::GolemStatue => Some(golem_statue_actor(state, x, y, z)),
+        BedrockKind::Bed => Some(bed_actor(state, x, y, z)),
+        BedrockKind::Skull => Some(skull_actor(state, x, y, z)),
     }
+}
+
+/// The colour of a bed, by the number both editions give it (white is 0).
+fn bed_color(name: &str) -> Option<u8> {
+    super::banner::dye_id(name.strip_suffix("_bed")?)
+}
+
+/// Bedrock's `Bed` block actor, as Mojang's server (1.26.71) sends it.
+fn bed_actor(state: u16, x: i32, y: i32, z: i32) -> Compound {
+    let mut c = Compound::new();
+    c.insert("id", Tag::String("Bed".into()));
+    c.insert("x", Tag::Int(x));
+    c.insert("y", Tag::Int(y));
+    c.insert("z", Tag::Int(z));
+    c.insert("BlockEntityVersion", Tag::Int(0));
+    c.insert("color", Tag::Byte(bed_color(crate::data::blocks::registry().block_of(state).name).unwrap_or(0) as i8));
+    c
+}
+
+/// Bedrock's `Skull` block actor, as Mojang's server (1.26.71) sends it: the way a head on
+/// the floor looks, in degrees from south, and whether redstone moves its mouth. (Whose head
+/// it is shows in the block.)
+fn skull_actor(state: u16, x: i32, y: i32, z: i32) -> Compound {
+    let r = crate::data::blocks::registry();
+    let turned = r.prop(state, "rotation").and_then(|r| r.parse::<u8>().ok()).unwrap_or(0);
+    let mut c = Compound::new();
+    c.insert("id", Tag::String("Skull".into()));
+    c.insert("x", Tag::Int(x));
+    c.insert("y", Tag::Int(y));
+    c.insert("z", Tag::Int(z));
+    c.insert("BlockEntityVersion", Tag::Int(0));
+    c.insert("DoingAnimation", Tag::Byte((r.prop(state, "powered") == Some("true")) as i8));
+    c.insert("MouthTickCount", Tag::Int(0));
+    c.insert("Rotation", Tag::Float(turned as f32 * 22.5));
+    c.insert("SkullType", Tag::Byte(-1));
+    c
 }
 
 /// Bedrock's `CopperGolemStatue` block actor, as Mojang's server (1.26.71) sends it: the
@@ -421,10 +465,10 @@ pub fn bedrock_update_twice(state: u16) -> bool {
 }
 
 /// Block actors of blocks that have no Java block entity, written into a Bedrock chunk:
-/// potted plants in the sections `sections` of chunk `c`.
+/// potted plants, beds and heads in the sections `sections` of chunk `c`.
 pub fn bedrock_chunk_actors(c: &crate::world::chunk::Chunk, pos: crate::world::ChunkPos, sections: std::ops::Range<usize>, out: &mut Vec<u8>) {
     use crate::world::chunk::Blocks;
-    let has = |st: u16| bedrock_kind(st) == BedrockKind::Potted;
+    let has = |st: u16| matches!(bedrock_kind(st), BedrockKind::Potted | BedrockKind::Bed | BedrockKind::Skull);
     for si in sections {
         let Some(sec) = c.sections.get(si) else { break };
         let any = match &sec.blocks {
@@ -439,7 +483,9 @@ pub fn bedrock_chunk_actors(c: &crate::world::chunk::Chunk, pos: crate::world::C
             if has(st) {
                 let (lx, ly, lz) = ((i & 15) as i32, (i >> 8) as i32, ((i >> 4) & 15) as i32);
                 let (x, y, z) = (pos.x * 16 + lx, crate::world::min_y() + si as i32 * 16 + ly, pos.z * 16 + lz);
-                crate::nbt::write_bedrock_network(&flower_pot_actor(st, x, y, z), out);
+                if let Some(actor) = bedrock_block_actor(st, x, y, z, None) {
+                    crate::nbt::write_bedrock_network(&actor, out);
+                }
             }
         }
     }

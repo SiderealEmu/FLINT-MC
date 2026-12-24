@@ -1343,7 +1343,7 @@ impl Sim {
                     let hurt = combat::hurt(mm, cx, d, amount);
                     if hurt && push != [0.0; 3] {
                         mm.vel = add(mm.vel, push);
-                        mm.tracker.sync_velocity = true;
+                        mm.tracker.force = true;
                     }
                     hurt
                 })
@@ -1493,7 +1493,7 @@ impl Sim {
             self.push_player(t.id, push, false);
         } else if let Some(mm) = self.mobs.list.get_mut(&t.id) {
             mm.vel = add(mm.vel, push);
-            mm.tracker.sync_velocity = true;
+            mm.tracker.force = true;
         }
     }
 
@@ -1611,7 +1611,7 @@ impl Sim {
         }
         if let Some(v) = look {
             o.vel = v;
-            o.tracker.sync_velocity = true;
+            o.tracker.force = true;
             o.mark_moved();
         }
         pj::set_owner(o, owner);
@@ -3100,7 +3100,7 @@ impl Sim {
             _ => "item.trident.riptide_3",
         };
         let play = |sim: &mut Sim, from: i32, pos: [f64; 3]| match own {
-            Some(h) => sim.fx_sound(&h.id, 7, pos, 1.0, 1.0),
+            Some(h) => sim.fx_sound_from(from, &h.id, 7, pos),
             None => {
                 sim.sound_from(None, from, pos, sound, 1.0, 1.0, 7);
                 sim.broadcast_near(pos, 16.0, Event::Sound { java: "", bedrock: bedrock_sound(sound), pos, volume: 1.0, pitch: 1.0 });

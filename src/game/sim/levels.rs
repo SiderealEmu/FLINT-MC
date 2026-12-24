@@ -419,6 +419,7 @@ impl Sim {
         if respawn {
             p.end_fall();
         }
+        p.new_body();
         // Portal cooldowns hold until the client has arrived (vanilla `isChangingDimension`).
         p.portal.changing = true;
         p.sees.clear();
