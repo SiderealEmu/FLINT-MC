@@ -253,7 +253,7 @@ fn what_screens_tell_of() {
 /// that puts something else there is not undone.
 #[test]
 fn what_wears_is_still_worn() {
-    let on = |i: &str| json!({"player": {"condition": "entity_properties", "entity": "this", "predicate": {"equipment": {"head": {"items": i}}}}});
+    let on = |i: &str| json!({"player": who(json!({"equipment": {"head": {"items": i}}}))});
     let mut w = Watched::new("trigger-wear", &[("on", "item_durability_changed", on("iron_helmet")), ("off", "item_durability_changed", json!({"durability": {"max": 0}}))]);
     let wear = |w: &mut Watched, by: u16| {
         let p = w.s.players.get_mut(&w.p).unwrap();

@@ -58,6 +58,32 @@ fn count(items: &[Option<pl::ItemStack>], id: &str) -> u32 {
     items.iter().flatten().filter(|i| i.id == id).map(|i| i.count as u32).sum()
 }
 
+/// Whoever looks after the server may change a player's file with an editor of their own.
+#[test]
+fn a_file_edited_after_they_left_is_what_they_come_back_with() {
+    let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _in = rt.enter();
+    let mut s = sim("away-edited");
+    let path = player::data_path(&s.world.dir, &uuid("Steve"));
+    let (id, _r) = log_in(&mut s, "Steve", None);
+    s.players.get_mut(&id).unwrap().xp_level = 3;
+    s.handle(ToGame::Leave { id });
+    pass(&mut s, 5);
+    // Not edited: what is kept here is as good as the file, and newer than what was read of it before.
+    let mut c = player::read_file(&path).unwrap();
+    let (id, _r) = log_in(&mut s, "Steve", None);
+    assert_eq!(s.players[&id].xp_level, 3);
+    s.handle(ToGame::Leave { id });
+    pass(&mut s, 5);
+    c.insert("XpLevel", Tag::Int(7));
+    player::write_file(&path, &c).unwrap();
+    assert_eq!(s.away_player(&uuid("Steve").to_string()).unwrap().level, 7, "plugins find it too");
+    pass(&mut s, 220);
+    assert!(s.aways.open.is_empty() && s.aways.written.contains_key(&uuid("Steve")));
+    let (id, _r) = log_in(&mut s, "Steve", Some(c));
+    assert_eq!(s.players[&id].xp_level, 7);
+}
+
 #[test]
 fn who_left_is_found_and_changed_and_comes_back_so() {
     let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
