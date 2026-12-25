@@ -56,6 +56,7 @@ pub mod walks;
 mod save_bench;
 #[cfg(test)]
 mod wire_bench;
+pub mod buried;
 pub mod worldgen;
 mod written;
 
@@ -279,6 +280,13 @@ impl LiveChunk {
         if self.edits.load(Ordering::Acquire) == edits {
             *place = Some(encoded.clone());
         }
+    }
+
+    /// The packets made of the chunk so far say something else than they would now.
+    fn forget_encoded(&self) {
+        self.edits.fetch_add(1, Ordering::AcqRel);
+        *self.java.write() = None;
+        *self.bedrock.write() = None;
     }
 
     /// The chunk as it is now. Let go of it before changing a block in it.
@@ -543,6 +551,8 @@ pub struct Land {
     structures: bool,
     /// Which chunks changed when, once a plugin asked (`changed_chunks`).
     changes: Changes,
+    /// Rock that nobody sees is left out of what players are sent (`buried`).
+    burying: AtomicBool,
     /// What becomes of the blocks that plugins follow.
     pub follow: follow::Follow,
     /// How it is split into areas.
@@ -1172,6 +1182,7 @@ impl World {
             gen_threads: threads,
             structures,
             changes: Changes::default(),
+            burying: AtomicBool::new(false),
             follow: Default::default(),
             division: Default::default(),
             _lock: Some(lock),
@@ -1282,6 +1293,7 @@ impl World {
             structures,
             // A plugin that keeps up with the world hears of the first chunks here too.
             changes: Changes { on: AtomicBool::new(overworld.changes.on.load(Ordering::Relaxed)), ..Changes::default() },
+            burying: AtomicBool::new(overworld.buries()),
             follow: overworld.follow.beside(),
             division: Default::default(),
             _lock: None,
@@ -1929,7 +1941,14 @@ impl World {
             return Some(self.template_java.get_or_init(|| Arc::new(JavaChunk::build(&self.template, self.compression_level, true, self.java_raw_below))).clone());
         }
         live.sent.store(self.look_at_clock(), Ordering::Relaxed);
-        live.java.read().clone().inspect(|_| _ = live.java_uses.fetch_add(1, Ordering::Relaxed))
+        let e = live.java.read().clone()?;
+        if live.java_uses.fetch_add(1, Ordering::Relaxed) > 0 && self.guesses_too_much(pos, &e.hiding) {
+            // (To stay: that one is worth making small.)
+            live.java_uses.store(MANY_USES, Ordering::Relaxed);
+            *live.java.write() = None;
+            return None;
+        }
+        Some(e)
     }
 
     fn java_encode(&self, live: Arc<LiveChunk>, pos: ChunkPos) -> Arc<JavaChunk> {
@@ -1946,7 +1965,8 @@ impl World {
             }
             self.light_up_around(pos);
         };
-        let e = Arc::new(JavaChunk::build(&chunk, self.compression_level, worth_it(&live.java_uses), self.java_raw_below));
+        let (out, hiding) = self.buried(pos, &chunk);
+        let e = Arc::new(JavaChunk { hiding, ..JavaChunk::build(out.as_ref().unwrap_or(&chunk), self.compression_level, worth_it(&live.java_uses), self.java_raw_below) });
         live.keep_encoded(&live.java, &e, edits);
         e
     }
@@ -1963,13 +1983,21 @@ impl World {
             return Some(self.template_bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&self.template, self.compression_level, true, pos))).clone());
         }
         live.sent.store(self.look_at_clock(), Ordering::Relaxed);
-        live.bedrock.read().clone().inspect(|_| _ = live.bedrock_uses.fetch_add(1, Ordering::Relaxed))
+        let e = live.bedrock.read().clone()?;
+        if live.bedrock_uses.fetch_add(1, Ordering::Relaxed) > 0 && self.guesses_too_much(pos, &e.hiding) {
+            // (To stay: that one is worth making small.)
+            live.bedrock_uses.store(MANY_USES, Ordering::Relaxed);
+            *live.bedrock.write() = None;
+            return None;
+        }
+        Some(e)
     }
 
     /// Whether a chunk is as it was when `e` was made.
     pub fn bedrock_is_still(&self, pos: ChunkPos, e: &Arc<BedrockChunk>) -> bool {
         let Some(live) = self.loaded(pos) else { return false };
-        self.bedrock_encoded(&live, pos).is_some_and(|now| Arc::ptr_eq(&now, e) || (now.sub_chunk_count, now.spliced.len, now.spliced.adler) == (e.sub_chunk_count, e.spliced.len, e.spliced.adler))
+        let now = if live.generated.load(Ordering::Acquire) { self.bedrock_encoded(&live, pos) } else { live.bedrock.read().clone() };
+        now.is_some_and(|now| Arc::ptr_eq(&now, e) || (now.sub_chunk_count, now.spliced.len, now.spliced.adler) == (e.sub_chunk_count, e.spliced.len, e.spliced.adler))
     }
 
     fn bedrock_encode(&self, live: Arc<LiveChunk>, pos: ChunkPos) -> Arc<BedrockChunk> {
@@ -1978,7 +2006,8 @@ impl World {
         }
         let edits = live.edits.load(Ordering::Acquire);
         let chunk = live.chunk.glance();
-        let e = Arc::new(BedrockChunk::build(&chunk, self.compression_level, worth_it(&live.bedrock_uses), pos));
+        let (out, hiding) = self.buried(pos, &chunk);
+        let e = Arc::new(BedrockChunk { hiding, ..BedrockChunk::build(out.as_ref().unwrap_or(&chunk), self.compression_level, worth_it(&live.bedrock_uses), pos) });
         live.keep_encoded(&live.bedrock, &e, edits);
         e
     }
@@ -2512,6 +2541,7 @@ impl World {
             tracks.due.add(x, ly + 16, z, prev);
         }
         drop(g);
+        self.opened(&tracks, prev, state, [x, y, z]);
         self.has_changed(&tracks, x, y, z, !crate::game::kind::only_power(prev, state));
         self.changed(&live);
         tracks.touch(center, &live);
@@ -2646,9 +2676,7 @@ impl World {
         l.edit.store(self.next_edit(), Ordering::Release);
         l.dirty.store(true, Ordering::Relaxed);
         l.generated.store(false, Ordering::Release);
-        l.edits.fetch_add(1, Ordering::AcqRel);
-        *l.java.write() = None;
-        *l.bedrock.write() = None;
+        l.forget_encoded();
     }
 
     fn after_set(&self, x: i32, y: i32, z: i32, prev: u16, state: u16) {

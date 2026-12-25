@@ -89,6 +89,8 @@ mod mace;
 mod many;
 mod marked;
 #[cfg(test)]
+mod buried_tests;
+#[cfg(test)]
 mod many_tests;
 mod mob_loot;
 mod near;

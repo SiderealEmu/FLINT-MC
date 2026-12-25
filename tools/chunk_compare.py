@@ -1,5 +1,6 @@
 # Compare level_chunk_with_light packets captured from two servers (e.g. vanilla vs Flint)
 # for the same world: block states, biomes, heightmaps, block entities and light.
+# (Flint with `plain_buried_rock = false`: hidden rock is sent as plain rock otherwise.)
 # usage: chunk_compare.py <capture_dir_a> <capture_dir_b>
 import sys, os, struct, glob
 
