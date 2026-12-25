@@ -50,6 +50,16 @@ mod unix {
         front <= 0 || front == unsafe { libc::getpgrp() }
     }
 
+    /// How the terminal is set.
+    #[cfg(test)]
+    pub fn settings() -> Option<[u64; 3]> {
+        // SAFETY: a termios is plain numbers, filled in by tcgetattr.
+        unsafe {
+            let mut now = std::mem::zeroed::<libc::termios>();
+            (libc::tcgetattr(0, &mut now) == 0).then_some([now.c_lflag as u64, now.c_iflag as u64, now.c_oflag as u64])
+        }
+    }
+
     /// Reading from a terminal that is another program's is an error from now on. Otherwise the
     /// system would stop the whole server then.
     pub fn never_stopped() {
@@ -240,6 +250,12 @@ mod windows {
 
     pub fn in_front() -> bool {
         true
+    }
+
+    /// How the console reads.
+    #[cfg(test)]
+    pub fn settings() -> Option<u32> {
+        mode(INPUT)
     }
 
     pub fn never_stopped() {}

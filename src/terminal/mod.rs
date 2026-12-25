@@ -5,6 +5,8 @@
 
 mod editor;
 mod keys;
+#[cfg(test)]
+mod real_tests;
 mod tty;
 
 use std::io::{BufRead, Write};
