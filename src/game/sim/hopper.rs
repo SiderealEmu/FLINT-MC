@@ -514,8 +514,10 @@ impl Sim {
         }
         self.tickers.turn(i);
         h.ticked = round;
-        if h.cooldown > 1 {
-            h.cooldown -= 1;
+        // (The smallest number there is turns into the largest.)
+        let left = h.cooldown.wrapping_sub(1);
+        if left > 0 {
+            h.cooldown = left;
             h.asleep = true;
             c.machine_dirty = true;
             self.tickers.wait(h.cooldown);

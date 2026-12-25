@@ -261,9 +261,9 @@ fn solid_entities(m: &Mob, scene: &super::Scene, area: &Aabb, out: &mut Vec<Aabb
 fn lava_surface_boxes(m: &Mob, v: &dyn BlockView, area: &Aabb, out: &mut Vec<Aabb>) {
     let bottom = m.pos[1];
     let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
-    let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
+    let (y0, y1) = ((area.min[1].floor() as i32).saturating_sub(1), area.max[1].ceil() as i32);
     let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
-    if (x1 - x0) as i64 * (y1 - y0) as i64 * (z1 - z0) as i64 > 8192 {
+    if view::is_vast([x0, y0, z0], [x1, y1, z1]) {
         return;
     }
     for x in x0..x1 {
@@ -408,9 +408,7 @@ pub fn find_support(v: &dyn BlockView, who: &Who, pos: [f64; 3], area: &Aabb) ->
 
 /// `find_support` for one that passes through the blocks `skips`.
 fn find_support_but(v: &dyn BlockView, who: &Who, pos: [f64; 3], area: &Aabb, skips: [Option<[i32; 3]>; 2]) -> Option<[i32; 3]> {
-    let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
-    let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
-    let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
+    let (lo, hi) = view::cells_of(area);
     let mut best: Option<([i32; 3], f64)> = None;
     let mut closer = |[x, y, z]: [i32; 3]| {
         let d = (x as f64 + 0.5 - pos[0]).powi(2) + (y as f64 + 0.5 - pos[1]).powi(2) + (z as f64 + 0.5 - pos[2]).powi(2);
@@ -418,23 +416,26 @@ fn find_support_but(v: &dyn BlockView, who: &Who, pos: [f64; 3], area: &Aabb, sk
             best = Some(([x, y, z], d));
         }
     };
-    for x in x0..x1 {
-        for y in y0..y1 {
-            for z in z0..z1 {
-                let hit = collide::boxes(v.block(x, y, z), [x, y, z], who).iter().any(|b| {
-                    let bb = Aabb {
-                        min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
-                        max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
-                    };
-                    bb.intersects(area)
-                });
-                if !hit || skips.contains(&Some([x, y, z])) {
-                    continue;
+    view::in_parts(v, lo, hi, |lo, hi| {
+        for x in lo[0]..hi[0] {
+            for y in lo[1]..hi[1] {
+                for z in lo[2]..hi[2] {
+                    let hit = collide::boxes(v.block(x, y, z), [x, y, z], who).iter().any(|b| {
+                        let bb = Aabb {
+                            min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
+                            max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
+                        };
+                        bb.intersects(area)
+                    });
+                    if !hit || skips.contains(&Some([x, y, z])) {
+                        continue;
+                    }
+                    closer([x, y, z]);
                 }
-                closer([x, y, z]);
             }
         }
-    }
+        true
+    });
     v.movers(area, &mut |p, b| {
         if b.intersects(area) {
             closer(p);
@@ -2289,5 +2290,27 @@ mod tests {
         let wall2 = bx(1.0, 1.0, 0.0, 2.0, 2.0, 1.0);
         let r = collide_with([0.5, 0.0, 0.0], &mob, &[wall2]);
         assert!((r[0] - 0.2).abs() < 1e-9);
+    }
+
+    /// Giants and what goes very far in one tick are stopped by blocks like anybody else (once
+    /// they fell through the ground), and what goes on and on is not looked for.
+    #[test]
+    fn the_vast_and_the_fast_are_stopped() {
+        let mut v = view::TestView::new();
+        v.floor(-60, 40, "stone");
+        v.set(200, -58, 100, "stone");
+        let collide = |b: &Aabb, mv: [f64; 3]| {
+            collide_stepping(b, mv, 0.6, false, |area, out| {
+                out.clear();
+                view::block_boxes(&v, area, out);
+            })
+        };
+        let giant = bx(-32.0, -58.5, -32.0, 32.0, 5.5, 32.0);
+        assert_eq!(collide(&giant, [0.0, -3.0, 0.0]), [0.0, -0.5, 0.0]);
+        assert!(!view::has_collision(&v, &giant) && view::has_collision(&v, &giant.offset([0.0, -0.6, 0.0])));
+        let small = bx(0.0, -58.0, 100.0, 0.98, -57.02, 100.98);
+        assert_eq!(collide(&small, [100_000.0, 0.0, 0.0])[0], 200.0 - 0.98);
+        assert_eq!(collide(&small, [300.0, 0.0, 0.5]), [200.0 - 0.98, 0.0, 0.5]);
+        assert_eq!(collide(&small, [1.0e300, 0.0, 0.0]), [1.0e300, 0.0, 0.0]);
     }
 }
