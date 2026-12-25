@@ -398,6 +398,118 @@ pub struct NoiseStack {
     pub layers: Vec<(Perlin, f64, f32)>,
     range: Interval,
     bound: Interval,
+    /// The octaves from the first on in eights, for `get`. What is left over is asked one by one.
+    eights: Vec<Eight>,
+}
+
+/// Eight octaves of plain noise with their numbers side by side: a point is asked of all of them at
+/// once. Only the walks through the permutations are still made one by one. (AVX2's `gather` can
+/// make those side by side as well, but is no faster.)
+#[derive(Clone, Debug)]
+struct Eight {
+    freq: [f64; 8],
+    /// Where each octave's own places start.
+    from: [[f64; 8]; 3],
+    amplitude: [f32; 8],
+    /// The largest of `freq`.
+    most: f64,
+}
+
+/// From here on `wrap` moves a coordinate.
+const FAR: f64 = 16777215.0;
+
+impl Eight {
+    /// Fewer octaves are as fast one by one.
+    const FEWEST: usize = 6;
+
+    /// Of up to eight octaves; the last one stands in for those that are not there.
+    fn new(of: &[(Perlin, f64, f32)]) -> Self {
+        let mut e = Self { freq: [0.0; 8], from: [[0.0; 8]; 3], amplitude: [0.0; 8], most: 0.0 };
+        for i in 0..8 {
+            let (n, f, a) = &of[i.min(of.len() - 1)];
+            (e.freq[i], e.amplitude[i]) = (*f, *a);
+            (e.from[0][i], e.from[1][i], e.from[2][i]) = (n.ox, n.oy, n.oz);
+            e.most = e.most.max(f.abs());
+        }
+        e
+    }
+
+    /// Whether a coordinate is one that no octave has to wrap.
+    #[inline]
+    fn reaches(&self, at: f64) -> bool {
+        at.abs() * self.most < FAR
+    }
+
+    /// The octaves' values at a point, times their amplitudes. Each coordinate must be in reach.
+    #[inline(always)]
+    fn work_out(&self, of: &[(Perlin, f64, f32)], point: [f64; 3]) -> [f32; 8] {
+        let (mut cube, mut place) = ([[0i32; 8]; 3], [[0f32; 8]; 3]);
+        for a in 0..3 {
+            for i in 0..8 {
+                let v = point[a] * self.freq[i] + self.from[a][i];
+                // SAFETY: a number below `FAR` and one below 256 (`Perlin::with_offset`).
+                let whole = unsafe { v.to_int_unchecked::<i32>() };
+                let whole = whole - (v < whole as f64) as i32;
+                cube[a][i] = whole;
+                place[a][i] = (v - whole as f64) as f32;
+            }
+        }
+        // Which gradient each corner has: four bits for each, in the order of `lerp3`.
+        let mut hash = [0u32; 8];
+        for i in 0..8 {
+            let perms = &of[i.min(of.len() - 1)].0.perms;
+            let p = |x: i32| perms[(x & 0xFF) as usize] as i32;
+            let [x, y, z] = [cube[0][i], cube[1][i], cube[2][i]];
+            let (x0, x1) = (p(x) + y, p(x + 1) + y);
+            let (y00, y01, y10, y11) = (p(x0) + z, p(x0 + 1) + z, p(x1) + z, p(x1 + 1) + z);
+            let mut all = 0;
+            for at in [y11 + 1, y01 + 1, y10 + 1, y00 + 1, y11, y01, y10, y00] {
+                all = all << 4 | p(at) as u32 & 15;
+            }
+            hash[i] = all;
+        }
+        let mut d = [[0f32; 8]; 8];
+        for c in 0..8 {
+            for i in 0..8 {
+                let h = (hash[i] >> (4 * c)) as i32;
+                let x = place[0][i] - (c & 1) as f32;
+                let y = place[1][i] - (c >> 1 & 1) as f32;
+                let z = place[2][i] - (c >> 2) as f32;
+                // `GRADIENT`: two of the three, each with its sign.
+                let u = if h & 8 == 0 { x } else { y };
+                let v = if h & 12 == 0 {
+                    y
+                } else if h & 13 == 12 {
+                    x
+                } else {
+                    z
+                };
+                d[c][i] = f32::from_bits(u.to_bits() ^ (h as u32) << 31) + f32::from_bits(v.to_bits() ^ (h as u32 & 2) << 30);
+            }
+        }
+        let mut out = [0f32; 8];
+        for i in 0..8 {
+            let at = |c: usize| d[c][i];
+            out[i] = self.amplitude[i] * lerp3(smoothstep(place[0][i]), smoothstep(place[1][i]), smoothstep(place[2][i]), at(0), at(1), at(2), at(3), at(4), at(5), at(6), at(7));
+        }
+        out
+    }
+
+    #[cfg(target_arch = "x86_64")]
+    #[target_feature(enable = "avx2")]
+    fn work_out_wide(&self, of: &[(Perlin, f64, f32)], point: [f64; 3]) -> [f32; 8] {
+        self.work_out(of, point)
+    }
+
+    #[inline]
+    fn get(&self, of: &[(Perlin, f64, f32)], point: [f64; 3]) -> [f32; 8] {
+        #[cfg(target_arch = "x86_64")]
+        if is_x86_feature_detected!("avx2") {
+            // SAFETY: the processor has it.
+            return unsafe { self.work_out_wide(of, point) };
+        }
+        self.work_out(of, point)
+    }
 }
 
 impl NoiseStack {
@@ -407,7 +519,11 @@ impl NoiseStack {
             range = Interval::add(range, Interval::mul(n.range(), Interval::exact(*amp)));
         }
         let bound = Interval::symmetric(layers.iter().map(|(n, _, amp)| n.bound() * amp.abs()).sum());
-        Self { layers, range, bound }
+        let mut eights = Vec::new();
+        if layers.iter().all(|(n, _, _)| n.fudge_y.is_none()) {
+            eights.extend(layers.chunks(8).filter(|of| of.len() >= Eight::FEWEST).map(Eight::new));
+        }
+        Self { layers, range, bound, eights }
     }
 
     /// No value is outside this. Tighter than `range`, which is vanilla's and decides how
@@ -422,7 +538,18 @@ impl NoiseStack {
 
     pub fn get(&self, x: f64, y: f64, z: f64) -> f32 {
         let mut v = 0f32;
-        for (n, f, a) in &self.layers {
+        let mut octaves = &self.layers[..];
+        for e in &self.eights {
+            if !e.reaches(x) || !e.reaches(y) || !e.reaches(z) {
+                break;
+            }
+            let (of, rest) = octaves.split_at(octaves.len().min(8));
+            for v_of in &e.get(of, [x, y, z])[..of.len()] {
+                v += v_of;
+            }
+            octaves = rest;
+        }
+        for (n, f, a) in octaves {
             v += *a * n.get(x * f, y * f, z * f);
         }
         v
@@ -830,6 +957,30 @@ pub fn instantiate(params: &NormalNoise, random: &Positional, id: &str) -> Noise
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Octaves asked side by side give what they give one by one, near and far, however many.
+    #[test]
+    fn eight_octaves_are_the_same_noise() {
+        let mut r = Random::xoroshiro(11);
+        for many in 1..=19 {
+            let of = NoiseStack::new((0..many).map(|i| (Perlin::new(&mut r), 0.004 * f64::from(1 << (i / 2)), 1.3 / (i + 1) as f32)).collect());
+            assert_eq!(of.eights.len(), (many + 2) / 8);
+            for i in 0..3000 {
+                let far = [1.0, 1.0, 1.0, 400.0, 1e7][i % 5];
+                let mut any = |most: f64| (r.next_double() - 0.5) * most * far;
+                let (x, y, z) = (any(9000.0), any(800.0).round(), any(9000.0));
+                let mut one_by_one = 0f32;
+                for (n, f, a) in &of.layers {
+                    one_by_one += *a * n.get(x * f, y * f, z * f);
+                }
+                assert_eq!(of.get(x, y, z).to_bits(), one_by_one.to_bits(), "{many} octaves at {x} {y} {z}");
+            }
+        }
+        // What is no number is none in either way.
+        let of = NoiseStack::new((0..8).map(|_| (Perlin::new(&mut r), 1.0, 1.0)).collect());
+        assert!(of.get(f64::NAN, 0.0, 0.0).is_nan());
+        assert!(of.get(0.0, f64::INFINITY, 0.0).is_nan());
+    }
 
     /// Down columns and up again, near and far: `ColumnNoise` gives what `get` does, bit for bit.
     #[test]
