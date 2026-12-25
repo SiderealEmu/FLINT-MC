@@ -202,7 +202,10 @@ fn villagers_work_as_plugins_let_them() {
             told(s, &mut rx).iter().any(|l| l == line)
         })
     };
-    assert!(wait(&mut s, "a villager becomes librarian, and was nothing, but that is forbidden"));
+    let first = wait(&mut s, "a villager becomes librarian, and was nothing, but that is forbidden");
+    let m = &s.mobs.list[&v];
+    let doing = m.ai.brain.as_ref().map(|b| b.running());
+    assert!(first, "at {:?}, on the ground {}, tickets {:?}, {:?}, does {doing:?}", m.pos, m.on_ground, s.mobs.poi.get(lectern).map(|r| r.free_tickets()), m.ai.mind.describe());
     assert_eq!(job(&s), villager::NONE);
     assert!(!s.mobs.list[&v].ai.mind.has(Mem::JobSite), "somebody else may have the lectern");
     assert_eq!(s.mobs.poi.get(lectern).map(|r| r.free_tickets()), Some(1));

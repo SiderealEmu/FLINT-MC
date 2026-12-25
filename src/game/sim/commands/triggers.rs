@@ -990,7 +990,7 @@ impl Sim {
                 Some(F::Damage(p)) => {
                     p.dealt.matches(dealt as f64)
                         && p.taken.matches(taken as f64)
-                        && p.source.as_ref().is_none_or(|sp| dmg.attacker.is_some_and(|a| s.entity_matches(sp, Some(e.pos), a, 0)))
+                        && p.source.as_ref().is_none_or(|sp| predicate::cause(dmg).is_some_and(|a| s.entity_matches(sp, Some(e.pos), a, 0)))
                         && p.blocked.is_none_or(|b| b == blocked)
                         && p.ty.as_ref().is_none_or(|ty| s.damage_source_matches(ty, e.pos, dmg, 0))
                 }
@@ -1307,6 +1307,26 @@ mod tests {
             s.change_dimension(p, to, at(x), false);
         }
         assert!(done(&s, p, "minecraft:nether/fast_travel"));
+    }
+
+    /// An arrow that nobody shot is what hit and who is behind it, and conditions can look at it.
+    #[test]
+    fn an_arrow_nobody_shot_is_its_own_cause() {
+        use crate::game::sim::brain_tests::{nbt, run};
+        let mut s = sim("adv-own-cause");
+        let arrow = serde_json::json!({"entity_type": "arrow"});
+        let kinds = [("own", serde_json::json!({"direct_entity": arrow, "source_entity": arrow, "is_direct": true})), ("another", serde_json::json!({"is_direct": false}))];
+        for (name, ty) in kinds {
+            let file = serde_json::json!({"criteria": {"a": {"trigger": "entity_hurt_player", "conditions": {"damage": {"type": ty}}}}});
+            s.cmd.fns.add_advancement(&format!("test:{name}"), file);
+        }
+        let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        crate::game::sim::interact_tests::survival(&mut s, p);
+        s.adv_join(p);
+        s.summon_nbt("arrow", [0.5, -59.0, -1.5], &nbt("{Motion:[0d,0d,1.5d]}")).unwrap();
+        run(&mut s, 5);
+        assert!(s.players[&p].health < 20.0);
+        assert_eq!(["test:own", "test:another"].map(|n| done(&s, p, n)), [true, false]);
     }
 
     /// Which of the triggers for clicks on blocks hear what (`ServerPlayerGameMode.useItemOn`

@@ -6,9 +6,10 @@
 
 `triggers.py` makes one thing after another happen and looks at which criteria were met. Here any other tool
 plays (use_fuzz.py, fight_fuzz.py, work_fuzz.py...): `pack` puts an advancement for every criterion of
-`triggers.py` (or a SHARE of them, as 0.2) into both worlds, whose reward writes its name into a storage and
-takes the advancement away again; DEEDS="trigger trigger" takes those alone. `compare` then counts who said what how often. What the other tool plays again, because
-it differed, counts twice, and so does what rolls dice. WHERE="trigger trigger" shows where in turn the logs differ.
+`triggers.py` (or a SHARE of them, as 0.2) into both worlds, whose reward writes its name and the player into a
+storage and takes the advancement away again; DEEDS="trigger trigger" takes those alone. `compare` then counts how
+often each said it. What the other tool plays again, because it differed, counts twice, and so does what rolls dice.
+WHERE="trigger trigger" shows where in turn the logs of each player differ.
 """
 import collections
 import difflib
@@ -36,6 +37,10 @@ def pack(worlds, share, seed):
         for d in ("advancement", "function"):
             for t in list(FIELDS) + PLAIN:
                 os.makedirs(os.path.join(world, "datapacks", "deeds", "data", "d", d, t), exist_ok=True)
+        for d, name, text in (("function", "load.mcfunction", "scoreboard objectives add deeds dummy\n"), ("tags/function", "load.json", '{"values": ["d:load"]}')):
+            root = os.path.join(world, "datapacks", "deeds", "data", "d" if d == "function" else "minecraft", d)
+            os.makedirs(root, exist_ok=True)
+            open(os.path.join(root, name), "w").write(text)
     for t in os.environ.get("DEEDS", "").split() or sorted({*FIELDS, *PLAIN} - SILENT):
         for n, (name, c) in enumerate(criteria(t)):
             # (Light is worked out at another moment.)
@@ -43,7 +48,10 @@ def pack(worlds, share, seed):
                 continue
             made += 1
             adv = json.dumps({"criteria": {"c": {"trigger": t, "conditions": c}}, "rewards": {"function": f"d:{t}/{n}"}})
-            said = f'data modify storage deeds:d said append value "{t}: {name}"\n' + (f"advancement revoke @s only d:{t}/{n}\n" if t not in ONCE else "")
+            # (Who it was: the first part of the UUID, which is the same on both servers.)
+            said = (f'data modify storage deeds:d said append value {{t:"{t}: {name}"}}\n'
+                    "execute unless score @s deeds = @s deeds store result score @s deeds run data get entity @s UUID[0]\n"
+                    "execute store result storage deeds:d said[-1].p int 1 run scoreboard players get @s deeds\n") + (f"advancement revoke @s only d:{t}/{n}\n" if t not in ONCE else "")
             for world in worlds:
                 root = os.path.join(world, "datapacks", "deeds", "data", "d")
                 open(os.path.join(root, "advancement", t, f"{n}.json"), "w").write(adv)
@@ -52,21 +60,27 @@ def pack(worlds, share, seed):
 
 
 def heard(world):
+    """(player, trigger, what was met), one after another."""
     d = gzip.decompress(open(os.path.join(world, "data", "deeds", "command_storage.dat"), "rb").read())
-    head = b"\x09\x00\x04said\x08"
+    head = b"\x09\x00\x04said\x0a"
     if head not in d: return []
-    i, out = d.index(head) + len(head), []
-    n = int.from_bytes(d[i:i + 4])
-    i += 4
-    for _ in range(n):
-        k = int.from_bytes(d[i:i + 2])
-        out.append(tuple(d[i + 2:i + 2 + k].decode().split(": ", 1)))
-        i += 2 + k
+    i, out = d.index(head) + len(head) + 4, []
+    for _ in range(int.from_bytes(d[i - 4:i])):
+        who = text = None
+        while d[i]:
+            kind, i = d[i], i + 4  # (Its name has one letter.)
+            if kind == 3:
+                who, i = int.from_bytes(d[i:i + 4]), i + 4
+            else:
+                n = int.from_bytes(d[i:i + 2])
+                text, i = d[i + 2:i + 2 + n].decode(), i + 2 + n
+        i += 1
+        out.append((who or 0, *text.split(": ", 1)))
     return out
 
 
 def compare(worlds):
-    v, f = (collections.Counter(heard(w)) for w in worlds)
+    v, f = (collections.Counter(h[1:] for h in heard(w)) for w in worlds)
     print(sum(v.values()), "deeds on vanilla,", sum(f.values()), "on Flint")
     by = collections.defaultdict(list)
     for k in v.keys() | f.keys():
@@ -82,20 +96,22 @@ def compare(worlds):
 
 
 def where(worlds, trigger):
-    """One deed after another of one trigger: what stands in one log only, by what was met."""
+    """One deed after another of one trigger, player by player: what stands in one log only, by what was met."""
     said = []
     for w in worlds:
-        deeds, last = [], None
-        for t, name in heard(w):
+        of, last = collections.defaultdict(list), None
+        for who, t, name in heard(w):
             if t == trigger:
-                if last != t or name in deeds[-1]: deeds.append([])
-                deeds[-1].append(name)
-            last = t
-        said.append([tuple(sorted(d)) for d in deeds])
-    for op, a, b, c, d in difflib.SequenceMatcher(None, *said, autojunk=False).get_opcodes():
-        if op != "equal":
-            v, f = ({x for deed in l for x in deed} for l in (said[0][a:b], said[1][c:d]))
-            print(f"  deeds {a}-{b} on vanilla, {c}-{d} on Flint: only vanilla {sorted(v - f)} only Flint {sorted(f - v)}")
+                if last != (who, t) or name in of[who][-1]: of[who].append([])
+                of[who][-1].append(name)
+            last = (who, t)
+        said.append({who: [tuple(sorted(d)) for d in deeds] for who, deeds in of.items()})
+    for who in sorted(said[0].keys() | said[1].keys()):
+        both = [s.get(who, []) for s in said]
+        for op, a, b, c, d in difflib.SequenceMatcher(None, *both, autojunk=False).get_opcodes():
+            if op != "equal":
+                v, f = ({x for deed in l for x in deed} for l in (both[0][a:b], both[1][c:d]))
+                print(f"  {trigger} of {who:08x}: {a}-{b} of {len(both[0])} on vanilla, {c}-{d} of {len(both[1])} on Flint: only vanilla {sorted(v - f)} only Flint {sorted(f - v)}")
 
 
 if __name__ == "__main__":
