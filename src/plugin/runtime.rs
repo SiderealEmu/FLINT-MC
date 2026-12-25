@@ -35,7 +35,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.110.0";
+pub const API_VERSION: &str = "0.111.0";
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -4420,6 +4420,17 @@ impl server::Host for State {
     fn hide_picture(&mut self, player: i32, id: String) {
         let plugin = self.id.clone();
         self.host().hide_picture(&plugin, player, &id)
+    }
+
+    fn show_full_picture(&mut self, player: i32, picture: FullPicture) -> Result<(), String> {
+        super::pictures::check_full(&picture)?;
+        let plugin = self.id.clone();
+        self.host().show_full_picture(&plugin, player, picture)
+    }
+
+    fn hide_full_picture(&mut self, player: i32) {
+        let plugin = self.id.clone();
+        self.host().hide_full_picture(&plugin, player)
     }
 
     fn can_show_pictures(&mut self, player: i32) -> bool {

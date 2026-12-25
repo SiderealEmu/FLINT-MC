@@ -122,6 +122,14 @@ pub(crate) fn state_string(state: u16) -> String {
     s
 }
 
+/// Takes the picture that fills a player's screen away.
+fn no_full_picture(edition: Edition) -> CmdEvent {
+    match edition {
+        Edition::Bedrock => CmdEvent::FullPicture(None),
+        Edition::Java => CmdEvent::BossBar { uuid: pictures::FULL_BAR, op: BossOp::Remove },
+    }
+}
+
 fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
     (a.width, a.height, a.corner as u8, a.x, a.y) == (b.width, b.height, b.corner as u8, b.x, b.y) && a.pixels == b.pixels
 }
@@ -1053,6 +1061,11 @@ impl Sim {
                 }
             }
         }
+        for id in sc.full_pictures.keys() {
+            if let Some(p) = self.players.get(id) {
+                p.send(Event::Cmd(Arc::new(no_full_picture(p.snap.edition))));
+            }
+        }
         for id in sc.pictures.keys() {
             if let Some(p) = self.players.get(id) {
                 p.send(Event::Cmd(Arc::new(match p.snap.edition {
@@ -1100,6 +1113,7 @@ impl Sim {
         let sc = &mut self.plugins.screens;
         sc.scenes.remove(&id);
         sc.fades.remove(&id);
+        sc.full_pictures.remove(&id);
         if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
@@ -4000,6 +4014,39 @@ impl pl::Host for Sim {
         }
         if shown.is_empty() {
             self.plugins.screens.pictures.remove(&id);
+        }
+    }
+
+    fn show_full_picture(&mut self, plugin: &str, id: i32, picture: pl::FullPicture) -> Result<(), String> {
+        if !self.can_show_pictures(id) {
+            return Err("this player cannot see pictures (those who took the server's resource pack can)".into());
+        }
+        let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
+        let full = &mut self.plugins.screens.full_pictures;
+        if full.get(&id).is_some_and(|by| by != plugin) {
+            return Err("another plugin's picture fills this player's screen".into());
+        }
+        let event = if p.snap.edition == Edition::Bedrock {
+            pictures::check_full_on_bedrock(&picture)?;
+            CmdEvent::FullPicture(Some(Box::new(picture)))
+        } else {
+            let name = pictures::full_text(&picture);
+            let first = !full.contains_key(&id);
+            let op = if first { BossOp::Add { name, progress: 0.0, color: pictures::BLANK_BAR, style: 0, flags: 0 } } else { BossOp::Name(name) };
+            CmdEvent::BossBar { uuid: pictures::FULL_BAR, op }
+        };
+        full.insert(id, plugin.to_string());
+        p.send(Event::Cmd(Arc::new(event)));
+        Ok(())
+    }
+
+    fn hide_full_picture(&mut self, plugin: &str, id: i32) {
+        let full = &mut self.plugins.screens.full_pictures;
+        if full.get(&id).is_some_and(|by| by == plugin) {
+            full.remove(&id);
+            if let Some(p) = self.players.get(&id) {
+                p.send(Event::Cmd(Arc::new(no_full_picture(p.snap.edition))));
+            }
         }
     }
 

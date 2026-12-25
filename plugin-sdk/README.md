@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.110.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.111.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -818,7 +818,7 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **The screen:** `show_form` and `close_form`, `show_menu`, `set_menu_item` and
   `close_menu`, `open_trades` and `set_trades`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
   `set_tab_list`, `show_toast`, `show_book`: see "Menus and the screen" below.
-  `show_picture`, `new_map`, `draw_map`: see "Pictures and maps" below. `set_mark` and
+  `show_picture`, `show_full_picture`, `new_map`, `draw_map`: see "Pictures and maps" below. `set_mark` and
   `remove_mark`: see "Marks on the locator bar" below. `move_camera`, `release_camera` and
   `fade_screen`: see "Scenes: the camera and the dark" below. `icon`
   gives the text that shows a picture of the plugin's own: see "Icons in text".
@@ -4949,6 +4949,27 @@ server::give_item(p.id, &item)?;
 - Checked with the code of the Java client that lays out text and boss bars, and with
   scripted clients, and seen in the Java game. On Bedrock what a scripted client is sent has
   been drawn again from the pack's files; it has not been seen in a real game yet.
+
+A picture can also fill the screen: a map to look over, a board to play on.
+
+```rust
+let (width, height, scale) = if p.edition == Edition::Java { (480, 240, 1) } else { (160, 90, 2) };
+server::show_full_picture(p.id, &FullPicture { width, height, scale, pixels })?;   // again: changes it
+p.hold_still(true);                                    // so that their keys are free for it
+// ... server::held_keys(p.id), on_hold_slot (the mouse wheel), and where they look
+server::hide_full_picture(p.id);
+p.hold_still(false);
+```
+
+- Its pixels are solid (`0xRRGGBB`), at most 128 colours, each `scale` pixels of the interface wide.
+  Chat, titles, forms and menus stay above it, all else is covered.
+- Java: up to 480x240 pixels of the interface, from the top of the screen. Windows are 427 to 480
+  of them wide, most of them, so what matters should stay 30 away from the sides. A full
+  picture in much detail is 100 KB and more before packing: show a coarser one (`scale` 2) while
+  it moves.
+- Bedrock: a `scale` of 2 and up to 240x135 pixels, in the middle; phones have room for some 160x90.
+  It changes six times a second at most.
+- Checked as the small pictures are.
 
 ### Marks on the locator bar
 
