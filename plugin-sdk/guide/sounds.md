@@ -172,11 +172,14 @@ use it. (Java's own game marks the name in red while you type, as it only knows 
 - They go through blocks, and nobody can touch them.
 - A player is shown 64 of them at most from one call, and fewer where the game is set to fewer
   particles or the line is slow.
+- Players within 32 blocks see them. `/particle party:paper 10 90 10 1 1 1 0.05 20 force`, which a plugin
+  gives with `server::run_quietly`, shows them as far as 512 blocks away: smoke over a mountain.
 
 Bedrock's game draws them by itself. Java's knows no new particles, so Flint shows each one as a small
-picture of its own that flies, which costs a Java player's line some 200 bytes: a fountain that never
-stops is better made of a few than of hundreds a second. At most 512 are there for a Java player at the
-same time. One who refused the server's pack sees dust in the particle's colour instead.
+picture of its own that flies, which costs a Java player's line 200 to 500 bytes (the most where it
+grows, fades and changes its picture) before they are packed: a fountain that never stops is better
+made of a few than of hundreds a second. At most 512 are there for a Java player at the same time, and
+fewer on a slow line. One who refused the server's pack sees dust in the particle's colour instead.
 
 ## Blocks that smoke, spark and hum
 

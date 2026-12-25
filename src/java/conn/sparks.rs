@@ -24,8 +24,8 @@ use uuid::Uuid;
 const FIRST: i32 = -(1 << 29);
 const NUMBERS: i32 = 1 << 28;
 
-/// How many a client has at the same time.
-const MOST_AT_ONCE: usize = 512;
+/// How many a client has at the same time, or fewer where the connection or the device is slow.
+const MOST_AT_ONCE: i32 = 512;
 
 const TICK: Duration = Duration::from_millis(50);
 /// The client takes what it is told within one of its ticks for one and the same, so whatever is to
@@ -292,7 +292,7 @@ impl Play {
     }
 
     fn spark(&mut self, kind: &Arc<Kind>, burst: &Burst) {
-        if self.sparks.all.len() >= MOST_AT_ONCE {
+        if self.sparks.all.len() >= self.tune.tuner.particle_count(MOST_AT_ONCE) as usize {
             return;
         }
         let speed = burst.speed as f64;
