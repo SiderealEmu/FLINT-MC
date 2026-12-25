@@ -368,7 +368,8 @@ impl Sim {
         let high = low + self.dim().logical_height() - 1;
         for _ in 0..16 {
             let x = from.x + (fastrand::f64() - 0.5) * diameter;
-            let mut y = (from.y + (fastrand::f64() - 0.5) * diameter).clamp(low as f64, high as f64);
+            // (A dimension type may have the logical height 0, so `clamp` won't do.)
+            let mut y = (from.y + (fastrand::f64() - 0.5) * diameter).min(high as f64).max(low as f64);
             let z = from.z + (fastrand::f64() - 0.5) * diameter;
             let (x, z) = self.world.border().clamp(x, z);
             let (bx, bz) = (x.floor() as i32, z.floor() as i32);

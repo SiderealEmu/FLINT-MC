@@ -387,6 +387,14 @@ impl Behavior for Display {
     }
 }
 
+/// `setTransformationInterpolationDelay` tells its number whether it is another one or not, and
+/// the game of whoever sees the display then lets it glide from the beginning.
+pub fn begin_again(m: &mut Mob) {
+    let start = meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS;
+    let now = m.data.get(start).clone();
+    m.data.force(start, now);
+}
+
 /// `/data merge` on one of these keeps the entity its viewers have: only what changed is
 /// sent, so that a display glides from its old transformation to the new one (that is how
 /// displays are animated). `new` was read from the merged data; it takes over what the

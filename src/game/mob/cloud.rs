@@ -308,6 +308,7 @@ mod tests {
         let (Value::ParticleWith(p), _) = load(r#"{custom_particle:{type:"block",block_state:"stone"}}"#) else { panic!() };
         assert!(!crate::game::particle::shows_nothing(&p));
         let saved = |typed: &str| load(&format!(r#"{{custom_particle:{{type:"block",block_state:{typed}}}}}"#)).1.unwrap();
+        assert_eq!(load(r#"{custom_particle:{type:"dragon_breath"}}"#).1.unwrap(), r#"{power:1.0f,type:"minecraft:dragon_breath"}"#);
         assert_eq!(saved(r#"{id:"air"}"#), r#"{block_state:"minecraft:air",type:"minecraft:block"}"#);
         assert_eq!(saved(r#"{id:"oak_log",properties:{axis:"y"}}"#), r#"{block_state:"minecraft:oak_log",type:"minecraft:block"}"#);
         assert_eq!(saved(r#"{id:"oak_log",properties:{axis:"x"}}"#), r#"{block_state:{id:"minecraft:oak_log",properties:{axis:"x"}},type:"minecraft:block"}"#);

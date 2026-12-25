@@ -24,6 +24,8 @@
 //! - `/circle [<times>]`: runs itself, so many times each time.
 //! - `/litter <times>`: whenever something dies, so many others are born and die.
 //! - `/pingpong`: goes to the Nether, and back from wherever it gets.
+//! - `/listen <kinds>`: hears of blocks that turn into these, `/heard` says of which. `/deaf`: it never wants
+//!   to hear of any again, and `/listen` changes its mind.
 //!
 //! Asked `back` by another plugin, it asks that one something in turn; asked `slow <ms>`, it takes
 //! that long for its answer, `spin` never ends, and `crash` panics.
@@ -40,6 +42,8 @@ struct Misbehave {
     /// How many are born when something dies.
     litter: usize,
     pingpong: bool,
+    listens: bool,
+    heard: Vec<String>,
 }
 
 impl Misbehave {
@@ -56,11 +60,11 @@ impl Plugin for Misbehave {
     fn enable() -> Result<Self, String> {
         for name in [
             "spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit", "ruin", "tune", "pardon", "circle", "litter",
-            "pingpong", "unban", "as", "sums", "queue",
+            "pingpong", "unban", "as", "sums", "queue", "listen", "heard", "deaf",
         ] {
             Command::new(name).register()?;
         }
-        Ok(Misbehave { litter: 0, pingpong: false })
+        Ok(Misbehave { litter: 0, pingpong: false, listens: false, heard: Vec::new() })
     }
 
     fn on_command(&mut self, sender: CommandSender, command: String, args: Vec<String>) -> Outcome {
@@ -162,8 +166,26 @@ impl Plugin for Misbehave {
                     p.teleport(Location { dimension: Dimension::Nether, ..p.location });
                 }
             }
+            "listen" => {
+                // (`/listen later <kinds>`: it is enough to know afterwards.)
+                let later = args.first().is_some_and(|a| a == "later");
+                let rule = ChangeRule::after(args.into_iter().skip(later as usize));
+                let done = server::hear_changes(&[if later { rule.afterwards() } else { rule }]);
+                self.listens |= done.is_ok();
+                server::reply(&format!("{done:?}"));
+            }
+            "heard" => server::reply(&std::mem::take(&mut self.heard).join(", ")),
+            "deaf" => self.listens = false,
             _ => return Outcome::Cancel,
         }
+        Outcome::Allow
+    }
+
+    fn on_block_change(&mut self, _pos: BlockPos, _old: String, new: String, _cause: BlockCause) -> Outcome {
+        if !self.listens {
+            return Outcome::Unhandled;
+        }
+        self.heard.push(new);
         Outcome::Allow
     }
 

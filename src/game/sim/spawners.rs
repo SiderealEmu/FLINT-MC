@@ -217,7 +217,8 @@ impl Sim {
     fn spawner_delay(&mut self, at: SpawnerAt, p: P) {
         let Some(s) = self.spawner_mut(at, p) else { return };
         let (min, max, total) = (s.min_delay, s.max_delay, spawner::total_weight(&s.potentials));
-        let wait = if max <= min { min } else { min + fastrand::i32(0..max - min) };
+        // (Numbers so far apart that vanilla's server ends of them just wait the least.)
+        let wait = if max <= min || max.checked_sub(min).is_none() { min } else { min + fastrand::i32(0..max - min) };
         let roll = if total > 0 { fastrand::i32(0..total) } else { 0 };
         let Some(s) = self.spawner_mut(at, p) else { return };
         s.delay = wait;

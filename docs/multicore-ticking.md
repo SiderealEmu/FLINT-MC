@@ -652,9 +652,10 @@ to the next in vanilla's order:
 - A level that has to do with another one after all takes the whole server for itself
   (`Sim::reach`; `Sim::enter` does it by itself). The levels before are through by then. If it is
   about a later one, those go first. An example is a wolf that dies while its owner is in another
-  dimension, or something that a plugin wants to hear of. After such a tick the levels go one after
-  another for a second, and for longer each time it happens again: at most half a minute. So a
-  server with a plugin that listens to every block loses nothing.
+  dimension, or something that a plugin wants to hear of. The time they wait for each other is
+  counted (`Spells`). When it comes to more than a fifth of what the cores could have done lately, the
+  levels go one after another for four seconds, and for longer each time it happens again: at most
+  half a minute. So a server with a plugin that listens to every block loses nothing.
 - What is read all the time but changes only by commands (teams, a few settings, whether a player
   in another level lives) is known to each level from before the tick (`Seen`, `Away`).
 - Ids of entities are given out in turns, and each level has dice of its own.
@@ -705,9 +706,17 @@ ledger and the tickets of stage 3, for entities, machines, random ticks and the 
 - **Plugins** find all of a level when they look at what is in it: the areas come together at that
   moment, and stay so until the blocks that are ticking, or the blast, are through
   (`Sim::plugins_may_look`). A plugin that only reads blocks, talks to players or looks at its own notes
-  needs none of that. When plugins look at a level again and again it stays whole for a while.
-- A plugin is one thing for the whole server. So a call into one waits for the areas before, and a
-  plugin that hears of every block that changes (land claims) keeps most of the gain away.
+  needs none of that, and most questions about one player, one entity or one place are answered by
+  the area it is in (`about_to_touch`, `about_to_look_around` and the like, set by `State` in
+  plugin/runtime.rs). When plugins look at whole levels in too many ticks they stay whole for a while.
+- A plugin is one thing for the whole server. So a call into one waits for the areas before. Therefore:
+  - what comes by itself in a tick (mobs that spawn, dropped items and orbs, chunks) is kept in lists of the
+    area and plugins hear of it when all levels are through (`Sim::ask_of_new`). Until then nobody is shown a
+    new mob or item, and nobody can take it.
+  - a plugin says which changes of blocks it wants to be asked about, and which it only wants to know of
+    afterwards (`hear-changes`, plugin/changes.rs). The rules are known to every area, so a change that
+    concerns no plugin costs a look at two bit sets. A plugin that does not say so is asked about every
+    block, and keeps the gain away.
 - Tests build random places with mobs, lava, TNT, sculk, portals and redstone far apart in one level, and
   compare all blocks, entities, dice and all that every player is told: with one thread and with many,
   put together in every tick and never. Another does so with example plugins (some 300 worlds while it
@@ -728,6 +737,10 @@ the players, milliseconds a tick:
 | Five players together | 5.4 | 4.3 |
 | Five together, one core | 11.7 | 12.0 |
 | One player | 2.9 | 3.0 |
+
+With 25 published plugins and 30 players far apart (measured on another day, 17 ms without plugins): 33 ms
+before plugins heard of new mobs at the end of the tick and four of them had rules for block changes, 21.5 with
+both, 33 with the first alone.
 | Nobody | 0.2 | 0.2 |
 
 The numbers of small servers differ by less than they vary from run to run; in pairs run at the same

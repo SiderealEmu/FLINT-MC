@@ -153,13 +153,15 @@ pub struct Reader {
     pub pos: usize,
     /// Where tab completion asks: what may follow in the entity selector being read.
     pub hint: Option<super::suggest::Hint>,
+    /// How many parts of the command (`execute as … at … run …`) lie before this place.
+    pub parts: u16,
 }
 
 impl Reader {
     pub fn new(s: &str) -> Self {
         // (Plain ASCII, as nearly all is, goes straight to where it stays.)
         let s = if s.is_ascii() { s.bytes().map(char::from).collect() } else { s.chars().collect() };
-        Reader { s, pos: 0, hint: None }
+        Reader { s, pos: 0, hint: None, parts: 0 }
     }
     /// What may follow here, if someone asks.
     pub fn hint(&mut self, hint: impl FnOnce() -> super::suggest::Hint) {

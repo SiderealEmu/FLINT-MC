@@ -191,6 +191,9 @@ pub(super) struct Looks {
     pub in_level: bool,
     /// This one is counted already (`Sides::looks`).
     counted: bool,
+    /// Between two ticks: what a plugin does right now has to do with the active area of this level
+    /// and nothing else, so `enter` leaves the areas alone.
+    stay: Option<Dim>,
 }
 
 /// Mobs of other areas, as natural spawning counts them (`mobs/spawner.rs`).
@@ -691,7 +694,7 @@ impl Sim {
     /// Whether something is on for plugins that goes through whole levels in every tick.
     fn plugins_look_all_the_time(&self) -> bool {
         let p = &self.plugins;
-        let still = p.disguises.is_empty() && p.screens.marks.is_empty() && p.screens.scenes.is_empty() && p.spinning.is_empty() && p.playing.is_empty() && p.cracks.is_empty() && p.contents.is_empty();
+        let still = p.disguises.is_empty() && p.screens.marks.is_empty() && p.screens.scenes.is_empty() && p.playing.is_empty() && p.cracks.is_empty() && p.contents.is_empty();
         p.running() && (!still || self.world.follow.any())
     }
 
@@ -716,6 +719,77 @@ impl Sim {
         }
         self.all_whole();
         self.sides.looked_at(self.tick);
+    }
+
+    /// Say that what comes has to do with nothing but the active area of this level.
+    pub(super) fn stay_in(&mut self, d: Option<Dim>) {
+        self.looks.stay = d;
+    }
+
+    pub(super) fn stays_in(&self, d: Dim) -> bool {
+        self.looks.stay == Some(d)
+    }
+
+    /// Go to the area an entity is in, to do something with it that nothing else feels. False: it is
+    /// not there, or in a tick it may be with others.
+    pub(super) fn goes_to(&mut self, id: i32) -> bool {
+        let has = |mobs: &moblist::MobList, light: &moblist::LightList| light.contains_key(&id) || mobs.get(&id).is_some_and(|m| !m.removed);
+        if self.apart.is_some() {
+            return self.players.get_near(&id).is_some() || has(&self.mobs.list, &self.entities);
+        }
+        if self.players.get_near(&id).is_some() {
+            self.enter_player(id);
+            return true;
+        }
+        if has(&self.mobs.list, &self.entities) {
+            return true;
+        }
+        for d in self.open_levels() {
+            if d != self.dim() && self.levels[d.index()].as_ref().is_some_and(|l| has(&l.mobs.list, &l.entities)) {
+                self.enter_lightly(d);
+            } else if let Some(a) = self.areas.get(d.index()).and_then(|a| a.as_ref()).filter(|a| a.here.is_some())
+                && let Some(area) = a.parts.iter().position(|l| l.as_ref().is_some_and(|l| has(&l.mobs.list, &l.entities)))
+            {
+                self.enter_area(d, area);
+            } else {
+                continue;
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Go to the area that has all the land between two places (x and z) and around them, if there is
+    /// one. (In a tick: whether it is this one.)
+    pub(super) fn goes_between(&mut self, d: Dim, from: [f64; 2], to: [f64; 2]) -> bool {
+        // (So far something may stick out from where it is.)
+        const AROUND: f64 = 16.0;
+        let chunk = |v: f64| (v / 16.0).floor() as i32;
+        let (low, high) = (from.map(|v| chunk(v - AROUND)), to.map(|v| chunk(v + AROUND)));
+        let land = Tiles { x: (low[0].div_euclid(TILE), high[0].div_euclid(TILE)), z: (low[1].div_euclid(TILE), high[1].div_euclid(TILE)) };
+        if self.apart.is_some() {
+            return d == self.dim() && land.each().all(|t| self.world.is_ours(ChunkPos { x: t.x * TILE, z: t.z * TILE }));
+        }
+        let Some(a) = self.areas.get(d.index()).and_then(|a| a.as_ref()).filter(|a| a.here.is_some()) else { return true };
+        let area = a.area_of((low[0], low[1]));
+        if !land.each().all(|t| a.area_of((t.x * TILE, t.z * TILE)) == area) {
+            return false;
+        }
+        self.enter_area(d, area);
+        true
+    }
+
+    /// All moving structures there are, wherever.
+    pub(super) fn all_structures(&self) -> Vec<i32> {
+        let mut ids = Vec::new();
+        for d in self.open_levels() {
+            let first = if d == self.dim() { Some(&self.mobs) } else { self.levels[d.index()].as_ref().map(|l| &l.mobs) };
+            for mobs in first.into_iter().chain(self.other_parts(d).map(|l| &l.mobs)) {
+                ids.extend(mobs.moving.keys().copied().filter(|id| mobs.list.get(id).is_some_and(|m| !m.removed)));
+            }
+        }
+        ids.sort_unstable();
+        ids
     }
 
     /// All levels are whole again (between two ticks).

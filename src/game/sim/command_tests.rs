@@ -127,6 +127,23 @@ fn comparators_hear_of_commands_but_not_beside_a_pot() {
     }
 }
 
+/// Orbs may be worth less than nothing and be more than 65,535 in one, and how a scale is shown is
+/// rounded as Java does.
+#[test]
+fn orbs_worth_less_than_nothing() {
+    let mut s = sim("orbs-below-nothing");
+    let cmd = |s: &mut Sim, c: &str| s.console_command(c, false).concat();
+    cmd(&mut s, "summon experience_orb 3 -40 3 {Value:-5s,Count:70000,Tags:[o]}");
+    for (path, says) in [
+        ("Value", "Experience Orb has the following entity data: -5s"),
+        ("Count", "Experience Orb has the following entity data: 70000"),
+        ("Value 0.125", "Value on Experience Orb after scale factor of 0.13 is -1"),
+        ("Value 1.005", "Value on Experience Orb after scale factor of 1.01 is -6"),
+    ] {
+        assert_eq!(cmd(&mut s, &format!("data get entity @n[tag=o] {path}")), says);
+    }
+}
+
 #[test]
 fn item_commands_leave_the_chest_as_it_is_saved() {
     let mut s = sim("command-chest");
@@ -137,6 +154,15 @@ fn item_commands_leave_the_chest_as_it_is_saved() {
     assert_eq!(cmd(&mut s, "execute if blocks 3 -60 3 3 -60 3 3 -60 3 all"), "Test passed. Count: 1");
     cmd(&mut s, "setblock 4 -60 3 chest");
     assert_eq!(cmd(&mut s, "execute if blocks 3 -60 3 3 -60 3 4 -60 3 all"), "Test failed", "one is empty");
+    // Nothing but air is like anything, as far as `masked` goes; other air is no air here, and
+    // over the top of the world there is another kind.
+    assert_eq!(cmd(&mut s, "execute if blocks 3 -50 3 4 -49 4 3 -60 3 masked"), "Test passed. Count: 0");
+    assert_eq!(cmd(&mut s, "execute unless blocks 3 -50 3 4 -49 4 3 -60 3 masked"), "Test failed. Count: 0");
+    assert_eq!(cmd(&mut s, "execute if blocks 3 318 3 3 319 3 3 319 3 masked"), "Test passed. Count: 0");
+    assert_eq!(cmd(&mut s, "execute if blocks 3 318 3 3 319 3 3 319 3 all"), "Test failed");
+    cmd(&mut s, "setblock 3 -50 3 cave_air");
+    assert_eq!(cmd(&mut s, "execute if blocks 3 -50 3 3 -50 3 3 -48 3 masked"), "Test failed");
+    assert_eq!(cmd(&mut s, "execute if blocks 3 -50 3 3 -50 3 3 -50 3 masked"), "Test passed. Count: 1");
     cmd(&mut s, "data modify block 3 -60 3 Items[0].count set value 9");
     assert_eq!(cmd(&mut s, "execute if items block 3 -60 3 container.4 diamond"), "Test passed. Count: 9");
     cmd(&mut s, "setblock 3 -60 3 air");

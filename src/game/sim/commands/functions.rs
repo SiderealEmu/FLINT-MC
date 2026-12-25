@@ -919,6 +919,7 @@ impl Sim {
             s.world.forget_all_walks();
             s.forget_scene();
         });
+        self.plugins.tags_changed();
         self.broadcast_all(crate::game::Event::Tags(crate::data::java_tags_or_vanilla()));
         let after = crate::game::recipe::recipes();
         let renumber = !std::ptr::eq(before, after);
@@ -1167,6 +1168,30 @@ mod tests {
             cmd(&mut s, &format!("setblock 0 -60 0 {block}"));
             assert_eq!(cmd(&mut s, &format!("loot replace block 0 -60 0 container.{slot} 3 loot {with}")), says, "{block}");
         }
+    }
+
+    /// A selector's box that takes in the chunk section 2,097,151 from the middle (blocks 33554416 to
+    /// 33554431) is where vanilla's search breaks off, and the function with it.
+    #[test]
+    fn a_search_too_wide_breaks_off() {
+        let mut s = with_functions("search-too-wide", &[
+            ("t:wide", "execute if entity @e[distance=..40000000] run say hi\nscoreboard players add #ran s 1\n"),
+        ]);
+        let cmd = |s: &mut Sim, c: &str| s.console_command(c, false).concat();
+        let unexpected = "An unexpected error occurred while trying to execute that command";
+        cmd(&mut s, "summon marker 0 0 0");
+        for (of, wide) in [
+            ("distance=..33554412", false), ("distance=..33554413", true), ("distance=..60000000", true), ("distance=..999999999999", true), ("distance=33554500..", false),
+            ("x=0,dx=-33554400", false), ("x=0,dx=-33554450", true), ("x=0,dx=33554450", true), ("x=33554434,dx=0", false), ("x=33554424,dx=0", true), ("x=2147483648,dx=0", false),
+            ("dy=99999999999", false), ("dz=99999999999", false),
+        ] {
+            let said = cmd(&mut s, &format!("execute positioned 0 0 0 if entity @e[{of}]"));
+            assert_eq!(said == unexpected, wide, "{of}: {said}");
+            assert_ne!(cmd(&mut s, &format!("execute positioned 0 0 0 if entity @a[{of}]")), unexpected, "{of}: players are looked at one by one");
+        }
+        assert_eq!(cmd(&mut s, "execute positioned 0 0 0 run function t:wide"), format!("Running function t:wide{unexpected}"));
+        assert_eq!(score(&mut s, "#ran"), None);
+        assert_eq!(cmd(&mut s, "scoreboard players add #ran s 1"), "Added 1 to [s] for #ran (now 1)");
     }
 
     /// What vanilla puts into the chest from the same random sequence: a tag stands for its

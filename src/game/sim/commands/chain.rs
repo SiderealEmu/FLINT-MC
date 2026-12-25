@@ -343,6 +343,9 @@ impl Sim {
 
     /// End the chain that runs with all that waits in it.
     pub(super) fn break_chain(&mut self, why: &str) {
+        if !self.cmd.chain.running {
+            return;
+        }
         log::warn!("A command failed: {why}");
         // (A quota of nothing keeps what runs in place from going on.)
         (self.cmd.chain.broken, self.cmd.chain.quota) = (true, 0);
@@ -887,7 +890,8 @@ impl Sim {
 
     /// `ExecutionCommandSource.handleError`.
     fn chain_error(&mut self, src: &Source, e: CmdError, forked: bool) {
-        if self.unheard(src) || forked && self.cmd.trace.is_none() {
+        // (What breaks the whole chain is told at its end.)
+        if self.cmd.chain.broken || self.unheard(src) || forked && self.cmd.trace.is_none() {
             return;
         }
         let msg = e.into_msg();

@@ -152,7 +152,7 @@ impl Sim {
         self.enter(src.dim);
         let a = Args { st };
         let p = exec_path(&a);
-        Ok((self.condition(&a, &p[1..], src)? > 0) == (p[0] == "if"))
+        Ok(self.condition(&a, &p[1..], src)?.is_some() == (p[0] == "if"))
     }
 
     /// Where an entity in any level is, and its turn (yaw, pitch).
@@ -216,7 +216,7 @@ impl Sim {
             _ => return Err(CmdError::key("command.unknown.command")),
         };
         let n = self.condition(a, &p[1..], src)?;
-        let pass = (n > 0) == want;
+        let (pass, n) = (n.is_some() == want, n.unwrap_or(0));
         // Counting conditions report the count: `if` when it passes, `unless` when it fails.
         let counts = matches!(p.get(1).copied(), Some("entity") | Some("blocks") | Some("data") | Some("items") | Some("slots"));
         if !pass {
@@ -235,49 +235,61 @@ impl Sim {
         }
     }
 
-    /// Evaluate an `if` condition: how many things matched (0 = false).
-    pub(super) fn condition(&mut self, a: &Args, p: &[&str], src: &Source) -> CResult<i32> {
+    /// Evaluate an `if` condition: how many things matched, if it holds.
+    pub(super) fn condition(&mut self, a: &Args, p: &[&str], src: &Source) -> CResult<Option<i32>> {
+        if p.first() == Some(&"blocks") {
+            return self.same_blocks(a, p.contains(&"masked"), src);
+        }
+        let n = self.matching(a, p, src)?;
+        Ok((n > 0).then_some(n))
+    }
+
+    /// `if blocks`: how many blocks were compared, if all of them are the same there. (With
+    /// `masked` that may be none: a region of air is like any other. Only plain air is left out.)
+    fn same_blocks(&mut self, a: &Args, masked: bool, src: &Source) -> CResult<Option<i32>> {
+        let start = self.arg_loaded_pos(a, "start", src)?;
+        let end = self.arg_loaded_pos(a, "end", src)?;
+        let dest = self.arg_loaded_pos(a, "destination", src)?;
+        let lo = [start[0].min(end[0]), start[1].min(end[1]), start[2].min(end[2])];
+        let hi = [start[0].max(end[0]), start[1].max(end[1]), start[2].max(end[2])];
+        let vol: i64 = (0..3).map(|i| (hi[i] - lo[i] + 1) as i64).product();
+        if vol > 32768 {
+            return Err(CmdError::tr("commands.execute.blocks.toobig", vec![t(32768), t(vol)]));
+        }
+        let void = registry().block("void_air").map_or(ids::AIR, |b| b.default);
+        let mut count = 0;
+        for y in lo[1]..=hi[1] {
+            for z in lo[2]..=hi[2] {
+                for x in lo[0]..=hi[0] {
+                    let a1 = self.bs([x, y, z]);
+                    if masked && a1 == ids::AIR {
+                        continue;
+                    }
+                    let (dx, dy, dz) = (dest[0] + x - lo[0], dest[1] + y - lo[1], dest[2] + z - lo[2]);
+                    let b1 = if self.world.dim.contains_y(dy) { self.bs([dx, dy, dz]) } else { void };
+                    if a1 != b1 {
+                        return Ok(None);
+                    }
+                    // (Chests at work and the like hold more than was last written down.)
+                    if registry().info(a1).has(flag::BLOCK_ENTITY)
+                        && self.block_entity_data([x, y, z]).map(strip_pos) != self.block_entity_data([dx, dy, dz]).map(strip_pos)
+                    {
+                        return Ok(None);
+                    }
+                    count += 1;
+                }
+            }
+        }
+        Ok(Some(count))
+    }
+
+    /// The other conditions: how many things matched.
+    fn matching(&mut self, a: &Args, p: &[&str], src: &Source) -> CResult<i32> {
         match p.first().copied().unwrap_or("") {
             "block" => {
                 let pos = self.arg_loaded_pos(a, "pos", src)?;
                 let Some(Arg::BlockPred(pred)) = a.get("block") else { return Ok(0) };
                 Ok(self.block_matches(pred, pos) as i32)
-            }
-            "blocks" => {
-                let start = self.arg_loaded_pos(a, "start", src)?;
-                let end = self.arg_loaded_pos(a, "end", src)?;
-                let dest = self.arg_loaded_pos(a, "destination", src)?;
-                let masked = p.contains(&"masked");
-                let lo = [start[0].min(end[0]), start[1].min(end[1]), start[2].min(end[2])];
-                let hi = [start[0].max(end[0]), start[1].max(end[1]), start[2].max(end[2])];
-                let vol: i64 = (0..3).map(|i| (hi[i] - lo[i] + 1) as i64).product();
-                if vol > 32768 {
-                    return Err(CmdError::tr("commands.execute.blocks.toobig", vec![t(32768), t(vol)]));
-                }
-                let mut count = 0;
-                for y in lo[1]..=hi[1] {
-                    for z in lo[2]..=hi[2] {
-                        for x in lo[0]..=hi[0] {
-                            let a1 = self.bs([x, y, z]);
-                            if masked && registry().info(a1).has(flag::AIR) {
-                                continue;
-                            }
-                            let (dx, dy, dz) = (dest[0] + x - lo[0], dest[1] + y - lo[1], dest[2] + z - lo[2]);
-                            let b1 = self.bs([dx, dy, dz]);
-                            if a1 != b1 {
-                                return Ok(0);
-                            }
-                            // (Chests at work and the like hold more than was last written down.)
-                            if registry().info(a1).has(flag::BLOCK_ENTITY)
-                                && self.block_entity_data([x, y, z]).map(strip_pos) != self.block_entity_data([dx, dy, dz]).map(strip_pos)
-                            {
-                                return Ok(0);
-                            }
-                            count += 1;
-                        }
-                    }
-                }
-                Ok(count)
             }
             "entity" => Ok(self.arg_entities_opt(a, "entities", src)?.len() as i32),
             "loaded" => {

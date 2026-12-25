@@ -2,13 +2,13 @@
 """Play with real data packs on vanilla and on Flint, and compare what comes of it.
 
     pack_play.py <vanilla rcon port> <flint rcon port> <vanilla game port> <flint game port> REPORTS
-                 PACK.zip [PACK.zip ...] [-n FUNCTIONS] [-s SEED] [-o FUNCTION,...] [-a] [-v] [-l LINES]
+                 PACK.zip [PACK.zip ...] [-n FUNCTIONS] [-s SEED] [-o FUNCTION,...] [-a] [-2] [-v] [-l LINES]
 
 Both servers: flat worlds of one seed, offline mode, RCON (password "parity"), pause-when-empty 0,
 just started with these packs (real_packs.py fetches some); REPORTS is the folder with packets.json
 and registries.json of vanilla's data generator.
 
-Ann joins both. The game stands still and goes on tick by tick, so that both servers are equally far.
+Ann joins both (and with -2 Bob, who stands by). The game stands still and goes on tick by tick, so that both servers are equally far.
 First she does what players do (an item in the hand, clicks, blows, sneaking, blocks put down and
 broken; -a leaves that out), then the packs' functions run as and where she is, -n of them drawn by
 the seed. After every one of them all that is left is compared: scores, storages, teams, boss bars,
@@ -131,22 +131,39 @@ class Watcher(tf.Bot):
 
 
 class Side:
-    def __init__(self, name, rcon, game, pack):
-        self.name, self.r, self.pack, self.long, self.away = name, cf.Rcon(rcon), pack, {}, False
+    def __init__(self, name, rcon, game, pack, names=("Ann",)):
+        self.name, self.r, self.pack, self.long, self.away, self.names = name, cf.Rcon(rcon), pack, {}, False, names
         for c in ("tick unfreeze", "tick rate 20", "gamerule advance_time false", "gamerule advance_weather false", "gamerule spawn_mobs false", "gamerule random_tick_speed 0", "gamerule respawn_radius 0", "gamerule immediate_respawn true",
                   "gamerule natural_health_regeneration false", "gamerule spawn_phantoms false", "gamerule max_command_sequence_length 20000", "time set 18000", "weather clear 1000000", "difficulty normal", "setworldspawn 0 -60 0", "forceload add -16 -16 15 15"):
             self.r.cmd(c)
         self.game, self.seq = game, 0
         self.join()
-        self.r.cmd("op Ann")
+        for n in names:
+            self.r.cmd(f"op {n}")
         time.sleep(1.5)
         for c in ("tick freeze", "tick rate 200"):
             self.r.cmd(c)
         time.sleep(0.3)
-        self.seen = len(self.bot.log)
+        self.seen = [len(b.log) for b in self.bots]
 
     def join(self):
-        self.bot, self.seen = tf.join(self.game, ("Ann",), Watcher)[0], 0
+        self.bots = tf.join(self.game, self.names, Watcher)
+        self.bot, self.seen = self.bots[0], [0] * len(self.bots)
+
+    def leave(self):
+        """Everybody goes. (Vanilla tells them first, and takes them off its list a tick later.)"""
+        for n in self.names:
+            self.r.cmd(f"kick {n}")
+        for _ in range(200):
+            if all(b.gone for b in self.bots) and not any(n in self.r.cmd("list") for n in self.names):
+                break
+            time.sleep(0.01)
+
+    def back(self):
+        for b in self.bots:
+            if b.died:
+                b.back()
+                time.sleep(0.15)
 
     def now(self):
         # (Vanilla puts what RCON asks while a function waits for land into that function's queue, says
@@ -161,9 +178,7 @@ class Side:
             time.sleep(0.004)
             if self.now() >= goal:
                 break
-        if self.bot.died:
-            self.bot.back()
-            time.sleep(0.15)
+        self.back()
 
     def do(self, act):
         """One thing: a command, or something Ann's client sends."""
@@ -247,12 +262,19 @@ class Side:
             if one.strip():
                 out.setdefault("entities", []).append(self.entity(one))
         out["entities"] = sorted(out.get("entities", []))
-        out["player"] = self.entity(r("data get entity Ann"))
         out["scores of entities"] = sorted(out.get("scores of entities", []))
-        out["tags"] = r("tag Ann list")
-        out["thrown out"] = str(self.bot.gone)
         time.sleep(0.03)
-        log, self.seen = self.bot.log[self.seen:], len(self.bot.log)
+        for i, n in enumerate(self.names):
+            of = f" {n}" if i else ""
+            out["player" + of], out["tags" + of] = self.entity(r(f"data get entity {n}")), r(f"tag {n} list")
+            out["thrown out" + of] = str(self.bots[i].gone)
+            out["told" + of] = self.told(i)
+        return {k: "\n".join(v) if isinstance(v, list) else self.nameless(v) for k, v in out.items()}
+
+    def told(self, i):
+        """What one of the clients heard since the last look."""
+        bot = self.bots[i]
+        log, self.seen[i] = bot.log[self.seen[i]:], len(bot.log)
         # (Her own slots are read above, and by the hundred told again; pitches are chance.)
         log = [("", n, re.sub(r" pitch \S+$", "", x)) for _, n, x in log if n not in QUIET and not (n.startswith("container_set_") and x.startswith("window own"))]
         # (Far away water may still flow from when the world was made.)
@@ -261,10 +283,9 @@ class Side:
         log = [x for x in log if not (x[1] == "block_entity_data" and x[2].endswith(SPAWNER))]
         new = bytes.fromhex("".join(x for _, n, x in log if n == "recipe_book_add"))
         log = [x for x in log if x[1] != "recipe_book_add"] + [("", "recipe_book_add", f"{len(new)} bytes, sum {sum(new)}")] * bool(new)
-        log += [("", *x) for x in self.bot.heard()]
-        out["told"] = sorted(f"{n} {x}" for n, x in java_diff.heard([x for x in log if x[1] != "set_entity_data"], "")) + sorted(f"{n} {x}" for _, n, x in log if n == "set_entity_data")
-        out["told"] = [unordered(x) for x in out["told"]]
-        return {k: "\n".join(v) if isinstance(v, list) else self.nameless(v) for k, v in out.items()}
+        log += [("", *x) for x in bot.heard()]
+        told = sorted(f"{n} {x}" for n, x in java_diff.heard([x for x in log if x[1] != "set_entity_data"], "")) + sorted(f"{n} {x}" for _, n, x in log if n == "set_entity_data")
+        return [unordered(x) for x in told]
 
     def nameless(self, x):
         x = re.sub(r"\[I; ?-?\d+, ?-?\d+, ?-?\d+, ?-?\d+\]", "[some uuid]", x)
@@ -287,31 +308,28 @@ class Side:
         """Back to how it was, with the packs' own `load` once more."""
         self.long.clear()
         r = self.r.cmd
-        if self.bot.gone:
+        if any(b.gone for b in self.bots):
+            self.leave()
             self.join()
-        for c in ("gamemode survival Ann", "execute as Ann run ride @s dismount", "execute as @e[type=!player] run data merge entity @s {DeathTime:19s}", "kill @e[type=!player]"):
+        for c in (*(x for n in self.names for x in (f"gamemode survival {n}", f"execute as {n} run ride @s dismount")), "execute as @e[type=!player] run data merge entity @s {DeathTime:19s}", "kill @e[type=!player]"):
             r(c)
         self.step(2)
-        r("kill Ann")  # (A new body.)
+        for n in self.names:
+            r(f"kill {n}")  # (A new body.)
         time.sleep(0.1)
-        if self.bot.died:
-            self.bot.back()
-            time.sleep(0.15)
+        self.back()
         self.r.cmd("kill @e[type=!player]")
         self.step(1)
-        for c in ("kill @e[type=!player]", "scoreboard players reset *", "clear Ann", "effect clear Ann", "xp set Ann 0 levels", "xp set Ann 0 points", "advancement revoke Ann everything", "title Ann reset", "title Ann clear", "tp Ann 0.5 -60 0.5 0 0", "random reset *",
+        own = [x.replace("Ann", n) for n in self.names for x in ("clear Ann", "effect clear Ann", "xp set Ann 0 levels", "xp set Ann 0 points", "advancement revoke Ann everything", "title Ann reset", "title Ann clear", f"tp Ann {0.5 - 3 * self.names.index(n)} -60 0.5 0 0")]
+        for c in ("kill @e[type=!player]", "scoreboard players reset *", *own, "random reset *",
                   "gamerule advance_time false", "gamerule advance_weather false", "gamerule spawn_mobs false", "gamerule random_tick_speed 0", "time set 18000", "difficulty normal", *FLOOR):
             r(c)
-        for t in re.findall(r"tag\(s\): (.*)", r("tag Ann list")):
-            for name in t.split(", "):
-                r(f"tag Ann remove {name}")
+        for n in self.names:
+            for t in re.findall(r"tag\(s\): (.*)", r(f"tag {n} list")):
+                for name in t.split(", "):
+                    r(f"tag {n} remove {name}")
         if self.away:
-            r("kick Ann")
-            for _ in range(200):
-                # (Vanilla tells her first, and takes her off its list a tick later.)
-                if self.bot.gone and "Ann" not in r("list"):
-                    break
-                time.sleep(0.01)
+            self.leave()
             self.step(2)
             r("scoreboard players reset *")
         for s in self.pack.storages:
@@ -322,9 +340,11 @@ class Side:
         for b in re.findall(r"\[([^\]]+)\]", r("bossbar list")):
             r(f"bossbar remove {b}")
         r("function #minecraft:load")
+        r("gamerule max_command_sequence_length 20000")  # (Some take the limit away, and have loops without an end.)
         if self.away:
             self.join()
-            r("advancement revoke Ann everything")
+            for n in self.names:
+                r(f"advancement revoke {n} everything")
         self.do(("hold", 0))
         self.step(20)
         self.look()
@@ -442,6 +462,7 @@ def main():
     p.add_argument("-o", default="", help="only these functions")
     p.add_argument("-w", default="", help="without these functions (those that never end)")
     p.add_argument("-a", action="store_true", help="only functions")
+    p.add_argument("-2", dest="two", action="store_true", help="with a second player, who stands by")
     p.add_argument("-x", default="", help="storages not to look at (too large to be printed at every step)")
     p.add_argument("-l", type=int, default=4, help="so many lines of each difference")
     p.add_argument("-v", action="store_true")
@@ -458,7 +479,7 @@ def main():
     pack = Pack(a.packs)
     pack.storages -= set(a.x.split(","))
     pool = concurrent.futures.ThreadPoolExecutor(2)
-    sides = list(pool.map(lambda i: Side(("vanilla", "flint")[i], a.ports[i], a.ports[i + 2], pack), (0, 1)))
+    sides = list(pool.map(lambda i: Side(("vanilla", "flint")[i], a.ports[i], a.ports[i + 2], pack, ("Ann", "Bob")[:1 + a.two]), (0, 1)))
     both = lambda f: list(pool.map(f, sides))  # noqa: E731
     # The worlds were not made at the same moment: the younger one catches up, for packs that count.
     # (And then some: packs begin a few seconds after they see a player.)

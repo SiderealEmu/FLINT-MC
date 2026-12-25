@@ -98,7 +98,7 @@ fn a_trade_with_a_wandering_trader_drops_an_orb_but_teaches_it_nothing() {
     assert_eq!(villager::xp(m), 0);
     assert_eq!(villager::get(m).level, 1);
     assert_eq!(t.stat_value(p, Stat::custom(custom::TRADED_WITH_VILLAGER)), 1);
-    let orbs: Vec<u16> = t.entities.values().filter_map(|e| if let Body::Xp { value, .. } = e.body { Some(value) } else { None }).collect();
+    let orbs: Vec<i16> = t.entities.values().filter_map(|e| if let Body::Xp { value, .. } = e.body { Some(value) } else { None }).collect();
     assert!(orbs.len() == 1 && (3..=6).contains(&orbs[0]), "{orbs:?}");
 }
 
