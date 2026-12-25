@@ -6,7 +6,7 @@
 
 use crate::data::reloaded::BlockTag;
 use super::super::mth;
-use super::super::providers::{IntP, between_inclusive};
+use super::super::providers::{IntP, Whole, between_inclusive};
 use super::super::rand::Random;
 use super::basic::between_closed;
 use super::level::*;
@@ -273,7 +273,7 @@ impl Size {
             middle: int_or(v, "middle_size", 1),
             upper: int_or(v, "upper_size", 1),
             three,
-            min_clipped: v.get("min_clipped_height").and_then(|x| x.as_i64()).map(|x| x as i32),
+            min_clipped: v.get("min_clipped_height").and_then(|x| x.whole()).map(|x| x as i32),
         })
     }
     fn at(&self, tree_height: i32, yo: i32) -> i32 {

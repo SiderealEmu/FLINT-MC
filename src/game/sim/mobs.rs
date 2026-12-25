@@ -2980,7 +2980,6 @@ impl Sim {
     pub(super) fn set_entity_velocity(&mut self, id: i32, vel: [f64; 3]) {
         if let Some(e) = self.entities.get_mut(&id) {
             e.vel = vel;
-            e.sent_vel = [f64::INFINITY; 3];
             e.told.due = true;
         } else if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| m.ty != mob::types_gen::id::SHULKER) {
             // (`Shulker.setDeltaMovement` does nothing.)

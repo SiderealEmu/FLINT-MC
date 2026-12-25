@@ -13,7 +13,7 @@ use super::interact::{Ib, Use};
 use super::textfilter::Writing;
 use super::update::P;
 use super::*;
-use crate::game::blockfx::Fx;
+use crate::game::blockfx::{Fx, sign_line_width, sign_lines};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use crate::textfilter::Mask;
@@ -424,7 +424,7 @@ impl Sim {
                     return false;
                 }
                 text.color = color.to_string();
-                ("item.dye.use", "sign.dye.use")
+                ("item.dye.use", 1065)
             }
             Applicator::Ink | Applicator::GlowInk => {
                 let glow = matches!(a, Applicator::GlowInk);
@@ -432,13 +432,13 @@ impl Sim {
                     return false;
                 }
                 text.glowing = glow;
-                (if glow { "item.glow_ink_sac.use" } else { "item.ink_sac.use" }, "sign.ink_sac.use")
+                (if glow { "item.glow_ink_sac.use" } else { "item.ink_sac.use" }, 1066)
             }
             Applicator::Honeycomb => {
                 if be.flag("is_waxed") {
                     return false;
                 }
-                ("item.honeycomb.wax_on", "")
+                ("item.honeycomb.wax_on", 2030)
             }
         };
         if matches!(a, Applicator::Honeycomb) {
@@ -447,12 +447,10 @@ impl Sim {
             sign_fields(&mut be, Some((front, &text)), false);
         }
         self.sign_store(pos, ty, be);
-        if matches!(a, Applicator::Honeycomb) {
-            self.broadcast(Event::LevelEvent { x: pos[0], y: pos[1], z: pos[2], java: 3003, bedrock: 2030, data: 0 });
-            self.play(pos, java, "copper.wax.on", 1.0, 1.0);
-        } else {
-            self.play_named(pos, java, bedrock, 1.0, 1.0);
-        }
+        // Bedrock's clients play the sounds of their events by themselves.
+        self.play(pos, java, "", 1.0, 1.0);
+        let java = if matches!(a, Applicator::Honeycomb) { 3003 } else { 0 };
+        self.broadcast(Event::LevelEvent { x: pos[0], y: pos[1], z: pos[2], java, bedrock, data: 0 });
         true
     }
 
@@ -480,6 +478,7 @@ impl Sim {
             if let Some(p) = self.players.get(&id) {
                 log::warn!("Player {} just tried to change non-editable sign", p.snap.name);
             }
+            self.sign_as_it_is(id, pos);
             return;
         }
         // A plugin may keep the old text or write other lines (`on-sign-change`).
@@ -494,10 +493,22 @@ impl Sim {
         let filter = self.filters(id);
         let shown = text.seen(filter).clone();
         let mut filtered = shown.clone();
+        let bedrock = self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock);
+        let width = sign_line_width(ty == "hanging_sign");
         for (i, line) in lines.iter().enumerate() {
             // Each line keeps the style it had (`updateMessages`).
-            let line = strip_formatting(line);
-            let style = style_of(&shown[i]);
+            let mut style = style_of(&shown[i]);
+            let line = if bedrock {
+                // Bedrock's players write colours as `§` codes, and get those of a line back
+                // with it: what they left alone stays, else their codes stand for its colours.
+                if *line == sign_lines(&Text(shown[i].clone()).to_bedrock(), width)[0] {
+                    continue;
+                }
+                style.0.retain(|(k, _)| !matches!(k.as_str(), "color" | "bold" | "italic" | "obfuscated"));
+                line.clone()
+            } else {
+                strip_formatting(line)
+            };
             let styled = |line: String| {
                 if style.0.is_empty() {
                     return Tag::String(line);
@@ -523,13 +534,22 @@ impl Sim {
     /// Bedrock's sign editor closed: its client sends both sides' whole text, and the side
     /// that was open is the one that changes.
     pub(super) fn sign_update_bedrock(&mut self, id: i32, pos: P, front_text: &str, back_text: &str) {
-        let Some(&(editor, front)) = self.bx.sign_editors.get(&pos) else { return };
-        if editor != id {
-            return;
-        }
+        let Some(&(_, front)) = self.bx.sign_editors.get(&pos).filter(|e| e.0 == id) else { return self.sign_as_it_is(id, pos) };
         let hanging = self.sign_entity(pos).is_some_and(|(ty, _)| ty == "hanging_sign");
-        let lines = crate::game::blockfx::sign_lines(if front { front_text } else { back_text }, crate::game::blockfx::sign_line_width(hanging));
-        self.sign_update(id, pos, front, lines);
+        let lines = sign_lines(if front { front_text } else { back_text }, sign_line_width(hanging));
+        if let Some(Writing::Sign { lines, .. }) = self.hold_writing(id, Writing::Sign { pos, front, lines }) {
+            self.sign_written(id, pos, front, lines, &[]);
+        }
+    }
+
+    /// A Bedrock client has already put down what it wrote: where that was refused it is told
+    /// what the sign says, as Mojang's server does.
+    fn sign_as_it_is(&self, id: i32, pos: P) {
+        if let Some(p) = self.players.get(&id).filter(|p| p.snap.edition == Edition::Bedrock && p.reaches_block(pos, 4.0))
+            && let Some(sign) = self.sign_block_event(pos, self.bs(pos))
+        {
+            p.send(sign);
+        }
     }
 }
 

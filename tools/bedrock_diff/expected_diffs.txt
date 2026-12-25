@@ -57,7 +57,7 @@ join/join/CurrentStructureFeature (never-sent)  # only used for a debug overlay
 join/join/InventoryContent[window 124] (never-sent)  # Flint sends the cursor and crafting slots one by one (below)
 */InventorySlot[window 124 slot *] (only-flint)  # as above
 join/join/PlayerFog (never-sent)  # an empty fog list
-*/UnlockedRecipes (never-sent)  # Flint leaves every recipe unlocked (recipesUnlock is false)
+*/UnlockedRecipes* (*)  # recipes have Flint's own names here, and come as Java's advancements have it
 */CreativeContent (only-flint)  # Flint sends the creative list to every player; Mojang only when it changes
 */CraftingData (only-flint)  # as above for recipes
 join/join/CraftingData:* (*)  # Flint's recipe list is built from Java's recipes: other names, ids and entries; what it lets a player make is compared as Recipes[made]
@@ -145,9 +145,7 @@ break/dig/LevelSoundEvent[hit] (only-flint)  # Flint plays the hit sound to the 
 */AddItemActor[mob]:Position[*] (value)  # a dropped item pops out at a random spot
 */AddItemActor[mob]:Velocity[*] (value)  # and in a random direction
 */SetActorData[mob] (never-sent)  # Mojang updates a dropped item's data as it lands
-*/MoveActorDelta[mob] (never-sent)  # Flint moves dropped items with MoveActorAbsolute
-*/MoveActorAbsolute[mob] (only-flint)  # as above
-*/SetActorMotion[mob] (only-flint)  # as above
+*/MoveActorDelta[mob]* (*)  # where a dropped item goes from there is random too
 break/*/RemoveActor[mob] (*)  # the picked up item goes away in the pickup step on Flint and a moment later on Mojang's server
 */InventoryTransaction (never-sent)  # Mojang tells a pickup or /give as a transaction; Flint sets the slot
 */InventorySlot[window 0 slot *] (only-flint)  # as above
@@ -227,7 +225,6 @@ summon/*/AddActor[mob*] (*)  # a mob that wanders out of sight and back is shown
 summon/*/SetActorData[mob*]* (*)  # mobs' data changes as they look around; not compared tick by tick
 summon/*/UpdateAttributes[*]* (*)  # as above
 summon/*/MoveActor*[mob*]* (*)  # mobs wander on their own
-summon/*/SetActorMotion[*]* (*)  # as above
 summon/*/ActorEvent[*]* (*)  # as above (and creepers, endermen and the like act on their own)
 summon/*/LevelSoundEvent[*]* (*)  # Flint plays mob sounds itself and tells the client not to (Silent flag)
 summon/*/MobEquipment[mob*] (*)  # Mojang sends empty hands for every mob; Flint only what a mob holds

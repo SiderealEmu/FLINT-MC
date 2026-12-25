@@ -123,6 +123,8 @@ pub enum CmdEvent {
     BossBar { uuid: Uuid, op: BossOp },
     /// All the pictures plugins show this player now (Bedrock; Java's ride on a boss bar).
     Pictures(Vec<crate::plugin::ScreenPicture>),
+    /// The picture over the whole screen, or none.
+    FullPicture(Option<Arc<crate::plugin::FullPicture>>),
     /// A plugin has the player's camera (`game::scene`).
     Scene(super::scene::Told),
     /// A colour comes over a Bedrock player's screen and goes (Java's is a boss bar's title). One

@@ -10,6 +10,18 @@ test The greeting tells the edition
   Steve joins on bedrock
   Steve sees "You joined from Bedrock Edition."
 
+test Nobody is greeted again because Flint is updated
+  Alex joins on java
+  Steve joins on bedrock
+  the server is updated
+  Alex does not see "Welcome"
+  Steve does not see "Welcome"
+  Alex runs /hello
+  Alex sees "Hello, Alex!"
+  Alex leaves
+  Alex joins
+  Alex sees "Welcome, Alex!"
+
 test /hello says hello
   Alex joins
   Alex runs /hello

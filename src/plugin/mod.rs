@@ -666,7 +666,7 @@ pub trait Host {
     fn flight(&self, id: i32) -> Option<Flight> {
         None
     }
-    fn hold_still(&mut self, id: i32, still: bool) {}
+    fn hold_still(&mut self, plugin: &str, id: i32, still: bool) {}
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
     fn show_own_body(&mut self, id: i32, shown: bool) {}
@@ -693,6 +693,9 @@ pub trait Host {
     }
     fn can_see(&self, viewer: i32, id: i32) -> bool {
         true
+    }
+    fn carried_over(&self, id: i32) -> bool {
+        false
     }
     fn ping(&self, id: i32) -> Option<u32> {
         None
@@ -1257,6 +1260,11 @@ pub trait Host {
         Err("not supported".into())
     }
     fn hide_picture(&mut self, plugin: &str, id: i32, name: &str) {}
+    /// The same for the picture that fills the screen.
+    fn show_full_picture(&mut self, plugin: &str, id: i32, picture: FullPicture) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn hide_full_picture(&mut self, plugin: &str, id: i32) {}
     fn can_show_pictures(&self, id: i32) -> bool {
         false
     }
@@ -1775,6 +1783,10 @@ pub struct Screens {
     /// Pictures by (plugin, the plugin's name for it). One boss bar carries all of a
     /// player's (`pictures`); it is there as long as there are any.
     pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), ScreenPicture>>,
+    /// Whose picture fills a player's screen.
+    pub full_pictures: std::collections::BTreeMap<i32, String>,
+    /// Who holds a player still (`hold_still`).
+    pub held: std::collections::BTreeMap<i32, String>,
     pub marks: Marks,
     pub scenes: std::collections::BTreeMap<i32, crate::game::scene::Scene>,
     /// The colours over players' screens.
@@ -1885,6 +1897,8 @@ pub struct Plugins {
     quiet_tree: Option<Arc<Tree>>,
     /// Set when the commands changed: players get their command lists again.
     pub commands_changed: bool,
+    /// Plugins that stopped by themselves, whose screens are to be taken away.
+    pub fallen: Vec<String>,
     /// What plugins changed about groups and players, which is still to be saved.
     pub perms_told: PermsTold,
     /// The names plugins keep for parts of their commands (`set-command-names`), as they are
@@ -2208,6 +2222,7 @@ impl Plugins {
                 self.wanted = rt.wanted();
                 self.timers = rt.has_timers() || self.reloading.is_some() || self.fetching.is_some();
                 if let Some(list) = rt.take_commands() {
+                    self.fallen.extend(rt.take_fallen());
                     self.perms.set_declared(rt.declared_permissions());
                     self.set_commands(list);
                 }

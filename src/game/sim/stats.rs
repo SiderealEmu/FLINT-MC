@@ -62,9 +62,12 @@ impl Sim {
         *p.stats = s;
     }
 
-    /// A player is leaving (`PlayerList.remove`): count it and save their file.
+    /// A player is leaving (`PlayerList.remove`): count it and save their file. (A live update that
+    /// carries them over is not counted.)
     pub(super) fn stats_leave(&mut self, id: i32) {
-        self.award_custom(id, custom::LEAVE_GAME, 1);
+        if !self.parking {
+            self.award_custom(id, custom::LEAVE_GAME, 1);
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         p.stats.unsaved = false;
         stats::write_file(&stats::path(&self.world.dir, &p.snap.uuid), (*p.stats).clone());

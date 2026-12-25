@@ -383,8 +383,10 @@ impl Sim {
     /// Vanilla `NaturalSpawner.spawnMobsForChunkGeneration`: the animals a freshly generated
     /// chunk starts with, from the decoration-seeded random so they match vanilla's.
     pub(in crate::game::sim) fn spawn_for_chunk_generation(&mut self, env: &Env, cx_: i32, cz_: i32) -> usize {
-        // Superflat worlds start without animals (`FlatLevelSource.spawnOriginalMobs`).
-        if self.world.is_flat() || !self.rules.bool("spawn_mobs") {
+        // Superflat worlds and the debug world start without animals (`spawnOriginalMobs`), and so
+        // does land whose settings say so.
+        let none = |g: &crate::world::worldgen::terrain::Generator| g.settings.json["disable_mob_generation"] == true;
+        if self.world.is_flat() || self.world.is_debug() || self.world.generator().is_some_and(none) || !self.rules.bool("spawn_mobs") {
             return 0;
         }
         let world = self.world.clone();

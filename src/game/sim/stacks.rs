@@ -199,34 +199,10 @@ impl Sim {
     }
 
     /// After the turns: clients hear who went away unannounced (picked up by another, too old,
-    /// out of the world), and now and then where the others are.
+    /// out of the world).
     pub(super) fn lights_ticked(&mut self, pass: LightPass) {
-        let tick = self.tick;
-        let mut moved = Vec::new();
-        for e in self.entities.still_mut() {
-            let id = e.listed.id;
-            // (Riders go where their mount goes.)
-            if matches!(e.body, Body::Falling(_) | Body::Tnt(_)) || e.rides() {
-                continue;
-            }
-            // Clients simulate entity motion themselves; send corrections once a second
-            // (vanilla's update interval for items and orbs is 20 ticks).
-            if (tick as i64 + id as i64) % 20 == 0 {
-                let dp = (0..3).map(|a| (e.pos[a] - e.sent_pos[a]).abs()).fold(0.0, f64::max);
-                let dv = (0..3).map(|a| (e.vel[a] - e.sent_vel[a]).abs()).fold(0.0, f64::max);
-                if dp > 1e-3 || dv > 1e-3 {
-                    e.sent_pos = e.pos;
-                    e.sent_vel = e.vel;
-                    moved.push((id, e.pos, e.vel));
-                }
-            }
-        }
         if !pass.gone.is_empty() {
             self.broadcast(Event::EntitiesRemoved(pass.gone));
-        }
-        if !moved.is_empty() {
-            moved.sort_unstable_by_key(|m| m.0);
-            self.broadcast(Event::EntitiesMoved(moved));
         }
         self.settle_stacks();
     }
@@ -242,7 +218,7 @@ impl Sim {
         let ids: Vec<i32> = self.mobs.stacked.iter().copied().collect();
         for id in ids {
             let Some(e) = self.entities.get_mut(&id) else { continue };
-            let (pos, vel) = (e.pos, e.vel);
+            let pos = e.pos;
             let Some(r) = e.ride.as_mut() else { continue };
             if r.told != r.passengers {
                 r.told = r.passengers.clone();
@@ -258,7 +234,7 @@ impl Sim {
                 continue;
             }
             if r.vehicle.is_some() {
-                (e.sent_pos, e.sent_vel) = (pos, vel);
+                e.sent_pos = pos;
                 seats.push((id, pos));
             }
             for &p in self.riders(id) {
@@ -275,7 +251,7 @@ impl Sim {
         off.dedup();
         for id in off {
             if let Some(e) = self.entities.get_mut(&id).filter(|e| !e.rides()) {
-                (e.sent_pos, e.sent_vel) = (e.pos, e.vel);
+                e.sent_pos = e.pos;
                 loose.push((id, e.pos, e.vel));
             }
         }

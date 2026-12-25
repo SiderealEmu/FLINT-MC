@@ -81,29 +81,12 @@ func buildAll(e *Env, yaw float32, side string, then string) {
 	pick := regexp.MustCompile(os.Getenv("BUILD"))
 	part, parts := 0, 1
 	fmt.Sscanf(os.Getenv("PART"), "%d/%d", &part, &parts)
-	a.State(func() {
-		seen := map[string]int{}
-		for _, r := range a.recs {
-			pk, ok := r.Pk.(*packet.CreativeContent)
-			if !ok {
-				continue
-			}
-			for _, it := range pk.Items {
-				name := strings.TrimPrefix(a.itemName(it.Item.NetworkID), "minecraft:")
-				label := name
-				if it.Item.MetadataValue != 0 {
-					label += fmt.Sprintf(" %d", it.Item.MetadataValue)
-				}
-				if seen[label]++; seen[label] > 1 {
-					label += fmt.Sprintf(" (%d)", seen[label])
-				}
-				if it.Item.BlockRuntimeID == 0 && notPlaced.MatchString(name) || !pick.MatchString(name) {
-					continue
-				}
-				items = append(items, creative{name: name, label: label, id: it.CreativeItemNetworkID, item: it.Item})
-			}
+	for _, it := range a.creativeItems() {
+		if it.item.BlockRuntimeID == 0 && notPlaced.MatchString(it.name) || !pick.MatchString(it.name) {
+			continue
 		}
-	})
+		items = append(items, it)
+	}
 	// Where things are placed: two rows of four, each with room around it.
 	spots := []protocol.BlockPos{{-3, 0, 2}, {-1, 0, 2}, {1, 0, 2}, {3, 0, 2}, {-3, 0, 4}, {-1, 0, 4}, {1, 0, 4}, {3, 0, 4}}
 	if side == "wall" {
@@ -138,8 +121,6 @@ func buildAll(e *Env, yaw float32, side string, then string) {
 		e.Console("kill @e[type=!player]")
 		a.Ticks(4)
 		e.Console("kill @e[type=!player]")
-		a.Send(&packet.Interact{ActionType: packet.InteractActionOpenInventory, TargetEntityRuntimeID: a.RuntimeID})
-		a.Ticks(3)
 		for n, it := range some {
 			on := needs(it.name)
 			switch {
@@ -153,42 +134,8 @@ func buildAll(e *Env, yaw float32, side string, then string) {
 			case side == "ground" && on != "":
 				e.Console("setblock %d -61 %d %s", spots[n][0], spots[n][2], on)
 			}
-			request -= 2
-			place := &protocol.PlaceStackRequestAction{}
-			place.Count = 1
-			place.Source = protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: protocol.ContainerCreatedOutput}, Slot: 50, StackNetworkID: request}
-			place.Destination = protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: protocol.ContainerHotBar}, Slot: byte(n)}
-			a.Send(&packet.ItemStackRequest{Requests: []protocol.ItemStackRequest{{RequestID: request, Actions: []protocol.StackRequestAction{
-				&protocol.CraftCreativeStackRequestAction{CreativeItemNetworkID: it.id, NumberOfCrafts: 1},
-				&protocol.CraftResultsDeprecatedStackRequestAction{ResultItems: []protocol.StackRequestItem{{Identifier: "minecraft:" + it.name, MetadataValue: it.item.MetadataValue, BlockRuntimeID: it.item.BlockRuntimeID, Count: 1}}, TimesCrafted: 1},
-				place,
-			}}}})
 		}
-		// The game puts the item into the slot itself, once the server says which number it has.
-		got := 0
-		a.WaitFor(40, func() bool {
-			got = 0
-			inv := a.Inventory[protocol.WindowIDInventory]
-			for _, r := range a.Responses {
-				n := len(some) - 1 - int(r.RequestID-request)/2
-				if r.RequestID > -101 || n < 0 || n >= len(some) || r.RequestID < request {
-					continue
-				}
-				got++
-				for _, c := range r.ContainerInfo {
-					for _, s := range c.SlotInfo {
-						if int(s.Slot) == n && n < len(inv) && s.Count > 0 {
-							it := some[n].item
-							it.Count = 1
-							inv[n] = protocol.ItemInstance{StackNetworkID: s.StackNetworkID, Stack: it}
-						}
-					}
-				}
-			}
-			return got == len(some)
-		})
-		a.Send(&packet.ContainerClose{WindowID: 0xff, ContainerType: 0xff})
-		a.Ticks(3)
+		request = a.takeCreative(some, request)
 		if then == "dig" {
 			digAll(e, a, b, some, spots)
 			continue
@@ -251,4 +198,75 @@ func buildAll(e *Env, yaw float32, side string, then string) {
 	e.Console("fill %d -61 %d %d -61 %d grass_block", sx-4, sz-5, sx+6, sz+6)
 	e.Console("fill %d -62 %d %d -62 %d dirt", sx-4, sz-5, sx+6, sz+6)
 	e.Console("kill @e[type=!player]")
+}
+
+// takeCreative takes one of each of these items (nine at most) from the creative list into the
+// hotbar, from its first slot on. Requests are numbered down from `request`; the number of the
+// last one is returned.
+func (c *Client) takeCreative(some []creative, request int32) int32 {
+	c.Send(&packet.Interact{ActionType: packet.InteractActionOpenInventory, TargetEntityRuntimeID: c.RuntimeID})
+	c.Ticks(3)
+	for n, it := range some {
+		request -= 2
+		place := &protocol.PlaceStackRequestAction{}
+		place.Count = 1
+		place.Source = protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: protocol.ContainerCreatedOutput}, Slot: 50, StackNetworkID: request}
+		place.Destination = protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: protocol.ContainerHotBar}, Slot: byte(n)}
+		c.Send(&packet.ItemStackRequest{Requests: []protocol.ItemStackRequest{{RequestID: request, Actions: []protocol.StackRequestAction{
+			&protocol.CraftCreativeStackRequestAction{CreativeItemNetworkID: it.id, NumberOfCrafts: 1},
+			&protocol.CraftResultsDeprecatedStackRequestAction{ResultItems: []protocol.StackRequestItem{{Identifier: "minecraft:" + it.name, MetadataValue: it.item.MetadataValue, BlockRuntimeID: it.item.BlockRuntimeID, Count: 1}}, TimesCrafted: 1},
+			place,
+		}}}})
+	}
+	// The game puts the item into the slot itself, once the server says which number it has.
+	got := 0
+	c.WaitFor(40, func() bool {
+		got = 0
+		inv := c.Inventory[protocol.WindowIDInventory]
+		for _, r := range c.Responses {
+			n := len(some) - 1 - int(r.RequestID-request)/2
+			if r.RequestID > -101 || n < 0 || n >= len(some) || r.RequestID < request {
+				continue
+			}
+			got++
+			for _, box := range r.ContainerInfo {
+				for _, s := range box.SlotInfo {
+					if int(s.Slot) == n && n < len(inv) && s.Count > 0 {
+						it := some[n].item
+						it.Count = 1
+						inv[n] = protocol.ItemInstance{StackNetworkID: s.StackNetworkID, Stack: it}
+					}
+				}
+			}
+		}
+		return got == len(some)
+	})
+	c.Send(&packet.ContainerClose{WindowID: 0xff, ContainerType: 0xff})
+	c.Ticks(3)
+	return request
+}
+
+// creativeItems is the list the server sent of what a creative player may take.
+func (c *Client) creativeItems() (items []creative) {
+	c.State(func() {
+		seen := map[string]int{}
+		for _, r := range c.recs {
+			pk, ok := r.Pk.(*packet.CreativeContent)
+			if !ok {
+				continue
+			}
+			for _, it := range pk.Items {
+				name := strings.TrimPrefix(c.itemName(it.Item.NetworkID), "minecraft:")
+				label := name
+				if it.Item.MetadataValue != 0 {
+					label += fmt.Sprintf(" %d", it.Item.MetadataValue)
+				}
+				if seen[label]++; seen[label] > 1 {
+					label += fmt.Sprintf(" (%d)", seen[label])
+				}
+				items = append(items, creative{name: name, label: label, id: it.CreativeItemNetworkID, item: it.Item})
+			}
+		}
+	})
+	return items
 }

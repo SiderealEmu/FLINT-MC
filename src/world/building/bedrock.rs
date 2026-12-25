@@ -163,10 +163,10 @@ fn sign_color(argb: i64) -> &'static str {
 }
 
 /// One side of a sign.
-fn side(c: &Compound) -> Compound {
-    let mut lines = c.str("Text").unwrap_or("").split('\n').map(|l| Tag::String(l.into()));
+fn side(c: &Compound, max_width: u32) -> Compound {
+    let lines = crate::game::blockfx::sign_lines(c.str("Text").unwrap_or(""), max_width);
     let mut out = Compound::new();
-    out.insert("messages", Tag::List(8, (0..4).map(|_| lines.next().unwrap_or(Tag::String(String::new()))).collect()));
+    out.insert("messages", Tag::List(8, lines.into_iter().map(Tag::String).collect()));
     out.insert("color", Tag::String(c.int("SignTextColor").map_or("black", sign_color).into()));
     out.insert("has_glowing_text", Tag::Byte(c.flag("IgnoreLighting") as i8));
     out
@@ -255,9 +255,10 @@ fn tell(b: &mut Building, cell: usize, a: &Compound) {
         }
         "Music" => b.cells[cell] = with_prop(s, "note", &a.int("note").unwrap_or(0).clamp(0, 24).to_string()),
         "Sign" | "HangingSign" => {
+            let max = crate::game::blockfx::sign_line_width(a.str("id") == Some("HangingSign"));
             // (One side with its words beside the block, before 1.19.80.)
-            c.insert("front_text", Tag::Compound(side(a.compound("FrontText").unwrap_or(a))));
-            c.insert("back_text", Tag::Compound(side(a.compound("BackText").unwrap_or(&Compound::new()))));
+            c.insert("front_text", Tag::Compound(side(a.compound("FrontText").unwrap_or(a), max)));
+            c.insert("back_text", Tag::Compound(side(a.compound("BackText").unwrap_or(&Compound::new()), max)));
             c.insert("is_waxed", Tag::Byte(a.flag("IsWaxed") as i8));
         }
         "Lectern" => {

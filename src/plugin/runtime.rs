@@ -35,7 +35,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.109.0";
+pub const API_VERSION: &str = "0.111.0";
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -338,6 +338,8 @@ struct Loaded {
     enabled: bool,
     /// It trapped and is not called again.
     failed: bool,
+    /// The game knows that (`take_fallen`).
+    failure_told: bool,
     /// Makes the land of its worlds. (It goes on with that when the plugin itself has stopped:
     /// each instance has nothing to do with the others.)
     land: Option<Landmaker>,
@@ -1296,6 +1298,15 @@ impl Runtime {
                 }
             }
         }
+    }
+
+    /// The plugins that stopped by themselves since last asked. (Their commands are gone too:
+    /// there is something to `take_commands`.)
+    pub fn take_fallen(&mut self) -> Vec<String> {
+        self.plugins.iter_mut().filter(|p| p.failed && !p.failure_told).map(|mut p| {
+            p.failure_told = true;
+            p.info.id.clone()
+        }).collect()
     }
 
     /// The commands of running plugins and the permissions they declared, if they changed
@@ -2816,7 +2827,7 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
     let maker = Arc::new(maker);
     state.pool = Some((pool.clone(), maker.clone()));
     let (store, bindings) = maker.make(state, deadline(s))?;
-    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, land: None, times: Times::default(), start_took: None })
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, failure_told: false, land: None, times: Times::default(), start_took: None })
 }
 
 /// What a plugin prints by itself goes where the log goes, and like the log it waits for no
@@ -3306,7 +3317,8 @@ impl server::Host for State {
     }
 
     fn hold_still(&mut self, player: i32, still: bool) {
-        self.host().hold_still(player, still)
+        let plugin = self.id.clone();
+        self.host().hold_still(&plugin, player, still)
     }
 
     fn hide_player(&mut self, player: i32, seen_by: Option<String>) {
@@ -3366,6 +3378,10 @@ impl server::Host for State {
 
     fn can_see(&mut self, viewer: i32, player: i32) -> bool {
         self.host().can_see(viewer, player)
+    }
+
+    fn carried_over(&mut self, player: i32) -> bool {
+        self.host().carried_over(player)
     }
 
     fn ping(&mut self, player: i32) -> Option<u32> {
@@ -4416,6 +4432,16 @@ impl server::Host for State {
     fn hide_picture(&mut self, player: i32, id: String) {
         let plugin = self.id.clone();
         self.host().hide_picture(&plugin, player, &id)
+    }
+
+    fn show_full_picture(&mut self, player: i32, picture: FullPicture) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().show_full_picture(&plugin, player, picture)
+    }
+
+    fn hide_full_picture(&mut self, player: i32) {
+        let plugin = self.id.clone();
+        self.host().hide_full_picture(&plugin, player)
     }
 
     fn can_show_pictures(&mut self, player: i32) -> bool {

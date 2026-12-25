@@ -5,6 +5,7 @@ use super::display::Form;
 use super::packets::*;
 use super::link::{self, Datagram, Link, Listed, Piece};
 use super::raknet::ID_GAME;
+use super::recipes::Unlock;
 use super::skin::SkinData;
 use crate::config::Config;
 use crate::data;
@@ -114,7 +115,8 @@ enum Rule {
 }
 
 /// The game rules sent in StartGame: the list and defaults of Mojang's server 1.26.71.
-/// `doDayLightCycle`, `doImmediateRespawn` and `showCoordinates` are filled in from the world.
+/// `doDayLightCycle`, `doImmediateRespawn`, `doLimitedCrafting` and `showCoordinates` are filled in
+/// from the world.
 const START_GAME_RULES: &[(&str, Rule)] = &[
     ("commandBlockOutput", Rule::Bool(true)),
     ("commandBlocksEnabled", Rule::Bool(true)),
@@ -144,7 +146,7 @@ const START_GAME_RULES: &[(&str, Rule)] = &[
     ("projectilesCanBreakBlocks", Rule::Bool(true)),
     ("pvp", Rule::Bool(true)),
     ("randomTickSpeed", Rule::Int(1)),
-    ("recipesUnlock", Rule::Bool(false)),
+    ("recipesUnlock", Rule::Bool(true)),
     ("respawnBlocksExplode", Rule::Bool(true)),
     ("sendCommandFeedback", Rule::Bool(true)),
     ("showBorderEffect", Rule::Bool(true)),
@@ -399,12 +401,18 @@ struct Conn {
     fake_chest: Option<plugin_menu::FakeChest>,
     /// The screen the server closed last, until the client has answered.
     closing: Option<(u8, Instant)>,
+    /// The window of the lectern the player reads at.
+    lectern: Option<u8>,
+    /// The number the client gave its last tick.
+    input_tick: u64,
     sent_form: Option<plugin_menu::SentForm>,
     dead: bool,
     /// Item and experience-orb entities spawned on this client.
-    entities: FxHashSet<i32>,
-    /// Primed TNT shown on this client: Bedrock places it 0.49 higher (Geyser's offset).
-    tnt: HashSet<i32>,
+    entities: FxHashMap<i32, survival::Thing>,
+    /// Those far away from a device that gets fewer updates, where they are now, and when it is
+    /// told so.
+    late: BTreeMap<i32, [f64; 3]>,
+    late_due: Option<Instant>,
     /// Where something falling has just come from or become a block, until the block is told:
     /// which one, and whether it landed (`Event::BedrockFalls`).
     falls: FxHashMap<[i32; 3], (i32, bool)>,
@@ -517,6 +525,8 @@ struct Conn {
     spawn_sent: bool,
     /// The recipe table the client has (`recipes::table`), once it has one.
     recipes_sent: usize,
+    /// The recipes its player learned that the client is not told of yet.
+    known_recipes: Vec<u16>,
     /// Live updates: held until the player is in the game (an update waits for logins).
     login: Option<crate::upgrade::LoginGuard>,
     began: Instant,
@@ -747,10 +757,13 @@ impl Conn {
             shopkeeper: false,
             fake_chest: None,
             closing: None,
+            lectern: None,
+            input_tick: 0,
             sent_form: None,
             dead: false,
             entities: Default::default(),
-            tnt: HashSet::new(),
+            late: BTreeMap::new(),
+            late_due: None,
             falls: Default::default(),
             settling: Vec::new(),
             pending_entities: HashMap::new(),
@@ -796,6 +809,7 @@ impl Conn {
             border: Default::default(),
             spawn_sent: false,
             recipes_sent: 0,
+            known_recipes: Vec::new(),
             login: None,
             began: Instant::now(),
             pace: Pace::default(),
@@ -1098,6 +1112,7 @@ impl Conn {
     }
 
     fn flush_batch(&mut self) {
+        self.tell_learned();
         if !self.spliced.is_empty() {
             let mut out = std::mem::take(&mut self.spliced);
             self.press_batch(&mut out);
@@ -1503,6 +1518,7 @@ impl Conn {
                 let max = r.u8().map(i32::from).unwrap_or(0);
                 self.chunk_radius_request(want, max);
                 if self.stage == Stage::Spawning && !self.spawn_sent {
+                    let known = std::mem::take(&mut self.known_recipes);
                     self.spawn_sent = true;
                     self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
                     self.flush_batch();
@@ -1511,6 +1527,7 @@ impl Conn {
                     let table = super::recipes::table();
                     self.recipes_sent = table as *const _ as usize;
                     self.send_raw_batch(table.batch.clone());
+                    self.unlocked(Unlock::All, &known);
                 }
             }
             (Stage::Spawning, SET_LOCAL_PLAYER_AS_INITIALISED) => {
@@ -1824,14 +1841,14 @@ impl Conn {
             b.bool(true); // commands enabled
             b.bool(false); // texture packs required
             // Game rules: every rule Mojang's server lists, so the client never falls back
-            // on a default of its own. Recipes are not locked behind discovery here
-            // (Flint sends no UnlockedRecipes), and coordinates show as on Java's F3 screen.
+            // on a default of its own. Coordinates show as on Java's F3 screen.
             b.uvar(START_GAME_RULES.len() as u32);
             for &(name, value) in START_GAME_RULES {
                 // What the client itself acts on is as it is now in this world.
                 let value = match name {
                     "doDayLightCycle" => Rule::Bool(day_cycle),
                     "doImmediateRespawn" => Rule::Bool(join.rules.bool("immediate_respawn")),
+                    "doLimitedCrafting" => Rule::Bool(join.rules.bool("limited_crafting")),
                     "showCoordinates" => Rule::Bool(!join.rules.bool("reduced_debug_info")),
                     _ => value,
                 };
@@ -2995,7 +3012,7 @@ impl Conn {
         r.uvar()?; // play mode
         let interaction_model = r.zz32()?;
         r.skip(8)?; // interact pitch/yaw
-        r.uvar64()?; // tick
+        self.input_tick = r.uvar64()?;
         r.skip(12)?; // delta
         if r.bool()? {
             self.auth_item_interaction(r)?;
@@ -3096,7 +3113,7 @@ impl Conn {
         }
         // (These two ways of saying it go together: the second changes nothing.)
         for (at, (id, landed)) in std::mem::take(&mut self.falls) {
-            if self.entities.contains(&id) && self.loaded.contains(&ChunkPos::of_block(at[0], at[2])) {
+            if self.entities.contains_key(&id) && self.loaded.contains(&ChunkPos::of_block(at[0], at[2])) {
                 let state = self.world.get_block(at[0], at[1], at[2]);
                 self.send(UPDATE_BLOCK_SYNCED, |b| put_synced(b, at, data::java_to_bedrock()[state as usize], id, landed));
             }
@@ -3120,7 +3137,7 @@ impl Conn {
         if hash == data::java_to_bedrock()[0] && self.decor_block_changed((x, y, z)) {
             return;
         }
-        match self.falls.remove(&[x, y, z]).filter(|f| self.entities.contains(&f.0)) {
+        match self.falls.remove(&[x, y, z]).filter(|f| self.entities.contains_key(&f.0)) {
             Some((id, landed)) => self.send(UPDATE_BLOCK_SYNCED, |b| put_synced(b, [x, y, z], hash, id, landed)),
             None => self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], hash, false)),
         }
@@ -3137,7 +3154,7 @@ impl Conn {
         for p in seated {
             self.hide_shoulders(p);
         }
-        let mut gone: Vec<i64> = self.entities.drain().map(|i| i as i64).collect();
+        let mut gone: Vec<i64> = self.entities.drain().map(|(i, _)| i as i64).collect();
         gone.extend(self.decor.take_actors());
         self.records_end();
         for (i, m) in std::mem::take(&mut self.mobs).iter() {
@@ -3159,6 +3176,7 @@ impl Conn {
         }
         self.pending_entities.clear();
         self.pending_mobs.clear();
+        self.late.clear();
         self.tune.throttle.clear();
         self.cracking.clear();
         // A change to the dimension the client is in does nothing there. So between two that
@@ -3466,6 +3484,35 @@ impl Conn {
         });
     }
 
+    /// The player learned or forgot recipes.
+    fn unlocked(&mut self, how: Unlock, list: &[u16]) {
+        if !self.spawn_sent {
+            match how {
+                Unlock::All => self.known_recipes = list.to_vec(),
+                Unlock::New => self.known_recipes.extend(list),
+                Unlock::Gone => self.known_recipes.retain(|r| !list.contains(r)),
+            }
+            return;
+        }
+        // What it learned at once is one note on the screen.
+        if how == Unlock::New {
+            return self.known_recipes.extend(list);
+        }
+        self.tell_learned();
+        self.send(UNLOCKED_RECIPES, |b| super::recipes::put_unlocked(b, how, list));
+    }
+
+    fn tell_learned(&mut self) {
+        if self.known_recipes.is_empty() || !self.spawn_sent {
+            return;
+        }
+        let list = std::mem::take(&mut self.known_recipes);
+        // (Some are no secret on Bedrock.)
+        if super::recipes::any_locked(&list) {
+            self.send(UNLOCKED_RECIPES, |b| super::recipes::put_unlocked(b, Unlock::New, &list));
+        }
+    }
+
     fn event(&mut self, ev: &Event) {
         let _reader = crate::text::read_by(self.reads.as_ref());
         self.placed = self.placed.wrapping_add(ev.places().is_some() as u32);
@@ -3488,6 +3535,12 @@ impl Conn {
                     self.send_raw_batch(table.batch.clone());
                 }
             }
+            Event::RecipeBook { recipes, .. } => {
+                let known: Vec<u16> = recipes.iter().map(|r| r.0).collect();
+                self.unlocked(Unlock::All, &known);
+            }
+            Event::RecipesUnlocked(list) => self.unlocked(Unlock::New, list),
+            Event::RecipesRemoved(list) => self.unlocked(Unlock::Gone, list),
             // A plugin's form: the game lays it out from JSON and answers with its number.
             Event::Form { id, form } => {
                 self.form_open(*id, form.bedrock());
@@ -3516,7 +3569,7 @@ impl Conn {
             Event::BlockChanged { x, y, z, state, layer } => self.block_changed([*x, *y, *z], *state, *layer),
             Event::BedrockFalls(list) => {
                 self.falls = list.iter().map(|f| (f.at, (f.id, f.landed))).collect();
-                self.settling.extend(list.iter().filter(|f| f.landed && self.entities.contains(&f.id)).map(|f| (f.id, SETTLES)));
+                self.settling.extend(list.iter().filter(|f| f.landed && self.entities.contains_key(&f.id)).map(|f| (f.id, SETTLES)));
             }
             Event::BlocksChanged(s) => {
                 for &(at, state, layer) in &s.blocks {
@@ -3933,7 +3986,7 @@ impl Conn {
                 // Only one this client was shown (the game shows each player what is near).
                 if let Some(p) = self.pending_entities.get_mut(&e.id) {
                     *p = e.clone();
-                } else if self.stage == Stage::Playing && self.entities.contains(&e.id) {
+                } else if self.stage == Stage::Playing && self.entities.contains_key(&e.id) {
                     self.entity_changed(e);
                 }
             }
@@ -4028,7 +4081,7 @@ impl Conn {
             Event::TakeItem { collector, item, orb: None, .. } => self.take_item(*collector, *item),
             Event::TakeItem { item, orb: Some(at), .. } => {
                 // The sound of an orb; it just goes away then.
-                if self.entities.contains(item) {
+                if self.entities.contains_key(item) {
                     self.send(LEVEL_EVENT, |b| {
                         b.zz32(1051);
                         b.vec3(at[0] as f32, at[1] as f32, at[2] as f32);

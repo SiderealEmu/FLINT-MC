@@ -39,7 +39,6 @@ use std::net::UdpSocket;
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;
 
-pub static SERVER_PORTS: LazyLock<Mutex<RangeFrom<u16>>> = LazyLock::new(|| Mutex::new(4433..));
 pub static CLIENT_PORTS: LazyLock<Mutex<RangeFrom<u16>>> = LazyLock::new(|| Mutex::new(44433..));
 
 fn min_opt<T: Ord>(x: Option<T>, y: Option<T>) -> Option<T> {
@@ -95,6 +94,7 @@ struct TestEndpoint {
 impl TestEndpoint {
     fn new(endpoint: Endpoint, addr: SocketAddr) -> Self {
         let socket = UdpSocket::bind(addr).expect("failed to bind UDP socket");
+        let addr = socket.local_addr().unwrap();
         socket
             .set_read_timeout(Some(Duration::new(0, 10_000_000)))
             .unwrap();
@@ -226,17 +226,11 @@ impl Pair {
     }
 
     pub fn new_from_endpoint(client: Endpoint, server: Endpoint) -> Self {
-        let server_addr = SocketAddr::new(
-            Ipv4Addr::LOCALHOST.into(),
-            SERVER_PORTS.lock().unwrap().next().unwrap(),
-        );
-        let client_addr = SocketAddr::new(
-            Ipv4Addr::LOCALHOST.into(),
-            CLIENT_PORTS.lock().unwrap().next().unwrap(),
-        );
+        // (The system knows which ports are free; counted ones ran into those of other programs.)
+        let addr = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 0);
         Self {
-            server: TestEndpoint::new(server, server_addr),
-            client: TestEndpoint::new(client, client_addr),
+            server: TestEndpoint::new(server, addr),
+            client: TestEndpoint::new(client, addr),
             time: Instant::now(),
             latency: Duration::new(0, 0),
         }

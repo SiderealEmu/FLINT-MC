@@ -188,6 +188,97 @@
     ]
   },
 
+  // A picture that fills the screen, and the dark around it. Its pixels are two of the
+  // interface's, so its characters are twice as big, and the gaps between them too. The text
+  // lies in a panel wider than any screen: a line without room for it would be broken.
+  "flint_picture_now_f@hud.flint_picture_text": {
+    "font_scale_factor": 0.2,
+    "bindings": [
+      { "binding_name": "#hud_title_text_string" },
+      {
+        "binding_type": "view",
+        "source_property_name": "(#hud_title_text_string - 'flint_pic_f_')",
+        "target_property_name": "#text"
+      }
+    ]
+  },
+  "flint_picture_f": {
+    "type": "panel",
+    "size": ["100%", "100%"],
+    "layer": 40,
+    "$mark": "flint_pic_f_",
+    "controls": [
+      {
+        "kept_room": {
+          "type": "panel",
+          "size": [1000, 600],
+          "layer": 2,
+          "controls": [
+            {
+              "kept_middle": {
+                "type": "panel",
+                "size": ["100%cm", "100%cm"],
+                "controls": [
+                  { "kept_below@hud.flint_picture_kept": { "font_scale_factor": 0.2, "offset": [0.5, 0], "layer": 1 } },
+                  { "kept_above@hud.flint_picture_kept": { "font_scale_factor": 0.2, "layer": 2 } }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "now": {
+          "type": "panel",
+          "size": ["100%", "100%"],
+          "layer": 1,
+          "controls": [
+            {
+              "dark": {
+                "type": "image",
+                "texture": "textures/ui/white_background",
+                "color": [0.047, 0.051, 0.063],
+                "size": ["100%", "100%"],
+                "layer": 0
+              }
+            },
+            {
+              "now_room": {
+                "type": "panel",
+                "size": [1000, 600],
+                "layer": 5,
+                "controls": [
+                  {
+                    "now_middle": {
+                      "type": "panel",
+                      "size": ["100%cm", "100%cm"],
+                      "controls": [
+                        { "below@hud.flint_picture_now_f": { "offset": [0.5, 0], "layer": 1 } },
+                        { "above@hud.flint_picture_now_f": { "layer": 2 } }
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          ],
+          "bindings": [
+            { "binding_name": "#hud_title_text_string" },
+            {
+              // A mark with nothing behind it says that the picture is gone.
+              "binding_type": "view",
+              "source_property_name": "(not ((#hud_title_text_string - 'flint_pic_f_') = #hud_title_text_string) and not (#hud_title_text_string = 'flint_pic_f_'))",
+              "target_property_name": "#visible"
+            }
+          ]
+        }
+      }
+    ]
+  },
+
+  // What others say is read above it.
+  "chat_panel": { "layer": 60 },
+
   "root_panel": {
     "modifications": [
       {
@@ -196,7 +287,8 @@
         "value": [
           { "flint_picture_left@hud.flint_picture_l": { "anchor_from": "top_left", "anchor_to": "top_left" } },
           { "flint_picture_middle@hud.flint_picture_m": { "anchor_from": "top_middle", "anchor_to": "top_middle" } },
-          { "flint_picture_right@hud.flint_picture_r": { "anchor_from": "top_right", "anchor_to": "top_right" } }
+          { "flint_picture_right@hud.flint_picture_r": { "anchor_from": "top_right", "anchor_to": "top_right" } },
+          { "flint_picture_full@hud.flint_picture_f": {} }
         ]
       }
     ]

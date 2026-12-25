@@ -107,8 +107,23 @@ var peace = []deed{
 	{name: "a warden alone", ticks: 1500, java: []string{"summon warden X -60 Z+4"}},
 }
 
+// The two bosses. (A dragon away from its island flies around the middle of the world, so what
+// it does in a fight is not to be seen here, only that it is there, is hurt and dies.)
+var bosses = []deed{
+	{name: "a wither comes and fights", ticks: 500, java: []string{"summon wither X -60 Z+2 {Invul:220}"}, bds: []string{"summon wither X -60 Z+2 0 0 minecraft:from_built"}},
+	{name: "a wither among cows", ticks: 300, java: append(each("cow", "cow", "cow"), "summon wither X -58 Z+4")},
+	{name: "a wither killed", ticks: 60, java: []string{"summon wither X -60 Z+2", "WAIT", "kill @e[type=wither]"}},
+	{name: "a dragon comes", ticks: 100, java: []string{"summon ender_dragon X -50 Z+2"}},
+	{name: "a dragon killed", ticks: 260, java: []string{"summon ender_dragon X -50 Z+2", "WAIT", "kill @e[type=ender_dragon]"}},
+	{name: "a crystal", ticks: 60, java: []string{"summon end_crystal X -60 Z+2"}, bds: []string{"summon ender_crystal X -60 Z+2"}},
+}
+
 func init() {
 	scenarios = append(scenarios, &Scenario{
+		Name: "bosses", What: "a wither and a dragon come, fight and die: bars, sounds, events, flags, data (run with -only; DEED and PART as for deeds)",
+		Measure: true, Spot: [2]int{1300, 1620},
+		Run: func(e *Env) { runDeeds(e, bosses, "survival") },
+	}, &Scenario{
 		Name: "peace", What: "what mobs do when nobody fights: eat, rest, dance, work, dig (run with -only; DEED and PART as for deeds)",
 		Measure: true, Spot: [2]int{1300, 1560},
 		Run: func(e *Env) { runDeeds(e, peace, "creative") },
@@ -227,6 +242,13 @@ func (c *Client) deedsOf(mark int) string {
 		return "?"
 	}
 	look := func(id uint64, meta protocol.EntityMetadata) {
+		if t := whose(id); t == "wither" || t == "ender_dragon" {
+			for k, v := range meta {
+				if k != protocol.EntityDataKeyFlags && k != protocol.EntityDataKeyFlagsTwo && fmt.Sprint(v) != "0" {
+					said[fmt.Sprintf("%s data %d", t, k)] = true
+				}
+			}
+		}
 		was := flags[id]
 		for i, k := range []uint32{protocol.EntityDataKeyFlags, protocol.EntityDataKeyFlagsTwo} {
 			is, ok := meta[k].(int64)
@@ -269,6 +291,8 @@ func (c *Client) deedsOf(mark int) string {
 			said[fmt.Sprintf("level %d/%d", p.EventType, p.EventData)] = true
 		case *packet.ActorEvent:
 			said[fmt.Sprintf("event %s %d/%d", whose(p.EntityRuntimeID), p.EventType, p.EventData)] = true
+		case *packet.BossEvent:
+			said[fmt.Sprintf("bar %d %q colour %d overlay %d", p.EventType, p.BossBarTitle, p.Colour, p.Overlay)] = true
 		case *packet.Animate:
 			said[fmt.Sprintf("swing %s %d", whose(p.EntityRuntimeID), p.ActionType)] = true
 		case *packet.AnimateEntity:

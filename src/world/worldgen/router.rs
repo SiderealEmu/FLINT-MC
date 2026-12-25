@@ -2,6 +2,7 @@
 //! them (`RandomState`): the compiled noise router and the named random streams.
 
 use super::df::{Anchors, CompileCtx, Compiler, DfRef, Loader};
+use super::providers::Whole;
 use super::rand::{Positional, Random};
 use super::sampler::Sampler;
 use serde_json::Value;
@@ -44,7 +45,7 @@ impl NoiseSettings {
     /// `load`, from the settings themselves.
     pub fn parse(loader: &mut Loader, json: Value) -> Result<Self, String> {
         let noise = json.get("noise").ok_or("noise settings without noise")?;
-        let int = |v: &Value, k: &str| v.get(k).and_then(|x| x.as_i64()).map(|x| x as i32).ok_or_else(|| format!("missing {k}"));
+        let int = |v: &Value, k: &str| v.get(k).and_then(|x| x.whole()).map(|x| x as i32).ok_or_else(|| format!("missing {k}"));
         let r = json.get("noise_router").ok_or("noise settings without router")?;
         let mut router = Vec::new();
         for f in ROUTER_FIELDS {
@@ -93,6 +94,8 @@ pub struct RandomState {
     pub router: [Arc<Sampler>; 8],
     pub aquifers: Option<[Arc<Sampler>; 6]>,
     factories: Mutex<HashMap<String, Positional>>,
+    /// Samplers of density functions asked for by name (`sampler_named`).
+    named: Mutex<HashMap<String, Option<Arc<Sampler>>>>,
 }
 
 impl RandomState {
@@ -102,12 +105,21 @@ impl RandomState {
         let mut compiler = Compiler::new(ctx);
         let router = std::array::from_fn(|i| compiler.sampler(&settings.router[i]));
         let aquifers = settings.aquifers.as_ref().map(|a| std::array::from_fn(|i| compiler.sampler(&a[i])));
-        Self { seed, random, compiler: Mutex::new(compiler), router, aquifers, factories: Mutex::new(HashMap::new()) }
+        Self { seed, random, compiler: Mutex::new(compiler), router, aquifers, factories: Default::default(), named: Default::default() }
     }
 
     /// `getSampler` for any other density function (material rules, debug functions).
     pub fn sampler(&self, f: &DfRef) -> Arc<Sampler> {
         self.compiler.lock().unwrap().sampler(f)
+    }
+
+    /// The same of one of the data packs' functions, by its id (None: there is no such).
+    pub fn sampler_named(&self, id: &str) -> Option<Arc<Sampler>> {
+        if let Some(s) = self.named.lock().unwrap().get(id) {
+            return s.clone();
+        }
+        let s = Loader::default().parse(&Value::from(id)).ok().map(|f| self.sampler(&f));
+        self.named.lock().unwrap().entry(id.to_string()).or_insert(s).clone()
     }
 
     /// `getOrCreateRandomFactory`.

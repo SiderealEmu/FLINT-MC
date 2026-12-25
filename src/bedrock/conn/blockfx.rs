@@ -3,9 +3,12 @@
 //! written (BookEdit) and pages turned on a lectern (LecternUpdate).
 
 use super::*;
-use crate::game::blockfx::{Act, Fx};
+use crate::game::blockfx::{Act, Drive, Fx};
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, DecodeError};
+
+/// The container type of a lectern's screen.
+pub(super) const CONTAINER_LECTERN: u8 = 25;
 
 /// Nesting allowed in NBT a client sends.
 const MAX_DEPTH: u32 = 16;
@@ -234,10 +237,31 @@ impl Conn {
                     b.i32_le(-1);
                 });
             }
-            // Bedrock clients open books on their own, and read a lectern's book and page
-            // from its block actor.
-            Fx::OpenBook { .. } | Fx::OpenLectern { .. } | Fx::LecternPage { .. } => {}
+            Fx::OpenLectern { window, pos, .. } => {
+                self.lectern = Some(*window);
+                self.send(CONTAINER_OPEN, |b| {
+                    b.u8(*window);
+                    b.u8(CONTAINER_LECTERN);
+                    b.block_pos(pos[0], pos[1], pos[2]);
+                    b.zz64(-1);
+                });
+            }
+            Fx::Driven { by, ticks } => self.driven(*by, *ticks),
+            // Bedrock clients open books on their own, and read a lectern's page from its
+            // block actor.
+            Fx::OpenBook { .. } | Fx::LecternPage { .. } => {}
         }
+    }
+
+    /// MovementEffect: its own player is moved by this from now on, for so many ticks.
+    pub(super) fn driven(&mut self, by: Drive, ticks: i32) {
+        let (id, now) = (self.id, self.input_tick);
+        self.send(MOVEMENT_EFFECT, |b| {
+            b.uvar64(id as u64);
+            b.zz32(by as i32);
+            b.zz32(ticks);
+            b.uvar64(now);
+        });
     }
 
     /// Where a lodestone compass with this tracking handle points: the client asks before it

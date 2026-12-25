@@ -216,6 +216,9 @@ func (c *Client) madeOf(mark int, at protocol.BlockPos) string {
 		made[k] = is
 	}
 	for _, r := range c.recs[mark:] {
+		if !r.FromServer {
+			continue
+		}
 		switch p := r.Pk.(type) {
 		case *packet.UpdateBlock:
 			put(p.Position, fmt.Sprintf("block%d", p.Layer), fmt.Sprintf("%08x", p.NewBlockRuntimeID))

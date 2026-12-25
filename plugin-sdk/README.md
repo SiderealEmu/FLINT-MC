@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.109.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.111.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -319,6 +319,29 @@ start takes no such time. (That folder holds code the server runs as it is: neve
 from somebody else there. The `plugins` folder is the one for those.)
 The plugin's name, version, description and authors come from `Cargo.toml`.
 
+### When a plugin starts and stops
+
+| What happens | The plugin that ran sees | The one that starts sees |
+| --- | --- | --- |
+| The server starts | | `enable`, then `on_join` of whoever comes |
+| The server stops | `disable`, with everybody still online | |
+| `/plugins reload` | `disable`, with everybody still online | `enable`, with everybody online already |
+| A [live update](../docs/live-updates.md) of Flint | `on_quit` of everybody, then `disable` | `enable`, then `on_join` of everybody |
+
+- What a plugin has in its memory goes with it. What is to stay belongs in a file, a
+  [database](#a-database) or on the [player, mob or block](#blocks-of-your-own) it is about. Whoever saves
+  something for a player when they leave does it in `on_quit` and, for everybody who is still
+  online, in `disable`.
+- What it has put on players' screens goes too: sidebars, boss bars, open menus and the like. Put it
+  back in `on_join`, and for a reload in `enable`: `for player in server::online_players()`.
+- In a live update nobody leaves and nobody comes, and the server says nothing of the kind. So ask
+  `player.carried_over()` in `on_quit` and `on_join` before you greet somebody or tell others about
+  them. The examples [`hello`](examples/hello/src/lib.rs) and [`bridge`](examples/bridge/src/lib.rs)
+  do.
+
+A test can play all of it: `the server restarts`, `the server is updated` and
+`console runs /plugins reload`.
+
 ### Testing a plugin
 
 A plugin is tried out without a game, and without a server to look after:
@@ -418,8 +441,8 @@ server does. The [example plugins](examples) have tests to look at.
 | `console sees "Hello"` | in the answers to its commands, and in the log |
 
 **Everything else**: `console runs /give Alex minecraft:apple`, `wait 3 seconds` (or `5 ticks`),
-`the server restarts` (everybody is gone after it, and what was saved is there), and `#` before a
-remark.
+`the server restarts` (everybody is gone after it, and what was saved is there), `the server is
+updated` (a new version of Flint takes over while everybody stays), and `#` before a remark.
 
 What to know:
 
@@ -518,6 +541,22 @@ file is the one that counts, so raise it in `Cargo.toml` before you publish.
 Everything below works the same for Java and Bedrock players. Names are vanilla Java
 names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 `minecraft:entity.enderman.teleport`), and Flint translates them for Bedrock.
+
+| About | Read |
+| --- | --- |
+| Hear of things and act | [Events](#events), [Calls](#calls), [Many blocks at once](#many-blocks-at-once), [Whole chunks](#whole-chunks), [Breaking blocks for a player](#breaking-blocks-for-a-player), [Work on other cores](#work-on-other-cores) |
+| Commands and texts | [Commands with parts](#commands-with-parts), [Words to click on](#words-to-click-on), [Words that stand for something](#words-that-stand-for-something), [Icons in text](#icons-in-text), [Several languages](#several-languages) |
+| What players see | [Menus and the screen](#menus-and-the-screen), [What only one player sees](#what-only-one-player-sees), [Marks on the locator bar](#marks-on-the-locator-bar), [Scenes: the camera and the dark](#scenes-the-camera-and-the-dark), [Pictures and maps](#pictures-and-maps), [Fog for one Bedrock player](#fog-for-one-bedrock-player), [The server list](#the-server-list) |
+| Players | [Looking after players](#looking-after-players), [Scores and teams](#scores-and-teams), [Records, borders and finding places](#records-borders-and-finding-places), [Fights](#fights), [Protecting land](#protecting-land), [Disguises](#disguises), [Skins for players](#skins-for-players), [Animations for players](#animations-for-players), [Players see their own body](#players-see-their-own-body), [Clicks on a phone](#clicks-on-a-phone) |
+| Items | [Items of your own](#items-of-your-own), [Food, tools, armour and shields](#food-tools-armour-and-shields), [Items held in use](#items-held-in-use), [Larger in the hand](#larger-in-the-hand), [What an item is good for, and what its tooltip says](#what-an-item-is-good-for-and-what-its-tooltip-says), [Enchanting and repairing](#enchanting-and-repairing), [Enchantments of your own](#enchantments-of-your-own), [Recipes](#recipes), [Where things come from](#where-things-come-from) |
+| Blocks | [Blocks of your own](#blocks-of-your-own), [Plants and crops](#plants-and-crops), [Trees](#trees), [Liquids of your own](#liquids-of-your-own), [Models that turn and spin](#models-that-turn-and-spin), [Machines](#machines), [Structures that move](#structures-that-move) |
+| Mobs and people | [Mobs of your own](#mobs-of-your-own), [Guards and companions](#guards-and-companions), [Pets, young ones and leads](#pets-young-ones-and-leads), [People who are no players](#people-who-are-no-players), [Raids](#raids) |
+| The land | [Worlds of your own](#worlds-of-your-own), [Ores and plants in the land](#ores-and-plants-in-the-land), [Templates, trees and structures](#templates-trees-and-structures), [Buildings from other programs](#buildings-from-other-programs), [World generation and other data pack files](#world-generation-and-other-data-pack-files) |
+| Changing the game itself | [Loot](#loot), [What is left behind](#what-is-left-behind), [The game's own screens](#the-games-own-screens), [What the game does by itself](#what-the-game-does-by-itself) |
+| Sound and looks | [Sounds of your own](#sounds-of-your-own), [Music discs, goat horns and paintings](#music-discs-goat-horns-and-paintings), [Particles of your own](#particles-of-your-own), [Files of your own in the resource packs](#files-of-your-own-in-the-resource-packs), [Mods in players' games](#mods-in-players-games) |
+| The server and its owner | [Settings for the server's owner](#settings-for-the-servers-owner), [Permissions](#permissions), [Running the server](#running-the-server) |
+| Data, other plugins and the network | [A database](#a-database), [Asking another plugin](#asking-another-plugin), [Web requests](#web-requests), [A web site](#a-web-site), [Web sockets](#web-sockets), [TCP lines](#tcp-lines) |
+| Ready to read and to copy | [Examples](#examples) |
 
 ### Events
 
@@ -779,7 +818,7 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **The screen:** `show_form` and `close_form`, `show_menu`, `set_menu_item` and
   `close_menu`, `open_trades` and `set_trades`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
   `set_tab_list`, `show_toast`, `show_book`: see "Menus and the screen" below.
-  `show_picture`, `new_map`, `draw_map`: see "Pictures and maps" below. `set_mark` and
+  `show_picture`, `show_full_picture`, `new_map`, `draw_map`: see "Pictures and maps" below. `set_mark` and
   `remove_mark`: see "Marks on the locator bar" below. `move_camera`, `release_camera` and
   `fade_screen`: see "Scenes: the camera and the dark" below. `icon`
   gives the text that shows a picture of the plugin's own: see "Icons in text".
@@ -4911,6 +4950,35 @@ server::give_item(p.id, &item)?;
   scripted clients, and seen in the Java game. On Bedrock what a scripted client is sent has
   been drawn again from the pack's files; it has not been seen in a real game yet.
 
+A picture can also fill the screen: a map to look over, a board to play on.
+
+```rust
+let (width, height, scale) = if p.edition == Edition::Java { (480, 240, 1) } else { (160, 90, 2) };
+server::show_full_picture(p.id, &FullPicture { width, height, scale, pixels })?;   // again: changes it
+p.hold_still(true);                                    // so that their keys are free for it
+// ... server::held_keys(p.id), on_hold_slot (the mouse wheel), and where they look
+server::hide_full_picture(p.id);
+p.hold_still(false);
+```
+
+- Its pixels are solid (`0xRRGGBB`), at most 128 colours, each `scale` pixels of the interface wide.
+  Chat, titles, forms and menus stay above it, all else is covered.
+- Java: up to 480x240 pixels of the interface, from the top of the screen. Windows are 427 to 480
+  of them wide, most of them, so what matters should stay 30 away from the sides. A full
+  picture in much detail is 100 KB and more before packing: show a coarser one (`scale` 2) while
+  it moves.
+- Changes are not queued up: a player on a slow line is sent the newest picture whenever there is room
+  for one, and never sees what is in between. So how often you change it is for the eye alone.
+- Bedrock: a `scale` of 2 and up to 240x135 pixels, in the middle; phones have room for some 160x90.
+  It changes six times a second at most.
+- **Give everyone a way out.** The picture covers the hotbar, and nobody has tried yet how well the
+  buttons on a phone's screen can be seen above it. So let anything close it that a player may press:
+  sneaking (`on_toggle_sneak`), jumping (`held_keys`), another slot (`on_hold_slot`); say so in
+  the picture itself or in chat; and close it when they die or go to another dimension. The example `atlas`
+  (`/atlas full`) does all this. If your plugin crashes, the server takes its pictures away and
+  lets go of those it held still.
+- Checked as the small pictures are.
+
 ### Marks on the locator bar
 
 The locator bar stands above the hotbar and shows which way others are. A plugin can put marks of
@@ -5482,7 +5550,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`bakery`](examples/bakery/src/lib.rs) sells bread for those coins: a plugin that needs
   another one, and asks it for the coins.
 - [`atlas`](examples/atlas/src/lib.rs) draws the land around a player from whole chunks:
-  on a Java player's screen, on a map in anyone's hand and on a web page.
+  in a corner of the screen or over all of it, where the movement keys move the map (`/atlas full`),
+  on a map in anyone's hand and on a web page.
 - [`staff`](examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying
   so after coming back), other players' inventories, workstations and a trash chest
   anywhere, what players who are away carry and where they are (`/peek`, `/seen`, `/bring`), a

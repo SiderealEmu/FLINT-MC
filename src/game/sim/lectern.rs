@@ -6,10 +6,10 @@
 //!
 //! The book and its page are a one-slot inventory of the container framework (type
 //! "lectern", saved as `Book` and `Page`), so saving and `/data` use the shared paths; no
-//! hopper reaches it, as in vanilla. Java reads through a screen (menu type lectern: the
-//! book in its only slot, the page as its only data value) kept here, outside the menu
-//! framework, because it has no player slots. Bedrock clients read the lectern's block actor
-//! and send the pages they turn to.
+//! hopper reaches it, as in vanilla. Players read through a screen kept here, outside the menu
+//! framework, because it has no player slots: Java's (menu type lectern) has the book in its
+//! only slot and the page as its only data value, Bedrock's shows what the lectern's block
+//! actor has and sends the pages its player turns to.
 
 use super::books::{is_readable, page_count};
 use super::commands::{Origin, Source};
@@ -164,21 +164,18 @@ impl Sim {
 
     // ---------- reading ----------
 
-    /// `openScreen`: a Java player gets the lectern's screen. A Bedrock client has opened
-    /// the book itself, from the lectern's block actor.
+    /// `openScreen`: the player gets the lectern's screen. (Mojang's Bedrock server opens it
+    /// as a container too; the client shows the book the block actor has.)
     pub(super) fn lectern_open(&mut self, id: i32, pos: P) {
         let Some(c) = self.stored(pos) else { return };
         let (book, page) = (c.items[0].clone(), page_of(c));
-        if self.players.get(&id).is_none_or(|p| p.snap.edition != crate::game::Edition::Java) {
-            return;
-        }
         self.close_for_next(id);
         let Some(p) = self.players.get_mut(&id) else { return };
         // (Nothing can be clicked meanwhile: what is on the cursor stays there.)
         p.inv.take_back();
         let window = p.next_window();
         p.using = None;
-        p.send(Event::Fx(Fx::OpenLectern { window, book: Box::new(book), page }));
+        p.send(Event::Fx(Fx::OpenLectern { window, book: Box::new(book), page, pos }));
         self.bx.lectern_viewers.push((id, window, pos));
     }
 

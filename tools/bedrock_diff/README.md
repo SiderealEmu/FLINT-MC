@@ -174,6 +174,11 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `digways` | a measurement: the same pace with enchantments, effects, under water and in the air |
 | `digmove` | a measurement: digging that moves from one log to the next in 14 ways (given up before, after, or without a word): which cracks begin and end for the digger and a bystander. Mojang's server ends the new dig as well when the old block is given up late; Flint goes on with it, as Java does |
 | `deeds` | a measurement: 80 scenes of mobs that do something (shoot, warn, pounce, roll, dig): what is seen and heard of it; `DEED=ghast` picks one, `PART=0/4` does a quarter |
+| `boosts` | a measurement (half a minute for each server): a player over a geyser and one who swims beside dolphins: what the client is told that moves it |
+| `learn` | a measurement (15 seconds for each server): a newcomer is given one thing after another: which recipes come into the recipe book |
+| `bosses` | a measurement (2 minutes for each server): a wither comes, fights and is killed, a dragon comes and is killed, a crystal: bars, sounds, events, flags and data. `DEED=wither` picks some |
+| `flights` | a measurement (1 minute for each server): everything that is thrown or shot, at a wall and over a field: where it comes from, how it turns, each move, where it ends (`WIELD="bow egg"` picks some) |
+| `fireworks` | a measurement (1 minute for each server): rockets with and without stars set off on the ground, shot by a crossbow and by dispensers, and behind a player who glides: what they carry, which way they face, how they are moved, sound and burst |
 | `peace` | a measurement: 19 scenes of mobs that nobody fights: eating, resting, dancing, digging, taking work, a day and a night among animals; `DEED` and `PART` as above |
 | `bedtime` | a measurement: four villagers and two babies go to bed at night, somebody comes while they sleep, and they get up: where a client has them, which way they are turned, their size and flags (two and a half minutes on Mojang's server, whose villagers sleep from 14000 to 2000) |
 | `postures` | a measurement: a player sneaks, sprints, crawls, swims and glides: the flags and the size a bystander is told, on the way and at the end, and how high above the feet the place is |
@@ -193,6 +198,11 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `effectends` | a measurement: cows that die infested, oozing, weaving and wind charged |
 | `effects` | a measurement (4 minutes for each server): 36 effects begin, grow stronger, are taken away and run out, then several at once, fire that does no harm and a cow: what the player, a bystander and a newcomer are told; `EFFECT=poison` picks some, `EFFECT=several` the second part (a minute) |
 | `fishing` | a measurement (2 minutes for each server): a rod is cast into a pool until something bites and is reeled in, three times, then on land, put away with the line out, and at a cow |
+| `drift` | a measurement (1 minute): items, orbs, sand and TNT fall, drift in a stream and come to a player: where each is told to be, how often, and the longest silence while it moves |
+| `spill` | a measurement (1 minute): 200 blocks of sand, 100 orbs, 216 stacks and 40 lit TNT fall: packets and bytes that telling one player of it takes |
+| `xp` | a measurement (1 minute): levels given and taken, orbs of every source on their way to a player: bar, sounds and orbs, for the player and a bystander |
+| `signs` | a measurement (3 minutes): signs of all four kinds put up, written on, dyed, made to glow, waxed, by one and by two players: the editor, the sign's data, sounds (`SIGN=hanging` picks one) |
+| `books` | a measurement (1 minute): a book and quill written page by page, signed, read, put on a lectern and turned by two players |
 | `maps` | a measurement (1 minute): an empty map is opened, turned with, sneaked with, asked for, carried off its edge, far away and back: every map packet its holder and a bystander get |
 | `mapcolours` | a measurement (1 minute): the colour of 140 blocks and of water 1 to 12 deep on a map. `ONLY="poppy lily_pad=waterlily"` asks for others (Java's name, and Bedrock's where it differs), `FLAT_BIOME=6` has Mojang's server make another biome (Bedrock's number); the biomes' colours in `src/game/map/tints.rs` were read this way |
 | `blockids` | not a comparison: prints the runtime ids Mojang's server sends for the blocks listed in the file `BEDROCK_DIFF_BLOCKS` (for `tools/bedrock_states.py`) |

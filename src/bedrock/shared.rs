@@ -71,14 +71,6 @@ impl Shared {
                 MobUpdate::Head { id, head_yaw, .. } if moved == Some((*id, *head_yaw)) => Entry::Along,
                 MobUpdate::Head { id, head_yaw, at } if !mobs::own_way(at.ty) => s.add(MOVE_ACTOR_DELTA, HEAD, |b| mobs::put_move(b, *id, at, *head_yaw, HEAD, false, mobs::glide(at.ty, &Path::default()))),
                 MobUpdate::Far { id, head_yaw, at, news, .. } if *news != 0 && !mobs::own_way(at.ty) => s.add(MOVE_ACTOR_DELTA, *news, |b| mobs::put_move(b, *id, at, *head_yaw, *news, false, far::EVERY)),
-                // (Of a mob that moves too. What is told of where it is not is left out by each connection.)
-                MobUpdate::Motion { id, .. } | MobUpdate::Unfelt { id, .. }
-                    if list[i + 1..].iter().take_while(|n| n.id() == *id).any(|n| matches!(n, MobUpdate::Move { ty, .. } if mobs::told_often(*ty))) =>
-                {
-                    Entry::Own
-                }
-                MobUpdate::Unfelt { .. } => Entry::Own,
-                MobUpdate::Motion { id, vel } => s.add(SET_ACTOR_MOTION, 0, |b| mobs::put_motion(b, *id, *vel)),
                 _ => Entry::Own,
             };
             s.entries.push(entry);

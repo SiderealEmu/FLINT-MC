@@ -166,7 +166,7 @@ impl What {
             What::Player(_, act) => {
                 !matches!(act, Act::See(..) | Act::Hear(..) | Act::Particles(..) | Act::Have(..) | Act::Hold(_) | Act::BeAt(_) | Act::Be(_))
             }
-            What::Console(_) | What::Restart => true,
+            What::Console(_) | What::Restart | What::Update => true,
             What::Logged(..) | What::Wait(_) | What::Check(..) => false,
         }
     }
@@ -542,6 +542,7 @@ impl Play<'_> {
                 found.ok_or_else(|| format!("it is{} so{}", if *holds { " not" } else { "" }, self.instead(condition)))
             }
             What::Restart => Ok(()),
+            What::Update => self.update(),
         }
     }
 
@@ -743,11 +744,8 @@ impl Play<'_> {
             }
         };
         let edition = j.edition.or(self.edition).unwrap_or(Edition::Java);
-        let bedrock = edition == Edition::Bedrock;
-        let uuid = crate::java::packets::offline_uuid(&if bedrock { format!("Bedrock:{name}") } else { name.to_string() });
-        let profile = || BedrockProfile { xuid: String::new(), skin: crate::bedrock::skin::SkinData::new(&[]), platform: 1, device_id: String::new(), sub: 0 };
-        let dir = self.sim.worlds.overworld.dir.clone();
-        let mut saved = crate::game::player::read_file(&crate::game::player::data_path(&dir, &uuid));
+        self.guests[i].edition = edition;
+        let (uuid, mut saved) = self.known(i);
         if let Some(mode) = &j.gamemode {
             let n = ["survival", "creative", "adventure", "spectator"].iter().position(|m| m == mode).unwrap_or(0);
             saved.get_or_insert_with(Compound::new).insert("playerGameType", Tag::Int(n as i32));
@@ -764,6 +762,42 @@ impl Play<'_> {
         }
         let language = crate::vanilla::languages::named(j.language.as_deref().unwrap_or("en_us"));
         self.sim.handle(ToGame::Speaks { uuid, language });
+        self.enter(i, uuid, saved, None)
+    }
+
+    /// Who a player is, and what is saved of them.
+    fn known(&self, i: usize) -> (Uuid, Option<Compound>) {
+        let g = &self.guests[i];
+        let uuid = crate::java::packets::offline_uuid(&if g.edition == Edition::Bedrock { format!("Bedrock:{}", g.name) } else { g.name.clone() });
+        let dir = self.sim.worlds.overworld.dir.clone();
+        (uuid, crate::game::player::read_file(&crate::game::player::data_path(&dir, &uuid)))
+    }
+
+    /// A newer version of Flint takes over: the plugins stop and start again, and whoever is online
+    /// stays.
+    fn update(&mut self) -> Done {
+        let frozen = self.sim.freeze();
+        let plugins = self.sim.plugin_settings.clone();
+        self.sim.start_plugins(&plugins);
+        for i in 0..self.guests.len() {
+            let g = &mut self.guests[i];
+            let id = g.id;
+            let Some(p) = frozen.players.get(&id).filter(|_| g.online) else { continue };
+            // (Their game forgets what the one before has shown it.)
+            let (seen, heard, sparks) = (std::mem::take(&mut g.seen), std::mem::take(&mut g.heard), std::mem::take(&mut g.sparks));
+            *g = Guest { edition: g.edition, seen, heard, sparks, ..Guest::new(&g.name) };
+            let (uuid, saved) = self.known(i);
+            let resume = crate::game::Resume { id, sprinting: p.sprinting, sneaking: p.sneaking, from: None, busy: p.busy };
+            self.enter(i, uuid, saved, Some(resume))?;
+        }
+        Ok(())
+    }
+
+    /// The game lets a player in.
+    fn enter(&mut self, i: usize, uuid: Uuid, saved: Option<Compound>, resume: Option<crate::game::Resume>) -> Done {
+        let (name, edition) = (self.guests[i].name.clone(), self.guests[i].edition);
+        let bedrock = edition == Edition::Bedrock;
+        let profile = || BedrockProfile { xuid: String::new(), skin: crate::bedrock::skin::SkinData::new(&[]), platform: 1, device_id: String::new(), sub: 0 };
         let (tx, rx) = crate::game::post::post();
         let (reply, mut answer) = tokio::sync::oneshot::channel();
         self.send(ToGame::Join {
@@ -775,7 +809,7 @@ impl Play<'_> {
             skin: None,
             ip: Some(std::net::Ipv4Addr::LOCALHOST.into()),
             saved,
-            resume: None,
+            resume,
             tx,
             reply,
         });
@@ -790,7 +824,6 @@ impl Play<'_> {
         })?;
         let step = self.step;
         let g = &mut self.guests[i];
-        g.edition = edition;
         match said {
             Some(Ok(info)) => (g.id, g.online, g.events) = (info.id, true, Some(rx)),
             // (Not a failure yet: that may be what the test is about.)
