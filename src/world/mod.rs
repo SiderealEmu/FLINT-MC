@@ -1507,7 +1507,11 @@ impl World {
 
     /// The chunk, if it was saved whole.
     fn load(&self, pos: ChunkPos) -> Option<Chunk> {
-        let mut c = self.load_part(pos, true)?.0;
+        let raw = self.load_raw(pos)?;
+        let mut c = match self.read_beside(pos, &raw) {
+            Some(c) => c,
+            None => self.read_raw(pos, raw, true)?.0,
+        };
         if c.unlit {
             self.light_from_around(pos, &mut c);
         }
@@ -1517,14 +1521,20 @@ impl World {
     /// What was saved of a chunk, how far it had been made, and its saved heightmaps if that is
     /// not all the way. `whole`: only a whole one is of use.
     fn load_part(&self, pos: ChunkPos, whole: bool) -> Option<(Chunk, old::Done, Option<Compound>)> {
+        self.read_raw(pos, self.load_raw(pos)?, whole)
+    }
+
+    fn load_raw(&self, pos: ChunkPos) -> Option<region::Raw> {
         let raw = self.store.lock().read_raw(pos.x, pos.z);
-        match raw.and_then(|r| r.map(region::Raw::unpack).transpose()) {
-            Ok(b) => self.read_part(pos, &b?, whole),
-            Err(e) => {
-                log::warn!("chunk {} {}: {e}", pos.x, pos.z);
-                None
-            }
-        }
+        raw.unwrap_or_else(|e| {
+            log::warn!("chunk {} {}: {e}", pos.x, pos.z);
+            None
+        })
+    }
+
+    fn read_raw(&self, pos: ChunkPos, raw: region::Raw, whole: bool) -> Option<(Chunk, old::Done, Option<Compound>)> {
+        let bytes = raw.unpack().inspect_err(|e| log::warn!("chunk {} {}: {e}", pos.x, pos.z)).ok()?;
+        self.read_part(pos, &bytes, whole)
     }
 
     /// The same from its bytes.

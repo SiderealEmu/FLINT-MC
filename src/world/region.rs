@@ -457,6 +457,12 @@ pub struct Raw {
     from: usize,
 }
 
+impl PartialEq for Raw {
+    fn eq(&self, other: &Raw) -> bool {
+        self.kind == other.kind && self.data[self.from..] == other.data[other.from..]
+    }
+}
+
 impl Raw {
     /// A chunk's uncompressed NBT bytes the way they are to be stored.
     pub fn pack(nbt: &[u8]) -> io::Result<Self> {
