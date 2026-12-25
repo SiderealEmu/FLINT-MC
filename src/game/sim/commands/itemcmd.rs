@@ -592,7 +592,8 @@ impl Sim {
                 105 | 106 => {
                     let fits = stack.is_empty() || equip_slot_of(&stack) == slot::BODY + (n - 105) as u8;
                     if fits {
-                        p.inv.tack[n as usize - 105] = stack;
+                        let old = std::mem::replace(&mut p.inv.tack[n as usize - 105], stack);
+                        self.worn_by_command(id, crate::game::inventory::BODY + (n as usize - 105), &old);
                     }
                     return fits;
                 }
@@ -608,9 +609,13 @@ impl Sim {
                 return false;
             }
             p.put_away(i);
+            let old = (99..=103).contains(&n).then(|| p.inv.slots[i].clone());
             p.inv.set(i, stack);
             if (500..=503).contains(&n) {
                 p.own_grid_changed();
+            }
+            if let Some(old) = old {
+                self.worn_by_command(id, i, &old);
             }
             self.tell_inventory(id);
             return true;
