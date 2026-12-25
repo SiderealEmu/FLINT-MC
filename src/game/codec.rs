@@ -92,17 +92,12 @@ fn later(reg: &str, tag: bool, id: &str) -> bool {
 }
 
 /// `promotePartial`: what is wrong with some parts of a value is kept for `left_out` (when the
-/// files are loaded), and the rest is taken.
+/// files are loaded), and the rest is taken, if there is any.
 pub fn partly(what: &str, r: Read) -> Read {
-    match r {
-        Read { val: Some(v), err: Some(e) } => {
-            if NAMED.with_borrow(|n| n.is_some()) {
-                LEFT_OUT.with_borrow_mut(|l| l.push(format!("{what}{e}")));
-            }
-            Read::ok(v)
-        }
-        r => r,
+    if let Some(e) = r.err.as_ref().filter(|_| NAMED.with_borrow(|n| n.is_some())) {
+        LEFT_OUT.with_borrow_mut(|l| l.push(format!("{what}{e}")));
     }
+    Read { err: r.err.filter(|_| r.val.is_none()), val: r.val }
 }
 
 /// What was wrong with the parts of values that were left out since this was last asked.
@@ -129,6 +124,27 @@ pub fn unbound(names: &Named, broken: impl Fn(&str, &str) -> bool) -> Vec<(&'sta
         }
     }
     out
+}
+
+/// JSON's `null` as a tag. (JSON has nothing else that is a list of bytes.) A record does not have a
+/// field with it, everywhere else it is a mistake.
+pub const NULL: Tag = Tag::ByteArray(Vec::new());
+
+pub fn is_null(t: &Tag) -> bool {
+    matches!(t, Tag::ByteArray(v) if v.is_empty())
+}
+
+/// A field of a record, if it is there.
+pub fn at<'a>(c: &'a Compound, k: &str) -> Option<&'a Tag> {
+    c.get(k).filter(|t| !(is_null(t) && is_json()))
+}
+
+/// A record from JSON without the fields that are `null` (`JsonOps.getMap`), for who looks at them by itself.
+pub fn without_nulls(c: &Compound) -> Cow<'_, Compound> {
+    if is_json() && c.0.iter().any(|(_, v)| is_null(v)) {
+        return Cow::Owned(Compound::of(c.0.iter().filter(|(_, v)| !is_null(v)).cloned().collect()));
+    }
+    Cow::Borrowed(c)
 }
 
 pub fn is_json() -> bool {
@@ -526,6 +542,10 @@ pub fn known(reg: &str, id: &str) -> bool {
         ("loot_nbt_provider_type", s) => matches!(s, Some("context" | "storage")),
         ("loot_score_provider_type", s) => matches!(s, Some("context" | "fixed")),
         ("enchantment_level_based_value_type", s) => s.is_some_and(|s| ["clamped", "exponent", "fraction", "levels_squared", "linear", "lookup"].contains(&s)),
+        ("enchantment_effect_component_type", s) => s.is_some_and(|s| super::enchant_format::KINDS.contains(&s)),
+        ("enchantment_value_effect_type", s) => matches!(s, Some("add" | "all_of" | "exponential" | "multiply" | "remove_binomial" | "set")),
+        ("enchantment_entity_effect_type", s) => s.is_some_and(|s| super::enchant_format::ACTS.contains(&s)),
+        ("enchantment_location_based_effect_type", s) => s.is_some_and(|s| s == "attribute" || super::enchant_format::ACTS.contains(&s)),
         ("loot_table" | "item_modifier" | "slot_source", _) => super::loot::exists(reg, id),
         ("recipe", _) => super::recipe::recipes().by_name(id).is_some(),
         ("recipe_serializer", s) => s.is_some_and(|s| super::recipe_format::KINDS.contains(&s)),
@@ -557,6 +577,7 @@ pub fn elements(t: &Tag) -> Option<Cow<'_, [Tag]>> {
         Tag::List(_, l) => Cow::Borrowed(l.as_slice()),
         Tag::IntArray(v) => Cow::Owned(v.iter().map(|&i| Tag::Int(i)).collect()),
         Tag::LongArray(v) => Cow::Owned(v.iter().map(|&i| Tag::Long(i)).collect()),
+        t if is_json() && is_null(t) => return None,
         Tag::ByteArray(v) => Cow::Owned(v.iter().map(|&i| Tag::Byte(i as i8)).collect()),
         _ => return None,
     })
@@ -783,7 +804,13 @@ pub fn read(c: &C, t: &Tag) -> Read {
         },
         C::Either(a, b) => either(read(a, t), || read(b, t)),
         C::Then(of, f) => read(of, t).then(f),
-        C::Own(f) => f(t),
+        C::Own(f) => match t {
+            Tag::Compound(c) => match without_nulls(c) {
+                Cow::Owned(c) => f(&Tag::Compound(c)),
+                Cow::Borrowed(_) => f(t),
+            },
+            _ => f(t),
+        },
         C::Unit => match t {
             Tag::Compound(_) => Read::ok(Tag::Compound(Compound::new())),
             _ => not("a map", t),
@@ -819,12 +846,22 @@ pub fn no_key(k: &str, c: &Compound) -> String {
 
 /// A field that has to be there.
 pub fn field(k: &str, of: &C, c: &Compound) -> Read {
-    c.get(k).map_or_else(|| Read::fail(no_key(k, c)), |v| read(of, v))
+    at(c, k).map_or_else(|| Read::fail(no_key(k, c)), |v| read(of, v))
 }
 
 /// The same with a reader of its own.
 pub fn field_with<T>(k: &str, c: &Compound, of: impl FnOnce(&Tag) -> Read<T>) -> Read<T> {
-    c.get(k).map_or_else(|| Read::fail(no_key(k, c)), of)
+    at(c, k).map_or_else(|| Read::fail(no_key(k, c)), of)
+}
+
+/// `Codec.mapPair`: the second is only looked at if the first is of any use.
+pub fn in_turn(first: &'static [F; 1], both: &'static [F; 2], t: &Tag) -> Read {
+    let all = read(&C::Rec(both), t);
+    if all.err.is_none() {
+        return all;
+    }
+    let first = read(&C::Rec(first), t);
+    if first.val.is_none() { first } else { all }
 }
 
 /// Read a record's fields.
@@ -842,7 +879,7 @@ pub fn read_fields(fields: &[F], c: &Compound) -> Read<Compound> {
                 }
             }
             F::May(k, of) | F::Or(k, of, _) | F::Always(k, of, _) => {
-                let got = c.get(k).and_then(|v| {
+                let got = at(c, k).and_then(|v| {
                     let r = read(of, v);
                     also(&mut err, r.err);
                     r.val
@@ -850,7 +887,7 @@ pub fn read_fields(fields: &[F], c: &Compound) -> Read<Compound> {
                 put(&mut out, f, k, got);
             }
             F::Lenient(k, of) | F::LenientOr(k, of, _) => {
-                let got = c.get(k).map(|v| read(of, v)).filter(|r| r.err.is_none()).and_then(|r| r.val);
+                let got = at(c, k).map(|v| read(of, v)).filter(|r| r.err.is_none()).and_then(|r| r.val);
                 put(&mut out, f, k, got);
             }
             F::All(more) => {
@@ -862,7 +899,7 @@ pub fn read_fields(fields: &[F], c: &Compound) -> Read<Compound> {
                 }
             }
             F::Own(read) => {
-                let r = read(c);
+                let r = read(&without_nulls(c));
                 also(&mut err, r.err);
                 match r.val {
                     Some(v) => out.0.extend(v.0),

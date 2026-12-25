@@ -48,48 +48,84 @@ fn range(v: &Value) -> Read<(i32, i32)> {
     if a > b { Err("min_inclusive must be less than or equal to max_inclusive".into()) } else { Ok((a, b)) }
 }
 
-/// The formats an overlay is for: the new way to say it, and the old one.
+/// The formats a pack or an overlay is for (`PackFormat.IntermediaryFormat`): the new way to say it,
+/// and the old ones.
 struct Formats {
     new: [Option<Format>; 2],
     old: Option<(i32, i32)>,
+    /// A pack's own `pack_format`.
+    main: Option<i32>,
 }
 
 impl Formats {
-    fn read(e: &Value) -> Read<Formats> {
+    /// `old`: what the old way is called.
+    fn read(e: &Value, old: &str) -> Read<Formats> {
         Ok(Formats {
             new: [e.get("min_format").map(|v| format(v, 0)).transpose()?, e.get("max_format").map(|v| format(v, i32::MAX)).transpose()?],
-            old: e.get("formats").map(range).transpose()?,
+            old: e.get(old).map(range).transpose()?,
+            main: None,
         })
     }
 
-    /// `IntermediaryFormat.validate`: from which to which it goes. `both`: other overlays are for
-    /// versions that know nothing of the new way, so all have to say it in the old way too.
-    fn check(&self, dir: &str, both: bool) -> Read<(Format, Format)> {
-        let what = format!("Overlay \"{dir}\"");
+    /// Why `pack_format` does not go with the versions the pack says it is for.
+    fn main_fits(&self, from: i32, to: i32) -> Read<()> {
+        match self.main {
+            Some(n) if !(from..=to).contains(&n) => Err(format!("Pack declared support for versions {from} to {to} but declared main format is {n}")),
+            Some(n) if n < 15 => Err("Multi-version packs cannot support minimum version of less than 15, since this will leave versions in range unable to load pack.".into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// `validate`: from which to which it goes. `what` it is, the name of the old way; `pack`: a whole
+    /// pack, no overlay; `both`: other overlays are for versions that know nothing of the new way, so
+    /// all have to say it in the old way too.
+    fn check(&self, what: &str, name: &str, pack: bool, both: bool) -> Read<(Format, Format)> {
         let newer = || format!("{what} declares support for version newer than {LAST_PLAIN}, but is missing mandatory fields min_format and max_format");
+        let or_newer = format!("or require a version greater or equal to {}.0.", LAST_PLAIN + 1);
+        // What versions before the new way look for in a pack.
+        let main = |from: i32, to: i32| match self.main {
+            None if pack => Err(format!(
+                "{what} declares support for formats up to {LAST_PLAIN}, but game versions supporting formats 15 to {LAST_PLAIN} require a pack_format field. Add \"pack_format\": {from} {or_newer}"
+            )),
+            _ => self.main_fits(from, to),
+        };
         match (self.new, self.old) {
             ([Some(_), None] | [None, Some(_)], _) => Err(format!("{what} missing field, must declare both min_format and max_format")),
-            (_, None) if both => Err(format!("{what} missing required field formats, must be present in all overlays for any overlays to work across game versions")),
+            (_, None) if both => Err(format!("{what} missing required field {name}, must be present in all overlays for any overlays to work across game versions")),
             ([Some(min), Some(max)], _) if min > max => Err(format!("{what} min_format ({}) is greater than max_format ({})", said(min), said(max))),
             ([Some(min), Some(max)], old) if min.0 > LAST_PLAIN && !both => match old {
-                Some(_) => Err(format!("{what} key formats is deprecated starting from pack format {}. Remove formats from your pack.mcmeta.", LAST_PLAIN + 1)),
-                None => Ok((min, max)),
+                Some(_) => Err(format!("{what} key {name} is deprecated starting from pack format {}. Remove {name} from your pack.mcmeta.", LAST_PLAIN + 1)),
+                None => self.main_fits(min.0, max.0).map(|_| (min, max)),
             },
-            ([Some(min), Some(_)], None) => Err(format!("{what} declares support for format {}, but game versions supporting formats 15 to {LAST_PLAIN} require a formats field.", min.0)),
+            ([Some((min, _)), Some(_)], None) => Err(format!(
+                "{what} declares support for format {min}, but game versions supporting formats 15 to {LAST_PLAIN} require a {name} field. Add \"{name}\": [{min}, {LAST_PLAIN}] {or_newer}"
+            )),
             ([Some(min), Some(max)], Some((from, to))) => {
                 if from != min.0 {
-                    Err(format!("{what} version declaration mismatch between formats (from {from}) and min_format ({})", said(min)))
+                    Err(format!("{what} version declaration mismatch between {name} (from {from}) and min_format ({})", said(min)))
                 } else if to != max.0 && to != LAST_PLAIN {
-                    Err(format!("{what} version declaration mismatch between formats (up to {to}) and max_format ({})", said(max)))
+                    Err(format!("{what} version declaration mismatch between {name} (up to {to}) and max_format ({})", said(max)))
                 } else {
-                    Ok((min, max))
+                    main(min.0, max.0).map(|_| (min, max))
                 }
             }
             (_, Some((_, to))) if to > LAST_PLAIN => Err(newer()),
-            (_, Some((from, to))) => Ok(((from, 0), (to, 0))),
-            (_, None) => Err(format!("{what} could not be parsed, missing format version information")),
+            (_, Some((from, to))) => main(from, to).map(|_| ((from, 0), (to, 0))),
+            (_, None) => match self.main {
+                Some(n) if n > LAST_PLAIN => Err(newer()),
+                Some(n) => Ok(((n, 0), (n, 0))),
+                None => Err(format!("{what} could not be parsed, missing format version information")),
+            },
         }
     }
+}
+
+/// What is wrong with how the pack says which versions it is for (`PackFormat.packCodec`). It is
+/// taken all the same.
+pub fn versions(pack: &Value) -> Read<()> {
+    let mut f = Formats::read(pack, "supported_formats")?;
+    f.main = pack.get("pack_format").map(int).transpose()?;
+    f.check("Pack", "supported_formats", true, false).map(|_| ())
 }
 
 fn said((major, minor): Format) -> String {
@@ -107,7 +143,7 @@ pub fn overlays(json: &Value) -> Read<Vec<String>> {
         if dir.is_empty() || !dir.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
             return Err(format!("{dir} is not accepted directory name"));
         }
-        entries.push((dir, Formats::read(e)?));
+        entries.push((dir, Formats::read(e, "formats")?));
     }
     let oldest = entries.iter().flat_map(|(_, f)| f.new[0].map(|m| m.0).into_iter().chain(f.old.map(|o| o.0))).min();
     let mut out = Vec::new();
@@ -116,7 +152,7 @@ pub fn overlays(json: &Value) -> Read<Vec<String>> {
             log::warn!("Unknown or broken overlay entry {dir}");
             continue;
         }
-        let (min, max) = f.check(dir, oldest.is_some_and(|m| m <= LAST_PLAIN))?;
+        let (min, max) = f.check(&format!("Overlay \"{dir}\""), "formats", false, oldest.is_some_and(|m| m <= LAST_PLAIN))?;
         if (min..=max).contains(&DATA_FORMAT) {
             out.push(dir.to_string());
         }
@@ -201,5 +237,22 @@ mod tests {
         for bad in [json!({"formats": [1, 129], "directory": "o"}), json!({"min_format": 129, "directory": "o"}), json!({"min_format": 129, "max_format": 129}), json!({"min_format": 129, "max_format": 129, "directory": "a/b"})] {
             assert!(of(json!([bad])).is_err(), "{bad}");
         }
+    }
+
+    /// Like vanilla's server says of packs that people have (Dec 2026, 26.4.1).
+    #[test]
+    fn versions_a_pack_is_for() {
+        let of = |pack: Value| versions(&pack).err().unwrap_or_default();
+        assert_eq!(of(json!({"pack_format": 48})), "");
+        assert_eq!(of(json!({"pack_format": 129, "min_format": [129, 0], "max_format": 129})), "");
+        assert_eq!(of(json!({"pack_format": 94})), "Pack declares support for version newer than 81, but is missing mandatory fields min_format and max_format");
+        assert_eq!(of(json!({"pack_format": 48, "supported_formats": [48, 94]})), of(json!({"pack_format": 94})));
+        assert_eq!(of(json!({"pack_format": 34, "supported_formats": [18, 26]})), "Pack declared support for versions 18 to 26 but declared main format is 34");
+        assert_eq!(
+            of(json!({"pack_format": 48, "supported_formats": [48, 81], "min_format": 81, "max_format": 129})),
+            "Pack version declaration mismatch between supported_formats (from 48) and min_format (81.0)"
+        );
+        assert!(of(json!({"supported_formats": [48, 81]})).ends_with(" require a pack_format field. Add \"pack_format\": 48 or require a version greater or equal to 82.0."));
+        assert_eq!(of(json!({})), "Pack could not be parsed, missing format version information");
     }
 }

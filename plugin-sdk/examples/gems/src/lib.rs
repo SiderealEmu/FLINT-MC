@@ -1414,3 +1414,4 @@ impl Plugin for Gems {
 }
 
 flint_plugin::export!(Gems);
+flint_plugin::impact!(1);

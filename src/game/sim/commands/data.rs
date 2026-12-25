@@ -1095,7 +1095,7 @@ impl Sim {
         // (And so would a container.)
         if let Some(live) = self.containers.get(&pos).filter(|l| l.unsaved() && c.str("id").is_some_and(|id| crate::command::reader::short_id(id) == l.ty)) {
             let place = ["id", "x", "y", "z"].map(|k| (k, c.remove(k)));
-            c = live.to_nbt();
+            c = live.to_nbt_with(self.machine_now(&pos).as_deref());
             for (k, v) in place {
                 v.map(|v| c.insert(k, v));
             }

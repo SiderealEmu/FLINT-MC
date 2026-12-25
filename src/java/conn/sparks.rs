@@ -24,8 +24,8 @@ use uuid::Uuid;
 const FIRST: i32 = -(1 << 29);
 const NUMBERS: i32 = 1 << 28;
 
-/// How many a client has at the same time.
-const MOST_AT_ONCE: usize = 512;
+/// How many a client has at the same time, or fewer where the connection or the device is slow.
+const MOST_AT_ONCE: i32 = 512;
 
 const TICK: Duration = Duration::from_millis(50);
 /// The client takes what it is told within one of its ticks for one and the same, so whatever is to
@@ -147,6 +147,11 @@ struct Look {
 }
 
 const NEVER: u32 = u32::MAX;
+
+/// How far away a client draws a particle that everyone is to see (`/particle ... force`), as
+/// `Display.shouldRenderAtSqrDistance` counts: in 64 blocks. That is as far as such a particle is
+/// sent. The others are left as every display is: nobody further away than 32 blocks hears of them.
+const FAR: f32 = 8.0;
 
 impl Spark {
     fn due(&self) -> u32 {
@@ -287,7 +292,7 @@ impl Play {
     }
 
     fn spark(&mut self, kind: &Arc<Kind>, burst: &Burst) {
-        if self.sparks.all.len() >= MOST_AT_ONCE {
+        if self.sparks.all.len() >= self.tune.tuner.particle_count(MOST_AT_ONCE) as usize {
             return;
         }
         let speed = burst.speed as f64;
@@ -337,6 +342,9 @@ impl Play {
                 put_floats(b, meta::DISPLAY_LEFT_ROTATION, ser::QUATERNION, &turn(s.angle));
             }
             put_byte(b, meta::DISPLAY_BILLBOARD_RENDER_CONSTRAINTS, CENTER);
+            if burst.force {
+                put_floats(b, meta::DISPLAY_VIEW_RANGE, ser::FLOAT, &[FAR]);
+            }
             if s.kind.glows {
                 put_int(b, meta::DISPLAY_BRIGHTNESS_OVERRIDE, BRIGHT);
             }

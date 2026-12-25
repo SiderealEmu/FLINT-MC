@@ -63,6 +63,15 @@ pub fn read_first(bytes: &[u8]) -> Result<Value, Error> {
 mod tests {
     use super::*;
 
+    /// The number nearest to what is written, as Java's `Double.parseDouble` finds it.
+    #[test]
+    fn numbers_are_read_to_the_last_bit() {
+        for text in ["0.9147152149950137", "-0.11901279701341419", "0.1", "1e-7", "123456789.12345679"] {
+            let read = read(text.as_bytes()).unwrap().as_f64().unwrap();
+            assert_eq!(read.to_bits(), text.parse::<f64>().unwrap().to_bits(), "{text}");
+        }
+    }
+
     #[test]
     fn files_are_read_as_vanilla_reads_them() {
         let one = serde_json::json!({"a": 1});

@@ -2,7 +2,7 @@
 //! `AdvancementRewards`, `Criterion` and the `TriggerInstance` of every trigger, as tables for
 //! `codec::read`.
 
-use super::codec::{C, C::*, D, F::*, Read, also, field_with, read};
+use super::codec::{C, C::*, D, F::*, Read, also, at, field_with, read};
 use super::component_format::{BOUNDS, DOUBLE_BOUNDS, STATE, TEMPLATE, TEXT, item_like, test};
 use super::loot_format::{A_CONDITION, A_TABLE};
 use super::predicate::show;
@@ -165,9 +165,9 @@ pub fn advancement(t: &Tag) -> Read {
 /// `Criterion.CODEC`: a trigger, and what it asks for.
 fn criterion(t: &Tag) -> Read {
     let Tag::Compound(c) = t else { return super::codec::not("a map", t) };
-    let Some(trigger) = c.get("trigger") else { return Read::fail(format!("Missing \"trigger\" in: MapLike[{}]", show(t))) };
+    let Some(trigger) = at(c, "trigger") else { return Read::fail(format!("Missing \"trigger\" in: MapLike[{}]", show(t))) };
     let nothing = Tag::Compound(Compound::new());
-    let asked = c.get("conditions").unwrap_or(&nothing);
+    let asked = at(c, "conditions").unwrap_or(&nothing);
     read(&Named("trigger_type"), trigger).then(|trigger| {
         let name = trigger.as_str().unwrap_or_default().trim_start_matches("minecraft:").to_string();
         instance(&name, asked).map(|asked| {
@@ -189,7 +189,7 @@ fn instance(trigger: &str, t: &Tag) -> Read<Compound> {
     // (Nothing is asked of the impossible.)
     let player = Some(&("player", K::Cond)).filter(|_| trigger != "impossible");
     for (name, k) in player.into_iter().chain(conditions(trigger)) {
-        if c.get(name).is_none() && !k.needed() {
+        if at(c, name).is_none() && !k.needed() {
             continue;
         }
         let r = field_with(name, c, |t| read(k.format(), t));

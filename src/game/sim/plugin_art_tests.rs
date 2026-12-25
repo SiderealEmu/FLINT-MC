@@ -31,7 +31,7 @@ fn plugins_bring_songs_horns_and_paintings() {
     let Some(settings) = settings_with("arts", &["gallery"]) else { return };
     // As main does it.
     let collected = pl::collect(&settings);
-    let notes = start_packs::read(&dir, None).unwrap();
+    let notes = start_packs::read(&dir, None);
     collected.install(&settings, notes);
     start_packs::check().unwrap();
     let mut s = sim("arts");

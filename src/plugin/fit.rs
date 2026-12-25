@@ -23,6 +23,8 @@ pub struct Found {
     pub info: PluginInfo,
     /// What it may ask for beyond the game itself. None: its file does not tell.
     pub wants: Option<super::powers::Powers>,
+    /// How heavy its author says it is, from 1 to 10.
+    pub impact: Option<u8>,
 }
 
 /// Why a plugin that could be loaded does not run.
@@ -285,7 +287,7 @@ mod tests {
             settings: Vec::new(),
         };
         more(&mut info);
-        Found { file: file.into(), modified: None, older: None, info, wants: None }
+        Found { file: file.into(), modified: None, older: None, info, wants: None, impact: None }
     }
 
     fn need(id: &str, versions: &str) -> PluginNeed {

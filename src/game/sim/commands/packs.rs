@@ -10,6 +10,7 @@ use crate::game::{codec, component_format, plugin_packs};
 use crate::memory::Cold;
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
+use log::Level;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::hash::Hasher;
@@ -274,8 +275,14 @@ pub fn quote_if_needed(s: &str) -> String {
 }
 
 /// The built-in packs, the plugins' and the world's: `vanilla` first, then the plugins' in
-/// their order, the rest sorted by id like vanilla's repository.
-pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
+/// their order, the rest sorted by id like vanilla's repository. `tell`: say in the log what is wrong
+/// with those that are left out (they are looked for several times at a start).
+pub(in crate::game::sim) fn discover(world: &Path, tell: bool) -> Vec<Pack> {
+    let say = |level: Level, text: String| {
+        if tell {
+            log::log!(level, "{text}");
+        }
+    };
     let mut packs = vec![Pack {
         id: "vanilla".into(),
         title: Text::key("dataPack.vanilla.name"),
@@ -316,27 +323,40 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
         for e in rd.flatten() {
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
+            let id = format!("file/{name}");
             let meta = if p.is_dir() {
                 std::fs::read(p.join("pack.mcmeta")).ok().map(|b| (b, Src::Folder(p.clone())))
             } else if name.ends_with(".zip") {
-                Zip::open(&p).ok().and_then(|z| z.read(z.entries.iter().position(|(name, ..)| name == "pack.mcmeta")?)).map(|b| (b, Src::Zip(p.clone())))
+                let zip = Zip::open(&p);
+                let meta = zip.as_ref().ok().and_then(|z| z.read(z.named("pack.mcmeta")?));
+                if meta.is_none() {
+                    say(Level::Warn, format!("Missing metadata in pack {id}{}", zip.map_or_else(|e| format!(": {e}"), |z| hidden_meta(&z))));
+                    continue;
+                }
+                meta.map(|b| (b, Src::Zip(p.clone())))
             } else {
                 None
             };
-            let Some((bytes, src)) = meta else { continue };
-            let id = format!("file/{name}");
+            let Some((bytes, src)) = meta else {
+                say(Level::Info, format!("Found non-pack entry '{}', ignoring", p.display()));
+                continue;
+            };
             let json = match crate::data::packjson::read_first(&bytes) {
                 Ok(json) => json,
                 Err(e) => {
-                    log::warn!("Failed to read pack {id} metadata: {e}");
+                    say(Level::Warn, format!("Failed to read pack {id} metadata: {e}"));
                     continue;
                 }
             };
             let Some(pack) = json.get("pack") else {
-                log::warn!("Missing metadata in pack {id}");
+                say(Level::Warn, format!("Missing metadata in pack {id}"));
                 continue;
             };
-            // (Which versions the pack itself is for does not matter, only what is said must be right.)
+            // (Which versions the pack itself is for does not matter. Most packs made before 1.21.9 say it in a
+            // way that is wrong by now, or not at all.)
+            if let Err(e) = packmeta::versions(pack) {
+                say(Level::Warn, format!("Error reading pack metadata, attempting fallback type: {id}: {e}"));
+            }
             let read = || {
                 let description = pack.get("description").ok_or("No key description")?;
                 if let Some(e) = codec::of_json(|| component_format::text(&json_tag(description))).err {
@@ -347,12 +367,12 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
             let (description, overlays, features) = match read() {
                 Ok(read) => read,
                 Err(e) => {
-                    log::warn!("Failed to read pack {id} metadata: {e}");
+                    say(Level::Warn, format!("Failed to read pack {id} metadata: {e}"));
                     continue;
                 }
             };
             let filter = Filter::read(&json).unwrap_or_else(|e| {
-                log::error!("Failed to get filter section from pack {id}: {e}");
+                say(Level::Error, format!("Failed to get filter section from pack {id}: {e}"));
                 None
             });
             found.push(Pack { id, title: Text::plain(name), description, built_in: false, features, feature_pack: false, src, overlays, filter });
@@ -361,6 +381,13 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
     found.sort_by(|a, b| a.id.cmp(&b.id));
     packs.extend(found);
     packs
+}
+
+/// Where in a zip without a `pack.mcmeta` there is one after all: people zip the folder of a pack
+/// instead of what is in it.
+fn hidden_meta(zip: &Zip) -> String {
+    let at = zip.entries.iter().filter_map(|(name, ..)| name.strip_suffix("/pack.mcmeta")).min_by_key(|folder| folder.len());
+    at.map(|folder| format!(": its pack.mcmeta lies in the folder {folder}. Zip what is in that folder, not the folder itself")).unwrap_or_default()
 }
 
 /// A JSON text component as a Text.
@@ -450,7 +477,7 @@ pub(in crate::game::sim) fn read_selection(world: &Path) -> (Vec<String>, Vec<St
 /// `initial-enabled-packs` / `initial-disabled-packs`). The reload that follows drops the
 /// enabled ids that don't exist and adds the packs nobody disabled.
 pub(in crate::game::sim) fn init_selection(world: &Path, enabled: &[String], disabled: &[String]) {
-    let found = discover(world);
+    let found = discover(world, false);
     for id in enabled {
         if !found.iter().any(|p| &p.id == id) {
             log::warn!("Missing data pack {id}");
@@ -515,53 +542,106 @@ pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled:
 // ---------- zip files ----------
 
 /// Just enough of the zip format to read data packs: the central directory, stored and
-/// deflated entries.
+/// deflated entries. What Java's `ZipFile` reads is read, for there are packs made so that hardly anything
+/// else can: what the record at the end says of disks and of how many entries there are does not matter, and
+/// the directory lies right before it, whatever it says of that.
 pub(in crate::game::sim) struct Zip {
     data: Vec<u8>,
     /// Name, method, where it begins, its size there, and unpacked.
     entries: Vec<(String, u16, usize, usize, usize)>,
 }
 
+/// The number of `N` bytes at a place.
+fn number<const N: usize>(d: &[u8], at: usize) -> Option<usize> {
+    let mut b = [0; 8];
+    b[..N].copy_from_slice(d.get(at..at.checked_add(N)?)?);
+    u64::from_le_bytes(b).try_into().ok()
+}
+
+/// Where a zip file's directory begins and ends, and what the entries' places count from.
+fn directory(d: &[u8]) -> Option<(usize, usize, usize)> {
+    let signed = |at: usize, by: [u8; 2]| d.get(at..at + 4) == Some(&[b'P', b'K', by[0], by[1]]);
+    let begin = |end: usize, size: usize, offset: usize| {
+        let at = end.checked_sub(size)?;
+        Some((at, at.checked_sub(offset)?))
+    };
+    // The record at the end sits in the last 64 KiB + 22 bytes.
+    for end in (d.len().saturating_sub(65_557)..d.len().saturating_sub(21)).rev().filter(|&i| signed(i, [5, 6])) {
+        let (size, offset) = (number::<4>(d, end + 12)?, number::<4>(d, end + 16)?);
+        let place = begin(end, size, offset);
+        // (With bytes behind it that it does not know of, it must at least lead to something.)
+        if end + 22 + number::<2>(d, end + 20)? != d.len() && !place.is_some_and(|(at, base)| signed(at, [1, 2]) && signed(base, [3, 4])) {
+            continue;
+        }
+        // A larger record of the same, if there is one, and no number contradicts it.
+        let large = || {
+            let at = end.checked_sub(20).filter(|&at| signed(at, [6, 7])).and_then(|at| number::<8>(d, at + 8)).filter(|&at| at < end && signed(at, [6, 6]))?;
+            let (s, o) = (number::<8>(d, at + 40)?, number::<8>(d, at + 48)?);
+            let fits = |small: usize, large: usize| small == large || small == 0xffff_ffff;
+            (fits(size, s) && fits(offset, o)).then(|| begin(at, s, o)).flatten().map(|(from, base)| (from, at, base))
+        };
+        return large().or_else(|| place.map(|(from, base)| (from, end, base)));
+    }
+    None
+}
+
 impl Zip {
     fn open(path: &Path) -> std::io::Result<Zip> {
         let data = std::fs::read(path)?;
-        let bad = || std::io::Error::new(std::io::ErrorKind::InvalidData, "not a zip file");
-        let u16_at = |d: &[u8], i: usize| d.get(i..i + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
-        let u32_at = |d: &[u8], i: usize| d.get(i..i + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
-        // The end of central directory record sits in the last 64 KiB + 22 bytes.
-        let min = data.len().saturating_sub(65_557);
-        let eocd = (min..data.len().saturating_sub(21)).rev().find(|&i| data[i..i + 4] == [0x50, 0x4b, 0x05, 0x06]).ok_or_else(bad)?;
-        let count = u16_at(&data, eocd + 10).ok_or_else(bad)?;
-        let mut at = u32_at(&data, eocd + 16).ok_or_else(bad)?;
-        let mut entries = Vec::with_capacity(count);
-        for _ in 0..count {
-            if data.get(at..at + 4) != Some(&[0x50, 0x4b, 0x01, 0x02]) {
-                return Err(bad());
-            }
-            let method = u16_at(&data, at + 10).ok_or_else(bad)? as u16;
-            let csize = u32_at(&data, at + 20).ok_or_else(bad)?;
-            let usize_ = u32_at(&data, at + 24).ok_or_else(bad)?;
-            let nlen = u16_at(&data, at + 28).ok_or_else(bad)?;
-            let xlen = u16_at(&data, at + 30).ok_or_else(bad)?;
-            let clen = u16_at(&data, at + 32).ok_or_else(bad)?;
-            let local = u32_at(&data, at + 42).ok_or_else(bad)?;
-            let name = String::from_utf8_lossy(data.get(at + 46..at + 46 + nlen).ok_or_else(bad)?).replace('\\', "/");
-            entries.push((name, method, local, csize, usize_));
-            at += 46 + nlen + xlen + clen;
-        }
+        let entries = Zip::entries(&data).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "not a zip file"))?;
         Ok(Zip { data, entries })
+    }
+
+    fn entries(d: &[u8]) -> Option<Vec<(String, u16, usize, usize, usize)>> {
+        let (mut at, end, base) = directory(d)?;
+        let mut entries = Vec::new();
+        while at + 46 <= end {
+            if d.get(at..at + 4)? != b"PK\x01\x02" {
+                return None;
+            }
+            let [name, extra, comment] = [28, 30, 32].map(|i| number::<2>(d, at + i));
+            let (names, extras) = (at + 46, at + 46 + name?);
+            // Its size, its size here, and its place; what is too large for its field stands in the extra ones.
+            let mut sizes = [number::<4>(d, at + 24)?, number::<4>(d, at + 20)?, number::<4>(d, at + 42)?];
+            let mut field = extras;
+            while field + 4 <= extras + extra? && sizes.contains(&0xffff_ffff) {
+                let (kind, len) = (number::<2>(d, field)?, number::<2>(d, field + 2)?);
+                if kind == 1 {
+                    let large = sizes.iter_mut().filter(|n| **n == 0xffff_ffff).enumerate();
+                    large.take(len / 8).for_each(|(i, n)| *n = number::<8>(d, field + 4 + 8 * i).unwrap_or(usize::MAX));
+                    break;
+                }
+                field += 4 + len;
+            }
+            let [size, packed, local] = sizes;
+            entries.push((String::from_utf8_lossy(d.get(names..extras)?).replace('\\', "/"), number::<2>(d, at + 10)? as u16, base.checked_add(local)?, packed, size));
+            at = extras + extra? + comment?;
+        }
+        // (Of two with one name the last counts.)
+        let last: std::collections::HashMap<&str, usize> = entries.iter().enumerate().map(|(i, e)| (e.0.as_str(), i)).collect();
+        if last.len() < entries.len() {
+            let keep: Vec<bool> = entries.iter().enumerate().map(|(i, e)| last[e.0.as_str()] == i).collect();
+            let mut keep = keep.into_iter();
+            entries.retain(|_| keep.next() == Some(true));
+        }
+        entries.shrink_to_fit();
+        Some(entries)
+    }
+
+    /// The entry of this name. (Java takes a folder's for it, if there is no other.)
+    fn named(&self, name: &str) -> Option<usize> {
+        let find = |folder: bool| self.entries.iter().position(|(n, ..)| if folder { n.strip_suffix('/') == Some(name) } else { n == name });
+        find(false).or_else(|| find(true))
     }
 
     /// A file's bytes as they are in the zip file.
     fn packed(&self, at: usize) -> Option<&[u8]> {
         let (d, &(_, _, local, csize, _)) = (&self.data, self.entries.get(at)?);
-        if d.get(local..local + 4)? != [0x50, 0x4b, 0x03, 0x04] {
+        if d.get(local..local.checked_add(4)?)? != b"PK\x03\x04" {
             return None;
         }
-        let nlen = u16::from_le_bytes([d[local + 26], d[local + 27]]) as usize;
-        let xlen = u16::from_le_bytes([d[local + 28], d[local + 29]]) as usize;
-        let start = local + 30 + nlen + xlen;
-        d.get(start..start + csize)
+        let start = local + 30 + number::<2>(d, local + 26)? + number::<2>(d, local + 28)?;
+        d.get(start..start.checked_add(csize)?)
     }
 
     fn read(&self, at: usize) -> Option<Vec<u8>> {
@@ -581,6 +661,47 @@ impl Zip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A zip file with these files, stored; `end` changes the record at its end.
+    fn zipped(before: &[u8], files: &[(&str, &str)], end: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
+        let (mut out, mut dir) = (before.to_vec(), Vec::new());
+        for (name, text) in files {
+            let sizes = [&[0; 4][..], &(text.len() as u32).to_le_bytes(), &(text.len() as u32).to_le_bytes(), &(name.len() as u16).to_le_bytes(), &[0; 2]].concat();
+            dir.extend([b"PK\x01\x02".as_slice(), &[20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0, 0], &sizes, &[0; 10], &((out.len() - before.len()) as u32).to_le_bytes(), name.as_bytes()].concat());
+            out.extend([b"PK\x03\x04".as_slice(), &[20, 0, 0, 0, 0, 0, 0, 0, 0, 0], &sizes, name.as_bytes(), text.as_bytes()].concat());
+        }
+        let (at, count) = ((out.len() - before.len()) as u32, (files.len() as u16).to_le_bytes());
+        let mut last = [b"PK\x05\x06".as_slice(), &[0; 4], &count, &count, &(dir.len() as u32).to_le_bytes(), &at.to_le_bytes(), &[0; 2]].concat();
+        end(&mut last);
+        [out, dir, last].concat()
+    }
+
+    /// Zip files made so that only Java reads them, as some packs are (tnd.zip of Modrinth).
+    #[test]
+    fn odd_zip_files_are_read_as_java_does() {
+        let files = [("pack.mcmeta", "old"), ("a/b.json", "{}"), ("pack.mcmeta", "new")];
+        let open = |bytes: Vec<u8>| Zip::entries(&bytes).map(|entries| Zip { data: bytes, entries });
+        let good = |zip: Vec<u8>| {
+            let zip = open(zip).unwrap();
+            let all: Vec<(&str, Vec<u8>)> = (0..zip.entries.len()).map(|i| (zip.entries[i].0.as_str(), zip.read(i).unwrap())).collect();
+            assert_eq!(all, [("a/b.json", b"{}".to_vec()), ("pack.mcmeta", b"new".to_vec())]);
+        };
+        good(zipped(b"", &files, |_| ()));
+        // Something before it; disks and a number of entries that are nonsense; bytes behind it.
+        good(zipped(b"PK\x05\x06", &files, |end| end[4..12].copy_from_slice(&[0xff, 0xff, 0, 0, 77, 0, 1, 0])));
+        good(zipped(b"#!/bin/sh", &files, |end| end.extend(b"more")));
+        assert!(open(zipped(b"", &files, |end| end[12] += 1)).is_none());
+        let folder = open(zipped(b"", &[("pack.mcmeta/", "x"), ("a/pack.mcmeta", "y")], |_| ())).unwrap();
+        assert_eq!((folder.named("pack.mcmeta"), folder.named("b")), (Some(0), None));
+        // The larger record, with the small one saying nothing.
+        good(zipped(b"", &files, |end| {
+            let (size, at) = (number::<4>(end, 12).unwrap() as u64, number::<4>(end, 16).unwrap() as u64);
+            let large = [b"PK\x06\x06".as_slice(), &[0; 28], &3u64.to_le_bytes(), &size.to_le_bytes(), &at.to_le_bytes()].concat();
+            end[8..20].fill(0xff);
+            let place = [b"PK\x06\x07".as_slice(), &[0; 4], &(at + size).to_le_bytes(), &[0; 4]].concat();
+            end.splice(0..0, [large, place].concat());
+        }));
+    }
 
     #[test]
     fn quoting_like_brigadier() {
@@ -613,7 +734,7 @@ mod tests {
             std::fs::create_dir_all(&pack).unwrap();
             std::fs::write(pack.join("pack.mcmeta"), format!(r#"{{"pack": {{"description": {description}, "min_format": 129, "max_format": 129}}}}"#)).unwrap();
         }
-        let ids: Vec<String> = discover(&dir).into_iter().filter_map(|p| Some(p.id.strip_prefix("file/")?.to_string())).collect();
+        let ids: Vec<String> = discover(&dir, false).into_iter().filter_map(|p| Some(p.id.strip_prefix("file/")?.to_string())).collect();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(ids, ["a", "b", "c"]);
     }
@@ -629,7 +750,7 @@ mod tests {
         }
         std::fs::write(pack.join("data/.DS_Store"), "").unwrap();
         std::fs::write(pack.join("pack.mcmeta"), r#"{"pack": {"description": "", "min_format": 129, "max_format": 129}}"#).unwrap();
-        let on = counting(&discover(&dir), &["file/p".into()]);
+        let on = counting(&discover(&dir, false), &["file/p".into()]);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(on.files.keys().collect::<Vec<_>>(), ["ok.a-1/function/x_1.b-c.mcfunction"]);
         let mut told = on.ignored;
@@ -642,7 +763,7 @@ mod tests {
     #[test]
     fn feature_packs_follow_the_world() {
         let dir = std::env::temp_dir().join(format!("flint-packs-{}", std::process::id()));
-        let packs = discover(&dir);
+        let packs = discover(&dir, false);
         let ids: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["vanilla", "minecart_improvements", "redstone_experiments", "trade_rebalance"]);
         let carts = Features::VANILLA.with(Flag::MinecartImprovements);

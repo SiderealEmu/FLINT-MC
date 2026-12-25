@@ -1273,9 +1273,13 @@ what it sends.
   refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
   What each of these files may hold is written down as tables, with every limit vanilla has
-  (`game/entry_format.rs`, `game/land_format.rs`, `game/env_format.rs`), and is checked before
-  anything is made of them. `tools/parity/broken_entries.py` spoils one thing in each of
-  thousands of files and compares which ones both servers refuse.
+  (`game/entry_format.rs`, `game/enchant_format.rs`, `game/land_format.rs`,
+  `game/env_format.rs`), and is checked before anything is made of them.
+  `tools/parity/broken_entries.py` spoils one thing in each of thousands of files and compares
+  which ones both servers refuse. What vanilla's own files, tags and items need and a pack
+  took away or broke is missed in the same way. `tools/parity/load_packs.py` loads any number
+  of whole packs, each alone, on both and compares which are taken and what the logs say of
+  them.
   What a pack's own enchantments do is read from their files too
   (`game/enchant_fx.rs`, `game/sim/enchant_effects.rs`, `game/sim/enchant_fx.rs`): every
   effect vanilla knows, with its conditions and level formulas. An item that carries one goes
@@ -1699,6 +1703,8 @@ what it sends.
   (`plugins times <plugin> <seconds>`, `src/plugin/runtime/closely.rs`) a second clock moves the engine's
   epoch on every millisecond; where the plugin can be stopped next, its stack is read. The time the server
   works for it is told apart by wasmtime's hook around such calls. A plugin nobody looks at has no hook.
+  The number from 1 to 10 for how heavy a plugin is comes from its author, in a part of the file of
+  its own outside the API (`src/plugin/impact.rs`).
   `/plugins get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub's releases or a web
   site on a thread of their own, and load, check and compile the file there; the game only moves
   files and keeps the version before. Addresses a plugin or a list names lead out into the internet
