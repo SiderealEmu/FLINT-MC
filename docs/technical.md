@@ -156,7 +156,9 @@ what it sends.
   of a block that touches a solid one, so what has nothing but rock around it is on nobody's screen, yet ores, tuff,
   gravel and the ragged border of deepslate are most of what a chunk packs into. Each section goes out with the commonest of
   its hidden blocks in place of all of them. On natural land that makes a
-  chunk 33% smaller for Java (5.9 to 4.0 kB) and 39 to 42% for Bedrock (5.1 to 3.1 kB), in the Nether a sixth to a third.
+  chunk 33% smaller for Java (5.9 to 4.0 kB) and 39 to 42% for Bedrock (5.1 to 3.1 kB), in the Nether a sixth to a third. With all that is told
+  afterwards, players who fly over it are sent 28% fewer bytes a chunk on Java, and who joins on Bedrock (view of 8 chunks) 1,018 kB
+  instead of 1,503; it costs 4 to 5% more processor time while land is made, and nothing to speak of on saved land.
   Players see the same as without it: hidden is only what has two blocks of rock on every side, so that what a dug block lays
   open is there before the server has heard of the digging; when rock goes in any way (dug, blown up, pushed, replaced),
   what loses its cover is told just before that; and within 12 blocks of a player's eyes nothing is hidden, for those who
