@@ -118,6 +118,7 @@ pub struct Generator {
     /// The land of older versions that new chunks blend into (`set_past`).
     past: std::sync::OnceLock<std::sync::Weak<dyn Past>>,
     carver_biomes: CarverBiomes,
+    carver_starts: super::carver::Starts,
     /// `ground_heights` looked up before: the structures of a set ask about the same columns.
     heights: Mutex<HashMap<(i32, i32), (i32, i32)>>,
     decorator: std::sync::OnceLock<super::feature::Decorator>,
@@ -270,7 +271,7 @@ impl Generator {
             }
             spawn_target.push(list);
         }
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Default::default(), past: Default::default(), carver_biomes: Default::default(), heights: Default::default(), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, sets: None, flat_features: None, debug: None, own: None })
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Default::default(), past: Default::default(), carver_biomes: Default::default(), carver_starts: Default::default(), heights: Default::default(), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, sets: None, flat_features: None, debug: None, own: None })
     }
 
     /// The debug world's generator (vanilla `DebugLevelSource`).
@@ -705,6 +706,7 @@ impl Generator {
             anchors: self.settings.anchors(),
             random: self.region_random(cx, cz),
             frozen_wg: None,
+            floors: Default::default(),
             log: None,
             shift: 0,
         }
@@ -1012,19 +1014,27 @@ impl Generator {
         let max_y = (a.min_y + a.height - 1).min(self.min_y + self.height - 1) - 7;
         let mut mask = Mask::new(min_y, max_y);
         let data = biome::data();
-        let mut random = Random::legacy(0);
-        for dx in -8..=8 {
-            for dz in -8..=8 {
-                let (sx, sz) = (cx + dx, cz + dz);
-                let b = self.carver_biome(ctx, sx, sz);
-                for (index, id) in data[b as usize].carvers.iter().enumerate() {
+        let mut parts = Vec::new();
+        for sx in cx - 8..=cx + 8 {
+            let biomes: [BiomeId; 17] = std::array::from_fn(|i| self.carver_biome(ctx, sx, cz - 8 + i as i32));
+            let keys: [u64; 17] = std::array::from_fn(|i| CarverBiomes::key(sx, cz - 8 + i as i32) | biomes[i] as u64);
+            let make = |i: usize| {
+                let mut parts = Vec::new();
+                let mut random = Random::legacy(0);
+                for (index, id) in data[biomes[i] as usize].carvers.iter().enumerate() {
                     let Some(carver) = Carver::get(id) else { continue };
+                    let sz = cz - 8 + i as i32;
                     random.set_large_feature_seed(self.seed.wrapping_add(index as i64), sx, sz);
                     if carver.is_start_chunk(&mut random) {
-                        carver.carve(&a, &mut random, cx, cz, sx, sz, &mut mask);
+                        carver.parts(&a, &mut random, sx, sz, &mut parts);
                     }
                 }
-            }
+                parts
+            };
+            self.carver_starts.find([cx, cz], [sx, cz - 8], &keys, make, &mut parts);
+        }
+        for part in &parts {
+            part.carve(&a, cx, cz, &mut mask);
         }
         if mask.is_empty() { None } else { Some(mask) }
     }

@@ -72,6 +72,51 @@ enum Around {
 /// (With fewer blocks some of the twelve would never have been needed.)
 const ENOUGH: u8 = 12;
 
+/// The twelve centres round the blocks of one column (of one cell of the grid).
+struct Column {
+    /// The lowest corner of the twelve, and the column.
+    of: (usize, i32, i32),
+    /// How far each is from the column, squared, times 16, and in the last four bits a number that
+    /// puts the later of two at the same distance first, as vanilla does.
+    flat: [i32; 12],
+    y: [i32; 12],
+    centre: [usize; 12],
+}
+
+impl Column {
+    /// The four nearest to a block, the nearest first: the distance squared, and which centre it is.
+    ///
+    /// Nothing here is a jump: which centre is nearer than those before is anybody's guess.
+    #[inline(always)]
+    fn nearest(&self, y: i32) -> [(i32, usize); 4] {
+        let mut keys = [0i32; 12];
+        for i in 0..12 {
+            let dy = self.y[i] - y;
+            keys[i] = self.flat[i] + ((dy * dy) << 4);
+        }
+        let [mut a, mut b, mut c, mut d] = [i32::MAX; 4];
+        for k in keys {
+            let k = {
+                let more = a.max(k);
+                a = a.min(k);
+                more
+            };
+            let k = {
+                let more = b.max(k);
+                b = b.min(k);
+                more
+            };
+            let k = {
+                let more = c.max(k);
+                c = c.min(k);
+                more
+            };
+            d = d.min(k);
+        }
+        [a, b, c, d].map(|k| (k >> 4, self.centre[11 - (k & 15) as usize]))
+    }
+}
+
 pub struct NoiseAquifer {
     barrier: Arc<Sampler>,
     floodedness: Arc<Sampler>,
@@ -94,6 +139,7 @@ pub struct NoiseAquifer {
     size_gx: i32,
     size_gz: i32,
     surface_cache: HashMap<i64, i32>,
+    column: Column,
     pub schedule_fluid_update: bool,
 }
 
@@ -161,6 +207,7 @@ impl Aquifer {
             size_gx,
             size_gz,
             surface_cache: HashMap::new(),
+            column: Column { of: (usize::MAX, 0, 0), flat: [0; 12], y: [0; 12], centre: [0; 12] },
             schedule_fluid_update: false,
         };
         aq.max_surface = aq.max_surface_level(ctx, min_gx << 4, min_gz << 4, (max_gx << 4) + 9, (max_gz << 4) + 9);
@@ -273,32 +320,10 @@ impl NoiseAquifer {
             Around::Asked(n) => self.around[here] = Around::Asked(n + 1),
             Around::Mixed => {}
         }
-        let (mut d1, mut d2, mut d3, mut d4) = (i32::MAX, i32::MAX, i32::MAX, i32::MAX);
-        let (mut c1, mut c2, mut c3, mut c4) = (0usize, 0usize, 0usize, 0usize);
-        for x1 in 0..=1 {
-            for y1 in -1..=1 {
-                for z1 in 0..=1 {
-                    let (gx, gy, gz) = (xa + x1, ya + y1, za + z1);
-                    let index = self.index(gx, gy, gz);
-                    let loc = self.location(index, gx, gy, gz);
-                    let (dx, dy, dz) = (pos_x(loc) - x, pos_y(loc) - y, pos_z(loc) - z);
-                    let nd = dx * dx + dy * dy + dz * dz;
-                    if d1 >= nd {
-                        (c4, c3, c2, c1) = (c3, c2, c1, index);
-                        (d4, d3, d2, d1) = (d3, d2, d1, nd);
-                    } else if d2 >= nd {
-                        (c4, c3, c2) = (c3, c2, index);
-                        (d4, d3, d2) = (d3, d2, nd);
-                    } else if d3 >= nd {
-                        (c4, c3) = (c3, index);
-                        (d4, d3) = (d3, nd);
-                    } else if d4 >= nd {
-                        c4 = index;
-                        d4 = nd;
-                    }
-                }
-            }
+        if self.column.of != (here, x, z) {
+            self.stand_in(here, x, z, [xa, ya, za]);
         }
+        let [(d1, c1), (d2, c2), (d3, c3), (d4, c4)] = self.column.nearest(y);
         let s1 = self.status(ctx, c1);
         let sim12 = similarity(d1, d2);
         let fluid = s1.at(y);
@@ -351,6 +376,21 @@ impl NoiseAquifer {
             true
         };
         fluid
+    }
+
+    /// Makes `column` that of (x, z), with the twelve centres from grid cell (xa, ya - 1, za) on.
+    fn stand_in(&mut self, here: usize, x: i32, z: i32, [xa, ya, za]: [i32; 3]) {
+        self.column.of = (here, x, z);
+        for i in 0..12 {
+            let (gx, gy, gz) = (xa + i / 6, ya - 1 + i / 2 % 3, za + i % 2);
+            let index = self.index(gx, gy, gz);
+            let loc = self.location(index, gx, gy, gz);
+            let (dx, dz) = (pos_x(loc) - x, pos_z(loc) - z);
+            let i = i as usize;
+            self.column.flat[i] = (dx * dx + dz * dz) << 4 | (11 - i as i32);
+            self.column.y[i] = pos_y(loc);
+            self.column.centre[i] = index;
+        }
     }
 
     /// Where the centre of a grid cell is.
@@ -502,5 +542,38 @@ impl NoiseAquifer {
             }
         }
         t
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The four nearest centres, as vanilla's walk through the twelve finds them, ties and all.
+    #[test]
+    fn the_nearest_centres_are_those_vanilla_finds() {
+        let mut r = fastrand::Rng::with_seed(9);
+        let mut ties = 0;
+        for _ in 0..200_000 {
+            // (Few places, so that many are equally far.)
+            let far = [3, 12, 24][r.usize(0..3)];
+            let at: [[i32; 3]; 12] = std::array::from_fn(|_| [r.i32(-far..far), r.i32(-far..far), r.i32(-far..far)]);
+            let y = r.i32(-12..12);
+            let (mut d, mut c) = ([i32::MAX; 4], [0usize; 4]);
+            let mut column = Column { of: (0, 0, 0), flat: [0; 12], y: [0; 12], centre: std::array::from_fn(|i| i + 100) };
+            for (i, [dx, cy, dz]) in at.into_iter().enumerate() {
+                column.flat[i] = (dx * dx + dz * dz) << 4 | (11 - i as i32);
+                column.y[i] = cy;
+                let nd = dx * dx + (cy - y) * (cy - y) + dz * dz;
+                ties += d.contains(&nd) as u32;
+                if let Some(place) = d.iter().position(|&d| d >= nd) {
+                    d[place..].rotate_right(1);
+                    c[place..].rotate_right(1);
+                    (d[place], c[place]) = (nd, i + 100);
+                }
+            }
+            assert_eq!(column.nearest(y), std::array::from_fn(|i| (d[i], c[i])));
+        }
+        assert!(ties > 10_000);
     }
 }
