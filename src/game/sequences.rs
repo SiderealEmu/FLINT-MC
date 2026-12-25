@@ -3,7 +3,7 @@
 //! the same drops in the same order as in vanilla. Kept in
 //! `data/minecraft/random_sequences.dat`. `/random` draws from them and starts them over.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -24,16 +24,52 @@ pub struct Sequences {
     gate: Option<Gate>,
 }
 
-/// While levels tick side by side (`sim/apart.rs`), each has to wait for its turn before it draws.
+/// While levels tick side by side (`sim/apart.rs`), these are not the world's own.
 struct Gate {
-    wait: Box<dyn Fn() + Send + Sync>,
+    way: Way,
     real: Arc<Sequences>,
+}
+
+enum Way {
+    /// Whole levels wait for their turn before they draw, so all is drawn in vanilla's order.
+    Wait(Box<dyn Fn() + Send + Sync>),
+    /// Among areas of a level, where somebody draws all the time, everybody goes on from where the
+    /// sequences were as the tick began (`Split`). The number: whose it is in the row. True: it
+    /// has been handed in, and what is drawn now comes from the world's own.
+    Fork(usize, AtomicBool),
+}
+
+/// The world's own sequences while there are forks of them. In the end each is where the only one
+/// who drew from it left it, just as if nobody had been apart. If several did, in the same
+/// tick and too far from each other to compare what they got, it goes on from a mix of where they
+/// left it.
+struct Split {
+    how: How,
+    /// As the tick began, of what was changed since (None: it had not begun).
+    first: BTreeMap<String, Option<Random>>,
+    changed: BTreeSet<String>,
+    /// What was handed in and not taken over yet, with whether it was drawn from.
+    forks: Vec<Vec<(String, Random, bool)>>,
 }
 
 struct State {
     how: How,
     /// By full name (`minecraft:blocks/gravel`).
     list: BTreeMap<String, Sequence>,
+    split: Option<Split>,
+}
+
+impl State {
+    /// Something is about to happen to the sequence of that name: false if something has already
+    /// in this split.
+    fn changes(&mut self, id: &str) -> bool {
+        let Some(split) = &mut self.split else { return true };
+        if !split.changed.insert(id.to_string()) {
+            return false;
+        }
+        split.first.insert(id.to_string(), self.list.get(id).map(|s| s.lock().clone()));
+        true
+    }
 }
 
 /// What a new sequence starts from (`setSeedDefaults`).
@@ -50,18 +86,93 @@ impl Default for How {
     }
 }
 
+/// Where a sequence goes on that two have drawn from at once.
+fn mix(there: Option<(i64, i64)>, s: Random) -> Random {
+    match (there, s.xoroshiro_state()) {
+        (Some((lo, hi)), Some((l, h))) => Random::xoroshiro128(lo.rotate_left(17) ^ l, hi.rotate_left(31) ^ h),
+        _ => s,
+    }
+}
+
 fn full_name(id: &str) -> String {
     if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
 }
 
 impl Sequences {
     pub fn new(world_seed: i64) -> Sequences {
-        Sequences { world_seed, state: Mutex::new(State { how: How::default(), list: BTreeMap::new() }), dirty: AtomicBool::new(false), gate: None }
+        Sequences { world_seed, state: Mutex::new(State { how: How::default(), list: BTreeMap::new(), split: None }), dirty: AtomicBool::new(false), gate: None }
     }
 
     /// The same ones, but `wait` is called before anything is drawn.
     pub fn behind(self: &Arc<Self>, wait: impl Fn() + Send + Sync + 'static) -> Sequences {
-        Sequences { gate: Some(Gate { wait: Box::new(wait), real: self.clone() }), ..Sequences::new(self.world_seed) }
+        self.gated(Way::Wait(Box::new(wait)))
+    }
+
+    fn gated(self: &Arc<Self>, way: Way) -> Sequences {
+        Sequences { gate: Some(Gate { way, real: self.clone() }), ..Sequences::new(self.world_seed) }
+    }
+
+    /// From now on, and until `join`, so many draw from forks.
+    pub fn split(&self, forks: usize) {
+        let mut st = self.state.lock();
+        st.split = Some(Split { how: st.how, first: BTreeMap::new(), changed: BTreeSet::new(), forks: (0..forks).map(|_| Vec::new()).collect() });
+    }
+
+    pub fn fork(self: &Arc<Self>, me: usize) -> Sequences {
+        self.gated(Way::Fork(me, AtomicBool::new(false)))
+    }
+
+    /// A fork is not drawn from any more: what it came to is left with the world's own.
+    pub fn hand_in(&self) {
+        let Some(Gate { way: Way::Fork(me, passed), real }) = &self.gate else { return };
+        if passed.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let mine = std::mem::take(&mut self.state.lock().list);
+        if mine.is_empty() {
+            return;
+        }
+        let mine = mine.into_iter().map(|(id, s)| {
+            let s = s.lock().clone();
+            let drawn = s.xoroshiro_state() != real.as_it_began(&id).xoroshiro_state();
+            (id, s, drawn)
+        });
+        let mine: Vec<_> = mine.collect();
+        if let Some(split) = &mut real.state.lock().split {
+            split.forks[*me] = mine;
+        }
+    }
+
+    /// Take over what the first `n` forks came to. (In their order, whoever is through first.)
+    pub fn take_over(&self, n: usize) {
+        let mut st = self.state.lock();
+        for i in 0..n {
+            let Some(split) = &mut st.split else { return };
+            for (id, s, drawn) in std::mem::take(&mut split.forks[i]) {
+                self.dirty.store(true, Ordering::Relaxed);
+                if !drawn {
+                    st.list.entry(id).or_insert_with(|| Arc::new(Mutex::new(s)));
+                    continue;
+                }
+                let s = if st.changes(&id) { s } else { mix(st.list.get(&id).and_then(|s| s.lock().xoroshiro_state()), s) };
+                st.list.insert(id, Arc::new(Mutex::new(s)));
+            }
+        }
+    }
+
+    /// All forks are handed in.
+    pub fn join(&self) {
+        let n = self.state.lock().split.as_ref().map_or(0, |s| s.forks.len());
+        self.take_over(n);
+        self.state.lock().split = None;
+    }
+
+    /// The sequence of that full name as it was when the split began.
+    fn as_it_began(&self, id: &str) -> Random {
+        let st = self.state.lock();
+        let first = st.split.as_ref().and_then(|s| s.first.get(id));
+        let there = first.map_or_else(|| st.list.get(id).map(|s| s.lock().clone()), Clone::clone);
+        there.unwrap_or_else(|| self.random(id, st.split.as_ref().map_or(st.how, |s| s.how)))
     }
 
     pub fn load(dir: &Path, world_seed: i64) -> Sequences {
@@ -115,28 +226,53 @@ impl Sequences {
     }
 
     fn create(&self, id: &str, how: How) -> Sequence {
+        Arc::new(Mutex::new(self.random(id, how)))
+    }
+
+    fn random(&self, id: &str, how: How) -> Random {
         let seed = (if how.world_seed { self.world_seed } else { 0 }) ^ how.salt as i64;
         let (lo, hi) = sequence_seed(seed, how.sequence_id.then_some(id));
-        Arc::new(Mutex::new(Random::xoroshiro128(lo, hi)))
+        Random::xoroshiro128(lo, hi)
     }
 
     /// The sequence of that name, begun if nothing has drawn from it yet.
     pub fn get(&self, id: &str) -> Sequence {
-        if let Some(g) = &self.gate {
-            (g.wait)();
-            return g.real.get(id);
-        }
         let id = full_name(id);
+        if let Some(g) = &self.gate {
+            match &g.way {
+                Way::Wait(wait) => wait(),
+                Way::Fork(_, passed) if !passed.load(Ordering::Relaxed) => {
+                    let mut st = self.state.lock();
+                    return st.list.entry(id).or_insert_with_key(|id| Arc::new(Mutex::new(g.real.as_it_began(id)))).clone();
+                }
+                Way::Fork(..) => {}
+            }
+            return g.real.get(&id);
+        }
         self.dirty.store(true, Ordering::Relaxed);
         let mut st = self.state.lock();
+        st.changes(&id);
         let how = st.how;
         st.list.entry(id).or_insert_with_key(|id| self.create(id, how)).clone()
+    }
+
+    /// The same for something that may not draw at all: None if others have to have their turn first.
+    /// It counts as begun either way.
+    pub fn begin(&self, id: &str) -> Option<Sequence> {
+        match &self.gate {
+            Some(Gate { way: Way::Wait(_), real }) => {
+                real.get(id);
+                None
+            }
+            _ => Some(self.get(id)),
+        }
     }
 
     /// `/random reset <sequence>`: start it over, by the world's rule or one of its own.
     pub fn reset(&self, id: &str, how: Option<How>) {
         let id = full_name(id);
         let mut st = self.state.lock();
+        st.changes(&id);
         let s = self.create(&id, how.unwrap_or(st.how));
         st.list.insert(id, s);
         self.dirty.store(true, Ordering::Relaxed);
@@ -146,6 +282,9 @@ impl Sequences {
     /// there were.
     pub fn clear(&self, how: Option<How>) -> usize {
         let mut st = self.state.lock();
+        if st.split.is_some() {
+            st.list.keys().cloned().collect::<Vec<_>>().iter().for_each(|id| _ = st.changes(id));
+        }
         if let Some(how) = how {
             st.how = how;
         }
@@ -199,6 +338,33 @@ mod tests {
         assert_eq!(dice(&s, 4), [61, 84, 31, 27]);
         s.reset("t:dice", None);
         assert_eq!(dice(&s, 2), [75, 9]);
+    }
+
+    /// Areas that tick side by side: a sequence goes on where the only one who drew from it left it,
+    /// and it does not matter who is through first.
+    #[test]
+    fn forks_come_together_the_same_way() {
+        let after = |order: [usize; 3]| {
+            let s = Arc::new(world());
+            assert_eq!(dice(&s, 2), [75, 9]);
+            s.split(3);
+            let forks: Vec<Sequences> = (0..3).map(|i| s.fork(i)).collect();
+            assert_eq!(dice(&forks[1], 2), [11, 4]);
+            for f in [&forks[0], &forks[2]] {
+                f.get("t:both").lock().next_int_bound(100);
+            }
+            forks[2].get("t:begun");
+            for i in order {
+                forks[i].hand_in();
+            }
+            s.join();
+            assert_eq!(dice(&s, 2), [27, 68], "as if nobody had been apart");
+            assert_eq!(s.names(), ["t:begun", "t:both", "t:dice"]);
+            // (Somebody who still has a fork draws from the world's own now.)
+            let both: Vec<i32> = (0..4).map(|i| if i % 2 == 0 { &*s } else { &forks[0] }.get("t:both").lock().next_int_bound(1000)).collect();
+            both
+        };
+        assert_eq!(after([0, 1, 2]), after([2, 0, 1]));
     }
 
     /// Loot of the same world on the vanilla server, table by table.

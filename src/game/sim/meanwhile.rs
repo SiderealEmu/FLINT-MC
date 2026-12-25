@@ -64,7 +64,7 @@ impl Round {
         let out = self.out.read();
         let Some(out) = &*out else { return };
         let Some(lot) = self.lots.get(self.next.fetch_add(1, Ordering::Relaxed)) else { return };
-        let (region, mut known, unforced) = (Region::new(&self.world), Known::default(), Default::default());
+        let (region, mut known) = (Region::new(&self.world), Known::default());
         let hive_full = |p: [i32; 3]| self.hives.binary_search(&p).is_ok();
         let look = Look { env: &self.env, world: &self.world, poi: &out.poi, hive_full: &hive_full, forced: 0 };
         for due in lot.lock().iter_mut() {
@@ -74,7 +74,7 @@ impl Round {
             let Some(m) = out.mobs.get(&due.id) else { continue };
             // (Those that only tick because of a ticket are thought in time.)
             let may = m.listed.rest == 0 && !super::ahead::dull(m) && !m.removed && !super::turns::alone(m, self.fx);
-            if may && self.rules.at(&mut known, &unforced, &region, m.pos) {
+            if may && self.rules.at(&mut known, &region, m.pos) {
                 due.thought = Some(think(m, due.thought.take().filter(|t| t.is_of(m)), &out.scene, &region, &look));
                 due.new = true;
             }
@@ -200,7 +200,7 @@ impl Sim {
             lots,
             world: self.world.clone(),
             env,
-            rules: self.awake().rules,
+            rules: self.awake().rules.without_tickets(),
             hives,
             fx: crate::game::enchant_fx::any(),
         };

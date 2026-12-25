@@ -207,10 +207,10 @@ pub(super) struct Live<'a>(pub(super) &'a World, pub(super) &'a Near);
 
 impl BlockView for Live<'_> {
     fn lids(&self, f: &mut dyn FnMut(Aabb)) {
-        self.0.lids.each(|min, max| f(Aabb { min, max }));
+        self.0.each_lid(|min, max| f(Aabb { min, max }));
     }
     fn movers(&self, area: &Aabb, f: &mut dyn FnMut([i32; 3], Aabb)) {
-        self.0.movers.near(area.min, area.max, |p, min, max| f(p, Aabb { min, max }));
+        self.0.moved_near(area.min, area.max, |p, min, max| f(p, Aabb { min, max }));
     }
     fn block(&self, x: i32, y: i32, z: i32) -> u16 {
         self.0.block_near(self.1, x, y, z)
@@ -813,6 +813,10 @@ impl Sim {
     /// comes, they get up, and a storm ends.
     pub(super) fn sleep_level_tick(&mut self) {
         self.update_sleeping_list();
+        if self.scattered(self.dim()) && self.players.sleep[self.dim().index()].sleeping > 0 {
+            // (What a night slept through does goes for all of a level.)
+            self.enter(self.dim());
+        }
         let pct = self.rules.int("players_sleeping_percentage");
         let d = self.dim();
         let needed = self.players.sleep[d.index()].needed(pct);

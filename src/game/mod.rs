@@ -1445,6 +1445,59 @@ impl ToGame {
         )
     }
 
+    /// It has to do with the player and what is within their reach, and nothing else in the level.
+    /// (Whatever is not in here finds all of the level. The next tick takes it apart again.)
+    fn stays_near(&self) -> bool {
+        self.waits()
+            || matches!(
+                self,
+                ToGame::Chat { .. }
+                    | ToGame::ChatKey { .. }
+                    | ToGame::Stab { .. }
+                    | ToGame::Dig { .. }
+                    | ToGame::ClickTooSoon { .. }
+                    | ToGame::UseItemOn { .. }
+                    | ToGame::UseItem { .. }
+                    | ToGame::ReleaseUse { .. }
+                    | ToGame::CancelUse { .. }
+                    | ToGame::Flying { .. }
+                    | ToGame::Glide { .. }
+                    | ToGame::RideJump { .. }
+                    | ToGame::Dismount { .. }
+                    | ToGame::SelectSlot { .. }
+                    | ToGame::SwapHands { .. }
+                    | ToGame::DropHeld { .. }
+                    | ToGame::Click { .. }
+                    | ToGame::Guess { .. }
+                    | ToGame::CloseScreen { .. }
+                    | ToGame::VehicleInventory { .. }
+                    | ToGame::Button { .. }
+                    | ToGame::Rename { .. }
+                    | ToGame::SelectTrade { .. }
+                    | ToGame::CrafterSlot { .. }
+                    | ToGame::SetBeacon { .. }
+                    | ToGame::PlaceRecipe { .. }
+                    | ToGame::BookSettings { .. }
+                    | ToGame::RecipeSeen { .. }
+                    | ToGame::CreativeSet { .. }
+                    | ToGame::StackRequest { .. }
+                    | ToGame::MapRequest { .. }
+                    | ToGame::PickBlock { .. }
+                    | ToGame::PickEntity { .. }
+                    | ToGame::PickSlot { .. }
+                    | ToGame::Attack { .. }
+                    | ToGame::InteractEntity { .. }
+                    | ToGame::ViewDistance { .. }
+                    | ToGame::ChunkRadius { .. }
+                    | ToGame::SkinLayers { .. }
+                    | ToGame::SeenAdvancements { .. }
+                    | ToGame::RequestStats { .. }
+                    | ToGame::Loaded { .. }
+                    | ToGame::HasPack { .. }
+                    | ToGame::HasLook { .. }
+            )
+    }
+
     /// Who hears at once of what comes of it, and not only when the tick ends: whoever did it, and
     /// who is hit by a blow. Everybody hears what is said and what the server does.
     pub fn answers(&self) -> Answers {
