@@ -126,7 +126,7 @@ pub fn follow(m: &mut Mob, cx: &mut Cx, mv: &ClientMove, way: [f64; 3]) -> Optio
 fn charge_jump(m: &mut Mob, cx: &mut Cx, keys: u8) {
     let b = m.b;
     let ready = b.can_ride_jump(m) && b.jump_cooldown(m) == 0;
-    let Some(s) = m.steer.as_mut() else { return };
+    let Some(s) = m.rare_mut().and_then(|r| r.steer.as_mut()) else { return };
     if !ready {
         s.held = -1;
         return;

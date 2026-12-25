@@ -1349,7 +1349,9 @@ pub fn ignite_for_ticks(m: &mut Mob, ticks: i32, lit: Option<Lit>) {
     let ticks = if m.t.has(super::MobType::LIVING) { (ticks as f64 * m.attr(super::types_gen::attr::BURNING_TIME)).ceil() as i32 } else { ticks };
     if m.fire_ticks < ticks {
         if m.fire_ticks <= 0 && m.t.has(super::MobType::LIVING) && !m.fire_immune() {
-            m.lit = lit;
+            if lit.is_some() || m.lit.is_some() {
+                m.lit = lit;
+            }
         }
         m.fire_ticks = ticks;
     }
@@ -1928,12 +1930,8 @@ pub fn fall_after_move(m: &mut Mob, cx: &mut Cx, dy: f64) {
 pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
     let first = m.age <= 1;
     let told = cx.out.len();
-    if let Some((t, of)) = &mut m.swing {
-        if *t > *of {
-            m.swing = None;
-        } else {
-            *t += 1;
-        }
+    if let Some((t, of)) = m.swing {
+        m.swing = (t <= of).then_some((t + 1, of));
     }
     m.extinguish_cooldown -= 1;
     m.was_in_powder_snow = m.in_powder_snow;

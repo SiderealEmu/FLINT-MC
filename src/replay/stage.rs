@@ -508,7 +508,7 @@ pub fn set_apart(ev: &mut Event) {
 
 fn fits(d: &Synced) -> bool {
     let Some(layout) = LAYOUT.get(d.ty as usize) else { return false };
-    layout.len() == d.vals.len() && layout.iter().zip(&d.vals).all(|(&s, v)| std::mem::discriminant(&Value::zero(s)) == std::mem::discriminant(v))
+    layout.len() == d.vals.len() && layout.iter().zip(d.vals.iter()).all(|(&s, v)| std::mem::discriminant(&Value::zero(s)) == std::mem::discriminant(v))
 }
 
 /// Whether the connections can make something of what a file says: an entity of a kind there is,

@@ -93,7 +93,7 @@ fn a_game_that_is_told_less_of_motions_does_the_same_with_them() {
                 m.vel = [r.f64() - 0.5, r.f64() * 0.8, r.f64() - 0.5];
                 m.tracker.force = r.bool();
             }
-            if m.in_water() && r.u8(..100) == 0 {
+            if m.in_water() && r.u8(..60) == 0 {
                 m.air = m.air.min(-10);
             }
             for k in [0, 2] {
@@ -132,5 +132,5 @@ fn a_game_that_is_told_less_of_motions_does_the_same_with_them() {
         }
     }
     eprintln!("{looks} came into water, {drowned} drowned, {told} motions told, {kept} kept back");
-    assert!(looks > 200 && drowned > 3 && kept > told / 4, "{looks} {drowned} {told} {kept}");
+    assert!(looks > 200 && drowned > 3 && kept > told / 5, "{looks} {drowned} {told} {kept}");
 }

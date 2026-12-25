@@ -204,7 +204,7 @@ fn write_value(b: &mut Vec<u8>, s: u8, v: &Value) {
         Value::OptUint(u) => b.var(u.map_or(0, |x| x as i32 + 1)),
         Value::GlobalPos(g) => {
             b.bool(g.is_some());
-            if let Some((dim, [x, y, z])) = g {
+            if let Some((dim, [x, y, z])) = g.as_deref() {
                 b.str(dim);
                 b.block_pos(*x, *y, *z);
             }

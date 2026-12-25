@@ -24,7 +24,7 @@ use uuid::Uuid;
 /// A rider steering a mob uses the mount's navigation, planned for the mount (vanilla
 /// `Mob.getNavigation` returns the controlled vehicle's).
 pub fn nav<R>(m: &mut Mob, f: impl FnOnce(&mut Navigation, &Mob) -> R) -> R {
-    if let Some(v) = m.controlled.as_deref_mut() {
+    if let Some(v) = m.rare_mut().and_then(|r| r.controlled.as_deref_mut()) {
         let mut n = std::mem::take(&mut v.ai.nav);
         let r = f(&mut n, v);
         v.ai.nav = n;
@@ -38,10 +38,11 @@ pub fn nav<R>(m: &mut Mob, f: impl FnOnce(&mut Navigation, &Mob) -> R) -> R {
 
 /// `Mob.getNavigation`: the mount's when steering one, else the mob's own.
 pub fn nav_of(m: &mut Mob) -> &mut Navigation {
-    match m.controlled.as_deref_mut() {
-        Some(v) => &mut v.ai.nav,
-        None => &mut m.ai.nav,
+    if m.controlled.is_none() {
+        return &mut m.ai.nav;
     }
+    let v = m.controlled.as_deref_mut().expect("the mount");
+    &mut v.ai.nav
 }
 
 /// `Sensing.hasLineOfSight`, cached for the tick.
@@ -163,11 +164,15 @@ pub fn may_attack(m: &Mob, difficulty: Difficulty, t: &Ent) -> bool {
 /// attacked counts as none until it may be again.
 pub fn check_target(m: &mut Mob, cx: &Cx) {
     let Some(id) = m.target.or(m.unfit_target) else { return };
-    (m.target, m.unfit_target) = match cx.scene.get(id) {
+    let (target, unfit) = match cx.scene.get(id) {
         Some(t) if can_attack(m, cx, t) => (Some(id), None),
         Some(_) => (None, Some(id)),
         None => (None, None),
     };
+    m.set_target(target);
+    if unfit.is_some() {
+        m.unfit_target = unfit;
+    }
 }
 
 /// `isAlliedTo`: on one team (a tamed animal is on its owner's), a tamed animal and its

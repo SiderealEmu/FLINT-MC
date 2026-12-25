@@ -187,7 +187,7 @@ impl Sim {
         }
         let (lit, ticks) = match (self.players.get_mut(&id), self.mobs.list.get_mut(&id)) {
             (Some(p), _) => (p.env.lit.take(), p.env.fire),
-            (_, Some(m)) => (m.lit.take(), m.fire_ticks),
+            (_, Some(m)) => (m.rare_mut().and_then(|r| r.lit.take()), m.fire_ticks),
             _ => return,
         };
         let Some(lit) = lit.filter(|_| ticks > 0) else { return };
