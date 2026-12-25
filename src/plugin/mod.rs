@@ -97,6 +97,7 @@ mod watch;
 pub mod web;
 pub mod whole;
 pub mod words;
+pub mod worn;
 pub mod zip;
 pub use evs::Evs;
 pub use runtime::{API_VERSION, Again, Fresh, Ready, Renewal, Runtime, Sight, Standing, count_ticks, next_tick};
