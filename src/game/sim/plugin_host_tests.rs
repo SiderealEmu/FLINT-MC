@@ -1228,7 +1228,7 @@ fn plugins_play_their_own_sounds() {
 }
 
 /// What a player is told after a command, also when the plugins have to be made ready first.
-fn asked(s: &mut Sim, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>, id: i32, line: &str) -> Vec<String> {
+pub(super) fn asked(s: &mut Sim, rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>, id: i32, line: &str) -> Vec<String> {
     while rx.try_recv().is_ok() {}
     s.player_command(id, line);
     for _ in 0..6000 {
@@ -1274,14 +1274,14 @@ fn owners_get_plugins_and_newer_versions_from_inside_the_game() {
     assert_eq!(asked(&mut s, rx, id, "plugins updates"), ["Asking for newer versions", "bank 0.2.0 is there, you have 0.1.0 (Interest): /plugins update bank"]);
     assert_eq!(version(&s, "bank").as_deref(), Some("0.1.0"), "a look changes nothing");
     let told = asked(&mut s, rx, id, "plugins update bank");
-    assert_eq!(told, ["Getting bank", "bank goes from 0.1.0 to 0.2.0 (/plugins back bank undoes that)", "Reloaded 1 plugin(s)"]);
+    assert_eq!(told, ["Getting bank", "bank goes from 0.1.0 to 0.2.0 (/plugins back bank undoes that)", "Restarted bank"]);
     assert_eq!(version(&s, "bank").as_deref(), Some("0.2.0"));
     assert_eq!(asked(&mut s, rx, id, "plugins update all"), ["Getting bank", "Nothing newer than bank 0.2.0"]);
 
     // Back, and back again.
     assert_eq!(s.plugins_words(id, &["back".into(), "".into()]), ["bank"]);
     for v in ["0.1.0", "0.2.0", "0.1.0"] {
-        assert_eq!(asked(&mut s, rx, id, "plugins back bank"), ["Reloaded 1 plugin(s)"]);
+        assert_eq!(asked(&mut s, rx, id, "plugins back bank"), ["Restarted bank"]);
         assert_eq!(version(&s, "bank").as_deref(), Some(v));
     }
     assert_eq!(asked(&mut s, rx, id, "plugins back bakery"), ["no earlier version of bakery was kept"]);
@@ -1302,7 +1302,7 @@ fn owners_get_plugins_and_newer_versions_from_inside_the_game() {
     let told = asked(&mut s, rx, id, &format!("{get} bank"));
     assert_eq!(told[1], "the file there is another plugin, bakery");
     let told = asked(&mut s, rx, id, &get);
-    assert_eq!(told[1..], ["bakery 0.1.0 is installed", "Reloaded 2 plugin(s)"]);
+    assert_eq!(told[1..], ["bakery 0.1.0 is installed", "Started bakery. 1 other went on"]);
     assert_eq!(version(&s, "bakery").as_deref(), Some("0.1.0"));
     assert!(std::fs::read_to_string(folder.join("sources.txt")).unwrap().contains(&format!("\nbakery {site}/bakery.wasm\n")));
     // (Windows does not delete what is in use.)
@@ -1343,7 +1343,7 @@ fn owners_look_after_plugins_from_inside_the_game() {
 
     // Off: the one that needs it says so, and whoever has the say is told when they join.
     let told = asked(&mut s, rx, id, "plugins off bank");
-    assert!(told.iter().any(|t| t.contains("Reloaded 1 plugin(s)")), "{told:?}");
+    assert_eq!(told[0], "Stopped bank and bakery (it uses bank). 1 other went on");
     assert!(!runs(&s, "bank") && !runs(&s, "bakery") && runs(&s, "showcase"));
     let why = "it needs economy, and bank is switched off. Switch it on with /plugins on bank";
     let list = asked(&mut s, rx, id, "plugins");
@@ -1363,6 +1363,7 @@ fn owners_look_after_plugins_from_inside_the_game() {
     // Something is taken out of the folder: a look at what that does changes nothing yet.
     std::fs::rename(settings.folder.join("showcase.wasm"), settings.folder.join("showcase.txt")).unwrap();
     let told = asked(&mut s, rx, id, "plugins check");
+    // (None would go on: the other two do not run.)
     assert_eq!(told, ["What /plugins reload would do:", "showcase 0.1.0 is gone: its file is not there any more or cannot be loaded"]);
     assert!(runs(&s, "showcase"));
     asked(&mut s, rx, id, "plugins on bank");
@@ -1461,7 +1462,7 @@ fn a_plugin_looks_after_the_plugins_folder() {
     assert_eq!(asked(&mut s, rx, id, "lineup off bank"), ["Usage: /plugins"]);
     op(&mut s, 4);
     let told = asked(&mut s, rx, id, "lineup off bank");
-    assert!(told.iter().any(|t| t.contains("Reloaded 1 plugin(s)")), "{told:?}");
+    assert!(told.iter().any(|t| t == "Stopped bank and bakery (it uses bank). 1 other went on"), "{told:?}");
     let all = asked(&mut s, rx, id, "lineup").join("; ");
     assert!(all.contains("bank is off") && all.contains("bakery does not run: it needs economy"), "{all}");
     asked(&mut s, rx, id, "lineup on bank");

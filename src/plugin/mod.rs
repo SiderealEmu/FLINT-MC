@@ -28,6 +28,7 @@ pub mod content;
 pub mod config;
 pub mod cuts;
 pub mod db;
+mod db_log;
 pub mod doors;
 pub mod enchants;
 pub mod fences;
@@ -43,6 +44,7 @@ pub mod land;
 pub mod languages;
 pub mod liquids;
 mod finds;
+pub mod deeds;
 mod lists;
 pub mod loot;
 pub mod marks;
@@ -82,7 +84,7 @@ pub mod web;
 pub mod whole;
 pub mod words;
 pub mod zip;
-pub use runtime::{API_VERSION, Ready, Runtime, Standing, count_ticks, next_tick};
+pub use runtime::{API_VERSION, Again, Fresh, Ready, Renewal, Runtime, Standing, count_ticks, next_tick};
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
 
@@ -450,10 +452,11 @@ pub enum Ev {
     Ignite,
     Arrive,
     WeatherChange,
+    PluginStop,
 }
 
 /// Every event there is: up to the last one of the list.
-pub const ALL_EVENTS: u128 = (Ev::WeatherChange.bit() << 1) - 1;
+pub const ALL_EVENTS: u128 = (Ev::PluginStop.bit() << 1) - 1;
 
 impl Ev {
     pub const fn bit(self) -> u128 {
@@ -552,6 +555,8 @@ pub struct PermsTold {
 /// same for both editions. (The defaults do nothing: tests implement what they check.)
 #[allow(unused_variables)]
 pub trait Host {
+    /// The plugin just did something that ends when it stops, or took it back.
+    fn did(&mut self, plugin: &str, what: deeds::Deed, done: bool) {}
     /// A plugin is about to ask something about a world, or to change something in it.
     fn about_to_look(&mut self) {}
     fn server_info(&self) -> ServerInfo;
@@ -682,6 +687,9 @@ pub trait Host {
         Err("not supported".into())
     }
     fn show_real_blocks(&mut self, id: i32) {}
+    fn show_lights(&mut self, plugin: &str, id: i32, lights: Vec<ShownLight>) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
         Err("not supported".into())
     }
@@ -1722,6 +1730,8 @@ pub enum Queued {
     /// the plugin that showed it, the menu's number, what its open slots held, and whether
     /// that is the plugin's now.
     MenuClosed(i32, String, u32, Vec<MenuItem>, bool),
+    /// A plugin stopped, and why.
+    PluginStopped(String, PluginEnd),
 }
 
 impl Queued {
@@ -1868,10 +1878,11 @@ pub enum AskedBy {
 
 /// A reload under way (see `Plugins::start_reload`).
 pub struct Reloading {
-    ready: std::sync::mpsc::Receiver<Option<Ready>>,
+    made: std::sync::mpsc::Receiver<Option<Fresh>>,
     pub by: AskedBy,
     /// Only say what it would change (`/plugins check`).
     pub only_look: bool,
+    pub again: Again,
 }
 
 /// What something comes from, for `get-origin`.
@@ -1937,6 +1948,8 @@ pub struct Plugins {
     pub disguises: std::collections::BTreeMap<i32, crate::game::disguise::Costume>,
     /// The skins that plugins gave players.
     pub skins: crate::game::PluginSkins,
+    /// Which plugin did what to whom, of all that ends with it.
+    pub deeds: deeds::Deeds,
     /// Who has which permission (`permissions.json`), and the nodes plugins declared.
     pub perms: perms::Permissions,
     /// Command trees for players who may not use every plugin command they would see by
@@ -2136,22 +2149,24 @@ impl Plugins {
     /// Make the plugins in the folder ready on a thread of its own, for a reload, or only to
     /// look at what that would change. The ones there are go on meanwhile. False when one is
     /// under way already.
-    pub fn start_reload(&mut self, s: &Settings, by: AskedBy, only_look: bool) -> bool {
+    pub fn start_reload(&mut self, s: &Settings, by: AskedBy, only_look: bool, again: Again) -> bool {
         if self.reloading.is_some() {
             return false;
         }
-        let (tx, ready) = std::sync::mpsc::channel();
+        let (tx, made) = std::sync::mpsc::channel();
         let s = s.clone();
-        let made = std::thread::Builder::new().name("flint-plugin-code".into()).spawn(move || {
-            let ready = Ready::make(&s);
+        // (Where all of them go, what they ran in goes too.)
+        let engine = self.rt.as_ref().filter(|_| again != Again::All).and_then(|rt| rt.engine());
+        let begun = std::thread::Builder::new().name("flint-plugin-code".into()).stack_size(8 << 20).spawn(move || {
+            let made = Fresh::make(&s, engine);
             crate::memory::release();
-            let _ = tx.send(ready);
+            let _ = tx.send(made);
         });
-        if let Err(e) = made {
+        if let Err(e) = begun {
             log::error!("cannot reload the plugins: {e}");
             return false;
         }
-        self.reloading = Some(Reloading { ready, by, only_look });
+        self.reloading = Some(Reloading { made, by, only_look, again });
         self.timers = true;
         true
     }
@@ -2177,17 +2192,17 @@ impl Plugins {
     }
 
     /// The plugins `start_reload` made ready and who asked for them and why, once they are.
-    pub fn reload_ready(&mut self) -> Option<(Option<Ready>, Reloading)> {
+    pub fn reload_ready(&mut self) -> Option<(Option<Fresh>, Reloading)> {
         if self.busy {
             return None;
         }
         let r = self.reloading.as_ref()?;
-        let ready = match r.ready.try_recv() {
-            Ok(ready) => ready,
+        let made = match r.made.try_recv() {
+            Ok(made) => made,
             Err(std::sync::mpsc::TryRecvError::Empty) => return None,
             Err(std::sync::mpsc::TryRecvError::Disconnected) => None,
         };
-        Some((ready, self.reloading.take()?))
+        Some((made, self.reloading.take()?))
     }
 
     /// Replace the runtime (reload). The old one must have been disabled.
@@ -2199,6 +2214,29 @@ impl Plugins {
         self.watch_configs();
         self.set_commands(Vec::new());
         self.refresh();
+    }
+
+    /// Put others in the place of some of the plugins, which have been disabled; those that `stay`
+    /// go on.
+    pub fn renew(&mut self, mut rt: Box<Runtime>, stay: &std::collections::BTreeSet<String>) {
+        if let Some(old) = self.rt.take() {
+            rt.take_in(*old, stay);
+        }
+        self.rt = Some(rt);
+        self.watch_configs();
+        self.refresh();
+    }
+
+    /// What there is of a plugin beside the plugin itself goes: it has stopped.
+    pub fn forget(&mut self, plugin: &str) {
+        let lists = typed::list_name(plugin, "");
+        if self.names.keys().any(|l| l.starts_with(&lists)) {
+            Arc::make_mut(&mut self.names).retain(|l, _| !l.starts_with(&lists));
+        }
+        if self.follows.any() {
+            self.follows.follow(plugin, Default::default(), false);
+        }
+        self.awaited.retain(|a| a.plugin != plugin);
     }
 
     /// Bring the lists that `/plugins` and `/perm` complete from up to date.

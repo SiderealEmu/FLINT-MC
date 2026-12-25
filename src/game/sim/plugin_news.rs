@@ -255,14 +255,16 @@ impl Sim {
         let level = self.dim();
         let ended: Vec<i32> =
             self.plugins.playing.iter().filter(|(id, (_, until))| over(*until) || !self.players.contains_key(id)).map(|(&id, _)| id).collect();
-        for id in ended {
-            self.plugins.playing.remove(&id);
-            if self.players.contains_key(&id) {
-                self.enter_player(id);
-                self.broadcast(Event::PlayerMove { id, play: None });
-            }
-        }
+        ended.into_iter().for_each(|id| self.end_moves_of(id));
         self.enter(level);
+    }
+
+    /// A player's body does what the player does again. (Their level is the active one then.)
+    pub(super) fn end_moves_of(&mut self, id: i32) {
+        if self.plugins.playing.remove(&id).is_some() && self.players.contains_key(&id) {
+            self.enter_player(id);
+            self.broadcast(Event::PlayerMove { id, play: None });
+        }
     }
 
     /// Whom a player's blow is about to strike, and how far their weapon has recharged. None when

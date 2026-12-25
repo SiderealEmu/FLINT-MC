@@ -22,7 +22,7 @@ cd my-plugin
 gradle build
 ```
 
-That makes `build/my-plugin.wasm`. Put it into the server's `plugins/` folder and type `/plugins reload`.
+That makes `build/my-plugin.wasm`. Put it into the server's `plugins/` folder and type `/plugins reload changed`.
 `flint --test-plugin` in the plugin's folder plays its tests, without a game: files in `tests` that say in plain words what
 players do and see ([Testing a plugin](../README.md#testing-a-plugin)).
 

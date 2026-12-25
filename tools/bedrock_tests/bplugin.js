@@ -586,6 +586,23 @@ async function care(c, run, cmds) {
     ['It may use the network', 'bank may not use the network', 'You do not let it use the network', 'bank may use the network'].every(w => r.some(t => t.includes(w))), short(r))
   r = ((cmds().find(d => d.name === 'plugins') || {}).overloads || []).map(o => o.parameters.map(p => p.parameter_name).join(' '))
   check('and the game knows how that is written', r.includes('plugins plugin what'), short(r))
+  // One plugin starts anew: what another one has on the screen stays there and moves on.
+  if ((await run('/plugins')).join(' ').includes('menus')) {
+    const bars = () => (c.got.boss_event || []).map(b => b.type)
+    await run('/hud', 500)
+    c.got.boss_event = []
+    r = await run('/plugins reload bank', 15000, 'went on')
+    await sleep(1300)
+    const stays = bars()
+    check('/plugins reload bank leaves the other plugins alone', r.some(t => t.includes('Restarted bank and bakery (it uses bank). ')) && stays.some(t => t.startsWith('set_bar_')) && !stays.includes('hide_bar'), short([r, stays]))
+    c.got.boss_event = []
+    r = await run('/plugins reload menus', 15000, 'went on')
+    await sleep(1300)
+    const gone = bars()
+    check('and what a plugin shows ends with it', r.some(t => t.includes('Restarted menus. ')) && gone[gone.length - 1] === 'hide_bar', short([r, gone]))
+    r = await run('/plugins reload changed', 15000, 'changed')
+    check('/plugins reload changed finds nothing to do', r.some(t => t.includes('Nothing has changed: all ')), short(r))
+  }
   r = await run('/plugins off bank', 15000, 'bakery does not run')
   await sleep(1000)
   check('a plugin whose need is switched off stays off, and the owner reads why',
@@ -896,6 +913,11 @@ async function gemBeetle(c, run, files, reg) {
   await run('/kill @e[type=item]')
 }
 
+// The properties of a plugin's model (`plugin::models`), sorted by name, as the client numbers them.
+const MODEL = ['axis:0', 'glide:1', 'move_x:1', 'move_y:1', 'move_z:1', 'nth:0', 'phase:1', 'pose_x:1', 'pose_y:1', 'skin:0', 'spin:1']
+const prop = name => MODEL.findIndex(p => p.startsWith(name + ':'))
+const propOf = (p, name) => ([...p.properties.floats, ...p.properties.ints].find(f => f.index === prop(name)) || {}).value
+
 async function gemCog(c, run, files, eye) {
   const list = (((((c.got.available_entity_identifiers || [])[0] || {}).nbt || {}).value || {}).idlist || {}).value || {}
   const ids = (list.value || []).map(e => e.id && e.id.value)
@@ -904,24 +926,23 @@ async function gemCog(c, run, files, eye) {
     ids.length + ' ' + short(cog))
   const props = (c.got.sync_entity_property || []).map(p => p.nbt.value).find(v => v.type && v.type.value === 'gems:cog')
   const names = props ? props.properties.value.value.map(p => p.name.value + ':' + p.type.value) : []
-  check('the cog\'s properties are defined, sorted by name', JSON.stringify(names) === JSON.stringify(['flint:axis:0', 'flint:phase:1', 'flint:pose_x:1', 'flint:pose_y:1', 'flint:spin:1']), short(names))
+  check('the cog\'s properties are defined, sorted by name', JSON.stringify(names) === JSON.stringify(MODEL.map(p => 'flint:' + p)), short(names))
   let entity = {}, geo = {}
   try { entity = JSON.parse(files['entity/flint_gems_cog.entity.json']); geo = JSON.parse(files['models/entity/flint_gems_cog.geo.json']) } catch (e) { console.log('ERR cog pack', e.message) }
   const desc = (entity['minecraft:client_entity'] || {}).description || {}
   const bones = (((geo['minecraft:geometry'] || [])[0] || {}).bones || []).map(b => b.name + ':' + (b.cubes || []).length)
   check('the pack draws the cog: a client entity, its geometry in three bones, its picture and the shared animation',
-    desc.identifier === 'gems:cog' && desc.geometry.default === 'geometry.flint.gems_cog' && JSON.stringify(bones) === '["pose_y:0","pose_x:0","spin:6"]' &&
+    desc.identifier === 'gems:cog' && desc.geometry.default === 'geometry.flint.gems_cog' && JSON.stringify(bones) === '["move:0","pose_y:0","pose_x:0","spin:6"]' &&
     files['textures/entity/flint/gems_cog.png'] && files['animations/flint_model.animation.json'], short(desc) + ' ' + short(bones))
   c.got.add_entity = []
   const r = await run('/gems cog', 600)
   const id = ((r.join(' ').match(/entity (\d+)/) || [])[1])
   const added = (c.got.add_entity || []).find(p => String(p.runtime_id) === id)
-  const ints = added ? added.properties.ints.map(p => [p.index, p.value]) : []
-  const floats = added ? added.properties.floats.map(p => [p.index, p.value]) : []
+  const look = added ? ['axis', 'pose_x', 'pose_y', 'spin'].map(n => propOf(added, n)) : []
   // (The phase is where the clock that all models share has a spin of 18 degrees a tick now.)
-  const phase = (floats.shift() || [])[1]
+  const phase = added && propOf(added, 'phase')
   check('/gems cog shows the cog to a Bedrock player as its own entity, standing and spinning by its properties', phase >= 0 && phase < 360 && phase % 18 === 0 &&
-    added && added.entity_type === 'gems:cog' && JSON.stringify(ints) === '[[0,1]]' && JSON.stringify(floats) === '[[2,90],[3,90],[4,18]]' && Math.abs(added.position.y - Math.round(added.position.y)) < 1e-4 && Math.abs(added.position.x - Math.floor(added.position.x) - 0.5) < 1e-4,
+    added && added.entity_type === 'gems:cog' && JSON.stringify(look) === '[1,90,90,18]' && Math.abs(added.position.y - Math.round(added.position.y)) < 1e-4 && Math.abs(added.position.x - Math.floor(added.position.x) - 0.5) < 1e-4,
     short(r) + ' ' + short(added && { type: added.entity_type, position: added.position, properties: added.properties }))
   await run('/kill @e[type=item_display]')
 }
@@ -1097,8 +1118,8 @@ async function gemOpen(c, run, eye, defs, reg, files, rid) {
   const r = await run(`/execute if block ${spot.x} ${spot.y} ${spot.z} gems:drive_shaft[axis=x]`)
   check('a placed drive shaft lies along the face it is put against, under its own id', sent.length >= 1 && sent.every(h => h === want) && r.some(t => t.includes('Test passed')), short(sent) + ' want ' + want + ' ' + short(r))
   const rod = (c.got.add_entity || []).find(p => p.entity_type === 'gems:shaft')
-  const spins = (c.got.set_entity_data || []).filter(p => rod && p.runtime_entity_id === rod.runtime_id).map(p => (p.properties.floats.find(f => f.index === 4) || {}).value)
-  const spin = rod && [...rod.properties.floats.filter(f => f.index === 4).map(f => f.value), ...spins].pop()
+  const spins = (c.got.set_entity_data || []).filter(p => rod && p.runtime_entity_id === rod.runtime_id).map(p => propOf(p, 'spin')).filter(v => v !== undefined)
+  const spin = rod && [propOf(rod, 'spin'), ...spins].pop()
   check('and a rod turns in its place', rod && Math.abs(rod.position.x - (spot.x + 0.5)) < 1e-4 && Math.abs(rod.position.y - spot.y) < 1e-4 && Math.abs(rod.position.z - (spot.z + 0.5)) < 1e-4 && spin === 6,
     short(rod && { position: rod.position, properties: rod.properties }) + ' ' + short(spins))
   await run('/gamemode creative')
@@ -1156,11 +1177,12 @@ async function gemHolders(c, run, eye) {
     took.some(t => t.includes('Took 2 minecraft:beef')) && after.length > 0 && !after[after.length - 1].includes('minecraft:beef'), short([put, shown, took, after]))
   await run(`/setblock ${spot} minecraft:jukebox`)
   await run('/item replace entity BedPlug weapon.mainhand with minecraft:music_disc_cat')
-  c.got.level_sound_event = []
+  c.got.play_sound = []; c.got.clientbound_update_sound_data = []
+  const stopped = () => (c.got.clientbound_update_sound_data || []).length
   await run('/gems serve')
+  const heard = (c.got.play_sound || []).map(p => p.name).filter(n => n.startsWith('record.')), early = stopped()
   await run('/gems take')
-  const heard = (c.got.level_sound_event || []).map(p => String(p.sound_id)).filter(n => /record/i.test(n))
-  check('a disc a plugin puts into a jukebox plays until it takes it out', heard.length === 2 && /cat/i.test(heard[0]) && /null|stop/i.test(heard[1]), short(heard))
+  check('a disc a plugin puts into a jukebox plays until it takes it out', short(heard) === short(['record.cat']) && early === 0 && stopped() === 1, short([heard, early, stopped()]))
   await run(`/setblock ${spot} minecraft:air`)
   await run('/clear')
 }
@@ -2128,7 +2150,7 @@ async function gemTurns(c, run, eye, defs, reg, rid) {
   const cog = (c.got.add_entity || []).find(p => p.entity_type === 'gems:cog')
   check('a placed gem cutter gets a cog on its front, which a Bedrock player sees',
     cog && Math.abs(cog.position.x - (spot.x + 1.0625)) < 1e-4 && Math.abs(cog.position.y - spot.y) < 1e-4 && Math.abs(cog.position.z - (spot.z + 0.5)) < 1e-4 &&
-    JSON.stringify(cog.properties.floats.map(p => p.value)) === '[0,90,90,0]', short(cog && { position: cog.position, properties: cog.properties }) + ' spot ' + short(spot))
+    JSON.stringify(['phase', 'pose_x', 'pose_y', 'spin'].map(n => propOf(cog, n))) === '[0,90,90,0]', short(cog && { position: cog.position, properties: cog.properties }) + ' spot ' + short(spot))
   const sent = (c.got.update_block || []).filter(p => p.position.x === spot.x && p.position.y === spot.y && p.position.z === spot.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
   const want = blockHashState('gems:gem_cutter', 'flint:facing', 'east')
   const r = await run(`/execute if block ${spot.x} ${spot.y} ${spot.z} gems:gem_cutter[facing=east]`)
@@ -2143,7 +2165,7 @@ async function gemTurns(c, run, eye, defs, reg, rid) {
   await run(`/setblock ${lamp.x} ${lamp.y} ${lamp.z} minecraft:redstone_lamp`)
   c.got.update_block = []; c.got.add_item_entity = []; c.got.set_entity_data = []
   await run(`/setblock ${spot.x} ${fy + 1} ${spot.z} minecraft:redstone_block`, 600)
-  const spins = () => (c.got.set_entity_data || []).filter(p => cog && p.runtime_entity_id === cog.runtime_id).map(p => (p.properties.floats.find(f => f.index === 4) || {}).value)
+  const spins = () => (c.got.set_entity_data || []).filter(p => cog && p.runtime_entity_id === cog.runtime_id).map(p => propOf(p, 'spin')).filter(v => v !== undefined)
   const lit = at(lamp)
   const ruby = (reg.find(i => i.name === 'gems:ruby') || {}).runtime_id
   const cut = (c.got.add_item_entity || []).filter(p => p.item && p.item.network_id === ruby && Math.floor(p.position.x) === spot.x + 1)
@@ -3599,7 +3621,9 @@ async function hunt(c, run, eye, me) {
   const spots = [[0, 4], [4, 1], [3, -4], [-3, -4], [-4, 1]].map(([x, z]) => ({ x: fx + x, y: fy, z: fz + z }))
   const gold = blockHash('minecraft:gold_block'), air = blockHash('minecraft:air')
   // What each place was last said to hold.
-  const shown = () => spots.map(s => (c.got.update_block || []).filter(p => (p.layer || 0) === 0 && p.position.x === s.x && p.position.y === s.y && p.position.z === s.z).map(p => p.block_runtime_id >>> 0).pop())
+  const at = (s, up) => (c.got.update_block || []).filter(p => (p.layer || 0) === 0 && p.position.x === s.x && p.position.y === s.y + up && p.position.z === s.z).map(p => p.block_runtime_id >>> 0).pop()
+  const shown = () => spots.map(s => at(s, 0)), over = () => spots.map(s => at(s, 1))
+  const lamp = blockHash('minecraft:light_block_10')
   // The words over the middle: a text display, which Bedrock is sent as a shape with text.
   const words = () => (c.got.shapes || []).flatMap(t => t.match(/\d blocks? of gold to find/g) || [])
   const clear = () => { for (const n of ['update_block', 'add_entity', 'shapes', 'remove_entity']) c.got[n] = [] }
@@ -3614,26 +3638,28 @@ async function hunt(c, run, eye, me) {
   for (let i = 0; i < 4; i++) { input(c, eye); await sleep(50) }
   clear()
   let r = await run('/hunt', 700)
-  const first = shown(), read = words()
+  const first = shown(), read = words(), lit = over()
   const real = await run(`/execute if block ${spots[0].x} ${fy} ${spots[0].z} minecraft:air`)
   check('/hunt shows a Bedrock player blocks that are not there', first.every(s => s === gold) && real.some(t => t.includes('Test passed')), short([r, first, gold, real]))
+  check('each with a light over it', lit.every(s => s === lamp), short([lit, lamp]))
   check('and words that float for them', read.includes('5 blocks of gold to find'), short([read, c.got.add_entity]))
 
   // Away, to where the game forgets it all, and back.
   await run('/tp BedPlug 2300 100 2300', 1500); clear()
   await run(home, 2000)
   // (The words went with their chunk. The next find puts them up again.)
-  const back = shown(), again = words()
-  check('the gold is still there on Bedrock for who comes back', back.every(s => s === gold) && !again.length, short([back, again]))
+  const back = shown(), again = words(), still = over()
+  check('the gold is still there on Bedrock for who comes back', back.every(s => s === gold) && still.every(s => s === lamp) && !again.length, short([back, still, again]))
   for (let i = 0; i < 6; i++) { input(c, eye); await sleep(50) }
 
   await run(`/setblock ${spots[1].x} ${fy} ${spots[1].z} minecraft:oak_planks`)
   clear()
   await hit(spots[0])
-  const one = shown()[0], left = words()
+  const one = shown()[0], left = words(), dark = over()
   await hit(spots[1])
   const two = shown()[1]
   const whole = [await run(`/execute if block ${spots[0].x} ${fy - 1} ${spots[0].z} minecraft:grass_block`), await run(`/execute if block ${spots[1].x} ${fy} ${spots[1].z} minecraft:oak_planks`)]
+  check('its light goes out, and the others stay', dark[0] === air && dark.slice(1).every(s => s === undefined), short(dark))
   check('a hit finds one, and the real blocks stay', one === air && two === blockHash('minecraft:oak_planks') && left.includes('4 blocks of gold to find') && whole.every(w => w.some(t => t.includes('Test passed'))),
     short([one, two, left, whole]))
   // The other button (a tap) finds one too.
@@ -4329,7 +4355,7 @@ async function gallery(c, run, eye) {
   check('the pictures are kinds of actors the game is told of', short(kinds) === short(['gallery:painting_dawn', 'gallery:painting_spark']), short(kinds))
   await run('/gamemode survival'); await run('/clear'); await run(`/tp BedPlug ${X + 0.5} ${Y} ${Z + 0.5} 0 0`, 700)
   await run(`/fill ${X - 4} ${Y} ${Z - 4} ${X + 6} ${Y + 4} ${Z + 6} minecraft:air`); await run('/kill @e[type=!player]')
-  const fresh = () => { for (const n of ['play_sound', 'stop_sound', 'level_sound_event', 'text', 'add_painting', 'add_entity', 'remove_entity', 'add_item_entity', 'player_start_item_cooldown']) c.got[n] = [] }
+  const fresh = () => { for (const n of ['play_sound', 'clientbound_update_sound_data', 'level_sound_event', 'text', 'add_painting', 'add_entity', 'remove_entity', 'add_item_entity', 'player_start_item_cooldown']) c.got[n] = [] }
   const take = async piece => {
     await run('/clear'); c.got.inventory_slot = []; await run('/gallery ' + piece, 500)
     const s = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id).pop()
@@ -4346,18 +4372,18 @@ async function gallery(c, run, eye) {
     await sleep(500)
   }
   const played = () => (c.got.play_sound || []).filter(p => p.name.startsWith('gallery')).map(p => [p.name, p.volume, ...['x', 'y', 'z'].map(a => p.coordinates[a] / 8)])
-  const stopped = () => (c.got.stop_sound || []).map(p => p.name)
+  const stopped = () => (c.got.clientbound_update_sound_data || []).length
 
   const juke = { x: X + 2, y: Y, z: Z }
   await run(`/setblock ${juke.x} ${Y} ${Z} minecraft:jukebox`)
   const disc = await take('disc'); fresh(); await use(disc, juke, 1)
   check('the disc says what is on it', short(says(disc)) === short(['Flint - Waltz for Sparks']), short(says(disc)))
   check('the jukebox plays it to Bedrock players from where it stands, heard 64 blocks away', short(played()) === short([['gallery.waltz.far', 4, X + 2.5, Y + 0.5, Z + 0.5]]), short(c.got.play_sound))
-  check('and no record of the game', !(c.got.level_sound_event || []).some(p => String(p.sound_id).startsWith('record.') && p.sound_id !== 'record.null'), short(c.got.level_sound_event))
+  check('and no record of the game', !(c.got.play_sound || []).some(p => p.name.startsWith('record.')), short(c.got.play_sound))
   const popup = (c.got.text || []).filter(p => p.type === 'jukebox_popup').map(p => p.parameters)
   check('they read its name', short(popup) === short([['Flint - Waltz for Sparks']]), short(popup))
   fresh(); await run('/clear'); await use({ slot: 0, item: { network_id: 0, count: 0, metadata: 0, has_stack_id: false, block_runtime_id: 0, extra: undefined } }, juke, 1)
-  check('a click stops it', short(stopped()) === short(['gallery.waltz.far']), short(stopped()))
+  check('a click stops it', stopped() === 1, short(stopped()))
   await run(`/setblock ${juke.x} ${Y} ${Z} minecraft:air`); await run('/kill @e[type=item]')
 
   const horn = await take('horn'); fresh(); await use(horn, { x: 0, y: 0, z: 0 }, 255, 'click_air')

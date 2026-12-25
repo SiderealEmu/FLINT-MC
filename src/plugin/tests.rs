@@ -2773,6 +2773,29 @@ fn a_plugin_is_not_stopped_for_what_its_database_waits_for() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// But one that is stuck in its database is stopped: whether it computes there without end, or waits
+/// again and again.
+#[test]
+fn a_plugin_stuck_in_its_database_is_stopped() {
+    let Some(dir) = folder("db-stuck", &["misbehave"]) else { return };
+    let mut g = Mock::new();
+    let file = dir.join("sqlite.databases/misbehave.sqlite");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let other = rusqlite::Connection::open(&file).unwrap();
+    other.execute_batch("PRAGMA journal_mode=WAL; BEGIN IMMEDIATE").unwrap();
+    for (cmd, most) in [("sums", 1500), ("queue", 3500)] {
+        let mut rt = Runtime::load(&Settings { timeout_ms: 100, ..settings(&dir) }).expect("plugins load");
+        rt.enable_all(&mut g);
+        let cmds = rt.take_commands().expect("commands");
+        let began = Instant::now();
+        rt.on_command(&mut g, command(&cmds, cmd), CommandSender::Console, &[]);
+        assert!(began.elapsed() < Duration::from_millis(most), "{cmd}: {:?}", began.elapsed());
+        assert!(!rt.list()[0].2, "{cmd}: still enabled");
+    }
+    drop(other);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A folder with a plugin that is kept as it was built for an older API (`plugin-sdk/older/<file>.wasm.gz`).
 fn folder_of_an_older(file: &str, plugin: &str) -> PathBuf {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("plugin-sdk/older/{file}.wasm.gz"));

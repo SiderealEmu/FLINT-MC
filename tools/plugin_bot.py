@@ -96,7 +96,7 @@ CUTS = ('waxed_cut_copper_stairs', 'waxed_cut_copper_slab')
 SWINGS = {'gems:ruby_door': 'waxed_copper_door', 'gems:ruby_gate': 'oak_fence_gate', 'gems:ruby_trapdoor': 'iron_trapdoor'}
 # The vanilla walls a fence and a wall of the plugin share (each has too few states no real one
 # is ever in), and the bars its pane has the states of.
-BARRIERS = ('calcite_wall', 'polished_calcite_brick_wall', 'polished_calcite_wall')
+BARRIERS = ('prismarine_wall', 'red_nether_brick_wall', 'red_sandstone_wall')
 BARS = 'waxed_copper_bars'
 # What carries the blocks that lie flat, and the last of them in water.
 FLATS = ('light_weighted_pressure_plate', 'heavy_weighted_pressure_plate', 'tripwire', 'kelp')
@@ -4842,10 +4842,10 @@ def care(op, user, out, folder):
     try:
         r = plugins('updates', 'Nobody says where')
         expect(any('bakery 0.2.0 is there, you have 0.1.0 (Warm bread)' in c for c in r) and any('bank' in c and 'Nobody says where' in c for c in r), f'/plugins updates finds a newer version ({r})')
-        r = plugins('update bakery', 'Reloaded')
+        r = plugins('update bakery', 'Restarted bakery')
         expect(any('bakery goes from 0.1.0 to 0.2.0' in c for c in r) and any('bakery 0.2.0' in c for c in user.run('plugins')) and open(file, 'rb').read() == new, f'/plugins update puts it to use ({r})')
         expect(any('2 bread' in c for c in op.run('bread 2', 0.8)), f'and it works ({op.chat})')
-        r = plugins('back bakery', 'Reloaded')
+        r = plugins('back bakery', 'Restarted bakery')
         expect(any('bakery 0.1.0' in c for c in user.run('plugins')) and open(file, 'rb').read() == old, f'/plugins back brings the one before ({r})')
         r = plugins(f'get {address}', 'console')
         expect(any("New plugins are got from the server's console" in c for c in r), f'an operator gets no new ones unless the owner says so ({r})')
@@ -4854,9 +4854,25 @@ def care(op, user, out, folder):
         os.remove(sources)
         site.shutdown()
 
+    # One plugin starts anew: the boss bar that another one has on a screen stays there and moves on.
+    # When its own plugin starts anew it is gone.
+    if any('menus' in c for c in op.run('plugins')):
+        plugins('reload bakery', 'went on')  # (its file was written again above)
+        user.run('hud', 0.5); user.pk.clear()
+        r = plugins('reload bank', 'Restarted'); user.pump(1.2)
+        stays = [b[0] for b in boss(user)]
+        expect(any('Restarted bank and bakery (it uses bank). ' in c and 'others went on' in c for c in r) and 1 not in stays and {2, 3} & set(stays),
+               f'/plugins reload bank leaves the other plugins alone ({r}, {stays})')
+        user.pk.clear()
+        r = plugins('reload menus', 'Restarted'); user.pump(1.2)
+        gone = [b[0] for b in boss(user)]
+        expect(any('Restarted menus. ' in c for c in r) and gone.count(1) == 1 and gone[-1] == 1, f'and what a plugin shows ends with it ({r}, {gone})')
+        r = plugins('reload changed', 'changed')
+        expect(any('Nothing has changed: all ' in c for c in r), f'/plugins reload changed finds nothing to do ({r})')
+
     # Without the bank there is no bakery, and that is said, not only logged.
     op.pk.clear()
-    r = plugins('off bank', 'Reloaded')
+    r = plugins('off bank', 'Stopped bank and bakery (it uses bank)')
     trees = op.got(17)
     said = list(op.run('plugins'))
     expect(trees and st('bread') not in trees[-1] and any("it needs economy, and bank is switched off. Switch it on with /plugins on bank" in c for c in r + said),
@@ -4867,7 +4883,7 @@ def care(op, user, out, folder):
     expect(not any('/plugins' in c for c in late.chat), f'a player who cannot do anything about it is not told ({late.chat})')
     late.sock.close()
     op.pk.clear()
-    r = plugins('on bank', 'Reloaded')
+    r = plugins('on bank', 'Started bank and bakery')
     trees = op.got(17)
     expect(trees and st('bread') in trees[-1] and any('2 bread' in c for c in op.run('bread 2', 0.8)), f'and is back with it ({r}, {op.chat})')
 
@@ -5621,11 +5637,16 @@ def hunt(op, user, out):
     op.run('tp PlugUser %d.5 %d %d.5' % (x, fy, z + 1), 1.0); user.pump(1.0)
     op.run('clear'); op.run('give PlugOp minecraft:stone 4')
     clear()
-    op.run(f'setblock {x} {fy} {z + 8} minecraft:gold_block'); looks = updates(op, (x, fy, z + 8))[-1]; op.run(f'setblock {x} {fy} {z + 8} minecraft:air'); user.pump(0.3)
+    op.run(f'setblock {x} {fy} {z + 8} minecraft:gold_block'); looks = updates(op, (x, fy, z + 8))[-1]
+    op.run(f'setblock {x} {fy} {z + 8} minecraft:light[level=10]'); lamp = updates(op, (x, fy, z + 8))[-1]
+    op.run(f'setblock {x} {fy} {z + 8} minecraft:light[level=9]'); darker = updates(op, (x, fy, z + 8))[-1]; op.run(f'setblock {x} {fy} {z + 8} minecraft:air'); user.pump(0.3)
+    air = updates(op, (x, fy, z + 8))[-1]
+    def lights(bot): return [updates(bot, (gx, gy + 1, gz)) for gx, gy, gz in gold]
     clear()
     r = list(op.run('hunt', 0.8)); user.pump(0.3)
     mine, theirs, (came, read), others = said(op), said(user), words(op), words(user)
     expect(mine == {p: [looks] for p in gold} and not theirs and passed(op, f'if block {x} {fy} {z + 4} minecraft:air'), f'/hunt shows a player blocks that nobody else sees ({r}, {mine}, {theirs})')
+    expect(lights(op) == [[lamp]] * 5 and lights(user) == [[]] * 5, f'with a light over each ({lights(op)}, {lights(user)}, {lamp})')
     expect(len(came) == 1 and set(read) == {'5 blocks of gold to find'} and others == ([], []), f'and words that only they can read ({came}, {read}, {others})')
 
     # Whatever becomes of the real block: this player sees gold, the other one what is there.
@@ -5636,12 +5657,14 @@ def hunt(op, user, out):
     # They go away, to where the client forgets it all, and to another dimension.
     op.run('tp PlugOp 2300 100 2300', 1.5); clear()
     op.run(there, 2.0)
-    far, (came, read) = said(op), words(op)
+    far, (came, read), lit = said(op), words(op), lights(op)
     op.run('execute in minecraft:the_nether run tp PlugOp 0 200 0', 1.5); clear()
     op.run('execute in minecraft:overworld run ' + there.replace('@s', 'PlugOp'), 2.0)
     back = said(op)
     expect(all(m.get(p, [None])[-1] == looks for m in (far, back) for p in gold) and len(came) == 1 and read[-1:] == ['5 blocks of gold to find'],
            f'it is all still there for who comes back ({far}, {back}, {came}, {read})')
+    # (The client lays the light of a chunk over what it made of the lights in it, some frames later.)
+    expect(all(l[:3] == [lamp, darker, lamp] and set(l) == {lamp, darker} for l in lit), f'and the lights are told of again after the light of their chunk ({lit}, {lamp}, {darker})')
 
     # Found with either button, and nothing in the world changes.
     clear()
@@ -5649,6 +5672,8 @@ def hunt(op, user, out):
     hit, (_, read) = said(op), words(op)
     expect(hit.get(gold[0], [looks])[-1] != looks and read[-1:] == ['4 blocks of gold to find'] and passed(op, f'if block {x} {fy - 1} {z + 4} minecraft:grass_block'),
            f'a hit finds one, and the ground under it is whole ({hit}, {read})')
+    lit = lights(op)
+    expect(lit[0][-1:] == [air] and all(set(l) <= {lamp, darker} for l in lit[1:]), f'its light goes out, and the others stay ({lit}, {air})')
     clear()
     op.dig(*gold[1]); op.pump(0.5)
     expect(said(op).get(gold[1]) and said(op)[gold[1]][-1] == planks[0] and passed(op, f'if block {x + 4} {fy} {z + 1} minecraft:oak_planks'),

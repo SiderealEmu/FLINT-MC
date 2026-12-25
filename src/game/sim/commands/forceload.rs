@@ -291,6 +291,14 @@ impl Forced {
         self.refresh_all(&chunks);
     }
 
+    /// This one does not.
+    pub fn let_go_of(&mut self, plugin: &str) {
+        let chunks: Vec<(i32, i32)> = self.plugins.iter().filter(|(_, by)| by.contains(plugin)).map(|(c, _)| *c).collect();
+        if !chunks.is_empty() {
+            self.hold(plugin, &chunks, false);
+        }
+    }
+
     /// Whether tickets make a chunk's entities tick.
     pub fn entities_tick(&self, c: (i32, i32)) -> bool {
         !self.levels.is_empty() && self.levels.get(&c).is_some_and(|&l| l <= ENTITY_TICKING)

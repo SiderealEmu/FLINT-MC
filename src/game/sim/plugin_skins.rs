@@ -269,7 +269,7 @@ impl Sim {
     }
 
     /// Their own skin again.
-    fn undress(&mut self, id: i32) {
+    pub(super) fn undress(&mut self, id: i32) {
         self.plugins.skins.coming.remove(&id);
         if let Some(Worn { own: (java, bedrock), .. }) = self.plugins.skins.worn.remove(&id) {
             self.change_clothes(id, Parts { java: Some(java), bedrock: Some(bedrock) });

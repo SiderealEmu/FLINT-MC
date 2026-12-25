@@ -6,6 +6,7 @@ use super::*;
 use crate::game::command_out::CmdEvent;
 use crate::game::time::{DAY, OVERWORLD, TimeSync, WeatherUpdate};
 use crate::nbt::Tag;
+use crate::plugin::deeds::Deed;
 use crate::plugin::{self as pl, Announce, Ev, Queued};
 use crate::text::Text;
 
@@ -389,29 +390,47 @@ impl Sim {
         self.plugin_entities_clear();
         let ids: Vec<i32> = self.players.all_ids().copied().collect();
         for id in ids {
-            let Some(p) = self.players.get(&id) else { continue };
-            let own = p.saved_speeds().0;
-            if p.fly_allowed || p.fly_speed != own {
-                self.plug_set_flight(id, pl::Flight { allowed: false, flying: p.is_flying(), speed: own });
-            }
+            self.end_own_flight(id);
             self.plug_hold_still(id, false);
             self.plug_show_real(id);
+            self.end_opened_screen(id);
+            self.plug_lights_out(id);
             let Some(p) = self.players.get(&id) else { continue };
             let (time, weather) = (p.own_time.is_some(), p.own_weather.is_some());
-            let screen = p.menu.kind != MenuKind::Inventory && p.menu.block.is_none() && !matches!(p.menu.sources.first(), Some(Store::Entity(_))) && p.menu.kind != MenuKind::Merchant;
             if time {
                 self.plug_player_time(id, None);
             }
             if weather {
                 self.plug_player_weather(id, None);
             }
-            if screen {
-                self.in_ent_level(id, |s| s.close_screen(id, true));
-            }
             self.plug_hide(id, None);
             self.plug_unnoticed(id, pl::Onlookers::empty());
             self.plug_list_name(id, None);
             pl::Host::set_fogs(self, id, Vec::new());
+        }
+        for deed in self.plugins.deeds.take_all() {
+            if let Deed::OwnBody(id) = deed {
+                pl::Host::show_own_body(self, id, false);
+            }
+        }
+    }
+
+    /// A player flies again as their game mode has it.
+    pub(super) fn end_own_flight(&mut self, id: i32) {
+        let Some(p) = self.players.get(&id) else { return };
+        let own = p.saved_speeds().0;
+        if p.fly_allowed || p.fly_speed != own {
+            self.plug_set_flight(id, pl::Flight { allowed: false, flying: p.is_flying(), speed: own });
+        }
+    }
+
+    /// Close a screen of the game's own that a plugin opened for a player.
+    pub(super) fn end_opened_screen(&mut self, id: i32) {
+        let Some(p) = self.players.get(&id) else { return };
+        let of_an_entity = matches!(p.menu.sources.first(), Some(Store::Entity(_))) || p.menu.kind == MenuKind::Merchant;
+        let opened = p.menu.kind != MenuKind::Inventory && p.menu.block.is_none() && !of_an_entity;
+        if opened && self.plugin_menu(id).is_none() {
+            self.in_ent_level(id, |s| s.close_screen(id, true));
         }
     }
 }

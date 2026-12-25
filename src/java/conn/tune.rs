@@ -343,6 +343,7 @@ impl Play {
             self.send_mob_update(u);
         }
         self.mirages_turn(now);
+        self.relight_turn(now);
         self.full_picture_turn(now);
         if !self.tune.tuner.epoch_due(now) {
             return;
@@ -362,7 +363,13 @@ impl Play {
             return;
         }
         let late = self.mirages.late.take(now, self.tune.tuner.profile().entity_every, true);
-        let list: Vec<_> = late.into_keys().filter_map(|at| Some((at, self.mirages.at(at)?))).collect();
+        self.tell_late(late);
+    }
+
+    /// Tell of these places as they are to look now.
+    pub(super) fn tell_late(&mut self, late: std::collections::BTreeMap<[i32; 3], bool>) {
+        let list: Vec<_> = late.into_keys().filter_map(|at| Some((at, self.mirages.now_at(at, &self.world)?))).collect();
+        self.mirages.tells(list.iter().map(|b| b.0));
         self.show_mirages(&list);
         self.apart_changed(list.iter().map(|(pos, _)| *pos));
     }
@@ -371,7 +378,7 @@ impl Play {
     /// client that confirms no chunk batches.
     pub(super) fn tune_deadline(&self) -> Option<Instant> {
         let ack = if !self.tune.acks_seen && !self.tune.no_acks { self.tune.in_flight.front().map(|b| b.sent + ACK_TIMEOUT) } else { None };
-        self.tune.throttle.next_due().into_iter().chain(ack).chain(self.mirages.late.next_due()).chain(self.full.deadline()).min()
+        self.tune.throttle.next_due().into_iter().chain(ack).chain(self.mirages.late.next_due()).chain(self.relight.next_due()).chain(self.full.deadline()).min()
     }
 
     fn send_mob_update(&mut self, u: &MobUpdate) {
