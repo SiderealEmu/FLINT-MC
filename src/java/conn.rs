@@ -1586,6 +1586,8 @@ struct Play {
     far_sent: HashSet<ChunkPos>,
     /// The blocks the client is shown in place of the real ones.
     mirages: crate::game::mirage::Mirages,
+    /// What it was told of that its chunks leave out.
+    bared: crate::world::buried::Bared,
     relight: relight::Relight,
     /// The entities that are the looks of some of the plugins' blocks.
     apart: apart::Apart,
@@ -1752,6 +1754,7 @@ impl Play {
             loaded: Default::default(),
             far_sent: HashSet::new(),
             mirages: Default::default(),
+            bared: Default::default(),
             relight: Default::default(),
             apart: Default::default(),
             sparks: Default::default(),
@@ -2023,6 +2026,7 @@ impl Play {
         self.loaded.clear();
         self.far_sent.clear();
         self.mirages.clear();
+        self.bared.clear();
         self.relight.clear();
         self.apart.clear();
         self.sparks.clear();
@@ -2671,6 +2675,7 @@ impl Play {
     fn forget_chunk(&mut self, p: ChunkPos) {
         self.c.send(cb::FORGET_LEVEL_CHUNK, |b| b.i64_be((p.x as u32 as i64) | ((p.z as u32 as i64) << 32)));
         self.apart_out(p);
+        self.bared.gone(p);
     }
 
     /// These chunks are not what the client has any more: they are sent again.
@@ -2762,6 +2767,7 @@ impl Play {
                 head[5..9].copy_from_slice(&p.z.to_be_bytes());
                 self.c.wr.frame_spliced(&head, &enc.raw, &enc.spliced);
                 self.loaded.insert(*p, *change);
+                self.bared.sent(*p, &enc.hiding);
                 if *near {
                     self.far_sent.remove(p);
                 } else {
@@ -2776,17 +2782,31 @@ impl Play {
             }
         }
         let now = std::time::Instant::now();
+        let mut again = Vec::new();
         for (p, ..) in &ready {
+            let (open, lost) = self.bared.meet(&world, *p, |p| self.loaded.contains(p));
+            open.iter().for_each(|s| self.blocks_changed(s));
+            again.extend(lost);
             let list = self.mirages.of_chunk(*p, &self.world);
             self.mirages.tells(list.iter().map(|b| b.0));
             self.show_mirages(&list);
             let sea: Vec<_> = self.mirages.sea_of(*p, &self.world).into_iter().map(|(at, state, _)| (at, state)).collect();
             self.mirages.tells(sea.iter().map(|b| b.0));
             self.show_mirages(&sea);
+            if !self.mirages.is_empty() {
+                let near: Vec<_> = self.mirages.beside_chunk(*p).collect();
+                for s in self.bared.beside(&self.world, near) {
+                    self.blocks_changed(&s);
+                }
+            }
             self.light_sent(*p, now);
             self.apart_in(*p);
         }
-        self.send_light();
+        if again.is_empty() {
+            self.send_light();
+        } else {
+            self.chunks_again(&again);
+        }
     }
 
     /// Show what became of the structures the client sees from afar.
@@ -2796,8 +2816,20 @@ impl Play {
         self.apart_changed(list.iter().map(|(pos, _)| *pos));
     }
 
+    /// Runs after every turn of the connection's loop: near its player's eyes the client knows all
+    /// blocks as they are.
+    fn bared_turn(&mut self) {
+        for s in self.bared.around(&self.world, [self.pos.x, self.pos.y + 1.62, self.pos.z]) {
+            self.blocks_changed(&s);
+        }
+    }
+
     /// Show the client blocks that are not there, in the chunks it has as they really are.
     fn show_mirages(&mut self, list: &[([i32; 3], u16)]) {
+        // (What can be seen beside them is to be there.)
+        for s in self.bared.beside(&self.world, list.iter().copied()) {
+            self.blocks_changed(&s);
+        }
         let lit: Vec<_> = list.iter().map(|&(at, state)| (at, self.mirages.lit(at, state))).collect();
         self.tell_blocks(&lit);
     }
