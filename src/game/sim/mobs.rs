@@ -1540,8 +1540,8 @@ impl Sim {
                     self.ram_knockback(id, target, blow, amount, power, direction);
                 }
                 Action::AddEffect { target, effect, source } => {
-                    if let Some(m) = self.mobs.list.get_mut(&target) {
-                        combat::add_effect(m, effect);
+                    if self.mobs.list.contains_key(&target) {
+                        self.mob_takes_effect(target, effect);
                     } else if self.players.contains_key(&target) {
                         self.add_effect_from(target, effect, source);
                     }

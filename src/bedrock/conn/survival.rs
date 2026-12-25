@@ -232,7 +232,13 @@ const TNT_OFFSET: f64 = 0.49;
 /// The flags of a player body: visible effects, burning, using an item, and whether it holds
 /// its breath (the client shows the bubble bar while the flag is off).
 pub(super) fn body_flags(look: &crate::game::effect::Look, using: bool, sneaking: bool, air: i32) -> i64 {
-    let mut f = PLAYER_FLAGS | (look.invisible as i64) << FLAG_INVISIBLE | (look.on_fire as i64) << FLAG_ON_FIRE | (look.gliding as i64) << FLAG_GLIDING;
+    // (Fire Resistance puts the flames out on Bedrock, and nobody reads an unseen player's name.)
+    let burns = look.on_fire && !look.fireproof;
+    let mut f = PLAYER_FLAGS | (look.invisible as i64) << FLAG_INVISIBLE | (burns as i64) << FLAG_ON_FIRE | (look.gliding as i64) << FLAG_GLIDING;
+    f |= (look.fireproof as i64) << FLAG_FIRE_IMMUNE;
+    if look.invisible {
+        f &= !(1 << FLAG_SHOW_NAME);
+    }
     if using {
         f |= 1 << FLAG_USING_ITEM;
     }
@@ -1434,7 +1440,7 @@ impl Conn {
             b.u8(if new { 1 } else { 2 });
             b.zz32(be);
             b.zz32(amplifier);
-            b.bool(flags & 2 != 0);
+            b.bool(flags & 2 != 0 && crate::game::effect::swirls_on_bedrock(effect));
             b.zz32(duration);
             b.uvar64(0);
             b.bool(flags & 1 != 0);
@@ -1676,10 +1682,11 @@ impl Conn {
         let flags = body_flags(&self.look, false, self.sneaking, self.air);
         let (id, air) = (self.id, self.air.clamp(i16::MIN as i32, MAX_AIR) as i16);
         let freezing = (self.look.frozen as f32 / 140.0).clamp(0.0, 1.0);
+        let swirls = self.look.bedrock;
         let (crawling, asleep) = (self.look.stance.crawling() as i64, lies(&self.look) as i64);
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
-            b.uvar(4);
+            b.uvar(5);
             meta(b, META_FLAGS, META_T_I64);
             b.zz64(flags);
             meta(b, KEY_FLAGS_TWO, META_T_I64);
@@ -1688,6 +1695,9 @@ impl Conn {
             b.i16_le(air);
             meta(b, KEY_FREEZING_EFFECT_STRENGTH, META_T_F32);
             b.f32_le(freezing);
+            // (The swirls around its own body, which it sees from behind.)
+            meta(b, META_VISIBLE_EFFECTS, META_T_I64);
+            b.zz64(swirls);
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);

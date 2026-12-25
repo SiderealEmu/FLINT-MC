@@ -99,6 +99,8 @@ mod key {
     pub const CLOUD_RADIUS: u32 = 61;
     pub const CLOUD_PARTICLE: u32 = 63;
     pub const ALWAYS_SHOW_NAME: u32 = 81;
+    /// The effects that swirl around it (`effect::Look::bedrock`).
+    pub const VISIBLE_EFFECTS: u32 = 131;
     pub const FLAGS_TWO: u32 = 92;
     pub const TARGET: u32 = 6;
     /// How many horns a goat has (varint).
@@ -1051,7 +1053,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         }
     };
     let shared = d.get(m::ENTITY_SHARED_FLAGS).as_byte();
-    set(bf::ON_FIRE, shared & flag::ON_FIRE != 0);
+    set(bf::ON_FIRE, shared & flag::ON_FIRE != 0 && !d.fireproof);
     set(bf::SNEAKING, shared & flag::CROUCHING != 0);
     set(bf::SPRINTING, shared & flag::SPRINTING != 0);
     set(bf::SWIMMING, shared & flag::SWIMMING != 0);
@@ -1081,7 +1083,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         set(bf::COLLIDABLE, true);
     }
     set(bf::MOVING, d.moving);
-    set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE));
+    set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE) || d.fireproof);
     let air = d.get(m::ENTITY_AIR_SUPPLY).as_int();
     if living {
         let guardian = t.is_a(base::GUARDIAN);
@@ -1456,6 +1458,9 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     // is what many of its movements go by. (These say more, or another one, with it.)
     if t.is_a(base::MOB) && !matches!(d.ty, ty::FROSTBITE | ty::ILLUSIONER | ty::GUARDIAN | ty::ELDER_GUARDIAN | ty::FROG | ty::WITHER) {
         out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
+    }
+    if living {
+        out.put(key::VISIBLE_EFFECTS, META_T_I64, |b| b.zz64(d.swirls));
     }
     // Some are angry meanwhile, and those that shoot face their target.
     let hunts = d.target != 0;

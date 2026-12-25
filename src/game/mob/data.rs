@@ -213,6 +213,12 @@ pub struct Synced {
     /// its bones, and see nothing of the mob itself).
     #[serde(skip)]
     pub shape: Option<super::body::Shown>,
+    /// Its effects as Bedrock draws them (`effect::Look::bedrock`; Java's particles are data of
+    /// their own), and whether fire does it no harm: on Bedrock it is not in flames then.
+    #[serde(default)]
+    pub swirls: i64,
+    #[serde(default)]
+    pub fireproof: bool,
     /// The `scale` attribute (Java clients have attributes; Bedrock ones get it as the
     /// actor's size).
     pub grown: f32,
@@ -254,6 +260,8 @@ impl Synced {
             piece: None,
             apart: false,
             shape: None,
+            swirls: 0,
+            fireproof: false,
             grown: 1.0,
         }
     }
@@ -489,6 +497,14 @@ impl Data {
     pub fn set_target(&mut self, target: i32) {
         if self.cur.target != target {
             Arc::make_mut(&mut self.cur).target = target;
+            self.riding_dirty = true;
+        }
+    }
+    /// Its effects for Bedrock (`Synced.swirls`, `Synced.fireproof`).
+    pub fn set_swirls(&mut self, swirls: i64, fireproof: bool) {
+        if (self.cur.swirls, self.cur.fireproof) != (swirls, fireproof) {
+            let c = Arc::make_mut(&mut self.cur);
+            (c.swirls, c.fireproof) = (swirls, fireproof);
             self.riding_dirty = true;
         }
     }

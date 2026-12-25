@@ -1771,7 +1771,7 @@ impl Sim {
                 self.add_effect_from(t.id, e, source);
             }
         } else {
-            self.with_mob(t.id, |mm, _| combat::add_effect(mm, e));
+            self.mob_takes_effect(t.id, e);
         }
     }
 
