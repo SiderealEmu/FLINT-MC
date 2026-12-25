@@ -46,6 +46,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins updates` | asks which plugins there is a newer version of |
 | `/plugins update <plugin>`, `/plugins update all` | gets the newer version and puts it to use |
 | `/plugins back <plugin>` | puts the version back that was there before; once more, and the newer one is back |
+| `/plugins find <words>` | [looks for plugins](#getting-plugins-and-newer-versions) on GitHub; with an address, says which plugins are there |
 | `/plugins get <address> [<plugin>]` | installs a plugin from the network |
 | `/plugins words`, `/plugins words <text>` | lists the [words](guide/texts.md#words-that-stand-for-something) texts can hold, such as `{player.health}`, or says what becomes of a text |
 | `/plugins forbid <plugin> <what>`, `/plugins allow <plugin> <what>` | what a plugin may not do, such as ban players, and that it may again |
@@ -62,7 +63,8 @@ update to it.
 `/plugins menu` puts the plugins before you as buttons, those that need a look first, with what is wrong
 above them. Behind each plugin is what `/plugins <plugin>` says, and buttons to change its settings, choose
 what it may do, get its newest version, put the version from before back, restart it, or switch it off or
-on. When others need a plugin that you switch off, you are told which and asked first. What takes a moment, such as getting a newer version, says there how it went. Close the form instead
+on. When others need a plugin that you switch off, you are told which and asked first. "Find new plugins" looks for
+more of them. What takes a moment, such as getting a newer version, says there how it went. Close the form instead
 of waiting, and the chat tells you.
 
 It is made for phones and controllers, where typing is slow, and is the same on Java. It does nothing that
@@ -115,6 +117,17 @@ plugins get github:someone/shop
 plugins get github:someone/many-plugins shop
 plugins get https://example.org/shop.wasm
 ```
+
+`/plugins find` looks for them. With a few words, or none, it lists the projects on GitHub that say they have
+plugins for Flint, those with the most stars first; with an address, the plugins that are there:
+
+```
+plugins find shop
+plugins find github:someone/many-plugins
+```
+
+In the game a click on a line goes on from there, and `/plugins menu` has the same on buttons. Anybody can put a
+project there, and nobody has looked at them for you: get plugins from people you trust.
 
 `plugins/sources.txt` keeps where each plugin came from, a line with its id and the address, and
 that is where `/plugins updates` and `/plugins update` look. You can write lines there for plugins
@@ -585,6 +598,13 @@ fn info(info: PluginInfo) -> PluginInfo {
 
 Versions are compared like those of Cargo: 1.10.0 is newer than 1.9.0. The version inside the
 file is the one that counts, so raise it in `Cargo.toml` before you publish.
+
+### Let others find your plugin
+
+`/plugins find` lists the projects on GitHub that have the topic `flint-mc-plugin`. Give it to yours (the wheel beside
+"About" on the project's page), and describe there in a line what your plugin is for: people look for words of that
+line and of the project's name. What they can get is what your releases have, as above: a release that is no draft
+or pre-release, with the plugin's `.wasm` file.
 
 ### How heavy your plugin is
 

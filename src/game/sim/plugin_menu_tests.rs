@@ -94,7 +94,7 @@ fn plugins_are_looked_after_with_buttons() {
     assert!(told(&mut rx).last().unwrap().starts_with("/plugins menu "));
 
     s.player_command(id, "plugins menu");
-    let tools = ["Look for newer versions", "Get all newer versions", "Load what has changed", "Restart them all", "What they stopped and add"];
+    let tools = ["Look for newer versions", "Get all newer versions", "Find new plugins", "Load what has changed", "Restart them all", "What they stopped and add"];
     let (title, body, buttons) = seen(&s, id);
     assert_eq!((&*title, &*body), ("Plugins (3)", ""));
     assert_eq!(buttons, [&["bakery 0.1.0", "bank 0.1.0", "showcase 0.1.0"], &tools[..]].concat());
@@ -218,8 +218,24 @@ fn newer_versions_from_the_menu() {
     let (_, body, _) = press(&mut s, id, "Put the version from before back");
     assert!(body.contains("\nbank 0.1.0 by "), "{body}");
 
-    // A new one: only where the owner lets operators.
-    assert!(!press(&mut s, id, "Back").2.contains(&"Get a new plugin".to_string()));
+    // Looking for new ones is for every operator...
+    let (_, _, buttons) = press(&mut s, id, "Back");
+    assert!(buttons.contains(&"Find new plugins".to_string()) && !buttons.contains(&"Get a new plugin".to_string()));
+    let look = |s: &mut Sim, what: &str| {
+        s.player_command(id, "plugins menu");
+        press(s, id, "Find new plugins");
+        answer(s, id, Answer::Values(vec![Value::Empty, Value::Text(what.into())]));
+        wait(s);
+        seen(s, id)
+    };
+    let (title, body, _) = look(&mut s, &format!("{site}/nothing.json"));
+    assert!(title == "Find new plugins" && body.starts_with(&format!("there is nothing at {site}/nothing.json")), "{title}: {body}");
+    let (_, body, buttons) = look(&mut s, &format!(" {site}/bank.json "));
+    assert_eq!((body.as_str(), &buttons[0]), ("bank 0.2.0 (you have 0.1.0)", &"bank 0.2.0".to_string()));
+    let (_, body, _) = press(&mut s, id, "bank 0.2.0");
+    assert!(body.contains(&format!("\nplugins get {site}/bank.json")), "{body}");
+    press(&mut s, id, "Close");
+    // ... getting them only where the owner lets operators.
     s.plugin_settings.downloads = pl::Downloads::Operators;
     s.player_command(id, "plugins menu");
     press(&mut s, id, "Get a new plugin");
@@ -229,8 +245,14 @@ fn newer_versions_from_the_menu() {
     answer(&mut s, id, Answer::Values(vec![Value::Empty, Value::Text(format!(" {site}/bakery.wasm "))]));
     wait(&mut s);
     assert!(seen(&s, id).1.starts_with("bakery 0.1.0 is installed anew\nRestarted bakery. 1 other went on"), "{:?}", seen(&s, id));
+    look(&mut s, &format!("{site}/bank.json"));
+    let (title, body, _) = press(&mut s, id, "bank 0.2.0");
+    assert!(title == "Install the plugin there?" && body.starts_with(&format!("From {site}/bank.json. ")), "{title}: {body}");
+    answer(&mut s, id, Answer::Confirmed(true));
+    wait(&mut s);
+    assert!(seen(&s, id).1.starts_with("bank goes from 0.1.0 to 0.2.0 "), "{:?}", seen(&s, id));
     s.plugin_settings.downloads = pl::Downloads::Nobody;
     s.player_command(id, "plugins menu");
-    assert_eq!(seen(&s, id).2, ["bakery 0.1.0", "bank 0.1.0", "Load what has changed", "Restart them all", "What they stopped and add"]);
+    assert_eq!(seen(&s, id).2, ["bakery 0.1.0", "bank 0.2.0", "Load what has changed", "Restart them all", "What they stopped and add"]);
     done(s, settings);
 }

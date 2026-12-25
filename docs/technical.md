@@ -1686,9 +1686,9 @@ what it sends.
   works for it is told apart by wasmtime's hook around such calls. A plugin nobody looks at has no hook.
   The number from 1 to 10 for how heavy a plugin is comes from its author, in a part of the file of
   its own outside the API (`src/plugin/impact.rs`).
-  `/plugins get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub's releases or a web
+  `/plugins find`, `get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub or a web
   site on a thread of their own, and load, check and compile the file there; the game only moves
-  files and keeps the version before. Addresses a plugin or a list names lead out into the internet
+  files and keeps the version before. `find` asks GitHub for projects with the topic `flint-mc-plugin`. Addresses a plugin or a list names lead out into the internet
   by https and nowhere else.
   What a plugin may ask for beyond the game itself (commands, bans, operators, settings) is read from
   the calls its file imports, and `/plugins forbid` refuses it at the call (`src/plugin/powers.rs`).

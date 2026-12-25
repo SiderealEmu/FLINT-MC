@@ -674,9 +674,11 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] A close look at one plugin for some seconds: which of its functions and which calls to the server
   take the time (`plugins times <plugin> 10`, on the console)
 - [x] A plugin's impact on the server, a number from 1 to 10 from its author, with what `/plugins <plugin>` and
-  `/plugins menu` say of it. Tested with scripted clients.
+  `/plugins menu` say of it, also for plugins in JavaScript, Python, Java and Kotlin. Tested with scripted clients.
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
+- [x] New plugins are found from inside the game: `/plugins find <words>` lists the projects on GitHub that say they have
+  some, and which plugins are in one; the same on buttons in `/plugins menu`. Tested with scripted clients.
 - [x] Looking after plugins with buttons, for operators on phones and consoles: `/plugins menu` on both
   editions. Tested with scripted clients.
 - [x] Plugins' commands with parts (numbers, players, places, items, lists of names of their own): shown,

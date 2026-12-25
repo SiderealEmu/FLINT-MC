@@ -2294,7 +2294,7 @@ impl Sim {
             if self.plugins.busy() {
                 // From inside a plugin call: the plugins can be looked at and switched after it.
                 // (What is got from the network, and what plugins may do, is people's to say.)
-                if matches!(args.first().map(String::as_str), Some("get" | "updates" | "update" | "back" | "forbid" | "allow")) {
+                if matches!(args.first().map(String::as_str), Some("get" | "find" | "updates" | "update" | "back" | "forbid" | "allow")) {
                     log::warn!("a plugin wanted to run \"/{line}\": plugins may not install or update plugins, or say what they may do");
                     return true;
                 }
