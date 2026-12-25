@@ -300,6 +300,7 @@ mod tests {
         let mut s = sim("event-seen");
         let tick = |s: &mut Sim| crate::game::sim::brain_tests::run(s, 1);
         s.console_command("difficulty normal", false);
+        s.rules.set("spawn_mobs", 0);
         s.console_command("time set midnight", false);
         let (_, mut p) = crate::game::sim::environment_tests::join(&mut s, [8.5, -60.0, 14.5]);
         s.console_command("gamemode creative @a", false);

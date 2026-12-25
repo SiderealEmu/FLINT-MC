@@ -1744,10 +1744,15 @@ impl Conn {
         });
     }
 
+    /// In which hands the player itself holds a shield.
+    fn own_shields(&self) -> [bool; 2] {
+        [self.hotbar as usize, crate::game::inventory::OFFHAND].map(|i| self.inv[i].0.is_shield())
+    }
+
     /// The player's own flags from 64 on. Its shield counts as raised while it sneaks or sits, as
     /// Mojang's server tells it (with none in its hands too).
     fn own_flags_two(&mut self) -> i64 {
-        let shields = [self.hotbar as usize, crate::game::inventory::OFFHAND].map(|i| self.inv[i].0.is_shield());
+        let shields = self.own_shields();
         let shown = self.bodies.entry(self.id).or_default();
         shown.shields = shields;
         let blocking = (self.sneaking || self.seated.contains(&self.id)) && !shown.rests;
@@ -2476,6 +2481,11 @@ impl Conn {
     /// The shields that moved a tick or two ago (TransitionBlocking).
     pub(super) fn flush_shield_turns(&mut self) {
         if self.shield_turns.is_empty() {
+            // (With no shield in its hands TransitionBlocking stays on, until it takes one.)
+            if self.bodies.get(&self.id).is_some_and(|b| b.turning) && self.own_shields() != [false; 2] {
+                self.bodies.entry(self.id).or_default().turning = false;
+                self.own_shield();
+            }
             return;
         }
         let now = Instant::now();
