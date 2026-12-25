@@ -841,11 +841,13 @@ fn a_click_that_a_plugin_block_took_is_over() {
     s.handle(ToGame::UseItem { id, hand: 0, seq: 2 });
     on(&mut s, 1, 0, 3);
     s.handle(ToGame::UseItem { id, hand: 1, seq: 4 });
+    let dirty = s.players[&id].inv.dirty;
+    s.flush();
     let acks: Vec<i32> = drain(&mut rx).iter().filter_map(|e| if let Event::BlockAck(n) = &**e { Some(*n) } else { None }).collect();
     let p = &s.players[&id];
     assert_eq!((torches(&s), front(&s, 0), p.using.is_none(), acks.last()), (5, "air", true, Some(&4)));
     // The client may have done all that by itself: it gets both hands anew.
-    assert_eq!(p.inv.dirty & (1 << p.inv.selected | 1 << inventory::OFFHAND), 1 << p.inv.selected | 1 << inventory::OFFHAND);
+    assert_eq!(dirty & (1 << p.inv.selected | 1 << inventory::OFFHAND), 1 << p.inv.selected | 1 << inventory::OFFHAND);
 
     // The next press is another click, wherever it goes.
     s.handle(ToGame::CloseScreen { id });

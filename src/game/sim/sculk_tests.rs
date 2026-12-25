@@ -396,6 +396,7 @@ fn catalyst_turns_a_death_into_sculk() {
     assert_eq!(l.cursors.len(), 1);
     assert_eq!(l.cursors[0].pos, [3, -60, 0]);
     assert!((1..=3).contains(&l.cursors[0].charge), "a pig's experience");
+    let charge = l.cursors[0].charge;
     step(&mut s, 8);
     assert_eq!(s.prop(p, "bloom"), "false");
     step(&mut s, 200);
@@ -413,7 +414,8 @@ fn catalyst_turns_a_death_into_sculk() {
         }
     }
     assert_eq!((events.first(), events.last()), (Some(&2036), Some(&2038)), "{events:?}");
-    assert!(events.contains(&2037), "{events:?}");
+    // (A charge of one may be used up before it has gone anywhere.)
+    assert!(charge == 1 || events.contains(&2037), "{charge}: {events:?}");
 }
 
 #[test]

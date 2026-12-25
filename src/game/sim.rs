@@ -11,6 +11,7 @@ use super::place::{self, Ctx};
 use super::gameevent::GameEvent;
 use super::envattr::{self, Attr, Now, Val};
 use super::player::{self, Dig as DigState, Player, Using};
+use super::Answers;
 use super::*;
 use crate::game::kind::{self, Kind};
 use crate::data::blocks::{flag, registry};
@@ -1142,19 +1143,24 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                         // (Whoever needs land that is not there yet waits for it, alone.)
                         let Some(msg) = sim.hold_back(msg) else { continue };
                         sim.cmd.control.begin();
-                        // The answer to a player goes out at once, and so does a blow to who is
-                        // hit. What the others see of it comes with the tick, except what is
-                        // said and what the server does.
-                        let to = if matches!(msg, ToGame::Chat { .. } | ToGame::Command { .. } | ToGame::Leave { .. }) { None } else { msg.player() };
-                        let hit = if let ToGame::Attack { target, .. } = msg { Some(target) } else { None };
+                        // (What came of a click its client foresaw waits as well.)
+                        let (answers, click) = (msg.answers(), matches!(msg, ToGame::UseItemOn { .. }));
+                        sim.click.placed = false;
                         let started = std::time::Instant::now();
                         sim.handle(msg);
                         sim.debug.between_ticks(started);
                         // (Before a tick everything waits for its end.)
                         if due.is_none() {
-                            sim.players.ring(to);
-                            if hit.is_some() {
-                                sim.players.ring(hit);
+                            match answers {
+                                Answers::All => sim.players.ring(None),
+                                Answers::To(..) if click && sim.click.placed => {}
+                                Answers::To(id, hit) => {
+                                    sim.players.ring(Some(id));
+                                    if hit.is_some() {
+                                        sim.players.ring(hit);
+                                    }
+                                }
+                                Answers::Later => {}
                             }
                         }
                     }
@@ -1385,6 +1391,8 @@ impl Sim {
         self.each_level(|s| {
             s.pistons_set_off();
             s.arrivals_told();
+            // (What was done since the last tick.)
+            s.flush();
         });
         self.recordings_end();
         let tick = self.tick;
@@ -2238,6 +2246,7 @@ impl Sim {
         if msg.edits().is_some_and(|p| !self.world.is_loaded(crate::world::ChunkPos::of_block(p[0], p[2]))) {
             return;
         }
+        let answers = msg.answers();
         // Vanilla counts chat and commands against the spam limits after handling them.
         let spam = match &msg {
             ToGame::Chat { id, .. } => Some((*id, false)),
@@ -2866,8 +2875,20 @@ impl Sim {
         if let Some((id, command)) = spam {
             self.count_spam(id, command);
         }
-        // Inventory, health and equipment changes go out right away, not at the next tick.
-        self.flush();
+        // Inventory, health and equipment changes of whoever did it go out right away, not at the
+        // next tick; so does everything after a command. The rest waits for the tick, like the
+        // blocks (vanilla looks for all of it once a tick).
+        match answers {
+            Answers::All => self.flush(),
+            Answers::To(id, hit) => {
+                self.tell_news(&[id]);
+                if let Some(hit) = hit.filter(|h| *h != id) {
+                    self.tell_news(&[hit]);
+                }
+                self.near.forget();
+            }
+            Answers::Later => self.near.forget(),
+        }
     }
 
     /// A player's skin for the other edition arrived after they joined (it had to be
@@ -3213,14 +3234,12 @@ impl Sim {
         }
     }
 
+    /// Player `id` is told at the end of the tick that what they did to a block was seen, after
+    /// what came of it (`flush`).
     fn ack(&mut self, id: i32, seq: i32) {
-        // The blocks the action changed go first, so the client never rolls back to stale ones.
-        self.send_block_changes();
-        if seq > 0 {
-            // (`hasClientLoaded`: whatever the dead do goes unanswered.)
-            if let Some(p) = self.players.get(&id).filter(|p| !p.dead) {
-                p.send(Event::BlockAck(seq));
-            }
+        // (`hasClientLoaded`: whatever the dead do goes unanswered.)
+        if let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead) {
+            p.ack = p.ack.max(seq);
         }
     }
 
@@ -4287,16 +4306,29 @@ impl Sim {
         }
     }
 
-    /// Send what changed for each player: inventory slots, health, experience, and the
-    /// equipment others see.
+    /// Send what changed: blocks, and for each player what `tell_news` says.
     fn flush(&mut self) {
         self.send_block_changes();
+        // The blocks an action changed go first, so the client never rolls back to stale ones.
+        for p in self.players.values_mut().filter(|p| p.ack > 0) {
+            let seq = std::mem::take(&mut p.ack);
+            p.send(Event::BlockAck(seq));
+        }
+        let everyone: Vec<i32> = self.players.keys().copied().collect();
+        self.tell_news(&everyone);
+        self.near.forget();
+    }
+
+    /// Send what changed for these players: inventory slots, health, experience, and the
+    /// equipment others see.
+    fn tell_news(&mut self, ids: &[i32]) {
         let mut equip = Vec::new();
         let (mut level_ups, mut levels) = (Vec::new(), Vec::new());
         let mut inv_changed = Vec::new();
         // Screens over another player's items (that player may be in another dimension).
-        let guests: HashMap<i32, Vec<ItemStack>> = self.players.values().filter(|p| matches!(p.menu.sources.first(), Some(Store::Player { .. } | Store::Stash(_)))).map(|p| (p.snap.id, self.guest_items(p.snap.id))).collect();
-        for p in self.players.values_mut() {
+        let guests: HashMap<i32, Vec<ItemStack>> = ids.iter().filter_map(|id| self.players.get(id)).filter(|p| matches!(p.menu.sources.first(), Some(Store::Player { .. } | Store::Stash(_)))).map(|p| (p.snap.id, self.guest_items(p.snap.id))).collect();
+        for id in ids {
+            let Some(p) = self.players.get_mut(id) else { continue };
             if p.menu.kind != MenuKind::Inventory {
                 // Storage screens: only look when one of the sources changed.
                 let guest = guests.get(&p.snap.id).map_or(&[][..], |g| g.as_slice());
@@ -4360,8 +4392,8 @@ impl Sim {
                 p.send(Event::Inventory { window, slots, cursor, state_id });
             }
             p.inv.dirty |= behind;
-            let now = p.equipment();
-            if *p.snap.equipment != now {
+            if !p.equipment_told() {
+                let now = p.equipment();
                 let old = std::mem::replace(&mut p.snap.equipment, Arc::new(now));
                 let now = &p.snap.equipment;
                 let changed = (0..6).filter(|&i| old[i] != now[i]).fold(0u8, |m, i| m | 1 << i);
@@ -4394,7 +4426,6 @@ impl Sim {
         for (id, mask) in inv_changed {
             self.adv_inventory_changed(id, mask);
         }
-        self.near.forget();
     }
 
     // ---------- mining ----------
@@ -5405,6 +5436,7 @@ impl Sim {
             self.swing_server(id);
             return;
         }
+        self.click.placed = true;
         self.swing(id);
     }
 

@@ -116,6 +116,7 @@ fn a_body_does_nothing_in_a_scene() {
     s.move_camera("tour", a, &[shot(place(9.0, -50.0, 0.0, 0.0), 0, 0)]).unwrap();
     while rx.try_recv().is_ok() {}
     assert!(!used(&mut s));
+    s.flush();
     let heard: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).collect();
     assert!(heard.iter().any(|e| matches!(&**e, Event::BlockAck(7))) && heard.iter().any(|e| matches!(&**e, Event::BlockChanged { x: 2, y: -60, z: 0, .. })));
     s.players.get_mut(&a).unwrap().inv.slots[36] = ItemStack::new(crate::data::items::item_id("apple").unwrap(), 3);
