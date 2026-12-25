@@ -19,6 +19,7 @@ use crate::game::mob::kinds::animal::ItemRef;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::mob::{self, Mob, MobType, ride};
 use crate::nbt::Want;
+use smallvec::SmallVec;
 
 /// `Entity.boardingCooldown` after getting off.
 const BOARDING_COOLDOWN: i32 = 60;
@@ -585,6 +586,36 @@ impl Sim {
         let size = [w, h, w];
         let spot = free_spot(&Region::new(&self.world), &who, &around(center, size), center, size);
         Some(spot.map_or(to, |c| [c[0], c[1] - h / 2.0, c[2]]))
+    }
+
+    /// The turns of displays and the like (`is_inert`) that ride `vehicle` one after the other,
+    /// from place `at` of its riders on: how many had theirs. A model may have hundreds of them. They
+    /// only grow older and go where their seats are, so for them nobody else is looked at.
+    pub(super) fn parts_ride(&mut self, vehicle: i32, riders: &[i32], at: usize, t: &Turns) -> usize {
+        let Some(v) = self.mobs.list.get(&vehicle).filter(|v| !v.b.turns_rider_body(v)) else { return 0 };
+        let mut parts: SmallVec<[(i32, [f64; 3], bool, bool); 16]> = SmallVec::new();
+        for (seat, id) in riders.iter().enumerate().skip(at) {
+            let Some(m) = self.mobs.list.get(id).filter(|m| mob::decor::display::is_inert(m.ty, m.t.base)) else { break };
+            let rides = v.passengers.get(seat) == Some(id) && m.vehicle == Some(vehicle) && !m.removed;
+            if !rides || !m.passengers.is_empty() || m.portal.inside.is_some() || v.b.rider_yaw(v, m).is_some() {
+                break;
+            }
+            let pos = ride::riding_position_of(v, seat, m.b.vehicle_point(m, v.width()), m.ty);
+            let stays = m.pos == pos && m.tracker.base == pos && m.vel == [0.0; 3];
+            parts.push((*id, pos, stays, t.awake.at(&t.region, m.pos)));
+        }
+        for &(id, pos, stays, awake) in &parts {
+            let m = if stays { self.mobs.list.secretly_one(id) } else { self.mobs.list.get_mut(&id) };
+            let Some(m) = m else { continue };
+            if awake {
+                m.vel = [0.0; 3];
+                mob::tick::grow_older(m);
+            }
+            if !stays {
+                (m.pos, m.tracker.base) = (pos, pos);
+            }
+        }
+        parts.len()
     }
 
     /// `ServerLevel.tickPassenger`: the turn of one who rides `vehicle`, right after that

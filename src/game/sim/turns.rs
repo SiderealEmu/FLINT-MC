@@ -227,12 +227,25 @@ impl Sim {
             return None;
         }
         let mut next = self.mobs.list.range((Bound::Excluded(*last), Bound::Included(upto)));
+        let (mut seat, mut mount) = (0, None);
         loop {
             let (&id, m) = next.next()?;
             if m.removed || !t.awake.at(&t.region, m.pos) {
                 *last = id;
             } else if alone(m, t.fx) {
                 *last = id;
+                // (Those of a model mostly come in the order of their seats.)
+                if mount.is_none_or(|(v, _)| Some(v) != m.vehicle) {
+                    mount = m.vehicle.and_then(|v| Some((v, self.mobs.list.get(&v)?)));
+                }
+                if let Some((_, v)) = mount.filter(|(id, v)| Some(*id) == m.vehicle && !v.removed) {
+                    let place = if v.passengers.get(seat) == Some(&id) { Some(seat) } else { v.passengers.iter().position(|p| *p == id) };
+                    if let Some(place) = place {
+                        // It had its turn with its mount, or that one is still to come (`turn_of`).
+                        seat = place + 1;
+                        continue;
+                    }
+                }
                 return Some(Stop::Turn);
             } else {
                 break;
@@ -433,7 +446,17 @@ impl Sim {
         }
         self.settle_shoves();
         let gone = self.mobs.list.get(&vehicle).map_or_else(|| !self.entities.contains_key(&vehicle), |v| v.removed);
-        for p in self.passengers_of(vehicle) {
+        let riders = self.passengers_of(vehicle);
+        let mut next = 0;
+        while let Some(&p) = riders.get(next) {
+            if !gone {
+                let parts = self.parts_ride(vehicle, &riders, next, t);
+                if parts > 0 {
+                    next += parts;
+                    continue;
+                }
+            }
+            next += 1;
             if gone {
                 // `Entity.setRemoved`: they got off as it went. Whose turn is still to come has
                 // it then.
