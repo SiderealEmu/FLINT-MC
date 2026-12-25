@@ -21,7 +21,7 @@ use crate::data::reloaded::ItemTag;
 use crate::plugin::HealCause;
 use crate::text::Text;
 use crate::world::{ChunkPos, Near, World};
-use containers::Containers;
+use containers::{Clock, Containers};
 pub(super) use commands::admin::admin_dir;
 pub(crate) use commands::admin::{date_secs, date_text, now_secs};
 use rustc_hash::FxHashSet;
@@ -62,6 +62,7 @@ mod brush;
 mod conduit;
 mod creaking_heart;
 mod demo;
+mod block_events;
 mod block_touch;
 #[cfg(test)]
 mod block_touch_tests;
@@ -125,6 +126,8 @@ mod pot;
 mod shelf;
 #[cfg(test)]
 mod storage_tests;
+#[cfg(test)]
+mod tickers_tests;
 #[cfg(test)]
 mod guess_tests;
 #[cfg(test)]
@@ -3874,15 +3877,22 @@ impl Sim {
         if v == self.tickers_seen && self.tick % 20 != 0 {
             return;
         }
-        self.tickers_seen = v;
+        let known = std::mem::replace(&mut self.tickers_seen, v) == v;
         let dist = self.s.simulation_distance + 1;
         let near = self.kept_going();
-        let mut turns = Vec::new();
-        for (cp, list) in self.world.tickers() {
-            if (self.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist)) && self.surrounded(cp) {
-                turns.extend(list);
-            }
+        let mut chunks = self.world.ticker_chunks();
+        chunks.retain(|cp| (self.forced.blocks_tick((cp.x, cp.z)) || near.iter().any(|&(px, pz)| (cp.x - px).abs() <= dist && (cp.z - pz).abs() <= dist)) && self.surrounded(*cp));
+        let made_of = (chunks, self.eng.listeners.blocks.len());
+        let same = known && made_of == self.tickers.made_of;
+        // (There may be tens of thousands of them. Tests look all the same.)
+        if same && !cfg!(test) {
+            return;
         }
+        let mut turns = Vec::new();
+        for cp in &made_of.0 {
+            self.world.tickers_in(*cp, &mut turns);
+        }
+        self.tickers.made_of = made_of;
         // Hoppers in a row depend on who goes first: the one that was there first.
         turns.sort_unstable();
         let active: FxHashSet<[i32; 3]> = turns.iter().map(|t| t.1).collect();
@@ -3895,12 +3905,15 @@ impl Sim {
         if gone.is_empty() && fresh.is_empty() && lost.is_empty() && turns.iter().map(|t| &t.1).filter(|p| self.tickers.has(p)).eq(self.tickers.iter()) {
             return;
         }
+        #[cfg(test)]
+        assert!(!same, "nothing has changed, and there are {} new machines, {} fewer and {} fewer listeners", fresh.len(), gone.len(), lost.len());
         let fresh: FxHashSet<[i32; 3]> = self.listeners_arrived(fresh).into_iter().collect();
         for pos in &gone {
             self.wake_machine(pos);
         }
         let list = turns.into_iter().map(|t| t.1).filter(|p| self.tickers.has(p) || fresh.contains(p)).collect();
         self.tickers.set(list);
+        self.containers.in_order(&self.tickers);
         if self.tickers.watched_too_many() {
             self.world.unwatch_blocks();
             for pos in self.tickers.sleepers() {
@@ -3925,7 +3938,9 @@ impl Sim {
     fn tick_machines(&mut self) {
         self.spawners_tick_start();
         let border = self.world.border();
-        if self.tickers.begin(border) {
+        let other = self.tickers.begin(border) | self.tickers.other_recipes();
+        self.containers.clock = Clock { round: self.tickers.round(), turn: -1 };
+        if other {
             // (Nobody sleeps outside, where a wait does not go on.)
             for pos in self.tickers.sleepers() {
                 self.wake_machine(&pos);
@@ -3955,6 +3970,7 @@ impl Sim {
                 continue;
             }
             self.tickers.turn(i);
+            self.containers.clock.turn = i as i64;
             if !self.containers.contains_key(&pos) {
                 let state = self.bs(pos);
                 if kind::of(state) == Kind::MovingPiston {
@@ -4042,7 +4058,15 @@ impl Sim {
             }
             if out.changed || m.data() != before {
                 c.machine_dirty = true;
-            } else if out.lit.is_none() && out.bottles.is_none() && fuel != Some(0) {
+            }
+            let nothing = !out.changed && out.lit.is_none() && out.bottles.is_none();
+            if let super::machine::Machine::Furnace(f) = m
+                && nothing
+                && let Some((turns, cooks)) = f.only_counts(&before)
+            {
+                self.containers.only_counts(&pos, i, cooks);
+                self.tickers.wait(turns + 1);
+            } else if nothing && m.data() == before && fuel != Some(0) {
                 // It does nothing with what it holds, and goes on doing so.
                 self.rests(&tickers::Rest::beside(pos));
             }
@@ -4083,6 +4107,7 @@ impl Sim {
             }
         }
         self.tickers.end();
+        self.containers.clock.turn = i64::MAX;
     }
 
     /// The machine whose turn it is has nothing to do until something changes.
@@ -4097,8 +4122,10 @@ impl Sim {
     /// A machine has a turn again, its wait counted up to here.
     fn wake_machine(&mut self, pos: &[i32; 3]) {
         self.hopper_settles(pos);
-        if let Some(super::machine::Machine::Hopper(h)) = self.containers.machine(pos).and_then(|c| c.machine.as_mut()) {
-            h.asleep = false;
+        match self.containers.machine(pos).and_then(|c| c.machine.as_mut()) {
+            Some(super::machine::Machine::Hopper(h)) => h.asleep = false,
+            Some(super::machine::Machine::Furnace(f)) => f.asleep = None,
+            _ => {}
         }
         self.tickers.wake(pos);
     }
@@ -6810,7 +6837,7 @@ fn crafter_view(containers: &Containers, menu: &mut Menu, cont: &[ItemStack]) {
 fn screen_data(containers: &Containers, menu: &Menu) -> Option<([i32; 10], usize)> {
     if menu.kind.has_data() {
         let Some(Store::Block(pos)) = menu.sources.first() else { return None };
-        let m = containers.get(pos)?.machine.as_ref()?;
+        let m = containers.machine_now(pos)?;
         Some((m.data(), if menu.kind == MenuKind::Crafter { 10 } else { 4 }))
     } else if menu.kind == MenuKind::Playlist {
         // The jukebox under the chest says which slot its disc came from.

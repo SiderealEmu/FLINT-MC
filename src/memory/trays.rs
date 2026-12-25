@@ -19,6 +19,7 @@
 //! What is free is written down beside the trays, not on them, so nothing has to be read again
 //! that nobody uses.
 
+use super::lasting::{self, Ground};
 use super::shelf::{map, turned_off};
 use std::alloc::Layout;
 use std::cell::{Cell, UnsafeCell};
@@ -31,6 +32,11 @@ const TRAY: usize = 4096;
 /// it all the same says no, and mimalloc has everything.)
 const ROOM: usize = 16 << 30;
 const TRAYS: usize = ROOM / TRAY;
+/// The first half of them is for all there is. The others are for what the start of the server makes,
+/// and lie in a file, in as many parts as [`lasting::part`] says.
+const LASTING: usize = TRAYS / 2;
+const PARTS: usize = lasting::PARTS + 1;
+const PART: usize = (TRAYS - LASTING) / lasting::PARTS;
 
 /// The sizes there are: as many blocks as fit on a tray, in steps of 16 bytes.
 const SIZES: [u16; KINDS] = [8, 16, 24, 32, 48, 64, 80, 96, 112, 128, 144, 160, 192, 224, 256, 304, 336, 368, 400, 448, 512, 576, 672, 816, 1024, 1360, 2048];
@@ -133,22 +139,39 @@ const LISTS: usize = 4;
 const NO_LIST: u8 = 0;
 
 /// The trays of one kind that have a block to give, as lists: the fullest trays first. (By
-/// their number plus one.)
-struct Kind([u32; LISTS + 1]);
+/// their number plus one.) Each part of the trays has lists of its own.
+struct Kind([[u32; LISTS + 1]; PARTS]);
 
 // (Apart from each other, so that threads at two of them do not get in each other's way.)
 #[repr(align(128))]
 struct Locked<T>(Mutex<T>);
 
-static OF_KIND: [Locked<Kind>; KINDS] = [const { Locked(Mutex::new(Kind([0; LISTS + 1]))) }; KINDS];
-static EMPTY: Locked<Empty> = Locked(Mutex::new(Empty { first: 0, used: 0 }));
+static OF_KIND: [Locked<Kind>; KINDS] = [const { Locked(Mutex::new(Kind([[0; LISTS + 1]; PARTS]))) }; KINDS];
+static EMPTY: [Locked<Empty>; PARTS] = {
+    let (mut all, mut i) = ([const { Locked(Mutex::new(Empty { first: 0, used: 0, end: LASTING / 64, ground: None })) }; PARTS], 1);
+    while i < PARTS {
+        let first = (LASTING + (i - 1) * PART) / 64;
+        all[i] = Locked(Mutex::new(Empty { first, used: first, end: first + PART / 64, ground: None }));
+        i += 1;
+    }
+    all
+};
 
 /// The trays that are nobody's. (Their bits are among the notes.)
 struct Empty {
     /// No word of `TAKEN` before this one has a tray to give.
     first: usize,
-    /// So many words were ever used.
+    /// No word from this one on was ever used.
     used: usize,
+    /// Where they end.
+    end: usize,
+    /// The part of the file they lie in, if they do.
+    ground: Option<Ground>,
+}
+
+/// Which part a tray belongs to.
+fn part(t: usize) -> usize {
+    if t < LASTING { 0 } else { (t - LASTING) / PART + 1 }
 }
 
 /// The rows of bits, a bit for each tray: it is somebody's; it takes memory; it was nobody's when
@@ -183,10 +206,13 @@ unsafe fn tray(t: usize) -> &'static mut Tray {
 impl Empty {
     /// A tray, the first there is.
     fn take(&mut self) -> Option<usize> {
-        for i in self.first..WORDS {
+        for i in self.first..self.end {
             // SAFETY: we have the lock, here and below.
             let taken = unsafe { word(TAKEN, i) };
             if *taken != u64::MAX {
+                if self.ground.as_mut().is_some_and(|g| !g.reach(((i * 64 - LASTING) % PART + 64) * TRAY)) {
+                    return None;
+                }
                 let b = taken.trailing_ones() as usize;
                 *taken |= 1 << b;
                 unsafe { *word(THERE, i) |= 1 << b };
@@ -196,7 +222,7 @@ impl Empty {
                 return Some(i * 64 + b);
             }
         }
-        self.first = WORDS;
+        self.first = self.end;
         None
     }
 
@@ -215,7 +241,7 @@ impl Kind {
             return;
         }
         match prev {
-            0 => self.0[list as usize] = next,
+            0 => self.0[part(t)][list as usize] = next,
             p => unsafe { tray(p as usize - 1).next = next },
         }
         if next != 0 {
@@ -236,7 +262,7 @@ impl Kind {
         if list == NO_LIST {
             return;
         }
-        let head = std::mem::replace(&mut self.0[list as usize], t as u32 + 1);
+        let head = std::mem::replace(&mut self.0[part(t)][list as usize], t as u32 + 1);
         if head != 0 {
             unsafe { tray(head as usize - 1).prev = t as u32 + 1 };
         }
@@ -249,13 +275,21 @@ impl Kind {
         let (size, of) = (SIZES[kind] as usize, TRAY / SIZES[kind] as usize);
         let start = START.load(Ordering::Relaxed);
         let (mut row, mut n) = (null_mut(), 0);
+        let mut from = lasting::part();
         while n < want {
-            let t = match self.0[1..].iter().find(|&&t| t != 0) {
+            let t = match self.0[from][1..].iter().find(|&&t| t != 0) {
                 Some(&t) => t as usize - 1,
                 // (Not for the rest of a handful.)
                 None if n > 0 => break,
                 None => {
-                    let Some(t) = lock(&EMPTY).take() else { break };
+                    let Some(t) = lock(&EMPTY[from]).take() else {
+                        if from == 0 {
+                            break;
+                        }
+                        // (The file has no room for more.)
+                        from = 0;
+                        continue;
+                    };
                     // SAFETY: it is ours alone.
                     let new = unsafe { tray(t) };
                     let free = std::array::from_fn(|i| match of.saturating_sub(i * 64) {
@@ -269,16 +303,16 @@ impl Kind {
                 }
             };
             // SAFETY: it is of this kind.
-            let from = unsafe { tray(t) };
-            debug_assert_eq!(from.kind as usize, kind);
-            for (i, free) in from.free.iter_mut().enumerate() {
+            let on = unsafe { tray(t) };
+            debug_assert_eq!(on.kind as usize, kind);
+            for (i, free) in on.free.iter_mut().enumerate() {
                 while *free != 0 && n < want {
                     let b = i * 64 + free.trailing_zeros() as usize;
                     *free &= *free - 1;
                     let p = (start + t * TRAY + b * size) as Block;
                     // SAFETY: a free block, which nobody else knows of.
                     unsafe { p.write(Next(row)) };
-                    (row, n, from.left) = (p, n + 1, from.left - 1);
+                    (row, n, on.left) = (p, n + 1, on.left - 1);
                 }
             }
             self.sort(t, of);
@@ -306,7 +340,7 @@ impl Kind {
             to.left += 1;
             if to.left as usize == of {
                 self.unlink(t);
-                lock(&EMPTY).give(t);
+                lock(&EMPTY[part(t)]).give(t);
             } else {
                 self.sort(t, of);
             }
@@ -320,7 +354,7 @@ fn start() -> usize {
     if start != UNKNOWN {
         return start;
     }
-    let _one = lock(&EMPTY);
+    let _one = lock(&EMPTY[0]);
     if START.load(Ordering::Acquire) == UNKNOWN {
         // SAFETY: a question with no conditions.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
@@ -328,6 +362,9 @@ fn start() -> usize {
         let room = if page == TRAY && !turned_off() { map(ROOM) } else { None };
         let notes = map(TRAYS * size_of::<Tray>() + 3 * WORDS * 8);
         NOTES.store(notes.unwrap_or(0), Ordering::Release);
+        for (i, of) in EMPTY[1..].iter().enumerate() {
+            lock(of).ground = room.map(|r| Ground::new(r + (LASTING + i * PART) * TRAY, PART * TRAY, i * PART * TRAY));
+        }
         START.store(room.filter(|_| notes.is_some()).unwrap_or(NOWHERE), Ordering::Release);
     }
     START.load(Ordering::Acquire)
@@ -492,12 +529,21 @@ pub fn tidy(all: bool) {
     if start <= NOWHERE {
         return;
     }
-    let mut i = 0;
+    (0..PARTS).for_each(|part| tidy_part(start, part, all));
+}
+
+/// What lies in the file and was only made by the start stays there from now on.
+pub fn settle() {
+    EMPTY.iter().filter_map(|of| lock(of).ground.as_mut().map(Ground::settle)).for_each(drop);
+}
+
+fn tidy_part(start: usize, part: usize, all: bool) {
+    let (of, mut i) = (&EMPTY[part], if part == 0 { 0 } else { (LASTING + (part - 1) * PART) / 64 });
     loop {
         // Those that go are somebody's (ours) meanwhile, and nobody has to wait.
         let mut go = 0;
         {
-            let e = lock(&EMPTY);
+            let e = lock(of);
             while i < e.used && go == 0 {
                 // SAFETY: we have the lock.
                 let (taken, idle) = unsafe { (word(TAKEN, i), word(IDLE, i)) };
@@ -519,7 +565,7 @@ pub fn tidy(all: bool) {
             unsafe { libc::madvise((start + (at + first) * TRAY) as *mut _, n * TRAY, libc::MADV_DONTNEED) };
             left &= !((u64::MAX >> (64 - n)) << first);
         }
-        let mut e = lock(&EMPTY);
+        let mut e = lock(of);
         // SAFETY: we have the lock.
         unsafe {
             *word(TAKEN, i - 1) &= !go;

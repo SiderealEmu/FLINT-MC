@@ -101,6 +101,11 @@ fn a_plugin_changes_what_is_heard() {
     assert_eq!(heard_on_java(&mut java), ["cmd minecraft:entity.pig.ambient 0 1 1", "cmd minecraft:entity.pig.ambient 4 0.5 1"]);
     s.plugin_sounds();
     assert_eq!(told(&mut s), "");
+    // One that a plugin plays for all is one, too.
+    s.play_sound(Some(crate::plugin::SoundCategory::Block), "minecraft:entity.pig.ambient", at, 1.0, 1.0, None);
+    s.plugin_sounds();
+    assert_eq!(told(&mut s), format!("minecraft:entity.pig.ambient SoundCategory::Block from None carries 16 for [{j}, {b}] of 2"));
+    assert_eq!((heard_on_java(&mut java).len(), heard(&mut bedrock).len()), (1, 1));
     // Silence, for one of them.
     console(&mut s, &format!("ears {b} off"));
     console(&mut s, &format!("ears {j} none"));

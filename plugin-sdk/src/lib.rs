@@ -6701,6 +6701,31 @@ macro_rules! export {
     };
 }
 
+/// How heavy the plugin is on a server, for the owner to go by: a number from 1 (next to nothing) to 10
+/// (very heavy). `/plugins <plugin>` and `/plugins menu` show it. Once, anywhere in the plugin:
+///
+/// ```
+/// flint_plugin::impact!(4);
+/// ```
+///
+/// So that plugins can be compared, each number is for twice as much as the one before: 1 is for less than
+/// 0.05 ms of each tick on a busy server, 2 for less than 0.1 ms, 4 for 0.2 to 0.4 ms, 10 for 12.8 ms and more.
+/// Work on other cores (jobs, land) counts a tenth. `plugins times <plugin>` on the server's
+/// console tells you what yours takes.
+#[macro_export]
+macro_rules! impact {
+    ($level:literal) => {
+        const _: () = {
+            assert!(1 <= $level && $level <= 10, "a plugin's impact is a number from 1 to 10");
+            // (A part of the file that Flint reads, and nothing the plugin does.)
+            #[cfg(target_arch = "wasm32")]
+            #[used]
+            #[unsafe(link_section = "flint:impact")]
+            static IMPACT: [u8; ::core::stringify!($level).len()] = *::core::stringify!($level).as_bytes().first_chunk().unwrap();
+        };
+    };
+}
+
 #[doc(hidden)]
 pub mod rt {
     use super::*;

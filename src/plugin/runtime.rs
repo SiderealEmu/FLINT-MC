@@ -10,6 +10,7 @@ use super::fill::Said;
 use super::deeds::Deed;
 use super::alarms::Alarms;
 use super::holding::Holding;
+use super::impact;
 use super::{counts, fill, ground, java, memories, *};
 use crate::game::stats::Stat;
 use crate::game::plugin_packs::PluginPack;
@@ -382,6 +383,8 @@ struct Loaded {
     older: Option<String>,
     /// What it may ask for beyond the game itself. None: its file does not tell.
     wants: Option<Powers>,
+    /// How heavy its author says it is, from 1 to 10.
+    impact: Option<u8>,
     /// Why it does not run: it is held back, did not start, or stopped.
     why: Option<String>,
     /// The owner switched it off.
@@ -666,6 +669,8 @@ pub struct Standing {
     pub wants: Option<Powers>,
     pub done: Powers,
     pub forbidden: Powers,
+    /// How heavy its author says it is, from 1 to 10.
+    pub impact: Option<u8>,
 }
 
 fn engine() -> wasmtime::Result<Engine> {
@@ -910,7 +915,7 @@ impl Ready {
                 Ok((pre, info, older)) => {
                     let wants = Powers::of_calls(&calls);
                     keeps.push(wants.is_some() && calls.iter().any(|c| c.starts_with("db-")));
-                    found.push(fit::Found { file, modified: f.metadata().and_then(|m| m.modified()).ok(), older, info, wants });
+                    found.push(fit::Found { file, modified: f.metadata().and_then(|m| m.modified()).ok(), older, info, wants, impact: impact::of_file(f) });
                     code.push(pre);
                 }
                 Err(why) => broken.push((file, why)),
@@ -1020,7 +1025,7 @@ impl Runtime {
         let mut place: BTreeMap<usize, usize> = BTreeMap::new();
         let back = held.iter().filter(|(_, h)| !matches!(h, fit::Held::Copy(_))).map(|(&i, _)| i);
         for i in asked.iter().copied().chain(back) {
-            let fit::Found { file, info, modified, older, wants } = &found[i];
+            let fit::Found { file, info, modified, older, wants, impact } = &found[i];
             match instantiate(engine, &code[i], info, file, s, &pool) {
                 Ok(mut p) => {
                     match held.get(&i) {
@@ -1028,7 +1033,7 @@ impl Runtime {
                         Some(fit::Held::Unfit(why)) => p.why = Some(why.clone()),
                         Some(fit::Held::Copy(_)) | None => {}
                     }
-                    (p.modified, p.older, p.wants) = (*modified, older.clone(), *wants);
+                    (p.modified, p.older, p.wants, p.impact) = (*modified, older.clone(), *wants, *impact);
                     p.store.data_mut().forbidden = rules.forbidden(&info.id);
                     p.store.data_mut().older = older.as_ref().and_then(|v| v.split('.').nth(1)?.parse().ok());
                     place.insert(i, plugins.len());
@@ -1522,6 +1527,7 @@ impl Runtime {
             wants: p.wants,
             done: p.store.data().done,
             forbidden: p.store.data().forbidden,
+            impact: p.impact,
         };
         self.plugins.iter().map(|p| standing(&p)).collect()
     }
@@ -3296,7 +3302,7 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
     state.pool = Some((pool.clone(), maker.clone()));
     let (made, memories) = memories::of(|| maker.make(state, deadline(s)));
     let (store, bindings) = made?;
-    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, memories, bindings, wanted: Evs::ALL, enabled: false, failed: false, failure_told: false, land: None, times: Times::default(), start_took: None })
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, impact: None, why: None, off: false, store, memories, bindings, wanted: Evs::ALL, enabled: false, failed: false, failure_told: false, land: None, times: Times::default(), start_took: None })
 }
 
 /// What a plugin prints by itself goes where the log goes, and like the log it waits for no

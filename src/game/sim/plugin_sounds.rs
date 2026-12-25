@@ -113,6 +113,15 @@ fn java_only(ev: &Event) -> Option<[f64; 3]> {
     }
 }
 
+/// What is one and the same for all who hear it. (What a command or a plugin plays is wrapped for each of
+/// them by itself.)
+fn same(ev: &Arc<Event>) -> *const () {
+    match &**ev {
+        Event::Cmd(cmd) => Arc::as_ptr(cmd).cast(),
+        _ => Arc::as_ptr(ev).cast(),
+    }
+}
+
 /// One sound a player is about to hear: which of what was laid aside tells what it is, and which else
 /// is the same sound.
 struct Heard {
@@ -185,7 +194,7 @@ impl Sim {
 
         // What there is to hear, each sound once, and which of them every player hears.
         let mut sounds: Vec<pl::HeardSound> = Vec::new();
-        let mut known: HashMap<*const Event, Option<u32>> = HashMap::new();
+        let mut known: HashMap<*const (), Option<u32>> = HashMap::new();
         let mut hearers = Vec::new();
         let mut pairs = 0;
         // By the player's place in `all`: the sound's number, and what of theirs it is.
@@ -198,7 +207,7 @@ impl Sim {
             let mut mine = Vec::new();
             for h in heard {
                 let ev = &kept[h.named].what;
-                let number = *known.entry(Arc::as_ptr(ev)).or_insert_with(|| {
+                let number = *known.entry(same(ev)).or_insert_with(|| {
                     let s = told(ev).filter(|_| sounds.len() < MOST_SOUNDS)?;
                     sounds.push(s);
                     Some(sounds.len() as u32 - 1)

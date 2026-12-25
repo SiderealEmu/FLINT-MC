@@ -67,7 +67,7 @@ pub fn of(registry: &str) -> Option<&'static C> {
             Must("anvil_cost", NotNegative),
             Must("slots", List(&Enum(&SLOTS))),
             May("exclusive_set", Set("enchantment")),
-            May("effects", Unit),
+            May("effects", super::enchant_format::EFFECTS),
         ]),
         "enchantment_provider" => &By("type", &Named("enchantment_provider_type"), |kind| match kind {
             "single" => &[Must("enchantment", Reg("enchantment")), Must("level", COUNT)],

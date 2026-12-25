@@ -106,7 +106,12 @@ fn fires_are_heard_on_bedrock() {
         let mut at: Vec<(usize, &'static str)> = Vec::new();
         for t in 0..ticks {
             s.tick_machines();
-            at.extend(drain(&mut rx).iter().filter_map(|e| if let Event::LevelSound { name, .. } = &**e { Some((t, *name)) } else { None }));
+            at.extend(drain(&mut rx).iter().filter_map(|e| {
+                let Event::LevelSound { name, pos, .. } = &**e else { return None };
+                // Mojang's campfires are heard from their logs.
+                assert_eq!(pos[1], if name.contains("campfire") { -59.8 } else { -59.5 }, "{name}");
+                Some((t, *name))
+            }));
         }
         at
     };

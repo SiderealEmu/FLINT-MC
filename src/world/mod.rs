@@ -1809,7 +1809,22 @@ impl World {
         n
     }
 
+    /// The loaded chunks that have ticking block entities.
+    pub fn ticker_chunks(&self) -> Vec<ChunkPos> {
+        let mut all = Vec::new();
+        self.each(|t| all.extend(t.tickers.lock().iter().filter(|(_, v)| !v.is_empty()).map(|(p, _)| *p)));
+        all
+    }
+
+    /// Those of one chunk, each with its turn (lower ones go first).
+    pub fn tickers_in(&self, chunk: ChunkPos, to: &mut Vec<(u64, [i32; 3])>) {
+        if let Some(list) = self.at(chunk).tickers.lock().get(&chunk) {
+            to.extend(list);
+        }
+    }
+
     /// Ticking block entities in loaded chunks, each with its turn (lower ones go first).
+    #[cfg(test)]
     pub fn tickers(&self) -> Vec<(ChunkPos, Vec<(u64, [i32; 3])>)> {
         let mut all = Vec::new();
         self.each(|t| all.extend(t.tickers.lock().iter().map(|(p, v)| (*p, v.clone()))));

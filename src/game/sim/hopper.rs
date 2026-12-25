@@ -19,8 +19,9 @@ use super::sections::turn;
 use super::tickers::Rest;
 use super::*;
 use crate::game::container;
-use crate::game::machine::{self, Machine};
+use crate::game::machine::{self, Hopper, Machine};
 use crate::plugin::{DataHolder, Ev};
+use std::borrow::Cow;
 
 /// Ticks a hopper waits after moving an item (vanilla `MOVE_ITEM_SPEED`).
 const MOVE_ITEM_SPEED: i32 = 8;
@@ -506,7 +507,15 @@ impl Sim {
     pub(super) fn hopper_turn(&mut self, i: usize, pos: [i32; 3]) -> bool {
         let round = self.tickers.round();
         let Some(c) = self.containers.machine(&pos) else { return false };
-        let Some(Machine::Hopper(h)) = &mut c.machine else { return false };
+        let h = match &mut c.machine {
+            Some(Machine::Hopper(h)) => h,
+            Some(Machine::Furnace(f)) => {
+                // (It has just counted up to here.)
+                f.asleep = None;
+                return false;
+            }
+            _ => return false,
+        };
         if std::mem::take(&mut h.asleep) && h.cooldown > 0 {
             // The turns it slept through.
             h.cooldown -= (round - 1).saturating_sub(h.ticked) as i32;
@@ -527,6 +536,7 @@ impl Sim {
             h.cooldown = 0;
             c.machine_dirty = true;
         }
+        self.containers.clock.turn = i as i64;
         if self.hopper_move(pos, Self::hopper_suck) {
             if let Some(Machine::Hopper(h)) = self.containers.machine(&pos).and_then(|c| c.machine.as_mut())
                 && h.cooldown > 0
@@ -558,6 +568,20 @@ impl Sim {
             }
             h.ticked = last;
         }
+    }
+
+    /// A machine as it is now, asleep or not.
+    pub(super) fn machine_now(&self, pos: &[i32; 3]) -> Option<Cow<'_, Machine>> {
+        let m = self.containers.machine_now(pos)?;
+        if let Machine::Hopper(h) = &*m
+            && h.asleep
+            && h.cooldown > 0
+            && let Some(last) = self.tickers.last_turn(pos)
+        {
+            let slept = last.saturating_sub(h.ticked) as i32;
+            return Some(Cow::Owned(Machine::Hopper(Hopper { cooldown: h.cooldown - slept, ..h.clone() })));
+        }
+        Some(m)
     }
 
     #[cfg(test)]

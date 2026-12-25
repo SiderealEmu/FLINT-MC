@@ -219,6 +219,7 @@ fn main() {
     // Plugins load first: what they add to the game (their own items) has to be known
     // before the world opens and before anyone can connect.
     memory::lie_in(std::path::Path::new("cache"));
+    memory::begin();
     let mut plugins = plugin_settings(&cfg);
     if let Some((_, code)) = &test {
         plugins.code_folder = code.clone();
@@ -257,7 +258,7 @@ fn main() {
         log::error!("Failed to load datapacks, can't proceed with server load. You can either fix your datapacks or reset to vanilla with {}", start::SAFE_MODE);
         std::process::exit(1);
     };
-    let notes = game::start_packs::read(world_dir, initial.as_ref().map(|(e, d)| (&e[..], &d[..]))).unwrap_or_else(|e| broken_packs(e));
+    let notes = game::start_packs::read(world_dir, initial.as_ref().map(|(e, d)| (&e[..], &d[..])));
     collected.install(&plugins, notes);
     game::start_packs::check().unwrap_or_else(|e| broken_packs(e));
     // Vanilla region-file-compression and sync-chunk-writes, before any chunk is saved.
@@ -521,6 +522,12 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
                     }
                     world::region::forget_idle();
                     memory::put_away();
+                    // (Ten seconds after the start: nothing of it goes on by then.)
+                    if n == 2 {
+                        memory::settle();
+                        // (Of the program's own code, too, the start needed most.)
+                        let _ = std::env::current_exe().and_then(|exe| memory::let_go(&exe, false));
+                    }
                     if n % 4 == 0 {
                         world::worldgen::structure::template::tidy();
                         memory::release();

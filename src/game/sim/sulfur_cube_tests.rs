@@ -546,7 +546,7 @@ fn a_packs_archetypes() {
         std::fs::write(p, v.to_string()).unwrap();
     }
     std::fs::write(root.join("pack.mcmeta"), r#"{"pack": {"min_format": 129, "max_format": 129, "description": "test"}}"#).unwrap();
-    read(&dir, None).unwrap();
+    read(&dir, None);
     check().unwrap();
     let names = crate::data::java_registry("sulfur_cube_archetype");
     assert!(names.contains(&"t:one"), "{names:?}");

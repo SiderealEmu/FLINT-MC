@@ -15,7 +15,7 @@ fn world(dir: &Path, test: &str) -> Option<(TestSim, i32)> {
     let settings = settings_with(test, &["runes"])?;
     // As main does it.
     let collected = pl::collect(&settings);
-    let notes = start_packs::read(dir, None).unwrap();
+    let notes = start_packs::read(dir, None);
     collected.install(&settings, notes);
     start_packs::check().unwrap();
     crate::game::enchant_fx::reload();

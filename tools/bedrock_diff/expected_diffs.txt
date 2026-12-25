@@ -528,10 +528,12 @@ nether@*/*/LevelSoundEvent[mob 1 cod_bucket *]* (*)  # where the fish was at tha
 nether@*/*/LevelSoundEvent[flop] (only-flint)  # as above
 nether@*/*/LevelSoundEvent[ambient] (only-flint)  # as above: the fish gurgles, now and then
 nether@*/*/LevelSoundEvent[death] (only-flint)  # as above
-nether@*/*/LevelSoundEvent[fizz] (only-flint)  # the land is Java's: lava that flows there washes plants away, which burn up
 nether@*/bed*/LevelSoundEvent[place]:Position[*] (value)  # Mojang sounds a bed from a corner of its head
 nether@*/sleep*/LevelEvent[event 2021] (never-sent)  # crumbs of the bed that blows up: Flint sends them as of any broken block
 nether@*/sleep*/LevelEvent[event 2001] (only-flint)  # as above
 nether@*/sleep*/LevelEventGeneric:SerialisedEventData (value)  # the list of blocks an explosion took, as in the explosion scripts
 nether@*/*/LevelSoundEvent[player:* land]:Position[*] (value)  # where they were thrown to
+nether@*/sleep*/LevelSoundEvent[player:* land]:ExtraData (value)  # and so onto which block
+nether@*/*/Text[type 0] (only-flint)  # Flint's advancements in chat, and "Respawn point set" in words, not in a raw text
+nether@*/anchor*/SetSpawnPosition:Position[*] (value)  # Mojang says where the player stood, too
 nether@*/campfire*/LevelSoundEvent[block.campfire.crackle] (*)  # at random, every one to five seconds, on both
