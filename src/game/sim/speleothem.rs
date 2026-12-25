@@ -443,17 +443,19 @@ impl Sim {
             self.set_and_update(at, def("clay"));
             self.push_entities_up(at, src_state, def("clay"));
             self.game_event_at(GameEvent::BlockChange, at, GameCtx::block(def("clay")));
-            self.drip_event(tip);
+            self.drip_event(tip, true);
         } else if let Some(c) = self.find_vertical(tip, DOWN, 11, |p, s| self.can_drip_through(s, p), |s| cauldron_receives(s, fluid)) {
-            self.drip_event(tip);
+            self.drip_event(tip, fluid == crate::data::behavior::WATER);
             let delay = 50 + (tip[1] - c[1]) as u32;
             self.schedule_block(c, kind::block(self.bs(c)), delay, 0);
         }
     }
 
-    /// Level event 1504 (Bedrock: dripstone drip particles).
-    fn drip_event(&self, tip: P) {
-        self.broadcast_near(pos_f(tip), 64.0, Event::LevelEvent { x: tip[0], y: tip[1], z: tip[2], java: 1504, bedrock: 2028, data: 0 });
+    /// Level event 1504 (Bedrock: 2028, whose data is the kind of particle that drops).
+    fn drip_event(&self, tip: P, water: bool) {
+        let at = pos_f(tip);
+        self.broadcast_near(at, 64.0, Event::LevelEvent { x: tip[0], y: tip[1], z: tip[2], java: 1504, bedrock: 0, data: 0 });
+        self.broadcast_near(at, 64.0, Event::BedrockLevelEvent { pos: tip.map(|v| v as f32), id: 2028, data: if water { 28 } else { 29 } });
     }
 
     /// `AbstractCauldronBlock.tick`: a drip lands from the stalactite above.
@@ -497,6 +499,7 @@ impl Sim {
         // Java hears level event 1047/1046; Bedrock its own sound.
         self.broadcast_near(c, 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: if water { 1047 } else { 1046 }, bedrock: 0, data: 0 });
         self.broadcast_near(c, 16.0, Event::LevelSound { pos: c, name: bedrock, extra: -1, state: 0, entity: "" });
+        self.dripped_into_cauldron(p, water, if water { kind::get_int(next, "level") as u8 } else { 3 });
         let _ = java;
     }
 }
