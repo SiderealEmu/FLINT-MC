@@ -1165,10 +1165,9 @@ impl Sim {
             if signal {
                 self.set_and_update(p, kind::set_bool(state, "lit", false));
                 if self.torch_too_frequent(p, true) {
-                    // Burnout: fizz and smoke (level event 1502), back after 160 ticks.
+                    // Burnout: fizz and smoke (level event 1502; Bedrock's torches go out in silence), back
+                    // after 160 ticks.
                     self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1502, bedrock: 0, data: 0 });
-                    // Java clients play the burnout sound for the level event themselves.
-                    self.play(p, "", "fizz", 0.5, 2.6 + (fastrand::f32() - fastrand::f32()) * 0.8);
                     let b = kind::block(self.bs(p));
                     self.schedule_block(p, b, 160, prio::NORMAL);
                 }

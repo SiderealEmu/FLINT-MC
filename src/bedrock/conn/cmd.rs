@@ -2,15 +2,15 @@
 //! (the command list: `cmdlist`).
 
 use super::*;
+use crate::bedrock::rules;
 use crate::command::live::{Lists, Live};
 use crate::command::tree::{Tree, tree};
-use crate::game::SbRequest;
+use crate::game::{ClientAsk, SbRequest};
 use crate::game::command_out::{BossOp, CmdEvent, TitleKind};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 
 const SET_SPAWN_POSITION: u32 = 43;
-const GAME_RULES_CHANGED: u32 = 72;
 const BOSS_EVENT: u32 = 74;
 /// What a `BOSS_EVENT` does.
 const BOSS_SHOW: u8 = 0;
@@ -112,8 +112,13 @@ impl CmdView {
     /// who may use cheats and command blocks (level 2 and up) are "operator" there, with
     /// operator commands; everyone else is a "member" with normal commands.
     pub fn permissions(&self) -> (u8, u8, u32) {
-        if self.op_level >= 2 { (2, 1, ABILITY_OPERATOR) } else { (1, 0, 0) }
+        rank(self.op_level >= 2)
     }
+}
+
+/// The levels an operator's or a member's abilities carry, and what an operator may do besides.
+pub fn rank(op: bool) -> (u8, u8, u32) {
+    if op { (2, 1, ABILITY_OPERATOR) } else { (1, 0, 0) }
 }
 
 #[derive(Clone, Default)]
@@ -209,6 +214,92 @@ impl Conn {
             b.str(""); // platform chat id
             b.bool(false); // filtered message
         });
+    }
+
+    pub(super) fn rule_changed(&mut self, name: &str, value: rules::Rule) {
+        self.send(GAME_RULES_CHANGED, |b| rules::put(b, &[(name, value)]));
+    }
+
+    /// Somebody became an operator or is none any more (or stays what they are, as the answer to
+    /// an ask that was refused).
+    fn ranked(&mut self, id: i32, op: bool) {
+        if id == self.id {
+            return self.send_abilities();
+        }
+        let Some(p) = self.others.get_mut(&id) else { return };
+        p.op = op;
+        let values = ability_values(p.gamemode);
+        let (player, command, extra) = rank(op);
+        self.send(UPDATE_ABILITIES, |b| {
+            b.i64_le(id as i64);
+            b.u8(player);
+            b.u8(command);
+            b.uvar(1);
+            b.u16_le(1); // base layer
+            b.u32_le(ABILITY_ALL);
+            b.u32_le(values | extra);
+            b.f32_le(0.05);
+            b.f32_le(1.0);
+            b.f32_le(0.1);
+        });
+    }
+
+    /// The settings screen and the list of players in the pause menu, where an operator changes
+    /// game rules, the difficulty, game modes and who else is an operator. (For others the
+    /// screen is greyed out; whoever asks all the same hears how things are.)
+    pub(super) fn settings_screen(&mut self, packet: u32, r: &mut Reader) -> DResult<()> {
+        let ask = match packet {
+            SETTINGS_COMMAND => {
+                let line = r.str(32767)?.trim().trim_start_matches('/');
+                if self.view.op_level < 2 {
+                    return Ok(());
+                }
+                let mut words = line.split_ascii_whitespace();
+                let (Some("gamerule"), Some(name), Some(wish)) = (words.next(), words.next(), words.next()) else {
+                    if !line.is_empty() {
+                        self.game.send(ToGame::Command { id: self.id, line: line.to_string(), signed: None });
+                    }
+                    return Ok(());
+                };
+                let Some(rule) = rules::asked(name, wish) else {
+                    // The switch goes back.
+                    if let Some((name, value)) = rules::fixed(name) {
+                        self.rule_changed(name, value);
+                    }
+                    return Ok(());
+                };
+                ClientAsk::SetRules(vec![rule])
+            }
+            SET_DIFFICULTY => match r.uvar()? {
+                d @ 0..=3 => ClientAsk::Difficulty(d as u8),
+                _ => return Ok(()),
+            },
+            SET_DEFAULT_GAME_TYPE => match self.java_mode(r.zz32()?) {
+                Some(g) => ClientAsk::DefaultGameMode(g),
+                None => return Ok(()),
+            },
+            SET_PLAYER_GAME_TYPE => match self.java_mode(r.zz32()?) {
+                Some(g) => ClientAsk::GameMode(g),
+                None => return Ok(()),
+            },
+            // Of the ranks Java only knows the operator; visitors stay members.
+            _ => {
+                let who = r.i64_le()?;
+                ClientAsk::Operator { who: who as i32, op: r.zz32()? == 2 }
+            }
+        };
+        self.game.send(ToGame::Ask { id: self.id, ask });
+        Ok(())
+    }
+
+    /// A game mode of Bedrock's as Java's.
+    fn java_mode(&self, bedrock: i32) -> Option<u8> {
+        match bedrock {
+            0..=2 => Some(bedrock as u8),
+            5 => Some(self.default_gamemode),
+            6 => Some(3),
+            _ => None,
+        }
     }
 
     pub(super) fn commands_event(&mut self, level: u8, t: Option<&Tree>, lists: Option<&Arc<Lists>>) {
@@ -646,20 +737,16 @@ impl Conn {
                 b.extend_from_slice(&[0; 3]);
             }),
             CmdEvent::GameRule { rule, value } => {
-                let (name, v) = match rule.as_str() {
-                    "immediate_respawn" => ("doimmediaterespawn", *value != 0),
-                    "reduced_debug_info" => ("showcoordinates", *value == 0),
-                    "limited_crafting" => ("dolimitedcrafting", *value != 0),
-                    _ => return,
-                };
-                self.send(GAME_RULES_CHANGED, |b| {
-                    b.uvar(1);
-                    b.str(name);
-                    b.bool(false);
-                    b.uvar(1); // bool
-                    b.bool(v);
-                });
+                // (How the day runs comes with the time: `Event::Time`.)
+                if let Some((name, value)) = rules::changed(rule, *value).filter(|r| r.0 != rules::DAY) {
+                    self.rule_changed(name, value);
+                }
             }
+            CmdEvent::DefaultGameMode(g) => {
+                self.default_gamemode = *g;
+                self.send(SET_DEFAULT_GAME_TYPE, |b| b.zz32(game_type(*g)));
+            }
+            CmdEvent::Rank { id, op } => self.ranked(*id, *op),
             CmdEvent::Difficulty { difficulty, .. } => self.send(SET_DIFFICULTY, |b| b.uvar(*difficulty as u32)),
             // (Only Java clients ask, or have a warning for it.)
             CmdEvent::RuleValues(_) | CmdEvent::QueriedData { .. } | CmdEvent::LowDiskSpace => {}
