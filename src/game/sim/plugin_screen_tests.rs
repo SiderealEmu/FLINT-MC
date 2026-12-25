@@ -573,3 +573,45 @@ fn pictures_need_the_pack_and_change_in_place() {
     s.plugin_screens_clear();
     assert_eq!(bars(&mut rx), [(pictures::BAR, "remove".to_string())], "all go with the plugins");
 }
+
+/// One plugin at a time fills a player's screen.
+#[test]
+fn a_full_picture_is_one_plugins() {
+    use crate::plugin::{content, pictures};
+    let mut s = sim("plugin_full_picture");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let p = pl::FullPicture { width: 4, height: 4, scale: 1, pixels: vec![0xff_0000; 16] };
+    assert!(s.show_full_picture("maps", id, p.clone()).is_err(), "no pack");
+    let _content = content::tests::with_pictures();
+    s.players.get_mut(&id).unwrap().has_pack = true;
+    drain(&mut rx);
+    let told = |rx: &mut Rx| -> Vec<&'static str> {
+        let events = drain(rx);
+        let cmds = events.iter().filter_map(|e| if let Event::Cmd(c) = &**e { Some(&**c) } else { None });
+        cmds.filter_map(|c| match c {
+            CmdEvent::BossBar { uuid, op } if *uuid == pictures::FULL_BAR => Some(match op {
+                BossOp::Add { .. } => "add",
+                BossOp::Name(_) => "name",
+                BossOp::Remove => "remove",
+                _ => "other",
+            }),
+            CmdEvent::FullPicture(p) => Some(if p.is_some() { "shown" } else { "gone" }),
+            _ => None,
+        })
+        .collect()
+    };
+    s.show_full_picture("maps", id, p.clone()).unwrap();
+    s.show_full_picture("maps", id, p.clone()).unwrap();
+    assert!(s.show_full_picture("other", id, p.clone()).is_err());
+    s.hide_full_picture("other", id);
+    s.hide_full_picture("maps", id);
+    s.hide_full_picture("maps", id);
+    s.show_full_picture("other", id, p.clone()).unwrap();
+    s.plugin_screens_clear();
+    assert_eq!(told(&mut rx), ["add", "name", "remove", "add", "remove"]);
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    assert!(s.show_full_picture("maps", id, p.clone()).is_err(), "a pixel is two of Bedrock's at least");
+    s.show_full_picture("maps", id, pl::FullPicture { scale: 2, ..p }).unwrap();
+    s.hide_full_picture("maps", id);
+    assert_eq!(told(&mut rx), ["shown", "gone"]);
+}

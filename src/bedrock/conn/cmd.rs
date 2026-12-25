@@ -606,6 +606,7 @@ impl Conn {
                 self.title(if *reset { 1 } else { 0 }, "", [-1; 3]);
             }
             CmdEvent::Pictures(list) => self.titles.show(list, Instant::now()),
+            CmdEvent::FullPicture(p) => self.titles.show_full(p.as_deref(), Instant::now()),
             CmdEvent::Scene(told) => self.scene(told),
             CmdEvent::Fade(f) => self.fade(f),
             // A sound named by its Java id (`/playsound`, plugins), under Bedrock's name for
@@ -642,6 +643,7 @@ impl Conn {
                 let (name, v) = match rule.as_str() {
                     "immediate_respawn" => ("doimmediaterespawn", *value != 0),
                     "reduced_debug_info" => ("showcoordinates", *value == 0),
+                    "limited_crafting" => ("dolimitedcrafting", *value != 0),
                     _ => return,
                 };
                 self.send(GAME_RULES_CHANGED, |b| {

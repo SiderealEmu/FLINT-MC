@@ -6,10 +6,11 @@
 //! bursts when its lifetime runs out or when it hits something, and a rocket with
 //! explosions hurts the living entities within 5 blocks that it can see. Java clients draw
 //! the burst from the rocket's item (entity event 17) and fly an attached rocket's glider
-//! themselves; Bedrock clients get actor event 25, the blast sounds, and a push when they
-//! set one off while gliding (as Geyser does).
+//! themselves; Bedrock clients get actor event 25 and, when they set one off while gliding,
+//! how long it pushes them.
 
 use super::*;
+use crate::game::blockfx::{Drive, Fx};
 
 /// `FireworkRocketItem.ROCKET_PLACEMENT_OFFSET`: how far out of the clicked face a rocket
 /// starts.
@@ -288,12 +289,8 @@ impl Sim {
         self.shot_fx(shot, &stack);
         self.used_stat(id, slot);
         if bedrock {
-            // Geyser's push for a Bedrock glider: two blocks a tick the way they look, on
-            // top of how they move.
-            let look = mob::motion::view_vector(s.pitch, s.yaw);
-            let v = [look[0] * 2.0 + s.vel[0], look[1] * 2.0 + s.vel[1], look[2] * 2.0 + s.vel[2]];
             if let Some(p) = self.players.get(&id) {
-                p.send(Event::Velocity(v));
+                p.send(Event::Fx(Fx::Driven { by: Drive::Rocket, ticks: lasts as i32 }));
             }
         }
         let now = self.tick;

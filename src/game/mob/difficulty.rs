@@ -3,7 +3,7 @@
 
 use super::{Cx, Difficulty, Mob, slot};
 use crate::game::ItemStack;
-use crate::game::enchant;
+use crate::game::{enchant, enchant_provider};
 
 /// A `DifficultyInstance`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -128,20 +128,7 @@ pub fn enchant_afresh(m: &mut Mob, s: usize, local: &Local) {
 }
 
 fn enchant_item(m: &mut Mob, s: usize, local: &Local) {
-    // EnchantmentsByCostWithDifficulty {min_cost 5, max_cost_span 17, #on_mob_spawn_equipment}.
-    let (min, span) = (5, 17);
-    let hi = min + (local.special() * span as f32) as i32;
-    let cost = m.rng.range(min, hi);
-    let mut rng = enchant::JavaRandom::new(m.rng.double().to_bits() as i64);
-    let pool = enchant::tag("on_mob_spawn_equipment");
-    let chosen = enchant::select(&mut rng, &m.equipment[s], cost, pool);
-    let item = &mut m.equipment[s];
-    let comp = enchant::component_of(item);
-    let mut list = enchant::read(item, comp);
-    for (id, lvl) in chosen {
-        enchant::upgrade(&mut list, id, lvl);
-    }
-    enchant::write(item, comp, &list);
+    enchant_provider::enchant(&mut m.equipment[s], "mob_spawn_equipment", local.special(), &mut m.rng);
     m.equipment_dirty = true;
 }
 

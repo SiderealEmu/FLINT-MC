@@ -5,6 +5,7 @@
 use super::biome::{self, BiomeId};
 use super::df::{Coord, DfRef, Loader};
 use super::noise::{ColumnNoise, NoiseStack};
+use super::providers::Whole;
 use super::rand::{Positional, Random};
 use super::router::RandomState;
 use super::sampler::{Ctx, Sampler};
@@ -177,7 +178,7 @@ impl Builder<'_> {
         }
         let ty = v.get("type").and_then(|t| t.as_str()).ok_or("condition without type")?;
         let ty = ty.strip_prefix("minecraft:").unwrap_or(ty);
-        let int = |k: &str| v.get(k).and_then(|x| x.as_i64()).map(|x| x as i32).ok_or_else(|| format!("{ty}: missing {k}"));
+        let int = |k: &str| v.get(k).and_then(|x| x.whole()).map(|x| x as i32).ok_or_else(|| format!("{ty}: missing {k}"));
         let boolean = |k: &str| v.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
         Ok(match ty {
             "biome" => Cond::Biome(biome_set(v.get("biome_is").ok_or("biome: missing biome_is")?)?),

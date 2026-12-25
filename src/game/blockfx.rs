@@ -51,12 +51,27 @@ pub enum Fx {
     /// The name of the song a Bedrock player just put on, for the popup.
     #[serde(skip)]
     NowPlaying { song: u16 },
+    /// Something moves a Bedrock player for so many ticks: its client works the way out itself.
+    /// (Java's clients see for themselves what does.)
+    #[serde(skip)]
+    Driven { by: Drive, ticks: i32 },
+}
+
+/// What a Bedrock client moves its player by when it is told to, by the packet's numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drive {
+    /// A rocket behind one who glides.
+    Rocket = 0,
+    /// Dolphins beside one who swims.
+    Dolphin = 1,
+    /// A geyser below.
+    Geyser = 2,
 }
 
 impl Fx {
     /// Events one connection gets whatever its distance (they are sent to one player).
     pub fn for_one(&self) -> bool {
-        matches!(self, Fx::OpenSign { .. } | Fx::BlockActor { .. } | Fx::OpenBook { .. } | Fx::OpenLectern { .. } | Fx::LecternPage { .. } | Fx::UseRanOut { .. } | Fx::NowPlaying { .. })
+        matches!(self, Fx::OpenSign { .. } | Fx::BlockActor { .. } | Fx::OpenBook { .. } | Fx::OpenLectern { .. } | Fx::LecternPage { .. } | Fx::UseRanOut { .. } | Fx::NowPlaying { .. } | Fx::Driven { .. })
     }
 }
 

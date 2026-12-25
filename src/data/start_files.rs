@@ -83,6 +83,7 @@ struct Start {
     /// The paths vanilla has no file for.
     added: Vec<&'static str>,
     patches: BTreeMap<String, Vec<Value>>,
+    in_tags: Vec<(&'static str, String)>,
 }
 
 static START: OnceLock<Start> = OnceLock::new();
@@ -108,16 +109,21 @@ pub fn early_tags() -> Vec<String> {
 }
 
 /// Put the packs' files in place, once, before anything reads the game's data. `patches`:
-/// see `patches`.
-pub fn install(files: Files, patches: BTreeMap<String, Vec<Value>>) {
+/// see `patches`; `in_tags`: see there.
+pub fn install(files: Files, patches: BTreeMap<String, Vec<Value>>, in_tags: Vec<(&'static str, String)>) {
     if files.is_empty() && patches.is_empty() {
         return;
     }
     let vanilla = crate::vanilla::datapack();
     let added = files.keys().filter(|k| !vanilla.contains(k)).map(|k| &*Box::leak(k.clone().into_boxed_str())).collect();
-    if START.set(Start { files, added, patches }).is_err() {
+    if START.set(Start { files, added, patches, in_tags }).is_err() {
         log::error!("the data packs' world files were already in place");
     }
+}
+
+/// Entries (registry and id) that tags of the packs need and nobody has.
+pub fn in_tags() -> &'static [(&'static str, String)] {
+    START.get().map_or(&[], |s| &s.in_tags)
 }
 
 /// Whether a data pack changes anything that is only read at the start.

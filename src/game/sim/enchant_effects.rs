@@ -196,6 +196,7 @@ impl Sim {
                 self.freeze_disk(id, pos, r);
             }
         }
+        self.fx_cube(id);
         if soul <= 0 {
             return;
         }

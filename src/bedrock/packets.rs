@@ -110,6 +110,7 @@ pub const SPAWN_PARTICLE_EFFECT: u32 = 118;
 pub const NETWORK_CHUNK_PUBLISHER_UPDATE: u32 = 121;
 pub const BIOME_DEFINITION_LIST: u32 = 122;
 pub const COMPLETED_USING_ITEM: u32 = 142;
+pub const UNLOCKED_RECIPES: u32 = 199;
 pub const NETWORK_SETTINGS: u32 = 143;
 pub const PLAYER_AUTH_INPUT: u32 = 144;
 pub const CREATIVE_CONTENT: u32 = 145;
@@ -118,6 +119,7 @@ pub const PACKET_VIOLATION_WARNING: u32 = 156;
 pub const ITEM_STACK_RESPONSE: u32 = 148;
 /// Dynamic containers (bundles) the client may forget.
 pub const CONTAINER_REGISTRY_CLEANUP: u32 = 317;
+pub const MOVEMENT_EFFECT: u32 = 318;
 pub const PLAYER_ENCHANT_OPTIONS: u32 = 146;
 pub const DEATH_INFO: u32 = 189;
 pub const TOAST_REQUEST: u32 = 186;

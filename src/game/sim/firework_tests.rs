@@ -235,7 +235,8 @@ fn elytra_glide_only_in_the_air_and_wear_down_each_second() {
 #[test]
 fn a_rocket_used_while_gliding_rides_along_and_hurts_with_stars() {
     let mut s = sim("fw_boost");
-    let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().snap.edition = crate::game::Edition::Bedrock;
     give(&mut s, id, inventory::CHEST, stack("elytra", 1));
     give(&mut s, id, 0, rocket(1, 0));
     // Not gliding: nothing happens in the air.
@@ -246,6 +247,11 @@ fn a_rocket_used_while_gliding_rides_along_and_hurts_with_stars() {
     s.use_item(id, 0);
     let r = rockets(&s);
     assert_eq!(r.len(), 1, "a boost");
+    // A Bedrock client is told how long it is pushed, and pushes itself.
+    let lasts = pj::proj(&s.mobs.list[&r[0]]).unwrap().lifetime;
+    let evs = drain(&mut rx);
+    assert!(evs.iter().any(|e| matches!(**e, Event::Fx(crate::game::blockfx::Fx::Driven { ticks, .. }) if ticks == lasts)));
+    assert!(!evs.iter().any(|e| matches!(**e, Event::Velocity(_))));
     assert_eq!(s.players[&id].inv.slots[0].count, 15);
     let m = &s.mobs.list[&r[0]];
     assert!(

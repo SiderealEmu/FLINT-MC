@@ -633,26 +633,51 @@ impl Sim {
                 continue;
             }
             for (i, w) in fx.location.iter().enumerate() {
-                let Some(pos) = self.ent_pos(id) else { return };
-                let on = self.fx_state(id).is_some_and(|s| s.is_active(slot, fx.id, i));
-                let mut ctx = self.entity_ctx(id);
-                (ctx.level, ctx.active) = (level, Some(on));
-                if holds(Some(self), &w.cond, &ctx) {
-                    if !on {
-                        let was = self.fx_modifiers(id);
-                        self.fx_state_mut(id).active.push(ef::Active { slot: slot as u8, id: fx.id, index: i as u16, level });
-                        if w.fx.has_attribute() {
-                            self.fx_attributes(id, was);
-                        }
-                    }
-                    self.act(&w.fx, level, &mut InUse::worn(id, slot), id, pos);
-                } else if on {
-                    let was = self.fx_modifiers(id);
-                    self.fx_state_mut(id).active.retain(|a| (a.slot as usize, a.id, a.index as usize) != (slot, fx.id, i));
-                    if w.fx.has_attribute() {
-                        self.fx_attributes(id, was);
-                    }
+                self.fx_place(id, slot, (fx.id, i), w, level);
+            }
+        }
+    }
+
+    /// One effect of the place someone is in: `of` whose it is, and which (`ef::Active`).
+    fn fx_place(&mut self, id: i32, slot: usize, of: (u16, usize), w: &'static ef::When<Act>, level: i32) {
+        let Some(pos) = self.ent_pos(id) else { return };
+        let on = self.fx_state(id).is_some_and(|s| s.is_active(slot, of.0, of.1));
+        let mut ctx = self.entity_ctx(id);
+        (ctx.level, ctx.active) = (level, Some(on));
+        if holds(Some(self), &w.cond, &ctx) {
+            if !on {
+                let was = self.fx_modifiers(id);
+                self.fx_state_mut(id).active.push(ef::Active { slot: slot as u8, id: of.0, index: of.1 as u16, level });
+                if w.fx.has_attribute() {
+                    self.fx_attributes(id, was);
                 }
+            }
+            self.act(&w.fx, level, &mut InUse::worn(id, slot), id, pos);
+        } else if on {
+            let was = self.fx_modifiers(id);
+            self.fx_state_mut(id).active.retain(|a| (a.slot as usize, a.id, a.index as usize) != (slot, of.0, of.1));
+            if w.fx.has_attribute() {
+                self.fx_attributes(id, was);
+            }
+        }
+    }
+
+    /// A sulfur cube has come to another place, or has something else inside: what a data pack
+    /// makes of that (`SulfurCube.onChangedBlock`).
+    pub(super) fn fx_cube(&mut self, id: i32) {
+        use crate::game::mob::kinds::sulfur_cube;
+        const BODY: usize = 6;
+        let Some(m) = self.mobs.list.get(&id) else { return };
+        let effects = sulfur_cube::effects(m);
+        let ended = |a: &ef::Active| a.id == ef::OF_A_CUBE && !effects.contains(&(a.index as usize));
+        if m.fx.as_ref().is_some_and(|w| w.active.iter().any(ended)) {
+            let was = self.fx_modifiers(id);
+            self.fx_state_mut(id).active.retain(|a| !ended(a));
+            self.fx_attributes(id, was);
+        }
+        for &i in effects {
+            if let Some(w) = sulfur_cube::effect(i) {
+                self.fx_place(id, BODY, (ef::OF_A_CUBE, i), w, 1);
             }
         }
     }

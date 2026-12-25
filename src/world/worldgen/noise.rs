@@ -7,6 +7,7 @@
 //! both are ported exactly.
 
 use super::interval::Interval;
+use super::providers::Whole;
 use super::rand::{Positional, Random};
 use super::volume::Volume;
 
@@ -564,8 +565,8 @@ fn java_sum(values: impl Iterator<Item = f64>) -> f64 {
 impl NormalNoise {
     pub fn from_json(v: &serde_json::Value) -> Option<Self> {
         let base_amplitude = v.get("base_amplitude").and_then(|x| x.as_f64()).unwrap_or(1.0);
-        let base_octave = v.get("base_octave")?.as_i64()? as i32;
-        let octave_count = v.get("octave_count").and_then(|x| x.as_i64()).unwrap_or(1) as i32;
+        let base_octave = v.get("base_octave")?.whole()? as i32;
+        let octave_count = v.get("octave_count").and_then(|x| x.whole()).unwrap_or(1) as i32;
         let normalize = match v.get("normalize") {
             None => Normalization::Enabled,
             Some(serde_json::Value::Bool(b)) => {
@@ -577,11 +578,15 @@ impl NormalNoise {
             }
             Some(_) => Normalization::Legacy,
         };
-        let modifiers = v
+        let modifiers: Vec<f64> = v
             .get("amplitude_modifiers")
             .and_then(|a| a.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_f64()).collect())
             .unwrap_or_default();
+        // (`Parameters.CODEC`; the words for it come from `land_format`.)
+        if !(-32..=32).contains(&base_octave) || !(1..=32).contains(&octave_count) || !modifiers.is_empty() && modifiers.len() != octave_count as usize {
+            return None;
+        }
         Some(Self::new(base_amplitude, base_octave, octave_count, normalize, modifiers))
     }
 

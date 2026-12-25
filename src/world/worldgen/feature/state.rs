@@ -1,7 +1,7 @@
 //! Block state providers (`BlockStateProvider`).
 
 use super::super::noise::{NoiseStack, NormalNoise};
-use super::super::providers::IntP;
+use super::super::providers::{IntP, Whole};
 use super::super::rand::Random;
 use super::level::*;
 use super::predicate::*;
@@ -55,7 +55,7 @@ pub fn provider(v: &Value) -> R<Arc<StateP>> {
     if v.get("type").is_none() {
         return Ok(Arc::new(StateP::Simple(parse_state(v)?)));
     }
-    let seed = || v.get("seed").and_then(|x| x.as_i64()).unwrap_or(0);
+    let seed = || v.get("seed").and_then(|x| x.whole()).unwrap_or(0);
     Ok(Arc::new(match ty(v) {
         "simple" => StateP::Simple(parse_state(field(v, "state")?)?),
         "weighted" => {

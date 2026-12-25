@@ -34,13 +34,25 @@ pub enum HeightP {
     Weighted(Vec<(HeightP, i32)>, i32),
 }
 
+/// Whole numbers as vanilla reads them out of its files.
+pub trait Whole {
+    /// A number without what stands behind its point (`JsonOps`: `Number.intValue`).
+    fn whole(&self) -> Option<i64>;
+}
+
+impl Whole for Value {
+    fn whole(&self) -> Option<i64> {
+        self.as_i64().or_else(|| self.as_f64().map(|v| v as i64))
+    }
+}
+
 fn ty(v: &Value) -> &str {
     let t = v.get("type").and_then(|t| t.as_str()).unwrap_or("");
     t.strip_prefix("minecraft:").unwrap_or(t)
 }
 
 fn int(v: &Value, k: &str) -> Result<i32, String> {
-    v.get(k).and_then(|x| x.as_i64()).map(|x| x as i32).ok_or_else(|| format!("missing {k}"))
+    v.get(k).and_then(|x| x.whole()).map(|x| x as i32).ok_or_else(|| format!("missing {k}"))
 }
 
 fn float(v: &Value, k: &str) -> Result<f32, String> {
@@ -84,7 +96,7 @@ fn pick<'a, T>(list: &'a [(T, i32)], total: i32, r: &mut Random) -> &'a T {
 
 impl IntP {
     pub fn parse(v: &Value) -> Result<IntP, String> {
-        if let Some(n) = v.as_i64() {
+        if let Some(n) = v.whole() {
             return Ok(IntP::Const(n as i32));
         }
         Ok(match ty(v) {
@@ -204,11 +216,11 @@ impl HeightP {
         Ok(match ty(v) {
             "constant" => HeightP::Const(coord(v.get("value"))?),
             "uniform" => HeightP::Uniform(coord(v.get("min_inclusive"))?, coord(v.get("max_inclusive"))?),
-            "biased_to_bottom" => HeightP::Biased(coord(v.get("min_inclusive"))?, coord(v.get("max_inclusive"))?, v.get("inner").and_then(|x| x.as_i64()).unwrap_or(1) as i32),
+            "biased_to_bottom" => HeightP::Biased(coord(v.get("min_inclusive"))?, coord(v.get("max_inclusive"))?, v.get("inner").and_then(|x| x.whole()).unwrap_or(1) as i32),
             "very_biased_to_bottom" => {
-                HeightP::VeryBiased(coord(v.get("min_inclusive"))?, coord(v.get("max_inclusive"))?, v.get("inner").and_then(|x| x.as_i64()).unwrap_or(1) as i32)
+                HeightP::VeryBiased(coord(v.get("min_inclusive"))?, coord(v.get("max_inclusive"))?, v.get("inner").and_then(|x| x.whole()).unwrap_or(1) as i32)
             }
-            "trapezoid" => HeightP::Trapezoid(coord(v.get("min_inclusive"))?, coord(v.get("max_inclusive"))?, v.get("plateau").and_then(|x| x.as_i64()).unwrap_or(0) as i32),
+            "trapezoid" => HeightP::Trapezoid(coord(v.get("min_inclusive"))?, coord(v.get("max_inclusive"))?, v.get("plateau").and_then(|x| x.whole()).unwrap_or(0) as i32),
             "weighted_list" => {
                 let mut list = Vec::new();
                 for e in v.get("distribution").and_then(|d| d.as_array()).ok_or("missing distribution")? {
