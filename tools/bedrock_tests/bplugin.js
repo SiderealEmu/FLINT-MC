@@ -3621,7 +3621,9 @@ async function hunt(c, run, eye, me) {
   const spots = [[0, 4], [4, 1], [3, -4], [-3, -4], [-4, 1]].map(([x, z]) => ({ x: fx + x, y: fy, z: fz + z }))
   const gold = blockHash('minecraft:gold_block'), air = blockHash('minecraft:air')
   // What each place was last said to hold.
-  const shown = () => spots.map(s => (c.got.update_block || []).filter(p => (p.layer || 0) === 0 && p.position.x === s.x && p.position.y === s.y && p.position.z === s.z).map(p => p.block_runtime_id >>> 0).pop())
+  const at = (s, up) => (c.got.update_block || []).filter(p => (p.layer || 0) === 0 && p.position.x === s.x && p.position.y === s.y + up && p.position.z === s.z).map(p => p.block_runtime_id >>> 0).pop()
+  const shown = () => spots.map(s => at(s, 0)), over = () => spots.map(s => at(s, 1))
+  const lamp = blockHash('minecraft:light_block_10')
   // The words over the middle: a text display, which Bedrock is sent as a shape with text.
   const words = () => (c.got.shapes || []).flatMap(t => t.match(/\d blocks? of gold to find/g) || [])
   const clear = () => { for (const n of ['update_block', 'add_entity', 'shapes', 'remove_entity']) c.got[n] = [] }
@@ -3636,26 +3638,28 @@ async function hunt(c, run, eye, me) {
   for (let i = 0; i < 4; i++) { input(c, eye); await sleep(50) }
   clear()
   let r = await run('/hunt', 700)
-  const first = shown(), read = words()
+  const first = shown(), read = words(), lit = over()
   const real = await run(`/execute if block ${spots[0].x} ${fy} ${spots[0].z} minecraft:air`)
   check('/hunt shows a Bedrock player blocks that are not there', first.every(s => s === gold) && real.some(t => t.includes('Test passed')), short([r, first, gold, real]))
+  check('each with a light over it', lit.every(s => s === lamp), short([lit, lamp]))
   check('and words that float for them', read.includes('5 blocks of gold to find'), short([read, c.got.add_entity]))
 
   // Away, to where the game forgets it all, and back.
   await run('/tp BedPlug 2300 100 2300', 1500); clear()
   await run(home, 2000)
   // (The words went with their chunk. The next find puts them up again.)
-  const back = shown(), again = words()
-  check('the gold is still there on Bedrock for who comes back', back.every(s => s === gold) && !again.length, short([back, again]))
+  const back = shown(), again = words(), still = over()
+  check('the gold is still there on Bedrock for who comes back', back.every(s => s === gold) && still.every(s => s === lamp) && !again.length, short([back, still, again]))
   for (let i = 0; i < 6; i++) { input(c, eye); await sleep(50) }
 
   await run(`/setblock ${spots[1].x} ${fy} ${spots[1].z} minecraft:oak_planks`)
   clear()
   await hit(spots[0])
-  const one = shown()[0], left = words()
+  const one = shown()[0], left = words(), dark = over()
   await hit(spots[1])
   const two = shown()[1]
   const whole = [await run(`/execute if block ${spots[0].x} ${fy - 1} ${spots[0].z} minecraft:grass_block`), await run(`/execute if block ${spots[1].x} ${fy} ${spots[1].z} minecraft:oak_planks`)]
+  check('its light goes out, and the others stay', dark[0] === air && dark.slice(1).every(s => s === undefined), short(dark))
   check('a hit finds one, and the real blocks stay', one === air && two === blockHash('minecraft:oak_planks') && left.includes('4 blocks of gold to find') && whole.every(w => w.some(t => t.includes('Test passed'))),
     short([one, two, left, whole]))
   // The other button (a tap) finds one too.

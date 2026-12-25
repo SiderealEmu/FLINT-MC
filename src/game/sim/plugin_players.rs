@@ -394,6 +394,7 @@ impl Sim {
             self.plug_hold_still(id, false);
             self.plug_show_real(id);
             self.end_opened_screen(id);
+            self.plug_lights_out(id);
             let Some(p) = self.players.get(&id) else { continue };
             let (time, weather) = (p.own_time.is_some(), p.own_weather.is_some());
             if time {

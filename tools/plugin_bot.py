@@ -5637,11 +5637,15 @@ def hunt(op, user, out):
     op.run('tp PlugUser %d.5 %d %d.5' % (x, fy, z + 1), 1.0); user.pump(1.0)
     op.run('clear'); op.run('give PlugOp minecraft:stone 4')
     clear()
-    op.run(f'setblock {x} {fy} {z + 8} minecraft:gold_block'); looks = updates(op, (x, fy, z + 8))[-1]; op.run(f'setblock {x} {fy} {z + 8} minecraft:air'); user.pump(0.3)
+    op.run(f'setblock {x} {fy} {z + 8} minecraft:gold_block'); looks = updates(op, (x, fy, z + 8))[-1]
+    op.run(f'setblock {x} {fy} {z + 8} minecraft:light[level=10]'); lamp = updates(op, (x, fy, z + 8))[-1]; op.run(f'setblock {x} {fy} {z + 8} minecraft:air'); user.pump(0.3)
+    air = updates(op, (x, fy, z + 8))[-1]
+    def lights(bot): return [updates(bot, (gx, gy + 1, gz)) for gx, gy, gz in gold]
     clear()
     r = list(op.run('hunt', 0.8)); user.pump(0.3)
     mine, theirs, (came, read), others = said(op), said(user), words(op), words(user)
     expect(mine == {p: [looks] for p in gold} and not theirs and passed(op, f'if block {x} {fy} {z + 4} minecraft:air'), f'/hunt shows a player blocks that nobody else sees ({r}, {mine}, {theirs})')
+    expect(lights(op) == [[lamp]] * 5 and lights(user) == [[]] * 5, f'with a light over each ({lights(op)}, {lights(user)}, {lamp})')
     expect(len(came) == 1 and set(read) == {'5 blocks of gold to find'} and others == ([], []), f'and words that only they can read ({came}, {read}, {others})')
 
     # Whatever becomes of the real block: this player sees gold, the other one what is there.
@@ -5665,6 +5669,7 @@ def hunt(op, user, out):
     hit, (_, read) = said(op), words(op)
     expect(hit.get(gold[0], [looks])[-1] != looks and read[-1:] == ['4 blocks of gold to find'] and passed(op, f'if block {x} {fy - 1} {z + 4} minecraft:grass_block'),
            f'a hit finds one, and the ground under it is whole ({hit}, {read})')
+    expect(lights(op) == [[air]] + [[]] * 4, f'its light goes out, and the others stay ({lights(op)}, {air})')
     clear()
     op.dig(*gold[1]); op.pump(0.5)
     expect(said(op).get(gold[1]) and said(op)[gold[1]][-1] == planks[0] and passed(op, f'if block {x + 4} {fy} {z + 1} minecraft:oak_planks'),

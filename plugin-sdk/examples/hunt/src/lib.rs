@@ -2,7 +2,8 @@
 //! sees.
 //!
 //! `/hunt` puts five blocks of gold round the player, which are only there on this player's
-//! screen (`Player::show_block`), and words that float over the middle and that only they read
+//! screen (`Player::show_block`), each with a light over it that is only there for them as well
+//! (`Player::show_lights`), so that it is found at night, too. And words that float over the middle and that only they read
 //! (`Entity::show_only_to`). A click on a block of gold finds it (`on_shown_block_click`), and the
 //! words count along. Whoever has found all gets a gold ingot. `/hunt stop` ends it.
 //!
@@ -14,6 +15,7 @@ use flint_plugin::prelude::*;
 use std::collections::HashMap;
 
 const GOLD: &str = "minecraft:gold_block";
+const LIGHT: u8 = 10;
 
 /// Where the gold goes, from where the player stands.
 const SPOTS: [(i32, i32); 5] = [(0, 4), (4, 1), (3, -4), (-3, -4), (-4, 1)];
@@ -27,8 +29,9 @@ struct Hunt {
 }
 
 impl Hunt {
-    /// Have the words say how much is left.
+    /// Light up what is left, and have the words say how much that is.
     fn tell(&mut self, p: &Player) -> Result<(), String> {
+        p.show_lights(self.left.iter().map(|gold| (gold.offset(0, 1, 0), LIGHT)))?;
         let text = format!("{{billboard:\"center\",text:\"{}\"}}", count(self.left.len()));
         if let Some(words) = server::entity_by_uuid(&self.words) {
             return server::merge_entity_data(words.id, &text);
@@ -79,6 +82,7 @@ impl Hunts {
         let Some(hunt) = self.running.remove(&p.uuid) else { return false };
         hunt.end();
         let _ = p.show_blocks(hunt.left, None);
+        let _ = p.show_lights([]);
         true
     }
 }

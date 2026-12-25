@@ -569,6 +569,9 @@ pub enum Event {
     /// dimension they are in.
     #[serde(skip)]
     Mirages(Arc<[([i32; 3], Option<u16>, bool)]>),
+    /// The lights this player is shown from now on, in the dimension they are in (`show-lights`).
+    #[serde(skip)]
+    Lights(Arc<mirage::Lights>),
     /// A moving structure as blocks, for those too far away to see its entities.
     #[serde(skip)]
     Shade(shade::Shade),

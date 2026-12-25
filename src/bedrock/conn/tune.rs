@@ -315,7 +315,13 @@ impl Conn {
         let room = self.backlog() < share * self.tune.tuner.chunk_bytes(self.tune.room);
         let every = self.tune.tuner.profile().entity_every.max(rest);
         let late = self.mirages.late.take(now, every, room);
-        let mut list: Vec<_> = late.into_iter().filter_map(|(at, layer)| Some((at, self.mirages.at(at)?, layer))).collect();
+        self.tell_late(late);
+    }
+
+    /// Tell of these places as they are to look now.
+    pub(super) fn tell_late(&mut self, late: std::collections::BTreeMap<[i32; 3], bool>) {
+        let mut list: Vec<_> = late.into_iter().filter_map(|(at, layer)| Some((at, self.mirages.now_at(at, &self.world)?, layer))).collect();
+        self.mirages.tells(list.iter().map(|b| b.0));
         self.show_mirages(&mut list);
     }
 

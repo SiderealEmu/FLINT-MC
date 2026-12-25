@@ -2699,7 +2699,9 @@ impl Play {
             }
         }
         for (p, ..) in &ready {
-            self.show_mirages(&self.mirages.of_chunk(*p, &self.world));
+            let list = self.mirages.of_chunk(*p, &self.world);
+            self.mirages.tells(list.iter().map(|b| b.0));
+            self.show_mirages(&list);
             self.apart_in(*p);
         }
         self.send_light();
@@ -2714,7 +2716,8 @@ impl Play {
 
     /// Show the client blocks that are not there, in the chunks it has as they really are.
     fn show_mirages(&mut self, list: &[([i32; 3], u16)]) {
-        for s in crate::game::mirage::by_section(list) {
+        let lit: Vec<_> = list.iter().map(|&(at, state)| (at, self.mirages.lit(at, state))).collect();
+        for s in crate::game::mirage::by_section(&lit) {
             if !self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
                 continue;
             }
@@ -3501,6 +3504,17 @@ impl Play {
                         // chunk again when it is there.
                         self.chunks_again(&[chunk]);
                     }
+                }
+            }
+            // (Told of in `mirages_turn`. When the last ones go out it is now: a live update may be next.)
+            Event::Lights(lights) => {
+                let again = self.mirages.set_lights(lights, &self.world);
+                if !again.is_empty() {
+                    self.chunks_again(&again);
+                }
+                if lights.is_empty() {
+                    let late = self.mirages.late.all();
+                    self.tell_late(late);
                 }
             }
             Event::BlockLight(list) => self.plugin_block_light(list),

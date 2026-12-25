@@ -811,6 +811,13 @@ interface types {
         block: option<string>,
     }
 
+    /// A light one player is shown (`show-lights`).
+    record shown-light {
+        pos: block-pos,
+        /// How bright it is there, 1 to 15 (a torch gives 14).
+        level: u8,
+    }
+
     /// What is behind something that happens (`get-origin`).
     record origin {
         /// The block it comes from: the water that flows on, the fire that spreads, the plant whose
@@ -4304,7 +4311,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{setting-value, player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{setting-value, player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4844,6 +4851,17 @@ interface server {
     show-blocks: func(player: s32, blocks: list<shown-block>) -> result<_, string>;
     /// Show a player the real blocks again, everywhere.
     show-real-blocks: func(player: s32);
+    /// The lights this plugin shows one player from now on, in place of those it showed them
+    /// before: around the torch in somebody's hand, a burning mob, a lantern on a ship. Their game
+    /// lights up what is around as if a lamp were there, and nobody else sees it. Nothing in the world
+    /// changes: mobs spawn, crops grow and `light` tells as without it.
+    ///
+    /// A light is only there while its place is air or still water to that player, also where that is
+    /// shown to them (`show-blocks`); any block that comes there is seen as ever, and can be put
+    /// there. So a light in a wall gives none: give the place of the air beside it. The
+    /// player's game works light out from block to block, so to move one, give it another place.
+    /// At most 256 of one plugin. They last until the player leaves or the plugin stops.
+    show-lights: func(player: s32, lights: list<shown-light>) -> result<_, string>;
     /// Let only some players see a mob, an item or another entity, by their UUIDs: words that
     /// float for one player, a helper of their own, a find that is only theirs. For everybody
     /// else it is not there on the screen; they may hear it, and mobs and blocks notice it as

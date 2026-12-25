@@ -3414,6 +3414,11 @@ impl server::Host for State {
         Ok(())
     }
 
+    fn show_lights(&mut self, player: i32, lights: Vec<ShownLight>) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.lightly().show_lights(&plugin, player, lights)
+    }
+
     fn show_real_blocks(&mut self, player: i32) {
         self.host().show_real_blocks(player)
     }
