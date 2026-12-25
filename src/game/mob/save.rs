@@ -374,7 +374,7 @@ pub fn keep_unread(old: &Mob, c: &mut Compound) {
         id::ENDER_DRAGON => ("DragonPhase", number(c, "DragonPhase")),
         id::CREAKING => ("home_pos", c.ints::<3>("home_pos").is_some()),
         id::ARMOR_STAND => ("Pose", c.compound("Pose").is_some()),
-        id::TEXT_DISPLAY => ("text", c.get("text").is_some_and(|t| crate::game::component_format::text(t).val.is_some())),
+        id::TEXT_DISPLAY => ("text", c.get("text").is_some_and(|t| saved.get("text") == Some(t) || crate::game::component_format::text(t).val.is_some())),
         id::MANNEQUIN => ("profile", c.get("profile").and_then(super::decor::mannequin::read_profile).is_some()),
         id::VILLAGER | id::PILLAGER | id::PIGLIN | id::ALLAY => ("Inventory", c.list("Inventory").is_some()),
         _ => return,

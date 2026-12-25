@@ -635,3 +635,39 @@ fn a_boat_keeps_players_from_looking_behind() {
     assert_eq!(t.players[&a].snap.pos.yaw, -105.0);
     assert_eq!(t.players[&a].melee.server_vel[0], 0.0);
 }
+
+#[test]
+fn who_sits_on_a_mount_is_told_once_to_those_who_see_it() {
+    use crate::game::mob::track::{MobSpawn, last_riders, say_once};
+    use crate::replay::stage::Stage;
+    let mut t = sim("riding-once");
+    t.console_command("summon item_display 4.5 -60 0.5 {Passengers:[{id:block_display},{id:block_display},{id:block_display}]}", false);
+    let (_, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.track_mobs();
+    let mut list: Vec<MobSpawn> = std::iter::from_fn(|| ra.try_recv().ok()).find_map(|e| if let Event::MobsShown(l) = &*e { Some(l.clone()) } else { None }).unwrap();
+    let root = list.iter().find(|m| m.passengers.len() == 3).unwrap().clone();
+    let last = *root.passengers.iter().max().unwrap();
+    // All who sit there have the same list, and the last of them tells it.
+    let riders: Vec<&MobSpawn> = list.iter().filter(|m| m.vehicle == Some(root.id)).collect();
+    assert_eq!((riders.len(), riders[0].vehicle_seats.len()), (3, 3));
+    assert!(riders.iter().all(|r| r.vehicle_passengers[..] == root.passengers[..] && Arc::ptr_eq(&r.vehicle_passengers, &riders[0].vehicle_passengers)));
+    let who = last_riders(&list);
+    assert_eq!((who.len(), who[&root.id]), (1, last));
+    let told = |l: &[MobSpawn]| -> Vec<i32> {
+        let who = last_riders(l);
+        let lists = |m: &MobSpawn| crate::java::mobs::pairing(m, who.get(&root.id) == Some(&m.id)).iter().filter(|p| p.0 == crate::java::mobs::id::SET_PASSENGERS).count();
+        l.iter().map(|m| lists(m) as i32).collect()
+    };
+    assert_eq!(told(&list), [1, 0, 0, 1]);
+    // In a recording it is written once. If the one who has it goes, somebody else tells it.
+    say_once(&mut list);
+    assert_eq!(told(&list), [1, 0, 0, 1]);
+    assert_eq!(list.iter().filter(|m| !m.vehicle_passengers.is_empty()).count(), 1);
+    let mut stage = Stage::default();
+    stage.take(&Event::MobsShown(list));
+    stage.take(&Event::MobsHidden(vec![last]));
+    let shown = stage.show();
+    let Some(Event::MobsShown(l)) = shown.iter().find(|e| matches!(e, Event::MobsShown(_))) else { panic!("nobody is shown") };
+    assert_eq!(told(l), [1, 0, 1]);
+    assert_eq!(l[2].vehicle_passengers[..], root.passengers[..]);
+}

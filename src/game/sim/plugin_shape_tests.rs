@@ -158,7 +158,7 @@ fn a_shape_is_bones_on_java_and_a_type_on_bedrock() {
     let first = of(&java, id + 1).unwrap();
     assert_eq!((first.vehicle, first.passengers.is_empty()), (Some(id), true));
     // They ride it from the moment the last one is there.
-    assert_eq!(of(&java, id + BONES).unwrap().vehicle_passengers, bones);
+    assert_eq!(of(&java, id + BONES).unwrap().vehicle_passengers[..], bones[..]);
     let Value::Item(item) = first.data.get(meta::ITEM_DISPLAY_ITEM_STACK) else { panic!("no item") };
     assert_eq!(item.component("item_model").and_then(Tag::as_str), Some("zoo:mob/beetle/0"));
     let mob = of(&java, id).unwrap();

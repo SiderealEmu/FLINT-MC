@@ -965,7 +965,8 @@ fn one_of(c: &Compound, key: &str, kinds: &[(&str, fn(&Compound) -> Read<Compoun
             Some((_, read)) => read(c),
             None => Read::fail(format!("Unknown element id: {s}")),
         }),
-        None => kinds.iter().map(|(_, read)| read(c)).find(|r| r.err.is_none()).unwrap_or_else(|| Read::fail("No matching codec found")),
+        // (What is wrong with those that do not fit is not told.)
+        None => super::codec::quietly(|| kinds.iter().map(|(_, read)| read(c)).find(|r| r.err.is_none())).unwrap_or_else(|| Read::fail("No matching codec found")),
     }
 }
 
@@ -1038,12 +1039,18 @@ fn object(c: &Compound) -> Read<Compound> {
 /// `ComponentSerialization.CODEC`: a string, a list of texts (the first with the others after
 /// it), or an object. A string with nothing else to it is stored as one.
 pub fn text(t: &Tag) -> Read {
-    let first = either(read(&Str, t), || read(&NonEmpty(&TEXTS), t));
-    let all = either(first, || {
-        let Tag::Compound(c) = t else { return super::codec::not("a map", t) };
-        read_fields(&[F::Own(contents), Or("extra", NonEmpty(&TEXTS), D::Nothing), All(STYLE)], c).map(Tag::Compound)
-    });
-    all.map(collapse)
+    let all = || {
+        let first = either(read(&Str, t), || read(&NonEmpty(&TEXTS), t));
+        let all = either(first, || {
+            let Tag::Compound(c) = t else { return super::codec::not("a map", t) };
+            read_fields(&[F::Own(contents), Or("extra", NonEmpty(&TEXTS), D::Nothing), All(STYLE)], c).map(Tag::Compound)
+        });
+        all.map(collapse)
+    };
+    // Nearly all are right, but the words for "neither a string nor a list" take longer to make
+    // than all else: they are made for a text with a mistake in it only.
+    let quiet = super::codec::quietly(all);
+    if quiet.err.is_none() || super::codec::is_quiet() { quiet } else { all() }
 }
 
 /// A component patch in a file; what cannot be read of it is left out. (Files are checked

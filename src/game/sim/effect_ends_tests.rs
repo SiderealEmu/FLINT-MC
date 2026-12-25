@@ -138,6 +138,23 @@ fn a_dead_players_effects_end_with_the_body_or_the_respawn() {
     }
 }
 
+/// A Bedrock client keeps the effects it was told of when its player dies: it hears of their end.
+#[test]
+fn a_bedrock_client_hears_that_the_dead_have_no_effects() {
+    let mut s = sim("a_bedrock_client_hears_that_the_dead_have_no_effects");
+    for edition in [Edition::Java, Edition::Bedrock] {
+        let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        survival(&mut s, id);
+        let p = s.players.get_mut(&id).unwrap();
+        p.snap.edition = edition;
+        p.effects.push(Effect::new(effect::NIGHT_VISION, 1000, 0));
+        s.hurt(id, 1000.0, DamageKind::Kill, None, 0.0);
+        s.respawn(id);
+        let ended = drain(&mut rx).iter().filter(|e| matches!(&***e, Event::EffectRemoved { effect: effect::NIGHT_VISION })).count();
+        assert_eq!(ended, (edition == Edition::Bedrock) as usize, "{edition:?}");
+    }
+}
+
 /// `/effect give` reaches a player whose body is gone, and its client is told.
 #[test]
 fn who_looks_at_the_death_screen_still_gets_effects() {

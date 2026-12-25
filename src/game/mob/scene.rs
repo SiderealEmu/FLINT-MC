@@ -769,6 +769,18 @@ impl Scene {
         self.ents[i as usize] = e;
     }
 
+    /// An entity goes at another speed now, and nothing else about it changed.
+    pub fn shoved(&mut self, id: i32, vel: [f64; 3]) {
+        let Some(e) = self.index.get(&id).map(|&i| &mut self.ents[i as usize]).filter(|e| e.vel != vel) else { return };
+        e.vel = vel;
+        if self.changes.on {
+            let c = &mut self.changes;
+            c.entity(id);
+            c.place(cell(e.pos), e.bb, e.ty);
+            c.parts |= if e.player { part::PLAYERS } else { 0 } | if e.has(Ent::SOLID) { part::SOLIDS } else { 0 };
+        }
+    }
+
     /// Whether an entity has or had an entry, so that `put` finds its place.
     pub fn knows(&self, id: i32) -> bool {
         self.index.contains_key(&id) || self.gone.contains_key(&id)
