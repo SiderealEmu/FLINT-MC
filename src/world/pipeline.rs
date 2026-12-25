@@ -307,21 +307,21 @@ impl Pipeline {
     /// dimension's).
     pub fn for_dim(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim) -> Arc<Self> {
         let (ready, _) = tokio::sync::broadcast::channel(1024);
-        Self::start(generator, threads, structures, dim, None, ready)
+        Self::start(generator, threads, structures, dim, None, ready, false)
     }
 
     /// A pipeline making surface chunks for the overworld. Its chunks are announced on
     /// `ready`, the channel of the pipeline that makes the real ones.
     /// `real`: the pipeline of the real chunks.
     pub fn far(generator: Generator, threads: usize, real: &Arc<Pipeline>) -> Arc<Self> {
-        Self::start(generator, threads, real.structures.is_some(), super::dim::Dim::Overworld, Some(real.clone()), real.ready.clone())
+        Self::start(generator, threads, real.structures.is_some(), super::dim::Dim::Overworld, Some(real.clone()), real.ready.clone(), false)
     }
 
     /// The same for somebody who is no player: nobody else hears of its chunks. Any dimension
-    /// will do: land that is not seen from above is made whole.
+    /// will do: land that is not seen from above is made whole. Its workers give way to all others.
     pub fn scouting(generator: Generator, threads: usize, real: &Arc<Pipeline>) -> Arc<Self> {
         let (ready, _) = tokio::sync::broadcast::channel(1);
-        Self::start(generator, threads, real.structures.is_some(), real.dim, Some(real.clone()), ready)
+        Self::start(generator, threads, real.structures.is_some(), real.dim, Some(real.clone()), ready, true)
     }
 
     /// Where a scouting pipeline has the chunks whose columns are `1 << shift` blocks apart, counted
@@ -380,7 +380,7 @@ impl Pipeline {
         if self.whole { self.generator.decorate(protos, Some(refs)) } else { self.generator.decorate_far(protos, Some(refs)) }
     }
 
-    fn start(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim, real: Option<Arc<Pipeline>>, ready: tokio::sync::broadcast::Sender<ChunkPos>) -> Arc<Self> {
+    fn start(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim, real: Option<Arc<Pipeline>>, ready: tokio::sync::broadcast::Sender<ChunkPos>, scouting: bool) -> Arc<Self> {
         let far = real.is_some();
         assert_eq!((generator.min_y, generator.height), (dim.min_y(), dim.height()), "generator range of {}", dim.key());
         let whole = far && !generator.seen_from_above();
@@ -402,7 +402,14 @@ impl Pipeline {
         });
         for i in 0..threads.max(1) {
             let p = p.clone();
-            std::thread::Builder::new().name(format!("{}-{i}", if far { "fargen" } else { "worldgen" })).spawn(move || p.worker()).expect("spawn worldgen thread");
+            let work = move || {
+                if scouting {
+                    crate::plugin::jobs::step_back();
+                }
+                p.worker()
+            };
+            let name = if scouting { "scout" } else if far { "fargen" } else { "worldgen" };
+            std::thread::Builder::new().name(format!("{name}-{i}")).spawn(work).expect("spawn worldgen thread");
         }
         p
     }
