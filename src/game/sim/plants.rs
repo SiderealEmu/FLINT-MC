@@ -14,7 +14,7 @@ use super::near::ChunkSet;
 use super::*;
 use crate::data::behavior::{self, Support, LAVA, WATER};
 use crate::data::blocks::{flag, registry};
-use crate::data::reloaded::FluidTag;
+use crate::data::reloaded::{FluidTag, Reloaded};
 use crate::game::crew::{Crew, Later, crew, fetch};
 use crate::game::fluid;
 use crate::game::mob::Rng;
@@ -891,18 +891,22 @@ impl Sim {
     /// `CropBlock.getGrowthSpeed`: farmland around (wet counts three times), halved when the
     /// same crop grows in rows on both axes or on a diagonal.
     pub(super) fn growth_speed(&self, state: u16, p: P) -> f32 {
+        // What farmland and the like give each crop on them and beside them.
+        static SOIL: Reloaded<Box<[f32]>> = Reloaded::new();
+        let soil = SOIL.get_or_init(|| {
+            let of = |s: u16| match in_tag("grows_crops", s) {
+                false => 0.0,
+                true if kind::value(s, "moisture").is_some_and(|m| m != "0") => 3.0,
+                true => 1.0,
+            };
+            (0..registry().info.len()).map(|s| of(s as u16)).collect()
+        });
         let block = kind::block(state);
         let mut speed = 1.0f32;
         for dx in -1..=1 {
             for dz in -1..=1 {
                 let s = self.bs([p[0] + dx, p[1] - 1, p[2] + dz]);
-                let mut b = 0.0f32;
-                if in_tag("grows_crops", s) {
-                    b = 1.0;
-                    if kind::value(s, "moisture").is_some_and(|m| m != "0") {
-                        b = 3.0;
-                    }
-                }
+                let mut b = soil[s as usize];
                 if dx != 0 || dz != 0 {
                     b /= 4.0;
                 }
@@ -1102,10 +1106,29 @@ impl Sim {
 
     /// `FarmlandBlock.isNearWater`: water within 4 blocks across and one up.
     fn near_water(&self, p: P) -> bool {
+        let near = self.finds_water(p);
+        #[cfg(test)]
+        assert_eq!(near, (0..162).any(|i| behavior::fluid(self.bs([p[0] + i % 9 - 4, p[1] + i / 81, p[2] + i / 9 % 9 - 4])).0 == WATER), "water near {p:?}");
+        near
+    }
+
+    fn finds_water(&self, p: P) -> bool {
+        // The same water does for the fields around it.
+        let hint = &self.eng.field_water[((p[0] >> 2 & 7) << 3 | (p[2] >> 2 & 7)) as usize];
+        let w = hint.get();
+        let near = |a: usize| (w[a] - p[a]).abs() <= 4;
+        if near(0) && near(2) && (0..=1).contains(&(w[1] - p[1])) && behavior::fluid(self.bs(w)).0 == WATER {
+            return true;
+        }
+        if !self.world.may_have_near(&self.near, [p[0] - 4, p[1], p[2] - 4], [p[0] + 4, p[1] + 1, p[2] + 4], |s| behavior::fluid(s).0 == WATER) {
+            return false;
+        }
         for y in 0..=1 {
             for x in -4..=4 {
                 for z in -4..=4 {
-                    if behavior::fluid(self.bs([p[0] + x, p[1] + y, p[2] + z])).0 == WATER {
+                    let w = [p[0] + x, p[1] + y, p[2] + z];
+                    if behavior::fluid(self.bs(w)).0 == WATER {
+                        hint.set(w);
                         return true;
                     }
                 }

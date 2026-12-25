@@ -11,7 +11,7 @@ use super::tagged::Tags;
 use crate::data::reloaded::Reloaded;
 use crate::game::mob::types_gen::{self, base, id};
 use crate::game::mob::{Mob, projectile, types};
-use crate::game::physics::Aabb;
+use crate::game::physics::{Aabb, Whole};
 use crate::memory::slim;
 use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -162,7 +162,7 @@ pub fn section_key(x: i32, y: i32, z: i32) -> i64 {
 
 #[inline]
 pub fn section_of(p: [f64; 3]) -> i64 {
-    let [x, y, z] = p.map(|c| c.floor() as i32 >> 4);
+    let [x, y, z] = p.map(|c| c.below() >> 4);
     section_key(x, y, z)
 }
 
@@ -176,12 +176,12 @@ pub struct Reach {
 
 impl Reach {
     pub fn of(area: &Aabb) -> Reach {
-        let s = |c: f64| c.floor() as i32 >> 4;
+        let s = |c: f64| c.below() >> 4;
         Reach { lo: [s(area.min[0] - 2.0), s(area.min[1] - 4.0), s(area.min[2] - 2.0)], hi: [s(area.max[0] + 2.0), s(area.max[1]), s(area.max[2] + 2.0)] }
     }
 
     pub fn holds(&self, p: [f64; 3]) -> bool {
-        let s = p.map(|c| c.floor() as i32 >> 4);
+        let s = p.map(|c| c.below() >> 4);
         (0..3).all(|a| s[a] >= self.lo[a] && s[a] <= self.hi[a])
     }
 

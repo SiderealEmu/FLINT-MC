@@ -342,13 +342,15 @@ pub struct Near {
     taken: std::cell::Cell<u64>,
     /// The blocks read last, if they are kept (`Near::keeping`).
     read: Option<recent::Read>,
+    /// The same by whole cubes (`Near::by_cubes`).
+    cubes: Option<recent::Cubes>,
     /// Reads go through this thread's sheet (`over`).
     thinks: bool,
 }
 
 impl Default for Near {
     fn default() -> Near {
-        Near { chunks: RefCell::new([const { None }; 64]), taken: Default::default(), read: None, thinks: false }
+        Near { chunks: RefCell::new([const { None }; 64]), taken: Default::default(), read: None, cubes: None, thinks: false }
     }
 }
 
@@ -357,6 +359,11 @@ impl Near {
     /// one world until `forget`.
     pub fn keeping() -> Near {
         Near { read: Some(Default::default()), ..Default::default() }
+    }
+
+    /// The same for who reads everything around many places, and changes little.
+    pub fn by_cubes() -> Near {
+        Near { cubes: Some(Default::default()), ..Default::default() }
     }
 
     /// One for who only reads in thoughts (`over`).
@@ -377,6 +384,9 @@ impl Near {
     pub fn forget(&self) {
         if let Some(r) = &self.read {
             r.forget();
+        }
+        if let Some(c) = &self.cubes {
+            c.forget();
         }
         let mut taken = self.taken.take();
         if taken != 0 {
@@ -2289,12 +2299,20 @@ impl World {
         match &near.read {
             Some(r) => r.get(&self.here.recent, x, y, z, || self.read_chunk_near(near, x, y, z, find)),
             None if near.thinks => self.thought_block(x, y, z),
-            None => self.read_chunk_near(near, x, y, z, find),
+            None => match &near.cubes {
+                Some(c) => c.get(&self.here.recent, x, y, z, || self.in_chunk_near(near, x, z, find, |c| c.cube(x & 15, y - min_y(), z & 15))),
+                None => self.read_chunk_near(near, x, y, z, find),
+            },
         }
     }
 
     #[inline]
     fn read_chunk_near(&self, near: &Near, x: i32, y: i32, z: i32, find: impl FnOnce(ChunkPos) -> Option<Arc<LiveChunk>>) -> Option<u16> {
+        self.in_chunk_near(near, x, z, find, |c| c.get(x & 15, y - min_y(), z & 15))
+    }
+
+    #[inline]
+    fn in_chunk_near<R>(&self, near: &Near, x: i32, z: i32, find: impl FnOnce(ChunkPos) -> Option<Arc<LiveChunk>>, look: impl FnOnce(&Chunk) -> R) -> Option<R> {
         let pos = ChunkPos::of_block(x, z);
         let mut chunks = near.chunks.borrow_mut();
         let i = Near::place(pos);
@@ -2307,7 +2325,22 @@ impl World {
                 &place.insert((pos, l)).1
             }
         };
-        Some(l.chunk.read().get(x & 15, y - min_y(), z & 15))
+        Some(look(&l.chunk.read()))
+    }
+
+    /// Whether a block in the box (corners included) may pass the test: false only when none does. (What
+    /// kinds there are in a section is known without looking at its blocks.)
+    pub fn may_have_near(&self, near: &Near, lo: [i32; 3], hi: [i32; 3], f: impl Fn(u16) -> bool) -> bool {
+        if near.thinks {
+            return true;
+        }
+        let up = |y: i32| ((y - min_y()).clamp(0, height() - 1) >> 4) as usize;
+        let rows = up(lo[1])..=up(hi[1]);
+        (lo[0] >> 4..=hi[0] >> 4).any(|cx| {
+            (lo[2] >> 4..=hi[2] >> 4).any(|cz| {
+                self.in_chunk_near(near, cx << 4, cz << 4, |pos| Some(self.live(pos)), |c| rows.clone().any(|s| c.sections[s].blocks.may_have(&f))) != Some(false)
+            })
+        })
     }
 
     /// Sky light at a block (15 above the world, 0 below it; always 0 in the Nether).
@@ -3000,14 +3033,15 @@ fn respawn_pos_in(c: &Chunk, x: i32, z: i32) -> Option<(i32, i32, i32)> {
 }
 
 /// Vanilla `LightEngine.hasDifferentLightProperties` (plus sky passing, which Flint's sky
-/// light reads from the state).
+/// light reads from the state). Vanilla lights a place anew whenever a block there has a shape that
+/// light stops at. Here it has to be another shape: farmland that dries, a daylight detector or a
+/// sculk sensor with another signal leave all light as it is.
 fn light_differs(old: u16, new: u16) -> bool {
     let r = registry();
     let (o, n) = (r.info(old), r.info(new));
     o.emission != n.emission
         || o.dampening != n.dampening
-        || o.has(flag::SHAPE_OCCLUSION)
-        || n.has(flag::SHAPE_OCCLUSION)
+        || (o.has(flag::SHAPE_OCCLUSION) || n.has(flag::SHAPE_OCCLUSION)) && !light::same_faces(old, new)
         || o.has(flag::SKYLIGHT_DOWN) != n.has(flag::SKYLIGHT_DOWN)
 }
 

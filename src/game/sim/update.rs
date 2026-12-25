@@ -198,6 +198,22 @@ impl Toggles {
     }
 }
 
+/// A place for each field of 4 by 4 blocks.
+pub struct FieldWater([std::cell::Cell<P>; 64]);
+
+impl Default for FieldWater {
+    fn default() -> Self {
+        FieldWater([const { std::cell::Cell::new([0; 3]) }; 64])
+    }
+}
+
+impl std::ops::Deref for FieldWater {
+    type Target = [std::cell::Cell<P>; 64];
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
 /// Engine state the simulation carries.
 #[derive(Default)]
 pub struct Engine {
@@ -206,6 +222,8 @@ pub struct Engine {
     pub dust: super::dust::Dust,
     /// What diodes know of theirs.
     pub ties: super::ties::Ties,
+    /// Water that farmland found lately (only a hint where to look first).
+    pub field_water: FieldWater,
     /// Positions whose blocks changed and are not sent yet (vanilla sends each changed block
     /// once, with its state at that moment, after the tick's block work).
     pub pending: Vec<P>,

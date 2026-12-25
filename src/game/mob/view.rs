@@ -4,7 +4,7 @@
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::game::collide::{self, Who};
-use crate::game::physics::Aabb;
+use crate::game::physics::{Aabb, Whole};
 use super::blocks::PathType;
 use super::{notes, path};
 use crate::world::border::Edges;
@@ -288,8 +288,8 @@ pub fn block_boxes<V: BlockView + ?Sized>(v: &V, area: &Aabb, out: &mut Vec<Aabb
 /// The blocks whose shapes may reach into a box: the first, and those behind the last. (A fence
 /// reaches into the block above.)
 pub fn cells_of(area: &Aabb) -> ([i32; 3], [i32; 3]) {
-    let lo = area.min.map(|c| c.floor() as i32);
-    ([lo[0], lo[1].saturating_sub(1), lo[2]], area.max.map(|c| c.ceil() as i32))
+    let lo = area.min.map(|c| c.below());
+    ([lo[0], lo[1].saturating_sub(1), lo[2]], area.max.map(|c| c.above()))
 }
 
 /// Whether somebody is so large, or goes so far in a tick, that empty parts of the world are
@@ -532,7 +532,7 @@ fn clip_shapes<V: BlockView + ?Sized>(v: &V, who: &Who, from: [f64; 3], to: [f64
     let lerp = |t: f64, a: f64, b: f64| a + t * (b - a);
     let (tx, ty, tz) = (lerp(-1.0e-7, to[0], from[0]), lerp(-1.0e-7, to[1], from[1]), lerp(-1.0e-7, to[2], from[2]));
     let (fx, fy, fz) = (lerp(-1.0e-7, from[0], to[0]), lerp(-1.0e-7, from[1], to[1]), lerp(-1.0e-7, from[2], to[2]));
-    let (mut x, mut y, mut z) = (fx.floor() as i32, fy.floor() as i32, fz.floor() as i32);
+    let (mut x, mut y, mut z) = (fx.below(), fy.below(), fz.below());
     let test = |x: i32, y: i32, z: i32| -> Option<[f64; 3]> {
         let s = v.block(x, y, z);
         let mut best: Option<(f64, [f64; 3])> = None;

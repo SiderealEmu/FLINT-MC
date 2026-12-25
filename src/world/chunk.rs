@@ -392,6 +392,23 @@ impl Blocks {
             Seen::Cubes(b) => b.palette().0[b.get(i) as usize],
         }
     }
+    /// The 4 x 4 x 4 blocks that block `i` is among.
+    pub fn cube(&self, i: usize) -> [u16; 64] {
+        match self.0.see() {
+            Seen::Number(v) => [v; 64],
+            Seen::Plain(p) => {
+                let from = i & !0x333;
+                std::array::from_fn(|n| p.palette[p.idx.get(from | (n & 0x30) << 4 | (n & 0xc) << 2 | n & 3) as usize])
+            }
+            Seen::Cubes(b) => {
+                let palette = b.palette().0;
+                match b.cube(i) {
+                    Ok(one) => [palette[one as usize]; 64],
+                    Err(all) => all.map(|v| palette[v as usize]),
+                }
+            }
+        }
+    }
     /// Layer `y` of a section: a number for each block, and what the numbers stand for (that in
     /// `one`, if there is only one).
     pub(super) fn layer<'a>(&'a self, y: usize, room: &'a mut [u16; 320], one: &'a mut u16) -> (&'a [u16; 256], &'a [u16]) {
@@ -904,6 +921,14 @@ impl Chunk {
     #[inline]
     pub fn get(&self, x: i32, y: i32, z: i32) -> u16 {
         self.sections[(y >> 4) as usize].blocks.get(((y as usize & 15) << 8) | (((z & 15) as usize) << 4) | (x & 15) as usize)
+    }
+
+    /// The 4 x 4 x 4 blocks this one is among (in the order of `Bricks::cube`).
+    pub fn cube(&self, x: i32, y: i32, z: i32) -> [u16; 64] {
+        let cube = self.sections[(y >> 4) as usize].blocks.cube(((y as usize & 15) << 8) | (((z & 15) as usize) << 4) | (x & 15) as usize);
+        #[cfg(test)]
+        assert!((0..64).all(|i| cube[i as usize] == self.get(x & !3 | i & 3, y & !3 | i >> 4, z & !3 | i >> 2 & 3)), "the cube of {x} {y} {z}");
+        cube
     }
 
     /// The block at height `y` (air where chunks have no room).
