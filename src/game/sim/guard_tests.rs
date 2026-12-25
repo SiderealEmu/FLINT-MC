@@ -812,5 +812,6 @@ fn a_fall_ends_on_a_moving_structure() {
     assert!(lands("guard-raft-beside", 6.5, 0.0, 0.0).1 > 0);
     assert!(lands("guard-raft-over", 1.5, 0.0, 4.0).1 > 0);
     let (_, wrong, health) = falls("guard-raft-lies", 1.5, 0.0, 0.0, true);
-    assert!(wrong > 0 && health < 16.0, "{wrong} {health}");
+    // (Right after a teleport it is believed for a few ticks.)
+    assert!(wrong > 2 && health < 18.0, "{wrong} {health}");
 }
