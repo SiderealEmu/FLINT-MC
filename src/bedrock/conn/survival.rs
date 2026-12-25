@@ -2138,7 +2138,14 @@ impl Conn {
         }
     }
 
+    /// They were put somewhere: this is told at once.
     pub(super) fn entities_moved(&mut self, moves: &[(i32, [f64; 3], [f64; 3])]) {
+        self.things_go(moves, None);
+    }
+
+    /// They go on, by themselves: `at` says which tick of a round this is, and so of which far
+    /// ones it is time to say where they are.
+    pub(super) fn things_go(&mut self, moves: &[(i32, [f64; 3], [f64; 3])], at: Option<u8>) {
         let profile = self.tune.tuner.profile();
         let near = if profile.entity_every <= 1 { f64::INFINITY } else { (profile.entity_near as f64).powi(2) };
         for &(id, p, v) in moves {
@@ -2149,14 +2156,19 @@ impl Conn {
             if !self.entities.contains_key(&id) {
                 continue;
             }
-            if (p[0] - self.pos.x).powi(2) + (p[1] - self.pos.y).powi(2) + (p[2] - self.pos.z).powi(2) >= near {
+            let far = (p[0] - self.pos.x).powi(2) + (p[1] - self.pos.y).powi(2) + (p[2] - self.pos.z).powi(2);
+            let pace = if at.is_some() { crate::game::sim::light_tracker::pace(far) } else { 1 };
+            if far >= near {
                 // (As with mobs: fewer packets, but always the last place.)
                 self.late.insert(id, p);
                 self.late_due.get_or_insert_with(|| Instant::now() + Duration::from_millis(50 * profile.entity_every as u64));
                 continue;
             }
+            if at.is_some_and(|at| at % pace != 0) {
+                continue;
+            }
             self.late.remove(&id);
-            self.entity_goes(id, p, 1);
+            self.entity_goes(id, p, pace as u16);
         }
     }
 

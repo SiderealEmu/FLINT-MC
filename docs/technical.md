@@ -190,6 +190,16 @@ what it sends.
   natural land, a Bedrock player gets 3.9 KB a second instead of 6.5; in a crowd of 200 mobs, 22 instead
   of 36. The processor has as much to do as before. The script `herd` checks that a player among a
   herd and one 80 blocks away have every cow in the same place.
+- **Bedrock is not told what nobody can hear, and of far items less often.** A Bedrock client knows
+  from its own files how far each sound carries, so Flint sent it the sounds of mobs in every chunk it
+  had. A cow's step ends 16 blocks away, so everyday sounds of mobs now go only to players up to 32
+  blocks away, and those of ghasts, wardens, phantoms and other loud ones as far as Mojang's sound list
+  says, and 12 blocks more. Rare sounds and those of plugins' mobs go to everyone as before.
+  `tools/bedrock_sound_reach.py` holds the distances (`src/bedrock/sounds.rs`) to that list. Items,
+  orbs, falling blocks and lit TNT are told of every tick up to 22 blocks away, then every 2, 3 and,
+  from 66 blocks on, 6 ticks, close to Mojang's own rule. What came to rest is named until everybody
+  had a turn (`src/game/sim/light_tracker.rs`). Standing on natural land with a stream in view, a
+  Bedrock player gets 2.7 KB a second instead of 5.0. The script `afar` checks both.
 - **Leaving and touching the ground costs a third.** Vanilla sends Java players an absolute position
   (44 bytes) of whoever does. The game does the same with a relative move (14 bytes), so it gets that,
   and the last bits of the place (1/8192 block, half a degree) once they have stood still for 1.5

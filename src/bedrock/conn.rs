@@ -3958,6 +3958,7 @@ impl Conn {
                 self.remove_entities(ids);
             }
             Event::EntitiesMoved(moves) => self.entities_moved(moves),
+            Event::ThingsGo { list, at } => self.things_go(list, Some(*at)),
             Event::SeatsMoved(seats) => self.seats_moved(seats),
             Event::Riders { .. } => {} // `SeatsMoved` is what this edition gets
             Event::MountEffect { .. } => {} // for Java
