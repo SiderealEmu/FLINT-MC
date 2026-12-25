@@ -96,6 +96,11 @@ pub const SET_DIFFICULTY: u32 = 60;
 pub const SET_COMMANDS_ENABLED: u32 = 59;
 pub const SYNC_WORLD_CLOCKS: u32 = 344;
 pub const SET_PLAYER_GAME_TYPE: u32 = 62;
+/// The settings screen of the pause menu: the game mode of newcomers, a game rule as a command,
+/// what a player is allowed.
+pub const SET_DEFAULT_GAME_TYPE: u32 = 105;
+pub const SETTINGS_COMMAND: u32 = 140;
+pub const REQUEST_PERMISSIONS: u32 = 185;
 pub const PLAYER_LIST: u32 = 63;
 pub const PLAYER_SKIN: u32 = 93;
 pub const REQUEST_CHUNK_RADIUS: u32 = 69;

@@ -27,6 +27,7 @@ mod packets;
 mod properties;
 mod raknet;
 mod recipes;
+mod rules;
 pub mod shared;
 pub mod skin;
 pub mod sounds;

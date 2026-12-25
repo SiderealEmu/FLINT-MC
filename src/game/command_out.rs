@@ -39,6 +39,10 @@ pub enum CmdEvent {
     GameRule { rule: String, value: i32 },
     /// The world's difficulty changed (0 peaceful .. 3 hard).
     Difficulty { difficulty: u8, locked: bool },
+    /// The game mode of newcomers is another now (Bedrock's settings screen shows it).
+    DefaultGameMode(u8),
+    /// A player became an operator (level 2 and up) or is none any more.
+    Rank { id: i32, op: bool },
     /// The disk with the world is nearly full (for operators).
     LowDiskSpace,
     /// Every game rule and its value, for the world options of an operator who asked.

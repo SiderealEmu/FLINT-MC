@@ -195,9 +195,15 @@ pub fn teleport_to(m: &mut Mob, cx: &mut Cx, x: f64, y: f64, z: f64) -> bool {
         let packed = ((d(old[0], new[0]) & 0xFF) << 16) | ((d(old[1], new[1]) & 0xFF) << 8) | (d(old[2], new[2]) & 0xFF);
         cx.push(Action::LevelEvent { pos: old, java: 2018, bedrock: 0, data: packed });
         cx.push(Action::TeleportTrail { from, to: m.pos });
-        // Vanilla plays it twice, both at the new spot (`xo` is reset by the teleport).
+        // Vanilla plays it twice, both at the new spot (`xo` is reset by the teleport); on Bedrock
+        // it sounds once where the enderman was and once where it is.
+        let mut gone = own_sound(m, "", "teleport", 1.0, 1.0);
+        if let Action::Sound { pos, .. } = &mut gone {
+            *pos = from;
+        }
+        cx.push(gone);
         cx.push(own_sound(m, "entity.enderman.teleport", "teleport", 1.0, 1.0));
-        cx.push(own_sound(m, "entity.enderman.teleport", "teleport", 1.0, 1.0));
+        cx.push(own_sound(m, "entity.enderman.teleport", "", 1.0, 1.0));
     }
     ok
 }

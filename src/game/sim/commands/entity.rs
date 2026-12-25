@@ -163,8 +163,16 @@ impl Sim {
     pub(super) fn cmd_defaultgamemode(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let Some(Arg::Gamemode(g)) = a.get("gamemode") else { return Err(CmdError::key("argument.gamemode.invalid")) };
         let g = *g;
-        self.s.gamemode = g;
         self.keep_typed(src, "gamemode", crate::config::GAMEMODES[g as usize & 3]);
+        let n = self.default_gamemode(g);
+        ok!(self, src, Text::tr("commands.defaultgamemode.success", vec![Text::key(&format!("gameMode.{}", gamemode_key(g)))]), true);
+        Ok(n)
+    }
+
+    /// Newcomers play in this mode from now on; how many were put into it (`force-gamemode`).
+    pub(super) fn default_gamemode(&mut self, g: u8) -> i32 {
+        self.s.gamemode = g;
+        self.broadcast_all(Event::Cmd(Arc::new(crate::game::command_out::CmdEvent::DefaultGameMode(g))));
         let mut n = 0;
         if self.cmd.admin.settings.force_gamemode {
             let ids: Vec<i32> = self.players.all_ids().copied().collect();
@@ -174,8 +182,7 @@ impl Sim {
                 }
             }
         }
-        ok!(self, src, Text::tr("commands.defaultgamemode.success", vec![Text::key(&format!("gameMode.{}", gamemode_key(g)))]), true);
-        Ok(n)
+        n
     }
 
     pub(super) fn cmd_difficulty(&mut self, a: &Args, src: &Source) -> CResult<i32> {

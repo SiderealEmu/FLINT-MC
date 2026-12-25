@@ -137,24 +137,45 @@ fn water_hurts_endermen_and_they_teleport_out() {
             t.set_block(x, -60, z, water, false);
         }
     }
-    let e = t.summon("enderman", [0.5, -60.0, 0.5]).unwrap();
-    let mut left = false;
+    // (The new spot is often too far away to be heard: until one lands near enough.)
     for _ in 0..40 {
-        run(&mut t, 1);
-        let m = &t.mobs.list[&e];
-        if m.health < 40.0 && (m.pos[0] - 0.5).abs() + (m.pos[2] - 0.5).abs() > 2.0 {
-            left = true;
-            break;
+        let e = t.summon("enderman", [0.5, -60.0, 0.5]).unwrap();
+        while rp.try_recv().is_ok() {}
+        let mut left = false;
+        for _ in 0..40 {
+            run(&mut t, 1);
+            let m = &t.mobs.list[&e];
+            if m.health < 40.0 && (m.pos[0] - 0.5).abs() + (m.pos[2] - 0.5).abs() > 2.0 {
+                left = true;
+                break;
+            }
         }
+        assert!(left, "hurt, then gone from the water: {:?} {}", t.mobs.list[&e].pos, t.mobs.list[&e].health);
+        // Each edition is told of its way in its own words.
+        let (mut java, mut bedrock) = (0, 0);
+        let (mut java_heard, mut bedrock_heard) = (Vec::new(), Vec::new());
+        while let Ok(ev) = rp.try_recv() {
+            java += matches!(&*ev, Event::LevelEvent { java: 2018, bedrock: 0, .. }) as i32;
+            bedrock += matches!(&*ev, Event::BedrockLevelEventNbt { id: 2023, .. }) as i32;
+            if let Event::MobSound { java, bedrock, pos, .. } = &*ev {
+                java_heard.extend((*java == "entity.enderman.teleport").then_some(*pos));
+                bedrock_heard.extend((*bedrock == "teleport").then_some(*pos));
+            }
+        }
+        assert!(java > 0 && java == bedrock, "{java} {bedrock}");
+        t.console_command("kill @e[type=enderman]", false);
+        run(&mut t, 25);
+        if java != 1 || java_heard.is_empty() {
+            continue;
+        }
+        // Java's players hear it twice where it is, Bedrock's where it was and where it is.
+        assert_eq!(java_heard, [java_heard[0]; 2]);
+        assert_eq!(bedrock_heard.len(), 2);
+        assert!((bedrock_heard[0][0] - 0.5).abs() < 1.5 && (bedrock_heard[0][2] - 0.5).abs() < 1.5, "{bedrock_heard:?}");
+        assert_eq!(bedrock_heard[1], java_heard[0]);
+        return;
     }
-    assert!(left, "hurt, then gone from the water: {:?} {}", t.mobs.list[&e].pos, t.mobs.list[&e].health);
-    // Each edition is told of its way in its own words.
-    let (mut java, mut bedrock) = (0, 0);
-    while let Ok(ev) = rp.try_recv() {
-        java += matches!(&*ev, Event::LevelEvent { java: 2018, bedrock: 0, .. }) as i32;
-        bedrock += matches!(&*ev, Event::BedrockLevelEventNbt { id: 2023, .. }) as i32;
-    }
-    assert!(java > 0 && java == bedrock, "{java} {bedrock}");
+    panic!("none landed within earshot");
 }
 
 #[test]

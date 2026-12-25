@@ -36,7 +36,6 @@ join/join/ServerToClientHandshake (never-sent)  # Mojang encrypts even without s
 */StartGame[self]:ServerBlockStateChecksum (value)  # 0 tells the client to skip the check
 */StartGame[self]:ServerJoinInformation.ManagedChatJoinInfo (value)  # Flint says outright that chat is not managed
 */StartGame[self]:ServerAuthoritativeSound (value)  # what the game does with this is documented nowhere. The packets Flint sends for sounds are held to Mojang's by the scripts below; turning it on waits for a try with a real game (TODO.md)
-*/StartGame[self]:GameRules.@*.CanBeModifiedByPlayer (value)  # players cannot change rules from the pause screen on Flint
 */StartGame[self]:GameRules.@*.Value (value)  # the test turns spawning and weather off on Mojang's server; recipes are unlocked and coordinates shown on Flint on purpose
 join/join/GameRulesChanged (never-sent)  # Mojang repeats the rules StartGame already carried
 join/join/SetSpawnPosition (never-sent)  # Mojang sends "no personal spawn point"; Flint sends one only when the player has one
@@ -168,7 +167,7 @@ sounds@*/pour/LevelSoundEvent[bucket.empty.water]:Position[*] (value)  # Mojang 
 */UpdateBlock[* layer 1] (only-flint)  # Flint says what a spot's second layer holds whenever water was or is in it; Mojang's server sends the first layer and leaves the second to the game, whose rules for which blocks hold water are not Java's
 water@*/*/UpdateBlock[* layer 0] (only-flint)  # the same changes come from Mojang's server in UpdateSubChunkBlocks (below)
 */UpdateSubChunkBlocks (never-sent)  # Mojang packs several block changes of one tick into one packet; Flint sends each as an UpdateBlock
-water@*/build/GameRulesChanged (never-sent)  # the script lets random ticks run for a moment so that Mojang's bubble columns form; Flint does not tell Bedrock players about rule changes
+water@*/build/GameRulesChanged (never-sent)  # the script lets random ticks run for a moment so that Mojang's bubble columns form
 water@*/build/LevelSoundEvent[place] (never-sent)  # Mojang's /setblock plays a placing sound for one of the blocks; Java's /setblock is silent
 water@*/*/Text[type *] (*)  # join lines, as in the players script
 
@@ -487,7 +486,6 @@ typed@Typist/*effect/MobEffect[self effect 1]:* (value)  # the client's tick, an
 typed@Typist/*effect/SetActorData[self*]:EntityMetadata.* (*)  # Flint sends all flags with the effects, Mojang what changed
 typed@*/*fill/UpdateBlock[*] (only-flint)  # Mojang sends blocks changed together in one UpdateSubChunkBlocks
 typed@*/*/LevelEvent[event 300*]* (*)  # Flint fades rain in and out step by step like Java; Mojang starts and stops it at once
-typed@*/*rule/GameRulesChanged (never-sent)  # keep_inventory: only shown on the pause screen, where Flint's players cannot change rules
 typed@*/playsound/PlaySound:Position[*] (value)  # Java's /playsound plays where the command runs, Bedrock's at each listener
 typed@*/list/SetScore (never-sent)  # Mojang repeats the scores the client has
 typed@*/noobjective/SetScore (never-sent)  # Mojang also takes the scores of a removed objective away one by one
@@ -512,3 +510,14 @@ typed@Typist/spawnpoint/SetSpawnPosition:SpawnPosition[*] (value)  # Mojang name
 dive@*/*/LevelSoundEvent[* *]:Position[*] (value)  # where the diver was at that tick
 dive@*/*/LevelSoundEvent[* splash]:ExtraData (value)  # how fast it was then: the same formula, a tick apart
 sounds@*/pour/LevelSoundEvent[* splash]:ExtraData (value)  # as above
+hornlodestone@Horner/*/ClientStartItemCooldown (never-sent)  # a horn blown for a whole second rests anew from there on Mojang's server; Java's rests seven seconds from the call
+
+# settings: the settings screen and the list of players in the pause menu
+settings@*/*/UpdatePlayerGameType (never-sent)  # Mojang also tells of players on the default mode when that changes (Java's keep theirs), and the player themselves this way; Flint tells them by SetPlayerGameType
+settings@Boss/*/SetPlayerGameType (only-flint)  # as above
+settings@*/*/UpdatePlayerGameType:Tick (value)  # the client's tick, which Flint sends as 0
+settings@Guest/*/UpdatePlayerGameType (only-flint)  # as above: once more than Mojang when a mode is chosen that the player has by default
+settings@Boss/*/UpdateAbilities[self] (only-flint)  # Flint tells the abilities anew with every game mode, as Java does
+settings@*/*/UpdateAbilities[*]:AbilityData.PlayerPermissions (value)  # Java knows no visitors and no ranks of one's own: they stay members
+settings@*/*/UpdateAbilities[*]:AbilityData.Layers.@*.Values (value)  # as above
+settings@Guest/*/UpdateAbilities[self] (never-sent)  # as above: who stays a member is told nothing
