@@ -874,7 +874,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
   the world, have a say in the console's commands, game rules, recipes learned, fuel, what piglins give,
   what Mending repairs, how many slimes a slime leaves and what comes out of eggs (API 0.124).
 - [x] Plugins run commands that operators do not read of, and know whether they worked (API 0.126)
-- [x] Plugins bring what a player sees nearer, and say how strong their spyglass is (`set-zoom`, `set-spyglass`).
+- [x] Plugins bring what a player sees nearer, and say how strong their spyglass is (`set-zoom`, `set-spyglass`, API 0.127).
   Tested with scripted clients and seen in the real Java game.
   - [ ] See on a real Bedrock game how the zoom looks, and whether its spyglass can be made weaker too
 - [x] A tour for players with real devices, who are shown one thing after the other and say how it looks
