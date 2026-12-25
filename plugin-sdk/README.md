@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.113.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.114.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -1660,6 +1660,19 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
   in a place shown as air they breathe, and nobody is thrown out of the boat they steer because
   the real water stands over it. So a plugin can show a sea with waves.) For something everybody can stand on, see
   [Structures that move](#structures-that-move).
+- **A sea with waves or tides** goes chunk by chunk, as far as the player sees: `show_sea` takes how much
+  higher (or lower, below zero) the water stands in each column of a chunk, in eighths of a block.
+  A whole sea costs little that way, and it also covers the chunks that a player only sees from
+  afar (`[far_terrain]`), which are not loaded and whose blocks a plugin cannot show one by one. Give
+  0 for all columns that are not open water: Flint does not look what is there. Whatever is shown
+  by `show_block` goes before the sea at the same place.
+
+  ```rust
+  // x + z * 16; y is that of the still sea's highest blocks of water.
+  let heights = (0..256).map(|i| wave(chunk.x * 16 + i % 16, chunk.z * 16 + i / 16)).collect();
+  p.show_sea(&[ShownSea { chunk, y: 62, heights }])?;
+  p.show_sea(&[ShownSea { chunk, y: 62, heights: vec![] }])?;   // as it is again
+  ```
 - **Clicks** on them, with either button, do nothing to the world and come as
   `on_shown_block_click`, to all plugins: compare `pos` with your own.
 - **Entities** of any kind but players (`hide` is for those) can be shown to a list of players,

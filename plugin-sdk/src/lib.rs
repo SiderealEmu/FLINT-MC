@@ -77,7 +77,7 @@ pub use bindings::flint::plugin::types::{
     LanguageTexts, LayeredOre, LeadEnd, Leftover, LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark,
     MarkPlace, MenuKeeping, MessagePart, MobState, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed,
     Origin, OwnLand, PackEdition, PackFile, PatrolTask, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay, Product, Raid,
-    RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, ShownLight, SkinParts, SlotChange,
+    RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, ShownLight, ShownSea, SkinParts, SlotChange,
     SlotUse, SocketEnd, SocketEvent, SocketMessage, StayTask, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent, Team,
     TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
@@ -212,7 +212,7 @@ pub mod prelude {
         Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, FullPicture, GameMode, Given, Hand,
         HttpRequest, HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick,
         MobShape, MobState, ModelAxis, ModelPose, Operator, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginEnd, PluginInfo, PluginStanding,
-        PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, ShownLight, SignOutcome, SocketEnd, SocketEvent,
+        PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, ShownLight, ShownSea, SignOutcome, SocketEnd, SocketEvent,
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
         Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
@@ -1784,6 +1784,11 @@ impl Player {
     pub fn show_blocks(&self, places: impl IntoIterator<Item = BlockPos>, block: Option<&str>) -> Result<(), String> {
         let list: Vec<ShownBlock> = places.into_iter().map(|pos| ShownBlock { pos, block: block.map(Into::into) }).collect();
         server::show_blocks(self.id, &list)
+    }
+    /// The sea higher and lower than it is, chunk by chunk (`ShownSea`), for waves: as far as they see,
+    /// at little cost.
+    pub fn show_sea(&self, chunks: &[ShownSea]) -> Result<(), String> {
+        server::show_sea(self.id, chunks)
     }
     /// The lights your plugin shows them from now on, and nobody else, each with its brightness from 1 to
     /// 15, in place of those it showed them before: a torch in a hand, a burning mob. A light

@@ -3456,6 +3456,9 @@ impl Conn {
                 let list = self.mirages.of_chunk(*p, &self.world);
                 self.mirages.tells(list.iter().map(|b| b.0));
                 self.show_all(list);
+                let mut sea = self.mirages.sea_of(*p, &self.world);
+                self.mirages.tells(sea.iter().map(|b| b.0));
+                self.show_mirages(&mut sea);
             }
             self.decor_in_chunks(&sent);
             self.entities_in_chunks(&sent);
@@ -3616,8 +3619,8 @@ impl Conn {
                 for &(pos, state, layer) in list.iter() {
                     self.mirages.set(pos, state);
                     let chunk = ChunkPos::of_block(pos[0], pos[2]);
-                    if state.is_some() {
-                        // (Told of in `mirages_turn`.)
+                    if self.mirages.at(pos).is_some() {
+                        // (Told of in `mirages_turn`. It may be a shown sea that is there now.)
                         self.mirages.late.add(pos, layer);
                         continue;
                     }
@@ -3634,6 +3637,11 @@ impl Conn {
                         self.center = None;
                         self.update_chunks();
                     }
+                }
+            }
+            Event::Seas(list) => {
+                for (chunk, sea) in list.iter() {
+                    self.mirages.set_sea(*chunk, sea.clone(), self.loaded.contains(chunk));
                 }
             }
             Event::BlockEntityData { x, y, z, state, data, .. } if self.mirages.at([*x, *y, *z]).is_none() => {
