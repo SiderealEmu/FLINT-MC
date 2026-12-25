@@ -512,3 +512,4 @@ typed@Typist/spawnpoint/SetSpawnPosition:SpawnPosition[*] (value)  # Mojang name
 dive@*/*/LevelSoundEvent[* *]:Position[*] (value)  # where the diver was at that tick
 dive@*/*/LevelSoundEvent[* splash]:ExtraData (value)  # how fast it was then: the same formula, a tick apart
 sounds@*/pour/LevelSoundEvent[* splash]:ExtraData (value)  # as above
+hornlodestone@Horner/*/ClientStartItemCooldown (never-sent)  # a horn blown for a whole second rests anew from there on Mojang's server; Java's rests seven seconds from the call

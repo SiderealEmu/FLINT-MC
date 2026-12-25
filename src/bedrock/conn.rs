@@ -4029,9 +4029,11 @@ impl Conn {
             Event::MountImpulse { id, push: _, vel } | Event::MountVelocity { id, vel } => self.velocity_event(*id, *vel),
             Event::GameEvent { event, value: _ } => self.game_event(*event),
             Event::Cooldown { group, ticks } => {
+                // (Told as `minecraft:wind_charge`, though the item list says `wind_charge`; the
+                // fruit's group has a name of its own.)
                 let (item, ticks) = (crate::plugin::content::cooldown_id(group), *ticks);
                 self.send(CLIENT_START_ITEM_COOLDOWN, |b| {
-                    b.str(item.strip_prefix("minecraft:").unwrap_or(&item));
+                    b.str(if item == "minecraft:chorus_fruit" { "minecraft:chorusfruit" } else { &item });
                     b.zz32(ticks);
                 });
             }

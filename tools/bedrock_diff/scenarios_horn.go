@@ -13,7 +13,7 @@ var horns = []string{"ponder", "sing", "seek", "feel", "admire", "call", "yearn"
 func init() {
 	scenarios = append(scenarios, &Scenario{
 		Name: "hornlodestone", What: "the eight goat horns, and a compass bound to a lodestone that then breaks",
-		Packets: []string{"LevelSoundEvent", "PlaySound", "LevelEvent", "PlayerStartItemCooldown"},
+		Packets: []string{"LevelSoundEvent", "PlaySound", "LevelEvent", "ClientStartItemCooldown"},
 		Spot:    [2]int{2300, 300},
 		Run: func(e *Env) {
 			l := e.Join("HornListener")
