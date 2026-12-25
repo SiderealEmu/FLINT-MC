@@ -346,3 +346,20 @@ fn a_campfire_lit_by_a_shot_is_heard_on_bedrock() {
     let heard = std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(&**e, Event::LevelSound { name: "ignite", pos: [0.0, -60.0, 4.0], .. })).count();
     assert_eq!(heard, 1);
 }
+
+/// A pack may write any number: no tick may take for ever, and a speed without an end is not
+/// taken (`Entity.setDeltaMovement`).
+#[test]
+fn fireballs_faster_than_anything_end_like_others() {
+    let mut s = sim("fb_endless");
+    let (_id, _rx) = join(&mut s, [0.5, -60.0, -3.5]);
+    for power in [f64::INFINITY, f64::NEG_INFINITY, 1.0e300, 1.0e18, 1.0e9] {
+        let shot = summoned(&mut s, "fireball", [0.5, -50.0, 2.5], [0.1, 0.0, 0.0], "");
+        pj::proj_mut(s.mobs.list.get_mut(&shot).unwrap()).unwrap().acceleration = power;
+        fly(&mut s, 3);
+        match s.mobs.list.get(&shot) {
+            Some(m) => assert!(m.vel == [0.1, 0.0, 0.0] && (m.pos[0] - 0.8).abs() < 1.0e-9, "{power}: {:?} {:?}", m.vel, m.pos),
+            None => assert!(power.is_finite(), "{power}"),
+        }
+    }
+}

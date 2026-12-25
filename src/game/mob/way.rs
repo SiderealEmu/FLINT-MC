@@ -370,7 +370,12 @@ fn along(to: &Aabb, d: [f64; 3], order: [usize; 3], f: &mut impl FnMut(P, i32) -
         delta[a] * if sign[a] > 0 { 1.0 - part } else { part }
     });
     let mut steps = 0;
-    while t.iter().any(|&t| t <= 1.0) {
+    // (`f` has enough after a few. Of a way so long that a double can't tell its blocks apart it
+    // would never hear.)
+    for _ in 0..1024 {
+        if t.iter().all(|&t| t > 1.0) {
+            break;
+        }
         let a = if t[0] < t[1] {
             if t[0] < t[2] { 0 } else { 2 }
         } else if t[1] < t[2] {

@@ -5,7 +5,7 @@
 use super::codec::{self, C, D, F, Read};
 use super::component_format::{BEES, TEXT, UUID};
 use crate::nbt::{Compound, Tag};
-use F::{Always, Lenient, May, Must};
+use F::{Always, Lenient, May, Must, Or};
 
 enum Field {
     /// `getIntOr` and its like: numbers of any kind, written always.
@@ -60,9 +60,9 @@ const DIRECTIONS: C = C::Enum(&["down", "up", "north", "south", "west", "east"])
 /// `SculkSpreader.ChargeCursor.CODEC`.
 const CURSOR: C = C::Rec(&[
     Must("pos", POS),
-    Always("charge", C::IntOf(0, 1000), D::Int(0)),
-    Always("decay_delay", C::IntOf(0, 1), D::Int(1)),
-    Always("update_delay", C::IntOf(0, i32::MAX), D::Int(0)),
+    Or("charge", C::IntOf(0, 1000), D::Int(0)),
+    Or("decay_delay", C::IntOf(0, 1), D::Int(1)),
+    Or("update_delay", C::IntOf(0, i32::MAX), D::Int(0)),
     Lenient("facings", C::List(&DIRECTIONS)),
 ]);
 /// `TestInstanceBlockEntity.Data.CODEC`.
