@@ -707,8 +707,8 @@ pub fn show(m: &Mob, at: [f64; 3], out: &mut Vec<MobSpawn>) {
             passengers: Vec::new(),
             seats: Vec::new(),
             // (Told once, with the last of them.)
-            vehicle_passengers: if k == last { passengers(m) } else { Vec::new() },
-            vehicle_seats: Vec::new(),
+            vehicle_passengers: if k == last { passengers(m).into() } else { Default::default() },
+            vehicle_seats: Default::default(),
             health: 0.0,
             max_health: 0.0,
             baby: false,

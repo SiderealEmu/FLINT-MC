@@ -400,7 +400,7 @@ impl Crate {
         out.push(track::spawn(&cart));
         let mut s = track::spawn(&m);
         s.vehicle = Some(self.cart);
-        s.vehicle_passengers = vec![self.id];
+        s.vehicle_passengers = [self.id].into();
         out.push(s);
     }
 

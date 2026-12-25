@@ -477,6 +477,18 @@ impl MobList {
         self.map.clone()
     }
 
+    /// Somebody shoves one: `f` may change how fast it goes and nothing else, so nobody has to
+    /// look where it is now. `None` if it is not here.
+    pub fn shove<R>(&mut self, id: i32, f: impl FnOnce(&mut Mob) -> R) -> Option<R> {
+        let m = back(&mut self.map, &self.loans).get_mut(&id).filter(|m| !m.removed)?;
+        self.touched.one(id);
+        m.listed.lent = self.sections.moment();
+        let was = m.pos;
+        let out = f(m);
+        debug_assert_eq!(was, m.pos);
+        Some(out)
+    }
+
     /// What `f` finds of each mob, in the order of their ids, worked out on every core. What it
     /// changes nobody else can tell (`secretly_mut`).
     pub fn of_each<R: Send>(&mut self, f: impl Fn(i32, &mut Box<Mob>, &mut Vec<R>) + Sync) -> Vec<R> {

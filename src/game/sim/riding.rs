@@ -21,6 +21,9 @@ use crate::game::mob::{self, Mob, MobType, ride};
 use crate::nbt::Want;
 use smallvec::SmallVec;
 
+/// Who sits on each mount, and where (`seat_offsets`), by the mount's id.
+pub(super) type Mounts = rustc_hash::FxHashMap<i32, (Arc<[i32]>, Arc<[[f32; 3]]>)>;
+
 /// `Entity.boardingCooldown` after getting off.
 const BOARDING_COOLDOWN: i32 = 60;
 
@@ -766,20 +769,17 @@ impl Sim {
             .collect()
     }
 
-    /// Fill in the riding parts of spawns and updates the tracker made (they need the other
-    /// mobs of the stack).
-    pub(super) fn fill_riding(&self, spawn: Option<&mut mob::track::MobSpawn>, update: Option<&mut mob::track::MobUpdate>) {
-        if let Some(s) = spawn {
+    /// Fill in the riding parts of spawns the tracker made (they need the other mobs of the
+    /// stack). `mounts` is for all that is shown at the same moment.
+    pub(super) fn fill_riding(&self, shown: &mut [mob::track::MobSpawn], mounts: &mut Mounts) {
+        let mut on = |v: i32| mounts.entry(v).or_insert_with(|| (self.passengers_shown(v).into(), self.seat_offsets(v).into())).clone();
+        for s in shown {
             if !s.passengers.is_empty() {
-                s.seats = self.seat_offsets(s.id);
+                s.seats = on(s.id).1.to_vec();
             }
             if let Some(v) = s.vehicle {
-                s.vehicle_passengers = self.passengers_shown(v);
-                s.vehicle_seats = self.seat_offsets(v);
+                (s.vehicle_passengers, s.vehicle_seats) = on(v);
             }
-        }
-        if let Some(mob::track::MobUpdate::Passengers { id, seats, .. }) = update {
-            *seats = self.seat_offsets(*id);
         }
     }
 

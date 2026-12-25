@@ -164,6 +164,24 @@ impl Sim {
         self.mobs.kept = Some(k);
     }
 
+    /// Whether nobody but this one was touched since the last picture was put right.
+    pub(super) fn only_touched(&self, id: i32) -> bool {
+        self.mobs.kept.as_ref().and_then(|k| self.mobs.list.touched.since(k.read[0])).is_some_and(|l| l.iter().all(|i| *i == id))
+    }
+
+    /// Mobs were shoved, and nothing else happened since `only_touched` said yes of `by`: the
+    /// picture learns how fast they go now. It still has to look at `by` itself.
+    pub(super) fn were_shoved(&mut self, by: i32, speeds: Vec<(i32, [f64; 3])>) {
+        let Some(k) = &mut self.mobs.kept else { return };
+        // (Somebody else reads it: the usual way.)
+        let Some(s) = Arc::get_mut(&mut k.scene) else { return };
+        for (id, speed) in speeds {
+            s.shoved(id, speed);
+        }
+        k.read[0] = self.mobs.list.touched.mark();
+        self.mobs.list.touched.one(by);
+    }
+
     /// Everything may be about to look different (data packs are read anew).
     pub(super) fn forget_scene(&mut self) {
         self.mobs.kept = None;
