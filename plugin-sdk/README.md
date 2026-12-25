@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.116.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.117.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -573,7 +573,7 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 | Mobs and people | [Mobs of your own](#mobs-of-your-own), [Guards and companions](#guards-and-companions), [Pets, young ones and leads](#pets-young-ones-and-leads), [People who are no players](#people-who-are-no-players), [Raids](#raids) |
 | The land | [Worlds of your own](#worlds-of-your-own), [Ores and plants in the land](#ores-and-plants-in-the-land), [Templates, trees and structures](#templates-trees-and-structures), [Buildings from other programs](#buildings-from-other-programs), [World generation and other data pack files](#world-generation-and-other-data-pack-files) |
 | Changing the game itself | [Loot](#loot), [What is left behind](#what-is-left-behind), [The game's own screens](#the-games-own-screens), [What the game does by itself](#what-the-game-does-by-itself) |
-| Sound and looks | [Sounds of your own](#sounds-of-your-own), [Music discs, goat horns and paintings](#music-discs-goat-horns-and-paintings), [Particles of your own](#particles-of-your-own), [Files of your own in the resource packs](#files-of-your-own-in-the-resource-packs), [Mods in players' games](#mods-in-players-games) |
+| Sound and looks | [Sounds of your own](#sounds-of-your-own), [Music discs, goat horns and paintings](#music-discs-goat-horns-and-paintings), [Particles of your own](#particles-of-your-own), [Blocks that smoke, spark and hum](#blocks-that-smoke-spark-and-hum), [Files of your own in the resource packs](#files-of-your-own-in-the-resource-packs), [Mods in players' games](#mods-in-players-games) |
 | The server and its owner | [Settings for the server's owner](#settings-for-the-servers-owner), [Permissions](#permissions), [Running the server](#running-the-server) |
 | Data, other plugins and the network | [A database](#a-database), [Asking another plugin](#asking-another-plugin), [Web requests](#web-requests), [A web site](#a-web-site), [Web sockets](#web-sockets), [TCP lines](#tcp-lines) |
 | Ready to read and to copy | [Examples](#examples) |
@@ -997,7 +997,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
   `set_weather`, `game_rule` and `set_game_rule`, `spawn_location` and `set_spawn_location`,
   `explode`, `strike_lightning`, `play_sound`, `stop_sound`, `spawn_particle` (the game's, or
-  [your own](#particles-of-your-own)).
+  [your own](#particles-of-your-own)), `set_block_effects` ([blocks that smoke, spark and
+  hum](#blocks-that-smoke-spark-and-hum)).
 - **Server:** `get_server_info` (versions, seed, view distance, player limit) and
   `plugins` (what else is loaded).
 - **Commands:** `register_command` (or the `Command` builder) adds a command to both
@@ -2612,7 +2613,8 @@ one of each ([`rigging`](examples/rigging/src/lib.rs)):
 - A torch is one block, where vanilla has two: `facing` is `up` for one that stands on the ground, and
   for one on a wall the way it leans, `rigging:signal_light[facing=east,lit=true]`. It breaks at a touch
   and drops when what it is on goes. It has vanilla's light unless you say another, may have properties,
-  and shows no flame that flickers and no smoke by itself: `server::spawn_particle` can.
+  and shows no flame that flickers and no smoke by itself: [say so](#blocks-that-smoke-spark-and-hum),
+  `BlockEffect::torch()` is what vanilla's shows.
 - A button shows the middle of a picture of what it is made of, as vanilla's do of planks. The
   pictures of a lever's stick and of a torch are laid out as vanilla's: the two columns of pixels in the
   middle, from the seventh row down. The items of levers and torches are flat pictures made of those;
@@ -4284,6 +4286,46 @@ Bedrock's game draws them by itself. Java's knows no new particles, so Flint sho
 picture of its own that flies, which costs a Java player's line some 200 bytes: a fountain that never
 stops is better made of a few than of hundreds a second. At most 512 are there for a Java player at the
 same time. One who refused the server's pack sees dust in the particle's colour instead.
+
+### Blocks that smoke, spark and hum
+
+A torch flickers, a chimney smokes, a machine hums: say once what blocks give off, and Flint shows it
+to whoever is near them, wherever they stand and whoever put them there.
+
+```rust
+fn enable() -> Result<Self, String> {
+    // The flame and the smoke of the game's torches, while it burns.
+    server::set_block_effects("rigging:signal_light[lit=true]", &BlockEffect::torch())?;
+    // Smoke that leaves the back of the machine, whichever way it faces, and a hum.
+    server::set_block_effects("works:engine[running=true]", &[
+        BlockEffect::particles("minecraft:large_smoke").at(0.5, 0.8, 1.0).flies([0.0, 0.05, 0.1]).every(8),
+        BlockEffect::sound("works:hum").volume(0.5).every(60),
+    ])?;
+    Ok(Works)
+}
+```
+
+- The **blocks** are an id, a tag (`#minecraft:beds`) or all of a plugin's (`works:*`), the game's own
+  too, and after it the values their properties must have, if not any: `[lit=true]`. What you say later
+  for the very same text takes the place of this, and an empty list ends it. It ends with the plugin
+  too, so all of it can change with a reload.
+- **Particles** are those of `spawn_particle`: the game's or [your own](#particles-of-your-own), with
+  their options. `many(5, [0.2, 0.0, 0.2])` shows five at once, spread out so far, and `speed` has them
+  fly any way. `flies` is for one that goes this way, so many blocks a tick.
+- **Sounds** are the game's or [your own](#sounds-of-your-own). A hum that never stops is a sound of
+  three seconds that comes every 60 ticks: by chance, so the pauses differ, as with vanilla's fires.
+- `at` is a point in the block, `0.5, 1.0, 0.5` the middle of its top, as its model stands as made: with
+  its front to the north, z = 0. It turns with the block, and so does the way of `flies`. For a torch say
+  where the flame is on one that stands on the ground.
+- `every` is how many ticks go by on average, for one block and a player within 16 blocks. Particles come
+  a quarter as often further away, and not at all past 32 blocks. Each player sees them at other moments.
+- A player is shown 12 a tick at most, whatever stands around: of a hundred torches some flicker at a
+  time. Vanilla's torch would be `every(8)` close by.
+- The blocks of [structures that move](#structures-that-move) do it too, where they are and turned as
+  they are. Those that only one player is shown give nothing off.
+
+This costs you nothing while the game runs: no plugin is called for it. It costs players' lines some 50
+bytes for each.
 
 ### Music discs, goat horns and paintings
 

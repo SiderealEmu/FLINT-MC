@@ -1022,6 +1022,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins hear what the anti-cheat finds wrong with a player, and may let it through or undo it
   (`on_suspicion`, API 0.116).
 - [x] A plugin stops hearing of an event for a while, and hears of it again (`hear`, API 0.116).
+- [x] Blocks give off particles and sounds by themselves where a plugin says so: the flame of its torches,
+  the smoke of a chimney, the hum of a machine (`set-block-effects`, API 0.117). Tested with scripted
+  clients of both editions.
 - [x] Plugins are tested without a game: `flint --test-plugin` plays tests written in plain words
   ("Alex joins", "Alex runs /shop", "Alex sees ...") on a server of their own, for Java and for
   Bedrock. The example plugins' tests run with Flint's own.

@@ -1915,6 +1915,9 @@ impl Sim {
             self.perms_kept();
         }
         self.plugin_follow_tick();
+        if self.plugins.effects.any() {
+            self.block_effects_tick();
+        }
         if self.plugins.timers {
             self.with_plugins(|rt, h| rt.tick(h));
             if let Some((ready, asked)) = self.plugins.reload_ready() {
@@ -2281,6 +2284,10 @@ impl pl::Host for Sim {
 
     fn follow_blocks(&mut self, plugin: &str, kinds: &[String], turns: bool) -> Result<(), String> {
         self.plug_follow_blocks(plugin, kinds, turns)
+    }
+
+    fn set_block_effects(&mut self, plugin: &str, blocks: &str, effects: Vec<pl::BlockEffect>) -> Result<(), String> {
+        self.plug_set_block_effects(plugin, blocks, effects)
     }
 
     // ---------- players ----------
