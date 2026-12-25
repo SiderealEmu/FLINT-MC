@@ -6,6 +6,8 @@
 //! the function library's own (functions.rs).
 
 use crate::data::items::{self, Overlay};
+use crate::game::codec::{self, C, D, F, Read};
+use crate::game::predicate;
 use serde_json::Value;
 use super::packcheck;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -102,24 +104,22 @@ pub(super) fn read_file(raw: &super::packs::Raw) -> Result<Value, (String, bool)
 
 /// `TagFile.CODEC`: what is wrong with the file.
 fn misread(v: &Value) -> Option<String> {
-    let Value::Object(o) = v else { return Some(format!("Not a JSON object: {v}")) };
-    let bool = |o: &serde_json::Map<String, Value>, k: &str| o.get(k).filter(|b| !b.is_boolean()).map(|b| format!("Not a boolean: {b}"));
-    let id = |v: &Value| match v.as_str() {
-        None => Some(format!("Not a string: {v}")),
-        Some(s) => crate::game::codec::identifier(s.strip_prefix('#').unwrap_or(s)).err(),
-    };
-    let one = |e: &Value| match e {
-        Value::Object(o) => match o.get("id") {
-            None => Some(format!("No key id in {e}")),
-            Some(v) => id(v).or_else(|| bool(o, "required")),
-        },
-        e => id(e),
-    };
-    match o.get("values") {
-        None => Some(format!("No key values in {v}")),
-        Some(Value::Array(l)) => l.iter().find_map(one).or_else(|| bool(o, "replace")),
-        Some(v) => Some(format!("Not a json array: {v}")),
+    // (Nearly all are in order, which is quickly seen.)
+    let id = |v: Option<&Value>| v.and_then(Value::as_str).is_some_and(|s| codec::identifier(s.strip_prefix('#').unwrap_or(s)).is_ok());
+    let bool = |v: Option<&Value>| v.is_none_or(Value::is_boolean);
+    let one = |e: &Value| if e.is_object() { id(e.get("id")) && bool(e.get("required")) } else { id(Some(e)) };
+    if bool(v.get("replace")) && v.get("values").and_then(Value::as_array).is_some_and(|l| l.iter().all(one)) {
+        return None;
     }
+    const TAG_OR_ID: C = C::Own(|t| {
+        codec::string(t).then(|s| {
+            let (sign, id) = s.strip_prefix('#').map_or(("", &*s), |id| ("#", id));
+            codec::identifier(id).map_or_else(Read::fail, |id| Read::ok(crate::nbt::Tag::String(format!("{sign}{id}"))))
+        })
+    });
+    const VALUE: C = C::Either(&TAG_OR_ID, &C::Rec(&[F::Must("id", TAG_OR_ID), F::Or("required", C::Bool, D::Bool(true))]));
+    const FILE: C = C::Rec(&[F::Must("values", C::List(&VALUE)), F::Or("replace", C::Bool, D::Bool(false))]);
+    codec::of_json(|| codec::read(&FILE, &predicate::json_tag(v))).err
 }
 
 /// `merge` for tags whose registries cannot be asked yet: what is wrong with them is told later.
@@ -593,6 +593,23 @@ mod tests {
         assert_eq!(values("tags/block/t:mix"), Some(2), "an optional entry that is no block is left out");
         assert_eq!(values("tags/block/t:bad"), None);
         assert_eq!(values("tags/block/t:uses_bad"), None);
+    }
+
+    #[test]
+    fn wrong_tag_files_are_told_in_vanillas_words() {
+        for good in [json!({"values": []}), json!({"values": ["a", "#b:c", {"id": "#d"}, {"id": "e", "required": false}], "replace": true, "more": 1})] {
+            assert_eq!(misread(&good), None, "{good}");
+        }
+        for (bad, words) in [
+            (json!([]), "Not a JSON object: []"),
+            (json!({}), "No key values in MapLike[{}]"),
+            (json!({"values": 3}), "Not a json array: 3"),
+            (json!({"values": ["a", "A B"]}), "Failed to parse either. First: Not a valid resource location: A B Non [a-z0-9/._-] character in path of location: minecraft:A B; Second: Not a JSON object: \"A B\""),
+            (json!({"values": [{"id": "a", "required": 1}]}), "Failed to parse either. First: Not a string: {\"id\":\"a\",\"required\":1}; Second: Not a boolean: 1"),
+            (json!({"values": [], "replace": "no"}), "Not a boolean: \"no\""),
+        ] {
+            assert_eq!(misread(&bad).as_deref(), Some(words), "{bad}");
+        }
     }
 
     /// A tag can name the blocks and items of plugins, and only those there are.

@@ -76,7 +76,7 @@ struct Gathered {
     gone_templates: std::collections::HashSet<&'static str>,
     /// The tags of the game's own registries (`start_files::install_tags`).
     tags: Files,
-    /// What tags of these registries need and is not there (`start_files::in_tags`).
+    /// What tags of these registries need and may not be there (`start_files::in_tags`).
     in_tags: Vec<(&'static str, String)>,
     /// The files that are a plugin's, or that one has changed.
     by_plugins: BTreeSet<String>,
@@ -187,9 +187,11 @@ fn gather(found: &[Pack], selected: &[String]) -> Gathered {
     let wanted = std::cell::RefCell::new(needed_by_vanilla(&files, &unread, &tags, vanilla_at, &gone));
     let exists = |reg: &str, id: &str, required: bool| {
         let key = format!("{reg}/{}", id.strip_prefix("minecraft:").unwrap_or(id));
-        let there = files.get(&key).map_or_else(|| vanilla.contains(&key), |f| f.is_some());
+        let file = files.get(&key);
+        let there = file.map_or_else(|| vanilla.contains(&key), |f| f.is_some());
         let required = required && (there || !by_plugins_only.contains(&(reg.to_string(), id.to_string())));
-        if !there && required {
+        // (A pack's file may turn out to be broken.)
+        if (!there || file.is_some()) && required {
             wanted.borrow_mut().extend(start_files::REGISTRIES.into_iter().find(|r| *r == reg).map(|r| (r, id.to_string())));
         }
         Some(there || required)
@@ -248,13 +250,13 @@ pub fn check() -> Result<(), String> {
         return Ok(());
     }
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    let crate::data::entry_check::Found { wrong: records, passed } = crate::data::entry_check::check_packs();
-    // (The generator only reads files that are in order.)
-    let mut world = if records.is_empty() { crate::world::worldgen::check_packs() } else { Vec::new() };
-    world.extend(crate::game::enchant_fx::check_packs().into_iter().map(|(id, e)| ("enchantment", id, e)));
-    // What is wrong with an entry is said once.
-    world.retain(|(reg, id, _)| !records.iter().any(|(r, i, _)| r == reg && i == id));
-    for (reg, id, e) in records.into_iter().chain(world) {
+    let crate::data::entry_check::Found { mut wrong, passed } = crate::data::entry_check::check_packs();
+    // (The generator and what makes the enchantments only read files that are in order.)
+    if wrong.is_empty() {
+        wrong = crate::world::worldgen::check_packs();
+        wrong.extend(crate::game::enchant_fx::check_packs().into_iter().map(|(id, e)| ("enchantment", id, e)));
+    }
+    for (reg, id, e) in wrong {
         let who: Vec<String> = match start_files::unread().iter().find(|u| u.registry == reg && u.id == id) {
             Some(u) => vec![u.pack.clone()],
             // Which plugins had a hand in it.
@@ -457,7 +459,7 @@ mod tests {
                 ("fl/worldgen/biome_look/wrong.json", json!({"of": "plains", "changes": {"temperature": "cold"}})),
             ],
         );
-        read(&dir, None).unwrap();
+        read(&dir, None);
         check().unwrap();
         assert_eq!(looks::files().iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["fl:autumn/glow", "fl:winter/plains"]);
         let r = data::blocks::registry();
@@ -525,23 +527,21 @@ mod tests {
     #[test]
     fn packs_take_away_what_the_world_is_made_of() {
         let Some(dir) = own_process("packs_take_away_what_the_world_is_made_of") else { return };
-        let biome = |path: &str| {
-            let mut v = changed(path, json!({}));
-            for step in v["features"].as_array_mut().unwrap() {
-                step.as_array_mut().unwrap().retain(|f| f != "minecraft:monster_room");
-            }
-            v
-        };
-        pack(&dir, &[("minecraft/worldgen/biome/plains.json", biome("worldgen/biome/plains")), ("minecraft/worldgen/structure_set/mineshafts.json", changed("worldgen/structure_set/mineshafts", json!({})))]);
-        let filter = json!({"block": [{"path": "worldgen/structure_set/(villages|mineshafts)"}, {"path": "painting_variant/(earth|wind)"}, {"path": "worldgen/placed_feature/monster_room\\.json"}]});
+        // (Nothing of vanilla's that is left may name them, or the start ends.)
+        let mut grove = changed("worldgen/biome/cherry_grove", json!({}));
+        for step in grove["features"].as_array_mut().unwrap() {
+            step.as_array_mut().unwrap().retain(|f| f != "minecraft:trees_cherry");
+        }
+        pack(&dir, &[("minecraft/worldgen/biome/cherry_grove.json", grove), ("minecraft/worldgen/structure_set/mineshafts.json", changed("worldgen/structure_set/mineshafts", json!({})))]);
+        let filter = json!({"block": [{"path": "worldgen/structure_set/(ancient_cities|mineshafts)"}, {"path": "painting_variant/(earth|wind)"}, {"path": "worldgen/placed_feature/trees_cherry\\.json"}]});
         std::fs::write(dir.join("datapacks/p/pack.mcmeta"), json!({"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": filter}).to_string()).unwrap();
         read(&dir, None);
         check().unwrap();
         let paintings = data::java_registry("painting_variant");
         assert!(!paintings.contains(&"earth") && !paintings.contains(&"wind") && paintings.contains(&"fire"));
         let sets = crate::world::worldgen::structure::registry();
-        assert!(sets.set("villages").is_none() && sets.set("mineshafts").is_some() && sets.def("village_plains").is_some());
-        assert!(data::items::datapack_json("worldgen/placed_feature/monster_room").is_none() && data::items::datapack_json("worldgen/placed_feature/monster_room_deep").is_some());
+        assert!(sets.set("ancient_cities").is_none() && sets.set("mineshafts").is_some() && sets.def("ancient_city").is_some());
+        assert!(data::items::datapack_json("worldgen/placed_feature/trees_cherry").is_none() && data::items::datapack_json("worldgen/placed_feature/trees_plains").is_some());
         assert!(!crate::game::predicate::registry_has("painting_variant", "earth"));
         let options = GenOptions { level_type: "single_biome_surface".into(), ..normal() };
         let w = World::open_with(&dir, 1, 256, &options).unwrap();

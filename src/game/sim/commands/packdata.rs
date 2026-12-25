@@ -185,6 +185,14 @@ pub(super) fn load_data(files: Vec<File>, packs: &[String], vanilla_at: Option<u
         list.sort_by_cached_key(Json::key);
     }
 
+    // What tags of these files need, the last ones that replace the rest.
+    let mut names = Named::new();
+    for ((reg, _), list) in &tag_lists {
+        let Some(reg) = packtags::KINDS.into_iter().find(|kind| kind == reg) else { continue };
+        let first = list.iter().rposition(|(_, file)| file.get("replace") == Some(&Value::Bool(true))).unwrap_or(0);
+        names.extend(list[first..].iter().flat_map(|(_, file)| packtags::needs(file)).map(|id| (reg, false, id)));
+    }
+
     // Install the new entries (references between them must resolve), check every file,
     // and put the old ones back if anything fails. Tags come first: the rest names them.
     let mut tags = packtags::merge(tag_lists, vanilla_at, gone, packs, &mut tell);
@@ -197,7 +205,6 @@ pub(super) fn load_data(files: Vec<File>, packs: &[String], vanilla_at: Option<u
     let old_entries = predicate::pack_entries();
     let old_loot = loot::replace_pack_files(loot.iter().map(|f| (f.key(), f.v.clone().map(Held::Open))).collect());
     predicate::set_pack_entries(entries.iter().filter_map(|f| Some((f.key(), json_tag(f.v.as_ref()?)))));
-    let mut names = Named::new();
     let read = check(&entries, packs, &mut names, &mut errors, |v| (json_tag(&v), Arc::new(v)));
     // The loot code reads predicates as JSON: it gets the packs' ones beside the tables.
     let mut ready = loot::PackFiles::new();

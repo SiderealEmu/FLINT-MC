@@ -119,7 +119,7 @@ const AT_PLACE: C = C::Own(|t| {
 const ATTRIBUTE: &[F] = &[Must("id", Id), Must("attribute", Named("attribute")), Must("amount", LEVEL), Must("operation", Enum(&OPERATIONS))];
 const PLACE: C = C::Own(|t| doubles(t, 3).map(|v| list_of(v.into_iter().map(Tag::Double).collect())));
 const BY: F = Or("offset", POS, D::Nothing);
-const TOLD: F = May("trigger_game_event", Named("game_event"));
+const TOLD: F = May("trigger_game_event", Reg("game_event"));
 
 /// What the effects on entities and at places have in common.
 fn act(kind: &str) -> &'static [F] {
@@ -208,6 +208,7 @@ mod tests {
         assert_eq!(told(damage(score.clone(), json!(1))), "");
         let tick = json!({"tick": [{"effect": {"type": "ignite", "duration": 1}, "requirements": score}]});
         assert!(told(tick).starts_with("Validation error: Parameters [<parameter minecraft:attacking_entity>] are not provided in this context missed input: "));
-        assert!(told(json!({"none": {}})).starts_with("Unknown registry key in ResourceKey[minecraft:root / minecraft:enchantment_effect_component_type]: minecraft:none missed input: "));
+        let none = "Unknown registry key in ResourceKey[minecraft:root / minecraft:enchantment_effect_component_type]: minecraft:none";
+        assert!(told(json!({"none": {}})).starts_with(&format!("{none}; {none} missed input: ")));
     }
 }

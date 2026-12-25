@@ -143,7 +143,8 @@ pub fn unread() -> &'static [Unread] {
     START.get().map_or(&[], |s| &s.unread)
 }
 
-/// Entries (registry and id) that tags of the packs need and nobody has.
+/// Entries (registry and id) that tags need and nobody has, or that a pack has a file for, which
+/// may turn out to be broken.
 pub fn in_tags() -> &'static [(&'static str, String)] {
     START.get().map_or(&[], |s| &s.in_tags)
 }

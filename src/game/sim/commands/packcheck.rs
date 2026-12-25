@@ -89,7 +89,7 @@ mod tests {
         assert_eq!(told("advancement", json!({"criteria": {"a": null}})), "Not a JSON object: null missed input: {\"a\":null}; Advancement criteria cannot be empty");
         assert_eq!(told("advancement", json!({"criteria": {"a": {"trigger": "tick"}}, "requirements": [null]})), "Not a json array: null");
         assert_eq!(told("advancement", json!({"criteria": {"a": {"trigger": "tick"}}, "requirements": [[null]]})), "Not a string: null");
-        assert!(told("loot_table", json!({"pools": [{"rolls": null, "entries": []}]})).starts_with("No key rolls in MapLike["));
+        assert!(told("loot_table", json!({"pools": [{"rolls": null, "entries": []}]})).starts_with("No key rolls in MapLike[{\"entries\":[],\"rolls\":null}]"));
     }
 
     #[test]

@@ -480,7 +480,7 @@ fn keyframes(track: &Tag) -> Vec<i64> {
 /// `AttributeTrack.createCodec`.
 fn track(a: Attr, t: &Tag) -> Read {
     let Tag::Compound(c) = t else { return not("a map", t) };
-    let op = c.get("modifier").map_or(Read::ok(Op::Override), |t| modifier(a.def().kind, t));
+    let op = super::codec::at(c, "modifier").map_or(Read::ok(Op::Override), |t| modifier(a.def().kind, t));
     op.then(|op| {
         let frames = super::codec::field_with("keyframes", c, |t| {
             let Some(items) = elements(t) else { return not("a list", t) };

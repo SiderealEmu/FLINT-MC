@@ -52,6 +52,7 @@ def flint(binary, work, i, pack):
     while time.time() < limit and end == 'no end':
         if b'Flint ready' in open(log, 'rb').read():
             end = 'taken'
+            time.sleep(0.3)  # (Advancements are made ready beside the first ticks.)
         elif server.poll() is not None:
             end = 'refused'
         else:
@@ -118,7 +119,7 @@ def said(lines, java):
 
 def words(text):
     """The words of a message in no order: Flint sorts the keys of JSON objects."""
-    text = re.sub(r'(?:data pack file/\S+: |datapack: )', '', text).replace('data pack', 'datapack')
+    text = re.sub(r"data pack file/\S+: |datapack: |(?<=fallback type: )file/.*?\.zip: |Can't parse function line \d+: '.*': ", '', text).replace('data pack', 'datapack')
     text = re.sub(r'in pack \S+(?=, ignoring)', 'in pack', text)
     return tuple(sorted(re.findall(r'[\w:./#-]+', text)))
 
