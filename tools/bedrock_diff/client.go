@@ -317,6 +317,9 @@ func (c *Client) onPacket(h packet.Header, payload []byte, src, dst net.Addr) {
 		r.Pk, r.Err, r.Canonical, r.Reencoded = strictDecode(c.pool, h, payload, c.shield)
 		if r.Pk != nil {
 			c.handle(r.Pk)
+			if h := Huds[c.Name]; h != nil {
+				h.take(c, r.Pk)
+			}
 		}
 	} else if f, ok := c.cpool[h.PacketID]; ok {
 		// Our own packets are decoded for the dumps only.

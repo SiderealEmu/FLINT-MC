@@ -287,6 +287,40 @@ fn the_parts_of_a_model_go_with_it() {
     }
 }
 
+/// Bedrock clients hear where the displays are that ride something, when that changed.
+#[test]
+fn displays_that_ride_tell_bedrock_of_their_place() {
+    use crate::game::mob::track::MobUpdate;
+    let mut t = sim("riding-told");
+    join(&mut t, [8.5, -60.0, 0.5]);
+    let all = nbt(r#"{Passengers:[{id:"minecraft:block_display"},{id:"minecraft:text_display"},{id:"minecraft:item_display"}]}"#);
+    let base = t.summon_nbt("item_display", [0.5, -60.0, 0.5], &all).unwrap();
+    let parts = t.indirect_passengers(base);
+    let told = |t: &mut Sim| {
+        t.tick_mobs();
+        let mut out = Vec::new();
+        for id in std::iter::once(base).chain(parts.clone()) {
+            crate::game::mob::far::tick(t.mobs.list.get_mut(&id).unwrap(), &mut out, 0);
+        }
+        out.iter()
+            .map(|u| match u {
+                MobUpdate::Flight { id, pos, .. } => (*id, *pos),
+                u => panic!("{u:?}"),
+            })
+            .collect::<Vec<_>>()
+    };
+    let both = |at: [f64; 3]| vec![(parts[0], at), (parts[2], at)];
+    assert_eq!(told(&mut t), both([0.5, -60.0, 0.5]));
+    assert_eq!(told(&mut t), []);
+    t.mobs.list.get_mut(&base).unwrap().pos = [3.5, -60.0, 0.5];
+    assert_eq!(told(&mut t), both([3.5, -60.0, 0.5]));
+    // One that got off goes where everybody is told, and is told anew when it gets on again.
+    t.stop_riding(parts[2]);
+    assert_eq!(told(&mut t), []);
+    assert!(t.start_riding(parts[2], base, true));
+    assert_eq!(told(&mut t), [(parts[2], [3.5, -60.0, 0.5])]);
+}
+
 /// Nothing rides a marker: what is saved on one does not come into the world.
 #[test]
 fn a_marker_comes_without_its_passengers() {

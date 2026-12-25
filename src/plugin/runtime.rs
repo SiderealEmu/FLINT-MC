@@ -41,7 +41,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.119.0";
+pub const API_VERSION: &str = "0.120.0";
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -1103,6 +1103,7 @@ impl Runtime {
                 out.items.extend(c.items.into_iter().map(|it| (p.info.id.clone(), it)));
                 out.blocks.extend(c.blocks.into_iter().map(|b| (p.info.id.clone(), b)));
                 out.icons.extend(c.icons.into_iter().map(|ic| (p.info.id.clone(), ic)));
+                out.menu_pictures.extend(c.menu_pictures.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.models.extend(c.models.into_iter().map(|m| (p.info.id.clone(), m)));
                 if !c.enchantments.is_empty() {
                     enchantments.push((p.info.clone(), c.enchantments, !p.off && p.why.is_none()));
@@ -4683,11 +4684,11 @@ impl server::Host for State {
     }
 
     fn bone_meal(&mut self, at: BlockPos) -> bool {
-        self.host().bone_meal(at)
+        self.changing(at).bone_meal(at)
     }
 
     fn random_tick(&mut self, at: BlockPos) -> bool {
-        self.host().random_tick(at)
+        self.changing(at).random_tick(at)
     }
 
     fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: String) -> Result<u32, String> {
@@ -5264,6 +5265,11 @@ impl server::Host for State {
     fn set_menu_item(&mut self, player: i32, slot: u32, item: Option<ItemStack>) {
         let plugin = self.id.clone();
         self.meeting(player).set_menu_item(&plugin, player, slot, item)
+    }
+
+    fn set_menu_title(&mut self, player: i32, title: String, pictures: Vec<String>) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.meeting(player).set_menu_title(&plugin, player, title, &pictures)
     }
 
     fn close_menu(&mut self, player: i32) {

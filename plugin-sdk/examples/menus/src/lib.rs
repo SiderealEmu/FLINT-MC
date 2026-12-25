@@ -16,7 +16,10 @@
 //! - `/backpack` opens 27 slots of a player's own to put things into: they are there again the
 //!   next time, whatever happens to the player;
 //! - `/gild` opens a workbench: a sword on the left, gold ingots in the middle, and the gilded
-//!   sword to take on the right (it costs four ingots);
+//!   sword to take on the right (it costs four ingots). Its screen is a picture of the plugin's
+//!   own, `assets/bench.png`;
+//! - `/market` opens a stall with an awning that reaches out of the screen (`assets/stall.png`) and
+//!   two shelves to look through: another picture frames the one that is shown;
 //! - `/donate` opens a box: what is in it when it closes goes to the donations, and
 //!   `/donations` shows them to anyone who wants to take something;
 //! - `/toast` slides a notice in at the top of the screen (`/toast minecraft:cake`
@@ -32,6 +35,13 @@ const COLOURS: [&str; 3] = ["Red", "Green", "Blue"];
 /// The shop's goods: the menu slot, the item and what the shop calls it.
 const GOODS: [(u32, &str, &str); 2] = [(11, "minecraft:bread", "bread"), (13, "minecraft:torch", "torches")];
 const CLICKS_SLOT: u32 = 15;
+/// The stall's shelves: the slot of its button, what it is called and what lies on it.
+const SHELVES: [(u32, &str, &[&str]); 2] = [
+    (3, "Food", &["minecraft:bread", "minecraft:apple", "minecraft:cooked_beef", "minecraft:pumpkin_pie", "minecraft:cookie"]),
+    (5, "Light", &["minecraft:torch", "minecraft:lantern", "minecraft:candle", "minecraft:campfire"]),
+];
+/// The row its goods lie in.
+const GOODS_ROW: std::ops::Range<u32> = 9..18;
 /// The slots of the gilding bench: a sword, gold ingots, what comes out.
 const SWORD: u32 = 11;
 const GOLD: u32 = 13;
@@ -56,6 +66,8 @@ struct Menus {
     shops: HashMap<u32, (u32, u32)>,
     /// The gilding benches that are open, by the same number.
     benches: HashSet<u32>,
+    /// The market stalls that are open, and the shelf each shows.
+    stalls: HashMap<u32, usize>,
     /// The donation boxes that are open.
     donating: HashSet<u32>,
     /// Who has the HUD on, and how full their bar is (in tenths).
@@ -85,6 +97,15 @@ impl Menus {
         paid.then(|| sword.named(&format!("{}Gilded {name}", color::GOLD)))
     }
 
+    /// The stall's title and the pictures behind its slots, while it shows a shelf.
+    fn stall(shelf: usize) -> (String, [&'static str; 2]) {
+        (format!("Market: {}", SHELVES[shelf].1), ["menus:stall", ["menus:first_shelf", "menus:second_shelf"][shelf]])
+    }
+
+    fn on_shelf(shelf: usize, slot: u32) -> Option<&'static str> {
+        SHELVES[shelf].2.get(slot.checked_sub(GOODS_ROW.start)? as usize).copied()
+    }
+
     /// Show a menu; its number if that went well.
     fn show(p: &Player, menu: ItemMenu) -> Option<u32> {
         p.show_menu(&menu).inspect_err(|e| p.send_message(&format!("{}{e}", color::RED))).ok()
@@ -101,6 +122,20 @@ impl Menus {
 }
 
 impl Plugin for Menus {
+    fn content() -> Content {
+        // The bench is as large as a menu of three rows. The stall is wider on both sides and
+        // taller, for its awning.
+        let chosen = |name: &str, shelf: usize| {
+            let (column, row) = (SHELVES[shelf].0 as i32 % 9, SHELVES[shelf].0 as i32 / 9);
+            MenuPicture::new(name, include_bytes!("../assets/chosen.png")).at(5 + column * 18, 15 + row * 18).layer(1)
+        };
+        Content::new()
+            .menu_picture(MenuPicture::new("bench", include_bytes!("../assets/bench.png")))
+            .menu_picture(MenuPicture::new("stall", include_bytes!("../assets/stall.png")).at(-4, -28))
+            .menu_picture(chosen("first_shelf", 0))
+            .menu_picture(chosen("second_shelf", 1))
+    }
+
     fn enable() -> Result<Self, String> {
         Command::new("kits").description("Pick a starter kit from a menu").usage("/kits").register()?;
         Command::new("leave-kit").description("Give your kit back").usage("/leave-kit").register()?;
@@ -109,6 +144,7 @@ impl Plugin for Menus {
         Command::new("shop").description("Open the example shop").usage("/shop [rows]").register()?;
         Command::new("backpack").description("Open your backpack").usage("/backpack").register()?;
         Command::new("gild").description("Open the gilding bench").usage("/gild").register()?;
+        Command::new("market").description("Look through the market's shelves").usage("/market").register()?;
         Command::new("donate").description("Give something to everybody").usage("/donate").register()?;
         Command::new("donations").description("See what was donated").usage("/donations").register()?;
         Command::new("toast").description("Show yourself a toast").usage("/toast [item]").register()?;
@@ -167,13 +203,26 @@ impl Plugin for Menus {
                 Self::show(&p, ItemMenu::new("Backpack", 3).open(0..27).stash(&p.uuid));
             }
             "gild" => {
-                let pane = ItemStack::new("minecraft:gray_stained_glass_pane", 1).named(" ");
+                // (Without the picture the empty slots would want glass panes, as the shop's have.)
                 let menu = ItemMenu::new("Gilding bench", 3)
+                    .picture("menus:bench")
                     .open_for([SWORD], &["#minecraft:swords"], 1)
                     .open_for([GOLD], &["minecraft:gold_ingot"], 0)
-                    .take_only([GILDED])
-                    .fill(pane);
+                    .take_only([GILDED]);
                 self.benches.extend(Self::show(&p, menu));
+            }
+            "market" => {
+                let (title, pictures) = Self::stall(0);
+                let mut menu = pictures.iter().fold(ItemMenu::new(&title, 3), |m, id| m.picture(id));
+                for (slot, name, goods) in SHELVES {
+                    menu = menu.item(slot, ItemStack::new(goods[0], 1).named(&format!("{}{name}", color::GOLD)).lore("§7Click: look at this shelf"));
+                }
+                for slot in GOODS_ROW {
+                    if let Some(item) = Self::on_shelf(0, slot) {
+                        menu = menu.item(slot, ItemStack::new(item, 1));
+                    }
+                }
+                self.stalls.extend(Self::show(&p, menu).map(|number| (number, 0)));
             }
             "donate" => self.donating.extend(Self::show(&p, ItemMenu::new("Donate", 1).open(0..9).hand_over())),
             "donations" => {
@@ -248,6 +297,21 @@ impl Plugin for Menus {
     }
 
     fn on_menu_click(&mut self, player: Player, menu: u32, slot: u32, click: MenuClick) -> Outcome {
+        if let Some(shown) = self.stalls.get_mut(&menu) {
+            if let Some(shelf) = SHELVES.iter().position(|s| s.0 == slot).filter(|s| s != shown) {
+                *shown = shelf;
+                for slot in GOODS_ROW {
+                    player.set_menu_item(slot, Self::on_shelf(shelf, slot).map(|item| ItemStack::new(item, 1)).as_ref());
+                }
+                let (title, pictures) = Self::stall(shelf);
+                if let Err(e) = player.set_menu_title(&title, &pictures) {
+                    flint_plugin::warn!("the stall keeps its title: {e}");
+                }
+            } else if let Some(item) = Self::on_shelf(*shown, slot) {
+                let _ = player.give(item, 1);
+            }
+            return Outcome::Allow;
+        }
         let Some((clicks, close)) = self.shops.get_mut(&menu) else { return Outcome::Allow };
         *clicks += 1;
         if let Some((_, item, name)) = GOODS.iter().find(|g| g.0 == slot) {
@@ -288,6 +352,7 @@ impl Plugin for Menus {
     fn on_menu_close(&mut self, player: Player, menu: u32, items: Vec<MenuItem>) -> Outcome {
         // (What lies on the gilding bench goes back to the player by itself.)
         self.benches.remove(&menu);
+        self.stalls.remove(&menu);
         if self.donating.remove(&menu) && !items.is_empty() {
             let count: u32 = items.iter().map(|i| i.item.count as u32).sum();
             for i in items {

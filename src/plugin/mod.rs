@@ -53,6 +53,7 @@ pub mod loot;
 pub mod marks;
 mod memories;
 pub mod menu;
+pub mod menu_pictures;
 pub mod mobs;
 pub mod mods;
 pub mod models;
@@ -1579,6 +1580,10 @@ pub trait Host {
         Err("not supported".into())
     }
     fn set_menu_item(&mut self, plugin: &str, id: i32, slot: u32, item: Option<ItemStack>) {}
+    /// Another title and other pictures for the item menu `plugin` shows player `id`.
+    fn set_menu_title(&mut self, plugin: &str, id: i32, title: String, pictures: &[String]) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn close_menu(&mut self, plugin: &str, id: i32) {}
     fn menu_items(&self, plugin: &str, id: i32) -> Vec<MenuItem> {
         Vec::new()
