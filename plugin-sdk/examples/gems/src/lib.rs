@@ -1140,10 +1140,11 @@ impl Plugin for Gems {
         Outcome::Allow
     }
 
-    /// A ruby beetle that is given a ruby spreads its wings.
+    /// A ruby beetle that is given a ruby spreads its wings, and carries the ruby from then on.
     fn on_interact_entity(&mut self, player: Player, entity: Entity, hand: Hand) -> Outcome {
         if entity.kind == RUBY_BEETLE && hand == Hand::MainHand && player.held_item.as_ref().is_some_and(|i| i.id == RUBY) && entity.play("flutter").is_ok() {
             server::take_item(player.id, RUBY, 1);
+            let _ = entity.set_equipment(EquipmentSlot::MainHand, Some(&ItemStack::new(RUBY, 1)));
             return Outcome::Cancel;
         }
         Outcome::Allow

@@ -35,6 +35,7 @@ pub mod fences;
 pub mod flats;
 pub mod follow;
 pub mod fixed;
+pub mod formula;
 pub mod hung;
 pub mod in_hand;
 pub mod item_uses;

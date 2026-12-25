@@ -4331,15 +4331,47 @@ The bone named with `head` turns to where the mob looks.
 - It is made of boxes: at most 64 bones and 512 boxes, within 32 blocks of its feet. Java
   players have an entity for every bone with boxes, so a mob that turns up in dozens should
   have few.
-- Animations hold numbers. Formulas (Molang, such as `math.sin(q.anim_time)`) cannot be read,
-  and the plugin's log says where one is. Smooth and straight keyframes both work, up to 64
-  animations of at most ten minutes. When a bone is larger one way than another, bones on it
-  that are turned look a little different on Java.
+- Smooth and straight keyframes both work, up to 64 animations of at most ten minutes. When a
+  bone is larger one way than another, bones on it that are turned look a little different on
+  Java.
 - The picture is a PNG, 16 to 512 pixels a side. Pixels that are half see-through work.
-- What it holds or wears is not drawn, though it counts. On Java it casts no shadow, players
-  in spectator mode see the mob underneath as a ghost, and a name is over its head only when
-  it is always to be seen (`CustomNameVisible`).
+- What it wears is not drawn, though it counts. On Java it casts no shadow, players in
+  spectator mode see the mob underneath as a ghost, and a name is over its head only when it is
+  always to be seen (`CustomNameVisible`).
 - The dead are gone after a second, so a `death` may take that long.
+
+*What it holds* is in a bone called `rightItem` (its main hand) or `leftItem` (its off hand),
+on the arm that is to move it. Such a bone needs no boxes. The game's own people have them at
+`[-6, 15, 1]` and `[6, 15, 1]`, on arms that hang down from `[-5, 22, 0]` and `[5, 22, 0]`: an item is
+three pixels below its bone and three before it, and points ahead. A shape without these bones
+shows nothing in its hands. The ruby beetle carries the ruby you give it below its horn:
+
+```rust
+entity.set_equipment(EquipmentSlot::MainHand, Some(&ItemStack::new("gems:ruby", 1)))?;
+```
+
+*Formulas* (Molang) can stand for any number of an animation, as you type them into Blockbench:
+`math.sin(query.anim_time * 180) * 20` swings a tail once every two seconds. Angles are in
+degrees. An animation that is all formulas and has no length goes on for ever. The legs of the
+game's own mobs go by how far they went, so that they keep step at any speed, and yours can too:
+
+```json
+"leg_left": { "rotation": ["math.cos(query.modified_distance_moved * 38.17) * 80 * query.modified_move_speed", 0, 0] }
+```
+
+| After `query.` or `q.` | What it is |
+| --- | --- |
+| `anim_time`, `life_time`, `delta_time` | seconds since the animation began, since the mob is there, since the last look |
+| `modified_distance_moved`, `modified_move_speed` | how far it has walked, and how long its strides are (0 to 1) |
+| `ground_speed`, `vertical_speed` | blocks a second |
+| `target_x_rotation`, `target_y_rotation` | where its head looks, in degrees |
+| `health`, `max_health` | half hearts |
+| `is_on_ground`, `is_moving`, `is_in_water`, `is_on_fire`, `is_baby`, `is_alive`, `is_riding`, `has_rider` | 1 or 0, as in `query.is_on_fire ? 30 : 0` |
+
+All of `math.` is there but what is random (`random`, `die_roll`): the players around it are to see the
+same. There are no variables. `anim_time_update` can make an animation's time go by
+something else than time, such as `"query.modified_distance_moved * 0.1"`. The plugin's log says
+which formula cannot be read, and why.
 
 **Telling mobs what to do** works for every mob, the game's too:
 
@@ -4687,7 +4719,8 @@ sneaking or holding a shield. The head goes on looking where the player looks, t
 more. An animation fades in and out by itself, and the next one takes over from where the last one
 is, so blows of a combo flow into each other. (It takes 0.15 seconds to fade out: have a whole turn
 of the body done by then, or it turns back.) One that loops, or stays at its end, goes on until
-`Player::stop_playing`.
+`Player::stop_playing`. Formulas work as in mobs' animations if they ask for the time only
+(`query.anim_time`) and the animation has a length.
 
 - **Bedrock** players see it on others and on themselves from outside. Through their own eyes they
   see the game's own blow.

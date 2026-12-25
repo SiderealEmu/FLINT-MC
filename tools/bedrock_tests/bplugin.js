@@ -885,7 +885,7 @@ async function gemBeetle(c, run, files, reg) {
   const missing = Object.values(desc.animations || { none: 'none' }).filter(a => !moves[a] && !ways[a])
   check('the pack draws a mob with a shape of its own: its type, its bones, its picture and its movements',
     listed && short(names) === '["flint:plays:0","flint:walks:0"]' && desc.identifier === TYPE && desc.geometry.default === geo.description.identifier &&
-    geo.bones.length === 14 && missing.length === 0 && files['textures/entity/flint/mob_gems_ruby_beetle.png'],
+    geo.bones.length === 15 && desc.enable_attachables === true && missing.length === 0 && files['textures/entity/flint/mob_gems_ruby_beetle.png'],
     short(listed) + ' ' + short(names) + ' ' + short(desc) + ' ' + short(missing))
   const ints = p => p && p.properties ? p.properties.ints.map(x => x.value) : null
   await run('/kill @e[type=gems:ruby_beetle]')
@@ -906,6 +906,12 @@ async function gemBeetle(c, run, files, reg) {
   // Two numbers for each movement, taken in turn, or the client would not begin it anew.
   check('its plugin has it flutter, and flutter again', r.some(t => t.includes('spreads its wings')) && first > 0 && again > 0 && first !== again && Math.ceil(first / 2) === Math.ceil(again / 2) && told().pop() === 0,
     short(r) + ' ' + first + ' ' + again + ' ' + short(told()))
+  // The client draws what it holds, in its bone `rightItem`.
+  c.got.mob_equipment = []
+  r = await run('/item replace entity @e[type=gems:ruby_beetle,limit=1] weapon.mainhand with gems:ruby', 500)
+  const holds = (c.got.mob_equipment || []).filter(p => String(p.runtime_entity_id) === id).map(p => p.item && p.item.network_id)
+  const ruby = (reg.find(i => i.name === 'gems:ruby') || {}).runtime_id
+  check('it is told of the ruby the beetle holds', holds.length === 1 && holds[0] === ruby, short(r) + ' ' + short(holds) + ' ' + ruby)
   c.got.set_entity_data = []
   await run('/kill @e[type=gems:ruby_beetle]', 1600)
   const last = told()

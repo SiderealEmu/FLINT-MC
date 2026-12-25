@@ -21,10 +21,12 @@
 
 use super::MobShape;
 use super::content::{JavaFiles, split};
+use super::formula::{Facts, Formula, STEP};
 use super::models::Face;
 use crate::skin::image::Image;
 use serde_json::{Value as Json, json};
 use std::fmt::Write;
+use std::sync::Arc;
 
 /// The number of the first shape's Bedrock type, after those of the models.
 pub const FIRST_RID: i32 = super::models::FIRST_RID + super::models::MAX_MODELS as i32;
@@ -87,14 +89,34 @@ pub enum End {
     Again,
 }
 
+/// A number of an animation.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Number {
+    Is(f32),
+    Formula(Arc<Formula>),
+}
+
+impl Number {
+    fn of(&self, facts: &Facts) -> f32 {
+        match self {
+            Number::Is(n) => *n,
+            Number::Formula(f) => f.of(facts),
+        }
+    }
+}
+
+fn all_of(v: &[Number; 3], facts: &Facts) -> [f32; 3] {
+    v.each_ref().map(|n| n.of(facts))
+}
+
 /// What one channel (turn, place or size) of a bone is at one moment.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Key {
     /// Seconds.
     pub at: f32,
     /// As it is come to, and as it is left.
-    pub before: [f32; 3],
-    pub after: [f32; 3],
+    pub before: [Number; 3],
+    pub after: [Number; 3],
     /// Curved (Catmull-Rom) to and from its neighbours.
     pub smooth: bool,
 }
@@ -106,6 +128,12 @@ pub struct Channels {
     pub size: Vec<Key>,
 }
 
+impl Channels {
+    fn each(&self) -> impl Iterator<Item = &Vec<Key>> {
+        [&self.turn, &self.place, &self.size].into_iter()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Animation {
     /// The last word of the file's name for it: `walk` of `animation.beetle.walk`.
@@ -113,6 +141,12 @@ pub struct Animation {
     /// Seconds.
     pub length: f32,
     pub end: End,
+    /// It is all formulas and the file does not say how long it takes: it goes on, and its time with it.
+    pub endless: bool,
+    /// How its time goes by, if not as time does: what that is after a look at it (`anim_time_update`).
+    pub clock: Option<Formula>,
+    /// Some formula asks for more than the time.
+    pub asks: bool,
     /// By the bones' places in the list they were read with.
     pub bones: Vec<(u16, Channels)>,
 }
@@ -129,6 +163,8 @@ pub struct Shape {
     pub bones: Vec<Bone>,
     /// The bones that have boxes: those Java clients have an entity for.
     pub drawn: Vec<u16>,
+    /// The bones what it holds is in, and whether that is its left hand.
+    pub hands: Vec<(u16, bool)>,
     /// The bone that turns to where the mob looks.
     pub head: Option<u16>,
     /// By name.
@@ -153,6 +189,28 @@ fn number(v: &Json) -> Result<f32, String> {
         _ => None,
     };
     n.map(|n| n as f32).filter(|n| n.is_finite()).ok_or_else(|| "has something else where a number should be".into())
+}
+
+/// A number, or the formula of one.
+fn worked_out(v: &Json) -> Result<Number, String> {
+    let Json::String(text) = v else { return number(v).map(Number::Is) };
+    if let Ok(n) = number(v) {
+        return Ok(Number::Is(n));
+    }
+    let f = Formula::read(text).map_err(|why| {
+        let short: String = text.chars().take(60).collect();
+        format!("has the formula \"{short}{}\", which {why}", if short.len() < text.len() { "..." } else { "" })
+    })?;
+    Ok(if f.asks()[0] { Number::Formula(Arc::new(f)) } else { Number::Is(f.of(&Facts::default())) })
+}
+
+fn three(v: &Json) -> Result<[Number; 3], String> {
+    match v {
+        Json::Array(a) if a.len() == 3 => Ok([worked_out(&a[0])?, worked_out(&a[1])?, worked_out(&a[2])?]),
+        Json::Array(a) if a.len() == 1 => three(&a[0]),
+        Json::Number(_) | Json::String(_) => worked_out(v).map(|n| [n.clone(), n.clone(), n]),
+        _ => Err("needs three numbers".into()),
+    }
 }
 
 fn vec3(v: &Json) -> Result<[f32; 3], String> {
@@ -361,14 +419,14 @@ const ROOT: &str = "flint_root";
 
 fn key(at: f32, v: &Json) -> Result<Key, String> {
     if let Json::Object(o) = v {
-        let side = |k: &str| some(o.get(k), vec3);
+        let side = |k: &str| some(o.get(k), three);
         let (before, after) = (side("pre")?, side("post")?);
-        let after = after.or(before).ok_or("has a moment with neither \"pre\" nor \"post\"")?;
+        let after = after.or_else(|| before.clone()).ok_or("has a moment with neither \"pre\" nor \"post\"")?;
         let smooth = o.get("lerp_mode").and_then(Json::as_str) == Some("catmullrom");
-        return Ok(Key { at, before: before.unwrap_or(after), after, smooth });
+        return Ok(Key { at, before: before.unwrap_or_else(|| after.clone()), after, smooth });
     }
-    let to = vec3(v)?;
-    Ok(Key { at, before: to, after: to, smooth: false })
+    let to = three(v)?;
+    Ok(Key { at, before: to.clone(), after: to, smooth: false })
 }
 
 fn channel(v: Option<&Json>) -> Result<Vec<Key>, String> {
@@ -417,21 +475,35 @@ pub(super) fn animations(text: &str, bones: &[&str]) -> Result<Vec<Animation>, S
             let i = bones.iter().position(|b| b.eq_ignore_ascii_case(bone)).ok_or_else(|| bad(format!("moves the bone \"{bone}\", which is not there")))?;
             let read = |k: &str| channel(c.get(k)).map_err(|why| bad(format!("{why} (the {k} of the bone \"{bone}\")")));
             let c = Channels { turn: read("rotation")?, place: read("position")?, size: read("scale")? };
-            for k in [&c.turn, &c.place, &c.size] {
+            for k in c.each() {
                 keys += k.len();
                 last = last.max(k.last().map_or(0.0, |k| k.at));
             }
             moved.push((i as u16, c));
         }
         moved.sort_by_key(|m| m.0);
-        let length = some(a.get("animation_length"), number).map_err(bad)?.unwrap_or(last);
+        let said = some(a.get("animation_length"), number).map_err(bad)?;
+        let length = said.unwrap_or(last);
         if !(0.0..=MAX_LENGTH).contains(&length) || last > MAX_LENGTH {
             return Err(bad(format!("must take no more than {MAX_LENGTH} seconds")));
         }
         if keys > MAX_KEYS {
             return Err(bad(format!("has more than {MAX_KEYS} moments")));
         }
-        out.push(Animation { name, length, end, bones: moved });
+        let clock = match a.get("anim_time_update") {
+            Some(Json::String(text)) => {
+                let f = Formula::read(text).map_err(|why| bad(format!("has a time (anim_time_update) that {why}")))?;
+                // (What it is when nothing is said.)
+                Some(f).filter(|f| *f != Formula::read("query.anim_time + query.delta_time").expect("it is one"))
+            }
+            _ => None,
+        };
+        let all = moved.iter().flat_map(|(_, c)| c.each().flatten()).flat_map(|k| k.before.iter().chain(&k.after));
+        let formulas = all.filter_map(|n| if let Number::Formula(f) = n { Some(&**f) } else { None });
+        let asks: Vec<_> = formulas.chain(&clock).map(Formula::asks).collect();
+        let endless = said.is_none() && last == 0.0 && !asks.is_empty();
+        let end = if endless { End::Again } else { end };
+        out.push(Animation { name, length, end, endless, clock, asks: asks.iter().any(|a| a[1]), bones: moved });
     }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(out)
@@ -463,7 +535,9 @@ pub fn read(id: &str, s: &MobShape, rid: i32) -> Result<Shape, String> {
         }
     };
     let (ns, name) = split(id);
+    let hand = |name: &str, left: bool| bones.iter().position(|b| b.name.eq_ignore_ascii_case(name)).map(|i| (i as u16, left));
     Ok(Shape {
+        hands: hand("rightItem", false).into_iter().chain(hand("leftItem", true)).collect(),
         id: id.into(),
         actor: format!("{ns}:mob_{name}"),
         rid,
@@ -491,13 +565,12 @@ pub struct Placed {
     pub size: [f32; 3],
 }
 
-/// What a mob is doing: which animations it plays and for how many seconds, where its head
-/// looks (degrees up and down, then round, from where its body does), and how far a dying
-/// one has fallen over (degrees).
+/// What a mob is doing: which animations it plays and for how many seconds, what their formulas
+/// can ask for (with where its head looks), and how far a dying one has fallen over (degrees).
 #[derive(Clone, Copy, Debug)]
 pub struct Doing<'a> {
     pub plays: &'a [(u16, f32)],
-    pub look: [f32; 2],
+    pub facts: Facts,
     pub fallen: f32,
 }
 
@@ -529,22 +602,24 @@ fn world_point(p: [f32; 3]) -> [f32; 3] {
     [p[0], p[1], -p[2]]
 }
 
-/// A channel `t` seconds into its animation; None when the animation leaves it alone.
-fn sample(keys: &[Key], t: f32) -> Option<[f32; 3]> {
+/// A channel at `facts.anim_time` of its animation; None when the animation leaves it alone.
+fn sample(keys: &[Key], facts: &Facts) -> Option<[f32; 3]> {
+    let t = facts.anim_time;
     let next = keys.partition_point(|k| k.at <= t);
     if next == 0 {
-        return keys.first().map(|k| k.before);
+        return keys.first().map(|k| all_of(&k.before, facts));
     }
     let a = &keys[next - 1];
-    let Some(b) = keys.get(next) else { return Some(a.after) };
+    let p1 = all_of(&a.after, facts);
+    let Some(b) = keys.get(next) else { return Some(p1) };
+    let p2 = all_of(&b.before, facts);
     let f = (t - a.at) / (b.at - a.at);
     if !a.smooth && !b.smooth {
-        return Some([0, 1, 2].map(|i| a.after[i] + (b.before[i] - a.after[i]) * f));
+        return Some([0, 1, 2].map(|i| p1[i] + (p2[i] - p1[i]) * f));
     }
     // As Blockbench draws it: the ends are their own neighbours.
-    let (p1, p2) = (a.after, b.before);
-    let p0 = if next >= 2 { keys[next - 2].after } else { p1 };
-    let p3 = keys.get(next + 1).map_or(p2, |k| k.before);
+    let p0 = if next >= 2 { all_of(&keys[next - 2].after, facts) } else { p1 };
+    let p3 = keys.get(next + 1).map_or(p2, |k| all_of(&k.before, facts));
     Some([0, 1, 2].map(|i| {
         let (v0, v1) = ((p2[i] - p0[i]) * 0.5, (p3[i] - p1[i]) * 0.5);
         (2.0 * p1[i] - 2.0 * p2[i] + v0 + v1) * f * f * f + (-3.0 * p1[i] + 3.0 * p2[i] - 2.0 * v0 - v1) * f * f + v0 * f + p1[i]
@@ -554,6 +629,9 @@ fn sample(keys: &[Key], t: f32) -> Option<[f32; 3]> {
 impl Animation {
     /// The time in it `t` seconds after it began, or None when it is over.
     fn moment(&self, t: f32) -> Option<f32> {
+        if self.endless {
+            return Some(t);
+        }
         match self.end {
             End::Over => (t <= self.length).then_some(t),
             End::Stays => Some(t.min(self.length)),
@@ -564,7 +642,49 @@ impl Animation {
 
     /// Whether anything about it changes with time.
     pub fn moves(&self) -> bool {
-        self.bones.iter().any(|(_, c)| [&c.turn, &c.place, &c.size].iter().any(|k| k.len() > 1))
+        let formula = |k: &Key| k.before.iter().chain(&k.after).any(|n| matches!(n, Number::Formula(_)));
+        self.bones.iter().any(|(_, c)| c.each().any(|k| k.len() > 1 || k.iter().any(formula)))
+    }
+
+    /// What its time is a tick after it was `t`.
+    pub fn next(&self, t: f32, facts: &Facts) -> f32 {
+        self.clock.as_ref().map_or(t + STEP, |f| f.of(&Facts { anim_time: t, ..*facts }))
+    }
+}
+
+impl Key {
+    /// Both, of an animation that has no formulas.
+    pub fn plain(&self) -> [[f32; 3]; 2] {
+        [&self.before, &self.after].map(|v| all_of(v, &Facts::default()))
+    }
+}
+
+impl Animation {
+    /// The same without formulas: what they come to at each tick is written down.
+    pub fn plain(mut self) -> Result<Animation, String> {
+        if self.asks || self.clock.is_some() {
+            return Err("asks for more than the time (query.anim_time), which nobody would answer".into());
+        }
+        if self.endless {
+            return Err("is all formulas: say how long it takes (animation_length)".into());
+        }
+        let ticks = (self.length / STEP).ceil() as u32;
+        for keys in self.bones.iter_mut().flat_map(|(_, c)| [&mut c.turn, &mut c.place, &mut c.size]) {
+            if !keys.iter().flat_map(|k| k.before.iter().chain(&k.after)).any(|n| matches!(n, Number::Formula(_))) {
+                continue;
+            }
+            let mut times: Vec<f32> = (0..=ticks).map(|t| (t as f32 * STEP).min(self.length)).chain(keys.iter().map(|k| k.at)).collect();
+            times.sort_by(f32::total_cmp);
+            times.dedup();
+            let at = |t: f32| {
+                let facts = Facts { anim_time: t, life_time: t, ..Default::default() };
+                let own = keys.iter().find(|k| k.at == t).map(|k| [&k.before, &k.after].map(|v| all_of(v, &facts)));
+                let [before, after] = own.unwrap_or([sample(keys, &facts).unwrap_or_default(); 2]).map(|v| v.map(Number::Is));
+                Key { at: t, before, after, smooth: false }
+            };
+            *keys = times.into_iter().map(at).collect();
+        }
+        Ok(self)
     }
 }
 
@@ -581,23 +701,25 @@ impl Shape {
         let mut moves = [([0.0f32; 3], [0.0f32; 3], [1.0f32; 3]); MAX_BONES];
         for &(a, t) in doing.plays {
             let Some(a) = self.animations.get(a as usize) else { continue };
-            let Some(t) = a.moment(t) else { continue };
+            let Some(anim_time) = a.moment(t) else { continue };
+            let facts = Facts { anim_time, ..doing.facts };
             for (bone, c) in &a.bones {
                 let m = &mut moves[*bone as usize];
-                if let Some(v) = sample(&c.turn, t) {
+                if let Some(v) = sample(&c.turn, &facts) {
                     m.0 = [0, 1, 2].map(|i| m.0[i] + v[i]);
                 }
-                if let Some(v) = sample(&c.place, t) {
+                if let Some(v) = sample(&c.place, &facts) {
                     m.1 = [0, 1, 2].map(|i| m.1[i] + v[i]);
                 }
-                if let Some(v) = sample(&c.size, t) {
+                if let Some(v) = sample(&c.size, &facts) {
                     m.2 = [0, 1, 2].map(|i| m.2[i] * v[i]);
                 }
             }
         }
         if let Some(h) = self.head {
             let m = &mut moves[h as usize];
-            (m.0[0], m.0[1]) = (m.0[0] + doing.look[0], m.0[1] + doing.look[1]);
+            let look = doing.facts.look;
+            (m.0[0], m.0[1]) = (m.0[0] + look[0], m.0[1] + look[1]);
         }
         // A dying one falls onto its side, round its feet.
         let feet = Placed { at: [0.0; 3], turn: round(2, -doing.fallen), size: [1.0; 3] };
@@ -615,6 +737,11 @@ impl Shape {
                 size: [0, 1, 2].map(|i| on.size[i] * size[i]),
             });
         }
+    }
+
+    /// How many entities Java clients have for it: one for each bone with boxes, then one for each hand.
+    pub fn parts(&self) -> usize {
+        self.drawn.len() + self.hands.len()
     }
 
     /// The farthest a box of a bone is from the point it turns round, along any axis.
@@ -749,16 +876,20 @@ fn write_channel(out: &mut String, name: &str, keys: &[Key], first: &mut bool) {
     if keys.is_empty() {
         return;
     }
-    let list = |v: [f32; 3]| json!(v).to_string();
+    let one = |n: &Number| match n {
+        Number::Is(n) => json!(n),
+        Number::Formula(f) => json!(f.to_string()),
+    };
+    let list = |v: &[Number; 3]| Json::Array(v.iter().map(one).collect()).to_string();
     let _ = write!(out, "{}\"{name}\":{{", if std::mem::take(first) { "" } else { "," });
     for (i, k) in keys.iter().enumerate() {
         let comma = if i == 0 { "" } else { "," };
         let _ = write!(out, "{comma}\"{:?}\":", k.at);
         let _ = match (k.smooth, k.before == k.after) {
-            (false, true) => write!(out, "{}", list(k.after)),
-            (false, false) => write!(out, "{{\"pre\":{},\"post\":{}}}", list(k.before), list(k.after)),
-            (true, true) => write!(out, "{{\"post\":{},\"lerp_mode\":\"catmullrom\"}}", list(k.after)),
-            (true, false) => write!(out, "{{\"pre\":{},\"post\":{},\"lerp_mode\":\"catmullrom\"}}", list(k.before), list(k.after)),
+            (false, true) => write!(out, "{}", list(&k.after)),
+            (false, false) => write!(out, "{{\"pre\":{},\"post\":{}}}", list(&k.before), list(&k.after)),
+            (true, true) => write!(out, "{{\"post\":{},\"lerp_mode\":\"catmullrom\"}}", list(&k.after)),
+            (true, false) => write!(out, "{{\"pre\":{},\"post\":{},\"lerp_mode\":\"catmullrom\"}}", list(&k.before), list(&k.after)),
         };
     }
     out.push('}');
@@ -795,7 +926,14 @@ impl Shape {
                 End::Stays => "\"hold_on_last_frame\"",
                 End::Again => "true",
             };
-            let _ = write!(out, ",\"animation.flint.{file}.{i}\":{{\"loop\":{end},\"animation_length\":{:?},\"bones\":{{", a.length.max(0.05));
+            let _ = write!(out, ",\"animation.flint.{file}.{i}\":{{\"loop\":{end},");
+            if !a.endless {
+                let _ = write!(out, "\"animation_length\":{:?},", a.length.max(0.05));
+            }
+            if let Some(clock) = &a.clock {
+                let _ = write!(out, "\"anim_time_update\":\"{clock}\",");
+            }
+            out.push_str("\"bones\":{");
             for (n, (bone, c)) in a.bones.iter().enumerate() {
                 let _ = write!(out, "{}{}:{{", if n == 0 { "" } else { "," }, json!(self.bones[*bone as usize].name));
                 let mut first = true;
@@ -904,6 +1042,8 @@ impl Shape {
                     "animations": animations,
                     "scripts": { "animate": always },
                     "render_controllers": ["controller.render.default"],
+                    // (What it holds is drawn in the bones `rightItem` and `leftItem`.)
+                    "enable_attachables": !self.hands.is_empty(),
                 }
             }
         });
@@ -933,13 +1073,34 @@ pub mod tests {
         MobShape { geometry: BEETLE.into(), texture: PICTURE.to_vec(), animations: Some(MOVES.into()), head: Some("head".into()) }
     }
 
+    /// A thing of one leg that swings as it walks, an arm that goes up when it burns, and two hands.
+    pub fn strider() -> MobShape {
+        let bones = json!([
+            { "name": "body", "pivot": [0, 12, 0], "cubes": [{ "origin": [-4, 12, -2], "size": [8, 12, 4], "uv": [0, 0] }] },
+            { "name": "leg", "parent": "body", "pivot": [0, 12, 0], "cubes": [{ "origin": [-2, 0, -2], "size": [4, 12, 4], "uv": [0, 16] }] },
+            { "name": "rightArm", "parent": "body", "pivot": [-5, 22, 0], "cubes": [{ "origin": [-8, 12, -2], "size": [4, 12, 4], "uv": [0, 32] }] },
+            { "name": "rightItem", "parent": "rightArm", "pivot": [-6, 15, 1] },
+            { "name": "leftItem", "parent": "body", "pivot": [6, 15, 1] },
+        ]);
+        let swing = "math.cos(query.modified_distance_moved * 38.17) * 80 * query.modified_move_speed";
+        let moves = json!({
+            "a.walk": { "loop": true, "bones": { "leg": { "rotation": [swing, 0, 0] }, "rightArm": { "rotation": [format!("-({swing})"), 0, 0] } } },
+            "a.idle": { "loop": true, "bones": { "rightArm": { "rotation": ["query.is_on_fire ? -90 : 0", 0, 0] } } },
+        });
+        shape_of(bones, Some(moves))
+    }
+
     /// A shape of bones given as JSON, with animations.
     fn made(bones: Json, animations: Option<Json>) -> Result<Shape, String> {
+        read("zoo:crab", &shape_of(bones, animations), 5000)
+    }
+
+    fn shape_of(bones: Json, animations: Option<Json>) -> MobShape {
         let geometry = json!({ "format_version": "1.12.0", "minecraft:geometry": [{
             "description": { "identifier": "geometry.x", "texture_width": 64, "texture_height": 64 }, "bones": bones,
         }] });
         let animations = animations.map(|a| json!({ "format_version": "1.8.0", "animations": a }).to_string());
-        read("zoo:crab", &MobShape { geometry: geometry.to_string(), texture: png(64, [200, 90, 40, 255]), animations, head: None }, 5000)
+        MobShape { geometry: geometry.to_string(), texture: png(64, [200, 90, 40, 255]), animations, head: None }
     }
 
     fn arm() -> Json {
@@ -950,9 +1111,14 @@ pub mod tests {
         ])
     }
 
+    /// How far something turned like this looks up (its angle).
+    pub fn ahead(turn: [f32; 4]) -> f32 {
+        turned(turn, [0.0, 0.0, 1.0])[1].clamp(-1.0, 1.0).asin()
+    }
+
     fn stood(s: &Shape, plays: &[(u16, f32)], look: [f32; 2]) -> Vec<Placed> {
         let mut out = Vec::new();
-        s.stand(&Doing { plays, look, fallen: 0.0 }, &mut out);
+        s.stand(&Doing { plays, facts: Facts { look, ..Default::default() }, fallen: 0.0 }, &mut out);
         out
     }
 
@@ -963,7 +1129,8 @@ pub mod tests {
     #[test]
     fn a_blockbench_shape_is_read() {
         let s = read("gems:ruby_beetle", &beetle(), 5000).unwrap();
-        assert_eq!((s.actor.as_str(), s.bones.len(), s.drawn.len()), ("gems:mob_ruby_beetle", 13, 13));
+        assert_eq!((s.actor.as_str(), s.bones.len(), s.drawn.len(), s.parts()), ("gems:mob_ruby_beetle", 14, 13, 14));
+        assert_eq!(s.hands, [(13, false)]);
         assert_eq!(s.head.map(|h| s.bones[h as usize].name.as_str()), Some("head"));
         let names: Vec<&str> = s.animations.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names, ["attack", "death", "flutter", "hurt", "idle", "walk"]);
@@ -975,7 +1142,7 @@ pub mod tests {
         // Parents come first whatever the file's order; a bone without boxes is not drawn.
         let s = made(arm(), None).unwrap();
         assert_eq!(s.bones.iter().map(|b| (b.name.as_str(), b.parent)).collect::<Vec<_>>(), [("body", None), ("empty", None), ("arm", Some(0))]);
-        assert_eq!(s.drawn, [0, 2]);
+        assert_eq!((s.drawn, s.hands), (vec![0, 2], Vec::new()));
     }
 
     #[test]
@@ -992,10 +1159,10 @@ pub mod tests {
         assert!(why(bone(json!({ "poly_mesh": {} })), None).contains("only boxes"));
         assert!(why(bone(json!({ "cubes": [{ "origin": [0, 0, 900], "size": [1, 1, 1], "uv": [0, 0] }] })), None).contains("farther than 32 blocks"));
         assert!(why(bone(json!({ "cubes": [{ "origin": [0, 0, 0], "size": [1, 1, 1] }] })), None).contains("no \"uv\""));
-        let formula = json!({ "animation.a.walk": { "bones": { "a": { "rotation": ["math.sin(q.anim_time)", 0, 0] } } } });
+        let formula = json!({ "animation.a.walk": { "bones": { "a": { "rotation": ["math.sin(variable.x)", 0, 0] } } } });
         assert!(why(arm(), Some(json!({ "x.walk": { "bones": { "leg": {} } } }))).contains("the bone \"leg\""));
         let told = why(bone(json!({})), Some(formula));
-        assert!(told.contains("animation \"walk\"") && told.contains("only numbers"), "{told}");
+        assert!(told.contains("animation \"walk\" has the formula \"math.sin(variable.x)\", which has \"variable.x\": there are no variables"), "{told}");
         let twice = json!({ "a.walk": {}, "b.walk": {} });
         assert!(why(arm(), Some(twice)).contains("two animations named \"walk\""));
 
@@ -1048,19 +1215,65 @@ pub mod tests {
         assert!(ahead([-90.0, 0.0])[1] > 0.99 && ahead([90.0, 0.0])[1] < -0.99);
         assert!(ahead([0.0, 90.0])[0] < -0.99, "{:?}", ahead([0.0, 90.0]));
         let mut out = Vec::new();
-        s.stand(&Doing { plays: &[], look: [0.0; 2], fallen: 90.0 }, &mut out);
+        s.stand(&Doing { plays: &[], facts: Facts::default(), fallen: 90.0 }, &mut out);
         assert!(out[0].at[1].abs() < 1e-3 && out[0].at[0].abs() > 5.0, "{:?}", out[0]);
     }
 
     #[test]
     fn curves_pass_through_their_moments() {
-        let k = |at: f32, v: f32, smooth: bool| Key { at, before: [v; 3], after: [v; 3], smooth };
+        let k = |at: f32, v: f32, smooth: bool| Key { at, before: [v; 3].map(Number::Is), after: [v; 3].map(Number::Is), smooth };
         let keys = [k(0.0, 0.0, true), k(1.0, 10.0, true), k(2.0, 0.0, false)];
-        let at = |t: f32| sample(&keys, t).unwrap()[0];
+        let at = |t: f32| sample(&keys, &Facts { anim_time: t, ..Default::default() }).unwrap()[0];
         assert!([at(0.0), at(1.0), at(2.0), at(9.0)] == [0.0, 10.0, 0.0, 0.0]);
         // Blockbench's curve, whose ends are their own neighbours.
         assert!((at(0.5) - 5.625).abs() < 1e-3 && (at(1.5) - 5.625).abs() < 1e-3, "{} {}", at(0.5), at(1.5));
-        assert_eq!(sample(&[], 1.0), None);
+        assert_eq!(sample(&[], &Facts::default()), None);
+    }
+
+    /// Movements written as formulas, as those of the game's own mobs are.
+    #[test]
+    fn formulas_move_bones() {
+        let moves = json!({
+            "a.nod": { "loop": true, "animation_length": 2.0, "bones": { "arm": { "rotation": ["math.sin(q.anim_time * 90) * 40", "10", 0], "position": "q.anim_time" } } },
+            "a.step": { "loop": true, "bones": { "arm": { "rotation": ["math.cos(query.modified_distance_moved * 38.17) * 80 * query.modified_move_speed", 0, 0] } } },
+            "a.mixed": { "animation_length": 1.0, "bones": { "arm": { "rotation": { "0.0": [0, 0, 0], "1.0": ["q.anim_time * 30", 0, 0] } } } },
+            "a.run": { "loop": true, "anim_time_update": "query.modified_distance_moved", "bones": { "arm": { "rotation": ["q.anim_time * 10", 0, 0] } } },
+        });
+        let s = made(arm(), Some(moves)).unwrap();
+        let of = |n: &str| &s.animations[s.animation(n).unwrap() as usize];
+        let turn = |n: &str, t: f32, facts: Facts| {
+            let mut out = Vec::new();
+            s.stand(&Doing { plays: &[(s.animation(n).unwrap(), t)], facts, fallen: 0.0 }, &mut out);
+            out[2]
+        };
+        let ahead = |p: Placed| ahead(p.turn).to_degrees();
+        // (A bone turned by x degrees looks down by them.)
+        let nod = turn("nod", 1.0, Facts::default());
+        assert!((ahead(nod) + 40.0).abs() < 0.01 && near(nod.at, [5.0, 11.0, -1.0]), "{nod:?}");
+        // One that is said to take two seconds begins anew after them; one of which nothing is said goes on.
+        assert!((ahead(turn("nod", 3.0, Facts::default())) + 40.0).abs() < 0.01);
+        assert!((of("nod").endless, of("step").endless, of("mixed").endless) == (false, true, false));
+        let walks = Facts { distance: 0.0, stride: 0.5, ..Default::default() };
+        assert!((ahead(turn("step", 9.0, walks)) + 40.0).abs() < 0.01);
+        assert!((ahead(turn("mixed", 0.5, Facts::default())) + 7.5).abs() < 0.01);
+        assert_eq!(["nod", "step", "mixed", "run"].map(|n| (of(n).moves(), of(n).asks)), [(true, false), (true, true), (true, false), (true, true)]);
+        assert_eq!((of("run").next(7.0, &Facts { distance: 4.0, ..walks }), of("nod").next(7.0, &walks)), (4.0, 7.05));
+
+        // Bedrock works them out by itself, with the same length, or none.
+        let text = String::from_utf8(s.bedrock_animations()).unwrap();
+        let file: Json = serde_json::from_str(&text).unwrap();
+        let told = |n: &str| file["animations"][format!("animation.flint.mob_zoo_crab.{}", s.animation(n).unwrap())].clone();
+        assert_eq!(told("nod")["bones"]["arm"]["rotation"]["0.0"], json!(["(math.sin((query.anim_time * 90)) * 40)", 10.0, 0.0]));
+        assert_eq!((told("nod")["animation_length"].clone(), told("step")["animation_length"].clone()), (json!(2.0), Json::Null));
+        assert_eq!((told("run")["anim_time_update"].clone(), told("run")["loop"].clone()), (json!("query.modified_distance_moved"), json!(true)));
+
+        // For players' bodies they are written down as numbers.
+        let plain = of("nod").clone().plain().unwrap();
+        let (keys, half) = (&plain.bones[0].1.turn, 20);
+        assert!(keys.len() == 41 && (keys[half].plain()[1][0] - 40.0).abs() < 1e-3 && keys[half].plain()[0][1] == 10.0, "{:?}", keys[half]);
+        assert!(of("step").clone().plain().unwrap_err().contains("more than the time"));
+        let mixed = of("mixed").clone().plain().unwrap();
+        assert!((mixed.bones[0].1.turn[10].plain()[0][0] - 7.5).abs() < 1e-3);
     }
 
     struct Files(BTreeMap<String, Vec<u8>>);
@@ -1109,6 +1322,8 @@ pub mod tests {
         let json = |p: &str| -> Json { serde_json::from_slice(&files[p]).unwrap() };
         let e = json("entity/flint_mob_gems_ruby_beetle.entity.json")["minecraft:client_entity"]["description"].clone();
         assert_eq!((e["identifier"].clone(), e["scripts"]["animate"].clone()), (json!("gems:mob_ruby_beetle"), json!(["look", "go", "plays"])));
+        // It draws what it holds, as this one has a bone for it.
+        assert_eq!(e["enable_attachables"], true);
         let geo = json("models/entity/flint_mob_gems_ruby_beetle.geo.json")["minecraft:geometry"][0].clone();
         assert_eq!((geo["description"]["identifier"].clone(), geo["bones"][0]["name"].clone()), (e["geometry"]["default"].clone(), json!(ROOT)));
         assert_eq!((geo["bones"][1]["name"].clone(), geo["bones"][1]["parent"].clone()), (json!("body"), json!(ROOT)));
