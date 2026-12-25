@@ -70,7 +70,8 @@ fn kind(pool: Pool) -> (u8, &'static str) {
         (Form::Like(Shape::Button(_), _), _) => (19, "Buttons (of the material with the fewest left)"),
         (Form::OnWall(_), _) => (20, "Buttons, levers and torches on walls"),
         (Form::Hanging, _) => (21, "Levers on ceilings"),
-        (Form::Like(..), _) => (22, "Others"),
+        (Form::Like(Shape::Bed(_), _), _) => (22, "Beds"),
+        (Form::Like(..), _) => (23, "Others"),
     }
 }
 

@@ -32,12 +32,13 @@ const COMPANION_HELLO: &str = "flint:hello";
 /// plugin block, 2 when leaves carry some, 3 when blocks of smaller shapes do too, 4 when
 /// plants do, 5 when copper stairs and slabs do, 6 when doors, trapdoors and fence gates do, 7 when
 /// walls and copper bars do, 8 when pressure plates, tied tripwires and kelp do, 9 when vines, chains,
-/// lanterns and shelves do, 10 when buttons and tripwire hooks do (a mod that only knows an earlier
+/// lanterns and shelves do, 10 when buttons and tripwire hooks do, 11 when beds do (a mod that only knows an earlier
 /// one would skip those and dig them as what carries them). The mod answers with it only when it can
 /// read it.
 pub(super) fn companion_version() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     let version = |c: &crate::data::blocks::Custom| match c.body() {
+        b if matches!(b.shape, crate::data::blocks::Shape::Bed(_)) => 11,
         b if b.shape.is_fixed() => 10,
         b if b.climbs || b.shape.is_hung() || b.shape == crate::data::blocks::Shape::Panel => 9,
         b if b.shape.is_plant() => 4,

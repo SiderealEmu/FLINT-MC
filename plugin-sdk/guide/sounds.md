@@ -172,8 +172,11 @@ use it. (Java's own game marks the name in red while you type, as it only knows 
 - They go through blocks, and nobody can touch them.
 - A player is shown 64 of them at most from one call, and fewer where the game is set to fewer
   particles or the line is slow.
-- Players within 32 blocks see them. `/particle party:paper 10 90 10 1 1 1 0.05 20 force`, which a plugin
-  gives with `server::run_quietly`, shows them as far as 512 blocks away: smoke over a mountain.
+- Players within 32 blocks see them. `server::spawn_particle_far` takes the same and shows them as far as
+  512 blocks away, also to those who play with fewer particles: smoke over a mountain, a signal (API
+  0.133). It is for the game's own particles as well. A call shows at most 500 of them. Let there be few
+  and large ones, as everybody far around is told of each. (How far away Bedrock's game still draws
+  them is its own matter.)
 
 Bedrock's game draws them by itself. Java's knows no new particles, so Flint shows each one as a small
 picture of its own that flies, which costs a Java player's line 200 to 500 bytes (the most where it

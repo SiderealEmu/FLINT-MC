@@ -90,3 +90,16 @@ test A signal light flickers while it burns
   check block 2 -60 1 rigging:signal_light[lit=false]
   wait 1 second
   Alex does not see minecraft:soul_fire_flame particles
+
+test The watch below sleeps in a hammock
+  console runs /setblock 2 -60 2 rigging:hammock[facing=south,part=foot]
+  console runs /setblock 2 -60 3 rigging:hammock[facing=south,part=head]
+  console runs /time set midnight
+  wait 5 ticks
+  Alex uses 2 -60 2
+  wait 5 ticks
+  check block 2 -60 3 rigging:hammock[part=head,occupied=true]
+  wait 6 seconds
+  check block 2 -60 3 rigging:hammock[part=head,occupied=false]
+  console runs /setblock 2 -60 2 minecraft:air
+  check block 2 -60 3 minecraft:air

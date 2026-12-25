@@ -127,6 +127,27 @@ const GATES: [&str; 8] = [
     "pale_oak_fence_gate",
 ];
 
+/// The ones that carry beds: whether somebody is in a bed changes nothing in how it looks. (Not the
+/// one of straw, which is lower.)
+const BED_CARRIERS: [&str; 16] = [
+    "magenta_bed",
+    "lime_bed",
+    "orange_bed",
+    "pink_bed",
+    "purple_bed",
+    "cyan_bed",
+    "green_bed",
+    "brown_bed",
+    "yellow_bed",
+    "light_gray_bed",
+    "gray_bed",
+    "light_blue_bed",
+    "blue_bed",
+    "black_bed",
+    "white_bed",
+    "red_bed",
+];
+
 /// The ones that carry panes.
 const PANE_CARRIERS: [&str; 4] = ["waxed_copper_bars", "waxed_exposed_copper_bars", "waxed_weathered_copper_bars", "waxed_oxidized_copper_bars"];
 
@@ -189,6 +210,8 @@ fn like_carriers(shape: Shape) -> (&'static [&'static str], &'static [bool]) {
         Shape::Trapdoor(Opens::Iron) => (&["iron_trapdoor"], &[true]),
         Shape::Gate => (&GATES, &[true]),
         Shape::Pane => (&PANE_CARRIERS, &[true]),
+        // (Those that somebody is in: `drawn`.)
+        Shape::Bed(_) => (&BED_CARRIERS, &[true]),
         Shape::Chain => (&CHAIN_CARRIERS, &[true]),
         Shape::Lantern => (&LANTERN_CARRIERS, &[true]),
         // (The way they face says which of theirs are spare: `drawn`.)
@@ -317,11 +340,14 @@ impl Form {
     }
 }
 
-/// The state that one of the states of a fence, a wall, a button or a lever is drawn as. A wall
+/// The state that one of the states of a fence, a wall, a button, a lever or a bed is drawn as. A wall
 /// stands without a post only between two sides, or two pairs of them, that are as high as each
 /// other. On floors and ceilings a button looks the same from both sides, and a lever that is down
-/// as one that is up and faces the other way.
+/// as one that is up and faces the other way. A bed looks the same whether somebody is in it or not.
 pub fn drawn(shape: Shape, state: usize) -> usize {
+    if let Shape::Bed(_) = shape {
+        return shape.with(state, "occupied", "true");
+    }
     if let Shape::Button(_) | Shape::Lever = shape {
         if shape.says(state, "face") == "wall" {
             return state;
@@ -383,6 +409,8 @@ impl Pool {
                 [false, false, false, false] => Form::Rod(1),
                 sides => Form::Barrier(sides),
             },
+            // (Whatever their colour.)
+            (_, shape @ Shape::Bed(_)) => Form::Like(Shape::Bed(0), drawn(shape, stand.way)),
             (_, shape) => Form::Like(shape, shape.powered(stand.way, true)),
         };
         Pool { form, wet: stand.wet }
@@ -492,7 +520,7 @@ fn look_of(body: Body, stand: Stand) -> usize {
     match body.shape {
         _ if body.look == Look::Unseen => stand.value,
         Shape::Fence => 0,
-        shape @ (Shape::Wall | Shape::Button(_) | Shape::Lever) => drawn(shape, stand.way),
+        shape @ (Shape::Wall | Shape::Button(_) | Shape::Lever | Shape::Bed(_)) => drawn(shape, stand.way),
         Shape::Plate(_) => body.shape.is_on(stand.way) as usize,
         // (Levels past that of one with more of it on top are never there.)
         Shape::Fluid => {
@@ -682,6 +710,8 @@ fn kept(reg: &Registry, carrier: &BlockDef, state: u16) -> u16 {
             (Some("floor" | "ceiling"), Some("west")) => reg.with_prop(state, "facing", "east"),
             _ => state,
         }
+    } else if BED_CARRIERS.contains(&carrier.name) {
+        reg.with_prop(state, "occupied", "false")
     } else if carrier.name == WALL_CARRIER {
         if reg.prop(state, "attached") == Some("true") { state } else { reg.with_prop(state, "powered", "false") }
     } else if reg.prop(state, "powered").is_some() {
@@ -872,6 +902,15 @@ pub fn shown(state: u16) -> u16 {
     }
 }
 
+/// The states that carry plugins' beds, each with that of the game's bed which is most like the
+/// plugin's: what a Java client is to be shown there that draws every bed by itself.
+pub fn carried_beds() -> Vec<(u16, u16)> {
+    let reg = registry();
+    let is_bed = |s: &u16| super::blocks::custom_of(*s).is_some_and(|c| matches!(c.body().shape, Shape::Bed(_))) && !is_apart(*s);
+    let states = (reg.vanilla_states..reg.state_count()).map(|s| s as u16).filter(is_bed);
+    states.filter_map(|s| Some((shown(s), reg.with_prop(reg.like(s)?, "occupied", "false")))).collect()
+}
+
 /// The light of a plugin block that a Java client has wrong, because the state it is shown gives
 /// less (a note block gives none) or more (a lantern gives all there is): the faintest there may be
 /// where it stands, and the brightest a client may take it for. None for every other state.
@@ -1032,7 +1071,7 @@ pub fn turned_on(face: &str, facing: &str) -> (u32, u32) {
 }
 
 /// How far what faces a way is turned about y, if it faces north by itself.
-fn way_turned(facing: &str) -> u32 {
+pub fn way_turned(facing: &str) -> u32 {
     match facing {
         "east" => 90,
         "south" => 180,
@@ -1101,6 +1140,9 @@ fn own_model(reg: &Registry, carrier: &BlockDef, state: u16) -> Model {
         WALL_CARRIER => {
             let tied = if is("attached", "true") { "_attached" } else { "" };
             (format!("{bare}{tied}{}", if is("powered", "true") { "_on" } else { "" }), way_turned(reg.prop(state, "facing").unwrap_or_default()))
+        }
+        name if BED_CARRIERS.contains(&name) => {
+            (format!("{name}_{}", reg.prop(state, "part").unwrap_or_default()), way_turned(reg.prop(state, "facing").unwrap_or_default()))
         }
         "cave_vines" if is("berries", "true") => ("cave_vines_lit".into(), 0),
         name if LANTERN_CARRIERS.contains(&name) && is("hanging", "true") => (format!("{bare}_hanging"), 0),
@@ -1207,7 +1249,7 @@ mod tests {
     use super::*;
     use crate::data::blocks::{Rails, TEST_BOOSTER, TEST_DETECTOR, TEST_PAD, TEST_PLATE, TEST_RAIL, TEST_SCALE, TEST_WALL, TEST_WINDOW, Turn};
     use crate::data::blocks::{TEST_AXLE, TEST_DOOR, TEST_FENCE, TEST_GATE, TEST_HALVES, TEST_HATCH, TEST_HERB, TEST_PANE, TEST_SHAFT, TEST_STAIRS, TEST_STEP};
-    use crate::data::blocks::{TEST_BUTTON, TEST_CHAIN, TEST_LADDER, TEST_LANTERN, TEST_LEVER, TEST_PANEL, TEST_TORCH, TEST_VINE};
+    use crate::data::blocks::{TEST_BED, TEST_BUTTON, TEST_CHAIN, TEST_LADDER, TEST_LANTERN, TEST_LEVER, TEST_PANEL, TEST_TORCH, TEST_VINE};
 
     /// The blocks every test build has, as `assign` takes them.
     fn blocks() -> impl Iterator<Item = Body> {
@@ -1401,7 +1443,7 @@ mod tests {
                 .chain([PANE_CARRIERS[0], WET_FLAT_CARRIER, CHAIN_CARRIERS[0], LANTERN_CARRIERS[0], VINE_CARRIERS[0], SHELF_CARRIERS[0]])
                 .chain(FLAT_CARRIERS)
                 .chain(WALL_CARRIERS[..3].iter().copied())
-                .chain([WOOD_BUTTONS[0], WALL_CARRIER, CEILING_CARRIER])
+                .chain([WOOD_BUTTONS[0], WALL_CARRIER, CEILING_CARRIER, BED_CARRIERS[0]])
                 .collect()
         );
         let sensor = &all.iter().find(|c| c.name == SLAB_CARRIER).unwrap().variants;
@@ -1776,6 +1818,41 @@ mod tests {
         assert_eq!(own(hook("false", "false")), ("tripwire_hook".into(), (0, 90), false));
     }
 
+    /// A plugin's bed is a real one that somebody is in, which is how real ones are no longer shown.
+    #[test]
+    fn beds_borrow_beds() {
+        let reg = registry();
+        let bed = reg.block(TEST_BED).unwrap();
+        let carriers: BTreeSet<u16> = states_of(bed).map(shown).collect();
+        assert_eq!((bed.state_count(), carriers.len()), (16, 8), "whether somebody is in it is not seen");
+        for s in states_of(bed) {
+            let as_what = shown(s);
+            assert_eq!(reg.block_of(as_what).name, BED_CARRIERS[0]);
+            assert!(has_own_look(s) && !is_apart(s) && reg.prop(as_what, "occupied") == Some("true"));
+            assert!(["facing", "part"].iter().all(|p| reg.prop(as_what, p) == reg.prop(s, p)));
+            let facts = |s: u16| (reg.info(s).shape, reg.info(s).dampening, crate::data::outlines::bounds(s, [0; 3]));
+            assert_eq!(facts(as_what), facts(s));
+        }
+        // Real ones of that colour look as ever. Others are not touched.
+        for s in states_of(reg.block(BED_CARRIERS[0]).unwrap()) {
+            assert_eq!(shown(s), reg.with_prop(s, "occupied", "false"));
+            let (part, m) = (reg.prop(s, "part").unwrap(), own_model(reg, reg.block_of(s), s));
+            assert_eq!((m.name, m.turned), (format!("{}_{part}", BED_CARRIERS[0]), (0, way_turned(reg.prop(s, "facing").unwrap()))));
+        }
+        assert!(states_of(reg.block("blue_bed").unwrap()).chain(states_of(reg.block("straw_bed").unwrap())).all(|s| shown(s) == s));
+        // Clients that draw beds by themselves get the colour that is most like it.
+        let like = carried_beds();
+        assert_eq!(like.iter().map(|(carrier, _)| *carrier).collect::<BTreeSet<_>>(), carriers);
+        for (carrier, bed) in like {
+            assert_eq!((reg.block_of(bed).name, reg.prop(bed, "occupied")), ("blue_bed", Some("false")));
+            assert!(["facing", "part"].iter().all(|p| reg.prop(bed, p) == reg.prop(carrier, p)));
+        }
+        // There is room for sixteen, and entities show any more.
+        let many = |n: usize| find_room(&vec![Body { look: Look::SeeThrough, shape: Shape::Bed(3), ..Default::default() }; n]);
+        let whole = |n| many(n).iter().filter(|room| room.is_whole()).count();
+        assert_eq!((whole(16), whole(17)), (16, 15));
+    }
+
     /// Java clients climb on nothing they are not told of: the chains' carriers are put among the
     /// blocks they climb on, and every other tag stays as it is.
     #[test]
@@ -1965,7 +2042,7 @@ mod tests {
                 [CARRIER, "spruce_leaves", "waxed_lightning_rod", SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0], WOOD_DOORS[0], GATES[0]];
             let others = ["iron_trapdoor", PANE_CARRIERS[0], WALL_CARRIERS[0], WALL_CARRIERS[1], WALL_CARRIERS[2], WET_FLAT_CARRIER];
             let hung = [CHAIN_CARRIERS[0], LANTERN_CARRIERS[0], VINE_CARRIERS[0], SHELF_CARRIERS[0]];
-            let fixed = [WOOD_BUTTONS[0], WALL_CARRIER, CEILING_CARRIER];
+            let fixed = [WOOD_BUTTONS[0], WALL_CARRIER, CEILING_CARRIER, BED_CARRIERS[0]];
             if !carry.iter().chain(&others).chain(&hung).chain(&fixed).chain(&FLAT_CARRIERS).any(|name| *name == reg.block_of(s).name) {
                 assert_eq!(shown(s), s);
             }

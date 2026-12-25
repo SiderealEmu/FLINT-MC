@@ -3955,6 +3955,24 @@ impl CustomBlock {
     pub fn torch(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
         CustomBlock::swinging(name, display_name, texture, BlockShape::Torch).hardness(0.0).light(14)
     }
+    /// A bed of this plugin's own, to sleep in as in the game's: the night passes, one comes back to it,
+    /// and villagers take it for theirs. `foot` is its foot half from above, with the foot of the bed at
+    /// the bottom, and `head` its head half, with the pillow at the top. From those Flint makes a bed of
+    /// the form of the game's, with a frame of wood.
+    ///
+    /// For any other form, a hammock or a cot, give it a [`CustomBlock::model`] whose foot half is in its
+    /// own block and whose head half is in the one to the north:
+    ///
+    /// ```ignore
+    /// CustomBlock::bed("hammock", "Hammock", cloth, cloth).model("hammock")
+    /// ```
+    ///
+    /// While somebody is in it, Bedrock players see one of the game's beds in its place, of the colour
+    /// that is nearest to `foot`. Java's game has room for 16, all plugins of a server together; entities
+    /// show Java players any more.
+    pub fn bed(name: &str, display_name: &str, foot: &[u8], head: &[u8]) -> CustomBlock {
+        CustomBlock::swinging(name, display_name, foot, BlockShape::Bed).hardness(0.2).top(head)
+    }
     /// Everybody climbs up and down in this chain or plant, as on a ladder: a rope, a vine. (On a
     /// [`CustomBlock::ladder`] they do so anyway.)
     pub fn climbable(mut self) -> CustomBlock {

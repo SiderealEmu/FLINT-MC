@@ -677,8 +677,8 @@ impl Host for Mock {
     fn stop_sound(&mut self, player: i32, sound: Option<&str>) {
         self.log.push(format!("quiet {player} {sound:?}"));
     }
-    fn spawn_particle(&mut self, particle: &str, _at: Location, count: u32, _spread: Vec3, _speed: f32, _only: Option<i32>) -> Result<(), String> {
-        self.log.push(format!("particle {particle} x{count}"));
+    fn spawn_particle(&mut self, shown: Particles, _only: Option<i32>) -> Result<(), String> {
+        self.log.push(format!("particle {} x{}{}", shown.particle, shown.count, if shown.far { " from afar" } else { "" }));
         Ok(())
     }
     fn game_rule(&self, name: &str) -> Option<String> {

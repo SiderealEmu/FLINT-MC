@@ -202,6 +202,15 @@ see A table, a sofa, a wardrobe, a clock and a statue three blocks high, all wit
 see You can sit on the sofa (use it), and get up again (sneak).
 see The wardrobe opens like a chest.
 
+stop Beds
+needs parlour rigging
+/setblock ~3 ~ ~5 parlour:bed[facing=south,part=foot]
+/setblock ~3 ~ ~6 parlour:bed[facing=south,part=head]
+/setblock ~-3 ~ ~5 rigging:hammock[facing=south,part=foot]
+/setblock ~-3 ~ ~6 rigging:hammock[facing=south,part=head]
+see On the left a bed with a green quilt and a white pillow at its far end, on the right a hammock between two posts.
+see At night, use one of them: you lie along it with your head at its far end. (On Bedrock it turns into one of the game's beds while you are in it.) Get up again, and it looks as before.
+
 stop Ropes, lanterns and lights
 needs rigging
 /fill ~-6 ~4 ~6 ~6 ~4 ~6 minecraft:oak_planks

@@ -472,6 +472,39 @@ From the same example:
   those. Real buttons of these kinds on floors and ceilings are shown turned half round on a server
   with such a plugin, which only their grain tells.
 
+### Beds
+
+A bed of your own (API 0.133) needs two pictures, its foot half and its head half from above. Flint
+makes the rest: a bed of the form of vanilla's, whose cover hangs down at the sides over a frame of
+wood. From [`parlour`](../examples/parlour/src/lib.rs):
+
+```rust
+// The foot of the bed is at the bottom of the first picture, the pillow at the top of the second.
+.block(CustomBlock::bed("bed", "Quilted Bed", include_bytes!("../assets/quilt.png"), include_bytes!("../assets/pillow.png")))
+```
+
+Or give it a [model](machines.md#models-that-turn-and-spin), as [`rigging`](../examples/rigging/src/lib.rs)
+does for its hammock. The foot half of that is in its own block (0 to 16), the head half in the one to
+the north (-16 to 0), and it has to be in both:
+
+```rust
+.block(CustomBlock::bed("hammock", "Hammock", canvas, canvas).model("hammock").material(BlockMaterial::Wool))
+```
+
+- It is vanilla's in all but its look: players and villagers sleep in it, the night passes, one comes
+  back to it, Java players bounce on it, and it blows up where vanilla's do. So `on_sleep`, `on_wake` and
+  `on_set_spawn` tell of it too, and it is in `minecraft:beds`. Its states are vanilla's,
+  `parlour:bed[facing=east,occupied=false,part=head]`, it goes as a whole, and it drops once.
+- It has no properties of its own, and no water stands in it. Whatever it looks like, one points at it
+  and lies on it nine sixteenths of a block high, so a model looks best with its cloth about there.
+- Its item is a flat picture that Flint draws of the bed, or your `item_texture`. One lies in a slot.
+- While somebody is in it, Bedrock players see one of vanilla's beds in its place, of the colour nearest
+  to the first picture: their game lays nobody down in any other block.
+- Java players can see 16 of them, all plugins of a server together, and entities show them any more
+  ([room for more blocks](../README.md#room-for-more-blocks)). Games older than 26.2 draw every bed by
+  themselves, so they show one of vanilla's of the nearest colour instead.
+- Tried with scripted players of both editions; not seen on a Bedrock device yet.
+
 ### What a block sounds like
 
 As what it is made of (`material`), or as you say:
@@ -712,7 +745,7 @@ Good to know:
   also with an error. Vanilla items are named in full: `minecraft:diamond`.
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
-- Not yet: beds, shapes of your own to walk against, and a block's own behaviour
+- Not yet: shapes of your own to walk against, and a block's own behaviour
   beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and

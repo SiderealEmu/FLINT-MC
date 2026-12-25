@@ -114,7 +114,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   hurts, eats what is thrown in and makes two ingots of a piece of raw ore.
 - [`rigging`](../examples/rigging/src/lib.rs) has ropes to climb that are let down block by block and come
   down when they are cut, an iron ladder, a dim lantern, gauges that show how full a chest is, a brass
-  button that rings, a belaying pin that is a lever, and a signal light that a click puts out.
+  button that rings, a belaying pin that is a lever, a signal light that a click puts out, and a hammock
+  to sleep in.
 - [`tongues`](../examples/tongues/src/lib.rs) speaks to everybody in the language of their game, and
   `/what` tells what that calls the thing in front of you.
 - [`almanac`](../examples/almanac/src/lib.rs) knows where things come from: `/from` tells what makes,
@@ -143,7 +144,7 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   of chat as the owner writes them in `plugins/board/board.txt`, with [words](texts.md#words-that-stand-for-something)
   such as `{bank.balance}` that any other plugin fills in.
 - [`parlour`](../examples/parlour/src/lib.rs) is furniture larger than a block and seats: a table, a sofa,
-  a wardrobe, a statue, and `/invite` has the nearest creature sit down beside you.
+  a wardrobe, a statue, a quilted bed, and `/invite` has the nearest creature sit down beside you.
 - [`party`](../examples/party/src/lib.rs) has [particles of its own](sounds.md#particles-of-your-own): party poppers that
   shoot confetti, and `/party lights` for lights that dance around you.
 - [`sprinkler`](../examples/sprinkler/src/lib.rs) is a machine that keeps the field around it wet, and

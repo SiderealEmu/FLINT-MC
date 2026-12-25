@@ -221,7 +221,13 @@ impl Tables {
             }
         }
         let asked = theirs.map(|[_, s]| s);
-        let states = b.numbers();
+        let mut states = b.numbers();
+        if protocol < super::V26_2 {
+            // (These draw beds by themselves, by their colour alone, not with the block's model.)
+            for (carrier, bed) in crate::data::java_blocks::carried_beds() {
+                states[carrier as usize] = states[bed as usize];
+            }
+        }
         let numbers = (0..b.u8()).map(|_| (b.text(), Numbers { there: b.numbers(), back: b.numbers(), others: b.names().iter().filter_map(|l| l.split_once('=')).map(|(n, name)| (n.parse().expect("older.z"), name)).collect() })).collect();
         let mut filled = HashMap::new();
         let mut sent = HashMap::new();

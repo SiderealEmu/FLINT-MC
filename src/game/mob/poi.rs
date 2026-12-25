@@ -196,8 +196,9 @@ pub fn kind_of(state: u16) -> Option<Kind> {
         }
         let names: Vec<&'static str> = r.blocks.iter().map(|b| b.name).collect();
         for n in &names {
-            // (Nobody makes their home by a straw bed.)
-            if n.ends_with("_bed") && *n != "straw_bed" {
+            // (A plugin's bed counts as the vanilla one it acts as. Nobody makes their home by a straw bed.)
+            let like = r.block(n).map_or(*n, |b| r.acts_as(b.default));
+            if like.ends_with("_bed") && like != "straw_bed" {
                 set(n, Kind::Home, true);
             }
             // Every lightning rod, the waxed and weathered copper ones too.

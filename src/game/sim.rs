@@ -146,6 +146,8 @@ mod recipe_book_tests;
 #[cfg(test)]
 mod jukebox_tests;
 #[cfg(test)]
+mod plugin_bed_tests;
+#[cfg(test)]
 mod plugin_block_tests;
 #[cfg(test)]
 mod plugin_cut_tests;

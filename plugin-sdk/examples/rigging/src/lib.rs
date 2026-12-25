@@ -12,6 +12,7 @@
 //! - A **signal light** is a torch (`CustomBlock::torch`) that one puts out and lights again with a
 //!   click: a property of its own says which it is. It flickers while it burns, and ropes creak now
 //!   and then: `server::set_block_effects`.
+//! - A **hammock** is a bed (`CustomBlock::bed`) with a model of its own, for the watch below.
 
 use flint_plugin::prelude::*;
 use flint_plugin::storage;
@@ -105,7 +106,13 @@ impl Plugin for Rigging {
     fn content() -> Content {
         let creak = BlockSounds::new().breaks("rigging:creak").places("rigging:creak");
         let level = |name, picture: &[u8]| BlockValue::new(name).front(picture);
+        let canvas = include_bytes!("../assets/canvas.png");
         Content::new()
+            .model(
+                CustomModel::new("hammock", include_str!("../assets/hammock.json"))
+                    .texture("cloth", canvas)
+                    .texture("post", include_bytes!("../assets/belaying_pin_rail.png")),
+            )
             .sound(CustomSound::new("creak", include_bytes!("../assets/creak.ogg")).subtitle("Rope creaks"))
             .block(
                 CustomBlock::chain("rope", "Rope", include_bytes!("../assets/rope.png")).material(BlockMaterial::Wool).hardness(0.4).climbable().sounds(creak),
@@ -136,6 +143,9 @@ impl Plugin for Rigging {
                 CustomBlock::torch("signal_light", "Signal Light", include_bytes!("../assets/signal_light.png"))
                     .property("lit", [BlockValue::new("true"), BlockValue::new("false").texture(include_bytes!("../assets/signal_light_out.png")).light(0)]),
             )
+            // (The two pictures say what Bedrock's players see while somebody is in it: a bed of the nearest colour.)
+            .block(CustomBlock::bed("hammock", "Hammock", canvas, canvas).model("hammock").material(BlockMaterial::Wool))
+            .recipe(CustomRecipe::shaped("hammock", &["S S", "WWW"]).key('S', "minecraft:stick").key('W', "#minecraft:wool").makes("rigging:hammock", 1))
             .recipe(CustomRecipe::shaped("rope", &["S", "S", "S"]).key('S', "minecraft:string").makes(ROPE, 3))
             .recipe(CustomRecipe::shaped("iron_ladder", &["I I", "III", "I I"]).key('I', "minecraft:iron_ingot").makes("rigging:iron_ladder", 16))
             .recipe(
