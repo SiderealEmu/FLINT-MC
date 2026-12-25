@@ -832,6 +832,18 @@ mod tests {
         assert_eq!(extra.len(), 2);
     }
 
+    /// A file's text is told as the game writes it: short, and with the ids of an item in it in full.
+    #[test]
+    fn texts_of_files_are_told_as_vanillas() {
+        assert_eq!(file_text(&serde_json::json!({"text": "Foo"})).0, Tag::String("Foo".into()));
+        let head = serde_json::json!({"action": "show_item", "id": "player_head", "components": {"profile": {"id": [1, 2, 3, 4]}}});
+        let t = file_text(&serde_json::json!({"text": "h", "hover_event": head})).0;
+        let event = t.as_compound().and_then(|c| c.compound("hover_event")).unwrap();
+        assert_eq!(event.str("id"), Some("minecraft:player_head"));
+        let profile = event.compound("components").and_then(|c| c.compound("minecraft:profile")).unwrap();
+        assert_eq!(profile.get("id"), Some(&Tag::IntArray(vec![1, 2, 3, 4])));
+    }
+
     /// A head's skin comes with it: its profile has an array of ints, which a file writes as a list.
     #[test]
     fn heads_as_icons_keep_their_skins() {
