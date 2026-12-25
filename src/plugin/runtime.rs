@@ -2584,8 +2584,9 @@ impl Runtime {
             if !p.enabled || p.failed {
                 continue;
             }
-            // Answers to web requests, in the order they came back.
-            while p.store.data().net_in_flight > 0 {
+            // Answers to web requests, in the order they came back. (Those of requests that it makes
+            // now are for the next tick, however soon they come: it may go on asking.)
+            for _ in 0..p.store.data().net_in_flight {
                 let Ok(done) = p.store.data().net_done.1.try_recv() else { break };
                 p.store.data_mut().net_in_flight -= 1;
                 let result = done.result.map(|a| HttpResponse { status: a.status, headers: a.headers, body: a.body });
@@ -2594,7 +2595,7 @@ impl Runtime {
                 }
             }
             // Places it looked for.
-            while p.store.data().finding > 0 {
+            for _ in 0..p.store.data().finding {
                 let Ok((request, found)) = p.store.data().found.1.try_recv() else { break };
                 p.store.data_mut().finding -= 1;
                 if call(p, host, deadline, For::Other("on_place_found"), None, |b, s| b.flint_plugin_events().call_on_place_found(s, request, found.as_ref())).is_none() {

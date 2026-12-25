@@ -3198,3 +3198,51 @@ fn the_log_says_what_takes_long_at_the_first_start() {
     assert!(being_made(&files, 1).unwrap().ends_with("1 of 3 are ready"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// What comes of what waits for the plugins, `each` times over.
+fn worked_off(queue: &mut Queue, each: usize, more: fn() -> Queued) -> usize {
+    let mut n = 0;
+    while queue.next().is_some() {
+        n += 1;
+        for _ in 0..each {
+            let q = more();
+            if !q.is_command() || queue.takes_command() {
+                queue.push(q);
+            }
+        }
+    }
+    n
+}
+
+#[test]
+fn what_sets_itself_off_ends() {
+    let (death, command) = (|| Queued::Respawn(1), || Queued::Command(None, "again".into()));
+    let mut queue = Queue::default();
+    // One after the other, and as many as come of one command: all of them are done at once.
+    (0..5000).for_each(|_| queue.push(death()));
+    assert_eq!((worked_off(&mut queue, 0, death), queue.done()), (5000, (0, 0)));
+    (0..5000).for_each(|_| queue.push(command()));
+    assert_eq!((worked_off(&mut queue, 0, command), queue.done()), (5000, (0, 0)));
+
+    // A chain of commands comes to an end, and one of events waits for the next tick.
+    queue.push(command());
+    assert_eq!((worked_off(&mut queue, 1, command), queue.done()), (Chain::COMMANDS as usize, (0, 0)));
+    queue.push(death());
+    for _ in 0..3 {
+        assert_eq!((worked_off(&mut queue, 1, death), queue.done()), (Chain::EVENTS as usize, (1, 0)));
+        assert!(queue.go_on());
+    }
+    assert_eq!((worked_off(&mut queue, 0, death), queue.done(), queue.go_on()), (1, (0, 0), false));
+
+    // Three for each: neither takes forever, or all the memory there is.
+    queue.push(command());
+    let n = worked_off(&mut queue, 3, command);
+    assert!((4000..4100).contains(&n) && queue.done() == (0, 0), "{n}");
+    queue.push(death());
+    for _ in 0..50 {
+        let n = worked_off(&mut queue, 3, death);
+        let (waiting, _) = queue.done();
+        assert!(n <= Chain::EVENTS_AT_ONCE as usize + 1 && waiting <= Chain::WAITING, "{n} {waiting}");
+        queue.go_on();
+    }
+}
