@@ -11,7 +11,7 @@ use super::item::ItemStack;
 use crate::data::items::{self, tags};
 use crate::nbt::{Compound, Tag};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 #[cfg(not(test))]
 use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -107,13 +107,13 @@ impl Ing {
 }
 
 /// What goes into a brewing stand (`PotionIngredient`): items, and what their potion has to be.
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Potioned {
     pub item: Ing,
     want: Option<Want>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 enum Want {
     /// This potion alone, with its full id.
     Potion(Box<str>),
@@ -204,7 +204,7 @@ fn potion_of(s: &ItemStack) -> Option<&str> {
 }
 
 /// A result that may keep the input's item (`TransmuteResult`).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TResult {
     pub item: Option<u16>,
     pub count: u8,
@@ -219,7 +219,7 @@ pub enum Station {
     Campfire,
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub enum Kind {
     Shaped { w: u8, h: u8, cells: Box<[Option<Ing>]>, filled: u8, symmetrical: bool, result: ItemStack },
     Shapeless { ings: Box<[Ing]>, result: ItemStack },
@@ -286,32 +286,71 @@ impl Kind {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 pub struct Recipe {
     pub key: String,
     pub kind: Kind,
     pub show_notification: bool,
 }
 
+fn ids_of((ids, begins): &(Vec<u32>, Vec<u32>), recipe: u16) -> &[u32] {
+    let i = recipe as usize;
+    match begins.get(i..i + 2) {
+        Some(b) => &ids[b[0] as usize..b[1] as usize],
+        None => &[],
+    }
+}
+
+/// A recipe that is looked up by its key.
+pub struct Named(Arc<Recipe>);
+
+impl std::borrow::Borrow<str> for Named {
+    fn borrow(&self) -> &str {
+        &self.0.key
+    }
+}
+
+impl std::borrow::Borrow<String> for Named {
+    fn borrow(&self) -> &String {
+        &self.0.key
+    }
+}
+
+impl std::hash::Hash for Named {
+    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+        self.0.key.hash(h)
+    }
+}
+
+impl PartialEq for Named {
+    fn eq(&self, other: &Named) -> bool {
+        self.0.key == other.0.key
+    }
+}
+
+impl Eq for Named {}
+
 /// One recipe-book entry, as vanilla encodes it for the network.
 pub struct Display {
     pub recipe: u16,
     /// `RecipeDisplayEntry` (recipe_book_add).
-    pub entry: Box<[u8]>,
+    pub entry: Arc<[u8]>,
     /// `RecipeDisplay` alone (place_ghost_recipe).
-    pub display: Box<[u8]>,
+    pub display: Arc<[u8]>,
 }
 
+/// A set of recipes. Sets are never freed, so what a new one has in common with the one before
+/// (nearly everything, when somebody works on a data pack) is there once (`build`).
 pub struct Recipes {
-    pub list: Vec<Recipe>,
-    pub by_key: HashMap<String, u16>,
+    pub list: Vec<Arc<Recipe>>,
+    pub by_key: HashMap<Named, u16>,
     /// Crafting recipes in vanilla's lookup order.
     pub crafting: Vec<u16>,
     /// Recipe-book entries in display-id order.
     pub displays: Vec<Display>,
-    /// Display ids of each recipe.
-    pub displays_of: HashMap<u16, Vec<u32>>,
-    pub update_recipes: Box<[u8]>,
+    /// The display ids of all recipes, one recipe after the other, and where each one's begin.
+    display_ids: (Vec<u32>, Vec<u32>),
+    pub update_recipes: Arc<[u8]>,
     /// Stonecutter recipes in the order the screen lists them.
     pub stonecutter: Vec<u16>,
     pub remainders: HashMap<u16, ItemStack>,
@@ -496,7 +535,7 @@ pub fn parse_recipe(r: &Compound) -> Option<Kind> {
 pub fn set_of(list: Vec<Recipe>, update_recipes: Box<[u8]>) -> Recipes {
     let order: Vec<u16> = (0..list.len() as u16).collect();
     let stonecutter = order.iter().copied().filter(|&i| matches!(list[i as usize].kind, Kind::Stonecutting { .. })).collect();
-    Recipes::build(list, &order, Vec::new(), update_recipes, stonecutter, HashMap::new(), Teaches::default())
+    Recipes::build(list, &order, Vec::new(), update_recipes, stonecutter, HashMap::new(), Teaches::default(), None)
 }
 
 fn parse(r: &Compound) -> Option<Kind> {
@@ -646,7 +685,7 @@ fn vanilla_recipes() -> &'static Recipes {
         if skipped > 0 {
             log::warn!("{skipped} recipes could not be read");
         }
-        let by_key: HashMap<String, u16> = list.iter().enumerate().map(|(i, r)| (r.key.clone(), i as u16)).collect();
+        let by_key: HashMap<&str, u16> = list.iter().enumerate().map(|(i, r)| (&*r.key, i as u16)).collect();
         let mut displays = Vec::new();
         for d in root.list("displays").unwrap_or(&[]) {
             let Some(d) = d.as_compound() else { continue };
@@ -657,7 +696,7 @@ fn vanilla_recipes() -> &'static Recipes {
         let mut order: Vec<u16> = (0..list.len() as u16).collect();
         let mut update_recipes: Box<[u8]> = root.byte_array("update_recipes").unwrap_or(&[]).into();
         let teaches = add_plugin_recipes(&mut list, &mut order, &mut displays, &mut stonecutter, &mut update_recipes);
-        Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root), teaches)
+        Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root), teaches, None)
     })
 }
 
@@ -776,7 +815,10 @@ fn made_of(pack: BTreeMap<String, Compound>) -> Recipes {
     let mut displays: Vec<Display> = net.displays.into_iter().map(|d| Display { recipe: d.recipe, entry: d.entry.into(), display: d.display.into() }).collect();
     let (mut stonecutter, mut update_recipes) = (net.stonecutter, net.update_recipes.into());
     let teaches = add_plugin_recipes(&mut list, &mut order, &mut displays, &mut stonecutter, &mut update_recipes);
-    let mut set = Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root), teaches);
+    let before = current();
+    // SAFETY: as in `recipes`.
+    let before = if before.is_null() { None } else { Some(unsafe { &*before }) };
+    let mut set = Recipes::build(list, &order, displays, update_recipes, stonecutter, remainders(&root), teaches, before);
     set.made_of.1 = named.into_iter().map(|t| (tags().item_tag_mark(&t), t)).map(|(mark, t)| (t, mark)).collect();
     set
 }
@@ -796,15 +838,40 @@ impl Recipes {
         found.map_or(&[], Vec::as_slice)
     }
 
-    /// The lookup tables of a recipe list; `order` is vanilla's order (by id).
-    fn build(mut list: Vec<Recipe>, order: &[u16], displays: Vec<Display>, update_recipes: Box<[u8]>, stonecutter: Vec<u16>, remainders: HashMap<u16, ItemStack>, teaches: Teaches) -> Recipes {
-        list.shrink_to_fit();
-        let by_key = list.iter().enumerate().map(|(i, r)| (r.key.clone(), i as u16)).collect();
+    /// The lookup tables of a recipe list; `order` is vanilla's order (by id). What is the same in
+    /// the set `before` is taken from there.
+    #[allow(clippy::too_many_arguments)]
+    fn build(list: Vec<Recipe>, order: &[u16], mut displays: Vec<Display>, update_recipes: Box<[u8]>, stonecutter: Vec<u16>, remainders: HashMap<u16, ItemStack>, teaches: Teaches, before: Option<&Recipes>) -> Recipes {
+        let known = |r: &Recipe| before.and_then(|b| Some((b, *b.by_key.get(&r.key)?)));
+        // (Not `collect`, which would keep the larger memory of the list it comes from.)
+        let mut shared = Vec::with_capacity(list.len());
+        shared.extend(list.into_iter().map(|r| match known(&r) {
+            Some((b, i)) if *b.list[i as usize] == r => b.list[i as usize].clone(),
+            _ => Arc::new(r),
+        }));
+        let list: Vec<Arc<Recipe>> = shared;
+        let by_key = list.iter().enumerate().map(|(i, r)| (Named(r.clone()), i as u16)).collect();
         let crafting = order.iter().copied().filter(|&i| list[i as usize].kind.is_crafting()).collect();
-        let mut displays_of: HashMap<u16, Vec<u32>> = HashMap::new();
-        for (i, d) in displays.iter().enumerate() {
-            displays_of.entry(d.recipe).or_default().push(i as u32);
+        displays.shrink_to_fit();
+        let mut ids: Vec<u32> = (0..displays.len() as u32).collect();
+        ids.sort_by_key(|&d| displays[d as usize].recipe);
+        let begins = (0..=list.len()).map(|r| ids.partition_point(|&d| (displays[d as usize].recipe as usize) < r) as u32).collect();
+        let display_ids = (ids, begins);
+        for (r, recipe) in list.iter().enumerate() {
+            let Some((b, was)) = known(recipe) else { continue };
+            for (&new, &old) in ids_of(&display_ids, r as u16).iter().zip(b.displays_of(was)) {
+                let (new, old) = (&mut displays[new as usize], &b.displays[old as usize]);
+                for (new, old) in [(&mut new.entry, &old.entry), (&mut new.display, &old.display)] {
+                    if *new == *old {
+                        *new = old.clone();
+                    }
+                }
+            }
         }
+        let update_recipes = match before {
+            Some(b) if *b.update_recipes == *update_recipes => b.update_recipes.clone(),
+            _ => update_recipes.into(),
+        };
         let brewing: Vec<u16> = order.iter().copied().filter(|&i| matches!(list[i as usize].kind, Kind::Brewing { .. })).collect();
         let mut brewing_reagents = Vec::new();
         let mut brewing_inputs = Vec::new();
@@ -845,7 +912,12 @@ impl Recipes {
                 }
             }
         }
-        Recipes { list, by_key, crafting, displays, displays_of, update_recipes, stonecutter, remainders, brewing, brewing_reagents, brewing_inputs, smithing, trimmed, cook, order: order.to_vec(), teaches, made_of: Default::default() }
+        Recipes { list, by_key, crafting, displays, display_ids, update_recipes, stonecutter, remainders, brewing, brewing_reagents, brewing_inputs, smithing, trimmed, cook, order: order.to_vec(), teaches, made_of: Default::default() }
+    }
+
+    /// The ids of a recipe's displays.
+    pub fn displays_of(&self, i: u16) -> &[u32] {
+        ids_of(&self.display_ids, i)
     }
 
     pub fn get(&self, i: u16) -> &Recipe {
@@ -1590,6 +1662,24 @@ mod tests {
         assert_ne!(current(), first);
         install_known(None, 6);
         assert!(current().is_null());
+    }
+
+    /// A new set has with the one before it in common what did not change.
+    #[test]
+    fn a_changed_recipe_leaves_the_others_where_they_are() {
+        let of = |i: usize| Some(BTreeMap::from([("t:a".to_string(), vanilla_root().list("recipes").unwrap()[i].as_compound().unwrap().compound("recipe").unwrap().clone())]));
+        install(of(0));
+        let before = recipes();
+        install(of(1));
+        let after = recipes();
+        let anew = |r: &&Arc<Recipe>| !Arc::ptr_eq(r, &before.list[before.by_key[&r.key] as usize]);
+        assert_eq!(after.list.iter().filter(anew).map(|r| &*r.key).collect::<Vec<_>>(), ["t:a"]);
+        let known: std::collections::HashSet<*const u8> = before.displays.iter().map(|d| d.display.as_ptr()).collect();
+        let anew: Vec<&str> = after.displays.iter().filter(|d| !known.contains(&d.display.as_ptr())).map(|d| &*after.get(d.recipe).key).collect();
+        assert!(anew.iter().all(|k| *k == "t:a"), "{anew:?}");
+        assert!(Arc::ptr_eq(&before.update_recipes, &after.update_recipes));
+        assert!(after.list.capacity() < after.list.len() + 100 && after.displays.capacity() < after.displays.len() + 100);
+        install(None);
     }
 
     /// Vanilla's recipes with a pack's over them.

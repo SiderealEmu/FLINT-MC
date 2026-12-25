@@ -3342,7 +3342,7 @@ impl Play {
         let r = crate::game::recipe::recipes();
         let entries: Vec<(&[u8], u8)> = list
             .iter()
-            .flat_map(|&(rec, flags)| r.displays_of.get(&rec).into_iter().flatten().map(move |&d| (&*r.displays[d as usize].entry, flags)))
+            .flat_map(|&(rec, flags)| r.displays_of(rec).iter().map(move |&d| (&*r.displays[d as usize].entry, flags)))
             .collect();
         if entries.is_empty() && !replace {
             return;
@@ -3893,7 +3893,7 @@ impl Play {
             }
             Event::RecipesRemoved(list) => {
                 let r = crate::game::recipe::recipes();
-                let ids: Vec<u32> = list.iter().flat_map(|i| r.displays_of.get(i).into_iter().flatten().copied()).collect();
+                let ids: Vec<u32> = list.iter().flat_map(|i| r.displays_of(*i).iter().copied()).collect();
                 if !ids.is_empty() {
                     self.c.send(cb::RECIPE_BOOK_REMOVE, |b| {
                         b.var(ids.len() as i32);

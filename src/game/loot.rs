@@ -310,9 +310,11 @@ pub fn replace_pack_files(files: PackFiles) -> PackFiles {
 }
 
 /// Everything is read and checked: from now on a file is asked for once, when it is first used
-/// (`ready`).
+/// (`ready`). Of vanilla's few ever are, so those looked at are read again then.
 pub fn pack_files_settled() {
     *changed().lock() = None;
+    let vanillas = std::mem::take(&mut *cache().lock());
+    drop(vanillas);
 }
 
 /// The tables as plugins change them (`plugin::loot`), and what they were made with, while all

@@ -609,7 +609,7 @@ impl Sim {
                 return false;
             }
             p.put_away(i);
-            let old = (99..=103).contains(&n).then(|| p.inv.slots[i].clone());
+            let old = (98..=103).contains(&n).then(|| p.inv.slots[i].clone());
             p.inv.set(i, stack);
             if (500..=503).contains(&n) {
                 p.own_grid_changed();

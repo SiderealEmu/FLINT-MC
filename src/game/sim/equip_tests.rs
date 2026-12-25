@@ -1,7 +1,7 @@
 //! Armour put on from the hand (equip.rs).
 
 use super::environment_tests::join;
-use super::interact_tests::{Rx, drain, give, held, sounds, survival};
+use super::interact_tests::{Rx, drain, give, held, survival};
 use super::redstone_tests::{TestSim, sim, stack};
 use super::*;
 
@@ -12,6 +12,11 @@ fn player(name: &str) -> (TestSim, i32, Rx) {
     s.player_event_tick(id);
     drain(&mut rx);
     (s, id, rx)
+}
+
+/// The players' own sounds among them, for Java.
+fn sounds(evs: &[Arc<Event>]) -> Vec<&'static str> {
+    evs.iter().filter_map(|e| if let Event::MobSound { java, source: 7, .. } = &**e { Some(*java) } else { None }).filter(|j| !j.is_empty()).collect()
 }
 
 fn worn(s: &Sim, id: i32, slot: usize) -> &'static str {
@@ -110,6 +115,7 @@ fn each_change_of_armour_by_a_command_is_heard() {
     assert_eq!(put(&mut s, 102, &worn), ["item.armor.equip_elytra"]);
     assert_eq!(put(&mut s, 99, &stack("shield", 1)), ["item.armor.equip_generic"]);
     assert_eq!(put(&mut s, 105, &made_to_wear(r#"{slot:"body",equip_sound:"minecraft:entity.cat.purr"}"#)), ["entity.cat.purr"]);
+    assert_eq!(put(&mut s, 98, &made_to_wear(r#"{slot:"mainhand",equip_sound:"minecraft:entity.cat.purr"}"#)), ["entity.cat.purr"]);
     // It is not heard once more when the player has their turn.
     s.player_event_tick(id);
     assert!(put(&mut s, 102, &ItemStack::EMPTY).is_empty());
