@@ -3122,6 +3122,7 @@ fn a_plugin_in_javascript_runs_as_any_other() {
         return;
     }
     let dir = folder("javascript", &["fortune"]).unwrap();
+    assert_eq!(super::impact::of_file(&dir.join("fortune.wasm")), Some(1));
     let mut g = Mock { land: Some(Arc::new(Plains)), ..Mock::new() };
     let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
     let declared = rt.content();
@@ -3176,6 +3177,7 @@ fn a_plugin_in_python_runs_as_any_other() {
         return;
     }
     let dir = folder("python", &["quiz"]).unwrap();
+    assert_eq!(super::impact::of_file(&dir.join("quiz.wasm")), Some(1));
     let mut g = Mock { land: Some(Arc::new(Plains)), ..Mock::new() };
     let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
     let declared = rt.content();

@@ -602,8 +602,12 @@ So that plugins can be compared, each number is for twice as much as the one bef
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ms of each tick, less than | 0.05 | 0.1 | 0.2 | 0.4 | 0.8 | 1.6 | 3.2 | 6.4 | 12.8 | |
 
-Work on other cores counts a tenth, since the game does not wait for it. The number does not go by the API's version. In
-other languages, put a custom section named `flint:impact` with the number as text into the WebAssembly file.
+Work on other cores counts a tenth, since the game does not wait for it. The number does not go by the API's version.
+
+A plugin in another language says it where the rest about its project is: `"flint": { "impact": 4 }` in the
+`package.json` of one in JavaScript, `impact = 4` under `[tool.flint]` in the `pyproject.toml` of one in Python, and
+`impact = 4` in `flint { }` in the `build.gradle.kts` of one in Java or Kotlin. (In the WebAssembly file it is a custom
+section named `flint:impact` with the number as text.)
 
 ## What a plugin can do
 

@@ -4,6 +4,7 @@
   "description": "Fortune cookies: an example of a Flint plugin in JavaScript",
   "author": "SiderealEmu",
   "private": true,
+  "flint": { "impact": 1 },
   "type": "module",
   "main": "plugin.js",
   "scripts": {

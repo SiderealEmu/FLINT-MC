@@ -73,6 +73,7 @@ public class FlintPlugin implements Plugin<Project> {
             task.setDescription("Makes the plugin's file, which goes into the server's plugins folder.");
             task.dependsOn(compiled);
             task.getCompiled().fileProvider(compiled.map(c -> c.getOutputDir().get().toPath().resolve("plugin.wasm").toFile()));
+            task.getImpact().set(flint.getImpact());
             task.getPluginFile().convention(project.getLayout().getBuildDirectory().file(flint.getId().map(id -> id + ".wasm")));
         });
         project.getTasks().named(BasePlugin.ASSEMBLE_TASK_NAME, task -> task.dependsOn(plugin));

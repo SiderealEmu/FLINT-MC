@@ -3,3 +3,6 @@ name = "quiz"
 version = "0.1.0"
 description = "A quiz in the chat, with trophies to win"
 requires-python = ">=3.11"
+
+[tool.flint]
+impact = 1
