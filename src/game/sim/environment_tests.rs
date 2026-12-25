@@ -98,7 +98,7 @@ fn water_puts_burning_players_out() {
             _ => {}
         }
     }
-    assert_eq!((hiss.len(), smoke), (1, vec![[0.5 - 0.6 / 2.0, 1.0, 0.5 - 0.6 / 2.0].map(|v: f64| v as f32)]));
+    assert_eq!((hiss.len(), smoke), (1, vec![[0.5 - 0.6_f32 as f64 / 2.0, 1.0, 0.5 - 0.6_f32 as f64 / 2.0].map(|v| v as f32)]));
     assert!((hiss[0][1] - 1.9).abs() < 1e-6);
 }
 
