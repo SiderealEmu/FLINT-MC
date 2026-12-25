@@ -1704,7 +1704,7 @@ cargo build --release
 ```
 
 Flint does not ship Mojang's game files. On its first start it downloads Minecraft's official
-26.4.1 server jar from Mojang (61 MB, once, SHA-1 checked) and keeps what it needs from it in
+26.4.1 server jar from Mojang (about 65 MB, once, SHA-1 checked) and keeps what it needs from it in
 `cache/vanilla-26.4.1/` (about 6 MB): the structure templates, the vanilla data pack (loot
 tables, recipes, world generation) and the English text. The jar is not kept. To use a jar you
 already have, set `FLINT_SERVER_JAR=/path/to/server.jar`; `FLINT_VANILLA_DIR` moves the cache.
