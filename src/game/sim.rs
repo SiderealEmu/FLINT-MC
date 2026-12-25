@@ -2428,6 +2428,7 @@ impl Sim {
                     self.broadcast(Event::Emote { id, emote });
                 }
             }
+            ToGame::Emotes { id, list } => self.broadcast(Event::Emotes { id, list }),
             ToGame::Dig { id, action, x, y, z, face, seq } => {
                 self.plugin_struck(id);
                 if !self.mirage_dug(id, [x, y, z], action) {
