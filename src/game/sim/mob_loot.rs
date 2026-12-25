@@ -35,10 +35,9 @@ impl Sim {
         if !self.rules.bool("mob_drops") || !crate::game::loot::exists("loot_table", TABLE) {
             return;
         }
-        let now = self.world.game_time();
         let Some(p) = self.players.get(&id).filter(|p| p.gamemode != 3) else { return };
         let pos = p.feet();
-        let killer = p.hurt_by_player.filter(|&(_, t)| now.saturating_sub(t) <= 100).and_then(|(by, _)| self.players.get(&by));
+        let killer = p.hurt_by_player.filter(|by| by.1 > 0).and_then(|by| self.players.get(&self.online_by_uuid(by.0)?));
         let luck = killer.map_or(0.0, |p| p.attr(super::attribute::LUCK) as f32);
         let at = LootCtx { this: Some(id), origin: Some(pos), damage: Some(*damage), killer: killer.map(|p| p.snap.id), luck, random: self.sequences.dice(), ..Default::default() };
         for stack in self.roll_loot(TABLE, at) {

@@ -198,7 +198,15 @@ pub struct Told {
 impl Told {
     /// A display whose entity stands `actor` from it. `None`: it shows nothing that can be held.
     pub fn new(d: &Synced, yaw: f32, pitch: f32, actor: [f64; 3]) -> Option<Told> {
-        let shown = drawn(d)?;
+        Some(Told::with(drawn(d)?, [pitch as f64, yaw as f64], actor, billboard(d).min(3) as i32))
+    }
+
+    /// A thing that is turned by its own steps alone, by an entity at its place.
+    pub fn piece(shown: &Drawn) -> Told {
+        Told::with(shown.clone(), [0.0; 2], [0.0; 3], 0)
+    }
+
+    fn with(shown: Drawn, turn: [f64; 2], actor: [f64; 3], eye: i32) -> Told {
         let s = &shown.steps;
         let place = |v: [f64; 3]| [v[0] * 16.0, v[1] * 16.0, v[2] * -16.0];
         let mut form = s.form;
@@ -207,14 +215,13 @@ impl Told {
             form[2] = -form[2];
         }
         let left = to_quat(&s.left);
-        let turn = [pitch as f64, yaw as f64];
         let mut p = [0.0; NUMBERS];
         let all = [&place(actor.map(|v| -v))[..], &turn, &place(s.at), &left, &s.size, &to_quat(&s.right), &place(s.place), &form];
         for (to, v) in p.iter_mut().zip(all.into_iter().flatten()) {
             *to = v.clamp(-FARTHEST, FARTHEST) as f32 + 0.0;
         }
-        let way = Kind::of(&shown) as i32 * 4 + billboard(d).min(3) as i32;
-        Some(Told { item: shown.item, way, p, nth: [0; 2], times: [0.0; 3] })
+        let way = Kind::of(&shown) as i32 * 4 + eye;
+        Told { item: shown.item, way, p, nth: [0; 2], times: [0.0; 3] }
     }
 
     /// The same after it was `last`: a change that takes `time` seconds from `wait` on, a turn

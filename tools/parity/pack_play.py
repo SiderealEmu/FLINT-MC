@@ -2,7 +2,7 @@
 """Play with real data packs on vanilla and on Flint, and compare what comes of it.
 
     pack_play.py <vanilla rcon port> <flint rcon port> <vanilla game port> <flint game port> REPORTS
-                 PACK.zip [PACK.zip ...] [-n FUNCTIONS] [-s SEED] [-o FUNCTION,...] [-a] [-v]
+                 PACK.zip [PACK.zip ...] [-n FUNCTIONS] [-s SEED] [-o FUNCTION,...] [-a] [-v] [-l LINES]
 
 Both servers: flat worlds of one seed, offline mode, RCON (password "parity"), pause-when-empty 0,
 just started with these packs (real_packs.py fetches some); REPORTS is the folder with packets.json
@@ -308,7 +308,8 @@ class Side:
         if self.away:
             r("kick Ann")
             for _ in range(200):
-                if self.bot.gone:
+                # (Vanilla tells her first, and takes her off its list a tick later.)
+                if self.bot.gone and "Ann" not in r("list"):
                     break
                 time.sleep(0.01)
             self.step(2)
@@ -442,8 +443,11 @@ def main():
     p.add_argument("-w", default="", help="without these functions (those that never end)")
     p.add_argument("-a", action="store_true", help="only functions")
     p.add_argument("-x", default="", help="storages not to look at (too large to be printed at every step)")
+    p.add_argument("-l", type=int, default=4, help="so many lines of each difference")
     p.add_argument("-v", action="store_true")
     a = p.parse_args()
+    global LINES
+    LINES = a.l
     # (A bot that is thrown out is no news here.)
     threading.excepthook = lambda e: issubclass(e.exc_type, (EOFError, OSError)) or sys.excepthook(e.exc_type, e.exc_value, e.exc_traceback)
     sys.stdout.reconfigure(line_buffering=True)
@@ -532,10 +536,14 @@ def report(name, found, told):
             print(f"--- {name}")
             fresh = True
         print(f"  {k}")
+        # (Of a long line where they come apart.)
+        apart = next((i for i, (x, y) in enumerate(zip(v[0], f[0])) if x != y), 0) if len(v) == len(f) == 1 and max(len(v[0]), len(f[0])) > 400 else 0
+        if apart > 200:
+            v, f = ([f"{x[0][:60]} ... {x[0][apart - 100:]}"] for x in (v, f))
         for who, x in (("V", v), ("F", f)):
-            for line in x[:4]:
+            for line in x[:LINES]:
                 print(f"    {who} {line[:400]}")
-            if len(x) > 4:
+            if len(x) > LINES:
                 print(f"    {who} ... {len(x)} lines")
     sys.stdout.flush()
 

@@ -192,8 +192,7 @@ impl Sim {
             // `Attackable.getLastAttacker` = `getLastHurtByMob` (kept 100 ticks).
             "attacker" => {
                 if let Some(p) = self.players.get(&me) {
-                    let now = self.world.game_time();
-                    one(p.hurt_by.filter(|&(_, t)| now.saturating_sub(t) <= 100).map(|(id, _)| id))
+                    one(p.hurt_by.and_then(|by| if by.id == 0 { self.ent_by_uuid(by.uuid) } else { Some(by.id) }))
                 } else {
                     one(mob.and_then(|m| m.last_hurt_by_mob).or_else(|| self.interaction_player(me, true)))
                 }

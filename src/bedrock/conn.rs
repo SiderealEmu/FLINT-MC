@@ -571,6 +571,11 @@ fn keep_current(p: &mut crate::game::mob::track::MobSpawn, u: &crate::game::mob:
             p.yaw = *yaw;
             p.pitch = *pitch;
         }
+        MobUpdate::Piece { pos, .. } => {
+            if let Some(crate::game::mob::decor::moving::Piece::Block { at, .. }) = p.data.piece {
+                p.pos = [pos[0] - at[0] as f64, pos[1] - at[1] as f64, pos[2] - at[2] as f64];
+            }
+        }
         MobUpdate::Data { data, health, max_health, .. } => {
             p.data = data.clone();
             p.health = *health;
@@ -2298,12 +2303,10 @@ impl Conn {
         let now = Instant::now();
         let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.replays).into_iter().partition(|d| d.0 <= now);
         self.replays = wait;
-        for (_, id) in due {
-            let list = self.mobs.get(&id).and_then(|m| m.held.as_ref()).map_or(Vec::new(), |h| h.play(id));
-            for (pid, body) in list {
-                self.send(pid, |b| b.extend_from_slice(&body));
-            }
-        }
+        let play = |id: i32| self.mobs.get(&id).and_then(|m| Some(m.held.as_ref()?.play(super::mobs::actor(id, m)))).unwrap_or_default();
+        let mut list = due.into_iter().flat_map(|d| play(d.1)).collect();
+        super::held::together(&mut list);
+        self.send_all(list);
     }
 
     /// Spawn a mob on this client (types Bedrock cannot show are skipped).
@@ -2334,6 +2337,12 @@ impl Conn {
         self.mobs.insert(m.id, shown);
         for (pid, body) in body {
             self.send(pid, |b| b.extend_from_slice(&body));
+        }
+        // (A structure's block that stands askew.)
+        if let Some(turned) = self.mobs.get(&m.id).and_then(|shown| super::mobs::askew(m.id, shown)) {
+            let mut out = Vec::new();
+            self.apply_mob_update(&turned, &mut out, &mut Vec::new());
+            self.send_all(out);
         }
         if mannequin {
             self.mannequins.remove(&m.id);
@@ -2707,6 +2716,7 @@ impl Conn {
             }
         }
         self.send_pieces(&shared.packets, &picks);
+        super::held::together(&mut out);
         for (pid, body) in out {
             self.send(pid, |b| b.extend_from_slice(&body));
         }

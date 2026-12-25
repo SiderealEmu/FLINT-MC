@@ -10,10 +10,12 @@
 //! - Java: block displays riding the structure's own, so that one packet moves them all.
 //!   Turning is a transformation for each. Clients are told where the structure will be a
 //!   few ticks on and glide there (`LEAD`), so it moves smoothly at any frame rate.
-//! - Bedrock: falling blocks that do not fall, told where they are one by one
-//!   (`MobUpdate::Flight`) and sent anew there in short steps, for the client never moves one
-//!   (`bedrock::conn::steps`). They cannot be turned, so each goes round with the structure standing the nearest way that
-//!   blocks can stand (`turn::Quarter`).
+//! - Bedrock: falling blocks that do not fall, until it moves. From then on something unseen
+//!   holds each of them up (`bedrock::held`), which is told where it is and how it is turned
+//!   (`MobUpdate::Piece`) and glides there. What nothing can hold as it looks (a door), and
+//!   the blocks of a very large structure (`HELD_MOST`), stay falling blocks: the client never
+//!   moves one, so they are sent anew in short steps (`bedrock::conn::steps`), and never turns
+//!   one, so they stand the nearest way that blocks can (`turn::Quarter`).
 //!
 //! It passes through everything, unless it is made solid: then players and mobs stand on it,
 //! run into it and are carried along (`solid`, `sim::structure_solids`). What its blocks hold
@@ -49,6 +51,9 @@ const LEAD: u32 = 5;
 const LEAD_TURN: f64 = 15.0;
 /// Bedrock connections are told where the blocks are every this many ticks.
 const BEDROCK_EVERY: u32 = 2;
+/// Bedrock clients glide the blocks of structures of up to so many that can be seen: each is
+/// a creature to them.
+const HELD_MOST: usize = 600;
 /// How far players see the blocks (Java's view range: 1 is 64 blocks). The entity is
 /// tracked for 160.
 const VIEW_RANGE: f32 = 2.5;
@@ -102,8 +107,17 @@ pub enum Piece {
     Middle,
     /// One of its blocks: as this state, the middle of its bottom this far from where the
     /// structure's own entity is said to be. `tall`: how high it is to stand on (0: it is
-    /// not solid).
-    Block { state: u16, at: [f32; 3], tall: f32 },
+    /// not solid). `many`: the structure is too large for its blocks to be held (`HELD_MOST`).
+    Block {
+        state: u16,
+        at: [f32; 3],
+        tall: f32,
+        #[serde(default)]
+        many: bool,
+    },
+    /// The same once something holds it for a client (`bedrock::mobs`), which has been told
+    /// where that stands.
+    Held { state: u16, at: [f32; 3], tall: f32 },
 }
 
 #[derive(Clone, Debug)]
@@ -488,7 +502,7 @@ impl Moving {
         d.set_float(meta::DISPLAY_VIEW_RANGE, VIEW_RANGE);
         let state = turn::turn_state(p.state, Quarter::nearest(self.lead_turn));
         let tall = self.solid.as_ref().map_or(0.0, |s| s.tall(p.at));
-        d.set_piece(Piece::Block { state, at: self.bottom(p, self.lead_turn).map(|v| v as f32), tall });
+        d.set_piece(Piece::Block { state, at: self.bottom(p, self.lead_turn).map(|v| v as f32), tall, many: self.drawn.len() > HELD_MOST });
         d.snapshot()
     }
 
@@ -673,11 +687,15 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
         }
     }
     // (What players stand on goes with them.)
-    if s.flown && (s.motion == Motion::Still || s.age % BEDROCK_EVERY == 0 || s.solid.is_some()) {
+    let small = s.drawn.len() <= 100;
+    if s.flown && (s.motion == Motion::Still || s.age % BEDROCK_EVERY == 0 || s.solid.is_some() && small) {
         s.flown = false;
+        let held = s.drawn.len() <= HELD_MOST;
+        let turn = s.turn.map(|v| v as f32);
         for n in 0..s.drawn.len() {
-            let p = s.bottom(&s.parts[s.drawn[n] as usize], s.turn);
-            out.push(MobUpdate::Flight { id: first + n as i32, pos: [0, 1, 2].map(|i| pos[i] + p[i]), yaw: 0.0, pitch: 0.0 });
+            let (id, p) = (first + n as i32, s.bottom(&s.parts[s.drawn[n] as usize], s.turn));
+            let pos = [0, 1, 2].map(|i| pos[i] + p[i]);
+            out.push(if held { MobUpdate::Piece { id, pos, turn } } else { MobUpdate::Flight { id, pos, yaw: 0.0, pitch: 0.0 } });
         }
     }
 }
@@ -839,7 +857,7 @@ mod tests {
         assert!(list[0].uuid != list[1].uuid && list[0].uuid != m.uuid);
         let d = &list[1].data;
         assert_eq!(vec3(d, meta::DISPLAY_TRANSLATION), [1.5, -0.5, -0.5]);
-        assert_eq!(d.piece, Some(Piece::Block { state: block("oak_log"), at: [2.0, -0.5, 0.0], tall: 0.0 }));
+        assert_eq!(d.piece, Some(Piece::Block { state: block("oak_log"), at: [2.0, -0.5, 0.0], tall: 0.0, many: false }));
     }
 
     /// Java clients are told once every few ticks where it will be; Bedrock ones every other
@@ -858,7 +876,7 @@ mod tests {
             for u in changes(&mut m) {
                 match u {
                     MobUpdate::Move { id: 100, to, pos: true, rot: false, .. } => java.push((t, to[1])),
-                    MobUpdate::Flight { id: 101, pos, .. } => bedrock.push((t, pos[1])),
+                    MobUpdate::Piece { id: 101, pos, turn: [0.0, 0.0, 0.0, 1.0] } => bedrock.push((t, pos[1])),
                     u => panic!("{u:?}"),
                 }
             }
@@ -905,6 +923,40 @@ mod tests {
         assert!(last.iter().any(|u| matches!(u, MobUpdate::Data { .. })));
         tick(&mut m, true);
         assert!(changes(&mut m).is_empty());
+    }
+
+    /// Bedrock clients are told how each block is turned as often as where it is, up to where the
+    /// structure stops. Very large ones go in steps.
+    #[test]
+    fn bedrock_is_told_of_turns() {
+        let mut m = structure(vec![part([0, 1, 0], "oak_log")]);
+        let told = |m: &mut Mob, ticks: u32| {
+            let mut out: Vec<[f32; 4]> = Vec::new();
+            for _ in 0..ticks {
+                tick(m, true);
+                out.extend(changes(m).iter().filter_map(|u| if let MobUpdate::Piece { turn, .. } = u { Some(*turn) } else { None }));
+            }
+            out
+        };
+        set_motion(&mut m, Motion::Drive { velocity: [0.0; 3], axis: [0.0, 1.0, 0.0], degrees: 0.3 });
+        let mut turns = told(&mut m, 21);
+        turns.dedup();
+        assert_eq!(turns.len(), 10);
+        set_motion(&mut m, Motion::Still);
+        turns.extend(told(&mut m, 5));
+        assert_eq!(turns.last(), Some(&of(&m).unwrap().turn.map(|v| v as f32)));
+        let row = |n: i32| (0..n).map(|x| part([x * 2, 0, 0], "stone")).collect();
+        let many = |m: &Mob| matches!(of(m).unwrap().data(0).piece, Some(Piece::Block { many: true, .. }));
+        assert!(!many(&structure(row(HELD_MOST as i32))));
+        let mut m = structure(row(HELD_MOST as i32 + 1));
+        assert!(many(&m));
+        set_motion(&mut m, Motion::Drive { velocity: [0.1, 0.0, 0.0], axis: [0.0, 1.0, 0.0], degrees: 0.0 });
+        let mut all = Vec::new();
+        for _ in 0..3 {
+            tick(&mut m, true);
+            all.extend(changes(&mut m));
+        }
+        assert!(all.iter().any(|u| matches!(u, MobUpdate::Flight { .. })) && !all.iter().any(|u| matches!(u, MobUpdate::Piece { .. })));
     }
 
     #[test]
