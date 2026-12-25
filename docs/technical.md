@@ -1403,6 +1403,11 @@ what it sends.
   Neither client can be told of light alone, so a plugin's lights for one player (`show-lights`: the torch in a
   hand, a burning mob) are the game's own light block, in air and still water only, and the client
   works the light out (`src/game/mirage.rs`). The world knows nothing of them.
+  Lines, boxes, circles and words that a plugin draws for one player (`draw`) are taken apart into straight
+  lines of up to 32 blocks for both editions (`src/game/drawing.rs`). A Bedrock client has lines of its own
+  (PrimitiveShapes). For Java each is a block display, stretched and turned, whose entity stands above the
+  world: there the client draws it whether or not it has looked at that part of the ground
+  (`src/java/conn/drawings.rs`).
   Where a plugin wants it, players see their own body when they look down
   (`src/plugin/own_body.rs`). Bedrock draws only a hand in first person, with a model that hangs
   on the camera, so the pack adds a body without head and arms to Mojang's file of the player and

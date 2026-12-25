@@ -31,6 +31,7 @@ use uuid::Uuid;
 const STILL: &str = "flint.still";
 
 pub(crate) mod apart;
+mod drawings;
 mod sparks;
 mod blockfx;
 mod bossbars;
@@ -1589,6 +1590,7 @@ struct Play {
     /// The entities that are the looks of some of the plugins' blocks.
     apart: apart::Apart,
     sparks: sparks::Sparks,
+    drawings: drawings::Drawings,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -1750,6 +1752,7 @@ impl Play {
             relight: Default::default(),
             apart: Default::default(),
             sparks: Default::default(),
+            drawings: Default::default(),
             viewer: Default::default(),
             chunks_rx: Some(join.world.chunks_ready()),
             dim: join.dim,
@@ -1814,7 +1817,7 @@ impl Play {
 
     /// Everything the next server process needs to carry this connection on.
     fn record(&self, peer: SocketAddr) -> Record {
-        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).chain(self.apart.ids()).chain(self.sparks.ids()).collect();
+        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).chain(self.apart.ids()).chain(self.sparks.ids()).chain(self.drawings.ids()).collect();
         entities.sort_unstable();
         entities.dedup();
         Record {
@@ -2019,6 +2022,7 @@ impl Play {
         self.relight.clear();
         self.apart.clear();
         self.sparks.clear();
+        self.drawings.clear();
         self.view_for_world();
         self.entities.clear();
         self.mobs.clear();
@@ -3610,6 +3614,7 @@ impl Play {
                     self.tell_late(late);
                 }
             }
+            Event::Drawings(news) => self.draw(news),
             Event::BlockLight(list) => self.plugin_block_light(list),
             // A plugin's form is an inline dialog (`Dialog.STREAM_CODEC`: 0, then the
             // definition), whose buttons answer with a custom click.

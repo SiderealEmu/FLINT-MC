@@ -45,6 +45,19 @@ test Two claims do not meet
   Alex runs /claim remove
   Alex sees "This is not your land"
 
+test Whoever asks sees the border
+  Alex joins at 0 -60 0
+  Steve joins at 2 -60 0
+  Alex runs /claim 4
+  Alex sees the drawing "border"
+  Steve does not see the drawing "border"
+  Steve runs /claim show
+  Steve sees "This is Alex's land"
+  Steve sees the drawing "border"
+  wait 10 seconds
+  Alex does not see the drawing "border"
+  Steve does not see the drawing "border"
+
 test Water stays on its side of the border
   Alex joins at 0 -60 0
   Alex runs /claim 3

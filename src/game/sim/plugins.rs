@@ -2654,6 +2654,14 @@ impl pl::Host for Sim {
         self.plug_show_lights(plugin, id, lights)
     }
 
+    fn draw(&mut self, plugin: &str, id: i32, drawings: &[pl::Drawing]) -> Result<(), String> {
+        self.plug_draw(plugin, id, drawings)
+    }
+
+    fn erase(&mut self, plugin: &str, id: i32, names: Option<&[String]>) {
+        self.plug_erase(plugin, id, names);
+    }
+
     fn show_real_blocks(&mut self, id: i32) {
         self.plug_show_real(id);
         self.plugins.deeds.forget_blocks(id);

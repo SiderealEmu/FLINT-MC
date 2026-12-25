@@ -51,7 +51,7 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{BlockEffect, GivenOff, GivenParticles, GivenSound};
-pub use bindings::flint::plugin::types::{Controls, MenuEntry, PlayerClient, ScreenEffect, StructureHere};
+pub use bindings::flint::plugin::types::{Controls, Drawing, DrawingShape, MenuEntry, PlayerClient, ScreenEffect, StructureHere};
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
     BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BlockRange, BossBar, ChangeRule,
@@ -280,7 +280,7 @@ pub mod prelude {
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
         Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
-    pub use crate::{BlockEffect, BlockNews, Controls, Dice, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PlayerGroup, ScreenEffect, Setting, SettingValue, StructureHere};
+    pub use crate::{BlockEffect, BlockNews, Controls, Dice, Drawing, DrawingShape, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PlayerGroup, ScreenEffect, Setting, SettingValue, StructureHere};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
 }
 
@@ -1993,6 +1993,22 @@ impl Player {
         let list: Vec<ShownLight> = lights.into_iter().map(|(pos, level)| ShownLight { pos, level }).collect();
         server::show_lights(self.id, &list)
     }
+    /// Draw into the world for them alone: lines, arrows, the edges of boxes, circles, words. A drawing
+    /// takes the place of the one of the same name; the others stay until they are erased, their time
+    /// is over ([`Drawing::lasts`]), the player leaves or the plugin stops.
+    ///
+    /// `p.draw(&[Drawing::blocks("claim", low, high).color(0x55ff55).lasts(200)])?;`
+    pub fn draw(&self, drawings: &[Drawing]) -> Result<(), String> {
+        server::draw(self.id, drawings)
+    }
+    /// Take away what your plugin has drawn for them under these names.
+    pub fn erase(&self, names: &[&str]) {
+        server::erase(self.id, Some(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>()))
+    }
+    /// Take away all that your plugin has drawn for them.
+    pub fn erase_all(&self) {
+        server::erase(self.id, None)
+    }
     /// They see every block as it is again.
     pub fn show_real_blocks(&self) {
         server::show_real_blocks(self.id)
@@ -2859,6 +2875,57 @@ impl CustomIcon {
     /// [`icon`] gives the text that shows it.
     pub fn new(name: &str, texture: &[u8]) -> CustomIcon {
         CustomIcon { name: name.to_string(), texture: texture.to_vec() }
+    }
+}
+
+impl Drawing {
+    /// Something to draw ([`Player::draw`]), in white: its name, where it is, and its shape.
+    pub fn new(name: &str, at: Location, shape: DrawingShape) -> Drawing {
+        Drawing { name: name.to_string(), dimension: at.dimension, at: at.point(), shape, color: 0xff_ffff, through_blocks: false, lasts: None }
+    }
+    pub fn line(name: &str, from: Location, to: impl Into<Vec3>) -> Drawing {
+        Drawing::new(name, from, DrawingShape::Line(to.into()))
+    }
+    /// A line with a tip at its end.
+    pub fn arrow(name: &str, from: Location, to: impl Into<Vec3>) -> Drawing {
+        Drawing::new(name, from, DrawingShape::Arrow(to.into()))
+    }
+    /// The edges of a box, by two of its corners.
+    pub fn edges(name: &str, corner: Location, across: impl Into<Vec3>) -> Drawing {
+        Drawing::new(name, corner, DrawingShape::Box(across.into()))
+    }
+    /// The edges of the box around all blocks from the one to the other.
+    pub fn blocks(name: &str, a: BlockPos, b: BlockPos) -> Drawing {
+        let low = Location::in_dimension(a.dimension, a.x.min(b.x).into(), a.y.min(b.y).into(), a.z.min(b.z).into());
+        let high = |a: i32, b: i32| f64::from(a.max(b)) + 1.0;
+        Drawing::edges(name, low, Vec3::new(high(a.x, b.x), high(a.y, b.y), high(a.z, b.z)))
+    }
+    /// A level circle.
+    pub fn circle(name: &str, middle: Location, radius: f32) -> Drawing {
+        Drawing::new(name, middle, DrawingShape::Circle(radius))
+    }
+    /// A ball, as three circles.
+    pub fn ball(name: &str, middle: Location, radius: f32) -> Drawing {
+        Drawing::new(name, middle, DrawingShape::Ball(radius))
+    }
+    /// Words that stand above a place and turn to whoever looks, with `§` codes and line breaks.
+    pub fn text(name: &str, at: Location, words: &str) -> Drawing {
+        Drawing::new(name, at, DrawingShape::Text(words.to_string()))
+    }
+    /// `0xRRGGBB`. Java players see the lines in the colour of the block that comes closest to it.
+    pub fn color(mut self, color: u32) -> Drawing {
+        self.color = color;
+        self
+    }
+    /// It is seen through blocks (on Bedrock only words are).
+    pub fn through_blocks(mut self) -> Drawing {
+        self.through_blocks = true;
+        self
+    }
+    /// It is gone after so many ticks.
+    pub fn lasts(mut self, ticks: u32) -> Drawing {
+        self.lasts = Some(ticks);
+        self
     }
 }
 

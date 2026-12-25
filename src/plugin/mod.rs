@@ -769,6 +769,10 @@ pub trait Host {
     fn show_lights(&mut self, plugin: &str, id: i32, lights: Vec<ShownLight>) -> Result<(), String> {
         Err("not supported".into())
     }
+    fn draw(&mut self, plugin: &str, id: i32, drawings: &[Drawing]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn erase(&mut self, plugin: &str, id: i32, names: Option<&[String]>) {}
     fn set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
         Err("not supported".into())
     }
