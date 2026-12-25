@@ -390,6 +390,9 @@ impl Sim {
                     && yaw.abs() >= 360.0
                 {
                     self.turn_ent(id, [yaw, pitch]);
+                    if let Some(m) = self.mob_mut(id) {
+                        m.ai.look.held = false;
+                    }
                 }
             }
         }

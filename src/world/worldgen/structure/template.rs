@@ -771,8 +771,9 @@ impl Template {
 
 /// The yaw of an entity of a template once it is placed. (`Entity.rotate` and `mirror` bring the saved one
 /// into -180 to 180, but what is taken off again is the saved one: 194 becomes -526, the same way only
-/// further round.)
+/// further round. A file's full turns are gone before that: `Entity.load` ends in `setRot`.)
 fn turned(yaw: f32, s: &Settings) -> f32 {
+    let yaw = if yaw.is_finite() { yaw % 360.0 } else { 0.0 };
     let a = wrap_degrees(yaw);
     let rotated = a + [0.0, 90.0, 180.0, 270.0][s.rotation as usize];
     let mirrored = match s.mirror {
