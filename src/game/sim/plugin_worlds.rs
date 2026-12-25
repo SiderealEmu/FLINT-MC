@@ -231,6 +231,7 @@ impl Sim {
         p.cracks.retain(|c| c.dim != d);
         p.awaited.iter_mut().for_each(|a| a.chunks.retain(|c| c.0 != d));
         p.awaited.retain(|a| !a.chunks.is_empty());
+        p.renewals.retain(|r| r.dim != d);
         p.redstone.heard.retain(|at, _| here(at));
         p.redstone.given.retain(|at, _| here(at));
         p.redstone.sides.retain(|at, _| here(at));
@@ -424,11 +425,12 @@ impl Sim {
     /// The plugins stop: nothing is kept loaded for them any more.
     pub(super) fn plugin_chunks_clear(&mut self) {
         self.plugins.awaited.clear();
+        self.plugins.renewals.clear();
         self.forced.by_dim.iter_mut().for_each(|f| f.let_go());
     }
 
     /// Whether the game has something to do for plugins' worlds though nobody is online.
     pub(super) fn plugin_worlds_wait(&self) -> bool {
-        !self.plugins.awaited.is_empty() || !self.plugins.doomed.is_empty() || !self.plugins.copies.is_empty()
+        !self.plugins.awaited.is_empty() || !self.plugins.renewals.is_empty() || !self.plugins.doomed.is_empty() || !self.plugins.copies.is_empty()
     }
 }

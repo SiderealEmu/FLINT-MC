@@ -34,6 +34,12 @@ pub enum Deed {
     Block(i32, Dim, [i32; 3]),
     /// A sea with waves (`show-sea`).
     Sea(i32),
+    /// Where their compass points.
+    Compass(i32),
+    /// How far they are shown the world.
+    View(i32),
+    /// Their view shakes.
+    Shaking(i32),
     /// What the server list says.
     ServerList,
     /// An entity that is there for the moment (`set-saved`), by its id.
@@ -47,6 +53,7 @@ impl Deed {
             Deed::Flight(id) | Deed::Hidden(id) | Deed::Unnoticed(id) | Deed::Fogs(id) | Deed::Time(id) | Deed::Weather(id) | Deed::Border(id) => Some(id),
             Deed::ListName(id) | Deed::ListOrder(id) | Deed::NameTag(id) | Deed::Disguise(id) | Deed::Skin(id) | Deed::Moves(id) => Some(id),
             Deed::OwnBody(id) | Deed::Fade(id) | Deed::Screen(id) | Deed::Block(id, ..) | Deed::Sea(id) => Some(id),
+            Deed::Compass(id) | Deed::View(id) | Deed::Shaking(id) => Some(id),
             Deed::ServerList | Deed::Entity(_) => None,
         }
     }

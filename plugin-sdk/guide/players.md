@@ -220,7 +220,13 @@ fn on_place_found(&mut self, request: u32, found: Option<FoundPlace>) -> Outcome
 ```
 
 A search asks what the world generator would build, so it finds land nobody has been to, as
-`/locate` does. A plugin can have four under way.
+`/locate` does. A plugin can have four under way. `pos.structures()` is the other way round:
+[which structures a place is in](land.md#land-as-it-was-the-first-time).
+
+**Showing the way:** `p.set_compass(Some(pos))` has a player's compass point to a place instead of
+the world spawn (`None`: there again), and [a mark on the locator bar](screens.md#marks-on-the-locator-bar)
+shows it without a compass. Compasses turn in circles in another dimension than the place's, and in
+the Nether and the End altogether on Bedrock and on Java before 1.21.9.
 
 **The land:** `server::set_biome(from, to, "minecraft:cherry_grove")` changes the biome of a box
 of blocks (its colours and weather, and which mobs come), `pos.light()` says how light it is from

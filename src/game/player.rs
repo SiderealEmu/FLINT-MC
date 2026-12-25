@@ -372,11 +372,15 @@ pub struct Player {
     pub at_mirage: Option<(u64, bool)>,
     /// The lights each plugin shows this player.
     pub lights: std::collections::BTreeMap<String, Vec<crate::plugin::ShownLight>>,
+    /// The lines and words that plugins have drawn for them (sim/plugin_drawings.rs).
+    pub drawings: super::drawing::Drawings,
     /// The channels that mods in their game listen to (`plugin::mods`).
     pub mod_channels: Vec<String>,
     /// The time of day and the weather (rain, thunder) a plugin shows them.
     pub(in crate::game) own_time: Option<super::sim::OwnTime>,
     pub own_weather: Option<(f32, f32)>,
+    /// How many chunks far a plugin lets them see, instead of what the server says.
+    pub own_view: Option<i32>,
     /// How a plugin has the name above their head look.
     pub name_tag: Option<crate::plugin::NameTag>,
     /// How long a message takes there and back, as last measured (milliseconds).
@@ -826,8 +830,10 @@ impl Player {
             seas: Default::default(),
             at_mirage: None,
             lights: Default::default(),
+            drawings: Default::default(),
             mod_channels: Vec::new(),
             own_time: None,
+            own_view: None,
             own_weather: None,
             name_tag: None,
             ping: None,

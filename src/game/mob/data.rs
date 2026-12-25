@@ -167,6 +167,10 @@ pub struct Synced {
     pub charge: u8,
     /// Bedrock's delayed attack pose (a ravager's bite: Java shows it from entity event 4).
     pub delayed_attack: bool,
+    /// What else Bedrock shows of a raider (`stance`; Java shows it from entity events and the
+    /// banner it wears).
+    #[serde(default)]
+    pub stance: u8,
     /// A camel or nautilus that cannot dash again yet (Java clients count it themselves).
     pub dash_wait: bool,
     /// The entity it attacks, 0 for none (Java has no data for it; Bedrock shows it as the
@@ -244,6 +248,7 @@ impl Synced {
             trade_target: 0,
             charge: 0,
             delayed_attack: false,
+            stance: 0,
             dash_wait: false,
             target: 0,
             lifetime: 0,
@@ -580,6 +585,13 @@ impl Data {
             self.riding_dirty = true;
         }
     }
+    /// Set `Synced.stance`.
+    pub fn set_stance(&mut self, stance: u8) {
+        if self.cur.stance != stance {
+            Arc::make_mut(&mut self.cur).stance = stance;
+            self.riding_dirty = true;
+        }
+    }
     /// Whom it is after (`Synced.target`).
     pub fn set_target(&mut self, target: i32) {
         if self.cur.target != target {
@@ -745,6 +757,14 @@ pub mod mob_flag {
     pub const NO_AI: u8 = 1;
     pub const LEFT_HANDED: u8 = 2;
     pub const AGGRESSIVE: u8 = 4;
+}
+
+/// The bits of `Synced.stance`.
+pub mod stance {
+    pub const STUNNED: u8 = 1;
+    pub const ROARING: u8 = 2;
+    /// It leads, with the ominous banner on its head.
+    pub const CAPTAIN: u8 = 4;
 }
 
 /// Vanilla `Pose` ids.

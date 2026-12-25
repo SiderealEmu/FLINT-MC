@@ -302,6 +302,8 @@ pub struct Tuner {
     requested: i32,
     /// The largest radius the client's last request allowed (0: not said).
     client_max: i32,
+    /// The most a plugin lets them see (`set-view-distance`).
+    own: Option<i32>,
     /// Detail steps taken away by the live measurements (0..=3).
     pressure: u8,
     /// The client only answers late, and is not slow to take in chunks. Its view stays as it is
@@ -334,14 +336,15 @@ pub struct Tuner {
 impl Tuner {
     pub fn new(limits: Limits, device: Device, local: bool) -> Self {
         let class = device.class();
-        Self { limits, device, class, local, requested: 0, client_max: 0, pressure: 0, only_late: false, rtt: None, rtt_floor: f32::INFINITY, last: [0.0; 2], trip: None, chunk_rate: None, speeds: Default::default(), filling: false, pace: 0, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
+        Self { limits, device, class, local, requested: 0, client_max: 0, own: None, pressure: 0, only_late: false, rtt: None, rtt_floor: f32::INFINITY, last: [0.0; 2], trip: None, chunk_rate: None, speeds: Default::default(), filling: false, pace: 0, bad: 0, good: 0, recover_after: RECOVER_EPOCHS, since_recovery: u32::MAX, next_epoch: None }
     }
 
-    /// The server's view distance is another one now.
-    pub fn server_view(&mut self, view: i32) {
+    /// The server's view distance is another one now, or a plugin has one of this player's `own`.
+    pub fn server_view(&mut self, view: i32, own: Option<i32>) {
         if !self.limits.far {
-            self.limits = self.limits.with_view(view);
+            self.limits = self.limits.with_view(own.unwrap_or(view));
         }
+        self.own = own;
     }
 
     /// The client's device details arrived (Bedrock login).
@@ -398,6 +401,9 @@ impl Tuner {
         }
         if self.client_max > 0 {
             v = v.min(self.client_max);
+        }
+        if let Some(own) = self.own {
+            v = v.min(own);
         }
         v.max(2)
     }

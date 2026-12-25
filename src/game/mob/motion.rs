@@ -23,6 +23,7 @@ use crate::game::physics::{Aabb, Whole};
 use crate::game::player::PortalKind;
 use crate::game::sim::plugin_fights::Lit;
 use crate::plugin::FireCause;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Vanilla `Shapes.collide` epsilon.
 const EPS: f64 = 1e-7;
@@ -1347,6 +1348,14 @@ fn apply_effects(m: &mut Mob, cx: &mut Cx, effects: Effects) {
     }
 }
 
+/// How often a mob anywhere, or one that is only thought of ahead, caught fire so that plugins may be
+/// asked (it only ever grows).
+static LIT: AtomicU64 = AtomicU64::new(0);
+
+pub fn lit_so_far() -> u64 {
+    LIT.load(Ordering::Relaxed)
+}
+
 /// `Entity.igniteForTicks`; for the living the burning time says how long. `lit`: what does it,
 /// where plugins may be asked.
 pub fn ignite_for_ticks(m: &mut Mob, ticks: i32, lit: Option<Lit>) {
@@ -1355,6 +1364,7 @@ pub fn ignite_for_ticks(m: &mut Mob, ticks: i32, lit: Option<Lit>) {
         if m.fire_ticks <= 0 && m.t.has(super::MobType::LIVING) && !m.fire_immune() {
             if lit.is_some() || m.lit.is_some() {
                 m.lit = lit;
+                LIT.fetch_add(1, Ordering::Relaxed);
             }
         }
         m.fire_ticks = ticks;

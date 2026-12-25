@@ -56,6 +56,8 @@ pub enum Act {
     Hear(String, bool),
     /// Particles of that name.
     Particles(String, bool),
+    /// Something drawn into the world for them, by the name the plugin gives it.
+    Drawing(String, bool),
     /// So many of an item (None: some).
     Have(Option<u32>, String),
     /// An item in the main hand (None: nothing).
@@ -180,10 +182,12 @@ pub enum Spot {
     Goodbye,
     /// The one of touch screens, for whom they look at.
     Button,
+    /// Words drawn into the world for them.
+    World,
 }
 
 impl Spot {
-    const ALL: [(Spot, &'static str); 14] = [
+    const ALL: [(Spot, &'static str); 15] = [
         (Spot::Chat, "chat"),
         (Spot::Title, "title"),
         (Spot::Subtitle, "subtitle"),
@@ -198,6 +202,7 @@ impl Spot {
         (Spot::Death, "death screen"),
         (Spot::Goodbye, "goodbye"),
         (Spot::Button, "button"),
+        (Spot::World, "world"),
     ];
 
     pub fn name(self) -> &'static str {
@@ -523,10 +528,12 @@ fn act(name: &str, r: &mut Rest) -> Result<Act, String> {
         },
         "runs" => Act::Run(command(r)?),
         "sees" if r.names_particles() => Act::Particles(r.particles(), true),
+        "sees" if r.takes("the drawing") => Act::Drawing(r.quoted("a drawing")?, true),
         "sees" => Act::See(r.words()?, r.spot()?, true),
         "hears" => Act::Hear(r.word().to_string(), true),
         "does" if r.takes("not see") => match r.names_particles() {
             true => Act::Particles(r.particles(), false),
+            false if r.takes("the drawing") => Act::Drawing(r.quoted("a drawing")?, false),
             false => Act::See(r.words()?, r.spot()?, false),
         },
         "does" if r.takes("not hear") => Act::Hear(r.word().to_string(), false),

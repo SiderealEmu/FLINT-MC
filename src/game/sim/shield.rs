@@ -63,6 +63,8 @@ pub(super) struct Blocked {
     pub sound: Option<&'static str>,
     /// This blow broke it: that one is seen as any other blow, and nothing sounds like a shield.
     pub broke: bool,
+    /// The ticks it rests now, if the blow put it down.
+    pub rests: i32,
 }
 
 /// The sounds Flint can name for a blocking item.
@@ -247,7 +249,7 @@ impl Sim {
         // No damage (a snowball or egg, whose weapons knock players back even so): blocked
         // if the shield faces it, at no cost.
         if amount <= 0.0 {
-            return ba.resolve(kind, 1.0, angle).map(|_| Blocked { amount: 0.0, sound, broke: false });
+            return ba.resolve(kind, 1.0, angle).map(|_| Blocked { amount: 0.0, sound, broke: false, rests: 0 });
         }
         let blocked = ba.resolve(kind, amount, angle);
         if blocked.is_some_and(|b| !self.plugin_shield_block(id, &stack, b, kind, attacker)) {
@@ -265,19 +267,21 @@ impl Sim {
                 broke = p.inv.slots[slot].is_empty();
             }
         }
+        let mut rests = 0;
         if let (Some(b), Some(attacker)) = (blocked, from.and_then(|f| f.direct_living)) {
             if !kind.is_projectile() {
-                self.block_using_item(id, attacker, &stack, &ba, b >= amount);
+                rests = self.block_using_item(id, attacker, &stack, &ba, b >= amount);
             }
         }
-        blocked.map(|amount| Blocked { amount, sound, broke })
+        blocked.map(|amount| Blocked { amount, sound, broke, rests })
     }
 
     /// `Player.blockUsingItem`: a hit that got through pushes the defender (as vanilla's
-    /// `blockedByItem` does), and an axe puts the shield on cooldown and lowers it.
-    fn block_using_item(&mut self, id: i32, attacker: i32, stack: &ItemStack, ba: &BlocksAttacks, fully: bool) {
-        let Some(apos) = self.entity_pos(attacker) else { return };
-        let Some(p) = self.players.get(&id) else { return };
+    /// `blockedByItem` does), and an axe puts the shield on cooldown and lowers it:
+    /// for how many ticks.
+    fn block_using_item(&mut self, id: i32, attacker: i32, stack: &ItemStack, ba: &BlocksAttacks, fully: bool) -> i32 {
+        let Some(apos) = self.entity_pos(attacker) else { return 0 };
+        let Some(p) = self.players.get(&id) else { return 0 };
         let me = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         // `Hoglin.blockedByItem`, `Zoglin.blockedByItem`: a grown one tosses the defender
         // instead, shield or not; a baby does nothing.
@@ -310,13 +314,14 @@ impl Sim {
         let seconds = if own > 0.0 { own } else { disable_seconds(&weapon) } * ba.disable_scale;
         let ticks = if seconds > 0.0 { (seconds * 20.0).round() as i32 } else { 0 };
         if ticks <= 0 {
-            return;
+            return 0;
         }
         self.start_cooldown(id, &stack, ticks);
         self.cease_using(id);
         if let Some(s) = ba.disabled_sound.as_deref() {
-            self.shield_sound(me, s, 0.8);
+            self.shield_sound(id, me, s, 0.8);
         }
+        ticks
     }
 
     /// `BlocksAttacks.onBlocked`: the block sound in place of the hurt.
@@ -325,16 +330,21 @@ impl Sim {
         let Some(p) = self.players.get(&id) else { return };
         let me = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         if let Some(s) = b.sound {
-            self.shield_sound(me, s, 1.0);
+            self.shield_sound(id, me, s, 1.0);
         }
+        self.broadcast(Event::Guarded { id, rests: b.rests.clamp(0, u16::MAX as i32) as u16 });
     }
 
-    fn shield_sound(&self, pos: [f64; 3], java: &str, volume: f32) {
+    fn shield_sound(&self, id: i32, pos: [f64; 3], java: &str, volume: f32) {
         let Some(java) = static_sound(java) else { return };
-        // Bedrock: LevelSoundEvent "item.shield.block"; a disabled shield breaks as "break".
-        let bedrock = if java == "item.shield.block" { "item.shield.block" } else { "break" };
         let pitch = 0.8 + fastrand::f32() * 0.4;
-        self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock, pos, volume, pitch });
+        self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume, pitch });
+        // BDS 1.26.71 (bedrock_diff script `rest`): the block sounds from the eyes, by nobody; a
+        // shield put down breaks as the player's own sound.
+        self.broadcast_near(pos, 16.0, match java {
+            "item.shield.block" => Event::LevelSound { pos: [pos[0], pos[1] + 1.62, pos[2]], name: "item.shield.block", extra: -1, state: 0, entity: "" },
+            _ => Event::PlayerSound { id, pos: [pos[0], pos[1] + 0.75, pos[2]], name: "break", extra: -1 },
+        });
     }
 
     /// Where a player or mob stands.
@@ -355,7 +365,7 @@ impl Sim {
             return;
         }
         if sneaking || p.vehicle.is_some() {
-            if p.using.is_some() {
+            if p.using.is_some() || p.swinging.is_some_and(|(since, ticks)| self.tick < since + ticks.max(0) as u64) {
                 return;
             }
             let main = p.inv.held();
@@ -372,11 +382,36 @@ impl Sim {
             let p = self.players.get_mut(&id).unwrap();
             p.using = Some(Using { hand, start: tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
-        } else if self.players.get(&id).and_then(|p| p.using.as_ref()).is_some_and(|u| {
-            let s = if u.hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
-            s.id == u.item && BlocksAttacks::of(s).is_some()
-        }) {
+        } else if self.shield_by_sneaking(id) {
             self.stop_using(id);
         }
+    }
+
+    /// Whether a Bedrock player holds a shield up.
+    pub(super) fn shield_by_sneaking(&self, id: i32) -> bool {
+        self.players.get(&id).filter(|p| p.snap.edition == Edition::Bedrock).is_some_and(|p| {
+            p.using.as_ref().is_some_and(|u| {
+                let s = if u.hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
+                s.id == u.item && BlocksAttacks::of(s).is_some()
+            })
+        })
+    }
+
+    /// A Bedrock player's shield is down while an arm swings, and has to be raised anew (BDS
+    /// 1.26.71, bedrock_diff script `lowered`): whoever hits or digs is open to blows.
+    pub(super) fn swing_lowers_shield(&mut self, id: i32) {
+        let now = self.tick;
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.snap.edition == Edition::Bedrock && !p.dead) else { return };
+        // (A swing goes on through its first half, whatever comes.)
+        if p.swinging.is_some_and(|(since, ticks)| (now - since) as i64 <= ticks as i64 / 2) {
+            return;
+        }
+        let dig = p.effect_level(effect::HASTE).max(p.effect_level(effect::CONDUIT_POWER)) as i32;
+        let ticks = super::arm::Motion::default().lasting(dig, p.effect_level(effect::MINING_FATIGUE) as i32).max(1);
+        p.swinging = Some((now, ticks));
+        if self.shield_by_sneaking(id) {
+            self.stop_using(id);
+        }
+        self.broadcast(Event::ShieldDown { id, ticks: ticks as u16 });
     }
 }

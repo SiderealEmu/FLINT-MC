@@ -113,6 +113,8 @@ pub enum CmdEvent {
     Drifting { particle: crate::game::particle::Particle, pos: [f64; 3], spread: [f32; 3], speed: [f32; 3], random: u8, count: i32 },
     /// The world spawn moved (compass target, respawn point).
     WorldSpawn(crate::world::SpawnPoint),
+    /// Where this player's compass points instead (a plugin's word), or there again.
+    Compass(Option<crate::world::SpawnPoint>),
     /// A scoreboard objective: method 0 add, 1 remove, 2 update. `format` is the number
     /// format in its saved form (`{type:"minecraft:fixed",value:...}`).
     Objective { name: String, method: u8, display: Text, hearts: bool, format: Option<Tag> },
@@ -237,6 +239,8 @@ pub enum ForBedrock {
     Locks(u32),
     /// `/controlscheme`: how the keys move the player, by number.
     Scheme(u8),
+    /// An effect's picture fills the screen for a moment (Bedrock's number of the effect).
+    OnScreen(i32),
     /// `/aimassist clear`: how it is without one.
     NoAimAssist,
     /// `/music`: a level event and its body.

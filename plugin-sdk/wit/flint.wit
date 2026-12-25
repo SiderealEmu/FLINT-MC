@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.120.0;
+package flint:plugin@0.122.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -853,6 +853,39 @@ interface types {
         pos: block-pos,
         /// How bright it is there, 1 to 15 (a torch gives 14).
         level: u8,
+    }
+
+    /// What is drawn (`drawing`).
+    variant drawing-shape {
+        /// A line from `at` to there.
+        line(vec3),
+        /// A line with a tip at its end.
+        arrow(vec3),
+        /// The twelve edges of a box: `at` is one corner, this the one across from it.
+        box(vec3),
+        /// A level circle around `at` with this radius.
+        circle(f32),
+        /// A ball around `at` with this radius, as three circles.
+        ball(f32),
+        /// Words that turn to whoever looks, with `§` codes and line breaks. They stand above `at`.
+        text(string),
+    }
+
+    /// Something drawn into the world for one player (`draw`).
+    record drawing {
+        /// What your plugin calls it: another one of the same name takes its place.
+        name: string,
+        dimension: dimension,
+        /// Where a line begins, a corner of a box, the middle of a circle.
+        at: vec3,
+        shape: drawing-shape,
+        /// `0xRRGGBB`. Bedrock players see just this colour. Java's game has no lines of its own: its
+        /// players see beams a sixteenth of a block thick, of the block that comes closest to it.
+        color: u32,
+        /// It is seen through blocks. (On Bedrock only words are; lines are as its game draws them.)
+        through-blocks: bool,
+        /// For how many ticks it is there; `none`: until you erase it.
+        lasts: option<u32>,
     }
 
     /// What is behind something that happens (`get-origin`).
@@ -3423,6 +3456,14 @@ interface types {
         pixels: list<u32>,
     }
 
+    /// What the game shows a player over everything else for a moment (`server.show-screen-effect`).
+    enum screen-effect {
+        /// The ghost of an elder guardian looks at them, with its howl.
+        elder-guardian,
+        /// A totem of undying springs up before their eyes, with its sound and its sparks.
+        totem,
+    }
+
     /// A place for a player's camera to go to (`server.move-camera`).
     record camera-shot {
         /// Where the camera is, and which way it looks. This is the place of the eye, not of the
@@ -4288,6 +4329,18 @@ interface types {
         pos: block-pos,
     }
 
+    /// A structure that land was made with, seen from a place in it (`structures-at`).
+    record structure-here {
+        /// `minecraft:village_plains`.
+        id: string,
+        /// The lowest and the highest corner of the box around all of it.
+        low: block-pos,
+        high: block-pos,
+        /// Whether the place is in one of its houses, rooms or corridors, and not just somewhere
+        /// between them. (In the box around it: a house's garden belongs to the house.)
+        in-piece: bool,
+    }
+
     // ----- trading, and pieces of land kept as templates -----
 
     /// Something somebody sells: on a plugin's own trade screen (`open-trades`) or a villager.
@@ -4521,7 +4574,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4562,6 +4615,19 @@ interface server {
     hold-chunks: func(chunks: list<chunk-pos>) -> result<_, string>;
     /// Let go of chunks this plugin kept (`hold-chunks`).
     release-chunks: func(chunks: list<chunk-pos>);
+    /// Put land back as it was the first time, from one corner to the other: blocks, what is in
+    /// chests, biomes. It is made anew from the world's seed beside the game, which goes on
+    /// meanwhile, and is put into the world a few chunks at a time; `on-land-renewed` says when all of
+    /// it is there, with the number this returns. What players built there is gone for good
+    /// (`save-template` and `copy-building` keep something). Players and mobs stay where they are;
+    /// with `entities` those come back too that the land was made with, the villagers of a village and
+    /// the animals of a meadow, besides those that are there.
+    ///
+    /// Chunks where nobody ever was are left out: they are as they were. Land that a newer version of
+    /// the game, a data pack or a plugin makes otherwise than when the world was new comes as it is
+    /// made today. At most 1,024 chunks at a time, and 8 such pieces of land for each plugin. An error
+    /// says why nothing happens.
+    renew-land: func(%from: block-pos, to: block-pos, entities: bool) -> result<u32, string>;
     /// Hear of every block of these kinds in the land that is in play, wherever it is and whatever
     /// put it there or took it away: a player, a command, a piston, an explosion, a building,
     /// another plugin or this one itself. `on-followed-blocks` tells: soon after this call of those
@@ -4865,6 +4931,16 @@ interface server {
     /// player does not have that pack, or is not there.
     fade-screen: func(player: s32, color: u32, fade-in: u32, stay: u32, fade-out: u32) -> bool;
 
+    /// Let a player's view shake for some ticks: an earthquake, a boss that stamps its foot, a ship
+    /// that runs aground. `strength` is up to 4 (a strong one; 0.5 trembles). It takes the place of a
+    /// shaking that is under way, and 0 ticks end it. Bedrock's game shakes its camera. Java's has
+    /// nothing like it but the jerk of a blow, so that is what they see again and again, the more often
+    /// the stronger; players can turn both down in their settings.
+    shake-camera: func(player: s32, strength: f32, ticks: u32);
+    /// Show a player something of the game's own over everything else, for a moment. It does
+    /// nothing to them.
+    show-screen-effect: func(player: s32, what: screen-effect);
+
     // ----- pictures and maps -----
 
     /// Put a picture on a player's screen, or change the one that is there. `id` is the
@@ -5037,6 +5113,17 @@ interface server {
     /// until they leave or the plugin stops. Nothing happens for Java players, whose fog comes with
     /// the biome. An error for more than 16 of them, or for what is no identifier.
     set-fogs: func(player: s32, fogs: list<string>) -> result<_, string>;
+    /// Where a player's compass points, instead of the world spawn: a quest, a flag, their own camp.
+    /// None: the world spawn again. A compass turns in circles in another dimension than that of the
+    /// place, and outside of the Overworld on Bedrock and on Java before 1.21.9 anyway. (One bound to
+    /// a lodestone shows its lodestone.) It lasts until it is changed, until they leave or until the
+    /// plugin stops.
+    set-compass: func(player: s32, target: option<block-pos>);
+    /// How many chunks far a player is shown the world at most, 2 to 32, instead of what the server
+    /// says (`view_distance`): fewer in a crowded arena, more for whoever builds there. Their own
+    /// game's setting still counts, and so does what their device and their line can take. None: as the
+    /// server says. It lasts until it is changed, until they leave or until the plugin stops.
+    set-view-distance: func(player: s32, chunks: option<u32>);
     /// Say who and what takes no notice of a player: with `hide-player`, a moderator who is
     /// really gone. It takes the place of what was said before (nothing: all notice them as
     /// ever). It lasts until it is changed, until they leave or until the plugin stops.
@@ -5117,6 +5204,18 @@ interface server {
     /// player's game works light out from block to block, so to move one, give it another place.
     /// At most 256 of one plugin. They last until the player leaves or the plugin stops.
     show-lights: func(player: s32, lights: list<shown-light>) -> result<_, string>;
+    /// Draw into the world for one player: lines, arrows, the edges of boxes, circles, words. For the
+    /// border of a claim, a box that is marked, the way to go. Nobody else sees it, and it is
+    /// nothing that anyone could touch. What your plugin has drawn for them under other names stays;
+    /// under the same name, a line moves smoothly to its new place. They see what is drawn in the
+    /// dimension they are in, and find the rest when they go there.
+    ///
+    /// Drawings last until their time is over, you `erase` them, the player leaves or the plugin
+    /// stops. A player sees at most 256 of all plugins, of at most 4,096 lines together (a circle has
+    /// up to 96, and a long line counts anew every 32 blocks).
+    draw: func(player: s32, drawings: list<drawing>) -> result<_, string>;
+    /// Take away what your plugin has drawn for a player: the drawings with these names, or all of them.
+    erase: func(player: s32, names: option<list<string>>);
     /// Let only some players see a mob, an item or another entity, by their UUIDs: words that
     /// float for one player, a helper of their own, a find that is only theirs. For everybody
     /// else it is not there on the screen; they may hear it, and mobs and blocks notice it as
@@ -5754,6 +5853,10 @@ interface server {
     set-biome: func(%from: block-pos, to: block-pos, biome: string) -> result<u32, string>;
     /// How light it is at a position; none where not loaded.
     light: func(pos: block-pos) -> option<light-level>;
+    /// The structures that the land was made with and that a place is in: a village, a mansion, a
+    /// monument. None where the chunk is not loaded. (What players built is not among them, and a
+    /// structure whose blocks are all gone still is.)
+    structures-at: func(pos: block-pos) -> list<structure-here>;
     /// Look for the nearest structure or biome: an id (`minecraft:village_plains`) or a tag
     /// (`#minecraft:village`), as `/locate` does. That can take a while, so it is done in the
     /// background while the game goes on: the answer comes to `on-place-found` with the number
@@ -5992,6 +6095,12 @@ interface server {
     explode: func(at: location, power: f32, fire: bool, break-blocks: bool);
     /// A lightning bolt; `effect-only` bolts start no fire and hurt nothing.
     strike-lightning: func(at: location, effect-only: bool);
+    /// Make a noise that only sculk hears, and wardens: one of the game's events by its name, such
+    /// as `minecraft:explode`, `minecraft:step`, `minecraft:block_place` or `minecraft:resonate_7`. How
+    /// far it is heard and what a calibrated sensor makes of it go by the event. `by` is who makes it:
+    /// a warden is angry with them, and nothing is heard of who sneaks where the game says so. An error
+    /// for an event the game does not have.
+    make-vibration: func(at: location, event: string, by: option<s32>) -> result<_, string>;
     /// Play a sound (`minecraft:entity.experience_orb.pickup`, or one of a plugin's own,
     /// `gems:chime`) at a point for everyone near, or for `only` this player. A volume above
     /// 1 carries further and is no louder; the pitch goes from 0.5 to 2, and changes how long
@@ -6807,6 +6916,10 @@ interface events {
     /// Chunks this plugin asked for (`hold-chunks`, with the same list) are all there. Only
     /// that plugin hears of it.
     on-chunks-ready: func(chunks: list<chunk-pos>) -> outcome;
+    /// Land this plugin wanted back as it was (`renew-land`, which gave the number) is there: so
+    /// many of its blocks were others before. Or it is not, and why: then some of it may be back.
+    /// Only that plugin hears of it.
+    on-land-renewed: func(number: u32, changed: result<u32, string>) -> outcome;
     /// Blocks this plugin follows (`follow-blocks`) came, went or turned, or the land they are
     /// in came into play or left it. Told at the beginning of the next tick, before timers, as
     /// things are then: a block that came and went within a tick is not among them. Only that
