@@ -2744,6 +2744,35 @@ fn sandbox_holds_against_a_misbehaving_plugin() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// What its database waits for is not the plugin's fault: a disk that is slow, or here another
+/// program that has the file for longer than a call may take.
+#[test]
+#[cfg(unix)]
+fn a_plugin_is_not_stopped_for_what_its_database_waits_for() {
+    let Some(dir) = folder("bank-waits", &["bank"]) else { return };
+    let mut g = Mock::new();
+    let mut rt = Runtime::load(&Settings { timeout_ms: 50, ..settings(&dir) }).expect("plugins load");
+    rt.enable_all(&mut g);
+    let cmds = rt.take_commands().expect("commands");
+    let steve = g.get(1).unwrap();
+    let mut pay = |rt: &mut Runtime| {
+        g.take();
+        let began = Instant::now();
+        rt.on_command(&mut g, command(&cmds, "bank"), CommandSender::Player(steve.clone()), &args(&["pay", "alex", "30"]));
+        (g.take(), began.elapsed())
+    };
+    let other = rusqlite::Connection::open(dir.join("sqlite.databases/bank.sqlite")).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let (said, took) = pay(&mut rt);
+    assert!(took > Duration::from_millis(80), "{took:?}");
+    assert!(said.len() == 1 && said[0].contains("locked"), "{said:?}");
+    assert!(rt.list()[0].2, "still enabled");
+    other.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(pay(&mut rt).0.len(), 2);
+    drop(rt);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// A folder with a plugin that is kept as it was built for an older API (`plugin-sdk/older/<file>.wasm.gz`).
 fn folder_of_an_older(file: &str, plugin: &str) -> PathBuf {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("plugin-sdk/older/{file}.wasm.gz"));
