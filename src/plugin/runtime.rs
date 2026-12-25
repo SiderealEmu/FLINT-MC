@@ -4043,6 +4043,14 @@ impl server::Host for State {
         Ok(())
     }
 
+    fn show_covered_sea(&mut self, player: i32, covers: Vec<String>, chunks: Vec<CoveredSea>) -> Result<(), String> {
+        self.lightly().show_covered_sea(player, &covers, &chunks)?;
+        if chunks.iter().any(|c| c.sea.heights.iter().any(|h| *h != 0) || c.cover.iter().any(|n| *n != 0)) {
+            self.did(Deed::Sea(player), true);
+        }
+        Ok(())
+    }
+
     fn show_storm_leaves(&mut self, player: i32, chunks: Vec<ChunkPos>) -> Result<(), String> {
         self.meeting(player).show_storm_leaves(player, &chunks)?;
         self.did(Deed::StormLeaves(player), !chunks.is_empty());

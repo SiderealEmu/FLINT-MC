@@ -22,4 +22,4 @@ packages = ["flint_plugin", "flint_plugin_build"]
 
 [tool.setuptools.package-data]
 flint_plugin = ["*.pyi", "py.typed"]
-flint_plugin_build = ["*.wit", "*.json"]
+flint_plugin_build = ["*.wit", "*.json", "starter/*"]

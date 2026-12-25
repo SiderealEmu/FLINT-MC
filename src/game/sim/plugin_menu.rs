@@ -6,7 +6,7 @@ use super::*;
 use crate::game::form::{Field, Form};
 use crate::plugin::menu::{Do, Page};
 use crate::plugin::powers::{Power, Powers};
-use crate::plugin::updates::{self, Wish};
+use crate::plugin::updates::{self, Found, Wish};
 use crate::plugin::{Again, AskedBy, Downloads, FormResponse, FormValue, Standing};
 
 /// Whose forms these are, among the plugins' own.
@@ -117,6 +117,29 @@ impl Sim {
                 self.menu_wait(id, begun, plugin.map_or(Do::List(0), Do::Show));
             }
             Do::Address => self.menu_address(id, "", None),
+            Do::Find => self.menu_find(id, "", &said),
+            Do::There(address) => {
+                let begun = self.fetch_begun(by, Wish::Find(address));
+                self.menu_wait(id, begun, Do::Find);
+            }
+            Do::Get { what, sure: false } if self.plugin_settings.downloads == Downloads::Operators => {
+                let (address, plugin) = what.split_once(' ').unwrap_or((&what, "the plugin there"));
+                let body = format!("From {address}. In the game a plugin can do a lot: get plugins only from people you trust.");
+                let ask = Form::Confirm { title: format!("Install {plugin}?"), body, yes: "Install it".into(), no: "Do not".into() };
+                self.menu_page(id, ask, Page::Sure(Do::Get { what, sure: true }, Do::List(0)));
+            }
+            Do::Get { what, sure: false } => {
+                let lines = [
+                    format!("New plugins are got from the server's console: type this there.\n§6plugins get {what}"),
+                    "(flint.toml lets operators do it from here: [plugins], downloads = \"operators\")".into(),
+                ];
+                self.menu_buttons(id, "Get a new plugin".into(), &lines, vec![("Back".into(), Do::Find), ("Close".into(), Do::Close)]);
+            }
+            Do::Get { what, .. } => {
+                let (address, plugin) = what.split_once(' ').map_or((what.as_str(), None), |(a, p)| (a, Some(p.to_string())));
+                let begun = self.fetch_begun(by, Wish::Get(address.into(), plugin));
+                self.menu_wait(id, begun, Do::List(0));
+            }
             Do::Room => {
                 let lines = [self.plugins_stopped(), vec![String::new()], super::plugin_care::room_told()].concat();
                 self.menu_buttons(id, "What plugins stopped and add".into(), &lines, vec![("Back".into(), Do::List(0)), ("Close".into(), Do::Close)]);
@@ -184,6 +207,9 @@ impl Sim {
         if downloads != Downloads::Nobody && !all.is_empty() {
             buttons.push(("Look for newer versions".into(), Do::Look));
             buttons.push(("Get all newer versions".into(), Do::Update(None)));
+        }
+        if downloads != Downloads::Nobody {
+            buttons.push(("Find new plugins".into(), Do::Find));
         }
         if downloads == Downloads::Operators {
             buttons.push(("Get a new plugin".into(), Do::Address));
@@ -259,6 +285,37 @@ impl Sim {
         self.menu_page(id, form, Page::Address);
     }
 
+    /// Ask what a new plugin is to be for. `said`: what came of the words they typed before.
+    fn menu_find(&mut self, id: i32, typed: &str, said: &[String]) {
+        let about = "What is it to be for? Projects on GitHub that have plugins for Flint are looked through.".to_string();
+        let text = said.iter().cloned().chain([about]).collect::<Vec<_>>();
+        let words = Field::Text { label: "A few words, or none for all".into(), placeholder: "shop".into(), initial: typed.into(), max_len: 100 };
+        let form = Form::Input { title: "Find new plugins".into(), fields: vec![Field::Label(body(&text)), words], submit: "Find".into() };
+        self.menu_page(id, form, Page::Find);
+    }
+
+    /// What was found, on buttons. False if they do not wait for it with a form before them.
+    pub(super) fn menu_found(&mut self, id: i32, found: &[Found]) -> bool {
+        if !matches!(self.plugins.screens.menu.get(&id), Some(Page::Wait { .. })) || self.level_of(id) < 4 {
+            return false;
+        }
+        let mut lines: Vec<String> = found.iter().take(PLUGINS).map(|f| self.found_told(f)).collect();
+        if found.len() > PLUGINS {
+            lines.push(format!("and {} more", found.len() - PLUGINS));
+        }
+        let button = |f: &Found| match f {
+            Found::Project { address, .. } => (address.trim_start_matches("github:").to_string(), Do::There(address.clone())),
+            Found::Plugin { get, id, version, .. } => {
+                (format!("{id} {}", version.as_deref().unwrap_or_default()).trim().to_string(), Do::Get { what: get.clone(), sure: false })
+            }
+        };
+        let mut buttons: Vec<(String, Do)> = found.iter().take(PLUGINS).map(button).collect();
+        buttons.push(("Look for something else".into(), Do::Find));
+        buttons.push(("Close".into(), Do::Close));
+        self.menu_buttons(id, "Find new plugins".into(), &lines, buttons);
+        true
+    }
+
     /// An operator answered one of these forms.
     pub(super) fn menu_answered(&mut self, id: i32, answer: FormResponse) {
         let Some(page) = self.plugins.screens.menu.remove(&id) else { return };
@@ -290,7 +347,14 @@ impl Sim {
                     begun => self.menu_wait(id, begun, Do::List(0)),
                 }
             }
-            (Page::Address, FormResponse::Closed) => self.menu_do(id, Do::List(0), Vec::new()),
+            (Page::Find, FormResponse::Values(values)) if self.level_of(id) >= 4 => {
+                let typed = if let Some(FormValue::Text(t)) = values.get(1) { t.trim() } else { "" };
+                match self.fetch_begun(AskedBy::Player(id), Wish::Find(typed.into())) {
+                    Err(why) => self.menu_find(id, typed, &[format!("§c{why}")]),
+                    begun => self.menu_wait(id, begun, Do::Find),
+                }
+            }
+            (Page::Address | Page::Find, FormResponse::Closed) => self.menu_do(id, Do::List(0), Vec::new()),
             _ => {}
         }
     }

@@ -565,6 +565,7 @@ impl Conn {
 
         // The world again (the same blocks, from this game's chunks).
         self.loaded.clear();
+        self.bared.clear();
         self.keep.on = rec.keeps_land;
         if rec.chunks_asked {
             // (It has them, and stands on them: they come as a whole.)

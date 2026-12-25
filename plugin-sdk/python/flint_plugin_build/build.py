@@ -23,8 +23,8 @@ class Problem(Exception):
 
 
 def source(name: str) -> Path:
-    """`flint.wit` or `defaults.json`: from the repository, or as they were packed with this tool."""
-    for path in (HERE / name, HERE.parent.parent / "wit" / name, HERE.parent.parent / name):
+    """`flint.wit` or `defaults.json`: as they were packed with this tool, from the copy `flint --new-plugin` makes, or from the repository."""
+    for path in (HERE / name, *(folder / name for up in (HERE.parent, HERE.parent.parent) for folder in (up / "wit", up))):
         if path.exists():
             return path
     raise Problem(f"{name} is missing: is this a whole copy of flint-plugin?")

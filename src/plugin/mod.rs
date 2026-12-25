@@ -796,6 +796,9 @@ pub trait Host {
     fn show_sea(&mut self, id: i32, chunks: &[ShownSea]) -> Result<(), String> {
         Err("not supported".into())
     }
+    fn show_covered_sea(&mut self, id: i32, covers: &[String], chunks: &[CoveredSea]) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn show_storm_leaves(&mut self, id: i32, chunks: &[ChunkPos]) -> Result<(), String> {
         Err("not supported".into())
     }
