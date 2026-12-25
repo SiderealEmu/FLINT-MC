@@ -93,7 +93,7 @@ fn a_game_that_is_told_less_of_motions_does_the_same_with_them() {
                 m.vel = [r.f64() - 0.5, r.f64() * 0.8, r.f64() - 0.5];
                 m.tracker.force = r.bool();
             }
-            if m.in_water() && r.u8(..100) == 0 {
+            if m.in_water() && r.u8(..40) == 0 {
                 m.air = m.air.min(-10);
             }
             for k in [0, 2] {
