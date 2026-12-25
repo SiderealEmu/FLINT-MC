@@ -11,6 +11,7 @@
 //! each name's last position, so give every run on the same world its own prefix.
 //!
 //! FLINT_BENCH_VIEW: the view distance every bot asks for (default 10).
+//! FLINT_BENCH_MIXES: set, the first bot tells which packets came to it together.
 //!
 //! Modes:
 //!   walk             circles on the ground where the server put the bot (default)
@@ -45,6 +46,47 @@ mod login;
 use cfb8::Cfb8;
 
 const PROTOCOL: i32 = 779;
+
+/// With FLINT_BENCH_MIXES set: which packets came to the first bot together, and how often (once
+/// 25 seconds have gone by). What a tick has to say comes at once, or not at all.
+struct Mixes {
+    on: bool,
+    start: Instant,
+    last: Instant,
+    now: std::collections::BTreeSet<i32>,
+    seen: std::collections::HashMap<Vec<i32>, u32>,
+}
+
+impl Mixes {
+    fn new(name: &str) -> Mixes {
+        let digits = name.trim_start_matches(|c: char| !c.is_ascii_digit());
+        let on = std::env::var_os("FLINT_BENCH_MIXES").is_some() && digits.parse() == Ok(0);
+        Mixes { on, start: Instant::now(), last: Instant::now(), now: Default::default(), seen: Default::default() }
+    }
+
+    fn came(&mut self, id: i32) {
+        if !self.on || self.start.elapsed().as_secs() < 25 {
+            return;
+        }
+        if self.last.elapsed().as_millis() > 8 && !self.now.is_empty() {
+            *self.seen.entry(std::mem::take(&mut self.now).into_iter().collect()).or_default() += 1;
+        }
+        self.last = Instant::now();
+        self.now.insert(id);
+    }
+}
+
+impl Drop for Mixes {
+    fn drop(&mut self) {
+        let mut all: Vec<_> = self.seen.drain().collect();
+        all.sort_by_key(|m| std::cmp::Reverse(m.1));
+        let sum: u32 = all.iter().map(|m| m.1).sum();
+        if sum > 0 {
+            eprintln!("something came {sum} times");
+            all.iter().take(40).for_each(|(ids, n)| eprintln!("{n:6} times together: {ids:?}"));
+        }
+    }
+}
 
 struct Stats {
     joined: AtomicUsize,
@@ -394,10 +436,12 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
     // quickly"), and a real client is still loading then anyway.
     let mut move_from = Instant::now();
     let mut batch_seen = false;
+    let mut mixes = Mixes::new(&name);
     loop {
         tokio::select! {
             r = c.next() => {
                 let (id, d) = r?;
+                mixes.came(id);
                 match id {
                     46 => { c.queue(28, &d); }
                     63 => { c.queue(45, &d); } // ping, which every game client answers

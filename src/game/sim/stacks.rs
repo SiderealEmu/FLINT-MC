@@ -135,7 +135,7 @@ impl Sim {
     pub(super) fn light_pass(&self, ticks: bool) -> LightPass {
         LightPass {
             world: self.world.clone(),
-            near: Near::default(),
+            near: if ticks { Near::by_cubes() } else { Near::default() },
             solids: ticks && self.mobs.list.values().any(|m| m.solid),
             room: Vec::new(),
             gone: Vec::new(),

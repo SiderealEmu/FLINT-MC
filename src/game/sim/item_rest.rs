@@ -11,6 +11,7 @@
 
 use super::item_motion::len2;
 use super::stacks::LightPass;
+use crate::game::physics::Whole;
 use super::update::P;
 use super::*;
 
@@ -35,8 +36,8 @@ pub(super) struct Resting {
 /// The blocks that matter to an item with this box: those it is in or touches, one more below for
 /// what is higher than a block (fences), and those it would come to when it falls for four ticks.
 fn around(bb: &Aabb, block: impl Fn(P) -> u16) -> Option<[u16; MOST]> {
-    let lo = [bb.min[0] - 0.01, bb.min[1] - 0.2, bb.min[2] - 0.01].map(|c| c.floor() as i32);
-    let hi = bb.max.map(|c| (c + 0.01).floor() as i32);
+    let lo = [bb.min[0] - 0.01, bb.min[1] - 0.2, bb.min[2] - 0.01].map(|c| c.below());
+    let hi = bb.max.map(|c| (c + 0.01).below());
     let mut found = [u16::MAX; MOST];
     let mut n = 0;
     for y in lo[1] - 1..=hi[1] {

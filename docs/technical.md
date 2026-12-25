@@ -406,6 +406,13 @@ what it sends.
   its speed at every lost packet: on Wi-Fi that loses 1% it gets a few percent of the line.
   Flint's copy of the library ([`vendor/sctp-proto`](../vendor/sctp-proto/FLINT.md)) measures what
   the line carries and sends that, evenly paced, and finds lost packets by time.
+- **The world keeps one time.** In vanilla every mob tells of its moves every third tick, counted from
+  when it came into the world, so with a few mobs around a player each of the 20 ticks a second has a
+  message, and on Bedrock the wrapping of a message weighs more than what a quiet place has to say.
+  Here all mobs speak up in the same ticks, players in every second one, and what no Bedrock client
+  shows (the air a dolphin has left) waits for them. The ticks between often send nothing: a Bedrock
+  player on natural land gets about 11 messages a second, not 20, and a fifth fewer bytes
+  ([`mob/track.rs`](../src/game/mob/track.rs)).
 - **Each player gets what their device and connection can take.** See
   [device-aware tuning](#device-aware-tuning): chunks go out only as fast as a client takes
   them in, so nothing piles up in memory or on the wire for a slow one, and weak or lagging

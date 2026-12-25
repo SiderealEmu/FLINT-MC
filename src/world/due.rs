@@ -588,6 +588,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Farmland that dries or a detector that gives another signal need no light, a slab that turns
+    /// round does; and what is left out would not have changed anything.
+    #[test]
+    fn blocks_that_light_can_not_tell_apart_need_none() {
+        let (w, dir) = world("alike");
+        let r = registry();
+        let waits = |w: &World| w.here.due.waits.load(Ordering::Acquire);
+        let st = |name: &str, prop: &str, v: &str| r.state(name, |p| (p == prop).then_some(v)).unwrap();
+        for (name, prop, one, other, differs) in [
+            ("farmland", "moisture", "7", "3", false),
+            ("daylight_detector", "power", "2", "9", false),
+            ("sculk_sensor", "power", "0", "5", false),
+            ("stone_slab", "type", "top", "bottom", true),
+            ("snow", "layers", "1", "8", true),
+        ] {
+            w.set_block(8, 100, 8, st(name, prop, one));
+            w.light_up();
+            w.set_block(8, 100, 8, st(name, prop, other));
+            assert_eq!(waits(&w), differs, "{name}");
+            check(&w);
+        }
+        // Anything in the place of anything that covers the same.
+        let mut rng = fastrand::Rng::with_seed(9);
+        let shaped: Vec<u16> = (0..r.state_count() as u16).filter(|&s| r.info(s).has(crate::data::blocks::flag::SHAPE_OCCLUSION)).collect();
+        let mut left_out = 0;
+        for _ in 0..12 {
+            for _ in 0..40 {
+                let p = [rng.i32(4..12), rng.i32(98..102), rng.i32(4..12)];
+                w.set_block(p[0], p[1], p[2], shaped[rng.usize(..shaped.len())]);
+            }
+            w.set_block(rng.i32(4..12), 102, rng.i32(4..12), r.block("glowstone").unwrap().default);
+            w.light_up();
+            for _ in 0..200 {
+                let p = [rng.i32(4..12), rng.i32(98..102), rng.i32(4..12)];
+                let is = w.get_block(p[0], p[1], p[2]);
+                let new = is.wrapping_add(rng.u16(..9)).wrapping_sub(4);
+                if shaped.contains(&is) && shaped.contains(&new) && !crate::world::light_differs(is, new) {
+                    left_out += (w.set_block(p[0], p[1], p[2], new).is_some()) as i32;
+                }
+            }
+            assert!(!waits(&w));
+            check(&w);
+        }
+        assert!(left_out > 50, "{left_out}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_flicker_does_not_pile_up() {
         let (w, dir) = world("flicker");

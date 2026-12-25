@@ -22,6 +22,7 @@ use crate::game::mob::fluid::{self as mfluid, Fluid};
 use crate::game::mob::motion::{self, deflate, expand_towards};
 use crate::game::mob::view::{self, BlockView};
 use crate::game::mob::way::{self, Effects, Met, Move};
+use crate::game::physics::Whole;
 
 /// `getAirDrag`: they keep 98% of their speed each tick.
 pub(super) const AIR_DRAG: f32 = 0.98;
@@ -29,7 +30,7 @@ const WATER: usize = 0;
 const LAVA: usize = 1;
 
 /// One fluid as `EntityFluidInteraction.Tracker` keeps it.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(super) struct Track {
     /// Whether the tracker exists: made when a scan meets the fluid, dropped by the first
     /// scan after one that found none of it.
@@ -46,7 +47,18 @@ pub(super) struct Track {
 /// What `updateFluidInteraction` found for a light entity: water and lava, and whether it
 /// touched water on its way since then (`touchedWhileMoving`).
 #[derive(Clone, Copy, Default)]
-pub(super) struct Wet([Track; 2], bool);
+pub(super) struct Wet([Track; 2], bool, Option<Scan>);
+
+/// When fluids were looked for last, if that was all there is to it: the next look finds the same as
+/// long as the entity and the blocks stay as they are. (Vanilla looks at the end of an item's tick
+/// and again as its next one begins.)
+#[derive(Clone, Copy)]
+struct Scan {
+    pos: [f64; 3],
+    dim: Dim,
+    /// How many blocks had changed (`World::block_changes`).
+    changes: u64,
+}
 
 impl Wet {
     /// Neither is there, nor was a moment ago.
@@ -119,7 +131,7 @@ fn mth_equal(a: f64, b: f64) -> bool {
 }
 
 fn floor3(p: [f64; 3]) -> [i32; 3] {
-    [p[0].floor() as i32, p[1].floor() as i32, p[2].floor() as i32]
+    [p[0].below(), p[1].below(), p[2].below()]
 }
 
 fn state_at(v: &dyn BlockView, p: [i32; 3]) -> u16 {
@@ -211,14 +223,14 @@ impl Entity {
 
     /// `getOnPos(offset)`.
     pub(super) fn on_pos(&self, v: &dyn BlockView, off: f32) -> [i32; 3] {
-        let y = (self.pos[1] - off as f64).floor() as i32;
+        let y = (self.pos[1] - off as f64).below();
         match self.support {
             Some(s) if off <= 1.0e-5 => s,
             Some(s) => {
                 let sp = mblocks::special(state_at(v, s));
                 if (off <= 0.5 && sp == Special::Fence) || sp == Special::Wall || sp == Special::FenceGate { s } else { [s[0], y, s[2]] }
             }
-            None => [self.pos[0].floor() as i32, y, self.pos[2].floor() as i32],
+            None => [self.pos[0].below(), y, self.pos[2].below()],
         }
     }
 
@@ -229,8 +241,63 @@ impl Entity {
 
     /// `EntityFluidInteraction.update` and `applyCurrentsTo` (fluids push all but falling
     /// blocks). Whether it went into water just now (and it is not its first tick).
-    pub(super) fn update_fluids(&mut self, v: &dyn BlockView, first_tick: bool, fast_lava: bool) -> bool {
+    pub(super) fn update_fluids(&mut self, v: &Live, first_tick: bool, fast_lava: bool) -> bool {
         self.wet.1 = false;
+        let entered = if self.same_fluids(v) {
+            #[cfg(test)]
+            let looked = {
+                let was = self.wet;
+                let entered = self.look_for_fluids(v);
+                (entered, std::mem::replace(&mut self.wet, was).0)
+            };
+            let entered = self.fluids_stay();
+            #[cfg(test)]
+            assert_eq!((Some(entered), self.wet.0), looked, "fluids that stayed the same at {:?}", self.pos);
+            entered
+        } else {
+            let Some(entered) = self.look_for_fluids(v) else { return false };
+            entered
+        };
+        self.pushed_by_fluids(fast_lava);
+        !first_tick && entered
+    }
+
+    /// Whether `look_for_fluids` would find what it found the last time.
+    fn same_fluids(&self, v: &Live) -> bool {
+        // (More changes than this take longer to go through than to look again.)
+        const FEW: u64 = 32;
+        let Some(s) = self.wet.2 else { return false };
+        if s.pos != self.pos || s.dim != v.0.dim || self.ride.as_ref().is_some_and(|r| r.dry_below.is_some()) {
+            return false;
+        }
+        let now = v.0.block_changes();
+        if now == s.changes {
+            return true;
+        }
+        // (A current goes by the blocks beside it, too.)
+        let bb = self.bb().inflate(1.0, 1.0, 1.0);
+        let (lo, hi) = (floor3(bb.min), floor3(bb.max));
+        now.wrapping_sub(s.changes) <= FEW && v.0.blocks_changed_since(s.changes).is_some_and(|mut c| !c.any(|p| (0..3).all(|a| lo[a] <= p[a] && p[a] <= hi[a])))
+    }
+
+    /// Another look, that finds the same. Whether it went into water just now.
+    fn fluids_stay(&mut self) -> bool {
+        for t in self.wet.0.iter_mut().filter(|t| t.live) {
+            if t.height == 0.0 && !t.eyes {
+                // (Dropped, and made anew if it is met again.)
+                *t = if t.count > 0 { Track { was_in: false, ..*t } } else { Track::default() };
+            } else {
+                t.was_in = true;
+            }
+        }
+        let w = &self.wet.0[WATER];
+        w.live && !w.was_in && w.height > 0.0
+    }
+
+    /// `EntityFluidInteraction.update`. Whether it went into water just now; None if it sits in a boat
+    /// that keeps all of it dry.
+    fn look_for_fluids(&mut self, v: &Live) -> Option<bool> {
+        self.wet.2 = Some(Scan { pos: self.pos, dim: v.0.dim, changes: v.0.block_changes() });
         for t in self.wet.0.iter_mut().filter(|t| t.live) {
             if t.height == 0.0 && !t.eyes {
                 *t = Track::default();
@@ -241,15 +308,16 @@ impl Entity {
         // `getFluidInteractionBox`
         let mut bb = deflate(&self.bb(), 0.001);
         if let Some(top) = self.ride.as_ref().and_then(|r| r.dry_below) {
+            self.wet.2 = None;
             if top >= bb.max[1] {
-                return false;
+                return None;
             }
             bb.min[1] = bb.min[1].max(top);
         }
         let lo = floor3(bb.min);
-        let hi = [bb.max[0].ceil() as i32 - 1, bb.max[1].ceil() as i32 - 1, bb.max[2].ceil() as i32 - 1];
+        let hi = [bb.max[0].above() - 1, bb.max[1].above() - 1, bb.max[2].above() - 1];
         let entity_y = self.pos[1];
-        let (ex, ez) = (self.pos[0].floor() as i32, self.pos[2].floor() as i32);
+        let (ex, ez) = (self.pos[0].below(), self.pos[2].below());
         let eye_y = self.pos[1] + self.eye_height();
         for x in lo[0]..=hi[0] {
             for y in lo[1]..=hi[1] {
@@ -284,7 +352,11 @@ impl Entity {
             }
         }
         let w = &self.wet.0[WATER];
-        let entered = !first_tick && w.live && !w.was_in && w.height > 0.0;
+        Some(w.live && !w.was_in && w.height > 0.0)
+    }
+
+    /// `EntityFluidInteraction.applyCurrentsTo`.
+    fn pushed_by_fluids(&mut self, fast_lava: bool) {
         if self.wet.0.iter().any(|t| t.live) {
             let mut impulse = [0.0; 3];
             for (i, t) in self.wet.0.iter().enumerate() {
@@ -311,7 +383,6 @@ impl Entity {
             }
             self.vel = [old[0] + impulse[0], old[1] + impulse[1], old[2] + impulse[2]];
         }
-        entered
     }
 
     /// `ItemEntity.setFluidMovement`.
