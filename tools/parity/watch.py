@@ -20,12 +20,18 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..')]
 import chunk_compare
+import item_wire
 import javabot
 from java_diff import Bot
 from javabot import read_delta, read_path, rvi, unpos
 from vanilla_run import Rcon
 
 MOST = int(os.environ.get('MOST', 40))
+# How many bytes the settings of a particle take, where that is always the same.
+PARTICLES = {
+    'entity_effect': 4, 'tinted_leaves': 4, 'flash': 4, 'dragon_breath': 4, 'effect': 8, 'instant_effect': 8, 'dust': 8, 'dust_color_transition': 12,
+    'sculk_charge': 4, 'geyser': 4, 'geyser_plume': 4, 'geyser_base': 8, 'geyser_poof': 8,
+}
 
 
 class Watcher(Bot):
@@ -39,11 +45,15 @@ class Watcher(Bot):
     def learn(self, key, value):
         self.known[key] = value
 
+    def stack_end(self, d, j): return item_wire.end(d, j, self.kinds['data_component_type'])
+
+    def stack(self, d, j): return item_wire.parts(d, j, self.kinds['data_component_type'])
+
     def on_packet(self, pid, d):
         if self.state != 'play': return super().on_packet(pid, d)
         name = self.names.get(pid, '')
         try: self.take(name, d)
-        except (IndexError, struct.error, ValueError, AssertionError) as e: self.odd[f'{name}: {type(e).__name__}'] += 1
+        except (IndexError, KeyError, struct.error, ValueError, AssertionError) as e: self.odd[f'{name}: {e!r}'] += 1
         if name not in ('level_chunk_with_light', 'add_entity', 'container_set_content', 'container_set_slot'): super().on_packet(pid, d)
 
     def take(self, name, d):
@@ -86,8 +96,7 @@ class Watcher(Bot):
             while more:
                 slot, more = d[j] & 127, d[j] & 128
                 k = self.stack_end(d, j + 1)
-                self.learn((i, f'gear {slot}'), d[j + 1:k].hex())
-                if k == len(d): break
+                self.learn((i, f'gear {slot}'), self.stack(d, j + 1))
                 j = k
         elif name == 'update_attributes':
             i, _ = rvi(d, 0)
@@ -117,6 +126,15 @@ class Watcher(Bot):
         c = self.chunks.get((p[0] >> 4, p[2] >> 4))
         if c: c[(p[1] >> 4) + 4][(p[1] & 15) << 8 | (p[2] & 15) << 4 | p[0] & 15] = state
 
+    def particle(self, d, j, kind):
+        """The end of what a kind of particle has besides its name."""
+        if kind in PARTICLES: return j + PARTICLES[kind]
+        if kind in ('block', 'block_marker', 'falling_dust', 'dust_pillar', 'block_crumble', 'shriek'): return rvi(d, j)[1]
+        if kind == 'item': return self.stack_end(d, j)
+        if kind == 'trail': return rvi(d, j + 28)[1]
+        assert kind != 'vibration', 'a vibration as the particle of an entity'
+        return j
+
     def entity(self, d):
         i, j = rvi(d, 0)
         fixed = {0: 1, 3: 4, 8: 1, 9: 12, 10: 8, 39: 12, 40: 16}
@@ -137,12 +155,12 @@ class Watcher(Bot):
                 n, j = rvi(d, j) if t == 17 else (1, j)
                 for _ in range(n):
                     kind, j = rvi(d, j)
-                    j += {'minecraft:entity_effect': 4, 'minecraft:dragon_breath': 4}.get(self.one_of('particle_type', kind), 0)
+                    j = self.particle(d, j, self.one_of('particle_type', kind).split(':')[-1])
             elif t == 18:
                 for _ in range(3): _, j = rvi(d, j)
             elif t in (33, 41): j = len(d) - 1
             else: _, j = rvi(d, j)
-            self.learn((i, key), d[k:j].hex())
+            self.learn((i, key), self.stack(d, k) if t == 7 else d[k:j].hex())
 
 
 def differ(old, new):

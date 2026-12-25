@@ -132,6 +132,10 @@ impl super::Conn {
             }
             self.steps.replaced(old, now);
             self.send_all(body);
+            // Who sat on the old one sits on the new one.
+            if self.linked.remove(&id).is_some() {
+                self.sync_links(id);
+            }
         }
     }
 
