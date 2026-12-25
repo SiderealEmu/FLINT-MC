@@ -31,11 +31,19 @@ KEY = b'\x03\x00\x06XpSeed'
 SHELVES = [(x, y, z) for y in (-60, -59) for x in range(0, 5) for z in range(0, 5) if x in (0, 4) or z in (0, 4)]
 
 
-def seeded(world, seed):
-    """Writes the number into the saved player (named by the id an offline server gives)."""
+def saved(world):
+    """The file of the player (named by the id an offline server gives)."""
     d = bytearray(hashlib.md5(b'OfflinePlayer:Magician').digest())
     d[6], d[8] = d[6] & 15 | 0x30, d[8] & 63 | 0x80
-    f = f'{world}/players/data/{uuid.UUID(bytes=bytes(d))}.dat'
+    return f'{world}/players/data/{uuid.UUID(bytes=bytes(d))}.dat'
+
+
+def written(f): return os.stat(f).st_mtime_ns if os.path.exists(f) else 0
+
+
+def seeded(world, seed):
+    """Writes the number into the saved player."""
+    f = saved(world)
     if not os.path.exists(f): return False
     with gzip.open(f) as g: d = g.read()
     i = d.index(KEY) + len(KEY)
@@ -56,9 +64,13 @@ class Side:
         self.bot.sock.settimeout(0.002)
 
     def leave(self):
+        f = saved(self.world)
+        before, until = written(f), time.time() + 5
         self.bot.sock.close()
         while 'Magician' in self.rc.cmd('list'): time.sleep(0.02)
-        time.sleep(0.05)
+        # (Flint writes the file beside the game, a moment after they are gone.)
+        while written(f) == before and time.time() < until: time.sleep(0.02)
+        time.sleep(float(os.environ.get("REST", 0.05)))
 
     def play(self, seed, shelves, items, offer):
         """The answers to each item, then what an offer made of the last."""

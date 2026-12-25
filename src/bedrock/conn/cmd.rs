@@ -676,7 +676,7 @@ impl Conn {
 
     /// The sound the pack with Java's look has for this one of Java's.
     pub(super) fn blow_sound(&self, java: &str) -> Option<String> {
-        if self.java_look && crate::looks::parts().sounds { crate::looks::bedrock::sounds::sound(java) } else { None }
+        if self.java_look && self.look_parts.sounds { crate::looks::bedrock::sounds::sound(java) } else { None }
     }
 
     pub(super) fn cmd_event(&mut self, ev: &CmdEvent) {

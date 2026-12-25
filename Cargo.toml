@@ -71,8 +71,8 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 futures-util = { version = "0.3", default-features = false, features = ["sink"] }
 webpki-roots = "1"
 # Plugins: WebAssembly components compiled by Cranelift, with WASI for their data folder.
-# (gc: for plugins in Java, whose objects are the engine's to look after.)
-wasmtime = { version = "51", default-features = false, features = ["cranelift", "parallel-compilation", "runtime", "component-model", "std", "addr2line", "gc", "gc-copying"] }
+# (gc: for plugins in Java, whose objects are the engine's to look after. call-hook: for a close look at one.)
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "parallel-compilation", "runtime", "component-model", "std", "addr2line", "gc", "gc-copying", "call-hook"] }
 wasmtime-wasi = { version = "51", default-features = false, features = ["p2"] }
 # (On all cores: a plugin in Python takes one core 15 seconds.)
 rayon = "1.12"
@@ -84,6 +84,8 @@ wit-component = "0.263"
 wit-parser = { version = "0.263", features = ["decoding"] }
 # Plugins: the versions they have and need of each other (wasmtime builds it already).
 semver = "1"
+# Plugins: the names of their functions, for `/plugins times <plugin> <seconds>` (wasmtime builds it already).
+rustc-demangle = "0.1"
 # Plugins: each may keep a database of its own (SQLite, built in so nothing is installed).
 rusqlite = { version = "0.44", default-features = false, features = ["bundled", "cache", "hooks", "limits"] }
 unicode_names2 = "4.0.0"

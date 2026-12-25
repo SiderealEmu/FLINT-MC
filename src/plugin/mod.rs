@@ -95,7 +95,7 @@ pub mod whole;
 pub mod words;
 pub mod zip;
 pub use evs::Evs;
-pub use runtime::{API_VERSION, Again, Fresh, Ready, Renewal, Runtime, Standing, count_ticks, next_tick};
+pub use runtime::{API_VERSION, Again, Fresh, Ready, Renewal, Runtime, Sight, Standing, count_ticks, next_tick};
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
 
@@ -2091,6 +2091,8 @@ pub struct Plugins {
     pub reloading: Option<Reloading>,
     /// Plugins being got from the network, or being asked about there.
     pub fetching: Option<updates::Fetching>,
+    /// Plugins that are looked at closely (`/plugins times <plugin> <seconds>`), who asked for it, and until when.
+    pub looks: Vec<(AskedBy, String, std::time::Instant)>,
     /// Hears of changes in the plugins folder (`[plugins] watch`).
     changes: Option<std::sync::mpsc::Receiver<()>>,
     /// Hears of changes in plugins' settings files.
@@ -2504,7 +2506,7 @@ impl Plugins {
                         self.wanted.set(Ev::BlockChange, false);
                     }
                 }
-                self.timers = rt.has_timers() || self.reloading.is_some() || self.fetching.is_some();
+                self.timers = rt.has_timers() || self.reloading.is_some() || self.fetching.is_some() || !self.looks.is_empty();
                 self.alarms = rt.has_alarms();
                 if let Some(list) = rt.take_commands() {
                     self.fallen.extend(rt.take_fallen());
@@ -2514,10 +2516,26 @@ impl Plugins {
             }
             None => {
                 self.wanted = Evs::NONE;
-                self.timers = self.reloading.is_some() || self.fetching.is_some();
+                self.timers = self.reloading.is_some() || self.fetching.is_some() || !self.looks.is_empty();
                 self.alarms = false;
             }
         }
+    }
+
+    /// Look at a plugin closely for a while. An error when that cannot be.
+    pub fn look_closely(&mut self, id: &str, by: AskedBy, long: std::time::Duration) -> Result<(), String> {
+        self.rt.as_mut().ok_or("The plugins are busy: try again in a moment")?.look_closely(id)?;
+        self.looks.push((by, id.into(), std::time::Instant::now() + long));
+        self.timers = true;
+        Ok(())
+    }
+
+    /// The looks that are over: who asked, for which plugin, and what came of it. None: the plugin
+    /// is gone or was started anew meanwhile.
+    pub fn looked(&mut self) -> Vec<(AskedBy, String, Option<Sight>)> {
+        let now = std::time::Instant::now();
+        let Some(rt) = &mut self.rt else { return Vec::new() };
+        self.looks.extract_if(.., |(_, _, until)| *until <= now).map(|(by, id, _)| (by, rt.looked(&id), id)).map(|(by, found, id)| (by, id, found)).collect()
     }
 
     /// Some plugin does something at a time of the day.
