@@ -6,6 +6,7 @@
 //! region-file-compression and sync-chunk-writes).
 
 use flate2::read::GzDecoder;
+use crate::memory::slim;
 use crate::net::deflate::{with_deflater, with_inflater};
 use flate2::{FlushDecompress, Status};
 use parking_lot::Mutex;
@@ -170,6 +171,8 @@ pub struct RegionFile {
     sync: bool,
     /// Something was written without waiting for the disk.
     loose: bool,
+    /// How often in a row `forget_idle` found that nobody had used it.
+    still: u32,
 }
 
 /// A chunk that the file has, but not yet its header.
@@ -226,7 +229,7 @@ impl RegionFile {
                 }
             }
         }
-        Ok(Self { path: path.to_path_buf(), file, locations, timestamps, used, begun: BTreeMap::new(), sync: SYNC_WRITES.load(std::sync::atomic::Ordering::Relaxed), loose: false })
+        Ok(Self { path: path.to_path_buf(), file, locations, timestamps, used, begun: BTreeMap::new(), sync: SYNC_WRITES.load(std::sync::atomic::Ordering::Relaxed), loose: false, still: 0 })
     }
 
     fn index(x: i32, z: i32) -> usize {
@@ -550,9 +553,6 @@ pub fn versions(path: &Path, f: &mut dyn FnMut(Option<i32>)) {
 pub struct RegionStore {
     dir: PathBuf,
     open: HashMap<(i32, i32), Box<RegionFile>>,
-    /// Whether one of them was used since the last `forget_idle`, and how often in a row none was.
-    used: bool,
-    still: u32,
     /// The dimension is gone: nothing is read or written any more.
     closed: bool,
     frozen: Option<Box<Frozen>>,
@@ -574,19 +574,16 @@ const STILL: u32 = 12;
 
 impl RegionStore {
     fn forget_idle(&mut self) {
-        self.still = if std::mem::take(&mut self.used) { 0 } else { self.still + 1 };
-        if self.still >= STILL && !self.open.is_empty() {
-            // (What fails is tried again when they are written next.)
-            if let Err(e) = self.flush() {
-                log::error!("flushing region files failed: {e}");
-                return;
-            }
-            self.open = HashMap::new();
-        }
+        self.open.retain(|_, r| {
+            r.still += 1;
+            // (What cannot be written now is tried again.)
+            r.still <= STILL || r.sync().inspect_err(|e| log::error!("saving {} failed: {e}", r.path.display())).is_err()
+        });
+        slim(&mut self.open);
     }
 
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, open: HashMap::new(), used: false, still: 0, closed: false, frozen: None }
+        Self { dir, open: HashMap::new(), closed: false, frozen: None }
     }
 
     /// The store of a folder, the same for everybody who has one of it.
@@ -724,8 +721,10 @@ impl RegionStore {
             }
             self.open.insert(key, Box::new(RegionFile::open(&path, create)?));
         }
-        self.used = true;
-        Ok(self.open.get_mut(&key).map(|r| &mut **r))
+        Ok(self.open.get_mut(&key).map(|r| {
+            r.still = 0;
+            &mut **r
+        }))
     }
 
     /// Copy a region's file into another folder. (Nobody writes in it meanwhile: that would
@@ -832,6 +831,27 @@ mod tests {
         assert_eq!(s.read(0, 0).unwrap().unwrap(), b);
         assert_eq!(s.read(-1, 5).unwrap().unwrap(), b);
         assert!(s.read(3, 3).unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Files nobody used for a while are closed, with all that was written in them; others stay.
+    #[test]
+    fn idle_files_are_closed() {
+        let dir = std::env::temp_dir().join(format!("flint-region-idle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = RegionStore::new(dir.clone());
+        s.write(0, 0, b"one").unwrap();
+        s.write(40, 0, b"two").unwrap();
+        for _ in 0..=STILL {
+            s.forget_idle();
+            assert_eq!(s.read(40, 0).unwrap().unwrap(), b"two");
+        }
+        assert_eq!(s.open.keys().collect::<Vec<_>>(), [&(1, 0)]);
+        // (Somebody else finds it whole, and so does this store.)
+        assert_eq!(RegionStore::new(dir.clone()).read(0, 0).unwrap().unwrap(), b"one");
+        s.write(0, 1, b"three").unwrap();
+        assert_eq!((s.read(0, 0).unwrap().unwrap(), s.read(0, 1).unwrap().unwrap()), (b"one".to_vec(), b"three".to_vec()));
+        drop(s);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
