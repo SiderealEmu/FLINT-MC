@@ -81,11 +81,17 @@ fn an_author_sees_what_in_a_plugin_takes_the_time() {
     assert!(said[1].contains(" of that was the server at work for it") && said[2].ends_with(" was its own code"), "{said:?}");
     // What it asks of the server has a name.
     s.console_command("plugins times misbehave 1", false);
+    s.console_command("ask misbehave slow 30", false);
     s.console_command("ask misbehave nosy 300", false);
     s.plugins.looks[0].2 -= Duration::from_secs(1);
     let sight = s.plugins.looked().pop().unwrap().2.unwrap();
     let most = sight.most(&sight.server);
     assert!(most[0].0 == "dimensions" && most[0].1 > 0.3 && sight.server_part() < 1.0, "{most:?}");
+    // The longer one of the two calls is told by itself.
+    let (what, took, longest) = sight.longest.as_ref().unwrap();
+    assert!(what.name() == "on_ask" && took.as_millis() >= 300 && longest.beats < sight.beats && longest.most(&longest.server)[0].0 == "dimensions");
+    let said = super::plugin_times::found_told("misbehave", &sight);
+    assert!(said.iter().any(|l| strip_codes(l).starts_with("The longest call took ") && l.contains(" for on_ask: dimensions ")), "{said:?}");
     // Nobody looks any more. The next one may, and hears of it when the plugin was loaded again.
     assert_eq!(plugins(&mut s, "times misbehave 1"), ["Looking at misbehave for 1 s: the log says what it does"]);
     s.plugins.looks[0].2 -= Duration::from_secs(1);

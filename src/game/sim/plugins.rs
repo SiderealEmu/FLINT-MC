@@ -64,19 +64,31 @@ struct Glow {
 /// nearly every section, which the section's palette tells without a look at its blocks.
 fn section_glows(world: &World, sx: i32, sy: i32, sz: i32) -> Vec<Glow> {
     use crate::data::java_blocks::hidden_glow;
-    use crate::world::chunk::{min_section, sections};
+    use crate::world::chunk::{Inside, min_section, sections};
     let si = sy - min_section();
     if !(0..sections() as i32).contains(&si) {
         return Vec::new();
     }
-    let Some(chunk) = world.chunk_if_loaded(ChunkPos { x: sx, z: sz }) else { return Vec::new() };
-    let blocks = &chunk.sections[si as usize].blocks;
-    if !blocks.may_have(|s| hidden_glow(s).is_some()) {
+    // (Its light may wait: who sets many blocks one by one has it made once.)
+    let Some((chunk, _)) = world.blocks_if_loaded(ChunkPos { x: sx, z: sz }) else { return Vec::new() };
+    // (Its places are looked at in one go: a plugin may set thousands of blocks beside it, one by one.)
+    let mut places = [0u16; 4096];
+    let kinds: Vec<_> = match chunk.sections[si as usize].blocks.look() {
+        Inside::One(state) => vec![hidden_glow(state)],
+        Inside::Many(palette, idx) => {
+            let kinds: Vec<_> = palette.iter().map(|&s| hidden_glow(s)).collect();
+            if kinds.iter().any(Option::is_some) {
+                idx.unpack(&mut places);
+            }
+            kinds
+        }
+    };
+    if kinds.iter().all(Option::is_none) {
         return Vec::new();
     }
     let mut out: Vec<Glow> = Vec::new();
-    for i in 0..4096usize {
-        if let Some((faintest, brightest)) = hidden_glow(blocks.get(i)) {
+    for (i, kind) in places.iter().enumerate() {
+        if let Some((faintest, brightest)) = kinds[*kind as usize] {
             let at = [sx * 16 + (i & 15) as i32, sy * 16 + (i >> 8) as i32, sz * 16 + ((i >> 4) & 15) as i32];
             out.push(Glow { lo: at, hi: at, faintest: faintest as i32, brightest: brightest as i32 });
         }

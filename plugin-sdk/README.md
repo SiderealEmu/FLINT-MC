@@ -202,10 +202,12 @@ guards took 5.87 ms of each tick: on_move 91%, on_timer 9%
 With all that they call:
   88% guards::path::Finder::find
   9% guards::Guards::look_around
+The longest call took 21.4 ms, for on_move: entities_near 12%, its own code 88%, guards::path::Finder::step 71%
 ```
 
 Flint looks a thousand times a second at what the plugin is in the middle of, so the numbers are close
-but not exact, and what takes less than 2% is left out. The names are those in the plugin's file:
+but not exact, and what takes less than 2% is left out. The longest call has a line when it kept the
+game waiting for 5 ms or more. The names are those in the plugin's file:
 `strip = true` in a `Cargo.toml` takes them out, `strip = "debuginfo"` leaves them in, for a
 file that is a little larger. The calls to the server have their names in any case. Work on other
 cores (`run_job`, making land) is not looked at.

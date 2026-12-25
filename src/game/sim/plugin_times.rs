@@ -14,6 +14,8 @@ const LINES: usize = 10;
 const LOOK_MAX: u64 = 60;
 /// What takes less than this part of a plugin's time is not spoken of.
 const SMALL: f64 = 0.02;
+/// A call that keeps the game waiting this long is spoken of by itself.
+const NOTABLE: Duration = Duration::from_millis(5);
 
 /// `minute`, `12 s`: the time that `ticks` take.
 fn stretch(ticks: u32) -> String {
@@ -44,6 +46,12 @@ fn percent(part: f64) -> String {
     format!("{:.0}%", part * 100.0)
 }
 
+/// What the server did for a plugin, the most first: `read_chunk 34%`.
+fn asked_for(f: &Sight) -> Vec<String> {
+    let all = f.most(&f.server).into_iter().filter(|(_, part)| *part >= SMALL).take(LINES);
+    all.map(|(n, p)| format!("{} {}", if n.is_empty() { "small ones" } else { &n }, percent(p))).collect()
+}
+
 /// What came of a close look at a plugin.
 pub(super) fn found_told(id: &str, f: &Sight) -> Vec<String> {
     let sum = Spent::sum(&f.times);
@@ -59,19 +67,28 @@ pub(super) fn found_told(id: &str, f: &Sight) -> Vec<String> {
     let mut out = vec![format!("{}{id}§r took {} ms of each tick: {}", color(each), ms(each), calls.join(", "))];
     let of = |all: &std::collections::HashMap<String, u64>| f.most(all).into_iter().filter(|(_, part)| *part >= SMALL).take(LINES).collect::<Vec<_>>();
 
-    let asked: Vec<String> = of(&f.server).iter().map(|(n, p)| format!("{} {}", if n.is_empty() { "small ones" } else { n }, percent(*p))).collect();
+    let asked = asked_for(f);
     let server = f.server_part();
     let colon = if asked.is_empty() { "" } else { ": " };
     out.push(format!("§e{}§r of that was the server at work for it{colon}{}", percent(server), asked.join(", ")));
     out.push(format!("§e{}§r was its own code", percent(1.0 - server)));
+    if f.named {
+        let line = |(n, p): &(String, f64)| format!("  §e{}§r {}", percent(*p), if n.is_empty() { "functions without a name" } else { n });
+        out.extend(of(&f.own).iter().map(line));
+        out.push("With all that they call:".into());
+        out.extend(of(&f.within).iter().map(line));
+    }
+    if let Some((what, took, in_it)) = f.longest.as_ref().filter(|l| l.1 >= NOTABLE && sum.calls > 1) {
+        let mut parts = asked_for(in_it);
+        parts.truncate(3);
+        parts.push(format!("its own code {}", percent(1.0 - in_it.server_part())));
+        let own = in_it.most(&in_it.own).into_iter().filter(|(n, p)| !n.is_empty() && *p >= 0.1).take(3);
+        parts.extend(own.map(|(n, p)| format!("{n} {}", percent(p))));
+        out.push(format!("The longest call took §e{} ms§r, for {}: {}", ms(*took), what.name(), parts.join(", ")));
+    }
     if !f.named {
         out.push("§7(Its functions have no names in the file. Built with strip = \"debuginfo\", it shows here which of them take the time)".into());
-        return out;
     }
-    let line = |(n, p): &(String, f64)| format!("  §e{}§r {}", percent(*p), if n.is_empty() { "functions without a name" } else { n });
-    out.extend(of(&f.own).iter().map(line));
-    out.push("With all that they call:".into());
-    out.extend(of(&f.within).iter().map(line));
     out
 }
 
