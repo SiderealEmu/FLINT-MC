@@ -75,14 +75,14 @@ fn an_author_sees_what_in_a_plugin_takes_the_time() {
     let (id, sight) = s.plugins.looked().pop().unwrap();
     let sight = sight.unwrap();
     assert_eq!((sight.times.len(), sight.times[0].1.calls), (1, 1));
-    // (The clock beats a thousand times a second, less often on a busy machine.)
-    assert!((50..400).contains(&sight.beats), "{} beats", sight.beats);
+    // (The clock beats a thousand times a second, far less often on a busy machine: GitHub's Macs came to 33 here.)
+    assert!((5..400).contains(&sight.beats), "{} beats", sight.beats);
     let said: Vec<String> = super::plugin_times::found_told(&id, &sight).iter().map(|l| strip_codes(l)).collect();
     assert!(said[0].starts_with("misbehave took ") && said[0].ends_with(" ms of each tick: on_ask 100%"), "{said:?}");
     assert!(said[1].contains(" of that was the server at work for it") && said[2].ends_with(" was its own code"), "{said:?}");
     // What it asks of the server has a name.
     s.console_command("plugins times misbehave 1", false);
-    s.console_command("ask misbehave slow 30", false);
+    s.console_command("ask misbehave slow 80", false);
     s.console_command("ask misbehave nosy 300", false);
     s.plugins.looks[0].1 -= Duration::from_secs(1);
     let sight = s.plugins.looked().pop().unwrap().1.unwrap();
