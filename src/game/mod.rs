@@ -487,7 +487,12 @@ impl SectionChange {
     }
 
     pub fn pos(&self, at: u16) -> [i32; 3] {
-        let ([x, y, z], at) = (self.section, at as i32);
+        SectionChange::place(self.section, at)
+    }
+
+    /// The place in the world of one in a section.
+    pub fn place([x, y, z]: [i32; 3], at: u16) -> [i32; 3] {
+        let at = at as i32;
         [x * 16 + (at >> 8), y * 16 + (at & 15), z * 16 + (at >> 4 & 15)]
     }
 }
