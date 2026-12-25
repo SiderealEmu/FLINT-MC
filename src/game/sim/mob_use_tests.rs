@@ -337,7 +337,8 @@ fn mobs_told_to_be_silent_make_no_sound_of_their_own() {
         assert!(heard(&mut t, kind, &data, item).contains(&own), "{own}");
         assert_eq!(heard(&mut t, kind, &format!("{data},Silent:1b"), item), [""; 0], "{kind}");
     }
-    assert_eq!(heard(&mut t, "goat", ",Silent:1b", "wheat"), ["entity.goat.eat"]);
+    // (As any animal, and once more as a goat.)
+    assert_eq!(heard(&mut t, "goat", ",Silent:1b", "wheat"), ["entity.goat.eat"; 2]);
     // A flower for a brown mooshroom: the sparkle rises (`ALTERNATIVE_WITH_SPEED`).
     let m = t.summon_nbt("mooshroom", [2.5, -60.0, 0.5], &nbt("{NoAI:1b,Type:\"brown\"}")).unwrap();
     hold(&mut t, p, "allium", 2);

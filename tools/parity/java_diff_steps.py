@@ -1015,6 +1015,104 @@ def fill(step, commands, chapter):
     tended('a villager nods off', f'villager {AT} {{{STILL},VillagerData:{{type:"plains",profession:"nitwit",level:1}}}}', None)
     tended('a trader looked up', f'wandering_trader {AT} {{{STILL}}}', None)
 
+    chapter('doings')
+    # Things built, called up and set going.
+    def done(name, act, before=(), hold=None, at=30.0, wait=0.8, secs=0.8, after=()):
+        """The actor (looking down at `at` degrees) does something on the ground before them."""
+        def go(s):
+            s.cmd('kill @e[type=!player]', 'clear Actor', f'tp Actor 0.5 -60 0.5 0 {at}', *before)
+            if hold:
+                s.give(hold)
+            s.wait(0.4)
+            act(s)
+            s.wait(secs)
+            s.cmd(*after, 'fill -5 -60 -5 9 -54 11 air', 'fill -5 -63 -5 9 -62 11 dirt', 'fill -5 -61 -5 9 -61 11 grass_block', 'kill @e[type=!player]', 'clear Actor', 'effect clear @a', 'tp Actor 0.5 -60 0.5 0 0')
+            s.wait(0.3)
+            s.cmd('kill @e[type=item]', 'kill @e[type=experience_orb]')
+        step(name, wait)(go)
+
+    def on(x, y, z, face=1):
+        return lambda s: s.use_on(x, y, z, face)
+
+    def air(secs=0.0):
+        """The held item used in the air, and after some time let go of."""
+        def act(s):
+            s.a.use_item(0.0, 30.0)
+            if secs:
+                s.wait(secs)
+                s.a.send(41, vi(6) + pos_long(0, 0, 0) + b'\0' + vi(0))
+        return act
+
+    def order(*lines, wait=0.6):
+        def act(s):
+            for line in lines:
+                s.cmd(line)
+                s.wait(wait)
+        return act
+
+    # (One sees the top of a block from above only.)
+    UP = ('setblock 0 -60 0 stone', 'tp Actor 0.5 -59 0.5 0 30')
+    GOLEM = (*UP, 'setblock 2 -60 3 iron_block', 'setblock 2 -59 3 iron_block', 'setblock 1 -59 3 iron_block', 'setblock 3 -59 3 iron_block')
+    done('an iron golem built', on(2, -59, 3), before=GOLEM, hold='carved_pumpkin')
+    done('a snow golem built', on(2, -59, 3), before=(*UP, 'setblock 2 -60 3 snow_block', 'setblock 2 -59 3 snow_block'), hold='carved_pumpkin')
+    done('a copper golem built', on(2, -60, 3), before=('setblock 2 -60 3 copper_block',), hold='carved_pumpkin')
+    done('a wither built', on(3, -59, 3), before=(*UP, 'setblock 2 -60 3 soul_sand', 'setblock 2 -59 3 soul_sand', 'setblock 1 -59 3 soul_sand', 'setblock 3 -59 3 soul_sand', 'setblock 1 -58 3 wither_skeleton_skull', 'setblock 2 -58 3 wither_skeleton_skull'), hold='wither_skeleton_skull')
+    done('a portal lit', on(1, -60, 3), before=('fill 0 -60 3 3 -56 3 obsidian', 'fill 1 -59 3 2 -57 3 air'), hold='flint_and_steel')
+    done('an eye put in', on(2, -60, 3), before=('setblock 2 -60 3 end_portal_frame',), hold='ender_eye')
+    done('an anchor blown up', on(2, -60, 3), before=('setblock 2 -60 3 respawn_anchor[charges=1]', 'gamemode creative Actor'), after=('gamemode survival Actor',))
+    done('a lodestone', on(2, -60, 3), before=('setblock 2 -60 3 lodestone',), hold='compass')
+    done('a sign waxed', on(2, -60, 3), before=('setblock 2 -60 3 oak_sign',), hold='honeycomb')
+    done('an ender chest', lambda s: (s.use_on(2, -60, 3), s.wait(0.5), s.a.close()), before=('setblock 2 -60 3 ender_chest',))
+    done('a shulker box', lambda s: (s.use_on(2, -60, 3), s.wait(0.5), s.a.close(), s.wait(0.6), s.cmd('setblock 2 -60 3 air destroy')), before=('setblock 2 -60 3 red_shulker_box{Items:[{Slot:0b,id:"dirt",count:3}]}',))
+    done('a chest that is a trap', lambda s: (s.use_on(2, -60, 3), s.wait(0.5), s.a.close()), before=('setblock 2 -60 3 trapped_chest',))
+    done('a disc taken out', on(2, -60, 3), before=('setblock 2 -60 3 jukebox{RecordItem:{id:"music_disc_cat",count:1}}',))
+    done('a lectern given a book', on(2, -60, 3), before=('setblock 2 -60 3 lectern',), hold='written_book[written_book_content={title:"t",author:"a",pages:["x"]}]')
+    done('a shelf filled', on(2, -60, 3, 2), before=('setblock 2 -60 3 oak_shelf[facing=north]',), hold='dirt 3')
+    done('candles', on(2, -60, 3), before=('setblock 2 -60 3 candle',), hold='flint_and_steel')
+    done('a cake with a candle', on(2, -60, 3), before=('setblock 2 -60 3 cake',), hold='candle')
+    done('a cave vine picked', on(2, -59, 3), before=('setblock 2 -58 3 stone', 'setblock 2 -59 3 cave_vines[berries=true]'))
+    done('berries picked', on(2, -60, 3), before=('setblock 2 -60 3 sweet_berry_bush[age=3]',))
+    done('wheat grown', on(2, -60, 3), before=('setblock 2 -61 3 farmland[moisture=7]', 'setblock 2 -60 3 wheat[age=6]'), hold='bone_meal')
+    done('a pumpkin carved', on(2, -60, 3, 2), before=('setblock 2 -60 3 pumpkin',), hold='shears')
+    done('water scooped', air(), before=('fill 0 -61 1 1 -61 3 water',), hold='bucket', at=60.0)
+    done('a bottle filled', air(), before=('fill 0 -61 1 1 -61 3 water',), hold='glass_bottle', at=60.0)
+    for name, item, secs in (
+        ('milk drunk', 'milk_bucket', 1.9), ('honey drunk', 'honey_bottle', 2.3), ('a stew eaten', 'suspicious_stew[suspicious_stew_effects=[{id:"night_vision",duration:100}]]', 1.9), ('an ominous bottle', 'ominous_bottle[ominous_bottle_amplifier=2]', 1.9),
+        ('a golden apple', 'enchanted_golden_apple', 1.9), ('a soup', 'mushroom_stew', 1.9), ('dried kelp', 'dried_kelp', 1.1), ('rotten flesh', 'rotten_flesh[consumable={on_consume_effects:[{type:"apply_effects",effects:[{id:"hunger",duration:600}]}]}]', 1.9),
+        ('a spear charged', 'iron_spear', 1.2), ('a brush in the air', 'brush', 0.8), ('riptide on land', 'trident[enchantments={riptide:1}]', 0.8), ('a shield lowered', 'shield', 0.6), ('a spyglass put down', 'spyglass', 0.6),
+    ):
+        done(name, air(secs), hold=item, before=('effect give Actor hunger 1 200',) if 'eaten' in name or 'soup' in name or 'kelp' in name or 'flesh' in name else ('effect give Actor poison 5',) if 'drunk' in name else ())
+    done('sand brushed', lambda s: (s.use_on(2, -60, 3), s.wait(2.4)), before=('setblock 2 -60 3 suspicious_sand{item:{id:"emerald",count:1}}',), hold='brush')
+    done('a vault opened', lambda s: (s.use_on(2, -60, 3), s.wait(2.5)), before=('setblock 2 -60 3 vault{config:{key_item:{id:"trial_key",count:1},loot_table:"minecraft:chests/simple_dungeon"}}',), hold='trial_key', secs=2)
+    done('sand falls', order('setblock 2 -56 3 sand', wait=1.4))
+    done('an anvil falls', order('setblock 2 -57 3 anvil', wait=1.4))
+    done('a dripstone falls', order('setblock 2 -56 3 stone', 'setblock 2 -57 3 pointed_dripstone[vertical_direction=down]', 'setblock 2 -56 3 air', wait=0.6), secs=1.2)
+    done('a rod struck', order('summon lightning_bolt 2.5 -59 3.5', wait=1.2), before=('setblock 2 -60 3 lightning_rod',))
+    done('a shrieker shrieks', order('tp Actor 2.5 -59 3.5', wait=2.5), before=('gamerule spawn_wardens false', 'setblock 2 -60 3 sculk_shrieker[can_summon=true]'), after=('gamerule spawn_wardens true',))
+    done('a sensor senses', order('setblock 3 -60 4 stone', 'setblock 3 -60 4 air', wait=1.2), before=('setblock 2 -60 3 sculk_sensor',), secs=1.5)
+    done('a catalyst blooms', order('kill @e[type=pig]', wait=1.5), before=('setblock 2 -60 3 sculk_catalyst', 'summon pig 3.5 -60 3.5 {NoAI:1b,Silent:1b,Age:0,variant:"temperate"}'))
+    done('a bell rung by a bow', order('summon arrow 2.5 -58.6 1.5 {Motion:[0.0,0.0,1.0]}', wait=1), before=('setblock 2 -60 3 stone', 'setblock 2 -59 3 bell[attachment=floor]'))
+    done('a target hit', order('summon arrow 2.5 -59.5 1.5 {Motion:[0.0,0.0,1.0]}', wait=1.2), before=('setblock 2 -60 3 target',))
+    done('a pot shot', order('summon arrow 2.5 -59.5 1.5 {Motion:[0.0,0.0,1.0]}', wait=1), before=('setblock 2 -60 3 decorated_pot',))
+    done('a sponge put in', on(2, -61, 3), before=('fill 1 -60 2 3 -60 4 water', 'setblock 2 -60 3 air'), hold='sponge')
+    done('lava meets water', order('setblock 2 -60 3 lava', 'setblock 3 -60 3 water', wait=1))
+    done('ice melts to water', order('setblock 2 -60 3 ice', 'setblock 2 -60 3 air destroy', 'setblock 2 -60 3 frosted_ice[age=3]', wait=0.6), secs=1.6)
+    done('a bee nest smoked', order('setblock 2 -60 3 campfire', 'setblock 2 -59 3 bee_nest[honey_level=5]', wait=0.4))
+    done('the tnt goes off', order('summon tnt 2.5 -60 5.5 {fuse:10}', wait=1.5), before=('gamemode creative Actor',), after=('gamemode survival Actor',))
+    done('a creeper goes off', order('summon creeper 2.5 -60 5.5 {ignited:1b,Fuse:5s,NoAI:1b}', wait=1.5), before=('gamemode creative Actor',), after=('gamemode survival Actor',))
+    done('a wind charge bursts', order('summon wind_charge 2.5 -58 3.5 {Motion:[0.0,-0.5,0.0]}', wait=1.2))
+    done('a cloud lingers', order('summon area_effect_cloud 0.5 -60 0.5 {Radius:2f,Duration:20,potion_contents:{potion:"swiftness"}}', wait=1.6))
+    done('fangs bite', order('summon evoker_fangs 0.5 -60 0.5', wait=1.6))
+    done('a firework bursts', order('summon firework_rocket 2.5 -58 5.5 {LifeTime:2,FireworksItem:{id:"firework_rocket",count:1,components:{fireworks:{explosions:[{shape:"star",colors:[I;255]}]}}}}', wait=1))
+    done('an orb comes', order('summon experience_orb 1.5 -60 1.5 {Value:20s}', wait=1.2), after=('xp set Actor 0 levels', 'xp set Actor 0 points'))
+    done('rain and thunder', order('weather rain', 'weather thunder', 'weather clear', wait=1.2))
+    done('harder, softer', order('difficulty hard', 'difficulty peaceful', 'difficulty easy', wait=0.4))
+    done('modes', order('gamemode creative Actor', 'gamemode adventure Actor', 'gamemode spectator Actor', 'gamemode survival Actor', wait=0.4))
+    done('shrunk and grown', order('attribute Actor scale base set 0.5', 'attribute Actor scale base set 3', 'attribute Actor scale base set 1', wait=0.4))
+    done('unseen and aglow', order('effect give Actor invisibility 5', 'effect give Actor glowing 5', 'effect clear Actor', wait=0.4))
+    done('a trap of cobweb', order('tp Actor 2.5 -60 3.5', 'tp Actor 0.5 -60 0.5', wait=0.5), before=('setblock 2 -60 3 cobweb',))
+    done('a skeleton shoots', order('summon skeleton 0.5 -60 6.5 {equipment:{mainhand:{id:"bow"},head:{id:"stone"}},attributes:[{id:"movement_speed",base:0}]}', wait=3.5), after=('effect give Actor instant_health 1 5',))
+
     chapter('worlds')
     # Screens.
     @step('the inventory clicked')
