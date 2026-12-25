@@ -425,6 +425,17 @@ impl Sim {
         self.select_with(sel, src, None)
     }
 
+    /// Whom a selector that is written out means in this level, read at a place and by nobody or somebody.
+    pub(in crate::game::sim) fn selected(&mut self, text: &str, pos: [f64; 3], rot: [f32; 2], by: Option<i32>) -> CResult<Vec<i32>> {
+        let mut r = crate::command::reader::Reader::new(text);
+        let sel = crate::command::selector::parse(&mut r, true)?;
+        if r.can_read() {
+            return Err(CmdError::key("argument.entity.invalid").at(&r));
+        }
+        let src = Source { entity: by, pos, rot, dim: self.dim(), ..self.server_source(super::Origin::Quiet) };
+        self.select(&sel, &src)
+    }
+
     /// `select`, but of those a search finds only the ones with this scoreboard tag, if one is given.
     fn select_with(&mut self, sel: &Selector, src: &Source, tag: Option<&str>) -> CResult<Vec<i32>> {
         if sel.is_source()
@@ -705,13 +716,14 @@ impl Sim {
             }
         }
         let player = if let Seen::Player(p) = e { Some(p) } else { None };
-        if let Some(range) = &sel.level
+        let seldom = sel.seldom();
+        if let Some(range) = &seldom.level
             && !player.is_some_and(|p| in_range(range, p.xp_level as i64))
         {
             return false;
         }
         let rot = e.rot();
-        if !turned_to(&sel.rot_x, rot[1]) || !turned_to(&sel.rot_y, rot[0]) {
+        if !turned_to(&seldom.rot_x, rot[1]) || !turned_to(&seldom.rot_y, rot[0]) {
             return false;
         }
         // The quick questions first: one no is enough.
@@ -1257,7 +1269,7 @@ pub(in crate::game) fn item_key(id: u16) -> String {
 fn sel_pos(sel: &Selector, src: &Source) -> [f64; 3] {
     let mut pos = src.pos;
     for i in 0..3 {
-        if let Some(v) = sel.pos[i] {
+        if let Some(v) = sel.seldom().pos[i] {
             pos[i] = v;
         }
     }
@@ -1276,8 +1288,9 @@ fn runs_over(area: &Aabb) -> bool {
 /// The box a search is limited to (`EntitySelectorParser.getSelector`): of dx, dy and dz, else
 /// around the farthest distance.
 fn sel_aabb(sel: &Selector, pos: [f64; 3]) -> Option<Aabb> {
-    let (lo, hi) = if sel.delta.iter().any(|d| d.is_some()) {
-        let d = sel.delta.map(|d| d.unwrap_or(0.0));
+    let delta = sel.seldom().delta;
+    let (lo, hi) = if delta.iter().any(|d| d.is_some()) {
+        let d = delta.map(|d| d.unwrap_or(0.0));
         (d.map(|d| d.min(0.0)), d.map(|d| d.max(0.0) + 1.0))
     } else {
         let far = sel.distance?.1?;
@@ -1289,7 +1302,8 @@ fn sel_aabb(sel: &Selector, pos: [f64; 3]) -> Option<Aabb> {
 /// Vanilla `isWorldLimited`: a position, box or distance keeps a selector to the source's
 /// level.
 fn world_limited(sel: &Selector) -> bool {
-    sel.pos.iter().any(|v| v.is_some()) || sel.delta.iter().any(|d| d.is_some()) || sel.distance.is_some()
+    let seldom = sel.seldom();
+    seldom.pos.iter().chain(&seldom.delta).any(|v| v.is_some()) || sel.distance.is_some()
 }
 
 /// A mob's name (vanilla `getName()`): its custom name, else its type's.

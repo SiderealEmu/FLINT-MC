@@ -13,6 +13,7 @@ use crate::game::command_out::{BossOp, CmdEvent, TitleKind};
 use crate::game::form::{Answer, Field, Form, Value};
 use crate::game::inventory::{ReqSlot, StackAction, mode};
 use crate::game::menu::MenuKind;
+use crate::game::player::PlayedOn;
 use crate::nbt::{Compound, Tag};
 use crate::playtest::script::{Act, Button, Join, Pick, Spot, State, Step, Target, What, Words};
 use crate::playtest::{Failed, Part, Report};
@@ -791,6 +792,11 @@ impl Play<'_> {
         }
         let language = crate::vanilla::languages::named(j.language.as_deref().unwrap_or("en_us"));
         self.sim.handle(ToGame::Speaks { uuid, language });
+        let game = match self.guests[i].edition {
+            Edition::Java => PlayedOn { version: crate::java::VERSION_NAME.into(), brand: "vanilla".into(), ..Default::default() },
+            Edition::Bedrock => PlayedOn { version: crate::bedrock::VERSION_NAME.into(), device: "Android".into(), controls: crate::plugin::Controls::Touch, ..Default::default() },
+        };
+        self.sim.handle(ToGame::PlaysOn { uuid, game: Arc::new(game) });
         self.enter(i, uuid, saved, None)
     }
 
@@ -1342,7 +1348,8 @@ impl Play<'_> {
 
     fn press(&mut self, i: usize, button: &str) -> Done {
         let (_, form, _) = self.form(i)?;
-        let is = |b: &String| plain(b) == button;
+        // (By its first line: the second is a hint.)
+        let is = |b: &String| plain(b) == button || plain(b).lines().next() == Some(button);
         let answer = match &*form {
             Form::Buttons { buttons, .. } => buttons.iter().position(is).map(|b| Answer::Button(b as u32)),
             Form::Confirm { yes, no, .. } => [yes, no].iter().position(|b| is(b)).map(|b| Answer::Confirmed(b == 0)),

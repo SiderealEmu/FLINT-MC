@@ -91,6 +91,11 @@ impl BossBars {
         Vec::new()
     }
 
+    /// Whether there is such a bar, seen or behind a picture over the whole screen.
+    pub fn has(&self, uuid: &Uuid) -> bool {
+        self.0.iter().any(|(u, _)| u == uuid)
+    }
+
     /// The bars the client has.
     pub fn ids(&self) -> impl Iterator<Item = &Uuid> {
         let others = if self.1 { &[][..] } else { &self.0[..] };

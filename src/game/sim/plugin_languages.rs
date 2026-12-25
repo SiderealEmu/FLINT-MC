@@ -1,6 +1,7 @@
 //! The languages players speak, and what things are called in them (plugin API 0.78).
 
 use super::*;
+use crate::game::player::PlayedOn;
 use crate::plugin::{Named, content};
 use crate::text::{Text, lang};
 
@@ -15,11 +16,29 @@ impl Sim {
         // (One who is here already may just as well be coming back on another connection:
         // `tongue` finds it with them.)
         match self.players.all_mut().find(|p| p.snap.uuid == uuid) {
-            Some(p) => p.language = language,
+            Some(p) => {
+                p.language = language;
+                let id = p.snap.id;
+                self.tell_server_menu(id);
+            }
             None => {
                 self.tongues.insert(uuid, language);
             }
         }
+    }
+
+    /// The same for what they play with.
+    pub(super) fn plays_on(&mut self, uuid: Uuid, game: Arc<PlayedOn>) {
+        match self.players.all_mut().find(|p| p.snap.uuid == uuid) {
+            Some(p) => p.played_on = game,
+            None => drop(self.games.insert(uuid, game)),
+        }
+    }
+
+    /// What somebody who joins now plays with.
+    pub(super) fn game_of(&mut self, uuid: Uuid) -> Arc<PlayedOn> {
+        let here = || self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.played_on.clone());
+        self.games.remove(&uuid).or_else(here).unwrap_or_default()
     }
 
     /// The language of somebody who joins now.

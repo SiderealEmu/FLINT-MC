@@ -94,16 +94,16 @@ fn key(i: usize) -> String {
     format!("f{i}")
 }
 
-fn text(s: &str) -> Tag {
+pub(crate) fn text(s: &str) -> Tag {
     Tag::String(s.to_string())
 }
 
-fn compound(entries: Vec<(&str, Tag)>) -> Tag {
+pub(crate) fn compound(entries: Vec<(&str, Tag)>) -> Tag {
     Tag::Compound(Compound::of(entries.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
 }
 
 /// What is on a dialog's button: its words, behind the picture if it has one.
-fn pictured(words: &str, picture: Option<&Option<Picture>>) -> Tag {
+pub(crate) fn pictured(words: &str, picture: Option<&Option<Picture>>) -> Tag {
     let Some(shown) = picture.and_then(|p| p.as_ref()?.java()) else { return text(words) };
     let words = if words.is_empty() { Vec::new() } else { vec![compound(vec![("text", Tag::String(format!(" {words}")))])] };
     compound(vec![("text", text("")), ("extra", Tag::List(10, [shown].into_iter().chain(words).collect()))])
@@ -115,13 +115,26 @@ fn button(label: Tag, id: u32, what: (&str, Tag)) -> Tag {
     compound(vec![("label", label), ("action", action)])
 }
 
+/// The button for choice `i` of a form with buttons. What its words say after the first line is
+/// shown when it is pointed at.
+fn choice(words: &str, picture: Option<&Option<Picture>>, id: u32, i: usize) -> Tag {
+    let (label, about) = words.split_once('\n').unwrap_or((words, ""));
+    let mut b = button(pictured(label, picture), id, ("button", Tag::Int(i as i32)));
+    if let Tag::Compound(b) = &mut b
+        && !about.is_empty()
+    {
+        b.insert("tooltip", text(about));
+    }
+    b
+}
+
 /// The button a dialog shows for leaving it, which the Escape key presses too: without
 /// one the client closes the dialog and tells nobody.
 fn cancel(id: u32) -> Tag {
     button(compound(vec![("translate", text("gui.cancel"))]), id, ("closed", Tag::Byte(1)))
 }
 
-fn body(lines: &[&str]) -> Tag {
+pub(crate) fn body(lines: &[&str]) -> Tag {
     let lines = lines.iter().map(|l| compound(vec![("type", text("minecraft:plain_message")), ("contents", text(l)), ("width", Tag::Int(300))])).collect();
     Tag::List(10, lines)
 }
@@ -306,12 +319,12 @@ impl Form {
             Form::Buttons { title, body, buttons, pictures } if buttons.len() == 1 => {
                 let l = lines(body);
                 common(&mut d, "minecraft:notice", title, &l.iter().map(String::as_str).collect::<Vec<_>>());
-                d.insert("action", button(pictured(&buttons[0], pictures.first()), id, ("button", Tag::Int(0))));
+                d.insert("action", choice(&buttons[0], pictures.first(), id, 0));
             }
             Form::Buttons { title, body, buttons, pictures } => {
                 let l = lines(body);
                 common(&mut d, "minecraft:multi_action", title, &l.iter().map(String::as_str).collect::<Vec<_>>());
-                let action = |(i, b): (usize, &String)| button(pictured(b, pictures.get(i)), id, ("button", Tag::Int(i as i32)));
+                let action = |(i, b): (usize, &String)| choice(b, pictures.get(i), id, i);
                 d.insert("actions", Tag::List(10, buttons.iter().enumerate().map(action).collect()));
                 d.insert("columns", Tag::Int(1));
                 d.insert("exit_action", cancel(id));

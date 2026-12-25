@@ -3889,7 +3889,7 @@ function chunkBlocks(p) {
 async function hub(c, run, cmds) {
   const mine = require('path').join(require('path').dirname(consoleFile), 'plugins', 'hub')
   fs.mkdirSync(mine, { recursive: true })
-  fs.writeFileSync(mine + '/config.toml', 'creative = "play.example.org:25570, bedrock.example.org:19140"\nsurvival = "survival.example.org"\n')
+  fs.writeFileSync(mine + '/config.toml', '[servers]\ncreative = "play.example.org:25570, bedrock.example.org:19140"\nsurvival = "survival.example.org"\n')
   const there = () => cmds().some(d => d.name === 'server')
   await run('/plugins off hub', 1000)
   for (let i = 0; i < 100 && there(); i++) await sleep(100)
@@ -3912,6 +3912,40 @@ async function hub(c, run, cmds) {
   await run('/transfer localhost')
   const three = c.got.transfer.map(p => [p.server_address, p.port])
   check('/transfer sends them too', short(three) === '[["localhost",19132]]', short(three))
+}
+
+// The afk plugin (API 0.119): the server's menu as a page of the game's settings and as /menu.
+async function away(c, run) {
+  const answer = (id, data) => c.queue('modal_form_response', { form_id: id, has_response_data: true, data, has_cancel_reason: false })
+  const said = () => (c.got.text || []).map(t => t.message).filter(t => t.includes('BedPlug is '))
+  c.got.server_settings_response = []
+  c.queue('server_settings_request', {})
+  await sleep(500)
+  const page = c.got.server_settings_response[0]
+  const form = page ? JSON.parse(page.data) : { content: [] }
+  const list = form.content.find(e => e.type === 'dropdown') || { options: [] }
+  const at = list.options.indexOf('Take a break')
+  check('the game\'s settings have a page of the server\'s, with what plugins put into its menu', form.type === 'custom_form' && list.options[0] === '-' && at > 0, short(form))
+  const values = n => JSON.stringify(form.content.map(e => e.type === 'dropdown' ? n : null))
+  c.got.text = []
+  if (page) answer(page.form_id, values(0))
+  await sleep(400)
+  const none = said()
+  if (page) answer(page.form_id, values(at))
+  await sleep(500)
+  check('what is picked there is done, and nothing when nothing is', short(none) === '[]' && short(said()) === '["§7BedPlug is away: taking a break"]', short(none) + short(said()))
+  await run('/afk')
+  check('/afk', short(said()) === '["§7BedPlug is back"]', short(said()))
+  c.got.modal_form_request = []
+  await run('/menu')
+  const menu = c.got.modal_form_request[0]
+  const buttons = menu ? JSON.parse(menu.data).buttons.map(b => b.text) : []
+  const which = buttons.findIndex(b => b.startsWith('Take a break\n'))
+  c.got.text = []
+  if (menu) answer(menu.form_id, String(which))
+  await sleep(500)
+  check('/menu opens it as a form, with what each is for below its name', which >= 0 && short(said()) === '["§7BedPlug is away: taking a break"]', short(buttons) + short(said()))
+  await run('/afk')
 }
 
 // The cinema plugin (API 0.89): Bedrock's own camera flies along places, by one instruction for each.
@@ -4902,6 +4936,7 @@ async function main() {
   if (has('mason')) await mason(c, run, BigInt(start.runtime_entity_id))
   if (has('warps')) await warps(c, run, cmds)
   if (has('hub')) await hub(c, run, cmds)
+  if (has('afk')) await away(c, run)
   if (has('cinema')) await cinema(c, run, eye)
   if (has('masks')) await masks(c, run, eye)
   if (has('wardrobe')) await wardrobe(c, run)

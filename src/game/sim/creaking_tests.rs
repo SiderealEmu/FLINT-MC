@@ -308,9 +308,10 @@ fn a_blown_up_heart_makes_its_creaking_twitch() {
     let (mut t, p, mut rx, c) = haunted("creaking-tnt");
     t.mobs.list.get_mut(&c).unwrap().pos = [20.5, -60.0, 0.5];
     drain(&mut rx);
-    t.explode([0.5, -57.5, 2.5], 4.0, false, explosion::Interaction::Tnt, None, Some(p));
+    // (Right beside it: from two blocks away a blast leaves the heart whole once in 500 times.)
+    t.explode([0.5, -57.5, 1.25], 4.0, false, explosion::Interaction::Tnt, None, Some(p));
     run(&mut t, 1);
-    assert_ne!(block(&t, HEART), "creaking_heart");
+    assert_eq!(block(&t, HEART), "air");
     let ev = drain(&mut rx);
     let (creaking, player) = (t.mobs.list.get(&c).map(|m| (m.pos, m.health, m.removed)), t.players[&p].snap.pos);
     assert_eq!((heard(&ev, "entity.creaking.twitch"), heard(&ev, "entity.creaking.death")), (1, 0), "{creaking:?} {player:?}");
