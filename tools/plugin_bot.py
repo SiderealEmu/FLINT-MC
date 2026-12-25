@@ -96,7 +96,7 @@ CUTS = ('waxed_cut_copper_stairs', 'waxed_cut_copper_slab')
 SWINGS = {'gems:ruby_door': 'waxed_copper_door', 'gems:ruby_gate': 'oak_fence_gate', 'gems:ruby_trapdoor': 'iron_trapdoor'}
 # The vanilla walls a fence and a wall of the plugin share (each has too few states no real one
 # is ever in), and the bars its pane has the states of.
-BARRIERS = ('calcite_wall', 'polished_calcite_brick_wall', 'polished_calcite_wall')
+BARRIERS = ('prismarine_wall', 'red_nether_brick_wall', 'red_sandstone_wall')
 BARS = 'waxed_copper_bars'
 # What carries the blocks that lie flat, and the last of them in water.
 FLATS = ('light_weighted_pressure_plate', 'heavy_weighted_pressure_plate', 'tripwire', 'kelp')
