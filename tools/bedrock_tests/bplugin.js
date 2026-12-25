@@ -1614,8 +1614,10 @@ async function gemStructure(c, run, eye) {
   const ends = ways.map(w => w[w.length - 1]).sort((a, b) => a[0] - b[0])
   const hop = w => Math.max(...w.slice(1).map((p, i) => Math.hypot(...p.map((v, k) => v - w[i][k]))))
   check('they glide to where they end up', ways.every(w => w.length > 8 && hop(w) < 0.6) && ends.every((e, i) => Math.abs(e[0] - i + 0.5) < 0.05 && Math.abs(e[1] - 1) < 0.05 && Math.abs(e[2] - 0.5) < 0.05), short(ways.map(w => [w.length, hop(w)])) + ' ' + short(ends))
+  // (How to follow is said once, or again a second later; then come numbers for the angles.)
   const poses = foxes.map(f => new Set((c.got.animate_entity || []).filter(a => (a.runtime_entity_ids || []).some(i => String(i) === String(f.runtime_id)) && /head_position_x/.test(a.stop_condition || a.stop_expression || '')).map(a => a.stop_condition || a.stop_expression)).size)
-  check('and turn on the way', poses.every(n => n > 8), short(poses) + short((c.got.animate_entity || [])[0]))
+  const angles = foxes.map(f => (c.got.set_entity_data || []).filter(d => String(d.runtime_entity_id) === String(f.runtime_id) && (d.metadata || []).some(m => ['variant', 'mark_variant', 'skin_id'].includes(m.key))).length)
+  check('and turn on the way', poses.every(n => n === 1) && angles.every(n => n > 8), short(poses) + short(angles) + short((c.got.animate_entity || [])[0]))
   const lying = []
   for (const dx of [-1, 0, 1]) lying.push((await run(`/execute if block ${x + dx} ${fy + 1} ${fz} minecraft:oak_log[axis=x]`)).some(t => t.includes('Test passed')))
   const gone = (c.got.remove_entity || []).map(p => String(p.entity_id_self))

@@ -245,7 +245,7 @@ pub fn look(d: &Synced, yaw: f32, pitch: f32) -> Option<Look> {
         let block = crate::data::java_to_bedrock()[state as usize] as i32;
         return Some(Look { held: false, invisible: false, gravity: false, scale: 1.0, width: if tall > 0.0 { 1.0 } else { 0.0 }, height: tall, variant: Some(block), nameless: true });
     }
-    if let Some(Piece::Held { tall }) = d.piece {
+    if let Some(Piece::Held { tall, .. }) = d.piece {
         return Some(Look { held: true, invisible: true, gravity: false, scale: 1.0, width: if tall > 0.0 { 1.0 } else { 0.0 }, height: tall, variant: None, nameless: true });
     }
     match d.ty {

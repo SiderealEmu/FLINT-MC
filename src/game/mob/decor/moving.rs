@@ -107,11 +107,17 @@ pub enum Piece {
     Middle,
     /// One of its blocks: as this state, the middle of its bottom this far from where the
     /// structure's own entity is said to be. `tall`: how high it is to stand on (0: it is
-    /// not solid).
-    Block { state: u16, at: [f32; 3], tall: f32 },
+    /// not solid). `many`: the structure is too large for its blocks to be held (`HELD_MOST`).
+    Block {
+        state: u16,
+        at: [f32; 3],
+        tall: f32,
+        #[serde(default)]
+        many: bool,
+    },
     /// The same once something holds it for a client (`bedrock::mobs`), which has been told
     /// where that stands.
-    Held { tall: f32 },
+    Held { state: u16, at: [f32; 3], tall: f32 },
 }
 
 #[derive(Clone, Debug)]
@@ -496,7 +502,7 @@ impl Moving {
         d.set_float(meta::DISPLAY_VIEW_RANGE, VIEW_RANGE);
         let state = turn::turn_state(p.state, Quarter::nearest(self.lead_turn));
         let tall = self.solid.as_ref().map_or(0.0, |s| s.tall(p.at));
-        d.set_piece(Piece::Block { state, at: self.bottom(p, self.lead_turn).map(|v| v as f32), tall });
+        d.set_piece(Piece::Block { state, at: self.bottom(p, self.lead_turn).map(|v| v as f32), tall, many: self.drawn.len() > HELD_MOST });
         d.snapshot()
     }
 
@@ -851,7 +857,7 @@ mod tests {
         assert!(list[0].uuid != list[1].uuid && list[0].uuid != m.uuid);
         let d = &list[1].data;
         assert_eq!(vec3(d, meta::DISPLAY_TRANSLATION), [1.5, -0.5, -0.5]);
-        assert_eq!(d.piece, Some(Piece::Block { state: block("oak_log"), at: [2.0, -0.5, 0.0], tall: 0.0 }));
+        assert_eq!(d.piece, Some(Piece::Block { state: block("oak_log"), at: [2.0, -0.5, 0.0], tall: 0.0, many: false }));
     }
 
     /// Java clients are told once every few ticks where it will be; Bedrock ones every other
@@ -940,7 +946,10 @@ mod tests {
         turns.extend(told(&mut m, 5));
         assert_eq!(turns.last(), Some(&of(&m).unwrap().turn.map(|v| v as f32)));
         let row = |n: i32| (0..n).map(|x| part([x * 2, 0, 0], "stone")).collect();
+        let many = |m: &Mob| matches!(of(m).unwrap().data(0).piece, Some(Piece::Block { many: true, .. }));
+        assert!(!many(&structure(row(HELD_MOST as i32))));
         let mut m = structure(row(HELD_MOST as i32 + 1));
+        assert!(many(&m));
         set_motion(&mut m, Motion::Drive { velocity: [0.1, 0.0, 0.0], axis: [0.0, 1.0, 0.0], degrees: 0.0 });
         let mut all = Vec::new();
         for _ in 0..3 {

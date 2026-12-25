@@ -1082,11 +1082,15 @@ what it sends.
   of its `item_display` context, turning to the viewer, and gliding from one transformation to
   the next on the client (one of up to 4 ticks is a step: an Xbox does not follow glides that
   are cut short by the next all the time). The blocks of a moving structure of up to 600 that can be
-  seen are held like that from its first move on: the fox glides, and all the blocks that
-  turn alike are told of it in one packet. The item always shows the side Java shows, for
+  seen are held like that from its first move on: the fox glides. What
+  is told of poses again and again within a second (these blocks, and displays that turn all the
+  time) is led by numbers: an Xbox follows few of the poses that come every tick or two, so its
+  fox gets one expression for good, which reads the angles from three numbers of the actor
+  (`q.variant`, `q.mark_variant`, `q.skin_id`), and then only these are sent. The item always shows the side Java shows, for
   blocks turned by their state too. One axis can have a size of its own; with three different
   sizes the block gets the nearest shape. A name on a display or an interaction is an actor of
-  its own. Seen on an Xbox: displays at rest and turning in steps are right. The maths is held
+  its own. Seen on an Xbox: displays at rest and turning in steps are right, and foxes glide; turning by
+  numbers has not been seen on a device. The maths is held
   to the published formulas by unit tests that run the animations' expressions, and the packets
   to what `/playanimation` sends on Mojang's server (script `display` of `tools/bedrock_diff`).
   Another way is there to be tried (`display_entity = true` under `[bedrock]`, off by default
