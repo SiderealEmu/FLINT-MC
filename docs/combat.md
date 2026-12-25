@@ -159,7 +159,8 @@ The pictures and the sounds are Mojang's: the first start downloads those few fr
 servers, together with five of the definitions Mojang publishes for people who make Bedrock packs
 ([bedrock-samples](https://github.com/Mojang/bedrock-samples)), adds to them, puts the pack together
 and keeps it in the cache folder. None of them is part of Flint. If that fails, the server says
-so and players see what they saw before.
+so and players see what they saw before. It asks again after 1, 5 and 15 minutes and then every hour:
+who joins once everything has arrived gets the whole pack.
 
 The game has no way to draw a new thing by a server's word, so the pack uses a detour that GeyserMC
 found: the server sends a "tip" text that the pack does not show, but reads. It says which picture
