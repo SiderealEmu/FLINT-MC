@@ -4288,7 +4288,7 @@ impl pl::Host for Sim {
             Some(burst) => CmdEvent::Burst(burst),
             None => {
                 let ty = particle::by_name(&id).ok_or_else(|| format!("unknown particle {name}"))?;
-                let shown = particle::parse(ty, options.as_ref()).map_err(wrong)?;
+                let shown = particle::parse(ty, options.as_ref()).map_err(wrong)?.asked_for();
                 CmdEvent::Particle { particle: shown, force: false, pos, delta, speed, count }
             }
         });

@@ -4,7 +4,8 @@
 //! `cargo test --release gen_bench -- --ignored --nocapture`
 //! FLINT_BENCH_DIM=overworld|nether|end, FLINT_BENCH_AT=cx,cz (north-west corner of the
 //! decorated area), FLINT_BENCH_N=side of the decorated square in chunks (default 8),
-//! FLINT_BENCH_SEED (default 12345).
+//! FLINT_BENCH_SEED (default 12345), FLINT_BENCH_WORLD=a world's folder, for the land its
+//! data packs make (what plugins add to the land can be had as one).
 
 use super::biome::{self, Source};
 use super::terrain::{Generator, Proto};
@@ -18,6 +19,28 @@ fn fnv(h: &mut u64, bytes: impl Iterator<Item = u8>) {
     }
 }
 
+/// The generator the benchmarks look at: FLINT_BENCH_DIM, FLINT_BENCH_SEED, FLINT_BENCH_WORLD.
+pub(crate) fn generator_asked_for() -> Generator {
+    let var = |k: &str, d: &str| std::env::var(k).unwrap_or(d.into());
+    let seed: i64 = var("FLINT_BENCH_SEED", "12345").parse().unwrap();
+    let (id, preset, min_y, height) = match var("FLINT_BENCH_DIM", "overworld").as_str() {
+        "nether" => ("the_nether", "nether", 0, 256),
+        "end" => ("the_end", "end", 0, 256),
+        _ => ("overworld", "overworld", -64, 384),
+    };
+    if let Ok(world) = std::env::var("FLINT_BENCH_WORLD") {
+        use crate::game::sim::commands::start_packs;
+        start_packs::read(world.as_ref(), None).unwrap();
+        start_packs::check().unwrap();
+        if let Some(Some(stem)) = crate::data::start_files::get(&format!("dimension/{id}")) {
+            let Ok(crate::world::dimgen::Terrain::Noise(n)) = crate::world::dimgen::parse_stem(stem) else { panic!("{id}: no land of noise") };
+            return Generator::with_settings(&n.settings, n.source, seed, min_y, height).unwrap();
+        }
+    }
+    let source = if id == "the_end" { Source::the_end() } else { Source::MultiNoise(biome::preset(preset).unwrap()) };
+    Generator::new(preset, source, seed, min_y, height).unwrap()
+}
+
 #[test]
 #[ignore]
 fn gen_bench() {
@@ -28,12 +51,7 @@ fn gen_bench() {
     let n: i32 = var("FLINT_BENCH_N", "8").parse().unwrap();
     let at: Vec<i32> = var("FLINT_BENCH_AT", "2,-6").split(',').map(|v| v.parse().unwrap()).collect();
     let t = Instant::now();
-    let g = match dim.as_str() {
-        "nether" => Generator::new("nether", Source::MultiNoise(biome::preset("nether").unwrap()), seed, 0, 256),
-        "end" => Generator::new("end", Source::the_end(), seed, 0, 256),
-        _ => Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), seed, -64, 384),
-    }
-    .unwrap();
+    let g = generator_asked_for();
     eprintln!("{dim} seed {seed}: generator ready in {:?}", t.elapsed());
 
     // Terrain for the square and one chunk around it, row by row.

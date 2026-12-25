@@ -775,7 +775,23 @@ impl Sim {
     /// `ServerLevel.updateSleepingPlayerList`: count the active level's sleepers again and
     /// tell its players when that changed.
     pub(super) fn update_sleeping_list(&mut self) {
+        if self.apart.as_ref().is_some_and(|a| a.in_areas()) {
+            // (Only some of them are here: all are counted as the next tick begins.)
+            return;
+        }
+        let d = self.dim();
+        if self.apart.is_none() && self.areas.get(d.index()).is_some_and(Option::is_some) {
+            let back = self.place();
+            self.in_all_areas(d, |s| s.count_sleepers());
+            return self.go_back(back);
+        }
+        self.count_sleepers();
+    }
+
+    fn count_sleepers(&mut self) {
         if self.players.is_empty() {
+            let d = self.dim().index();
+            self.players.sleep[d] = SleepCount::default();
             return;
         }
         let mut now = SleepCount::default();
@@ -785,6 +801,13 @@ impl Sim {
         }
         let d = self.dim().index();
         let old = std::mem::replace(&mut self.players.sleep[d], now);
+        if old != now {
+            // (As Mojang's Bedrock server: also when somebody comes, goes, or sleeps in vain.)
+            let pct = self.rules.int("players_sleeping_percentage");
+            for p in self.players.values().filter(|p| p.snap.edition == Edition::Bedrock) {
+                p.send(Event::BedrockSleepers { able: pct <= 100, needed: now.needed(pct), sleeping: now.sleeping });
+            }
+        }
         if (old.sleeping > 0 || now.sleeping > 0) && old != now {
             self.announce_sleep_status();
         }
@@ -812,7 +835,7 @@ impl Sim {
     /// The start of `ServerLevel.tick`: when enough players have slept long enough, morning
     /// comes, they get up, and a storm ends.
     pub(super) fn sleep_level_tick(&mut self) {
-        self.update_sleeping_list();
+        self.count_sleepers();
         if self.scattered(self.dim()) && self.players.sleep[self.dim().index()].sleeping > 0 {
             // (What a night slept through does goes for all of a level.)
             self.enter(self.dim());

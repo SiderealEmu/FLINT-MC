@@ -99,7 +99,10 @@ func (n *countingConn) count(packets []byte) (pass []byte) {
 		one := packets[a : a+int(size)]
 		id, b := binary.Uvarint(one)
 		kind := uint32(id) & 0x3ff
-		if kind == packet.IDNetworkStackLatency || kind == packet.IDDisconnect {
+		if LoadLists {
+			pass = append(pass, packets[:a+int(size)]...)
+		}
+		if kind == packet.IDDisconnect {
 			pass = append(pass, packets[:a+int(size)]...)
 		} else {
 			k := c.rawKinds[kind]

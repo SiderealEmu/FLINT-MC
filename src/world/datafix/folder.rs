@@ -2,6 +2,7 @@
 //! for them (vanilla's `FileFixerUpper`), and the small ones are upgraded there and then.
 //! Chunks and mobs are upgraded when they are read.
 
+use super::elsewhere::Elsewhere;
 use super::{compound, on, steps, string, upgrade, upgrade_to, version, walk, Fields, Kind, OLDEST};
 use crate::data::{block_entities::BLOCK_ENTITY_OF, generated::DATA_VERSION};
 use crate::game::container;
@@ -13,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// The version since when files are where they are now, and `level.dat` is as short as now.
-const FILES: i32 = 4772;
+pub(super) const FILES: i32 = 4772;
 
 fn refuse(why: String) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, why)
@@ -30,7 +31,8 @@ pub fn upgrade_world(dir: &Path) -> io::Result<()> {
     let mut root = read_gzip_nbt(&level_path)?;
     let Some(Tag::Compound(level)) = root.get_mut("Data") else { return Ok(()) };
     let from = version(level);
-    if from == DATA_VERSION {
+    let elsewhere = if from >= OLDEST && from <= DATA_VERSION { Elsewhere::of(dir, level) } else { Elsewhere::default() };
+    if from == DATA_VERSION && !elsewhere.any() {
         return Ok(());
     }
     let game = level.compound("Version").and_then(|v| v.str("Name")).unwrap_or("an unknown version").to_string();
@@ -45,6 +47,13 @@ pub fn upgrade_world(dir: &Path) -> io::Result<()> {
     if lock.try_lock().is_err() {
         return Err(io::Error::new(io::ErrorKind::WouldBlock, format!("{} is in use by another server", dir.display())));
     }
+    for world in elsewhere.worlds() {
+        no_chunks_too_old(world)?;
+    }
+    if from == DATA_VERSION {
+        elsewhere.take(dir)?;
+        return small_files(dir);
+    }
     let started = std::time::Instant::now();
     log::info!("Upgrading the world, which was saved by {game}");
     no_chunks_too_old(dir)?;
@@ -52,6 +61,7 @@ pub fn upgrade_world(dir: &Path) -> io::Result<()> {
         move_files(dir)?;
         split_level(dir, level, from)?;
     }
+    elsewhere.take(dir)?;
     if from < 4773 {
         for ns in folders(&dir.join("generated")) {
             shift(&ns, "structures", "structure")?;
@@ -84,7 +94,7 @@ pub fn upgrade_world(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn exists(p: &Path) -> bool {
+pub(super) fn exists(p: &Path) -> bool {
     p.symlink_metadata().is_ok()
 }
 
@@ -94,13 +104,13 @@ fn folders(of: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn files(of: &Path) -> Vec<PathBuf> {
+pub(super) fn files(of: &Path) -> Vec<PathBuf> {
     let mut out: Vec<_> = fs::read_dir(of).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_file()).collect();
     out.sort();
     out
 }
 
-fn name(p: &Path) -> &str {
+pub(super) fn name(p: &Path) -> &str {
     p.file_name().and_then(|n| n.to_str()).unwrap_or("")
 }
 
@@ -110,15 +120,51 @@ fn shift(dir: &Path, old: &str, new: &str) -> io::Result<()> {
     if !exists(&from) {
         return Ok(());
     }
-    if let Some(p) = to.parent() {
-        fs::create_dir_all(p)?;
-    }
-    if exists(&to) && fs::remove_dir(&to).is_err() {
-        let aside = (1..).map(|i| to.with_file_name(format!("{}_before_upgrade_{i}", name(&to)))).find(|p| !exists(p)).unwrap();
+    put_aside(&to)?;
+    bring(&from, &to)
+}
+
+/// A name for something that is kept, but in nobody's way.
+fn aside(p: &Path) -> PathBuf {
+    (1..).map(|i| p.with_file_name(format!("{}_before_upgrade_{i}", name(p)))).find(|p| !exists(p)).unwrap()
+}
+
+/// Makes a place free, unless it is.
+pub(super) fn put_aside(to: &Path) -> io::Result<()> {
+    if exists(to) && fs::remove_dir(to).is_err() {
+        let aside = aside(to);
         log::warn!("{} is in the way of the world's own files, and is now {}", to.display(), aside.display());
-        fs::rename(&to, &aside)?;
+        fs::rename(to, &aside)?;
     }
-    fs::rename(&from, &to).map_err(|e| io::Error::new(e.kind(), format!("could not move {} to {}: {e}", from.display(), to.display())))
+    Ok(())
+}
+
+/// Moves a file or a folder, to another disk as well: then it is copied, and the old one stays
+/// under another name.
+pub(super) fn bring(from: &Path, to: &Path) -> io::Result<()> {
+    let told = |e: io::Error| io::Error::new(e.kind(), format!("could not move {} to {}: {e}", from.display(), to.display()));
+    if let Some(p) = to.parent() {
+        fs::create_dir_all(p).map_err(told)?;
+    }
+    match fs::rename(from, to) {
+        Err(e) if e.kind() == io::ErrorKind::CrossesDevices => copy_over(from, to).map_err(told),
+        done => done.map_err(told),
+    }
+}
+
+fn copy_over(from: &Path, to: &Path) -> io::Result<()> {
+    fn copy(from: &Path, to: &Path) -> io::Result<()> {
+        if !from.is_dir() {
+            return fs::copy(from, to).map(|_| ());
+        }
+        fs::create_dir_all(to)?;
+        fs::read_dir(from)?.try_for_each(|e| e.and_then(|e| copy(&e.path(), &to.join(e.file_name()))))
+    }
+    // (Whole or not at all, should it be stopped.)
+    let coming = to.with_file_name(format!("{}_coming", name(to)));
+    copy(from, &coming)?;
+    fs::rename(coming, to)?;
+    fs::rename(from, aside(from))
 }
 
 /// The folders of dimensions a data pack added: `dimensions/<namespace>/<path>`.
@@ -195,7 +241,7 @@ fn move_files(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn write_data(path: &Path, data: Tag) -> io::Result<()> {
+pub(super) fn write_data(path: &Path, data: Tag) -> io::Result<()> {
     if let Some(p) = path.parent() {
         fs::create_dir_all(p)?;
     }
@@ -209,6 +255,9 @@ fn split_level(dir: &Path, level: &mut Compound, from: i32) -> io::Result<()> {
     on(&mut all, |c| *level = std::mem::take(c));
     let data = dir.join("data/minecraft");
     let of = |dim: &str| dir.join("dimensions/minecraft").join(dim).join("data/minecraft");
+    // (Of a dimension: once, because a server that was stopped may since have taken one of another
+    // world in, `elsewhere`.)
+    let once = |path: &Path, v: Tag| if exists(path) { Ok(()) } else { write_data(path, v) };
     if let Some(mut player) = level.remove("Player") {
         let old = player.as_compound().map_or(-1, version);
         upgrade_to(Kind::Player, &mut player, old, FILES);
@@ -231,15 +280,17 @@ fn split_level(dir: &Path, level: &mut Compound, from: i32) -> io::Result<()> {
                     b.change(k, |t| Tag::Double(t.as_f64().unwrap_or(0.0) / scale));
                 }
             });
-            write_data(&of(dim).join("world_border.dat"), b)?;
+            once(&of(dim).join("world_border.dat"), b)?;
         }
     }
     if let Some(mut settings) = level.remove("world_gen_settings") {
         upgrade_to(Kind::WorldGen, &mut settings, from, FILES);
         write_data(&data.join("world_gen_settings.dat"), settings)?;
     }
+    if let Some(fight) = level.remove("dragon_fight") {
+        once(&of("the_end").join("ender_dragon_fight.dat"), fight)?;
+    }
     for (field, path) in [
-        ("dragon_fight", of("the_end").join("ender_dragon_fight.dat")),
         ("wandering_trader_migration_data", data.join("wandering_trader.dat")),
         ("CustomBossEvents", data.join("custom_boss_events.dat")),
         ("weather_data", data.join("weather.dat")),

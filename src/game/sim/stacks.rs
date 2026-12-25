@@ -234,7 +234,6 @@ impl Sim {
                 continue;
             }
             if r.vehicle.is_some() {
-                e.sent_pos = pos;
                 seats.push((id, pos));
             }
             for &p in self.riders(id) {
@@ -251,7 +250,6 @@ impl Sim {
         off.dedup();
         for id in off {
             if let Some(e) = self.entities.get_mut(&id).filter(|e| !e.rides()) {
-                e.sent_pos = e.pos;
                 loose.push((id, e.pos, e.vel));
             }
         }

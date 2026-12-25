@@ -764,7 +764,8 @@ impl Behavior for SulfurCube {
                 let seconds = animal::speed_up_seconds(-m.baby_age);
                 let (volume, pitch) = (self.sound_volume(m), combat::voice_pitch(m));
                 animal::age_up(m, seconds, true);
-                sound(m, cx, "entity.small_sulfur_cube.eat", "eat", volume, pitch);
+                // (Bedrock's clients chew by themselves: `interact::meal`.)
+                sound(m, cx, "entity.small_sulfur_cube.eat", "", volume, pitch);
                 return Interact::Consume(animal::use_item(item, player));
             }
             return animal::ageable_interact(m, cx, player, item);

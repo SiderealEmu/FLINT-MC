@@ -182,7 +182,6 @@ gamemode/*/UpdatePlayerGameType (never-sent)  # Mojang announces a mode change w
 gamemode/*/SetPlayerGameType (only-flint)  # as above
 gamemode/*/UpdateAbilities[self] (only-flint)  # as above
 gamemode/*/Text[type 0] (only-flint)  # Flint tells the player its mode changed, as Java does
-death/die/ActorEvent[self event 3] (never-sent)  # the death animation; the death screen comes from the health attribute and DeathInfo
 death/die/Event[self] (never-sent)  # telemetry
 death/die/DeathInfo:* (value)  # Flint sends the finished death message, Mojang a translation key
 death/die/Text[type *] (*)  # as above
@@ -469,7 +468,6 @@ dimensions@*/*/SetActorData[self*]:EntityMetadata.Flag.* (*)  # as above
 dimensions@Traveller/die */SetActorData[self*]* (*)  # where it died, the smaller body and the breath come in one packet or in two, as the ticks fall
 dimensions@*/die */Text[type *] (*)  # Flint sends the finished death message, Mojang a translation key
 dimensions@Traveller/die */DeathInfo:* (value)  # as above
-dimensions@Traveller/die */ActorEvent[self event 3] (never-sent)  # the death animation; the death screen comes from the health attribute and DeathInfo
 dimensions@Traveller/*/Respawn[state 0] (never-sent)  # Mojang searches for a spawn point first; Flint answers with the spot at once
 dimensions@Traveller/come */Respawn[state 1]:* (value)  # the worlds' spawn points differ; Flint names the player in the packet
 dimensions@Traveller/come */ActorEvent[self event 18] (never-sent)  # the respawn animation event
@@ -497,7 +495,6 @@ typed@Typist/*/UpdatePlayerGameType (never-sent)  # Mojang announces a mode chan
 typed@Typist/*/SetPlayerGameType (only-flint)  # as above
 typed@Typist/*/UpdateAbilities[self] (only-flint)  # as above
 typed@Reader/*/UpdatePlayerGameType:Tick (value)  # the player's tick
-typed@Typist/kill/ActorEvent[self event 3] (never-sent)  # the death animation; the death screen comes from the health attribute and DeathInfo
 typed@Typist/kill/DeathInfo:* (value)  # Flint sends the finished death message, Mojang a translation key
 typed@Typist/*/Respawn[state 0] (never-sent)  # Mojang searches for a spawn point first; Flint answers with the spot at once
 typed@Typist/respawn/Respawn[state 1]:EntityRuntimeID (value)  # Flint names the player in the packet

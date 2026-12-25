@@ -116,12 +116,19 @@ fn comment(value: &str) -> &str {
 /// `text` with the top-level `key = ...` line (before any `[table]`) replaced, or added after
 /// the last top-level setting.
 fn set_top_level(text: &str, key: &str, value: &str) -> String {
+    set_in(text, "", key, value)
+}
+
+/// The same for a setting under a `[section]` that the text has ("": at the top).
+pub(super) fn set_in(text: &str, section: &str, key: &str, value: &str) -> String {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
-    let table = lines.iter().position(|l| l.trim_start().starts_with('[')).unwrap_or(lines.len());
-    if let Some((i, note)) = lines[..table].iter().enumerate().find_map(|(i, l)| setting(l).filter(|s| s.0 == key).map(|s| (i, comment(s.1).to_string()))) {
+    let table = |l: &String| l.trim_start().starts_with('[');
+    let from = if section.is_empty() { 0 } else { lines.iter().position(|l| l.trim() == format!("[{section}]")).map_or(lines.len(), |i| i + 1) };
+    let to = lines[from..].iter().position(table).map_or(lines.len(), |i| from + i);
+    if let Some((i, note)) = lines[from..to].iter().zip(from..).find_map(|(l, i)| setting(l).filter(|s| s.0 == key).map(|s| (i, comment(s.1).to_string()))) {
         lines[i] = format!("{key} = {value}{note}");
     } else {
-        let at = lines[..table].iter().rposition(|l| { let t = l.trim(); !t.is_empty() && !t.starts_with('#') }).map_or(0, |i| i + 1);
+        let at = lines[from..to].iter().rposition(|l| { let t = l.trim(); !t.is_empty() && !t.starts_with('#') }).map_or(from, |i| from + i + 1);
         lines.insert(at, format!("{key} = {value}"));
     }
     let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
