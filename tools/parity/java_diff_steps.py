@@ -1236,6 +1236,54 @@ def fill(step, commands, chapter):
     beast('a wither awakes', f'wither {HERE} {{Invul:20}}', wait=2.5)
     commands('the field is left', 'gamerule advance_time true', 'gamerule spawn_mobs true', 'gamemode survival Watcher', 'gamemode survival Actor')
 
+    chapter('harms')
+    # All that hurts, and what is broken.
+    commands('a field of pain', 'gamerule natural_health_regeneration false', 'gamerule spawn_mobs false', 'gamerule random_tick_speed 0')
+
+    def harm(name, *lines, wait=1.2, secs=0.2, end=()):
+        """Something befalls the actor, who has all their hearts before."""
+        def go(s):
+            s.a.send(12, vi(0))  # (alive again, if the last one was the end of them)
+            s.wait(0.2)
+            s.a.send(44)
+            s.cmd('kill @e[type=!player]', 'clear Actor', 'effect clear @a', 'gamemode survival Actor', 'tp Actor 0.5 -60 0.5 0 30', 'tp Watcher 3.5 -60 0.5 90 0', 'effect give Actor instant_health 1 5', 'effect give Actor saturation 1 20')
+            s.wait(0.6)
+            for line in lines:
+                if isinstance(line, str):
+                    s.cmd(line)
+                else:
+                    line(s)
+                s.wait(secs)
+            s.wait(wait)
+            s.cmd(*end, 'kill @e[type=!player]', 'fill -5 -60 -5 9 -54 11 air', 'fill -5 -63 -5 9 -62 11 dirt', 'fill -5 -61 -5 9 -61 11 grass_block', 'effect clear @a', 'tp Actor 0.5 -60 0.5 0 30')
+            s.wait(0.4)
+        step(name, 0.5)(go)
+
+    for kind in ('in_fire', 'on_fire', 'lava', 'hot_floor', 'in_wall', 'cramming', 'drown', 'starve', 'cactus', 'fall', 'ender_pearl', 'fly_into_wall', 'out_of_world', 'generic', 'magic', 'wither', 'dragon_breath', 'dry_out',
+                 'sweet_berry_bush', 'freeze', 'stalagmite', 'falling_block', 'falling_anvil', 'falling_stalactite', 'sting', 'mob_attack', 'player_attack', 'arrow', 'trident', 'fireworks', 'thrown', 'thorns', 'explosion',
+                 'sonic_boom', 'bad_respawn_point', 'outside_border', 'generic_kill', 'wind_charge', 'mace_smash', 'campfire', 'lightning_bolt', 'spit', 'spear'):
+        harm(f'harm by {kind}', f'damage Actor 3 {kind}', wait=0.6)
+    harm('fire underfoot', 'setblock 0 -60 0 fire', wait=2)
+    harm('soul fire underfoot', 'setblock 0 -61 0 soul_sand', 'setblock 0 -60 0 soul_fire', wait=2)
+    harm('lava underfoot', 'setblock 0 -60 0 lava', wait=1, end=('setblock 0 -60 0 air',))
+    harm('magma underfoot', 'setblock 0 -61 0 magma_block', wait=1.5)
+    harm('a campfire underfoot', 'tp Actor 0.5 -59 0.5', 'setblock 0 -60 0 campfire', wait=1.5)
+    harm('sand overhead', 'fill 0 -60 0 0 -58 0 sand', wait=1.5)
+    harm('powder snow around', 'fill 0 -60 0 0 -58 0 powder_snow', wait=9)
+    harm('a cactus beside', 'setblock 1 -61 0 sand', 'setblock 1 -60 0 cactus', 'tp Actor 0.75 -60 0.5', wait=1.5)
+    harm('an anvil on the head', 'setblock 0 -55 0 anvil', wait=2)
+    harm('a dripstone on the head', 'setblock 0 -54 0 stone', 'setblock 0 -55 0 pointed_dripstone[vertical_direction=down]', 'setblock 0 -54 0 air', wait=2)
+    harm('lightning', 'summon lightning_bolt 0.5 -60 0.5', wait=2)
+    for effect in ('instant_damage', 'poison', 'wither', 'levitation', 'infested', 'oozing', 'weaving', 'wind_charged', 'hunger', 'nausea', 'conduit_power', 'dolphins_grace', 'slow_falling', 'invisibility', 'glowing', 'raid_omen'):
+        harm(f'{effect} upon them', f'effect give Actor {effect} {1 if effect == "instant_damage" else 5} 1', 'damage Actor 1', 'effect clear Actor', secs=0.7)
+    for thing in ('oak_boat', 'bamboo_chest_raft', 'minecart', 'chest_minecart', 'hopper_minecart', 'furnace_minecart', 'tnt_minecart', 'spawner_minecart', 'command_block_minecart', 'armor_stand', 'end_crystal', 'item', 'experience_orb', 'mannequin'):
+        extra = {'item': ' {Item:{id:stone},PickupDelay:100}', 'experience_orb': ' {Value:3}'}.get(thing, '')
+        harm(f'{thing} struck and broken', f'summon {thing} 2.5 -60 5.5{extra}', f'damage @e[type={thing},limit=1] 1 player_attack by Actor', f'damage @e[type={thing},limit=1] 1 arrow', f'damage @e[type={thing},limit=1] 100 in_fire',
+             f'damage @e[type={thing},limit=1] 100 player_attack by Actor', f'damage @e[type={thing},limit=1] 100 generic_kill', secs=0.4)
+    for thing in ('item_frame', 'glow_item_frame', 'painting', 'leash_knot'):
+        harm(f'{thing} left without a wall', 'setblock 2 -60 5 oak_fence' if thing == 'leash_knot' else 'setblock 2 -60 6 stone', f'summon {thing} 2 -60 5 {{Facing:2b,facing:2b,Item:{{id:stone}}}}', 'setblock 2 -60 6 air', 'setblock 2 -60 5 air', secs=0.6, wait=5.5)
+    commands('no more harm', 'gamerule natural_health_regeneration true', 'gamerule spawn_mobs true', 'gamerule random_tick_speed 3')
+
     chapter('worlds')
     # Screens.
     @step('the inventory clicked')
