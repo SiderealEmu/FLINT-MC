@@ -12,6 +12,21 @@ impl Sim {
         p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(new), new });
     }
 
+    /// Bad Omen turned into Raid Omen. Bedrock fills the screen with its picture, as nothing else
+    /// that gives the effect does (BDS 1.26.71, bedrock_diff scripts `stirred`, `effects`, `trials`).
+    pub(super) fn raid_omen(&mut self, id: i32, amplifier: u8) {
+        self.add_effect(id, Effect::new(effect::RAID_OMEN, 600, amplifier));
+        self.picture_of(id, effect::RAID_OMEN);
+    }
+
+    /// Fills a Bedrock player's screen with an effect's picture for a moment.
+    pub(super) fn picture_of(&self, id: i32, effect: u8) {
+        if let Some(p) = self.players.get(&id) {
+            let picture = crate::game::command_out::ForBedrock::OnScreen(effect::bedrock_id(effect));
+            p.send(Event::Cmd(Arc::new(crate::game::command_out::CmdEvent::ForBedrock(picture))));
+        }
+    }
+
     /// Add an effect, or merge it into the running one (vanilla `addEffect`). Returns
     /// whether anything changed.
     pub(super) fn add_effect(&mut self, id: i32, new: Effect) -> bool {
@@ -255,7 +270,7 @@ impl Sim {
             self.create_or_extend_raid(id, pos, amp);
         }
         if let Some(amp) = raid_omen {
-            self.add_effect(id, Effect::new(effect::RAID_OMEN, 600, amp));
+            self.raid_omen(id, amp);
             if let Some(p) = self.players.get_mut(&id) {
                 let bp = [p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32, p.snap.pos.z.floor() as i32];
                 p.extra.insert("raid_omen_position", crate::nbt::Tag::IntArray(bp.to_vec()));

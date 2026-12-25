@@ -126,10 +126,14 @@ fn boss_ops(ev: &[Arc<Event>]) -> Vec<BossOp> {
 #[test]
 fn bad_omen_in_a_village_becomes_raid_omen_and_then_a_raid() {
     let mut t = village("raid-omen");
-    let (p, _rx) = join(&mut t, [0.5, GROUND, 2.5]);
+    let (p, mut rx) = join(&mut t, [0.5, GROUND, 2.5]);
     survival(&mut t, p);
+    t.players.get_mut(&p).unwrap().snap.edition = Edition::Bedrock;
     t.add_effect(p, Effect::new(effect::BAD_OMEN, 120000, 1));
+    events(&mut rx);
     step(&mut t, 1);
+    let pictures = events(&mut rx).iter().filter(|e| format!("{e:?}").contains("OnScreen(36)")).count();
+    assert_eq!(pictures, 1, "Bedrock fills the screen with it");
     let pl = &t.players[&p];
     assert!(pl.effect(effect::BAD_OMEN).is_none(), "Bad Omen is used up in the village");
     let omen = pl.effect(effect::RAID_OMEN).expect("Raid Omen instead");
@@ -228,7 +232,8 @@ fn killing_every_wave_wins_the_raid_and_heroes_get_their_reward() {
     let hero = t.players[&p].effect(effect::HERO_OF_THE_VILLAGE).expect("Hero of the Village");
     assert_eq!((hero.amplifier, hero.duration, hero.particles, hero.icon), (0, 47999, false, true), "40 minutes (ticked once since)");
     assert_eq!(stat(&t, p, custom::RAID_WIN), 1);
-    events(&mut rx);
+    let pictures = events(&mut rx).iter().filter(|e| format!("{e:?}").contains("OnScreen(29)")).count();
+    assert_eq!(pictures, 1, "Bedrock players there see the heroes' picture");
     step(&mut t, 20);
     let ops = boss_ops(&events(&mut rx));
     assert!(ops.iter().any(|o| matches!(o, BossOp::Name(n) if n.to_plain() == Text::key("event.minecraft.raid.victory.full").to_plain())), "{ops:?}");

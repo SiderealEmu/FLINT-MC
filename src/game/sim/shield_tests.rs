@@ -176,6 +176,38 @@ fn bedrock_players_raise_a_shield_by_sneaking() {
 }
 
 #[test]
+fn a_bedrock_player_who_swings_is_open_to_blows() {
+    let mut s = sim("shield_swing");
+    let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().inv.set(inventory::OFFHAND, stack("shield", 1));
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    let step = |s: &mut Sim, n: u64| {
+        for _ in 0..n {
+            s.tick += 1;
+            s.tick_player(id);
+        }
+    };
+    s.handle(ToGame::Sneak { id, sneaking: true });
+    step(&mut s, 5);
+    assert!(s.is_blocking(id));
+    // A click or a release of the shield changes nothing.
+    s.handle(ToGame::UseItem { id, hand: 1, seq: 0 });
+    assert!(s.is_blocking(id), "still up after a click");
+    s.handle(ToGame::ReleaseUse { id });
+    assert!(s.is_blocking(id), "and after letting go");
+    drain(&mut rx);
+    s.handle(ToGame::SwingFor { id, source: "attack" });
+    assert!(s.players[&id].using.is_none(), "down");
+    assert!(drain(&mut rx).iter().any(|e| matches!(&**e, Event::ShieldDown { ticks: 6, .. })));
+    step(&mut s, 5);
+    assert!(s.players[&id].using.is_none(), "until the arm is at rest");
+    step(&mut s, 1);
+    assert!(s.players[&id].using.is_some() && !s.is_blocking(id), "then it goes up");
+    step(&mut s, 5);
+    assert!(s.is_blocking(id));
+}
+
+#[test]
 fn seated_bedrock_players_hold_their_shield_up() {
     let mut s = sim("shield_seated");
     let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);

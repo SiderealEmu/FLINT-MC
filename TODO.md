@@ -593,8 +593,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   and RCON are refused them as vanilla does.
 - [x] `/tickingarea`, `/structure`, `/controlscheme`, `/aimassist` and cameras that follow an entity, for the same;
   `/structure load` builds block by block or layer by layer if asked to.
-- [ ] Of Bedrock's own commands: `/event`, `/dialogue`, and
-  `/camera ... play_spline` (which needs a behaviour pack).
+- [x] `/event entity`, for the same: the 873 events that Mojang's behaviour files name, and what each does to
+  the mob (creepers light their fuse, young grow up, pigs become zombified piglins, horses change their coat).
+- [ ] Of Bedrock's own commands: `/dialogue` and `/camera ... play_spline` (which need a behaviour pack).
 
 ## Networking and testing
 

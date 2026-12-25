@@ -14,6 +14,7 @@
 //! celebrated. A raider that may join raids joins one going on within 96 blocks.
 
 use super::super::crossbow;
+use super::super::data::stance;
 use super::super::goal::{Goal, flag};
 use super::super::goal::reduced;
 use super::super::goals::target::follow_distance;
@@ -297,6 +298,14 @@ pub fn sync_bedrock(m: &mut Mob) {
     m.data.set_charged(loaded);
     let bite = m.ty == ty::RAVAGER && super::ravager::state(m).attack > 0;
     m.data.set_attack_pose(charge, bite);
+    let (stunned, roars) = match m.ty {
+        ty::RAVAGER => {
+            let s = super::ravager::state(m);
+            (s.stun > 0, s.roar > 0)
+        }
+        _ => (false, false),
+    };
+    m.data.set_stance(stance::STUNNED * stunned as u8 | stance::ROARING * roars as u8 | stance::CAPTAIN * is_captain(m) as u8);
 }
 
 /// The goals every raider gets first (`PatrollingMonster.registerGoals`, then
