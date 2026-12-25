@@ -5,7 +5,8 @@
 //! FLINT_WIRE_R: view radius (default 8), FLINT_WIRE_SEEDS (default "12345,777"),
 //! FLINT_WIRE_LEVEL: compression level (default 4), FLINT_WIRE_QUICK: compress with zlib, as
 //! land is that goes to a player or two, FLINT_WIRE_DUMP: a folder to write the
-//! uncompressed packets to.
+//! uncompressed packets to, FLINT_WIRE_BURY: 1 leaves hidden rock out (buried.rs) and 0 does not, both
+//! without the outermost chunks.
 
 use super::ChunkPos;
 use super::chunk::Chunk;
@@ -61,7 +62,18 @@ fn chunk_wire_bench() {
     let dump = std::env::var("FLINT_WIRE_DUMP").ok();
     for dim in ["overworld", "nether", "end"] {
         for seed in var("FLINT_WIRE_SEEDS", "12345,777").split(',').map(|s| s.parse::<i64>().unwrap()) {
-            let chunks = view(dim, seed, radius);
+            let mut chunks = view(dim, seed, radius);
+            // (Without the outermost ones, which have no neighbours here.)
+            if let Ok(bury) = std::env::var("FLINT_WIRE_BURY") {
+                let t = Instant::now();
+                let one = |(&(x, z), c): (&(i32, i32), &Chunk)| {
+                    let out = super::buried::leave_out(c, |dx, dz| chunks.get(&(x + dx, z + dz))).filter(|_| bury == "1");
+                    ((x, z), out.map_or_else(|| c.clone(), |(c, _)| c))
+                };
+                let sent: BTreeMap<_, _> = chunks.iter().filter(|((x, z), _)| x.abs() < radius && z.abs() < radius).map(one).collect();
+                eprintln!("{dim} seed {seed}: hidden rock found in {:.0} us a chunk", t.elapsed().as_secs_f64() * 1e6 / sent.len() as f64);
+                chunks = sent;
+            }
             let n = chunks.len();
             for (&(x, z), c) in &chunks {
                 let (java, bedrock) = (JavaChunk::build(c, level, well, 0).spliced, BedrockChunk::build(c, level, well, ChunkPos { x, z }).spliced);

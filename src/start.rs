@@ -36,8 +36,8 @@ flint [flint.toml] --backups           lists the world's backups, and ends
 flint [flint.toml] --backup [name]     takes a backup of a world no server has open, and ends
 flint [flint.toml] --restore <number>  takes the world back to a backup, and ends; with --to <folder>
                                        it makes a new world of it there and leaves this one alone
-flint --new-plugin <folder> [language] makes a folder to write a plugin in, in rust (if no language is named), java
-                                       or kotlin; once more: renews the SDK in it
+flint --new-plugin <folder> [language] makes a folder to write a plugin in, in rust (if no language is named), java,
+                                       kotlin, js, ts or python; once more: renews the SDK in it
 flint --test-plugin                    plays the tests of the plugin in this folder, on both editions
 flint --test-plugin <what> ...         the same with these plugins and tests (files, folders), or tests with this name
 flint --version, flint --help

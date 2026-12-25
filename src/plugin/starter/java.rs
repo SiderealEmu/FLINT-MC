@@ -1,7 +1,6 @@
 //! `flint --new-plugin <folder> java` and `kotlin`: what the folder of a plugin in one of these has.
 
-use super::{PAGES, SDK, text, type_name};
-use crate::plugin::runtime::API;
+use super::{SDK, pages, text, type_name};
 
 /// The files of `plugin-sdk/java`, by their names there.
 macro_rules! files {
@@ -66,7 +65,6 @@ const FILES: &[(&str, &str)] = files! {
     "tools/src/main/resources/META-INF/services/org.teavm.classlib.ResourceSupplier"
     "tools/src/main/resources/META-INF/services/org.teavm.vm.spi.TeaVMPlugin"
 };
-const DEFAULTS: &str = include_str!("../../../plugin-sdk/defaults.json");
 const GUIDE: &str = include_str!("../../../plugin-sdk/java/README.md");
 
 /// The examples the first code is taken from. (They are built with every change of Flint, so this cannot grow stale.)
@@ -91,21 +89,8 @@ zipStorePath=wrapper/dists
 
 /// The files of the SDK's copy.
 pub fn sdk() -> Vec<(String, String)> {
-    let mut all: Vec<(String, String)> = FILES.iter().map(|&(name, t)| (name.to_string(), text(t))).collect();
-    // (The page about Java and the guide for all languages are in one folder there.)
-    let page = text(GUIDE)
-        .replace("](../README.md", "](GUIDE.md")
-        .replace("](../wit/", "](wit/")
-        .replace("](../guide/", "](guide/")
-        .replace("](../", &format!("]({PAGES}/plugin-sdk/"));
-    all.push(("README.md".into(), page.replace("](examples/", &format!("]({PAGES}/plugin-sdk/java/examples/"))));
-    all.push(("GUIDE.md".into(), super::guide().replace(&format!("]({PAGES}/plugin-sdk/java/README.md"), "](README.md")));
-    let ours = format!("]({PAGES}/plugin-sdk/java/README.md");
-    all.extend(super::chapters().map(|(name, chapter)| (name, chapter.replace("](../README.md", "](../GUIDE.md").replace(&ours, "](../README.md"))));
-    all.push(("defaults.json".into(), text(DEFAULTS)));
-    all.push(("wit/flint.wit".into(), text(API)));
-    all.push(("LICENSE-MIT".into(), text(super::SDK_MIT)));
-    all.push(("LICENSE-APACHE".into(), text(super::SDK_APACHE)));
+    let mut all = pages("java", GUIDE);
+    all.extend(FILES.iter().map(|&(name, t)| (name.to_string(), text(t))));
     all.into_iter().map(|(name, text)| (format!("{SDK}/{name}"), text)).collect()
 }
 

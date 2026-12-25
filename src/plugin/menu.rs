@@ -29,6 +29,15 @@ pub enum Do {
     Look,
     /// Ask for the address of a new one.
     Address,
+    /// Ask what kind of new one they look for.
+    Find,
+    /// See which plugins there are at an address.
+    There(String),
+    /// Get this one: what `/plugins get` takes. `sure`: they were asked whether to.
+    Get {
+        what: String,
+        sure: bool,
+    },
     /// Load the plugins again: all, what changed, or one.
     Reload(Again),
     /// Show what they kept from happening, and how much room is left for what they add.
@@ -45,6 +54,8 @@ pub enum Page {
     Powers(String, Vec<Power>),
     /// Where to get a new plugin from.
     Address,
+    /// What a new plugin is to be for.
+    Find,
     /// Something takes a moment. What was said of it so far, and what is shown when it is done.
     Wait { said: Vec<String>, then: Do },
 }

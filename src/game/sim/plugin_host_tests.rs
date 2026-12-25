@@ -1278,6 +1278,12 @@ fn owners_get_plugins_and_newer_versions_from_inside_the_game() {
     assert_eq!(version(&s, "bank").as_deref(), Some("0.2.0"));
     assert_eq!(asked(&mut s, rx, id, "plugins update all"), ["Getting bank", "Nothing newer than bank 0.2.0"]);
 
+    // What there is at an address, and what to type next.
+    let told = asked(&mut s, rx, id, &format!("plugins find {site}/bank.json"));
+    assert_eq!(told[..2], ["Looking for plugins", "bank 0.2.0 (you have 0.2.0): Interest"]);
+    assert!(told[2].starts_with("New plugins are got from the server's console: plugins get "), "{told:?}");
+    assert_eq!(asked(&mut s, rx, id, "plugins find github:nobody")[0], "github:nobody is no address: it is github:owner/name, or starts with https://");
+
     // Back, and back again.
     assert_eq!(s.plugins_words(id, &["back".into(), "".into()]), ["bank"]);
     for v in ["0.1.0", "0.2.0", "0.1.0"] {

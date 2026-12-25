@@ -213,6 +213,7 @@ impl Conn {
             self.loaded.insert(p);
             let as_it_is = !c.stale && (c.shown.is_some() || self.world.bedrock_is_still(p, &c.chunk));
             self.unveil.sent(p, c.shown);
+            self.bared.sent(p, &c.chunk.hiding);
             if as_it_is {
                 there.push(p);
             } else {

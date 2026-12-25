@@ -31,6 +31,8 @@ pub struct Config {
     pub worker_threads: usize,
     /// zlib level for network compression (1 = fastest, 9 = smallest).
     pub compression_level: u32,
+    /// Leave rock that nobody can see out of what players are sent (`world/buried.rs`).
+    pub plain_buried_rock: bool,
     pub gamemode: String,
     /// peaceful | easy | normal | hard
     pub difficulty: String,
@@ -694,6 +696,7 @@ impl Default for Config {
             bedrock: BedrockConfig::default(),
             worker_threads: 0,
             compression_level: 4,
+            plain_buried_rock: true,
             gamemode: "survival".into(),
             difficulty: "easy".into(),
             pvp: true,
@@ -864,6 +867,10 @@ cross_save = true
 worker_threads = 0
 # Network compression level, 1 (fastest) .. 9 (smallest).
 compression_level = 4
+# Send rock that has nothing but rock around it as plain rock: chunks get a third smaller, and
+# players are told of the real blocks before they can come into sight. Cheats that look through
+# the ground then find no ores there either.
+plain_buried_rock = true
 
 # Operators, the whitelist and bans live in vanilla's files next to this one (ops.json,
 # whitelist.json, banned-players.json, banned-ips.json). Type commands on the console.

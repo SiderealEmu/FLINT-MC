@@ -1,69 +1,29 @@
 #!/usr/bin/env node
 // The command `flint-plugin`: see README.md.
-import { existsSync, mkdirSync, readdirSync, watch, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build, writeTypes } from './lib/build.mjs'
 
-const usage = `flint-plugin new <folder>                     starts a plugin
+const usage = `flint-plugin new <folder> [ts]                starts a plugin, in JavaScript or TypeScript
 flint-plugin build [folder] [--out file.wasm]   builds it (--watch: again after every change)
 flint-plugin types                              writes the types for editors`
 
-function newPlugin(folder) {
+function newPlugin(folder, ts) {
   const path = resolve(folder)
   const id = basename(path)
   if (!/^[a-z][a-z0-9_-]*$/.test(id)) throw new Error(`"${id}" cannot be a plugin's name: a small letter first, then a to z, 0 to 9, _ and -`)
   if (existsSync(path) && readdirSync(path).length) throw new Error(`${path} is not empty`)
   const sdk = dirname(fileURLToPath(import.meta.url))
-  const json = value => `${JSON.stringify(value, null, 2)}\n`
-  const files = {
-    'package.json': json({
-      name: id,
-      version: '0.1.0',
-      description: 'A plugin for Flint',
-      private: true,
-      type: 'module',
-      main: 'plugin.js',
-      scripts: { build: 'flint-plugin build' },
-      devDependencies: { 'flint-plugin': `file:${relative(path, sdk).replaceAll('\\', '/')}` },
-    }),
-    'jsconfig.json': json({
-      compilerOptions: { checkJs: true, strict: true, target: 'es2023', lib: ['es2023'], module: 'esnext', moduleResolution: 'bundler', resolveJsonModule: true, types: ['flint-plugin/files'] },
-    }),
-    '.gitignore': 'node_modules/\n*.wasm\n',
-    'plugin.js': `import { plugin, server } from 'flint-plugin'
-
-export default plugin({
-  commands: {
-    hello: {
-      description: 'Says hello',
-      run({ player, reply }) {
-        reply(\`§aHello, \${player?.name ?? 'console'}!\`)
-      },
-    },
-  },
-  enable() {
-    console.log('Hello from JavaScript')
-  },
-  onJoin(player) {
-    server.sendMessage(player, \`§eWelcome, \${player.name}\`)
-  },
-})
-`,
-    'tests/hello.test': `# What the plugin is to do. \`flint --test-plugin\` plays it, for Java and for Bedrock.
-
-test Whoever joins is greeted
-  Alex joins
-  Alex sees "Welcome, Alex" in chat
-
-test /hello says hello
-  Alex joins
-  Alex runs /hello
-  Alex sees "Hello, Alex!"
-`,
-  }
+  const names = ts ? { 'plugin.js': 'plugin.ts', 'jsconfig.json': 'tsconfig.json' } : {}
   mkdirSync(join(path, 'tests'), { recursive: true })
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(path, name), text)
+  for (const name of ['package.json', 'jsconfig.json', 'plugin.js', 'hello.test']) {
+    let text = readFileSync(join(sdk, 'starter', name), 'utf8')
+    if (name === 'package.json') text = text.replace('my-plugin', id).replace('file:flint-plugin', `file:${relative(path, sdk).replaceAll('\\', '/')}`)
+    if (ts) text = text.replace('"plugin.js"', '"plugin.ts"').replace('    "checkJs": true,\n', '').replace('"*.js"', '"*.ts"')
+    writeFileSync(join(path, name === 'hello.test' ? 'tests/hello.test' : (names[name] ?? name)), text)
+  }
+  writeFileSync(join(path, '.gitignore'), 'node_modules/\n*.wasm\n')
   console.log(`${relative('.', path) || '.'} is a plugin now. Next:\n  cd ${relative('.', path) || '.'}\n  npm install\n  npm run build`)
 }
 
@@ -89,7 +49,7 @@ const option = name => {
   return at < 0 ? undefined : args.splice(at, 2)[1]
 }
 try {
-  if (command === 'new' && args.length === 1) newPlugin(args[0])
+  if (command === 'new' && (args.length === 1 || (args.length === 2 && args[1] === 'ts'))) newPlugin(args[0], args.length === 2)
   else if (command === 'types') writeTypes()
   else if (command === 'build') {
     const out = option('--out')
