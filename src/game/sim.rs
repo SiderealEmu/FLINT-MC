@@ -1107,9 +1107,12 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
         // With nobody online the game runs for pause_when_empty_seconds, then only plugin
         // timers and profilers keep the loop going.
         let awake = !sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty() || sim.land.at_the_door();
-        if std::mem::replace(&mut still, !awake) && awake {
+        let stood = std::mem::replace(&mut still, !awake);
+        if stood && awake {
             clock.restart(tokio::time::Instant::now());
             alarm.as_mut().reset(clock.next);
+        } else if !stood && !awake {
+            sim.plugins.all_away();
         }
         let turn = match &mut due {
             Some((left @ 1.., _)) => {

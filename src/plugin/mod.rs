@@ -51,6 +51,7 @@ pub mod deeds;
 mod lists;
 pub mod loot;
 pub mod marks;
+mod memories;
 pub mod menu;
 pub mod menu_pictures;
 pub mod mobs;
@@ -2303,6 +2304,13 @@ impl Plugins {
     pub fn count_tick(&mut self) {
         if let Some(rt) = &mut self.rt {
             rt.count_tick();
+        }
+    }
+
+    /// The game stands still from now on: what plugins have in memory can wait on the disk.
+    pub fn all_away(&mut self) {
+        if let Some(rt) = &mut self.rt {
+            rt.all_away();
         }
     }
 

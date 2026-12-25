@@ -157,3 +157,94 @@ func init() {
 		},
 	})
 }
+
+// A shield in the other hand of a sneaking player who eats, draws a bow or throws something.
+func init() {
+	scenarios = append(scenarios, &Scenario{
+		Name: "othershield", What: "a player with a shield in the other hand eats, draws a bow, throws, lets go, and is struck a little later",
+		Measure: true,
+		Spot:    [2]int{2440, 300},
+		Run: func(e *Env) {
+			a := e.Join("Striker")
+			v := e.Join("Target")
+			e.Cmd("gamerule pvp true")
+			e.Cmd("gamerule naturalregeneration false")
+			e.Cmd("gamerule natural_health_regeneration false")
+			d := &duel{e: e, a: a, v: v, x: float64(e.Scn.Spot[0]) + 0.5, z: float64(e.Scn.Spot[1]) + 0.5}
+			d.reset(2)
+			a.Ticks(70) // join protection
+			other := func(c *Client) (id uint64) {
+				c.State(func() {
+					for i, en := range c.Ents {
+						if en.Type == "minecraft:player" {
+							id = i
+						}
+					}
+				})
+				return id
+			}
+			d.vid = other(a)
+			put := func(item string, count int) {
+				e.Cmd("clear Target")
+				v.Ticks(4)
+				if e.Srv.Kind == "flint" {
+					e.Console("item replace entity Target weapon.offhand with shield")
+				} else {
+					e.Console("replaceitem entity Target slot.weapon.offhand 0 shield")
+				}
+				if item != "bow" {
+					e.Cmd("give Target %s %d", item, count)
+				} else {
+					e.Cmd("give Target bow 1")
+					e.Cmd("give Target arrow 8")
+				}
+				v.WaitFor(40, func() bool { return v.has("minecraft:"+item) >= 0 })
+				slot := 0
+				v.State(func() { slot = max(v.has("minecraft:"+item), 0) })
+				v.selectSlot(slot)
+				v.Ticks(4)
+			}
+			d.arm("iron_sword")
+			for _, deed := range []struct {
+				name, item string
+				holds      int // ticks it is held in use
+				wait       int // ticks from its end to the blow (0: struck while it lasts)
+			}{
+				{"holding a bow", "bow", 0, 3},
+				{"drawing a bow for 3 ticks", "bow", 3, 0},
+				{"drawing a bow for 12 ticks", "bow", 12, 0},
+				{"a shot 3 ticks ago", "bow", 12, 3},
+				{"a shot 8 ticks ago", "bow", 12, 8},
+				{"a shot 13 ticks ago", "bow", 12, 13},
+				{"eating for 3 ticks", "golden_apple", 3, 0},
+				{"eating for 12 ticks", "golden_apple", 12, 0},
+				{"a bite given up 3 ticks ago", "golden_apple", 12, 3},
+				{"a bite given up 8 ticks ago", "golden_apple", 12, 8},
+				{"a snowball 3 ticks ago", "snowball", -1, 3},
+				{"a snowball 8 ticks ago", "snowball", -1, 8},
+			} {
+				put(deed.item, 4)
+				d.reset(2)
+				v.Look(180, -60) // (over the striker's head)
+				v.Hold(Controls{Sneak: true})
+				v.Ticks(15)
+				e.Phase(deed.name)
+				if deed.holds != 0 {
+					v.useHeld(deed.holds > 0)
+					v.Ticks(max(deed.holds, 0))
+				}
+				if deed.holds > 0 && deed.wait > 0 {
+					v.letGo()
+				}
+				v.Ticks(deed.wait)
+				h := d.hit(12)
+				d.note("the blow after "+deed.name, "%v", h)
+				if deed.holds > 0 && deed.wait == 0 {
+					v.letGo()
+				}
+				v.Hold(Controls{})
+				v.Ticks(8)
+			}
+		},
+	})
+}

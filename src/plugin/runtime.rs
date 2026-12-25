@@ -8,7 +8,7 @@ use super::powers::{self, Power, Powers, Rules};
 use super::times::{For, Load, Ticks, Times};
 use super::fill::Said;
 use super::deeds::Deed;
-use super::{fill, ground, java, *};
+use super::{fill, ground, java, memories, *};
 use crate::game::plugin_packs::PluginPack;
 use crate::plugin::older;
 use crate::world::worldgen::own::{self, Land, MakesLand, Trouble, Wanted};
@@ -361,6 +361,8 @@ struct Loaded {
     /// The owner switched it off.
     off: bool,
     store: Store<State>,
+    /// The memory that `store` has given it.
+    memories: memories::Memories,
     bindings: Bindings,
     /// Events this plugin handles (bits of `Ev`); cleared as it answers `unhandled`.
     wanted: u128,
@@ -597,6 +599,8 @@ pub struct Runtime {
     stopped: Vec<Stopped>,
     /// The ticks that the plugins' times are from.
     ticks: Ticks,
+    /// How many ticks it has been there for.
+    ticked: u64,
     /// The plugin that has just asked for what the others are being asked about: it is not
     /// asked itself.
     asking: Option<String>,
@@ -641,6 +645,7 @@ fn engine() -> wasmtime::Result<Engine> {
     cfg.epoch_interruption(true);
     // (What plugins in Java are made of.)
     cfg.wasm_function_references(true).wasm_gc(true).wasm_exceptions(true);
+    memories::from_here(&mut cfg);
     let engine = Engine::new(&cfg)?;
     // Moves the epoch on while the engine lives; a call past its deadline traps.
     let weak = engine.weak();
@@ -1004,7 +1009,7 @@ impl Runtime {
             p.store.data_mut().shelf = Arc::downgrade(&plugins);
         }
         let mut rt =
-            Runtime { pool, plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), ticks: Ticks::default(), asking: None, commands_dirty: true };
+            Runtime { pool, plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), ticks: Ticks::default(), ticked: 0, asking: None, commands_dirty: true };
         rt.tell_peers();
         rt
     }
@@ -1548,8 +1553,26 @@ impl Runtime {
         &self.stopped
     }
 
+    /// Some of what the plugins have in memory and hardly need goes to the disk.
+    pub fn put_away(&mut self) {
+        self.ticked = self.ticked.wrapping_add(1);
+        for mut p in self.plugins.iter_mut() {
+            // SAFETY: its `store` is here, so it does not run.
+            if unsafe { p.memories.tick(self.ticked) } {
+                break;
+            }
+        }
+    }
+
+    /// All of it, as the game stands still from now on.
+    pub fn all_away(&mut self) {
+        // SAFETY: as above.
+        self.plugins.iter_mut().for_each(|mut p| unsafe { p.memories.all_away() });
+    }
+
     /// A tick begins, for the clocks that say how much of it the plugins take.
     pub fn count_tick(&mut self) {
+        self.put_away();
         if !self.ticks.count() {
             return;
         }
@@ -3005,8 +3028,9 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
     state.net_policy = s.network.clone();
     let maker = Arc::new(maker);
     state.pool = Some((pool.clone(), maker.clone()));
-    let (store, bindings) = maker.make(state, deadline(s))?;
-    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, failure_told: false, land: None, times: Times::default(), start_took: None })
+    let (made, memories) = memories::of(|| maker.make(state, deadline(s)));
+    let (store, bindings) = made?;
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, memories, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, failure_told: false, land: None, times: Times::default(), start_took: None })
 }
 
 /// What a plugin prints by itself goes where the log goes, and like the log it waits for no
