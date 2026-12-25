@@ -9,6 +9,7 @@
 use super::*;
 use crate::bedrock::skin::SkinData;
 use crate::game::Resume;
+use crate::game::command_out::{CameraWord, ForBedrock};
 use crate::upgrade::relay::Mux;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
@@ -112,6 +113,7 @@ pub struct Record {
     held_still: bool,
     /// A plugin had the camera.
     in_scene: bool,
+    other_angle: bool,
     /// The client keeps land (`keep.rs`).
     keeps_land: bool,
     /// The jukeboxes that play for it: where, the song, the number of the sound.
@@ -471,6 +473,7 @@ impl Conn {
             pictures: if self.titles.on { pictures::pack().id.to_string() } else { String::new() },
             held_still: self.flight.still,
             in_scene: self.in_scene,
+            other_angle: self.other_angle,
         }
     }
 
@@ -543,8 +546,10 @@ impl Conn {
         self.game_mode_event(join.gamemode);
         self.in_scene = rec.in_scene;
         self.scene_over();
-        // (What a plugin brought nearer it would never see as ever again: the plugin has forgotten.)
-        self.own_command(&ForBedrock::Camera(CameraWord::Angle { degrees: None, seconds: 0.0, ease: 0 }));
+        if rec.other_angle {
+            // (The plugin that brought nearer what it sees has forgotten that.)
+            self.own_command(&ForBedrock::Camera(CameraWord::Angle { degrees: None, seconds: 0.0, ease: 0 }));
+        }
         if rec.held_still {
             // (The plugins start anew, and hold whom they want to hold.)
             self.flight.still = true;

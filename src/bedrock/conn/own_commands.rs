@@ -134,7 +134,14 @@ impl Conn {
                 b.u8(*turning as u8);
                 b.u8(*stop as u8);
             }),
-            ForBedrock::Camera(w) => self.send(CAMERA_INSTRUCTION, |b| camera(b, w)),
+            ForBedrock::Camera(w) => {
+                match w {
+                    CameraWord::Angle { degrees, .. } => self.other_angle = degrees.is_some(),
+                    CameraWord::Clear => self.other_angle = false,
+                    _ => {}
+                }
+                self.send(CAMERA_INSTRUCTION, |b| camera(b, w))
+            }
             ForBedrock::Fogs(list) => self.typed_fogs(list.clone()),
             ForBedrock::Hud { parts, shown } => {
                 for p in parts {
