@@ -4,6 +4,7 @@
 //! vanilla's `TicketStorage` in the dimension's folder, under
 //! `data/minecraft/chunk_tickets.dat`.
 
+use super::bedrock_land::{AREA, TickingArea};
 use super::*;
 use crate::nbt::{Compound, Tag};
 use crate::world::ChunkPos;
@@ -77,6 +78,9 @@ pub(in crate::game::sim) struct Forced {
     levels: BTreeMap<(i32, i32), i32>,
     /// Counts up whenever `levels` may have changed.
     pub version: u64,
+    /// `/tickingarea`'s areas on Bedrock. Their chunks are among those of `plugins`.
+    areas: Vec<TickingArea>,
+    areas_dirty: bool,
     /// Tickets of kinds Flint does not use read from the file, written back unchanged.
     other: Vec<Tag>,
     path: PathBuf,
@@ -148,6 +152,8 @@ impl Forced {
             chunks: BTreeSet::new(),
             timed: BTreeMap::new(),
             plugins: BTreeMap::new(),
+            areas: Vec::new(),
+            areas_dirty: false,
             levels: BTreeMap::new(),
             version: 0,
             players: None,
@@ -160,6 +166,7 @@ impl Forced {
             path: path.to_path_buf(),
             dirty: false,
         };
+        f.load_areas();
         let Ok(root) = crate::world::read_gzip_nbt(&f.path) else { return f };
         for t in root.compound("data").and_then(|d| d.list("tickets")).unwrap_or(&[]) {
             let Tag::Compound(c) = t else { continue };
@@ -287,8 +294,62 @@ impl Forced {
 
     /// No plugin keeps anything any more.
     pub fn let_go(&mut self) {
-        let chunks: Vec<(i32, i32)> = std::mem::take(&mut self.plugins).into_keys().collect();
+        let chunks: Vec<(i32, i32)> = self.plugins.keys().copied().collect();
+        self.plugins.retain(|_, by| {
+            by.retain(|p| p.starts_with(AREA));
+            !by.is_empty()
+        });
         self.refresh_all(&chunks);
+    }
+
+    pub fn areas(&self) -> &[TickingArea] {
+        &self.areas
+    }
+
+    pub fn add_area(&mut self, a: TickingArea) {
+        self.hold(&a.holder(), &a.chunks(), true);
+        self.areas.push(a);
+        self.areas_dirty = true;
+    }
+
+    pub fn remove_area(&mut self, name: &str) {
+        for a in self.areas.extract_if(.., |a| a.name == name).collect::<Vec<_>>() {
+            self.hold(&a.holder(), &a.chunks(), false);
+            self.areas_dirty = true;
+        }
+    }
+
+    pub fn preload_area(&mut self, name: &str, on: bool) {
+        for a in self.areas.iter_mut().filter(|a| a.name == name) {
+            a.preload = on;
+            self.areas_dirty = true;
+        }
+    }
+
+    /// Where the areas of `/tickingarea` are kept: `data/flint/ticking_areas.dat` of the dimension.
+    fn areas_path(&self) -> Option<PathBuf> {
+        self.path.ancestors().nth(2).filter(|p| !p.as_os_str().is_empty()).map(|p| p.join("flint/ticking_areas.dat"))
+    }
+
+    fn load_areas(&mut self) {
+        let Some(root) = self.areas_path().and_then(|p| crate::world::read_gzip_nbt(&p).ok()) else { return };
+        for a in root.list("areas").unwrap_or(&[]).iter().filter_map(Tag::as_compound).filter_map(TickingArea::read) {
+            self.add_area(a);
+        }
+        self.areas_dirty = false;
+    }
+
+    fn save_areas(&mut self) {
+        let Some(path) = self.areas_path().filter(|_| self.areas_dirty) else { return };
+        let mut root = Compound::new();
+        root.insert("areas", Tag::List(10, self.areas.iter().map(|a| Tag::Compound(a.write())).collect()));
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        match crate::world::write_gzip_nbt(&path, &root) {
+            Ok(()) => self.areas_dirty = false,
+            Err(e) => log::warn!("could not save {}: {e}", path.display()),
+        }
     }
 
     /// This one does not.
@@ -419,6 +480,7 @@ impl Forced {
     }
 
     pub fn save(&mut self) {
+        self.save_areas();
         if !self.dirty {
             return;
         }

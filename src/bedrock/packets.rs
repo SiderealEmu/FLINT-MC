@@ -81,6 +81,8 @@ pub const ANIMATE: u32 = 44;
 /// Plays an animation of the client's on an actor (`held`, armour stands' heads).
 pub const ANIMATE_ENTITY: u32 = 158;
 pub const EMOTE: u32 = 138;
+/// The emotes a player has at hand, by their UUIDs.
+pub const EMOTE_LIST: u32 = 152;
 /// `EMOTE`: the server says it, so others play it.
 pub const EMOTE_SERVER_SIDE: u8 = 1;
 /// `EMOTE`: no line in the chat about it.
@@ -101,6 +103,9 @@ pub const SET_PLAYER_GAME_TYPE: u32 = 62;
 pub const SET_DEFAULT_GAME_TYPE: u32 = 105;
 pub const SETTINGS_COMMAND: u32 = 140;
 pub const REQUEST_PERMISSIONS: u32 = 185;
+/// A client asks to use an ability; only flying is asked for.
+pub const REQUEST_ABILITY: u32 = 184;
+pub const ASKED_FLYING: i32 = 9;
 pub const PLAYER_LIST: u32 = 63;
 pub const PLAYER_SKIN: u32 = 93;
 pub const REQUEST_CHUNK_RADIUS: u32 = 69;
@@ -131,6 +136,7 @@ pub const TOAST_REQUEST: u32 = 186;
 pub const UPDATE_ABILITIES: u32 = 187;
 pub const UPDATE_ADVENTURE_SETTINGS: u32 = 188;
 /// The fogs in force, by name (an empty list: only the biome's own).
+pub const CAMERA_SHAKE: u32 = 159;
 pub const PLAYER_FOG: u32 = 160;
 pub const ITEM_REGISTRY: u32 = 162;
 /// AvailableActorIdentifiers: the entity types the client knows (sent only when plugin
@@ -152,7 +158,9 @@ pub const UPDATE_CLIENT_INPUT_LOCKS: u32 = 196;
 pub const CAMERA_INSTRUCTION: u32 = 300;
 pub const TRIM_DATA: u32 = 302;
 pub const SET_HUD: u32 = 308;
+pub const CAMERA_AIM_ASSIST: u32 = 316;
 pub const CAMERA_AIM_ASSIST_PRESETS: u32 = 320;
+pub const CONTROL_SCHEME_SET: u32 = 327;
 pub const CAMERA_SPLINE: u32 = 338;
 pub const PLAYER_LOCATION: u32 = 326;
 pub const LOCATOR_BAR: u32 = 341;
@@ -357,7 +365,7 @@ pub const ABILITY_SURVIVAL: u32 = 0x3f;
 const ABILITY_BUILD_MINE: u32 = 0x03;
 const ABILITY_INVULNERABLE: u32 = 1 << 8;
 const ABILITY_FLYING: u32 = 1 << 9;
-const ABILITY_MAY_FLY: u32 = 1 << 10;
+pub const ABILITY_MAY_FLY: u32 = 1 << 10;
 const ABILITY_INSTABUILD: u32 = 1 << 11;
 const ABILITY_NO_CLIP: u32 = 1 << 17;
 /// What an operator has on top: operator commands and teleporting.

@@ -505,8 +505,8 @@ impl Play {
                     None => b.u8(0),
                 }
             }),
-            // (Only Bedrock shows these: its settings screen and its list of players.)
-            CmdEvent::DefaultGameMode(_) | CmdEvent::Rank { .. } => {}
+            // (Only Bedrock shows these: its settings screen, its list of players, its own commands.)
+            CmdEvent::DefaultGameMode(_) | CmdEvent::Rank { .. } | CmdEvent::ForBedrock(_) => {}
             CmdEvent::NoRespawnBlock => self.c.send(cb::GAME_EVENT, |b| {
                 b.u8(0);
                 b.f32_be(0.0);

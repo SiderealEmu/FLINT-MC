@@ -236,7 +236,7 @@ impl Sim {
     }
 
     /// Evaluate an `if` condition: how many things matched (0 = false).
-    fn condition(&mut self, a: &Args, p: &[&str], src: &Source) -> CResult<i32> {
+    pub(super) fn condition(&mut self, a: &Args, p: &[&str], src: &Source) -> CResult<i32> {
         match p.first().copied().unwrap_or("") {
             "block" => {
                 let pos = self.arg_loaded_pos(a, "pos", src)?;

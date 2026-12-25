@@ -90,11 +90,14 @@ impl Conn {
         }
     }
 
+    /// (What `/hud` hid stays so after a scene.)
     fn hud(&mut self, shown: bool) {
+        let hidden = if shown { self.hidden_hud } else { 0 };
+        let parts = (0..HUD).filter(|e| hidden & (1 << e) == 0);
         self.send(SET_HUD, |b| {
-            b.uvar(HUD);
-            (0..HUD).for_each(|e| b.uvar(e));
-            b.uvar(shown as u32); // 0 hides, 1 puts it back
+            b.uvar(parts.clone().count() as u32);
+            parts.for_each(|e| b.zz32(e as i32));
+            b.zz32(shown as i32); // 0 hides, 1 puts it back
         });
     }
 
