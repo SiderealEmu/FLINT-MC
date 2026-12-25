@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 )
 
@@ -38,6 +39,7 @@ func init() {
 		// (Not all blocks: each server has its own Nether, where lava flows.)
 		Packets: []string{"LevelSoundEvent", "LevelEvent", "LevelEventGeneric", "PlaySound", "SpawnParticleEffect", "ActorEvent", "Text", "SetSpawnPosition", "BlockEvent", "Animate", "AddActor", "Respawn"},
 		Spot:    [2]int{3100, 900},
+		Near:    &mgl32.Vec3{3100.5, 100, 900.5},
 		Run: func(e *Env) {
 			o, c := e.Join("Onlooker"), e.Join("Diver")
 			x, z := e.Scn.Spot[0], e.Scn.Spot[1]
@@ -55,8 +57,9 @@ func init() {
 				e.in(1, "fill %d 100 %d %d 104 %d air", x-5, z-5, x+5, z+5)
 				e.in(1, "fill %d 99 %d %d 99 %d stone", x-5, z-5, x+5, z+5)
 				e.in(1, "setblock %d 104 %d glowstone", x, z)
-				e.in(1, "kill @e[type=item]")
+				// (The fish first: what it drops would end up in the diver's hand.)
 				e.in(1, "kill @e[type=cod]")
+				e.in(1, "kill @e[type=item]")
 			}
 			clean()
 			e.send(o, 1, sx+3, 100, sz)

@@ -388,7 +388,11 @@ impl Sim {
         }
         self.eng.rand_value = self.eng.rand_value.wrapping_mul(3).wrapping_add(1013904223);
         let v = self.eng.rand_value >> 2;
-        let pos = self.find_lightning_target([cp.x * 16 + (v & 15), 0, cp.z * 16 + (v >> 8 & 15)]);
+        let (x, z) = (cp.x * 16 + (v & 15), cp.z * 16 + (v >> 8 & 15));
+        if !self.thunders_over(x, z) {
+            return;
+        }
+        let pos = self.find_lightning_target([x, 0, z]);
         if !self.is_raining_at(pos) {
             return;
         }
@@ -504,7 +508,7 @@ impl Sim {
     /// while it thunders under open sky: a bolt on the victim, called by the trident's owner,
     /// and the trident's thunder.
     pub(super) fn channeling_attack(&mut self, trident: &crate::game::ItemStack, owner: Option<i32>, at: [f64; 3]) {
-        if trident.enchantment("channeling") == 0 || !self.is_thundering() {
+        if trident.enchantment("channeling") == 0 || !self.thunders_over(at[0].floor() as i32, at[2].floor() as i32) {
             return;
         }
         let bp = [at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32];
@@ -517,7 +521,7 @@ impl Sim {
     /// Channeling's `hit_block` effect: a trident hitting a lightning rod under open sky while
     /// it thunders calls a bolt down onto it.
     pub(super) fn channeling_hit_block(&mut self, trident: &crate::game::ItemStack, owner: Option<i32>, block: P, hit: [f64; 3]) {
-        if trident.enchantment("channeling") == 0 || !self.is_thundering() {
+        if trident.enchantment("channeling") == 0 || !self.thunders_over(block[0], block[2]) {
             return;
         }
         // `clampLocationWithin`: just inside the block that was hit.

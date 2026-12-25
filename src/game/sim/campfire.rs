@@ -40,9 +40,10 @@ impl Sim {
             return;
         }
         let lit = r.prop(state, "lit") == Some("true");
-        // As often as Mojang's Bedrock server (Java clients crackle by themselves).
+        // As often and as low as on Mojang's Bedrock server (Java clients crackle by themselves).
         if lit && fastrand::u8(..50) == 0 {
-            self.bedrock_sound(pos, "block.campfire.crackle");
+            let at = [x as f64 + 0.5, y as f64 + 0.2, z as f64 + 0.5];
+            self.broadcast_near(at, 16.0, Event::LevelSound { pos: at, name: "block.campfire.crackle", extra: -1, state: 0, entity: "" });
         }
         let mut says = self.campfire_says(pos, lit);
         let Some(c) = self.containers.get_mut(&pos) else { return };

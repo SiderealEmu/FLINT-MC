@@ -382,9 +382,15 @@ pub struct Player {
     pub mod_channels: Vec<String>,
     /// The time of day and the weather (rain, thunder) a plugin shows them.
     pub(in crate::game) own_time: Option<super::sim::OwnTime>,
+    /// Clocks that show them another time than the world's (`set-player-clock`).
+    pub(in crate::game) own_clocks: Vec<(usize, super::sim::OwnTime)>,
     pub own_weather: Option<(f32, f32)>,
+    /// The rain and thunder they are told of where it is not the same everywhere (`skies`).
+    pub sky: Option<(f32, f32)>,
     /// How many chunks far a plugin lets them see, instead of what the server says.
     pub own_view: Option<i32>,
+    /// How much nearer plugins bring what they see, and what of it their game knows.
+    pub zoom: super::zoom::Zoom,
     /// How a plugin has the name above their head look.
     pub name_tag: Option<crate::plugin::NameTag>,
     /// How long a message takes there and back, as last measured (milliseconds).
@@ -840,7 +846,10 @@ impl Player {
             mod_channels: Vec::new(),
             own_time: None,
             own_view: None,
+            own_clocks: Vec::new(),
+            zoom: Default::default(),
             own_weather: None,
+            sky: None,
             name_tag: None,
             ping: None,
             guard: Default::default(),
@@ -906,7 +915,7 @@ impl Player {
     }
 
     pub fn flight(&self) -> super::Flight {
-        super::Flight { allowed: self.fly_allowed, flying: self.flying, speed: self.fly_speed, walk: self.saved_speeds().1, still: self.held_still || self.in_scene }
+        super::Flight { allowed: self.fly_allowed, flying: self.flying, speed: self.fly_speed, walk: self.walk_for_view(), still: self.held_still || self.in_scene }
     }
 
     /// Their save's speeds in the air (times the usual one) and on foot, which other servers let
@@ -932,6 +941,15 @@ impl Player {
             t.take_shown(self.snap.id, self.snap.dim, &ev);
         }
         let _ = self.tx.send(ev);
+    }
+
+    /// Send a sound that no plugin is to have a say in (`Tx::sift`).
+    pub fn send_unshaped(&self, ev: super::Event) {
+        let ev = Arc::new(ev);
+        if let Some(t) = &self.tape {
+            t.take_shown(self.snap.id, self.snap.dim, &ev);
+        }
+        let _ = self.tx.send_through(ev);
     }
 
     /// Whether a position the client's connection took after `placed` teleports is from before

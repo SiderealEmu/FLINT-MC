@@ -1925,7 +1925,7 @@ impl World {
     /// The Java encoding of a chunk, if there is one of it as it is now.
     fn java_encoded(&self, live: &LiveChunk, pos: ChunkPos) -> Option<Arc<JavaChunk>> {
         self.light_up_around(pos);
-        if live.generated.load(Ordering::Acquire) {
+        if live.generated.load(Ordering::Acquire) && crate::data::biome_looks::changes() == 0 {
             return Some(self.template_java.get_or_init(|| Arc::new(JavaChunk::build(&self.template, self.compression_level, true, self.java_raw_below))).clone());
         }
         live.sent.store(self.look_at_clock(), Ordering::Relaxed);
@@ -1959,7 +1959,7 @@ impl World {
 
     /// The Bedrock encoding of a chunk, if there is one of it as it is now.
     fn bedrock_encoded(&self, live: &LiveChunk, pos: ChunkPos) -> Option<Arc<BedrockChunk>> {
-        if live.generated.load(Ordering::Acquire) {
+        if live.generated.load(Ordering::Acquire) && crate::data::biome_looks::changes() == 0 {
             return Some(self.template_bedrock.get_or_init(|| Arc::new(BedrockChunk::build(&self.template, self.compression_level, true, pos))).clone());
         }
         live.sent.store(self.look_at_clock(), Ordering::Relaxed);
@@ -2063,6 +2063,34 @@ impl World {
         let l = self.loaded(pos)?;
         let c = l.chunk.read();
         Some(encode::java_biomes(&c))
+    }
+
+    /// Biomes look different from now on: no chunk is sent any more as it was put down for the
+    /// network. Gives all there are.
+    pub fn looks_changed(&self) -> Vec<ChunkPos> {
+        let mut out = self.far.as_ref().map_or(Vec::new(), |f| f.looks_changed());
+        for shard in &self.shards {
+            for (p, l) in shard.read().iter() {
+                l.edits.fetch_add(1, Ordering::AcqRel);
+                (*l.java.write(), *l.bedrock.write()) = (None, None);
+                out.push(*p);
+            }
+        }
+        out
+    }
+
+    /// A chunk's biomes as Java's chunks_biomes packet carries them, if one of these is among
+    /// them: of the real chunk, or of what it looks like from afar.
+    pub fn biomes_with(&self, pos: ChunkPos, some: impl Fn(u8) -> bool) -> Option<Vec<u8>> {
+        let c = match self.loaded(pos) {
+            Some(l) => l.chunk.glance(),
+            None => self.far.as_ref()?.glance(pos)?,
+        };
+        let has = |s: &chunk::Section| match s.biomes.look() {
+            chunk::Inside::One(b) => some(b as u8),
+            chunk::Inside::Many(all, _) => all.iter().any(|&b| some(b as u8)),
+        };
+        c.sections.iter().any(has).then(|| encode::java_biomes(&c))
     }
 
     /// The terrain generator (None in superflat worlds).

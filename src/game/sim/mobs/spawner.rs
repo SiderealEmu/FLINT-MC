@@ -354,7 +354,7 @@ impl Sim {
         if !st.potential_ok(cost, p) {
             return Then::Not;
         }
-        let mut cx = places.env.cx(region, places.scene, out);
+        let mut cx = places.env.cx_at(region, places.scene, out, [p[0] as f64, p[2] as f64]);
         if !can_create(t, &cx) {
             return Then::Stop;
         }
@@ -523,7 +523,7 @@ impl Places<'_> {
         let seek = Seek { world: self.world, view: region, players: self.players, open: &open, biomes: self.biomes, spawn_point: self.spawn_point, dice: self.dice, steps: 0.0 };
         seek.search(cat, chunk, |place, rng, group| {
             let (t, p, spot) = (types::get(place.entry.ty), place.at, place.spot);
-            if !spawn::check_rules(t, &self.env.cx(region, self.scene, out), &self.lv, SpawnReason::Natural, p, rng) || view::has_collision(region, &spawn_box(t, spot[0], p[1] as f64, spot[2])) {
+            if !spawn::check_rules(t, &self.env.cx_at(region, self.scene, out, [p[0] as f64, p[2] as f64]), &self.lv, SpawnReason::Natural, p, rng) || view::has_collision(region, &spawn_box(t, spot[0], p[1] as f64, spot[2])) {
                 return Then::Not;
             }
             fill(place, rng, group, out)

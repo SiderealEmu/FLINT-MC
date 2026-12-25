@@ -64,10 +64,11 @@ pub use bindings::flint::plugin::types::{
     OreSpread, OreTarget, Outcome, PermissionSpec, Picked, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginEnd, PluginInfo,
     PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
     ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
-    ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WeatherArea, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
+pub use bindings::flint::plugin::types::{HeardAs, HeardSound, Hearer, PlayedSound, SoundsOutcome};
 pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, Grant, GroupMember, PlayerGroup, WordSpec};
 pub use bindings::flint::plugin::types::{ChoiceSetting, NumberSetting, Setting, SettingTakes, SettingValue, WholeSetting};
 
@@ -80,7 +81,7 @@ pub use bindings::flint::plugin::types::{
     LanguageTexts, LayeredOre, LeadEnd, Leftover, LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark,
     MarkPlace, MenuKeeping, MessagePart, MobState, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed,
     Origin, OwnLand, PackEdition, PackFile, PatrolTask, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay, Product, Raid,
-    RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, ShownLight, ShownSea, SkinParts, SlotChange,
+    RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, ShownLight, ShownSea, SkinParts, SkyStrength, SlotChange,
     SlotUse, SocketEnd, SocketEvent, SocketMessage, StayTask, StructureClick, StructureClicks, StructureHit, StructurePos, Suspicion, SuspicionOutcome, TagKind, TcpCaller, TcpEvent, Team,
     TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
@@ -320,10 +321,11 @@ pub mod prelude {
         MobShape, MobState, ModelAxis, ModelPose, Operator, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginEnd, PluginInfo, PluginStanding,
         PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, ShownLight, ShownSea, SignOutcome, SocketEnd, SocketEvent,
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
-        Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
+        Turn, Vec3, Weather, WeatherArea, WebSocket, Workstation, WornLook,
     };
     pub use crate::{BlockEffect, BlockNews, Controls, Dice, Drawing, DrawingShape, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PlayerGroup, ScreenEffect, Setting, SettingValue, StructureHere};
     pub use crate::{ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
+    pub use crate::{HeardAs, HeardSound, Hearer, PlayedSound, SoundsOutcome};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
 }
 
@@ -650,6 +652,12 @@ pub trait Plugin: 'static {
     /// the tick, for all of the tick.
     fn on_inventory_change(&mut self, player: Player, changes: Vec<InventoryChange>) -> Outcome {
         Outcome::Unhandled
+    }
+    /// What the players named with [`Player::shape_sounds`] are about to hear of this tick: once a tick,
+    /// for all of them. Answer [`SoundsOutcome::Change`] with what somebody hears in place of a sound
+    /// (`sound` is its place in `sounds`); all others are heard as they are.
+    fn on_sounds(&mut self, sounds: Vec<HeardSound>, hearers: Vec<Hearer>) -> SoundsOutcome {
+        SoundsOutcome::Unhandled
     }
     /// A chest, a barrel, a cart or another container that came with a loot table is looked into for the
     /// first time, or broken, or reached into by a hopper: `items` are what the table gives this time,
@@ -1929,6 +1937,16 @@ impl Player {
     pub fn shake_camera(&self, strength: f32, ticks: u32) {
         server::shake_camera(self.id, strength, ticks)
     }
+    /// Bring what they see nearer: 2.0 twice as near, up to 10.0 (on Bedrock about 2.0 is the most);
+    /// 1.0 as ever. `ticks`: how long the view takes to get there on Bedrock.
+    pub fn set_zoom(&self, times: f32, ticks: u32) {
+        server::set_zoom(self.id, times, ticks)
+    }
+    /// How much nearer a spyglass brings things for them, 1.0 to 10.0; none: as the game has it (10.0).
+    /// Java only.
+    pub fn set_spyglass(&self, times: Option<f32>) {
+        server::set_spyglass(self.id, times)
+    }
     /// Show them something of the game's own over everything else, for a moment: the ghost of an
     /// elder guardian, a totem of undying. It does nothing to them.
     pub fn show_screen_effect(&self, what: ScreenEffect) {
@@ -2020,8 +2038,8 @@ impl Player {
     }
     /// Lay fogs over those of the biome, for a Bedrock player: each by the identifier in its file
     /// ([`Content::bedrock_file`]), the later ones on top; none: the biome's again. It takes the
-    /// place of what was laid before, and lasts until they leave or the plugin stops. Java players
-    /// notice nothing.
+    /// place of what this plugin laid before, and lasts until they leave or the plugin stops. What
+    /// other plugins laid stays. Java players notice nothing.
     pub fn set_fogs(&self, fogs: &[&str]) -> Result<(), String> {
         server::set_fogs(self.id, &fogs.iter().map(|f| f.to_string()).collect::<Vec<_>>())
     }
@@ -2122,6 +2140,12 @@ impl Player {
     pub fn show_lights(&self, lights: impl IntoIterator<Item = (BlockPos, u8)>) -> Result<(), String> {
         let list: Vec<ShownLight> = lights.into_iter().map(|(pos, level)| ShownLight { pos, level }).collect();
         server::show_lights(self.id, &list)
+    }
+    /// Another time on one of the world's clocks than there is, for them alone (none: the world's
+    /// again), to fade in whatever a timeline ties to it: fog, the colours of the sky. For Java
+    /// players from 26.1 on.
+    pub fn set_clock(&self, clock: &str, time: Option<PlayerTime>) -> Result<(), String> {
+        server::set_player_clock(self.id, clock, time)
     }
     /// Draw into the world for them alone: lines, arrows, the edges of boxes, circles, words. A drawing
     /// takes the place of the one of the same name; the others stay until they are erased, their time
@@ -2266,6 +2290,11 @@ impl Player {
     /// Play a sound only this player hears, where they stand.
     pub fn play_sound(&self, sound: &str) {
         server::play_sound(sound, self.location, 1.0, 1.0, Some(self.id))
+    }
+    /// Have a say in what they hear from now on, or no more: [`Plugin::on_sounds`](crate::Plugin::on_sounds)
+    /// comes for it. Call it when they join; it ends when they leave.
+    pub fn shape_sounds(&self, on: bool) -> Result<(), String> {
+        server::shape_sounds(self.id, on)
     }
     /// Stop a sound for this player, wherever it came from.
     pub fn stop_sound(&self, sound: &str) {
@@ -2908,6 +2937,13 @@ impl Content {
     pub fn merge_world_file(mut self, path: &str, json: impl Into<Vec<u8>>) -> Content {
         self.world_files.push(WorldFile { path: path.into(), contents: json.into(), mode: WorldFileMode::Merge });
         self
+    }
+    /// A look that a biome can take on for a time ([`server::set_biome_looks`]), as the file
+    /// `<plugin>/worldgen/biome_look/<name>.json`: `changes` is a JSON merge patch for the biome's
+    /// own file, such as `{"temperature": 0.0, "effects": {"grass_color": "#90814d"}}`. Its whole
+    /// name is `<plugin>:<name>`.
+    pub fn biome_look(self, plugin: &str, name: &str, biome: &str, changes: &str) -> Content {
+        self.world_file(&format!("{plugin}/worldgen/biome_look/{name}.json"), format!("{{\"of\":\"{biome}\",\"changes\":{changes}}}"))
     }
     /// Put things into a tag, the game's (`minecraft:logs`) or one of your own: blocks, items,
     /// kinds of entities and so on, vanilla's, yours and whole tags (`#minecraft:planks`). What
@@ -4963,7 +4999,7 @@ impl ArmourSpec {
     /// An armour piece worn where `piece` says, with the look and numbers of vanilla's
     /// piece of that `look`.
     pub fn new(piece: ArmourPiece, look: ArmourLook) -> ArmourSpec {
-        ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None, worn: None, shades: true }
+        ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None, worn: None, view: None, shades: true }
     }
     /// Armour points (0 to 30).
     pub fn protection(mut self, points: u8) -> ArmourSpec {
@@ -4999,6 +5035,12 @@ impl ArmourSpec {
             Some(w) => w.baby = Some(texture.to_vec()),
             None => self.worn = Some(WornLook { texture: Vec::new(), baby: Some(texture.to_vec()) }),
         }
+        self
+    }
+    /// What the wearer of this helmet sees round them, as with a carved pumpkin on the head: a
+    /// PNG over the whole screen with a see-through hole, 16 wide for 9 tall (640x360).
+    pub fn view(mut self, picture: &[u8]) -> ArmourSpec {
+        self.view = Some(picture.to_vec());
         self
     }
     /// A mask or a hairstyle rather than a helmet: an undead mob that wears it on its head
@@ -5783,6 +5825,17 @@ impl CommandSender {
     /// The console may do anything; a player needs this operator level.
     pub fn is_op(&self, level: u8) -> bool {
         self.player().is_none_or(|p| p.op_level >= level)
+    }
+}
+
+impl WeatherArea {
+    /// Rain `radius` blocks round a place, at its full strength in the inner half.
+    pub fn rain(x: f64, z: f64, radius: f64) -> WeatherArea {
+        WeatherArea { x, z, radius, edge: radius / 2.0, rain: 1.0, thunder: 0.0 }
+    }
+    /// A thunderstorm.
+    pub fn storm(x: f64, z: f64, radius: f64) -> WeatherArea {
+        WeatherArea { thunder: 1.0, ..WeatherArea::rain(x, z, radius) }
     }
 }
 
@@ -6868,6 +6921,9 @@ pub mod rt {
         }
         fn on_inventory_change(player: Player, changes: Vec<InventoryChange>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_inventory_change(player, changes))
+        }
+        fn on_sounds(sounds: Vec<HeardSound>, hearers: Vec<Hearer>) -> SoundsOutcome {
+            with(SoundsOutcome::Unhandled, |p| p.on_sounds(sounds, hearers))
         }
         fn on_loot(table: String, at: Location, player: Option<Player>, items: Vec<ItemStack>) -> LootOutcome {
             with(LootOutcome::Unhandled, |p| p.on_loot(table, at, player, items))

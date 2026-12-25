@@ -22,6 +22,8 @@ uniform float darknessFactor;
 uniform int isEyeInWater;
 uniform float frameTimeCounter;
 uniform float nightVision;
+uniform vec3 fogColor;
+uniform float fogStart;
 in vec2 uv;
 /* RENDERTARGETS: 0 */
 layout(location = 0) out vec4 color;
@@ -32,17 +34,22 @@ vec3 screenOf(vec3 view) {
 }
 
 // The light that is left after some blocks of water.
-vec3 throughWater(float blocks) { return exp(-LOOK_WATER_TAKES * max(blocks, 0.0)); }
+vec3 throughWater(vec3 biome, float blocks) { return exp(-waterTakes(biome) * max(blocks, 0.0)); }
 
 // How murky the water is around the eyes: more with the depth, as on Bedrock (Daybreak's pack), and
 // less for who sees in the dark. (Iris counts a conduit's power as that, which diving gear gives.)
+// How far one sees there is the biome's: 96 blocks, unless it says otherwise. Its fog begins a twelfth of
+// that behind the eyes, as the game's own does (its end the game moves, for eyes new to the water).
+float biomeMurk() { return fogStart < -0.5 ? clamp(-8.0 / fogStart, 0.6, 8.0) : 1.0; }
 float murk() {
     #ifdef HAS_SUN
     float deep = clamp((55.0 - cameraPosition.y) / 55.0, 0.0, 1.0);
     #else
     float deep = 0.0;
     #endif
-    return (1.0 + 1.5 * LOOK_WATER_DEEP * deep) * mix(1.0, 0.3, clamp(nightVision, 0.0, 1.0));
+    float gear = clamp(nightVision, 0.0, 1.0);
+    float biome = biomeMurk();
+    return mix(biome, min(biome, 1.6), gear) * (1.0 + 1.5 * LOOK_WATER_DEEP * deep) * mix(1.0, 0.3, gear);
 }
 
 // Mist lies in low places and gathers far away.
@@ -96,6 +103,9 @@ void main() {
     vec4 facing = texture(colortex1, uv), material = texture(colortex2, uv);
     int kind = int(material.a * 16.0);
     bool water = kind == KIND_WATER && there;
+    vec3 biome = toLinear(material.rgb);
+    // (Water is as smooth as can be, and mirrors little of what is straight ahead.)
+    if (kind == KIND_WATER) material.rgb = vec3(1.0, 0.02, 0.0);
     vec3 view = front.xyz;
     vec3 dir = mat3(gbufferModelViewInverse) * normalize(view);
     vec3 player = (gbufferModelViewInverse * vec4(view, 1.0)).xyz;
@@ -121,8 +131,8 @@ void main() {
             #else
             vec3 lit = AIR_COLOR;
             #endif
-            vec3 left = throughWater(blocks);
-            c = c * left + LOOK_WATER_COLOR * lit * skyLight(max(facing.z, 0.05)) * (1.0 - left);
+            vec3 left = throughWater(biome, blocks * waterMurk(biome));
+            c = c * left + waterColor(biome) * waterLight(lit) * 3.0 * skyLight(max(facing.z, 0.05)) * (1.0 - left);
         }
     }
     if (there && kind != KIND_HAND) {
@@ -162,13 +172,15 @@ void main() {
 
     float away = length(view);
     if (isEyeInWater == 1) {
-        vec3 left = throughWater(min(away, 96.0) * murk());
+        vec3 around = waterAround(fogColor);
+        // (At the end of what is loaded, or where there is nothing, there is only water: no sky shines in.)
+        vec3 left = there ? throughWater(around, min(away, 96.0) * murk()) * (1.0 - smoothstep(0.6, 1.0, length(player.xz) / far)) : vec3(0.0);
         #ifdef HAS_SUN
         vec3 lit = (skyColor(vec3(0, 1, 0)) * 0.5 + sunColor() * 0.10) * max(lookInside, 0.05);
         #else
         vec3 lit = AIR_COLOR;
         #endif
-        c = c * left + LOOK_WATER_COLOR * lit * (1.0 - left);
+        c = c * left + waterColor(around) * waterLight(lit) * 4.5 / sqrt(max(biomeMurk(), 1.0)) * (1.0 - left);
     } else if (isEyeInWater == 2) {
         c = mix(c, vec3(1.6, 0.35, 0.04), 1.0 - exp(-away * 1.6));
     } else if (isEyeInWater == 3) {

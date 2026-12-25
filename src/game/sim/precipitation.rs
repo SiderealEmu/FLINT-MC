@@ -48,7 +48,7 @@ impl Sim {
         if self.should_freeze(b, below) {
             self.set_and_update(below, def("ice"));
         }
-        if !self.is_raining() {
+        if !self.rains_over(x, z) {
             return;
         }
         let max = self.rules.int("max_snow_accumulation_height");
@@ -73,7 +73,7 @@ impl Sim {
     /// `Biome.shouldFreeze` (checking neighbours): still water under the open cold sky, not
     /// surrounded by water on all four sides, freezes.
     fn should_freeze(&self, b: biome::BiomeId, p: P) -> bool {
-        if !biome::cold_enough_to_snow(b, p[0], p[1], p[2], self.world.sea_level()) {
+        if !biome::cold_enough_now(b, p[0], p[1], p[2], self.world.sea_level()) {
             return false;
         }
         if !self.in_height(p[1]) || self.world.block_light(p[0], p[1], p[2]) >= 10 {
@@ -144,9 +144,9 @@ impl Sim {
 
 /// `Biome.getPrecipitationAt`.
 fn precipitation_at(b: biome::BiomeId, p: P, sea_level: i32) -> Precip {
-    if !biome::data().get(b as usize).is_some_and(|d| d.precipitation) {
+    if !biome::climate_now(b).precipitation {
         Precip::None
-    } else if biome::cold_enough_to_snow(b, p[0], p[1], p[2], sea_level) {
+    } else if biome::cold_enough_now(b, p[0], p[1], p[2], sea_level) {
         Precip::Snow
     } else {
         Precip::Rain

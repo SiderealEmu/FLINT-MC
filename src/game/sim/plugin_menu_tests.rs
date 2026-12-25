@@ -94,24 +94,25 @@ fn plugins_are_looked_after_with_buttons() {
     assert!(told(&mut rx).last().unwrap().starts_with("/plugins menu "));
 
     s.player_command(id, "plugins menu");
-    let tools = ["Look for newer versions", "Get all newer versions", "Load what has changed", "Restart them all", "What they take"];
+    let tools = ["Look for newer versions", "Get all newer versions", "Load what has changed", "Restart them all", "What they stopped and add"];
     let (title, body, buttons) = seen(&s, id);
     assert_eq!((&*title, &*body), ("Plugins (3)", ""));
     assert_eq!(buttons, [&["bakery 0.1.0", "bank 0.1.0", "showcase 0.1.0"], &tools[..]].concat());
     let (title, body, buttons) = press(&mut s, id, "bakery 0.1.0");
     assert_eq!(title, "bakery");
     assert!(body.contains("\nIt runs\nNeeds: economy (bank 0.1.0 is here)\n"), "{body}");
-    assert_eq!(buttons, ["What it takes", "Restart it", "Switch it off", "Back"], "it can do nothing beyond the game, and has no settings");
+    assert_eq!(buttons, ["Restart it", "Switch it off", "Back"], "it can do nothing beyond the game, and has no settings");
     press(&mut s, id, "Back");
 
-    let (title, body, _) = press(&mut s, id, "What they take");
-    assert!(title == "What plugins take" && body.contains("No plugin has kept anything from happening"), "{body}");
+    let (title, body, _) = press(&mut s, id, "What they stopped and add");
+    // (What they cost is told on the console alone.)
+    assert!(!body.contains(" ms") && title == "What plugins stopped and add" && body.contains("No plugin has kept anything from happening"), "{body}");
     press(&mut s, id, "Back");
 
     // Another one needs it: they are asked first.
     let (title, body, buttons) = press(&mut s, id, "bank 0.1.0");
     assert!(title == "bank" && !body.contains("/plugins"), "{body}");
-    assert_eq!(buttons, ["Settings", "What it may do", "What it takes", "Restart it", "Switch it off", "Back"]);
+    assert_eq!(buttons, ["Settings", "What it may do", "Restart it", "Switch it off", "Back"]);
     let asked = press(&mut s, id, "Switch it off");
     assert_eq!(asked, ("Switch bank off?".into(), "bakery needs bank: it stops too.".into(), vec!["Switch it off".into(), "Leave it on".into()]));
     assert_eq!(press(&mut s, id, "Leave it on").0, "bank");
@@ -219,6 +220,6 @@ fn newer_versions_from_the_menu() {
     assert!(seen(&s, id).1.starts_with("bakery 0.1.0 is installed anew\nRestarted bakery. 1 other went on"), "{:?}", seen(&s, id));
     s.plugin_settings.downloads = pl::Downloads::Nobody;
     s.player_command(id, "plugins menu");
-    assert_eq!(seen(&s, id).2, ["bakery 0.1.0", "bank 0.1.0", "Load what has changed", "Restart them all", "What they take"]);
+    assert_eq!(seen(&s, id).2, ["bakery 0.1.0", "bank 0.1.0", "Load what has changed", "Restart them all", "What they stopped and add"]);
     done(s, settings);
 }

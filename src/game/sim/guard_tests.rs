@@ -78,6 +78,13 @@ impl Client {
                 Event::Velocity(v) => self.vel = *v,
                 Event::Impulse(v) => self.vel = [0, 1, 2].map(|a| self.vel[a] + v[a]),
                 Event::Fence(n) => self.t.handle(ToGame::Fenced { id: self.p, stamp: *n }),
+                Event::Together(all) => {
+                    for e in all.iter() {
+                        if let Event::Stamp(n) = e {
+                            self.t.handle(ToGame::Stamp { id: self.p, stamp: *n });
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -752,4 +759,59 @@ fn a_floor_that_only_one_sees_carries_them() {
     };
     assert_eq!(put_back("guard-mirage", true), 0);
     assert!(put_back("guard-no-mirage", false) > 0);
+}
+
+/// The floor of a moving structure ends a fall like any other. The air beside it does not.
+#[test]
+fn a_fall_ends_on_a_moving_structure() {
+    use super::structure_solid_tests::raft;
+    use crate::plugin::{Host, StructureMotion, Vec3};
+    // `above`: how far above the floor it says that it stands.
+    // `lies`: it says so in every other tick on the way down, too.
+    let falls = |name: &str, x: f64, up: f64, above: f64, lies: bool| {
+        let mut c = client(name);
+        let (me, start) = (c.p, -50.5 - up * 20.0);
+        let raft = raft(&mut c.t, [0.5, start, 0.5], 3);
+        let still = Vec3 { x: 0.0, y: 0.0, z: 0.0 };
+        c.t.drive_structure(raft, StructureMotion { velocity: Vec3 { y: up, ..still }, axis: Vec3 { y: 1.0, ..still }, degrees: 0.0 }).unwrap();
+        c.t.teleport_ent(me, [x, -40.0, 0.5], None);
+        c.hear();
+        c.back = 0;
+        let mut landed = 0;
+        for n in 0..60 {
+            // (It has heard of the last tick.)
+            let floor = c.t.mobs.list[&raft].pos[1] + 0.5;
+            c.t.structures_tick();
+            c.t.track_mobs();
+            c.vel[1] = (c.vel[1] - 0.08) * 0.98;
+            let down = c.at[1] + c.vel[1];
+            let stands = down <= floor;
+            let says = down <= floor + above || lies && n % 2 == 1;
+            if stands {
+                (c.vel[1], landed) = (0.0, landed + 1);
+            }
+            let to = [c.at[0], if stands { floor } else { down }, c.at[2]];
+            c.at = to;
+            c.says(to, says);
+            if landed == 10 {
+                break;
+            }
+        }
+        (c.back, c.wrong(Wrong::Landing), c.me().health)
+    };
+    let lands = |name: &str, x: f64, up: f64, above: f64| falls(name, x, up, above, false);
+    let (back, wrong, health) = lands("guard-raft", 1.5, 0.0, 0.0);
+    assert_eq!((back, wrong), (0, 0));
+    assert!((12.0..=14.0).contains(&health), "ten blocks hurt as on land: {health}");
+    for up in [0.2, -0.2] {
+        // (These legs know nothing of being lifted, so they are helped onto the floor.)
+        let (_, wrong, health) = lands(if up > 0.0 { "guard-raft-up" } else { "guard-raft-down" }, 1.5, up, 0.0);
+        assert_eq!(wrong, 0, "{up}");
+        assert!(health < 20.0, "{health}");
+    }
+    assert!(lands("guard-raft-beside", 6.5, 0.0, 0.0).1 > 0);
+    assert!(lands("guard-raft-over", 1.5, 0.0, 4.0).1 > 0);
+    let (_, wrong, health) = falls("guard-raft-lies", 1.5, 0.0, 0.0, true);
+    // (Right after a teleport it is believed for a few ticks.)
+    assert!(wrong > 2 && health < 18.0, "{wrong} {health}");
 }

@@ -147,7 +147,7 @@ fn states(t: &'static Tables) -> Kind {
 }
 
 fn biome_kind(t: &'static Tables) -> Kind {
-    let now = crate::data::blocks::registry().biomes.len();
+    let now = crate::data::biome_looks::java_count();
     let count = t.numbers("worldgen/biome").map_or(now, |n| n.back.len());
     let there = t.protocol >= V26_4;
     Kind {

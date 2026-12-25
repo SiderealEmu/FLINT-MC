@@ -333,7 +333,13 @@ fn owners_commands_are_completed_too() {
     let (guest, mut g) = join(&mut s, [2.5, -60.0, 0.5]);
     let me = s.players[&id].snap.name.to_string();
     let plugins = completed(&mut s, id, "plugins ");
-    assert!(["get", "warps", "hello", "times"].iter().all(|w| plugins.contains(&w.to_string())), "{plugins:?}");
+    assert!(["get", "warps", "hello", "room"].iter().all(|w| plugins.contains(&w.to_string())), "{plugins:?}");
+    // Figures of what plugins cost are for the server's console.
+    assert!(!plugins.contains(&"times".to_string()));
+    for line in ["plugins times", "plugins times warps", "plugins times warps 5", "execute run plugins times"] {
+        assert_eq!(typed(&mut s, id, &mut rx, line).trim(), "What plugins take is told on the server's console: plugins times", "{line}");
+    }
+    assert!(s.console_command("plugins times", false)[0].contains(" ms"));
     assert_eq!(completed(&mut s, id, "execute as @a run plugins off w"), ["warps"]);
     assert_eq!(completed(&mut s, id, "perm player nobody group add "), ["default"]);
     assert_eq!(completed(&mut s, id, "perm group default add warps."), ["warps.edit", "warps.send"]);
@@ -343,7 +349,7 @@ fn owners_commands_are_completed_too() {
     assert!(completed(&mut s, guest, "perm ").is_empty());
 
     // Each way they are written is read, behind /execute as well.
-    for line in ["plugins", "plugins list", "plugins stopped", "plugins room", "plugins times warps", "plugins warps"] {
+    for line in ["plugins", "plugins list", "plugins stopped", "plugins room", "plugins warps"] {
         let said = typed(&mut s, id, &mut rx, &format!("execute run {line}"));
         assert!(!said.is_empty() && !said.contains("Unknown") && !said.contains("Usage"), "{line}: {said}");
     }

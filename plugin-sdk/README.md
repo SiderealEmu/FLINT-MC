@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.126.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.132.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -39,8 +39,8 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands, [what it may do](#what-a-plugin-may-do) |
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
-| `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them, what for, and how long it took to start |
-| `/plugins times <plugin> 10` | look at a plugin closely for 10 seconds (60 at most): which calls to the server and which of its own functions take the time |
+| `plugins times`, `plugins times <plugin>` | only on the server's console: how much of each tick the plugins took in the last minute, or one of them, what for, and how long it took to start |
+| `plugins times <plugin> 10` | only there too: look at a plugin closely for 10 seconds (60 at most), and see which calls to the server and which of its own functions take the time |
 | `/plugins settings`, `/plugins settings <plugin>` | what you can [set about the plugins](#settings), in forms; also `/plugins settings <plugin> <setting> <value>`, on the console too |
 | `/plugins room` | how many blocks, items and pictures the plugins add, and [how many more there can be](#room-for-more-blocks) |
 | `/plugins updates` | asks which plugins there is a newer version of |
@@ -61,9 +61,8 @@ update to it.
 
 `/plugins menu` puts the plugins before you as buttons, those that need a look first, with what is wrong
 above them. Behind each plugin is what `/plugins <plugin>` says, and buttons to change its settings, choose
-what it may do, see how much it takes of each tick, get its newest version, put the version from before
-back, restart it, or switch it off or on. When others need a plugin that you switch off, you are told which and asked
-first. What takes a moment, such as getting a newer version, says there how it went. Close the form instead
+what it may do, get its newest version, put the version from before back, restart it, or switch it off or
+on. When others need a plugin that you switch off, you are told which and asked first. What takes a moment, such as getting a newer version, says there how it went. Close the form instead
 of waiting, and the chat tells you.
 
 It is made for phones and controllers, where typing is slow, and is the same on Java. It does nothing that
@@ -175,7 +174,7 @@ plugins allow helper commands
 
 ### When the game stutters
 
-`/plugins times` says whether a plugin is behind it:
+`plugins times`, typed on the server's console, says whether a plugin is behind it:
 
 ```
 In the last minute the plugins took 6.41 ms of each tick, 12.8% of what it has
@@ -186,12 +185,12 @@ Besides the game, on other cores: guards 12 jobs in 3204 ms
 ```
 
 The game has 20 ticks a second, so 50 ms for each. The time of a plugin is that of its own code
-and of what it has the server do. `/plugins times guards` has a line for each kind of call, and
+and of what it has the server do. `plugins times guards` has a line for each kind of call, and
 says how long the plugin took to start. The log tells you without being asked when a plugin takes
 15 ms of every tick, or keeps the game waiting for 150 ms at once.
 
 To see what in a plugin is slow, look at it closely for some seconds while the game is busy:
-`/plugins times guards 10`.
+`plugins times guards 10`, on the console again.
 
 ```
 guards took 5.87 ms of each tick: on_move 91%, on_timer 9%
@@ -202,10 +201,12 @@ guards took 5.87 ms of each tick: on_move 91%, on_timer 9%
 With all that they call:
   88% guards::path::Finder::find
   9% guards::Guards::look_around
+The longest call took 21.4 ms, for on_move: entities_near 12%, its own code 88%, guards::path::Finder::step 71%
 ```
 
 Flint looks a thousand times a second at what the plugin is in the middle of, so the numbers are close
-but not exact, and what takes less than 2% is left out. The names are those in the plugin's file:
+but not exact, and what takes less than 2% is left out. The longest call has a line when it kept the
+game waiting for 5 ms or more. The names are those in the plugin's file:
 `strip = true` in a `Cargo.toml` takes them out, `strip = "debuginfo"` leaves them in, for a
 file that is a little larger. The calls to the server have their names in any case. Work on other
 cores (`run_job`, making land) is not looked at.
@@ -593,15 +594,15 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 | --- | --- |
 | [Hear of things and act](guide/events.md) | [Events](guide/events.md#events), [Only the changes you need](guide/events.md#only-the-changes-you-need), [Calls](guide/events.md#calls), [Times of the day](guide/events.md#times-of-the-day), [Many blocks at once](guide/events.md#many-blocks-at-once), [Whole chunks](guide/events.md#whole-chunks), [Breaking blocks for a player](guide/events.md#breaking-blocks-for-a-player), [Work on other cores](guide/events.md#work-on-other-cores) |
 | [Commands and texts](guide/texts.md) | [Commands with parts](guide/texts.md#commands-with-parts), [Words to click on](guide/texts.md#words-to-click-on), [Words that stand for something](guide/texts.md#words-that-stand-for-something), [Icons in text](guide/texts.md#icons-in-text), [Several languages](guide/texts.md#several-languages) |
-| [What players see](guide/screens.md) | [Menus and the screen](guide/screens.md#menus-and-the-screen), [The server's menu](guide/screens.md#the-servers-menu), [What only one player sees](guide/screens.md#what-only-one-player-sees), [Marks on the locator bar](guide/screens.md#marks-on-the-locator-bar), [Scenes: the camera and the dark](guide/screens.md#scenes-the-camera-and-the-dark), [Pictures and maps](guide/screens.md#pictures-and-maps), [Fog for one Bedrock player](guide/screens.md#fog-for-one-bedrock-player), [The server list](guide/screens.md#the-server-list) |
+| [What players see](guide/screens.md) | [Menus and the screen](guide/screens.md#menus-and-the-screen), [The server's menu](guide/screens.md#the-servers-menu), [What only one player sees](guide/screens.md#what-only-one-player-sees), [Marks on the locator bar](guide/screens.md#marks-on-the-locator-bar), [Scenes: the camera and the dark](guide/screens.md#scenes-the-camera-and-the-dark), [Pictures and maps](guide/screens.md#pictures-and-maps), [Fog for one Bedrock player](guide/screens.md#fog-for-one-bedrock-player), [Fog and sky for one Java player](guide/screens.md#fog-and-sky-for-one-java-player), [The server list](guide/screens.md#the-server-list) |
 | [Players](guide/players.md) | [Looking after players](guide/players.md#looking-after-players), [What the anti-cheat finds](guide/players.md#what-the-anti-cheat-finds), [Scores and teams](guide/players.md#scores-and-teams), [Records, borders and finding places](guide/players.md#records-borders-and-finding-places), [Fights](guide/players.md#fights), [Protecting land](guide/players.md#protecting-land), [Disguises](guide/players.md#disguises), [Skins for players](guide/players.md#skins-for-players), [Animations for players](guide/players.md#animations-for-players), [Players see their own body](guide/players.md#players-see-their-own-body), [Clicks on a phone](guide/players.md#clicks-on-a-phone) |
 | [Items](guide/items.md) | [Items of your own](guide/items.md#items-of-your-own), [Food, tools, armour and shields](guide/items.md#food-tools-armour-and-shields), [Items held in use](guide/items.md#items-held-in-use), [Larger in the hand](guide/items.md#larger-in-the-hand), [What an item is good for, and what its tooltip says](guide/items.md#what-an-item-is-good-for-and-what-its-tooltip-says), [Enchanting and repairing](guide/items.md#enchanting-and-repairing), [Enchantments of your own](guide/items.md#enchantments-of-your-own), [Recipes](guide/items.md#recipes), [Where things come from](guide/items.md#where-things-come-from) |
 | [Blocks](guide/blocks.md) | [Blocks of your own](guide/blocks.md#blocks-of-your-own), [Redstone](guide/blocks.md#redstone), [Blocks light goes through](guide/blocks.md#blocks-light-goes-through), [Models and shapes](guide/blocks.md#models-and-shapes), [Stairs and slabs](guide/blocks.md#stairs-and-slabs), [Doors, trapdoors and fence gates](guide/blocks.md#doors-trapdoors-and-fence-gates), [Fences, walls and panes](guide/blocks.md#fences-walls-and-panes), [What lies flat: rugs, pressure plates and rails](guide/blocks.md#what-lies-flat-rugs-pressure-plates-and-rails), [What hangs, and what one climbs: ladders, chains, lanterns and boards](guide/blocks.md#what-hangs-and-what-one-climbs-ladders-chains-lanterns-and-boards), [Buttons, levers and torches](guide/blocks.md#buttons-levers-and-torches), [What a block sounds like](guide/blocks.md#what-a-block-sounds-like), [Blocks that stand in water](guide/blocks.md#blocks-that-stand-in-water), [Blocks that hold items](guide/blocks.md#blocks-that-hold-items), [Blocks that keep data](guide/blocks.md#blocks-that-keep-data), [Blocks with properties of their own](guide/blocks.md#blocks-with-properties-of-their-own), [The optional companion mod](guide/blocks.md#the-optional-companion-mod), [Furniture: blocks larger than a block, and seats](guide/blocks.md#furniture-blocks-larger-than-a-block-and-seats), [Plants and crops](guide/blocks.md#plants-and-crops), [Trees](guide/blocks.md#trees), [Liquids of your own](guide/blocks.md#liquids-of-your-own) |
 | [Machines and structures](guide/machines.md) | [Models that turn and spin](guide/machines.md#models-that-turn-and-spin), [Machines](guide/machines.md#machines), [Structures that move](guide/machines.md#structures-that-move) |
 | [Mobs and people](guide/mobs.md) | [Mobs of your own](guide/mobs.md#mobs-of-your-own), [Guards and companions](guide/mobs.md#guards-and-companions), [Pets, young ones and leads](guide/mobs.md#pets-young-ones-and-leads), [People who are no players](guide/mobs.md#people-who-are-no-players), [Raids](guide/mobs.md#raids) |
-| [The land](guide/land.md) | [Worlds of your own](guide/land.md#worlds-of-your-own), [Land as it was the first time](guide/land.md#land-as-it-was-the-first-time), [Ores and plants in the land](guide/land.md#ores-and-plants-in-the-land), [Templates, trees and structures](guide/land.md#templates-trees-and-structures), [Buildings from other programs](guide/land.md#buildings-from-other-programs), [World generation and other data pack files](guide/land.md#world-generation-and-other-data-pack-files) |
+| [The land](guide/land.md) | [Worlds of your own](guide/land.md#worlds-of-your-own), [Land as it was the first time](guide/land.md#land-as-it-was-the-first-time), [Ores and plants in the land](guide/land.md#ores-and-plants-in-the-land), [Weather in one place](guide/land.md#weather-in-one-place), [Templates, trees and structures](guide/land.md#templates-trees-and-structures), [Buildings from other programs](guide/land.md#buildings-from-other-programs), [World generation and other data pack files](guide/land.md#world-generation-and-other-data-pack-files), [Biomes that look different for a time](guide/land.md#biomes-that-look-different-for-a-time) |
 | [Changing the game itself](guide/game.md) | [Loot](guide/game.md#loot), [What is left behind](guide/game.md#what-is-left-behind), [The game's own screens](guide/game.md#the-games-own-screens), [What the game does by itself](guide/game.md#what-the-game-does-by-itself) |
-| [Sound and looks](guide/sounds.md) | [Sounds of your own](guide/sounds.md#sounds-of-your-own), [Music discs, goat horns and paintings](guide/sounds.md#music-discs-goat-horns-and-paintings), [Particles of your own](guide/sounds.md#particles-of-your-own), [Blocks that smoke, spark and hum](guide/sounds.md#blocks-that-smoke-spark-and-hum), [Files of your own in the resource packs](guide/sounds.md#files-of-your-own-in-the-resource-packs), [Mods in players' games](guide/sounds.md#mods-in-players-games) |
+| [Sound and looks](guide/sounds.md) | [Sounds of your own](guide/sounds.md#sounds-of-your-own), [Changing what players hear](guide/sounds.md#changing-what-players-hear), [Music discs, goat horns and paintings](guide/sounds.md#music-discs-goat-horns-and-paintings), [Particles of your own](guide/sounds.md#particles-of-your-own), [Blocks that smoke, spark and hum](guide/sounds.md#blocks-that-smoke-spark-and-hum), [Files of your own in the resource packs](guide/sounds.md#files-of-your-own-in-the-resource-packs), [Mods in players' games](guide/sounds.md#mods-in-players-games) |
 | [The server and its owner](guide/server.md) | [Settings for the server's owner](guide/server.md#settings-for-the-servers-owner), [Permissions](guide/server.md#permissions), [Running the server](guide/server.md#running-the-server) |
 | [Data, other plugins and the network](guide/data.md) | [A database](guide/data.md#a-database), [Asking another plugin](guide/data.md#asking-another-plugin), [Web requests](guide/data.md#web-requests), [A web site](guide/data.md#a-web-site), [Web sockets](guide/data.md#web-sockets), [TCP lines](guide/data.md#tcp-lines) |
 | [Ready to read and to copy](guide/examples.md) | [Examples](guide/examples.md), and what each of them shows; [a tour of your own plugin](guide/examples.md#a-tour-of-your-own-plugin) for people with real devices |
