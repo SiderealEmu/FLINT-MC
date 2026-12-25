@@ -1992,6 +1992,15 @@ pub(super) mod tests {
             };
             c.sections.iter().map(|s| blocks(&s.blocks) + blocks(&s.biomes)).sum::<usize>() + c.sky.iter().chain(c.block_light.iter()).map(light).sum::<usize>()
         };
+        // What there is to compare two builds by, structures and all: a hash of every block.
+        let mut land = 0xcbf29ce484222325u64;
+        order.sort_by_key(|c| (c.x, c.z));
+        for c in &order {
+            for s in sink_any.0.lock()[c].sections.iter() {
+                (0..4096).for_each(|i| land = (land ^ s.blocks.get(i) as u64).wrapping_mul(0x100000001b3));
+            }
+        }
+        eprintln!("land {land:016x}");
         let delivered: usize = sink_any.0.lock().values().map(size).sum();
         let kept: usize = g.slots.values().filter_map(|s| s.chunk.as_ref()).map(|c| size(&c.lock().copy())).sum();
         let packed: usize = g

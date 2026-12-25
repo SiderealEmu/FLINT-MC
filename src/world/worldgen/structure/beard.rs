@@ -58,10 +58,62 @@ fn beard(dx: i32, dy: i32, dz: i32, to_ground: i32) -> f32 {
     value * kernel()[(zi * SIZE * SIZE + xi * SIZE + yi) as usize]
 }
 
+/// `beard` where the ground is what the height is measured from, for all places around it, a
+/// column of `SIZE` blocks after the other: nearly all of a village.
+fn thin() -> &'static [f32] {
+    static T: OnceLock<Vec<f32>> = OnceLock::new();
+    T.get_or_init(|| {
+        let places = (0..SIZE * SIZE * SIZE).map(|i| [i / SIZE / SIZE - RADIUS, i / SIZE % SIZE - RADIUS, i % SIZE - RADIUS]);
+        places.map(|[dx, dz, dy]| beard(dx, dy, dz, dy)).collect()
+    })
+}
+
 struct Rigid {
     bb: BoundingBox,
     adapt: Adapt,
     ground_level_delta: i32,
+}
+
+impl Rigid {
+    fn ground(&self) -> i32 {
+        self.bb.min_y + self.ground_level_delta
+    }
+
+    /// How far a column is from the piece, along X and along Z.
+    fn away(&self, x: i32, z: i32) -> [i32; 2] {
+        let b = &self.bb;
+        [0.max((b.min_x - x).max(x - b.max_x)), 0.max((b.min_z - z).max(z - b.max_z))]
+    }
+
+    /// What it adds to a block of a column that is so far `away`.
+    fn value(&self, [dx, dz]: [i32; 2], y: i32) -> f32 {
+        let (b, ground) = (&self.bb, self.ground());
+        let to_ground = y - ground;
+        match self.adapt {
+            Adapt::None => 0.0,
+            Adapt::Bury => bury(dx as f32, to_ground as f32 / 2.0, dz as f32),
+            Adapt::BeardThin => beard(dx, to_ground, dz, to_ground) * 0.8,
+            Adapt::BeardBox => beard(dx, 0.max((ground - y).max(y - b.max_y)), dz, to_ground) * 0.8,
+            Adapt::Encapsulate => {
+                let dy = 0.max((b.min_y - y).max(y - b.max_y));
+                bury(dx as f32 / 2.0, dy as f32 / 2.0, dz as f32 / 2.0) * 0.8
+            }
+        }
+    }
+
+    /// The lowest and the highest block to which it can add anything in a column less than
+    /// `RADIUS` away.
+    fn reach(&self) -> (i32, i32) {
+        let (b, ground) = (&self.bb, self.ground());
+        let (low, high) = match self.adapt {
+            // (Nothing.)
+            Adapt::None => return (0, -1),
+            Adapt::Bury | Adapt::BeardThin => (ground, ground),
+            Adapt::BeardBox => (ground, b.max_y),
+            Adapt::Encapsulate => (b.min_y, b.max_y),
+        };
+        (low - RADIUS, high + RADIUS)
+    }
 }
 
 pub struct Beardifier {
@@ -146,29 +198,26 @@ impl Beardifier {
     fn value(&self, x: i32, y: i32, z: i32) -> f32 {
         let mut v = 0f32;
         for r in &self.rigids {
-            let b = &r.bb;
-            let dx = 0.max((b.min_x - x).max(x - b.max_x));
-            let dz = 0.max((b.min_z - z).max(z - b.max_z));
-            let ground = b.min_y + r.ground_level_delta;
-            let to_ground = y - ground;
-            let dy = match r.adapt {
-                Adapt::None => 0,
-                Adapt::Bury | Adapt::BeardThin => to_ground,
-                Adapt::BeardBox => 0.max((ground - y).max(y - b.max_y)),
-                Adapt::Encapsulate => 0.max((b.min_y - y).max(y - b.max_y)),
-            };
-            v += match r.adapt {
-                Adapt::None => 0.0,
-                Adapt::Bury => bury(dx as f32, dy as f32 / 2.0, dz as f32),
-                Adapt::BeardThin | Adapt::BeardBox => beard(dx, dy, dz, to_ground) * 0.8,
-                Adapt::Encapsulate => bury(dx as f32 / 2.0, dy as f32 / 2.0, dz as f32 / 2.0) * 0.8,
-            };
+            v += r.value(r.away(x, z), y);
         }
         for j in &self.junctions {
             let (dx, dy, dz) = (x - j.source_x, y - j.source_ground_y, z - j.source_z);
             v += beard(dx, dy, dz, dy) * 0.4;
         }
         v
+    }
+
+    /// Adds `strength` times what a level of ground does to the blocks of one column near it.
+    /// `at` is the place of the column from the ground, `bottom` that of its lowest block.
+    fn add_thin(out: &mut [f32], at: [i32; 2], bottom: i32, strength: f32) {
+        let column = &thin()[((at[0] + RADIUS) * SIZE + at[1] + RADIUS) as usize * SIZE as usize..][..SIZE as usize];
+        // The first of `column` that is in `out`, and where it is there.
+        let (from, to) = ((bottom + RADIUS).max(0) as usize, (-RADIUS - bottom).max(0) as usize);
+        if from < column.len() && to < out.len() {
+            for (o, v) in out[to..].iter_mut().zip(&column[from..]) {
+                *o += v * strength;
+            }
+        }
     }
 }
 
@@ -185,12 +234,53 @@ impl FieldSampler for Beardifier {
         let x1 = (vol.size_x - 1).min((a.max_x - vol.min_x).div_euclid(vol.step_x));
         let y1 = (vol.size_y - 1).min((a.max_y - vol.min_y).div_euclid(vol.step_y));
         let z1 = (vol.size_z - 1).min((a.max_z - vol.min_z).div_euclid(vol.step_z));
-        for x in x0..=x1 {
-            let bx = vol.block_x(x);
-            for z in z0..=z1 {
-                let bz = vol.block_z(z);
-                for y in y0..=y1 {
-                    out[vol.index(x, y, z)] = self.value(bx, vol.block_y(y), bz);
+        if vol.step_y != 1 {
+            for x in x0..=x1 {
+                for z in z0..=z1 {
+                    for y in y0..=y1 {
+                        out[vol.index(x, y, z)] = self.value(vol.block_x(x), vol.block_y(y), vol.block_z(z));
+                    }
+                }
+            }
+            return;
+        }
+        // Piece by piece, each only where it reaches: a sum of floats hangs on its order, which
+        // for every block is that of `value`, and what is left out is 0.
+        let (bottom, top) = (vol.block_y(y0), vol.block_y(y1));
+        let near = |at: i32| (-RADIUS..RADIUS).contains(&at);
+        for r in &self.rigids {
+            let (low, high) = r.reach();
+            let (low, high) = (low.max(bottom), high.min(top));
+            if low > high {
+                continue;
+            }
+            for x in x0..=x1 {
+                for z in z0..=z1 {
+                    let away = r.away(vol.block_x(x), vol.block_z(z));
+                    if !near(away[0]) || !near(away[1]) {
+                        continue;
+                    }
+                    let from = vol.index(x, low - vol.min_y, z);
+                    let out = &mut out[from..=from + (high - low) as usize];
+                    if r.adapt == Adapt::BeardThin {
+                        Self::add_thin(out, away, low - r.ground(), 0.8);
+                    } else {
+                        out.iter_mut().zip(low..).for_each(|(o, y)| *o += r.value(away, y));
+                    }
+                }
+            }
+        }
+        for j in &self.junctions {
+            if top - j.source_ground_y < -RADIUS || bottom - j.source_ground_y >= RADIUS {
+                continue;
+            }
+            for x in x0..=x1 {
+                for z in z0..=z1 {
+                    let at = [vol.block_x(x) - j.source_x, vol.block_z(z) - j.source_z];
+                    if near(at[0]) && near(at[1]) {
+                        let from = vol.index(x, y0, z);
+                        Self::add_thin(&mut out[from..=from + (y1 - y0) as usize], at, bottom - j.source_ground_y, 0.4);
+                    }
                 }
             }
         }
@@ -204,25 +294,6 @@ impl FieldSampler for Beardifier {
         self.affected.max_y
     }
 
-    fn is_zero_in(&self, low: [i32; 3], high: [i32; 3]) -> bool {
-        let near = |b: BoundingBox| b.intersects(&BoundingBox::new(low[0], low[1], low[2], high[0], high[1], high[2]));
-        // (A piece reaches less than `RADIUS` blocks to all sides, from its box or its ground.)
-        let reaches = |r: &Rigid| {
-            let (b, ground) = (&r.bb, r.bb.min_y + r.ground_level_delta);
-            let (from, to) = match r.adapt {
-                Adapt::None => return false,
-                Adapt::Bury | Adapt::BeardThin => (ground, ground),
-                Adapt::BeardBox | Adapt::Encapsulate => (ground.min(b.min_y), ground.max(b.max_y)),
-            };
-            near(BoundingBox::new(b.min_x, from, b.min_z, b.max_x, to, b.max_z).inflated(RADIUS, RADIUS, RADIUS))
-        };
-        let joins = |j: &Junction| {
-            let (x, y, z) = (j.source_x, j.source_ground_y, j.source_z);
-            near(BoundingBox::new(x, y, z, x, y, z).inflated(RADIUS, RADIUS, RADIUS))
-        };
-        !near(self.affected) || !(self.rigids.iter().any(reaches) || self.junctions.iter().any(joins))
-    }
-
     fn sample_value(&self, x: i32, y: i32, z: i32) -> f32 {
         if self.affected.is_inside(crate::world::worldgen::feature::level::P::new(x, y, z)) { self.value(x, y, z) } else { 0.0 }
     }
@@ -233,16 +304,15 @@ mod tests {
     use super::*;
     use crate::world::worldgen::rand::Random;
 
-    /// Where a box is said to be untouched by all structures, it is, block by block; and not
-    /// all others are.
+    /// A volume's values, worked out piece by piece, are those of its single blocks.
     #[test]
-    fn boxes_far_from_structures_are_zero() {
+    fn a_volume_is_its_blocks() {
         let mut r = Random::xoroshiro(7);
-        let mut far = 0;
-        for _ in 0..300 {
+        let mut touched = 0;
+        for round in 0..400 {
             let mut any = |n: i32| r.next_int_bound(n);
             let mut rigids = Vec::new();
-            for _ in 0..1 + any(3) {
+            for _ in 0..1 + any(4) {
                 let (x, y, z) = (any(40) - 20, any(40), any(40) - 20);
                 let bb = BoundingBox::new(x, y, z, x + any(12), y + any(20), z + any(12));
                 let adapt = [Adapt::None, Adapt::Bury, Adapt::BeardThin, Adapt::BeardBox, Adapt::Encapsulate][any(5) as usize];
@@ -250,19 +320,27 @@ mod tests {
             }
             let mut affected = rigids[0].bb;
             rigids.iter().for_each(|r| affected.encapsulate(&r.bb));
-            let b = Beardifier { rigids, junctions: Vec::new(), affected: affected.inflated(24, 24, 24), even: None };
-            for _ in 0..40 {
-                let low = [any(96) - 48, any(96) - 28, any(96) - 48];
-                let high = [low[0] + 3, low[1] + 7, low[2] + 3];
-                if !b.is_zero_in(low, high) {
-                    continue;
-                }
-                far += 1;
-                for (x, y, z) in (0..128).map(|i| (low[0] + i % 4, low[1] + i / 16, low[2] + i / 4 % 4)) {
-                    assert_eq!(b.sample_value(x, y, z), 0.0, "at {x},{y},{z}");
+            let mut junctions = Vec::new();
+            for _ in 0..any(4) {
+                let [x, y, z] = [any(40) - 20, any(60) - 10, any(40) - 20];
+                junctions.push(Junction { source_x: x, source_ground_y: y, source_z: z, delta_y: 0, dest: Projection::Rigid });
+                affected.encapsulate(&BoundingBox::new(x, y, z, x, y, z));
+            }
+            let b = Beardifier { rigids, junctions, affected: affected.inflated(24, 24, 24), even: None };
+            let step = if round % 8 == 0 { 4 } else { 1 };
+            let vol = Volume::stepped(1 + any(16), 1 + any(90), 1 + any(16), any(60) - 30, any(80) - 40, any(60) - 30, step, step, step);
+            let mut out = vec![9f32; vol.size()];
+            b.sample_volume(&mut out, &vol);
+            for x in 0..vol.size_x {
+                for z in 0..vol.size_z {
+                    for y in 0..vol.size_y {
+                        let (v, [x, y, z]) = (out[vol.index(x, y, z)], [vol.block_x(x), vol.block_y(y), vol.block_z(z)]);
+                        assert_eq!(v.to_bits(), b.sample_value(x, y, z).to_bits(), "round {round} at {x},{y},{z}");
+                        touched += (v != 0.0) as usize;
+                    }
                 }
             }
         }
-        assert!(far > 3000, "{far} of 12000 boxes");
+        assert!(touched > 100_000, "{touched} blocks touched");
     }
 }
