@@ -699,7 +699,7 @@ impl Sim {
         let mobs = match mobs {
             Kinds::None => Vec::new(),
             Kinds::All => self.mobs.list.near_that(area, tag, |_| true),
-            Kinds::Some(tys) => self.mobs.list.near_that(area, tag, |m| tys.contains(&m.ty)),
+            Kinds::Some(tys) => self.mobs.list.near_of(area, tag, tys),
         };
         near.extend(mobs.into_iter().map(|m| Seen::Mob(m)));
         if several {
@@ -793,8 +793,8 @@ impl Sim {
                 matches!(e, Seen::Player(_))
                     && list.iter().all(|(adv_id, check)| {
                         let adv = &self.cmd.adv;
-                        let full = if adv_id.contains(':') { adv_id.clone() } else { format!("minecraft:{adv_id}") };
-                        let Some(i) = adv.tree.get(&full) else { return false };
+                        let i = if adv_id.contains(':') { adv.tree.get(adv_id) } else { adv.tree.get(&format!("minecraft:{adv_id}")) };
+                        let Some(i) = i else { return false };
                         match check {
                             AdvancementCheck::Done(d) => adv.is_done(id, i) == *d,
                             AdvancementCheck::Criteria(c) => c.iter().all(|(name, d)| adv.crit_state(id, i, name) == Some(*d)),
@@ -1103,17 +1103,22 @@ impl Look<'_> {
     }
 
     /// It can only be of these types, or a plugin's mob.
-    fn only(&mut self, tys: SmallVec<[u16; 4]>, own: bool) {
+    fn only(&mut self, mut tys: SmallVec<[u16; 4]>, own: bool) {
         use mob::types_gen::id;
+        let light = |t: u16| matches!(t, id::ITEM | id::EXPERIENCE_ORB | id::FALLING_BLOCK | id::TNT);
         self.players &= tys.contains(&id::PLAYER);
-        self.lights &= tys.iter().any(|t| matches!(*t, id::ITEM | id::EXPERIENCE_ORB | id::FALLING_BLOCK | id::TNT));
+        self.lights &= tys.iter().any(|t| light(*t));
         if own {
             return;
         }
+        tys.retain(|t| *t != id::PLAYER && !light(*t));
         match &mut self.mobs {
             Kinds::None => {}
             Kinds::Some(have) => have.retain(|t| tys.contains(t)),
             all => *all = Kinds::Some(tys),
+        }
+        if matches!(&self.mobs, Kinds::Some(have) if have.is_empty()) {
+            self.mobs = Kinds::None;
         }
     }
 

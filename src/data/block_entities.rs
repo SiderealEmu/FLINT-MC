@@ -203,6 +203,13 @@ pub fn of_block(block: &str) -> Option<&'static str> {
     }
 }
 
+/// `of_block` by the block's number.
+#[inline]
+pub fn of(block: u16) -> Option<&'static str> {
+    static T: std::sync::OnceLock<Vec<Option<&'static str>>> = std::sync::OnceLock::new();
+    T.get_or_init(|| super::blocks::registry().blocks.iter().map(|b| of_block(b.name)).collect())[block as usize]
+}
+
 /// A block entity type's full id, as saves have it.
 pub fn full_id(ty: &str) -> String {
     if of_plugin(ty) { ty.to_string() } else { format!("minecraft:{ty}") }

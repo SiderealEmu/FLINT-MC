@@ -398,6 +398,17 @@ mod tests {
         s.death_stats(id, None);
         assert_eq!(s.score_of(&name, "rest"), Some(0), "a reset stat has a score of 0");
         assert_eq!(s.score_of(&name, "jumps"), Some(3));
+        // The first goes, and the others have other places in the list.
+        s.console_command("scoreboard objectives remove jumps", false);
+        s.console_command("scoreboard objectives add deaths deathCount", false);
+        s.award_custom(id, custom::JUMP, 1);
+        s.death_scores(id);
+        assert_eq!((s.score_of(&name, "hops"), s.score_of(&name, "rest"), s.score_of(&name, "deaths")), (Some(4), Some(0), Some(1)));
+        s.console_command("scoreboard objectives remove hops", false);
+        s.console_command("scoreboard objectives remove rest", false);
+        assert!(!s.has_stat_objectives());
+        s.death_scores(id);
+        assert_eq!(s.score_of(&name, "deaths"), Some(2));
     }
 
     #[test]
