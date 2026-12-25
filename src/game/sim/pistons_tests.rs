@@ -217,11 +217,10 @@ fn arrows_and_blocks_on_their_way() {
 #[test]
 fn moving_blocks_are_no_way_out() {
     let mut s = level("pistons-out");
-    let full = [[1.0, -57.0, 0.0], [2.0, -56.0, 1.0]];
-    let mover = |moving| crate::world::movers::Mover { way: Some(5), still: Vec::new(), moving, holds: None };
-    let mut way = |s: &mut Sim, moving| {
+    let mover = |off| crate::world::movers::Mover { way: Some(5), still: None, moving: Some((st("stone", &[]), 5, off)), holds: None };
+    let mut way = |s: &mut Sim, off| {
         put(s, [0, -57, 0], "stone");
-        s.world.movers.put([1, -57, 0], mover(moving));
+        s.world.movers.put([1, -57, 0], mover(off));
         // Nearest to the east side, then to the top.
         let id = stick(s, [0.9, -56.5, 0.5]);
         tick(s);
@@ -230,10 +229,9 @@ fn moving_blocks_are_no_way_out() {
         s.world.movers.remove([1, -57, 0]);
         v
     };
-    let v = way(&mut s, vec![full]);
+    let v = way(&mut s, 0.0);
     assert!(v[0] == 0.0 && v[1] > 0.0, "up: {v:?}");
-    let half = [[0.5, -57.0, 0.0], [1.5, -56.0, 1.0]];
-    let v = way(&mut s, vec![half]);
+    let v = way(&mut s, -0.5);
     assert!(v[0] > 0.0, "east: {v:?}");
 }
 
@@ -302,6 +300,50 @@ fn what_a_piston_pushes_is_seen_in_place() {
         }
     }
     assert!(pushed > 0, "it was told while the piston moved it");
+}
+
+/// A wall goes up to the base of a piston above it as long as that is all there is, and to the
+/// whole piston when its arm is back.
+#[test]
+fn a_wall_under_a_piston_whose_arm_comes_back() {
+    let mut s = level("pistons-wall");
+    let p = [4, 100, 4];
+    put(&mut s, [4, 99, 3], "stone");
+    s.command_setblock([4, 99, 4], "cobblestone_wall[north=low,up=true]");
+    s.command_setblock(p, "sticky_piston[facing=south]");
+    let wall = |s: &Sim| registry().prop(s.bs([4, 99, 4]), "north").unwrap();
+    assert_eq!(wall(&s), "tall");
+    power(&mut s, [5, 100, 4], true);
+    (0..4).for_each(|_| tick(&mut s));
+    power(&mut s, [5, 100, 4], false);
+    for t in 0..4 {
+        assert_eq!(wall(&s), "tall", "{t}");
+        tick(&mut s);
+    }
+}
+
+/// A chunk keeps a moving block as numbers until somebody looks at it, and then it is as vanilla
+/// writes it.
+#[test]
+fn a_moving_block_is_written_down_when_it_is_looked_at() {
+    let mut s = level("pistons-later");
+    let stairs = st("oak_stairs", &[("facing", "west")]);
+    s.set_block_flags([1, -60, 0], st("moving_piston", &[("facing", "west")]), fl::CLIENTS);
+    s.new_moving([1, -60, 0], stairs, 4, true, false);
+    let be = s.world.block_entity(1, -60, 0).unwrap();
+    let is = |k: &str, t: crate::nbt::Tag| assert_eq!(be.get(k), Some(&t), "{k}");
+    is("id", crate::nbt::Tag::String("minecraft:piston".into()));
+    is("blockState", crate::world::chunk::state_tag(stairs));
+    is("facing", crate::nbt::Tag::Byte(4));
+    is("extending", crate::nbt::Tag::Byte(1));
+    is("source", crate::nbt::Tag::Byte(0));
+    is("progress", crate::nbt::Tag::Float(0.0));
+    is("x", crate::nbt::Tag::Int(1));
+    // A copy that is changed is one of its own.
+    let mut other = be.clone();
+    other.insert("progress", crate::nbt::Tag::Float(1.0));
+    is("progress", crate::nbt::Tag::Float(0.0));
+    assert_eq!(other.0.len(), be.0.len());
 }
 
 /// A Java client hears that a push is over in the third tick after it heard of the piston, not in

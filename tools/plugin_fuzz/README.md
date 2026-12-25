@@ -2,8 +2,10 @@
 
 `plugin.js` is a plugin that calls every function the plugin API has (it reads them from
 `flint:tables`, so new ones are in by themselves) with random values: names that exist and names
-that do not, places near a player, numbers at their limits, NaN, texts of 70,000 letters. Each
-call is written to the log before it is made.
+that do not, places near a player, numbers at their limits, NaN, texts of 70,000 letters. It hears of every
+event too, and answers some of them (`--answers`, in a hundred) with a random one of the answers
+there are. For that `run.py` lets things happen around the player: mobs, fires, blows, weather; and
+the player acts too. Each call and answer is written to the log before it is made.
 
 ```sh
 (cd plugin-sdk/js && npm install)
@@ -15,6 +17,19 @@ this. `run.py` prints panics, errors and calls that took more than 100 ms; `/mes
 says for each function how often it went well. The same seed makes the same calls as long as the
 world answers the same; `--from` and `--until` pick a stretch of them, `--only` and `--skip`
 functions. The settings can be changed while the server runs (`plugins/mess/config.toml`).
+
+With `--things 60` the plugin brings 60 random items (`mess:i0` and on), as many blocks (`mess:b0`)
+and some models, mobs, sounds, recipes, enchantments, paintings, particles and so on (`things.js`), other
+ones for each `--seed`. What is not allowed about one is told in the server's log, and it is left
+out. With `--stay` it goes on in the world of the last run: with another seed, blocks that lie there
+and items in chests are other ones now, or gone. The real Java game says in its log which pictures and models it misses; it takes a look to see
+whether a block looks as it should. Bedrock's says nothing, so `packs.py` checks what its players are
+given: that every picture, shape, animation, sound and property that is named somewhere is there.
+
+```sh
+bedrock_diff listen -url http://127.0.0.1:19190 -for 10s -keep out
+python3 tools/plugin_fuzz/packs.py out
+```
 
 What clients make of it needs a client that is as strict as the real ones. Start the server with
 `--alone --secs 600` and join it:

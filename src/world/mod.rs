@@ -651,9 +651,9 @@ fn works(state: u16) -> bool {
     if !r.info(state).has(flag::BLOCK_ENTITY) {
         return false;
     }
-    let name = r.block_of(state).name;
-    crate::data::block_entities::of_block(name).is_some_and(crate::game::container::ticks)
-        && (name != "jukebox" || ["has_record", "playlist_mode"].iter().any(|p| r.prop(state, p) == Some("true")))
+    let block = crate::game::kind::block(state);
+    crate::data::block_entities::of(block).is_some_and(crate::game::container::ticks)
+        && (r.block_of(state).name != "jukebox" || ["has_record", "playlist_mode"].iter().any(|p| r.prop(state, p) == Some("true")))
 }
 
 /// The order in which vanilla starts the block entities of a chunk it loads: it saves them as
@@ -1792,6 +1792,13 @@ impl World {
         self.shards[pos.shard()].read().get(&pos).map(|l| l.chunk.read().clone())
     }
 
+    /// The same as its blocks are now, and whether its light is up to date with them. (Whoever only
+    /// asks for blocks need not wait for light.)
+    pub fn blocks_if_loaded(&self, pos: ChunkPos) -> Option<(Arc<Chunk>, bool)> {
+        let lit = !self.due.around(pos);
+        self.shards[pos.shard()].read().get(&pos).map(|l| (l.chunk.read().clone(), lit))
+    }
+
     /// A chunk in memory as it is now, for somebody who looks at it later on another thread.
     pub fn chunk_as_is(&self, pos: ChunkPos) -> Option<stow::AsIs> {
         self.light_up_around(pos);
@@ -2599,6 +2606,17 @@ impl World {
         c.insert("x", Tag::Int(x));
         c.insert("y", Tag::Int(y));
         c.insert("z", Tag::Int(z));
+        self.put_block_entity(x, y, z, c);
+    }
+
+    /// `set_block_entity` for data that says itself what and where it is.
+    pub fn put_block_entity(&self, x: i32, y: i32, z: i32, c: crate::nbt::Compound) {
+        if over::on() {
+            return over::spoil();
+        }
+        if !self.dim.contains_y(y) {
+            return;
+        }
         let l = self.live(ChunkPos::of_block(x, z));
         Arc::make_mut(&mut *l.chunk.write()).block_entities.insert(chunk::be_key(x, y, z), c);
         self.changed(&l);
@@ -2804,6 +2822,7 @@ impl World {
                 .collect();
             for (p, l) in idle {
                 self.save_chunk(p, &l);
+                self.light_up_around(p);
                 let mut w = shard.write();
                 // Only drop it if nobody started using it again meanwhile, and no light of the
                 // chunks beside it is still to come in.
@@ -2938,12 +2957,12 @@ fn fix_block_entity(c: &mut Chunk, x: i32, y: i32, z: i32, prev: u16, state: u16
     let r = registry();
     let key = chunk::be_key(x, y, z);
     let name = r.block_of(state).name;
-    let kept = crate::game::container::keeps_block_entity(r.block_of(prev).name, name);
-    if !kept || !r.info(state).has(flag::BLOCK_ENTITY) {
+    let has = r.info(state).has(flag::BLOCK_ENTITY);
+    if !c.block_entities.is_empty() && !(has && crate::game::container::keeps_block_entity(r.block_of(prev).name, name)) {
         c.block_entities.remove(&key);
     }
-    if r.info(state).has(flag::BLOCK_ENTITY) && !c.block_entities.contains_key(&key) {
-        if let Some(ty) = crate::data::block_entities::of_block(name) {
+    if has {
+        if let Some(ty) = crate::data::block_entities::of(crate::game::kind::block(state)).filter(|_| !c.block_entities.contains_key(&key)) {
             let mut be = Compound::new();
             be.insert("id", Tag::String(crate::data::block_entities::full_id(ty)));
             be.insert("x", Tag::Int(x));

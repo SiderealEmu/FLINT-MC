@@ -38,6 +38,9 @@ pub(super) struct View {
     barriers: HashMap<P, bool>,
     ticks: u32,
     fog: bool,
+    /// What plugins laid over the biome's fog (`set-fogs`). It is kept here because a client is
+    /// told all its fogs at once.
+    laid: Arc<[String]>,
     /// `warningBlocks`, `warningTime`, and while the border moves: where to and how fast.
     warning: (i32, i32),
     /// The edges of a border this player has for themself, in place of the dimension's.
@@ -49,7 +52,7 @@ pub(super) struct View {
 
 impl Default for View {
     fn default() -> View {
-        View { barriers: HashMap::new(), ticks: 0, fog: false, warning: (5, 300), own: None, moving: None, wall: None }
+        View { barriers: HashMap::new(), ticks: 0, fog: false, laid: Arc::new([]), warning: (5, 300), own: None, moving: None, wall: None }
     }
 }
 
@@ -58,6 +61,11 @@ impl View {
     pub(super) fn covers(&self, m: &crate::game::ManyBlocks) -> bool {
         !self.barriers.is_empty() && m.any(|[x, y, z]| self.barriers.contains_key(&(x, y, z)))
     }
+}
+
+/// What a client is told of its fogs, the lowest first.
+fn fogs(laid: &[String], border: bool) -> Vec<&str> {
+    laid.iter().map(String::as_str).chain(border.then_some(FOG)).collect()
 }
 
 /// The edges as walls: the axis across them (0: x, 2: z), the plane, the row of blocks just
@@ -170,7 +178,7 @@ impl Conn {
 
     /// The client goes to another dimension: its blocks are gone, the fog is not.
     pub(super) fn border_forget(&mut self) {
-        self.border = View { fog: self.border.fog, ..Default::default() };
+        self.border = View { fog: self.border.fog, laid: self.border.laid.clone(), ..Default::default() };
     }
 
     /// After a live update nobody knows whether the client has the fog: take it away.
@@ -210,13 +218,28 @@ impl Conn {
         let fog = distance < moves.max(blocks as f64) && self.gamemode != 3;
         if fog != self.border.fog {
             self.border.fog = fog;
-            self.send(PLAYER_FOG, |b| {
-                b.uvar(fog as u32);
-                if fog {
-                    b.str(FOG);
-                }
-            });
+            self.tell_fogs();
         }
+    }
+
+    /// A plugin has other fogs for this player.
+    pub(super) fn lay_fogs(&mut self, fogs: Arc<[String]>) {
+        if fogs != self.border.laid {
+            self.border.laid = fogs;
+            self.tell_fogs();
+        }
+    }
+
+    /// All fogs that lie over the biome's, the border's on top.
+    fn tell_fogs(&mut self) {
+        let laid = self.border.laid.clone();
+        let all = fogs(&laid, self.border.fog);
+        self.send(PLAYER_FOG, |b| {
+            b.uvar(all.len() as u32);
+            for f in &all {
+                b.str(f);
+            }
+        });
     }
 
     /// Java's wall, a set of pieces after the other.
@@ -318,6 +341,13 @@ mod tests {
         // One that runs through the player or lies behind them does not.
         assert!(cover(&E, [30.9, 64.2, 0.5]).is_empty() && cover(&E, [33.0, 64.2, 0.5]).is_empty());
         assert!(corner.len() == 198 && corner.iter().all(|p| p.0 == -32 || p.2 == 40), "{corner:?}");
+    }
+
+    #[test]
+    fn plugins_fogs_lie_under_the_border_s() {
+        let laid = ["a:deep".to_string(), "a:clear".to_string()];
+        assert_eq!(fogs(&laid, true), ["a:deep", "a:clear", FOG]);
+        assert_eq!((fogs(&laid, false).len(), fogs(&[], true).len(), fogs(&[], false).len()), (2, 1, 0));
     }
 
     #[test]

@@ -9,7 +9,6 @@
 use super::{component_format, predicate_format};
 use super::enchant_fx::PerLevel;
 use super::envattr::{Attr, Kind, Val};
-use crate::data::reloaded::Reloaded;
 use crate::command::snbt;
 use crate::nbt::{Compound, Tag};
 use parking_lot::RwLock;
@@ -641,18 +640,32 @@ fn opt_bounds(c: &Compound, k: &str) -> DR<Bounds> {
     Ok(opt(c, k).map(bounds).transpose()?.unwrap_or_default())
 }
 
+/// The members of the tags that were asked for since a load of the data packs' tags.
+type TagsRead = (u64, HashMap<String, Option<Vec<String>>>);
+static TAGS_READ: std::sync::LazyLock<RwLock<TagsRead>> = std::sync::LazyLock::new(Default::default);
+
 /// Members of a vanilla tag (`tags/<dir>/<name>.json`, nested tags resolved).
-fn tag_cache() -> &'static RwLock<HashMap<String, Option<Vec<String>>>> {
-    static CACHE: Reloaded<RwLock<HashMap<String, Option<Vec<String>>>>> = Reloaded::new();
-    CACHE.get_or_init(|| RwLock::new(HashMap::new()))
+pub fn tag_members(dir: &str, id: &str) -> Option<Vec<String>> {
+    let (key, load) = (format!("{dir}#{id}"), crate::data::items::overlay_load());
+    {
+        let known = TAGS_READ.read();
+        if known.0 == load
+            && let Some(v) = known.1.get(&key)
+        {
+            return v.clone();
+        }
+    }
+    let r = read_tag(dir, id);
+    let mut known = TAGS_READ.write();
+    if known.0 != load {
+        *known = (load, HashMap::new());
+    }
+    known.1.insert(key, r.clone());
+    r
 }
 
-pub fn tag_members(dir: &str, id: &str) -> Option<Vec<String>> {
-    let key = format!("{dir}#{id}");
-    let cache = tag_cache();
-    if let Some(v) = cache.read().get(&key) {
-        return v.clone();
-    }
+/// The same, for who asks once: it is not kept.
+pub fn read_tag(dir: &str, id: &str) -> Option<Vec<String>> {
     fn walk(dir: &str, id: &str, depth: u8, out: &mut Vec<String>) -> bool {
         // Tags of other namespaces come from data packs, under "tags/<dir>/<ns>:<path>".
         let short = id.strip_prefix("minecraft:").unwrap_or(id);
@@ -681,15 +694,18 @@ pub fn tag_members(dir: &str, id: &str) -> Option<Vec<String>> {
         true
     }
     let mut out = Vec::new();
-    let r = walk(dir, &full(id), 0, &mut out).then_some(out);
-    cache.write().insert(key, r.clone());
-    r
+    walk(dir, &full(id), 0, &mut out).then_some(out)
 }
 
 /// Whether a tag of a registry lists an id.
 pub fn in_tag(dir: &str, tag: &str, id: &str) -> bool {
-    if let Some(members) = tag_cache().read().get(&format!("{dir}#{tag}")) {
-        return members.as_ref().is_some_and(|m| m.iter().any(|e| e == id));
+    {
+        let known = TAGS_READ.read();
+        if known.0 == crate::data::items::overlay_load()
+            && let Some(members) = known.1.get(&format!("{dir}#{tag}"))
+        {
+            return members.as_ref().is_some_and(|m| m.iter().any(|e| e == id));
+        }
     }
     tag_members(dir, tag).is_some_and(|m| m.iter().any(|e| e == id))
 }
@@ -1545,7 +1561,11 @@ fn item_test(t: &Tag) -> DR<ItemPred> {
 
 /// The tests of a `predicates` object that `component_format` has read.
 fn comp_preds(t: &Tag) -> DR<Vec<CompPred>> {
-    Ok(map(t)?.0.iter().map(|(k, v)| CompPred { ty: k.strip_prefix("minecraft:").unwrap_or(k).to_string(), value: v.clone() }).collect())
+    let test = |(k, v): &(String, Tag)| {
+        let ty = k.strip_prefix("minecraft:").unwrap_or(k);
+        CompPred { ty: ty.to_string(), value: super::component_tests::ready(ty, v.clone()) }
+    };
+    Ok(map(t)?.0.iter().map(test).collect())
 }
 
 #[cfg(test)]

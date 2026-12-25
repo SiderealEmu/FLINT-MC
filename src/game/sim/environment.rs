@@ -90,6 +90,10 @@ impl Sim {
     pub(super) fn player_eye_in(&self, p: &Player) -> u8 {
         let ey = p.eye()[1];
         let (x, y, z) = (p.snap.pos.x.floor() as i32, ey.floor() as i32, p.snap.pos.z.floor() as i32);
+        // (Who is shown air there by a plugin sees no water, and need not hold their breath.)
+        if p.mirages.get(&(p.snap.dim, [x, y, z])).is_some_and(|s| crate::data::behavior::air(*s)) {
+            return crate::data::behavior::EMPTY;
+        }
         let (f, h) = self.fluid_height_at(x, y, z);
         let covered = f.kind != crate::data::behavior::EMPTY
             && ey <= motion::camera_top(&super::bed::Live(&self.world, &Near::default()), f.source, y, y as f64 + h, [x, z])
