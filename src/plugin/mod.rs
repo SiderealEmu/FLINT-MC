@@ -2266,6 +2266,13 @@ impl Plugins {
         }
     }
 
+    /// The game stands still from now on: what plugins have in memory can wait on the disk.
+    pub fn all_away(&mut self) {
+        if let Some(rt) = &mut self.rt {
+            rt.all_away();
+        }
+    }
+
     /// Whether a plugin waits for something that does not come with the game's ticks.
     pub fn waits(&self) -> bool {
         self.rt.as_ref().is_some_and(|rt| rt.waits()) || !self.awaited.is_empty() || !self.copies.is_empty()

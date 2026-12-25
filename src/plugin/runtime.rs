@@ -1561,6 +1561,12 @@ impl Runtime {
         }
     }
 
+    /// All of it, as the game stands still from now on.
+    pub fn all_away(&mut self) {
+        // SAFETY: as above.
+        self.plugins.iter_mut().for_each(|mut p| unsafe { p.memories.all_away() });
+    }
+
     /// A tick begins, for the clocks that say how much of it the plugins take.
     pub fn count_tick(&mut self) {
         self.put_away();
