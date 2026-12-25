@@ -214,7 +214,10 @@ impl Sim {
             let s = self.bs(q);
             if wl::in_tag(s, ids().resonators) {
                 self.game_event_at(GameEvent::resonate(frequency.clamp(1, 15) as u8), q, GameCtx::by_block(source, s));
-                self.sound_at(pos_f(q), "block.amethyst_block.resonate", "", 1.0, resonance_pitch(frequency));
+                let pitch = resonance_pitch(frequency);
+                self.sound_at(pos_f(q), "block.amethyst_block.resonate", "", 1.0, pitch);
+                let event = Event::BedrockLevelEvent { pos: q.map(|v| v as f32), id: BEDROCK_AMETHYST_RESONATE, data: (pitch * 1000.0) as i32 };
+                self.broadcast_near(pos_f(q), 16.0, event);
             }
         }
     }
@@ -1055,6 +1058,7 @@ impl Sim {
 }
 
 // Bedrock level events (gophertunnel `packet.LevelEvent*`).
+const BEDROCK_AMETHYST_RESONATE: i32 = 1067;
 const BEDROCK_SCULK_SHRIEK: i32 = 2035;
 const BEDROCK_SCULK_BLOOM: i32 = 2036;
 const BEDROCK_SCULK_CHARGE: i32 = 2037;

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -108,7 +109,7 @@ var eventCases = []eventCase{
 
 func init() {
 	scenarios = append(scenarios, &Scenario{
-		Name: "events", What: "things fall, burn, break, meet and are shot at: what a player hears and sees (run with -only; EVENT=anvil picks those with that word)",
+		Name: "events", What: "things fall, burn, break, meet and are shot at: what a player hears and sees (run with -only; EVENT='anvil|sand' picks some)",
 		Measure: true,
 		Spot:    [2]int{1900, 900},
 		Run: func(e *Env) {
@@ -129,6 +130,10 @@ func init() {
 						if strings.HasPrefix(line, "summon") {
 							w += ".5"
 						}
+					case strings.HasPrefix(w, "X+"): // (from the block's corner, as it is)
+						var off float64
+						fmt.Sscanf(w[2:], "%f", &off)
+						w = fmt.Sprintf("%.2f", float64(sx)+off)
 					case w == "Z" || strings.HasPrefix(w, "Z+") || strings.HasPrefix(w, "Z-"):
 						fmt.Sscanf(w[1:], "%d", &d)
 						w = fmt.Sprint(sz + d)
@@ -142,7 +147,7 @@ func init() {
 			}
 			only := os.Getenv("EVENT")
 			for i, t := range eventCases {
-				if only != "" && !strings.Contains(t.name, only) {
+				if only != "" && !regexp.MustCompile(only).MatchString(t.name) {
 					continue
 				}
 				what := fmt.Sprintf("%d. %s", i+1, t.name)

@@ -155,23 +155,25 @@ impl Sim {
     }
 
     fn eyeblossom_sound(&self, p: P, opening: bool, long: bool) {
+        // (Mojang's Bedrock server plays the short ones either way.)
         let (java, bedrock) = match (opening, long) {
-            (true, true) => ("block.eyeblossom.open_long", "open_long"),
+            (true, true) => ("block.eyeblossom.open_long", "open"),
             (true, false) => ("block.eyeblossom.open", "open"),
-            (false, true) => ("block.eyeblossom.close_long", "close_long"),
+            (false, true) => ("block.eyeblossom.close_long", "close"),
             (false, false) => ("block.eyeblossom.close", "close"),
         };
         self.play_block(p, java, bedrock, self.bs(p), 1.0, 1.0);
     }
 
-    /// `Type.spawnTransformParticle`: a bit of the flower's new colour rises from it. (For Java's
-    /// players only: it is not known that Bedrock has anything like it here.)
+    /// `Type.spawnTransformParticle`: a bit of the flower's new colour rises from it. Bedrock has a
+    /// level event whose data is the kind of particle.
     fn eyeblossom_trail(&self, p: P, open: bool) {
         let seconds = 0.5 + fastrand::f64();
         let speed = [fastrand::f64() - 0.5, fastrand::f64() + 1.0, fastrand::f64() - 0.5];
         let from = pos_f(p);
         let to: [f64; 3] = std::array::from_fn(|a| from[a] + speed[a] * seconds);
         self.trail(from, to, if open { creaking_heart::ORANGE } else { creaking_heart::GRAY }, (20.0 * seconds) as i32, false);
+        self.broadcast_near(from, 64.0, Event::BedrockLevelEvent { pos: from.map(|v| v as f32), id: 2009, data: if open { 96 } else { 97 } });
     }
 
     // ---------- chorus ----------

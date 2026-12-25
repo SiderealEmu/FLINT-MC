@@ -408,6 +408,10 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   of who appears, the omen at the spawner alone, rising notes as prizes come out (script `trials`)
 - [x] Note blocks on copper and under mob heads, and the bloom of a sculk catalyst, sound and look on
   Bedrock as on Mojang's server (script `events`, `EVENT=machine`)
+- [x] Riptide tridents, humming amethyst and what bounces on slime, beds and shelf mushrooms are heard
+  on Bedrock (scripts `spins` and `events`)
+- [x] Drops from dripstones, what they do to a cauldron, and eyeblossoms that open and close show on
+  Bedrock (script `events`, `EVENT=grow`: 26 blocks that change with time)
 
 ## Players
 
