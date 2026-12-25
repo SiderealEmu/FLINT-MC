@@ -187,6 +187,8 @@ mod plugin_news_tests;
 #[cfg(test)]
 mod plugin_night_tests;
 #[cfg(test)]
+mod plugin_potion_tests;
+#[cfg(test)]
 mod plugin_word_tests;
 #[cfg(test)]
 mod plugin_world_tests;
@@ -378,6 +380,8 @@ mod plugin_languages;
 mod plugin_names;
 mod plugin_news;
 mod plugin_perms;
+mod plugin_counts;
+mod plugin_potions;
 mod plugin_plants;
 #[cfg(test)]
 mod plugin_mob_tests;

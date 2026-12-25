@@ -691,7 +691,7 @@ impl Sim {
                     let duration = if infinite { -1 } else if let Some(s) = secs { if instant { s } else { s * 20 } } else if instant { 1 } else { 600 };
                     let mut eff = Effect::new(e, duration, amp);
                     (eff.particles, eff.icon) = (!hide, !hide);
-                    let took = if self.is_player(id) { self.add_effect_from(id, eff, src.entity) } else { self.mob_add_effect(id, eff) };
+                    let took = if self.is_player(id) { self.add_effect_from(id, eff, src.entity) } else { self.mob_add_effect(id, eff, src.entity) };
                     added += took as i32;
                 }
                 tr.track(id, added);

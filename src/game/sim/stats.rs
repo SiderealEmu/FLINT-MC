@@ -15,6 +15,7 @@ impl Sim {
     pub(in crate::game::sim) fn award_stat(&mut self, id: i32, stat: Stat, n: i32) {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.stats.add(stat, n);
+        self.plugin_counts(id, stat, n);
         if self.has_stat_objectives() {
             self.stat_scores(id, stat, Some(n));
         }

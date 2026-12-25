@@ -740,7 +740,7 @@ impl Sim {
                 let e = crate::game::effect::Effect::new(effect, ticks, amp as u8);
                 if self.players.contains_key(&id) {
                     self.add_effect(id, e);
-                } else if self.is_alive_being(id) {
+                } else if self.is_alive_being(id) && self.plugin_mob_effect(id, &e, None) {
                     self.with_mob(id, |m, _| mob::combat::add_effect(m, e));
                 }
             }

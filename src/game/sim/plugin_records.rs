@@ -83,7 +83,10 @@ impl Sim {
         }
         // Scores that follow it go up and down with it, as they do when it is awarded.
         if value != was {
-            self.award_stat(id, stat, value.saturating_sub(was));
+            let by = value.saturating_sub(was);
+            self.award_stat(id, stat, by);
+            // (Plugins hear of what players do, not of this.)
+            self.plugin_counts(id, stat, by.saturating_neg());
         }
         Ok(())
     }

@@ -319,6 +319,10 @@ pub struct Player {
     /// holds the player queues with `stat_later`.
     pub stats: Box<super::stats::Stats>,
     pub stats_later: Vec<(super::stats::Stat, i32)>,
+    /// What was counted since plugins heard of it, and what was in the slots then, while one listens
+    /// (sim/plugin_counts.rs).
+    pub counted: std::collections::BTreeMap<super::stats::Stat, i32>,
+    pub carried: Option<Box<[super::item::ItemStack]>>,
     /// Items worn down since the last tick: the stack before and its new damage (for the
     /// item_durability_changed advancement trigger; sim/commands/triggers.rs).
     pub wear_later: Vec<(super::item::ItemStack, u16)>,
@@ -805,6 +809,8 @@ impl Player {
             warden: Default::default(),
             stats: Default::default(),
             stats_later: Vec::new(),
+            counted: Default::default(),
+            carried: None,
             wear_later: Vec::new(),
             wear_asks: false,
             wear_asked: Vec::new(),

@@ -873,11 +873,11 @@ fn plugins_handle_events_and_commands() {
     assert_eq!(rt.on_fish_wait(&mut g, &steve, bobber, 1), 1, "never less than a tick");
 
     // Events no plugin handles stop being sent.
-    assert_ne!(rt.wanted() & Ev::Move.bit(), 0);
+    assert!(rt.wanted().has(Ev::Move));
     let to = Location { x: 1.0, ..steve.location };
     assert!(rt.on_move(&mut g, &steve, steve.location, to));
-    assert_eq!(rt.wanted() & Ev::Move.bit(), 0);
-    assert_ne!(rt.wanted() & Ev::BlockBreak.bit(), 0);
+    assert!(!rt.wanted().has(Ev::Move));
+    assert!(rt.wanted().has(Ev::BlockBreak));
 
     // Timers run on the server's clock.
     assert!(!rt.has_timers());
@@ -1007,10 +1007,10 @@ fn plugins_rule_on_entities_blocks_and_items() {
     assert_eq!(g.take(), ["msg 1 spawns=1 deaths=2 hits=2 pistons=2 chunks=2/1 changes: fluid=2 other=1 random-tick=1"]);
 
     // Events nobody handles stop being asked about, one by one.
-    assert_ne!(rt.wanted() & Ev::BlockChange.bit(), 0);
-    assert_ne!(rt.wanted() & Ev::Move.bit(), 0);
+    assert!(rt.wanted().has(Ev::BlockChange));
+    assert!(rt.wanted().has(Ev::Move));
     assert!(rt.on_move(&mut g, &steve, steve.location, at(1.0, -60.0, 0.5)));
-    assert_eq!(rt.wanted() & Ev::Move.bit(), 0);
+    assert!(!rt.wanted().has(Ev::Move));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

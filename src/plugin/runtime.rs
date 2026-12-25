@@ -8,7 +8,8 @@ use super::powers::{self, Power, Powers, Rules};
 use super::times::{For, Load, Ticks, Times};
 use super::fill::Said;
 use super::deeds::Deed;
-use super::{fill, ground, java, *};
+use super::{counts, fill, ground, java, *};
+use crate::game::stats::Stat;
 use crate::game::plugin_packs::PluginPack;
 use crate::plugin::older;
 use crate::world::worldgen::own::{self, Land, MakesLand, Trouble, Wanted};
@@ -41,7 +42,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.122.0";
+pub const API_VERSION: &str = "0.123.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -100,6 +101,8 @@ pub struct State {
     host: HostPtr,
     /// Which changes of blocks it hears of (`hear-changes`; None: of all).
     changes: Option<Arc<changes::Rules>>,
+    /// Which statistics (`hear-statistics`; None: all).
+    counts: Option<counts::Rules>,
     /// The command being handled.
     used: Option<Used>,
     wasi: WasiCtx,
@@ -116,7 +119,7 @@ pub struct State {
     timers: Vec<Timer>,
     next_task: u32,
     /// Events it wants to hear of again, and no more, said since the last call began.
-    hears: [u128; 2],
+    hears: [Evs; 2],
     /// The plugin's key-value store (`storage.json` in its data folder).
     storage: BTreeMap<String, String>,
     storage_bytes: usize,
@@ -239,6 +242,7 @@ impl State {
             misnamed: false,
             host: HostPtr::default(),
             changes: None,
+            counts: None,
             used: None,
             wasi,
             table: ResourceTable::new(),
@@ -249,7 +253,7 @@ impl State {
             words: BTreeMap::new(),
             commands_dirty: false,
             timers: Vec::new(),
-            hears: [0; 2],
+            hears: [Evs::NONE; 2],
             next_task: 1,
             storage: BTreeMap::new(),
             storage_bytes: 0,
@@ -362,8 +366,8 @@ struct Loaded {
     off: bool,
     store: Store<State>,
     bindings: Bindings,
-    /// Events this plugin handles (bits of `Ev`); cleared as it answers `unhandled`.
-    wanted: u128,
+    /// Events this plugin handles; cleared as it answers `unhandled`.
+    wanted: Evs,
     enabled: bool,
     /// It trapped and is not called again.
     failed: bool,
@@ -503,7 +507,7 @@ impl Shelf {
             }
             let Ok(mut p) = p.try_borrow_mut() else { return Err(format!("{} waits for an answer itself", info.id)) };
             let p = &mut *p;
-            if !p.enabled || p.failed || p.wanted & Ev::Ask.bit() == 0 {
+            if !p.enabled || p.failed || !p.wanted.has(Ev::Ask) {
                 continue;
             }
             p.store.data_mut().depth = depth;
@@ -512,7 +516,7 @@ impl Shelf {
             from.others += began.elapsed();
             p.store.data_mut().depth = 0;
             match answer {
-                Some(Reply::Unhandled) => p.wanted &= !Ev::Ask.bit(),
+                Some(Reply::Unhandled) => p.wanted.set(Ev::Ask, false),
                 Some(Reply::Pass) => {}
                 Some(Reply::Answer(a)) if a.len() > ASK_MAX => return Err(format!("the answer of {} is bigger than {} MiB", p.info.id, ASK_MAX >> 20)),
                 Some(Reply::Answer(a)) => return Ok(Some(a)),
@@ -1284,14 +1288,14 @@ impl Runtime {
         self.disable_some(host, |_| true);
     }
 
-    pub fn wanted(&self) -> u128 {
-        self.plugins.iter().filter(|p| p.enabled && !p.failed).fold(0, |m, p| m | p.wanted)
+    pub fn wanted(&self) -> Evs {
+        self.plugins.iter().filter(|p| p.enabled && !p.failed).fold(Evs::NONE, |m, p| m.and(p.wanted))
     }
 
     /// Which changes of blocks the plugins hear of: the rules of each that hears of any (None: it
     /// hears of all).
     pub fn changes(&self) -> Vec<Option<Arc<changes::Rules>>> {
-        self.plugins.iter().filter(|p| p.enabled && !p.failed && p.wanted & Ev::BlockChange.bit() != 0).map(|p| p.store.data().changes.clone()).collect()
+        self.plugins.iter().filter(|p| p.enabled && !p.failed && p.wanted.has(Ev::BlockChange)).map(|p| p.store.data().changes.clone()).collect()
     }
 
     /// Other blocks are in the tags now: what the plugins asked to hear of is worked out anew.
@@ -1356,11 +1360,11 @@ impl Runtime {
                 let sender = self.plugins.at(from).info.id.clone();
                 for (i, mut p) in self.plugins.iter_mut().enumerate() {
                     let p = &mut *p;
-                    if i == from || !p.enabled || p.failed || p.wanted & Ev::Message.bit() == 0 {
+                    if i == from || !p.enabled || p.failed || !p.wanted.has(Ev::Message) {
                         continue;
                     }
                     if call(p, host, deadline, For::Other("on_message"), None, |b, s| b.flint_plugin_events().call_on_message(s, &sender, &topic, &payload)) == Some(Outcome::Unhandled) {
-                        p.wanted &= !Ev::Message.bit();
+                        p.wanted.set(Ev::Message, false);
                     }
                 }
             }
@@ -1602,12 +1606,12 @@ impl Runtime {
         let mut stopped_by = None;
         for (i, mut p) in self.plugins.iter_mut().enumerate() {
             let p = &mut *p;
-            if !p.enabled || p.failed || p.wanted & ev.bit() == 0 || self.asking.as_deref() == Some(p.info.id.as_str()) {
+            if !p.enabled || p.failed || !p.wanted.has(ev) || self.asking.as_deref() == Some(p.info.id.as_str()) {
                 continue;
             }
             let Some(r) = call(p, host, deadline, For::Event(ev), None, &mut f) else { continue };
             match seen(&r) {
-                Answer::Unhandled => p.wanted &= !ev.bit(),
+                Answer::Unhandled => p.wanted.set(ev, false),
                 Answer::Go => {}
                 Answer::Stop => {
                     stopped_by = Some(i);
@@ -1636,11 +1640,11 @@ impl Runtime {
         for mut p in self.plugins.iter_mut() {
             let p = &mut *p;
             let Some(m) = &msg else { break };
-            if !p.enabled || p.failed || p.wanted & Ev::Chat.bit() == 0 {
+            if !p.enabled || p.failed || !p.wanted.has(Ev::Chat) {
                 continue;
             }
             match call(p, host, deadline, For::Other("on_chat"), None, |b, s| b.flint_plugin_events().call_on_chat(s, player, m)) {
-                Some(ChatOutcome::Unhandled) => p.wanted &= !Ev::Chat.bit(),
+                Some(ChatOutcome::Unhandled) => p.wanted.set(Ev::Chat, false),
                 Some(ChatOutcome::Cancel) => msg = None,
                 Some(ChatOutcome::Rewrite(t)) => msg = Some(t),
                 Some(ChatOutcome::Format(line)) => format = Some(line),
@@ -1757,14 +1761,14 @@ impl Runtime {
     pub fn on_complete(&mut self, host: &mut (dyn Host + 'static), cmd: &CommandInfo, sender: CommandSender, args: &[String]) -> Vec<String> {
         let deadline = self.plugins.deadline;
         let mut p = self.plugins.at_mut(cmd.plugin);
-        if !p.enabled || p.failed || p.wanted & Ev::Complete.bit() == 0 {
+        if !p.enabled || p.failed || !p.wanted.has(Ev::Complete) {
             return Vec::new();
         }
         let name = cmd.own_name().to_string();
         match call(&mut p, host, deadline, For::Other("on_complete"), None, |b, s| b.flint_plugin_events().call_on_complete(s, &sender, &name, args)) {
             Some(Some(list)) => list,
             Some(None) => {
-                p.wanted &= !Ev::Complete.bit();
+                p.wanted.set(Ev::Complete, false);
                 Vec::new()
             }
             None => Vec::new(),
@@ -2148,11 +2152,11 @@ impl Runtime {
         for mut p in self.plugins.iter_mut() {
             let p = &mut *p;
             let Some(l) = &out else { break };
-            if !p.enabled || p.failed || p.wanted & Ev::SignChange.bit() == 0 {
+            if !p.enabled || p.failed || !p.wanted.has(Ev::SignChange) {
                 continue;
             }
             match call(p, host, deadline, For::Other("on_sign_change"), None, |b, s| b.flint_plugin_events().call_on_sign_change(s, player, pos, front, l)) {
-                Some(SignOutcome::Unhandled) => p.wanted &= !Ev::SignChange.bit(),
+                Some(SignOutcome::Unhandled) => p.wanted.set(Ev::SignChange, false),
                 Some(SignOutcome::Cancel) => out = None,
                 Some(SignOutcome::Rewrite(new)) => out = Some(new),
                 Some(SignOutcome::Allow) | None => {}
@@ -2169,11 +2173,11 @@ impl Runtime {
         let deadline = self.plugins.deadline;
         for mut p in self.plugins.iter_mut() {
             let p = &mut *p;
-            if !p.enabled || p.failed || p.wanted & Ev::Announce.bit() == 0 {
+            if !p.enabled || p.failed || !p.wanted.has(Ev::Announce) {
                 continue;
             }
             match call(p, host, deadline, For::Other("on_announce"), None, |b, s| b.flint_plugin_events().call_on_announce(s, player, kind, &line)) {
-                Some(ChatOutcome::Unhandled) => p.wanted &= !Ev::Announce.bit(),
+                Some(ChatOutcome::Unhandled) => p.wanted.set(Ev::Announce, false),
                 Some(ChatOutcome::Cancel) => return Announce::Silent,
                 Some(ChatOutcome::Rewrite(new) | ChatOutcome::Format(new)) => {
                     line = new.replacen(crate::game::chat::MESSAGE, &line, 1);
@@ -2451,11 +2455,11 @@ impl Runtime {
         let deadline = self.plugins.deadline;
         for mut p in self.plugins.iter_mut() {
             let p = &mut *p;
-            if !p.enabled || p.failed || p.wanted & Ev::ModMessage.bit() == 0 || !p.store.data().mod_channels.contains_key(channel) {
+            if !p.enabled || p.failed || !p.wanted.has(Ev::ModMessage) || !p.store.data().mod_channels.contains_key(channel) {
                 continue;
             }
             if call(p, host, deadline, For::Other("on_mod_message"), None, |b, s| b.flint_plugin_events().call_on_mod_message(s, player, channel, data)) == Some(Outcome::Unhandled) {
-                p.wanted &= !Ev::ModMessage.bit();
+                p.wanted.set(Ev::ModMessage, false);
             }
         }
     }
@@ -2630,6 +2634,98 @@ impl Runtime {
 
     pub fn on_pick_item(&mut self, host: &mut (dyn Host + 'static), player: &Player, what: &Picked, data: bool) -> bool {
         self.ask(host, Ev::PickItem, |b, s| b.flint_plugin_events().call_on_pick_item(s, player, what, data))
+    }
+
+    /// Whom a potion reaches and how strongly, if plugins changed that.
+    pub fn on_splash(&mut self, host: &mut (dyn Host + 'static), splash: Splash) -> Option<Vec<Splashed>> {
+        let (now, touched) = (RefCell::new(splash), Cell::new(false));
+        self.each(
+            host,
+            Ev::Splash,
+            |b, s| {
+                let splash = now.borrow().clone();
+                b.flint_plugin_events().call_on_splash(s, &splash)
+            },
+            |o| {
+                let (reached, answer) = match o {
+                    SplashOutcome::Unhandled => return Answer::Unhandled,
+                    SplashOutcome::Allow => return Answer::Go,
+                    SplashOutcome::Cancel => (Vec::new(), Answer::Stop),
+                    SplashOutcome::Change(to) => (to.clone(), Answer::Go),
+                };
+                let mut now = now.borrow_mut();
+                // (Nobody else comes in, and nobody twice.)
+                let to = |id: i32| reached.iter().find(|r| r.target == id).map(|r| if r.strength > 0.0 { r.strength.min(1.0) } else { 0.0 });
+                now.reached.retain_mut(|r| to(r.target).is_some_and(|strength| {
+                    r.strength = strength;
+                    strength > 0.0
+                }));
+                touched.set(true);
+                if now.reached.is_empty() { Answer::Stop } else { answer }
+            },
+        );
+        touched.get().then(|| now.into_inner().reached)
+    }
+
+    pub fn on_mob_effect(&mut self, host: &mut (dyn Host + 'static), mob: &Entity, effect: &Effect, source: Option<i32>) -> bool {
+        self.ask(host, Ev::MobEffect, |b, s| b.flint_plugin_events().call_on_mob_effect(s, mob, effect, source))
+    }
+
+    pub fn on_mob_teleport(&mut self, host: &mut (dyn Host + 'static), mob: &Entity, to: Location) -> bool {
+        self.ask(host, Ev::MobTeleport, |b, s| b.flint_plugin_events().call_on_mob_teleport(s, mob, to))
+    }
+
+    pub fn on_villager_job(&mut self, host: &mut (dyn Host + 'static), villager: &Entity, job: Option<&str>, was: Option<&str>) -> bool {
+        self.ask(host, Ev::VillagerJob, |b, s| b.flint_plugin_events().call_on_villager_job(s, villager, job, was))
+    }
+
+    pub fn on_beacon(&mut self, host: &mut (dyn Host + 'static), beacon: BlockPos, player: &Player, effect: &Effect) -> bool {
+        self.ask(host, Ev::Beacon, |b, s| b.flint_plugin_events().call_on_beacon(s, beacon, player, effect))
+    }
+
+    /// What somebody has to sell besides, if plugins say it is something else.
+    pub fn on_offers(&mut self, host: &mut (dyn Host + 'static), villager: &Entity, offers: Vec<TradeOffer>) -> Option<Vec<TradeOffer>> {
+        let (now, touched) = (RefCell::new(offers), Cell::new(false));
+        self.each(
+            host,
+            Ev::Offers,
+            |b, s| {
+                let offers = now.borrow().clone();
+                b.flint_plugin_events().call_on_offers(s, villager, &offers)
+            },
+            |o| {
+                let (offers, answer) = match o {
+                    OffersOutcome::Unhandled => return Answer::Unhandled,
+                    OffersOutcome::Allow => return Answer::Go,
+                    OffersOutcome::Cancel => (Vec::new(), Answer::Stop),
+                    OffersOutcome::Change(offers) => (offers.clone(), Answer::Go),
+                };
+                now.replace(offers);
+                touched.set(true);
+                answer
+            },
+        );
+        touched.get().then(|| now.into_inner())
+    }
+
+    /// What was counted of a player: each plugin hears of what it wants to know.
+    pub fn on_statistics(&mut self, host: &mut (dyn Host + 'static), player: &Player, counted: &[(Stat, Counted)]) {
+        let deadline = self.plugins.deadline;
+        for mut p in self.plugins.iter_mut() {
+            let p = &mut *p;
+            if !p.enabled || p.failed || !p.wanted.has(Ev::Statistics) {
+                continue;
+            }
+            let rules = &p.store.data().counts;
+            let mine: Vec<Counted> = counted.iter().filter(|(stat, _)| rules.as_ref().is_none_or(|r| r.take(*stat))).map(|(_, c)| c.clone()).collect();
+            if !mine.is_empty() && call(p, host, deadline, For::Event(Ev::Statistics), None, |b, s| b.flint_plugin_events().call_on_statistics(s, player, &mine)) == Some(Outcome::Unhandled) {
+                p.wanted.set(Ev::Statistics, false);
+            }
+        }
+    }
+
+    pub fn on_inventory_change(&mut self, host: &mut (dyn Host + 'static), player: &Player, changes: &[InventoryChange]) {
+        self.tell(host, Ev::InventoryChange, |b, s| b.flint_plugin_events().call_on_inventory_change(s, player, changes));
     }
 
     /// What is in a chest that had a loot table, if a plugin says it is something else.
@@ -2909,7 +3005,7 @@ fn call<R>(
     st.host.clear();
     st.used = None;
     let [again, no_more] = std::mem::take(&mut st.hears);
-    p.wanted = p.wanted & !no_more | again;
+    p.wanted = p.wanted.without(no_more).and(again);
     if let Some(db) = &mut st.db
         && db.end_call()
     {
@@ -3006,7 +3102,7 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
     let maker = Arc::new(maker);
     state.pool = Some((pool.clone(), maker.clone()));
     let (store, bindings) = maker.make(state, deadline(s))?;
-    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, failure_told: false, land: None, times: Times::default(), start_took: None })
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: Evs::ALL, enabled: false, failed: false, failure_told: false, land: None, times: Times::default(), start_took: None })
 }
 
 /// What a plugin prints by itself goes where the log goes, and like the log it waits for no
@@ -3133,6 +3229,13 @@ impl State {
         let h = self.host.get();
         h.about_to_ask();
         h
+    }
+
+    /// From now on it wants to hear of an event, whatever it answered before, or does not.
+    fn hears_again(&mut self, ev: Ev, hears: bool) {
+        let [again, no_more] = &mut self.hears;
+        again.set(ev, hears);
+        no_more.set(ev, !hears);
     }
 
     /// With one player only.
@@ -3564,8 +3667,7 @@ impl server::Host for State {
         self.not_in_a_job()?;
         self.changes = Some(Arc::new(changes::Rules::read(rules)?));
         // (It wants the event again, whatever it answered before.)
-        self.hears[0] |= Ev::BlockChange.bit();
-        self.hears[1] &= !Ev::BlockChange.bit();
+        self.hears_again(Ev::BlockChange, true);
         Ok(())
     }
 
@@ -5469,6 +5571,13 @@ impl server::Host for State {
         if line.say(News::Progress(data), Some(self.call_started + self.timeout)) { Ok(()) } else { Err("nobody listens any more".into()) }
     }
 
+    fn hear_statistics(&mut self, names: Vec<String>) -> Result<(), String> {
+        self.not_in_a_job()?;
+        self.counts = Some(counts::Rules::read(&names)?);
+        self.hears_again(Ev::Statistics, true);
+        Ok(())
+    }
+
     fn hear(&mut self, event: String, hears: bool) -> Result<(), String> {
         self.not_in_a_job()?;
         let Some(ev) = super::times::event(&event) else {
@@ -5477,10 +5586,7 @@ impl server::Host for State {
                 e => format!("there is no event {e}: their names begin with on, as on-block-hit does"),
             });
         };
-        let [again, no_more] = &mut self.hears;
-        let (to, from) = if hears { (again, no_more) } else { (no_more, again) };
-        *to |= ev.bit();
-        *from &= !ev.bit();
+        self.hears_again(ev, hears);
         Ok(())
     }
 

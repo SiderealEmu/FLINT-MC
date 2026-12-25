@@ -213,7 +213,7 @@ fn at_half_health_arrows_bounce_off_and_it_never_minds_effects() {
     assert!(!hit(&mut t, w, DamageKind::Drown, 6.0, None));
     let z = t.summon_nbt("skeleton", [8.5, -60.0, 0.5], &nbt("{NoAI:1b}")).unwrap();
     assert!(!hit(&mut t, w, DamageKind::MobAttack, 6.0, Some(z)), "friends can't hurt it");
-    assert!(!t.mob_add_effect(w, effect::Effect::new(effect::SLOWNESS, 200, 0)));
+    assert!(!t.mob_add_effect(w, effect::Effect::new(effect::SLOWNESS, 200, 0), None));
     assert!(at(&t, w).effects.is_empty());
 }
 

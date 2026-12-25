@@ -186,6 +186,36 @@ p.grant_step("minecraft:adventure/adventuring_time", "minecraft:plains")?;
 for a in server::advancements() { /* a.id, a.title, a.parent, a.criteria */ }
 ```
 
+### As it is counted
+
+`on_statistics` tells of each of those numbers when it grows. That is the shortest way to quests, jobs
+and rankings: the game has done the counting, whichever way a player did it. Say first which of them you
+need, or your plugin is called for every block and every step:
+
+```rust
+fn enable() -> Result<Self, String> {
+    server::hear_statistics(&["mined", "killed:zombie", "custom:walk_one_cm"])?;    // whole kinds, or single ones
+    // ...
+}
+
+fn on_statistics(&mut self, player: Player, counted: Vec<Counted>) -> Outcome {
+    for c in counted.iter().filter(|c| c.kind == "mined" && c.what.ends_with("_ore")) {
+        self.pays(&player, 5 * c.by);                       // `by`: so many more; `now`: all of them
+    }
+    Outcome::Allow
+}
+```
+
+It comes after the tick, with all that was counted in it, and for ways and times (`play_time`,
+`walk_one_cm`...) once a second. What a plugin writes itself with `set_statistic` is not told.
+`on_inventory_change` does the same for what a player has with them: which slots hold something else
+now, and what was in them, whether they picked it up, were given it, ate it or lost it.
+
+The example [`quests`](../examples/quests/src/lib.rs) is made of these two: things to mine, to strike
+down, to make and to bring, with a bar that says how far one is.
+
+### Advancements and coming back
+
 An advancement of the plugin's own is a file (`data/<plugin>/advancement/welcome.json`): see
 [data pack files](land.md#world-generation-and-other-data-pack-files). Bedrock players have no
 advancements screen: they get the message in the chat and the rewards.
@@ -274,6 +304,24 @@ player.set_breath(300)?;                                    // and `breath()` sa
 
 The example [`brawl`](../examples/brawl/src/lib.rs) has players knocked out until a friend helps them up, and
 `/brawl` changes the rules: combos, sumo, or a last round in which no totem helps.
+
+### Potions and beacons
+
+`on_splash` comes once for each bottle that breaks and each time a cloud does its work, before
+anybody gets anything. It says whom it reaches, with how much of it (1 next to it, less farther away),
+and you say who is spared:
+
+```rust
+fn on_splash(&mut self, splash: Splash) -> SplashOutcome {
+    let team = self.team_of(splash.thrower);
+    splash.sparing(|id| self.team_of(Some(id)) == team)     // or `Change`, with other strengths
+}
+```
+
+`potion` is the bottle, `cloud` the cloud's id if it is one, `effects` what is in it (none in a bottle of
+water, which puts out fires and hurts endermen). Afterwards `on_effect` and `on_mob_effect` still ask
+about each effect by itself, wherever it comes from: an arrow, a command, a witch. A beacon asks
+`on_beacon` about each player and each effect, so that it can be there for those who built it only.
 
 ## Protecting land
 

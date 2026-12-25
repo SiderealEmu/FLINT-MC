@@ -77,7 +77,10 @@ impl Sim {
     }
 
     /// `LivingEntity.addEffect` of a mob, with the sound of those that announce themselves.
-    pub(super) fn mob_takes_effect(&mut self, id: i32, e: effect::Effect) -> bool {
+    pub(super) fn mob_takes_effect(&mut self, id: i32, e: effect::Effect, source: Option<i32>) -> bool {
+        if !self.plugin_mob_effect(id, &e, source) {
+            return false;
+        }
         let Some(m) = self.mob_mut(id) else { return false };
         let new = !m.has_effect(e.id);
         let which = e.id;

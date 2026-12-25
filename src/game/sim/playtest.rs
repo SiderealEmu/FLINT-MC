@@ -67,6 +67,8 @@ struct Guest {
     list: Vec<String>,
     form: Option<(u32, Arc<Form>, Vec<Value>)>,
     menu: String,
+    /// What a merchant has to offer, on their screen.
+    offers: Arc<Vec<crate::game::trade::Offer>>,
     /// For the menu that opens next.
     menu_pictures: Vec<String>,
     /// The pages of a book in the player's hand.
@@ -198,6 +200,7 @@ impl Guest {
             list: Vec::new(),
             form: None,
             menu: String::new(),
+            offers: Default::default(),
             menu_pictures: Vec::new(),
             book: Vec::new(),
         }
@@ -233,8 +236,10 @@ impl Guest {
             Event::Form { id, form } => self.form = Some((*id, form.clone(), form.untouched())),
             Event::CloseForm => self.form = None,
             Event::MenuPictures(shown) => self.menu_pictures = crate::plugin::menu_pictures::names(shown),
+            Event::MerchantOffers { offers, .. } => self.offers = offers.clone(),
             Event::OpenScreen { title, .. } => {
                 self.form = None;
+                self.offers = Default::default();
                 self.menu = title.as_ref().map_or(String::new(), |t| told(&Text(t.clone())));
                 // (Its pictures by name.)
                 let pictures = std::mem::take(&mut self.menu_pictures);
@@ -943,6 +948,11 @@ impl Play<'_> {
                 out.push((Spot::Menu, self.called(&s)));
                 out.extend(more.iter().map(|l| (Spot::Menu, plain(l))));
             }
+            // (`20 Wheat for 1 Emerald`)
+            let some = |items: &[ItemStack]| {
+                items.iter().filter(|s| !s.is_empty()).map(|s| format!("{} {}", s.count, self.called(s))).collect::<Vec<_>>().join(" and ")
+            };
+            out.extend(g.offers.iter().map(|o| (Spot::Menu, format!("{} for {}", some(&[o.cost_a(), o.cost_b()]), some(std::slice::from_ref(&o.sell))))));
         }
         out.retain(|(_, t)| !t.trim().is_empty());
         out

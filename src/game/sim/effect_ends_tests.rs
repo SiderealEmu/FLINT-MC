@@ -210,10 +210,10 @@ fn a_mobs_effects_are_told_to_bedrock_players() {
     let cow = t.summon_nbt("cow", [3.5, -60.0, 0.5], &super::brain_tests::nbt("{PersistenceRequired:1b,NoAI:1b}")).unwrap();
     super::brain_tests::run(&mut t, 3);
     while rx.try_recv().is_ok() {}
-    assert!(t.mob_takes_effect(cow, Effect::new(SPEED, 600, 0)));
-    assert!(t.mob_takes_effect(cow, Effect::new(FIRE_RESISTANCE, 600, 0)));
-    assert!(t.mob_takes_effect(cow, Effect::new(BAD_OMEN, 600, 0)));
-    assert!(t.mob_takes_effect(cow, Effect::new(BAD_OMEN, 900, 1)));
+    assert!(t.mob_takes_effect(cow, Effect::new(SPEED, 600, 0), None));
+    assert!(t.mob_takes_effect(cow, Effect::new(FIRE_RESISTANCE, 600, 0), None));
+    assert!(t.mob_takes_effect(cow, Effect::new(BAD_OMEN, 600, 0), None));
+    assert!(t.mob_takes_effect(cow, Effect::new(BAD_OMEN, 900, 1), None));
     super::brain_tests::run(&mut t, 2);
     let told = t.mobs.list[&cow].data.snapshot();
     assert_eq!((told.swirls, told.fireproof), (1 << 8 | 12 << 1, true));

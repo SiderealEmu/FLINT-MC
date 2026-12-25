@@ -7,6 +7,30 @@ use super::{Action, Cx, Mob, view};
 use crate::data::blocks::{flag, registry};
 use crate::game::collide::Who;
 
+/// A mob that teleported while a plugin listens for that: where it was, and all that comes of it.
+#[derive(Debug)]
+pub struct Gone {
+    pub id: i32,
+    pub from: [f64; 3],
+    /// The face a shulker held on to there.
+    pub face: Option<u8>,
+    pub then: Vec<Action>,
+}
+
+/// Whether a plugin had it stay a moment ago.
+pub fn held(m: &Mob, cx: &Cx) -> bool {
+    cx.ask_teleports && cx.tick < m.no_jumps_until
+}
+
+/// It teleported from there, and what it did since `mark` (the length of `cx.out` before) came of
+/// that: a plugin that listens is asked, and until then nobody hears of it.
+pub fn ask(m: &Mob, cx: &mut Cx, from: [f64; 3], face: Option<u8>, mark: usize) {
+    if cx.ask_teleports {
+        let then = cx.out.split_off(mark);
+        cx.push(Action::Teleported(Box::new(Gone { id: m.id, from, face, then })));
+    }
+}
+
 static ENTITIES_CAN_TELEPORT_TO: BlockTag = BlockTag::new("entities_can_teleport_to");
 
 /// Teleport to (x, y, z), dropping down to the first block in `entities_can_teleport_to`.

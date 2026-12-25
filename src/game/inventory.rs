@@ -57,6 +57,8 @@ pub struct Inventory {
     /// Slots with something else in them since advancements and recipes last looked; the same
     /// since a screen other than the inventory came up; and which that is (its window).
     pub changed: u64,
+    /// The same since plugins last looked (sim/plugin_counts.rs).
+    pub moved: u64,
     behind: u64,
     screen: u8,
 }
@@ -104,7 +106,7 @@ pub type Drops = Vec<ItemStack>;
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { slots: vec![ItemStack::EMPTY; SIZE], tack: [ItemStack::EMPTY; 2], cursor: ItemStack::EMPTY, aside: Default::default(), selected: 0, state_id: 0, counted: 0, own_state: 0, dirty: 0, cursor_dirty: false, replaced: 0, changed: 0, behind: 0, screen: 0 }
+        Inventory { slots: vec![ItemStack::EMPTY; SIZE], tack: [ItemStack::EMPTY; 2], cursor: ItemStack::EMPTY, aside: Default::default(), selected: 0, state_id: 0, counted: 0, own_state: 0, dirty: 0, cursor_dirty: false, replaced: 0, changed: 0, moved: 0, behind: 0, screen: 0 }
     }
 }
 
@@ -168,6 +170,7 @@ impl Inventory {
             self.slots[i] = s;
             self.dirty |= 1 << i;
             self.changed |= 1 << i;
+            self.moved |= 1 << i;
         }
     }
 
@@ -253,6 +256,7 @@ impl Inventory {
     /// The client is told everything again.
     pub fn all_dirty(&mut self) {
         self.dirty = (1 << SIZE) - 1;
+        self.moved = self.dirty;
         self.cursor_dirty = true;
     }
 

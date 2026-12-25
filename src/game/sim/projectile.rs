@@ -25,7 +25,7 @@ use crate::game::mob::view::Region;
 use crate::game::mob::way::Move;
 use crate::game::mob::{self, Damage, Mob, MobType, combat};
 use crate::game::player::PortalKind;
-use crate::plugin::{Behind, ShotOutcome};
+use crate::plugin::{Behind, Ev, ShotOutcome};
 use crate::nbt::Tag;
 
 pub(super) mod blocks;
@@ -135,6 +135,11 @@ fn grow3(b: &Aabb, x: f64, y: f64, z: f64) -> Aabb {
 
 fn in_block_tag(tag: &str, state: u16) -> bool {
     crate::data::items::tags().block(tag).is_some_and(|t| t.contains(registry().block_index(state)))
+}
+
+/// How much of a potion somebody gets, after what plugins made of it (`Sim::plugin_splash`).
+fn strength_of(now: &Option<Vec<(i32, f64)>>, t: &Target, usual: f64) -> Option<f64> {
+    now.as_ref().map_or(Some(usual), |now| now.iter().find(|(id, _)| *id == t.id).map(|&(_, strength)| strength))
 }
 
 /// `AABB.distanceToSqr(AABB)`: the squared gap between two boxes (0 when they touch).
@@ -1761,7 +1766,8 @@ impl Sim {
     /// (`Projectile.getEffectSource`).
     fn give_effect_by(&mut self, m: &mut Mob, owner: Option<i32>, t: Target, e: crate::game::effect::Effect) {
         match owner {
-            None if t.player => {
+            // (Of mobs only plugins ask who it was.)
+            None if t.player || self.plugins.wants(Ev::MobEffect) => {
                 let id = m.id;
                 self.lend(m, |s| s.give_effect(t, e, Some(id)));
             }
@@ -1777,7 +1783,7 @@ impl Sim {
                 self.add_effect_from(t.id, e, source);
             }
         } else {
-            self.mob_takes_effect(t.id, e);
+            self.mob_takes_effect(t.id, e, source);
         }
     }
 
@@ -2437,11 +2443,15 @@ impl Sim {
         // puts out anything burning.
         let (hurts, puts_out) = (is("minecraft:hurts_water_sensitive_entities"), is("minecraft:extinguishes_entities"));
         if hurts || puts_out {
-            for t in self.living_in(&around) {
-                if dist2(m.pos, t.pos) >= 16.0 {
-                    continue;
-                }
-                if hurts && !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.b.sensitive_to_water(tm)) {
+            let melts = |s: &Sim, t: &Target| hurts && !t.player && s.mobs.list.get(&t.id).is_some_and(|tm| tm.b.sensitive_to_water(tm));
+            let mut wet = self.living_in(&around);
+            wet.retain(|t| dist2(m.pos, t.pos) < 16.0 && (melts(self, t) || puts_out && self.fire_ticks_of(*t) > 0));
+            let all: Vec<_> = wet.iter().map(|&t| (t, 1.0)).collect();
+            if let Some(now) = self.plugin_splash(m, Some(&item), thrower, &[], &all) {
+                wet.retain(|t| now.iter().any(|&(id, _)| id == t.id));
+            }
+            for t in wet {
+                if melts(self, &t) {
                     let d = Damage { kind: DamageKind::IndirectMagic, attacker, direct: Some(m.id), pos: Some(m.pos), breach: 0 };
                     self.with_mob(t.id, |mm, cx| combat::hurt_by_potion(mm, cx, d, 1.0, true));
                 }
@@ -2466,15 +2476,19 @@ impl Sim {
             };
             let duration_scale = item.component("potion_duration_scale").and_then(|t| t.as_f64()).unwrap_or(1.0);
             let margin = Self::margin(m);
+            let mut reached = Vec::new();
             for t in self.living_in(&grow3(&moved, 4.0, 2.0, 4.0)) {
                 if !t.player && self.mobs.list.get(&t.id).is_some_and(|tm| tm.t.name == "armor_stand") {
                     continue;
                 }
                 let d = box_dist2(&moved, &grow(&t.bb, margin));
-                if d >= 16.0 {
-                    continue;
+                if d < 16.0 {
+                    reached.push((t, 1.0 - d.sqrt() / 4.0));
                 }
-                let scale = 1.0 - d.sqrt() / 4.0;
+            }
+            let now = self.plugin_splash(m, Some(&item), thrower, &effects, &reached);
+            for (t, scale) in reached {
+                let Some(scale) = strength_of(&now, &t, scale) else { continue };
                 for e in &effects {
                     if crate::game::effect::is_instant(e.id) {
                         self.splash_instant(t, e.id, e.amplifier, scale, m, attacker);
@@ -2564,8 +2578,23 @@ impl Sim {
             return;
         }
         let owner = self.cloud_owner(m);
-        for t in self.living_in(&m.bb()) {
-            if !t.player && self.mobs.list.get(&t.id).is_none_or(|tm| tm.t.name == "armor_stand" || !effects.iter().any(|e| combat::can_be_affected(tm, e))) {
+        let takes = |s: &Sim, t: &Target| {
+            t.player || s.mobs.list.get(&t.id).is_some_and(|tm| tm.t.name != "armor_stand" && effects.iter().any(|e| combat::can_be_affected(tm, e)))
+        };
+        let around = self.living_in(&m.bb());
+        let now = self.plugins.wants(Ev::Splash).then(|| {
+            let old = &cl::cloud(m).unwrap().victims;
+            let near = |t: &Target| (t.pos[0] - m.pos[0]).powi(2) + (t.pos[2] - m.pos[2]).powi(2) <= (radius * radius) as f64;
+            let news = around.iter().filter(|t| near(t) && takes(self, t) && !old.iter().any(|v| v.0 == t.id));
+            let news: Vec<_> = news.map(|&t| (t, 1.0)).collect();
+            self.plugin_splash(m, None, owner, &effects, &news)
+        });
+        let now = now.flatten();
+        if m.removed {
+            return;
+        }
+        for t in around {
+            if !takes(self, &t) {
                 continue;
             }
             let (xd, zd) = (t.pos[0] - m.pos[0], t.pos[2] - m.pos[2]);
@@ -2578,11 +2607,16 @@ impl Sim {
             }
             c.victims.push((t.id, tick + c.reapplication_delay));
             let (on_use, duration_on_use) = (c.radius_on_use, c.duration_on_use);
+            let Some(strength) = strength_of(&now, &t, 1.0) else { continue };
             for e in &effects {
                 if crate::game::effect::is_instant(e.id) {
-                    self.splash_instant(t, e.id, e.amplifier, 0.5, m, owner);
+                    self.splash_instant(t, e.id, e.amplifier, 0.5 * strength, m, owner);
                 } else {
-                    self.give_effect_by(m, None, t, e.clone());
+                    let mut e = e.clone();
+                    if strength != 1.0 && e.duration > 0 {
+                        e.duration = (strength * e.duration as f64 + 0.5) as i32;
+                    }
+                    self.give_effect_by(m, None, t, e);
                 }
             }
             if on_use != 0.0 {

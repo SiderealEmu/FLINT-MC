@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.122.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.123.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -450,7 +450,7 @@ server does. The [example plugins](examples) have tests to look at.
 
 | Line | |
 |---|---|
-| `Alex sees "You have * coins"` | `*` stands for anything. Behind it, where: `in chat`, `in the action bar`, `sidebar`, `boss bar`, `form`, `menu`, `book`, `player list`, `death screen`, `goodbye` (why they were sent away), `world` ([words drawn there](guide/screens.md#drawing-into-the-world)), `as a title`, `subtitle`, `toast`, `on the button` ([what phones show](guide/players.md#clicks-on-a-phone) for whom a Bedrock player looks at) |
+| `Alex sees "You have * coins"` | `*` stands for anything. Behind it, where: `in chat`, `in the action bar`, `sidebar`, `boss bar`, `form`, `menu` (of a villager too: `20 Wheat for 1 Emerald`), `book`, `player list`, `death screen`, `goodbye` (why they were sent away), `world` ([words drawn there](guide/screens.md#drawing-into-the-world)), `as a title`, `subtitle`, `toast`, `on the button` ([what phones show](guide/players.md#clicks-on-a-phone) for whom a Bedrock player looks at) |
 | `Alex does not see "coins"` | |
 | `Alex hears minecraft:block.bell.use` | and `does not hear` |
 | `Alex sees minecraft:flame particles` | and `does not see`; [your own](guide/sounds.md#particles-of-your-own) go by their id too |
