@@ -193,7 +193,7 @@ impl Conn {
         let edges = self.border.own.unwrap_or_else(|| self.world.border());
         let at = [self.pos.x, self.pos.y, self.pos.z];
         let distance = edges.distance(at[0], at[2]);
-        let java = self.java_look && crate::looks::parts().border;
+        let java = self.java_look && self.look_parts.border;
         let seen = if java { WALL_SEEN } else { SEEN };
         if distance > seen && self.border.barriers.is_empty() && !self.border.fog && self.border.moving.is_none() {
             return;

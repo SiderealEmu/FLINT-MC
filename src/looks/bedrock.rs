@@ -34,7 +34,7 @@ pub struct Sources<'a> {
 }
 
 /// What is in the pack that the server has to know of.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Parts {
     pub stands: bool,
     pub border: bool,
@@ -87,9 +87,17 @@ fn bare(text: &str) -> String {
     text.lines().filter(|l| !l.trim_start().starts_with("//")).flat_map(|l| [l, "\n"]).collect()
 }
 
+/// The pack as far as it could be made.
+pub struct Made {
+    pub pack: BedrockPack,
+    pub parts: Parts,
+    /// What had to be left out, and why.
+    pub missing: Vec<(&'static str, String)>,
+}
+
 /// The pack, and what is in it. The attack indicator and the particles have to be; of the rest
 /// what cannot be made is left out.
-pub fn build(from: &Sources) -> Result<(BedrockPack, Parts), String> {
+pub fn build(from: &Sources) -> Result<Made, String> {
     let texture = from.texture;
     let mut files: Files = FILES.map(|(name, text)| (name.into(), bare(text).into_bytes())).into();
     for name in SWORD {
@@ -110,11 +118,12 @@ pub fn build(from: &Sources) -> Result<(BedrockPack, Parts), String> {
         files.push((format!("textures/flint/particle/{}.png", s.name), img.encode_png()));
         files.push((format!("particles/flint_{}.json", s.name), text(s.effect(img.w, img.h))));
     }
-    let mut add = |what: &str, made: Result<Files, String>| {
+    let mut missing = Vec::new();
+    let mut add = |what: &'static str, made: Result<Files, String>| {
         let fine = made.is_ok();
         match made {
             Ok(more) => files.extend(more),
-            Err(e) => log::warn!("Bedrock players do not get Java's {what} until the next start: {e}"),
+            Err(e) => missing.push((what, e)),
         }
         fine
     };
@@ -128,7 +137,8 @@ pub fn build(from: &Sources) -> Result<(BedrockPack, Parts), String> {
     add("spectral arrow", mobs::spectral_arrow(from));
     files.extend(crate::bedrock::hand::files().iter().cloned());
     files.push(("pack_icon.png".into(), include_bytes!("../../docs/logo/flint-icon-512.png").to_vec()));
-    Ok((BedrockPack::seal("Java's look (Flint)", "Makes the game look as it does on Java Edition, whose rules this server plays by", &files), parts))
+    let pack = BedrockPack::seal("Java's look (Flint)", "Makes the game look as it does on Java Edition, whose rules this server plays by", &files);
+    Ok(Made { pack, parts, missing })
 }
 
 /// A picture as plain RGBA (some of Mojang's have a palette).
@@ -257,9 +267,10 @@ pub mod tests {
             img.set(0, 0, [id.len() as u8, 9, 9, 255]);
             Ok(img.encode_png())
         };
-        let (pack, parts) = build(&Sources { texture: &texture, sample: &sample, sound: &|name, _| Ok(name.as_bytes().to_vec()) }).unwrap();
-        assert_eq!(parts, Parts { stands: true, border: true, sounds: true });
-        pack
+        let made = build(&Sources { texture: &texture, sample: &sample, sound: &|name, _| Ok(name.as_bytes().to_vec()) }).unwrap();
+        assert_eq!(made.parts, Parts { stands: true, border: true, sounds: true });
+        assert_eq!(made.missing, []);
+        made.pack
     }
 
     /// As much of Mojang's definitions as is looked at.
@@ -308,9 +319,12 @@ pub mod tests {
     fn what_cannot_be_fetched_is_left_out() {
         let png = Image::new(32, 32).encode_png();
         let texture = |id: &str| if id.starts_with("misc") || id.starts_with("entity") { Err("gone".into()) } else { Ok(png.clone()) };
-        let (pack, parts) = build(&Sources { texture: &texture, sample: &|_| Err("gone".into()), sound: &|_, _| Err("gone".into()) }).unwrap();
-        assert_eq!(parts, Parts::default());
-        assert!(crate::plugin::zip::read(&pack.zip).iter().all(|(n, _)| !n.starts_with("entity") && !n.contains("border") && !n.contains("sound")));
+        let made = build(&Sources { texture: &texture, sample: &|_| Err("gone".into()), sound: &|_, _| Err("gone".into()) }).unwrap();
+        assert_eq!(made.parts, Parts::default());
+        // Each is named with the reason, for the log and to be asked for again.
+        assert_eq!(made.missing.len(), 6);
+        assert!(made.missing.contains(&("killer rabbit", "gone".into())), "{:?}", made.missing);
+        assert!(crate::plugin::zip::read(&made.pack.zip).iter().all(|(n, _)| !n.starts_with("entity") && !n.contains("border") && !n.contains("sound")));
     }
 
     #[test]
