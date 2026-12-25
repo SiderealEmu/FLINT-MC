@@ -317,6 +317,8 @@ pub(in crate::game::sim) struct ConnState {
     pub answered: bool,
     /// The names of this world a Bedrock client was told of, to complete commands with.
     pub lists: Option<Arc<crate::command::live::Lists>>,
+    /// How far it is in the demo (`--demo`).
+    pub demo: crate::game::sim::demo::Played,
 }
 
 impl Default for ConnState {
@@ -338,6 +340,7 @@ impl Default for ConnState {
             asked: None,
             answered: false,
             lists: None,
+            demo: Default::default(),
         }
     }
 }

@@ -22,6 +22,7 @@ pub mod encode;
 mod flood;
 pub mod light;
 mod recent;
+mod relit;
 pub mod bulk;
 pub mod made;
 pub mod missing;
@@ -29,6 +30,7 @@ mod old;
 pub mod over;
 mod past;
 pub mod movers;
+pub mod optimize;
 pub mod far;
 pub mod follow;
 mod hollow;
@@ -419,6 +421,11 @@ impl GenOptions {
         GenOptions { structures: false, level_type: "flat".into(), seed: String::new(), threads: 1, far: None, generator_settings: None }
     }
 
+    /// New worlds are the one of the demo (`WorldOptions.DEMO_OPTIONS`).
+    pub fn of_the_demo(&mut self) {
+        self.structures = true;
+        (self.level_type, self.seed) = ("normal".into(), "North Carolina".into());
+    }
 }
 
 /// `WorldOptions.parseSeed`: a number, else Java's `String.hashCode`, else random.
@@ -477,6 +484,7 @@ pub struct Land {
     java_raw_below: usize,
     /// How many changes chunks had, also by coming and going.
     edits: AtomicU64,
+    beside: relit::Beside,
     shards: Vec<RwLock<rustc_hash::FxHashMap<ChunkPos, Arc<LiveChunk>>>>,
     /// Chunks asked of the generator and not delivered yet (sharded like `shards`), with the
     /// time in seconds the game last asked for them itself (None: only for players to see).
@@ -725,6 +733,16 @@ pub fn level_hardcore(dir: &Path, set: Option<bool>) -> bool {
         });
     }
     read_gzip_nbt(&dir.join("level.dat")).ok().and_then(|l| l.compound("Data")?.compound("difficulty_settings")?.get("hardcore")?.as_i64()).is_some_and(|v| v != 0)
+}
+
+/// Notes in a new world's settings that it has a bonus chest (vanilla's file says so as well).
+pub fn note_bonus_chest(dir: &Path) -> io::Result<()> {
+    let file = dir.join("data/minecraft/world_gen_settings.dat");
+    let mut all = read_gzip_nbt(&file)?;
+    if let Some(Tag::Compound(d)) = all.get_mut("data") {
+        d.insert("bonus_chest", Tag::Byte(1));
+    }
+    write_gzip_nbt(&file, &all)
 }
 
 /// Whether the world's difficulty is locked (level.dat `difficulty_settings.locked`); `set`
@@ -1101,6 +1119,7 @@ impl World {
             template_bedrock: OnceLock::new(),
             java_raw_below: if java_threshold < 0 { usize::MAX } else { java_threshold as usize },
             edits: AtomicU64::new(0),
+            beside: Default::default(),
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
@@ -1217,6 +1236,7 @@ impl World {
             template_bedrock: OnceLock::new(),
             java_raw_below: overworld.java_raw_below,
             edits: AtomicU64::new(0),
+            beside: Default::default(),
             shards: (0..SHARDS).map(|_| RwLock::default()).collect(),
             pending: (0..SHARDS).map(|_| Mutex::new(Default::default())).collect(),
             views: Default::default(),
@@ -1487,7 +1507,11 @@ impl World {
 
     /// The chunk, if it was saved whole.
     fn load(&self, pos: ChunkPos) -> Option<Chunk> {
-        self.load_part(pos, true).map(|l| l.0)
+        let mut c = self.load_part(pos, true)?.0;
+        if c.unlit {
+            self.light_from_around(pos, &mut c);
+        }
+        Some(c)
     }
 
     /// What was saved of a chunk, how far it had been made, and its saved heightmaps if that is
@@ -1548,6 +1572,11 @@ impl World {
         }
         if chunk.fresh.is_some() {
             Arc::make_mut(&mut chunk).fresh = None;
+        }
+        // (Its light was worked out: that is saved.)
+        let dirty = dirty || chunk.unlit;
+        if chunk.unlit {
+            Arc::make_mut(&mut chunk).unlit = false;
         }
         let found = if generated { Vec::new() } else { find_tickers(&chunk) };
         let portals = if generated { Vec::new() } else { find_portals(pos, &chunk) };
@@ -2794,6 +2823,7 @@ impl World {
             f.evict(std::iter::empty(), now);
         }
         self.packing.unlike.lock().retain(|p, _| self.views.contain(*p));
+        self.forget_those_beside();
         if let Some(p) = self.gen_pipeline() {
             p.tidy();
             // Half made chunks nobody needs are forgotten once they are saved. (A backup under

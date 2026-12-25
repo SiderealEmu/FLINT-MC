@@ -342,6 +342,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Moving a server here: the first start in the folder of a vanilla, Paper or Spigot server takes over its
   `server.properties`, and brings the parts of the world that Paper and Spigot keep elsewhere (seed, game rules, Nether, End) to
   their places
+- [x] The options of vanilla's server: `--port`, `--world`, `--universe`, `--bonusChest`, `--demo`, `--forceUpgrade`,
+  `--eraseCache`, `--recreateRegionFiles`, `--initSettings`, `--pidFile`, `--safeMode` (`tools/parity/start_options.py`)
+- [x] Chunks saved without light (worlds of older versions, Paper's) get it across the borders of chunks as well
 - [x] The seam between chunks of an old world and new land next to them is smoothed as in vanilla
   (terrain blending), and structures that began in old land go on there (`tools/parity/seam.py`)
 - [x] Chunks at the edge of explored land are saved half made, with the parts of trees and ores their

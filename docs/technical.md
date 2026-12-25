@@ -1772,6 +1772,28 @@ A start without a `flint.toml` in a folder with a `server.properties` takes its 
 (`src/config/vanilla.rs`): the lines that differ from Flint's usual ones go into the new `flint.toml`, the console names
 them, and what can't be taken over is told as a warning. Later starts don't look at `server.properties` any more.
 
+### Options at the start
+
+`flint --help` lists them. Besides Flint's own (`--check-plugins`, `--measure`, `--backup` and its kin, `--new-plugin`,
+`--test-plugin`) it takes every option of Minecraft's own server, read as that one reads them (one dash or two, `=` or a blank before a
+value, as few letters as tell it from the others), so scripts and hosting panels made for that server work
+(`src/start.rs`):
+
+- `--port`, `--world` and `--universe` go before what `flint.toml` says, for this start.
+- `--forceUpgrade` brings every chunk of an older world up to date before the start, on all cores; without it each chunk is
+  when somebody gets there. With `--eraseCache` heights and light are left out, to be worked out anew.
+  `--recreateRegionFiles` does the same and writes each region file anew, without gaps, packed as
+  `region_file_compression` says (`src/world/optimize.rs`).
+- `--bonusChest` puts a chest near the spawn of a new world. `--demo` is vanilla's demo: its world, and five days to play
+  (`src/game/sim/demo.rs`). Bedrock's game has no pictures for it: its players read the same in the chat.
+- `--safeMode`, `--initSettings` (makes `flint.toml`, and ends), `--pidFile`, `--nogui`. `--serverId` and `--jfrProfile` have nothing to do here.
+
+What it does not know ends the start with a sentence that says so. `tools/parity/start_options.py` tries all of them on both
+servers, and compares the region files they make of an old world.
+
+A chunk that was saved without its light (vanilla drops the light of older worlds, and Paper marks its chunks as unlit) gets it
+when it is loaded, together with what shines in from the chunks around it (`src/world/relit.rs`).
+
 These are Flint's own settings and the most used of vanilla's. The other ones of vanilla's
 `server.properties` (`spawn_protection`, `resource_pack`, `hardcore`, `enable_query` and so on) are
 in the file under the same names with `_`, with comments that explain them.
