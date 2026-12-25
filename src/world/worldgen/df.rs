@@ -4,6 +4,7 @@
 
 use super::interval::Interval;
 use super::noise::{self, NoiseStack, NormalNoise, Simplex};
+use super::providers::Whole;
 use super::rand::{Positional, Random};
 use super::sampler::{Axis, Metric, RoundTy, Sampler, round_to_int};
 use super::spline::{Multi, SampSpline, Spline};
@@ -125,7 +126,7 @@ impl Coord {
     pub fn parse_anchor(v: &Value) -> Option<Coord> {
         let o = v.as_object()?;
         let (k, n) = o.iter().next()?;
-        let n = n.as_i64()? as i32;
+        let n = n.whole()? as i32;
         Some(match k.as_str() {
             "absolute" => Coord::Abs(n),
             "above_bottom" => Coord::AboveBottom(n),
@@ -276,7 +277,7 @@ impl Loader {
 
     pub fn parse(&mut self, v: &Value) -> Result<DfRef, String> {
         let f = |v: &Value, k: &str| -> Result<f64, String> { v.get(k).and_then(|x| x.as_f64()).ok_or_else(|| format!("missing {k}")) };
-        let i = |v: &Value, k: &str| -> Result<i32, String> { v.get(k).and_then(|x| x.as_i64()).map(|x| x as i32).ok_or_else(|| format!("missing {k}")) };
+        let i = |v: &Value, k: &str| -> Result<i32, String> { v.get(k).and_then(|x| x.whole()).map(|x| x as i32).ok_or_else(|| format!("missing {k}")) };
         Ok(Arc::new(match v {
             Value::Number(n) => Df::Const(n.as_f64().unwrap_or(0.0) as f32),
             Value::String(s) => Df::Holder(self.named(s)?),
@@ -299,7 +300,7 @@ impl Loader {
                     },
                     "end_outer_islands" => Df::EndIslands,
                     "distance_to_point" => {
-                        let p: Vec<i32> = v.get("point").and_then(|p| p.as_array()).map(|a| a.iter().filter_map(|x| x.as_i64()).map(|x| x as i32).collect()).unwrap_or_default();
+                        let p: Vec<i32> = v.get("point").and_then(|p| p.as_array()).map(|a| a.iter().filter_map(|x| x.whole()).map(|x| x as i32).collect()).unwrap_or_default();
                         if p.len() != 3 {
                             return Err("distance_to_point: bad point".into());
                         }
@@ -322,7 +323,7 @@ impl Loader {
                         };
                         let coord = |k: &str| -> Result<Coord, String> {
                             let c = v.get(k).ok_or_else(|| format!("gradient: missing {k}"))?;
-                            c.as_i64().map(|n| Coord::Abs(n as i32)).or_else(|| Coord::parse_anchor(c)).ok_or_else(|| format!("gradient: bad {k}"))
+                            c.whole().map(|n| Coord::Abs(n as i32)).or_else(|| Coord::parse_anchor(c)).ok_or_else(|| format!("gradient: bad {k}"))
                         };
                         Df::Gradient(axis, tiling, coord("from_coordinate")?, coord("to_coordinate")?, f(v, "from_value")? as f32, f(v, "to_value")? as f32)
                     }
@@ -395,7 +396,7 @@ impl Loader {
                         let ax = |k: &str| -> Result<(Mode, i32), String> {
                             let a = v.get(k).ok_or_else(|| format!("upscale: missing {k}"))?;
                             let m = a.get("mode").and_then(|m| m.as_str()).and_then(Mode::parse).ok_or("upscale: bad mode")?;
-                            let c = a.get("cell_size").and_then(|c| c.as_i64()).ok_or("upscale: bad cell_size")? as i32;
+                            let c = a.get("cell_size").and_then(|c| c.whole()).ok_or("upscale: bad cell_size")? as i32;
                             Ok((m, c))
                         };
                         Df::Upscale(child(self, "input")?, [ax("x")?, ax("y")?, ax("z")?])

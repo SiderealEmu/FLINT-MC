@@ -20,7 +20,7 @@
 //! stands between characters. A pixel painted 9 wide and 10 high is then 10 by 10.
 
 use super::super::content::BedrockPack;
-use super::super::{ScreenCorner, ScreenPicture};
+use super::super::{FullPicture, ScreenCorner, ScreenPicture};
 use super::solid;
 use crate::skin::image::Image;
 use std::sync::LazyLock;
@@ -40,6 +40,10 @@ const AWAY: i32 = 96;
 
 /// The marks, by corner: left, middle, right. As in the pack's `ui/hud_screen.json`.
 const MARKS: [&str; 3] = ["flint_pic_l_", "flint_pic_m_", "flint_pic_r_"];
+
+/// The mark of the picture that fills the screen, and its place behind the corners.
+const FULL_MARK: &str = "flint_pic_f_";
+const FULL: usize = MARKS.len();
 
 /// The least time between two pictures: the client takes one over in a few frames.
 const APART: Duration = Duration::from_millis(150);
@@ -144,9 +148,12 @@ fn rows(at: usize, pictures: &[&ScreenPicture]) -> String {
 pub struct Titles {
     /// The client has the pack.
     pub on: bool,
-    corners: [Corner; 3],
+    /// The last is the picture that fills the screen.
+    corners: [Corner; 4],
     /// Until when a real title shows.
     busy: Option<Instant>,
+    /// The line has no room for a picture before then.
+    held: Option<Instant>,
     /// When the last picture went.
     sent: Option<Instant>,
     /// Fade in, stay and fade out of real titles, in ticks.
@@ -167,7 +174,7 @@ const TIMES: [i32; 3] = [10, 70, 20];
 
 impl Default for Titles {
     fn default() -> Titles {
-        Titles { on: false, corners: Default::default(), busy: None, sent: None, times: TIMES, for_pictures: Some(false) }
+        Titles { on: false, corners: Default::default(), busy: None, held: None, sent: None, times: TIMES, for_pictures: Some(false) }
     }
 }
 
@@ -177,11 +184,37 @@ impl Titles {
         if !self.on {
             return;
         }
-        for (at, c) in self.corners.iter_mut().enumerate() {
+        for (at, c) in self.corners[..FULL].iter_mut().enumerate() {
             let here: Vec<&ScreenPicture> = pictures.iter().filter(|p| corner(p) == at).collect();
             let text = if here.is_empty() { String::new() } else { rows(at, &here) };
             if text != c.text {
                 *c = Corner { text, due: Some(now) };
+            }
+        }
+    }
+
+    /// This picture fills the screen now, over all others, or none does.
+    pub fn show_full(&mut self, picture: Option<&FullPicture>, now: Instant) {
+        if !self.on {
+            return;
+        }
+        let text = picture.map_or_else(String::new, |p| {
+            let mut out = String::with_capacity(p.pixels.len() * 3 + p.height as usize);
+            for (y, row) in p.pixels.chunks(p.width.max(1) as usize).enumerate() {
+                if y > 0 {
+                    out.push('\n');
+                }
+                out.extend(row.iter().filter_map(|c| char::from_u32(FIRST + nearest(*c))));
+            }
+            out
+        });
+        let c = &mut self.corners[FULL];
+        if text != c.text {
+            let gone = text.is_empty();
+            *c = Corner { text, due: Some(now) };
+            if gone {
+                // (After it, in their order.)
+                self.again(now + APART);
             }
         }
     }
@@ -233,10 +266,21 @@ impl Titles {
         }
     }
 
+    /// Whose turn it is: the one that has waited longest. What fills the screen is alone.
+    fn turn(&self) -> Option<(usize, &Corner)> {
+        let full = !self.corners[FULL].text.is_empty();
+        self.corners.iter().enumerate().filter(|(at, c)| c.due.is_some() && (!full || *at == FULL)).min_by_key(|(_, c)| c.due)
+    }
+
     /// When the next picture may go, if one has to.
     pub fn deadline(&self) -> Option<Instant> {
-        let due = self.corners.iter().filter_map(|c| c.due).min()?;
-        Some([self.busy, self.sent.map(|s| s + APART)].into_iter().flatten().fold(due, Instant::max))
+        let due = self.turn()?.1.due?;
+        Some([self.busy, self.held, self.sent.map(|s| s + APART)].into_iter().flatten().fold(due, Instant::max))
+    }
+
+    /// The line has no room for the one that is due: it waits, and by then it may be another.
+    pub fn hold(&mut self, until: Instant) {
+        self.held = Some(until);
     }
 
     /// The title to send now, if it is time for one.
@@ -244,11 +288,11 @@ impl Titles {
         if self.deadline()? > now {
             return None;
         }
-        // The one that has waited longest.
-        let (at, c) = self.corners.iter_mut().enumerate().filter(|(_, c)| c.due.is_some()).min_by_key(|(_, c)| c.due)?;
+        let at = self.turn()?.0;
+        let c = &mut self.corners[at];
         c.due = (!c.text.is_empty()).then(|| now + AGAIN);
         self.sent = Some(now);
-        Some(format!("{}{}", MARKS[at], c.text))
+        Some(format!("{}{}", MARKS.get(at).unwrap_or(&FULL_MARK), c.text))
     }
 }
 
@@ -259,7 +303,7 @@ pub(crate) mod tests {
 
     /// Draw a title as the pack does: the corner's mark, and the pixels by place.
     pub fn draw(title: &str) -> (&str, BTreeMap<(usize, usize), u32>) {
-        let mark = MARKS.iter().find(|m| title.starts_with(**m)).expect("a mark");
+        let mark = MARKS.iter().chain([&FULL_MARK]).find(|m| title.starts_with(**m)).expect("a mark");
         let mut out = BTreeMap::new();
         let rest = &title[mark.len()..];
         let mut widths = std::collections::BTreeSet::new();
@@ -318,6 +362,38 @@ pub(crate) mod tests {
         // 7 wide: a pixel at the very right, four that end 3 before it, one of them clear.
         let want = [((6, 0), 0xff0000), ((0, 2), 0xffffff), ((2, 2), 0xffffff), ((3, 2), 0xffffff)];
         assert_eq!(draw(&title), (MARKS[2], BTreeMap::from(want)));
+    }
+
+    #[test]
+    fn a_full_picture_is_there_until_it_is_taken_away() {
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let p = FullPicture { width: 3, height: 2, scale: 2, pixels: vec![0, 0xff_ffff, 0, 0, 0, 0xff_ffff] };
+        let mut t = Titles::default();
+        t.show_full(Some(&p), t0);
+        assert_eq!(t.deadline(), None, "a client without the pack is sent none");
+        t.on = true;
+        t.show_full(Some(&p), t0);
+        let title = t.next(t0).unwrap();
+        let white = 0xff_ffff;
+        assert_eq!(draw(&title), (FULL_MARK, BTreeMap::from([((0, 0), 0), ((1, 0), white), ((2, 0), 0), ((0, 1), 0), ((1, 1), 0), ((2, 1), white)])));
+        t.show_full(Some(&p), ms(500));
+        assert_eq!(t.next(ms(500)), None, "the same is not sent again");
+        assert!(t.next(ms(3000)).is_some(), "but said again before its title ends");
+        t.show(&[picture(ScreenCorner::TopLeft, 0, 0, 1, 0xff_0000)], ms(3500));
+        assert_eq!(t.deadline(), Some(ms(6000)), "a corner's waits for the screen");
+        t.show_full(None, ms(4000));
+        assert_eq!(t.next(ms(4000)).as_deref(), Some(FULL_MARK));
+        assert!(t.next(ms(4150)).unwrap().starts_with(MARKS[0]));
+        t.show(&[], ms(4500));
+        assert!(t.next(ms(4500)).is_some());
+        assert_eq!(t.deadline(), None);
+        // While the line has no room they wait, and only the newest is sent then.
+        t.show_full(Some(&p), ms(5000));
+        t.hold(ms(5050));
+        assert_eq!((t.next(ms(5049)), t.deadline()), (None, Some(ms(5050))));
+        t.show_full(Some(&FullPicture { pixels: vec![white; 6], ..p.clone() }), ms(5049));
+        assert!(draw(&t.next(ms(5050)).unwrap()).1.values().all(|c| *c == white));
     }
 
     #[test]
@@ -380,7 +456,7 @@ pub(crate) mod tests {
     fn the_pack_holds_every_character_and_knows_the_marks() {
         let files: BTreeMap<String, Vec<u8>> = crate::plugin::zip::read(&pack().zip).into_iter().collect();
         let hud = std::str::from_utf8(&files["ui/hud_screen.json"]).unwrap();
-        for m in MARKS {
+        for m in MARKS.iter().chain([&FULL_MARK]) {
             assert_eq!(hud.matches(&format!("\"$mark\": \"{m}\"")).count(), 1);
             assert_eq!(hud.matches(&format!("_string - '{m}')")).count(), 2, "its text, and whether it shows");
             assert!(m.starts_with("flint_pic_"));

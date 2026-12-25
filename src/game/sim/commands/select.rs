@@ -215,7 +215,7 @@ impl Sim {
 
     /// The player with this name (any case), if online.
     pub(in crate::game::sim) fn player_by_name(&self, name: &str) -> Option<i32> {
-        self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| p.snap.id)
+        self.players.named(name).map(|p| p.snap.id)
     }
 
     /// An entity's plain name (vanilla `getName().getString()`).
@@ -395,9 +395,14 @@ impl Sim {
     /// Whether an entity has all of this data (`NbtPredicate.matches`). Items and tags are looked at
     /// where they are; of the rest only what is asked for is written down first.
     pub(in crate::game::sim) fn ent_has_nbt(&self, id: i32, wanted: &Compound) -> bool {
+        self.seen(id).is_some_and(|e| self.has_nbt(e, wanted))
+    }
+
+    fn has_nbt(&self, e: Seen, wanted: &Compound) -> bool {
+        let id = e.id();
         let mut left: SmallVec<[&str; 8]> = SmallVec::new();
         let near = wanted.0.iter().all(|(name, v)| {
-            self.ent_shows(id, name, v).unwrap_or_else(|| {
+            e.shows(name, v).unwrap_or_else(|| {
                 left.push(name);
                 true
             })
@@ -410,45 +415,6 @@ impl Sim {
             assert_eq!(has, whole, "{wanted:?}");
         }
         has
-    }
-
-    /// Whether an entity's field has all of `wanted`, if that can be seen without writing the field
-    /// down.
-    fn ent_shows(&self, id: i32, name: &str, wanted: &Tag) -> Option<bool> {
-        let tagged = |tags: &[String]| match wanted {
-            Tag::List(_, w) => !tags.is_empty() && !w.is_empty() && w.iter().all(|w| w.as_str().is_some_and(|w| tags.iter().any(|t| t == w))),
-            _ => false,
-        };
-        if let Some(p) = self.players.get(&id) {
-            let slot = |i: usize, w: &Tag| {
-                let s = &p.inv.slots[i];
-                !s.is_empty() && matches!(w, Tag::Compound(w) if w.0.iter().all(|(k, v)| if k == "Slot" { *v == Tag::Byte(i as i8) } else { s.shows(k, v) }))
-            };
-            let slots = 0..crate::game::inventory::MAIN_END;
-            return match (name, wanted) {
-                ("SelectedItem", w) => Some(item_shows(p.inv.held(), w)),
-                ("Inventory", Tag::List(_, w)) if !w.is_empty() => Some(w.iter().all(|w| slots.clone().any(|i| slot(i, w)))),
-                _ => None,
-            };
-        }
-        if let Some(m) = self.mobs.list.get(&id) {
-            use crate::game::mob::{decor, slot, types_gen::id::ITEM_DISPLAY};
-            return match (name, wanted) {
-                ("Tags", _) => Some(tagged(&m.tags)),
-                ("Item", w) if decor::is_frame(m.ty) => Some(item_shows(decor::item(m), w)),
-                ("item", w) if m.ty == ITEM_DISPLAY => Some(item_shows(decor::display::item(m), w)),
-                ("equipment", Tag::Compound(w)) if !w.0.is_empty() && m.t.has(mob::MobType::LIVING) => {
-                    Some(w.0.iter().all(|(k, v)| slot::NAMES.iter().position(|n| n == k).is_some_and(|s| item_shows(&m.equipment[s], v))))
-                }
-                _ => None,
-            };
-        }
-        let e = self.light_ent(id)?;
-        match (name, &e.body) {
-            ("Tags", _) => Some(tagged(e.more.as_ref().map_or(&[], |m| &m.tags))),
-            ("Item", Body::Item { stack, .. }) => Some(item_shows(stack, wanted)),
-            _ => None,
-        }
     }
 
     /// Entities a selector matches for this source (vanilla `findEntities`), sorted and
@@ -479,17 +445,16 @@ impl Sim {
             Target::Uuid(_) => sel.include_entities,
             Target::Selector(_) => sel.include_entities && !sel.current && !world_limited(sel),
         };
-        if !every_level || self.open_levels().len() < 2 {
+        let mut levels = if every_level { self.open_levels() } else { Vec::new() };
+        levels.retain(|&d| !self.nobody_in(d));
+        if levels.len() < 2 {
             return self.select_here_with(sel, src, tag);
         }
         // Each level's entities in turn, overworld first (vanilla `getAllLevels`).
         let back = self.dim();
         let look = Look { tag, ..self.look_for(sel, src) };
         let mut found: Vec<Hit> = Vec::new();
-        for d in self.open_levels() {
-            if self.nobody_in(d) {
-                continue;
-            }
+        for d in levels {
             self.enter(d);
             self.find_here(&look, false, &mut found);
             if found.len() >= look.limit {
@@ -781,7 +746,7 @@ impl Sim {
         match f {
             Filter::Name(n, inv) => self.is_named(look, e, n) != *inv,
             Filter::Team(team, inv) => (self.entity_team(id).map_or("", |t| t.name.as_str()) == team) != *inv,
-            Filter::Nbt(c, inv) => self.ent_has_nbt(id, c) != *inv,
+            Filter::Nbt(c, inv) => self.has_nbt(e, c) != *inv,
             Filter::Scores(list) => {
                 let holder = match e {
                     Seen::Player(p) => Holder::Name(p.snap.name.clone()),
@@ -1021,6 +986,60 @@ impl Seen<'_> {
             Seen::Mob(m) => &m.tags,
         };
         if tag.is_empty() { tags.is_empty() } else { tags.iter().any(|t| t == tag) }
+    }
+    /// Whether its field has all of `wanted`, if that can be seen without writing the field down.
+    fn shows(&self, name: &str, wanted: &Tag) -> Option<bool> {
+        let tagged = |tags: &[String]| match wanted {
+            Tag::List(_, w) => !tags.is_empty() && !w.is_empty() && w.iter().all(|w| w.as_str().is_some_and(|w| tags.iter().any(|t| t == w))),
+            _ => false,
+        };
+        let has = |data: Option<&Compound>| matches!((data, wanted), (Some(d), Tag::Compound(w)) if d.holds(w));
+        let is = |t: Tag| Some(*wanted == t);
+        let flag = |on: bool| is(Tag::Byte(on as i8));
+        if name == "UUID" {
+            let u = self.uuid().as_u128();
+            return Some(matches!(wanted, Tag::IntArray(w) if w[..] == [(u >> 96) as i32, (u >> 64) as i32, (u >> 32) as i32, u as i32]));
+        }
+        match self {
+            Seen::Player(p) => {
+                let slot = |i: usize, w: &Tag| {
+                    let s = &p.inv.slots[i];
+                    !s.is_empty() && matches!(w, Tag::Compound(w) if w.0.iter().all(|(k, v)| if k == "Slot" { *v == Tag::Byte(i as i8) } else { s.shows(k, v) }))
+                };
+                let slots = 0..crate::game::inventory::MAIN_END;
+                match (name, wanted) {
+                    ("SelectedItem", w) => Some(item_shows(p.inv.held(), w)),
+                    ("Inventory", Tag::List(_, w)) if !w.is_empty() => Some(w.iter().all(|w| slots.clone().any(|i| slot(i, w)))),
+                    ("OnGround", _) => flag(p.melee.grounded),
+                    ("HurtTime", _) => is(Tag::Short(p.hurt_time as i16)),
+                    _ => None,
+                }
+            }
+            Seen::Mob(m) => {
+                use crate::game::mob::{decor, slot, types_gen::id::ITEM_DISPLAY};
+                match (name, wanted) {
+                    ("Tags", _) => Some(tagged(&m.tags)),
+                    ("data", _) => Some(has(m.custom_data.as_deref())),
+                    ("OnGround", _) => flag(m.on_ground),
+                    ("HurtTime", _) if m.t.has(mob::MobType::LIVING) => is(Tag::Short(m.hurt_time as i16)),
+                    ("Item", w) if decor::is_frame(m.ty) => Some(item_shows(decor::item(m), w)),
+                    ("item", w) if m.ty == ITEM_DISPLAY => Some(item_shows(decor::display::item(m), w)),
+                    ("equipment", Tag::Compound(w)) if !w.0.is_empty() && m.t.has(mob::MobType::LIVING) => {
+                        Some(w.0.iter().all(|(k, v)| slot::NAMES.iter().position(|n| n == k).is_some_and(|s| item_shows(&m.equipment[s], v))))
+                    }
+                    _ => flag(decor::saved_flag(m, name)?),
+                }
+            }
+            Seen::Light(e) => match (name, &e.body) {
+                ("Tags", _) => Some(tagged(e.more.as_ref().map_or(&[], |m| &m.tags))),
+                ("data", _) => Some(has(e.more.as_ref().and_then(|m| m.data.as_ref()))),
+                ("OnGround", _) => flag(e.on_ground),
+                ("Item", Body::Item { stack, .. }) => Some(item_shows(stack, wanted)),
+                ("Age", Body::Item { .. } | Body::Xp { .. }) => is(Tag::Short(e.age as i16)),
+                ("PickupDelay", Body::Item { pickup_delay, .. }) => is(Tag::Short(*pickup_delay)),
+                _ => None,
+            },
+        }
     }
     /// Its place in the order of a search by place.
     fn turn(&self) -> (i64, u64) {

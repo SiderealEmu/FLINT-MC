@@ -4,8 +4,10 @@
 //! they are added), so a pack's hash only changes when its content does and clients keep
 //! using the copy they already downloaded.
 
+use crate::skin::image::Image;
 use flate2::Compression;
 use flate2::write::DeflateEncoder;
+use std::borrow::Cow;
 use std::io::Write;
 
 /// 1980-01-01 00:00:00, the earliest time a zip can name.
@@ -25,6 +27,11 @@ pub struct Zip {
 impl Zip {
     pub fn new() -> Zip {
         Zip::default()
+    }
+
+    /// Add a picture of a block or an item for Java's game, sized so that it halves well.
+    pub fn picture(&mut self, name: &str, png: &[u8]) {
+        self.file(name, &halves_well(png));
     }
 
     /// Add a file, with its folders. Text shrinks under deflate; data that does not
@@ -102,6 +109,19 @@ impl Zip {
 
 /// Read a zip made by [`Zip`] back: each file's name and content (tests, and checking a
 /// pack before it is sent).
+/// The picture, with sides that are multiples of 16. Java's game draws what is far away from ever
+/// smaller copies of all its pictures of blocks at once, and makes no smaller ones than the picture
+/// that can be halved the fewest times has: with one of 8x8 or 20x20 the whole world flickers in
+/// the distance.
+fn halves_well(png: &[u8]) -> Cow<'_, [u8]> {
+    let size = super::content::png_size(png).filter(|(w, h)| (w | h).trailing_zeros() < 4 && *w.min(h) > 0);
+    let Some((w, h)) = size else { return Cow::Borrowed(png) };
+    let by = 16 >> (w | h).trailing_zeros();
+    // (Each pixel becomes several; a large picture gets a few more instead.)
+    let side = |n: u32| if w.max(h).saturating_mul(by) <= 256 { n * by } else { n.next_multiple_of(16) };
+    Image::decode_png(png).map_or(Cow::Borrowed(png), |image| Cow::Owned(image.scaled(side(w), side(h)).encode_png()))
+}
+
 #[cfg(test)]
 pub fn read(zip: &[u8]) -> Vec<(String, Vec<u8>)> {
     use std::io::Read;
@@ -138,4 +158,26 @@ pub fn read(zip: &[u8]) -> Vec<(String, Vec<u8>)> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pictures_halve_well() {
+        let mut spots = Image::new(8, 8);
+        spots.set(3, 5, [200, 10, 20, 255]);
+        let size = |w: u32, h: u32| {
+            let png = Image::new(w, h).encode_png();
+            super::super::content::png_size(&halves_well(&png)).unwrap()
+        };
+        assert_eq!([size(16, 16), size(128, 128), size(48, 16)], [(16, 16), (128, 128), (48, 16)], "as they are");
+        assert_eq!([size(1, 1), size(8, 8), size(20, 20), size(24, 24)], [(16, 16), (16, 16), (80, 80), (48, 48)]);
+        assert_eq!([size(100, 100), size(511, 511)], [(112, 112), (512, 512)]);
+        let png = spots.encode_png();
+        let larger = Image::decode_png(&halves_well(&png)).unwrap();
+        assert_eq!([(6, 10), (7, 11), (8, 10), (5, 11)].map(|(x, y)| larger.get(x, y)[0]), [200, 200, 0, 0]);
+        assert_eq!(*halves_well(b"no picture"), *b"no picture");
+    }
 }

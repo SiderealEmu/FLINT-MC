@@ -451,7 +451,6 @@ impl Sim {
                     }
                     let Some(e) = self.entities.get_mut(&id) else { continue };
                     e.vel = [e.vel[0] + push[0], e.vel[1] + push[1], e.vel[2] + push[2]];
-                    e.sent_vel = [f64::NAN; 3];
                     e.told.due = true;
                 }
             }
@@ -584,7 +583,7 @@ impl Sim {
 
     /// `PrimedTnt.tick`.
     pub(super) fn tick_tnt(&mut self, id: i32, room: &mut Room) {
-        let (tick, fast_lava) = (self.tick, self.fast_lava());
+        let fast_lava = self.fast_lava();
         let Some(e) = self.entities.get_mut(&id) else { return };
         e.vel[1] -= e.gravity();
         let old = e.pos;
@@ -618,17 +617,6 @@ impl Sim {
         }
         // Currents push it. (It never splashes: its `firstTick` does not end.)
         e.update_fluids(&room.v, true, fast_lava);
-        let corrected = !e.rides() && ((tick as i64 + id as i64) % 10 == 0 || e.sent_vel[0].is_nan());
-        if corrected {
-            let dp = (0..3).map(|a| (e.pos[a] - e.sent_pos[a]).abs()).fold(0.0, f64::max);
-            let dv = (0..3).map(|a| (e.vel[a] - e.sent_vel[a]).abs()).fold(0.0, f64::max);
-            if dp > 1e-3 || !(dv <= 1e-3) {
-                e.sent_pos = e.pos;
-                e.sent_vel = e.vel;
-                let ev = Event::EntitiesMoved(vec![(id, e.pos, e.vel)]);
-                self.broadcast(ev);
-            }
-        }
     }
 
     /// Flint and steel or a fire charge used on TNT (`TntBlock.useItemOn`): it lights and

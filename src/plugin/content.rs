@@ -2728,7 +2728,7 @@ fn java_pack(
             });
         }
         for (i, s) in stages.iter().enumerate() {
-            zip.file(
+            zip.picture(
                 &format!("assets/{ns}/textures/item/held/{name}_{i}.png"),
                 &s.texture,
             );
@@ -2736,7 +2736,7 @@ fn java_pack(
         if let Some(h) = art.in_hand {
             model = in_hand::java_item(flat, model);
             if let Some(png) = &h.texture {
-                zip.file(&format!("assets/{ns}/textures/item/hand/{name}.png"), png);
+                zip.picture(&format!("assets/{ns}/textures/item/hand/{name}.png"), png);
             }
         }
         if let Some(png) = art.shield {
@@ -2751,7 +2751,7 @@ fn java_pack(
             &format!("assets/{ns}/models/item/{name}.json"),
             &json(serde_json::json!({ "parent": parent, "textures": { "layer0": format!("{ns}:item/{name}") } })),
         );
-        zip.file(&format!("assets/{ns}/textures/item/{name}.png"), art.icon);
+        zip.picture(&format!("assets/{ns}/textures/item/{name}.png"), art.icon);
         if let (Some(worn), Some(super::item_uses::Kind::Armour(piece, _))) = (art.worn, it.uses.as_ref().map(|u| u.kind)) {
             // The equipment asset the stack's `equippable` names, as vanilla writes its own:
             // a picture for each body shape, found in a folder of the shape's name.
@@ -2879,7 +2879,7 @@ fn java_pack(
             zip.file(&format!("assets/{ns}/models/block/unseen/{name}.json"), &json(bits));
         }
         for (part, png) in pictures {
-            zip.file(&format!("assets/{ns}/textures/block/{name}{part}.png"), png);
+            zip.picture(&format!("assets/{ns}/textures/block/{name}{part}.png"), png);
         }
     }
     // Those whose looks are in the hands of entities.
@@ -2983,7 +2983,7 @@ fn java_pack(
     sounds::java_files(sounds, &mut zip);
     for (id, png) in slots {
         let (ns, name) = split(id);
-        zip.file(&format!("assets/{ns}/textures/item/slot/{name}.png"), png);
+        zip.picture(&format!("assets/{ns}/textures/item/slot/{name}.png"), png);
     }
     mobs::java_files(own_mobs, &mut zip);
     skins::java_files(own_skins, &mut zip);

@@ -14,10 +14,20 @@ const WORKS: [(&str, i32); 34] = [
     ("daylight_detector", 1), ("sand", 1), ("grass_block", 1), ("tripwire_hook", 1),
 ];
 
+const DIODES: [(&str, i32); 22] = [
+    ("repeater", 70), ("comparator", 22), ("observer", 22), ("redstone_wire", 12), ("redstone_torch", 5), ("redstone_wall_torch", 4), ("redstone_lamp", 4),
+    ("sticky_piston", 3), ("slime_block", 2), ("redstone_block", 3), ("lever", 6), ("stone", 30), ("glass", 2), ("copper_bulb", 3), ("shulker_box", 2),
+    ("hopper", 1), ("note_block", 1), ("tnt", 1), ("chiseled_bookshelf", 1), ("oak_slab", 2), ("sand", 2), ("grass_block", 1),
+];
+
 /// How a random world of dust is run.
 #[derive(Clone, Copy)]
 struct Way {
+    /// Dust asks each time, and so do diodes.
     never: bool,
+    ties_never: bool,
+    /// Mostly diodes, no dust to speak of.
+    diodes: bool,
     one_thread: bool,
 }
 
@@ -27,6 +37,7 @@ fn piles(name: &str, seed: u64, way: Way) -> Vec<(String, Vec<u16>)> {
     let mut rng = mob::Rng::seeded(seed as i64 as _);
     let mut s = sim(name);
     s.eng.dust.never = way.never;
+    s.eng.ties.never = way.ties_never;
     s.blocks.never = way.one_thread;
     s.rules.set("spawn_mobs", 0);
     if seed % 5 == 4 {
@@ -34,7 +45,7 @@ fn piles(name: &str, seed: u64, way: Way) -> Vec<(String, Vec<u16>)> {
     }
     let (id, mut rx) = super::environment_tests::join(&mut s, [0.5, -30.0, 0.5]);
     s.players.get_mut(&id).unwrap().all_ears = true;
-    let parts: &[(&str, i32)] = if seed % 3 == 0 { &FIELDS } else { &WORKS };
+    let parts: &[(&str, i32)] = if way.diodes { &DIODES } else if seed % 3 == 0 { &FIELDS } else { &WORKS };
     let all: i32 = parts.iter().map(|p| p.1).sum();
     let pick = |rng: &mut mob::Rng| {
         let mut n = rng.int(all);
@@ -139,11 +150,25 @@ fn dust_that_knows_does_the_same() {
     for seed in std::env::var("DUST").map_or(0..6, |s| s.parse::<u64>().map_or(0..6, |n| n..n + 60)) {
         let run = |name: &str, never, one_thread| {
             fastrand::seed(seed);
-            piles(name, seed, Way { never, one_thread })
+            piles(name, seed, Way { never, ties_never: never, diodes: false, one_thread })
         };
         let old = run("dust-old", true, true);
         same(seed, &old, &run("dust-new", false, true), "one thread");
         same(seed, &old, &run("dust-many", false, false), "many threads");
+    }
+}
+
+/// The same for repeaters, comparators and observers (`ties.rs`).
+#[test]
+fn diodes_that_know_do_the_same() {
+    for seed in std::env::var("DIODES").map_or(0..8, |s| s.parse::<u64>().map_or(0..8, |n| n..n + 60)) {
+        let run = |name: &str, ties_never, one_thread| {
+            fastrand::seed(seed);
+            piles(name, seed, Way { never: false, ties_never, diodes: true, one_thread })
+        };
+        let old = run("diodes-old", true, true);
+        same(seed, &old, &run("diodes-new", false, true), "one thread");
+        same(seed, &old, &run("diodes-many", false, false), "many threads");
     }
 }
 

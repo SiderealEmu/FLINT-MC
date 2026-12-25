@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.109.0;
+package flint:plugin@0.111.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3247,6 +3247,19 @@ interface types {
         y: u8,
     }
 
+    /// A picture that fills a player's screen (`server.show-full-picture`).
+    record full-picture {
+        width: u16,
+        height: u16,
+        /// How many pixels of the game's interface each of these is wide and high: 1, 2 or 4 on
+        /// Java, and always 2 on Bedrock.
+        scale: u8,
+        /// `width` times `height` pixels, row by row from the top left: 0xRRGGBB, all of them
+        /// solid. At most 128 different colours. The fewer colours and the longer the runs of one
+        /// colour, the less there is to send, and to draw for Java's game.
+        pixels: list<u32>,
+    }
+
     /// A place for a player's camera to go to (`server.move-camera`).
     record camera-shot {
         /// Where the camera is, and which way it looks. This is the place of the eye, not of the
@@ -4254,7 +4267,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{setting-value, player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{setting-value, player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4576,7 +4589,28 @@ interface server {
     /// says what is wrong with the picture.
     show-picture: func(player: s32, id: string, picture: screen-picture) -> result<_, string>;
     hide-picture: func(player: s32, id: string);
-    /// Whether `show-picture` works for this player.
+    /// Fill a player's screen with a picture, for a map to look over, a board to play on: it covers
+    /// the world, the hotbar and what else the game shows there, boss bars and other plugins'
+    /// pictures too, and what it leaves free is dark. Chat, titles, forms and menus are above it.
+    /// Calling this again changes the picture. A player has one of them, and only the plugin that
+    /// showed it can change it. It stays until `hide-full-picture`, until they leave or until the
+    /// plugins stop.
+    ///
+    /// Java: up to 480 by 240 pixels of the game's interface (`width` times `scale`), at the
+    /// top of the screen in the middle. Every window is at least 240 of them high; most are 427 to
+    /// 480 wide, so keep the 30 at each side free of what matters. Bedrock: up to 240 by 135
+    /// pixels at a `scale` of 2, in the middle; 160 by 90 fit on phones too.
+    ///
+    /// The game goes on underneath: the player can still walk and hit. `hold-still` keeps them in
+    /// place, `held-keys`, `on-hold-slot` and their `location`'s yaw and pitch tell what they do
+    /// meanwhile. A picture may be large, so change it no more than some ten times a second (Bedrock
+    /// draws at most six or so) and with a coarser `scale` while it moves.
+    ///
+    /// Fails for whoever cannot see pictures (`can-show-pictures`), while another plugin's fills
+    /// the screen, or says what is wrong with the picture.
+    show-full-picture: func(player: s32, picture: full-picture) -> result<_, string>;
+    hide-full-picture: func(player: s32);
+    /// Whether `show-picture` and `show-full-picture` work for this player.
     can-show-pictures: func(player: s32) -> bool;
     /// Make a map whose picture this plugin draws, 128 by 128 pixels: returns its map id.
     /// Give it to players as a filled map that carries the id,
@@ -4721,6 +4755,11 @@ interface server {
     unnoticed-by: func(player: s32) -> onlookers;
     /// Whether `viewer` may see `player` (false only for one hidden from them).
     can-see: func(viewer: s32, player: s32) -> bool;
+    /// Whether a player stays connected while Flint moves on to a newer version of itself (or to a
+    /// backup of its world). All plugins stop and start again then: the old ones see `on-quit` of
+    /// everybody, the new ones `on-join`, though nobody leaves or comes, and nobody is told so.
+    /// True in that `on-quit`, and from that `on-join` until the player really leaves.
+    carried-over: func(player: s32) -> bool;
     /// Make a player look like something else to everybody but themself: a wolf, a mob of the
     /// plugin's own, a person with another skin. It goes where they go and looks where they
     /// look, it swings, crouches, burns, glows, is hurt and dies with them, and it holds and wears
@@ -5676,7 +5715,9 @@ interface server {
     set-command-names: func(name-list: string, names: list<string>) -> result<_, string>;
     /// Run a vanilla (or plugin) command as the console; returns what it printed. A plugin's
     /// command and `/plugins` run once this call into the plugin is over: the log has what they
-    /// print.
+    /// print. When plugins' commands run each other on and on, the 33rd in a row is not run, and
+    /// this says so. `minecraft:pardon Alex` is the game's own `/pardon`, also where a plugin has a
+    /// command of that name.
     run-command: func(line: string) -> list<string>;
     /// Run a command as a player, with their permissions; its feedback goes to them.
     run-command-as: func(player: s32, line: string);

@@ -10,9 +10,10 @@ use super::packets::*;
 use crate::game::{DamageKind, ItemStack};
 use crate::game::mob::data::{Synced, Value, flag, mob_flag};
 use crate::game::mob::kinds::sulfur_cube;
-use crate::game::mob::track::{MobSpawn, MobUpdate, Stance};
+use crate::game::mob::far::{self, News};
+use crate::game::mob::track::{MobSpawn, MobUpdate, Path, Stance};
 use crate::game::mob::types_gen::{attr, base, id as ty, meta as m};
-use crate::game::mob::{attrs, slot, types};
+use crate::game::mob::{attrs, projectile, slot, types};
 use crate::net::buf::Put;
 
 /// Bedrock metadata keys used here.
@@ -66,6 +67,8 @@ mod key {
     pub const EFFECT_COLOR: u32 = 8;
     /// A firework rocket's `Fireworks` (shared with the display block state key).
     pub const DISPLAY_FIREWORK: u32 = 16;
+    pub const FIREWORK_DIRECTION: u32 = 17;
+    pub const FIREWORK_RIDES: u32 = 18;
     pub const CUSTOM_DISPLAY: u32 = 18;
     pub const AUX_VALUE_DATA: u32 = 36;
     /// Who holds its lead (a unique id, -1 for nobody): the client draws the lead to them.
@@ -96,9 +99,15 @@ mod key {
     pub const PLAYER_FLAGS: u32 = 26;
     /// The line under a player's name.
     pub const SCORE: u32 = 84;
+    /// Where the fish is that comes for a bobber (`MobUpdate::Fish`).
+    pub const FISH_X: u32 = 33;
+    pub const FISH_Z: u32 = 34;
+    pub const FISH_ANGLE: u32 = 35;
     pub const CLOUD_RADIUS: u32 = 61;
     pub const CLOUD_PARTICLE: u32 = 63;
     pub const ALWAYS_SHOW_NAME: u32 = 81;
+    /// The effects that swirl around it (`effect::Look::bedrock`).
+    pub const VISIBLE_EFFECTS: u32 = 131;
     pub const FLAGS_TWO: u32 = 92;
     pub const TARGET: u32 = 6;
     /// How many horns a goat has (varint).
@@ -513,11 +522,12 @@ impl Shown {
             pos = [pos[0] + shift[0], pos[1] + shift[1], pos[2] + shift[2]];
             shift = [0.0; 3];
         }
+        let [yaw, pitch] = shown_turn(s);
         let mut shown = Shown {
             ty: s.ty,
             pos,
-            yaw: s.yaw,
-            pitch: shown_pitch(&s.data, s.pitch),
+            yaw,
+            pitch,
             head_yaw: s.head_yaw,
             on_ground: s.on_ground,
             eq: s.equipment.clone(),
@@ -543,7 +553,7 @@ impl Shown {
             any_pose: false,
             stand: super::stand::Held::of(&s.data),
             sent: {
-                let mut meta = metadata_as(&s.data, s.id, [s.yaw, s.pitch], own_hand);
+                let mut meta = metadata_as(&s.data, s.id, shown_turn(s), own_hand);
                 lie_down(&mut meta, &s.data, s.pos);
                 meta.prints()
             },
@@ -581,17 +591,59 @@ impl Shown {
 
     /// Takes in an update that goes to every client in the same words (`shared`). False for
     /// an actor that is shown in a way of its own: it has to be told by `update`.
-    pub fn follow(&mut self, u: &MobUpdate) -> bool {
-        if self.display.is_some() || self.tag.is_some() || self.sleep.is_some() || self.lift != 0.0 {
+    /// A move may name only `news` of it, and is none for clients that lack more.
+    pub fn follow(&mut self, u: &MobUpdate, news: News) -> bool {
+        if self.display.is_some() || self.tag.is_some() || self.sleep.is_some() || self.lift != 0.0 || own_turn(self.ty) {
             return false;
         }
-        if let Some(at) = u.stance() {
-            (self.pos, self.yaw, self.pitch, self.on_ground) = (shown_pos(self.ty, at.pos), at.yaw, at.pitch, at.on_ground);
+        let (at, head_yaw, placed) = match *u {
+            MobUpdate::Move { head_yaw, .. } | MobUpdate::Head { head_yaw, .. } => (u.stance(), head_yaw, true),
+            MobUpdate::Far { at, head_yaw, placed, .. } => (Some(at), head_yaw, placed),
+            _ => return true,
+        };
+        let Some(at) = at else { return true };
+        let as_told = self.lacks(&at, head_yaw, placed) & !news == 0;
+        if as_told {
+            self.take(&at, head_yaw, placed);
         }
-        if let MobUpdate::Move { head_yaw, .. } | MobUpdate::Head { head_yaw, .. } = u {
-            self.head_yaw = *head_yaw;
+        as_told
+    }
+
+    /// What of a mob that stands like this is new to the client.
+    pub fn lacks(&self, at: &Stance, head_yaw: f32, placed: bool) -> News {
+        let bit = |differs: bool, bit: News| if differs { bit } else { 0 };
+        let turns = if own_turn(self.ty) { 0 } else { bit(byte_angle(self.pitch) != byte_angle(at.pitch), 0b1000) | bit(byte_angle(self.yaw) != byte_angle(at.yaw), 0b10000) };
+        let place = if placed { far::gone(self.pos, shown_pos(self.ty, at.pos)) | bit(self.on_ground != at.on_ground, far::GROUND) } else { 0 };
+        // (Shots have no head to turn.)
+        turns | place | bit(told_often(self.ty) && !self.faces(head_yaw), far::HEAD)
+    }
+
+    /// Whether the client is not told of this at all, or not yet. `eye`: where its player is, if
+    /// `Far` follows for those who are far away.
+    pub fn skips(&self, u: &MobUpdate, eye: Option<[f64; 3]>) -> bool {
+        match u {
+            MobUpdate::Motion { .. } | MobUpdate::Unfelt { .. } => true,
+            // A shot is where its last flight brought it.
+            MobUpdate::Move { head_yaw, pos, sync, near, .. } if !told_often(self.ty) && self.is_plain() => (!*sync || *near) && u.stance().is_some_and(|at| self.lacks(&at, *head_yaw, *pos || *sync) == 0),
+            MobUpdate::Head { .. } if !told_often(self.ty) => true,
+            MobUpdate::Far { at, head_yaw, placed, .. } => !self.is_plain() || self.lacks(at, *head_yaw, *placed) == 0,
+            _ => eye.is_some_and(|eye| self.is_plain() && far::waits(u, eye)),
         }
-        true
+    }
+
+    fn take(&mut self, at: &Stance, head_yaw: f32, placed: bool) {
+        if !own_turn(self.ty) {
+            (self.yaw, self.pitch) = (at.yaw, at.pitch);
+        }
+        self.head_yaw = head_yaw;
+        if placed {
+            (self.pos, self.on_ground) = (shown_pos(self.ty, at.pos), at.on_ground);
+        }
+    }
+
+    /// Whether the client has it as it is, not shifted, in a bed or in somebody's hand.
+    pub fn is_plain(&self) -> bool {
+        !own_way(self.ty) && self.display.is_none() && self.tag.is_none() && self.sleep.is_none() && self.held.is_none() && self.hand.is_none() && self.lift == 0.0 && self.shift == [0.0; 3]
     }
 
     /// Whether the client has the head this way already.
@@ -608,6 +660,27 @@ impl Shown {
 /// Where Bedrock has an entity for the position Java clients get: a leash knot comes as
 /// its fence block's corner, and Bedrock draws the knot around its own position (Geyser:
 /// half a block in and a quarter up).
+/// Whether an actor is turned another way than its Java self: a rocket stays as it was shot, and
+/// skulls, fireballs and wind charges look where they fly (Java's yaw of these is mirrored, and
+/// slow to follow).
+fn own_turn(ty: u16) -> bool {
+    ty == ty::FIREWORK_ROCKET || looks_ahead(ty)
+}
+
+fn looks_ahead(ty: u16) -> bool {
+    projectile::class(ty) == Some(projectile::Class::Hurting)
+}
+
+/// The yaw and pitch of a shot that goes this way.
+fn heading([x, y, z]: [f64; 3]) -> [f32; 2] {
+    [x.atan2(z), y.atan2(x.hypot(z))].map(|a| a.to_degrees() as f32)
+}
+
+/// The yaw and pitch an entity comes with.
+fn shown_turn(s: &MobSpawn) -> [f32; 2] {
+    if own_turn(s.ty) && s.vel != [0.0; 3] { heading(s.vel) } else { [s.yaw, shown_pitch(&s.data, s.pitch)] }
+}
+
 fn shown_pos(ty: u16, pos: [f64; 3]) -> [f64; 3] {
     if ty == ty::LEASH_KNOT { [pos[0].floor() + 0.5, pos[1].floor() + 0.25, pos[2].floor() + 0.5] } else { pos }
 }
@@ -1051,7 +1124,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         }
     };
     let shared = d.get(m::ENTITY_SHARED_FLAGS).as_byte();
-    set(bf::ON_FIRE, shared & flag::ON_FIRE != 0);
+    set(bf::ON_FIRE, shared & flag::ON_FIRE != 0 && !d.fireproof);
     set(bf::SNEAKING, shared & flag::CROUCHING != 0);
     set(bf::SPRINTING, shared & flag::SPRINTING != 0);
     set(bf::SWIMMING, shared & flag::SWIMMING != 0);
@@ -1073,7 +1146,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     // clients play what goes with an animation, and a warden's voice, steps and heartbeat).
     let boat = t.is_a(base::ABSTRACTBOAT);
     let cart = t.is_a(base::ABSTRACTMINECART);
-    set(bf::SILENT, !boat && !cart && !matches!(d.ty, ty::CUSHION | ty::LEASH_KNOT | ty::WARDEN | ty::BREEZE) || d.get(m::ENTITY_SILENT).as_bool());
+    set(bf::SILENT, !boat && !cart && !matches!(d.ty, ty::CUSHION | ty::LEASH_KNOT | ty::WARDEN | ty::BREEZE | ty::FISHING_BOBBER) || d.get(m::ENTITY_SILENT).as_bool());
     // A block of a structure to stand on is as solid as a boat.
     let solid = matches!(d.piece, Some(crate::game::mob::decor::moving::Piece::Block { tall, .. }) if tall > 0.0);
     set(bf::STACKABLE, boat || cart || solid);
@@ -1081,7 +1154,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         set(bf::COLLIDABLE, true);
     }
     set(bf::MOVING, d.moving);
-    set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE));
+    set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE) || d.fireproof);
     let air = d.get(m::ENTITY_AIR_SUPPLY).as_int();
     if living {
         let guardian = t.is_a(base::GUARDIAN);
@@ -1456,6 +1529,9 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     // is what many of its movements go by. (These say more, or another one, with it.)
     if t.is_a(base::MOB) && !matches!(d.ty, ty::FROSTBITE | ty::ILLUSIONER | ty::GUARDIAN | ty::ELDER_GUARDIAN | ty::FROG | ty::WITHER) {
         out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
+    }
+    if living {
+        out.put(key::VISIBLE_EFFECTS, META_T_I64, |b| b.zz64(d.swirls));
     }
     // Some are angry meanwhile, and those that shoot face their target.
     let hunts = d.target != 0;
@@ -1847,6 +1923,21 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
             let nbt = item::firework_display(rocket);
             out.put(key::DISPLAY_FIREWORK, META_T_NBT, |b| crate::nbt::write_bedrock_network(&nbt, b));
         }
+        // Up, or the way a crossbow or a dispenser shot it, or nowhere behind who glides with it.
+        let rides = match d.get(m::FIREWORK_ROCKET_ENTITY_ATTACHED_TO_TARGET) {
+            Value::OptUint(on) => *on,
+            _ => None,
+        };
+        let to = if rides.is_some() {
+            [0.0; 3]
+        } else if d.get(m::FIREWORK_ROCKET_ENTITY_SHOT_AT_ANGLE).as_bool() {
+            let [yaw, pitch] = rot.map(f32::to_radians);
+            [yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        out.put(key::FIREWORK_DIRECTION, META_T_VEC3, |b| b.vec3(to[0], to[1], to[2]));
+        out.put(key::FIREWORK_RIDES, META_T_I64, |b| b.zz64(rides.map_or(-1, |on| on as i64)));
     }
     if let Some(a) = aux {
         out.put(key::AUX_VALUE_DATA, META_T_I16, |b| b.i16_le(a));
@@ -1957,6 +2048,9 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     if let Some(shape) = &d.shape {
         // A plugin's own shape is as large as its file says, with the box it is hit in.
         (s, width, height) = (shape.size, t.width, t.height);
+    }
+    if d.ty == ty::FISHING_BOBBER {
+        (width, height) = (0.15, 0.15);
     }
     out.put(key::SCALE, META_T_F32, |b| b.f32_le(s));
     out.put(key::WIDTH, META_T_F32, |b| b.f32_le(width));
@@ -2125,7 +2219,8 @@ pub fn add_actor(s: &MobSpawn, hand: Option<&hand::Told>) -> Vec<(u32, Vec<u8>)>
         (0.0, 0.0, 0.0)
     } else {
         let less = super::display::model_yaw(&s.data, s.yaw);
-        (shown_pitch(&s.data, s.pitch), s.yaw + turn - less, s.head_yaw + turn - less)
+        let [yaw, pitch] = shown_turn(s);
+        (pitch, yaw + turn - less, s.head_yaw + turn - less)
     };
     b.f32_le(pitch);
     b.f32_le(yaw);
@@ -2148,7 +2243,7 @@ pub fn add_actor(s: &MobSpawn, hand: Option<&hand::Told>) -> Vec<(u32, Vec<u8>)>
     } else {
         b.uvar(0);
     }
-    let mut meta = metadata_as(&s.data, s.id, [s.yaw, s.pitch], hand.is_some());
+    let mut meta = metadata_as(&s.data, s.id, shown_turn(s), hand.is_some());
     if s.ty == ty::FISHING_BOBBER {
         meta.put(key::OWNER, META_T_I64, |b| b.zz64(s.spawn_data as i64));
     }
@@ -2213,8 +2308,8 @@ pub fn add_mannequin(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     out
 }
 
-/// A parrot on a player's shoulder as Bedrock draws it (Bedrock has no shoulder parrots;
-/// Geyser does the same): a parrot actor sitting left or right on the player. Returns the
+/// A parrot on a player's shoulder as Mojang's server shows it: a parrot actor sitting left or
+/// right on the player. Returns the
 /// AddActor and the SetEntityLink that seats it; clients need a moment between the two when
 /// the player is new to them.
 pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) {
@@ -2222,7 +2317,7 @@ pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f
     data.set_int(m::PARROT_VARIANT, variant as i32);
     let mut meta = metadata(&data.snapshot(), actor, [0.0; 2]);
     let side = if left { 0.4 } else { -0.4 };
-    meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(side, -0.22, -0.1));
+    meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(side, -0.2, -0.1));
     meta.put(key::SEAT_LOCK_RIDER_ROTATION, META_T_BYTE, |b| b.u8(1));
     let mut b = Vec::with_capacity(160);
     b.zz64(actor as i64);
@@ -2248,7 +2343,7 @@ pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f
     link.zz64(actor as i64);
     link.u8(if left { 1 } else { 2 }); // rider / passenger
     link.bool(false); // immediate
-    link.bool(false); // rider initiated
+    link.bool(true); // rider initiated
     link.f32_le(0.0); // vehicle angular velocity
     (b, link)
 }
@@ -2503,18 +2598,61 @@ fn put_place(b: &mut Vec<u8>, id: i32, on_ground: bool, teleport: bool, at: [f64
     b.u8(byte_angle(turned.2));
 }
 
-/// The same for a mob that is shown as it stands (`Shown::follow`).
-pub fn put_move(b: &mut Vec<u8>, id: i32, at: &Stance, head_yaw: f32, teleport: bool) {
+/// MoveActorDelta, as Mojang's own server moves everything but players: what is new of where one
+/// that is shown as it stands (`Shown::follow`) is. It gets there within `ticks`, or `at_once`.
+pub fn put_move(b: &mut Vec<u8>, id: i32, at: &Stance, head_yaw: f32, news: News, at_once: bool, ticks: u16) {
     let (p, turn) = (shown_pos(at.ty, at.pos), yaw_offset(at.ty));
-    put_place(b, id, at.on_ground, teleport, [p[0], p[1] + y_offset(at.ty), p[2]], (at.pitch, at.yaw + turn, head_yaw + turn));
+    let to = [p[0], p[1] + y_offset(at.ty), p[2]].map(|c| c as f32);
+    put_delta(b, id, to, [at.pitch, at.yaw + turn, head_yaw + turn].map(byte_angle), news, at.on_ground, at_once, ticks);
 }
 
-/// SetActorMotion.
-pub fn put_motion(b: &mut Vec<u8>, id: i32, vel: [f64; 3]) {
+/// The same for anything: where it is, its pitch, yaw and head's yaw.
+#[allow(clippy::too_many_arguments)]
+pub fn put_delta(b: &mut Vec<u8>, id: i32, to: [f32; 3], turns: [u8; 3], news: News, on_ground: bool, at_once: bool, ticks: u16) {
     b.uvar64(id as u64);
-    b.vec3(vel[0] as f32, vel[1] as f32, vel[2] as f32);
-    b.uvar64(0);
+    for (k, c) in to.into_iter().enumerate() {
+        b.bool(news & 1 << k != 0);
+        if news & 1 << k != 0 {
+            b.f32_le(c);
+        }
+    }
+    for (k, a) in turns.into_iter().enumerate() {
+        b.bool(news & 8 << k != 0);
+        if news & 8 << k != 0 {
+            b.u8(a);
+        }
+    }
+    b.bool(on_ground);
+    b.bool(at_once);
+    b.bool(false); // also what the player moves
+    b.bool(false); // end what it is doing first
+    b.uvar64(if at_once { 0 } else { ticks as u64 });
 }
+
+/// The ticks clients are to take for a move: those until the next one. (Shots are told of every tick,
+/// `MobUpdate::Flight`.)
+pub fn glide(ty: u16, path: &Path) -> u16 {
+    if !told_often(ty) {
+        1
+    } else if path.is_plain() {
+        types::get(ty).interval as u16
+    } else {
+        path.ticks
+    }
+}
+
+/// Things whose moves are not told as they are: a stand turns by its one angle, a squid by how
+/// far it leans, a display by its transformation, and what looks like a player is one here.
+pub fn own_way(kind: u16) -> bool {
+    matches!(kind, ty::ARMOR_STAND | ty::MANNEQUIN | ty::PLAYER) || types::get(kind).is_a(base::SQUID) || types::get(kind).is_a(base::DISPLAY)
+}
+
+/// Whether clients are told where such a thing is so often that they need not know how fast it goes.
+/// Mojang's server never says it of anything but players.
+pub fn told_often(ty: u16) -> bool {
+    types::get(ty).interval <= 3
+}
+
 
 /// Put a shown mob on its seat on something that carries nobody here.
 pub fn seated(id: i32, shown: &mut Shown, pos: [f64; 3]) -> Option<(u32, Vec<u8>)> {
@@ -2842,8 +2980,32 @@ fn pose_held(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut Sh
     far
 }
 
+/// A move of `news` to a mob that is shown plainly, if there are any.
+fn moved(id: i32, shown: &mut Shown, at: &Stance, head_yaw: f32, news: News, at_once: bool, ticks: u16) -> Option<(u32, Vec<u8>)> {
+    shown.take(at, head_yaw, true);
+    let [yaw, pitch] = if own_turn(shown.ty) { [shown.yaw, shown.pitch] } else { [at.yaw, at.pitch] };
+    let mut b = Vec::with_capacity(32);
+    put_move(&mut b, id, &Stance { ty: shown.ty, yaw, pitch, ..*at }, head_yaw, news, at_once, ticks);
+    (news != 0).then_some((MOVE_ACTOR_DELTA, b))
+}
+
 fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
     match u {
+        MobUpdate::Move { id, head_yaw, sync, near, path, .. } if shown.is_plain() => {
+            let Some(at) = u.stance() else { return };
+            let at_once = *sync && !near;
+            let news = if at_once { far::ALL } else { shown.lacks(&at, *head_yaw, true) };
+            out.extend(moved(*id, shown, &at, *head_yaw, news, at_once, glide(shown.ty, path)));
+        }
+        MobUpdate::Head { id, head_yaw, at } if shown.is_plain() => {
+            out.extend(moved(*id, shown, at, *head_yaw, shown.lacks(at, *head_yaw, true), false, glide(shown.ty, &Path::default())));
+        }
+        MobUpdate::Far { id, head_yaw, at, placed, .. } if shown.is_plain() => {
+            let at = if *placed { *at } else { Stance { pos: shown.pos, on_ground: shown.on_ground, ..*at } };
+            out.extend(moved(*id, shown, &at, *head_yaw, shown.lacks(&at, *head_yaw, true), false, far::EVERY));
+        }
+        // (Who is shown in another way hears of each move.)
+        MobUpdate::Far { .. } => {}
         MobUpdate::Move { id, to, pos, rot, sync, yaw, pitch, head_yaw, on_ground, .. } => {
             if *pos || *sync {
                 shown.pos = shown_pos(shown.ty, *to);
@@ -2874,13 +3036,8 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             out.push(move_absolute(*id, shown, false));
         }
         MobUpdate::Power { .. } | MobUpdate::Exact { .. } => {}
-        // (Who lies in a bed is not where it is to the server, and stays there.)
-        MobUpdate::Motion { .. } | MobUpdate::Unfelt { .. } if shown.sleep.is_some() => {}
-        MobUpdate::Motion { id, vel } | MobUpdate::Unfelt { id, vel } => {
-            let mut b = Vec::with_capacity(24);
-            put_motion(&mut b, *id, *vel);
-            out.push((SET_ACTOR_MOTION, b));
-        }
+        // (Mojang's server never says how fast anything but a player goes.)
+        MobUpdate::Motion { .. } | MobUpdate::Unfelt { .. } => {}
         // A block of a moving structure: the rest of its data is how Java clients turn it.
         MobUpdate::Data { data, .. } if data.piece.is_some() => shown.display = Some(data.clone()),
         MobUpdate::Data { id, data, health, max_health, .. } => {
@@ -3010,6 +3167,21 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
         }
         MobUpdate::Hearts { id } => out.push(actor_event_packet(*id, ev::LOVE_HEARTS)),
         MobUpdate::BedrockEvent { id, event, data } => out.push(actor_event_data(*id, *event, *data, None)),
+        // (Mojang's server says where after the event; before it, the client has it in time.)
+        MobUpdate::Fish { id, event, at } => {
+            let mut b = Vec::new();
+            b.uvar64(*id as u64);
+            let mut meta = Meta::default();
+            for (k, v) in [(key::FISH_X, at[0]), (key::FISH_Z, at[1]), (key::FISH_ANGLE, at[2])] {
+                meta.put(k, META_T_F32, |b| b.f32_le(v));
+            }
+            meta.write(&mut b);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+            out.push((SET_ACTOR_DATA, b));
+            out.push(actor_event_packet(*id, *event));
+        }
         MobUpdate::LandingDust { id } => out.push(actor_event_packet(*id, ev::GROUND_DUST)),
         // /kill has no hurt animation on Bedrock, only the death.
         MobUpdate::Damage { kind: DamageKind::Kill, .. } => {}
@@ -3039,14 +3211,22 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             }
         }
         MobUpdate::Flight { id, pos, yaw, pitch } => {
-            shown.pos = *pos;
-            shown.yaw = *yaw;
-            shown.pitch = *pitch;
-            shown.head_yaw = *yaw;
-            shown.on_ground = false;
-            if shown.still.is_none() {
-                out.push(move_absolute(*id, shown, false));
+            let at = Stance { ty: shown.ty, pos: *pos, yaw: *yaw, pitch: *pitch, on_ground: false };
+            if !shown.is_plain() {
+                shown.take(&at, *yaw, true);
+                if shown.still.is_none() {
+                    out.push(move_absolute(*id, shown, false));
+                }
+                return;
             }
+            let mut news = shown.lacks(&at, *yaw, true);
+            if looks_ahead(shown.ty) && *pos != shown.pos {
+                let new = |a: f32, b: f32, bit: News| if byte_angle(a) != byte_angle(b) { bit } else { 0 };
+                let [yaw, pitch] = heading([0, 1, 2].map(|i| pos[i] - shown.pos[i]));
+                news |= new(pitch, shown.pitch, 0b1000) | new(yaw, shown.yaw, 0b10000);
+                (shown.yaw, shown.pitch) = (yaw, pitch);
+            }
+            out.extend(moved(*id, shown, &at, *yaw, news, false, 1));
         }
     }
 }
@@ -3555,6 +3735,32 @@ mod tests {
         assert_eq!(flags_of(&Synced::new(ty::ARMOR_STAND)) & (1 << bf::HAS_GRAVITY | 1 << bf::NO_AI), 1 << bf::HAS_GRAVITY);
     }
 
+    /// Shots are moved every tick, never told how fast to go; a skull looks where it flies and a
+    /// rocket stays as it was shot.
+    #[test]
+    fn shots_fly_step_by_step() {
+        let flight = |x: f64, y: f64| MobUpdate::Flight { id: 9, pos: [x, y, 8.5], yaw: 33.0, pitch: 7.0 };
+        for (kind, turned) in [(ty::ARROW, [33.0, 7.0]), (ty::WITHER_SKULL, [90.0, 0.0]), (ty::FIREWORK_ROCKET, [0.0, 90.0])] {
+            let mut s = spawn(Synced::new(kind));
+            s.vel = [0.0, 0.5, 0.0];
+            let mut shown = Shown::of(&s, false);
+            let mut tell = |u: MobUpdate| {
+                let mut out = Vec::new();
+                if !shown.skips(&u, None) {
+                    update(&u, &mut shown, &mut out);
+                }
+                (kinds(&out), [shown.yaw, shown.pitch])
+            };
+            assert_eq!(tell(flight(9.5, 64.0)), (vec![MOVE_ACTOR_DELTA], turned), "{kind}");
+            assert!(tell(MobUpdate::Motion { id: 9, vel: [1.0, 0.0, 0.0] }).0.is_empty());
+            // What the tracker says of where it is, is no news.
+            let at = |to: [f64; 3], sync: bool| MobUpdate::Move { id: 9, ty: kind, from: s.pos, to, pos: true, rot: true, sync, near: false, yaw: 33.0, pitch: 7.0, head_yaw: 0.0, on_ground: false, path: Default::default() };
+            assert!(tell(at([9.5, 64.0, 8.5], false)).0.is_empty());
+            assert_eq!(tell(at([9.5, 60.0, 8.5], true)), (vec![MOVE_ACTOR_DELTA], turned));
+        }
+        assert_eq!(heading([0.0, 1.0, -1.0]), [180.0, 45.0]);
+    }
+
     /// A client never moves a block that does not fall: it is told of no move, and gets the
     /// block anew under its other number.
     #[test]
@@ -3723,7 +3929,7 @@ mod tests {
     /// The packets every client gets in the same words leave a mob as those of its own would.
     #[test]
     fn shared_moves_are_what_each_client_would_be_told() {
-        use crate::bedrock::shared::{Entry, Shared};
+        use crate::bedrock::shared::{Say, Shared};
         use crate::game::mob::types_gen;
         let mut rng = fastrand::Rng::with_seed(31);
         let (mut told, mut own_way, mut along) = (0, 0, 0);
@@ -3763,25 +3969,22 @@ mod tests {
                 let shared = Shared::new(&list);
                 let mut got = Vec::new();
                 for (i, u) in list.iter().enumerate() {
-                    match shared.entry(i) {
-                        Entry::Packet(n) if together.follow(u) => {
+                    match shared.say(i, u, &mut together, true) {
+                        Say::Packet(n) => {
                             let mut packet = Vec::new();
                             shared.packets.copy(&[n], &mut packet);
                             // (Its length and its id are a byte each.)
                             got.push(packet.split_off(2));
                         }
-                        Entry::Along if matches!(u, MobUpdate::Head { head_yaw, .. } if together.faces(*head_yaw)) => along += 1,
-                        _ => {
+                        Say::Nothing => along += 1,
+                        Say::Own => {
                             own_way += 1;
                             update(u, &mut together, &mut Vec::new());
                         }
                     }
                 }
-                if let Some(last) = got.last() {
-                    let name = types::get(kind).name;
-                    assert_eq!((got.len(), last), (1, &each.last().unwrap().1), "{name} in round {round}");
-                    told += 1;
-                }
+                assert!(got.len() <= 1, "{} in round {round}", types::get(kind).name);
+                told += got.len();
                 let stands = |s: &Shown| (s.pos, [s.yaw, s.pitch, s.head_yaw].map(byte_angle));
                 assert_eq!(stands(&alone), stands(&together));
             }

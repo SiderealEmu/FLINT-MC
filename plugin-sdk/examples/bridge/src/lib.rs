@@ -154,12 +154,17 @@ impl Plugin for Bridge {
     }
 
     fn on_join(&mut self, player: Player) -> Outcome {
-        self.say(&format!("+ {} is here", player.name));
+        // (Who stays while Flint moves on to a newer version of itself neither comes nor goes.)
+        if !player.carried_over() {
+            self.say(&format!("+ {} is here", player.name));
+        }
         Outcome::Allow
     }
 
     fn on_quit(&mut self, player: Player) -> Outcome {
-        self.say(&format!("- {} left", player.name));
+        if !player.carried_over() {
+            self.say(&format!("- {} left", player.name));
+        }
         Outcome::Allow
     }
 

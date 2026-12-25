@@ -1657,8 +1657,8 @@ impl Sim {
                     self.ram_knockback(id, target, blow, amount, power, direction);
                 }
                 Action::AddEffect { target, effect, source } => {
-                    if let Some(m) = self.mobs.list.get_mut(&target) {
-                        combat::add_effect(m, effect);
+                    if self.mobs.list.contains_key(&target) {
+                        self.mob_takes_effect(target, effect);
                     } else if self.players.contains_key(&target) {
                         self.add_effect_from(target, effect, source);
                     }
@@ -2734,14 +2734,21 @@ impl Sim {
         let list = &self.mobs.list;
         self.mobs.moving.retain(|id, _| list.contains_key(id));
         self.mobs.bodies.retain(|id, _| list.contains_key(id));
-        let mut updates = self.mobs.list.of_each(|_, m, out| track::changes(m, out));
+        let bedrock = players.iter().any(|w| !w.java);
+        let mut updates = self.mobs.list.of_each(|_, m, out| {
+            let first = out.len();
+            track::changes(m, out);
+            if bedrock {
+                mob::far::tick(m, out, first);
+            }
+        });
         for u in &mut updates {
             if matches!(u, MobUpdate::Passengers { .. }) {
                 self.fill_riding(None, Some(u));
             }
         }
         if !updates.is_empty() {
-            self.broadcast(Event::MobUpdates(updates.into()));
+            self.broadcast(Event::MobUpdates(crate::game::MobUpdates { far: bedrock, ..updates.into() }));
         }
         self.track_grips();
         self.track_solids();
@@ -3090,7 +3097,6 @@ impl Sim {
     pub(super) fn set_entity_velocity(&mut self, id: i32, vel: [f64; 3]) {
         if let Some(e) = self.entities.get_mut(&id) {
             e.vel = vel;
-            e.sent_vel = [f64::INFINITY; 3];
             e.told.due = true;
         } else if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| m.ty != mob::types_gen::id::SHULKER) {
             // (`Shulker.setDeltaMovement` does nothing.)

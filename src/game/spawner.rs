@@ -29,7 +29,7 @@ pub struct SpawnData {
 }
 
 /// `InclusiveRange.INT`: a number, a pair, or `min_inclusive` and `max_inclusive`.
-fn light_range(t: Option<&Tag>) -> Option<(i32, i32)> {
+pub(super) fn light_range(t: Option<&Tag>) -> Option<(i32, i32)> {
     const ALL: (i32, i32) = (0, 15);
     let r = match t {
         None => return Some(ALL),

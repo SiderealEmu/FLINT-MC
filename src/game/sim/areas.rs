@@ -158,6 +158,7 @@ impl Level {
         self.tickers_seen = u32::MAX;
         self.item_index = (u64::MAX, HashMap::new());
         self.eng.living.forget();
+        self.eng.ties.forget();
         self.mobs.look_again();
     }
 

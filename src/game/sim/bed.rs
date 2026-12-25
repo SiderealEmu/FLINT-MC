@@ -504,7 +504,7 @@ impl Sim {
             return Err(Some(Text::key("block.minecraft.bed.too_far_away")));
         }
         let above = rel(pos, UP);
-        if [above, rel(above, opposite(facing))].into_iter().any(|p| registry().info(self.bs(p)).has(flag::SUFFOCATES)) {
+        if [above, rel(above, opposite(facing))].into_iter().any(|p| crate::data::reloaded::suffocates(self.bs(p))) {
             return Err(Some(Text::key("block.minecraft.bed.obstructed")));
         }
         let (yaw, pitch, creative, uuid) = (p.snap.pos.yaw, p.snap.pos.pitch, p.gamemode == 1, p.snap.uuid);

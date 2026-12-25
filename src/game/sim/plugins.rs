@@ -532,14 +532,35 @@ impl Sim {
         if self.place() != place {
             self.go_back(place);
         }
-        if !self.plugins.queue.is_empty() {
+        if !(self.plugins.queue.is_empty() && self.plugins.fallen.is_empty()) {
             self.whole_for_plugins();
         }
         if std::mem::take(&mut self.plugins.commands_changed) {
             self.plugin_commands_changed();
         }
+        if !self.plugins.fallen.is_empty() {
+            self.plugins_fell();
+        }
         self.perms_settle();
-        for q in std::mem::take(&mut self.plugins.queue) {
+        // What came of something in the queue goes to its end: it would fill the stack otherwise,
+        // if it went on and on.
+        if !std::mem::replace(&mut self.plugins.queue.under_way, true) {
+            self.plugin_queue(place);
+        }
+        Some(r)
+    }
+
+    /// Tell the log that plugins do something without an end (every ten seconds, if they go on).
+    pub(super) fn plugins_go_on(&mut self, what: &str) {
+        if self.tick >= self.plugins.endless_told {
+            self.plugins.endless_told = self.tick + 200;
+            log::warn!("{what}");
+        }
+    }
+
+    /// Do what waited for the plugins to return, and all that comes of it.
+    fn plugin_queue(&mut self, place: (Dim, u16)) {
+        while let Some(q) = self.plugins.queue.next() {
             match q {
                 Queued::Join(id) => self.plugin_join(id),
                 Queued::Death(id, msg) => self.plugin_death(id, &msg),
@@ -557,13 +578,19 @@ impl Sim {
                     }
                     self.cmd.out = saved;
                 }
+                Queued::ReadCommand => self.plugin_command_waiting(),
+            }
+            if self.place() != place {
+                self.go_back(place);
             }
         }
-        if !self.cmd.for_plugins.is_empty() {
-            self.whole_for_plugins();
-            self.plugin_commands_waiting();
+        let (waiting, lost) = self.plugins.queue.done();
+        if waiting > 0 {
+            self.plugins_go_on(&format!("{waiting} events (deaths, journeys, closed menus and the like) came of what plugins did when they heard of others: they wait for the next tick"));
         }
-        Some(r)
+        if lost > 0 {
+            log::warn!("{lost} more were too many: plugins do not hear of them");
+        }
     }
 
     pub(super) fn api_player(&self, id: i32) -> Option<pl::Player> {
@@ -1050,6 +1077,11 @@ impl Sim {
                 }
             }
         }
+        for id in sc.full_pictures.keys() {
+            if let Some(p) = self.players.get(id) {
+                p.send(Event::Cmd(Arc::new(CmdEvent::FullPicture(None))));
+            }
+        }
         for id in sc.pictures.keys() {
             if let Some(p) = self.players.get(id) {
                 p.send(Event::Cmd(Arc::new(match p.snap.edition {
@@ -1097,6 +1129,8 @@ impl Sim {
         let sc = &mut self.plugins.screens;
         sc.scenes.remove(&id);
         sc.fades.remove(&id);
+        sc.full_pictures.remove(&id);
+        sc.held.remove(&id);
         if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
@@ -1741,6 +1775,9 @@ impl Sim {
         if pl.running() && !(pl.copies.is_empty() && pl.doomed.is_empty() && pl.news.is_empty() && pl.breaks.is_empty() && pl.arrived.is_empty() && pl.awaited.is_empty()) {
             self.whole_for_plugins();
         }
+        if self.plugins.queue.go_on() {
+            self.with_plugins(|_, _| ());
+        }
         if !self.plugins.copies.is_empty() {
             self.plugin_copies_tick();
         }
@@ -1953,7 +1990,9 @@ impl Sim {
                     log::warn!("a plugin wanted to run \"/{line}\": plugins may not install or update plugins, or say what they may do");
                     return true;
                 }
-                self.plugins.queue.push(Queued::Command(who, line.to_string()));
+                if self.plugins.queue.takes_command() {
+                    self.plugins.queue.push(Queued::Command(who, line.to_string()));
+                }
                 return true;
             }
             self.cmd_plugins(who, origin, &args);
@@ -1973,7 +2012,13 @@ impl Sim {
         }
         if self.plugins.busy() {
             // Run from inside a plugin call: it runs once that call returns.
-            self.plugins.queue.push(Queued::Command(who, line.to_string()));
+            match self.one_more_command(&cmd) {
+                Ok(()) => self.plugins.queue.push(Queued::Command(who, line.to_string())),
+                Err(why) => {
+                    let src = who.map_or_else(|| Some(self.server_source(origin)), |id| self.player_source(id));
+                    src.into_iter().for_each(|src| self.fail(&src, Text::plain(&why)));
+                }
+            }
             return true;
         }
         let src = who.map_or_else(|| Some(self.server_source(origin)), |id| self.player_source(id));
@@ -2124,7 +2169,7 @@ impl pl::Host for Sim {
     }
 
     fn find_player(&self, name: &str) -> Option<pl::Player> {
-        self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| self.to_api(p))
+        self.players.named(name).map(|p| self.to_api(p))
     }
 
     fn known_player(&self, who: &str) -> Option<pl::KnownPlayer> {
@@ -2283,7 +2328,13 @@ impl pl::Host for Sim {
         self.plug_flight(id)
     }
 
-    fn hold_still(&mut self, id: i32, still: bool) {
+    fn hold_still(&mut self, plugin: &str, id: i32, still: bool) {
+        let held = &mut self.plugins.screens.held;
+        if still && self.players.get(&id).is_some() {
+            held.insert(id, plugin.to_string());
+        } else {
+            held.remove(&id);
+        }
         self.plug_hold_still(id, still)
     }
 
@@ -2349,6 +2400,10 @@ impl pl::Host for Sim {
 
     fn can_see(&self, viewer: i32, id: i32) -> bool {
         self.players.get(&viewer).is_none_or(|p| !p.cannot_see.contains(&id))
+    }
+
+    fn carried_over(&self, id: i32) -> bool {
+        self.players.get(&id).is_some_and(|p| p.carried_over || self.parking)
     }
 
     fn ping(&self, id: i32) -> Option<u32> {
@@ -3989,6 +4044,32 @@ impl pl::Host for Sim {
         }
         if shown.is_empty() {
             self.plugins.screens.pictures.remove(&id);
+        }
+    }
+
+    fn show_full_picture(&mut self, plugin: &str, id: i32, picture: pl::FullPicture) -> Result<(), String> {
+        if !self.can_show_pictures(id) {
+            return Err("this player cannot see pictures (those who took the server's resource pack can)".into());
+        }
+        let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
+        let full = &mut self.plugins.screens.full_pictures;
+        if full.get(&id).is_some_and(|by| by != plugin) {
+            return Err("another plugin's picture fills this player's screen".into());
+        }
+        pictures::check_full(&picture, p.snap.edition == Edition::Bedrock)?;
+        full.insert(id, plugin.to_string());
+        // (The connection makes of it what the client is sent, when the line has room for it.)
+        p.send(Event::Cmd(Arc::new(CmdEvent::FullPicture(Some(Arc::new(picture))))));
+        Ok(())
+    }
+
+    fn hide_full_picture(&mut self, plugin: &str, id: i32) {
+        let full = &mut self.plugins.screens.full_pictures;
+        if full.get(&id).is_some_and(|by| by == plugin) {
+            full.remove(&id);
+            if let Some(p) = self.players.get(&id) {
+                p.send(Event::Cmd(Arc::new(CmdEvent::FullPicture(None))));
+            }
         }
     }
 

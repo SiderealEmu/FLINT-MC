@@ -668,7 +668,7 @@ pub trait Host {
     fn flight(&self, id: i32) -> Option<Flight> {
         None
     }
-    fn hold_still(&mut self, id: i32, still: bool) {}
+    fn hold_still(&mut self, plugin: &str, id: i32, still: bool) {}
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
     fn show_own_body(&mut self, id: i32, shown: bool) {}
@@ -695,6 +695,9 @@ pub trait Host {
     }
     fn can_see(&self, viewer: i32, id: i32) -> bool {
         true
+    }
+    fn carried_over(&self, id: i32) -> bool {
+        false
     }
     fn ping(&self, id: i32) -> Option<u32> {
         None
@@ -1259,6 +1262,11 @@ pub trait Host {
         Err("not supported".into())
     }
     fn hide_picture(&mut self, plugin: &str, id: i32, name: &str) {}
+    /// The same for the picture that fills the screen.
+    fn show_full_picture(&mut self, plugin: &str, id: i32, picture: FullPicture) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn hide_full_picture(&mut self, plugin: &str, id: i32) {}
     fn can_show_pictures(&self, id: i32) -> bool {
         false
     }
@@ -1600,6 +1608,96 @@ pub struct BreakAs {
     pub block: u16,
 }
 
+/// How many things have set each other off up to here: a plugin's command ran a plugin's command,
+/// something died of what a plugin did when something had died.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Chain {
+    pub commands: u32,
+    pub events: u32,
+    /// It goes on from an earlier tick.
+    waited: bool,
+}
+
+impl Chain {
+    /// So many commands may set each other off in a row: more do so without an end.
+    pub const COMMANDS: u32 = 32;
+    /// The same for events, of which the rest waits for the next tick.
+    pub const EVENTS: u32 = 64;
+    /// So many may be set off by others at once: if each command runs two more, that soon comes to
+    /// billions.
+    pub const COMMANDS_AT_ONCE: u32 = 4000;
+    pub const EVENTS_AT_ONCE: u32 = 1000;
+    /// So much may wait for the next tick.
+    pub const WAITING: usize = 10_000;
+}
+
+/// What waits until plugins return, and what else came of something that waited.
+#[derive(Default)]
+pub struct Queue {
+    waiting: std::collections::VecDeque<(Chain, Queued)>,
+    /// What waits for the next tick.
+    later: Vec<(Chain, Queued)>,
+    /// What is being done right now is so deep in a chain.
+    now: Chain,
+    /// The queue is being worked off.
+    pub under_way: bool,
+    /// So many commands and events were set off by others since then.
+    commands: u32,
+    events: u32,
+}
+
+impl Queue {
+    pub fn push(&mut self, q: Queued) {
+        let mut chain = self.now;
+        if q.is_command() {
+            chain.commands += 1;
+            self.commands += (chain.commands > 1) as u32;
+        } else {
+            chain.events += 1;
+        }
+        self.waiting.push_back((chain, q));
+    }
+
+    /// Whether one more command may wait here.
+    pub fn takes_command(&self) -> bool {
+        self.now.commands < Chain::COMMANDS && (self.now.commands == 0 || self.commands < Chain::COMMANDS_AT_ONCE)
+    }
+
+    /// Nothing waits for the plugins to return.
+    pub fn is_empty(&self) -> bool {
+        self.waiting.is_empty()
+    }
+
+    /// The next thing to do.
+    pub fn next(&mut self) -> Option<Queued> {
+        while let Some((chain, q)) = self.waiting.pop_front() {
+            let set_off = !q.is_command() && (chain.events > 1 || chain.waited);
+            if set_off && (chain.events > Chain::EVENTS || self.events == Chain::EVENTS_AT_ONCE) {
+                self.later.push((Chain { events: 1, waited: true, ..chain }, q));
+                continue;
+            }
+            self.events += set_off as u32;
+            self.now = chain;
+            return Some(q);
+        }
+        None
+    }
+
+    /// All is done. How much waits for the next tick, and how much of it was too much.
+    pub fn done(&mut self) -> (usize, usize) {
+        let lost = self.later.len().saturating_sub(Chain::WAITING);
+        self.later.truncate(Chain::WAITING);
+        (self.now, self.commands, self.events, self.under_way) = (Chain::default(), 0, 0, false);
+        (self.later.len(), lost)
+    }
+
+    /// The next tick is here: whether something waited for it.
+    pub fn go_on(&mut self) -> bool {
+        self.waiting.extend(self.later.drain(..));
+        !self.waiting.is_empty()
+    }
+}
+
 /// An event that happened while plugins were busy, delivered once they return.
 #[derive(Debug)]
 pub enum Queued {
@@ -1614,6 +1712,8 @@ pub enum Queued {
     ChangeDimension(i32, Dimension),
     /// A plugin command run from inside a plugin call: who ran it and the line.
     Command(Option<i32>, String),
+    /// One that was read with the command tree (`CmdState::for_plugins` has it).
+    ReadCommand,
     /// A form was answered (closed) by something a plugin did: the player, the plugin
     /// that showed it, the form's number and the answer.
     FormAnswer(i32, String, u32, FormResponse),
@@ -1621,6 +1721,12 @@ pub enum Queued {
     /// the plugin that showed it, the menu's number, what its open slots held, and whether
     /// that is the plugin's now.
     MenuClosed(i32, String, u32, Vec<MenuItem>, bool),
+}
+
+impl Queued {
+    fn is_command(&self) -> bool {
+        matches!(self, Queued::Command(..) | Queued::ReadCommand)
+    }
 }
 
 /// A form a player has open.
@@ -1684,6 +1790,10 @@ pub struct Screens {
     /// Pictures by (plugin, the plugin's name for it). One boss bar carries all of a
     /// player's (`pictures`); it is there as long as there are any.
     pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), ScreenPicture>>,
+    /// Whose picture fills a player's screen.
+    pub full_pictures: std::collections::BTreeMap<i32, String>,
+    /// Who holds a player still (`hold_still`).
+    pub held: std::collections::BTreeMap<i32, String>,
     pub marks: Marks,
     pub scenes: std::collections::BTreeMap<i32, crate::game::scene::Scene>,
     /// The colours over players' screens.
@@ -1794,6 +1904,8 @@ pub struct Plugins {
     quiet_tree: Option<Arc<Tree>>,
     /// Set when the commands changed: players get their command lists again.
     pub commands_changed: bool,
+    /// Plugins that stopped by themselves, whose screens are to be taken away.
+    pub fallen: Vec<String>,
     /// What plugins changed about groups and players, which is still to be saved.
     pub perms_told: PermsTold,
     /// The names plugins keep for parts of their commands (`set-command-names`), as they are
@@ -1809,7 +1921,9 @@ pub struct Plugins {
     /// Hears of changes in plugins' settings files.
     configs: Option<watch::Configs>,
     /// Events that happened while plugins were busy.
-    pub queue: Vec<Queued>,
+    pub queue: Queue,
+    /// The log does not hear before this tick that plugins go on without an end.
+    pub endless_told: u64,
     /// What plugins hear of at their next turn.
     pub news: Vec<News>,
     /// Blocks players are to break, as plugins asked (`break-block-as`).
@@ -2115,6 +2229,7 @@ impl Plugins {
                 self.wanted = rt.wanted();
                 self.timers = rt.has_timers() || self.reloading.is_some() || self.fetching.is_some();
                 if let Some(list) = rt.take_commands() {
+                    self.fallen.extend(rt.take_fallen());
                     self.perms.set_declared(rt.declared_permissions());
                     self.set_commands(list);
                 }
@@ -2157,6 +2272,14 @@ impl Plugins {
     /// The plugin command with this name or alias.
     pub fn command(&self, name: &str) -> Option<Arc<CommandInfo>> {
         self.commands.get(name).cloned()
+    }
+
+    /// The id of the plugin whose command this is.
+    pub fn owner_of(&self, cmd: &CommandInfo) -> &str {
+        let name = cmd.own_name();
+        let of = |k: &'_ str| k.rsplit_once(':').is_some_and(|(_, n)| n == name);
+        let whole = self.commands.iter().find(|(k, c)| c.plugin == cmd.plugin && of(k));
+        whole.and_then(|(k, _)| k.rsplit_once(':')).map_or("?", |(id, _)| id)
     }
 
     /// The command tree players get (None: vanilla's).

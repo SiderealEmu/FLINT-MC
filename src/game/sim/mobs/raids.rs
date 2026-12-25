@@ -1284,7 +1284,8 @@ fn raid_raider(t: u16, raid: i32, wave: i32, pos: [i32; 3], odds: f32, leader: b
     let mut cx = env.cx(region, scene, out);
     let b = m.b;
     b.finalize_spawn(&mut m, &mut cx, &mut spawn::Group::default());
-    raider::apply_raid_buffs(&mut m, wave, odds);
+    let special = crate::game::mob::difficulty::at(&cx, m.block_pos()).special();
+    raider::apply_raid_buffs(&mut m, wave, odds, special);
     m.on_ground = true;
     m
 }

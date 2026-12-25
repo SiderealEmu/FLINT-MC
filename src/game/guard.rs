@@ -2,6 +2,7 @@
 //! reasons): the clock of its client, what the client has seen of the world, how it moves, and
 //! what was wrong lately. The rules are those of `[anticheat]` in flint.toml.
 
+use crate::memory::slim;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -507,6 +508,9 @@ impl Recent {
                 self.lost = self.fresh.pop_front().map_or(self.lost, |e| e.0);
             }
             return;
+        }
+        if let Some(list) = Arc::get_mut(&mut self.list) {
+            slim(list);
         }
         for p in at {
             self.push(tick, p);

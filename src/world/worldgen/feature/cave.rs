@@ -1,7 +1,7 @@
 //! Cave decoration: vegetation patches (moss, clay pools), multiface growth (glow lichen,
 //! sculk veins), azalea root systems and underwater magma.
 
-use super::super::providers::IntP;
+use super::super::providers::{IntP, Whole};
 use super::super::rand::Random;
 use super::basic::{between_closed, can_attach_to};
 use super::level::*;
@@ -622,7 +622,7 @@ pub fn parse_geode(v: &Value) -> R<Geode> {
         layers: [f(&layers, "filling", 1.7), f(&layers, "inner_layer", 2.2), f(&layers, "middle_layer", 3.2), f(&layers, "outer_layer", 4.2)],
         crack_chance: f(&crack, "generate_crack_chance", 1.0),
         crack_size: f(&crack, "base_crack_size", 2.0),
-        crack_offset: crack.get("crack_point_offset").and_then(|x| x.as_i64()).unwrap_or(2) as i32,
+        crack_offset: crack.get("crack_point_offset").and_then(|x| x.whole()).unwrap_or(2) as i32,
         potential_chance: f(v, "use_potential_placements_chance", 0.35),
         alt_chance: f(v, "use_alternate_layer0_chance", 0.0),
         require_alt: bool_or(v, "placements_require_layer0_alternate", true),

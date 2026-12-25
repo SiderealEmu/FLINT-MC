@@ -183,10 +183,18 @@ fn amethyst_next_to_a_sensor_resonates() {
     let far = [9, -60, 0];
     s.command_setblock(far, "sculk_sensor");
     step(&mut s, 1);
+    let (_, mut told) = join(&mut s, [5.5, -60.0, 0.5]);
     s.game_event(GameEvent::Eat, [-2.5, -60.0, 0.5], GameCtx::NONE);
     step(&mut s, 3);
     assert_eq!(phase(&s, p), "active");
     assert_eq!(phase(&s, far), "inactive");
+    let mut hums = Vec::new();
+    while let Ok(e) = told.try_recv() {
+        if let Event::BedrockLevelEvent { pos, id: 1067, data } = &*e {
+            hums.push((*pos, *data));
+        }
+    }
+    assert_eq!(hums, [([1.0, -60.0, 0.0], 1000)], "Bedrock hears its pitch in thousandths");
     step(&mut s, 9);
     assert_eq!(phase(&s, far), "active", "the resonance travelled eight blocks");
     assert_eq!(s.eng.listeners.blocks[&far].last_frequency, 8, "resonate_8 carries the frequency on");
@@ -368,6 +376,8 @@ fn catalyst_turns_a_death_into_sculk() {
     let (mut s, id) = with_block("catalyst", p, "sculk_catalyst");
     let pig = s.summon("pig", [3.5, -60.0, 0.5]).unwrap();
     let (_, mut seen) = join(&mut s, [8.5, -60.0, 0.5]);
+    let (other, mut told) = join(&mut s, [8.5, -60.0, 0.5]);
+    s.players.get_mut(&other).unwrap().snap.edition = Edition::Bedrock;
     s.hurt_mob(pig, 100.0, DamageKind::PlayerAttack, Some(id));
     assert_eq!(s.prop(p, "bloom"), "true");
     let soul = crate::game::particle::by_name("minecraft:sculk_soul").unwrap();
@@ -392,6 +402,18 @@ fn catalyst_turns_a_death_into_sculk() {
     let (sculk, veins) = sculk_blocks(&s, 8);
     assert!(sculk + veins > 0, "sculk grew where the pig died");
     assert!(s.eng.listeners.blocks[&p].cursors.is_empty(), "a small charge is used up");
+    // Bedrock hears of the bloom, the charge on its way and its end, and makes the rest itself.
+    let mut events = Vec::new();
+    while let Ok(e) = told.try_recv() {
+        match &*e {
+            Event::BedrockLevelEventNbt { id: id @ 2036..=2038, .. } => events.push(*id),
+            Event::Cmd(c) if matches!(&**c, CmdEvent::Particle { particle, .. } if particle.ty == soul) => panic!("souls twice"),
+            Event::LevelSound { name, .. } => assert!(!name.contains("bloom"), "the bloom twice"),
+            _ => {}
+        }
+    }
+    assert_eq!((events.first(), events.last()), (Some(&2036), Some(&2038)), "{events:?}");
+    assert!(events.contains(&2037), "{events:?}");
 }
 
 #[test]

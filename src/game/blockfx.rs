@@ -30,10 +30,10 @@ pub enum Fx {
     /// from the stack in that hand. Bedrock clients open their books themselves.
     #[serde(skip)]
     OpenBook { offhand: bool },
-    /// Java's lectern screen: a window with the book as its only slot and the page as its
-    /// only data value. Bedrock clients read the lectern's block actor instead.
+    /// The screen of the lectern at `pos`. Java's is a window with the book as its only slot
+    /// and the page as its only data value; Bedrock's shows what the lectern's block actor has.
     #[serde(skip)]
-    OpenLectern { window: u8, book: Box<super::item::ItemStack>, page: i32 },
+    OpenLectern { window: u8, book: Box<super::item::ItemStack>, page: i32, pos: [i32; 3] },
     /// The page of an open Java lectern screen.
     #[serde(skip)]
     LecternPage { window: u8, page: i32 },
@@ -51,12 +51,27 @@ pub enum Fx {
     /// The name of the song a Bedrock player just put on, for the popup.
     #[serde(skip)]
     NowPlaying { song: u16 },
+    /// Something moves a Bedrock player for so many ticks: its client works the way out itself.
+    /// (Java's clients see for themselves what does.)
+    #[serde(skip)]
+    Driven { by: Drive, ticks: i32 },
+}
+
+/// What a Bedrock client moves its player by when it is told to, by the packet's numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Drive {
+    /// A rocket behind one who glides.
+    Rocket = 0,
+    /// Dolphins beside one who swims.
+    Dolphin = 1,
+    /// A geyser below.
+    Geyser = 2,
 }
 
 impl Fx {
     /// Events one connection gets whatever its distance (they are sent to one player).
     pub fn for_one(&self) -> bool {
-        matches!(self, Fx::OpenSign { .. } | Fx::BlockActor { .. } | Fx::OpenBook { .. } | Fx::OpenLectern { .. } | Fx::LecternPage { .. } | Fx::UseRanOut { .. } | Fx::NowPlaying { .. })
+        matches!(self, Fx::OpenSign { .. } | Fx::BlockActor { .. } | Fx::OpenBook { .. } | Fx::OpenLectern { .. } | Fx::LecternPage { .. } | Fx::UseRanOut { .. } | Fx::NowPlaying { .. } | Fx::Driven { .. })
     }
 }
 
@@ -129,38 +144,107 @@ pub fn sign_line_width(hanging: bool) -> u32 {
     if hanging { 60 } else { 90 }
 }
 
+/// The `§` codes in force at a character of a sign.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Coded {
+    color: Option<char>,
+    /// Bold, italic and the like, in the order they were written.
+    marks: String,
+}
+
+impl Coded {
+    fn read(&mut self, code: char) {
+        match code.to_ascii_lowercase() {
+            'r' => *self = Coded::default(),
+            c @ ('k' | 'l' | 'o') => {
+                if !self.marks.contains(c) {
+                    self.marks.push(c);
+                }
+            }
+            c if c.is_ascii_alphanumeric() => self.color = Some(c),
+            _ => {}
+        }
+    }
+
+    /// The codes that lead here from `before`. On Java a colour ends bold and the like, on
+    /// Bedrock it does not: they are told again after it, which reads the same on both.
+    fn told_after(&self, before: &Coded, out: &mut String) {
+        if self == before {
+            return;
+        }
+        let mut before = before.clone();
+        if !before.marks.chars().all(|m| self.marks.contains(m)) || (self.color.is_none() && before.color.is_some()) {
+            out.push_str("\u{a7}r");
+            before = Coded::default();
+        }
+        if self.color != before.color {
+            out.extend(self.color.iter().flat_map(|&c| ['\u{a7}', c]));
+            before.marks.clear();
+        }
+        out.extend(self.marks.chars().filter(|m| !before.marks.contains(*m)).flat_map(|m| ['\u{a7}', m]));
+    }
+}
+
+/// A text's characters, each with the codes in force there.
+fn coded(text: &str) -> Vec<(char, Coded)> {
+    let mut now = Coded::default();
+    let mut out = Vec::new();
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\r' => {}
+            '\u{a7}' => {
+                if let Some(code) = chars.next() {
+                    now.read(code);
+                }
+            }
+            _ => out.push((c, now.clone())),
+        }
+    }
+    out
+}
+
+/// The text of these characters, from a place where no code is in force.
+fn uncoded(chars: &[(char, Coded)]) -> String {
+    let mut out = String::new();
+    let mut before = &Coded::default();
+    for (c, codes) in chars {
+        // (What has no ink needs no codes of its own.)
+        if *c != '\n' {
+            codes.told_after(before, &mut out);
+            before = codes;
+        }
+        out.push(*c);
+    }
+    out
+}
+
 /// One side of a Java sign as Bedrock's `FrontText`/`BackText`: the four lines joined by
 /// line breaks, each cut where Java stops drawing it so Bedrock does not wrap it instead.
+/// A code goes on into the next lines there, on Java each line starts plain.
 fn bedrock_sign_side(side: Option<&Compound>, max_width: u32) -> Compound {
-    let mut text = String::new();
+    let mut text = Vec::new();
     if let Some(Tag::List(_, lines)) = side.and_then(|s| s.get("messages")) {
         for l in lines.iter().take(4) {
-            let line = crate::text::Text(l.clone()).to_bedrock();
             let mut width = 0;
-            let mut code = false;
-            for c in line.chars() {
-                if c == '\u{a7}' {
-                    code = true;
-                } else if code {
-                    code = false;
-                } else {
-                    width += char_width(c);
-                    if width > max_width {
-                        break;
-                    }
-                }
-                text.push(c);
-            }
-            text.push('\n');
+            text.extend(coded(&crate::text::Text(l.clone()).to_bedrock()).into_iter().take_while(|(c, _)| {
+                width += char_width(*c);
+                width <= max_width
+            }));
+            text.push(('\n', Coded::default()));
         }
     }
     // Trailing line breaks would start Bedrock's editor below the text.
-    let text = text.trim_end_matches('\n').to_string();
+    while text.last().is_some_and(|(c, _)| *c == '\n') {
+        text.pop();
+    }
     let color = side.and_then(|s| s.str("color")).and_then(|n| super::banner::DYES.iter().position(|d| *d == n)).unwrap_or(15);
     let mut c = Compound::new();
-    c.insert("Text", Tag::String(text));
+    c.insert("Text", Tag::String(uncoded(&text)));
     c.insert("SignTextColor", Tag::Int(SIGN_COLORS[color] as i32));
     c.insert("IgnoreLighting", Tag::Byte(side.and_then(|s| s.int("has_glowing_text")).is_some_and(|g| g != 0) as i8));
+    c.insert("HideGlowOutline", Tag::Byte(0));
+    c.insert("PersistFormatting", Tag::Byte(1));
     c.insert("TextOwner", Tag::String(String::new()));
     c
 }
@@ -492,17 +576,15 @@ pub fn bedrock_update_twice(state: u16) -> bool {
 
 /// Text typed into Bedrock's sign editor (one string with line breaks) as Java's four
 /// lines: a line too wide for a Java sign wraps at its last space, as Bedrock shows it.
+/// Bedrock's players may write `§` codes; each line gets those in force there.
 pub fn sign_lines(text: &str, max_width: u32) -> [String; 4] {
-    let mut lines: [String; 4] = Default::default();
+    let mut lines: [Vec<(char, Coded)>; 4] = Default::default();
     let mut i = 0;
     let mut width = 0;
-    for c in text.chars() {
-        if c == '\r' {
-            continue;
-        }
+    for (c, codes) in coded(text) {
         let w = if c == '\n' { 0 } else { char_width(c) };
         if c != '\n' && width + w <= max_width {
-            lines[i].push(c);
+            lines[i].push((c, codes));
             width += w;
             continue;
         }
@@ -510,19 +592,19 @@ pub fn sign_lines(text: &str, max_width: u32) -> [String; 4] {
         if i == 3 {
             break;
         }
-        let mut carry = String::new();
+        let mut carry = Vec::new();
         if c != '\n' {
-            if let Some(at) = lines[i].rfind(' ') {
-                carry = lines[i][at + 1..].to_string();
+            if let Some(at) = lines[i].iter().rposition(|(c, _)| *c == ' ') {
+                carry = lines[i].split_off(at + 1);
                 lines[i].truncate(at);
             }
-            carry.push(c);
+            carry.push((c, codes));
         }
         i += 1;
-        width = carry.chars().map(char_width).sum();
+        width = carry.iter().map(|(c, _)| char_width(*c)).sum();
         lines[i] = carry;
     }
-    lines
+    lines.map(|l| uncoded(&l))
 }
 
 #[cfg(test)]
@@ -536,6 +618,28 @@ mod tests {
         // 15 six-pixel letters fit in 90 pixels; the 16th wraps, taking its word along.
         assert_eq!(sign_lines("aaaaaaa bbbbbbbb", 90), ["aaaaaaa", "bbbbbbbb", "", ""]);
         assert_eq!(sign_lines("aaaaaaaaaaaaaaaab", 90), ["aaaaaaaaaaaaaaa", "ab", "", ""]);
+        // Codes take no room, and go on into the next lines.
+        assert_eq!(sign_lines("\u{a7}caaaaaaaaaaaaaaa\nb\u{a7}rc\nd", 90), ["\u{a7}caaaaaaaaaaaaaaa", "\u{a7}cb\u{a7}rc", "d", ""]);
+        // A colour ends bold on Java alone.
+        assert_eq!(sign_lines("\u{a7}la\u{a7}cb\n\u{a7}9\u{a7}l", 90), ["\u{a7}la\u{a7}c\u{a7}lb", "", "", ""]);
+    }
+
+    #[test]
+    fn coloured_lines_come_back_as_they_were() {
+        for text in ["Hello\nyou\nand \u{a7}cyou", "\u{a7}cred\n\nred\u{a7}r plain", "\u{a7}lbold\nbold \u{a7}9\u{a7}lblue\u{a7}r\nplain", "a\n\u{a7}ob"] {
+            let mut side = Compound::new();
+            let lines = sign_lines(text, 90);
+            side.insert("messages", Tag::List(8, lines.iter().map(|l| Tag::String(l.clone())).collect()));
+            let shown = bedrock_sign_side(Some(&side), 90);
+            assert_eq!(sign_lines(shown.str("Text").unwrap(), 90), lines, "{text:?}");
+        }
+        // A Java line in red leaves the next one plain.
+        let mut red = Compound::new();
+        red.insert("text", Tag::String("red".into()));
+        red.insert("color", Tag::String("red".into()));
+        let mut side = Compound::new();
+        side.insert("messages", Tag::List(10, vec![Tag::Compound(red), Tag::String("plain".into())]));
+        assert_eq!(bedrock_sign_side(Some(&side), 90).str("Text"), Some("\u{a7}cred\n\u{a7}rplain"));
     }
 
     #[test]

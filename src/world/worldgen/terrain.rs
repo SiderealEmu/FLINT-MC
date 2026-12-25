@@ -69,6 +69,38 @@ impl Proto {
     }
 }
 
+/// The noise biomes chunks were asked for lately. What nobody asks for between two turns goes.
+#[derive(Default)]
+struct Lately {
+    now: HashMap<(i32, i32), Arc<NoiseBiomes>>,
+    before: HashMap<(i32, i32), Arc<NoiseBiomes>>,
+    /// Calls of `forget_idle` since the last turn.
+    rounds: u32,
+}
+
+impl Lately {
+    const MOST: usize = 2048;
+
+    fn get(&mut self, at: (i32, i32)) -> Option<&Arc<NoiseBiomes>> {
+        if let Some(n) = self.before.remove(&at) {
+            self.insert(at, n);
+        }
+        self.now.get(&at)
+    }
+
+    fn insert(&mut self, at: (i32, i32), n: Arc<NoiseBiomes>) {
+        if self.now.len() >= Self::MOST {
+            self.turn();
+        }
+        self.now.insert(at, n);
+    }
+
+    fn turn(&mut self) {
+        self.before = std::mem::take(&mut self.now);
+        self.rounds = 0;
+    }
+}
+
 /// Everything needed to generate one dimension's terrain for one seed.
 pub struct Generator {
     pub seed: i64,
@@ -81,7 +113,7 @@ pub struct Generator {
     pub source: Source,
     pub rules: Rules,
     pub(super) picker: FluidPicker,
-    noise_biomes: Mutex<HashMap<(i32, i32), Arc<NoiseBiomes>>>,
+    noise_biomes: Mutex<Lately>,
     /// The land of older versions that new chunks blend into (`set_past`).
     past: std::sync::OnceLock<std::sync::Weak<dyn Past>>,
     carver_biomes: CarverBiomes,
@@ -233,18 +265,11 @@ impl Generator {
             let mut list = Vec::new();
             for (id, range) in point.as_object().into_iter().flatten() {
                 let f = loader.parse(&serde_json::Value::String(id.clone()))?;
-                let (lo, hi) = match range {
-                    serde_json::Value::Array(a) if a.len() == 2 => (a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(0.0) as f32),
-                    v => {
-                        let x = v.as_f64().unwrap_or(0.0) as f32;
-                        (x, x)
-                    }
-                };
-                list.push((rs.sampler(&f), biome::Param { min: biome::quantize(lo), max: biome::quantize(hi) }));
+                list.push((rs.sampler(&f), biome::parameter(range)?));
             }
             spawn_target.push(list);
         }
-        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Mutex::new(HashMap::new()), past: Default::default(), carver_biomes: Default::default(), heights: Default::default(), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, sets: None, flat_features: None, debug: None, own: None })
+        Ok(Generator { seed, min_y, height, settings, rs, source, rules, picker, noise_biomes: Default::default(), past: Default::default(), carver_biomes: Default::default(), heights: Default::default(), decorator: Default::default(), added: Vec::new(), structures: Default::default(), spawn_target, flat: None, flat_blocks: None, sets: None, flat_features: None, debug: None, own: None })
     }
 
     /// The debug world's generator (vanilla `DebugLevelSource`).
@@ -369,7 +394,7 @@ impl Generator {
         if let Some(own) = &self.own {
             return own.biomes(self.seed, self.min_y, self.height, cx, cz);
         }
-        if let Some(n) = self.noise_biomes.lock().unwrap().get(&(cx, cz)) {
+        if let Some(n) = self.noise_biomes.lock().unwrap().get((cx, cz)) {
             return n.clone();
         }
         let past = self.past();
@@ -381,10 +406,21 @@ impl Generator {
             Arc::new(n)
         });
         let mut m = self.noise_biomes.lock().unwrap();
-        if m.len() > 4096 {
-            m.clear();
+        if let Some(n) = m.get((cx, cz)) {
+            return n.clone();
         }
-        m.entry((cx, cz)).or_insert(n).clone()
+        m.insert((cx, cz), n.clone());
+        n
+    }
+
+    /// To be called every few seconds: noise biomes nobody has asked for in half a minute or more
+    /// are forgotten.
+    pub fn forget_idle(&self) {
+        let mut m = self.noise_biomes.lock().unwrap();
+        m.rounds += 1;
+        if m.rounds >= 6 {
+            m.turn();
+        }
     }
 
     /// Set once, for the generator of a world that may hold chunks of older versions.
@@ -402,7 +438,7 @@ impl Generator {
     pub fn noise_biomes_within(&self, cx: i32, cz: i32, q0: i32, q1: i32) -> Arc<NoiseBiomes> {
         let (q0, q1) = (q0.max(self.min_y >> 2), q1.min((self.min_y + self.height) >> 2));
         let part = |from: i32, to: i32| self.source.chunk_noise_biomes(&self.rs, cx, cz, from << 2, (to - from) << 2);
-        let held = self.noise_biomes.lock().unwrap().get(&(cx, cz)).cloned();
+        let held = self.noise_biomes.lock().unwrap().get((cx, cz)).cloned();
         let n = match held {
             Some(n) => {
                 let (h0, h1) = n.layers();
@@ -417,11 +453,8 @@ impl Generator {
         };
         let n = Arc::new(n);
         let mut m = self.noise_biomes.lock().unwrap();
-        if m.len() > 4096 {
-            m.clear();
-        }
         // Another thread may have widened it meanwhile: keep whichever holds both.
-        if let Some(now) = m.get(&(cx, cz)) {
+        if let Some(now) = m.get((cx, cz)) {
             let ((a0, a1), (b0, b1)) = (now.layers(), n.layers());
             if a0 <= b0 && b1 <= a1 {
                 return now.clone();

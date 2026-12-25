@@ -4,7 +4,7 @@
 //! is in player_blocks.rs. Mobs get the same from mob/motion.rs.
 
 use super::*;
-use crate::data::blocks::{flag as bflag, registry};
+use crate::data::blocks::registry;
 use crate::game::fluid;
 use crate::game::mob::motion;
 use crate::game::player::MAX_AIR;
@@ -113,11 +113,11 @@ impl Sim {
         for x in eb.min[0].floor() as i32..=eb.max[0].floor() as i32 {
             for y in eb.min[1].floor() as i32..=eb.max[1].floor() as i32 {
                 for z in eb.min[2].floor() as i32..=eb.max[2].floor() as i32 {
-                    let info = reg.info(self.world.get_block(x, y, z));
-                    if !info.has(bflag::SUFFOCATES) {
+                    let s = self.world.get_block(x, y, z);
+                    if !crate::data::reloaded::suffocates(s) {
                         continue;
                     }
-                    let hit = reg.shapes[info.shape as usize].iter().any(|s| {
+                    let hit = reg.shapes[reg.info(s).shape as usize].iter().any(|s| {
                         let o = Aabb { min: [x as f64 + s[0] as f64, y as f64 + s[1] as f64, z as f64 + s[2] as f64], max: [x as f64 + s[3] as f64, y as f64 + s[4] as f64, z as f64 + s[5] as f64] };
                         o.reaches_into(&eb)
                     });

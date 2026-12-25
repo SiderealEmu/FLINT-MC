@@ -490,7 +490,10 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
                         if unloaded + w.stow_idle() > 0 {
                             w.release_memory();
                         }
+                        w.forget_idle();
                     }
+                    world::region::forget_idle();
+                    memory::put_away();
                     if n % 4 == 0 {
                         world::worldgen::structure::template::tidy();
                         memory::release();

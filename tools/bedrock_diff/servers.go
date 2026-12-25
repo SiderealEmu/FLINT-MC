@@ -2,6 +2,9 @@ package main
 
 import (
 	"bufio"
+	"bytes"
+	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -161,7 +164,10 @@ func freePorts(base, n int) int {
 	return base
 }
 
-// StartFlint starts Flint in dir with a fresh superflat survival world.
+// Land is a world folder Flint starts with a copy of, in place of flat land.
+var Land string
+
+// StartFlint starts Flint in dir with a fresh superflat survival world, or with a copy of Land.
 func StartFlint(bin, dir string, port int) (*Server, error) {
 
 	bin, err := filepath.Abs(bin)
@@ -201,6 +207,12 @@ lan_visibility = false
 		cfg += "\n[anticheat]\ncombat = \"watch\"\nbedrock = \"correct\"\n\n"
 	}
 	cfg += more + "\n"
+	if Land != "" {
+		if err := os.CopyFS(filepath.Join(dir, "world"), os.DirFS(Land)); err != nil {
+			return nil, err
+		}
+		cfg = strings.Replace(cfg, "level_type = \"flat\"\ngenerate_structures = false", "level_type = \"normal\"", 1)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "flint.toml"), []byte(cfg), 0o644); err != nil {
 		return nil, err
 	}
@@ -296,5 +308,44 @@ emit-server-telemetry=false
 		s.Stop()
 		return nil, err
 	}
+	// FLAT_BIOME=6 makes the flat land another biome than plains, by its number (its settings can
+	// only be changed in a world that is there).
+	if biome := os.Getenv("FLAT_BIOME"); biome != "" {
+		s.Stop()
+		if err := flatBiome(filepath.Join(dir, "worlds", "diff"), biome); err != nil {
+			return nil, err
+		}
+		s = &Server{Kind: "bds", Dir: dir, URL: s.URL}
+		if err := s.start(filepath.Join(dir, "bedrock_server")); err != nil {
+			return nil, err
+		}
+		if err := s.WaitLog("Server started.", 180*time.Second); err != nil {
+			s.Stop()
+			return nil, err
+		}
+	}
 	return s, nil
+}
+
+// flatBiome changes the biome of a flat world Mojang's server made, and forgets its chunks.
+func flatBiome(world, biome string) error {
+	path := filepath.Join(world, "level.dat")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	const was = `{"biome_id":1,`
+	at := bytes.Index(raw, []byte(was))
+	if at < 10 {
+		return errors.New("level.dat has no flat world settings")
+	}
+	is := `{"biome_id":` + biome + `,`
+	more := len(is) - len(was)
+	out := append(append(append([]byte{}, raw[:at]...), is...), raw[at+len(was):]...)
+	binary.LittleEndian.PutUint16(out[at-2:], binary.LittleEndian.Uint16(out[at-2:])+uint16(more))
+	binary.LittleEndian.PutUint32(out[4:], uint32(len(out)-8))
+	if err := os.WriteFile(path, out, 0o644); err != nil {
+		return err
+	}
+	return os.RemoveAll(filepath.Join(world, "db"))
 }

@@ -143,6 +143,9 @@ mod plugin_block_tests;
 mod plugin_cut_tests;
 #[cfg(test)]
 mod plugin_door_tests;
+mod plugin_fallen;
+#[cfg(test)]
+mod plugin_fallen_tests;
 #[cfg(test)]
 mod plugin_fence_tests;
 #[cfg(test)]
@@ -311,6 +314,8 @@ mod plugin_config;
 mod plugin_menu;
 #[cfg(test)]
 mod plugin_menu_tests;
+#[cfg(test)]
+mod plugin_loop_tests;
 mod plugin_commands;
 mod plugin_duties;
 pub mod plugin_fights;
@@ -585,6 +590,7 @@ mod goat_tests;
 mod water_mob_tests;
 mod redstone;
 mod dust;
+mod ties;
 #[cfg(test)]
 mod dust_tests;
 #[cfg(test)]
@@ -763,13 +769,16 @@ struct Entity {
     body: Body,
     /// What Bedrock clients were last told of where it is.
     sent_pos: [f64; 3],
-    sent_vel: [f64; 3],
+    /// The same as recordings have it, which are told now and then.
+    kept_pos: [f64; 3],
     /// What Java clients were (sim/light_tracker.rs).
     told: light_tracker::Told,
     /// The portal it is in and the wait after a trip (sim/travel.rs).
     portal: crate::game::mob::portal::Portal,
     /// Vanilla `Entity.isNoGravity` (NoGravity): `applyGravity` adds nothing.
     no_gravity: bool,
+    /// Just pulled out of the water by a rod (Bedrock clients are told).
+    fished: bool,
     /// Health of an item or orb (vanilla 5): fire, lava and cactus take it (sim/entity_fire.rs).
     health: i16,
     /// Vanilla `remainingFireTicks`.
@@ -826,10 +835,11 @@ impl Entity {
             age: 0,
             body,
             sent_pos: [0.0; 3],
-            sent_vel: [0.0; 3],
+            kept_pos: [0.0; 3],
             told: Default::default(),
             portal: Default::default(),
             no_gravity: false,
+            fished: false,
             health: 5,
             fire: 0,
             on_fire: false,
@@ -887,7 +897,7 @@ impl Entity {
         let t = &self.told;
         let turn = |a: u8| a as i8 as f32 * 360.0 / 256.0;
         let java = EntityToldAt { pos: t.base, vel: t.vel, yaw: turn(t.yaw), pitch: turn(t.pitch), head: 0.0 };
-        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, java, no_gravity: self.no_gravity, held: self.rides(), on_fire: self.on_fire, look, kind }
+        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, java, no_gravity: self.no_gravity, held: self.rides(), on_fire: self.on_fire, look, kind, fished: self.fished }
     }
     /// Its box, if players can point at it (`isPickable`): falling blocks and lit TNT.
     fn pickable_box(&self) -> Option<super::physics::Aabb> {
@@ -2954,11 +2964,12 @@ impl Sim {
         self.plugin_quit(id);
         // `ServerGamePacketListenerImpl.removePlayerFromWorld`.
         let line = match self.players.get(&id).map(|p| (p.snap.uuid, p.snap.name.clone())) {
-            Some((uuid, name)) => {
+            // (Who a live update carries over does not leave.)
+            Some((uuid, name)) if !self.parking => {
                 let msg = crate::text::Text::tr("multiplayer.player.left", vec![self.profile_display_name(uuid, &name)]).color("yellow");
                 self.plugin_announce(id, crate::plugin::Announcement::Quit, msg)
             }
-            None => None,
+            _ => None,
         };
         self.leave_vehicle_on_quit(id);
         self.leave_pearls_on_quit(id);
@@ -3093,6 +3104,7 @@ impl Sim {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
             p.go_on(&r.busy, self.tick);
+            p.carried_over = true;
         }
         // log-ips: the address in brackets, or "IP hidden", like vanilla.
         let addr = match ip {

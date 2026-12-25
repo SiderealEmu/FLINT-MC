@@ -497,6 +497,9 @@ fn bedrock_sound(java: &str) -> &'static str {
         "item.trident.hit_ground" => "item.trident.hit_ground",
         "item.trident.return" => "item.trident.return",
         "item.trident.throw" => "item.trident.throw",
+        "item.trident.riptide_1" => "item.trident.riptide_1",
+        "item.trident.riptide_2" => "item.trident.riptide_2",
+        "item.trident.riptide_3" => "item.trident.riptide_3",
         "entity.snowball.throw"
         | "entity.ice_ball.throw"
         | "entity.egg.throw"
@@ -506,7 +509,7 @@ fn bedrock_sound(java: &str) -> &'static str {
         | "entity.lingering_potion.throw"
         | "entity.wind_charge.throw" => "throw",
         "entity.player.teleport" => "teleport",
-        "entity.firework_rocket.launch" | "entity.firework_rocket.shoot" => "launch",
+        "entity.firework_rocket.launch" => "launch",
         "entity.fishing_bobber.throw" => "throw",
         "entity.fishing_bobber.splash" => "splash",
         "entity.shulker_bullet.hit" | "entity.shulker_bullet.hurt" => "bullet.hit",
@@ -572,7 +575,8 @@ impl Sim {
             None if m.ty == ty::OMINOUS_ITEM_SPAWNER => self.item_spawner_tick(&mut m),
             None => {}
         }
-        if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
+        // (Where it hit too.)
+        if !m.removed && m.pos != m.old_pos {
             flights.0.push(MobUpdate::Flight { id, pos: m.pos, yaw: m.yaw, pitch: m.pitch });
         }
         if m.removed && m.age == 1 {
@@ -952,7 +956,9 @@ impl Sim {
         let v = m.vel;
         let speed = (((v[0] * v[0] * 0.2_f32 as f64 + v[1] * v[1] + v[2] * v[2] * 0.2_f32 as f64).sqrt() as f32) * 0.2).min(1.0);
         let pitch = 1.0 + (m.rng.float() - m.rng.float()) * 0.4;
-        self.broadcast(Event::MobSound { java: "entity.generic.splash", bedrock: "splash", pos: m.pos, volume: speed, pitch, source: 6, entity: m.t.bedrock, baby: false, block: 0 });
+        // (A Bedrock bobber splashes when a fish makes it, which the client is told: fishing.rs.)
+        let bedrock = if m.ty == ty::FISHING_BOBBER { "" } else { "splash" };
+        self.broadcast(Event::MobSound { java: "entity.generic.splash", bedrock, pos: m.pos, volume: speed, pitch, source: 6, entity: m.t.bedrock, baby: false, block: 0 });
         self.game_event(GameEvent::Splash, m.pos, GameCtx::by(m.id));
     }
 
@@ -1771,7 +1777,7 @@ impl Sim {
                 self.add_effect_from(t.id, e, source);
             }
         } else {
-            self.with_mob(t.id, |mm, _| combat::add_effect(mm, e));
+            self.mob_takes_effect(t.id, e);
         }
     }
 
@@ -2938,7 +2944,8 @@ impl Sim {
         };
         let volume = float_provider(&sound["volume"], 1.0);
         let pitch = float_provider(&sound["pitch"], 1.2);
-        // (BDS 1.26.71: a bow or a ghast, at a pitch of 1.2, and nothing of a wind charge's own.)
+        // (BDS 1.26.71: a bow or a ghast, at a pitch of 1.2, and nothing of a wind charge's own.
+        // A rocket is heard when it sets off.)
         let bedrock_event = match java {
             "block.dispenser.launch" | "entity.wind_charge.throw" => 1002,
             "entity.blaze.shoot" => 1008,
@@ -2948,8 +2955,6 @@ impl Sim {
         self.broadcast_near(pos, reach, Event::MobSound { java, bedrock: "", pos, volume, pitch, source: 4, entity: "", baby: false, block: 0 });
         if bedrock_event != 0 {
             self.broadcast_near(pos, 64.0, Event::BedrockLevelEvent { pos: bedrock.map(|v| v as f32), id: bedrock_event, data: 78_642 });
-        } else {
-            self.broadcast_near(pos, reach, Event::Sound { java: "", bedrock: bedrock_sound(java), pos, volume, pitch });
         }
     }
 

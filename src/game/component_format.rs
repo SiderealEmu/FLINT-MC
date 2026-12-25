@@ -348,7 +348,7 @@ fn format(name: &str) -> Option<&'static C> {
         "attack_animation" | "interact_animation" => &SWING,
         "block_transformer" => &Reg("block_transformer"),
         "villager_food" => &Rec(&[Must("nutrition", Positive)]),
-        "dispense_behavior" => &Holder("dispense_behavior", &List(&DISPENSE)),
+        "dispense_behavior" => &Holder("dispense_behavior", &DISPENSES),
         "dye" | "base_color" | "wolf/collar" | "cat/collar" | "sheep/color" | "shulker/color" | "cushion/color" | "tropical_fish/base_color" | "tropical_fish/pattern_color" => &DYE,
         "dyed_color" => &RGB,
         "map_id" => &Int,
@@ -388,16 +388,7 @@ fn format(name: &str) -> Option<&'static C> {
         "debug_stick_state" => &C::Own(stick_state),
         "entity_data" => &ENTITY,
         "block_entity_data" => &C::Own(|t| typed_data(t, "block_entity_type")),
-        "instrument" => &Holder(
-            "instrument",
-            &Rec(&[
-                Must("sound_event", SOUND),
-                Must("use_duration", NotNegativeF),
-                Must("range", PositiveF),
-                Or("durability_damage", NotNegative, D::Int(0)),
-                Must("description", TEXT),
-            ]),
-        ),
+        "instrument" => &Holder("instrument", &INSTRUMENT),
         "ominous_bottle_amplifier" => &IntIn(0, 4),
         "jukebox_playable" => &Reg("jukebox_song"),
         "provides_banner_patterns" => &Set("banner_pattern"),
@@ -451,9 +442,12 @@ fn format(name: &str) -> Option<&'static C> {
 
 /// The layers of a banner.
 pub(super) const DYES_AND_PATTERNS: C =
-    List(&Rec(&[Must("pattern", Holder("banner_pattern", &Rec(&[Must("asset_id", Id), Must("translation_key", Str)]))), Must("color", DYE)]));
-pub(super) const TRIM_PATTERN: C = Holder("trim_pattern", &Rec(&[Must("asset_id", Id), Must("description", TEXT), Always("decal", Bool, D::Bool(false))]));
-const TRIM_MATERIAL: C = Holder("trim_material", &Rec(&[Must("palette_id", Id), Must("description", TEXT)]));
+    List(&Rec(&[Must("pattern", Holder("banner_pattern", &BANNER_PATTERN)), Must("color", DYE)]));
+pub(super) const BANNER_PATTERN: C = Rec(&[Must("asset_id", Id), Must("translation_key", Str)]);
+pub(super) const TRIM_PATTERN: C = Holder("trim_pattern", &A_TRIM_PATTERN);
+pub(super) const A_TRIM_PATTERN: C = Rec(&[Must("asset_id", Id), Must("description", TEXT), Always("decal", Bool, D::Bool(false))]);
+const TRIM_MATERIAL: C = Holder("trim_material", &A_TRIM_MATERIAL);
+pub(super) const A_TRIM_MATERIAL: C = Rec(&[Must("palette_id", Id), Must("description", TEXT)]);
 
 /// Whether items can be given a component (the others are only sent, `isTransient`).
 pub fn is_stored(name: &str) -> bool {
@@ -721,7 +715,16 @@ fn stick_state(t: &Tag) -> Read {
     map(t, key, value, true, |k| format!("Reference{{ResourceKey[minecraft:block / {k}]=Block{{{k}}}}}"))
 }
 
-/// A dispenser's way with an item, written out.
+pub(super) const INSTRUMENT: C = Rec(&[
+    Must("sound_event", SOUND),
+    Must("use_duration", NotNegativeF),
+    Must("range", PositiveF),
+    Or("durability_damage", NotNegative, D::Int(0)),
+    Must("description", TEXT),
+]);
+
+/// A dispenser's ways with an item, written out.
+pub(super) const DISPENSES: C = List(&DISPENSE);
 const DISPENSE: C = By("type", &Named("dispense_behavior_type"), |kind| match kind {
     "shoot_projectile" => &[
         Must("offset", C::Own(|t| {
@@ -737,7 +740,7 @@ const DISPENSE: C = By("type", &Named("dispense_behavior_type"), |kind| match ki
 });
 
 /// `FloatProviders.CODEC`: a number, or a way to draw one.
-const FLOATS: C = Either(&Float, &Then(
+pub(super) const FLOATS: C = Either(&Float, &Then(
     &By("type", &Named("float_provider_type"), |kind| match kind {
         "constant" => &[Must("value", Float)],
         "uniform" => &[Must("min_inclusive", Float), Must("max_exclusive", Float)],

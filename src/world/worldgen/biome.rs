@@ -9,6 +9,7 @@ use super::router::{self, RandomState};
 use super::sampler::{Ctx, Sampler};
 use super::volume::Volume;
 use crate::data::blocks::registry;
+use crate::memory::Kept;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Read;
@@ -308,7 +309,7 @@ pub enum Source {
 }
 
 /// `Climate.Parameter.CODEC`: a number, `[min, max]` or `{"min", "max"}`, each within -2..2.
-fn parameter(v: &serde_json::Value) -> Result<Param, String> {
+pub fn parameter(v: &serde_json::Value) -> Result<Param, String> {
     let one = |v: Option<&serde_json::Value>| -> Result<f32, String> {
         let f = v.and_then(|v| v.as_f64()).ok_or("bad climate parameter")? as f32;
         if (-2.0..=2.0).contains(&f) { Ok(f) } else { Err(format!("Value {f} outside of range [-2.0:2.0]")) }
@@ -709,14 +710,13 @@ pub fn block_biome(zseed: i64, x: i32, y: i32, z: i32, noise: &mut dyn FnMut(i32
     noise(if min_i & 4 == 0 { px } else { px + 1 }, if min_i & 2 == 0 { py } else { py + 1 }, if min_i & 1 == 0 { pz } else { pz + 1 })
 }
 
-/// Lends out this thread's buffer for the biomes of a chunk's blocks. What is in it is anything.
+/// Lends out a buffer for the biomes of a chunk's blocks. What is in it is anything.
 pub fn with_block_buffer<R>(height: i32, f: impl FnOnce(&mut [BiomeId]) -> R) -> R {
-    thread_local!(static ALL: std::cell::Cell<Vec<BiomeId>> = const { std::cell::Cell::new(Vec::new()) });
-    let mut all = ALL.take();
-    all.resize(height as usize * 256, 0);
-    let r = f(&mut all);
-    ALL.set(all);
-    r
+    static ALL: Kept<Vec<BiomeId>> = Kept::new();
+    ALL.with(Vec::new, |all| {
+        all.resize(height as usize * 256, 0);
+        f(all)
+    })
 }
 
 /// Per-block biomes of one chunk from the noise biomes of it and its 8 neighbours
@@ -730,8 +730,8 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
     let n = (6 * ysize * 6) as usize;
     let mut cells = vec![0u8; n];
     // Written in full below, and large enough to be kept for the next chunk.
-    thread_local!(static FIDDLES: std::cell::Cell<Vec<f64>> = const { std::cell::Cell::new(Vec::new()) });
-    let mut fid = FIDDLES.take();
+    static FIDDLES: Kept<Vec<f64>> = Kept::new();
+    let mut fid = FIDDLES.take().unwrap_or_default();
     fid.resize(n * 3, 0.0);
     let index = |x: i32, y: i32, z: i32| ((x * 6 + z) * ysize + y) as usize;
     let chunks: Vec<Arc<NoiseBiomes>> = (0..9).map(|i| nb(i / 3 - 1, i % 3 - 1)).collect();
@@ -808,7 +808,7 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
             }
         }
     }
-    FIDDLES.set(fid);
+    FIDDLES.put(fid);
 }
 
 // ---------------------------------------------------------------- biome data
@@ -824,16 +824,27 @@ pub struct BiomeData {
 }
 
 /// A holder set in a biome (`Holder` or `HolderSet` of carvers or placed features) as ids:
-/// a tag's members, and an entry spelled out in place as its JSON text.
-fn holders(registry_name: &str, v: Option<&serde_json::Value>) -> Vec<String> {
+/// a tag's members, and an entry spelled out in place as its JSON text. (What cannot be read is
+/// left out: `promotePartial`. `entry_check` has told of it.)
+fn holders(registry_name: &'static str, v: Option<&serde_json::Value>) -> Vec<String> {
     use serde_json::Value;
+    let one = |v: &Value| match v {
+        Value::String(s) => crate::game::codec::is_id(s).then(|| s.clone()),
+        o @ Value::Object(_) => crate::game::entry_format::can_be_read(registry_name, o).then(|| o.to_string()),
+        _ => None,
+    };
     match v {
-        Some(Value::Array(a)) => a.iter().map(|x| x.as_str().map_or_else(|| x.to_string(), String::from)).collect(),
+        Some(Value::Array(a)) => a.iter().filter_map(one).collect(),
         Some(Value::String(s)) if s.starts_with('#') => crate::data::start_files::tag_ids(registry_name, s).unwrap_or_default(),
-        Some(Value::String(s)) => vec![s.clone()],
-        Some(o @ Value::Object(_)) => vec![o.to_string()],
-        _ => Vec::new(),
+        v => v.and_then(one).into_iter().collect(),
     }
+}
+
+/// The features of each step (`PlacedFeature.LIST_OF_LISTS_CODEC`): a step that is none at all does
+/// not count, and the next ones take its place.
+fn steps(biome: &serde_json::Value) -> Vec<Vec<String>> {
+    let steps = biome.get("features").and_then(|f| f.as_array()).into_iter().flatten();
+    steps.filter(|s| s.is_string() || s.is_object() || s.is_array()).map(|s| holders("worldgen/placed_feature", Some(s))).collect()
 }
 
 /// Generation data of every biome, by Flint biome id.
@@ -851,20 +862,15 @@ pub fn data() -> &'static [BiomeData] {
                     precipitation: j.get("has_precipitation").and_then(|v| v.as_bool()).unwrap_or(true),
                     frozen: j.get("temperature_modifier").and_then(|v| v.as_str()) == Some("frozen"),
                     carvers: holders("worldgen/carver", j.get("carvers")),
-                    features: j.get("features").and_then(|f| f.as_array()).map(|a| a.iter().map(|s| holders("worldgen/placed_feature", Some(s))).collect()).unwrap_or_default(),
+                    features: steps(&j),
                 }
             })
             .collect()
     })
 }
 
-/// Whether a data pack's biome can be used (`Biome.DIRECT_CODEC`, and everything it names).
+/// Whether everything a data pack's biome names can be used.
 pub fn check(_id: &str, v: &serde_json::Value) -> Result<(), String> {
-    for k in ["temperature", "downfall"] {
-        v.get(k).and_then(|t| t.as_f64()).ok_or_else(|| format!("No key {k}"))?;
-    }
-    v.get("has_precipitation").and_then(|p| p.as_bool()).ok_or("No key has_precipitation")?;
-    v.get("effects").and_then(|e| e.as_object()).ok_or("No key effects")?;
     let tag = |reg: &str, v: Option<&serde_json::Value>| match v.and_then(|v| v.as_str()).and_then(|s| s.strip_prefix('#')) {
         Some(t) if crate::data::start_files::tag_ids(reg, t).is_none() => Err(format!("unknown tag {t} of {reg}")),
         _ => Ok(()),
@@ -874,12 +880,11 @@ pub fn check(_id: &str, v: &serde_json::Value) -> Result<(), String> {
     for c in holders("worldgen/carver", Some(carvers)) {
         super::carver::Carver::get(&c).ok_or_else(|| format!("unknown or broken carver {c}"))?;
     }
-    let steps = v.get("features").and_then(|f| f.as_array()).ok_or("No key features")?;
-    for step in steps {
+    for step in v.get("features").and_then(|f| f.as_array()).ok_or("No key features")? {
         tag("worldgen/placed_feature", Some(step))?;
-        for f in holders("worldgen/placed_feature", Some(step)) {
-            super::feature::placed_ref(&f)?;
-        }
+    }
+    for f in steps(v).into_iter().flatten() {
+        super::feature::placed_ref(&f)?;
     }
     Ok(())
 }

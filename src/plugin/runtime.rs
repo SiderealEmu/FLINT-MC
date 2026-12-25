@@ -35,7 +35,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.109.0";
+pub const API_VERSION: &str = "0.111.0";
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -338,6 +338,8 @@ struct Loaded {
     enabled: bool,
     /// It trapped and is not called again.
     failed: bool,
+    /// The game knows that (`take_fallen`).
+    failure_told: bool,
     /// Makes the land of its worlds. (It goes on with that when the plugin itself has stopped:
     /// each instance has nothing to do with the others.)
     land: Option<Landmaker>,
@@ -726,6 +728,21 @@ fn plugin_files(s: &Settings) -> Vec<PathBuf> {
     files
 }
 
+/// How often the log says how far the plugins are while their code is made.
+const TELL_AGAIN: Duration = Duration::from_secs(5);
+
+/// What the log says before the code of the plugin at `n` is made: a server with many plugins does
+/// that for the better part of a minute at its first start, and would seem to hang. None when it
+/// will not take long.
+fn being_made(files: &[PathBuf], n: usize) -> Option<String> {
+    let left: u64 = files[n..].iter().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum();
+    let all = files.len();
+    (left >= 2 << 20).then(|| match n {
+        0 => format!("Making {all} plugin(s) ready for this machine. That takes a while, but only once for each version of a plugin and of Flint"),
+        _ => format!("Making plugins ready for this machine, once for each version: {n} of {all} are ready"),
+    })
+}
+
 /// Remove the kept code of plugins that are not in the folder any more.
 pub(super) fn tidy_code(s: &Settings) {
     compiled::tidy(&s.code_folder, &plugin_files(s));
@@ -793,10 +810,17 @@ impl Ready {
             }
         };
         let (mut found, mut code, mut broken) = (Vec::new(), Vec::new(), Vec::new());
+        let mut told: Option<Instant> = None;
         // One after the other: worker threads would keep the memory they freed.
-        for f in &files {
+        for (n, f) in files.iter().enumerate() {
             let file = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let code_of = compiled::component(&engine, f, &s.code_folder);
+            let making = || {
+                if told.is_none_or(|t| t.elapsed() >= TELL_AGAIN) && let Some(line) = being_made(&files, n) {
+                    log::info!("{line}");
+                    told = Some(Instant::now());
+                }
+            };
+            let code_of = compiled::component(&engine, f, &s.code_folder, making);
             let wants = code_of.as_ref().ok().map(|c| wanted_powers(c, &engine));
             match code_of.and_then(|c| identify(&engine, &linker, &c, s)) {
                 Ok((pre, info, older)) => {
@@ -816,7 +840,7 @@ impl Ready {
     pub fn look_at(s: &Settings, file: &std::path::Path) -> Result<(PluginInfo, Option<Powers>), String> {
         let engine = engine().map_err(|e| format!("cannot start the WebAssembly engine: {e}"))?;
         let linker = linker(&engine).map_err(|e| e.to_string())?;
-        let code = compiled::component(&engine, file, &s.code_folder)?;
+        let code = compiled::component(&engine, file, &s.code_folder, || ())?;
         identify(&engine, &linker, &code, s).map(|(_, info, _)| (info, wanted_powers(&code, &engine)))
     }
 
@@ -1274,6 +1298,15 @@ impl Runtime {
                 }
             }
         }
+    }
+
+    /// The plugins that stopped by themselves since last asked. (Their commands are gone too:
+    /// there is something to `take_commands`.)
+    pub fn take_fallen(&mut self) -> Vec<String> {
+        self.plugins.iter_mut().filter(|p| p.failed && !p.failure_told).map(|mut p| {
+            p.failure_told = true;
+            p.info.id.clone()
+        }).collect()
     }
 
     /// The commands of running plugins and the permissions they declared, if they changed
@@ -2562,8 +2595,9 @@ impl Runtime {
             if !p.enabled || p.failed {
                 continue;
             }
-            // Answers to web requests, in the order they came back.
-            while p.store.data().net_in_flight > 0 {
+            // Answers to web requests, in the order they came back. (Those of requests that it makes
+            // now are for the next tick, however soon they come: it may go on asking.)
+            for _ in 0..p.store.data().net_in_flight {
                 let Ok(done) = p.store.data().net_done.1.try_recv() else { break };
                 p.store.data_mut().net_in_flight -= 1;
                 let result = done.result.map(|a| HttpResponse { status: a.status, headers: a.headers, body: a.body });
@@ -2572,7 +2606,7 @@ impl Runtime {
                 }
             }
             // Places it looked for.
-            while p.store.data().finding > 0 {
+            for _ in 0..p.store.data().finding {
                 let Ok((request, found)) = p.store.data().found.1.try_recv() else { break };
                 p.store.data_mut().finding -= 1;
                 if call(p, host, deadline, For::Other("on_place_found"), None, |b, s| b.flint_plugin_events().call_on_place_found(s, request, found.as_ref())).is_none() {
@@ -2793,7 +2827,7 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
     let maker = Arc::new(maker);
     state.pool = Some((pool.clone(), maker.clone()));
     let (store, bindings) = maker.make(state, deadline(s))?;
-    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, land: None, times: Times::default(), start_took: None })
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, failure_told: false, land: None, times: Times::default(), start_took: None })
 }
 
 /// What a plugin prints by itself goes where the log goes, and like the log it waits for no
@@ -3291,7 +3325,8 @@ impl server::Host for State {
     }
 
     fn hold_still(&mut self, player: i32, still: bool) {
-        self.host().hold_still(player, still)
+        let plugin = self.id.clone();
+        self.host().hold_still(&plugin, player, still)
     }
 
     fn hide_player(&mut self, player: i32, seen_by: Option<String>) {
@@ -3351,6 +3386,10 @@ impl server::Host for State {
 
     fn can_see(&mut self, viewer: i32, player: i32) -> bool {
         self.host().can_see(viewer, player)
+    }
+
+    fn carried_over(&mut self, player: i32) -> bool {
+        self.host().carried_over(player)
     }
 
     fn ping(&mut self, player: i32) -> Option<u32> {
@@ -4401,6 +4440,16 @@ impl server::Host for State {
     fn hide_picture(&mut self, player: i32, id: String) {
         let plugin = self.id.clone();
         self.host().hide_picture(&plugin, player, &id)
+    }
+
+    fn show_full_picture(&mut self, player: i32, picture: FullPicture) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.host().show_full_picture(&plugin, player, picture)
+    }
+
+    fn hide_full_picture(&mut self, player: i32) {
+        let plugin = self.id.clone();
+        self.host().hide_full_picture(&plugin, player)
     }
 
     fn can_show_pictures(&mut self, player: i32) -> bool {

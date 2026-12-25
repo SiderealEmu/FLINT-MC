@@ -226,13 +226,31 @@ const META_T_POS: u32 = 6;
 const META_NAME: u32 = 4;
 const META_ALWAYS_SHOW_NAME: u32 = 81;
 const SET_SPAWN_POSITION_ID: u32 = 43;
-/// Geyser's TNT offset: Bedrock draws primed TNT from 0.49 above its position.
-const TNT_OFFSET: f64 = 0.49;
+/// Bedrock draws falling blocks and lit TNT around their middles, so far above their feet.
+const BLOCK_MIDDLE: f64 = 0.49;
+/// What goes further than this in one tick was put there.
+const LEAP: f32 = 8.0;
+/// The sides of an orb's box, and of a falling block's and lit TNT's.
+const ORB_SIZE: f32 = 0.25;
+const BLOCK_SIZE: f32 = 0.98;
+
+/// An item, orb, falling block or lit TNT as this client has it.
+pub(super) struct Thing {
+    /// Where it was last told to be, so far above its feet.
+    at: [f32; 3],
+    rise: f64,
+}
 
 /// The flags of a player body: visible effects, burning, using an item, and whether it holds
 /// its breath (the client shows the bubble bar while the flag is off).
 pub(super) fn body_flags(look: &crate::game::effect::Look, using: bool, sneaking: bool, air: i32) -> i64 {
-    let mut f = PLAYER_FLAGS | (look.invisible as i64) << FLAG_INVISIBLE | (look.on_fire as i64) << FLAG_ON_FIRE | (look.gliding as i64) << FLAG_GLIDING;
+    // (Fire Resistance puts the flames out on Bedrock, and nobody reads an unseen player's name.)
+    let burns = look.on_fire && !look.fireproof;
+    let mut f = PLAYER_FLAGS | (look.invisible as i64) << FLAG_INVISIBLE | (burns as i64) << FLAG_ON_FIRE | (look.gliding as i64) << FLAG_GLIDING;
+    f |= (look.fireproof as i64) << FLAG_FIRE_IMMUNE;
+    if look.invisible {
+        f &= !(1 << FLAG_SHOW_NAME);
+    }
     if using {
         f |= 1 << FLAG_USING_ITEM;
     }
@@ -1126,7 +1144,7 @@ impl Conn {
         if self.close_is_an_answer(window) {
             return Ok(());
         }
-        if matches!(self.screen, Some((w, _)) if w == window) {
+        if matches!(self.screen, Some((w, _)) if w == window) || self.lectern.take() == Some(window) {
             // BDS answers the close of every screen but the player's own with container type
             // "none" (-9).
             ty = 0xf7;
@@ -1341,6 +1359,15 @@ impl Conn {
     }
 
     pub(super) fn screen_closed_event(&mut self, window: u8) {
+        if self.lectern == Some(window) {
+            self.lectern = None;
+            self.closing = Some((window, Instant::now()));
+            return self.send(CONTAINER_CLOSE, |b| {
+                b.u8(window);
+                b.u8(super::blockfx::CONTAINER_LECTERN);
+                b.bool(true); // server initiated
+            });
+        }
         let Some((w, kind)) = self.screen.take() else { return };
         if w != window {
             self.screen = Some((w, kind));
@@ -1420,6 +1447,10 @@ impl Conn {
             self.jump_effect = Some((amplifier as u8, duration, flags, std::time::Instant::now()));
             amplifier += self.jump_more;
         }
+        if effect == crate::game::effect::DOLPHINS_GRACE {
+            // (Endless is less than nothing.)
+            self.driven(crate::game::blockfx::Drive::Dolphin, if duration < 0 { i32::MAX } else { duration });
+        }
         self.tell_effect(effect, amplifier, duration, flags, new);
     }
 
@@ -1434,7 +1465,7 @@ impl Conn {
             b.u8(if new { 1 } else { 2 });
             b.zz32(be);
             b.zz32(amplifier);
-            b.bool(flags & 2 != 0);
+            b.bool(flags & 2 != 0 && crate::game::effect::swirls_on_bedrock(effect));
             b.zz32(duration);
             b.uvar64(0);
             b.bool(flags & 1 != 0);
@@ -1447,6 +1478,9 @@ impl Conn {
             if self.jump_more > 0 {
                 return self.tell_effect(effect, self.jump_more - 1, -1, 0, false);
             }
+        }
+        if effect == crate::game::effect::DOLPHINS_GRACE {
+            self.driven(crate::game::blockfx::Drive::Dolphin, 0);
         }
         self.tell_effect_gone(effect);
     }
@@ -1676,10 +1710,13 @@ impl Conn {
         let flags = body_flags(&self.look, false, self.sneaking, self.air);
         let (id, air) = (self.id, self.air.clamp(i16::MIN as i32, MAX_AIR) as i16);
         let freezing = (self.look.frozen as f32 / 140.0).clamp(0.0, 1.0);
+        // (No swirls are told only when there were some.)
+        let swirls = self.look.bedrock;
+        let tell_swirls = std::mem::replace(&mut self.own_swirls, swirls) != 0 || swirls != 0;
         let (crawling, asleep) = (self.look.stance.crawling() as i64, lies(&self.look) as i64);
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
-            b.uvar(4);
+            b.uvar(4 + tell_swirls as u32);
             meta(b, META_FLAGS, META_T_I64);
             b.zz64(flags);
             meta(b, KEY_FLAGS_TWO, META_T_I64);
@@ -1688,6 +1725,11 @@ impl Conn {
             b.i16_le(air);
             meta(b, KEY_FREEZING_EFFECT_STRENGTH, META_T_F32);
             b.f32_le(freezing);
+            // (The swirls around its own body, which it sees from behind.)
+            if tell_swirls {
+                meta(b, META_VISIBLE_EFFECTS, META_T_I64);
+                b.zz64(swirls);
+            }
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);
@@ -1964,8 +2006,10 @@ impl Conn {
             self.pending_entities.insert(e.id, e.clone());
             return;
         }
-        self.entities.insert(e.id);
-        let (p, v) = (e.pos, e.vel);
+        let rise = if matches!(e.kind, EntityKind::Tnt { .. } | EntityKind::FallingBlock(..)) { BLOCK_MIDDLE } else { 0.0 };
+        let (p, v) = ([e.pos[0], e.pos[1] + rise, e.pos[2]], e.vel);
+        self.late.remove(&e.id);
+        self.entities.insert(e.id, Thing { at: p.map(|c| c as f32), rise });
         let gravity = entity_flags(e);
         // A name that always shows (Java shows the others only on what can be aimed at).
         let name = e.look.as_ref().filter(|l| l.name_visible).and_then(|l| l.name.as_ref()).map(|n| crate::text::Text((**n).clone()).to_bedrock());
@@ -1982,7 +2026,7 @@ impl Conn {
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity);
                     name_meta(b, &name);
-                    b.bool(false); // from fishing
+                    b.bool(e.fished);
                 });
             }
             EntityKind::Xp(value) => {
@@ -1997,11 +2041,12 @@ impl Conn {
                         b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
                     }
                     b.uvar(0); // attributes
-                    b.uvar(2 + name_meta_len(&name));
+                    b.uvar(4 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity);
                     meta(b, META_VALUE, META_T_I32);
                     b.zz32(value as i32);
+                    box_meta(b, ORB_SIZE);
                     name_meta(b, &name);
                     b.uvar(0); // int properties
                     b.uvar(0); // float properties
@@ -2011,22 +2056,22 @@ impl Conn {
             }
             EntityKind::Tnt { fuse, .. } => {
                 let fuse = *fuse;
-                self.tnt.insert(e.id);
                 self.send(ADD_ACTOR, |b| {
                     b.zz64(e.id as i64);
                     b.uvar64(e.id as u64);
                     b.str("minecraft:tnt");
-                    b.vec3(p[0] as f32, (p[1] + TNT_OFFSET) as f32, p[2] as f32);
+                    b.vec3(p[0] as f32, p[1] as f32, p[2] as f32);
                     b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
                     for _ in 0..4 {
                         b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
                     }
                     b.uvar(0); // attributes
-                    b.uvar(2 + name_meta_len(&name));
+                    b.uvar(4 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity | 1 << FLAG_IGNITED);
                     meta(b, META_FUSE_TIME, META_T_I32);
                     b.zz32(fuse);
+                    box_meta(b, BLOCK_SIZE);
                     name_meta(b, &name);
                     b.uvar(0); // int properties
                     b.uvar(0); // float properties
@@ -2046,11 +2091,12 @@ impl Conn {
                         b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
                     }
                     b.uvar(0); // attributes
-                    b.uvar(2 + name_meta_len(&name));
+                    b.uvar(4 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity);
                     meta(b, META_VARIANT, META_T_I32);
                     b.zz32(block as i32);
+                    box_meta(b, BLOCK_SIZE);
                     name_meta(b, &name);
                     b.uvar(0); // int properties
                     b.uvar(0); // float properties
@@ -2063,11 +2109,10 @@ impl Conn {
 
     pub(super) fn remove_entities(&mut self, ids: &[i32]) {
         for &id in ids {
-            self.tnt.remove(&id);
             if self.settling.iter().any(|s| s.0 == id) {
                 continue;
             }
-            if self.entities.remove(&id) {
+            if self.entities.remove(&id).is_some() {
                 self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
             }
         }
@@ -2101,28 +2146,47 @@ impl Conn {
     }
 
     pub(super) fn entities_moved(&mut self, moves: &[(i32, [f64; 3], [f64; 3])]) {
+        let profile = self.tune.tuner.profile();
+        let near = if profile.entity_every <= 1 { f64::INFINITY } else { (profile.entity_near as f64).powi(2) };
         for &(id, p, v) in moves {
             if let Some(e) = self.pending_entities.get_mut(&id) {
                 (e.pos, e.vel) = (p, v);
                 continue;
             }
-            if !self.entities.contains(&id) {
+            if !self.entities.contains_key(&id) {
                 continue;
             }
-            let dy = if self.tnt.contains(&id) { TNT_OFFSET } else { 0.0 };
-            self.send(MOVE_ACTOR_ABSOLUTE, |b| {
-                b.uvar64(id as u64);
-                b.u8(0);
-                b.vec3(p[0] as f32, (p[1] + dy) as f32, p[2] as f32);
-                b.u8(0);
-                b.u8(0);
-                b.u8(0);
-            });
-            self.send(SET_ACTOR_MOTION, |b| {
-                b.uvar64(id as u64);
-                b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
-                b.uvar64(0);
-            });
+            if (p[0] - self.pos.x).powi(2) + (p[1] - self.pos.y).powi(2) + (p[2] - self.pos.z).powi(2) >= near {
+                // (As with mobs: fewer packets, but always the last place.)
+                self.late.insert(id, p);
+                self.late_due.get_or_insert_with(|| Instant::now() + Duration::from_millis(50 * profile.entity_every as u64));
+                continue;
+            }
+            self.late.remove(&id);
+            self.entity_goes(id, p, 1);
+        }
+    }
+
+    /// Tell of the moves that waited (`late`).
+    pub(super) fn entities_late(&mut self, now: Instant) {
+        if self.late_due.is_none_or(|t| now < t) {
+            return;
+        }
+        self.late_due = None;
+        let ticks = self.tune.tuner.profile().entity_every.max(1) as u16;
+        for (id, p) in std::mem::take(&mut self.late) {
+            self.entity_goes(id, p, ticks);
+        }
+    }
+
+    /// An item, orb, falling block or lit TNT is there within `ticks`.
+    fn entity_goes(&mut self, id: i32, p: [f64; 3], ticks: u16) {
+        let Some(t) = self.entities.get_mut(&id) else { return };
+        let was = std::mem::replace(&mut t.at, [p[0], p[1] + t.rise, p[2]].map(|c| c as f32));
+        let (to, news) = (t.at, (0..3).filter(|&k| was[k] != t.at[k]).fold(0, |n, k| n | 1 << k));
+        if news != 0 {
+            let at_once = (0..3).any(|k| (to[k] - was[k]).abs() > LEAP * ticks as f32);
+            self.send(MOVE_ACTOR_DELTA, |b| crate::bedrock::mobs::put_delta(b, id, to, [0; 3], news, false, at_once, ticks));
         }
     }
 
@@ -2142,7 +2206,7 @@ impl Conn {
 
     /// An item or orb started or stopped burning: its flags again.
     pub(super) fn entity_flags_changed(&mut self, e: &EntitySnapshot) {
-        if !self.entities.contains(&e.id) {
+        if !self.entities.contains_key(&e.id) {
             return;
         }
         let flags = entity_flags(e);
@@ -2159,7 +2223,7 @@ impl Conn {
 
     pub(super) fn entity_changed(&mut self, e: &EntitySnapshot) {
         // Bedrock cannot change an item entity's stack in place: replace it.
-        if self.entities.remove(&e.id) {
+        if self.entities.remove(&e.id).is_some() {
             self.send(REMOVE_ACTOR, |b| b.zz64(e.id as i64));
         }
         self.spawn_entity(e);
@@ -2167,7 +2231,7 @@ impl Conn {
 
     pub(super) fn take_item(&mut self, collector: i32, item: i32) {
         let visible_collector = collector == self.id || self.others.contains_key(&collector);
-        if (self.entities.contains(&item) || self.mobs.contains_key(&item)) && visible_collector {
+        if (self.entities.contains_key(&item) || self.mobs.contains_key(&item)) && visible_collector {
             self.send(TAKE_ITEM_ACTOR, |b| {
                 b.uvar64(item as u64);
                 b.uvar64(collector as u64);
@@ -2225,7 +2289,7 @@ impl Conn {
     }
 
     fn actor_event_at(&mut self, id: i32, event: u8, data: i32, at: Option<[f64; 3]>) {
-        if id != self.id && !self.others.contains_key(&id) && !self.entities.contains(&id) {
+        if id != self.id && !self.others.contains_key(&id) && !self.entities.contains_key(&id) {
             return;
         }
         self.send(ACTOR_EVENT, |b| {
@@ -2529,16 +2593,20 @@ fn read_drop(r: &mut Reader) -> DResult<Option<(u8, u8)>> {
     })
 }
 
+/// The first of the ids for markers on maps that stand for no entity.
+const NO_ENTITY: i64 = 1 << 40;
+
 impl Conn {
     /// A map's picture and markers (`ClientboundMapItemData`, 1.26.70 layout: optional
     /// fields instead of update flags). Pixels are ABGR, as Geyser sends them; every marker
-    /// needs a tracked object for the client to draw it.
+    /// needs a tracked object for the client to draw it: a player's is that player, the others
+    /// get ids no entity has.
     pub(super) fn map_event(&mut self, u: &crate::game::map::Update) {
         self.send(CLIENTBOUND_MAP_ITEM_DATA, |b| {
             b.zz64(u.id as i64);
-            b.u8(0); // overworld
+            b.u8(u.dimension.bedrock_id() as u8);
             b.bool(u.locked);
-            b.block_pos(0, 0, 0);
+            b.block_pos(u.center[0], 0, u.center[1]);
             b.bool(true); // the maps this one is part of: itself
             b.uvar(1);
             b.zz64(u.id as i64);
@@ -2546,18 +2614,18 @@ impl Conn {
             b.u8(u.scale);
             match &u.decorations {
                 Some(list) => {
-                    let shown: Vec<_> = list.iter().filter_map(|d| Some((d, bedrock_decoration(d.ty)?))).collect();
+                    let shown: Vec<_> = list.iter().zip(&u.marked).filter_map(|(d, who)| Some((d, *who, bedrock_decoration(d.ty)?))).collect();
                     b.bool(true);
                     b.uvar(shown.len() as u32);
-                    for i in 0..shown.len() {
+                    for (i, (_, who, _)) in shown.iter().enumerate() {
                         b.i32_le(0); // an entity
                         b.bool(true);
-                        b.zz64(i as i64);
+                        b.zz64(if *who != 0 { *who as i64 } else { NO_ENTITY + i as i64 });
                         b.bool(false);
                     }
                     b.bool(true);
                     b.uvar(shown.len() as u32);
-                    for (d, (ty, color)) in shown {
+                    for (d, _, (ty, color)) in shown {
                         b.u8(ty);
                         b.u8(d.rot & 15);
                         b.u8(d.x as u8);
@@ -2579,8 +2647,8 @@ impl Conn {
                     }
                     b.bool(true);
                     b.uvar(p.colors.len() as u32);
-                    for &c in &p.colors {
-                        let abgr = match crate::game::map::rgb(c) {
+                    for (i, &c) in p.colors.iter().enumerate() {
+                        let abgr = match crate::game::map::tints::rgb(c, p.tints.get(i).copied().unwrap_or(0)) {
                             Some([r, g, bl]) => 0xff00_0000u32 | (bl as u32) << 16 | (g as u32) << 8 | r as u32,
                             None => 0,
                         };
@@ -2652,6 +2720,14 @@ fn name_meta(b: &mut Vec<u8>, name: &Option<String>) {
         b.str(n);
         meta(b, META_ALWAYS_SHOW_NAME, META_T_BYTE);
         b.u8(1);
+    }
+}
+
+/// The entity data of a box as wide as high.
+fn box_meta(b: &mut Vec<u8>, side: f32) {
+    for key in [KEY_WIDTH, KEY_HEIGHT] {
+        meta(b, key, META_T_F32);
+        b.f32_le(side);
     }
 }
 

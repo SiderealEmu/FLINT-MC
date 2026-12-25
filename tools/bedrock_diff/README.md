@@ -51,6 +51,7 @@ bedrock_diff report [-out dir] [-expected file]     # report an earlier run agai
 bedrock_diff list                                   # the scripts
 bedrock_diff load -flint <binary> -players 30 -mobs 200   # Flint alone: the processor time that many Bedrock players among mobs cost
 bedrock_diff load -flint <binary> -players 10 -mobs 0 -do machine.txt   # the same around whatever these console commands build
+bedrock_diff load -flint <binary> -players 10 -land world -top 14   # the same on natural land with its own mobs (a copy of a saved world), and the 14 kinds of packets that weigh most
 ```
 
 - `LAG=75` (environment) puts the players on a line that takes 75 ms each way.
@@ -167,12 +168,19 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `records` | a measurement: a jukebox plays: who is told of the music and from where on (standing there, coming later, joining, far away and back), and when it stops |
 | `devices` | a measurement: dispensers and droppers with 60 kinds of items, crafters, and blocks that redstone opens, rings, lights or pushes: what is heard and seen, and what becomes of the blocks; `DEVICE="arrow bell"` picks some |
 | `wield` | a measurement: items used in the air (thrown, shot, eaten, drunk, worn, blown): what the player and a bystander hear and see, and what is left in the hand; `WIELD="bow egg"` picks some |
-| `events` | a measurement: things that happen by themselves: blocks that fall, lightning, explosions, water and lava, plants that lose their ground, mobs that die or change, shots at blocks; `EVENT=anvil` picks those with that word |
+| `events` | a measurement: things that happen by themselves: blocks that fall, lightning, explosions, water and lava, plants that lose their ground, mobs that die or change, shots at blocks; `EVENT='anvil|sand'` picks some. `EVENT=machine` runs what redstone, mobs and items set going: lamps, doors, plates, tripwires, crafters, every instrument of a note block; `EVENT=grow` runs what grows, melts, decays and drips with time |
 | `build`, `buildeast`, `buildwall`, `buildceiling`, `buildwater`, `unbuild` | a measurement: every item of the creative inventory that places something is placed on the ground, looking another way, against a wall, against a ceiling, in water, and (`unbuild`) broken again: the block that comes of it, its block actor, and what is heard; `BUILD="stairs\|door"` picks some, `PART=0/4` does a quarter |
 | `digpace` | a measurement: every kind of block is dug at for a moment with a hand and six tools: the pace of the cracks (level event 3600, 65535 divided by the ticks it takes); `BUILD` and `PART` as above. `-` and 0 are blocks that break at once |
 | `digways` | a measurement: the same pace with enchantments, effects, under water and in the air |
 | `digmove` | a measurement: digging that moves from one log to the next in 14 ways (given up before, after, or without a word): which cracks begin and end for the digger and a bystander. Mojang's server ends the new dig as well when the old block is given up late; Flint goes on with it, as Java does |
 | `deeds` | a measurement: 80 scenes of mobs that do something (shoot, warn, pounce, roll, dig): what is seen and heard of it; `DEED=ghast` picks one, `PART=0/4` does a quarter |
+| `boosts` | a measurement (half a minute for each server): a player over a geyser and one who swims beside dolphins: what the client is told that moves it |
+| `trials` | a measurement (a minute and a half for each server, or `ONLY=vault` / `ONLY=spawner`): a vault that is refused the wrong thing and opened, a trial spawner woken, beaten and woken again by an omen: every effect, sound and block its client is told of |
+| `spins` | a measurement (a minute for each server, or `ONLY=riptide`, `ONLY=totem`, `ONLY=parrot`): a player spins with a Riptide trident, is saved by a totem, carries a parrot on its shoulder: what it, a bystander and a newcomer are told |
+| `learn` | a measurement (15 seconds for each server): a newcomer is given one thing after another: which recipes come into the recipe book |
+| `bosses` | a measurement (2 minutes for each server): a wither comes, fights and is killed, a dragon comes and is killed, a crystal: bars, sounds, events, flags and data. `DEED=wither` picks some |
+| `flights` | a measurement (1 minute for each server): everything that is thrown or shot, at a wall and over a field: where it comes from, how it turns, each move, where it ends (`WIELD="bow egg"` picks some) |
+| `fireworks` | a measurement (1 minute for each server): rockets with and without stars set off on the ground, shot by a crossbow and by dispensers, and behind a player who glides: what they carry, which way they face, how they are moved, sound and burst |
 | `peace` | a measurement: 19 scenes of mobs that nobody fights: eating, resting, dancing, digging, taking work, a day and a night among animals; `DEED` and `PART` as above |
 | `bedtime` | a measurement: four villagers and two babies go to bed at night, somebody comes while they sleep, and they get up: where a client has them, which way they are turned, their size and flags (two and a half minutes on Mojang's server, whose villagers sleep from 14000 to 2000) |
 | `postures` | a measurement: a player sneaks, sprints, crawls, swims and glides: the flags and the size a bystander is told, on the way and at the end, and how high above the feet the place is |
@@ -190,6 +198,15 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `pistons` | a measurement: a piston and a sticky piston move two blocks, packet by packet |
 | `springs` | a measurement of four minutes: sulfur springs of all kinds, coral on dry land, sniffer eggs |
 | `effectends` | a measurement: cows that die infested, oozing, weaving and wind charged |
+| `effects` | a measurement (4 minutes for each server): 36 effects begin, grow stronger, are taken away and run out, then several at once, fire that does no harm and a cow: what the player, a bystander and a newcomer are told; `EFFECT=poison` picks some, `EFFECT=several` the second part (a minute) |
+| `fishing` | a measurement (2 minutes for each server): a rod is cast into a pool until something bites and is reeled in, three times, then on land, put away with the line out, and at a cow |
+| `drift` | a measurement (1 minute): items, orbs, sand and TNT fall, drift in a stream and come to a player: where each is told to be, how often, and the longest silence while it moves |
+| `spill` | a measurement (1 minute): 200 blocks of sand, 100 orbs, 216 stacks and 40 lit TNT fall: packets and bytes that telling one player of it takes |
+| `xp` | a measurement (1 minute): levels given and taken, orbs of every source on their way to a player: bar, sounds and orbs, for the player and a bystander |
+| `signs` | a measurement (3 minutes): signs of all four kinds put up, written on, dyed, made to glow, waxed, by one and by two players: the editor, the sign's data, sounds (`SIGN=hanging` picks one) |
+| `books` | a measurement (1 minute): a book and quill written page by page, signed, read, put on a lectern and turned by two players |
+| `maps` | a measurement (1 minute): an empty map is opened, turned with, sneaked with, asked for, carried off its edge, far away and back: every map packet its holder and a bystander get |
+| `mapcolours` | a measurement (1 minute): the colour of 140 blocks and of water 1 to 12 deep on a map. `ONLY="poppy lily_pad=waterlily"` asks for others (Java's name, and Bedrock's where it differs), `FLAT_BIOME=6` has Mojang's server make another biome (Bedrock's number); the biomes' colours in `src/game/map/tints.rs` were read this way |
 | `blockids` | not a comparison: prints the runtime ids Mojang's server sends for the blocks listed in the file `BEDROCK_DIFF_BLOCKS` (for `tools/bedrock_states.py`) |
 | `trade` | a farmer's trading screen opens (its name, the tier experience, the shape of an offer, who the villager trades with), the first offer is paid for and bought, the screen closes |
 | `special` | crafts without a recipe of their own: two worn swords mended, a firework star of two dyes, a rocket, a decorated pot, a banner on a shield, each shown to the other player |
@@ -237,6 +254,9 @@ variable (console commands and a few words, listed in `scenarios_mobwatch.go`) a
 everything a client is told about the mobs meanwhile, on both servers. It is for finding out
 what Mojang's server sends for a mob before writing it, and for comparing afterwards:
 `MOBWATCH="summon frostbite X Y Z+8;wait 200" ./bedrock_diff run -bds bds -only mobwatch`.
+The word `motions` sums up how each kind of mob was moved (which fields its moves named) and which
+speeds were told, `paces` how far away it was, how many ticks lay between two moves and how many
+the client was to take for one.
 
 `trader` also runs only with `-only`: a wandering trader at night next to a zombie that
 cannot move (Mojang's trader drinks only while it flees something; Flint's follows Java and

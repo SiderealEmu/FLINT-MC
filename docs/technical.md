@@ -117,7 +117,7 @@ what it sends.
   chunks far (3,725 chunks): 830 MB at first, then 415 MB, 325 MB now at the peak in a new world;
   343 MB before and 207 MB now in a saved one ([`src/world/stow.rs`](../src/world/stow.rs)).
 - **Blocks of middle size lie on one shelf.** An allocator such as mimalloc has pages for each
-  size of block, in each thread. That suits small blocks, but a page holds only a handful of
+  size of block, in each thread. A page holds only a handful of
   packed chunks or packets, there are two dozen sizes from 4 to 64 KB, and most pages were nearly
   empty: with 100 players a third of the memory was room between blocks. On Linux Flint keeps
   these sizes itself. They lie in one row cut into steps of 1 KB, each in the first gap that is
@@ -125,6 +125,18 @@ what it sends.
   nothing is left go back to it within a second or two. 100 players in a normal world: 150 MB of
   data before, 123 MB now, and 91 MB in place of 115 after they left, with the same CPU time
   ([`src/memory/shelf.rs`](../src/memory/shelf.rs)).
+- **Small blocks lie on trays of 4 KB that all threads share.** mimalloc's pages are 64 KB, and
+  a single small thing left on one keeps all of it: a loot table read while the first players
+  joined, or the biomes of a chunk. With 30 players far apart such pages were half empty, some 80 MB. On
+  Linux Flint keeps blocks below 2 KB itself. A thread gets them by the handful, so most of the
+  time one costs a few instructions and no lock, and it keeps what it frees for its next, whoever
+  made it. What is free is written down beside the trays, new blocks come from the
+  fullest ones, and an empty one serves another size or goes back to the system within two
+  seconds. By itself it is about as fast as mimalloc, and up to three times as fast where one
+  thread frees what another made. Together with the next point: 30 players far apart 344 MB of
+  data before and 305 MB now, and 47 MB in place of 96 a minute after they left; 100 walking 105 and
+  88 MB, with the same CPU time or a little less ([`src/memory/trays.rs`](../src/memory/trays.rs)).
+  `FLINT_PLAIN_MEMORY=1` in the environment leaves all of this to mimalloc.
 - **New land's to-do list is numbers.** Water that will run and leaves that will look for their
   tree are hundreds of scheduled ticks in each new chunk, and out of players' reach they wait for
   ever. In the form they are saved in they weigh more than the chunk. The generator hands them
@@ -178,6 +190,18 @@ what it sends.
   blocks that can stand anywhere in a stream, and that piece goes into the batch of every player
   watching, also when the players see different mobs around it. With 20 Bedrock players
   among 200 mobs the connections cost about a quarter of what they did before.
+- **Bedrock hears of far mobs half as often, and only what is new.** On natural land most of what a
+  Bedrock player receives besides chunks is where mobs are, and that hardly gets smaller by
+  compression. So Flint says it the way Mojang's own Bedrock server does (measured with
+  `tools/bedrock_diff`, steps `motions` and `paces`). A move names only the coordinates and angles that changed. How
+  fast a mob goes is not said at all: the client is told where it is, and in how many ticks to take
+  it there. And the farther away a mob is, the less often its place is told. Mojang's server does so every
+  (blocks away / 11) ticks, up to 6. Flint does so every 3 ticks as vanilla has it, and every 6 from
+  66 blocks on. What those far away are told is the same for all of them, so it is still encoded and
+  compressed once (`src/game/mob/far.rs`), and whoever comes closer is told what they lack. Standing on
+  natural land, a Bedrock player gets 3.9 KB a second instead of 6.5; in a crowd of 200 mobs, 22 instead
+  of 36. The processor has as much to do as before. The script `herd` checks that a player among a
+  herd and one 80 blocks away have every cow in the same place.
 - **Leaving and touching the ground costs a third.** Vanilla sends Java players an absolute position
   (44 bytes) of whoever does. The game does the same with a relative move (14 bytes), so it gets that,
   and the last bits of the place (1/8192 block, half a degree) once they have stood still for 1.5
@@ -201,7 +225,7 @@ what it sends.
   motion that vanilla would have told. Half of these packets are left:
   everything but chunks went from 31.7 to 28.2 MB with 50 players walking over flat land for 25 seconds,
   and from 16.9 to 15.7 MB with 20 around one place in natural land for 90. Older versions of the Java
-  game and Bedrock are told every motion.
+  game are told every motion, Bedrock none.
 - **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
   blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
   keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first
@@ -280,6 +304,13 @@ what it sends.
   is worked out in one go, from the strongest wire down. Fields of dust take about a sixtieth of
   vanilla's time, lines a thirtieth, dust with lamps and repeaters all along it an eighth. Tests
   hold it to the plain way in random piles, and `FAMILY=dust tools/parity/block_fuzz.py` to vanilla.
+- **Repeaters that know who listens.** In vanilla a repeater that goes on or off asks twelve blocks
+  whether that means anything to them, and the next one in the row looks at the ground and to both
+  sides. Flint keeps the answers as sixteen bits for each repeater, comparator and observer
+  (`src/game/sim/ties.rs`) until something is built within two blocks, and only tells those who
+  do anything. Blocks that wait for their turn (`src/world/ticks.rs`) stand in rows, one for each
+  tick and priority, to which new ones only join at the end; vanilla sorts each into a tree. Rows
+  of repeaters take 0.6 times what they did. Checked like dust, with `FAMILY=diodes`.
 - **Blasts, flowing water and stuck arrows.** A blast sends 1,352 rays through the blocks around it.
   Flint keeps what each block does to a ray in one small cube around the blast, so a block is looked
   up once and a step of a ray costs a few additions (`src/game/sim/explosion.rs`). Flowing water looks
@@ -313,7 +344,8 @@ what it sends.
   instead of 1.3; the vanilla server takes 26.3, 6.1, 6.2, 7.5 and 2.6. Test builds work
   the looks out the long way as well and compare. A selector starts from the shortest list there
   is: those with the tag, of the kind, near the place or with the score it asks for, and it passes
-  over dimensions where nobody is. Advancements that only ask for the player's other advancements
+  over dimensions where nobody is. A score's made-up holder (`#timer`) could be a player's name
+  too, so names are found by an index: with 200 players online that takes 0.05 µs, not 0.75. Advancements that only ask for the player's other advancements
   are looked at when one of those changed, not every tick. The words of an answer or an error are
   put together only if there is somebody to hear them.
 - **Data is shared until somebody changes it.** Items, command storage, texts and saved entities
@@ -333,8 +365,12 @@ what it sends.
   over, and a macro that is asked for the same values again and again gets room for up
   to 256 of them, where vanilla keeps 8
   ([`made.rs`](../src/game/sim/commands/made.rs)).
-- **Compression state lives per thread, not per player.** zlib state takes hundreds of KB.
-  Each worker thread keeps one copy that every connection borrows.
+- **Compression state belongs to the server, not to a player or a thread.** zlib state takes
+  hundreds of KB, and so do the buffers for a chunk's light and biomes and for a path search. Who
+  needs one borrows it for a single call, so there are only as many as are in use at the same
+  time, and one that nobody has needed for ten seconds goes
+  ([`src/memory/kept.rs`](../src/memory/kept.rs)). Tables that grew with a crowd shrink again when it
+  has left, and region files nobody reads are closed after a minute.
 - **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only
   while someone is moving. Movement is batched into one shared message per tick, and each
   connection sends everything queued in a single system call.
@@ -1177,6 +1213,10 @@ what it sends.
   never change while the server runs: `/reload` leaves them alone, and a live update is
   refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
+  What each of these files may hold is written down as tables, with every limit vanilla has
+  (`game/entry_format.rs`, `game/land_format.rs`, `game/env_format.rs`), and is checked before
+  anything is made of them. `tools/parity/broken_entries.py` spoils one thing in each of
+  thousands of files and compares which ones both servers refuse.
   What a pack's own enchantments do is read from their files too
   (`game/enchant_fx.rs`, `game/sim/enchant_effects.rs`, `game/sim/enchant_fx.rs`): every
   effect vanilla knows, with its conditions and level formulas. An item that carries one goes
@@ -1519,6 +1559,11 @@ what it sends.
   player's body does in a scene is dropped as it comes in (`only_watches`). A colour over the screen is
   Bedrock's own camera fade, and on Java one enormous character of a font in the pack, as the title of
   a blank boss bar, sent again for each of its 32 strengths (`plugin/pictures.rs`).
+  A picture that fills the screen may be a hundred kilobytes and change ten times a second, so none of
+  them waits in line behind another. A Java client is asked for a word (a ping) after each and gets the
+  newest when it has answered; on a long line as many are on their way as fit on it
+  (`java/conn/full_picture.rs`). For Bedrock the connection knows what still waits in it
+  (`room_for_picture`). When a plugin crashes, what it had on screens goes (`game/sim/plugin_fallen.rs`).
   A disguised player (`game/disguise.rs`, `game/sim/plugin_disguises.rs`) is a mob to every other
   client: one that is in no world, copied from the player once a tick and told by the same code as real
   mobs (`game/mob/track.rs`), under the player's own entity id. So clicks and blows on it reach the

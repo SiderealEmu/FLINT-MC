@@ -37,6 +37,7 @@ mod cmd;
 mod farewell;
 mod held;
 mod shown;
+mod full_picture;
 mod plugin_blocks;
 mod plugin_screen;
 mod scene;
@@ -1635,6 +1636,8 @@ struct Play {
     /// client forget them before it sends its own.
     tab: HashSet<Uuid>,
     bossbars: bossbars::BossBars,
+    /// The picture a plugin fills the screen with.
+    full: full_picture::Full,
     objectives: HashSet<String>,
     teams: HashSet<String>,
     /// Live updates ask for the connection here.
@@ -1743,6 +1746,7 @@ impl Play {
             debug: 0,
             tab: HashSet::new(),
             bossbars: Default::default(),
+            full: Default::default(),
             objectives: HashSet::new(),
             teams: HashSet::new(),
             reg: crate::upgrade::register(Edition::Java),
@@ -3205,7 +3209,9 @@ impl Play {
             sb::PONG => {
                 // (The anti-cheat's questions are the ones below zero.)
                 let stamp = r.i32_be()?;
-                if stamp < 0 {
+                if stamp == full_picture::ASKED {
+                    self.full.seen(std::time::Instant::now(), self.tune.tuner.trip());
+                } else if stamp < 0 {
                     self.acts_now();
                     self.game.send(ToGame::Fenced { id: me, stamp: !stamp as u32 });
                 } else {
@@ -4758,7 +4764,7 @@ mod tests {
     /// Only what is unlike the defaults at first, and what is another later (as vanilla 26.4.1).
     #[test]
     fn an_entitys_values_are_told_once() {
-        let mut e = EntitySnapshot { id: 7, uuid: Uuid::nil(), pos: [0.0; 3], vel: [0.0; 3], no_gravity: false, held: false, on_fire: false, look: None, java: Default::default(), kind: EntityKind::Xp(0) };
+        let mut e = EntitySnapshot { id: 7, uuid: Uuid::nil(), pos: [0.0; 3], vel: [0.0; 3], no_gravity: false, held: false, on_fire: false, look: None, java: Default::default(), kind: EntityKind::Xp(0), fished: false };
         assert!(entity_values(&e, Since::Nothing).is_empty(), "an orb worth nothing");
         e.kind = EntityKind::Xp(3);
         assert_eq!(entity_values(&e, Since::Nothing), [8, 1, 3]);

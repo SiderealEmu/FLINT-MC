@@ -33,6 +33,9 @@ pub mod ease;
 pub mod effect;
 pub mod enchant;
 pub mod enchant_fx;
+pub mod enchant_provider;
+pub mod entry_format;
+pub mod land_format;
 pub mod env_format;
 pub mod envattr;
 pub mod features;
@@ -281,11 +284,14 @@ pub struct MobUpdates {
     pub wire: std::sync::OnceLock<Wire>,
     #[serde(skip)]
     pub bedrock: std::sync::OnceLock<crate::bedrock::shared::Shared>,
+    /// Those far from a mob need not hear of each move: `MobUpdate::Far` follows for them.
+    #[serde(skip)]
+    pub far: bool,
 }
 
 impl From<Vec<mob::track::MobUpdate>> for MobUpdates {
     fn from(list: Vec<mob::track::MobUpdate>) -> MobUpdates {
-        MobUpdates { list, wire: Default::default(), bedrock: Default::default() }
+        MobUpdates { list, wire: Default::default(), bedrock: Default::default(), far: false }
     }
 }
 
@@ -336,6 +342,9 @@ pub struct EntitySnapshot {
     /// Its name, outline and silence, if it has any of them.
     pub look: Option<Box<EntityLook>>,
     pub kind: EntityKind,
+    /// An item a rod pulled out of the water (Bedrock's FromFishing).
+    #[serde(default)]
+    pub fished: bool,
 }
 
 /// Where Java viewers of an item, orb, falling block or lit TNT (sim/light_tracker.rs) or of a

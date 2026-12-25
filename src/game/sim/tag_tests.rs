@@ -172,6 +172,28 @@ fn tags_count_at_once_after_a_reload() {
     }
 }
 
+/// Tags that vanilla has empty, or that count only together with something else.
+#[test]
+fn packs_say_what_suffocates_and_what_hurts_nobody() {
+    let Some(_) = own_process(module_path!(), "packs_say_what_suffocates_and_what_hurts_nobody") else { return };
+    let mut s = sim("tags-breath");
+    let suffocate = || {
+        ["stone", "oak_planks", "oak_slab", "glass", "soul_sand"].map(|b| crate::data::reloaded::suffocates(st(b, &[])))
+    };
+    let hurts = || [(ty::PIG, "cactus"), (ty::PIG, "wither_rose"), (ty::FOX, "cactus")].map(|(t, b)| spawn::dangerous(types::get(t), st(b, &[])));
+    assert_eq!((suffocate(), hurts()), ([true, true, false, false, true], [true, true, true]));
+    let only = |what: &str| format!(r#"{{"replace": true, "values": [{what}]}}"#);
+    let files = [("causes_suffocation", only(r#""oak_planks", "oak_slab", "glass""#)), ("default_immune_to", only(r#""cactus""#))];
+    let files = files.each_ref().map(|(n, text)| (format!("minecraft/tags/block/{n}.json"), text.as_str()));
+    write_pack(&s, "p", &files.each_ref().map(|(n, text)| (n.as_str(), *text)));
+    run(&mut s, "reload");
+    run(&mut s, "datapack enable \"file/p\"");
+    // (Slabs are not whole, glass and soul sand have their own rule, and so does the fox.)
+    assert_eq!((suffocate(), hurts()), ([false, true, false, false, true], [false, true, true]));
+    run(&mut s, "datapack disable \"file/p\"");
+    assert_eq!((suffocate(), hurts()), ([true, true, false, false, true], [true, true, true]));
+}
+
 /// Write a pack with these files into the world's folder.
 pub(super) fn write_pack(s: &TestSim, name: &str, files: &[(&str, &str)]) {
     let root = s.dir.join("datapacks").join(name);

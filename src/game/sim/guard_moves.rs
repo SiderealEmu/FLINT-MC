@@ -548,8 +548,9 @@ impl Sim {
 
     /// A block nothing gets into or is seen through.
     pub(super) fn whole_block(&self, at: [i32; 3]) -> bool {
-        let info = registry().info(self.bs(at));
-        info.has(flag::SOLID_RENDER) && info.has(flag::SUFFOCATES) && *registry().shapes[info.shape as usize] == [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]
+        let state = self.bs(at);
+        let info = registry().info(state);
+        info.has(flag::SOLID_RENDER) && crate::data::reloaded::suffocates(state) && *registry().shapes[info.shape as usize] == [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]
     }
 
     /// Who says that it stands on something in the middle of a fall goes on falling, and who

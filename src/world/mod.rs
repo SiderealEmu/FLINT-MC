@@ -2204,6 +2204,14 @@ impl World {
         self.read_near(near, x, y, z, |pos| self.loaded(pos))
     }
 
+    /// `set_block` has just made this the block there: `block_near` need not look.
+    #[inline]
+    pub fn wrote_near(&self, near: &Near, [x, y, z]: [i32; 3], state: u16) {
+        if let Some(r) = &near.read {
+            r.wrote(&self.here.recent, x, y, z, state);
+        }
+    }
+
     #[inline]
     fn read_near(&self, near: &Near, x: i32, y: i32, z: i32, find: impl FnOnce(ChunkPos) -> Option<Arc<LiveChunk>>) -> Option<u16> {
         if !self.dim.contains_y(y) {
@@ -2808,6 +2816,7 @@ impl World {
                 // chunks beside it is still to come in.
                 if Arc::strong_count(&l) == 2 && !self.light_waits(p) && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs {
                     w.remove(&p);
+                    crate::memory::slim(&mut *w);
                     self.travel.fetch_add(1, Ordering::Release);
                     self.next_edit();
                     let _still = self.stays_split();
@@ -2875,6 +2884,15 @@ impl World {
     /// What holds surface chunks, for players and for plugins.
     fn fars(&self) -> impl Iterator<Item = &far::Far> {
         self.far.iter().chain(self.scouts.get().and_then(|f| f.as_ref()))
+    }
+
+    /// To be called every few seconds: what is only kept for a while goes when nobody asked for
+    /// it lately.
+    pub fn forget_idle(&self) {
+        if let Some(p) = self.gen_pipeline() {
+            p.generator.forget_idle();
+        }
+        self.fars().for_each(|f| f.forget_idle());
     }
 
     /// Give memory that was freed back to the system: what other threads freed of the chunks

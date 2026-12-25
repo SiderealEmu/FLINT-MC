@@ -787,23 +787,29 @@ impl Play {
                 }
             }
             CmdEvent::Pictures(_) | CmdEvent::Fade(_) => {} // Bedrock's
+            CmdEvent::FullPicture(p) => self.full_picture(p.as_ref()),
             CmdEvent::Scene(told) => self.scene(told),
-            CmdEvent::BossBar { uuid, op } => {
-                let again = self.bossbars.apply(uuid, op);
-                for (bar, _) in &again {
-                    self.boss_bar(bar, &BossOp::Remove);
-                }
-                self.boss_bar(uuid, op);
-                for (bar, op) in &again {
-                    self.boss_bar(bar, op);
-                }
-            }
+            CmdEvent::BossBar { uuid, op } => self.change_bar(uuid, op),
+        }
+    }
+
+    /// A bar changes, and those around it have to follow.
+    pub(super) fn change_bar(&mut self, uuid: &Uuid, op: &BossOp) {
+        let around = self.bossbars.apply(uuid, op);
+        for bar in &around.before {
+            self.boss_bar(bar, &BossOp::Remove);
+        }
+        if around.send {
+            self.boss_bar(uuid, op);
+        }
+        for (bar, op) in &around.after {
+            self.boss_bar(bar, op);
         }
     }
 
     fn boss_bar(&mut self, uuid: &Uuid, op: &BossOp) {
         // A pack with pictures blanks one colour of bar (`plugin::pictures`).
-        let blanked = self.has_pack && !pictures::is_picture(uuid) && *uuid != pictures::FADE && content::get().is_some_and(|c| c.pictures);
+        let blanked = self.has_pack && !pictures::is_picture(uuid) && ![pictures::FADE, pictures::FULL_BAR].contains(uuid) && content::get().is_some_and(|c| c.pictures);
         let shown = |color: u8| if blanked && color == pictures::BLANK_BAR { pictures::BLANK_BAR_SHOWN } else { color };
         self.c.send(cb::BOSS_EVENT, |b| {
             b.uuid(uuid);

@@ -49,7 +49,7 @@ fn lossy(v: f64) -> bool {
 impl Entity {
     /// It is new in the world: from here on its viewers are told how it goes.
     pub(super) fn track_from_here(&mut self) {
-        (self.sent_pos, self.sent_vel) = (self.pos, self.vel);
+        (self.sent_pos, self.kept_pos) = (self.pos, self.pos);
         self.told = Told { base: self.pos, vel: self.vel, yaw: pack_degrees(self.rot[0]), pitch: pack_degrees(self.rot[1]), ground: self.on_ground, ..Told::default() };
     }
 
@@ -140,6 +140,37 @@ impl Sim {
         if !out.is_empty() {
             out.sort_by_key(|u| u.id());
             self.broadcast(Event::LightUpdates(out.into()));
+        }
+        self.tell_bedrock_moves();
+    }
+
+    /// A Bedrock client leaves such a thing where the last packet put it: it is told of every
+    /// move every tick, as Mojang's server does. Recordings are told now and then.
+    fn tell_bedrock_moves(&mut self) {
+        let watched = self.players.values().any(|p| p.snap.edition == Edition::Bedrock);
+        let (mut moved, mut kept) = (Vec::new(), Vec::new());
+        for e in self.entities.secretly_mut() {
+            // (Riders go where their mount goes.)
+            if e.rides() {
+                continue;
+            }
+            let id = e.listed.id;
+            if watched && e.pos != e.sent_pos {
+                e.sent_pos = e.pos;
+                moved.push((id, e.pos, e.vel));
+            }
+            if (self.tick as i64 + id as i64) % 10 == 0 && e.pos != e.kept_pos {
+                e.kept_pos = e.pos;
+                kept.push((id, e.pos, e.vel));
+            }
+        }
+        if !moved.is_empty() {
+            moved.sort_unstable_by_key(|m| m.0);
+            self.broadcast_only(Some(Edition::Bedrock), Event::EntitiesMoved(moved));
+        }
+        if !kept.is_empty() {
+            kept.sort_unstable_by_key(|m| m.0);
+            self.players.overhear(&Arc::new(Event::EntitiesMoved(kept)));
         }
     }
 

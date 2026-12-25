@@ -385,6 +385,33 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] On Bedrock a broken bed is heard once, pots and turtle eggs break with their own sounds
 - [x] On Bedrock pandas and foxes make crumbs when they eat; mobs that nobody fights compared with
   Mojang's server in 19 scenes (`peace`)
+- [x] On Bedrock effects swirl around mobs and your own body, an invisible player's name is hidden,
+  and nobody with Fire Resistance stands in flames (script `effects`)
+- [x] Fishing on Bedrock: the game is told where the fish swims and when it bites, and draws the wake,
+  the dip and plays the splashes itself, as on Mojang's server (script `fishing`)
+- [x] Maps in Bedrock's own colours for Bedrock players: grass, leaves and water in each biome's,
+  water in one shade at every depth, lighter purple, bluer sculk, the map's own middle and
+  dimension, a player's marker bound to that player (scripts `maps`, `mapcolours`)
+- [x] On Bedrock orbs, dropped items, falling sand and lit TNT are told of every move in its tick, as
+  Mojang's server does (they went in jumps), and sand falls at its right height (`drift`, `xp`)
+- [x] Signs on Bedrock: players there can write in colours (`§` codes), an edit that is refused is
+  taken back on their screen, and dye, ink and wax sound as on Mojang's server; books and
+  lecterns compared too (scripts `signs`, `books`)
+- [x] Shots on Bedrock are moved step by step and by nothing else, as on Mojang's server; skulls,
+  fireballs and wind charges look where they fly, and rockets know which way they were shot and
+  whom they push (scripts `flights`, `fireworks`)
+- [x] Bedrock players are lifted by geysers, sped up by dolphins and pushed by rockets while they
+  glide as on Mojang's server: their clients have to be told of each (script `boosts`)
+- [x] The recipe book on Bedrock holds what its player has learned, with a note for each new recipe,
+  and `limited_crafting` counts there too (script `learn`)
+- [x] Vaults and trial spawners show on Bedrock what they show on Mojang's server: flames at the feet
+  of who appears, the omen at the spawner alone, rising notes as prizes come out (script `trials`)
+- [x] Note blocks on copper and under mob heads, and the bloom of a sculk catalyst, sound and look on
+  Bedrock as on Mojang's server (script `events`, `EVENT=machine`)
+- [x] Riptide tridents, humming amethyst and what bounces on slime, beds and shelf mushrooms are heard
+  on Bedrock (scripts `spins` and `events`)
+- [x] Drops from dripstones, what they do to a cauldron, and eyeblossoms that open and close show on
+  Bedrock (script `events`, `EVENT=grow`: 26 blocks that change with time)
 
 ## Players
 
@@ -786,9 +813,9 @@ side ([guide](plugin-sdk/README.md)).
   text goes (chat, titles, boss bars, the sidebar, forms, item names). Tested with
   scripted clients; the official games still to be tried.
 - [x] What a map plugin needs: whole chunks read at once and lists of the ones that changed,
-  pictures on a Java player's screen (with the server's pack), maps drawn by plugins for
-  both editions, and a web site of the plugin's own. Tested with scripted clients;
-  pictures on the screen still to be seen in the official game.
+  pictures on a player's screen (with the server's pack), in a corner or over all of it (API
+  0.111), maps drawn by plugins for both editions, and a web site of the plugin's own. Seen in the
+  Java game and tested with scripted clients; still to be seen on a phone, a controller and a console.
 - [x] Item menus players can put items into: backpacks, workbenches of a plugin's own, trade
   and donation boxes, and stashes that keep the items with the world. Tested with scripted
   clients.
