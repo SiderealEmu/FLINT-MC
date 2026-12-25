@@ -15,6 +15,7 @@
 //! - `/bench <station>` opens a crafting table, an anvil and so on wherever you are, and
 //!   `/trash` a chest that forgets what is put into it;
 //! - `/sky <ticks|weather|reset>` gives you a time of day or a weather of your own;
+//! - `/view <chunks|off>` lets you see farther than the server lets others, or less far;
 //! - `/burn <player> <seconds>` and `/chill <player> <seconds>`;
 //! - `/far` says how far away you are, `/tag <name>` changes your name in the player list,
 //!   and `/scout <chunk x> <chunk z>` has a chunk made that nobody has been to;
@@ -153,6 +154,15 @@ impl Staff {
             ("trash", []) => {
                 server::open_disposal(p.id, "Trash", 3)?;
                 return Ok(None);
+            }
+            ("view", ["off"]) => {
+                p.set_view_distance(None);
+                "You see as far as everybody.".into()
+            }
+            ("view", [chunks]) => {
+                let chunks = chunks.parse().ok().filter(|c| (2..=32).contains(c)).ok_or("2 to 32 chunks")?;
+                p.set_view_distance(Some(chunks));
+                format!("You see up to {chunks} chunks far, if your game is set so.")
             }
             ("sky", ["reset"]) => {
                 server::set_player_time(p.id, None);
@@ -308,6 +318,7 @@ impl Plugin for Staff {
             ("bench", "/bench <station>", "Open a workstation"),
             ("trash", "/trash", "Throw items away"),
             ("sky", "/sky <ticks|clear|rain|thunder|reset>", "A time or weather of your own"),
+            ("view", "/view <2 to 32|off>", "How far you see"),
             ("burn", "/burn <player> <seconds>", "Set a player on fire"),
             ("chill", "/chill <player> <seconds>", "Freeze a player"),
             ("far", "/far", "How long a message takes to you and back"),

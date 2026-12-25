@@ -1,0 +1,973 @@
+#allay
+minecraft:entity_spawned
+pickup_item_delay_complete
+pickup_item_delay
+#armadillo
+minecraft:entity_spawned (95|5 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+minecraft:spawn_adult
+minecraft:spawn_baby {Age:-24000}
+minecraft:ageable_grow_up {Age:0}
+minecraft:no_threat_detected
+minecraft:threat_detected
+minecraft:unroll {state:"idle"}
+minecraft:roll_up {state:"scared"}
+minecraft:start_peeking
+minecraft:stop_peeking
+minecraft:start_unrolling
+#arrow
+minecraft:entity_spawned
+#axolotl
+minecraft:entity_spawned (25 {Variant:3}|25 {Variant:2}|25 {Variant:0}|25 {Variant:1})
+attack_cooldown_complete_event
+killed_enemy_event
+minecraft:entity_born {Age:-24000}
+minecraft:ageable_grow_up {Age:0}
+stop_drying_out
+start_drying_out
+dried_out
+recover_after_dried_out
+enter_water
+#bee
+minecraft:entity_spawned (95|5 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+minecraft:spawn_adult
+minecraft:ageable_grow_up {Age:0}
+minecraft:exited_disturbed_hive {HasNectar:0b}
+hive_destroyed
+stop_panicking_after_fire
+minecraft:exited_hive_on_fire
+minecraft:exited_hive {HasNectar:0b}
+minecraft:hive_full
+attacked angry
+calmed_down calm
+collected_nectar {HasNectar:1b}
+find_hive_event
+find_hive_timeout
+find_flower_timeout
+seek_shelter
+abort_sheltering
+countdown_to_perish_event {HasStung:1b} calm
+perish_event
+fed_open_eyeblossom effect:poison:25
+on_poison_effect_added
+fed_wither_rose effect:wither:40
+on_wither_effect_added
+#blaze
+switch_to_melee
+minecraft:entity_spawned
+minecraft:on_hurt_event
+switch_to_ranged
+#boat
+minecraft:add_can_ride
+minecraft:entered_bubble_column_down
+minecraft:exited_bubble_column
+minecraft:entered_bubble_column_up
+minecraft:entity_spawned
+minecraft:sink
+#bogged
+be_sheared {sheared:1b}
+minecraft:melee_mode
+minecraft:entity_spawned
+minecraft:switch_to_hard_ranged
+minecraft:switch_to_normal_ranged
+minecraft:ranged_mode
+#breeze
+minecraft:stop_playing_idle_ground_sound
+minecraft:start_playing_idle_ground_sound
+#camel
+minecraft:entity_spawned (95|5 {Age:-24000})
+minecraft:spawn_adult
+minecraft:entity_born {Age:-24000}
+minecraft:ageable_grow_up {Age:0}
+minecraft:camel_saddled saddle
+minecraft:camel_unsaddled nosaddle
+minecraft:start_sitting sit
+minecraft:start_sitting_adult sit
+minecraft:start_sitting_baby sit
+minecraft:stop_sitting stand
+minecraft:stop_sitting_adult stand
+minecraft:stop_sitting_baby stand
+#camel_husk
+minecraft:entity_spawned
+minecraft:all_riders_dismounted
+minecraft:camel_husk_saddled saddle
+minecraft:camel_husk_unsaddled nosaddle
+minecraft:rider_mounted
+minecraft:stop_sitting stand
+minecraft:start_sitting sit
+minecraft:spawn_with_rider
+#cat
+minecraft:entity_spawned (3|1 {Age:-24000}) (15 {variant:"minecraft:white"}|15 {variant:"minecraft:black"}|15 {variant:"minecraft:red"}|15 {variant:"minecraft:siamese"}|15 {variant:"minecraft:british_shorthair"}|15 {variant:"minecraft:calico"}|15 {variant:"minecraft:persian"}|15 {variant:"minecraft:ragdoll"}|15 {variant:"minecraft:tabby"}|15 {variant:"minecraft:all_black"}|15 {variant:"minecraft:jellie"}) (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:royal"})
+minecraft:spawn_from_village (3 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:royal"})|1 {Age:-24000}) (15 {variant:"minecraft:black"}|15 {variant:"minecraft:red"}|15 {variant:"minecraft:siamese"}|15 {variant:"minecraft:white"}|15 {variant:"minecraft:british_shorthair"}|15 {variant:"minecraft:calico"}|15 {variant:"minecraft:persian"}|15 {variant:"minecraft:ragdoll"}|15 {variant:"minecraft:tabby"}|15 {variant:"minecraft:jellie"})
+minecraft:spawn_midnight_cat {variant:"minecraft:all_black"} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:royal"})
+minecraft:entity_born {Age:-24000}
+minecraft:spawn_wild_baby {Age:-24000}
+minecraft:spawn_wild_adult (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:royal"})
+minecraft:spawn_tame_baby {Age:-24000} tame
+minecraft:spawn_tame_adult tame (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:royal"})
+minecraft:ageable_grow_up {Age:0} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:royal"})
+minecraft:on_tame tame
+minecraft:pet_slept_with_owner
+minecraft:cat_gifted_owner
+minecraft:randomize_sound_variant (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:royal"})
+#cave_spider
+minecraft:become_angry angry
+minecraft:become_hostile
+minecraft:entity_spawned_with_biome_specific_jockey
+minecraft:become_neutral
+minecraft:entity_spawned
+minecraft:on_calm calm
+minecraft:entity_spawned_with_default_jockey
+#chest_boat
+minecraft:add_can_ride
+minecraft:entered_bubble_column_down
+minecraft:exited_bubble_column
+minecraft:entered_bubble_column_up
+minecraft:entity_spawned
+minecraft:sink
+#chicken
+minecraft:entity_spawned (95 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:picky"})|5 {Age:-24000})
+minecraft:entity_born {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:picky"})
+minecraft:ageable_grow_up {Age:0}
+minecraft:spawn_adult (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:picky"})
+minecraft:hatch_warm {variant:"minecraft:warm"}
+minecraft:hatch_cold {variant:"minecraft:cold"}
+minecraft:randomize_sound_variant (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:picky"})
+#command_block_minecart
+minecraft:command_block_activate
+minecraft:command_block_deactivate
+minecraft:entity_spawned
+#copper_golem
+minecraft:become_statue
+minecraft:begin_oxidizing
+minecraft:from_player_weathered {weather_state:"weathered"}
+minecraft:from_player_default {weather_state:"unaffected"}
+minecraft:entity_spawned
+minecraft:from_player_exposed {weather_state:"exposed"}
+minecraft:transport_items.start_take_succeed
+minecraft:from_player_spawned
+minecraft:from_player_oxidized {weather_state:"oxidized"}
+minecraft:transport_items.stop_interaction
+minecraft:from_serialized_entity {weather_state:"unaffected"}
+minecraft:maximum_oxidation
+minecraft:on_sheared noflower
+minecraft:on_take_flower flower
+minecraft:oxidize_copper oxidize
+minecraft:remove_oxidation_layer scrape
+minecraft:transport_items.start_place_fail
+minecraft:restart_oxidation_timer
+minecraft:serialize_entity_succeeded
+minecraft:transport_items.start_take_fail
+minecraft:transport_items.start_place_succeed
+minecraft:wax_off {next_weather_age:-1L}
+minecraft:wax_on {next_weather_age:-2L}
+#cow
+minecraft:entity_spawned (95 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:moody"})|5 {Age:-24000})
+minecraft:entity_born {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:moody"})
+minecraft:entity_transformed
+minecraft:ageable_grow_up {Age:0}
+minecraft:spawn_adult (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:moody"})
+minecraft:randomize_sound_variant (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:moody"})
+#creaking
+minecraft:crumble crumble
+minecraft:become_hostile
+minecraft:become_neutral
+minecraft:entity_spawned_by_creaking_heart
+minecraft:crumble_and_notify_creaking_heart crumble
+minecraft:damaged_by_entity
+minecraft:damaged_by_player
+minecraft:entity_spawned
+minecraft:increment_swaying_ticks
+minecraft:on_target_start_looking
+minecraft:on_target_stop_looking
+minecraft:reset_swaying_ticks
+minecraft:start_twitching
+#creeper
+minecraft:become_charged {ignited:0b} {powered:1b}
+minecraft:stop_exploding {ignited:0b}
+minecraft:start_exploding {ignited:1b}
+minecraft:start_exploding_forced {ignited:1b}
+#dolphin
+minecraft:entity_spawned (90|10 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+ageable_grow_up {Age:0}
+become_angry angry
+on_calm calm
+stop_dryingout
+start_dryingout
+dried_out
+recover_after_dried_out
+navigation_on_land
+navigation_off_land
+#donkey
+minecraft:entity_spawned (80|20 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+minecraft:spawn_adult
+minecraft:spawn_tame_adult tame
+minecraft:on_tame tame
+minecraft:ageable_grow_up {Age:0}
+minecraft:on_chest {ChestedHorse:1b}
+minecraft:donkey_saddled saddle
+minecraft:donkey_unsaddled nosaddle
+#drowned
+minecraft:entity_born {IsBaby:1b}
+minecraft:as_rider {IsBaby:0b}
+minecraft:as_adult
+minecraft:as_baby_jockey {IsBaby:1b}
+minecraft:as_baby {IsBaby:1b}
+minecraft:as_ranged_adult
+minecraft:as_ranged_baby_jockey {IsBaby:1b}
+minecraft:as_ranged_baby {IsBaby:1b}
+minecraft:entity_spawned (9500|500 {IsBaby:1b})
+minecraft:has_target
+minecraft:lost_target
+minecraft:switch_to_melee
+minecraft:switch_to_ranged
+minecraft:start_transforming_into_zombie
+minecraft:stop_transforming
+minecraft:convert_to_zombie into:zombie
+#egg
+minecraft:spawn_cold
+minecraft:spawn_temperate
+minecraft:spawn_warm
+#ender_crystal
+minecraft:crystal_explode explode
+#ender_dragon
+minecraft:entity_spawned
+minecraft:start_death {DragonPhase:9}
+minecraft:start_fly {DragonPhase:0}
+minecraft:start_land {DragonPhase:3}
+#ender_pearl
+minecraft:entity_spawned
+#enderman
+minecraft:entity_spawned
+minecraft:become_angry angry
+minecraft:on_calm calm
+minecraft:stopped_riding
+minecraft:started_riding
+#evocation_illager
+minecraft:raid_expired
+minecraft:spawn_for_raid
+minecraft:stop_celebrating nocheer
+minecraft:start_celebrating cheer
+#fireball
+minecraft:explode explode
+#fishing_hook
+minecraft:entity_spawned
+#fox
+minecraft:entity_spawned (95|5 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+minecraft:ageable_grow_up {Age:0}
+minecraft:fox_configure_thunderstorm
+minecraft:fox_configure_day
+minecraft:fox_configure_night
+minecraft:ambient_normal
+minecraft:ambient_sleep
+minecraft:ambient_night
+minecraft:fox_configure_defending
+minecraft:fox_configure_docile_day
+minecraft:fox_configure_docile_night
+#frog
+spawn_warm {variant:"minecraft:warm"}
+become_pregnant
+laid_egg
+spawn_temperate {variant:"minecraft:temperate"}
+minecraft:entity_spawned {variant:"minecraft:temperate"}
+spawn_cold {variant:"minecraft:cold"}
+minecraft:entity_transformed {variant:"minecraft:temperate"}
+#frostbite
+minecraft:entity_born {IsBaby:1b}
+minecraft:entity_spawned (9500|500 {IsBaby:1b})
+minecraft:as_adult
+minecraft:as_ranged_adult
+minecraft:as_baby {IsBaby:1b}
+minecraft:as_baby_jockey {IsBaby:1b}
+minecraft:as_ranged_baby {IsBaby:1b}
+minecraft:as_ranged_baby_jockey {IsBaby:1b}
+minecraft:enable_mode_switcher
+minecraft:disable_mode_switcher
+minecraft:switch_to_melee
+minecraft:switch_to_ranged
+minecraft:start_transforming_into_zombie
+minecraft:stop_transforming
+minecraft:convert_to_zombie drown
+#glow_squid
+minecraft:entity_born {Age:-24000}
+minecraft:entity_spawned (95|5 {Age:-24000})
+minecraft:ageable_grow_up {Age:0}
+#goat
+minecraft:entity_spawned (95|5 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+minecraft:born_default {IsScreamingGoat:0b}
+minecraft:born_screamer {IsScreamingGoat:1b}
+minecraft:ageable_grow_up {Age:0}
+start_event
+attack_cooldown_complete_event
+#guardian
+minecraft:target_far_enough
+minecraft:target_too_close
+#happy_ghast
+minecraft:entity_spawned (95|5 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+minecraft:spawn_adult
+minecraft:spawn_baby {Age:-24000}
+minecraft:ageable_grow_up {Age:0}
+minecraft:become_immobile
+minecraft:become_mobile
+minecraft:on_harnessed
+minecraft:on_unharnessed
+minecraft:on_unleashed
+minecraft:on_passenger_mount
+minecraft:on_passenger_dismount
+minecraft:on_stop_tempting
+#hoglin
+minecraft:entity_spawned (95|5 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+spawn_adult
+spawn_baby {Age:-24000}
+stop_zombification_event
+become_zombie_event into:zoglin
+start_zombification_event
+spawn_adult_unhuntable
+minecraft:ageable_grow_up {Age:0}
+become_angry_event angry
+become_calm_event calm
+escaped_event calm
+attack_cooldown_complete_event
+#hopper_minecart
+minecraft:hopper_activate
+minecraft:entity_spawned
+minecraft:hopper_deactivate
+#horse
+minecraft:entity_spawned (36|9 {Age:-24000}) (1 {Variant:0}|1 {Variant:1}|1 {Variant:2}|1 {Variant:3}|1 {Variant:4}|1 {Variant:5}|1 {Variant:6})
+minecraft:entity_born {Age:-24000}
+minecraft:spawn_adult
+minecraft:spawn_tame_adult tame
+minecraft:on_tame tame
+minecraft:ageable_grow_up {Age:0}
+minecraft:horse_saddled saddle
+minecraft:horse_unsaddled nosaddle
+minecraft:make_white {Variant:0}
+minecraft:make_creamy {Variant:1}
+minecraft:make_chestnut {Variant:2}
+minecraft:make_brown {Variant:3}
+minecraft:make_black {Variant:4}
+minecraft:make_gray {Variant:5}
+minecraft:make_darkbrown {Variant:6}
+#husk
+minecraft:entity_born {IsBaby:1b}
+minecraft:entity_spawned (9500|500 {IsBaby:1b})
+minecraft:as_adult
+minecraft:as_baby_jockey {IsBaby:1b}
+minecraft:as_baby {IsBaby:1b}
+minecraft:spawn_as_rider
+minecraft:on_start_riding_camel_husk
+minecraft:on_stop_riding_camel_husk
+minecraft:start_transforming_into_zombie
+minecraft:start_transforming_into_frostbite
+minecraft:stop_transforming
+minecraft:convert_to_zombie drown
+minecraft:convert_to_frostbite drown
+#iron_golem
+minecraft:from_player {PlayerCreated:1b}
+minecraft:from_village {PlayerCreated:0b}
+#llama
+minecraft:entity_spawned (90 (25 {Variant:0}|25 {Variant:1}|25 {Variant:2}|25 {Variant:3})|10 {Age:-24000} (25 {Variant:0}|25 {Variant:1}|25 {Variant:2}|25 {Variant:3}))
+minecraft:entity_born {Age:-24000}
+minecraft:ageable_grow_up {Age:0}
+minecraft:on_tame tame
+minecraft:join_caravan
+minecraft:leave_caravan
+minecraft:mad_at_wolf angry
+minecraft:become_angry angry
+minecraft:on_calm calm
+minecraft:on_leash
+minecraft:on_unleash
+minecraft:on_chest {ChestedHorse:1b}
+minecraft:add_attributes (25 {Variant:0}|25 {Variant:1}|25 {Variant:2}|25 {Variant:3})
+minecraft:spawn_baby {Age:-24000} (25 {Variant:0}|25 {Variant:1}|25 {Variant:2}|25 {Variant:3})
+minecraft:spawn_adult (25 {Variant:0}|25 {Variant:1}|25 {Variant:2}|25 {Variant:3})
+minecraft:spawn_tame_adult tame (25 {Variant:0}|25 {Variant:1}|25 {Variant:2}|25 {Variant:3})
+#magma_cube
+minecraft:become_aggressive
+minecraft:become_calm
+spawn_small {Size:0}
+spawn_large {Size:3}
+minecraft:entity_spawned (1 {Size:0}|1 {Size:1}|1 {Size:3})
+spawn_medium {Size:1}
+#mooshroom
+become_cow into:cow
+minecraft:entity_spawned (95 {Type:"red"}|5 {Age:-24000} {Type:"red"})
+minecraft:entity_born {Age:-24000}
+minecraft:ageable_grow_up {Age:0}
+minecraft:flowerless
+minecraft:ate_allium ate:allium
+minecraft:ate_cornflower ate:cornflower
+minecraft:ate_lily ate:lily_of_the_valley
+minecraft:ate_rose ate:wither_rose
+minecraft:ate_torchflower ate:torchflower
+minecraft:ate_open_eyeblossom ate:open_eyeblossom
+minecraft:ate_closed_eyeblossom ate:closed_eyeblossom
+minecraft:ate_orchid ate:blue_orchid
+minecraft:ate_daisy ate:oxeye_daisy
+minecraft:ate_tulip ate:red_tulip
+minecraft:ate_bluet ate:azure_bluet
+minecraft:ate_poppy ate:poppy
+minecraft:ate_dandelion ate:dandelion
+minecraft:become_red {Type:"red"}
+minecraft:become_brown {Type:"brown"}
+minecraft:become_brown_adult {Type:"brown"}
+minecraft:become_red_adult {Age:0} {Type:"red"}
+#mule
+minecraft:entity_spawned (80|20 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+minecraft:spawn_adult
+minecraft:spawn_tame_adult tame
+minecraft:on_tame tame
+minecraft:ageable_grow_up {Age:0}
+minecraft:on_chest {ChestedHorse:1b}
+minecraft:mule_saddled saddle
+minecraft:mule_unsaddled nosaddle
+#nautilus
+minecraft:entity_spawned (90|10 {Age:-24000})
+minecraft:entity_born {Age:-24000} tame
+minecraft:spawn_wild_adult
+minecraft:spawn_tame_adult tame
+minecraft:spawn_wild_baby {Age:-24000}
+minecraft:spawn_tame_baby {Age:-24000} tame
+minecraft:ageable_grow_up {Age:0}
+minecraft:on_saddled saddle
+minecraft:on_saddled_in_water
+minecraft:on_saddled_out_of_water
+minecraft:on_unsaddled nosaddle
+minecraft:on_armor_equip
+minecraft:on_tame tame
+minecraft:on_unleashed
+minecraft:on_stop_tempting
+minecraft:on_mount
+minecraft:on_dismount
+minecraft:become_angry angry
+minecraft:on_calm calm
+minecraft:switch_to_player_controlled
+minecraft:switch_to_ai_controlled
+#ocelot
+minecraft:entity_spawned (3|1 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+minecraft:entity_born_wild {Age:-24000}
+minecraft:ageable_grow_up {Age:0}
+minecraft:on_trust
+minecraft:on_leash
+minecraft:on_unleash
+#panda
+minecraft:entity_spawned (95|5 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+minecraft:ageable_grow_up {Age:0}
+minecraft:panda_lazy {MainGene:"lazy",HiddenGene:"lazy"}
+minecraft:panda_worried {MainGene:"worried",HiddenGene:"worried"}
+minecraft:panda_playful {MainGene:"playful",HiddenGene:"playful"}
+minecraft:panda_brown {MainGene:"brown",HiddenGene:"brown"}
+minecraft:panda_weak {MainGene:"weak",HiddenGene:"weak"}
+minecraft:panda_aggressive {MainGene:"aggressive",HiddenGene:"aggressive"}
+minecraft:on_scared angry
+minecraft:baby_on_calm calm
+minecraft:become_angry angry
+minecraft:on_calm calm
+#parched
+minecraft:melee_mode
+minecraft:entity_spawned
+minecraft:switch_to_hard_ranged
+minecraft:switch_to_normal_ranged
+minecraft:ranged_mode
+#parrot
+minecraft:entity_spawned (20 {Variant:0}|20 {Variant:1}|20 {Variant:2}|20 {Variant:3}|20 {Variant:4})
+minecraft:on_tame tame
+minecraft:on_not_riding_player
+minecraft:on_riding_player
+#pig
+become_zombie into:zombified_piglin
+minecraft:entity_spawned (95 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:mini"})|5 {Age:-24000})
+minecraft:entity_born {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:mini"})
+minecraft:ageable_grow_up {Age:0}
+minecraft:on_saddled saddle
+minecraft:on_unsaddled nosaddle
+minecraft:spawn_adult (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:mini"})
+minecraft:randomize_sound_variant (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:mini"})
+#piglin
+minecraft:entity_spawned (5 {IsBaby:1b}|95)
+minecraft:entity_born {IsBaby:1b}
+spawn_adult_no_hunting
+spawn_adult
+spawn_adult_ranged
+spawn_adult_ranged_no_hunting
+spawn_adult_melee
+spawn_adult_melee_no_hunting
+spawn_baby {IsBaby:1b}
+stop_zombification_event
+start_zombification_event
+become_angry_event angry
+become_calm_event calm
+attack_cooldown_complete_event
+become_zombie_event into:zombified_piglin
+important_block_destroyed_event
+admire_item_started_event
+admire_item_stopped_event
+#piglin_brute
+stop_zombification_event
+become_calm_event calm
+become_angry_event angry
+important_block_destroyed_event
+become_zombie_event into:zombified_piglin
+go_back_to_spawn_failed
+minecraft:entity_spawned
+start_zombification_event
+#pillager
+minecraft:ranged_mode
+minecraft:calm
+minecraft:entity_spawned
+minecraft:raid_expired
+minecraft:melee_mode
+minecraft:promote_to_illager_captain {PatrolLeader:1b} captain
+minecraft:spawn_as_illager_captain {PatrolLeader:1b} captain
+minecraft:promote_to_patrol_captain {PatrolLeader:1b} captain
+minecraft:spawn_as_patrol_follower
+minecraft:spawn_for_raid
+minecraft:start_celebrating cheer
+minecraft:stop_celebrating nocheer
+#player
+minecraft:clear_add_raid_omen
+minecraft:remove_raid_trigger
+minecraft:gain_raid_omen omen
+minecraft:trigger_raid raid
+#polar_bear
+minecraft:entity_spawned (9|1 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+minecraft:ageable_grow_up {Age:0} calm
+minecraft:on_calm calm
+minecraft:on_anger angry
+minecraft:baby_on_calm calm
+minecraft:on_scared angry
+#pufferfish
+minecraft:from_full_puff
+minecraft:entity_spawned {PuffState:0}
+minecraft:on_normal_puff {PuffState:0}
+minecraft:on_deflate {PuffState:1}
+minecraft:on_full_puff
+minecraft:on_half_puff {PuffState:1}
+minecraft:start_half_puff {PuffState:1}
+minecraft:start_full_puff {PuffState:2}
+minecraft:to_full_puff {PuffState:2}
+#rabbit
+in_desert {RabbitType:4}
+in_snow (80 {RabbitType:1}|20 {RabbitType:3})
+minecraft:entity_spawned (3|1 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+grow_up {Age:0}
+#ravager
+minecraft:entity_spawned
+minecraft:spawn_for_raid
+minecraft:spawn_for_raid_with_evoker_rider
+minecraft:spawn_for_raid_with_pillager_rider
+minecraft:spawn_with_pillager_rider
+minecraft:spawn_with_pillager_captain_rider
+minecraft:spawn_with_vindicator_rider
+minecraft:spawn_with_vindicator_captain_rider
+minecraft:become_stunned {StunTick:40}
+minecraft:start_roar {StunTick:0,RoarTick:20} roar
+minecraft:end_roar {RoarTick:0}
+minecraft:start_celebrating cheer
+minecraft:stop_celebrating nocheer
+minecraft:raid_expired
+#salmon
+minecraft:entity_spawned
+#sheep
+minecraft:entity_spawned (95|5 {Age:-24000})
+spawn_adult
+spawn_baby {Age:-24000}
+minecraft:entity_born {Age:-24000} {Color:0b}
+minecraft:ageable_grow_up {Age:0}
+minecraft:on_sheared {Sheared:1b}
+minecraft:on_eat_block {Sheared:0b}
+wololo {Color:14b}
+minecraft:temperate_color (81836 {Color:0b}|5000 {Color:15b}|5000 {Color:8b}|5000 {Color:7b}|3000 {Color:12b}|164 {Color:6b})
+minecraft:cold_color (81836 {Color:15b}|5000 {Color:8b}|5000 {Color:7b}|5000 {Color:0b}|3000 {Color:12b}|164 {Color:6b})
+minecraft:warm_color (81836 {Color:12b}|5000 {Color:7b}|5000 {Color:8b}|5000 {Color:0b}|3000 {Color:15b}|164 {Color:6b})
+#shulker
+minecraft:entity_spawned {Color:16b}
+minecraft:turn_magenta {Color:2b}
+minecraft:turn_green {Color:13b}
+minecraft:turn_black {Color:15b}
+minecraft:turn_blue {Color:11b}
+minecraft:turn_pink {Color:6b}
+minecraft:turn_brown {Color:12b}
+minecraft:turn_gray {Color:7b}
+minecraft:turn_cyan {Color:9b}
+minecraft:turn_light_blue {Color:3b}
+minecraft:turn_lime {Color:5b}
+minecraft:turn_orange {Color:1b}
+minecraft:turn_purple {Color:10b}
+minecraft:turn_red {Color:14b}
+minecraft:turn_silver {Color:8b}
+minecraft:turn_white {Color:0b}
+minecraft:turn_yellow {Color:4b}
+#silverfish
+minecraft:become_angry angry
+minecraft:entity_spawned
+minecraft:on_calm
+#skeleton
+become_stray_event into:stray
+minecraft:switch_to_hard_ranged
+minecraft:switch_to_normal_ranged
+got_in_powder_snow
+got_out_of_powder_snow
+minecraft:melee_mode
+minecraft:entity_spawned
+minecraft:ranged_mode
+minecraft:spring_trap
+#skeleton_horse
+minecraft:entity_spawned (36|9 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+minecraft:set_trap {SkeletonTrap:1b}
+minecraft:spring_trap {SkeletonTrap:0b}
+#slime
+minecraft:become_aggressive
+minecraft:become_calm
+spawn_small {Size:0}
+spawn_large {Size:3}
+minecraft:entity_spawned (1 {Size:0}|1 {Size:1}|1 {Size:3})
+spawn_medium {Size:1}
+#sniffer
+minecraft:entity_spawned (95|5 {Age:-24000})
+minecraft:spawn_adult
+minecraft:entity_born {Age:-24000}
+on_pregnant egg
+on_egg_spawned
+minecraft:ageable_grow_up {Age:0}
+on_scenting_success
+on_digging_start
+on_item_found
+on_feeling_happy_end
+on_fail_during_searching
+on_fail_during_digging
+on_search_and_digging_success
+on_rising_end
+#snow_golem
+minecraft:on_sheared {Pumpkin:0b}
+#spider
+minecraft:become_angry angry
+minecraft:entity_spawned_with_default_jockey
+minecraft:become_calm calm
+minecraft:become_hostile
+minecraft:entity_spawned_with_biome_specific_jockey
+minecraft:become_neutral
+minecraft:entity_spawned
+#squid
+minecraft:entity_born {Age:-24000}
+minecraft:entity_spawned (95|5 {Age:-24000})
+minecraft:ageable_grow_up {Age:0}
+#stray
+change_to_skeleton (20 into:skeleton|80)
+minecraft:melee_mode
+minecraft:entity_spawned
+minecraft:switch_to_hard_ranged
+minecraft:switch_to_normal_ranged
+minecraft:ranged_mode
+#strider
+minecraft:entity_spawned (48|2 saddle|50 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+spawn_adult
+spawn_adult_parent_jockey
+spawn_adult_piglin_jockey saddle
+spawn_baby {Age:-24000}
+minecraft:spawn_baby_strider_jockey {Age:-24000}
+minecraft:ageable_grow_up {Age:0}
+minecraft:on_saddled saddle
+minecraft:on_unsaddled nosaddle
+start_suffocating
+stop_suffocating
+on_not_riding_parent
+#sulfur_cube
+minecraft:entity_spawned (5 {Size:0}|95 {Size:1})
+minecraft:entity_born {Size:0}
+minecraft:spawn_small {Size:0}
+minecraft:spawn_medium {Size:1}
+minecraft:ageable_grow_up {Size:1}
+minecraft:on_lose_target
+minecraft:on_gain_target
+minecraft:on_sheared
+minecraft:on_pickup_timeout
+minecraft:on_block_absorbed
+minecraft:on_block_ejected eject
+minecraft:try_priming prime
+minecraft:try_priming_on_explosion prime
+minecraft:become_bouncy
+minecraft:become_regular
+minecraft:become_slow_bouncy
+minecraft:become_slow_flat
+minecraft:become_fast_flat
+minecraft:become_light
+minecraft:become_fast_sliding
+minecraft:become_slow_sliding
+minecraft:become_sticky
+minecraft:become_high_resistance
+minecraft:become_explosive
+minecraft:become_hot
+minecraft:become_cold
+#tadpole
+ageable_grow_up {Age:23999}
+#tnt
+from_explosion
+#tnt_minecart
+minecraft:entity_spawned
+minecraft:on_instant_prime {fuse:0}
+minecraft:on_prime {fuse:80}
+#trader_llama
+minecraft:entity_spawned (90 (25 {Variant:0}|25 {Variant:1}|25 {Variant:2}|25 {Variant:3})|10 {Age:-24000} (25 {Variant:0}|25 {Variant:1}|25 {Variant:2}|25 {Variant:3}))
+minecraft:entity_born {Age:-24000}
+minecraft:from_wandering_trader (25 {Variant:0}|25 {Variant:1}|25 {Variant:2}|25 {Variant:3})
+minecraft:ageable_grow_up {Age:0}
+minecraft:on_tame tame
+minecraft:remove_persistence
+minecraft:join_caravan
+minecraft:leave_caravan
+minecraft:mad_at_wolf angry
+minecraft:defend_wandering_trader angry
+minecraft:become_angry angry
+minecraft:on_calm calm
+minecraft:on_leash
+minecraft:on_unleash
+minecraft:on_chest {ChestedHorse:1b}
+minecraft:add_attributes (25 {Variant:0}|25 {Variant:1}|25 {Variant:2}|25 {Variant:3})
+minecraft:spawn_baby {Age:-24000} (25 {Variant:0}|25 {Variant:1}|25 {Variant:2}|25 {Variant:3})
+minecraft:spawn_adult (25 {Variant:0}|25 {Variant:1}|25 {Variant:2}|25 {Variant:3})
+#tropicalfish
+minecraft:become_red_snapper {Variant:918273}
+minecraft:become_anenonme {Variant:117506305}
+minecraft:become_cichlid {Variant:118161664}
+minecraft:become_black_tang {Variant:117899265}
+minecraft:become_blue_dory {Variant:50790656}
+minecraft:become_dog_fish {Variant:67764993}
+minecraft:become_triggerfish {Variant:459008}
+minecraft:become_butterfly_fish {Variant:117441536}
+minecraft:become_cc_betta {Variant:50726144}
+minecraft:become_clownfish {Variant:65536}
+minecraft:become_e_red_snapper {Variant:234882305}
+minecraft:become_goat_fish {Variant:67110144}
+minecraft:become_moorish_idol {Variant:117441025}
+minecraft:become_ornate_butterfly {Variant:16778497}
+minecraft:become_queen_angel_fish {Variant:50660352}
+minecraft:become_parrot_fish {Variant:101253888}
+minecraft:become_tomato_clown {Variant:917760}
+minecraft:become_red_cichlid {Variant:918529}
+minecraft:become_red_lipped_benny {Variant:235340288}
+minecraft:become_threadfin {Variant:67108865}
+minecraft:become_yellow_tail_parrot {Variant:67699456}
+minecraft:become_yellow_tang {Variant:67371265}
+minecraft:entity_spawned
+#turtle
+minecraft:entity_spawned (9|1 {Age:-24000})
+minecraft:entity_born {Age:-24000}
+minecraft:ageable_grow_up {Age:0}
+minecraft:become_pregnant {has_egg:1b}
+minecraft:go_lay_egg
+minecraft:laid_egg {has_egg:0b}
+#vex
+minecraft:add_periodic_damage
+minecraft:add_damage_timer
+#villager
+become_witch into:witch
+minecraft:entity_transformed
+become_zombie zombify
+minecraft:ageable_grow_up {Age:0}
+minecraft:entity_spawned
+minecraft:become_cleric {Age:0} job:cleric
+minecraft:entity_born {Age:-24000} (20 job:farmer|40 job:librarian|20 job:cleric|18 job:armorer|20 job:butcher)
+minecraft:spawn_cleric {Age:0} job:cleric
+minecraft:spawn_armorer {Age:0} job:armorer
+minecraft:spawn_butcher {Age:0} job:butcher
+minecraft:spawn_farmer {Age:0} job:farmer
+minecraft:spawn_librarian {Age:0} job:librarian
+minecraft:start_celebrating
+minecraft:stop_celebrating
+#villager_v2
+become_witch into:witch
+become_zombie zombify
+minecraft:stop_celebrating
+minecraft:schedule_work_fisher
+minecraft:become_farmer {Age:0} job:farmer
+minecraft:start_celebrating
+minecraft:become_butcher {Age:0} job:butcher
+minecraft:ageable_grow_up (10 {Age:0} job:nitwit|90 {Age:0} job:none)
+minecraft:schedule_work_pro_villager
+minecraft:become_cleric {Age:0} job:cleric
+minecraft:become_armorer {Age:0} job:armorer
+minecraft:become_cartographer {Age:0} job:cartographer
+minecraft:become_fletcher {Age:0} job:fletcher
+minecraft:become_fisherman {Age:0} job:fisherman
+minecraft:become_leatherworker {Age:0} job:leatherworker
+minecraft:become_librarian {Age:0} job:librarian
+minecraft:become_mason {Age:0} job:mason
+minecraft:entity_transformed
+minecraft:become_sheperd {Age:0} job:shepherd
+minecraft:schedule_play_villager
+minecraft:become_toolsmith {Age:0} job:toolsmith
+minecraft:spawn_from_village
+minecraft:schedule_work_farmer
+minecraft:become_unskilled {Age:0} job:none
+minecraft:become_weaponsmith {Age:0} job:weaponsmith
+minecraft:entity_born {Age:-24000} job:none
+minecraft:entity_spawned
+minecraft:resupply_trades
+minecraft:schedule_home_villager
+minecraft:schedule_bed_villager
+minecraft:schedule_gather_villager
+minecraft:schedule_wander_villager
+minecraft:schedule_work_librarian
+minecraft:spawn_cleric {Age:0} job:cleric
+minecraft:spawn_armorer (6 {Age:0} job:armorer|6 {Age:0} job:weaponsmith|6 {Age:0} job:toolsmith)
+minecraft:spawn_butcher (10 {Age:0} job:butcher|10 {Age:0} job:leatherworker)
+minecraft:spawn_farmer (5 {Age:0} job:farmer|5 {Age:0} job:fisherman|5 {Age:0} job:shepherd|5 {Age:0} job:fletcher|5 {Age:0} job:mason)
+minecraft:spawn_librarian (20 {Age:0} job:librarian|20 {Age:0} job:cartographer)
+#vindicator
+minecraft:spawn_for_raid
+minecraft:become_aggro angry
+minecraft:entity_spawned
+minecraft:raid_expired
+minecraft:promote_to_illager_captain {PatrolLeader:1b} captain
+minecraft:spawn_as_illager_captain {PatrolLeader:1b} captain
+minecraft:promote_to_patrol_captain {PatrolLeader:1b} captain
+minecraft:spawn_as_patrol_follower
+minecraft:stop_johnny {Johnny:0b}
+minecraft:start_celebrating cheer
+minecraft:start_johnny {Johnny:1b}
+minecraft:stop_aggro calm
+minecraft:stop_celebrating nocheer
+#wandering_trader
+minecraft:become_calm calm
+minecraft:become_scared angry
+minecraft:scheduled
+minecraft:start_despawn
+#warden
+minecraft:emerged
+minecraft:spawn_emerging
+minecraft:entity_spawned
+on_digging_event
+#witch
+minecraft:raid_expired
+minecraft:spawn_for_raid
+minecraft:stop_celebrating nocheer
+minecraft:start_celebrating cheer
+#wither
+minecraft:entity_spawned
+#wither_skeleton
+minecraft:entity_spawned
+#wither_skull
+minecraft:explode explode
+#wither_skull_dangerous
+minecraft:explode explode
+#wolf
+minecraft:entity_spawned (9|1 {Age:-24000})
+minecraft:entity_born {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})
+minecraft:spawn_wild_pale {variant:"minecraft:pale"} (9 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})|1 {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"}))
+minecraft:spawn_wild_ashen {variant:"minecraft:ashen"} (9 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})|1 {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"}))
+minecraft:spawn_wild_black {variant:"minecraft:black"} (9 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})|1 {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"}))
+minecraft:spawn_wild_chestnut {variant:"minecraft:chestnut"} (9 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})|1 {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"}))
+minecraft:spawn_wild_rusty {variant:"minecraft:rusty"} (9 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})|1 {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"}))
+minecraft:spawn_wild_snowy {variant:"minecraft:snowy"} (9 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})|1 {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"}))
+minecraft:spawn_wild_spotted {variant:"minecraft:spotted"} (9 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})|1 {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"}))
+minecraft:spawn_wild_striped {variant:"minecraft:striped"} (9 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})|1 {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"}))
+minecraft:spawn_wild_woods {variant:"minecraft:woods"} (9 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})|1 {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"}))
+minecraft:spawn_wild_baby_or_adult (9 (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})|1 {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"}))
+minecraft:spawn_wild_baby {Age:-24000} (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})
+minecraft:spawn_wild_adult (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})
+minecraft:spawn_tame_baby {Age:-24000} tame (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})
+minecraft:spawn_tame_adult tame (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})
+minecraft:ageable_grow_up {Age:0}
+minecraft:ageable_set_baby {Age:-24000}
+minecraft:on_tame tame
+minecraft:increase_max_health
+minecraft:become_angry angry
+minecraft:on_calm calm
+minecraft:become_armorable
+minecraft:upgrade_to_1_21_100
+minecraft:randomize_sound_variant (1 {sound_variant:"minecraft:classic"}|1 {sound_variant:"minecraft:big"}|1 {sound_variant:"minecraft:cute"}|1 {sound_variant:"minecraft:grumpy"}|1 {sound_variant:"minecraft:angry"}|1 {sound_variant:"minecraft:puglin"}|1 {sound_variant:"minecraft:sad"})
+#zoglin
+become_calm_event calm
+become_angry_event angry
+minecraft:entity_born {IsBaby:1b}
+minecraft:as_adult
+minecraft:as_baby {IsBaby:1b}
+minecraft:entity_spawned (95|5 {IsBaby:1b})
+minecraft:entity_transformed
+#zombie
+minecraft:entity_born {IsBaby:1b}
+minecraft:entity_spawned (9500|500 {IsBaby:1b})
+minecraft:as_adult
+minecraft:as_baby_jockey {IsBaby:1b}
+minecraft:as_baby {IsBaby:1b}
+minecraft:spawn_as_rider
+minecraft:on_start_riding_zombie_horse
+minecraft:on_stop_riding_zombie_horse
+minecraft:start_transforming_into_drowned
+minecraft:start_transforming_into_frostbite
+minecraft:stop_transforming
+minecraft:convert_to_drowned drown
+minecraft:convert_to_frostbite freeze
+#zombie_horse
+minecraft:entity_spawned (36|9 {Age:-24000})
+minecraft:spawn_adult
+minecraft:spawn_tame_adult tame
+minecraft:entity_born {Age:-24000}
+minecraft:spawn_adult_with_rider {Age:0}
+minecraft:on_tame tame
+minecraft:horse_saddled saddle
+minecraft:horse_unsaddled nosaddle
+minecraft:hostile_dismounted
+minecraft:hostile_mounted
+minecraft:upgrade_to_1_21_130
+#zombie_nautilus
+minecraft:on_saddled_in_water
+minecraft:on_drowned_dismount
+minecraft:on_saddled saddle
+minecraft:become_angry angry
+minecraft:on_armor_equip
+minecraft:entity_spawned
+minecraft:on_player_dismount
+minecraft:on_calm calm
+minecraft:on_unleashed
+minecraft:on_drowned_mount
+minecraft:on_player_mount
+minecraft:on_saddled_out_of_water
+minecraft:on_stop_tempting
+minecraft:on_tame tame
+minecraft:on_unsaddled nosaddle
+minecraft:spawn_tame tame
+minecraft:spawn_wild
+minecraft:switch_to_ai_controlled
+minecraft:switch_to_player_controlled
+#zombie_pigman
+minecraft:on_calm calm
+minecraft:as_baby {IsBaby:1b}
+minecraft:entity_born {IsBaby:1b}
+minecraft:become_angry angry
+minecraft:entity_spawned (9575|425 {IsBaby:1b})
+spawn_adult
+minecraft:entity_transformed
+minecraft:spawn_as_strider_jockey
+spawn_baby {IsBaby:1b}
+#zombie_villager
+villager_converted {ConversionTime:2000}
+from_village
+minecraft:entity_spawned
+minecraft:become_cleric job:cleric
+minecraft:entity_transformed
+#zombie_villager_v2
+from_village
+minecraft:entity_spawned
+minecraft:become_cleric job:cleric
+minecraft:add_biome_and_skin
+minecraft:as_baby {IsBaby:1b}
+minecraft:entity_born {IsBaby:1b}
+minecraft:entity_transformed
+minecraft:spawn_skilled_adult
+villager_converted {ConversionTime:2000}

@@ -109,10 +109,10 @@ impl Conn {
         self.update_chunks();
     }
 
-    /// The server's view distance is another one now.
-    pub(super) fn new_view_distance(&mut self, view: i32) {
-        self.server_view = view;
-        self.tune.tuner.server_view(view);
+    /// The server's view distance is another one now, or a plugin has one of this player's own.
+    pub(super) fn new_view_distance(&mut self, view: i32, own: Option<i32>) {
+        self.server_view = own.unwrap_or(view);
+        self.tune.tuner.server_view(view, own);
         self.set_radius(self.tune.tuner.view(), false);
     }
 

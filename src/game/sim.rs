@@ -423,6 +423,13 @@ mod plugin_times;
 #[cfg(test)]
 mod plugin_time_tests;
 mod plugin_areas;
+mod plugin_renew;
+#[cfg(test)]
+mod plugin_renew_tests;
+mod plugin_sights;
+#[cfg(test)]
+mod plugin_sights_tests;
+pub use plugin_sights::Shaking;
 mod plugin_buildings;
 #[cfg(test)]
 mod plugin_building_tests;
@@ -2469,6 +2476,7 @@ impl Sim {
                 let Some(motion) = self.players.get(&id).map(|p| arm::Motion::attack(p.inv.held())) else { return };
                 let charge = self.charge_of(id);
                 self.arm_swing(id, false, motion, false);
+                self.swing_lowers_shield(id);
                 if let Some(p) = self.players.get_mut(&id).filter(|p| reset && !jabs(p)) {
                     p.attack_ticker = 0;
                     p.melee.meter_armed = true;
@@ -2480,6 +2488,7 @@ impl Sim {
             ToGame::FromMod { id, channel, data } => self.from_mod(id, channel, data),
             ToGame::SwingFor { id, source } => {
                 self.broadcast(Event::SwingFor { id, source, own: false });
+                self.swing_lowers_shield(id);
                 self.disguise_swings(id, false, None);
             }
             ToGame::Emote { id, emote } => {
@@ -2559,6 +2568,8 @@ impl Sim {
                 self.use_item(id, hand);
                 self.ack(id, seq);
             }
+            // (A Bedrock player's shield stays up while it sneaks.)
+            ToGame::ReleaseUse { id } if self.shield_by_sneaking(id) => {}
             ToGame::ReleaseUse { id } => self.stop_using(id),
             ToGame::CancelUse { id } => self.cease_using(id),
             ToGame::SelectSlot { id, slot } => {
@@ -3271,7 +3282,7 @@ impl Sim {
             p.send(Event::Commands { level, tree: self.with_cross_save(tree, edition), lists: None });
         }
         if self.cmd.distances.is_some() {
-            p.send(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
+            p.send(self.distances_for(&p));
         }
         if p.snap.shoulders.iter().any(Option::is_some) {
             p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });
@@ -5670,7 +5681,10 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
         if stack.is_shield() {
-            self.start_using(id, hand);
+            // (A Bedrock player raises one by sneaking; a click does nothing.)
+            if p.snap.edition == Edition::Java {
+                self.start_using(id, hand);
+            }
         } else if spear::charges(stack) {
             self.spear_lower(id, hand);
         } else if info.name == "spyglass" {

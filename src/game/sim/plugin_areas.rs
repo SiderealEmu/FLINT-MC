@@ -35,6 +35,17 @@ pub(super) fn plain() -> &'static [bool] {
     })
 }
 
+/// What was put down so far, for players to be told of all at once.
+#[derive(Default)]
+pub(super) struct Put {
+    /// How many blocks changed.
+    changed: u32,
+    /// The chunks that they get anew.
+    whole: Vec<ChunkPos>,
+    /// Where something changed, corner by corner.
+    boxes: Vec<([i32; 3], [i32; 3])>,
+}
+
 /// The box between two corners: its lowest corner, its highest, how many blocks it has.
 fn between(a: [i32; 3], b: [i32; 3]) -> ([i32; 3], [i32; 3], u64) {
     let (lo, hi) = ([0, 1, 2].map(|i| a[i].min(b[i])), [0, 1, 2].map(|i| a[i].max(b[i])));
@@ -213,19 +224,11 @@ impl Sim {
         let states: Vec<u16> = palette.iter().map(|b| b.as_ref().map_or(KEEP, |b| b.state)).collect();
         // Those that have data in their name, and those that have some of their own.
         let named = palette.iter().flatten().any(|b| b.nbt.is_some());
-        let mut changed = 0;
-        let mut whole: Vec<ChunkPos> = Vec::new();
-        let mut boxes: Vec<([i32; 3], [i32; 3])> = Vec::new();
+        let mut put = Put::default();
         for cz in lo[2] >> 4..=hi[2] >> 4 {
             for cx in lo[0] >> 4..=hi[0] >> 4 {
-                let pos = ChunkPos { x: cx, z: cz };
-                let from = [cx * 16, 0, cz * 16];
-                let (a, b) = ([lo[0].max(from[0]), lo[1], lo[2].max(from[2])], [hi[0].min(from[0] + 15), hi[1], hi[2].min(from[2] + 15)]);
-                let mut sections: Vec<(i32, Vec<(u16, u16)>)> = Vec::new();
-                for sy in lo[1] >> 4..=hi[1] >> 4 {
-                    let (y0, y1) = (lo[1].max(sy * 16), hi[1].min(sy * 16 + 15));
-                    let mut new = [KEEP; 4096];
-                    for y in y0..=y1 {
+                self.put_into_chunk(ChunkPos { x: cx, z: cz }, lo, hi, &mut put, |a, b, new| {
+                    for y in a[1]..=b[1] {
                         for z in a[2]..=b[2] {
                             let mut i = place(a[0], y, z);
                             for x in a[0]..=b[0] {
@@ -234,28 +237,7 @@ impl Sim {
                             }
                         }
                     }
-                    let done = self.world.set_section(pos, sy, &new, plain());
-                    for &i in &done.left {
-                        let p = [from[0] + (i as i32 & 15), sy * 16 + (i as i32 >> 8), from[2] + (i as i32 >> 4 & 15)];
-                        let b = BlockInput { state: new[i as usize], props: Vec::new(), nbt: None };
-                        changed += self.place_input(&b, p, true) as u32;
-                    }
-                    if !done.was.is_empty() {
-                        boxes.push(([a[0], y0, a[2]], [b[0], y1, b[2]]));
-                        sections.push((sy, done.was));
-                    }
-                }
-                let n: usize = sections.iter().map(|s| s.1.len()).sum();
-                changed += n as u32;
-                if n > WHOLE {
-                    whole.push(pos);
-                    continue;
-                }
-                for (sy, was) in sections {
-                    for (i, old) in was {
-                        self.changed_quietly([from[0] + (i as i32 & 15), sy * 16 + (i as i32 >> 8), from[2] + (i as i32 >> 4 & 15)], old);
-                    }
-                }
+                });
             }
         }
         if !holds.is_empty() || named {
@@ -271,12 +253,51 @@ impl Sim {
                 }
             }
         }
-        if !whole.is_empty() {
-            self.broadcast(Event::ChunksAgain(whole.into()));
+        Ok(self.all_is_put(put))
+    }
+
+    /// Put blocks into a chunk that is loaded: those of the box from `lo` to `hi` that are in it. `new`
+    /// writes down what goes into a part of it, from one corner to the other, by y, z and x.
+    pub(super) fn put_into_chunk(&mut self, pos: ChunkPos, lo: [i32; 3], hi: [i32; 3], put: &mut Put, mut new: impl FnMut([i32; 3], [i32; 3], &mut [u16; 4096])) {
+        let from = [pos.x * 16, 0, pos.z * 16];
+        let mut sections: Vec<(i32, Vec<(u16, u16)>)> = Vec::new();
+        for sy in lo[1] >> 4..=hi[1] >> 4 {
+            let a = [lo[0].max(from[0]), lo[1].max(sy * 16), lo[2].max(from[2])];
+            let b = [hi[0].min(from[0] + 15), hi[1].min(sy * 16 + 15), hi[2].min(from[2] + 15)];
+            let mut blocks = [KEEP; 4096];
+            new(a, b, &mut blocks);
+            let done = self.world.set_section(pos, sy, &blocks, plain());
+            for &i in &done.left {
+                let p = [from[0] + (i as i32 & 15), sy * 16 + (i as i32 >> 8), from[2] + (i as i32 >> 4 & 15)];
+                let b = BlockInput { state: blocks[i as usize], props: Vec::new(), nbt: None };
+                put.changed += self.place_input(&b, p, true) as u32;
+            }
+            if !done.was.is_empty() {
+                put.boxes.push((a, b));
+                sections.push((sy, done.was));
+            }
+        }
+        let n: usize = sections.iter().map(|s| s.1.len()).sum();
+        put.changed += n as u32;
+        if n > WHOLE {
+            put.whole.push(pos);
+            return;
+        }
+        for (sy, was) in sections {
+            for (i, old) in was {
+                self.changed_quietly([from[0] + (i as i32 & 15), sy * 16 + (i as i32 >> 8), from[2] + (i as i32 >> 4 & 15)], old);
+            }
+        }
+    }
+
+    /// Tell the players of what was put down. How many blocks changed.
+    pub(super) fn all_is_put(&mut self, put: Put) -> u32 {
+        if !put.whole.is_empty() {
+            self.broadcast(Event::ChunksAgain(put.whole.into()));
         }
         self.send_block_changes();
-        self.plugin_glow_keep_near(boxes.into_iter());
-        Ok(changed)
+        self.plugin_glow_keep_near(put.boxes.into_iter());
+        put.changed
     }
 
     /// The same as `/fill` does it, block after block.

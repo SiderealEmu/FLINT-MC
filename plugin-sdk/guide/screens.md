@@ -413,6 +413,11 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
 The [`hunt`](../examples/hunt/src/lib.rs) example is made of these: gold that everybody looks for
 on their own.
 
+**How far they see:** `player.set_view_distance(Some(6))` shows a player fewer chunks than the
+server's `view_distance` says, in a crowded arena for example, or more (up to 32), for whoever
+builds there. The setting of their own game still counts, and what their device and line can take.
+`None`: as everybody.
+
 ## Marks on the locator bar
 
 The locator bar stands above the hotbar and shows which way others are. A plugin can put marks of
@@ -487,6 +492,22 @@ player.fade_screen(0x000000, 10, 20, 10);   // black in half a second, for a sec
   `/scene add intro`, stand somewhere else, `/scene add intro 5s`, and `/scene play intro`.
   Checked with scripted clients of both editions and in the real Java game,
   not yet in a real Bedrock game.
+
+### A view that shakes
+
+```rust
+player.shake_camera(2.0, 40);                                    // two seconds
+player.show_screen_effect(ScreenEffect::ElderGuardian);          // or Totem
+```
+
+`shake_camera` is for an earthquake, a boss that stamps its foot, a ship that runs aground: how strong
+(0.5 trembles, 4 is the most) and for how many ticks. A second call takes the place of the first, and 0
+ticks end it. Bedrock's game shakes its camera. Java's has nothing like it but the jerk of a blow, so
+Java players get that again and again, the more often the stronger. Players of both can turn it down in
+their settings, so do not let it be all that tells them of something.
+
+`show_screen_effect` shows what the game itself shows over everything else for a moment: the ghost of
+an elder guardian, or a totem of undying that springs up. It does nothing to the player.
 
 ## Pictures and maps
 

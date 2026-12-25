@@ -197,12 +197,17 @@ mod bf {
     pub const CASTING: u32 = 42;
     pub const DANCING: u32 = 51;
     pub const ADMIRING: u32 = 94;
+    pub const RETURN_TRIDENT: u32 = 53;
     pub const TRANSFORMING: u32 = 55;
     /// `facing_target_to_range_attack` (skeletons draw their bows).
     pub const FACING_TARGET_TO_RANGE_ATTACK: u32 = 88;
     /// A ravager's bite (`delayed_attack`).
     pub const DELAYED_ATTACK: u32 = 85;
-    /// A warden's.
+    /// A raid's captain, a stunned ravager, raiders who won.
+    pub const CAPTAIN: u32 = 82;
+    pub const STUNNED: u32 = 83;
+    pub const CELEBRATING: u32 = 93;
+    /// A warden's, a ravager's.
     pub const ROARING: u32 = 84;
     pub const EMERGING: u32 = 104;
     pub const SNIFFING: u32 = 105;
@@ -1345,6 +1350,13 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         // Angry on while it has one.)
         set(bf::ANGRY, d.ty == ty::VINDICATOR && d.target != 0);
         set(bf::DELAYED_ATTACK, d.delayed_attack);
+        // (Script `stirred`.)
+        use crate::game::mob::data::stance;
+        let has = |s: u8| d.stance & s != 0;
+        set(bf::STUNNED, has(stance::STUNNED));
+        set(bf::ROARING, has(stance::ROARING));
+        set(bf::CAPTAIN, has(stance::CAPTAIN));
+        set(bf::CELEBRATING, d.ty != ty::VEX && d.get(m::RAIDER_IS_CELEBRATING).as_bool());
         if d.ty == ty::PILLAGER {
             set(bf::CHARGED, d.charged);
             set(bf::FACING_TARGET_TO_RANGE_ATTACK, d.charged);
@@ -1594,6 +1606,10 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         set(bf::WALL_CLIMBING, d.get(m::SPIDER_FLAGS).as_byte() & 1 != 0);
     }
     let mut variant = None;
+    if matches!(d.ty, ty::PILLAGER | ty::VINDICATOR) {
+        // BDS 1.26.71 (script `stirred`): a captain.
+        variant = Some((d.stance & crate::game::mob::data::stance::CAPTAIN != 0) as i32);
+    }
     if d.ty == ty::WOLF {
         // Its coat (`minecraft:variant` in Mojang's Bedrock wolf).
         let coats = ["pale", "ashen", "black", "chestnut", "rusty", "snowy", "spotted", "striped", "woods"];
@@ -1772,9 +1788,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         out.put(key::TARGET, META_T_I64, |b| b.zz64(target));
     }
     if d.ty == ty::GOAT {
-        if d.get(m::GOAT_IS_SCREAMING_GOAT).as_bool() {
-            variant = Some(1);
-        }
+        variant = Some(d.get(m::GOAT_IS_SCREAMING_GOAT).as_bool() as i32);
         if !is_baby(d) {
             let horns = d.get(m::GOAT_HAS_LEFT_HORN).as_bool() as i32 + d.get(m::GOAT_HAS_RIGHT_HORN).as_bool() as i32;
             out.put(key::GOAT_HORN_COUNT, META_T_I32, |b| b.zz32(horns));
@@ -1909,6 +1923,8 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         }
         if d.ty == ty::TRIDENT {
             set(bf::ENCHANTED, d.get(m::THROWN_TRIDENT_ID_FOIL).as_bool());
+            // On its way back it passes through everything (`noPhysics`).
+            set(bf::RETURN_TRIDENT, d.get(m::ABSTRACT_ARROW_ID_FLAGS).as_byte() & 2 != 0);
         }
     }
     if t.is_a(base::THROWABLEITEMPROJECTILE) {

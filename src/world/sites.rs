@@ -33,6 +33,11 @@ impl Site {
     pub fn holds(&self, p: [i32; 3]) -> bool {
         inside(&self.whole, p)
     }
+    /// The lowest and the highest corner of that box.
+    pub fn corners(&self) -> [[i32; 3]; 2] {
+        let w = self.whole;
+        [[w[0], w[1], w[2]], [w[3], w[4], w[5]]]
+    }
     /// `StructureManager.structureHasPieceAt`.
     pub fn piece_at(&self, p: [i32; 3]) -> bool {
         self.pieces.iter().any(|b| inside(b, p))

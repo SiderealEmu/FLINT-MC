@@ -275,6 +275,12 @@ pub fn infect(victim: &mut Mob, cx: &mut Cx, d: &Damage) -> bool {
     if !type_of(k.ty).is_a(base::ZOMBIE) {
         return false;
     }
+    zombify(victim, cx, (!k.has(Ent::SILENT)).then(|| k.pos.map(|v| v.floor() as i32)))
+}
+
+/// A villager turns into a zombie villager: always on hard, half the time on normal. It is heard
+/// where its killer stands.
+pub fn zombify(victim: &mut Mob, cx: &mut Cx, heard: Option<[i32; 3]>) -> bool {
     match cx.difficulty {
         Difficulty::Hard => {}
         Difficulty::Normal => {
@@ -297,9 +303,8 @@ pub fn infect(victim: &mut Mob, cx: &mut Cx, d: &Damage) -> bool {
     s.gossips = gossips;
     s.offers = offers;
     s.xp = xp;
-    if !k.has(Ent::SILENT) {
-        let p = [k.pos[0].floor() as i32, k.pos[1].floor() as i32, k.pos[2].floor() as i32];
-        cx.push(Action::LevelEvent { pos: p, java: 1026, bedrock: 0, data: 0 });
+    if let Some(pos) = heard {
+        cx.push(Action::LevelEvent { pos, java: 1026, bedrock: 0, data: 0 });
     }
     convert::finish(victim, cx, z);
     true

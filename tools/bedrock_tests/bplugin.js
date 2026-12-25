@@ -3936,6 +3936,39 @@ async function hub(c, run, cmds) {
   check('/transfer sends them too', short(three) === '[["localhost",19132]]', short(three))
 }
 
+// The quarry plugin (API 0.121): land that is put back, a compass that points there, a camera that shakes; and how
+// far one sees, with the staff plugin.
+async function quarry(c, run, eye, staff) {
+  const [x, y, z] = [500, -60, 500]
+  const said = r => r.map(t => t.replace(/§./g, ''))
+  const points = () => (c.got.set_spawn_position || []).filter(p => p.spawn_type === 'world').map(p => [p.player_position.x, p.player_position.y, p.player_position.z].join(' '))
+  await run('/gamemode creative'); await run(`/tp BedPlug ${x + 0.5} ${y} ${z + 0.5}`, 1000)
+  const here = { x: x + 0.5, y: y + 1.62, z: z + 0.5 }
+  for (let i = 0; i < 4; i++) { input(c, here); await sleep(50) }
+  c.got.set_spawn_position = []
+  let r = said([...await run('/quarry here 6'), ...await run('/quarry find')])
+  const there = points()
+  c.got.set_spawn_position = []
+  r.push(...said(await run('/quarry find')))
+  check('a compass points where a plugin wants it to, and then to the world\'s spawn again', short(there) === short([`${x} ${y} ${z}`]) && points().length === 1 && points()[0] !== there[0], short([r, there, points()]))
+  await run(`/fill ${x - 6} ${y - 3} ${z - 6} ${x + 6} ${y - 1} ${z + 6} air`, 500)
+  c.got.camera_shake = []; c.got.move_player = []
+  r = said(await run('/quarry renew', 15000, 'blocks came back'))
+  const shakes = (c.got.camera_shake || []).map(p => [p.action, p.intensity, p.duration].join(' '))
+  check('the ground trembles', short(shakes) === short(['stop 0 0', 'add 2 5']), short(shakes))
+  await sleep(300)
+  const ground = await run(`/execute if block ${x + 6} ${y - 1} ${z - 6} grass_block`), edge = (c.got.move_player || []).pop()
+  check('and the land is as it was', r.some(t => t.includes(`${13 * 13 * 3} blocks came back`)) && ground.some(t => t.includes('Test passed')) && edge && Math.abs(edge.position.x - (x + 8.5)) < 0.1,
+    short([r, ground, edge && edge.position]))
+  if (staff) {
+    c.got.chunk_radius_update = []
+    r = said([...await run('/view 5', 600), ...await run('/view off', 600)])
+    const far = (c.got.chunk_radius_update || []).map(p => p.chunk_radius)
+    check('a plugin says how far somebody sees', far[0] === 5 && far[far.length - 1] > 5, short([r, far]))
+  }
+  await run(`/tp BedPlug ${eye.x} ${eye.y - 1.62} ${eye.z}`, 800)
+}
+
 // The afk plugin (API 0.119): the server's menu as a page of the game's settings and as /menu.
 async function away(c, run) {
   const answer = (id, data) => c.queue('modal_form_response', { form_id: id, has_response_data: true, data, has_cancel_reason: false })
@@ -4959,6 +4992,7 @@ async function main() {
   if (has('warps')) await warps(c, run, cmds)
   if (has('hub')) await hub(c, run, cmds)
   if (has('afk')) await away(c, run)
+  if (has('quarry')) await quarry(c, run, eye, has('staff'))
   if (has('cinema')) await cinema(c, run, eye)
   if (has('masks')) await masks(c, run, eye)
   if (has('wardrobe')) await wardrobe(c, run)

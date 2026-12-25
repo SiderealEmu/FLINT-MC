@@ -59,7 +59,7 @@ fn set_age(m: &mut Mob, cx: &mut Cx, age: i32) {
     if let Some(to) = after_growth(cx.view, &Who::mob(&frog), frog.pos, size(m), size(&frog)) {
         frog.pos = to;
     }
-    combat::mob_sound(m, cx, "entity.tadpole.grow_up", "", 0.15, 1.0);
+    combat::mob_sound(m, cx, "entity.tadpole.grow_up", "convert_to_frog", 0.15, 1.0);
     convert::finish(m, cx, frog);
 }
 

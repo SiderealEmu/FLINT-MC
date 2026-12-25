@@ -1611,6 +1611,10 @@ what it sends.
   of a font at the start of the title, and on Bedrock marks nobody sees there, which a
   `ui/chest_screen.json` of ours looks for: it lays the screen out as Java's, so that one picture
   fits both.
+  Land put back as it was (`world/renew.rs`, `game/sim/plugin_renew.rs`) comes from a second
+  generation pipeline that neither sees nor touches the world's own chunks. Its two threads give way
+  to all others. Some chunks a tick go in as any change of blocks does: plain blocks a section at a
+  time, the others one by one.
   A picture that fills the screen may be a hundred kilobytes and change ten times a second, so none of
   them waits in line behind another. A Java client is asked for a word (a ping) after each and gets the
   newest when it has answered; on a long line as many are on their way as fit on it
@@ -3197,6 +3201,9 @@ identity, so a login naming a player who is already on the console is taken as a
   rides a boat, tames a wolf, breeds cows, starves, is hunted by a zombie and sees rain come:
   the plugin tells of each once, and what it forbids does not happen (on Bedrock: teleports,
   slots, a chest, a bed, a boat and crafting).
+  The quarry plugin shakes a player's view, stands them at its edge and puts the ground back that
+  they dug up; a compass points where it says, and the staff plugin gives a player a view distance
+  of their own.
   With the arena plugin players go into a world made on the spot, with the floor the plugin
   laid and all the chunks around them, meet there, are put out of it when it is thrown away,
   go into the next one of the same name and into one with land of another seed; whoever left
