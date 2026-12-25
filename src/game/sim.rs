@@ -142,6 +142,9 @@ mod plugin_block_tests;
 mod plugin_cut_tests;
 #[cfg(test)]
 mod plugin_door_tests;
+mod plugin_fallen;
+#[cfg(test)]
+mod plugin_fallen_tests;
 #[cfg(test)]
 mod plugin_fence_tests;
 #[cfg(test)]

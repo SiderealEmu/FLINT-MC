@@ -115,6 +115,11 @@ impl Far {
         Self::with(Pipeline::scouting(generator, threads, real), FarOptions { real_distance: 0, view_distance: 0 })
     }
 
+    /// `World::forget_idle`.
+    pub(super) fn forget_idle(&self) {
+        self.pipeline.generator.forget_idle();
+    }
+
     fn with(pipeline: Arc<Pipeline>, opts: FarOptions) -> Self {
         let state = Arc::new(State::default());
         let host: Arc<dyn pipeline::Host> = state.clone();
