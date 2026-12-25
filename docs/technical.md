@@ -152,6 +152,16 @@ what it sends.
   view meanwhile is called off. A client that sees 32 chunks far has its whole view of a saved
   world after 1.6 seconds on 4 cores, and the game answers it within 8 ms all the while
   (measured without whole-program optimisation; [`src/world/packing.rs`](../src/world/packing.rs)).
+- **Land a Bedrock player already has is only named** (`client_cache = true` under `[bedrock]`, off by
+  default until somebody has seen it on a real device; `bedrock/parts.rs`, `bedrock/conn/keep.rs`). Bedrock
+  games, but for the Switch's, keep the sub-chunks and biomes they were sent on the device, each under the hash
+  of its bytes (XXH64), also after they have left. Flint then sends a chunk as the hashes of its parts, the game answers which it lacks, and only
+  those are sent. On natural land with a view of 8 chunks, a player who comes back is sent 183 kB instead of
+  1,455, with a view of 16 chunks 304 kB instead of 5,354, also after a restart of the server. The first visit costs 4 to 8% more
+  (and about 1 ms of processor time a chunk). Until its parts are there the client counts as not having the chunk: it is
+  told of nothing that happens in it, and if the chunk changed meanwhile it is sent whole. So is all
+  land to a client that says it keeps land and never answers. The log says who `keeps land` in the
+  line about what a player plays on. Measured with `bedrock_diff visits`.
 - **Chunks are compressed once.** Chunk packets differ only in their X/Z header. Flint
   compresses the shared part a single time, then puts each header in front as an
   uncompressed deflate block. For Java it computes the zlib checksum by combining the two
@@ -1860,6 +1870,7 @@ nethernet = true              # NetherNet (WebRTC), how Bedrock 1.26.60+ joins; 
 lan_visibility = true         # answer LAN discovery (UDP 7551) to appear under LAN games
 split_screen = true           # let a console's extra split-screen players join
 display_entity = false        # item displays by an entity of Flint's own (not seen on a device yet)
+client_cache = false          # send only the land that a player's game has not kept from before (not seen on a device yet)
 public_address = ""           # IPs to offer NetherNet clients (comma-separated); empty = the
                               # address the client reached plus the local address
 tls_cert = ""                 # PEM certificate chain for HTTPS signaling (no trust prompt)

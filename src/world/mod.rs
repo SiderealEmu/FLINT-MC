@@ -1892,6 +1892,12 @@ impl World {
         live.bedrock.read().clone().inspect(|_| _ = live.bedrock_uses.fetch_add(1, Ordering::Relaxed))
     }
 
+    /// Whether a chunk is as it was when `e` was made.
+    pub fn bedrock_is_still(&self, pos: ChunkPos, e: &Arc<BedrockChunk>) -> bool {
+        let Some(live) = self.loaded(pos) else { return false };
+        self.bedrock_encoded(&live, pos).is_some_and(|now| Arc::ptr_eq(&now, e) || (now.sub_chunk_count, now.spliced.len, now.spliced.adler) == (e.sub_chunk_count, e.spliced.len, e.spliced.adler))
+    }
+
     fn bedrock_encode(&self, live: Arc<LiveChunk>, pos: ChunkPos) -> Arc<BedrockChunk> {
         if let Some(e) = self.bedrock_encoded(&live, pos) {
             return e;

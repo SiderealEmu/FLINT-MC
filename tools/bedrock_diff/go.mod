@@ -3,6 +3,7 @@ module bedrock_diff
 go 1.25.0
 
 require (
+	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/df-mc/go-nethernet v1.0.28
 	github.com/go-gl/mathgl v1.1.0
 	github.com/google/uuid v1.6.0
