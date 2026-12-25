@@ -393,6 +393,12 @@ impl Sim {
         let left = std::mem::take(&mut p.emit.put_away) || was.is_some_and(|w| p.inv.slots[w.slot].id == w.item && !p.inv.slots[w.slot].is_empty());
         let made_to_wear = super::equip::WORN.map(|s| stand::made_for(p.inv.at(s)).is_some());
         let armor = super::equip::WORN.map(|s| p.inv.at(s).id);
+        let replaced = std::mem::take(&mut p.inv.replaced);
+        if replaced != 0 {
+            for slot in super::equip::WORN.into_iter().filter(|s| *s < 64 && replaced >> s & 1 != 0) {
+                p.forget_worn(slot);
+            }
+        }
         let before = p.emit.armor.replace(armor);
         let glide = p.fall_flying && p.fall_fly_ticks > 0 && p.fall_fly_ticks % 10 == 0;
         if p.laid_to_rest() || !p.stirs_blocks() {
