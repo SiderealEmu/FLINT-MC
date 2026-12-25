@@ -620,6 +620,9 @@ pub enum Event {
     /// tags as network NBT, without the root's type and name). Sculk shrieks, charges and
     /// vibration signals; Java clients get those as level events and particles.
     BedrockLevelEventNbt { pos: [f64; 3], id: i32, body: Arc<[u8]> },
+    /// How many sleep and how many have to for the night to pass, or that it never does (`able`):
+    /// what the screen of a Bedrock player in bed counts by. Java players read it.
+    BedrockSleepers { able: bool, needed: u32, sleeping: u32 },
     /// A level event that carries far (vanilla `globalLevelEvent`: the dragon's death roar),
     /// its position already worked out for this player, or (`global` false) an ordinary one
     /// sent to players nearby. Bedrock clients play the named sound instead.

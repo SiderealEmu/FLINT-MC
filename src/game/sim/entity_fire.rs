@@ -118,8 +118,20 @@ impl Sim {
         if out && e.extinguish_cooldown <= 0 {
             e.extinguish_cooldown = 20;
             let pitch = 1.6 + (fastrand::f32() - fastrand::f32()) * 0.4;
-            self.entity_sound("entity.generic.extinguish_fire", "extinguish.fire", pos, 0.7, pitch);
+            self.entity_sound("entity.generic.extinguish_fire", "", pos, 0.7, pitch);
+            self.goes_out(pos, size, size);
         }
+    }
+
+    /// Something of this size that burned goes out in water or rain, as Mojang's Bedrock server
+    /// tells it: a hiss, and smoke from the corner of its box.
+    pub(super) fn goes_out(&self, pos: [f64; 3], width: f64, height: f64) {
+        /// Bedrock's level event for something that fizzles out, and the smoke it makes.
+        const FIZZ: (i32, i32) = (2029, 513);
+        let corner = [pos[0] - width / 2.0, pos[1], pos[2] - width / 2.0];
+        self.broadcast_near(pos, 64.0, Event::BedrockLevelEvent { pos: corner.map(|v| v as f32), id: FIZZ.0, data: FIZZ.1 });
+        let middle = [pos[0], pos[1] + height / 2.0, pos[2]];
+        self.broadcast_near(middle, 16.0, Event::LevelSound { pos: middle, name: "fizz", extra: -1, state: 0, entity: "" });
     }
 
     /// `Entity.igniteForTicks`.

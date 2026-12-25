@@ -1666,6 +1666,7 @@ impl Sim {
                 Action::TeleportTrail { from, to } => self.teleport_trail(from, to),
                 Action::ActorEvent { id, event, data } => updates.push(MobUpdate::BedrockEvent { id, event, data }),
                 Action::Hearts { id } => updates.push(MobUpdate::Hearts { id }),
+                Action::GoesOut { pos, width, height } => self.goes_out(pos, width, height),
                 Action::BedrockEvent { pos, id, data } => self.broadcast_near(pos, 64.0, Event::BedrockLevelEvent { pos: pos.map(|c| c as f32), id, data }),
                 Action::Shrugged { id, kind } => updates.push(MobUpdate::Shrugged { id, kind }),
                 Action::ActorSound { id, name } => {

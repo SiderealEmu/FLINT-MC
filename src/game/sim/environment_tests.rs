@@ -83,11 +83,23 @@ fn lava_burns_and_sets_players_alight() {
 fn water_puts_burning_players_out() {
     let mut t = sim("env-water");
     floor(&mut t, 0);
-    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    let (id, mut rx) = join(&mut t, [0.5, 1.0, 0.5]);
     t.players.get_mut(&id).unwrap().env.fire = 100;
     t.set_block_flags([0, 1, 0], st("water", &[("level", "0")]), 2);
     tick(&mut t, id, 1);
     assert_eq!(t.players[&id].env.fire, -20, "water puts the fire out");
+    // Bedrock has a hiss at mid-height and smoke at the corner of the box (tools/bedrock_diff, `harm`).
+    let (mut hiss, mut smoke) = (Vec::new(), Vec::new());
+    while let Ok(e) = rx.try_recv() {
+        match &*e {
+            Event::LevelSound { name: "fizz", pos, entity: "", .. } => hiss.push(*pos),
+            Event::BedrockLevelEvent { id: 2029, data: 513, pos } => smoke.push(*pos),
+            Event::Sound { bedrock, .. } => assert_eq!(*bedrock, ""),
+            _ => {}
+        }
+    }
+    assert_eq!((hiss.len(), smoke), (1, vec![[0.5 - 0.6 / 2.0, 1.0, 0.5 - 0.6 / 2.0].map(|v: f64| v as f32)]));
+    assert!((hiss[0][1] - 1.9).abs() < 1e-6);
 }
 
 #[test]

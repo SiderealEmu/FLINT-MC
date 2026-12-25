@@ -296,7 +296,8 @@ pub fn hurt_cause(kind: DamageKind) -> i32 {
         Arrow | Fireball | MobProjectile | Spit | Thrown | Trident | UnattributedFireball | WindCharge | WitherSkull => 3,
         InWall | Cramming => 4,
         Fall | EnderPearl => HURT_BY_FALL,
-        InFire => 6,
+        // (Mojang's server has a number 32 for campfires too, but only for `/damage`.)
+        InFire | Campfire => 6,
         OnFire => 7,
         Lava => 8,
         Drown => 9,
@@ -320,7 +321,6 @@ pub fn hurt_cause(kind: DamageKind) -> i32 {
         Stalagmite => 29,
         MobAttackNoAggro => 30,
         SonicBoom => 31,
-        Campfire => 32,
         MaceSmash => 34,
         // A data pack's own: whichever of the client's comes nearest.
         k if k.is_drowning() => 9,

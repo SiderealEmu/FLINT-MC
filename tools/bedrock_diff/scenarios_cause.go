@@ -9,7 +9,8 @@ import (
 
 // hurtCauses names each cause as Bedrock's /damage does, with Java's nearest damage type.
 // Left out: override, self_destruct, piston, charging and soul_campfire (0, 13, 20, 25 and
-// 33), which Java does not have, and suffocation, for which Mojang's server sent nothing.
+// 33), which Java does not have, suffocation, for which Mojang's server sent nothing, and
+// campfire (32): the block itself hurts with the number of fire (script `harm`).
 var hurtCauses = []struct{ bds, java string }{
 	{"none", "generic"},
 	{"contact", "cactus"},
@@ -39,7 +40,6 @@ var hurtCauses = []struct{ bds, java string }{
 	{"stalagmite", "stalagmite"},
 	{"ram_attack", "mob_attack_no_aggro"},
 	{"sonic_boom", "sonic_boom"},
-	{"campfire", "campfire"},
 	{"mace_smash", "mace_smash"},
 }
 

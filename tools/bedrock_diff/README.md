@@ -176,6 +176,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `deeds` | a measurement: 80 scenes of mobs that do something (shoot, warn, pounce, roll, dig): what is seen and heard of it; `DEED=ghast` picks one, `PART=0/4` does a quarter |
 | `boosts` | a measurement (half a minute for each server): a player over a geyser and one who swims beside dolphins: what the client is told that moves it |
 | `trials` | a measurement (a minute and a half for each server, or `ONLY=vault` / `ONLY=spawner`): a vault that is refused the wrong thing and opened, a trial spawner woken, beaten and woken again by an omen: every effect, sound and block its client is told of |
+| `harm` | a measurement (4 minutes for each server): a player burns, freezes, drowns, falls, is poisoned, starves and dies, 23 ways: what it and a bystander are told; `EVENT='fall|lava'` picks some |
 | `spins` | a measurement (a minute for each server, or `ONLY=riptide`, `ONLY=totem`, `ONLY=parrot`): a player spins with a Riptide trident, is saved by a totem, carries a parrot on its shoulder: what it, a bystander and a newcomer are told |
 | `learn` | a measurement (15 seconds for each server): a newcomer is given one thing after another: which recipes come into the recipe book |
 | `bosses` | a measurement (2 minutes for each server): a wither comes, fights and is killed, a dragon comes and is killed, a crystal: bars, sounds, events, flags and data. `DEED=wither` picks some |
@@ -186,6 +187,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `postures` | a measurement: a player sneaks, sprints, crawls, swims and glides: the flags and the size a bystander is told, on the way and at the end, and how high above the feet the place is |
 | `shatter` | a measurement: beds, doors, tall plants, pots and turtle eggs broken in survival and creative mode, whichever half is hit: what the one who breaks them and a bystander see and hear |
 | `siesta` | a measurement: a player lies down, somebody comes meanwhile, and the player gets up: what the sleeper, a bystander and the newcomer are told of it |
+| `sleepers` | a measurement (half a minute): three players go to bed, get up, die, travel and leave: what each is told of how many sleep (level event 9801) |
 | `arrive` | a measurement: somebody comes to 60 kinds of blocks with data of their own that stood there before: the block actor the chunk brings along for each; `ARRIVE="bell\|chest"` picks some |
 | `itemuse` | axes, honeycomb, shears, hoes, bottles and buckets used on blocks and cauldrons, and a sponge: the block, the item left in hand, sounds and level events |
 | `equip` | armour, an elytra and a turtle helmet put on by using them from the hand: what is worn, what comes back, what both players hear |

@@ -100,7 +100,10 @@ impl Sim {
             // (`Fireball` is quiet about it.)
             if !m.silent && !pj::is_fireball(m.ty) {
                 let pitch = 1.6 + (m.rng.float() - m.rng.float()) * 0.4;
-                self.shot_sound(m, "entity.generic.extinguish_fire", "extinguish.fire", 0.7, pitch);
+                self.shot_sound(m, "entity.generic.extinguish_fire", "", 0.7, pitch);
+                if was_on_fire && !m.on_fire() {
+                    self.goes_out(m.pos, m.width(), m.height());
+                }
             }
         }
         if !m.on_fire() && m.fire_ticks <= fire_before {

@@ -412,6 +412,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   on Bedrock (scripts `spins` and `events`)
 - [x] Drops from dripstones, what they do to a cauldron, and eyeblossoms that open and close show on
   Bedrock (script `events`, `EVENT=grow`: 26 blocks that change with time)
+- [x] What burned hisses and smokes on Bedrock when it goes out in water or rain (scripts `harm`: 23 ways
+  in which a player comes to harm, and `events` with `EVENT=burn`)
+- [x] Bedrock's bed screen counts who sleeps and how many have to (script `sleepers`)
 
 ## Players
 

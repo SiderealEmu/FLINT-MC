@@ -300,7 +300,8 @@ impl Sim {
         if in_rain {
             p.env.fire = p.env.fire.min(0);
         }
-        let extinguished = (was_on_fire && p.env.fire <= 0) || (was_freezing && p.env.frozen <= 0);
+        let burned = was_on_fire && p.env.fire <= 0;
+        let extinguished = burned || (was_freezing && p.env.frozen <= 0);
         let ignited = p.env.fire > fire_before;
         if p.env.fire <= 0 && !ignited {
             set_fire(p, -FIRE_IMMUNE_TICKS);
@@ -315,7 +316,10 @@ impl Sim {
             // `playEntityOnFireExtinguishedSound`.
             p.env.extinguish_cooldown = 20;
             let pitch = 1.6 + (fastrand::f32() - fastrand::f32()) * 0.4;
-            self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.generic.extinguish_fire", bedrock: "extinguish.fire", pos, volume: 0.7, pitch });
+            self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.generic.extinguish_fire", bedrock: "", pos, volume: 0.7, pitch });
+            if burned {
+                self.goes_out(pos, size[0], size[1]);
+            }
         }
     }
 

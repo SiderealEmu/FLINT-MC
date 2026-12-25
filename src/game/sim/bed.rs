@@ -785,6 +785,13 @@ impl Sim {
         }
         let d = self.dim().index();
         let old = std::mem::replace(&mut self.players.sleep[d], now);
+        if old != now {
+            // (As Mojang's Bedrock server: also when somebody comes, goes, or sleeps in vain.)
+            let pct = self.rules.int("players_sleeping_percentage");
+            for p in self.players.values().filter(|p| p.snap.edition == Edition::Bedrock) {
+                p.send(Event::BedrockSleepers { able: pct <= 100, needed: now.needed(pct), sleeping: now.sleeping });
+            }
+        }
         if (old.sleeping > 0 || now.sleeping > 0) && old != now {
             self.announce_sleep_status();
         }
