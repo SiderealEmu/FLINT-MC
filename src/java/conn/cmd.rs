@@ -788,7 +788,12 @@ impl Play {
                     });
                 }
             }
-            CmdEvent::Pictures(_) | CmdEvent::Fade(_) => {} // Bedrock's
+            CmdEvent::Pictures(list) => {
+                if let Some(op) = pictures::change(list, self.bossbars.has(&pictures::BAR)) {
+                    self.change_bar(&pictures::BAR, &op);
+                }
+            }
+            CmdEvent::Fade(_) => {} // Bedrock's
             CmdEvent::FullPicture(p) => self.full_picture(p.as_ref()),
             CmdEvent::Scene(told) => self.scene(told),
             CmdEvent::BossBar { uuid, op } => self.change_bar(uuid, op),
