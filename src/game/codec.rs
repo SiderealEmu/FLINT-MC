@@ -62,29 +62,54 @@ const RELOADED: [&str; 8] = ["advancement", "context_float_provider", "context_i
 pub type Named = std::collections::BTreeSet<(&'static str, bool, String)>;
 
 thread_local! {
-    static NAMED: std::cell::RefCell<Option<Named>> = const { std::cell::RefCell::new(None) };
+    static NAMED: std::cell::RefCell<Option<(&'static [&'static str], Named)>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Read files that are loaded together: one can name another that is not there yet, so those
 /// names are no mistakes of the file. They are added to `names`, for `unbound` afterwards.
 pub fn loading<R>(names: &mut Named, f: impl FnOnce() -> R) -> R {
-    let before = NAMED.replace(Some(std::mem::take(names)));
+    loading_of(&RELOADED, names, f)
+}
+
+/// The same for the files of these registries.
+pub fn loading_of<R>(regs: &'static [&'static str], names: &mut Named, f: impl FnOnce() -> R) -> R {
+    let before = NAMED.replace(Some((regs, std::mem::take(names))));
     let out = f();
-    *names = NAMED.replace(before).unwrap_or_default();
+    *names = NAMED.replace(before).map(|n| n.1).unwrap_or_default();
     out
 }
 
 /// Whether what a file names is looked for later (`loading`).
 fn later(reg: &str, tag: bool, id: &str) -> bool {
-    let Some(reg) = RELOADED.iter().find(|r| **r == reg) else { return false };
-    NAMED.with_borrow_mut(|n| n.as_mut().map(|n| n.insert((reg, tag, id.to_string()))).is_some())
+    NAMED.with_borrow_mut(|n| {
+        let Some((regs, names)) = n else { return false };
+        let Some(reg) = regs.iter().find(|r| **r == reg) else { return false };
+        names.insert((reg, tag, id.to_string()));
+        true
+    })
+}
+
+/// `promotePartial`: what is wrong with some parts of a value is told (once, when the files are
+/// loaded), and the rest is taken.
+pub fn partly(what: &str, r: Read) -> Read {
+    match r {
+        Read { val: Some(v), err: Some(e) } => {
+            if NAMED.with_borrow(|n| n.is_some()) {
+                log::error!("{what}{e}");
+            }
+            Read::ok(v)
+        }
+        r => r,
+    }
 }
 
 /// What is missing of the names in files loaded together, per registry (`MappedRegistry.freeze`);
 /// `broken` says which files could not be read.
 pub fn unbound(names: &Named, broken: impl Fn(&str, &str) -> bool) -> Vec<(&'static str, String)> {
+    let regs: std::collections::BTreeSet<&'static str> = names.iter().map(|n| n.0).collect();
     let mut out = Vec::new();
-    for reg in RELOADED {
+    for reg in regs {
+        // (Vanilla looks at the tags of a registry only if the rest is there.)
         for tags in [false, true] {
             let there = |id: &str| if tags { tag_members(reg, id).is_some() } else { known(reg, id) && !broken(reg, id) };
             let mut gone: Vec<&str> = names.iter().filter(|(r, t, id)| *r == reg && *t == tags && !there(id)).map(|(_, _, id)| id.as_str()).collect();
@@ -363,6 +388,11 @@ pub fn id(t: &Tag) -> Read<String> {
     string(t).then(|s| identifier(&s).map_or_else(Read::fail, Read::ok))
 }
 
+/// Whether a file may name something so (`Identifier.read`).
+pub fn is_id(s: &str) -> bool {
+    identifier(s).is_ok()
+}
+
 const DIALOG_ACTIONS: [&str; 9] = [
     "change_page",
     "copy_to_clipboard",
@@ -498,10 +528,16 @@ pub fn known(reg: &str, id: &str) -> bool {
         ("particle_type", _) => super::particle::by_name(id).is_some(),
         ("position_source_type", s) => matches!(s, Some("block" | "entity")),
         ("worldgen/feature_type", _) => crate::world::worldgen::feature::has_type(id),
+        ("enchantment_provider_type", s) => matches!(s, Some("by_cost" | "by_cost_with_difficulty" | "single")),
+        ("spawn_condition_type", s) => matches!(s, Some("biome" | "moon_brightness" | "structure")),
+        ("test_instance_type", s) => matches!(s, Some("block_based" | "function")),
+        ("test_environment_definition_type", s) => {
+            s.is_some_and(|s| ["all_of", "clock_time", "difficulty", "function", "game_rules", "timeline_attributes", "weather"].contains(&s))
+        }
         ("int_provider_type", s) => {
             s.is_some_and(|s| ["constant", "uniform", "biased_to_bottom", "very_biased_to_bottom", "clamped", "weighted_list", "clamped_normal", "trapezoid"].contains(&s))
         }
-        _ => super::wire::has_entry(reg, id) || element_exists(reg, id),
+        _ => short.is_some_and(|s| super::land_format::kinds(reg).contains(&s)) || super::wire::has_entry(reg, id) || element_exists(reg, id),
     }
 }
 

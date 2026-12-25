@@ -484,3 +484,62 @@ fn blue_ice_inside_freezes_the_water_around() {
     run(&mut t, 1);
     assert!(frozen(&t, 6, 1));
 }
+
+/// Archetypes of a data pack: two for one block, effects on the ground the cube comes to, an
+/// attribute as long as it stands on something, sounds spelled out, harm of a random size.
+#[test]
+fn a_packs_archetypes() {
+    use super::commands::start_packs::{check, own_process, read};
+    use serde_json::json;
+    let Some(dir) = own_process(module_path!(), "a_packs_archetypes") else { return };
+    let kind = |more: serde_json::Value| {
+        let mut v = json!({
+            "attribute_modifiers": [], "knockback_modifiers": {"horizontal_power": 1, "vertical_power": 1},
+            "sound_settings": {"push_sound_impulse_threshold": 0.5, "push_sound_cooldown": 1}
+        });
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        v
+    };
+    let modifier = |id: &str| json!([{"attribute": "scale", "id": id, "amount": 0.25, "operation": "add_value"}]);
+    let on = |block: &str| json!({"type": "entity_properties", "entity": "this", "predicate": {"stepping_on": {"block": {"blocks": block}}}});
+    let one = kind(json!({
+        "items": "sponge", "attribute_modifiers": modifier("t:one"), "explosion": {"power": 2, "causes_fire": false, "fuse": 50},
+        "location_based_effects": [
+            {"effect": {"type": "replace_block", "offset": [0, -1, 0], "block_state": {"type": "simple", "state": "gold_block"}}, "requirements": on("grass_block")},
+            {"effect": {"type": "attribute", "id": "t:gold", "attribute": "armor", "amount": 7, "operation": "add_value"}, "requirements": on("gold_block")}
+        ]
+    }));
+    let two = kind(json!({
+        "items": ["sponge", "wet_sponge"], "attribute_modifiers": modifier("t:two"), "buoyant": true,
+        "contact_damage": {"damage_type": "cactus", "amount": {"type": "uniform", "min_inclusive": 2, "max_exclusive": 3}, "attribute_to_source": false},
+        "sound_settings": {"hit_sound": {"sound_id": "t:hit"}, "push_sound_impulse_threshold": 0.5, "push_sound_cooldown": 1}
+    }));
+    let root = dir.join("datapacks/p");
+    for (name, v) in [("one", one), ("two", two)] {
+        let p = root.join(format!("data/t/sulfur_cube_archetype/{name}.json"));
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, v.to_string()).unwrap();
+    }
+    std::fs::write(root.join("pack.mcmeta"), r#"{"pack": {"min_format": 129, "max_format": 129, "description": "test"}}"#).unwrap();
+    read(&dir, None).unwrap();
+    check().unwrap();
+    let mut t = sim("packs_archetypes");
+    night(&mut t);
+    let c = full(&mut t, [0.5, -60.0, 0.5], "sponge");
+    let scale = |t: &Sim, c: i32| at(t, c).attrs.get(attr::SCALE);
+    let below = |t: &Sim, x: i32| crate::data::blocks::registry().block_of(t.world.get_block(x, -61, 0)).name;
+    assert_eq!((scale(&t, c), below(&t, 0)), (1.5, "gold_block"), "both kinds' modifiers, and gold where it stands");
+    let a = sulfur::archetype(at(&t, c).equipment[slot::BODY].id).unwrap();
+    assert!(a.buoyant && sulfur::can_explode(at(&t, c)));
+    // Another block of ground: gold there too. Nothing on gold yet, that is for the next.
+    assert_eq!(at(&t, c).attrs.get(attr::ARMOR), 0.0);
+    for x in [1.5, 0.5] {
+        t.mobs.list.get_mut(&c).unwrap().pos = [x, -60.0, 0.5];
+        run(&mut t, 1);
+    }
+    assert_eq!((below(&t, 1), at(&t, c).attrs.get(attr::ARMOR)), ("gold_block", 7.0));
+    // The other block is of the second kind alone, and what the first did ends.
+    t.mobs.list.get_mut(&c).unwrap().equipment[slot::BODY] = item("wet_sponge", 1);
+    run(&mut t, 3);
+    assert_eq!((scale(&t, c), at(&t, c).attrs.get(attr::ARMOR), sulfur::can_explode(at(&t, c))), (1.25, 0.0, false));
+}

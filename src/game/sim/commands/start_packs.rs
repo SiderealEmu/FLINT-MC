@@ -213,7 +213,8 @@ pub fn check() -> Result<(), String> {
         return Err(report(&errors));
     }
     let records = crate::data::entry_check::check_packs();
-    let mut world = crate::world::worldgen::check_packs();
+    // (The generator only reads files that are in order.)
+    let mut world = if records.is_empty() { crate::world::worldgen::check_packs() } else { Vec::new() };
     world.extend(crate::game::enchant_fx::check_packs().into_iter().map(|(id, e)| ("enchantment", id, e)));
     // What is wrong with an entry is said once.
     world.retain(|(reg, id, _)| !records.iter().any(|(r, i, _)| r == reg && i == id));

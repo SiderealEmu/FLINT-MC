@@ -758,11 +758,20 @@ impl Default for Worn {
     }
 }
 
+/// In place of an enchantment: what a data pack makes of the block in a sulfur cube.
+pub const OF_A_CUBE: u16 = u16::MAX;
+
+/// A list of effects of a place, as archetypes of sulfur cubes have it.
+pub fn of_places(v: &Value) -> R<Vec<When<Act>>> {
+    let l = v.as_array().ok_or_else(|| format!("Not a list: {v}"))?;
+    l.iter().map(|e| When::parse(e, |f| Act::parse(f, true))).collect()
+}
+
 /// An effect of the place that is at work.
 #[derive(Clone, Copy, Debug)]
 pub struct Active {
     pub slot: u8,
-    /// The enchantment, and the effect's place in its list.
+    /// The enchantment (or `OF_A_CUBE`), and the effect's place in its list.
     pub id: u16,
     pub index: u16,
     pub level: i32,
@@ -777,7 +786,11 @@ impl Worn {
     pub fn modifiers(&self, out: &mut impl FnMut(u8, String, f64, u8)) {
         let t = table();
         for a in &self.active {
-            if let Some(w) = t.all.get(a.id as usize).and_then(|f| f.location.get(a.index as usize)) {
+            let w = match a.id {
+                OF_A_CUBE => super::mob::kinds::sulfur_cube::effect(a.index as usize),
+                id => t.all.get(id as usize).and_then(|f| f.location.get(a.index as usize)),
+            };
+            if let Some(w) = w {
                 w.fx.attributes(&mut |x| out(x.attribute, x.id_in(a.slot as usize), x.amount.at(a.level) as f64, x.op));
             }
         }
@@ -867,12 +880,12 @@ fn vec3i(v: Option<&Value>) -> R<[i32; 3]> {
 }
 
 /// Names in a holder set (`#tag`, one id, a list), without `minecraft:`.
-fn set(v: &Value, registry: &'static str) -> R<Vec<String>> {
+pub fn set(v: &Value, registry: &'static str) -> R<Vec<String>> {
     let strip = |s: String| s.strip_prefix("minecraft:").map(str::to_string).unwrap_or(s);
     Ok(predicate::holder_set(&predicate::json_tag(v), registry)?.0.into_iter().map(strip).collect())
 }
 
-fn sound(v: &Value) -> R<Heard> {
+pub fn sound(v: &Value) -> R<Heard> {
     let id = match v {
         Value::Object(o) => o.get("sound_id").ok_or_else(|| format!("No key sound_id in {v}")).and_then(id_of)?,
         _ => id_of(v)?,
