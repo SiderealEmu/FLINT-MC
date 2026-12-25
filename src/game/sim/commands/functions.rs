@@ -279,8 +279,10 @@ impl Functions {
         } else {
             let mut told = Vec::new();
             let read = load_data(data, selected, vanilla_at, &gone, &mut told, self.data.is_none());
-            // The tags its conditions name may be others now.
-            crate::game::enchant_fx::reload();
+            // The tags its conditions name may be others now. (What it held before is never freed.)
+            if self.data.is_none_or(|(_, before)| before != overlay()) {
+                crate::game::enchant_fx::reload();
+            }
             self.adv_files = read?;
             // (They may name advancements of the packs, which come to life in the next tick.)
             advcmd::expect(&self.adv_files);

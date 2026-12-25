@@ -16,7 +16,7 @@ const WAY: &str = "/flint_way_";
 fn name(all: &Recipes, display: u32) -> Option<String> {
     let recipe = all.displays.get(display as usize)?.recipe;
     let key = &all.get(recipe).key;
-    match all.displays_of.get(&recipe)?.iter().position(|&d| d == display)? {
+    match all.displays_of(recipe).iter().position(|&d| d == display)? {
         0 => Some(key.clone()),
         way => Some(format!("{key}{WAY}{way}")),
     }
@@ -24,7 +24,7 @@ fn name(all: &Recipes, display: u32) -> Option<String> {
 
 fn display(all: &Recipes, name: &str) -> Option<u32> {
     let (key, way) = name.split_once(WAY).map_or((name, 0), |(k, n)| (k, n.parse().unwrap_or(usize::MAX)));
-    all.displays_of.get(&all.by_name(key)?)?.get(way).copied()
+    all.displays_of(all.by_name(key)?).get(way).copied()
 }
 
 /// What of a slot's items may lie in it.
@@ -283,7 +283,7 @@ impl Older {
             let there = there.strip_prefix("minecraft:").unwrap_or(&there);
             let block = crate::data::items::item_id(there).is_some_and(|n| crate::data::items::ITEMS[n as usize].block != crate::data::items::NONE);
             // Those with the same name stay as they came; before 1.20.5 as they lay in a map.
-            let place = if self.v < V1_20_5 { java_place(&all.get(recipe).key, all.stonecutter.len()) } else { all.displays_of.get(&recipe)?.first().copied()? as u64 };
+            let place = if self.v < V1_20_5 { java_place(&all.get(recipe).key, all.stonecutter.len()) } else { all.displays_of(recipe).first().copied()? as u64 };
             l.push((format!("{}.minecraft.{there}", if block { "block" } else { "item" }), place, i as i32));
         }
         l.sort();
