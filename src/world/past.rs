@@ -32,7 +32,7 @@ pub(super) struct Known {
 
 /// The mark in level.dat of a world that began with this version's land: none of it is old.
 /// (Mojang's server drops it, and may have been given chunks of any age.)
-pub(super) const ALL_NEW: &str = "flint:new_land";
+pub(crate) const ALL_NEW: &str = "flint:new_land";
 
 impl Known {
     pub(super) fn new(all_new: bool) -> Known {

@@ -6,6 +6,7 @@
 
 mod blocks;
 mod early;
+mod elsewhere;
 pub(crate) mod entities;
 pub mod folder;
 pub(crate) mod items;

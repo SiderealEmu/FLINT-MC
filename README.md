@@ -53,7 +53,8 @@ to install.
   three dimensions and parts of one world that are far apart, with exactly the same results as on one
   core ([how](docs/multicore-ticking.md)).
 - **Your worlds just work.** Bring a vanilla world (1.18 or later) and take it back to vanilla
-  26.4.1 any time. Older worlds are upgraded the way vanilla does it.
+  26.4.1 any time. Older worlds are upgraded the way vanilla does it. In the folder of a vanilla, Paper or
+  Spigot server, Flint also [takes over its settings](docs/getting-started.md#move-here-from-another-server).
 - **Careful with your world.** Saving is built so that a crash, a power cut or a full disk doesn't
   leave you with a broken one. We test that by killing the server at random moments.
 - **Update without kicking anyone.** Put the new Flint in place and type `upgrade`. Players stay
