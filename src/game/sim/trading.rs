@@ -286,7 +286,7 @@ impl Sim {
                 {
                     let at = [m.pos[0], m.pos[1] + 0.5, m.pos[2]];
                     let vel = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
-                    self.spawn_entity(at, vel, Body::Xp { value: value as u16, count: 1 });
+                    self.spawn_entity(at, vel, Body::Xp { value: value as i16, count: 1 });
                 }
                 // The screen's copy keeps the villager's experience for the bar.
                 if let Some(m) = self.mobs.list.get(&villager) {

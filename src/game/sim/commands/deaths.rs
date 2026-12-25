@@ -273,13 +273,13 @@ impl Sim {
         if m.custom_name.is_some() {
             let level = self.world.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             log::info!(
-                "Named entity {}['{}'/{}, l='ServerLevel[{level}]', x={:.2}, y={:.2}, z={:.2}] died: {}",
+                "Named entity {}['{}'/{}, l='ServerLevel[{level}]', x={}, y={}, z={}] died: {}",
                 m.t.class,
                 self.ent_plain_name(id),
                 id,
-                m.pos[0],
-                m.pos[1],
-                m.pos[2],
+                crate::command::snbt::java_fixed(m.pos[0], 2),
+                crate::command::snbt::java_fixed(m.pos[1], 2),
+                crate::command::snbt::java_fixed(m.pos[2], 2),
                 message.to_plain()
             );
         }

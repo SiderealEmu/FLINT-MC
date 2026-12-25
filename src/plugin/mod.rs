@@ -20,6 +20,7 @@
 pub mod arts;
 mod biome_looks;
 pub mod buildings;
+pub mod changes;
 mod compiled;
 pub mod fill;
 mod fit;
@@ -560,6 +561,21 @@ pub trait Host {
     fn did(&mut self, plugin: &str, what: deeds::Deed, done: bool) {}
     /// A plugin is about to ask something about a world, or to change something in it.
     fn about_to_look(&mut self) {}
+    /// About all players, or the server.
+    fn about_to_ask(&mut self) {}
+    /// About one player, or it has something for them.
+    fn about_to_meet(&mut self, _player: i32) {}
+    /// About one entity, or it does something with it that nothing else feels.
+    fn about_to_touch(&mut self, _entity: i32) {}
+    /// About nothing but the block at a place.
+    fn about_to_see(&mut self, _d: Dimension, _x: i32, _z: i32) {}
+    /// About what is between two places (x and z), or it does something that nobody farther away
+    /// feels.
+    fn about_to_look_around(&mut self, _d: Dimension, _from: [f64; 2], _to: [f64; 2]) {}
+    /// It has something for all who are between two places.
+    fn about_to_tell(&mut self, _d: Dimension, _from: [f64; 2], _to: [f64; 2]) {}
+    /// The plugin is done.
+    fn has_looked(&mut self) {}
     fn server_info(&self) -> ServerInfo;
     fn dimensions(&self) -> Vec<DimensionInfo> {
         Vec::new()
@@ -1907,6 +1923,8 @@ pub struct Plugins {
     busy: bool,
     /// Events some plugin wants (bits of `Ev`).
     wanted: u128,
+    /// Which changes of blocks they hear of.
+    pub heard: Arc<changes::Heard>,
     /// The items the server keeps for plugins.
     pub stashes: stash::Stashes,
     /// Until when carts with a hopper that were kept from it do not ask again, by entity id.
@@ -2105,10 +2123,28 @@ impl Plugins {
     #[cfg(test)]
     pub fn want(&mut self, ev: Ev) {
         self.wanted |= ev.bit();
+        self.heard = Arc::new(changes::Heard::of(&[None]));
     }
 
     pub fn busy(&self) -> bool {
         self.busy
+    }
+
+    /// Without plugins: take it that these changes are heard of.
+    pub fn listens(&mut self, to: Option<&Arc<changes::Heard>>) {
+        let bit = Ev::BlockChange.bit();
+        self.wanted = if to.is_some() { self.wanted | bit } else { self.wanted & !bit };
+        if let Some(h) = to && !Arc::ptr_eq(h, &self.heard) {
+            self.heard = h.clone();
+        }
+    }
+
+    /// Other blocks are in the tags now.
+    pub fn tags_changed(&mut self) {
+        if let Some(rt) = &mut self.rt {
+            rt.changes_anew();
+        }
+        self.refresh();
     }
 
     /// Events some plugin wants.
@@ -2270,6 +2306,15 @@ impl Plugins {
         match &mut self.rt {
             Some(rt) => {
                 self.wanted = rt.wanted();
+                if self.wanted & Ev::BlockChange.bit() != 0 {
+                    let now = rt.changes();
+                    if !self.heard.is_of(&now) {
+                        self.heard = Arc::new(changes::Heard::of(&now));
+                    }
+                    if self.heard.nothing() {
+                        self.wanted &= !Ev::BlockChange.bit();
+                    }
+                }
                 self.timers = rt.has_timers() || self.reloading.is_some() || self.fetching.is_some();
                 if let Some(list) = rt.take_commands() {
                     self.fallen.extend(rt.take_fallen());

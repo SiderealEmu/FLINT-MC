@@ -440,6 +440,10 @@ impl Sim {
                 None => Ok(Vec::new()),
             };
         }
+        if sel.include_entities && matches!(sel.target, Target::Selector(_)) && sel_aabb(sel, sel_pos(sel, src)).is_some_and(|a| runs_over(&a)) {
+            self.break_chain("a selector's box reaches further than vanilla can number the chunks (33554415 blocks)");
+            return Err(CmdError::key("command.failed"));
+        }
         let every_level = match &sel.target {
             Target::Name(_) => false,
             Target::Uuid(_) => sel.include_entities,
@@ -1258,6 +1262,15 @@ fn sel_pos(sel: &Selector, src: &Source) -> [f64; 3] {
         }
     }
     pos
+}
+
+/// Whether vanilla's search of a box ends in an error. It goes through the chunk sections of the box
+/// from west to east (`EntitySectionStorage.forEachAccessibleNonEmptySection`), each a number of
+/// 22 bits; at the last positive one the numbers it asks for run over, wherever in the box that is.
+fn runs_over(area: &Aabb) -> bool {
+    let section = |v: f64| (v.floor() as i32 >> 4) as i64;
+    let up_to = |s: i64| (s - ((1 << 21) - 1)).div_euclid(1 << 22);
+    up_to(section(area.max[0] + 2.0)) > up_to(section(area.min[0] - 2.0) - 1)
 }
 
 /// The box a search is limited to (`EntitySelectorParser.getSelector`): of dx, dy and dz, else

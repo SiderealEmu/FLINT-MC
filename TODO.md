@@ -880,6 +880,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins that follow blocks: a machine's plugin knows where all its machines are, whatever put them
   there or took them away, also after a restart; with the `sprinkler` example (API 0.104). Tested with
   scripted players of both editions.
+- [x] Plugins say which changes of blocks they want to be asked about, by kind, cause and place, and the
+  others neither wait for a plugin nor for the parts of the world on other cores (API 0.115); the `claims` example
+  does so. New mobs, dropped items and chunks are told together at the end of the tick. Tested with random worlds, on one core and on many.
 - [x] Furniture of plugins: blocks that take several places (tables, wardrobes, statues, large
   machines) and are placed, broken and clicked as one, and blocks that players and mobs sit on, with
   the `parlour` example (API 0.105). Tested with scripted players of both editions and seen in the real

@@ -1124,7 +1124,8 @@ impl Sim {
 /// Java `Math.floorDiv`.
 fn floor_div(a: i32, b: i32) -> i32 {
     let q = a.wrapping_div(b);
-    if (a % b != 0) && ((a < 0) != (b < 0)) { q - 1 } else { q }
+    // (`i32::MIN % -1` would end the server.)
+    if (a.wrapping_rem(b) != 0) && ((a < 0) != (b < 0)) { q - 1 } else { q }
 }
 
 /// Java `Math.floorMod`.
@@ -1143,6 +1144,9 @@ mod tests {
         assert_eq!(floor_div(7, 2), 3);
         assert_eq!(floor_mod(-7, 2), 1);
         assert_eq!(floor_mod(7, -2), -1);
+        // (The one quotient that does not fit: vanilla's wraps round.)
+        assert_eq!((floor_div(i32::MIN, -1), floor_mod(i32::MIN, -1)), (i32::MIN, 0));
+        assert_eq!((floor_div(i32::MIN, 1), floor_mod(i32::MIN, i32::MAX)), (i32::MIN, i32::MAX - 1));
     }
 
     #[test]

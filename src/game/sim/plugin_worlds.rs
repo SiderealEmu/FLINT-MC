@@ -361,7 +361,7 @@ impl Sim {
     /// Bring in the chunks plugins wait for, and tell them of those that are there with all who
     /// live in them.
     pub(super) fn plugin_chunks_tick(&mut self) {
-        let back = self.dim();
+        let back = self.place();
         let mut ready = Vec::new();
         for a in std::mem::take(&mut self.plugins.awaited) {
             let mut missing = 0;
@@ -371,12 +371,16 @@ impl Sim {
                     missing += 1;
                     continue;
                 }
-                self.enter(d);
+                // (To the area it is in, or to the whole level.)
+                let corner = [x as f64 * 16.0, z as f64 * 16.0];
+                if !self.goes_between(d, corner, corner.map(|v| v + 15.0)) || self.dim() != d {
+                    self.enter(d);
+                }
                 missing += !(self.world.load_if_ready(ChunkPos { x, z }) && self.entities_came((x, z))) as usize;
             }
             if missing == 0 { ready.push(a) } else { self.plugins.awaited.push(a) }
         }
-        self.enter(back);
+        self.go_back(back);
         for a in ready {
             let chunks: Vec<pl::ChunkPos> = a.chunks.iter().map(|&(d, x, z)| pl::ChunkPos { dimension: plugins::api_dim(d), x, z }).collect();
             self.with_plugins(|rt, h| rt.on_chunks_ready(h, &a.plugin, &chunks));

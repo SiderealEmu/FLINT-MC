@@ -112,6 +112,18 @@ impl Claims {
         }
     }
 
+    /// Which changes of blocks to be asked about (`on_block_change`): those on somebody's land, and none of
+    /// the many elsewhere, for which the game then does not have to wait.
+    fn listen(&self) -> Result<(), String> {
+        let on_land = |rule: ChangeRule, c: &Claim| {
+            let corner = |x, y, z| BlockPos::in_dimension(c.dimension, x, y, z);
+            rule.within(corner(c.west, i32::MIN, c.north), corner(c.east, i32::MAX, c.south))
+        };
+        let rule = self.all.iter().fold(ChangeRule::any().with_turns(), on_land);
+        // (A rule without a place would be about every place.)
+        server::hear_changes(if self.all.is_empty() { &[] } else { std::slice::from_ref(&rule) })
+    }
+
     fn save(&self) -> Result<(), String> {
         storage::set("claims", self.all.iter().map(Claim::line).collect::<Vec<_>>().join("\n"))
     }
@@ -131,6 +143,7 @@ impl Claims {
         }
         self.all.push(new);
         self.save()?;
+        self.listen()?;
         self.show(p)?;
         Ok(format!("This is your land now, {0} by {0} blocks", 2 * radius + 1))
     }
@@ -177,7 +190,9 @@ impl Plugin for Claims {
             .form([part::word("untrust"), part::text("player")])
             .register()?;
         let all = storage::get("claims").unwrap_or_default().lines().filter_map(Claim::read).collect();
-        Ok(Claims { all, ..Claims::default() })
+        let claims = Claims { all, ..Claims::default() };
+        claims.listen()?;
+        Ok(claims)
     }
 
     fn on_command(&mut self, sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
@@ -186,7 +201,7 @@ impl Plugin for Claims {
             if given.has("show") {
                 self.show(p)
             } else if given.has("remove") {
-                self.mine(p).map(|i| self.all.remove(i)).and_then(|_| self.save()).map(|()| "This is nobody's land again".into())
+                self.mine(p).map(|i| self.all.remove(i)).and_then(|_| self.save()).and_then(|()| self.listen()).map(|()| "This is nobody's land again".into())
             } else if let Some(name) = given.text("player") {
                 self.trust(p, name, given.has("trust"))
             } else {
