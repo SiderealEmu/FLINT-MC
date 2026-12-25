@@ -116,6 +116,8 @@ struct Global {
     stopping: watch::Sender<Option<&'static str>>,
     /// The older process passed on that the server is to stop.
     passed_on: AtomicBool,
+    /// What somebody had typed on the older process's console, which this one goes on with.
+    typed: Mutex<Option<String>>,
     child: Mutex<Option<std::process::Child>>,
     /// systemd knows the child as the main process: this one may exit once it relays nobody.
     may_leave: AtomicBool,
@@ -144,6 +146,7 @@ fn g() -> &'static Global {
         handed: watch::channel(false).0,
         stopping: watch::channel(None).0,
         passed_on: AtomicBool::new(false),
+        typed: Default::default(),
         child: Default::default(),
         may_leave: AtomicBool::new(false),
         settled: AtomicBool::new(false),
@@ -420,6 +423,9 @@ struct Env {
     /// in the way (`Told`). One from before that leaves it to the new process, which then
     /// takes no other pack files than the old one had.
     judges: bool,
+    /// Somebody can type at the bottom of the terminal, which the new process's lines have to
+    /// respect until it gets the terminal.
+    edits: bool,
 }
 
 /// What is said where one of the two does not know about `Told`: the players that stay
@@ -435,6 +441,8 @@ struct Handoff {
     busy_for: u64,
     /// UDP addresses of Bedrock sessions the old process (or one before it) holds.
     routes: Vec<String>,
+    /// The terminal is the new process's from now on: what was typed there so far.
+    typed: Option<String>,
     sessions: Vec<Session>,
 }
 
@@ -498,14 +506,26 @@ pub fn taking_over() -> bool {
     std::env::var_os(ENV).is_some()
 }
 
-/// If this process was started by a running server to replace it, connect to that server
-/// and learn what is being handed over. Listeners wait until `commit`.
-pub async fn takeover() -> Option<Result<Takeover, String>> {
-    let env = std::env::var(ENV).ok()?;
-    Some(takeover_from(&env).await)
+/// Whether the running server has a line to type in on the terminal (see `Env::edits`).
+pub fn shares_terminal() -> bool {
+    std::env::var(ENV).ok().and_then(|env| serde_json::from_str::<Env>(&env).ok()).is_some_and(|env| env.edits)
 }
 
-async fn takeover_from(env: &str) -> Result<Takeover, String> {
+/// The line somebody had begun on the console of the server this process took over from, if
+/// that server left the terminal to this one.
+pub fn typed() -> Option<String> {
+    g().typed.lock().take()
+}
+
+/// If this process was started by a running server to replace it, connect to that server
+/// and learn what is being handed over. Listeners wait until `commit`. `edits`: this process
+/// would take the console's line over.
+pub async fn takeover(edits: bool) -> Option<Result<Takeover, String>> {
+    let env = std::env::var(ENV).ok()?;
+    Some(takeover_from(&env, edits).await)
+}
+
+async fn takeover_from(env: &str, edits: bool) -> Result<Takeover, String> {
     let env: Env = serde_json::from_str(env).map_err(|e| format!("bad {ENV}: {e}"))?;
     if !(HANDOFF_MIN..=HANDOFF).contains(&env.handoff) {
         return Err(format!("the running server hands over in format {}, this binary understands {HANDOFF_MIN} to {HANDOFF}", env.handoff));
@@ -519,7 +539,7 @@ async fn takeover_from(env: &str) -> Result<Takeover, String> {
     *g().inherited.lock() = env.sockets;
     let mut stream = TcpStream::connect(&env.relay).await.map_err(|e| format!("cannot reach the running server at {}: {e}", env.relay))?;
     let _ = stream.set_nodelay(true);
-    let hello = serde_json::json!({ "token": env.token, "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id(), "packs": packs, "told": env.judges.then(Told::here) }).to_string();
+    let hello = serde_json::json!({ "token": env.token, "version": env!("CARGO_PKG_VERSION"), "pid": std::process::id(), "packs": packs, "told": env.judges.then(Told::here), "edits": edits && env.edits && crate::terminal::could_edit() }).to_string();
     relay::write_frame(&mut stream, relay::HELLO, 0, hello.as_bytes()).await.map_err(|e| e.to_string())?;
     // The running server now saves what changed, lets logins finish, stops its connections
     // and its game, and then says who is online.
@@ -574,6 +594,10 @@ impl Takeover {
         journal::taken_over();
         crate::logger::file_is_mine(true);
         let g = g();
+        if handoff.typed.is_none() {
+            crate::terminal::shared(false);
+        }
+        *g.typed.lock() = handoff.typed;
         *g.legacy.lock() = handoff.routes.iter().filter_map(|a| a.parse().ok()).collect();
         *g.upstream.lock() = Some(mux.clone());
         // What the old process still tells us: routes, console lines it read, a stop signal.
@@ -613,6 +637,7 @@ impl Takeover {
             let g = self::g();
             g.legacy.lock().clear();
             *g.upstream.lock() = None;
+            crate::terminal::shared(false);
             log::info!("The previous server process is gone");
         });
         set_gate(Gate::Open);
@@ -714,6 +739,10 @@ pub async fn run_with(exe: Option<PathBuf>, rewind: Option<Rewind>) -> Result<St
     // (A backup that is being made is given up, and there is no other until this is over.)
     let none = if rewind.is_none() { Some(crate::backup::hold_off().await) } else { None };
     let r = run_inner(&ctx, exe.unwrap_or_else(|| ctx.exe.clone()), rewind).await;
+    if r.is_err() {
+        crate::terminal::shared(false);
+        crate::terminal::take_back();
+    }
     // (Before `call_off` hears that it is over, and the process ends.)
     match &r {
         Ok(msg) => journal::note(msg),
@@ -825,8 +854,8 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
     let mut starting = start_child(ctx, &exe).map_err(|(e, _)| e)?;
     let ready = match starting.ready(mark).await {
         // (Asked now as well, so that a hopeless update stops nobody.)
-        Ok((s, told)) => match in_the_way(&check, told.as_ref()) {
-            None => Ok((s, told)),
+        Ok((s, told, edits)) => match in_the_way(&check, told.as_ref()) {
+            None => Ok((s, told, edits)),
             Some(why) => {
                 // (Ended before it hears that nobody talks to it any more, and complains.)
                 let _ = starting.child.kill();
@@ -835,7 +864,7 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
         },
         Err(e) => Err(e),
     };
-    let (mut stream, told) = match ready {
+    let (mut stream, told, edits) = match ready {
         Ok(r) => r,
         Err((e, child)) => {
             // Nothing was paused: the game never noticed.
@@ -955,7 +984,9 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
     routes.extend(g.legacy.lock().iter().map(|a| a.to_string()));
     routes.sort();
     let busy_for = frozen.players.values().map(|p| p.busy.ticks()).max().unwrap_or(0);
-    let handoff = Handoff { handoff: HANDOFF, next_entity_id: frozen.next_entity_id, busy_for, routes, sessions };
+    let typed = if edits { crate::terminal::lend() } else { None };
+    let reads = typed.is_some();
+    let handoff = Handoff { handoff: HANDOFF, next_entity_id: frozen.next_entity_id, busy_for, routes, sessions, typed };
 
     let handed = match rewound {
         Ok(()) => hand_over(&mut stream, child, &handoff, mark).await,
@@ -971,6 +1002,7 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
             }
             if rewind.is_some() {
                 if crate::backup::restore::begun(&world) {
+                    crate::terminal::close();
                     // The world is not the one this process knows any more.
                     log::error!("{e}. The world is (or, once the server starts again, will be) as it was in the backup: start the server again.");
                     std::process::exit(1);
@@ -999,6 +1031,7 @@ async fn run_inner(ctx: &Ctx, exe: PathBuf, rewind: Option<Rewind>) -> Result<St
     let mux = Mux::new();
     *g.downstream.lock() = Some(mux.clone());
     g.handed.send_replace(true);
+    crate::terminal::given(reads);
     crate::logger::file_is_mine(false);
     set_gate(Gate::Closed);
     let udp = udp_sender("bedrock").map(Arc::new);
@@ -1103,7 +1136,8 @@ fn start_child(ctx: &Ctx, exe: &std::path::Path) -> Result<Starting, Failed> {
 
     // The child inherits the listening sockets (only for the moment it is started).
     let adopts = sockets::adopts() || g.adopted.load(Ordering::Acquire);
-    let mut env = Env { handoff: HANDOFF, relay: addr.to_string(), token: token.clone(), sockets: HashMap::new(), adopts, packs: crate::data::start_files::fingerprint(), judges: true };
+    let mut env = Env { handoff: HANDOFF, relay: addr.to_string(), token: token.clone(), sockets: HashMap::new(), adopts, packs: crate::data::start_files::fingerprint(), judges: true, edits: crate::terminal::editing() };
+    crate::terminal::shared(env.edits);
     let child = {
         let kept = g.kept.lock();
         for (name, sock) in kept.iter() {
@@ -1126,11 +1160,12 @@ impl Starting {
     /// meanwhile, so a slow start costs the players nothing (a slow machine with many plugins makes
     /// their code ready for minutes); a quarter of an hour is the limit.
     /// On an error the child comes back to be stopped, unless it already ended. With the
-    /// connection comes what the new version tells players who join, if it says so.
-    async fn ready(&mut self, mark: u64) -> Result<(TcpStream, Option<Told>), (String, Option<&mut std::process::Child>)> {
+    /// connection comes what the new version tells players who join, if it says so, and whether
+    /// it would take over the line that is typed on the console.
+    async fn ready(&mut self, mark: u64) -> Result<(TcpStream, Option<Told>, bool), (String, Option<&mut std::process::Child>)> {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(900);
         let mut poll = tokio::time::interval(Duration::from_millis(25));
-        let (stream, told) = loop {
+        let (stream, told, edits) = loop {
             tokio::select! {
                 r = self.listener.accept() => {
                     let Ok((mut s, _)) = r else { continue };
@@ -1142,7 +1177,7 @@ impl Starting {
                             if told.is_none() && v["packs"].as_u64().unwrap_or(0) != crate::data::start_files::fingerprint() {
                                 return Err((PACKS_CHANGED.into(), Some(&mut self.child)));
                             }
-                            break (s, told);
+                            break (s, told, v["edits"] == true);
                         }
                     }
                 }
@@ -1156,7 +1191,7 @@ impl Starting {
             }
         };
         let _ = stream.set_nodelay(true);
-        Ok((stream, told))
+        Ok((stream, told, edits))
     }
 }
 

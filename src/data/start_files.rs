@@ -12,7 +12,7 @@
 use parking_lot::RwLock;
 use serde_json::Value;
 use std::cmp::Ordering;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 /// The registries, by their folder below `data/<namespace>/`.
@@ -84,6 +84,7 @@ struct Start {
     added: Vec<&'static str>,
     patches: BTreeMap<String, Vec<Value>>,
     in_tags: Vec<(&'static str, String)>,
+    by_plugins: BTreeSet<String>,
 }
 
 static START: OnceLock<Start> = OnceLock::new();
@@ -109,14 +110,15 @@ pub fn early_tags() -> Vec<String> {
 }
 
 /// Put the packs' files in place, once, before anything reads the game's data. `patches`:
-/// see `patches`; `in_tags`: see there.
-pub fn install(files: Files, patches: BTreeMap<String, Vec<Value>>, in_tags: Vec<(&'static str, String)>) {
+/// see `patches`; `in_tags`: see there; `by_plugins`: the paths of the files that are a plugin's, or
+/// that one has changed.
+pub fn install(files: Files, patches: BTreeMap<String, Vec<Value>>, in_tags: Vec<(&'static str, String)>, by_plugins: BTreeSet<String>) {
     if files.is_empty() && patches.is_empty() {
         return;
     }
     let vanilla = crate::vanilla::datapack();
     let added = files.keys().filter(|k| !vanilla.contains(k)).map(|k| &*Box::leak(k.clone().into_boxed_str())).collect();
-    if START.set(Start { files, added, patches, in_tags }).is_err() {
+    if START.set(Start { files, added, patches, in_tags, by_plugins }).is_err() {
         log::error!("the data packs' world files were already in place");
     }
 }
@@ -124,6 +126,11 @@ pub fn install(files: Files, patches: BTreeMap<String, Vec<Value>>, in_tags: Vec
 /// Entries (registry and id) that tags of the packs need and nobody has.
 pub fn in_tags() -> &'static [(&'static str, String)] {
     START.get().map_or(&[], |s| &s.in_tags)
+}
+
+/// Whether an entry is as a plugin wants it. Those may hold what vanilla refuses.
+pub fn by_plugin(registry: &str, id: &str) -> bool {
+    START.get().is_some_and(|s| !s.by_plugins.is_empty() && s.by_plugins.contains(&format!("{registry}/{id}")))
 }
 
 /// Whether a data pack changes anything that is only read at the start.

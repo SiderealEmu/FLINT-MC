@@ -17,6 +17,7 @@ pub mod packjson;
 pub mod pattern;
 pub mod reloaded;
 pub mod entry_check;
+mod plugin_entries;
 pub mod frozen;
 #[rustfmt::skip]
 mod items_gen;
