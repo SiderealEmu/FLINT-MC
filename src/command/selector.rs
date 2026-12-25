@@ -60,6 +60,17 @@ pub enum Target {
     Selector(char),
 }
 
+/// What a selector seldom asks for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Seldom {
+    pub pos: [Option<f64>; 3],
+    pub delta: [Option<f64>; 3],
+    pub level: Option<Range<i64>>,
+    pub rot_x: Option<Range<f32>>,
+    pub rot_y: Option<Range<f32>>,
+}
+
+/// (Animations of data packs hold tens of thousands of them, so it is kept small.)
 #[derive(Clone, Debug, PartialEq)]
 pub struct Selector {
     pub target: Target,
@@ -69,12 +80,9 @@ pub struct Selector {
     /// `@s`.
     pub current: bool,
     pub order: Order,
-    pub pos: [Option<f64>; 3],
-    pub delta: [Option<f64>; 3],
     pub distance: Option<Range<f64>>,
-    pub level: Option<Range<i64>>,
-    pub rot_x: Option<Range<f32>>,
-    pub rot_y: Option<Range<f32>>,
+    /// None: nothing of it.
+    pub seldom: Option<Box<Seldom>>,
     pub filters: Vec<Filter>,
     /// The entity type the selector can only match (`@a`, `type=pig`).
     pub only_type: Option<TypeName>,
@@ -93,13 +101,14 @@ impl Selector {
             && matches!(self.target, Target::Selector(_))
             && self.filters.is_empty()
             && self.only_type.is_none()
-            && self.pos == [None; 3]
-            && self.delta == [None; 3]
             && self.distance.is_none()
-            && self.level.is_none()
-            && self.rot_x.is_none()
-            && self.rot_y.is_none()
+            && self.seldom.is_none()
             && !self.alive_only
+    }
+    #[inline]
+    pub fn seldom(&self) -> &Seldom {
+        static NOTHING: Seldom = Seldom { pos: [None; 3], delta: [None; 3], level: None, rot_x: None, rot_y: None };
+        self.seldom.as_deref().unwrap_or(&NOTHING)
     }
     fn new(target: Target) -> Self {
         Selector {
@@ -109,12 +118,8 @@ impl Selector {
             world_limited: false,
             current: false,
             order: Order::Arbitrary,
-            pos: [None; 3],
-            delta: [None; 3],
             distance: None,
-            level: None,
-            rot_x: None,
-            rot_y: None,
+            seldom: None,
             filters: Vec::new(),
             only_type: None,
             uses_selectors: false,
@@ -335,15 +340,15 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                     "team" => team_st.any(),
                     "type" => type_st.any(),
                     "distance" => s.distance.is_none(),
-                    "level" => s.level.is_none(),
-                    "x" => s.pos[0].is_none(),
-                    "y" => s.pos[1].is_none(),
-                    "z" => s.pos[2].is_none(),
-                    "dx" => s.delta[0].is_none(),
-                    "dy" => s.delta[1].is_none(),
-                    "dz" => s.delta[2].is_none(),
-                    "x_rotation" => s.rot_x.is_none(),
-                    "y_rotation" => s.rot_y.is_none(),
+                    "level" => s.seldom().level.is_none(),
+                    "x" => s.seldom().pos[0].is_none(),
+                    "y" => s.seldom().pos[1].is_none(),
+                    "z" => s.seldom().pos[2].is_none(),
+                    "dx" => s.seldom().delta[0].is_none(),
+                    "dy" => s.seldom().delta[1].is_none(),
+                    "dz" => s.seldom().delta[2].is_none(),
+                    "x_rotation" => s.seldom().rot_x.is_none(),
+                    "y_rotation" => s.seldom().rot_y.is_none(),
                     "limit" => !s.current && !limited,
                     "sort" => !s.current && !sorted,
                     "scores" => !scores,
@@ -403,7 +408,7 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                     r.pos = vstart;
                     return Err(CmdError::key("argument.entity.options.level.negative").at(r));
                 }
-                s.level = Some(v);
+                s.seldom.get_or_insert_default().level = Some(v);
                 s.include_entities = false;
             }
             "x" | "y" | "z" | "dx" | "dy" | "dz" => {
@@ -412,17 +417,15 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
                     b'y' => 1,
                     _ => 2,
                 };
-                let slot = if key.starts_with('d') { &mut s.delta[i] } else { &mut s.pos[i] };
-                *slot = Some(r.read_double()?);
+                let v = Some(r.read_double()?);
+                let seldom = s.seldom.get_or_insert_default();
+                *if key.starts_with('d') { &mut seldom.delta[i] } else { &mut seldom.pos[i] } = v;
                 s.world_limited = true;
             }
             "x_rotation" | "y_rotation" => {
                 let v = read_range_degrees(r)?;
-                if key == "x_rotation" {
-                    s.rot_x = Some(v);
-                } else {
-                    s.rot_y = Some(v);
-                }
+                let seldom = s.seldom.get_or_insert_default();
+                *if key == "x_rotation" { &mut seldom.rot_x } else { &mut seldom.rot_y } = Some(v);
             }
             "limit" => {
                 let n = r.read_int()?;
@@ -605,6 +608,7 @@ fn options(r: &mut Reader, s: &mut Selector) -> CResult<()> {
     if r.can_read() {
         r.skip();
         r.hint(|| Hint::Nothing);
+        s.filters.shrink_to_fit();
         Ok(())
     } else {
         Err(CmdError::key("argument.entity.options.unterminated").at(r))
