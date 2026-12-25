@@ -57,7 +57,7 @@ const MOST_FOGS: usize = 16;
 /// The commands: their names, what they do, and how they are written. `<name:kind>` is an argument
 /// (`part`), `[name:kind]` one that may be left out with all that follow, `{ ... }` parts that may
 /// be left out by themselves.
-const COMMANDS: [(&str, &str, &[&str]); 22] = [
+const COMMANDS: [(&str, &str, &[&str]); 23] = [
     (
         "camera",
         "Moves a player's camera, fades the screen, changes the angle of view",
@@ -87,6 +87,7 @@ const COMMANDS: [(&str, &str, &[&str]); 22] = [
     ("controlscheme", "Says how the keys move a player whose camera stands elsewhere", &["<players:players> set <control_scheme:SCHEMES>", "<players:players> clear"]),
     ("daylock", "Has it stay day, or the days go on", &["[lock:bool]"]),
     ("alwaysday", "Has it stay day, or the days go on", &["[lock:bool]"]),
+    ("event", "Tells mobs of something, by the names Bedrock gives it", &["entity <target:entities> <eventName:json>"]),
     ("fog", "Lays fogs over a player's, or takes them off", &["<victim:players> push <fogId:id> <userProvidedId:text>", "<victim:players> pop <userProvidedId:text>", "<victim:players> remove <userProvidedId:text>"]),
     ("hud", "Hides parts of the screen, or shows them again", &["<target:players> <visible:hide|reset> [hud_element:all|HUD]"]),
     ("inputpermission", "Says what players may do with their keys", &["query <targets:players> <permission:INPUTS> [state:enabled|disabled]", "set <targets:players> <permission:INPUTS> <state:enabled|disabled>"]),
@@ -395,6 +396,7 @@ impl Sim {
             "structure" => self.cmd_structure(a, words, src),
             "tickingarea" => self.cmd_tickingarea(a, src),
             "daylock" | "alwaysday" => self.cmd_daylock(a, src),
+            "event" => self.cmd_event(a, src),
             "fog" => self.cmd_fog(a, words, src),
             "hud" => self.cmd_hud(a, src),
             "inputpermission" => self.cmd_inputpermission(a, src),
@@ -949,6 +951,8 @@ mod tests {
             "camera @s set minecraft:free default",
             "camera @s fade",
             "camera @s fade color 255 0 0",
+            "event entity @e[type=cow] minecraft:ageable_grow_up",
+            "event entity @s wololo",
             "camerashake add @a",
             "camerashake add @a 4 2.5 positional",
             "clearspawnpoint",

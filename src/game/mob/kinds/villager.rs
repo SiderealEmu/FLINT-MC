@@ -258,6 +258,13 @@ pub fn set_profession(m: &mut Mob, profession: i32) {
     set(m, Data { profession, ..d });
 }
 
+/// It is given a profession that it keeps without a workplace (one that has traded does).
+pub fn employ(m: &mut Mob, profession: i32) {
+    set_profession(m, profession);
+    let xp = &mut st(m).xp;
+    *xp = (*xp).max(1);
+}
+
 // ----- state -----
 
 /// The brain work left for the villager's next AI step.

@@ -39,11 +39,13 @@ pub struct Affliction {
     pub time: i32,
     /// Ticks left of the conversion once it started.
     pub conversion: i32,
+    /// Told to turn by Bedrock's `/event`: it goes on where nothing afflicts it, too.
+    pub told: bool,
 }
 
 impl Default for Affliction {
     fn default() -> Affliction {
-        Affliction { time: 0, conversion: 0 }
+        Affliction { time: 0, conversion: 0, told: false }
     }
 }
 
@@ -255,6 +257,7 @@ impl Zombie {
                 if freezing { (meta::ZOMBIE_FROSTBITE_CONVERSION, 140, 300) } else { (meta::ZOMBIE_DROWNED_CONVERSION, 600, 300) };
             let converting = m.data.bool(flag);
             let a = if freezing { state(m).2 } else { state(m).1 };
+            let afflicted = afflicted || (converting && a.told);
             let mut start = false;
             let mut done = false;
             if afflicted {
@@ -607,6 +610,14 @@ impl Behavior for Zombie {
             m.data.set_bool(flag, conv != -1);
         }
     }
+}
+
+/// It starts to turn, in water, powder snow or not (Bedrock's `/event`).
+pub fn told_to_turn(m: &mut Mob, freezing: bool) {
+    let (_, drown, freeze) = state(m);
+    let a = if freezing { freeze } else { drown };
+    (a.conversion, a.told) = (300, true);
+    m.data.set_bool(if freezing { meta::ZOMBIE_FROSTBITE_CONVERSION } else { meta::ZOMBIE_DROWNED_CONVERSION }, true);
 }
 
 /// `ZombifiedPiglin.populateDefaultEquipmentSlots`.

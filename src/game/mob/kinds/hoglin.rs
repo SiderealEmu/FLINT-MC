@@ -304,7 +304,9 @@ fn make_brain(m: &mut Mob) {
 }
 
 /// `finishConversion`: a zoglin takes its place, dizzy for ten seconds.
-fn finish_conversion(m: &mut Mob, cx: &mut Cx) {
+pub fn finish_conversion(m: &mut Mob, cx: &mut Cx) {
+    let (v, p) = (m.b.sound_volume(m), combat::voice_pitch(m));
+    combat::mob_sound(m, cx, "entity.hoglin.converted_to_zombified", "mob.hoglin.converted_to_zombified", v, p);
     let mut z = convert::single(m, ty::ZOGLIN, Params { keep_equipment: true, preserve_loot: false });
     combat::add_effect(&mut z, Effect::new(effect::NAUSEA, 200, 0));
     convert::finish(m, cx, z);
@@ -351,8 +353,6 @@ impl Behavior for Hoglin {
         let s = st(m);
         s.time_in_overworld += 1;
         if s.time_in_overworld > CONVERSION_TIME && convert::may(m, cx) {
-            let (v, p) = (self.sound_volume(m), combat::voice_pitch(m));
-            combat::mob_sound(m, cx, "entity.hoglin.converted_to_zombified", "mob.hoglin.converted_to_zombified", v, p);
             finish_conversion(m, cx);
         }
     }

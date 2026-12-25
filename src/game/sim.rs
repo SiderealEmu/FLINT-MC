@@ -1111,9 +1111,12 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
         // With nobody online the game runs for pause_when_empty_seconds, then only plugin
         // timers and profilers keep the loop going.
         let awake = !sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty() || sim.land.at_the_door();
-        if std::mem::replace(&mut still, !awake) && awake {
+        let stood = std::mem::replace(&mut still, !awake);
+        if stood && awake {
             clock.restart(tokio::time::Instant::now());
             alarm.as_mut().reset(clock.next);
+        } else if !stood && !awake {
+            sim.plugins.all_away();
         }
         let turn = match &mut due {
             Some((left @ 1.., _)) => {
@@ -2483,6 +2486,7 @@ impl Sim {
                 let Some(motion) = self.players.get(&id).map(|p| arm::Motion::attack(p.inv.held())) else { return };
                 let charge = self.charge_of(id);
                 self.arm_swing(id, false, motion, false);
+                self.swing_lowers_shield(id);
                 if let Some(p) = self.players.get_mut(&id).filter(|p| reset && !jabs(p)) {
                     p.attack_ticker = 0;
                     p.melee.meter_armed = true;
@@ -2494,6 +2498,7 @@ impl Sim {
             ToGame::FromMod { id, channel, data } => self.from_mod(id, channel, data),
             ToGame::SwingFor { id, source } => {
                 self.broadcast(Event::SwingFor { id, source, own: false });
+                self.swing_lowers_shield(id);
                 self.disguise_swings(id, false, None);
             }
             ToGame::Emote { id, emote } => {
@@ -2573,6 +2578,8 @@ impl Sim {
                 self.use_item(id, hand);
                 self.ack(id, seq);
             }
+            // (A Bedrock player's shield stays up while it sneaks.)
+            ToGame::ReleaseUse { id } if self.shield_by_sneaking(id) => {}
             ToGame::ReleaseUse { id } => self.stop_using(id),
             ToGame::CancelUse { id } => self.cease_using(id),
             ToGame::SelectSlot { id, slot } => {
@@ -5687,7 +5694,10 @@ impl Sim {
         let Some(p) = self.players.get_mut(&id) else { return };
         let stack = if hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
         if stack.is_shield() {
-            self.start_using(id, hand);
+            // (A Bedrock player raises one by sneaking; a click does nothing.)
+            if p.snap.edition == Edition::Java {
+                self.start_using(id, hand);
+            }
         } else if spear::charges(stack) {
             self.spear_lower(id, hand);
         } else if info.name == "spyglass" {

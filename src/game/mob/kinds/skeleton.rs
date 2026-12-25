@@ -128,23 +128,28 @@ impl Skeleton {
             m.data.set_bool(meta::SKELETON_STRAY_CONVERSION, true);
         }
         if done && convert::may(m, cx) {
-            let new = convert::single(m, ty::STRAY, convert::Params { keep_equipment: true, preserve_loot: true });
-            if !new.silent {
-                cx.push(Action::LevelEvent { pos: new.block_pos(), java: 1048, bedrock: 0, data: 0 });
-                cx.push(Action::Sound {
-                    java: "",
-                    bedrock: "convert_to_stray",
-                    pos: new.pos,
-                    volume: 1.0,
-                    pitch: 1.0,
-                    source: 5,
-                    mob: Some((ty::SKELETON, false)), // (whom Bedrock keeps the sound with)
-                    block: 0,
-                });
-            }
-            convert::finish(m, cx, new);
+            becomes_stray(m, cx);
         }
     }
+}
+
+/// `doFreezeConversion`: a stray takes its place.
+pub fn becomes_stray(m: &mut Mob, cx: &mut Cx) {
+    let new = convert::single(m, ty::STRAY, convert::Params { keep_equipment: true, preserve_loot: true });
+    if !new.silent {
+        cx.push(Action::LevelEvent { pos: new.block_pos(), java: 1048, bedrock: 0, data: 0 });
+        cx.push(Action::Sound {
+            java: "",
+            bedrock: "convert_to_stray",
+            pos: new.pos,
+            volume: 1.0,
+            pitch: 1.0,
+            source: 5,
+            mob: Some((ty::SKELETON, false)), // (whom Bedrock keeps the sound with)
+            block: 0,
+        });
+    }
+    convert::finish(m, cx, new);
 }
 
 /// `AbstractSkeleton.populateDefaultEquipmentSlots`: armour by local difficulty and a bow
