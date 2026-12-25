@@ -276,6 +276,9 @@
     ]
   },
 
+  // What others say is read above it.
+  "chat_panel": { "layer": 60 },
+
   "root_panel": {
     "modifications": [
       {

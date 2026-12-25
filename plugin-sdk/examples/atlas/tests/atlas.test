@@ -5,3 +5,19 @@ test A map of the land in the hand
   Alex runs /atlas off
   Alex runs /atlas item
   Alex has 2 minecraft:filled_map
+
+# (Whoever has it open already is told nothing.)
+test The map over the whole screen closes by sneaking, another slot and dying
+  Alex joins in survival
+  Alex runs /atlas full
+  Alex sees "sneak or jump to close it"
+  Alex sneaks
+  Alex runs /atlas full
+  Alex sees "sneak or jump to close it"
+  Alex selects slot 3
+  Alex runs /atlas full
+  Alex sees "sneak or jump to close it"
+  console runs /kill Alex
+  Alex respawns
+  Alex runs /atlas full
+  Alex sees "sneak or jump to close it"

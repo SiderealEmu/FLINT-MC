@@ -271,9 +271,15 @@ impl Conn {
     /// Runs after every turn of the connection's loop: a picture that is due goes out, as a
     /// title only the pictures' pack understands.
     pub(super) fn pictures_turn(&mut self) {
-        if self.stage == Stage::Playing
-            && let Some(title) = self.titles.next(Instant::now())
-        {
+        let now = Instant::now();
+        if self.pictures_deadline().is_none_or(|due| due > now) {
+            return;
+        }
+        // (A picture may be a hundred kilobytes, and another may be shown ten times a second.)
+        if !self.room_for_picture() {
+            return self.titles.hold(now + Duration::from_millis(50));
+        }
+        if let Some(title) = self.titles.next(now) {
             if let Some(times) = self.titles.picture() {
                 self.title(5, "", times);
             }

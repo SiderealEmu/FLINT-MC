@@ -338,6 +338,8 @@ struct Loaded {
     enabled: bool,
     /// It trapped and is not called again.
     failed: bool,
+    /// The game knows that (`take_fallen`).
+    failure_told: bool,
     /// Makes the land of its worlds. (It goes on with that when the plugin itself has stopped:
     /// each instance has nothing to do with the others.)
     land: Option<Landmaker>,
@@ -1296,6 +1298,15 @@ impl Runtime {
                 }
             }
         }
+    }
+
+    /// The plugins that stopped by themselves since last asked. (Their commands are gone too:
+    /// there is something to `take_commands`.)
+    pub fn take_fallen(&mut self) -> Vec<String> {
+        self.plugins.iter_mut().filter(|p| p.failed && !p.failure_told).map(|mut p| {
+            p.failure_told = true;
+            p.info.id.clone()
+        }).collect()
     }
 
     /// The commands of running plugins and the permissions they declared, if they changed
@@ -2816,7 +2827,7 @@ fn instantiate(engine: &Engine, code: &bindings::PluginPre<State>, info: &Plugin
     let maker = Arc::new(maker);
     state.pool = Some((pool.clone(), maker.clone()));
     let (store, bindings) = maker.make(state, deadline(s))?;
-    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, land: None, times: Times::default(), start_took: None })
+    Ok(Loaded { info: info.clone(), file: file.to_string(), modified: None, older: None, wants: None, why: None, off: false, store, bindings, wanted: ALL_EVENTS, enabled: false, failed: false, failure_told: false, land: None, times: Times::default(), start_took: None })
 }
 
 /// What a plugin prints by itself goes where the log goes, and like the log it waits for no
@@ -3306,7 +3317,8 @@ impl server::Host for State {
     }
 
     fn hold_still(&mut self, player: i32, still: bool) {
-        self.host().hold_still(player, still)
+        let plugin = self.id.clone();
+        self.host().hold_still(&plugin, player, still)
     }
 
     fn hide_player(&mut self, player: i32, seen_by: Option<String>) {
@@ -4423,7 +4435,6 @@ impl server::Host for State {
     }
 
     fn show_full_picture(&mut self, player: i32, picture: FullPicture) -> Result<(), String> {
-        super::pictures::check_full(&picture)?;
         let plugin = self.id.clone();
         self.host().show_full_picture(&plugin, player, picture)
     }
