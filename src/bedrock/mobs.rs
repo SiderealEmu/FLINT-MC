@@ -11,6 +11,7 @@ use crate::game::{DamageKind, ItemStack};
 use crate::game::mob::data::{Synced, Value, flag, mob_flag};
 use crate::game::mob::decor::moving::Piece;
 use crate::game::mob::kinds::sulfur_cube;
+use crate::game::mob::ride::rotate;
 use crate::game::mob::far::{self, News};
 use crate::game::mob::track::{MobSpawn, MobUpdate, Path, Stance};
 use crate::game::mob::types_gen::{attr, base, id as ty, meta as m};
@@ -438,6 +439,8 @@ pub struct Shown {
     props: Box<[u8]>,
     /// The same of a plugin model.
     model: Option<crate::plugin::models::Told>,
+    /// Somebody rides it: an item display without an item is there for them, if nobody sees it.
+    carries: bool,
     health: [f32; 2],
 }
 
@@ -526,7 +529,7 @@ impl Shown {
     /// An entity that comes into view. `own_hand`: the client has Flint's own hand for displays.
     pub fn of(s: &MobSpawn, own_hand: bool) -> Shown {
         let display = super::display::bedrock_type(s.ty).map(|_| s.data.clone());
-        let form = super::display::form(&s.data, s.yaw, s.pitch);
+        let form = form_of(&s.data, [s.yaw, s.pitch], !s.passengers.is_empty());
         let mut shift = super::display::shift(&s.data, s.yaw, s.pitch);
         let mut pos = shown_pos(s.ty, s.pos);
         // A block of a moving structure is told where it is itself, from here on.
@@ -579,6 +582,7 @@ impl Shown {
                 b.into()
             },
             model: super::display::model_told(&s.data, s.yaw, crate::plugin::models::wall_ticks()),
+            carries: !s.passengers.is_empty(),
             health: [s.health, s.max_health],
         };
         shown.stand_still(s.id, s.vehicle.filter(|_| s.data.piece.is_some()).unwrap_or(0));
@@ -598,6 +602,18 @@ impl Shown {
         } else if let Some(drawn) = super::held::drawn(d) {
             self.held = Some(Box::new(Told::new(&drawn, drawn.pose(d, self.yaw, self.pitch, self.shift, None))));
         }
+    }
+
+    /// The place of a rider in the frame of the actor that is to carry it (`off` is the one in the
+    /// entity's): what shows a display stands somewhere else, and may be turned another way.
+    pub fn seat(&self, off: [f32; 3]) -> [f32; 3] {
+        let Some(d) = self.display.as_deref().filter(|d| crate::game::mob::far::goes_alone(d.ty)) else { return off };
+        let turn = if self.form == Form::Held { 0.0 } else { self.yaw - super::display::model_yaw(d, self.yaw) };
+        if turn == self.yaw && self.shift == [0.0; 3] {
+            return off;
+        }
+        let at = rotate(off.map(|v| v as f64), self.yaw);
+        rotate([0, 1, 2].map(|i| at[i] - self.shift[i]), -turn).map(|v| if v.abs() < 1e-3 { 0.0 } else { v as f32 })
     }
 
     /// The hand that holds a display, for the packet that adds it.
@@ -2856,6 +2872,14 @@ fn hold(id: i32, stack: &ItemStack) -> (u32, Vec<u8>) {
 }
 
 /// A display moved, turned or changed.
+/// How a display is shown (`display::form`) when somebody rides it, or nobody.
+fn form_of(d: &Synced, turn: [f32; 2], carries: bool) -> Form {
+    match super::display::form(d, turn[0], turn[1]) {
+        Form::Hidden if carries && d.ty == ty::ITEM_DISPLAY => Form::Own,
+        form => form,
+    }
+}
+
 fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
     let Some(old) = shown.display.clone() else { return };
     let turned = (shown.yaw, shown.pitch);
@@ -2869,6 +2893,18 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
                 (shown.yaw, shown.pitch) = (*yaw, *pitch);
             }
             shown.on_ground = *on_ground;
+            (*id, old, 0)
+        }
+        // (It rides something: `far::tick`.)
+        MobUpdate::Flight { id, pos, .. } => {
+            shown.pos = *pos;
+            (*id, old, 0)
+        }
+        MobUpdate::Passengers { id, list, .. } => {
+            shown.carries = !list.is_empty();
+            if form_of(&old, [shown.yaw, shown.pitch], shown.carries) == shown.form {
+                return;
+            }
             (*id, old, 0)
         }
         MobUpdate::Head { head_yaw, .. } => {
@@ -2887,7 +2923,7 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
     let swapped = data_came && shown.display.as_deref().is_some_and(|d| less(d) != less(&data));
     let other = data_came && shown.form == Form::Own && shown.display.as_deref().and_then(family) != family(&data);
     shown.display = Some(data.clone());
-    let form = super::display::form(&data, shown.yaw, shown.pitch);
+    let form = form_of(&data, [shown.yaw, shown.pitch], shown.carries);
     if form != shown.form || other {
         if shown.form != Form::Hidden {
             out.push(remove(actor(id, shown)));
@@ -4023,6 +4059,60 @@ mod tests {
         // (Nothing holds those of a very large structure.)
         d.piece = Some(Piece::Block { state: stone, at: [0.0; 3], tall: 0.0, many: true });
         assert!(askew(9, &Shown::of(&spawn(d), false)).is_none());
+    }
+
+    /// A display that rides something is told of where it is (its transformation takes it off any
+    /// seat); one that shows nothing is there for whoever rides it, whose seat is the display's place.
+    #[test]
+    fn displays_ride_by_themselves_and_carry() {
+        let list = |list: Vec<i32>| MobUpdate::Passengers { id: 9, list, seats: Vec::new() };
+        let tell = |shown: &mut Shown, u: MobUpdate| {
+            let mut out = Vec::new();
+            update(&u, shown, &mut out);
+            kinds(&out)
+        };
+        let mut d = Synced::new(ty::ITEM_DISPLAY);
+        d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3([1.0; 3]);
+        d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
+        d.vals[m::DISPLAY_RIGHT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
+        let mut empty = Shown::of(&spawn(d.clone()), false);
+        assert_eq!(empty.form, Form::Hidden);
+        assert_eq!(tell(&mut empty, list(vec![5])), [ADD_ACTOR]);
+        assert!(std::mem::take(&mut empty.anew) && empty.form == Form::Own);
+        assert!(tell(&mut empty, list(vec![5, 6])).is_empty());
+        assert_eq!(empty.seat([0.0, 0.5, 0.0]), [0.0, 0.5, 0.0]);
+        assert_eq!((tell(&mut empty, list(vec![])), empty.form), (vec![REMOVE_ACTOR], Form::Hidden));
+        let mut s = spawn(d.clone());
+        s.passengers = vec![5];
+        assert_eq!(Shown::of(&s, false).form, Form::Own);
+
+        let fly = |x: f64| MobUpdate::Flight { id: 9, pos: [x, 64.0, 8.5], yaw: 0.0, pitch: 0.0 };
+        d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = Value::Item(ItemStack::new(crate::data::items::item_id("apple").unwrap(), 1));
+        d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([1.0, 2.0, 0.0]);
+        let stone = crate::data::blocks::registry().block("stone").unwrap().default;
+        let mut b = Synced::new(ty::BLOCK_DISPLAY);
+        for (k, v) in [(m::DISPLAY_SCALE, Value::Vec3([1.0; 3])), (m::DISPLAY_TRANSLATION, Value::Vec3([-1.0, 2.0, 0.0])), (m::DISPLAY_LEFT_ROTATION, Value::Quat([0.0, 0.0, 0.0, 1.0])), (m::DISPLAY_RIGHT_ROTATION, Value::Quat([0.0, 0.0, 0.0, 1.0])), (m::BLOCK_DISPLAY_BLOCK_STATE, Value::State(stone))] {
+            b.vals[k as usize] = v;
+        }
+        for (d, form) in [(d, Form::Held), (b, Form::Own)] {
+            let mut s = spawn(d);
+            let yaw = if form == Form::Held { 90.0 } else { 0.0 };
+            (s.vehicle, s.yaw) = (Some(8), yaw);
+            let mut shown = Shown::of(&s, false);
+            assert!(shown.form == form && shown.shift != [0.0; 3], "{:?} at {:?}", shown.form, shown.shift);
+            let told = tell(&mut shown, fly(9.5));
+            assert_eq!(shown.pos, [9.5, 64.0, 8.5]);
+            if form == Form::Held {
+                assert_eq!(told, [MOVE_ACTOR_ABSOLUTE]);
+            } else {
+                assert!(told.is_empty() && lags(&shown) == Some((9, Lag::Far)));
+            }
+            // Its actor (which looks one way for good) and the seat on it: together where Java has
+            // the seat.
+            let seat = shown.seat([0.25, 0.5, 0.0]).map(|v| v as f64);
+            let want = rotate([0.25, 0.5, 0.0], yaw);
+            assert!((0..3).all(|i| (seat[i] + shown.shift[i] - want[i]).abs() < 1e-3), "{seat:?} from {:?} for {want:?}", shown.shift);
+        }
     }
 
     #[test]

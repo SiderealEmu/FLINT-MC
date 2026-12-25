@@ -468,9 +468,12 @@ impl Sim {
         // Each level's entities in turn, overworld first (vanilla `getAllLevels`).
         let back = self.dim();
         let look = Look { tag, ..self.look_for(sel, src) };
+        levels.retain(|&d| !self.none_there(d, &look));
         let mut found: Vec<Hit> = Vec::new();
         for d in levels {
             self.enter(d);
+            // (The chunk asked for last was another level's.)
+            look.land.set(None);
             self.find_here(&look, false, &mut found);
             if found.len() >= look.limit {
                 break;
@@ -478,6 +481,24 @@ impl Sim {
         }
         self.enter(back);
         Ok(look.pick(found))
+    }
+
+    /// Whether a level that is not the active one is known to have nobody a selector can mean, by
+    /// the tags and types it asks for: packs ask for `@e[tag=..]` hundreds of times a tick, and going
+    /// into a level takes longer than this.
+    fn none_there(&self, d: Dim, look: &Look) -> bool {
+        let Some(l) = self.levels[d.index()].as_ref().filter(|_| d != self.dim() && !self.scattered(d)) else { return false };
+        if matches!(look.sel.target, Target::Uuid(_)) || self.players.all().any(|p| p.snap.dim == d) {
+            return false;
+        }
+        let (mobs, lights) = (&l.mobs.list, &l.entities);
+        look.tags_asked().any(|t| mobs.tag_count(t) == 0 && lights.tag_count(t) == 0)
+            || (!look.lights || lights.is_empty())
+                && match &look.mobs {
+                    Kinds::None => true,
+                    Kinds::All => mobs.is_empty(),
+                    Kinds::Some(tys) => tys.iter().all(|&t| mobs.of_kind(t).next().is_none()),
+                }
     }
 
     /// `select` in the active level only (players come from every dimension unless the
@@ -597,8 +618,7 @@ impl Sim {
             return found.extend(players.into_iter().take(room).map(hit));
         }
         let list = &self.mobs.list;
-        let tagged = look.sel.filters.iter().filter_map(|f| if let Filter::Tag(t, false) = f { Some(t.as_str()).filter(|t| !t.is_empty()) } else { None });
-        let tag = tagged.chain(look.tag).min_by_key(|t| list.tag_count(t));
+        let tag = look.tags_asked().min_by_key(|t| list.tag_count(t));
         if let Some(area) = &look.area {
             let near = self.seen_near(area, players, look.lights, &look.mobs, tag);
             let room = look.limit - found.len();
@@ -1129,7 +1149,13 @@ struct Look<'a> {
     land: std::cell::Cell<Option<((i32, i32), bool)>>,
 }
 
-impl Look<'_> {
+impl<'a> Look<'a> {
+    /// The scoreboard tags whoever is meant must have.
+    fn tags_asked(&self) -> impl Iterator<Item = &'a str> {
+        let tagged = self.sel.filters.iter().filter_map(|f| if let Filter::Tag(t, false) = f { Some(t.as_str()).filter(|t| !t.is_empty()) } else { None });
+        tagged.chain(self.tag)
+    }
+
     /// It can only be of this type.
     fn only_type(&mut self, ty: &TypeName) {
         // (A plugin's mob is of some other type besides.)

@@ -1592,7 +1592,9 @@ impl Conn {
             (rest.spectator, rest.left_handed, rest.skin_parts) = (old.spectator, old.left_handed, old.skin_parts);
             rest.breathless = old.breathless;
             // (Lying down is the server's doing.)
-            let changed = rest != *self.look || lies(&look) != lies(&self.look);
+            // (A crawl told along with something else is taken back, else it would stay.)
+            let up = self.own_crawl && !look.stance.crawling();
+            let changed = up || rest != *self.look || lies(&look) != lies(&self.look);
             self.look = look;
             if changed {
                 self.send_own_data();
@@ -1754,6 +1756,7 @@ impl Conn {
     /// Mojang's server tells it (with none in its hands too).
     fn own_flags_two(&mut self) -> i64 {
         let shields = self.own_shields();
+        self.own_crawl = self.look.stance.crawling();
         let shown = self.bodies.entry(self.id).or_default();
         shown.shields = shields;
         let blocking = (self.sneaking || self.seated.contains(&self.id)) && !shown.rests;

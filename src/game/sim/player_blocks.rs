@@ -36,6 +36,9 @@ impl Player {
     pub(super) fn end_fall(&mut self) {
         let far = std::mem::take(&mut self.fall_distance);
         self.fell = Some(self.fell.filter(|f| *f > 0.0).unwrap_or(far));
+        if let Some(good) = &mut self.guard.good {
+            good.fell = 0.0;
+        }
     }
 
     /// `Player.makeStuckInBlock`: the next move comes only so far, and the fall is over.
@@ -263,8 +266,18 @@ impl Sim {
                 p.end_fall();
             }
         } else if dy > 0.0 {
-            // Moving up ends a fall.
-            p.end_fall();
+            // Moving up ends a fall. (Not where nothing in the game could have done it: `guard.rs`.)
+            if p.guard.moves.risen {
+                p.fall_distance = (p.fall_distance - dy).max(0.0);
+            } else {
+                p.end_fall();
+            }
+        }
+        if let Some(p) = self.players.get_mut(&id) {
+            let fell = p.fall_distance;
+            if let Some(good) = p.guard.good.as_mut().filter(|g| g.at == [pos.x, pos.y, pos.z]) {
+                good.fell = fell;
+            }
         }
     }
 

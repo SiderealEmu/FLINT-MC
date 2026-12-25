@@ -56,6 +56,30 @@ fn tags_find_those_that_have_them() {
     assert_eq!(count(&mut s, "@e[tag=few]"), 2);
 }
 
+/// A selector without a place means all levels: none is passed over where somebody matches, and
+/// what is known of land in one counts for nothing in another.
+#[test]
+fn a_search_in_all_levels_misses_nobody() {
+    let mut s = sim("command-levels");
+    cmd(&mut s, "forceload add 0 0");
+    cmd(&mut s, "execute in the_nether run forceload add 0 0");
+    cmd(&mut s, "execute in the_nether run forceload add 1000 0");
+    cmd(&mut s, "execute in the_end run forceload add 0 0");
+    cmd(&mut s, "summon marker 0 -60 0 {Tags:[\"a\",\"far\"]}");
+    cmd(&mut s, "execute in the_nether run summon marker 1000 90 0 {Tags:[\"far\",\"b\"]}");
+    cmd(&mut s, "execute in the_nether run summon item 0 90 0 {Item:{id:\"stone\"},Tags:[\"c\"],NoGravity:1b}");
+    cmd(&mut s, "execute in the_end run summon pig 0 90 0 {NoAI:1b,Tags:[\"b\"]}");
+    for d in ["overworld", "the_nether", "the_end"] {
+        let mut n = |sel: &str| cmd(&mut s, &format!("execute in {d} if entity {sel}")).replace("Test passed. Count: ", "").replace("Test failed", "0");
+        let found = ["@e", "@e[tag=a]", "@e[tag=b]", "@e[tag=c]", "@e[tag=far]", "@e[tag=b,tag=far]", "@e[type=pig]", "@e[type=item]", "@e[type=!pig,tag=b]", "@e[type=cow]", "@e[tag=!b]"].map(&mut n);
+        assert_eq!(found.join(" "), "4 1 2 1 2 1 1 1 1 0 2", "from {d}");
+    }
+    // The land the first is on now is loaded in the Nether only.
+    s.run_tick();
+    cmd(&mut s, "tp @e[tag=a] 1000 -60 0");
+    assert_eq!([count(&mut s, "@e[tag=a]"), count(&mut s, "@e[tag=far]"), count(&mut s, "@e[type=marker]")], [0, 1, 1]);
+}
+
 #[test]
 fn a_range_of_rotation_without_an_end_stops_at_359() {
     let mut s = sim("command-rotation");

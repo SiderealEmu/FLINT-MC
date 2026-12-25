@@ -169,11 +169,28 @@ def blinks(b):
 
 
 def falls(b, says=True, tells=True):
+    while b.pos[1] <= Y:  # (It hears late that it was put up there.)
+        b.rests(); yield; b.put = 0
     v = 0.0
     while b.pos[1] > Y:
         x, y, z = b.pos; y = max(float(Y), y + v); v = (v - 0.08) * 0.98
         b.goes(x, y, z, says if y > Y else tells); yield
     for _ in range(30): b.goes(*b.pos, tells) if tells else b.rests(); yield
+
+
+def cheats_a_fall(b, waits=0, hops=0.0, heeds=True):
+    """Ticks without a move, or little moves up, in between. One that does not heed being put back
+    says its own way down."""
+    v, own, put, i = 0.0, b.pos[1], b.put, 0
+    while own > Y:
+        if heeds:
+            own = b.pos[1]
+            if b.put > put: v, put = 0.0, b.put
+        x, _, z = b.pos; v = (v - 0.08) * 0.98; own = max(float(Y), own + v); i += 1
+        b.goes(x, own, z, own <= Y); yield
+        for _ in range(waits): b.rests(); yield
+        if hops and i % 5 == 4 and own > Y: own += hops; b.goes(x, own, z, False); yield
+    for _ in range(30): b.goes(b.pos[0], Y, b.pos[2], True); yield
 
 
 def climbs(b):
@@ -227,6 +244,8 @@ WHO = {
     'is hit about': (runs, (), lambda b: b.put == 0, dict(hit=True)),
     'is hit about on a slow line': (runs, (), lambda b: b.put == 0, dict(hit=True, delay=0.25, jitter=0.1)),
     'falls': (lambda b: falls(b, says=False), (), lambda b: b.put == 0 and b.health < 10, dict(up=20)),
+    'falls on a slow line': (lambda b: falls(b, says=False), (), lambda b: b.put == 0 and b.health == 3, dict(up=20, delay=0.25, jitter=0.1)),
+    'falls on a line that stalls': (lambda b: falls(b, says=False), (), lambda b: b.put == 0 and b.health == 3, dict(up=20, stalls=(1.5, 0.8))),
     'digs with a pickaxe': (lambda b: digs(b, 8, wall), (WALL, 'item replace entity {me} weapon.mainhand with iron_pickaxe'), lambda b: left(b) == 0),
     'hits': (hits, (), lambda b: b.victim.health < 20, dict(victim=2.8)),
 
@@ -240,6 +259,10 @@ WHO = {
     'runs its game twice as fast': (runs_fast, (), lambda b: b.put > 0),
     'falls and says it stands': (falls, (), lambda b: b.health < 10, dict(up=20)),
     'falls and says nothing of the end': (lambda b: falls(b, False, False), (), lambda b: b.health < 10, dict(up=20)),
+    'falls and waits between moves': (lambda b: cheats_a_fall(b, waits=1), (), lambda b: b.health <= 4, dict(up=20)),
+    'falls, waits and heeds nothing': (lambda b: cheats_a_fall(b, waits=1, heeds=False), (), lambda b: b.health <= 4, dict(up=20)),
+    'falls and hops': (lambda b: cheats_a_fall(b, hops=0.05), (), lambda b: b.health <= 4, dict(up=20)),
+    'falls, hops and heeds nothing': (lambda b: cheats_a_fall(b, hops=0.05, heeds=False), (), lambda b: b.health <= 4, dict(up=20)),
     'climbs a wall': (climbs, ('fill {x-1} {Y} {z+1} {x+2} {Y+30} {z+1} stone',), lambda b: b.put > 0 and high(b) < 3.0),
     'walks up whole blocks': (steps_up, tuple(f'fill {{x+{i+1}}} {{Y}} {{z}} {{x+{i+1}}} {{Y+{i}}} {{z}} stone' for i in range(8)), lambda b: b.put > 0 and high(b) < 5),
     'walks through a wall': (goes_through, ('fill {x+2} {Y} {z-3} {x+2} {Y+3} {z+3} stone',), lambda b: b.put > 0 and far(b) < 2.0),
