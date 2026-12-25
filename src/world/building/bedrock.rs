@@ -213,7 +213,7 @@ fn tell(b: &mut Building, cell: usize, a: &Compound) {
     let dyed = |n: i64, kind: &str| r.state(&format!("{}_{kind}", DYES[n.clamp(0, 15) as usize]), |k| r.prop(s, k)).unwrap_or(s);
     let mut c = Compound::new();
     match a.str("id").unwrap_or("") {
-        "Bed" if name.ends_with("_bed") => b.cells[cell] = dyed(a.int("color").unwrap_or(14), "bed"),
+        "Bed" if name.ends_with("_bed") && !name.contains(':') => b.cells[cell] = dyed(a.int("color").unwrap_or(14), "bed"),
         "Banner" => {
             let kind = if name.ends_with("_wall_banner") { "wall_banner" } else { "banner" };
             if name.ends_with(kind) {
