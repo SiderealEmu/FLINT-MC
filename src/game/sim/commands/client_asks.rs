@@ -7,7 +7,7 @@
 
 use super::management::rule_bounds;
 use super::*;
-use crate::game::ClientAsk;
+use crate::game::{ClientAsk, Edition};
 use crate::game::command_out::CmdEvent;
 use crate::game::mob::types_gen::{base, id as kind};
 use crate::game::rules::{RULES, enabled};
@@ -36,7 +36,7 @@ fn show_rule(is_bool: bool, v: i32) -> String {
 impl Sim {
     pub(in crate::game::sim) fn client_asks(&mut self, id: i32, ask: ClientAsk) {
         let Some(p) = self.players.get(&id) else { return };
-        let (name, spectator, bedrock) = (p.snap.name.clone(), p.gamemode == 3, p.snap.edition == crate::game::Edition::Bedrock);
+        let (name, spectator, bedrock) = (p.snap.name.clone(), p.gamemode == 3, p.snap.edition == Edition::Bedrock);
         // (`Permissions.COMMANDS_GAMEMASTER`.)
         let master = self.level_of(id) >= 2;
         match ask {
@@ -90,7 +90,7 @@ impl Sim {
             ClientAsk::RuleValues => log::warn!("Player {name} tried to request game rule values without required permissions"),
             ClientAsk::SetRules(list) if master => {
                 for (rule, value) in list {
-                    let done = self.set_rule_from_menu(rule, &value, bedrock.then_some(id));
+                    let done = self.set_rule_from_menu(rule, &value, bedrock);
                     if let (false, true, Some(r)) = (done, bedrock, RULES.get(rule as usize)) {
                         self.tell_asker(id, CmdEvent::GameRule { rule: r.0.into(), value: self.rules.get(r.0) });
                     }
@@ -212,21 +212,21 @@ impl Sim {
         self.tell_others_of(id, Text::tr(key, vec![t(&*name)]));
     }
 
-    /// The other operators hear in the chat what `id` changed on a screen, and the log has it.
+    /// Java's operators hear in the chat what `id` changed on Bedrock's screens, and the log has it.
     fn tell_others_of(&self, id: i32, what: Text) {
         let Some(name) = self.players.get(&id).map(|p| p.snap.name.clone()) else { return };
         log::info!("[{name}: {}]", what.to_plain());
         let text = Arc::new(Text::tr("chat.type.admin", vec![Text::plain(name.to_string()), what]));
         for p in self.players.all() {
-            if p.snap.id != id && self.cmd.admin.is_op(p.snap.uuid, &p.snap.name) {
+            if p.snap.edition == Edition::Java && self.cmd.admin.is_op(p.snap.uuid, &p.snap.name) {
                 p.send(Event::Message { text: text.clone(), overlay: false });
             }
         }
     }
 
     /// `setGameRuleValue`: an unreadable value is passed over (false); operators hear of the
-    /// others, but not `quiet`.
-    fn set_rule_from_menu(&mut self, rule: u16, value: &str, quiet: Option<i32>) -> bool {
+    /// others, only Java's if it was changed on Bedrock.
+    fn set_rule_from_menu(&mut self, rule: u16, value: &str, bedrock: bool) -> bool {
         let Some(&(name, is_bool, _)) = RULES.get(rule as usize) else { return false };
         let Some(v) = read_rule(name, is_bool, value) else { return false };
         if enabled(name, self.s.features) {
@@ -236,7 +236,7 @@ impl Sim {
         }
         let text = Arc::new(Text::tr("commands.gamerule.set", vec![t(name), t(show_rule(is_bool, v))]));
         for p in self.players.all() {
-            if Some(p.snap.id) != quiet && self.cmd.admin.is_op(p.snap.uuid, &p.snap.name) {
+            if (!bedrock || p.snap.edition == Edition::Java) && self.cmd.admin.is_op(p.snap.uuid, &p.snap.name) {
                 p.send(Event::Message { text: text.clone(), overlay: false });
             }
         }
@@ -317,7 +317,7 @@ mod tests {
         let (boss, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
         let (guest, mut rg) = join(&mut s, [4.5, -60.0, 0.5]);
         for id in [boss, guest] {
-            s.players.get_mut(&id).unwrap().snap.edition = crate::game::Edition::Bedrock;
+            s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
         }
         make_op(&mut s, boss);
         assert!(s.players[&boss].snap.op && !s.players[&guest].snap.op);

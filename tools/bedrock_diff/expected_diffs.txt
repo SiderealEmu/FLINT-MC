@@ -511,3 +511,13 @@ dive@*/*/LevelSoundEvent[* *]:Position[*] (value)  # where the diver was at that
 dive@*/*/LevelSoundEvent[* splash]:ExtraData (value)  # how fast it was then: the same formula, a tick apart
 sounds@*/pour/LevelSoundEvent[* splash]:ExtraData (value)  # as above
 hornlodestone@Horner/*/ClientStartItemCooldown (never-sent)  # a horn blown for a whole second rests anew from there on Mojang's server; Java's rests seven seconds from the call
+
+# settings: the settings screen and the list of players in the pause menu
+settings@*/*/UpdatePlayerGameType (never-sent)  # Mojang also tells of players on the default mode when that changes (Java's keep theirs), and the player themselves this way; Flint tells them by SetPlayerGameType
+settings@Boss/*/SetPlayerGameType (only-flint)  # as above
+settings@*/*/UpdatePlayerGameType:Tick (value)  # the client's tick, which Flint sends as 0
+settings@Guest/*/UpdatePlayerGameType (only-flint)  # as above: once more than Mojang when a mode is chosen that the player has by default
+settings@Boss/*/UpdateAbilities[self] (only-flint)  # Flint tells the abilities anew with every game mode, as Java does
+settings@*/*/UpdateAbilities[*]:AbilityData.PlayerPermissions (value)  # Java knows no visitors and no ranks of one's own: they stay members
+settings@*/*/UpdateAbilities[*]:AbilityData.Layers.@*.Values (value)  # as above
+settings@Guest/*/UpdateAbilities[self] (never-sent)  # as above: who stays a member is told nothing
