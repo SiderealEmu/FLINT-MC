@@ -333,6 +333,7 @@ fn who_hurt_a_player_is_saved() {
         for _ in 0..n {
             run(t, 1);
             t.player_base_tick(p);
+            t.players.get_mut(&p).unwrap().invulnerable = 0;
         }
     };
     let said = |t: &TestSim| {

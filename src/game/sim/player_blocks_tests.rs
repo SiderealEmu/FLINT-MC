@@ -92,7 +92,7 @@ fn a_fall_in_one_move_counts_from_any_height() {
     for (from, water, harm) in [(-50.0, false, 7.0), (45.0, false, 102.0), (500.0, false, 557.0), (500.0, true, 0.0)] {
         w.put([0, -58, 0], if water { "water" } else { "air" }, &[]);
         w.at([0.5, from, 0.5]);
-        w.me().attrs = vec![attribute::Attr { id: attribute::MAX_HEALTH, base: 1000.0, mods: Vec::new() }];
+        w.me().attr_values[attribute::MAX_HEALTH as usize] = 1000.0;
         w.me().health = 1000.0;
         w.go([0.5, -60.0, 0.5], true);
         assert_eq!(1000.0 - w.me().health, harm, "from {from}, water {water}");
