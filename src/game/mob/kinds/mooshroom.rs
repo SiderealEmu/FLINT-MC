@@ -66,6 +66,15 @@ pub fn flower_effect(item: &str) -> Option<(&'static str, i32)> {
     })
 }
 
+/// What a flower does goes into its next stew.
+pub fn ate(m: &mut Mob, flower: &str) {
+    let Some((effect, ticks)) = flower_effect(flower) else { return };
+    let mut c = Compound::new();
+    c.insert("id", Tag::String(format!("minecraft:{effect}")));
+    c.insert("duration", Tag::Int(ticks));
+    st(m).stew = Some(Tag::List(10, vec![Tag::Compound(c)]));
+}
+
 fn sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str, volume: f32) {
     combat::mob_sound(m, cx, java, bedrock, volume, 1.0);
 }
@@ -137,7 +146,8 @@ impl Behavior for Mooshroom {
             return Interact::Damage(1);
         }
         if variant(m) == 1 && !m.is_baby() {
-            if let Some((effect, ticks)) = flower_effect(item.info().name) {
+            let flower = item.info().name;
+            if flower_effect(flower).is_some() {
                 let mid = [m.pos[0], m.pos[1] + m.height() * 0.5, m.pos[2]];
                 if st(m).stew.is_some() {
                     // It has had one: a puff of smoke says no.
@@ -145,10 +155,7 @@ impl Behavior for Mooshroom {
                     return Interact::Success;
                 }
                 cx.push(Action::MooshroomPuff { name: "effect", pos: mid, count: 4 });
-                let mut c = Compound::new();
-                c.insert("id", Tag::String(format!("minecraft:{effect}")));
-                c.insert("duration", Tag::Int(ticks));
-                st(m).stew = Some(Tag::List(10, vec![Tag::Compound(c)]));
+                ate(m, flower);
                 sound(m, cx, "entity.mooshroom.eat", "eat", 2.0);
                 cx.push(Action::BedrockEvent { pos: mid, id: super::animal::GENERIC_PARTICLE, data: 5 });
                 return Interact::Consume(use_item(item, player));

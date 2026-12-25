@@ -97,6 +97,8 @@ fn roar(m: &mut Mob, cx: &mut Cx) {
     }
     cx.push(Action::GameEvent { event: GameEvent::EntityAction, pos: m.pos, by: Some(m.id), state: None });
     cx.push(Action::EntityEvent { id: m.id, event: 69 });
+    // The cloud of its breath, which Java clients draw from the event (BDS 1.26.71, script `stirred`).
+    cx.push(Action::BedrockEvent { pos: [m.pos[0], m.pos[1] + m.height() / 2.0, m.pos[2]], id: 2022, data: 0 });
 }
 
 /// What a shield block does to the ravager that bit it (`blockedByItem`), unless it is

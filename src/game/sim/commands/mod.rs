@@ -23,6 +23,7 @@ pub(in crate::game::sim) mod waypoint;
 mod attrcmd;
 mod basic;
 mod bedrock_land;
+mod bedrock_event;
 pub(in crate::game::sim) mod bedrock_own;
 pub(super) mod border;
 mod bossbar;
