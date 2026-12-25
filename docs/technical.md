@@ -1363,6 +1363,9 @@ what it sends.
   `flint:look` before they join; the companion mod puts them into its own shaders.
   A plugin can lay fogs of the pack over the biome's for one Bedrock player (`set-fogs`). A client is
   told all its fogs at once, so the border's red one goes along with them (`src/bedrock/conn/border.rs`).
+  Neither client can be told of light alone, so a plugin's lights for one player (`show-lights`: the torch in a
+  hand, a burning mob) are the game's own light block, in air and still water only, and the client
+  works the light out (`src/game/mirage.rs`). The world knows nothing of them.
   Where a plugin wants it, players see their own body when they look down
   (`src/plugin/own_body.rs`). Bedrock draws only a hand in first person, with a model that hangs
   on the camera, so the pack adds a body without head and arms to Mojang's file of the player and
