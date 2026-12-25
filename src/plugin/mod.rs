@@ -64,6 +64,7 @@ pub mod net;
 pub mod sockets;
 pub mod tcp;
 mod older;
+pub mod helmet_view;
 pub mod own_body;
 mod holding;
 pub mod toasts;

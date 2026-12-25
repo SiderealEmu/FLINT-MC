@@ -25,7 +25,7 @@ const CHANNEL: &str = "flint:own_body";
 const VERSION: i32 = 1;
 
 /// Where the eyes are in the model, in its pixels: 1.62 blocks up, at the size players have.
-const EYES: f64 = 27.41;
+pub const EYES: f64 = 27.41;
 /// How far behind the eyes the body stands: 0.3 blocks, as the companion mod has it. Right under
 /// them one would look into the neck.
 const BEHIND: f64 = 5.0;
@@ -48,6 +48,9 @@ pub const TELL: (&str, &str) = (SETTER, "flint.own_body");
 /// like Steve from outside and on the paper doll (Mojang's MCPE-74493, closed as intended). With
 /// this one, as pack makers there found, they keep their skins and capes.
 const LOOKS_FOR: &str = "1.8.0";
+
+/// Where the pack has it.
+pub const LOOKS_FILE: &str = "entity/player.entity.json";
 
 /// Vanilla's armour, by its pictures' names, in the order of `ArmourLook`'s use here.
 const MATERIALS: [(&str, &str); 7] = [
@@ -73,17 +76,21 @@ pub fn payload(shown: bool) -> Vec<u8> {
     b
 }
 
-/// Mojang's file of what players look like on Bedrock, to add the body to. (Blocks as long as it
+/// Mojang's file of what players look like on Bedrock, to add the body to, and what helmets look like
+/// from inside (`plugin::helmet_view`). (Blocks as long as it
 /// takes to fetch it, the first time.)
 pub fn looks_of_players() -> Option<Value> {
     match crate::vanilla::bedrock::sample("resource_pack/entity/player.entity.json") {
-        Ok(v) if v["minecraft:client_entity"]["description"]["render_controllers"].is_array() => Some(v),
+        Ok(mut v) if v["minecraft:client_entity"]["description"]["render_controllers"].is_array() => {
+            v["minecraft:client_entity"]["description"]["min_engine_version"] = json!(LOOKS_FOR);
+            Some(v)
+        }
         Ok(_) => {
-            log::warn!("Bedrock players do not see their own body: Mojang's file of how players look is another one than expected");
+            log::warn!("Bedrock players do not see their own body or helmet: Mojang's file of how players look is another one than expected");
             None
         }
         Err(e) => {
-            log::warn!("Bedrock players do not see their own body until the next start: {e}");
+            log::warn!("Bedrock players do not see their own body or helmet until the next start: {e}");
             None
         }
     }
@@ -265,8 +272,8 @@ fn between((origin, size): ([f64; 3], [f64; 3]), from: f64, to: f64) -> ([f64; 3
 }
 
 /// What Bedrock's pack needs for it. `looks` is `looks_of_players`, `worn` whether a plugin's armour
-/// has a picture of its own.
-pub fn bedrock_files(mut looks: Value, items: &[Item], worn: impl Fn(&Item) -> bool, files: &mut Vec<(String, Vec<u8>)>) {
+/// has a picture of its own. The caller puts `looks` into the pack.
+pub fn bedrock_files(looks: &mut Value, items: &[Item], worn: impl Fn(&Item) -> bool, files: &mut Vec<(String, Vec<u8>)>) {
     let skin = [
         ("flint_own_skin", "flint_own_torso", vec![cube(TORSO, [16, 16], 0.0, false), cube(TORSO, [16, 32], 0.25, false)]),
         ("flint_own_skin_right", "flint_own_right", vec![cube(RIGHT, [0, 16], 0.0, false), cube(RIGHT, [0, 32], 0.25, false)]),
@@ -353,7 +360,6 @@ pub fn bedrock_files(mut looks: Value, items: &[Item], worn: impl Fn(&Item) -> b
     files.push(("render_controllers/flint_own_body.render_controllers.json".into(), file(json!({ "format_version": "1.8.0", "render_controllers": drawn }))));
 
     let d = &mut looks["minecraft:client_entity"]["description"];
-    d["min_engine_version"] = json!(LOOKS_FOR);
     for (key, name) in [("flint_own_leather", "armor_leather"), ("flint_own_armor", "armor")] {
         d["materials"][key] = json!(name);
     }
@@ -384,7 +390,6 @@ pub fn bedrock_files(mut looks: Value, items: &[Item], worn: impl Fn(&Item) -> b
     for name in PIECES {
         when(name, &format!("v.flint_own_{name} > 0"));
     }
-    files.push(("entity/player.entity.json".into(), file(looks)));
 }
 
 #[cfg(test)]
@@ -394,6 +399,7 @@ mod tests {
 
     fn looks() -> Value {
         json!({ "minecraft:client_entity": { "description": {
+            "min_engine_version": LOOKS_FOR,
             "materials": { "default": "entity_alphatest" }, "textures": { "default": "textures/entity/steve" },
             "geometry": { "default": "geometry.humanoid.custom" }, "animations": { "root": "controller.animation.player.root" },
             "scripts": { "pre_animation": ["v.tcos0 = 1;"], "animate": ["root"] },
@@ -403,7 +409,9 @@ mod tests {
 
     fn files() -> std::collections::HashMap<String, Value> {
         let mut files = Vec::new();
-        bedrock_files(looks(), &[], |_| false, &mut files);
+        let mut looks = looks();
+        bedrock_files(&mut looks, &[], |_| false, &mut files);
+        files.push((LOOKS_FILE.into(), file(looks)));
         files.into_iter().filter(|(path, _)| path.ends_with(".json")).map(|(path, data)| (path, serde_json::from_slice(&data).unwrap())).collect()
     }
 

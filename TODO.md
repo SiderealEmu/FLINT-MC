@@ -874,6 +874,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   the world, have a say in the console's commands, game rules, recipes learned, fuel, what piglins give,
   what Mending repairs, how many slimes a slime leaves and what comes out of eggs (API 0.124).
 - [x] Plugins run commands that operators do not read of, and know whether they worked (API 0.126)
+- [x] What a plugin's helmet looks like from inside, as a carved pumpkin's hole (API 0.129). Seen in Java's
+  game; Bedrock only tested with a scripted client
 - [x] A tour for players with real devices, who are shown one thing after the other and say how it looks
   (the example plugin `tour`)
   - [ ] Go on it with a phone, a console and Java's game, and repair what looks wrong there

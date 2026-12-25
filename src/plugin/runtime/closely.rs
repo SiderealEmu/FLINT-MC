@@ -91,7 +91,7 @@ pub struct Sight {
     pub longest: Option<(For, Duration, Box<Sight>)>,
 }
 
-/// `flint:plugin/server@0.126.0-read-chunk` as authors know it: `read_chunk`. What the tools that
+/// `flint:plugin/server@0.127.0-read-chunk` as authors know it: `read_chunk`. What the tools that
 /// make a plugin call the piece of code by which it calls a function that takes or gives more than
 /// a few numbers.
 fn asked_of_server(name: &str) -> Option<String> {
@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn functions_have_the_names_authors_know() {
         let asked = |n: &str| asked_of_server(n).unwrap_or_default();
-        assert_eq!(asked("indirect-flint:plugin/server@0.126.0-read-chunk"), "read_chunk");
+        assert_eq!(asked("indirect-flint:plugin/server@0.127.0-read-chunk"), "read_chunk");
         assert_eq!(asked("indirect-wasi:filesystem/types@0.2.6-[method]descriptor.write"), "types descriptor.write");
         assert_eq!(asked("_ZN4maps4scan5Chunk6column17h0123456789abcdefE"), "");
         assert_eq!(own_name("_ZN4maps4scan5Chunk6column17h0123456789abcdefE"), "maps::scan::Chunk::column");
@@ -387,7 +387,7 @@ mod tests {
     #[test]
     fn beats_are_put_where_they_belong() {
         let mut f = Sight::default();
-        const READ: &str = "indirect-flint:plugin/server@0.126.0-read-chunk";
+        const READ: &str = "indirect-flint:plugin/server@0.127.0-read-chunk";
         let mut add = |beats, served, stack: &[&'static str]| f.add(beats, served, stack.iter().map(|n| Some(*n).filter(|n| !n.is_empty())));
         add(6, false, &["a::column", "a::draw", "flint_plugin::x", "a::on_timer"]);
         // Asked by `a::draw`, and while the plugin finds room for the answer.

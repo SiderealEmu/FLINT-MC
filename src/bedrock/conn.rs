@@ -330,6 +330,7 @@ struct Conn {
     no_crosshair: bool,
     events: Option<crate::game::EventRx>,
     own_body: own_body::OwnBody,
+    helmet_view: own_body::HelmetView,
     /// This player's skin and device, as other Bedrock clients will see them.
     profile: Option<Arc<BedrockProfile>>,
     /// The player's skin as a Java skin while it still has to be signed for Java viewers
@@ -726,6 +727,7 @@ impl Conn {
             no_crosshair: false,
             events: None,
             own_body: Default::default(),
+            helmet_view: Default::default(),
             profile: None,
             unsigned_skin: None,
             skin_task: None,
@@ -902,6 +904,7 @@ impl Conn {
             self.screens_turn();
             self.steps_turn();
             self.own_body_turn();
+            self.helmet_view_turn();
             self.pictures_turn();
             self.pieces_turn()?;
             self.split_drain();
@@ -1684,6 +1687,7 @@ impl Conn {
                 let screen = if r.bool().map_err(derr)? { Some(r.u32_le().map_err(derr)?) } else { None };
                 if kind == 2 && screen == Some(self.loading_screen) {
                     self.own_body.due = None;
+                    self.helmet_view.due = None;
                     let tick = self.clock.moves();
                     self.tell_clock(tick);
                     self.game.send(ToGame::Move { id: self.id, pos: self.pos, placed: self.placed, turns: false });

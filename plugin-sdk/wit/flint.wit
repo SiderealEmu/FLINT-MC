@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.128.0;
+package flint:plugin@0.129.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1517,6 +1517,13 @@ interface types {
         /// A look of the plugin's own when worn, in place of the vanilla look's. Players
         /// and mobs with a body like a player's (zombies, skeletons, piglins) show it.
         worn: option<worn-look>,
+        /// For a helmet: what its wearer sees round them, as with a carved pumpkin on the head. A
+        /// PNG laid over the whole screen, with a see-through hole to look through, 16 wide for
+        /// 9 tall (640x360) and at most 1280 wide. Only the wearer sees it, and only through
+        /// their own eyes; the hotbar and all other texts stay above it. A Java game stretches it
+        /// to its window, a Bedrock game shows its edges go on where a screen is wider. A pixel is
+        /// best drawn or not: Bedrock knows nothing in between.
+        view: option<list<u8>>,
         /// An undead mob with this on its head does not burn in daylight, as with any
         /// helmet. False for a mask or a hairstyle: the mob burns as if its head were
         /// bare. Means nothing for the other pieces.
