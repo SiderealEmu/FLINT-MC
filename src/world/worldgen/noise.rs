@@ -478,6 +478,30 @@ impl ColumnNoise {
         if of.layers.iter().any(|(n, _, _)| n.fudge_y.is_some()) {
             return of.get(x as f64, y as f64, z as f64);
         }
+        self.go_to(of, x, z);
+        let mut v = 0f32;
+        for ((n, f, a), o) in of.layers.iter().zip(&mut self.octaves) {
+            v += *a * o.get(n, y as f64 * f);
+        }
+        v
+    }
+
+    /// `get` for all the blocks from `low` up that `out` has room for.
+    pub fn run(&mut self, of: &NoiseStack, x: i32, low: i32, z: i32, out: &mut [f32]) {
+        if of.layers.iter().any(|(n, _, _)| n.fudge_y.is_some()) {
+            for (v, y) in out.iter_mut().zip(low..) {
+                *v = of.get(x as f64, y as f64, z as f64);
+            }
+            return;
+        }
+        self.go_to(of, x, z);
+        out.fill(0.0);
+        for ((n, f, a), o) in of.layers.iter().zip(&mut self.octaves) {
+            o.add_run(n, *f, *a, low, out);
+        }
+    }
+
+    fn go_to(&mut self, of: &NoiseStack, x: i32, z: i32) {
         if self.at != Some((x, z)) {
             self.at = Some((x, z));
             self.octaves.clear();
@@ -488,11 +512,6 @@ impl ColumnNoise {
                 ColumnOctave { fx, fz, rx, rz, ax: smoothstep(rx), az: smoothstep(rz), fy: None, dx: [0.0; 8], gy: [0.0; 8], dz: [0.0; 8] }
             }));
         }
-        let mut v = 0f32;
-        for ((n, f, a), o) in of.layers.iter().zip(&mut self.octaves) {
-            v += *a * o.get(n, y as f64 * f);
-        }
-        v
     }
 }
 
@@ -500,7 +519,46 @@ impl ColumnOctave {
     fn get(&mut self, n: &Perlin, y: f64) -> f32 {
         let y = wrap(y) + n.oy;
         let fy = floor(y);
-        let ry = (y - fy as f64) as f32;
+        self.enter(n, fy);
+        self.at((y - fy as f64) as f32)
+    }
+
+    /// `amplitude` times the noise added to `out`, for the blocks from `low` up: eight at a time
+    /// where these are in one noise cube.
+    fn add_run(&mut self, n: &Perlin, scale: f64, amplitude: f32, low: i32, out: &mut [f32]) {
+        const MANY: usize = 8;
+        let place = |y: i32| {
+            let y = wrap(y as f64 * scale) + n.oy;
+            let fy = floor(y);
+            (fy, (y - fy as f64) as f32)
+        };
+        for (out, low) in out.chunks_mut(MANY).zip((low..).step_by(MANY)) {
+            let (mut cubes, mut within) = ([0i32; MANY], [0f32; MANY]);
+            for i in 0..out.len() {
+                (cubes[i], within[i]) = place(low + i as i32);
+            }
+            // (Heights only rise.)
+            if out.len() == MANY && cubes[0] == cubes[MANY - 1] {
+                self.enter(n, cubes[0]);
+                let mut v = [0f32; MANY];
+                for i in 0..MANY {
+                    v[i] = self.at(within[i]);
+                }
+                for i in 0..MANY {
+                    out[i] += amplitude * v[i];
+                }
+            } else {
+                for i in 0..out.len() {
+                    self.enter(n, cubes[i]);
+                    out[i] += amplitude * self.at(within[i]);
+                }
+            }
+        }
+    }
+
+    /// Goes to the noise cube at a height.
+    #[inline(always)]
+    fn enter(&mut self, n: &Perlin, fy: i32) {
         if self.fy != Some(fy) {
             self.fy = Some(fy);
             for i in 0..8 {
@@ -514,6 +572,11 @@ impl ColumnOctave {
                 self.dz[i] = g[2] * if cz == 0 { self.rz } else { self.rz - 1.0 };
             }
         }
+    }
+
+    /// The noise at a height in the cube.
+    #[inline(always)]
+    fn at(&self, ry: f32) -> f32 {
         let below = ry - 1.0;
         let dy = [ry, ry, below, below, ry, ry, below, below];
         let mut d = [0f32; 8];
@@ -779,6 +842,13 @@ mod tests {
             for (x, z) in [(0, 0), (0, 1), (-17, 300), (29_999_000, -29_999_000), (0, 0)] {
                 for y in (-64..320).rev().chain([5, 6, 200, -64]) {
                     assert_eq!(column.get(&of, x, y, z).to_bits(), of.get(x as f64, y as f64, z as f64).to_bits(), "{x} {y} {z}");
+                }
+                for (low, many) in [(-64, 384), (7, 1), (-3, 13), (100, 0), (-60, 8)] {
+                    let mut out = vec![9f32; many];
+                    column.run(&of, x, low, z, &mut out);
+                    for (v, y) in out.iter().zip(low..) {
+                        assert_eq!(v.to_bits(), of.get(x as f64, y as f64, z as f64).to_bits(), "{x} {y} {z}");
+                    }
                 }
             }
         }
