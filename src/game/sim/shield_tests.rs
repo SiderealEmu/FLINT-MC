@@ -205,6 +205,13 @@ fn a_bedrock_player_who_swings_is_open_to_blows() {
     assert!(s.players[&id].using.is_some() && !s.is_blocking(id), "then it goes up");
     step(&mut s, 5);
     assert!(s.is_blocking(id));
+    // A throw swings the arm, whether its game says so or not.
+    let p = s.players.get_mut(&id).unwrap();
+    let slot = p.inv.selected;
+    p.inv.set(slot, stack("snowball", 4));
+    s.handle(ToGame::UseItem { id, hand: 0, seq: 0 });
+    assert_eq!(s.players[&id].inv.held().count, 3);
+    assert!(s.players[&id].using.is_none(), "down after a throw");
 }
 
 #[test]

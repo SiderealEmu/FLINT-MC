@@ -178,6 +178,16 @@ def items_streams():
             yield f'summon item {x + 1.5 + i} {Y + 1.5} {z + 1.5} {{Item:{{id:"minecraft:stone",count:64}},Age:-32768s}}'
 
 
+def fields(water=True):
+    """Wheat on wet farmland, with a ditch in the middle of every nine rows, growing thirty times faster."""
+    yield 'gamerule random_tick_speed 100'
+    yield f'fill 0 {Y - 1} 0 95 {Y - 1} 95 farmland[moisture=7]'
+    yield f'fill 0 {Y} 0 95 {Y} 95 wheat'
+    for z in range(4, 96, 9) if water else ():
+        yield f'fill 0 {Y} {z} 95 {Y} {z} air'
+        yield f'fill 0 {Y - 1} {z} 95 {Y - 1} {z} water'
+
+
 def orbs():
     return many('experience_orb', 'Age:-32768s,Count:1', more=lambda i: f',Value:{i % 40 + 1}')
 
@@ -251,6 +261,8 @@ CASES = {
     'items': (items, 400, False),
     'items_piled': (items_piled, 200, False),
     'items_streams': (items_streams, 200, False),
+    'fields': (fields, 200, True),
+    'fields_dry': (lambda: fields(False), 200, True),
     'orbs': (orbs, 200, False),
     'arrows': (arrows, 400, False),
     'stands': (stands, 400, False),
@@ -272,6 +284,7 @@ class Server:
         time.sleep(3)
 
     def clear(self):
+        self.rcon.cmd('gamerule random_tick_speed 0')
         for y in range(Y, Y + 32, 4):
             self.rcon.cmd(f'fill 0 {y} 0 95 {y + 3} 95 air strict')
         self.rcon.cmd(f'fill 0 {Y - 1} 0 95 {Y - 1} 95 stone')

@@ -116,7 +116,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`realms`](../examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end,
   islands in the sky that the game puts grass, trees and ores on, and hills with its caves and villages.
 - [`claims`](../examples/claims/src/lib.rs) gives players land of their own, on which strangers can change
-  nothing, from inside or from next door (see [protecting land](players.md#protecting-land)).
+  nothing, from inside or from next door (see [protecting land](players.md#protecting-land)). `/claim show`
+  [draws](screens.md#drawing-into-the-world) where one ends.
 - [`kennel`](../examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their owner: `/pets`
   tells whose one is, `/pets come` and `stay` call them, `/pets give` gives one away
   (see [pets and leads](mobs.md#pets-young-ones-and-leads)).
@@ -128,7 +129,7 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`watchman`](../examples/watchman/src/lib.rs) keeps watch over a village: a person with news and a button for
   phones, `/siege` for a raid with waves told to all, a bell that calls everybody but not all the time, and
   note blocks that are silent at night.
-- [`mason`](../examples/mason/src/lib.rs) is a small world editor: mark a box with an axe, then `/mason set`,
+- [`mason`](../examples/mason/src/lib.rs) is a small world editor: mark a box with an axe (and see it drawn), then `/mason set`,
   `replace`, `walls`, `copy`, `paste right` and `undo`; `load` and `save` for the files of WorldEdit,
   Litematica and structure blocks of both editions.
 - [`board`](../examples/board/src/lib.rs) shows a sidebar, texts around the player list, names and lines

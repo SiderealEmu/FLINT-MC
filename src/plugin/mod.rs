@@ -51,6 +51,7 @@ pub mod deeds;
 mod lists;
 pub mod loot;
 pub mod marks;
+mod memories;
 pub mod menu;
 pub mod menu_pictures;
 pub mod mobs;
@@ -769,6 +770,10 @@ pub trait Host {
     fn show_lights(&mut self, plugin: &str, id: i32, lights: Vec<ShownLight>) -> Result<(), String> {
         Err("not supported".into())
     }
+    fn draw(&mut self, plugin: &str, id: i32, drawings: &[Drawing]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn erase(&mut self, plugin: &str, id: i32, names: Option<&[String]>) {}
     fn set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
         Err("not supported".into())
     }
@@ -2299,6 +2304,13 @@ impl Plugins {
     pub fn count_tick(&mut self) {
         if let Some(rt) = &mut self.rt {
             rt.count_tick();
+        }
+    }
+
+    /// The game stands still from now on: what plugins have in memory can wait on the disk.
+    pub fn all_away(&mut self) {
+        if let Some(rt) = &mut self.rt {
+            rt.all_away();
         }
     }
 

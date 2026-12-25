@@ -5,6 +5,27 @@ use super::collide::{self, Who};
 use super::mob::view;
 use crate::world::World;
 
+/// The whole number below or above, as blocks need it all the time: what `floor() as i32` and `ceil()
+/// as i32` give, but without a call for each (processors have an instruction for it, but not all that
+/// Flint runs on).
+pub trait Whole {
+    fn below(self) -> i32;
+    fn above(self) -> i32;
+}
+
+impl Whole for f64 {
+    #[inline(always)]
+    fn below(self) -> i32 {
+        let near = self as i32;
+        near.saturating_sub((self < near as f64) as i32)
+    }
+    #[inline(always)]
+    fn above(self) -> i32 {
+        let near = self as i32;
+        near.saturating_add((self > near as f64) as i32)
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Aabb {
     pub min: [f64; 3],
@@ -49,9 +70,9 @@ pub fn block_boxes(world: &World, area: &Aabb) -> Vec<Aabb> {
 /// Collision boxes `who` meets of the blocks a box touches.
 pub fn block_boxes_for(world: &World, who: &Who, area: &Aabb) -> Vec<Aabb> {
     let mut out = Vec::new();
-    let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
-    let (y0, y1) = ((area.min[1].floor() as i32).saturating_sub(1), area.max[1].ceil() as i32);
-    let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
+    let (x0, x1) = (area.min[0].below(), area.max[0].above());
+    let (y0, y1) = ((area.min[1].below()).saturating_sub(1), area.max[1].above());
+    let (z0, z1) = (area.min[2].below(), area.max[2].above());
     if view::is_vast([x0, y0, z0], [x1, y1, z1]) {
         view::block_boxes_for(&view::Region::new(world), who, area, &mut out);
         return out;
@@ -140,3 +161,18 @@ pub fn move_box_for(world: &World, who: &Who, b: &Aabb, d: [f64; 3]) -> Moved {
     Moved { delta: out, on_ground: hit[1] && d[1] < 0.0, hit }
 }
 
+
+#[cfg(test)]
+mod tests {
+    use super::Whole;
+
+    #[test]
+    fn whole_numbers_are_those_of_floor_and_ceil() {
+        let mut rng = fastrand::Rng::with_seed(5);
+        let edges = [0.0, -0.0, 0.5, 1.0, 2147483646.5, 2147483647.0, 2147483647.5, 2147483648.0, 2147483649.5, 1e300, 5e-324, f64::INFINITY, f64::NAN];
+        let drawn: Vec<f64> = (0..200_000).map(|i| if i % 2 == 0 { (rng.f64() - 0.5) * 6e7 } else { f64::from_bits(rng.u64(..)) }).collect();
+        for v in edges.into_iter().flat_map(|v| [v, -v]).chain(drawn) {
+            assert_eq!((v.below(), v.above()), (v.floor() as i32, v.ceil() as i32), "{v}");
+        }
+    }
+}

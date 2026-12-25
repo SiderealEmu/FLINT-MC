@@ -19,7 +19,7 @@ use crate::game::collide::{self, Who};
 use crate::game::gameevent::GameEvent;
 use crate::game::effect;
 use crate::game::envattr::Attr;
-use crate::game::physics::Aabb;
+use crate::game::physics::{Aabb, Whole};
 use crate::game::player::PortalKind;
 use crate::game::sim::plugin_fights::Lit;
 use crate::plugin::FireCause;
@@ -114,7 +114,8 @@ pub fn bounce_restitution(state: u16) -> f32 {
 
 /// The block tag `suppresses_bounce`.
 pub fn suppresses_bounce(state: u16) -> bool {
-    tag_has("suppresses_bounce", state)
+    static STOPS: BlockTag = BlockTag::new("suppresses_bounce");
+    STOPS.has(registry().block_index(state))
 }
 
 fn block_name(state: u16) -> &'static str {
@@ -195,7 +196,7 @@ fn colliders(m: &Mob, v: &dyn BlockView, scene: Option<&super::Scene>, area: &Aa
         let skips = super::vehicle::cart_track::collision_skips(m, v);
         if skips.iter().any(Option::is_some) {
             out.retain(|b| {
-                let cell = Some([b.min[0].floor() as i32, b.min[1].floor() as i32, b.min[2].floor() as i32]);
+                let cell = Some([b.min[0].below(), b.min[1].below(), b.min[2].below()]);
                 !skips.contains(&cell)
             });
         }
@@ -261,9 +262,9 @@ fn solid_entities(m: &Mob, scene: &super::Scene, area: &Aabb, out: &mut Vec<Aabb
 /// of a lava source is solid to it while it is above that half and no lava lies on top.
 fn lava_surface_boxes(m: &Mob, v: &dyn BlockView, area: &Aabb, out: &mut Vec<Aabb>) {
     let bottom = m.pos[1];
-    let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
-    let (y0, y1) = ((area.min[1].floor() as i32).saturating_sub(1), area.max[1].ceil() as i32);
-    let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
+    let (x0, x1) = (area.min[0].below(), area.max[0].above());
+    let (y0, y1) = ((area.min[1].below()).saturating_sub(1), area.max[1].above());
+    let (z0, z1) = (area.min[2].below(), area.max[2].above());
     if view::is_vast([x0, y0, z0], [x1, y1, z1]) {
         return;
     }
@@ -384,9 +385,9 @@ pub fn is_free(m: &Mob, v: &dyn BlockView, b: &Aabb) -> bool {
 
 /// `Level.containsAnyLiquid`.
 pub fn contains_liquid(v: &dyn BlockView, b: &Aabb) -> bool {
-    let (x0, x1) = (b.min[0].floor() as i32, b.max[0].ceil() as i32);
-    let (y0, y1) = (b.min[1].floor() as i32, b.max[1].ceil() as i32);
-    let (z0, z1) = (b.min[2].floor() as i32, b.max[2].ceil() as i32);
+    let (x0, x1) = (b.min[0].below(), b.max[0].above());
+    let (y0, y1) = (b.min[1].below(), b.max[1].above());
+    let (z0, z1) = (b.min[2].below(), b.max[2].above());
     for x in x0..x1 {
         for y in y0..y1 {
             for z in z0..z1 {
@@ -485,10 +486,10 @@ pub fn on_pos(m: &Mob, v: &dyn BlockView, off: f32) -> [i32; 3] {
         if (off <= 0.5 && sp == Special::Fence) || sp == Special::Wall || sp == Special::FenceGate {
             s
         } else {
-            [s[0], (m.pos[1] - off as f64).floor() as i32, s[2]]
+            [s[0], (m.pos[1] - off as f64).below(), s[2]]
         }
     } else {
-        [m.pos[0].floor() as i32, (m.pos[1] - off as f64).floor() as i32, m.pos[2].floor() as i32]
+        [m.pos[0].below(), (m.pos[1] - off as f64).below(), m.pos[2].below()]
     }
 }
 
@@ -1086,6 +1087,8 @@ pub fn camera_top(v: &dyn BlockView, source: bool, y: i32, top: f64, [x, z]: [i3
     if source && sturdy(v.block(x, y + 1, z), 0, Support::Full) { y as f64 + 1.0 } else { top }
 }
 
+static STOPS_FLOW: BlockTag = BlockTag::new("blocks_fluid_flow");
+
 /// `FlowingFluid.getFlow`: which way a fluid block pushes (unit vector, or zero).
 pub fn flow(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> [f64; 3] {
     // Direction.Plane.HORIZONTAL: north, east, south, west.
@@ -1104,7 +1107,7 @@ pub fn flow(v: &dyn BlockView, f: Fluid, x: i32, y: i32, z: i32) -> [f64; 3] {
         let mut nh = n.own_height();
         let mut dist = 0.0f32;
         if nh == 0.0 {
-            if !tag_has("blocks_fluid_flow", ns) {
+            if !STOPS_FLOW.has(registry().block_index(ns)) {
                 let b = fluid::of(v.block(x + dx, y - 1, z + dz));
                 if same(b) {
                     nh = b.own_height();
@@ -1177,12 +1180,12 @@ pub fn fluid_contact(m: &mut Mob, v: &dyn BlockView, fast_lava: bool, pushed: bo
         }
         bb.min[1] = bb.min[1].max(top);
     }
-    let (x0, y0, z0) = (bb.min[0].floor() as i32, bb.min[1].floor() as i32, bb.min[2].floor() as i32);
-    let (x1, y1, z1) = (bb.max[0].ceil() as i32 - 1, bb.max[1].ceil() as i32 - 1, bb.max[2].ceil() as i32 - 1);
+    let (x0, y0, z0) = (bb.min[0].below(), bb.min[1].below(), bb.min[2].below());
+    let (x1, y1, z1) = (bb.max[0].above() - 1, bb.max[1].above() - 1, bb.max[2].above() - 1);
     if !v.loaded(x0 - 1, z0 - 1) || !v.loaded(x1 + 1, z1 + 1) {
         return;
     }
-    let (ex, ez) = (m.pos[0].floor() as i32, m.pos[2].floor() as i32);
+    let (ex, ez) = (m.pos[0].below(), m.pos[2].below());
     let eye_y = m.pos[1] + m.eye_height();
     // (height, flow sum, count) per fluid for currents.
     let mut cur = [(0.0f64, [0.0f64; 3], 0u32); 2];
@@ -1289,7 +1292,7 @@ pub fn in_rain(m: &Mob, cx: &Cx) -> bool {
     }
     let p = m.block_pos();
     let rains = |y: i32| cx.view.height(view::HM_MOTION_BLOCKING, p[0], p[2]) <= y && cx.precipitation(p[0], y, p[2]) == super::Precipitation::Rain;
-    rains(p[1]) || rains((m.pos[1] + m.height()).floor() as i32)
+    rains(p[1]) || rains((m.pos[1] + m.height()).below())
 }
 
 pub fn in_water_or_rain(m: &Mob, cx: &Cx) -> bool {
@@ -1356,7 +1359,7 @@ pub fn lit_so_far() -> u64 {
 /// `Entity.igniteForTicks`; for the living the burning time says how long. `lit`: what does it,
 /// where plugins may be asked.
 pub fn ignite_for_ticks(m: &mut Mob, ticks: i32, lit: Option<Lit>) {
-    let ticks = if m.t.has(super::MobType::LIVING) { (ticks as f64 * m.attr(super::types_gen::attr::BURNING_TIME)).ceil() as i32 } else { ticks };
+    let ticks = if m.t.has(super::MobType::LIVING) { (ticks as f64 * m.attr(super::types_gen::attr::BURNING_TIME)).above() } else { ticks };
     if m.fire_ticks < ticks {
         if m.fire_ticks <= 0 && m.t.has(super::MobType::LIVING) && !m.fire_immune() {
             if lit.is_some() || m.lit.is_some() {
@@ -1832,7 +1835,7 @@ pub fn landing_dust(s: u16, p: [i32; 3], pos: [f64; 3], fd: f64, safe: f64) -> O
         return None;
     }
     let mut at = pos;
-    if p[0] != pos[0].floor() as i32 || p[2] != pos[2].floor() as i32 {
+    if p[0] != pos[0].below() || p[2] != pos[2].below() {
         // On the edge of a block next to the one above the abyss: at that block's side.
         let (dx, dz) = (pos[0] - p[0] as f64 - 0.5, pos[2] - p[2] as f64 - 0.5);
         let far = dx.abs().max(dz.abs());
@@ -1858,7 +1861,7 @@ pub fn fall_damage(m: &Mob, fd: f64, modifier: f32) -> i32 {
     }
     let safe = m.attr(attr::SAFE_FALL_DISTANCE);
     let mul = m.attr(attr::FALL_DAMAGE_MULTIPLIER);
-    ((fd + 1.0e-6 - safe) * modifier as f64 * mul).floor() as i32 - m.b.fall_damage_relief(m)
+    ((fd + 1.0e-6 - safe) * modifier as f64 * mul).below() - m.b.fall_damage_relief(m)
 }
 
 /// `propagateFallToPassengers`: whoever sits on it falls as far (on types that never mind a
@@ -1976,7 +1979,7 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
             combat::hurt(m, cx, Damage::of(DamageKind::InWall), 1.0);
         }
         let eye = m.eye();
-        let eye_block = state_at(cx.view, [eye[0].floor() as i32, eye[1].floor() as i32, eye[2].floor() as i32]);
+        let eye_block = state_at(cx.view, [eye[0].below(), eye[1].below(), eye[2].below()]);
         let max_air = m.b.max_air(m);
         if m.water.eyes && block_name(eye_block) != "bubble_column" {
             let can_drown = !m.b.can_breathe_underwater(m) && !m.has_effect(effect::WATER_BREATHING) && !m.has_effect(effect::CONDUIT_POWER);
@@ -2042,9 +2045,9 @@ pub fn in_wall(m: &Mob, v: &dyn BlockView) -> bool {
     let e = m.eye();
     let eb = Aabb { min: [e[0] - w / 2.0, e[1] - 5.0e-7, e[2] - w / 2.0], max: [e[0] + w / 2.0, e[1] + 5.0e-7, e[2] + w / 2.0] };
     let reg = registry();
-    for x in eb.min[0].floor() as i32..=eb.max[0].floor() as i32 {
-        for y in eb.min[1].floor() as i32..=eb.max[1].floor() as i32 {
-            for z in eb.min[2].floor() as i32..=eb.max[2].floor() as i32 {
+    for x in eb.min[0].below()..=eb.max[0].below() {
+        for y in eb.min[1].below()..=eb.max[1].below() {
+            for z in eb.min[2].below()..=eb.max[2].below() {
                 let s = v.block(x, y, z);
                 let info = reg.info(s);
                 if !crate::data::reloaded::suffocates(s) {
@@ -2241,7 +2244,7 @@ fn push_entities(m: &mut Mob, cx: &mut Cx) {
 /// (Mobs that never climb, and spiders, which do it their own way, have said so already.)
 pub fn climbing(e: &super::scene::Ent, at: [f64; 3], v: &dyn BlockView) -> bool {
     use super::scene::Ent;
-    e.living() && !e.has(Ent::NO_LADDERS | Ent::FLYING) && climbs_at(v, at.map(|c| c.floor() as i32), false)
+    e.living() && !e.has(Ent::NO_LADDERS | Ent::FLYING) && climbs_at(v, at.map(|c| c.below()), false)
 }
 
 /// `LivingEntity.isPushable`.
@@ -2255,7 +2258,7 @@ pub fn burn_in_daylight(m: &mut Mob, cx: &mut Cx) {
         return;
     }
     let e = m.eye();
-    let p = [m.pos[0].floor() as i32, e[1].floor() as i32, m.pos[2].floor() as i32];
+    let p = [m.pos[0].below(), e[1].below(), m.pos[2].below()];
     let br = cx.brightness(p);
     let wet = in_water_or_rain(m, cx) || m.in_powder_snow || m.was_in_powder_snow;
     if br > 0.5 && m.rng.float() * 30.0 < (br - 0.4) * 2.0 && !wet && super::nav::can_see_sky(cx.view, p) {

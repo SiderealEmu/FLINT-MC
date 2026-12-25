@@ -38,6 +38,7 @@ pub(in crate::bedrock) mod cmd;
 mod cmdlist;
 mod cracks;
 mod decor;
+mod drawings;
 mod keep;
 mod locator;
 mod mob_list;
@@ -285,6 +286,7 @@ struct Conn {
     far_more: bool,
     /// The blocks the client is shown in place of the real ones.
     mirages: crate::game::mirage::Mirages,
+    drawings: drawings::Drawings,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -605,6 +607,7 @@ fn keep_current(p: &mut crate::game::mob::track::MobSpawn, u: &crate::game::mob:
             p.health = *health;
             p.max_health = *max_health;
         }
+        MobUpdate::Air { data, .. } => p.data = data.clone(),
         MobUpdate::Passengers { list, seats, .. } => {
             p.passengers = list.clone();
             p.seats = seats.clone();
@@ -690,6 +693,7 @@ impl Conn {
             far_asked: FxHashSet::default(),
             far_more: false,
             mirages: Default::default(),
+            drawings: Default::default(),
             viewer: Default::default(),
             chunks_rx,
             dim: Dim::Overworld,
@@ -2764,6 +2768,9 @@ impl Conn {
                 keep_current(p, u);
                 continue;
             }
+            if list.far && matches!(u, MobUpdate::Air { due: false, .. }) {
+                continue;
+            }
             let Some(mut shown) = self.mobs.next_mut(id, &mut at) else {
                 self.decor_update(u);
                 continue;
@@ -3233,6 +3240,7 @@ impl Conn {
         for id in gone {
             self.send(REMOVE_ACTOR, |b| b.zz64(id));
         }
+        self.no_drawings();
         self.pending_entities.clear();
         self.pending_mobs.clear();
         self.late.clear();
@@ -3695,6 +3703,7 @@ impl Conn {
                     self.tell_late(late);
                 }
             }
+            Event::Drawings(news) => self.draw(news),
             Event::Mirages(list) => {
                 for &(pos, state, layer) in list.iter() {
                     self.mirages.set(pos, state);

@@ -110,6 +110,7 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | `Chunk.getStructures`, `World.getStructures` | `BlockPos::structures` |
 | `World.spawnEntity`, `dropItem`, `strikeLightning`, `createExplosion` | `server::spawn_entity`, `drop_item`, `strike_lightning`, `explode` |
 | `Player.sendBlockChange` | `Player::show_block`, which stays until you take it back |
+| Particles along a border, block displays as lines | [`Player::draw`](screens.md#drawing-into-the-world) |
 | `Player.setCompassTarget`, `setViewDistance` | `Player::set_compass`, `Player::set_view_distance` |
 | `Player.showElderGuardian`, `playEffect(EntityEffect.TOTEM_RESURRECT)` | `Player::show_screen_effect` |
 | `Player.sendHurtAnimation` | `Player::shake_camera`, which is the same on Java and shakes the camera on Bedrock |

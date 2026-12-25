@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.121.0;
+package flint:plugin@0.122.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -853,6 +853,39 @@ interface types {
         pos: block-pos,
         /// How bright it is there, 1 to 15 (a torch gives 14).
         level: u8,
+    }
+
+    /// What is drawn (`drawing`).
+    variant drawing-shape {
+        /// A line from `at` to there.
+        line(vec3),
+        /// A line with a tip at its end.
+        arrow(vec3),
+        /// The twelve edges of a box: `at` is one corner, this the one across from it.
+        box(vec3),
+        /// A level circle around `at` with this radius.
+        circle(f32),
+        /// A ball around `at` with this radius, as three circles.
+        ball(f32),
+        /// Words that turn to whoever looks, with `§` codes and line breaks. They stand above `at`.
+        text(string),
+    }
+
+    /// Something drawn into the world for one player (`draw`).
+    record drawing {
+        /// What your plugin calls it: another one of the same name takes its place.
+        name: string,
+        dimension: dimension,
+        /// Where a line begins, a corner of a box, the middle of a circle.
+        at: vec3,
+        shape: drawing-shape,
+        /// `0xRRGGBB`. Bedrock players see just this colour. Java's game has no lines of its own: its
+        /// players see beams a sixteenth of a block thick, of the block that comes closest to it.
+        color: u32,
+        /// It is seen through blocks. (On Bedrock only words are; lines are as its game draws them.)
+        through-blocks: bool,
+        /// For how many ticks it is there; `none`: until you erase it.
+        lasts: option<u32>,
     }
 
     /// What is behind something that happens (`get-origin`).
@@ -4541,7 +4574,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -5171,6 +5204,18 @@ interface server {
     /// player's game works light out from block to block, so to move one, give it another place.
     /// At most 256 of one plugin. They last until the player leaves or the plugin stops.
     show-lights: func(player: s32, lights: list<shown-light>) -> result<_, string>;
+    /// Draw into the world for one player: lines, arrows, the edges of boxes, circles, words. For the
+    /// border of a claim, a box that is marked, the way to go. Nobody else sees it, and it is
+    /// nothing that anyone could touch. What your plugin has drawn for them under other names stays;
+    /// under the same name, a line moves smoothly to its new place. They see what is drawn in the
+    /// dimension they are in, and find the rest when they go there.
+    ///
+    /// Drawings last until their time is over, you `erase` them, the player leaves or the plugin
+    /// stops. A player sees at most 256 of all plugins, of at most 4,096 lines together (a circle has
+    /// up to 96, and a long line counts anew every 32 blocks).
+    draw: func(player: s32, drawings: list<drawing>) -> result<_, string>;
+    /// Take away what your plugin has drawn for a player: the drawings with these names, or all of them.
+    erase: func(player: s32, names: option<list<string>>);
     /// Let only some players see a mob, an item or another entity, by their UUIDs: words that
     /// float for one player, a helper of their own, a find that is only theirs. For everybody
     /// else it is not there on the screen; they may hear it, and mobs and blocks notice it as

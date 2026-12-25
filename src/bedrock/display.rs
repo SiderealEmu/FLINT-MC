@@ -38,19 +38,19 @@ use std::sync::Arc;
 /// PrimitiveShapes (gophertunnel `IDPrimitiveShapes`).
 pub const PRIMITIVE_SHAPES: u32 = 328;
 /// `PrimitiveShapeText`.
-const SHAPE_TEXT: u8 = 4;
+pub(super) const SHAPE_TEXT: u8 = 4;
 /// `ShapeDataText` and `ShapeDataLast` (no data).
-const DATA_TEXT: u32 = 2;
-const DATA_NONE: u32 = 0;
+pub(super) const DATA_TEXT: u32 = 2;
+pub(super) const DATA_NONE: u32 = 0;
 
 /// The Java text's line height in blocks (10 font pixels of 0.025), and Bedrock's at scale 1
 /// (Geyser measured it).
-const JAVA_LINE: f64 = 0.25;
-const BEDROCK_LINE: f64 = 0.266071429;
+pub(super) const JAVA_LINE: f64 = 0.25;
+pub(super) const BEDROCK_LINE: f64 = 0.266071429;
 /// Java anchors the text at the bottom of its background, Bedrock its first line a tenth of
 /// a line below the top; every further line moves Bedrock's text up this much.
-const ANCHOR_OFFSET: f64 = JAVA_LINE * 0.1;
-const EXTRA_LINE_OFFSET: f64 = 0.125;
+pub(super) const ANCHOR_OFFSET: f64 = JAVA_LINE * 0.1;
+pub(super) const EXTRA_LINE_OFFSET: f64 = 0.125;
 
 /// How a display is shown just now; another way takes another actor.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -352,7 +352,7 @@ pub fn clear_shape(id: i32) -> Vec<u8> {
 }
 
 /// gophertunnel `BEARGB`: the colour as a big-endian int of A | R<<8 | G<<16 | B<<24.
-fn argb(b: &mut Vec<u8>, c: u32) {
+pub(super) fn argb(b: &mut Vec<u8>, c: u32) {
     let (a, r, g, bl) = (c >> 24 & 255, c >> 16 & 255, c >> 8 & 255, c & 255);
     b.extend_from_slice(&(a | r << 8 | g << 16 | bl << 24).to_be_bytes());
 }

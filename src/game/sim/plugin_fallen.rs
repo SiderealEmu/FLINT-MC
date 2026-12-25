@@ -106,6 +106,7 @@ impl Sim {
         for id in self.players.all_ids().copied().collect::<Vec<_>>() {
             self.hide_full_picture(plugin, id);
             _ = self.plug_show_lights(plugin, id, Vec::new());
+            self.plug_erase(plugin, id, None);
             self.release_camera(plugin, id);
             self.clear_sidebar(plugin, id);
             self.close_form(plugin, id);

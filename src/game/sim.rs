@@ -358,6 +358,7 @@ mod plugin_drop_tests;
 mod plugin_items;
 mod plugin_liquids;
 mod plugin_machines;
+mod plugin_drawings;
 mod plugin_mirages;
 mod plugin_creatures;
 mod plugin_guard;
@@ -369,6 +370,8 @@ mod plugin_mark_tests;
 mod structure_shades;
 #[cfg(test)]
 mod structure_shade_tests;
+#[cfg(test)]
+mod plugin_drawing_tests;
 #[cfg(test)]
 mod plugin_mirage_tests;
 mod plugin_languages;
@@ -1104,9 +1107,12 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
         // With nobody online the game runs for pause_when_empty_seconds, then only plugin
         // timers and profilers keep the loop going.
         let awake = !sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty() || sim.land.at_the_door();
-        if std::mem::replace(&mut still, !awake) && awake {
+        let stood = std::mem::replace(&mut still, !awake);
+        if stood && awake {
             clock.restart(tokio::time::Instant::now());
             alarm.as_mut().reset(clock.next);
+        } else if !stood && !awake {
+            sim.plugins.all_away();
         }
         let turn = match &mut due {
             Some((left @ 1.., _)) => {
@@ -4193,6 +4199,9 @@ impl Sim {
 
     /// `ServerPlayer.tick`, which comes with the level's entities: what a player digs goes on.
     fn player_in_level(&mut self, id: i32) {
+        if self.players.get(&id).and_then(|p| p.drawings.ends).is_some_and(|t| t <= self.tick) {
+            self.drawings_end(id);
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.body_gone() {
             return;

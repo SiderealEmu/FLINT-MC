@@ -6475,6 +6475,35 @@ def warps(op, user, out, folder):
     expect(r == ['There is no gate any more', 'There is no warp called gate'] and hint == (6, ['home']), f'a forgotten name is no longer completed ({r}, {hint})')
     return op, user
 
+def beams(op, all):
+    """The lines a plugin draws (API 0.122) as this client has them: {entity: [from, to, block]} in
+    `all`, brought up to date by the packets that came since. Each is a block display that stands
+    above the world, stretched to a beam a sixteenth of a block thick."""
+    for p, d in op.pk:
+        if p == 1:
+            eid, j = rvi(d, 0); ty, j = rvi(d, j + 16)
+            if ty == BLOCK_DISPLAY and eid < -1 << 30: all[eid] = [struct.unpack('>ddd', d[j:j+24]), None, None]
+        elif p == REMOVE_ENTITIES:
+            n, j = rvi(d, 0)
+            for _ in range(n): eid, j = rvi(d, j); all.pop(eid, None)
+        elif p == SET_ENTITY_DATA:
+            eid, v = display_values(d)
+            if eid not in all: continue
+            stands, (a, b, _, w), t = all[eid][0], v[13], 1 / 16
+            def lies(p):
+                p = [p[0] * t, p[1] * t, p[2]]
+                c = [b * p[2], -a * p[2], a * p[1] - b * p[0]]
+                e = [b * c[2], -a * c[2], a * c[1] - b * c[0]]
+                return tuple(round(stands[i] + v[11][i] + p[i] + 2 * w * c[i] + 2 * e[i], 2) + 0.0 for i in range(3))
+            all[eid] = [stands, (lies((0.5, 0.5, t / 2)), lies((0.5, 0.5, v[12][2] - t / 2))), v.get(9)]
+    return all
+
+def edges(lo, hi):
+    """The edges of the box around these blocks."""
+    hi = [v + 1 for v in hi]
+    corner = lambda n: tuple(float(hi[i] if n >> i & 1 else lo[i]) for i in range(3))
+    return sorted((corner(n), corner(n | 1 << i)) for n in range(8) for i in range(3) if not n >> i & 1)
+
 def mason(op, user, folder):
     """Many blocks changed at once (API 0.82), with the small world editor."""
     x, y, z = 1196, -60, 1196
@@ -6493,11 +6522,22 @@ def mason(op, user, folder):
                                          (2, 0, 0, 'stone'), (2, 1, 0, 'stone'), (1, 1, 0, 'wall_torch[facing=west]'), (2, 1, 1, 'oak_planks'), (0, 1, 1, 'oak_planks')]):
         op.run(f'setblock {x + dx} {y + dy} {z + dz} {b}', 0.1)
     op.run('mason wand', 0.4); op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    user.pump(0.1); user.pk.clear()
     op.pk.clear(); op.dig(x, y, z); op.pump(0.4)
     first = [d for p, d in op.pk if f'Corner 1: {x} {y} {z}'.encode() in d]
+    drawn = beams(op, {}); one = sorted(b[1] for b in drawn.values())
     op.pk.clear(); op.use_on(x + 2, y + 1, z + 1, 4); op.pump(0.4)
     second = [d for p, d in op.pk if f'Corner 2: {x + 2} {y + 1} {z + 1}'.encode() in d and b'(12 blocks)' in d]
+    beams(op, drawn); user.pump(0.2)
     expect(first and second and there(f'if block {x} {y} {z} oak_stairs') and there(f'if block {x + 2} {y + 2} {z + 1} air'), f'the axe marks two corners and does nothing else ({len(first)}, {len(second)})')
+    three = sorted(b[1] for b in drawn.values())
+    want = edges((x, y, z), (x, y, z)), edges((x, y, z), (x, y, z)) + edges((x, y, z), (x + 2, y + 1, z + 1)) + edges((x + 2, y + 1, z + 1), (x + 2, y + 1, z + 1))
+    expect(one == want[0] and three == sorted(want[1]) and not beams(user, {}), f'whoever marks a box sees its edges, and nobody else does ({one}, {three}, {len(beams(user, {}))})')
+    op.pk.clear(); op.run('mason 2', 0.4); ids = set(drawn); beams(op, drawn)
+    lines = sorted(b[1] for b in drawn.values())
+    expect(set(drawn) == ids and {b[2] for b in drawn.values()} == {None, 2} and lines == sorted(edges((x, y, z), (x, y, z)) + edges((x, y, z - 2), (x + 1, y, z)) + edges((x + 1, y, z - 2), (x + 1, y, z - 2))),
+           f'the lines glide to the new corner ({lines})')
+    op.use_on(x + 2, y + 1, z + 1, 4); op.pump(0.4)
     op.run('mason size'); r = said()
     expect('3 x 2 x 2' in r and 'oak_planks 2' in r and 'stone 2' in r and 'air 5' in r, f'/mason size counts what is in it ({r})')
 
@@ -6542,7 +6582,10 @@ def mason(op, user, folder):
     expect(ok and there(f'if block {lo[0] - 1} {y} {z} air') and there(f'if block {x} {y + 1} {z} water[level=0]'), f'water stays where it was put ({said()})')
     ok = changed('mason set nonsense', 'nothing', 1); r = said()
     expect('nonsense' in r, f'a block that is none is told ({r})')
-    changed('mason set air', '24,576'); op.run('gamerule random_tick_speed 3'); op.run('clear'); op.run('kill @e[type=item]')
+    changed('mason set air', '24,576'); op.run('gamerule random_tick_speed 3')
+    op.run('mason none', 0.3); op.pk.clear(); op.run('mason 1', 0.3); drawn = beams(op, {}); had = len(drawn); op.pk.clear(); op.run('mason none', 0.3); beams(op, drawn)
+    expect(had == 12 and not drawn, f'/mason none takes the lines away ({had}, {len(drawn)} are left)')
+    op.run('clear'); op.run('kill @e[type=item]')
     buildings(op, os.path.join(folder, 'plugins', 'mason', 'buildings'), changed)
 
 def nbt_file(root):
