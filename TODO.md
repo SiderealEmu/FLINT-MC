@@ -883,6 +883,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
   game; Bedrock only tested with a scripted client
 - [x] Plugins have a say in every sound the server sends, for each player: softer, from elsewhere, another
   one or none (API 0.130)
+- [x] What lies on a shown sea, such as foam on its waves, goes with it (`show-covered-sea`, API 0.134).
 - [x] Plugins bring what a player sees nearer, and say how strong their spyglass is (`set-zoom`, `set-spyglass`, API 0.132).
   Tested with scripted clients and seen in the real Java game.
   - [ ] See on a real Bedrock game how the zoom looks, and whether its spyglass can be made weaker too
