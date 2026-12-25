@@ -272,18 +272,18 @@ fn cubes_round(p: P, mut f: impl FnMut(P)) {
 
 /// What a block is to the wires around it.
 #[derive(Clone, Copy, Default)]
-struct Part {
+pub(super) struct Part {
     /// Does nothing when a neighbour tells it of a change (`exec_neighbor_changed`).
-    deaf: bool,
+    pub deaf: bool,
     /// Never gives power.
     mute: bool,
     /// Does nothing when the wire beside it changes its power and no more (`update_shape`).
     still: bool,
     /// What it is may change without the block changing.
-    odd: bool,
+    pub odd: bool,
 }
 
-fn part(state: u16) -> Part {
+pub(super) fn part(state: u16) -> Part {
     static T: std::sync::OnceLock<Vec<Part>> = std::sync::OnceLock::new();
     T.get_or_init(|| {
         let r = registry();
@@ -318,8 +318,9 @@ fn part_of(block: u16, state: u16) -> Part {
     }
 }
 
-/// Whether a block does nothing when a wire in direction `dir` of it changes its power.
-fn stays_still(state: u16, dir: u8) -> bool {
+/// Whether a block does nothing when a wire, a diode or an observer in direction `dir` of it
+/// changes its power.
+pub(super) fn stays_still(state: u16, dir: u8) -> bool {
     match kind::of(state) {
         Kind::Observer => kind::facing(state) != Some(dir),
         // (One that comes in from the side might lock it.)

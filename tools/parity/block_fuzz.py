@@ -8,7 +8,8 @@ blocks of every pile are compared after 1, 2, 4, 7, 12, 25 and 50 ticks.
   THINGS=1 block_fuzz.py ...              (what lies and flies in the piles, instead of the blocks)
   ALSO='worldborder center 0 0;worldborder set 9' ...  (commands before the first round, for all that builds on this one)
   BLASTS=1 block_fuzz.py ...              (what a blast in the pile does to them)
-  FAMILY=dust,pistons block_fuzz.py ...   (piles of these families alone; `dust` is mostly redstone dust)
+  FAMILY=dust,pistons block_fuzz.py ...   (piles of these families alone; `dust` is mostly redstone dust,
+                                           `diodes` repeaters, comparators and observers)
 
 Both servers: a superflat world that does not pause when empty. No player is needed. The game is
 frozen and stepped (`/tick step`), so both do the same number of ticks. Every pile stands in a
@@ -88,6 +89,7 @@ FAMILIES = {
 }
 if os.environ.get('FAMILY'):
     FAMILIES['dust'] = 'redstone_wire ' * 14 + 'stone stone stone glass stone_slab lever redstone_block repeater comparator redstone_lamp redstone_wall_torch observer'
+    FAMILIES['diodes'] = 'repeater ' * 9 + 'comparator comparator comparator observer observer observer redstone_wire redstone_wire lever redstone_block redstone_torch redstone_lamp copper_bulb stone stone'
     FAMILIES = {f: FAMILIES[f] for f in os.environ['FAMILY'].split(',')}
 
 
