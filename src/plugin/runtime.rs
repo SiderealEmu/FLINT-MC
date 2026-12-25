@@ -726,6 +726,21 @@ fn plugin_files(s: &Settings) -> Vec<PathBuf> {
     files
 }
 
+/// How often the log says how far the plugins are while their code is made.
+const TELL_AGAIN: Duration = Duration::from_secs(5);
+
+/// What the log says before the code of the plugin at `n` is made: a server with many plugins does
+/// that for the better part of a minute at its first start, and would seem to hang. None when it
+/// will not take long.
+fn being_made(files: &[PathBuf], n: usize) -> Option<String> {
+    let left: u64 = files[n..].iter().filter_map(|f| f.metadata().ok()).map(|m| m.len()).sum();
+    let all = files.len();
+    (left >= 2 << 20).then(|| match n {
+        0 => format!("Making {all} plugin(s) ready for this machine. That takes a while, but only once for each version of a plugin and of Flint"),
+        _ => format!("Making plugins ready for this machine, once for each version: {n} of {all} are ready"),
+    })
+}
+
 /// Remove the kept code of plugins that are not in the folder any more.
 pub(super) fn tidy_code(s: &Settings) {
     compiled::tidy(&s.code_folder, &plugin_files(s));
@@ -793,10 +808,17 @@ impl Ready {
             }
         };
         let (mut found, mut code, mut broken) = (Vec::new(), Vec::new(), Vec::new());
+        let mut told: Option<Instant> = None;
         // One after the other: worker threads would keep the memory they freed.
-        for f in &files {
+        for (n, f) in files.iter().enumerate() {
             let file = f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let code_of = compiled::component(&engine, f, &s.code_folder);
+            let making = || {
+                if told.is_none_or(|t| t.elapsed() >= TELL_AGAIN) && let Some(line) = being_made(&files, n) {
+                    log::info!("{line}");
+                    told = Some(Instant::now());
+                }
+            };
+            let code_of = compiled::component(&engine, f, &s.code_folder, making);
             let wants = code_of.as_ref().ok().map(|c| wanted_powers(c, &engine));
             match code_of.and_then(|c| identify(&engine, &linker, &c, s)) {
                 Ok((pre, info, older)) => {
@@ -816,7 +838,7 @@ impl Ready {
     pub fn look_at(s: &Settings, file: &std::path::Path) -> Result<(PluginInfo, Option<Powers>), String> {
         let engine = engine().map_err(|e| format!("cannot start the WebAssembly engine: {e}"))?;
         let linker = linker(&engine).map_err(|e| e.to_string())?;
-        let code = compiled::component(&engine, file, &s.code_folder)?;
+        let code = compiled::component(&engine, file, &s.code_folder, || ())?;
         identify(&engine, &linker, &code, s).map(|(_, info, _)| (info, wanted_powers(&code, &engine)))
     }
 

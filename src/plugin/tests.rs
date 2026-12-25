@@ -2847,7 +2847,7 @@ fn bad_plugin_files_are_refused() {
     let engine = engine().unwrap();
     let linker = linker(&engine).unwrap();
     let load = |name: &str| {
-        let code = compiled::component(&engine, &dir.join(name), &code_folder())?;
+        let code = compiled::component(&engine, &dir.join(name), &code_folder(), || ())?;
         identify(&engine, &linker, &code, &settings(&dir)).map(|(_, info, _)| info.id)
     };
     assert!(load("junk.wasm").unwrap_err().starts_with("not a WebAssembly component"));
@@ -3181,5 +3181,20 @@ fn no_plugins_means_no_runtime() {
     assert!(!p.subscribed(Ev::Join) && !p.timers);
     // Only the built-in /plugins command is added to the tree.
     assert!(p.command("plugins").is_none() && p.tree().is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_log_says_what_takes_long_at_the_first_start() {
+    let dir = std::env::temp_dir().join(format!("flint-being-made-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let files: Vec<PathBuf> = (0..3).map(|i| dir.join(format!("{i}.wasm"))).collect();
+    for f in &files {
+        std::fs::write(f, vec![0; 800 << 10]).unwrap();
+    }
+    assert!(being_made(&files, 0).unwrap().starts_with("Making 3 plugin(s) ready"));
+    assert_eq!(being_made(&files, 1), None, "the rest is soon done");
+    std::fs::write(&files[2], vec![0; 4 << 20]).unwrap();
+    assert!(being_made(&files, 1).unwrap().ends_with("1 of 3 are ready"));
     let _ = std::fs::remove_dir_all(&dir);
 }
