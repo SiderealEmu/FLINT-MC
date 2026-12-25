@@ -45,6 +45,7 @@ impl Fresh {
     pub fn make(s: &Settings, engine: Option<Engine>) -> Option<Fresh> {
         let started = Instant::now();
         let ready = Ready::make_for(s, engine)?;
+        ready.make_databases(s);
         let mut rt = Box::new(Runtime::assemble(s, &ready));
         let restart = content_differs(&mut rt);
         Some(Fresh { ready, rt, restart, took: started.elapsed() })

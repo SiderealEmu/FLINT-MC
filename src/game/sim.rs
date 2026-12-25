@@ -1222,6 +1222,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     sim.shows_end();
     sim.recordings_end();
     sim.stop_plugins(&[]);
+    sim.with_plugins(|rt, _| rt.close_databases());
     // Like vanilla's PlayerList.removeAll on shutdown: everyone is told, players take their
     // pearls in the air with them, riders their mounts.
     let everyone: Vec<i32> = sim.players.all_ids().copied().collect();

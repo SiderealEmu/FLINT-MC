@@ -1466,7 +1466,10 @@ what it sends.
   thread with an interrupt tied to the plugin's time limit, the file has a size cap,
   results a size cap, a transaction left open at the end of an event is rolled back, and
   an authorizer refuses whatever reaches past that one file (`ATTACH`, `VACUUM INTO`,
-  temporary tables, extensions, the `PRAGMA`s that change how it is kept). Web requests
+  temporary tables, extensions, the `PRAGMA`s that change how it is kept). What is written goes to a
+  log, and a thread moves that into the file (`plugin/db_log.rs`), for this flushes both to the
+  disk: the game waits for one flush of a few bytes in some megabytes written. A plugin that is new
+  while the game runs gets its file from the thread that loads plugins. Web requests
   go only to the hosts the owner lists per plugin in flint.toml: a request is checked and
   numbered on the game thread, travels on a thread of its own, and its answer is handed
   to the plugin by the plugin clock, so the game never waits for the network. The name

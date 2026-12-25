@@ -5394,7 +5394,8 @@ db::transaction(|| {
   plugin itself would be.
 - A write is safe from a server crash as soon as the call returns; after a power cut the
   last few may be missing, but never half of one. A transaction the plugin leaves open
-  when its event returns is rolled back.
+  when its event returns is rolled back. Flint moves what was written into the file beside the
+  game, so a slow disk does not hold the game up.
 - The database may grow to `database_max_mb` (256 MB unless the owner changes it). A query
   that returns more than 4 MiB of rows fails: ask for fewer with `LIMIT`.
 - Flint keeps the file in `plugins/sqlite.databases/<id>.sqlite`, outside the plugin's

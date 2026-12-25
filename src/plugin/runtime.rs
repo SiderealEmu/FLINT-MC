@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use std::cell::{Cell, Ref, RefCell, RefMut};
 use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, Weak};
 use std::sync::mpsc::{Receiver, Sender};
@@ -802,6 +802,8 @@ pub struct Ready {
     /// The files that are no use, and why.
     broken: Vec<(String, String)>,
     plan: fit::Plan,
+    /// Those that run and say that they keep a database.
+    keepers: Vec<String>,
     /// How long it took.
     took: Duration,
 }
@@ -835,6 +837,7 @@ impl Ready {
             }
         };
         let (mut found, mut code, mut broken) = (Vec::new(), Vec::new(), Vec::new());
+        let mut keeps = Vec::new();
         let mut told: Option<Instant> = None;
         // One after the other: worker threads would keep the memory they freed.
         for (n, f) in files.iter().enumerate() {
@@ -846,10 +849,11 @@ impl Ready {
                 }
             };
             let code_of = compiled::component(&engine, f, &s.code_folder, making);
-            let wants = code_of.as_ref().ok().map(|c| wanted_powers(c, &engine));
+            let calls = code_of.as_ref().map(|c| calls_of(c, &engine)).unwrap_or_default();
             match code_of.and_then(|c| identify(&engine, &linker, &c, s)) {
                 Ok((pre, info, older)) => {
-                    let wants = wants.flatten();
+                    let wants = Powers::of_calls(&calls);
+                    keeps.push(wants.is_some() && calls.iter().any(|c| c.starts_with("db-")));
                     found.push(fit::Found { file, modified: f.metadata().and_then(|m| m.modified()).ok(), older, info, wants });
                     code.push(pre);
                 }
@@ -857,7 +861,13 @@ impl Ready {
             }
         }
         let plan = fit::plan(&found, &broken, &switched_off(s));
-        Some(Ready { engine, found, code, broken, plan, took: started.elapsed() })
+        let keepers = plan.start.iter().filter(|&&i| keeps[i]).map(|&i| found[i].info.id.clone()).collect();
+        Some(Ready { engine, found, code, broken, plan, keepers, took: started.elapsed() })
+    }
+
+    /// Make the databases of those that have none yet: the game goes on meanwhile.
+    fn make_databases(&self, s: &Settings) {
+        self.keepers.iter().for_each(|id| db::Database::prepare(&db::file(&s.folder, id), s.database_max_mb.max(1)));
     }
 
     /// Who the plugin in this file is, once it is known that it runs here. Its code is kept for
@@ -1238,6 +1248,23 @@ impl Runtime {
             if let Some(db) = &state.db {
                 db.firm_up();
             }
+        }
+    }
+
+    /// The server stops, and the plugins have: their databases are whole files afterwards.
+    pub fn close_databases(&mut self) {
+        db::settle();
+        let mut folder = None;
+        for mut p in self.plugins.iter_mut() {
+            let state = p.store.data_mut();
+            if let Some(db) = state.db.take() {
+                db.finish();
+            }
+            folder = folder.or(state.db_file.clone());
+        }
+        // (Those of plugins that were taken away while the server ran.)
+        if let Some(plugins) = folder.as_deref().and_then(Path::parent).and_then(Path::parent) {
+            db::whole(plugins);
         }
     }
 
@@ -2906,7 +2933,7 @@ impl Maker {
         wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;
         let mut state = State::new(&self.info.id, wasi.build(), self.max_memory);
         // Outside the plugin's own folder: the plugin can put any bytes into that one.
-        state.db_file = Some(self.folder.join(db::FOLDER).join(format!("{}.sqlite", self.info.id)));
+        state.db_file = Some(db::file(&self.folder, &self.info.id));
         state.db_max_mb = self.database_max_mb;
         state.config = Some(self.config.clone());
         Ok(state)

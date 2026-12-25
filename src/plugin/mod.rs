@@ -28,6 +28,7 @@ pub mod content;
 pub mod config;
 pub mod cuts;
 pub mod db;
+mod db_log;
 pub mod doors;
 pub mod enchants;
 pub mod fences;
