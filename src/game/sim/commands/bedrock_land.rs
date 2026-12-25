@@ -276,7 +276,7 @@ mod tests {
     #[test]
     fn ticking_areas_are_kept() {
         let mut s = sim("own-areas");
-        let mut say = |s: &mut crate::game::sim::Sim, line: &str| s.console_command(line, false).join("\n");
+        let say = |s: &mut crate::game::sim::Sim, line: &str| s.console_command(line, false).join("\n");
         assert!(say(&mut s, "tickingarea add 0 0 0 16 0 31 here").ends_with("- here: 0 0 to 31 31\n1 of 10 in use"));
         assert!(say(&mut s, "tickingarea add 0 0 0 0 0 0 here").contains("already"));
         assert!(say(&mut s, "tickingarea add circle 100 0 100 2").contains("- Area0 (circle): 104 104, 2 chunks around it"));
@@ -314,7 +314,7 @@ mod tests {
     #[test]
     fn structures_are_saved_and_stand_where_they_are_loaded() {
         let mut s = sim("own-structure");
-        let mut say = |s: &mut crate::game::sim::Sim, line: &str| s.console_command(line, false).join("\n");
+        let say = |s: &mut crate::game::sim::Sim, line: &str| s.console_command(line, false).join("\n");
         say(&mut s, "setblock 2 -60 2 stone");
         say(&mut s, "setblock 4 -60 2 oak_log");
         assert_eq!(say(&mut s, "structure save box 4 -60 2 2 -60 2 memory"), "Saved mystructure:box");
