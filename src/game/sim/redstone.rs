@@ -150,9 +150,10 @@ impl Sim {
     // ======================================================================
 
     /// Whether a block gives redstone by a plugin's word alone: it is a plugin's own, and no
-    /// pressure plate or detector rail, which give it as vanilla's do.
+    /// pressure plate, detector rail, button or lever, which give it as vanilla's do.
     fn by_plugin(state: u16) -> bool {
-        registry().is_custom(state) && !matches!(kind::of(state), Kind::PressurePlate | Kind::WeightedPlate | Kind::DetectorRail)
+        registry().is_custom(state)
+            && !matches!(kind::of(state), Kind::PressurePlate | Kind::WeightedPlate | Kind::DetectorRail | Kind::Button | Kind::Lever)
     }
 
     /// `isSignalSource`.
@@ -1396,7 +1397,7 @@ impl Sim {
     }
 
     fn button_ticks(state: u16) -> u32 {
-        if Self::stone_set(registry().block_of(state).name) { 20 } else { 30 }
+        if Self::stone_set(registry().acts_as(state)) { 20 } else { 30 }
     }
 
     /// Whether a pressure plate goes down under players and mobs alone.
@@ -1435,20 +1436,21 @@ impl Sim {
         self.set_and_update(p, kind::set_bool(state, "powered", true));
         self.attached_update(state, p);
         self.schedule_block(p, kind::block(state), Self::button_ticks(state), prio::NORMAL);
-        let name = registry().block_of(state).name;
-        self.play_block_by(self.eng.actor, p, Self::set_sound(name, "button", true), "button.click_on", kind::set_bool(state, "powered", true), 1.0, 0.6);
+        let name = registry().acts_as(state);
+        // (A client that is shown something else in a plugin block's place makes no sound of it.)
+        let by = self.eng.actor.filter(|_| !registry().is_custom(state) || kind::of(crate::data::java_blocks::shown(state)) == Kind::Button);
+        self.play_block_by(by, p, Self::set_sound(name, "button", true), "button.click_on", kind::set_bool(state, "powered", true), 1.0, 0.6);
         self.game_event_at(GameEvent::BlockActivate, p, GameCtx::maybe(self.eng.actor));
         true
     }
 
     /// `checkPressed`: an arrow (or trident) in a wooden button keeps it pressed.
     fn button_check_pressed(&mut self, state: u16, p: P) {
-        let name = registry().block_of(state).name;
+        let name = registry().acts_as(state);
         let pressed = !Self::stone_set(name) && self.arrow_in(&Self::button_bounds(state, p));
         if pressed != powered(state) {
             self.set_and_update(p, kind::set_bool(state, "powered", pressed));
             self.attached_update(state, p);
-            let name = registry().block_of(state).name;
             let now = kind::set_bool(state, "powered", pressed);
             self.play_block(p, Self::set_sound(name, "button", pressed), if pressed { "button.click_on" } else { "button.click_off" }, now, 1.0, if pressed { 0.6 } else { 0.5 });
             self.game_event_at(active_event(pressed), p, GameCtx::NONE);
@@ -1613,7 +1615,7 @@ impl Sim {
         match kind::of(state) {
             Kind::PressurePlate | Kind::WeightedPlate if self.plate_signal(state) == 0 => self.plate_check_pressed(state, c, 0, Some(by)),
             Kind::Tripwire => self.wire_entity_inside(c, state, presses),
-            Kind::Button if !powered(state) && !Self::stone_set(registry().block_of(state).name) => self.button_check_pressed(state, c),
+            Kind::Button if !powered(state) && !Self::stone_set(registry().acts_as(state)) => self.button_check_pressed(state, c),
             // `DetectorRailBlock.entityInside`: a rail that is off looks for a cart.
             Kind::DetectorRail if !powered(state) => self.detector_check_pressed(c, state),
             _ => {}
@@ -1624,7 +1626,7 @@ impl Sim {
     pub(super) fn reacts_to_entities(state: u16) -> bool {
         match kind::of(state) {
             Kind::PressurePlate | Kind::WeightedPlate | Kind::Tripwire | Kind::DetectorRail => true,
-            Kind::Button => !Self::stone_set(registry().block_of(state).name),
+            Kind::Button => !Self::stone_set(registry().acts_as(state)),
             _ => false,
         }
     }
@@ -1682,10 +1684,6 @@ impl Sim {
         const NAMES: [&str; 26] = [
             "harp", "basedrum", "snare", "hat", "bass", "flute", "bell", "guitar", "chime", "xylophone", "iron_xylophone", "cow_bell", "didgeridoo", "bit", "banjo", "pling", "trumpet", "trumpet_exposed", "trumpet_oxidized", "trumpet_weathered", "zombie", "skeleton", "creeper", "ender_dragon", "wither_skeleton", "piglin",
         ];
-        // Bedrock level sounds: "note" carries (instrument << 8) | note for the 16 classic
-        // instruments; mob heads use the parrot imitation sounds. Bedrock's ids for the
-        // copper trumpets are not known yet, so they play nothing there.
-        const IMITATE: [&str; 6] = ["imitate.zombie", "imitate.skeleton", "imitate.creeper", "imitate.ender_dragon", "imitate.wither_skeleton", ""];
         let inst = kind::get(state, "instrument").unwrap_or(0);
         if inst >= 26 {
             // A player's head plays the sound its `note_block_sound` names, or nothing.
@@ -1701,13 +1699,17 @@ impl Sim {
         let java = if inst < 20 { format!("block.note_block.{}", NAMES[inst]) } else { format!("block.note_block.imitate.{}", NAMES[inst]) };
         let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         self.broadcast_near(at, 48.0, Event::Sound { java: intern(&java), bedrock: "", pos: at, volume: 3.0, pitch });
-        let note = kind::get_int(state, "note");
-        if inst < 16 {
-            self.broadcast_near(at, 48.0, Event::LevelSound { pos: at, name: "note", extra: ((inst as i32) << 8) | note, state: 0, entity: "" });
-            self.broadcast_near(at, 48.0, Event::BedrockBlockEvent { x: p[0], y: p[1], z: p[2], kind: inst as i32, data: note });
-        } else if inst >= 20 && !IMITATE[inst - 20].is_empty() {
-            self.broadcast_near(at, 48.0, Event::LevelSound { pos: at, name: IMITATE[inst - 20], extra: -1, state: 0, entity: "" });
-        }
+        // Bedrock's sound "note" carries (instrument << 8) | note. Its instruments are in Java's
+        // order but for weathered copper, which comes before oxidized; heads have no note (the
+        // sound says 9, the note that rises is 0).
+        let kind = match inst {
+            18 => 19,
+            19 => 18,
+            i => i as i32,
+        };
+        let (heard, data) = if inst < 20 { (kind::get_int(state, "note"), kind::get_int(state, "note")) } else { (9, 0) };
+        self.broadcast_near(at, 48.0, Event::LevelSound { pos: at, name: "note", extra: (kind << 8) | heard, state: 0, entity: "" });
+        self.broadcast_near(at, 48.0, Event::BedrockBlockEvent { x: p[0], y: p[1], z: p[2], kind, data });
         true
     }
 

@@ -9,6 +9,7 @@ use super::router::{self, RandomState};
 use super::sampler::{Ctx, Sampler};
 use super::volume::Volume;
 use crate::data::blocks::registry;
+use crate::memory::Kept;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::Read;
@@ -709,14 +710,13 @@ pub fn block_biome(zseed: i64, x: i32, y: i32, z: i32, noise: &mut dyn FnMut(i32
     noise(if min_i & 4 == 0 { px } else { px + 1 }, if min_i & 2 == 0 { py } else { py + 1 }, if min_i & 1 == 0 { pz } else { pz + 1 })
 }
 
-/// Lends out this thread's buffer for the biomes of a chunk's blocks. What is in it is anything.
+/// Lends out a buffer for the biomes of a chunk's blocks. What is in it is anything.
 pub fn with_block_buffer<R>(height: i32, f: impl FnOnce(&mut [BiomeId]) -> R) -> R {
-    thread_local!(static ALL: std::cell::Cell<Vec<BiomeId>> = const { std::cell::Cell::new(Vec::new()) });
-    let mut all = ALL.take();
-    all.resize(height as usize * 256, 0);
-    let r = f(&mut all);
-    ALL.set(all);
-    r
+    static ALL: Kept<Vec<BiomeId>> = Kept::new();
+    ALL.with(Vec::new, |all| {
+        all.resize(height as usize * 256, 0);
+        f(all)
+    })
 }
 
 /// Per-block biomes of one chunk from the noise biomes of it and its 8 neighbours
@@ -730,8 +730,8 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
     let n = (6 * ysize * 6) as usize;
     let mut cells = vec![0u8; n];
     // Written in full below, and large enough to be kept for the next chunk.
-    thread_local!(static FIDDLES: std::cell::Cell<Vec<f64>> = const { std::cell::Cell::new(Vec::new()) });
-    let mut fid = FIDDLES.take();
+    static FIDDLES: Kept<Vec<f64>> = Kept::new();
+    let mut fid = FIDDLES.take().unwrap_or_default();
     fid.resize(n * 3, 0.0);
     let index = |x: i32, y: i32, z: i32| ((x * 6 + z) * ysize + y) as usize;
     let chunks: Vec<Arc<NoiseBiomes>> = (0..9).map(|i| nb(i / 3 - 1, i % 3 - 1)).collect();
@@ -808,7 +808,7 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
             }
         }
     }
-    FIDDLES.set(fid);
+    FIDDLES.put(fid);
 }
 
 // ---------------------------------------------------------------- biome data

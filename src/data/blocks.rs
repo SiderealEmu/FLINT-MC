@@ -510,7 +510,13 @@ impl Body {
             | Shape::TallPlant
             | Shape::Fluid
             | Shape::Chain
-            | Shape::Lantern => ("air", Vec::new()),
+            | Shape::Lantern
+            | Shape::Button(_)
+            | Shape::Lever => ("air", Vec::new()),
+            Shape::Torch => match self.turn.property().map_or("up", |(_, values, _)| values[stand.way]) {
+                "up" => ("torch", Vec::new()),
+                facing => ("wall_torch", vec![("facing", facing)]),
+            },
         }
     }
 }
@@ -562,6 +568,13 @@ pub enum Shape {
     Lantern,
     /// A board on a wall, as deep as vanilla's shelves, that turns as any block may.
     Panel,
+    /// A button with the states of vanilla's.
+    Button(Clicks),
+    /// A lever with the states of vanilla's.
+    Lever,
+    /// A torch that stands on the ground or leans from a wall, by the way it faces
+    /// (`Turn::Standing`): one block, where vanilla has two.
+    Torch,
 }
 
 /// The four sides a fence, a wall or a pane can go on to, clockwise from the north.
@@ -587,6 +600,15 @@ pub enum Presses {
     Beings,
     /// By anything, with a signal as strong as there is much on it, as the one of gold.
     Count,
+}
+
+/// Which of vanilla's buttons a plugin's one works and sounds like.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Clicks {
+    /// As one of wood: it stays in for a second and a half, and arrows press it.
+    Wood,
+    /// As one of stone: for a second, by hand alone.
+    Stone,
 }
 
 /// Which of vanilla's rails a plugin's one works like.
@@ -653,6 +675,10 @@ const LADDER: &[(&str, &[&str])] = &[("facing", &["north", "south", "west", "eas
 const CHAIN: &[(&str, &[&str])] = &[("axis", &["x", "y", "z"]), ("waterlogged", &["true", "false"])];
 const LANTERN: &[(&str, &[&str])] = &[("hanging", &["true", "false"]), ("waterlogged", &["true", "false"])];
 
+/// Those of its buttons and levers.
+const BUTTON: &[(&str, &[&str])] =
+    &[("face", &["floor", "wall", "ceiling"]), ("facing", &["north", "south", "west", "east"]), ("powered", &["true", "false"])];
+
 /// The one of its plants two blocks high.
 const TALL_PLANT: &[(&str, &[&str])] = &[("half", &["upper", "lower"])];
 
@@ -706,7 +732,8 @@ impl Shape {
             Shape::Ladder => Some(LADDER),
             Shape::Chain => Some(CHAIN),
             Shape::Lantern => Some(LANTERN),
-            Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin | Shape::Panel => None,
+            Shape::Button(_) | Shape::Lever => Some(BUTTON),
+            Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin | Shape::Panel | Shape::Torch => None,
         }
     }
 
@@ -746,6 +773,11 @@ impl Shape {
     /// Whether it is a ladder, a chain or a lantern.
     pub fn is_hung(self) -> bool {
         matches!(self, Shape::Ladder | Shape::Chain | Shape::Lantern)
+    }
+
+    /// Whether it is a button, a lever or a torch, which nobody bumps into.
+    pub fn is_fixed(self) -> bool {
+        matches!(self, Shape::Button(_) | Shape::Lever | Shape::Torch)
     }
 
     /// Whether its blocks have the states of a kind of vanilla block, but the form of another one:
@@ -830,7 +862,10 @@ impl Shape {
             Shape::Ladder => Some("ladder"),
             Shape::Chain => Some("iron_chain"),
             Shape::Lantern => Some("lantern"),
-            Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin | Shape::Panel => None,
+            Shape::Button(Clicks::Wood) => Some("oak_button"),
+            Shape::Button(Clicks::Stone) => Some("stone_button"),
+            Shape::Lever => Some("lever"),
+            Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin | Shape::Panel | Shape::Torch => None,
         }
     }
 }
@@ -876,6 +911,9 @@ pub enum Turn {
     Horizontal,
     /// Like a dispenser: `facing` any of the six ways.
     Facing,
+    /// Like a torch: `facing` up for one that stands on the ground, or away from the wall that one
+    /// leans from. (Only for those: `Shape::Torch`.)
+    Standing,
 }
 
 impl Turn {
@@ -886,6 +924,7 @@ impl Turn {
             Turn::Axis => Some(("axis", &["x", "y", "z"], 1)),
             Turn::Horizontal => Some(("facing", &["north", "south", "west", "east"], 0)),
             Turn::Facing => Some(("facing", &["north", "east", "south", "west", "up", "down"], 0)),
+            Turn::Standing => Some(("facing", &["up", "north", "south", "west", "east"], 0)),
         }
     }
 
@@ -944,7 +983,7 @@ fn custom_list() -> &'static [Custom] {
             lights: &[],
             waterlogs: false,
         };
-        static TEST: [Custom; 35] = [
+        static TEST: [Custom; 38] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_AXLE,
@@ -1208,6 +1247,7 @@ fn custom_list() -> &'static [Custom] {
                 waterlogs: false,
                 fireproof: false,
             },
+            Custom { name: TEST_BUTTON, template: "oak_planks", tool: Some("axe"), shape: Shape::Button(Clicks::Wood), loot: "flint_test:blocks/yard_button", ..FLAT_ONE },
             Custom { name: TEST_CHAIN, template: "iron_block", shape: Shape::Chain, climbs: true, waterlogs: true, loot: "flint_test:blocks/yard_chain", ..FLAT_ONE },
             Custom {
                 name: TEST_DOOR,
@@ -1340,6 +1380,7 @@ fn custom_list() -> &'static [Custom] {
                 loot: "flint_test:blocks/yard_lantern",
                 ..FLAT_ONE
             },
+            Custom { name: TEST_LEVER, shape: Shape::Lever, loot: "flint_test:blocks/yard_lever", ..FLAT_ONE },
             Custom { name: TEST_PAD, template: "white_wool", tool: None, turn: Turn::Horizontal, loot: "flint_test:blocks/yard_pad", ..FLAT_ONE },
             Custom {
                 name: TEST_PANE,
@@ -1444,6 +1485,18 @@ fn custom_list() -> &'static [Custom] {
                 seats: &[],
                 lights: &[],
                 waterlogs: true,
+            },
+            Custom {
+                name: TEST_TORCH,
+                template: "oak_planks",
+                hardness: Some(0.0),
+                tool: None,
+                shape: Shape::Torch,
+                turn: Turn::Standing,
+                own: &[OwnProperty { name: "lit", values: &["true", "false"] }],
+                lights: &[Some(12), Some(0)],
+                loot: "flint_test:blocks/yard_torch",
+                ..FLAT_ONE
             },
             Custom {
                 name: TEST_WALL,
@@ -1649,6 +1702,13 @@ pub const TEST_CHAIN: &str = "flint_test:yard_chain";
 pub const TEST_LANTERN: &str = "flint_test:yard_lantern";
 #[cfg(test)]
 pub const TEST_PANEL: &str = "flint_test:yard_panel";
+/// A button of wood, a lever, and a torch that can be out.
+#[cfg(test)]
+pub const TEST_BUTTON: &str = "flint_test:yard_button";
+#[cfg(test)]
+pub const TEST_LEVER: &str = "flint_test:yard_lever";
+#[cfg(test)]
+pub const TEST_TORCH: &str = "flint_test:yard_torch";
 /// Leaves that go away far from a trunk, and a sapling that turns into one of the game's trees.
 #[cfg(test)]
 pub const TEST_LEAVES: &str = "flint_test:yew_leaves";
@@ -1875,7 +1935,7 @@ pub fn registry() -> &'static Registry {
                     let own = facts.flags & flag::FLAMMABLE_LAVA;
                     (facts.flags, facts.dampening, facts.shape) = (f.flags & !(flag::BLOCK_ENTITY | flag::RANDOM_TICKS) | own, f.dampening, f.shape);
                     // (A Java client takes a sculk sensor's faint light for granted.)
-                    if body.shape != Shape::Lantern {
+                    if !matches!(body.shape, Shape::Lantern | Shape::Torch) {
                         facts.emission = facts.emission.max(f.emission);
                     }
                     if body.shape == Shape::Cube {
@@ -2243,10 +2303,11 @@ mod tests {
         // before the others' (ids in order). What lies flat comes near the end, then leaves (with a
         // property of their own), a sapling, a plant of two halves and one that becomes that, two
         // liquids, and what hangs: a chain, a ladder, a lantern, a board with a property and a vine.
-        // The bench turns four ways, dry or wet, with a property and three places.
+        // The bench turns four ways, dry or wet, with a property and three places. The button and the
+        // lever have 24 states each, and the torch stands five ways, lit or out.
         let flat = 4 + 2 + 16 + 20 + 24 + 24;
         let bench = 4 * 2 * 2 * 3;
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1 + 2 * 16 + 6 + 8 + 4 + 16 + 1 + bench));
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1 + 2 * 16 + 6 + 8 + 4 + 16 + 1 + bench + 2 * 24 + 10));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
         assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 16));
@@ -2273,6 +2334,7 @@ mod tests {
                 (TEST_STEP, oak),
                 (TEST_WINDOW, iron),
                 (TEST_BIN, oak),
+                (TEST_BUTTON, oak),
                 (TEST_CHAIN, iron),
                 (TEST_DOOR, oak),
                 (TEST_FENCE, oak),
@@ -2280,6 +2342,7 @@ mod tests {
                 (TEST_HATCH, iron),
                 (TEST_LADDER, oak),
                 (TEST_LANTERN, iron),
+                (TEST_LEVER, ids::STONE),
                 (TEST_PAD, r.block("white_wool").unwrap().default),
                 (TEST_PANE, iron),
                 (TEST_PANEL, ids::STONE),
@@ -2290,6 +2353,7 @@ mod tests {
                 (TEST_SCALE, iron),
                 (TEST_HALVES, ids::STONE),
                 (TEST_STAIRS, oak),
+                (TEST_TORCH, oak),
                 (TEST_WALL, ids::STONE),
                 (TEST_LEAVES, r.block(LEAVES_TEMPLATE).unwrap().default),
                 (TEST_SAPLING, r.block(PLANT_TEMPLATE).unwrap().default),
@@ -2430,6 +2494,8 @@ mod tests {
             (TEST_RAIL, "rail"),
             (TEST_BOOSTER, "powered_rail"),
             (TEST_DETECTOR, "detector_rail"),
+            (TEST_BUTTON, "oak_button"),
+            (TEST_LEVER, "lever"),
         ] {
             let (ours, theirs) = (r.block(name).unwrap(), r.block(like).unwrap());
             assert_eq!((ours.state_count(), ours.default - ours.base), (theirs.state_count(), theirs.default - theirs.base), "{name}");
@@ -2447,9 +2513,24 @@ mod tests {
             let index = |b: &BlockDef| r.block_index(b.base);
             assert_eq!(items::block_extra(index(ours)).class, items::block_extra(index(theirs)).class);
             assert_eq!(behavior::ignite_odds(index(ours)), behavior::ignite_odds(index(theirs)));
-            let kind = if shape == Shape::Rail(Rails::Plain) || like.ends_with("_rail") { "rails" } else { "pressure_plates" };
+            let kind = match shape {
+                Shape::Rail(_) => "rails",
+                Shape::Button(_) => "buttons",
+                Shape::Lever => continue,
+                _ => "pressure_plates",
+            };
             assert!(items::tags().block(kind).unwrap().contains(index(ours)), "{name}");
         }
+        // A torch is one block where vanilla has two, and has none of their light by itself.
+        let torch = r.block(TEST_TORCH).unwrap();
+        for s in torch.base..torch.base + torch.state_count() {
+            let (facing, lit) = (r.prop(s, "facing").unwrap(), r.prop(s, "lit").unwrap());
+            let like = if facing == "up" { r.block("torch").unwrap().default } else { r.state("wall_torch", |_| Some(facing)).unwrap() };
+            assert_eq!((r.form_of(s), r.info(s).shape, r.info(s).emission), (Some(like), r.info(like).shape, if lit == "true" { 12 } else { 0 }));
+            assert_eq!((behavior::push(s), behavior::signal_source(s)), (behavior::Push::Destroy, false));
+        }
+        assert_eq!((r.props(torch.default).collect::<Vec<_>>(), torch.state_count()), (vec![("facing", "up"), ("lit", "true")], 10));
+        assert_eq!(items::block_extra(r.block_index(torch.base)).class, items::TORCH);
         for (presses, like) in [(Presses::Anything, "oak_pressure_plate"), (Presses::Beings, "stone_pressure_plate")] {
             assert_eq!(Shape::Plate(presses).kin("stone"), Some(like));
         }

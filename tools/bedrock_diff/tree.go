@@ -188,7 +188,7 @@ func toTree(v reflect.Value, r *roles, field string) any {
 }
 
 func bytesTree(b []byte) any {
-	if len(b) <= 24 {
+	if len(b) <= 48 {
 		return fmt.Sprintf("0x%x", b)
 	}
 	h := fnv.New32a()

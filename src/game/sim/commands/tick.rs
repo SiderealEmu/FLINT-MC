@@ -74,6 +74,7 @@ impl Sim {
             log::info!("Server empty for {} seconds, pausing", self.s.cmd.pause_when_empty_seconds);
             // `autoSave`.
             self.save_everything();
+            self.mobs.kept = None;
         }
         false
     }

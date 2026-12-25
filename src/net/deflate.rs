@@ -14,7 +14,7 @@
 
 use super::pack::{self, Packer};
 use flate2::{Compress, Compression, Decompress, FlushCompress, FlushDecompress, Status};
-use std::cell::RefCell;
+use crate::memory::Kept;
 
 const ADLER_BASE: u32 = 65521;
 
@@ -117,15 +117,16 @@ impl Deflater {
 }
 
 // Compressor/decompressor state is large (window + hash tables, hundreds of KB). Keeping
-// one per connection would dominate per-player memory, so each worker thread owns one
-// set and connections borrow it for the duration of a single (synchronous) call.
-thread_local! {
-    static PACKER: RefCell<Packer> = RefCell::default();
-    static SMALL_PACKER: RefCell<Packer> = RefCell::default();
-    static DEFLATER: RefCell<Vec<(u32, Deflater)>> = const { RefCell::new(Vec::new()) };
-    static INFLATE_ZLIB: RefCell<Option<Decompress>> = const { RefCell::new(None) };
-    static INFLATE_RAW: RefCell<Option<Decompress>> = const { RefCell::new(None) };
-}
+// one per connection would dominate per-player memory, so the server has a few, and connections
+// borrow one for the duration of a single (synchronous) call.
+static PACKERS: Kept<Packer> = Kept::new();
+static SMALL_PACKERS: Kept<Packer> = Kept::new();
+/// By their levels. Players are tuned to a handful (the configured one, a faster one for local
+/// players, a stronger one for struggling connections), and chunks have their own
+/// (`SplicedTail`).
+static DEFLATERS: [Kept<Deflater>; 10] = [const { Kept::new() }; 10];
+/// For raw deflate streams, and for those of zlib.
+static INFLATERS: [Kept<Decompress>; 2] = [const { Kept::new() }; 2];
 
 /// Appends `input` as a zlib stream made by Flint's own compressor: smaller than zlib's, for
 /// packets that many clients get. What it learns from them it keeps apart from what it knows of
@@ -133,7 +134,7 @@ thread_local! {
 pub fn zlib_packed(input: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(&[0x78, 0x01]);
     let from = out.len();
-    SMALL_PACKER.with_borrow_mut(|p| p.pack(input, 64, false, out));
+    SMALL_PACKERS.with(Packer::default, |p| p.pack(input, 64, false, out));
     if out.len() - from > input.len() + 5 && input.len() <= u16::MAX as usize {
         out.truncate(from);
         stored_block(input, out);
@@ -143,58 +144,44 @@ pub fn zlib_packed(input: &[u8], out: &mut Vec<u8>) {
     out.extend_from_slice(&adler32(input).to_be_bytes());
 }
 
-/// The largest buffer a thread keeps.
+/// The largest buffer that is kept.
 const KEPT_BUFFER: usize = 256 * 1024;
 
-thread_local! {
-    static BUFFERS: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
-}
+static BUFFERS: Kept<Vec<u8>> = Kept::new();
 
 /// An empty buffer for bytes that are only passed on, such as a chunk on its way into the
-/// compressor. It has grown to its size before, on this thread; give it to [`keep_buffer`].
+/// compressor. It has grown to its size before; give it to [`keep_buffer`].
 pub fn take_buffer() -> Vec<u8> {
-    BUFFERS.with_borrow_mut(Vec::pop).unwrap_or_default()
+    BUFFERS.take().unwrap_or_default()
 }
 
 pub fn keep_buffer(mut b: Vec<u8>) {
     if b.capacity() <= KEPT_BUFFER {
         b.clear();
-        BUFFERS.with_borrow_mut(|k| if k.len() < 2 { k.push(b) });
+        BUFFERS.put(b);
     }
 }
 
-/// Levels kept per thread. Players are tuned to a handful of levels (the configured one, a
-/// faster one for local players, a stronger one for struggling connections), and chunks have
-/// their own (`SplicedTail`); keeping each avoids rebuilding a compressor whenever two
-/// uses on one thread differ.
-const KEPT_LEVELS: usize = 4;
-
-/// Run `f` with this thread's compressor for `level`.
+/// Run `f` with a compressor for `level`.
 pub fn with_deflater<R>(level: u32, f: impl FnOnce(&mut Deflater) -> R) -> R {
-    DEFLATER.with(|cell| {
-        let mut list = cell.borrow_mut();
-        let i = match list.iter().position(|(l, _)| *l == level) {
-            Some(i) => i,
-            None => {
-                if list.len() >= KEPT_LEVELS {
-                    list.remove(0);
-                }
-                list.push((level, Deflater::new(level)));
-                list.len() - 1
-            }
-        };
-        f(&mut list[i].1)
-    })
+    DEFLATERS[level.min(9) as usize].with(|| Deflater::new(level), f)
+}
+
+/// Run `f` with what unpacks a zlib (`zlib = true`) or raw deflate stream, ready for a new one.
+pub fn with_inflater<R>(zlib: bool, f: impl FnOnce(&mut Decompress) -> R) -> R {
+    INFLATERS[zlib as usize].with(
+        || Decompress::new(zlib),
+        |d| {
+            d.reset(zlib);
+            f(d)
+        },
+    )
 }
 
 /// Inflate a complete zlib (`zlib = true`) or raw deflate stream into `out`, refusing to
 /// produce more than `max` bytes. Returns false on corrupt or oversized input.
 pub fn inflate(zlib: bool, input: &[u8], out: &mut Vec<u8>, max: usize) -> bool {
-    let cell = if zlib { &INFLATE_ZLIB } else { &INFLATE_RAW };
-    cell.with(|c| {
-        let mut slot = c.borrow_mut();
-        let d = slot.get_or_insert_with(|| Decompress::new(zlib));
-        d.reset(zlib);
+    with_inflater(zlib, |d| {
         loop {
             out.reserve((input.len() * 4).clamp(256, 1 << 20));
             let consumed = d.total_in() as usize;
@@ -260,7 +247,7 @@ impl SplicedTail {
         let packed = well && level >= 4 && tail.len() <= pack::LARGEST;
         if packed {
             let enough = if level < 6 { 24 } else { 64 };
-            PACKER.with_borrow_mut(|p| p.pack(tail, enough, more, &mut out));
+            PACKERS.with(Packer::default, |p| p.pack(tail, enough, more, &mut out));
         }
         // It learns from what it packs, and little land says little: there zlib may do better.
         let made = out.len();

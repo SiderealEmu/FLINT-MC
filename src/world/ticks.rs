@@ -10,6 +10,7 @@
 
 use super::dim::Dim;
 use super::{ChunkPos, written};
+use crate::memory::slim;
 use crate::nbt::{Compound, Tag};
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::{BTreeMap, VecDeque};
@@ -214,7 +215,9 @@ impl LevelTicks {
 
     fn remove_chunk(&mut self, pos: ChunkPos) -> Option<Vec<Scheduled>> {
         self.next.remove(&pos);
+        slim(&mut self.next);
         let c = self.chunks.remove(&pos)?;
+        slim(&mut self.chunks);
         self.to_run -= c.keys.values().filter(|&v| v & RUNS != 0).count();
         Some(c.iter(pos).collect())
     }

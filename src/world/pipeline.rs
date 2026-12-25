@@ -858,7 +858,6 @@ impl Pipeline {
                         releases = g.releases;
                         parking_lot::MutexGuard::unlocked(&mut g, || {
                             keep_buffers(true); // new ones: the old go
-                            light::drop_buffers();
                             crate::memory::give_up_pages();
                         });
                         continue;

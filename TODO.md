@@ -404,6 +404,14 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   glide as on Mojang's server: their clients have to be told of each (script `boosts`)
 - [x] The recipe book on Bedrock holds what its player has learned, with a note for each new recipe,
   and `limited_crafting` counts there too (script `learn`)
+- [x] Vaults and trial spawners show on Bedrock what they show on Mojang's server: flames at the feet
+  of who appears, the omen at the spawner alone, rising notes as prizes come out (script `trials`)
+- [x] Note blocks on copper and under mob heads, and the bloom of a sculk catalyst, sound and look on
+  Bedrock as on Mojang's server (script `events`, `EVENT=machine`)
+- [x] Riptide tridents, humming amethyst and what bounces on slime, beds and shelf mushrooms are heard
+  on Bedrock (scripts `spins` and `events`)
+- [x] Drops from dripstones, what they do to a cauldron, and eyeblossoms that open and close show on
+  Bedrock (script `events`, `EVENT=grow`: 26 blocks that change with time)
 
 ## Players
 
@@ -760,7 +768,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] What hangs and what one climbs, of a plugin's own: ladders, chains and ropes, lanterns, boards on
   walls (gauges, pictures) and climbing plants, and sounds of a block's own, on both editions (API
   0.76). Tested with scripted clients.
-- [ ] More shapes for plugin blocks (buttons, levers, torches, beds)
+- [x] Buttons, levers and torches of a plugin's own, which work as vanilla's do, on both editions (API
+  0.112).
+- [ ] Beds of a plugin's own
 - [x] More blocks of plugins, of every shape but liquids, than Java's game has states to spare for:
   entities show Java players the ones beyond, and `/plugins room` says how much room is taken. Tried
   in the official Java game.
