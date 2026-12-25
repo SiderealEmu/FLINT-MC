@@ -399,6 +399,8 @@ struct Conn {
     fake_chest: Option<plugin_menu::FakeChest>,
     /// The screen the server closed last, until the client has answered.
     closing: Option<(u8, Instant)>,
+    /// The window of the lectern the player reads at.
+    lectern: Option<u8>,
     sent_form: Option<plugin_menu::SentForm>,
     dead: bool,
     /// Item and experience-orb entities spawned on this client.
@@ -749,6 +751,7 @@ impl Conn {
             shopkeeper: false,
             fake_chest: None,
             closing: None,
+            lectern: None,
             sent_form: None,
             dead: false,
             entities: Default::default(),

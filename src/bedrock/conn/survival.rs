@@ -1144,7 +1144,7 @@ impl Conn {
         if self.close_is_an_answer(window) {
             return Ok(());
         }
-        if matches!(self.screen, Some((w, _)) if w == window) {
+        if matches!(self.screen, Some((w, _)) if w == window) || self.lectern.take() == Some(window) {
             // BDS answers the close of every screen but the player's own with container type
             // "none" (-9).
             ty = 0xf7;
@@ -1359,6 +1359,15 @@ impl Conn {
     }
 
     pub(super) fn screen_closed_event(&mut self, window: u8) {
+        if self.lectern == Some(window) {
+            self.lectern = None;
+            self.closing = Some((window, Instant::now()));
+            return self.send(CONTAINER_CLOSE, |b| {
+                b.u8(window);
+                b.u8(super::blockfx::CONTAINER_LECTERN);
+                b.bool(true); // server initiated
+            });
+        }
         let Some((w, kind)) = self.screen.take() else { return };
         if w != window {
             self.screen = Some((w, kind));

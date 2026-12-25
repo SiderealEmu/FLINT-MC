@@ -197,6 +197,8 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `drift` | a measurement (1 minute): items, orbs, sand and TNT fall, drift in a stream and come to a player: where each is told to be, how often, and the longest silence while it moves |
 | `spill` | a measurement (1 minute): 200 blocks of sand, 100 orbs, 216 stacks and 40 lit TNT fall: packets and bytes that telling one player of it takes |
 | `xp` | a measurement (1 minute): levels given and taken, orbs of every source on their way to a player: bar, sounds and orbs, for the player and a bystander |
+| `signs` | a measurement (3 minutes): signs of all four kinds put up, written on, dyed, made to glow, waxed, by one and by two players: the editor, the sign's data, sounds (`SIGN=hanging` picks one) |
+| `books` | a measurement (1 minute): a book and quill written page by page, signed, read, put on a lectern and turned by two players |
 | `maps` | a measurement (1 minute): an empty map is opened, turned with, sneaked with, asked for, carried off its edge, far away and back: every map packet its holder and a bystander get |
 | `mapcolours` | a measurement (1 minute): the colour of 140 blocks and of water 1 to 12 deep on a map. `ONLY="poppy lily_pad=waterlily"` asks for others (Java's name, and Bedrock's where it differs), `FLAT_BIOME=6` has Mojang's server make another biome (Bedrock's number); the biomes' colours in `src/game/map/tints.rs` were read this way |
 | `blockids` | not a comparison: prints the runtime ids Mojang's server sends for the blocks listed in the file `BEDROCK_DIFF_BLOCKS` (for `tools/bedrock_states.py`) |

@@ -7,6 +7,9 @@ use crate::game::blockfx::{Act, Fx};
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, DecodeError};
 
+/// The container type of a lectern's screen.
+pub(super) const CONTAINER_LECTERN: u8 = 25;
+
 /// Nesting allowed in NBT a client sends.
 const MAX_DEPTH: u32 = 16;
 
@@ -234,9 +237,18 @@ impl Conn {
                     b.i32_le(-1);
                 });
             }
-            // Bedrock clients open books on their own, and read a lectern's book and page
-            // from its block actor.
-            Fx::OpenBook { .. } | Fx::OpenLectern { .. } | Fx::LecternPage { .. } => {}
+            Fx::OpenLectern { window, pos, .. } => {
+                self.lectern = Some(*window);
+                self.send(CONTAINER_OPEN, |b| {
+                    b.u8(*window);
+                    b.u8(CONTAINER_LECTERN);
+                    b.block_pos(pos[0], pos[1], pos[2]);
+                    b.zz64(-1);
+                });
+            }
+            // Bedrock clients open books on their own, and read a lectern's page from its
+            // block actor.
+            Fx::OpenBook { .. } | Fx::LecternPage { .. } => {}
         }
     }
 

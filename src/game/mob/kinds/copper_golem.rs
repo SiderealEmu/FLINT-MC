@@ -551,7 +551,7 @@ impl Behavior for CopperGolem {
             cx.push(Action::LevelEvent { pos, java: 3003, bedrock: 2030, data: 0 });
             cx.push(Action::Sound {
                 java: "item.honeycomb.wax_on",
-                bedrock: "copper.wax.on",
+                bedrock: "",
                 pos: at,
                 volume: 1.0,
                 pitch: 1.0,

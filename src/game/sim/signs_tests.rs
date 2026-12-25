@@ -448,6 +448,42 @@ fn bedrock_text_goes_to_the_side_that_was_open() {
 }
 
 /// A Bedrock client that loads the chunk later reads the sign's text from the chunk itself.
+/// Bedrock's players colour what they write with `§` codes; what is refused is taken back on
+/// their screen.
+#[test]
+fn bedrock_players_write_in_colours() {
+    let (mut s, id, mut rx) = sign_and_player("sign_bedrock_codes");
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    let raw = |s: &Sim| SignText::read(&be(s, SIGN), true).messages;
+    let text = |t: &str| Tag::String(t.into());
+    let told = |evs: &[Arc<Event>]| evs.iter().filter(|e| matches!(&***e, Event::BlockEntityData { .. })).count();
+    // Nobody opened the editor.
+    s.sign_update_bedrock(id, SIGN, "Sneaky", "");
+    assert_eq!(raw(&s), ["", "", "", ""].map(text));
+    assert_eq!(told(&drain(&mut rx)), 1);
+    click(&mut s, id, SIGN);
+    s.sign_update_bedrock(id, SIGN, "\u{a7}cred\nand red\n\u{a7}rplain", "");
+    assert_eq!(raw(&s), ["\u{a7}cred", "\u{a7}cand red", "plain", ""].map(text));
+    // A line with a style of its own stays as it is while nobody changes it; then the codes
+    // written stand for its colour, and what it does when clicked stays.
+    let mut styled = Compound::new();
+    styled.insert("text", text("Go"));
+    styled.insert("color", text("blue"));
+    styled.insert("insertion", text("x"));
+    let mut sign = be(&s, SIGN);
+    let mut front = SignText::read(&sign, true);
+    front.messages[0] = Tag::Compound(styled.clone());
+    sign.insert("front_text", Tag::Compound(front.to_nbt()));
+    s.world.set_block_entity(SIGN[0], SIGN[1], SIGN[2], "sign", sign);
+    click(&mut s, id, SIGN);
+    s.sign_update_bedrock(id, SIGN, "\u{a7}9Go\n\u{a7}rplain", "");
+    assert_eq!(raw(&s), [Tag::Compound(styled), text("plain"), text(""), text("")]);
+    click(&mut s, id, SIGN);
+    s.sign_update_bedrock(id, SIGN, "\u{a7}9Go on", "");
+    let Tag::Compound(line) = &raw(&s)[0] else { panic!("the insertion is gone") };
+    assert_eq!((line.str("text"), line.str("color"), line.str("insertion")), (Some("\u{a7}9Go on"), None, Some("x")));
+}
+
 #[test]
 fn bedrock_chunks_carry_sign_text() {
     let (mut s, id, mut rx) = sign_and_player("sign_bedrock_chunk");

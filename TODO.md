@@ -394,6 +394,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   dimension, a player's marker bound to that player (scripts `maps`, `mapcolours`)
 - [x] On Bedrock orbs, dropped items, falling sand and lit TNT are told of every move in its tick, as
   Mojang's server does (they went in jumps), and sand falls at its right height (`drift`, `xp`)
+- [x] Signs on Bedrock: players there can write in colours (`§` codes), an edit that is refused is
+  taken back on their screen, and dye, ink and wax sound as on Mojang's server; books and
+  lecterns compared too (scripts `signs`, `books`)
 
 ## Players
 

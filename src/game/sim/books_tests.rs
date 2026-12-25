@@ -50,7 +50,7 @@ fn analog(s: &mut Sim, p: P) -> i32 {
 fn lectern_screens(evs: &[Arc<Event>]) -> Vec<(u8, &'static str, i32)> {
     evs.iter()
         .filter_map(|e| match &**e {
-            Event::Fx(Fx::OpenLectern { window, book, page }) => Some((*window, book.info().name, *page)),
+            Event::Fx(Fx::OpenLectern { window, book, page, .. }) => Some((*window, book.info().name, *page)),
             _ => None,
         })
         .collect()
