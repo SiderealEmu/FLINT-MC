@@ -46,9 +46,10 @@ const TIDY_EVERY: Duration = Duration::from_secs(1);
 const FOLLOW_EVERY: Duration = Duration::from_millis(200);
 
 /// From this many chunks on that lie open while they wait for their neighbours, they take as
-/// little room as can be read (`Layers::slim`). Where one or two players set out for new land, the
-/// time that takes is better spent on the land.
-const SLIM_FROM: usize = 128;
+/// little room as can be read (`Layers::slim`): that saves some 35 KB for each, and costs a tenth of
+/// all the time land is made in, as every neighbour that gets its features writes to them again.
+/// (A player who sets out for new land has 300 open with a view of 16 chunks, 600 with one of 34.)
+const SLIM_FROM: usize = 1024;
 
 /// Requests start out in the order they were made, behind those already ranked by distance
 /// (whose priorities are far smaller).
@@ -181,6 +182,8 @@ struct Inner {
     cold: Vec<ChunkPos>,
     /// When a worker last looked for requests to call off.
     tidied: Option<Instant>,
+    /// How many chunks lay open then, waiting for their neighbours.
+    waiting: usize,
     /// Where players were then (a far pipeline).
     followed: Vec<super::view::View>,
     stop: bool,
@@ -307,21 +310,21 @@ impl Pipeline {
     /// dimension's).
     pub fn for_dim(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim) -> Arc<Self> {
         let (ready, _) = tokio::sync::broadcast::channel(1024);
-        Self::start(generator, threads, structures, dim, None, ready)
+        Self::start(generator, threads, structures, dim, None, ready, false)
     }
 
     /// A pipeline making surface chunks for the overworld. Its chunks are announced on
     /// `ready`, the channel of the pipeline that makes the real ones.
     /// `real`: the pipeline of the real chunks.
     pub fn far(generator: Generator, threads: usize, real: &Arc<Pipeline>) -> Arc<Self> {
-        Self::start(generator, threads, real.structures.is_some(), super::dim::Dim::Overworld, Some(real.clone()), real.ready.clone())
+        Self::start(generator, threads, real.structures.is_some(), super::dim::Dim::Overworld, Some(real.clone()), real.ready.clone(), false)
     }
 
     /// The same for somebody who is no player: nobody else hears of its chunks. Any dimension
-    /// will do: land that is not seen from above is made whole.
+    /// will do: land that is not seen from above is made whole. Its workers give way to all others.
     pub fn scouting(generator: Generator, threads: usize, real: &Arc<Pipeline>) -> Arc<Self> {
         let (ready, _) = tokio::sync::broadcast::channel(1);
-        Self::start(generator, threads, real.structures.is_some(), real.dim, Some(real.clone()), ready)
+        Self::start(generator, threads, real.structures.is_some(), real.dim, Some(real.clone()), ready, true)
     }
 
     /// Where a scouting pipeline has the chunks whose columns are `1 << shift` blocks apart, counted
@@ -380,7 +383,7 @@ impl Pipeline {
         if self.whole { self.generator.decorate(protos, Some(refs)) } else { self.generator.decorate_far(protos, Some(refs)) }
     }
 
-    fn start(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim, real: Option<Arc<Pipeline>>, ready: tokio::sync::broadcast::Sender<ChunkPos>) -> Arc<Self> {
+    fn start(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim, real: Option<Arc<Pipeline>>, ready: tokio::sync::broadcast::Sender<ChunkPos>, scouting: bool) -> Arc<Self> {
         let far = real.is_some();
         assert_eq!((generator.min_y, generator.height), (dim.min_y(), dim.height()), "generator range of {}", dim.key());
         let whole = far && !generator.seen_from_above();
@@ -402,7 +405,14 @@ impl Pipeline {
         });
         for i in 0..threads.max(1) {
             let p = p.clone();
-            std::thread::Builder::new().name(format!("{}-{i}", if far { "fargen" } else { "worldgen" })).spawn(move || p.worker()).expect("spawn worldgen thread");
+            let work = move || {
+                if scouting {
+                    crate::plugin::jobs::step_back();
+                }
+                p.worker()
+            };
+            let name = if scouting { "scout" } else if far { "fargen" } else { "worldgen" };
+            std::thread::Builder::new().name(format!("{name}-{i}")).spawn(work).expect("spawn worldgen thread");
         }
         p
     }
@@ -441,7 +451,7 @@ impl Pipeline {
 
     /// A chunk that others will need: small if there are many of them (`SLIM_FROM`).
     fn to_wait(&self, mut p: Box<Proto>) -> Box<Proto> {
-        if self.inner.lock().open.len() >= SLIM_FROM {
+        if self.inner.lock().waiting >= SLIM_FROM {
             p.blocks.slim();
             p.biomes.slim();
         }
@@ -834,6 +844,7 @@ impl Pipeline {
                     }
                     if !g.wanted.is_empty() && g.tidied.is_none_or(|t| t.elapsed() >= if self.far || held { FOLLOW_EVERY } else { TIDY_EVERY }) {
                         g.tidied = Some(Instant::now());
+                        g.waiting = g.slots.values().filter(|s| matches!(s.proto, Some(Held::Open(_)))).count();
                         parking_lot::MutexGuard::unlocked(&mut g, || if self.far { self.follow() } else { self.tidy() });
                         continue;
                     }
@@ -1898,7 +1909,7 @@ pub(super) mod tests {
     #[ignore]
     fn pipeline_view() {
         let start = rss_kb();
-        let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), 12345, -64, 384).unwrap();
+        let g = crate::world::worldgen::bench::generator_asked_for();
         let before = rss_kb();
         eprintln!("generator: +{} MB", (before - start) / 1024);
         let mut p_gen = Some(g);

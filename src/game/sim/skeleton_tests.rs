@@ -126,7 +126,7 @@ fn strays_bogged_and_parched_tip_their_arrows() {
 fn skeletons_in_powder_snow_become_strays() {
     let mut t = sim("skeleton-stray");
     night(&mut t);
-    let (p, _rp) = join(&mut t, [6.5, -60.0, 0.5]);
+    let (p, mut rp) = join(&mut t, [6.5, -60.0, 0.5]);
     t.players.get_mut(&p).unwrap().gamemode = 1;
     let c = nbt(r#"{equipment:{mainhand:{id:"minecraft:bow",count:1},head:{id:"minecraft:iron_helmet",count:1}}}"#);
     let sk = t.summon_nbt("skeleton", [0.5, -60.0, 0.5], &c).unwrap();
@@ -144,6 +144,9 @@ fn skeletons_in_powder_snow_become_strays() {
     assert!(!t.mobs.list.contains_key(&sk), "the skeleton is gone");
     let stray = t.mobs.list.values().find(|m| m.ty == ty::STRAY).expect("a stray took its place");
     assert_eq!(stray.equipment[mob::slot::HEAD].info().name, "iron_helmet", "kept its gear");
+    // Bedrock's sound is one of what it was, not of what it becomes.
+    let heard = std::iter::from_fn(|| rp.try_recv().ok()).find_map(|e| if let Event::MobSound { bedrock: "convert_to_stray", entity, .. } = *e { Some(entity.to_string()) } else { None });
+    assert_eq!(heard.as_deref(), Some("minecraft:skeleton"));
 }
 
 #[test]

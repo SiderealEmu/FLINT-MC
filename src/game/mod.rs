@@ -538,6 +538,10 @@ pub struct Emote {
     pub quiet: bool,
 }
 
+/// The breaker in an `Event::BlockBroken` that Mojang's Bedrock server says nothing of: Java
+/// players alone see and hear it.
+pub const JAVA_ONLY: i32 = -2;
+
 #[derive(Debug)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub enum Event {
@@ -623,6 +627,9 @@ pub enum Event {
     /// tags as network NBT, without the root's type and name). Sculk shrieks, charges and
     /// vibration signals; Java clients get those as level events and particles.
     BedrockLevelEventNbt { pos: [f64; 3], id: i32, body: Arc<[u8]> },
+    /// How many sleep and how many have to for the night to pass, or that it never does (`able`):
+    /// what the screen of a Bedrock player in bed counts by. Java players read it.
+    BedrockSleepers { able: bool, needed: u32, sleeping: u32 },
     /// A level event that carries far (vanilla `globalLevelEvent`: the dragon's death roar),
     /// its position already worked out for this player, or (`global` false) an ordinary one
     /// sent to players nearby. Bedrock clients play the named sound instead.
@@ -638,7 +645,7 @@ pub enum Event {
     SwingFor { id: i32, #[serde(deserialize_with = "known")] source: Known, own: bool },
     /// A Bedrock player's emote, for the other Bedrock players (Java has none).
     Emote { id: i32, emote: Emote },
-    /// Block break particles and sound, for everyone but the breaker.
+    /// Block break particles and sound, for everyone but the breaker (`by` may be `JAVA_ONLY`).
     BlockBroken { by: i32, x: i32, y: i32, z: i32, state: u16 },
     /// Cracks on a block someone is mining: stage 0 to 9, anything else for none (vanilla
     /// counts on past 9); `ticks` is the expected total break time.
@@ -678,7 +685,8 @@ pub enum Event {
     Equipment { id: i32, equipment: Arc<[ItemStack; 6]>, changed: u8, swapped: bool },
     /// Player `id`, now at `pos`, was hurt.
     /// `direct` is what hit (the arrow of who is behind it), `from` a place that did (`DamageSource.sourcePositionRaw`).
-    Hurt { id: i32, kind: DamageKind, attacker: Option<i32>, direct: Option<i32>, from: Option<[f64; 3]>, pos: Pos },
+    /// `deadly`: it is the end of them, of which Bedrock shows the death alone.
+    Hurt { id: i32, kind: DamageKind, attacker: Option<i32>, direct: Option<i32>, from: Option<[f64; 3]>, pos: Pos, #[serde(default)] deadly: bool },
     /// A critical hit landed on `id` (sparkles); `magic`: the blue ones of a damage
     /// enchantment (Sharpness...) instead.
     Crit { id: i32, magic: bool },

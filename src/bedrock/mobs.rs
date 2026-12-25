@@ -296,7 +296,8 @@ pub fn hurt_cause(kind: DamageKind) -> i32 {
         Arrow | Fireball | MobProjectile | Spit | Thrown | Trident | UnattributedFireball | WindCharge | WitherSkull => 3,
         InWall | Cramming => 4,
         Fall | EnderPearl => HURT_BY_FALL,
-        InFire => 6,
+        // (Mojang's server has a number 32 for campfires too, but only for `/damage`.)
+        InFire | Campfire => 6,
         OnFire => 7,
         Lava => 8,
         Drown => 9,
@@ -320,7 +321,6 @@ pub fn hurt_cause(kind: DamageKind) -> i32 {
         Stalagmite => 29,
         MobAttackNoAggro => 30,
         SonicBoom => 31,
-        Campfire => 32,
         MaceSmash => 34,
         // A data pack's own: whichever of the client's comes nearest.
         k if k.is_drowning() => 9,
@@ -1156,6 +1156,8 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     set(bf::MOVING, d.moving);
     set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE) || d.fireproof);
     let air = d.get(m::ENTITY_AIR_SUPPLY).as_int();
+    // `isFullyFrozen`: they shiver, on Mojang's server too.
+    let freezes = living && d.get(m::ENTITY_TICKS_FROZEN).as_int() >= 140;
     if living {
         let guardian = t.is_a(base::GUARDIAN);
         // Not a sulfur cube with a block inside, which rolls, nor a shulker, which stays put.
@@ -1164,7 +1166,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         // Geyser: a cold strider holds its breath (Bedrock turns it purple and shivering).
         let cold = d.ty == ty::STRIDER && d.get(m::STRIDER_SUFFOCATING).as_bool();
         set(bf::BREATHING, air >= 300 && !cold);
-        set(bf::SHAKING, cold);
+        set(bf::SHAKING, cold || freezes);
         set(bf::BABY, is_baby(d));
         set(bf::SLEEPING, d.get(m::ENTITY_POSE).as_int() == crate::game::mob::data::pose::SLEEPING);
         // Geyser: a mob using an item (drinking, drawing a bow) is using it on Bedrock too;
@@ -1267,7 +1269,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     if matches!(d.ty, ty::ZOMBIE | ty::HUSK | ty::DROWNED | ty::FROSTBITE | ty::ZOMBIE_VILLAGER) {
         // Bedrock zombies shake (is_shaking) while they turn into drowned or frostbites.
         let converting = d.get(m::ZOMBIE_DROWNED_CONVERSION).as_bool() || d.get(m::ZOMBIE_FROSTBITE_CONVERSION).as_bool();
-        set(bf::SHAKING, converting);
+        set(bf::SHAKING, converting || freezes);
     }
     if d.ty == ty::FROSTBITE {
         // BDS 1.26.71: while it throws ice balls it aims at its target (with the property
@@ -1287,11 +1289,11 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     }
     if d.ty == ty::HOGLIN {
         // A hoglin turning into a zoglin shakes.
-        set(bf::SHAKING, d.shaking);
+        set(bf::SHAKING, d.shaking || freezes);
     }
     if matches!(d.ty, ty::PIGLIN | ty::PIGLIN_BRUTE) {
         // Geyser: one turning into a zombified piglin shakes.
-        set(bf::SHAKING, d.shaking);
+        set(bf::SHAKING, d.shaking || freezes);
     }
     if d.ty == ty::PIGLIN {
         // BDS 1.26.71 (script `deeds`): its crossbow is a pillager's, below. Geyser: dancing, and
@@ -1489,7 +1491,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         out.put(key::LIFETIME_TICKS, META_T_I32, |b| b.zz32(d.lifetime));
     }
     if d.ty == ty::SKELETON {
-        set(bf::SHAKING, d.get(m::SKELETON_STRAY_CONVERSION).as_bool());
+        set(bf::SHAKING, d.get(m::SKELETON_STRAY_CONVERSION).as_bool() || freezes);
     }
     if d.ty == ty::ZOMBIE_VILLAGER {
         // Geyser: a zombie villager being cured is transforming and shakes.
@@ -3183,8 +3185,8 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             out.push(actor_event_packet(*id, *event));
         }
         MobUpdate::LandingDust { id } => out.push(actor_event_packet(*id, ev::GROUND_DUST)),
-        // /kill has no hurt animation on Bedrock, only the death.
-        MobUpdate::Damage { kind: DamageKind::Kill, .. } => {}
+        // What kills has no hurt animation on Bedrock, only the death.
+        MobUpdate::Damage { kind: DamageKind::Kill, .. } | MobUpdate::Damage { deadly: true, .. } => {}
         MobUpdate::Damage { id, kind, at, .. } => {
             let cause = hurt_cause(*kind);
             out.push(actor_event_data(*id, ev::HURT, cause, (cause == HURT_BY_FALL).then_some(at.unwrap_or(shown.pos))));

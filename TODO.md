@@ -339,6 +339,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Worlds saved by older versions of the game, from 1.18 on, are upgraded as vanilla does it
   (`src/world/datafix`): checked with vanilla's own code on over 20,000 records and with whole worlds made
   by nine old servers (`tools/parity/old_worlds.py`); structure files of data packs from 1.14 on
+- [x] Moving a server here: the first start in the folder of a vanilla, Paper or Spigot server takes over its
+  `server.properties`, and brings the parts of the world that Paper and Spigot keep elsewhere (seed, game rules, Nether, End) to
+  their places
 - [x] The seam between chunks of an old world and new land next to them is smoothed as in vanilla
   (terrain blending), and structures that began in old land go on there (`tools/parity/seam.py`)
 - [x] Chunks at the edge of explored land are saved half made, with the parts of trees and ores their
@@ -412,6 +415,13 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   on Bedrock (scripts `spins` and `events`)
 - [x] Drops from dripstones, what they do to a cauldron, and eyeblossoms that open and close show on
   Bedrock (script `events`, `EVENT=grow`: 26 blocks that change with time)
+- [x] What burned hisses and smokes on Bedrock when it goes out in water or rain (scripts `harm`: 23 ways
+  in which a player comes to harm, and `events` with `EVENT=burn`)
+- [x] Who is frozen through shivers on Bedrock, a deadly blow shows the death alone (to the dead player too), lava hisses no
+  more at each hurt, a campfire or candle lit by a fire charge is heard (scripts `harm`, `events`)
+- [x] What water or lava washes away, and a portal that breaks, go without a word on Bedrock; a mob that turns into another
+  makes the sound of what it was; a spawner's smoke has the size of the mob (`events` with `EVENT=change`, `tinker`)
+- [x] Bedrock's bed screen counts who sleeps and how many have to (script `sleepers`)
 
 ## Players
 

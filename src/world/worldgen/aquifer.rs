@@ -56,6 +56,20 @@ fn mth_map(v: f64, a: f64, b: f64, c: f64, d: f64) -> f64 {
     c + t * (d - c)
 }
 
+/// What is known of twelve centres that are next to each other.
+#[derive(Clone, Copy)]
+enum Around {
+    /// That many blocks between them were asked for.
+    Asked(u8),
+    /// One and the same fluid level: no barriers between them, nothing that flows.
+    Same(Fluid),
+    Mixed,
+}
+
+/// So many blocks between twelve centres are worked out one by one before all twelve are looked at.
+/// (With fewer blocks some of the twelve would never have been needed.)
+const ENOUGH: u8 = 12;
+
 pub struct NoiseAquifer {
     barrier: Arc<Sampler>,
     floodedness: Arc<Sampler>,
@@ -66,6 +80,8 @@ pub struct NoiseAquifer {
     random: Positional,
     cache: Vec<Option<Fluid>>,
     locations: Vec<i64>,
+    /// By the lowest corner of the twelve centres round a block: whether these are all alike.
+    around: Vec<Around>,
     picker: FluidPicker,
     skip_above: i32,
     /// The highest preliminary surface level around the chunk: no local fluid level is above it.
@@ -133,6 +149,7 @@ impl Aquifer {
             random: rs.factory("minecraft:aquifer"),
             cache: vec![None; total],
             locations: vec![i64::MAX; total],
+            around: vec![Around::Asked(0); total],
             picker,
             skip_above: 0,
             max_surface: 0,
@@ -238,6 +255,20 @@ impl NoiseAquifer {
             return ids::LAVA;
         }
         let (xa, ya, za) = ((x - 5) >> 4, grid_y(y + 1), (z - 5) >> 4);
+        let here = self.index(xa, ya, za);
+        match self.around[here] {
+            Around::Same(f) => {
+                let fluid = f.at(y);
+                // (Water right above the lava at the bottom flows, if a second centre is near.)
+                if fluid != ids::WATER || self.picker.at(x, y - 1, z).at(y - 1) != ids::LAVA {
+                    self.schedule_fluid_update = false;
+                    return fluid;
+                }
+            }
+            Around::Asked(ENOUGH) => self.around[here] = self.look_around(ctx, xa, ya, za),
+            Around::Asked(n) => self.around[here] = Around::Asked(n + 1),
+            Around::Mixed => {}
+        }
         let (mut d1, mut d2, mut d3, mut d4) = (i32::MAX, i32::MAX, i32::MAX, i32::MAX);
         let (mut c1, mut c2, mut c3, mut c4) = (0usize, 0usize, 0usize, 0usize);
         for x1 in 0..=1 {
@@ -245,15 +276,7 @@ impl NoiseAquifer {
                 for z1 in 0..=1 {
                     let (gx, gy, gz) = (xa + x1, ya + y1, za + z1);
                     let index = self.index(gx, gy, gz);
-                    let mut loc = self.locations[index];
-                    if loc == i64::MAX {
-                        let mut r = self.random.at(gx, gy, gz);
-                        let lx = (gx << 4) + r.next_int_bound(10);
-                        let ly = gy * 12 + r.next_int_bound(9);
-                        let lz = (gz << 4) + r.next_int_bound(10);
-                        loc = super::mth::pack_pos(lx, ly, lz);
-                        self.locations[index] = loc;
-                    }
+                    let loc = self.location(index, gx, gy, gz);
                     let (dx, dy, dz) = (pos_x(loc) - x, pos_y(loc) - y, pos_z(loc) - z);
                     let nd = dx * dx + dy * dy + dz * dz;
                     if d1 >= nd {
@@ -321,6 +344,36 @@ impl NoiseAquifer {
             true
         };
         fluid
+    }
+
+    /// Where the centre of a grid cell is.
+    #[inline(always)]
+    fn location(&mut self, index: usize, gx: i32, gy: i32, gz: i32) -> i64 {
+        if self.locations[index] == i64::MAX {
+            let mut r = self.random.at(gx, gy, gz);
+            let lx = (gx << 4) + r.next_int_bound(10);
+            let ly = gy * 12 + r.next_int_bound(9);
+            let lz = (gz << 4) + r.next_int_bound(10);
+            self.locations[index] = super::mth::pack_pos(lx, ly, lz);
+        }
+        self.locations[index]
+    }
+
+    /// Whether the twelve centres round the blocks of a grid cell are alike.
+    #[cold]
+    fn look_around(&mut self, ctx: &mut Ctx, xa: i32, ya: i32, za: i32) -> Around {
+        let mut same = None;
+        for gy in ya - 1..=ya + 1 {
+            for (gx, gz) in [(xa, za), (xa + 1, za), (xa, za + 1), (xa + 1, za + 1)] {
+                let index = self.index(gx, gy, gz);
+                self.location(index, gx, gy, gz);
+                let s = self.status(ctx, index);
+                if *same.get_or_insert(s) != s {
+                    return Around::Mixed;
+                }
+            }
+        }
+        same.map_or(Around::Mixed, Around::Same)
     }
 
     fn pressure(&mut self, ctx: &mut Ctx, x: i32, y: i32, z: i32, barrier: &mut f64, a: Fluid, b: Fluid) -> f64 {

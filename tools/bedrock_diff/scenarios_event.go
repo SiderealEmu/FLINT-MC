@@ -130,9 +130,13 @@ func init() {
 						if strings.HasPrefix(line, "summon") {
 							w += ".5"
 						}
-					case strings.HasPrefix(w, "X+"): // (from the block's corner, as it is)
+					case strings.HasPrefix(w, "X+") || strings.HasPrefix(w, "X-"): // (from the block's corner, as it is)
+						if _, err := fmt.Sscanf(w[1:], "%d", &d); err == nil && !strings.Contains(w, ".") {
+							w = fmt.Sprint(sx + d)
+							break
+						}
 						var off float64
-						fmt.Sscanf(w[2:], "%f", &off)
+						fmt.Sscanf(w[1:], "%f", &off)
 						w = fmt.Sprintf("%.2f", float64(sx)+off)
 					case w == "Z" || strings.HasPrefix(w, "Z+") || strings.HasPrefix(w, "Z-"):
 						fmt.Sscanf(w[1:], "%d", &d)

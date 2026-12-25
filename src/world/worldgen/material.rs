@@ -13,11 +13,12 @@ use super::volume::Volume;
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
 use serde_json::Value;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// A material condition, resolved for one `RandomState`.
+#[derive(Clone)]
 enum Cond {
-    Biome(Vec<bool>),
+    Biome(Arc<[bool]>),
     Noise { slot: usize, is3d: bool, min: f64, max: f64 },
     VGrad { true_at: i32, false_at: i32, random: Positional },
     Y { anchor: i32, mul: i32, add_stone: bool },
@@ -30,6 +31,7 @@ enum Cond {
     StoneDepth { offset: i32, add_surface: bool, secondary: i32, ceiling: bool },
 }
 
+#[derive(Clone)]
 enum Rule {
     Block(u16),
     Bandlands,
@@ -44,9 +46,70 @@ struct Getter {
     is2d: bool,
 }
 
+impl Cond {
+    /// What it comes to in a biome, if that depends on nothing else.
+    fn known_in(&self, b: BiomeId) -> Option<bool> {
+        match self {
+            Cond::Biome(set) => Some(set[b as usize]),
+            Cond::Not(c) => c.known_in(b).map(|yes| !yes),
+            _ => None,
+        }
+    }
+
+    /// Whether it holds for a block, for those kinds that ask for nothing but its place and biome.
+    fn of_block(&self, x: i32, y: i32, z: i32, b: BiomeId, sea_level: i32) -> bool {
+        match self {
+            Cond::VGrad { true_at, false_at, random } => {
+                if y <= *true_at {
+                    return true;
+                }
+                if y >= *false_at {
+                    return false;
+                }
+                let p = 1.0 + ((y - true_at) as f64 / (false_at - true_at) as f64) * (0.0 - 1.0);
+                (random.at(x, y, z).next_float() as f64) < p
+            }
+            Cond::Temperature => biome::cold_enough_to_snow(b, x, y, z, sea_level),
+            _ => unreachable!("asks for more"),
+        }
+    }
+}
+
+impl Rule {
+    /// What is left of it in a biome, None if nothing: a plugin with a hundred biomes has rules for
+    /// each of them, of which a block needs those of its own.
+    fn only_in(&self, b: BiomeId) -> Option<Rule> {
+        match self {
+            Rule::Sequence(all) => {
+                let mut left = Vec::new();
+                for r in all {
+                    match r.only_in(b) {
+                        Some(Rule::Sequence(of)) => left.extend(of),
+                        Some(r) => left.push(r),
+                        None => {}
+                    }
+                    // Nothing gets past one that always has an answer.
+                    if matches!(left.last(), Some(Rule::Block(_) | Rule::Bandlands)) {
+                        break;
+                    }
+                }
+                if left.len() < 2 { left.pop() } else { Some(Rule::Sequence(left)) }
+            }
+            Rule::If(c, inner) => match c.known_in(b) {
+                Some(true) => inner.only_in(b),
+                Some(false) => None,
+                None => Some(Rule::If(c.clone(), Box::new(inner.only_in(b)?))),
+            },
+            r => Some(r.clone()),
+        }
+    }
+}
+
 /// The compiled rule set of one dimension and seed (`MaterialRule.compile` + `MaterialSystem`).
 pub struct Rules {
     root: Rule,
+    /// What is left of them in each biome, worked out when a block of it is first asked for.
+    in_biome: Vec<OnceLock<Option<Rule>>>,
     getters: Vec<Getter>,
     getter_keys: Vec<DfRef>,
     /// Getters in the order vanilla prefills them when it compiles the rules for a chunk.
@@ -60,9 +123,6 @@ pub struct Rules {
     noise_random: Positional,
     pub ext: Extensions,
     anchors: super::df::Anchors,
-    /// Heights the rules treat differently from the block below, highest first: where
-    /// stretches of a column are cut (`next_cut`).
-    cuts: Vec<i32>,
 }
 
 /// A stretch of a column of solid blocks, for `State::over`.
@@ -78,27 +138,43 @@ pub struct Stretch {
     pub biome: BiomeId,
 }
 
-/// The rules do not come to one answer for a whole stretch, or it is not worth finding out.
+impl Stretch {
+    /// Whether its highest block is at `at` or above it. The stretch ends where the answer does.
+    fn reaches(&mut self, at: i32) -> bool {
+        let yes = self.high >= at;
+        if yes {
+            self.low = self.low.max(at);
+        }
+        yes
+    }
+}
+
+/// What the rules give for the blocks of a stretch.
+pub enum Found<'a> {
+    /// The same for all of them.
+    One(Option<u16>),
+    /// From the lowest to the highest.
+    Each(&'a [Option<u16>]),
+}
+
+/// The rules can only be asked block by block.
 pub struct Varies;
 
-/// The heights at which a rule can change its mind by height alone.
-fn collect_cuts(r: &Rule, out: &mut Vec<i32>) {
-    fn of_cond(c: &Cond, out: &mut Vec<i32>) {
-        match c {
-            Cond::VGrad { true_at, false_at, .. } => out.extend([*false_at, *true_at + 1]),
-            Cond::Y { anchor, mul: 0, .. } => out.push(*anchor),
-            Cond::Not(c) => of_cond(c, out),
-            _ => {}
-        }
-    }
-    match r {
-        Rule::Sequence(rs) => rs.iter().for_each(|r| collect_cuts(r, out)),
-        Rule::If(c, inner) => {
-            of_cond(c, out);
-            collect_cuts(inner, out);
-        }
-        _ => {}
-    }
+/// A condition that each block of a stretch answers for itself, and which answer is wanted.
+#[derive(Clone, Copy)]
+struct Asked<'r> {
+    cond: &'r Cond,
+    want: bool,
+}
+
+/// What a block of a stretch becomes if the conditions `State::asked[from..to]` hold and no case
+/// before this one did.
+#[derive(Clone, Copy)]
+struct Case {
+    from: usize,
+    to: usize,
+    /// None: the clay band at its height.
+    block: Option<u16>,
 }
 
 pub(crate) fn block_state(s: &str) -> Result<u16, String> {
@@ -181,7 +257,7 @@ impl Builder<'_> {
         let int = |k: &str| v.get(k).and_then(|x| x.whole()).map(|x| x as i32).ok_or_else(|| format!("{ty}: missing {k}"));
         let boolean = |k: &str| v.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
         Ok(match ty {
-            "biome" => Cond::Biome(biome_set(v.get("biome_is").ok_or("biome: missing biome_is")?)?),
+            "biome" => Cond::Biome(biome_set(v.get("biome_is").ok_or("biome: missing biome_is")?)?.into()),
             "noise_threshold" => {
                 let key = v.get("noise").and_then(|n| n.as_str()).ok_or("noise_threshold: missing noise")?;
                 let key = if key.contains(':') { key.to_string() } else { format!("minecraft:{key}") };
@@ -321,13 +397,10 @@ impl Rules {
         let mut b = Builder { rs, loader, getters: Vec::new(), keys: Vec::new(), prefilled: Vec::new(), prefill: Vec::new(), noises: Vec::new(), anchors };
         let root = b.rule(rule)?;
         let Builder { getters, keys, prefill, noises, .. } = b;
-        let mut cuts = Vec::new();
-        collect_cuts(&root, &mut cuts);
-        cuts.sort_unstable_by(|a, b| b.cmp(a));
-        cuts.dedup();
         let mut bands_random = rs.random.from_hash("minecraft:clay_bands");
         Ok(Rules {
             root,
+            in_biome: registry().biomes.iter().map(|_| OnceLock::new()).collect(),
             getters,
             getter_keys: keys,
             prefill,
@@ -340,12 +413,15 @@ impl Rules {
             noise_random: rs.random,
             ext: Extensions::new(rs, loader, sea_level)?,
             anchors,
-            cuts,
         })
     }
 
     pub fn sea_level(&self) -> i32 {
         self.sea_level
+    }
+
+    fn in_biome(&self, b: BiomeId) -> Option<&Rule> {
+        self.in_biome[b as usize].get_or_init(|| self.root.only_in(b)).as_ref()
     }
 
     fn surface_depth(&self, x: i32, z: i32) -> i32 {
@@ -354,8 +430,16 @@ impl Rules {
     }
 
     fn band(&self, x: i32, y: i32, z: i32) -> u16 {
-        let off = ((self.clay_offset.get(x as f64, 0.0, z as f64) * 4.0) as f64 + 0.5).floor() as i32;
-        self.clay_bands[(y + off + 192).rem_euclid(192) as usize]
+        self.band_at(y, self.band_offset(x, z))
+    }
+
+    /// How much higher the clay bands of a column are than those of others.
+    fn band_offset(&self, x: i32, z: i32) -> i32 {
+        ((self.clay_offset.get(x as f64, 0.0, z as f64) * 4.0) as f64 + 0.5).floor() as i32
+    }
+
+    fn band_at(&self, y: i32, offset: i32) -> u16 {
+        self.clay_bands[(y + offset + 192).rem_euclid(192) as usize]
     }
 
     #[allow(dead_code)]
@@ -383,6 +467,13 @@ pub struct State<'r> {
     noise3d: Vec<(i64, f64)>,
     /// What stays the same down a column of each of those noises.
     noise3d_columns: Vec<ColumnNoise>,
+    /// Of the stretch that `over` is about: what its blocks are asked one by one, what comes of the
+    /// answers, a noise's values and what the blocks become.
+    asked: Vec<Asked<'r>>,
+    cases: Vec<Case>,
+    noise_run: Vec<f32>,
+    holds: Vec<bool>,
+    each: Vec<Option<u16>>,
     update_xz: i64,
     update_y: i64,
     pub block_x: i32,
@@ -447,6 +538,11 @@ impl<'r> State<'r> {
             noise2d: vec![(start - 1, 0.0); rules.noises.len()],
             noise3d: vec![(start - 1, 0.0); rules.noises.len()],
             noise3d_columns: vec![ColumnNoise::default(); rules.noises.len()],
+            asked: Vec::new(),
+            cases: Vec::new(),
+            noise_run: Vec::new(),
+            holds: Vec::new(),
+            each: Vec::new(),
             update_xz: start,
             update_y: start,
             block_x: 0,
@@ -577,24 +673,14 @@ impl<'r> State<'r> {
                 };
                 v >= *min && v <= *max
             }
-            Cond::VGrad { true_at, false_at, random } => {
-                let y = self.block_y;
-                if y <= *true_at {
-                    return true;
-                }
-                if y >= *false_at {
-                    return false;
-                }
-                let p = 1.0 + ((y - true_at) as f64 / (false_at - true_at) as f64) * (0.0 - 1.0);
-                (random.at(self.block_x, y, self.block_z).next_float() as f64) < p
-            }
+            Cond::VGrad { .. } => c.of_block(self.block_x, self.block_y, self.block_z, 0, self.rules.sea_level),
             Cond::Y { anchor, mul, add_stone } => self.block_y + if *add_stone { self.stone_above } else { 0 } >= anchor + self.surface_depth * mul,
             Cond::Water { offset, mul, add_stone } => {
                 self.water_height == i32::MIN || self.block_y + if *add_stone { self.stone_above } else { 0 } >= self.water_height + offset + self.surface_depth * mul
             }
             Cond::Temperature => {
                 let b = self.biome(biomes);
-                biome::cold_enough_to_snow(b, self.block_x, self.block_y, self.block_z, self.rules.sea_level)
+                c.of_block(self.block_x, self.block_y, self.block_z, b, self.rules.sea_level)
             }
             Cond::Steep => self.grad_x <= -4 || self.grad_z >= 4,
             Cond::Not(c) => !self.test(ctx, c, biomes),
@@ -634,16 +720,16 @@ impl<'r> State<'r> {
 
     /// `RuleEvaluator.tryApply` of the root rule; `None` keeps the stone from the noise.
     pub fn apply(&mut self, ctx: &mut Ctx, biomes: &dyn Fn(i32, i32, i32) -> BiomeId) -> Option<u16> {
-        let rules = self.rules;
-        self.eval(ctx, &rules.root, biomes)
-    }
-
-    /// The lowest height of this column down to which a stretch from `y` is not cut.
-    pub fn next_cut(&self, y: i32) -> i32 {
-        let cut = self.rules.cuts.iter().copied().find(|&c| c <= y).unwrap_or(i32::MIN);
-        // (Above the preliminary surface the surface's rules hold, where there are any.)
-        let (of, surface) = self.min_surface;
-        if of == self.update_xz && surface <= y { cut.max(surface) } else { cut }
+        #[cfg(test)]
+        if ONE_BY_ONE.get() {
+            return self.eval(ctx, &self.rules.root, biomes);
+        }
+        let b = match self.biomes[..] {
+            [only] => *self.biome.insert(only),
+            _ => self.biome(biomes),
+        };
+        let rule = self.rules.in_biome(b)?;
+        self.eval(ctx, rule, biomes)
     }
 
     /// The biomes the chunk's blocks are in: with only one, `biome_run` need not look.
@@ -683,86 +769,161 @@ impl<'r> State<'r> {
         (biome, end.max(low))
     }
 
-    /// What `apply` gives for every block of a stretch, if that is the same and can be told
-    /// without going over them: deep in the ground nearly all are stone or deepslate.
-    pub fn over(&mut self, ctx: &mut Ctx, s: &Stretch) -> Result<Option<u16>, Varies> {
+    /// What `apply` gives for the blocks of a stretch, from its highest one down to where the answer
+    /// changes for all below: `low` moves up to there. Most of the ground is one block over and
+    /// over, and where a noise mixes two, the noise is all that is left to ask of each block.
+    pub fn over(&mut self, ctx: &mut Ctx, s: &mut Stretch) -> Result<Found<'_>, Varies> {
+        #[cfg(test)]
+        if ONE_BY_ONE.get() {
+            return Err(Varies);
+        }
+        self.asked.clear();
+        self.cases.clear();
         let rules = self.rules;
-        self.eval_over(ctx, &rules.root, s)
-    }
-
-    fn eval_over(&mut self, ctx: &mut Ctx, r: &Rule, s: &Stretch) -> Result<Option<u16>, Varies> {
-        match r {
-            Rule::Block(b) => Ok(Some(*b)),
-            Rule::Bandlands => Err(Varies),
-            Rule::Sequence(rs) => {
-                for child in rs {
-                    if let Some(found) = self.eval_over(ctx, child, s)? {
-                        return Ok(Some(found));
-                    }
-                }
-                Ok(None)
-            }
-            Rule::If(c, inner) => match self.test_over(ctx, c, s) {
-                Some(true) => self.eval_over(ctx, inner, s),
-                Some(false) => Ok(None),
-                None => Err(Varies),
-            },
-            Rule::OreVein { density, .. } => {
-                if self.veins_off || self.never_positive[*density] && self.xz_in_volume && s.low >= self.vol.min_y && s.high <= self.vol.max_y() {
-                    return Ok(None);
-                }
-                // No ore where the vein's density is not above zero.
-                let (Some(buf), false) = (&self.getters[*density].0, self.rules.getters[*density].is2d) else { return Err(Varies) };
-                let at = |y: i32| self.vol.index_of_block(self.block_x, y, self.block_z);
-                match (at(s.low), at(s.high)) {
-                    (Some(a), Some(b)) if self.vol.step_y == 1 && buf[a..=b].iter().all(|&d| d <= 0.0) => Ok(None),
-                    _ => Err(Varies),
-                }
+        if let Some(rule) = rules.in_biome(s.biome) {
+            self.collect(ctx, rule, s, 0..0)?;
+        }
+        match self.cases[..] {
+            [] => Ok(Found::One(None)),
+            [Case { from, to, block: Some(b) }] if from == to => Ok(Found::One(Some(b))),
+            _ => {
+                self.ask_each(s);
+                Ok(Found::Each(&self.each))
             }
         }
     }
 
-    /// `test` for every block of a stretch: None when it differs or is not known.
-    fn test_over(&mut self, ctx: &mut Ctx, c: &Cond, s: &Stretch) -> Option<bool> {
-        // Whether something that grows with the height is at least `at`, given it at both ends.
-        let from = |low: i32, high: i32, at: i32| if low >= at { Some(true) } else if high < at { Some(false) } else { None };
-        // `block_y + stone_above` is the same all the way down.
-        let (low, high) = (s.low, s.high);
-        let with_stone = |add: bool| if add { (high + s.stone_above, high + s.stone_above) } else { (low, high) };
+    /// Adds what a rule gives for the blocks of a stretch to `cases`, for those blocks for which
+    /// the conditions `given` hold (a range of `asked`). Whether it gives something for all these.
+    fn collect(&mut self, ctx: &mut Ctx, r: &'r Rule, s: &mut Stretch, given: std::ops::Range<usize>) -> Result<bool, Varies> {
+        match r {
+            Rule::Block(_) | Rule::Bandlands => {
+                let block = if let Rule::Block(b) = r { Some(*b) } else { None };
+                self.cases.push(Case { from: given.start, to: given.end, block });
+                Ok(true)
+            }
+            Rule::Sequence(rs) => {
+                for child in rs {
+                    if self.collect(ctx, child, s, given.clone())? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
+            Rule::If(c, inner) => {
+                let (mut c, mut want) = (c, true);
+                while let Cond::Not(of) = c {
+                    (c, want) = (of, !want);
+                }
+                match self.test_over(ctx, c, s) {
+                    Some(yes) if yes == want => self.collect(ctx, inner, s, given),
+                    Some(_) => Ok(false),
+                    None => {
+                        let from = self.asked.len();
+                        self.asked.extend_from_within(given);
+                        self.asked.push(Asked { cond: c, want });
+                        let all = from..self.asked.len();
+                        self.collect(ctx, inner, s, all)?;
+                        Ok(false)
+                    }
+                }
+            }
+            Rule::OreVein { density, .. } => {
+                if self.veins_off || self.never_positive[*density] && self.xz_in_volume && s.low >= self.vol.min_y && s.high <= self.vol.max_y() {
+                    return Ok(false);
+                }
+                // No ore where the vein's density is not above zero.
+                let (Some(buf), false) = (&self.getters[*density].0, self.rules.getters[*density].is2d) else { return Err(Varies) };
+                let at = |y: i32| self.vol.index_of_block(self.block_x, y, self.block_z);
+                let (Some(a), Some(b), 1) = (at(s.low), at(s.high), self.vol.step_y) else { return Err(Varies) };
+                let none = buf[a..=b].iter().rev().take_while(|&&d| d <= 0.0).count() as i32;
+                if none == 0 {
+                    return Err(Varies);
+                }
+                s.low = s.high - none + 1;
+                Ok(false)
+            }
+        }
+    }
+
+    /// `test` for the blocks of a stretch, which ends where the answer does. None if each block has
+    /// its own.
+    fn test_over(&mut self, ctx: &mut Ctx, c: &Cond, s: &mut Stretch) -> Option<bool> {
         match c {
             Cond::Biome(set) => Some(set[s.biome as usize]),
             Cond::Noise { is3d: true, .. } | Cond::Temperature => None,
             Cond::VGrad { true_at, false_at, .. } => {
-                if high <= *true_at {
+                if s.high <= *true_at {
                     Some(true)
-                } else if low >= *false_at && low > *true_at {
-                    Some(false)
                 } else {
-                    None
+                    s.reaches(true_at.saturating_add(1));
+                    if s.reaches(*false_at) { Some(false) } else { None }
                 }
             }
             Cond::Y { anchor, mul, add_stone } => {
-                let (low, high) = with_stone(*add_stone);
-                from(low, high, anchor + self.surface_depth * mul)
+                let at = anchor + self.surface_depth * mul;
+                // (`block_y + stone_above` is the same all the way down.)
+                Some(if *add_stone { s.high + s.stone_above >= at } else { s.reaches(at) })
             }
             Cond::Water { offset, mul, add_stone } => {
                 if s.water_height == i32::MIN {
                     return Some(true);
                 }
-                let (low, high) = with_stone(*add_stone);
-                from(low, high, s.water_height + offset + self.surface_depth * mul)
+                let at = s.water_height + offset + self.surface_depth * mul;
+                Some(if *add_stone { s.high + s.stone_above >= at } else { s.reaches(at) })
             }
             Cond::Not(c) => self.test_over(ctx, c, s).map(|b| !b),
-            Cond::AbovePrelim => from(low, high, self.min_surface_level(ctx)),
+            Cond::AbovePrelim => {
+                let at = self.min_surface_level(ctx);
+                Some(s.reaches(at))
+            }
             Cond::StoneDepth { ceiling, .. } => {
                 let most = self.stone_depth(c);
-                let rest = high - low;
-                // (Deeper than `most` is at least `most + 1`.)
-                let (least_deep, deepest) = if *ceiling { (s.stone_below - rest, s.stone_below) } else { (s.stone_above, s.stone_above + rest) };
-                from(least_deep, deepest, most.saturating_add(1)).map(|deeper| !deeper)
+                Some(if *ceiling {
+                    // Less and less stone below.
+                    s.stone_below <= most || !s.reaches(s.high - (s.stone_below - most) + 1)
+                } else {
+                    s.stone_above <= most && s.reaches(s.high - (most - s.stone_above))
+                })
             }
             // The same in the whole column.
             Cond::Noise { is3d: false, .. } | Cond::Steep | Cond::Hole => Some(self.test(ctx, c, &|_, _, _| 0)),
+        }
+    }
+
+    /// Asks the blocks of a stretch what is left in `asked` and goes by the `cases`: into `each`.
+    fn ask_each(&mut self, s: &Stretch) {
+        let (x, z) = (self.block_x, self.block_z);
+        let many = (s.high - s.low + 1) as usize;
+        self.each.clear();
+        self.each.resize(many, None);
+        // The last case first: those before it go over what it gave.
+        for case in self.cases.iter().rev() {
+            self.holds.clear();
+            self.holds.resize(many, true);
+            for a in &self.asked[case.from..case.to] {
+                match a.cond {
+                    Cond::Noise { slot, min, max, .. } => {
+                        self.noise_run.resize(many, 0.0);
+                        self.noise3d_columns[*slot].run(&self.rules.noises[*slot].1, x, s.low, z, &mut self.noise_run);
+                        for (h, v) in self.holds.iter_mut().zip(&self.noise_run) {
+                            let v = *v as f64;
+                            *h &= (v >= *min && v <= *max) == a.want;
+                        }
+                    }
+                    c => {
+                        for (h, y) in self.holds.iter_mut().zip(s.low..) {
+                            *h = *h && c.of_block(x, y, z, s.biome, self.rules.sea_level) == a.want;
+                        }
+                    }
+                }
+            }
+            let offset = if case.block.is_none() { self.rules.band_offset(x, z) } else { 0 };
+            for ((to, h), y) in self.each.iter_mut().zip(&self.holds).zip(s.low..) {
+                if *h {
+                    *to = case.block.or_else(|| Some(self.rules.band_at(y, offset)));
+                }
+            }
         }
     }
 
@@ -947,4 +1108,15 @@ impl Extensions {
 #[allow(dead_code)]
 fn _anchors(r: &Rules) -> super::df::Anchors {
     r.anchors
+}
+
+#[cfg(test)]
+thread_local! {
+    static ONE_BY_ONE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether this thread asks all the rules for each block by itself, as vanilla does.
+#[cfg(test)]
+pub(super) fn one_by_one(yes: bool) {
+    ONE_BY_ONE.set(yes);
 }

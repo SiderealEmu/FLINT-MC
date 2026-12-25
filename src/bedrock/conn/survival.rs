@@ -241,6 +241,10 @@ pub(super) struct Thing {
     rise: f64,
 }
 
+/// Shivers, as all do who are frozen through (`isFullyFrozen`, after so many ticks).
+const FLAG_SHAKING: i64 = 40;
+const FULLY_FROZEN: i32 = 140;
+
 /// The flags of a player body: visible effects, burning, using an item, and whether it holds
 /// its breath (the client shows the bubble bar while the flag is off).
 pub(super) fn body_flags(look: &crate::game::effect::Look, using: bool, sneaking: bool, air: i32) -> i64 {
@@ -259,6 +263,9 @@ pub(super) fn body_flags(look: &crate::game::effect::Look, using: bool, sneaking
     }
     if air < MAX_AIR {
         f &= !(1 << FLAG_BREATHING);
+    }
+    if look.frozen >= FULLY_FROZEN {
+        f |= 1 << FLAG_SHAKING;
     }
     f
 }
@@ -1709,7 +1716,7 @@ impl Conn {
     pub(super) fn own_data(&mut self) {
         let flags = body_flags(&self.look, false, self.sneaking, self.air);
         let (id, air) = (self.id, self.air.clamp(i16::MIN as i32, MAX_AIR) as i16);
-        let freezing = (self.look.frozen as f32 / 140.0).clamp(0.0, 1.0);
+        let freezing = (self.look.frozen as f32 / FULLY_FROZEN as f32).clamp(0.0, 1.0);
         // (No swirls are told only when there were some.)
         let swirls = self.look.bedrock;
         let tell_swirls = std::mem::replace(&mut self.own_swirls, swirls) != 0 || swirls != 0;
@@ -2421,10 +2428,10 @@ impl Conn {
     /// breaking its client waits for them, as Dragonfly and PocketMine send them).
     pub(super) fn block_broken(&mut self, by: i32, x: i32, y: i32, z: i32, state: u16) {
         // (Mojang's server lets fire go without a word when water comes, and has an event of its own
-        // for a player who puts it out.)
+        // for a player who puts it out. A portal falls to nothing as quietly.)
         let reg = data::blocks::registry();
-        let fire = matches!(reg.block_of(state).name, "fire" | "soul_fire");
-        if fire && by <= 0 || !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+        let quiet = matches!(reg.block_of(state).name, "fire" | "soul_fire" | "nether_portal");
+        if by == crate::game::JAVA_ONLY || quiet && by <= 0 || !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
         let hash = data::java_to_bedrock().get(state as usize).copied().unwrap_or(0);
@@ -2818,5 +2825,20 @@ mod drop_tests {
         assert_eq!(read(&[(2, 0, 0, 1)]), None);
         assert_eq!(read(&[(2, 0, 0, 1), (0, 3, 5, 4), (0, 4, 5, 4)]), None);
         assert_eq!(read(&[]), None);
+    }
+}
+
+#[cfg(test)]
+mod shiver_tests {
+    use super::*;
+
+    #[test]
+    fn who_is_frozen_through_shivers() {
+        let mut look = crate::game::effect::Look::default();
+        let shivers = |look: &crate::game::effect::Look| body_flags(look, false, false, MAX_AIR) >> FLAG_SHAKING & 1;
+        look.frozen = 139;
+        assert_eq!(shivers(&look), 0);
+        look.frozen = 140;
+        assert_eq!(shivers(&look), 1);
     }
 }

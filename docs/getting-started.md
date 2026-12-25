@@ -181,11 +181,29 @@ about settings it doesn't know, such as misspelled ones, but not about every wro
 
 Leave `online_mode = true` as it is. It makes sure that players are who they say they are.
 
-**To use a world you already have** from Java Edition (1.18 or newer), copy its folder into the server's folder
+[All settings](technical.md#configuration-flinttoml) are explained in the technical details.
+
+### Use a world you already have
+
+Copy the folder of a world from Java Edition (1.18 or newer) into the server's folder
 and put its name into `world`. Use a copy, because older versions of the game can't open the world
 afterwards. Bedrock worlds don't work.
 
-[All settings](technical.md#configuration-flinttoml) are explained in the technical details.
+### Move here from another server
+
+If you already run Minecraft's own server for Java Edition, Paper or Spigot (1.18 or newer), Flint takes over
+what it can:
+
+1. Stop the old server and make a copy of its whole folder. Work with the copy.
+2. Put Flint into the copy, next to `server.properties`, and [start it](#2-start-it).
+
+The world with its Nether and End, the players' things, operators, the whitelist, bans and data packs come along. The first
+start writes the settings of `server.properties` into a new `flint.toml` and says which ones. From then on only
+`flint.toml` counts. The old server's `.jar` file, `libraries` and `versions` are not needed any more.
+
+Plugins for Paper and Spigot, what they saved, worlds they added, and the settings in `bukkit.yml`, `spigot.yml` and `config` don't come
+along. If your players came through a proxy such as Velocity or BungeeCord, don't move yet: Flint can't check whom a
+proxy sends.
 
 ## 6. Turn on backups
 

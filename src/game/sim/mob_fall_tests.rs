@@ -148,3 +148,22 @@ fn bounces_are_heard_on_bedrock() {
         assert!(!heard || !t.mobs.list[&pig].removed);
     }
 }
+
+/// A cow that burns goes out in water: a hiss and smoke on Bedrock (tools/bedrock_diff, `events`
+/// with EVENT=burn).
+#[test]
+fn going_out_is_seen_on_bedrock() {
+    let mut t = sim("fall-goes-out");
+    calm(&mut t);
+    let (_, mut rx) = join(&mut t, [6.5, -60.0, 0.5]);
+    t.command_setblock([0, -60, 0], "water");
+    let cow = t.summon_nbt("cow", [0.5, -60.0, 0.5], &nbt("{NoAI:1b,Fire:200s}")).unwrap();
+    run(&mut t, 3);
+    assert!(!t.mobs.list[&cow].on_fire());
+    let (mut hiss, mut smoke) = (0, 0);
+    while let Ok(e) = rx.try_recv() {
+        hiss += matches!(&*e, Event::LevelSound { name: "fizz", entity: "", .. }) as i32;
+        smoke += matches!(&*e, Event::BedrockLevelEvent { id: 2029, data: 513, .. }) as i32;
+    }
+    assert_eq!((hiss, smoke), (1, 1));
+}

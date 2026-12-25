@@ -96,6 +96,7 @@ pub(super) fn only_tells(a: &Action, quiet: bool) -> bool {
         | Action::BedrockAttack { .. }
         | Action::Fed { .. }
         | Action::Hearts { .. }
+        | Action::GoesOut { .. }
         | Action::BedrockEvent { .. }
         | Action::ActorEvent { .. }
         | Action::TeleportTrail { .. }

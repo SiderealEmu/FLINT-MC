@@ -1844,10 +1844,11 @@ impl Sim {
         }
         // Bedrock names the block the item carries, whichever way the new one looks, and what
         // stands there where the item is a plain one (doors, signs, beds, and heads all the
-        // same). Candles, pickles and layers of snow are items used on a block to it.
+        // same). Candles, pickles and a first layer of snow are items used on a block to it.
         let r = registry();
         let (name, block) = match r.block_of(state).name {
             "bamboo_sapling" => ("block.bamboo_sapling.place", None),
+            "snow" if r.prop(state, "layers") != Some("1") => ("place", Some(item)),
             "snow" | "sea_pickle" => ("item.use.on", Some(item)),
             n if n.ends_with("candle") => ("item.use.on", Some(item)),
             n if n.ends_with("_head") || n.ends_with("_skull") => ("place", Some(0)),
@@ -3232,6 +3233,8 @@ impl Sim {
         self.send_post_effects(id);
         self.border_sync(id);
         self.tick_rate_sync(id);
+        // (`ServerLevel.onTrackingStart`.)
+        self.in_ent_level(id, |s| s.update_sleeping_list());
         self.plugin_join(id);
     }
 
@@ -5939,7 +5942,7 @@ impl Sim {
         if let Some(b) = blocked.filter(|_| amount <= 0.0) {
             if full {
                 match b.broke {
-                    true => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos)),
+                    true => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos, false)),
                     false => self.on_blocked(id, b),
                 }
                 self.player_hurt_sound(id, kind, false);
@@ -5997,12 +6000,13 @@ impl Sim {
             p.add_exhaustion(kind.exhaustion());
         }
         let dead = p.health <= 0.0;
+        let deadly = dead && (kind.bypasses_invulnerability() || super::sim::effects::totem(p).is_none());
         p.last_damage = Some((kind, now));
         let pos = p.snap.pos;
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
             Some(b) if full && !b.broke => self.on_blocked(id, b),
-            _ if full => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos)),
+            _ if full => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos, deadly)),
             _ => {}
         }
         if full {
@@ -6088,7 +6092,7 @@ impl Sim {
         self.entity_died(id, pos, xp, true);
         let ev = Arc::new(Event::Died { id });
         self.players.overhear(&ev);
-        for o in self.players.values().filter(|o| o.snap.id != id || o.snap.edition == super::Edition::Java) {
+        for o in self.players.values() {
             let _ = o.tx.send(ev.clone());
         }
         self.plugin_death(id, &message.to_plain());
