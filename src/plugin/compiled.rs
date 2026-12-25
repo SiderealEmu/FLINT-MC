@@ -123,10 +123,10 @@ pub fn component(engine: &Engine, file: &Path, folder: &Path, making: impl FnOnc
 /// them 15 seconds. The threads are for this alone, so the memory they worked in goes when they do.
 fn compile(engine: &Engine, wasm: &[u8]) -> wasmtime::Result<Vec<u8>> {
     let threads = rayon::ThreadPoolBuilder::new().thread_name(|_| "flint-plugin-code".into()).start_handler(|_| super::jobs::step_back());
-    match threads.build() {
+    crate::memory::aside(|| match threads.build() {
         Ok(threads) => threads.install(|| engine.precompile_component(wasm)),
         Err(_) => engine.precompile_component(wasm),
-    }
+    })
 }
 
 /// The code in a kept file, if the file holds what its name says.
@@ -139,9 +139,10 @@ fn open(engine: &Engine, path: &Path, sum: &str) -> Option<Component> {
     }
     // SAFETY: the file is as wasmtime made it (`keep` wrote it, and its sum is right), and
     // nothing changes it while it is in use: a new one gets another name.
-    let mapped = unsafe { Component::deserialize_file(engine, path) };
     // (Some disks do not let code run from their files: then it is read into memory.)
-    mapped.or_else(|_| unsafe { Component::deserialize(engine, std::fs::read(path)?) }).ok()
+    let mapped = || unsafe { Component::deserialize_file(engine, path).or_else(|_| Component::deserialize(engine, std::fs::read(path)?)) };
+    // (What wasmtime knows of a plugin's functions and types is for putting it together.)
+    crate::memory::hardly_needed(mapped).ok()
 }
 
 /// Write a plugin's code into the folder, in place of what was there for it.

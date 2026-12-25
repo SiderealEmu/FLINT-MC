@@ -157,7 +157,7 @@ pub(in crate::game::sim) struct Functions {
     /// Functions that could not be read (id, text and why): a plugin may bring the commands
     /// they miss. And the function tags' files, for when it does.
     unread: Vec<Unread>,
-    tag_files: BTreeMap<String, Vec<serde_json::Value>>,
+    tag_files: TagFiles,
     /// The command tree at the last load: functions may have been read with it.
     read_by: Option<Arc<Tree>>,
     /// What tells the packs' other files (tags, loot tables and so on) from any others, with
@@ -291,7 +291,7 @@ impl Functions {
                             log::error!("Couldn't read tag list {} from {ns}:tags/function/{name}.json in data pack {}: {e}", f.id, selected[*at]);
                         }
                         if !matches!(read, Err((_, false))) {
-                            tag_files.entry(f.id.clone()).or_insert_with(Vec::new).extend(read.ok());
+                            tag_files.entry(f.id.clone()).or_insert_with(Vec::new).extend(read.ok().map(|v| (selected[*at].as_str().into(), v)));
                         }
                     }
                 }
@@ -630,13 +630,19 @@ fn stringify(tag: &Tag) -> String {
     }
 }
 
+/// The files of each function tag, each with the pack it is from.
+type TagFiles = BTreeMap<String, Vec<(Arc<str>, serde_json::Value)>>;
+
+/// Entries of a function tag: whom it names, whether that must be there, and the pack that says so.
+type Entries<'a> = Vec<(String, bool, &'a str)>;
+
 /// Vanilla `TagLoader`: merge each tag's files, then expand `#tag` references. A tag with
 /// a missing required reference is left out.
-fn resolve_tags(files: &BTreeMap<String, Vec<serde_json::Value>>, fns: &FxHashMap<Arc<str>, Arc<Function>>) -> FxHashMap<String, Vec<String>> {
-    let mut raw: BTreeMap<String, Vec<(String, bool)>> = BTreeMap::new();
+fn resolve_tags(files: &TagFiles, fns: &FxHashMap<Arc<str>, Arc<Function>>) -> FxHashMap<String, Vec<String>> {
+    let mut raw: BTreeMap<String, Entries> = BTreeMap::new();
     for (id, list) in files {
-        let mut entries: Vec<(String, bool)> = Vec::new();
-        for v in list {
+        let mut entries: Entries = Vec::new();
+        for (from, v) in list {
             if v.get("replace").and_then(|r| r.as_bool()).unwrap_or(false) {
                 entries.clear();
             }
@@ -650,12 +656,12 @@ fn resolve_tags(files: &BTreeMap<String, Vec<serde_json::Value>>, fns: &FxHashMa
                     Some(t) => format!("#{}", norm(t)),
                     None => norm(&s),
                 };
-                entries.push((s, required));
+                entries.push((s, required, from));
             }
         }
         raw.insert(id.clone(), entries);
     }
-    fn expand(id: &str, raw: &BTreeMap<String, Vec<(String, bool)>>, fns: &FxHashMap<Arc<str>, Arc<Function>>, stack: &mut Vec<String>, done: &mut HashMap<String, Option<Vec<String>>>) -> Option<Vec<String>> {
+    fn expand(id: &str, raw: &BTreeMap<String, Entries>, fns: &FxHashMap<Arc<str>, Arc<Function>>, stack: &mut Vec<String>, done: &mut HashMap<String, Option<Vec<String>>>) -> Option<Vec<String>> {
         if let Some(r) = done.get(id) {
             return r.clone();
         }
@@ -665,7 +671,7 @@ fn resolve_tags(files: &BTreeMap<String, Vec<serde_json::Value>>, fns: &FxHashMa
         stack.push(id.to_string());
         let mut out: Vec<String> = Vec::new();
         let mut missing = Vec::new();
-        for (e, required) in raw.get(id).into_iter().flatten() {
+        for (e, required, from) in raw.get(id).into_iter().flatten() {
             if let Some(t) = e.strip_prefix('#') {
                 match raw.contains_key(t).then(|| expand(t, raw, fns, stack, done)).flatten() {
                     Some(list) => {
@@ -675,7 +681,7 @@ fn resolve_tags(files: &BTreeMap<String, Vec<serde_json::Value>>, fns: &FxHashMa
                             }
                         }
                     }
-                    None if *required => missing.push(e.clone()),
+                    None if *required => missing.push(format!("{e} (from {from})")),
                     None => {}
                 }
             } else if fns.contains_key(&**e) {
@@ -683,7 +689,7 @@ fn resolve_tags(files: &BTreeMap<String, Vec<serde_json::Value>>, fns: &FxHashMa
                     out.push(e.clone());
                 }
             } else if *required {
-                missing.push(e.clone());
+                missing.push(format!("{e} (from {from})"));
             }
         }
         stack.pop();

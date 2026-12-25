@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -44,7 +45,11 @@ type Scenario struct {
 	// one subject, such as sounds, that needs items and mobs to play). Every packet is still
 	// decoded strictly.
 	Packets []string
-	Run     func(e *Env)
+	// Near, when set, is the middle of the place the scenario plays in, where each server has a
+	// land of its own around it (the Nether): what sounds more than 16 blocks away is that
+	// land's own doing, and not compared.
+	Near *mgl32.Vec3
+	Run  func(e *Env)
 }
 
 type fatal struct{ msg string }

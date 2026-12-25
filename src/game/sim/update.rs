@@ -245,7 +245,7 @@ pub struct Engine {
     pub arrived_data: Vec<P>,
     pub arrived_water: rustc_hash::FxHashMap<P, u8>,
     /// Queued block events (vanilla `blockEvent`): position, block, two parameters.
-    pub block_events: VecDeque<(P, u16, i32, i32)>,
+    pub block_events: super::block_events::BlockEvents,
     /// The last place of the `/fill` that is putting blocks down. Vanilla walks through the box with one
     /// `MutableBlockPos` and hands that to the pistons it puts down: by the time they get their turn
     /// it says this place, so whatever stands there takes all those turns, before anybody else.
@@ -312,7 +312,7 @@ impl Engine {
         deal.list(&mut self.arrived, |p| *p, to, |l| &mut l.eng.arrived);
         deal.list(&mut self.arrived_data, |p| *p, to, |l| &mut l.eng.arrived_data);
         deal.map(&mut self.arrived_water, to, |l| &mut l.eng.arrived_water);
-        self.block_events.retain(|e| deal.at(e.0).map(|a| to[a].as_mut().expect("it is here").eng.block_events.push_back(*e)).is_none());
+        self.block_events.retain(|e| deal.at(e.0).map(|a| to[a].as_mut().expect("it is here").eng.block_events.add(*e)).is_none());
         deal.tree(&mut self.box_lids, to, |l| &mut l.eng.box_lids);
         self.torches.hand_over(deal, to);
         deal.map(&mut self.comparators, to, |l| &mut l.eng.comparators);
@@ -961,10 +961,7 @@ impl Sim {
 
     /// Queue a block event (vanilla `blockEvent`), run after this tick's block ticks.
     pub(super) fn block_event(&mut self, p: P, block: u16, a: i32, b: i32) {
-        let e = (p, block, a, b);
-        if !self.eng.block_events.contains(&e) {
-            self.eng.block_events.push_back(e);
-        }
+        self.eng.block_events.add((p, block, a, b));
     }
 
     /// The chunks of the players around whom this level goes on.
@@ -1055,10 +1052,10 @@ impl Sim {
 
     /// `ServerLevel.runBlockEvents`. What is to happen where blocks don't tick waits till they do.
     pub(super) fn run_block_events(&mut self) {
-        let mut later = VecDeque::new();
-        while let Some((p, block, a, b)) = self.eng.block_events.pop_front() {
+        let mut later = super::block_events::BlockEvents::default();
+        while let Some((p, block, a, b)) = self.eng.block_events.first() {
             if !self.chunk_ticks(ChunkPos::of_block(p[0], p[2])) {
-                later.push_back((p, block, a, b));
+                later.add((p, block, a, b));
                 continue;
             }
             let state = self.bs(p);

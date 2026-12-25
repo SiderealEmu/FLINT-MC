@@ -558,8 +558,9 @@ mod tests {
         let (held, slots, wanted) = w.far_stats().unwrap();
         eprintln!("169 surface chunks in {:.0} ms; cache {held}, pipeline slots {slots}", took.as_secs_f64() * 1e3);
         assert_eq!((held, wanted), (169, 0));
-        // Nothing of it is in the world: no chunk is loaded, nothing is saved.
-        assert_eq!(w.loaded_chunks(), loaded);
+        // Nothing of it is in the world: no chunk is loaded, nothing is saved. (One that the search
+        // for a spawn point looked at may have gone meanwhile, as on a slow Windows machine.)
+        assert!(w.loaded_chunks() <= loaded, "{} of {loaded}", w.loaded_chunks());
         assert_eq!(w.save_all(), 0);
         // A surface chunk has ground, sky light above it and none deep inside it.
         let f = w.far.as_ref().unwrap().state.chunks.lock().get(&center).unwrap().clone();

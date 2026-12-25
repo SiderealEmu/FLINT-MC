@@ -1,13 +1,48 @@
 //! The containers in memory by their block. A machine that rests beside one (tickers.rs) has it
 //! watched, and hears of it whenever somebody may have changed it.
+//!
+//! A furnace that only counts sleeps through that. Whoever gets it here to change it or to let it
+//! work finds it counted up to now; who only looks at its numbers has to ask `machine_now`.
 
-use super::areas::{Deal, Levels};
+use super::areas::{Deal, Levels, here};
 use crate::game::container::BlockInv;
+use crate::game::machine::{Asleep, Machine};
 use rustc_hash::FxHashMap;
+use std::borrow::Cow;
 use std::ops::Deref;
+
+/// How far the turns of the machines have come (`Tickers`).
+#[derive(Clone, Copy)]
+pub(super) struct Clock {
+    pub round: u64,
+    /// Up to this place in the order they had their turn in this round.
+    pub turn: i64,
+}
+
+impl Default for Clock {
+    fn default() -> Clock {
+        Clock { round: 0, turn: i64::MAX }
+    }
+}
+
+impl Clock {
+    /// The round in which the one at a place had its last turn.
+    fn last_turn(&self, at: u32) -> u64 {
+        if at as i64 <= self.turn { self.round } else { self.round.saturating_sub(1) }
+    }
+
+    fn count(&self, c: &mut BlockInv) {
+        if let Some(Machine::Furnace(f)) = &mut c.machine
+            && let Some(a) = f.asleep
+        {
+            c.machine_dirty |= f.count_up_to(self.last_turn(a.at));
+        }
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Containers {
+    pub clock: Clock,
     map: FxHashMap<[i32; 3], BlockInv>,
     /// Watched ones that may have changed, and machines that were let go.
     news: Vec<[i32; 3]>,
@@ -19,6 +54,7 @@ impl Containers {
     /// To change what a container holds (whoever gets it is taken to do so).
     pub fn get_mut(&mut self, pos: &[i32; 3]) -> Option<&mut BlockInv> {
         let c = self.map.get_mut(pos)?;
+        self.clock.count(c);
         if std::mem::take(&mut c.watched) {
             self.news.push(*pos);
         }
@@ -28,7 +64,43 @@ impl Containers {
     /// To let a machine work. Who takes something out of it or puts something in has to call
     /// `touch`.
     pub fn machine(&mut self, pos: &[i32; 3]) -> Option<&mut BlockInv> {
-        self.map.get_mut(pos)
+        let c = self.map.get_mut(pos)?;
+        self.clock.count(c);
+        Some(c)
+    }
+
+    /// The machine of one as it is now.
+    pub fn machine_now(&self, pos: &[i32; 3]) -> Option<Cow<'_, Machine>> {
+        let m = self.map.get(pos)?.machine.as_ref()?;
+        if let Machine::Furnace(f) = m
+            && let Some(a) = f.asleep
+        {
+            let mut f = f.clone();
+            f.count_up_to(self.clock.last_turn(a.at));
+            return Some(Cow::Owned(Machine::Furnace(f)));
+        }
+        Some(Cow::Borrowed(m))
+    }
+
+    /// The furnace at a place in the order only counts from now on, for as long as nobody touches it.
+    pub fn only_counts(&mut self, pos: &[i32; 3], at: usize, cooks: bool) {
+        if let Some(c) = self.map.get_mut(pos)
+            && let Some(Machine::Furnace(f)) = &mut c.machine
+        {
+            f.asleep = Some(Asleep { round: self.clock.round, at: at as u32, cooks });
+            c.watched = true;
+        }
+    }
+
+    /// The machines have other places in the order (between two rounds).
+    pub fn in_order(&mut self, order: &[[i32; 3]]) {
+        for (at, pos) in order.iter().enumerate() {
+            if let Some(Machine::Furnace(f)) = self.map.get_mut(pos).and_then(|c| c.machine.as_mut())
+                && let Some(a) = &mut f.asleep
+            {
+                a.at = at as u32;
+            }
+        }
     }
 
     pub fn touch(&mut self, pos: &[i32; 3]) {
@@ -49,6 +121,17 @@ impl Containers {
 
     /// What stands on land that others have now goes to them.
     pub fn hand_over(&mut self, deal: &Deal, to: &mut Levels) {
+        // (The rounds of the others may have other numbers.)
+        for (pos, c) in &mut self.map {
+            let Some(a) = deal.at(*pos) else { continue };
+            self.clock.count(c);
+            let to = here(to, a).tickers.round();
+            match &mut c.machine {
+                Some(Machine::Furnace(f)) => f.asleep = None,
+                Some(Machine::Hopper(h)) => h.ticked = to.saturating_sub(self.clock.round.saturating_sub(h.ticked)),
+                _ => {}
+            }
+        }
         deal.map(&mut self.map, to, |l| &mut l.containers.map);
         deal.list(&mut self.news, |p| *p, to, |l| &mut l.containers.news);
         deal.list(&mut self.to_store, |p| *p, to, |l| &mut l.containers.to_store);
@@ -74,7 +157,11 @@ impl Containers {
     }
 
     pub fn remove(&mut self, pos: &[i32; 3]) -> Option<BlockInv> {
-        let c = self.map.remove(pos)?;
+        let mut c = self.map.remove(pos)?;
+        self.clock.count(&mut c);
+        if let Some(Machine::Furnace(f)) = &mut c.machine {
+            f.asleep = None;
+        }
         if c.watched || c.machine.is_some() {
             self.news.push(*pos);
         }

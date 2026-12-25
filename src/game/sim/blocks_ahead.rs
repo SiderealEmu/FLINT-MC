@@ -449,7 +449,7 @@ impl Sim {
         out.marks.append(&mut self.eng.pending);
         self.eng.pending_set.clear();
         out.water.extend(self.eng.pending_water.drain());
-        out.events.extend(self.eng.block_events.drain(..));
+        out.events.extend(self.eng.block_events.drain());
         if let Some(h) = &mut self.helper {
             out.tells.extend(h.tells.get_mut().drain(..).map(Some));
             out.signals.append(&mut h.signals);

@@ -87,6 +87,11 @@ impl BlockInv {
 
     /// The block entity as saved (without id and position, which the world adds).
     pub fn to_nbt(&self) -> Compound {
+        self.to_nbt_with(self.machine.as_ref())
+    }
+
+    /// The same with its machine in another state.
+    pub fn to_nbt_with(&self, machine: Option<&Machine>) -> Compound {
         let mut c = self.rest.clone();
         if self.ty == "jukebox" || self.ty == "decorated_pot" {
             if let Some(item) = self.items.first().filter(|s| !s.is_empty()) {
@@ -108,7 +113,7 @@ impl BlockInv {
         } else if self.items.iter().any(|s| !s.is_empty()) {
             c.insert("Items", write_items(&self.items));
         }
-        if let Some(m) = &self.machine {
+        if let Some(m) = machine {
             m.save(&mut c);
         }
         c
@@ -116,7 +121,12 @@ impl BlockInv {
 
     /// Whether the world's copy is out of date.
     pub fn unsaved(&self) -> bool {
-        self.version != self.saved || self.machine_dirty
+        let counts = match &self.machine {
+            Some(Machine::Furnace(f)) => f.asleep.is_some(),
+            Some(Machine::Hopper(h)) => h.asleep && h.cooldown > 0,
+            _ => false,
+        };
+        self.version != self.saved || self.machine_dirty || counts
     }
 
     /// The custom name given with a named item (an anvil-renamed chest), if any.
