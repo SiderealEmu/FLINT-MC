@@ -1403,10 +1403,20 @@ pub enum ToGame {
     Management { method: &'static str, param: Option<serde_json::Value>, conn: u32, reply: oneshot::Sender<crate::management::RpcResult> },
 }
 
+/// Who hears at once of what a message did (`ToGame::answers`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answers {
+    All,
+    /// This player, and another one.
+    To(i32, Option<i32>),
+    /// Everyone when the tick ends.
+    Later,
+}
+
 impl ToGame {
     /// Nothing comes of it before the next tick, so the game need not wake up for it: how a
-    /// player moves, and what the others see of it when the tick ends. (Vanilla has every
-    /// packet wait like this; the rest is quicker here.)
+    /// player moves and digs, and what everyone sees of it when the tick ends. (The rest is
+    /// answered at once.)
     fn waits(&self) -> bool {
         matches!(
             self,
@@ -1420,6 +1430,7 @@ impl ToGame {
                 | ToGame::Sneak { .. }
                 | ToGame::Swing { .. }
                 | ToGame::SwingFor { .. }
+                | ToGame::Dig { .. }
                 | ToGame::Emote { .. }
                 | ToGame::LookAt { .. }
                 | ToGame::Ping { .. }
@@ -1429,6 +1440,17 @@ impl ToGame {
                 | ToGame::Fenced { .. }
                 | ToGame::Blind { .. }
         )
+    }
+
+    /// Who hears at once of what comes of it, and not only when the tick ends: whoever did it, and
+    /// who is hit by a blow. Everybody hears what is said and what the server does.
+    pub fn answers(&self) -> Answers {
+        match (self, self.player()) {
+            (ToGame::Chat { .. } | ToGame::Command { .. } | ToGame::Leave { .. }, _) | (_, None) => Answers::All,
+            (ToGame::Attack { target, .. }, Some(id)) => Answers::To(id, Some(*target)),
+            (_, Some(_)) if self.waits() => Answers::Later,
+            (_, Some(id)) => Answers::To(id, None),
+        }
     }
 
     /// The block whose data this asks for or changes, wherever the client says it is.
