@@ -183,3 +183,19 @@ fn a_text_display_fills_in_its_text_once_when_it_is_made() {
     step(&mut s, 2);
     assert_eq!(display::text(&s.mobs.list[&d]).unwrap().as_compound().unwrap().str("text"), Some("42"));
 }
+
+#[test]
+fn a_text_that_comes_out_empty_is_the_one_a_display_has_anyway() {
+    use crate::game::mob::data::Value;
+    let (mut s, _player, _rx) = world("display_no_text");
+    s.console_command("scoreboard objectives add t dummy", false);
+    for data in ["{text:{score:{name:\"nobody\",objective:\"t\"}}}", "{text:\"\"}", "{text:{text:\"\"}}", "{}"] {
+        let d = summon(&mut s, "text_display", data);
+        assert_eq!(*s.mobs.list[&d].data.get(meta::TEXT_DISPLAY_TEXT), Value::Text(None), "{data}");
+    }
+    // One with a style of its own is told, and so is one that loses its text.
+    let d = summon(&mut s, "text_display", "{text:{text:\"\",color:\"red\"}}");
+    assert!(display::text(&s.mobs.list[&d]).is_some());
+    s.console_command("data merge entity @e[type=text_display,limit=1,sort=arbitrary,nbt={text:{color:\"red\"}}] {text:\"\"}", false);
+    assert!(display::text(&s.mobs.list[&d]).is_none());
+}

@@ -152,7 +152,9 @@ pub fn text(m: &Mob) -> Option<&Arc<Tag>> {
 }
 
 pub fn set_text(m: &mut Mob, t: Tag) {
-    m.data.set(meta::TEXT_DISPLAY_TEXT, Value::Text(Some(Arc::new(stored_text(t)))));
+    // (No text at all is what a display has without being told.)
+    let t = Some(stored_text(t)).filter(|t| !matches!(t, Tag::String(s) if s.is_empty()));
+    m.data.set(meta::TEXT_DISPLAY_TEXT, Value::Text(t.map(Arc::new)));
 }
 
 /// A text component the way vanilla's codec writes it back: a literal with nothing else
