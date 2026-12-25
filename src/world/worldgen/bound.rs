@@ -238,7 +238,27 @@ fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut [Interval]) {
         Blend(i) => bound(i, ctx, over, out),
         Beardifier if ctx.beardifier.is_none_or(|b| over.y0 > b.max_y()) => out.fill(c(0.0)),
         Beardifier if let (Some(b), Some(cell)) = (ctx.beardifier, over.cells) => {
-            each_cell(&over.grid, cell, |i, low, high| out[i] = if b.is_zero_in(low, high) { c(0.0) } else { INFINITE });
+            // (All of its blocks: that takes less than one cell's density does, and the cells
+            // that are worked out need them.)
+            let g = over.grid;
+            let mut v = ctx.acquire(g.size());
+            b.sample_volume(&mut v, &g);
+            let mut most = vec![(f32::INFINITY, f32::NEG_INFINITY); out.len()];
+            let (rows, across) = ((g.size_y / cell[1]) as usize, (g.size_z / cell[2]) as usize);
+            for (i, column) in v.chunks_exact(g.size_y as usize).enumerate() {
+                let (x, z) = (i / g.size_z as usize / cell[0] as usize, i % g.size_z as usize / cell[2] as usize);
+                let boxes = &mut most[(x * across + z) * rows..][..rows];
+                for ((low, high), blocks) in boxes.iter_mut().zip(column.chunks_exact(cell[1] as usize)) {
+                    for &v in blocks {
+                        *low = if v < *low { v } else { *low };
+                        *high = if v > *high { v } else { *high };
+                    }
+                }
+            }
+            for (o, (low, high)) in out.iter_mut().zip(most) {
+                *o = Interval::of(low, high);
+            }
+            ctx.grids.push((s, g, v));
         }
         // The corners of the boxes are samples of it.
         Upscale { input, mode, cell, .. } if over.cells == Some(*cell) && mode.iter().all(|m| matches!(m, Mode::Linear | Mode::Nearest)) => {
