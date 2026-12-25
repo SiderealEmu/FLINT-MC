@@ -41,7 +41,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.116.0";
+pub const API_VERSION: &str = "0.117.0";
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -4956,6 +4956,11 @@ impl server::Host for State {
             return Err("that position is outside the world".into());
         }
         self.telling(at, 32.0, only).spawn_particle(&particle, at, count.min(10_000), spread, speed, only)
+    }
+
+    fn set_block_effects(&mut self, blocks: String, effects: Vec<BlockEffect>) -> Result<(), String> {
+        let id = self.id.clone();
+        self.lightly().set_block_effects(&id, &blocks, effects)
     }
 
     fn refuse(&mut self, message: String) {

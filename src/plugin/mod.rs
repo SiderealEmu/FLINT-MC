@@ -31,6 +31,7 @@ pub mod cuts;
 pub mod db;
 mod db_log;
 pub mod doors;
+pub mod effects;
 pub mod enchants;
 pub mod fences;
 pub mod flats;
@@ -1462,6 +1463,10 @@ pub trait Host {
     fn spawn_particle(&mut self, particle: &str, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
         Ok(())
     }
+    /// These blocks give this off by themselves from now on (`effects`).
+    fn set_block_effects(&mut self, plugin: &str, blocks: &str, effects: Vec<BlockEffect>) -> Result<(), String> {
+        Ok(())
+    }
     fn run_command(&mut self, line: &str) -> Vec<String>;
     fn run_command_as(&mut self, id: i32, line: &str);
     /// Whether player `id` has a permission (`perms`); false for nobody online.
@@ -2042,6 +2047,8 @@ pub struct Plugins {
     pub awaited: Vec<Awaited>,
     /// The blocks plugins follow (`follow-blocks`).
     pub follows: follow::Follows,
+    /// What blocks give off by themselves (`set-block-effects`).
+    pub effects: effects::Effects,
     /// Worlds plugins want gone: they go with this tick.
     pub doomed: Vec<crate::world::dim::Dim>,
     /// Worlds that are being made as copies of others.
@@ -2293,6 +2300,7 @@ impl Plugins {
         self.busy = false;
         self.names = Default::default();
         self.follows.clear();
+        self.effects.clear();
         self.watch_configs();
         self.set_commands(Vec::new());
         self.refresh();
@@ -2317,6 +2325,9 @@ impl Plugins {
         }
         if self.follows.any() {
             self.follows.follow(plugin, Default::default(), false);
+        }
+        if self.effects.any() {
+            self.effects.forget(plugin);
         }
         self.awaited.retain(|a| a.plugin != plugin);
     }

@@ -3,6 +3,7 @@
 
     edges.py VANILLA_RCON FLINT_RCON commands|numbers|written|blocks|deep [--worlds VANILLA_WORLD FLINT_WORLD]
     edges.py 0 FLINT_RCON everyone --reports REPORTS
+    edges.py 0 FLINT_RCON items|rules --game FLINT_PORT
 
 commands  the commands of edges.txt, one after the other: empty boxes, the smallest and largest
           numbers, things that are not there
@@ -14,6 +15,11 @@ blocks    the same, and the smallest and largest whole numbers, in the data of b
 everyone  the same in every number that entities of all kinds have, a field of each kind at a time;
           only asked of Flint, which has to live through it without a long tick (REPORTS: what
           vanilla's data generator writes)
+items     the same in every number of every item component: a player eats, drinks, shoots, throws, wears
+          and hits with such items and digs and places them, a zombie and an armor stand wear them, a
+          dispenser fires them; only asked of Flint
+rules     every game rule with a number at the smallest and largest it takes, while a player dies and is
+          born again among mobs, fire, water, rain and carts; only asked of Flint
 deep      functions of very deep nesting, and such as call themselves or wrap data into itself, in a
           pack this puts into both worlds (`--worlds`)
 
@@ -29,10 +35,10 @@ import re
 import sys
 import time
 
-sys.path[:0] = [os.path.dirname(os.path.abspath(__file__))]
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(HERE, "..")]
 import command_fuzz as cf  # noqa: E402
 
-HERE = os.path.dirname(os.path.abspath(__file__))
 NINES = "9" * 400
 # The most a double and a float can be, nearly: twice of it has no end.
 MOST, MOST_FLOAT = "17" + "0" * 307, "4" + "0" * 38
@@ -178,6 +184,172 @@ def everyone(port, reports, only):
     print(asked, "asked, Flint is alive")
 
 
+# What a component is tried on, if not on a stick.
+BASES = {
+    "blocks_attacks": "shield", "bees": "beehive", "charged_projectiles": "crossbow", "container": "shulker_box", "container_loot": "chest", "death_protection": "totem_of_undying",
+    "equippable": "iron_chestplate", "fireworks": "firework_rocket", "firework_explosion": "firework_star", "food": "apple", "consumable": "apple", "instrument": "goat_horn",
+    "kinetic_weapon": "iron_spear", "map_id": "filled_map", "map_decorations": "filled_map", "potion_contents": "splash_potion", "potion_duration_scale": "lingering_potion",
+    "suspicious_stew_effects": "suspicious_stew", "tool": "iron_pickaxe", "damage": "bow", "max_damage": "trident", "ominous_bottle_amplifier": "ominous_bottle", "entity_data": "cow_spawn_egg",
+    "block_entity_data": "spawner", "bucket_entity_data": "salmon_bucket", "intangible_projectile": "arrow", "cooking_fuel": "coal", "compostable": "wheat", "use_cooldown": "ender_pearl",
+}
+# What has no number in item_components.GOOD, or has more of them.
+MORE_ITEMS = [
+    ("bow", {"enchantments": {"power": 255, "punch": 255, "flame": 255, "infinity": 255}}), ("trident", {"enchantments": {"riptide": 255}}), ("trident", {"enchantments": {"loyalty": 255}}),
+    ("mace", {"enchantments": {"density": 255, "breach": 255, "wind_burst": 255}}), ("iron_sword", {"enchantments": {"sharpness": 255, "knockback": 255, "fire_aspect": 255, "sweeping_edge": 255, "looting": 255}}),
+    ("crossbow", {"enchantments": {"multishot": 255, "quick_charge": 255, "piercing": 255}}), ("fishing_rod", {"enchantments": {"lure": 255, "luck_of_the_sea": 255}}),
+    ("iron_boots", {"enchantments": {"thorns": 255, "soul_speed": 255, "swift_sneak": 255, "frost_walker": 255, "depth_strider": 255, "feather_falling": 255, "protection": 255}}),
+    ("iron_spear", {"enchantments": {"lunge": 255, "sharpness": 255}}), ("iron_pickaxe", {"enchantments": {"efficiency": 255, "fortune": 255, "unbreaking": 255}}),
+    ("lingering_potion", {"potion_contents": {"custom_effects": [{"id": "instant_damage", "amplifier": 255, "duration": 7}]}}),
+    ("tipped_arrow", {"potion_contents": {"custom_effects": [{"id": "wind_charged", "amplifier": 127, "duration": -1}]}}),
+    ("potion", {"potion_contents": {"custom_effects": [{"id": e, "amplifier": 255, "duration": 40} for e in ("speed", "jump_boost", "levitation", "haste", "absorption", "health_boost", "resistance", "regeneration", "hunger")]}}),
+    ("cow_spawn_egg", {"entity_data": {"id": "slime", "Size": 126}}), ("firework_rocket", {"fireworks": {"flight_duration": 127, "explosions": [{"shape": "burst", "colors": [1]}] * 30}}),
+]
+EXTREMES = ("1.7976931348623157E308d", "-1.7976931348623157E308d", "3.4028234E38f", "2147483647", "-2147483648", "1.0E-44f")
+
+
+def with_extremes(v, raw):
+    """What comes of `v` with one of its numbers replaced, for each of its numbers."""
+    if isinstance(v, bool) or isinstance(v, str):
+        return []
+    if isinstance(v, (int, float)):
+        return [raw(x) for x in EXTREMES]
+    if isinstance(v, list):
+        return [v[:i] + [x] + v[i + 1:] for i, w in enumerate(v) for x in with_extremes(w, raw)]
+    return [{**v, k: x} for k, w in v.items() for x in with_extremes(w, raw)]
+
+
+def player_at(game, name):
+    """A player who only answers what has to be answered."""
+    import javabot
+
+    class Player(javabot.Client):
+        seen = zombies = None
+
+        def pump(self, secs):
+            end = time.time() + secs
+            while (left := end - time.time()) > 0:
+                self.sock.settimeout(left)
+                try:
+                    data = self.sock.recv(1 << 16)
+                except OSError:
+                    break
+                if not data:
+                    raise EOFError
+                self.buf += data
+                for pid, body in self.frames():
+                    if self.state == "play" and pid == 1:  # (add_entity)
+                        who, at = javabot.rvi(body, 0)
+                        kind = javabot.rvi(body, at + 16)[0]
+                        self.zombies = self.zombies or kind  # (the first there is)
+                        self.seen = who if kind == self.zombies else self.seen
+                    self.on_packet(pid, body)
+
+        def let_go(self):
+            self.send(41, javabot.vi(6) + bytes(9) + javabot.vi(0))
+
+        def strike(self):
+            if self.seen is not None:
+                self.send(1, javabot.vi(self.seen))
+                self.seen = None
+            self.send(46)
+
+    javabot.setup("127.0.0.1", game, "/tmp/edges_bot", {})
+    javabot.Client = Player
+    return javabot.join(name)
+
+
+RULES = """fire_spread_radius_around_player max_block_modifications max_command_forks max_command_sequence_length max_entity_cramming
+max_minecart_speed max_snow_accumulation_height players_nether_portal_creative_delay players_nether_portal_default_delay
+players_sleeping_percentage respawn_radius random_tick_speed"""
+
+
+def rules(port, game, only):
+    con = cf.Rcon(port)
+    for c in ("forceload add 0 0", "fill 0 -61 0 15 -61 15 grass_block", "fill 0 -60 0 15 -50 15 air", "kill @e[type=!player]", "gamerule immediate_respawn true", "difficulty easy",
+              "fill 0 -60 12 15 -60 12 rail", "setblock 15 -60 1 water", "fill 12 -60 5 14 -60 7 oak_leaves", "setblock 8 -60 14 wheat", "weather rain"):
+        con.cmd(c)
+    who = player_at(game, "Edge")
+    con.cmd("gamemode survival Edge")
+    names = only or RULES.split()
+    for rule in names:
+        was = re.search(r"-?\d+$", con.cmd(f"gamerule {rule}").strip())
+        if not was:
+            print(f"{rule}: no number", flush=True)
+            continue
+        for v in ("2147483647", "-2147483648", "1000000", "0"):
+            said = con.cmd(f"gamerule {rule} {v}")
+            if "is now set to" not in said:
+                continue
+            t = time.time()
+            try:
+                for c in ("tp Edge 4.5 -60 4.5 0 0", "summon zombie 4.5 -60 6.5", "summon minecart 3 -60 12.5 {Motion:[5.0,0.0,0.0]}", "setblock 12 -59 6 fire", "setblock 14 -60 1 lava", "summon tnt 10 -55 10 {fuse:3}",
+                          "execute positioned 6 -60 6 run summon cow ~ ~ ~", "execute positioned 6 -60 6 run summon cow ~ ~ ~", "kill Edge"):
+                    con.cmd(c)
+                who.pump(0.5)
+                con.cmd("kill @e[type=!player]")
+                con.cmd("fill 0 -60 0 11 -57 11 air")
+                who.pump(0.1)
+                con.cmd("seed")
+            except (EOFError, OSError) as e:
+                sys.exit(f"Flint or the player is gone ({e!r}) with {rule} {v}")
+            if time.time() - t > 1.5:
+                print(f"{time.time() - t:.1f} s with {rule} {v}", flush=True)
+        con.cmd(f"gamerule {rule} {was.group()}")
+    print(len(names), "rules, Flint is alive")
+
+
+def items(port, game, only):
+    import item_components as ic
+    import javabot
+
+    con = cf.Rcon(port)
+    for c in ("forceload add 0 0", "fill 0 -61 0 15 -61 15 stone", "fill 0 -60 0 15 -50 15 air", "kill @e[type=!player]", "gamerule keep_inventory true", "gamerule immediate_respawn true",
+              "setblock 9 -60 9 dispenser[facing=east]", "difficulty easy", "gamerule block_drops false"):
+        con.cmd(c)
+    who = player_at(game, "Edge")
+    con.cmd("gamemode survival Edge")
+    todo = [(base, f"{name}={ic.snbt(value)}") for base, parts in MORE_ITEMS for name, value in parts.items()]
+    for name, good in ic.GOOD.items():
+        for g in good:
+            todo += [(BASES.get(name, "stick"), f"{name}={ic.snbt(x)}") for x in ({} if isinstance(g, str) else {ic.snbt(x): x for x in with_extremes(g, ic.Raw)}).values()]
+    todo = [t for t in todo if not only or t[1].split("=")[0] in only]
+    taken = 0
+    for base, comp in todo:
+        item = f"{base}[{comp}]"
+        t = time.time()
+        try:
+            con.cmd("tp Edge 4.5 -60 4.5 0 0")
+            if "Replaced" not in con.cmd(f"item replace entity Edge weapon.mainhand with {item} 2") and "Replaced" not in con.cmd(f"item replace entity Edge weapon.mainhand with {item}"):
+                continue
+            taken += 1
+            con.cmd("summon zombie 4.5 -60 6.5 {Tags:[z],PersistenceRequired:1b}")
+            con.cmd("summon armor_stand 6.5 -60 6.5 {Tags:[z]}")
+            for c in ("entity @e[tag=z] weapon.mainhand", "entity @e[tag=z] armor.chest", "entity @e[tag=z] armor.feet", "entity Edge armor.head", "entity Edge armor.feet", "entity Edge inventory.0", "block 9 -60 9 container.0"):
+                con.cmd(f"item replace {c} from entity Edge weapon.mainhand")
+            con.cmd("setblock 9 -60 10 redstone_block")
+            who.pump(0.02)
+            who.use_item(0.0, 0.0)
+            who.pump(0.12)
+            who.let_go()
+            who.strike()
+            who.use_on(4, -61, 5)
+            who.dig(5, -61, 4)
+            who.drop_one()
+            who.pump(0.06)
+            con.cmd("damage Edge 3 mob_attack by @n[type=zombie]")
+            con.cmd("damage @n[type=zombie] 3 player_attack by Edge")
+            con.cmd("execute as @a at @s run tp @s ~ ~1 ~")
+            who.pump(0.06)
+            for c in ("setblock 9 -60 10 air", "item replace block 9 -60 9 container.0 with air", "kill @e[type=!player]", "clear Edge", "effect clear Edge", "fill 0 -60 0 15 -57 8 air", "fill 0 -61 0 15 -61 15 stone",
+                      "effect give Edge instant_health 1 20"):
+                con.cmd(c)
+        except (EOFError, OSError) as e:
+            sys.exit(f"Flint or the player is gone ({e!r}) after {item}")
+        if time.time() - t > 2:
+            print(f"{time.time() - t:.1f} s with {item}", flush=True)
+    print(taken, "of", len(todo), "items used, Flint is alive")
+
+
 # Blocks that keep numbers: what they are placed with, and where the numbers go.
 BLOCKS = {
     "furnace[lit=true]": ('{Items:[{Slot:0b,id:beef,count:2},{Slot:1b,id:coal,count:2}]}', "lit_time_remaining lit_total_time cooking_time_spent cooking_total_time"),
@@ -307,15 +479,18 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("vanilla", type=int)
     p.add_argument("flint", type=int)
-    p.add_argument("part", choices=["commands", "numbers", "written", "everyone", "blocks", "deep"])
+    p.add_argument("part", choices=["commands", "numbers", "written", "everyone", "items", "rules", "blocks", "deep"])
     p.add_argument("--worlds", nargs=2, help="for `deep`: the folders of the two worlds")
-    p.add_argument("--only", default="", help="for `written`, `everyone` and `blocks`: which kinds, with commas")
+    p.add_argument("--only", default="", help="for `written`, `everyone`, `items` and `blocks`: which kinds, with commas")
+    p.add_argument("--game", type=int, help="for `items` and `rules`: the port players join at")
     p.add_argument("--reports", help="for `everyone`: the folder with registries.json")
     a = p.parse_args()
     if a.part == "everyone":
         if not a.reports:
             p.error("everyone needs --reports")
         return everyone(a.flint, a.reports, a.only.split(",") if a.only else [])
+    if a.part in ("items", "rules"):
+        return (items if a.part == "items" else rules)(a.flint, a.game, a.only.split(",") if a.only else [])
     b = Both([a.vanilla, a.flint])
     commands, templates = lists()
     if a.part == "commands":

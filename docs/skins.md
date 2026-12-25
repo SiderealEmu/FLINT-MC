@@ -42,7 +42,7 @@ the waiting times MineSkin asks for (a key may sign only so many skins per minut
 Bedrock player appears with the default skin for the few seconds their first upload takes,
 then switches.
 
-Skins that [plugins](../plugin-sdk/README.md#skins-for-players) bring along for players are signed
+Skins that [plugins](../plugin-sdk/guide/players.md#skins-for-players) bring along for players are signed
 the same way, with the same key. Without one, other Java players see a person with that skin in
 the player's place, and the player sees no change.
 

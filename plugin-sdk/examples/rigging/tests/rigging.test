@@ -82,3 +82,11 @@ test A signal light is put out and lit again
   console runs /setblock 3 -60 0 minecraft:air
   check block 2 -60 0 minecraft:air
   check entity @e[type=item]
+
+test A signal light flickers while it burns
+  console runs /setblock 2 -60 1 rigging:signal_light[facing=up,lit=true]
+  Alex sees minecraft:soul_fire_flame particles
+  Alex uses 2 -60 1
+  check block 2 -60 1 rigging:signal_light[lit=false]
+  wait 1 second
+  Alex does not see minecraft:soul_fire_flame particles

@@ -93,9 +93,15 @@ zipStorePath=wrapper/dists
 pub fn sdk() -> Vec<(String, String)> {
     let mut all: Vec<(String, String)> = FILES.iter().map(|&(name, t)| (name.to_string(), text(t))).collect();
     // (The page about Java and the guide for all languages are in one folder there.)
-    let page = text(GUIDE).replace("](../README.md", "](GUIDE.md").replace("](../wit/", "](wit/").replace("](../", &format!("]({PAGES}/plugin-sdk/"));
+    let page = text(GUIDE)
+        .replace("](../README.md", "](GUIDE.md")
+        .replace("](../wit/", "](wit/")
+        .replace("](../guide/", "](guide/")
+        .replace("](../", &format!("]({PAGES}/plugin-sdk/"));
     all.push(("README.md".into(), page.replace("](examples/", &format!("]({PAGES}/plugin-sdk/java/examples/"))));
     all.push(("GUIDE.md".into(), super::guide().replace(&format!("]({PAGES}/plugin-sdk/java/README.md"), "](README.md")));
+    let ours = format!("]({PAGES}/plugin-sdk/java/README.md");
+    all.extend(super::chapters().map(|(name, chapter)| (name, chapter.replace("](../README.md", "](../GUIDE.md").replace(&ours, "](../README.md"))));
     all.push(("defaults.json".into(), text(DEFAULTS)));
     all.push(("wit/flint.wit".into(), text(API)));
     all.push(("LICENSE-MIT".into(), text(super::SDK_MIT)));

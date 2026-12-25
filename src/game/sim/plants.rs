@@ -278,6 +278,10 @@ fn random_dir() -> u8 {
 const MANY: usize = if cfg!(test) { 2 } else { 1024 };
 /// How many chunks a core takes at a time.
 const PIECE: usize = 16;
+/// The most random ticks a section gets in a tick: sixteen for each of its blocks, after which
+/// there is nothing left to grow. (The rule takes up to two billion. Vanilla then never comes to the
+/// end of the tick in which somebody could take it back.)
+const MOST_RANDOM_TICKS: i32 = 1 << 16;
 
 /// The random draws of a chunk in one tick (`ServerLevel.tickChunk`): so many in each section
 /// that has blocks that tick.
@@ -577,7 +581,7 @@ impl Sim {
             }
         }
         let early = self.eng.living.early.take();
-        let speed = self.rules.int("random_tick_speed");
+        let speed = self.rules.int("random_tick_speed").min(MOST_RANDOM_TICKS);
         if speed <= 0 {
             return;
         }
