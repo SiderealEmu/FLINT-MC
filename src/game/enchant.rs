@@ -49,14 +49,14 @@ pub struct Ench {
     primary: Option<ItemSet>,
     exclusive: Vec<u16>,
     /// What a data pack or a plugin calls it.
-    own_name: Option<Text>,
+    own_name: Option<serde_json::Value>,
 }
 
 impl Ench {
     /// What it is called.
     pub fn name(&self) -> Text {
         // A data pack's enchantment names itself.
-        self.own_name.clone().unwrap_or_else(|| Text::key(&format!("enchantment.minecraft.{}", self.key)))
+        self.own_name.as_ref().map(super::component_format::file_text).unwrap_or_else(|| Text::key(&format!("enchantment.minecraft.{}", self.key)))
     }
 
     /// Vanilla `Enchantment.getFullname`.
@@ -130,7 +130,7 @@ pub fn all() -> &'static [Ench] {
                 supported: ItemSet::parse(j.get("supported_items")).unwrap_or(ItemSet::Items(Vec::new())),
                 primary: ItemSet::parse(j.get("primary_items")),
                 exclusive: Vec::new(),
-                own_name: j.get("description").filter(|_| crate::data::start_files::has(&format!("enchantment/{key}"))).map(|d| Text(super::predicate::json_tag(d))),
+                own_name: j.get("description").filter(|_| crate::data::start_files::has(&format!("enchantment/{key}"))).cloned(),
             });
             exclusive_raw.push(j.get("exclusive_set").cloned());
         }

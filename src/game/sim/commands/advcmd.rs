@@ -6,6 +6,7 @@ use super::entity::Tracker;
 use super::*;
 use crate::game::advancement::{self as adv, Advancement, Display, Frame, Rewards, Tree};
 use crate::game::command_out::CmdEvent;
+use crate::game::component_format::{file_text, template};
 use crate::game::item::ItemStack;
 use crate::game::predicate::json_tag;
 use crate::nbt::{Compound, Tag};
@@ -94,12 +95,6 @@ fn parse(id: &str, v: &serde_json::Value) -> Result<Loaded, String> {
     Ok(Loaded { adv, parent, criteria })
 }
 
-/// A text as the game writes it once it has read it: `{"text":"a"}` is only `"a"`.
-fn display_text(v: &serde_json::Value) -> Text {
-    let as_file = Text(json_tag(v));
-    crate::game::component_format::component("custom_name", &as_file.0).val.map_or(as_file, Text)
-}
-
 fn parse_display(d: &serde_json::Value) -> Result<Display, String> {
     let icon = match d.get("icon") {
         Some(serde_json::Value::String(s)) => {
@@ -107,17 +102,21 @@ fn parse_display(d: &serde_json::Value) -> Result<Display, String> {
             c.insert("id", Tag::String(s.clone()));
             ItemStack::from_nbt(&c)
         }
-        Some(o @ serde_json::Value::Object(_)) => match json_tag(o) {
-            Tag::Compound(c) => ItemStack::from_nbt(&c),
-            _ => ItemStack::default(),
-        },
+        // (Read as an item is anywhere: JSON has no arrays of ints, as a head's profile has one.)
+        Some(o @ serde_json::Value::Object(_)) => {
+            let as_file = json_tag(o);
+            match template(&as_file).val.unwrap_or(as_file) {
+                Tag::Compound(c) => ItemStack::from_nbt(&c),
+                _ => ItemStack::default(),
+            }
+        }
         _ => return Err("No key icon".into()),
     };
     if icon.is_empty() {
         return Err("Unknown icon item".into());
     }
-    let title = display_text(d.get("title").ok_or("No key title")?);
-    let description = display_text(d.get("description").ok_or("No key description")?);
+    let title = file_text(d.get("title").ok_or("No key title")?);
+    let description = file_text(d.get("description").ok_or("No key description")?);
     let frame = match d.get("frame").and_then(|f| f.as_str()).unwrap_or("task") {
         "task" => Frame::Task,
         "challenge" => Frame::Challenge,
@@ -833,6 +832,27 @@ mod tests {
         assert_eq!(extra.len(), 2);
     }
 
+    /// A file's text is told as the game writes it: short, and with the ids of an item in it in full.
+    #[test]
+    fn texts_of_files_are_told_as_vanillas() {
+        assert_eq!(file_text(&serde_json::json!({"text": "Foo"})).0, Tag::String("Foo".into()));
+        let head = serde_json::json!({"action": "show_item", "id": "player_head", "components": {"profile": {"id": [1, 2, 3, 4]}}});
+        let t = file_text(&serde_json::json!({"text": "h", "hover_event": head})).0;
+        let event = t.as_compound().and_then(|c| c.compound("hover_event")).unwrap();
+        assert_eq!(event.str("id"), Some("minecraft:player_head"));
+        let profile = event.compound("components").and_then(|c| c.compound("minecraft:profile")).unwrap();
+        assert_eq!(profile.get("id"), Some(&Tag::IntArray(vec![1, 2, 3, 4])));
+    }
+
+    /// A head's skin comes with it: its profile has an array of ints, which a file writes as a list.
+    #[test]
+    fn heads_as_icons_keep_their_skins() {
+        let skin = serde_json::json!({"id": [2120219433, -281328181, -1324650444, -2004341079], "properties": [{"name": "textures", "value": "eyJ0"}]});
+        let d = parse_display(&serde_json::json!({"icon": {"id": "player_head", "components": {"profile": skin}}, "title": "a", "description": "b"})).unwrap();
+        let profile = d.icon.component("profile").and_then(|p| p.as_compound()).unwrap();
+        assert!(matches!(profile.get("id"), Some(Tag::IntArray(_))));
+        assert!(profile.list("properties").is_some_and(|l| l.len() == 1));
+    }
 
     #[test]
     fn dates_round_trip() {
