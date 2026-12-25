@@ -5272,7 +5272,7 @@ fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) 
 - Several jobs run at once: as many as `job_threads` in `flint.toml` allows (half as many as the
   machine has cores), and the plugins take turns. The rest wait, up to 256 for each plugin. So cut
   big work into parts: a map into tiles, the land into squares.
-- The game comes first: when the machine is busy, jobs get what it leaves (on Linux).
+- The game comes first: when the machine is busy, jobs get what it leaves.
 - A job may take a minute (`job_seconds`). One that takes longer, crashes or runs out of memory
   (`max_memory_mb`, for each job) fails, and the plugin runs on. All of a plugin's jobs end
   with it, at a reload too.
