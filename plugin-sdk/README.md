@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.125.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.126.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -486,7 +486,8 @@ What to know:
   that folder. The tests run side by side, so a port that a plugin opens is free for only one of
   them.
 - The players are not whole games. They are told what a game is told and answer as one of their
-  edition would, but nothing is drawn: look at models, pictures and sounds in the game.
+  edition would, but nothing is drawn: look at models, pictures and sounds in the game. To have others look
+  too, on devices that you don't have, make them [a tour](guide/examples.md#a-tour-of-your-own-plugin).
 
 The [examples](examples) have tests too: see [`menus/tests`](examples/menus/tests).
 
@@ -582,7 +583,7 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 | [Sound and looks](guide/sounds.md) | [Sounds of your own](guide/sounds.md#sounds-of-your-own), [Music discs, goat horns and paintings](guide/sounds.md#music-discs-goat-horns-and-paintings), [Particles of your own](guide/sounds.md#particles-of-your-own), [Blocks that smoke, spark and hum](guide/sounds.md#blocks-that-smoke-spark-and-hum), [Files of your own in the resource packs](guide/sounds.md#files-of-your-own-in-the-resource-packs), [Mods in players' games](guide/sounds.md#mods-in-players-games) |
 | [The server and its owner](guide/server.md) | [Settings for the server's owner](guide/server.md#settings-for-the-servers-owner), [Permissions](guide/server.md#permissions), [Running the server](guide/server.md#running-the-server) |
 | [Data, other plugins and the network](guide/data.md) | [A database](guide/data.md#a-database), [Asking another plugin](guide/data.md#asking-another-plugin), [Web requests](guide/data.md#web-requests), [A web site](guide/data.md#a-web-site), [Web sockets](guide/data.md#web-sockets), [TCP lines](guide/data.md#tcp-lines) |
-| [Ready to read and to copy](guide/examples.md) | [Examples](guide/examples.md), and what each of them shows |
+| [Ready to read and to copy](guide/examples.md) | [Examples](guide/examples.md), and what each of them shows; [a tour of your own plugin](guide/examples.md#a-tour-of-your-own-plugin) for people with real devices |
 | [Coming from Paper](guide/paper.md) | for who knows Bukkit's plugins: [What is different](guide/paper.md#what-is-different), [Where the well-known plugins' work is](guide/paper.md#where-the-well-known-plugins-work-is), [Events by their names there](guide/paper.md#events-by-their-names-there), [Calls by their names there](guide/paper.md#calls-by-their-names-there) |
 
 ## Not in the API yet

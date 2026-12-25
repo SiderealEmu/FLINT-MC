@@ -45,6 +45,34 @@ fn typed(s: &mut Sim, id: i32, rx: &mut Rx, line: &str) -> String {
     std::iter::from_fn(|| rx.try_recv().ok()).filter_map(said).collect::<Vec<_>>().join("\n")
 }
 
+/// A command that a plugin runs quietly: operators read nothing of it, and the plugin knows how it went.
+#[test]
+fn a_command_run_quietly() {
+    let Some((mut s, id, mut rx)) = world("quietly", &["misbehave"]) else { return };
+    let mut run = |line: &str| {
+        let said = console(&mut s, &format!("quietly {line}"));
+        let read = std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(&**e, Event::Message { .. })).count();
+        assert_eq!(read, 0, "{line}: the operator reads of it");
+        said
+    };
+    assert_eq!(run("setblock 1 -60 1 stone"), r#"Ok(["Changed the block at 1, -60, 1"])"#);
+    assert_eq!(run("setblock 1 -60 1 stone"), r#"Err("Could not set the block")"#);
+    assert_eq!(run("execute if block 1 -60 1 stone"), r#"Ok(["Test passed"])"#);
+    assert_eq!(run("execute if block 1 -60 1 dirt"), r#"Err("Test failed")"#);
+    assert!(run("nonsense").starts_with(r#"Err("Unknown or incomplete command"#));
+    // The game says nothing of what goes wrong behind `execute as`, but the plugin should know.
+    assert_eq!(run("execute as @a at @s run setblock 1 -60 1 stone"), r#"Err("Could not set the block")"#);
+    assert_eq!(run("execute as @a at @s run setblock 2 -60 1 stone"), r#"Ok(["Changed the block at 2, -60, 1"])"#);
+    assert_eq!(run("execute as @e[type=cow] run say moo"), r#"Err("nothing came of it")"#);
+    // Commands of plugins run once this call is over, those of the server at once.
+    assert_eq!(run("circle 1"), "Ok([])");
+    // One that is not quiet is told to operators as ever, also after a quiet one.
+    console(&mut s, "setblock 3 -60 1 stone");
+    let read = std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(&**e, Event::Message { .. })).count();
+    assert_eq!(read, 1);
+    assert!(s.players.contains_key(&id) && s.cmd.asked.is_none());
+}
+
 /// `minecraft:pardon` is the game's own `/pardon` where a plugin has one of that name.
 #[test]
 fn the_games_own_command_beside_a_plugins() {

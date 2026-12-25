@@ -44,7 +44,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.125.0";
+pub const API_VERSION: &str = "0.126.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -5463,6 +5463,11 @@ impl server::Host for State {
             Ok(()) => self.build(|h| h.run_command(&line)),
             Err(why) => vec![why],
         }
+    }
+
+    fn run_quietly(&mut self, line: String) -> Result<Vec<String>, String> {
+        self.may(Power::Commands)?;
+        self.build(|h| h.run_quietly(&line))
     }
 
     fn run_command_as(&mut self, player: i32, line: String) {

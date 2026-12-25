@@ -15,6 +15,8 @@ pub(in crate::game::sim) enum StoreTarget {
     Nbt { target: super::data::DataTarget, path: crate::command::args::NbtPath, ty: &'static str, scale: f64 },
     /// The running command block counts its successes (`BaseCommandBlock.performCommand`).
     CommandBlock,
+    /// A plugin wants to know whether it worked (`run_quietly`).
+    Asked,
 }
 
 #[derive(Clone, Debug)]
@@ -519,6 +521,11 @@ impl Sim {
             StoreTarget::CommandBlock => {
                 if ok {
                     self.cb_success();
+                }
+            }
+            StoreTarget::Asked => {
+                if let Some(worked) = self.cmd.asked.as_mut() {
+                    *worked |= ok;
                 }
             }
             StoreTarget::Nbt { target, path, ty, scale } => {

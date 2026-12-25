@@ -1,0 +1,91 @@
+# What there is to look at comes from the other examples too: with them beside it (`flint --test-plugin
+# tour.wasm gems.wasm rigging.wasm ... tests`) the last test sees all of it.
+
+test A tour from its first stop to the second, and home again
+  Alex joins in survival
+  console runs /give Alex minecraft:diamond 5
+  console runs /tp Alex 5 -60 7
+  Alex runs /tour
+  Alex sees "You will see one thing after the other" in the form
+  Alex presses "What plugins add"
+  Alex sees "1 of *: Lines and words in the air" in chat
+  Alex sees "Words over the wall" in the world
+  Alex sees the drawing "arrow"
+  Alex has no minecraft:diamond
+  check block 0 -60 0 minecraft:air
+  Alex selects minecraft:clock
+  Alex drops
+  Alex holds minecraft:clock
+  Alex uses
+  Alex sees "Words stand in the air over the wall." in the form
+  Alex presses "Something is wrong"
+  Alex fills "What is wrong?" with "The ball is a cube"
+  Alex sends
+  Alex sees "2 of *: A picture in the corner" in chat
+  Alex does not see the drawing "arrow"
+  Alex uses
+  Alex presses "It looks right"
+  Alex sees "3 of *" in chat
+  Alex runs /tour leave
+  Alex is at 5 -60 7
+  Alex has 5 minecraft:diamond
+  Alex has no minecraft:clock
+  Alex runs /tour report
+  Alex does not see "answers"
+  console runs /tour report
+  console sees "2 answers, 1 of them say that something is wrong"
+  console sees "Lines and words in the air | wrong: The ball is a cube"
+
+test They go on where they were, also after a restart
+  Alex joins in survival
+  console runs /give Alex minecraft:diamond 5
+  Alex runs /tour
+  Alex presses "The game itself"
+  Alex sees "1 of *: A herd" in chat
+  Alex runs /tour
+  Alex presses "It looks right"
+  Alex sees "2 of *" in chat
+  the server restarts
+  Alex joins
+  Alex has 5 minecraft:diamond
+  Alex has no minecraft:clock
+  Alex runs /tour
+  Alex sees "The game itself: 1 of 22 answered" in the form
+  Alex presses "The game itself"
+  Alex sees "2 of *" in chat
+  Alex leaves
+  Alex joins
+  Alex has 5 minecraft:diamond
+
+test Two at once, each by themself
+  Alex joins in survival
+  Bob joins in survival
+  Alex runs /tour
+  Alex presses "What plugins add"
+  Alex sees "1 of *" in chat
+  Bob runs /tour
+  Bob presses "What plugins add"
+  Bob sees "1 of *" in chat
+  Bob sees the drawing "arrow"
+  console runs /execute as Alex at @s if entity @p[name=Bob,distance=1..200] run say They are near
+  Bob runs /tour leave
+  Bob does not see the drawing "arrow"
+  Alex sees the drawing "arrow"
+
+test Who only looks at the list stays at home
+  Alex joins in survival
+  console runs /give Alex minecraft:diamond 5
+  Alex runs /tour
+  Alex presses "Home"
+  Alex has 5 minecraft:diamond
+  Alex is at 0 -60 0
+  Alex runs /tour leave
+  Alex sees "You are not on the tour"
+
+test Every stop works
+  Alex joins in survival
+  console runs /op Alex
+  Alex runs /tour check
+  wait 4 minutes
+  Alex sees "* stops, 0 steps that did not work"
+  Alex is at 0 -60 0

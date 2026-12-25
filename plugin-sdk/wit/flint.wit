@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.125.0;
+package flint:plugin@0.126.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -6250,6 +6250,11 @@ interface server {
     /// this says so. `minecraft:pardon Alex` is the game's own `/pardon`, also where a plugin has a
     /// command of that name.
     run-command: func(line: string) -> list<string>;
+    /// The same, but operators do not read of it in their chat, and it says whether it worked: Err
+    /// tells why not, also what the game itself keeps silent about (behind `execute as`). When a
+    /// command is run for several, it worked if it did for one. A plugin's command and `/plugins`,
+    /// which run later, count as done.
+    run-quietly: func(line: string) -> result<list<string>, string>;
     /// Run a command as a player, with their permissions; its feedback goes to them.
     run-command-as: func(player: s32, line: string);
 
@@ -6596,7 +6601,7 @@ interface events {
     /// cancelled.
     on-player-command: func(player: player, line: string) -> outcome;
     /// The same for the server's console, and with `remote` for what comes in by RCON. What a
-    /// plugin runs with `run-command` is not told.
+    /// plugin runs with `run-command` or `run-quietly` is not told.
     on-console-command: func(line: string, remote: bool) -> outcome;
 
     // ----- what players do -----

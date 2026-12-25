@@ -142,7 +142,11 @@ impl Votes {
     /// The name of a player never becomes part of a command here: it came from a web site.
     fn reward(&self, player: &Player) {
         for reward in settings::texts("rewards") {
-            server::run_command(&format!("execute as {} at @s run {}", player.uuid, reward.trim_start_matches('/')));
+            let line = format!("execute as {} at @s run {}", player.uuid, reward.trim_start_matches('/'));
+            // Operators need not read of every vote, but the owner should know of a reward that is written wrong.
+            if let Err(why) = server::run_quietly(&line) {
+                flint_plugin::warn!("{} did not get \"{reward}\": {why}", player.name);
+            }
         }
         player.play_sound("minecraft:entity.player.levelup");
     }

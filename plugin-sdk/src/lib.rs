@@ -1304,6 +1304,10 @@ impl Form {
     pub fn text(self, label: &str, placeholder: &str, initial: &str) -> Form {
         self.field(FormField::Text(TextField { label: label.to_string(), placeholder: placeholder.to_string(), initial: initial.to_string(), max_length: 64 }))
     }
+    /// The same with room for a sentence or two: up to 256 characters.
+    pub fn long_text(self, label: &str, placeholder: &str, initial: &str) -> Form {
+        self.field(FormField::Text(TextField { label: label.to_string(), placeholder: placeholder.to_string(), initial: initial.to_string(), max_length: 256 }))
+    }
     /// Add a switch.
     pub fn toggle(self, label: &str, initial: bool) -> Form {
         self.field(FormField::Toggle(ToggleField { label: label.to_string(), initial }))
@@ -5919,10 +5923,11 @@ impl NewWorld {
         NewWorld::of(name, WorldGround::Own(OwnLand { land: land.into(), biomes: Vec::new(), features: false, caves: false, sea_level: None }))
     }
     /// The biomes there are in a land of the plugin's own; the first is everywhere where its
-    /// chunks say nothing ([`LandChunk::biome`]).
+    /// chunks say nothing ([`LandChunk::biome`]). An empty or a flat world has only the first.
     pub fn biomes(mut self, ids: &[&str]) -> NewWorld {
-        if let WorldGround::Own(l) = &mut self.ground {
-            l.biomes = ids.iter().map(|b| b.to_string()).collect();
+        match &mut self.ground {
+            WorldGround::Own(l) => l.biomes = ids.iter().map(|b| b.to_string()).collect(),
+            _ => self.biome = ids.first().map(|b| b.to_string()),
         }
         self
     }
