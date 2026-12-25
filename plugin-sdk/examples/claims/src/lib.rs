@@ -1,7 +1,7 @@
 //! Land that belongs to somebody.
 //!
 //! - `/claim [radius]`: the square around you is yours, from the bottom of the world to the top.
-//! - `/claim show`: where it ends, for you alone. `/claim remove`: it is nobody's again.
+//! - `/claim show`: where it ends, drawn into the world for you alone. `/claim remove`: it is nobody's again.
 //! - `/claim trust <player>` and `/claim untrust <player>`: who else may do things there.
 //!
 //! Nobody else can change anything in it, whichever way they try: with their hands, with a bow from
@@ -71,8 +71,6 @@ impl Claim {
 #[derive(Default)]
 struct Claims {
     all: Vec<Claim>,
-    /// Whom a border is shown to, by the timer that ends it.
-    shown: Vec<(u32, i32)>,
 }
 
 impl Claims {
@@ -148,15 +146,15 @@ impl Claims {
         Ok(format!("This is your land now, {0} by {0} blocks", 2 * radius + 1))
     }
 
-    /// The border, as light on the ground that nobody else sees.
-    fn show(&mut self, p: &Player) -> Result<String, String> {
+    /// The border, as a box around them that nobody else sees: green where they may do things.
+    fn show(&self, p: &Player) -> Result<String, String> {
         let c = self.at(p.block_pos()).ok_or("This is nobody's land")?;
-        let edge = (c.west..=c.east).flat_map(|x| [(x, c.north), (x, c.south)]).chain((c.north..=c.south).flat_map(|z| [(c.west, z), (c.east, z)]));
-        let ground = edge.map(|(x, z)| BlockPos::in_dimension(c.dimension, x, server::highest_block(c.dimension, x, z).unwrap_or(0), z));
-        p.show_blocks(ground, Some("minecraft:glowstone"))?;
-        let whose = format!("This is {}'s land", c.owner.name);
-        self.shown.push((server::schedule(200, 0), p.id));
-        Ok(whose)
+        let feet = p.block_pos().y;
+        let corner = |x, y, z| BlockPos::in_dimension(c.dimension, x, y, z);
+        let border = Drawing::blocks("border", corner(c.west, feet, c.north), corner(c.east, feet + 2, c.south));
+        let color = if c.lets(&p.uuid) { 0x55ff55 } else { 0xff5555 };
+        p.draw(&[border.color(color).through_blocks().lasts(200)])?;
+        Ok(format!("This is {}'s land", c.owner.name))
     }
 
     fn trust(&mut self, p: &Player, name: &str, on: bool) -> Result<String, String> {
@@ -190,7 +188,7 @@ impl Plugin for Claims {
             .form([part::word("untrust"), part::text("player")])
             .register()?;
         let all = storage::get("claims").unwrap_or_default().lines().filter_map(Claim::read).collect();
-        let claims = Claims { all, ..Claims::default() };
+        let claims = Claims { all };
         claims.listen()?;
         Ok(claims)
     }
@@ -212,18 +210,6 @@ impl Plugin for Claims {
             Ok(done) => server::reply(&format!("{}{done}", color::GREEN)),
             Err(why) => server::refuse(&why),
         }
-        Outcome::Allow
-    }
-
-    fn on_timer(&mut self, timer: u32) -> Outcome {
-        self.shown.retain(|(t, who)| {
-            if *t == timer
-                && let Some(p) = server::get_player(*who)
-            {
-                p.show_real_blocks();
-            }
-            *t != timer
-        });
         Outcome::Allow
     }
 

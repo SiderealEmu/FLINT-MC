@@ -1,0 +1,46 @@
+before every test
+  Alex joins as an operator in survival
+
+test There is no quarry yet
+  Alex runs /quarry renew
+  Alex sees "There is no quarry: /quarry here"
+  Alex runs /quarry find
+  Alex sees "There is no quarry yet"
+
+test What is dug out comes back
+  Alex runs /quarry here 8
+  Alex sees "The land 8 blocks round you is the quarry"
+  console runs /fill -8 -63 -8 8 -61 8 minecraft:air
+  console runs /setblock 0 -58 0 minecraft:gold_block
+  console runs /setblock 9 -58 0 minecraft:gold_block
+  Alex runs /quarry renew
+  Alex sees "The quarry fills up"
+  Alex sees "The ground trembles"
+  Alex runs /quarry renew
+  Alex sees "It is on its way"
+  wait 5 seconds
+  Alex sees "The quarry is as new: 868 blocks came back"
+  check block 0 -61 0 minecraft:grass_block
+  check block 8 -63 -8 minecraft:dirt
+  check block 0 -58 0 minecraft:air
+  check block 9 -58 0 minecraft:gold_block
+  Alex is at 10 -60 0
+
+test It fills up by itself
+  Alex runs /quarry here 4
+  console runs /plugins settings quarry every 5m
+  console runs /setblock 1 -61 1 minecraft:air
+  wait 4 minutes
+  check block 1 -61 1 minecraft:air
+  wait 2 minutes
+  check block 1 -61 1 minecraft:grass_block
+
+test Only operators say where it is
+  Steve joins in survival
+  Steve runs /quarry here
+  Steve sees "That is up to the operators"
+  Alex runs /quarry here
+  Steve runs /quarry find
+  Steve sees "Your compass points to the quarry"
+  Steve runs /quarry find
+  Steve sees "Your compass points to the world's spawn again"

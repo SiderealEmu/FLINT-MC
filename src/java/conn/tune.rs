@@ -295,10 +295,10 @@ impl Play {
     }
 
     /// The server's view and simulation distances are others now (`PlayerList.setViewDistance`,
-    /// `setSimulationDistance`).
-    pub(super) fn new_distances(&mut self, view: i32, sim: i32) {
-        (self.max_view, self.sim_distance) = (view.min(MAX_VIEW) as u32, sim);
-        self.tune.tuner.server_view(view.min(MAX_VIEW));
+    /// `setSimulationDistance`), or a plugin has a view distance of this player's own.
+    pub(super) fn new_distances(&mut self, view: i32, sim: i32, own: Option<i32>) {
+        (self.max_view, self.sim_distance) = (own.unwrap_or(view).min(MAX_VIEW) as u32, sim);
+        self.tune.tuner.server_view(view.min(MAX_VIEW), own);
         self.sim_view = self.tune.tuner.asked().0.clamp(2, self.max_view as i32);
         self.game.send(ToGame::ViewDistance { id: self.id, view: self.sim_view });
         let before = self.view;

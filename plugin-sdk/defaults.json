@@ -28,6 +28,7 @@
   "custom-song": { "comparator": 15 },
   "custom-sound": { "category": "block" },
   "disguise": { "data": "" },
+  "drawing": { "color": 16777215, "through-blocks": false },
   "dropdown-field": { "initial": 0 },
   "effect": { "amplifier": 0, "particles": true },
   "enchantment": { "level": 1 },

@@ -126,6 +126,7 @@ hears of what shots hit only as long as that is forbidden.
 | `on_structure_click` | a player clicked, with either button, on a block of a moving structure that can be clicked on (see [structures](machines.md#clicks-and-chests-on-the-way)) | |
 | `on_structure_shot` | an arrow, trident, snowball or other projectile hit a block of a solid moving structure (see [structures](machines.md#shots-and-hoppers)) | it flies on through that structure |
 | `on_chunks_ready` | chunks the plugin asked for with `hold_chunks` are all there, with who lives in them (only that plugin hears of it) | |
+| `on_land_renewed` | land the plugin wanted back [as it was the first time](land.md#land-as-it-was-the-first-time) is there, or why not (only that plugin hears of it) | |
 | `on_followed_blocks` | blocks the plugin follows with `follow_blocks` came, went or turned, whatever did it, or the land they are in came into play or left it (only that plugin hears of it; see [where your machines are](machines.md#where-your-machines-are)) | |
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_settings_change` | the owner changed [settings](server.md#settings-for-the-servers-owner) of this plugin, in the file or in the game: their names (only that plugin hears of it) | |
@@ -347,7 +348,8 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   `insert_item` and `extract_item` (as a hopper does; see [machines](machines.md#machines)),
   `highest_block`, `biome`, `is_loaded`, `load_chunk` (asks for a chunk nobody is near; it
   is there a moment later), `hold_chunks` and `release_chunks` (keep them loaded; see
-  [worlds](land.md#chunks-that-stay-loaded)), `hear_changes` (which changes of blocks to be asked
+  [worlds](land.md#chunks-that-stay-loaded)), `renew_land` and `structures_at` (land
+  [as it was the first time](land.md#land-as-it-was-the-first-time)), `hear_changes` (which changes of blocks to be asked
   about; see [only the changes you need](#only-the-changes-you-need)), `follow_blocks` (hear of every block of some kinds,
   wherever it is; see [where your machines are](machines.md#where-your-machines-are)), `fill_blocks` (a whole box at once, up to 32,768
   blocks), `redstone_power` (the power a block there would receive, 0 to
@@ -376,7 +378,7 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   entity on a line, with the point where it meets it and the side of the block.
 - **World:** `time_of_day` and `set_time_of_day`, `game_time`, `get_weather` and
   `set_weather`, `game_rule` and `set_game_rule`, `spawn_location` and `set_spawn_location`,
-  `explode`, `strike_lightning`, `play_sound`, `stop_sound`, `spawn_particle` (the game's, or
+  `explode`, `strike_lightning`, `make_vibration` (a noise that only sculk and wardens hear), `play_sound`, `stop_sound`, `spawn_particle` (the game's, or
   [your own](sounds.md#particles-of-your-own)), `set_block_effects` ([blocks that smoke, spark and
   hum](sounds.md#blocks-that-smoke-spark-and-hum)).
 - **Server:** `get_server_info` (versions, seed, view distance, player limit) and

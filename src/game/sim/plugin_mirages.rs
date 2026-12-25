@@ -200,6 +200,7 @@ impl Sim {
         if !lights.is_empty() {
             p.send(Event::Lights(Arc::new(lights)));
         }
+        Self::drawings_there(p, dim);
     }
 
     /// What a player is shown in place of the block at `pos` of the level they are in.

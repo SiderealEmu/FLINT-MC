@@ -174,7 +174,18 @@ impl Sim {
         }
         let mut lit: Vec<i32> = self.players.values().filter(|p| p.env.lit.is_some()).map(|p| p.snap.id).collect();
         lit.sort_unstable();
-        lit.extend(self.mobs.list.iter().filter(|(_, m)| m.lit.is_some()).map(|(id, _)| *id));
+        // (Going through all mobs, displays among them, twice a tick would cost more than most plugins.
+        // But one that caught fire in a thought is here only after its turn, and one may come from
+        // another level or area: so they are looked for until the next tick is over.)
+        let so_far = mob::motion::lit_so_far();
+        let (heard, looks) = &mut self.mobs.lit_heard;
+        if *heard != so_far {
+            (*heard, *looks) = (so_far, 4);
+        }
+        if *looks > 0 {
+            *looks -= 1;
+            lit.extend(self.mobs.list.iter().filter(|(_, m)| m.lit.is_some()).map(|(id, _)| *id));
+        }
         for id in lit {
             self.plugins_mind_fire(id);
         }

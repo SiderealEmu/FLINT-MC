@@ -173,6 +173,47 @@ fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) -> Outcome {
   `enable`. Two plugins, or a plugin and `/forceload`, can hold the same chunk; it goes
   when the last of them lets go.
 
+## Land as it was the first time
+
+`server::renew_land` puts a box of land back as it was when the world was made: a quarry that fills
+up again overnight, a world for resources that never runs out, a village after the raid. The land is
+made anew from the seed beside the game, which goes on meanwhile, and comes into the world a few
+chunks at a time:
+
+```rust
+self.coming = Some(server::renew_land(low, high, true)?);    // true: with who lived there
+
+fn on_land_renewed(&mut self, number: u32, changed: Result<u32, String>) -> Outcome {
+    if let (true, Ok(blocks)) = (self.coming == Some(number), changed) {
+        server::broadcast(&format!("The quarry is as new: {blocks} blocks came back"));
+    }
+    Outcome::Allow
+}
+```
+
+- Blocks, biomes, ores and what is in chests come back; what players built in the box is gone for
+  good. Keep what is worth it first: `template::save`, or [a building](#buildings-from-other-programs).
+  Outside of the box nothing changes.
+- Players and mobs stay where they are, so take whoever is down there out of the ground before. With
+  `true` at the end the animals of the meadow and the people of the village come back too, besides
+  those that are still there.
+- It does not have to be loaded. Where nobody ever was there is nothing to do, so a box may be as wide
+  as you like within 1,024 chunks. For more, ask again when the first piece is there.
+- It is made as Flint makes land today. If the world is older than your last update, or a data pack
+  or a plugin has changed how land is made since, it may not fit what lies next to it. And even
+  without that a few plants may stand otherwise than before, the moss of a cave say: where chunks
+  meet, the game lets the one that is made first plant first, and that is another each time.
+
+`pos.structures()` says which structures a place is in that the land was made with, how far each
+goes, and whether the place is in one of its houses or rooms (`in_piece`) or between them:
+
+```rust
+let safe = p.location.block().structures().iter().any(|s| s.id == "minecraft:village_plains");
+```
+
+The example [`quarry`](../examples/quarry/src/lib.rs) has a quarry that fills up every hour: the
+ground trembles, whoever is in it stands at its edge, and the ore is back.
+
 ## Ores and plants in the land
 
 A plugin can put things into land as it is made: ore in the stone, flowers on the ground.

@@ -2,7 +2,8 @@
 //! given `mason.build`).
 //!
 //! - `/mason wand`: an axe that marks a box: hit one corner, use it on the other. `/mason 1` and
-//!   `/mason 2` mark the block at your feet instead.
+//!   `/mason 2` mark the block at your feet instead. You see the box in the world, and nobody else
+//!   does; `/mason none` forgets it.
 //! - `/mason size`: how large the box is, and what it is made of.
 //! - `/mason set <block>`, `/mason walls <block>`, `/mason replace <block> <new>`
 //! - `/mason copy`, then `/mason paste [right|left|around] [noair]`: it comes to lie before you
@@ -143,6 +144,25 @@ impl Mason {
             _ => String::new(),
         };
         p.send_action_bar(&format!("{GREEN}Corner {}: {} {} {}{far}", which + 1, at.x, at.y, at.z));
+        self.show(p);
+    }
+
+    /// Draw what is marked for whoever marked it: the box in gold, and each corner in a colour of its own.
+    fn show(&mut self, p: &Player) {
+        let corners = self.bench(p).corners;
+        let named = [("first", 0xff5555), ("second", 0x5555ff)].into_iter().zip(corners);
+        let mut all: Vec<Drawing> = named.filter_map(|((name, color), at)| Some(Drawing::blocks(name, at?, at?).color(color).through_blocks())).collect();
+        if let [Some(a), Some(b)] = corners
+            && a.dimension == b.dimension
+        {
+            all.push(Drawing::blocks("box", a, b).color(0xffaa00).through_blocks());
+        } else {
+            p.erase(&["box"]);
+        }
+        if let Err(why) = p.draw(&all) {
+            // (A box that is far too large, for one.)
+            p.send_message(&format!("{RED}{why}"));
+        }
     }
 
     fn start(&mut self, p: &Player, way: Way, pieces: impl IntoIterator<Item = (BlockPos, BlockPos, Change)>) {
@@ -208,6 +228,10 @@ impl Mason {
                 server::give_item(p.id, &axe.components("{\"minecraft:custom_data\":{mason:1b}}"))?;
             }
             [n @ ("1" | "2")] => self.mark(p, (n == "2") as usize, p.location.block()),
+            ["none"] => {
+                self.bench(p).corners = [None; 2];
+                p.erase_all();
+            }
             ["size"] => {
                 let (lo, hi) = self.marked(p)?;
                 let [w, h, d] = size(lo, hi);
@@ -309,7 +333,7 @@ impl Mason {
                     .map(|(at, area)| (at, far_corner(at, area.size_turned(TemplateTurn::None)), Change::Put(area.into(), AreaPlacing::default())));
                 self.start(p, way, back);
             }
-            _ => return Err("/mason wand, 1, 2, size, set, walls, replace, copy, paste, load, save, files, undo or redo".into()),
+            _ => return Err("/mason wand, 1, 2, none, size, set, walls, replace, copy, paste, load, save, files, undo or redo".into()),
         }
         Ok(())
     }
@@ -375,6 +399,14 @@ impl Plugin for Mason {
         Ok(Mason::default())
     }
 
+    /// What they had marked is still marked: they see it again.
+    fn on_join(&mut self, player: Player) -> Outcome {
+        if self.benches.contains_key(&player.uuid) {
+            self.show(&player);
+        }
+        Outcome::Allow
+    }
+
     fn on_command(&mut self, sender: CommandSender, _command: String, args: Vec<String>) -> Outcome {
         let CommandSender::Player(p) = sender else {
             server::reply("Only players can build");
@@ -389,7 +421,7 @@ impl Plugin for Mason {
 
     fn on_complete(&mut self, _sender: CommandSender, _command: String, args: Vec<String>) -> Option<Vec<String>> {
         let list: &[&str] = match args.first().map(String::as_str) {
-            Some(_) if args.len() == 1 => &["wand", "1", "2", "size", "set", "walls", "replace", "copy", "paste", "undo", "redo"],
+            Some(_) if args.len() == 1 => &["wand", "1", "2", "none", "size", "set", "walls", "replace", "copy", "paste", "undo", "redo"],
             Some("paste") => &["right", "left", "around", "noair"],
             Some("set" | "walls" | "replace") => &["air", "stone", "glass", "oak_planks", "water"],
             _ => return None,

@@ -3936,6 +3936,39 @@ async function hub(c, run, cmds) {
   check('/transfer sends them too', short(three) === '[["localhost",19132]]', short(three))
 }
 
+// The quarry plugin (API 0.121): land that is put back, a compass that points there, a camera that shakes; and how
+// far one sees, with the staff plugin.
+async function quarry(c, run, eye, staff) {
+  const [x, y, z] = [500, -60, 500]
+  const said = r => r.map(t => t.replace(/§./g, ''))
+  const points = () => (c.got.set_spawn_position || []).filter(p => p.spawn_type === 'world').map(p => [p.player_position.x, p.player_position.y, p.player_position.z].join(' '))
+  await run('/gamemode creative'); await run(`/tp BedPlug ${x + 0.5} ${y} ${z + 0.5}`, 1000)
+  const here = { x: x + 0.5, y: y + 1.62, z: z + 0.5 }
+  for (let i = 0; i < 4; i++) { input(c, here); await sleep(50) }
+  c.got.set_spawn_position = []
+  let r = said([...await run('/quarry here 6'), ...await run('/quarry find')])
+  const there = points()
+  c.got.set_spawn_position = []
+  r.push(...said(await run('/quarry find')))
+  check('a compass points where a plugin wants it to, and then to the world\'s spawn again', short(there) === short([`${x} ${y} ${z}`]) && points().length === 1 && points()[0] !== there[0], short([r, there, points()]))
+  await run(`/fill ${x - 6} ${y - 3} ${z - 6} ${x + 6} ${y - 1} ${z + 6} air`, 500)
+  c.got.camera_shake = []; c.got.move_player = []
+  r = said(await run('/quarry renew', 15000, 'blocks came back'))
+  const shakes = (c.got.camera_shake || []).map(p => [p.action, p.intensity, p.duration].join(' '))
+  check('the ground trembles', short(shakes) === short(['stop 0 0', 'add 2 5']), short(shakes))
+  await sleep(300)
+  const ground = await run(`/execute if block ${x + 6} ${y - 1} ${z - 6} grass_block`), edge = (c.got.move_player || []).pop()
+  check('and the land is as it was', r.some(t => t.includes(`${13 * 13 * 3} blocks came back`)) && ground.some(t => t.includes('Test passed')) && edge && Math.abs(edge.position.x - (x + 8.5)) < 0.1,
+    short([r, ground, edge && edge.position]))
+  if (staff) {
+    c.got.chunk_radius_update = []
+    r = said([...await run('/view 5', 600), ...await run('/view off', 600)])
+    const far = (c.got.chunk_radius_update || []).map(p => p.chunk_radius)
+    check('a plugin says how far somebody sees', far[0] === 5 && far[far.length - 1] > 5, short([r, far]))
+  }
+  await run(`/tp BedPlug ${eye.x} ${eye.y - 1.62} ${eye.z}`, 800)
+}
+
 // The afk plugin (API 0.119): the server's menu as a page of the game's settings and as /menu.
 async function away(c, run) {
   const answer = (id, data) => c.queue('modal_form_response', { form_id: id, has_response_data: true, data, has_cancel_reason: false })
@@ -4572,6 +4605,34 @@ async function wagon(c, run) {
 }
 
 // Many blocks changed at once (API 0.82), with the small world editor.
+// The lines and words that plugins draw (API 0.122), in gophertunnel's layout of PrimitiveShapes:
+// { id, line: [from, to], colour }, { id, text, at } or, for one that goes, { id }.
+function drawn(b) {
+  let i = 2
+  const uv = () => { let v = 0n, s = 0n, x; do { x = b[i++]; v |= BigInt(x & 0x7f) << s; s += 7n } while (x & 0x80); return v }
+  const f32 = () => { i += 4; return b.readFloatLE(i - 4) }
+  const vec = () => [f32(), f32(), f32()]
+  const opt = f => b[i++] !== 0 ? f() : undefined
+  const colour = () => { i += 4; return b.readUInt32LE(i - 4).toString(16) }
+  const out = []
+  for (let n = Number(uv()); n > 0; n--) {
+    const s = { id: uv(), type: opt(() => b[i++]), at: opt(vec), scale: opt(f32), turn: opt(vec), left: opt(f32), far: opt(f32), colour: opt(colour), dim: opt(uv), on: opt(uv) }
+    const data = Number(uv())
+    if (data === 4) s.line = [s.at, vec()]
+    if (data === 2) {
+      const n = Number(uv())
+      s.text = b.slice(i, i + n).toString(); i += n
+      s.turns = b[i++] === 0; s.behind = opt(colour); s.gap = f32(); s.hidden = b[i++] !== 0; i += 2
+    }
+    out.push(s)
+  }
+  if (i !== b.length) check('shapes are read to their end', false, `${i} of ${b.length}`)
+  return out
+}
+
+/// The lines the client still has.
+const lines = c => [...new Map((c.got.drawn || []).map(s => [s.id, s])).values()].filter(s => s.line)
+
 async function mason(c, run, rid) {
   const [X, Y, Z] = [300, -60, 300], here = { x: X + 1.5, y: Y + 1.62, z: Z - 1.5 }
   const is = async test => (await run('/execute ' + test)).some(t => t.includes('Test passed'))
@@ -4584,7 +4645,7 @@ async function mason(c, run, rid) {
   const axe = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id !== 0).pop()
   if (axe) c.queue('mob_equipment', { runtime_entity_id: rid, item: axe.item, slot: axe.slot, selected_slot: axe.slot, window_id: 'inventory' })
   await sleep(200)
-  c.got.text = []
+  c.got.text = []; c.got.drawn = []
   input(c, here, { block_action: [{ action: 'start_break', position: { x: X, y: Y, z: Z }, face: 1 }] })
   await sleep(400)
   if (axe) c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
@@ -4594,6 +4655,17 @@ async function mason(c, run, rid) {
   const told = tips()
   check('a Bedrock player marks a box with the axe', axe && told.some(t => t.includes(`Corner 1: ${X} ${Y} ${Z}`)) && told.some(t => t.includes(`Corner 2: ${X + 2} ${Y + 1} ${Z + 1}`) && t.includes('(12 blocks)')) &&
     await is(`if block ${X} ${Y} ${Z} oak_planks`) && await is(`if block ${X + 2} ${Y + 1} ${Z} air`), short(told))
+  // The box and its two corners, in lines.
+  const edges = (lo, hi) => {
+    const corner = n => [0, 1, 2].map(i => n >> i & 1 ? hi[i] + 1 : lo[i])
+    return [...Array(8).keys()].flatMap(n => [0, 1, 2].filter(i => !(n >> i & 1)).map(i => [corner(n), corner(n | 1 << i)]))
+  }
+  const [low, high] = [[X, Y, Z], [X + 2, Y + 1, Z + 1]], texts = l => l.map(e => JSON.stringify(e)).sort().join()
+  const have = lines(c), gold = have.filter(s => s.colour === 'ffffaa00')
+  check('a Bedrock player sees the edges of the box', texts(have.map(s => s.line)) === texts([...edges(low, low), ...edges(high, high), ...edges(low, high)]) &&
+    texts(gold.map(s => s.line)) === texts(edges(low, high)) && have.every(s => s.type === 0 && s.dim === 0n && s.on === undefined), short(have.map(s => [s.line, s.colour])))
+  await run('/mason none', 400)
+  check('/mason none takes the lines away', lines(c).length === 0, short(lines(c)))
   // 32 by 20 by 32, over parts of nine chunks.
   const [lo, hi] = [[X - 4, Y, Z - 4], [X + 27, Y + 19, Z + 27]]
   for (const [i, p] of [lo, hi].entries()) { await run(`/tp BedPlug ${p[0]}.5 ${p[1]} ${p[2]}.5`, 300); await run(`/mason ${i + 1}`) }
@@ -4771,7 +4843,7 @@ async function main() {
   c.readPacket = buf => {
     if ((buf[0] & 0x7f) === 63 && buf.length > 1000) skins.push(Buffer.from(buf))
     // (PrimitiveShapes, 328, which the library reads the old way: the texts of text displays.)
-    if (buf[0] === 0xc8 && buf[1] === 2) { (c.got.shapes = c.got.shapes || []).push(buf.toString()); return }
+    if (buf[0] === 0xc8 && buf[1] === 2) { (c.got.shapes = c.got.shapes || []).push(buf.toString()); (c.got.drawn = c.got.drawn || []).push(...drawn(Buffer.from(buf))); return }
     return readPacket(buf)
   }
   c.on('packet', (des) => {
@@ -4959,6 +5031,7 @@ async function main() {
   if (has('warps')) await warps(c, run, cmds)
   if (has('hub')) await hub(c, run, cmds)
   if (has('afk')) await away(c, run)
+  if (has('quarry')) await quarry(c, run, eye, has('staff'))
   if (has('cinema')) await cinema(c, run, eye)
   if (has('masks')) await masks(c, run, eye)
   if (has('wardrobe')) await wardrobe(c, run)

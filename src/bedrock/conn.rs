@@ -38,6 +38,7 @@ pub(in crate::bedrock) mod cmd;
 mod cmdlist;
 mod cracks;
 mod decor;
+mod drawings;
 mod keep;
 mod locator;
 mod mob_list;
@@ -242,6 +243,8 @@ struct Conn {
     cfg: Arc<Config>,
     /// The server's view distance as it is now.
     server_view: i32,
+    /// Where a plugin has the compass point, instead of to the world spawn.
+    own_compass: Option<crate::world::SpawnPoint>,
     game: GameHandle,
     shared: Arc<Shared>,
     stage: Stage,
@@ -283,6 +286,7 @@ struct Conn {
     far_more: bool,
     /// The blocks the client is shown in place of the real ones.
     mirages: crate::game::mirage::Mirages,
+    drawings: drawings::Drawings,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -657,6 +661,7 @@ impl Conn {
             link,
             cfg,
             server_view: radius,
+            own_compass: None,
             game,
             shared,
             stage: Stage::NetworkSettings,
@@ -685,6 +690,7 @@ impl Conn {
             far_asked: FxHashSet::default(),
             far_more: false,
             mirages: Default::default(),
+            drawings: Default::default(),
             viewer: Default::default(),
             chunks_rx,
             dim: Dim::Overworld,
@@ -3214,6 +3220,7 @@ impl Conn {
         for id in gone {
             self.send(REMOVE_ACTOR, |b| b.zz64(id));
         }
+        self.no_drawings();
         self.pending_entities.clear();
         self.pending_mobs.clear();
         self.late.clear();
@@ -3592,7 +3599,7 @@ impl Conn {
         match ev {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::ChatLine(line) => self.message_event(&line.text(), false),
-            Event::Distances { view, .. } => self.new_view_distance(*view),
+            Event::Distances { view, own, .. } => self.new_view_distance(*view, *own),
             Event::Commands { level, tree, lists } => self.commands_event(*level, tree.as_deref(), lists.as_ref()),
             Event::CommandLists(lists) => self.command_lists(lists),
             Event::Kick(reason) => self.kick_event(reason),
@@ -3676,6 +3683,7 @@ impl Conn {
                     self.tell_late(late);
                 }
             }
+            Event::Drawings(news) => self.draw(news),
             Event::Mirages(list) => {
                 for &(pos, state, layer) in list.iter() {
                     self.mirages.set(pos, state);

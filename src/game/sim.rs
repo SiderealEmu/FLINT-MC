@@ -358,6 +358,7 @@ mod plugin_drop_tests;
 mod plugin_items;
 mod plugin_liquids;
 mod plugin_machines;
+mod plugin_drawings;
 mod plugin_mirages;
 mod plugin_creatures;
 mod plugin_guard;
@@ -369,6 +370,8 @@ mod plugin_mark_tests;
 mod structure_shades;
 #[cfg(test)]
 mod structure_shade_tests;
+#[cfg(test)]
+mod plugin_drawing_tests;
 #[cfg(test)]
 mod plugin_mirage_tests;
 mod plugin_languages;
@@ -423,6 +426,13 @@ mod plugin_times;
 #[cfg(test)]
 mod plugin_time_tests;
 mod plugin_areas;
+mod plugin_renew;
+#[cfg(test)]
+mod plugin_renew_tests;
+mod plugin_sights;
+#[cfg(test)]
+mod plugin_sights_tests;
+pub use plugin_sights::Shaking;
 mod plugin_buildings;
 #[cfg(test)]
 mod plugin_building_tests;
@@ -3275,7 +3285,7 @@ impl Sim {
             p.send(Event::Commands { level, tree: self.with_cross_save(tree, edition), lists: None });
         }
         if self.cmd.distances.is_some() {
-            p.send(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
+            p.send(self.distances_for(&p));
         }
         if p.snap.shoulders.iter().any(Option::is_some) {
             p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });
@@ -4186,6 +4196,9 @@ impl Sim {
 
     /// `ServerPlayer.tick`, which comes with the level's entities: what a player digs goes on.
     fn player_in_level(&mut self, id: i32) {
+        if self.players.get(&id).and_then(|p| p.drawings.ends).is_some_and(|t| t <= self.tick) {
+            self.drawings_end(id);
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.body_gone() {
             return;

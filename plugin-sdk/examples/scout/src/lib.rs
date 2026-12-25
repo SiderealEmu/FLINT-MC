@@ -2,7 +2,10 @@
 //!
 //! - `/find structure|biome <id or #tag>`: the nearest one. The search goes on in the background
 //!   (`BlockPos::find_structure`), and the answer comes to `on_place_found`. A flag on the locator
-//!   bar points the way (`Player::set_mark`) until you are there, or until `/find off`;
+//!   bar points the way (`Player::set_mark`), and so does a compass (`Player::set_compass`), until
+//!   you are there, or until `/find off`;
+//! - `/around`: which structures you are in (`BlockPos::structures`), and whether in one of their
+//!   houses or rooms. In an ocean monument something looks at you;
 //! - `/follow <player>`: a mark that goes along with somebody; `/follow` without a name ends it;
 //! - `/record`: what you mined, killed and walked (`Player::statistic`), how many advancements
 //!   you have and what the next ones are;
@@ -103,6 +106,7 @@ fn ring(p: &Player, args: &[String]) -> Result<(), String> {
 impl Scout {
     fn lead(&mut self, p: &Player, to: BlockPos) -> Result<(), String> {
         p.set_mark(FLAG, &Mark::at(to).icon("scout:flag").color(0xff_5555))?;
+        p.set_compass(Some(to));
         self.flags.insert(p.id, to);
         self.timer.get_or_insert_with(|| server::schedule(20, 20));
         Ok(())
@@ -111,7 +115,25 @@ impl Scout {
     /// True if there was a flag.
     fn stop_leading(&mut self, player: i32) -> bool {
         server::remove_mark(player, FLAG);
+        server::set_compass(player, None);
         self.flags.remove(&player).is_some()
+    }
+}
+
+/// What the land here was made with.
+fn whereabouts(p: &Player) {
+    let here = p.location.block();
+    let all = here.structures();
+    if all.is_empty() {
+        server::reply("Nothing was built here when the world was made");
+    }
+    for s in &all {
+        let wide = (s.high.x - s.low.x + 1, s.high.z - s.low.z + 1);
+        let place = if s.in_piece { "in one of its houses or rooms" } else { "between its houses or rooms" };
+        server::reply(&format!("{}You are in {}, {} by {} blocks, {place}", color::AQUA, s.id, wide.0, wide.1));
+    }
+    if all.iter().any(|s| s.id == "minecraft:monument") {
+        p.show_screen_effect(ScreenEffect::ElderGuardian);
     }
 }
 
@@ -136,6 +158,7 @@ impl Plugin for Scout {
     fn enable() -> Result<Self, String> {
         Command::new("follow").description("See where somebody is").usage("/follow [player]").register()?;
         Command::new("find").description("Find the nearest structure or biome").usage("/find structure|biome <id or #tag>, /find off").register()?;
+        Command::new("around").description("Which structures you are in").usage("/around").register()?;
         Command::new("record").description("What you have done so far").usage("/record").register()?;
         Command::new("camp").description("Make a camp where you stand").usage("/camp").op_level(2).register()?;
         Command::new("ring").description("A border only for you").usage("/ring <blocks> [seconds], /ring off").register()?;
@@ -157,6 +180,10 @@ impl Plugin for Scout {
                 Ok(())
             }
             ("follow", [] | [_]) => follow(p, args.first()),
+            ("around", []) => {
+                whereabouts(p);
+                Ok(())
+            }
             ("record", []) => {
                 record(p);
                 Ok(())

@@ -70,6 +70,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   floor of glass that `/arena new` throws away and makes afresh, `/match`, which has
   everybody in it fight in two teams in a copy of it and counts who struck down whom, and
   `/wild <seed>`, a world like the overworld with another seed.
+- [`quarry`](../examples/quarry/src/lib.rs) has a quarry that is never dug out: every hour the ground
+  trembles, and the land is as it was when the world was made, with its ore.
 - [`hunt`](../examples/hunt/src/lib.rs) hides gold that only the player who typed `/hunt` sees,
   under words that only they can read.
 - [`cinema`](../examples/cinema/src/lib.rs) flies players' cameras along places that somebody chose in the
@@ -86,7 +88,7 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`afk`](../examples/afk/src/lib.rs) shows who is away from the keyboard and lets the others sleep without them,
   with an entry in [the server's menu](screens.md#the-servers-menu).
 - [`scout`](../examples/scout/src/lib.rs) is for explorers: the way to the nearest village, with a flag
-  on the locator bar, marks that go along with friends, a record of what one has done, a camp to come back to, and a border that closes in on one player only.
+  on the locator bar and a compass that points there, which structures a place belongs to, marks that go along with friends, a record of what one has done, a camp to come back to, and a border that closes in on one player only.
 - [`duel`](../examples/duel/src/lib.rs) has a greatsword that lies larger in the hand than the game's
   swords do, three blows of its own that follow each other, and a bow to greet the other.
 - [`market`](../examples/market/src/lib.rs) sells on the game's own trade screen for coins of its
@@ -114,7 +116,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`realms`](../examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end,
   islands in the sky that the game puts grass, trees and ores on, and hills with its caves and villages.
 - [`claims`](../examples/claims/src/lib.rs) gives players land of their own, on which strangers can change
-  nothing, from inside or from next door (see [protecting land](players.md#protecting-land)).
+  nothing, from inside or from next door (see [protecting land](players.md#protecting-land)). `/claim show`
+  [draws](screens.md#drawing-into-the-world) where one ends.
 - [`kennel`](../examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their owner: `/pets`
   tells whose one is, `/pets come` and `stay` call them, `/pets give` gives one away
   (see [pets and leads](mobs.md#pets-young-ones-and-leads)).
@@ -126,7 +129,7 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`watchman`](../examples/watchman/src/lib.rs) keeps watch over a village: a person with news and a button for
   phones, `/siege` for a raid with waves told to all, a bell that calls everybody but not all the time, and
   note blocks that are silent at night.
-- [`mason`](../examples/mason/src/lib.rs) is a small world editor: mark a box with an axe, then `/mason set`,
+- [`mason`](../examples/mason/src/lib.rs) is a small world editor: mark a box with an axe (and see it drawn), then `/mason set`,
   `replace`, `walls`, `copy`, `paste right` and `undo`; `load` and `save` for the files of WorldEdit,
   Litematica and structure blocks of both editions.
 - [`board`](../examples/board/src/lib.rs) shows a sidebar, texts around the player list, names and lines

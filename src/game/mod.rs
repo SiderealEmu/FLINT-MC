@@ -60,6 +60,7 @@ pub mod predicate_format;
 pub mod machine;
 pub mod map;
 pub mod menu;
+pub mod drawing;
 pub mod mirage;
 pub mod shade;
 pub mod mob;
@@ -588,6 +589,10 @@ pub enum Event {
     /// The lights this player is shown from now on, in the dimension they are in (`show-lights`).
     #[serde(skip)]
     Lights(Arc<mirage::Lights>),
+    /// What plugins draw into the world for this player from now on, in the dimension they are in, and
+    /// what no longer (`draw`).
+    #[serde(skip)]
+    Drawings(Arc<drawing::News>),
     /// A moving structure as blocks, for those too far away to see its entities.
     #[serde(skip)]
     Shade(shade::Shade),
@@ -1048,7 +1053,8 @@ pub enum Event {
     CommandLists(Arc<crate::command::live::Lists>),
     /// The server's view and simulation distances are others now.
     #[serde(skip)]
-    Distances { view: i32, sim: i32 },
+    /// `own`: a plugin has a view distance of this player's own instead.
+    Distances { view: i32, sim: i32, own: Option<i32> },
     /// Java: the tags after a data pack reload (an update_tags packet body).
     #[serde(skip)]
     Tags(Arc<Vec<u8>>),
