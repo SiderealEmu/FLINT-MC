@@ -6,8 +6,8 @@
 //! region-file-compression and sync-chunk-writes).
 
 use flate2::read::GzDecoder;
-use crate::net::deflate::with_deflater;
-use flate2::{Decompress, FlushDecompress, Status};
+use crate::net::deflate::{with_deflater, with_inflater};
+use flate2::{FlushDecompress, Status};
 use parking_lot::Mutex;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{File, OpenOptions};
@@ -495,11 +495,9 @@ impl Raw {
     }
 }
 
-/// A whole zlib stream, unpacked in one go with what the thread keeps for it.
+/// A whole zlib stream, unpacked in one go.
 fn inflate(data: &[u8]) -> io::Result<Vec<u8>> {
-    thread_local!(static INFLATE: std::cell::RefCell<Decompress> = std::cell::RefCell::new(Decompress::new(true)));
-    INFLATE.with_borrow_mut(|z| {
-        z.reset(true);
+    with_inflater(true, |z| {
         let mut out = Vec::with_capacity((data.len() * 12).max(1 << 12));
         loop {
             let (read, had) = (z.total_in() as usize, out.len());
@@ -551,7 +549,10 @@ pub fn versions(path: &Path, f: &mut dyn FnMut(Option<i32>)) {
 /// Open region files of one dimension directory (`.../region`).
 pub struct RegionStore {
     dir: PathBuf,
-    open: HashMap<(i32, i32), RegionFile>,
+    open: HashMap<(i32, i32), Box<RegionFile>>,
+    /// Whether one of them was used since the last `forget_idle`, and how often in a row none was.
+    used: bool,
+    still: u32,
     /// The dimension is gone: nothing is read or written any more.
     closed: bool,
     frozen: Option<Box<Frozen>>,
@@ -560,9 +561,32 @@ pub struct RegionStore {
 /// The stores that are open, by their folders: whoever needs the files of one gets the same.
 static STORES: Mutex<BTreeMap<PathBuf, Weak<Mutex<RegionStore>>>> = Mutex::new(BTreeMap::new());
 
+/// To be called every few seconds: the files nobody has read or written for a while are closed.
+/// (Each takes 14 KB to know where its chunks are.)
+pub fn forget_idle() {
+    let all: Vec<_> = STORES.lock().values().filter_map(|s| s.upgrade()).collect();
+    // (One that is busy is in use.)
+    all.iter().filter_map(|s| s.try_lock()).for_each(|mut s| s.forget_idle());
+}
+
+/// So many calls of `forget_idle` without a use, and the files are closed: a minute.
+const STILL: u32 = 12;
+
 impl RegionStore {
+    fn forget_idle(&mut self) {
+        self.still = if std::mem::take(&mut self.used) { 0 } else { self.still + 1 };
+        if self.still >= STILL && !self.open.is_empty() {
+            // (What fails is tried again when they are written next.)
+            if let Err(e) = self.flush() {
+                log::error!("flushing region files failed: {e}");
+                return;
+            }
+            self.open = HashMap::new();
+        }
+    }
+
     pub fn new(dir: PathBuf) -> Self {
-        Self { dir, open: HashMap::new(), closed: false, frozen: None }
+        Self { dir, open: HashMap::new(), used: false, still: 0, closed: false, frozen: None }
     }
 
     /// The store of a folder, the same for everybody who has one of it.
@@ -698,9 +722,10 @@ impl RegionStore {
             if self.open.len() >= crate::open_files::for_one_store() {
                 self.open.clear(); // keep the fd count bounded
             }
-            self.open.insert(key, RegionFile::open(&path, create)?);
+            self.open.insert(key, Box::new(RegionFile::open(&path, create)?));
         }
-        Ok(self.open.get_mut(&key))
+        self.used = true;
+        Ok(self.open.get_mut(&key).map(|r| &mut **r))
     }
 
     /// Copy a region's file into another folder. (Nobody writes in it meanwhile: that would

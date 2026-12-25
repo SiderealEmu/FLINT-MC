@@ -16,16 +16,24 @@
 //! of that size, and a single list that happened to land between them (recipes, a compressor)
 //! kept 4 MiB in memory after they were gone.
 //!
-//! What is of middle size, from 2 to 64 KiB, does not come from mimalloc at all ([`shelf`]).
+//! What is of middle size, from 2 to 64 KiB, does not come from mimalloc at all ([`shelf`]), nor
+//! does what is small ([`trays`]).
 //!
 //! All of it was measured on Linux. Elsewhere mimalloc has it its way.
 
 #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
 mod shelf;
+#[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
+mod trays;
+
+mod kept;
+pub use kept::{Kept, put_away};
 
 #[cfg(feature = "mimalloc")]
 use std::alloc::{GlobalAlloc, Layout};
 use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::hash::{BuildHasher, Hash};
 use std::time::{Duration, Instant};
 
 /// A thread that sleeps and wakes all the time (a connection's worker does thousands of times
@@ -56,13 +64,53 @@ fn tidy(_now: Instant) {
         if last.is_none_or(|t| _now.saturating_duration_since(t) >= EVERY) {
             *last = Some(_now);
             shelf::tidy(false);
+            trays::tidy(false);
         }
     }
+}
+
+/// A table that holds little of what it once held gives up the room, all but some to grow in.
+/// To be called when something was taken out of one that gets large at times.
+#[inline]
+pub fn slim(t: &mut impl Slim) {
+    let (len, room) = t.filled();
+    if room > 512 && len < room / 8 {
+        t.shrink(len * 2);
+    }
+}
+
+/// What [`slim`] can do that for.
+pub trait Slim {
+    fn filled(&self) -> (usize, usize);
+    fn shrink(&mut self, to: usize);
+}
+
+macro_rules! slim {
+    ($([$($of:tt)*] $t:ty),*) => {$(impl<$($of)*> Slim for $t {
+        #[inline]
+        fn filled(&self) -> (usize, usize) {
+            (self.len(), self.capacity())
+        }
+        #[cold]
+        fn shrink(&mut self, to: usize) {
+            self.shrink_to(to);
+        }
+    })*};
+}
+slim!([K: Eq + Hash, V, S: BuildHasher] HashMap<K, V, S>, [K: Eq + Hash, S: BuildHasher] HashSet<K, S>, [T] VecDeque<T>);
+
+/// (Its room is always as large as it has to be.)
+impl<K, V> Slim for BTreeMap<K, V> {
+    fn filled(&self) -> (usize, usize) {
+        (self.len(), 0)
+    }
+    fn shrink(&mut self, _: usize) {}
 }
 
 /// The same at once, for a thread at the end of a longer piece of work.
 #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
 pub fn give_up_pages() {
+    trays::rest();
     // SAFETY: the first is what happens at a thread's end: its pages are left to the other
     // threads. It leaves behind a pointer to what it freed, though, for mimalloc to clean up
     // once more when the thread does end, unless it is set up again before. So that is done here,
@@ -87,7 +135,11 @@ pub fn release() {
         libmimalloc_sys::mi_collect(true)
     };
     #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
-    shelf::tidy(true);
+    {
+        trays::rest();
+        shelf::tidy(true);
+        trays::tidy(true);
+    }
 }
 
 /// mimalloc, but for large blocks (see above).
@@ -123,6 +175,13 @@ unsafe impl GlobalAlloc for Alloc {
     #[inline]
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        if trays::fits(l) {
+            let p = trays::take(l);
+            if !p.is_null() {
+                return p;
+            }
+        }
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         if shelf::fits(l)
             && let Some((p, _)) = shelf::take(l.size())
         {
@@ -132,6 +191,15 @@ unsafe impl GlobalAlloc for Alloc {
     }
     #[inline]
     unsafe fn alloc_zeroed(&self, l: Layout) -> *mut u8 {
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        if trays::fits(l) {
+            let p = trays::take(l);
+            if !p.is_null() {
+                // SAFETY: the block is this long.
+                unsafe { p.write_bytes(0, l.size()) };
+                return p;
+            }
+        }
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         if shelf::fits(l)
             && let Some((p, zero)) = shelf::take(l.size())
@@ -147,6 +215,11 @@ unsafe impl GlobalAlloc for Alloc {
     #[inline]
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        if trays::fits(l) && trays::holds(p) {
+            // SAFETY: it was taken with this layout.
+            return unsafe { trays::give(p, l) };
+        }
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         if shelf::fits(l) && shelf::holds(p) {
             // SAFETY: it was taken with this size.
             return unsafe { shelf::give(p, l.size()) };
@@ -158,11 +231,15 @@ unsafe impl GlobalAlloc for Alloc {
         // SAFETY: the caller sees to it that the new size is a fine one for this alignment.
         let to = unsafe { Layout::from_size_align_unchecked(size, l.align()) };
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        let (is, will) = (shelf::fits(l), shelf::fits(to));
+        if trays::fits(l) && trays::fits(to) && trays::same(l, to) && trays::holds(p) {
+            return p;
+        }
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        let (is, will) = (shelf::fits(l) || trays::fits(l), shelf::fits(to) || trays::fits(to));
         #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
         let (is, will) = (false, false);
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-        if is && will && shelf::holds(p) && unsafe { shelf::resize(p, l.size(), size) } {
+        if shelf::fits(l) && shelf::fits(to) && shelf::holds(p) && unsafe { shelf::resize(p, l.size(), size) } {
             return p;
         }
         if !is && !will && !Self::is_large(size) && !Self::is_large(l.size()) {

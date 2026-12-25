@@ -117,7 +117,7 @@ what it sends.
   chunks far (3,725 chunks): 830 MB at first, then 415 MB, 325 MB now at the peak in a new world;
   343 MB before and 207 MB now in a saved one ([`src/world/stow.rs`](../src/world/stow.rs)).
 - **Blocks of middle size lie on one shelf.** An allocator such as mimalloc has pages for each
-  size of block, in each thread. That suits small blocks, but a page holds only a handful of
+  size of block, in each thread. A page holds only a handful of
   packed chunks or packets, there are two dozen sizes from 4 to 64 KB, and most pages were nearly
   empty: with 100 players a third of the memory was room between blocks. On Linux Flint keeps
   these sizes itself. They lie in one row cut into steps of 1 KB, each in the first gap that is
@@ -125,6 +125,17 @@ what it sends.
   nothing is left go back to it within a second or two. 100 players in a normal world: 150 MB of
   data before, 123 MB now, and 91 MB in place of 115 after they left, with the same CPU time
   ([`src/memory/shelf.rs`](../src/memory/shelf.rs)).
+- **Small blocks lie on trays of 4 KB that all threads share.** mimalloc's pages are 64 KB, and
+  a single small thing left on one keeps all of it: a loot table read while the first players
+  joined, or the biomes of a chunk. With 30 players far apart such pages were half empty, some 80 MB. On
+  Linux Flint keeps blocks below 2 KB itself. A thread gets them by the handful, so most of the
+  time one costs a few instructions and no lock, and it keeps what it frees for its next, whoever
+  made it. What is free is written down beside the trays, new blocks come from the
+  fullest ones, and an empty one serves another size or goes back to the system within two
+  seconds. By itself it is about as fast as mimalloc, and up to three times as fast where one
+  thread frees what another made. Together with the next point: 30 players far apart 344 MB of
+  data before and 305 MB now, and 47 MB in place of 96 a minute after they left; 100 walking 105 and
+  88 MB, with the same CPU time or a little less ([`src/memory/trays.rs`](../src/memory/trays.rs)).
 - **New land's to-do list is numbers.** Water that will run and leaves that will look for their
   tree are hundreds of scheduled ticks in each new chunk, and out of players' reach they wait for
   ever. In the form they are saved in they weigh more than the chunk. The generator hands them
@@ -318,8 +329,12 @@ what it sends.
   over, and a macro that is asked for the same values again and again gets room for up
   to 256 of them, where vanilla keeps 8
   ([`made.rs`](../src/game/sim/commands/made.rs)).
-- **Compression state lives per thread, not per player.** zlib state takes hundreds of KB.
-  Each worker thread keeps one copy that every connection borrows.
+- **Compression state belongs to the server, not to a player or a thread.** zlib state takes
+  hundreds of KB, and so do the buffers for a chunk's light and biomes and for a path search. Who
+  needs one borrows it for a single call, so there are only as many as are in use at the same
+  time, and one that nobody has needed for ten seconds goes
+  ([`src/memory/kept.rs`](../src/memory/kept.rs)). Tables that grew with a crowd shrink again when it
+  has left, and region files nobody reads are closed after a minute.
 - **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only
   while someone is moving. Movement is batched into one shared message per tick, and each
   connection sends everything queued in a single system call.

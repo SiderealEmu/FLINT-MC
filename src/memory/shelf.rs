@@ -115,7 +115,7 @@ impl Bits {
 }
 
 /// Memory from the system, all zero, none of it there before it is written to.
-fn map(bytes: usize) -> Option<usize> {
+pub(super) fn map(bytes: usize) -> Option<usize> {
     // SAFETY: a new mapping at a place the system picks.
     let p = unsafe {
         let how = libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE;
