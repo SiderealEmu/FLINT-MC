@@ -149,8 +149,8 @@ fn escape(b: &[u8]) -> Read {
         Some(b'f') => Read::Took(2, Some(Key::WordRight)),
         Some(b'd') => Read::Took(2, Some(Key::CutNextWord)),
         Some(0x08 | 0x7f) => Read::Took(2, Some(Key::CutWord)),
-        // (The Esc key, and then another one that has a sequence of its own.)
-        Some(0x1b) => Read::Took(1, None),
+        // (The Esc key, and then another one.)
+        Some(..0x20) => Read::Took(1, None),
         Some(_) => Read::Took(2, None),
     }
 }
@@ -168,6 +168,7 @@ mod tests {
         assert_eq!(read(b"\x1b[H\x1b[F\x1b[1~\x1b[4~\x1b[3~\x1b[3;5~\x1b[Z"), [Key::Home, Key::End, Key::Home, Key::End, Key::Delete, Key::CutNextWord, Key::BackTab]);
         assert_eq!(read(b"\t\x7f\x08\x17\x15\x0b\x19\x0c"), [Key::Tab, Key::Backspace, Key::Backspace, Key::CutWord, Key::CutBefore, Key::CutAfter, Key::Paste, Key::Clear]);
         // What says nothing here is passed over whole: F5, page up, a paste's frame, half letters.
+        assert_eq!(read(b"\x1b\x0c\x1b\r\x1b\x1b[A"), [Key::Clear, Key::Enter, Key::Up]);
         assert_eq!(read(b"\x1b[15~\x1b[5~\x1b[200~x\x1b[201~\xff\xc3y\x00"), [Key::Char('x'), Key::Char('y')]);
     }
 
