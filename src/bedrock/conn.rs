@@ -1375,13 +1375,13 @@ impl Conn {
         if start >= p.zip.len() {
             return Err(err("bad resource pack chunk request"));
         }
-        let data = &p.zip[start..p.zip.len().min(start + PACK_CHUNK)];
+        let data = p.zip.part(start, PACK_CHUNK)?;
         self.send(RESOURCE_PACK_CHUNK_DATA, |b| {
             b.str(pack_id);
             b.u32_le(index);
             b.u64_le(start as u64);
             b.uvar(data.len() as u32);
-            b.bytes(data);
+            b.bytes(&data);
         });
         // One piece per batch: a batch may not grow past what one packet can hold.
         self.flush_batch();

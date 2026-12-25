@@ -14,7 +14,7 @@ const FIXED: usize = 2 + 2 + 5 * 4 + 4 + 1;
 
 /// The packet's body for this server.
 pub fn body() -> Vec<u8> {
-    if start_files::entries("worldgen/biome").next().is_none() {
+    if start_files::ids("worldgen/biome").next().is_none() {
         return VANILLA.to_vec();
     }
     with_own(&own().collect::<Vec<_>>()).expect("the recorded biome list is whole")
@@ -23,7 +23,7 @@ pub fn body() -> Vec<u8> {
 struct Own {
     name: String,
     id: i16,
-    json: &'static Value,
+    json: Value,
 }
 
 /// The packs' new biomes. (What a pack changes in a vanilla biome is up to the game's own
@@ -76,7 +76,7 @@ fn with_own(own: &[Own]) -> Option<Vec<u8>> {
         out.f32_le(if rain && temperature < 0.15 { 1.0 } else { 0.0 }); // snow on leaves
         out.f32_le(0.1); // depth and scale, as most of vanilla's have
         out.f32_le(0.2);
-        out.i32_le(water_colour(b.json));
+        out.i32_le(water_colour(&b.json));
         out.bool(rain);
         let tags = tags(&b.name);
         out.bool(true);
@@ -163,7 +163,7 @@ mod tests {
     fn a_packs_biome_joins_the_list() {
         let json: &'static Value =
             Box::leak(Box::new(serde_json::json!({"temperature": 0.05, "downfall": 0.4, "has_precipitation": true, "effects": {"water_color": "#102030"}})));
-        let list = read(&with_own(&[Own { name: "pack:ice".into(), id: 30000, json }]).unwrap());
+        let list = read(&with_own(&[Own { name: "pack:ice".into(), id: 30000, json: json.clone() }]).unwrap());
         assert_eq!(list.len(), 91);
         assert_eq!(list[..90], read(VANILLA)[..]);
         let tags = ["overworld", "animal", "monster"].map(String::from).to_vec();

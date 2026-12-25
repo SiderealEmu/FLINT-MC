@@ -434,7 +434,7 @@ fn java_body(overlay: &Overlay) -> Option<Vec<u8>> {
     // Entries of the packs' own move the ids of the ones after them, in every tag.
     for (reg, _) in base {
         let short = reg.strip_prefix("minecraft:").unwrap_or(reg);
-        if crate::data::start_files::entries(short).next().is_some() && net_known(short) {
+        if crate::data::start_files::ids(short).next().is_some() && net_known(short) {
             touched.entry(short.to_string()).or_default();
         }
     }

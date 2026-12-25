@@ -77,6 +77,16 @@ pub struct OwnMob {
 }
 
 impl OwnMob {
+    /// Once its pictures are in the packs. (Bedrock's skin is not: players are sent it.)
+    pub fn packed(&mut self) {
+        if let Some(s) = &mut self.skin {
+            s.png = Vec::new();
+        }
+        if let Some(s) = &mut self.shape {
+            s.packed();
+        }
+    }
+
     /// The base value it has of an attribute, when it is not its type's.
     pub fn attr(&self, a: u8) -> Option<f64> {
         self.attrs.iter().find(|(i, _)| *i == a).map(|(_, v)| *v)

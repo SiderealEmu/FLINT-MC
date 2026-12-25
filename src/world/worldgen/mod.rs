@@ -34,18 +34,18 @@ pub mod volume;
 /// asked for here.
 pub fn check_packs() -> Vec<(&'static str, String, String)> {
     use crate::data::blocks::{MAX_BIOMES, registry};
-    use crate::data::start_files::entries;
+    use crate::data::start_files::{entries, ids};
     use serde_json::Value;
     let mut out: Vec<(&'static str, String, String)> = Vec::new();
     let mut check = |reg: &'static str, f: &mut dyn FnMut(&str, &Value) -> Result<(), String>| {
         for (id, v) in entries(reg) {
-            if let Err(e) = f(id, v) {
+            if let Err(e) = f(id, &v) {
                 out.push((reg, id.to_string(), e));
             }
         }
     };
     let vanilla = |id: &str| crate::vanilla::datapack().contains(&format!("worldgen/biome/{id}"));
-    let new_biomes = entries("worldgen/biome").filter(|(id, _)| !vanilla(id)).count();
+    let new_biomes = ids("worldgen/biome").filter(|id| !vanilla(id)).count();
     let old_biomes = crate::vanilla::datapack().names().filter(|n| n.starts_with("worldgen/biome/")).count();
     if old_biomes + new_biomes > MAX_BIOMES {
         check("worldgen/biome", &mut |id, _| if registry().biome(id).is_some() { Ok(()) } else { Err(format!("a world can have {MAX_BIOMES} biomes at most")) });
@@ -64,7 +64,7 @@ pub fn check_packs() -> Vec<(&'static str, String, String)> {
         }
         terrain::Generator::new(id, fixed(), 0, super::min_y(), super::height()).map(|_| ())
     });
-    if entries("worldgen/material_rule").next().is_some() || entries("worldgen/material_condition").next().is_some() {
+    if ids("worldgen/material_rule").next().is_some() || ids("worldgen/material_condition").next().is_some() {
         match terrain::Generator::new("overworld", fixed(), 0, super::min_y(), super::height()) {
             Ok(g) => {
                 let mut rule = |v: Value| {

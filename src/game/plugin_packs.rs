@@ -7,6 +7,7 @@
 //! give merge patches for the files read at the start (`start_files::REGISTRIES`): several
 //! plugins then change different parts of the same one.
 
+use crate::memory::Cold;
 use crate::plugin::{WorldFile, WorldFileMode};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -22,7 +23,7 @@ pub struct PluginPack {
     pub id: String,
     pub name: String,
     /// Whole files, by path below `data/`.
-    pub files: BTreeMap<String, Vec<u8>>,
+    pub files: BTreeMap<String, Cold>,
     /// Merge patches, in the plugin's order.
     pub merges: Vec<(String, Vec<u8>)>,
 }
@@ -33,7 +34,7 @@ impl PluginPack {
         for f in files {
             match f.mode {
                 WorldFileMode::Replace => {
-                    p.files.insert(f.path, f.contents);
+                    p.files.insert(f.path, f.contents.into());
                 }
                 WorldFileMode::Merge => p.merges.push((f.path, f.contents)),
             }
@@ -43,7 +44,7 @@ impl PluginPack {
 
     /// A file Flint makes for the plugin. A tag's adds to the one the plugin brings itself.
     pub fn add(&mut self, path: String, json: Value) {
-        let whole = match self.files.get(&path).and_then(|have| serde_json::from_slice::<Value>(have).ok()) {
+        let whole = match self.files.get(&path).and_then(|have| serde_json::from_slice::<Value>(&have.read().ok()?).ok()) {
             Some(Value::Object(mut have)) if path.split('/').nth(1) == Some("tags") => {
                 if let (Some(Value::Array(old)), Some(new)) = (have.get_mut("values"), json["values"].as_array()) {
                     old.extend(new.iter().cloned());
@@ -52,7 +53,7 @@ impl PluginPack {
             }
             _ => json,
         };
-        self.files.insert(path, whole.to_string().into_bytes());
+        self.files.insert(path, whole.to_string().into_bytes().into());
     }
 
     /// Whether newly made land depends on its files.

@@ -7,6 +7,7 @@
 use super::bb::BoundingBox;
 use super::piece::{Mirror, PieceBase, Rotation, mirror_state, parse_state, rotate_state};
 use crate::data::blocks::registry;
+use crate::memory::Cold;
 use crate::nbt::{Compound, Tag};
 use crate::world::datafix;
 use crate::world::worldgen::feature::level::*;
@@ -125,7 +126,7 @@ fn strip(s: &str) -> &str {
 #[derive(Default)]
 struct Sources {
     generated: Option<std::path::PathBuf>,
-    packs: HashMap<String, Arc<Vec<u8>>>,
+    packs: HashMap<String, Cold>,
     /// The vanilla data pack is switched off, and its templates with it.
     vanilla_off: bool,
     /// Those of vanilla's that a data pack takes away.
@@ -204,7 +205,7 @@ fn full_id(name: &str) -> String {
 /// The templates of the data packs.
 pub struct PackTemplates {
     /// By "ns:path".
-    pub files: HashMap<String, Arc<Vec<u8>>>,
+    pub files: HashMap<String, Cold>,
     /// The vanilla pack is off.
     pub vanilla_off: bool,
     /// Those of vanilla's that a pack takes away.
@@ -392,7 +393,7 @@ fn load_shipped(id: &str) -> Option<Template> {
     let s = sources().read().unwrap();
     if let Some(b) = s.packs.get(id).cloned() {
         drop(s);
-        return parse(&b);
+        return parse(&b.read().inspect_err(|e| log::error!("cannot read back the structure {id}: {e}")).ok()?);
     }
     let own = id.strip_prefix("minecraft:")?;
     if s.vanilla_off || s.gone.contains(own) {
