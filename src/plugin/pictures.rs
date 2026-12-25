@@ -17,6 +17,10 @@
 //! character of a font of its own, thousands of pixels wide and high, whose picture is a strip of
 //! white squares, one for each strength from hardly there to solid.
 //!
+//! A picture that fills the screen (`show-full-picture`) is drawn in the same way, by a bar of
+//! its own that is the only one while it is there (`java::conn::bossbars`). What it leaves of
+//! the screen at the sides and below is covered with squares thousands of pixels wide.
+//!
 //! Checked against the code of the 26.4.1 client: the title is drawn at half the screen's
 //! width minus half its own (nothing here: every pen move is taken back), 3 pixels from the
 //! top, and a glyph of a bitmap font starts `7 - ascent` below that and moves the pen by
@@ -25,7 +29,7 @@
 pub mod bedrock;
 
 use super::content::JavaFiles;
-use super::{ScreenCorner, ScreenPicture};
+use super::{FullPicture, ScreenCorner, ScreenPicture};
 use crate::nbt::{Compound, Tag};
 use crate::skin::image::Image;
 use crate::text::Text;
@@ -41,6 +45,23 @@ pub const BLANK_BAR_SHOWN: u8 = 6;
 const SIDE: u8 = 96;
 const DOWN: u8 = 64;
 const COLORS: usize = 128;
+/// How many rows of the screen a block can start in: all that small pictures reach, and all of the
+/// lowest window the game makes (240).
+const ROWS: usize = 240;
+/// The biggest picture that fills the screen, in pixels of the interface. The sides of the widest
+/// ones are outside of narrow windows.
+const FULL: [usize; 2] = [480, ROWS];
+/// The most pixels Bedrock is sent of one: each is a character there.
+const FULL_BEDROCK: [usize; 2] = [240, 135];
+/// What is around it.
+pub const AROUND: u32 = 0x0c_0d10;
+/// The squares that cover it: one as far up as down from the top, one from the last row down.
+const WALL: char = '\u{200}';
+const FLOOR: char = '\u{201}';
+/// Long pen moves: 256 pixels, and twice as far each, to the left and then to the right.
+const LEAPS: u32 = 0x210;
+/// How many bytes of one text there may be (the game's format counts them in 16 bits).
+const MOST: usize = 60_000;
 /// Sizes of the blocks.
 const WIDTHS: [usize; 6] = [32, 16, 8, 4, 2, 1];
 const HEIGHTS: [usize; 4] = [8, 4, 2, 1];
@@ -62,6 +83,9 @@ pub const BAR: Uuid = Uuid::from_u128(0xF117_B1C7_BA25_0000_0000_0000_0000_0000)
 pub fn is_picture(bar: &Uuid) -> bool {
     *bar == BAR
 }
+
+/// The boss bar that carries a picture over the whole screen.
+pub const FULL_BAR: Uuid = Uuid::from_u128(0xF117_B1C7_BA27_0000_0000_0000_0000_0000);
 
 /// The boss bar that carries the colour over the screen. It covers all of it wherever it stands
 /// among the bars, and those that stand above it too.
@@ -133,8 +157,16 @@ pub fn java_files(zip: &mut dyn JavaFiles) {
     }
     zip.file("assets/flint/textures/font/blocks.png", &blocks.encode_png());
     let moves: serde_json::Map<String, serde_json::Value> = (-MOVE..MOVE).map(|d| (pen(d).to_string(), d.into())).collect();
+    let mut moves = moves;
+    moves.extend((0..6).flat_map(|n| [(leap(n, true), -(256 << n)), (leap(n, false), 256 << n)]).map(|(c, d): (char, i32)| (c.to_string(), d.into())));
     let mut providers = vec![serde_json::json!({ "type": "space", "advances": moves })];
-    for row in 0..SIDE as usize + DOWN as usize {
+    for (square, ascent) in [(WALL, COVER / 2), (FLOOR, 10 - ROWS as i32)] {
+        providers.push(serde_json::json!({ "type": "bitmap", "file": "flint:font/square.png", "height": COVER, "ascent": ascent, "chars": [square.to_string()] }));
+    }
+    let mut square = Image::new(8, 8);
+    (0..64).for_each(|i| square.set(i % 8, i / 8, [255; 4]));
+    zip.file("assets/flint/textures/font/square.png", &square.encode_png());
+    for row in 0..ROWS {
         let chars: Vec<String> = (0..HEIGHTS.len()).map(|h| (0..WIDTHS.len()).map(|w| block(row, h, w)).collect()).collect();
         providers.push(serde_json::json!({ "type": "bitmap", "file": "flint:font/blocks.png", "height": CELL, "ascent": 10 - row as i32, "chars": chars }));
     }
@@ -167,6 +199,36 @@ pub fn check(p: &ScreenPicture) -> Result<(), String> {
     Ok(())
 }
 
+/// The same for one that fills the screen.
+pub fn check_full(p: &FullPicture) -> Result<(), String> {
+    let (w, h, scale) = (p.width as usize, p.height as usize, p.scale as usize);
+    if ![1, 2, 4].contains(&scale) {
+        return Err(format!("a pixel is 1, 2 or 4 pixels of the interface wide, not {scale}"));
+    }
+    if w == 0 || h == 0 || w * scale > FULL[0] || h * scale > FULL[1] {
+        return Err(format!("a full picture covers up to {}x{} pixels of the interface, not {}x{}", FULL[0], FULL[1], w * scale, h * scale));
+    }
+    if p.pixels.len() != w * h {
+        return Err(format!("{w}x{h} is {} pixels, not {}", w * h, p.pixels.len()));
+    }
+    let mut colors: Vec<u32> = p.pixels.iter().map(|c| c & 0xff_ffff).collect();
+    colors.sort_unstable();
+    colors.dedup();
+    if colors.len() > COLORS {
+        return Err(format!("a picture has at most {COLORS} colours, not {}", colors.len()));
+    }
+    Ok(())
+}
+
+/// What more there is to it for a Bedrock player.
+pub fn check_full_on_bedrock(p: &FullPicture) -> Result<(), String> {
+    let [w, h] = FULL_BEDROCK;
+    if p.scale != 2 || p.width as usize > w || p.height as usize > h {
+        return Err(format!("for Bedrock a full picture has a scale of 2 and up to {w}x{h} pixels, not {}x{} at {}", p.width, p.height, p.scale));
+    }
+    Ok(())
+}
+
 fn solid(argb: u32) -> bool {
     argb >> 31 == 1
 }
@@ -176,8 +238,57 @@ pub fn text<'a>(pictures: impl Iterator<Item = &'a ScreenPicture>) -> Text {
     let mut parts = Vec::new();
     let mut at = 0i32;
     for p in pictures {
-        draw(p, &mut at, &mut parts);
+        let w = p.width as i32;
+        let left = match p.corner {
+            ScreenCorner::TopLeft => -HALF + p.x.clamp(-1000, 1000),
+            ScreenCorner::Top => p.x.clamp(-1000, 1000) - w / 2,
+            ScreenCorner::TopRight => HALF - p.x.clamp(-1000, 1000) - w,
+        };
+        draw(&Grid { width: p.width as usize, height: p.height as usize, pixels: &p.pixels, scale: 1 }, left, p.y as usize, &mut at, &mut parts);
     }
+    line(parts, at)
+}
+
+/// The same for a (checked) picture that fills the screen: it begins at the very top, in the
+/// middle, and all around it is dark.
+pub fn full_text(p: &FullPicture) -> Text {
+    let scale = p.scale as usize;
+    let (w, h) = ((p.width as usize * scale) as i32, p.height as usize * scale);
+    let (left, right) = (-w / 2, w - w / 2);
+    let (mut at, mut s) = (0i32, String::new());
+    for (square, x) in [(WALL, left - COVER), (WALL, right), (FLOOR, -COVER / 2)] {
+        leap_to(&mut s, &mut at, x);
+        s.push(square);
+        at += COVER + 1;
+    }
+    // What is left between the picture and the floor, in the blocks of pictures.
+    for row in (h..ROWS).step_by(HEIGHTS[0]) {
+        let mut x = left;
+        for (wi, bw) in WIDTHS.iter().enumerate() {
+            while right - x >= *bw as i32 {
+                leap_to(&mut s, &mut at, x);
+                let deep = HEIGHTS.iter().position(|bh| row + bh <= ROWS).unwrap_or(HEIGHTS.len() - 1);
+                let mut y = row;
+                for (hi, bh) in HEIGHTS.iter().enumerate().skip(deep) {
+                    while y + bh <= ROWS.min(row + HEIGHTS[0]) {
+                        leap_to(&mut s, &mut at, x);
+                        s.push(block(y, hi, wi));
+                        at += *bw as i32 + 1;
+                        y += bh;
+                    }
+                }
+                x += *bw as i32;
+            }
+        }
+    }
+    let mut parts = vec![part(s, Some(AROUND))];
+    let opaque: Vec<u32> = p.pixels.iter().map(|c| c | 0xff00_0000).collect();
+    draw(&Grid { width: p.width as usize, height: p.height as usize, pixels: &opaque, scale }, left, 0, &mut at, &mut parts);
+    line(parts, at)
+}
+
+/// The whole line, its pen brought back from `at`.
+fn line(mut parts: Vec<Tag>, mut at: i32) -> Text {
     // Back to where it began: a title without a width stands on the middle of the screen.
     let mut s = String::new();
     go(&mut s, &mut at, 0);
@@ -188,6 +299,21 @@ pub fn text<'a>(pictures: impl Iterator<Item = &'a ScreenPicture>) -> Text {
     root.insert("shadow_color", Tag::Int(0));
     root.insert("extra", Tag::List(10, parts));
     Text(Tag::Compound(root))
+}
+
+/// The character of a long pen move, `256 << n` pixels.
+fn leap(n: u32, left: bool) -> char {
+    char::from_u32(LEAPS + n * 2 + u32::from(!left)).unwrap_or(' ')
+}
+
+/// `go`, for ways across the screen and beyond.
+fn leap_to(out: &mut String, at: &mut i32, to: i32) {
+    while (to - *at).abs() >= 256 {
+        let n = ((to - *at).unsigned_abs() / 256).ilog2().min(5);
+        out.push(leap(n, to < *at));
+        *at += (to - *at).signum() * (256 << n);
+    }
+    go(out, at, to);
 }
 
 /// Move the pen from `at` to `to`.
@@ -208,14 +334,21 @@ fn part(text: String, color: Option<u32>) -> Tag {
     Tag::Compound(c)
 }
 
-/// Add the pieces of text that draw one picture, with the pen at `at` before and after.
-fn draw(p: &ScreenPicture, at: &mut i32, parts: &mut Vec<Tag>) {
-    let (w, h) = (p.width as usize, p.height as usize);
-    let left = match p.corner {
-        ScreenCorner::TopLeft => -HALF + p.x.clamp(-1000, 1000),
-        ScreenCorner::Top => p.x.clamp(-1000, 1000) - w as i32 / 2,
-        ScreenCorner::TopRight => HALF - p.x.clamp(-1000, 1000) - w as i32,
-    };
+/// Pixels to draw, each `scale` (1, 2 or 4) pixels of the interface wide and high.
+struct Grid<'a> {
+    width: usize,
+    height: usize,
+    pixels: &'a [u32],
+    scale: usize,
+}
+
+/// Add the pieces of text that draw one picture whose left top is at `left` from the middle and
+/// `top` rows down, with the pen at `at` before and after.
+fn draw(p: &Grid, left: i32, top: usize, at: &mut i32, parts: &mut Vec<Tag>) {
+    let (w, h, scale) = (p.width, p.height, p.scale);
+    // The blocks a whole number of these pixels wide and high, by how many.
+    let widths: Vec<usize> = WIDTHS.iter().filter(|b| **b >= scale).map(|b| b / scale).collect();
+    let heights: Vec<usize> = HEIGHTS.iter().filter(|b| **b >= scale).map(|b| b / scale).collect();
     let mut done = vec![false; w * h];
     // By colour, so each is named once.
     let mut lines: BTreeMap<u32, Vec<(usize, usize, usize, usize)>> = BTreeMap::new();
@@ -231,7 +364,7 @@ fn draw(p: &ScreenPicture, at: &mut i32, parts: &mut Vec<Tag>) {
             let mut run = w - x;
             let mut best = (0, 0, 0);
             let mut deep = 0;
-            for (hi, bh) in HEIGHTS.iter().enumerate().rev() {
+            for (hi, bh) in heights.iter().enumerate().rev() {
                 if y + bh > h {
                     break;
                 }
@@ -239,14 +372,14 @@ fn draw(p: &ScreenPicture, at: &mut i32, parts: &mut Vec<Tag>) {
                     run = (0..run).take_while(|i| same(&done, x + i, y + deep)).count();
                     deep += 1;
                 }
-                let Some(wi) = WIDTHS.iter().position(|bw| *bw <= run) else { break };
-                if WIDTHS[wi] * bh > best.0 {
-                    best = (WIDTHS[wi] * bh, wi, hi);
+                let Some(wi) = widths.iter().position(|bw| *bw <= run) else { break };
+                if widths[wi] * bh > best.0 {
+                    best = (widths[wi] * bh, wi, hi);
                 }
             }
             let (_, wi, hi) = best;
-            for j in y..y + HEIGHTS[hi] {
-                done[j * w + x..j * w + x + WIDTHS[wi]].fill(true);
+            for j in y..y + heights[hi] {
+                done[j * w + x..j * w + x + widths[wi]].fill(true);
             }
             lines.entry(c).or_default().push((x, y, wi, hi));
         }
@@ -254,8 +387,11 @@ fn draw(p: &ScreenPicture, at: &mut i32, parts: &mut Vec<Tag>) {
     for (color, list) in lines {
         let mut s = String::with_capacity(list.len() * 5);
         for (x, y, wi, hi) in list {
-            go(&mut s, at, left + x as i32);
-            s.push(block(p.y as usize + y, hi, wi));
+            if s.len() > MOST {
+                parts.push(part(std::mem::take(&mut s), Some(color)));
+            }
+            leap_to(&mut s, at, left + (x * scale) as i32);
+            s.push(block(top + y * scale, hi, wi));
             *at += WIDTHS[wi] as i32 + 1;
         }
         parts.push(part(s, Some(color)));
@@ -265,6 +401,79 @@ fn draw(p: &ScreenPicture, at: &mut i32, parts: &mut Vec<Tag>) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// How far a character that draws nothing moves the pen.
+    fn pen_move(n: usize) -> i32 {
+        match n.checked_sub(LEAPS as usize) {
+            Some(k) => (256 << (k / 2)) * if k % 2 == 0 { -1 } else { 1 },
+            None => n as i32 - 0x100 - MOVE,
+        }
+    }
+
+    /// The same for a picture over the whole screen: its pixels, which of the rest of the 240 rows
+    /// below it is dark, and where the squares begin.
+    pub fn draw_full(t: &Text) -> (BTreeMap<(i32, i32), u32>, Vec<(char, i32)>) {
+        let c = t.0.as_compound().unwrap();
+        let (mut out, mut squares, mut at) = (BTreeMap::new(), Vec::new(), 0);
+        for part in c.list("extra").unwrap() {
+            let part = part.as_compound().unwrap();
+            let color = part.str("color").map(|c| u32::from_str_radix(&c[1..], 16).unwrap());
+            for ch in part.str("text").unwrap().chars() {
+                match ch {
+                    WALL | FLOOR => {
+                        assert_eq!(color, Some(AROUND));
+                        squares.push((ch, at));
+                        at += COVER + 1;
+                    }
+                    _ if (ch as usize) < 0x4E00 => at += pen_move(ch as usize),
+                    _ => {
+                        let n = ch as usize - 0x4E00;
+                        let (row, h, w) = (n / 24, HEIGHTS[n % 24 / 6], WIDTHS[n % 6]);
+                        for (x, y) in (0..h).flat_map(|y| (0..w).map(move |x| (x, y))) {
+                            assert_eq!(out.insert((at + x as i32, (row + y) as i32), color.unwrap()), None, "no pixel is drawn twice");
+                        }
+                        at += w as i32 + 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(at, 0, "the line has no width");
+        (out, squares)
+    }
+
+    #[test]
+    fn a_full_picture_covers_the_screen() {
+        let mut rng = fastrand::Rng::with_seed(11);
+        for (width, height, scale) in [(480u16, 240u16, 1u8), (201, 99, 2), (31, 57, 4), (7, 3, 1)] {
+            let n = width as usize * height as usize;
+            let mut pixels: Vec<u32> = (0..n).map(|i| (i as u32 / 5 % 40) * 0x05_0301).collect();
+            (0..n / 9).for_each(|_| pixels[rng.usize(..n)] = 0x33_4455);
+            let p = FullPicture { width, height, scale, pixels };
+            check_full(&p).unwrap();
+            let (seen, squares) = draw_full(&full_text(&p));
+            let (w, h, s) = (width as i32, height as i32, scale as i32);
+            let left = -(w * s) / 2;
+            assert_eq!(squares, [(WALL, left - COVER), (WALL, left + w * s), (FLOOR, -COVER / 2)]);
+            for y in 0..ROWS as i32 {
+                for x in 0..w * s {
+                    let want = if y < h * s { p.pixels[(y / s * w + x / s) as usize] } else { AROUND };
+                    assert_eq!(seen.get(&(left + x, y)), Some(&want), "{x} {y}");
+                }
+            }
+            assert_eq!(seen.len(), ROWS * (w * s) as usize);
+        }
+    }
+
+    #[test]
+    fn wrong_full_pictures_are_refused() {
+        let ok = FullPicture { width: 240, height: 120, scale: 2, pixels: vec![0; 240 * 120] };
+        assert!(check_full(&ok).is_ok() && check_full_on_bedrock(&ok).is_ok());
+        assert!(check_full(&FullPicture { scale: 3, ..ok.clone() }).is_err());
+        assert!(check_full(&FullPicture { scale: 4, ..ok.clone() }).is_err());
+        assert!(check_full(&FullPicture { pixels: vec![0; 9], ..ok.clone() }).is_err());
+        assert!(check_full(&FullPicture { pixels: (0..240 * 120).collect(), ..ok.clone() }).is_err());
+        assert!(check_full_on_bedrock(&FullPicture { scale: 1, ..ok }).is_err());
+    }
 
     /// Draw the line as the client does: pixels by their place on the screen, from the
     /// middle, and where the pen ends.
@@ -278,7 +487,7 @@ pub(crate) mod tests {
             for ch in part.str("text").unwrap().chars() {
                 let n = ch as usize;
                 if n < 0x4E00 {
-                    at += n as i32 - 0x100 - MOVE;
+                    at += pen_move(n);
                     continue;
                 }
                 let n = n - 0x4E00;
@@ -369,13 +578,15 @@ pub(crate) mod tests {
             assert!(p["ascent"].as_i64() <= p["height"].as_i64());
             for line in p["chars"].as_array().unwrap() {
                 let line = line.as_str().unwrap();
-                assert_eq!(line.chars().count(), WIDTHS.len());
+                // The two squares around a full picture have a file of their own.
+                let square = p["file"] == "flint:font/square.png";
+                assert_eq!(line.chars().count(), if square { 1 } else { WIDTHS.len() });
                 for c in line.chars() {
                     assert!(seen.insert(c), "{c:?} twice");
                 }
             }
         }
-        assert_eq!(seen.len(), 256 + 160 * 24);
+        assert_eq!(seen.len(), 256 + 12 + 2 + ROWS * 24);
         let img = Image::decode_png(&f.0["assets/flint/textures/font/blocks.png"]).unwrap();
         assert_eq!((img.w, img.h), (192, 64));
     }

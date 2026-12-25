@@ -1,6 +1,6 @@
 [package]
 name = "flint-plugin"
-version = "0.110.0"
+version = "0.111.0"
 edition = "2024"
 description = "Write plugins for the Flint Minecraft server in Rust; they work for Java and Bedrock players alike"
 license = "MIT OR Apache-2.0"
