@@ -1,5 +1,5 @@
-//! Plugins from the network, when the owner asks for them: `/plugins get`, `updates`, `update`
-//! and `back`. Nothing here happens by itself, and nobody is told which plugins a server has.
+//! Plugins from the network, when the owner asks for them: `/plugins find`, `get`, `updates`,
+//! `update` and `back`. Nothing here happens by itself, and nobody is told which plugins a server has.
 //!
 //! Where a plugin's newer versions are is written in `sources.txt` in the plugins folder (it is
 //! where the owner got it from), or else the plugin says it itself (`info`: `updates`). It is a
@@ -30,6 +30,9 @@ const SOURCES: &str = "sources.txt";
 const BEFORE: &str = "previous.versions";
 /// Where files are put while they are looked at, in that folder.
 const NEW: &str = "new";
+
+/// What projects on GitHub that have plugins for Flint are marked with, so that they are found.
+pub const TOPIC: &str = "flint-mc-plugin";
 
 /// The biggest plugin file, and the biggest answer to a question.
 const FILE_MAX: u64 = 256 << 20;
@@ -169,7 +172,7 @@ impl Asker {
             Place::File(url) => Ok(Offer { file: url.clone(), ..Offer::default() }),
             Place::List(url) => listed(&self.json(url)?, url, id),
             Place::Releases(repo) => {
-                let at = format!("https://api.github.com/repos/{repo}/releases");
+                let at = releases_of(repo);
                 let newest =
                     self.json(&format!("{at}/latest")).map_err(|e| if e.contains("nothing at") { format!("github.com/{repo} has no release") } else { e })?;
                 let offer = released(&newest, repo, id);
@@ -181,6 +184,10 @@ impl Asker {
             }
         }
     }
+}
+
+fn releases_of(repo: &str) -> String {
+    format!("https://api.github.com/repos/{repo}/releases")
 }
 
 fn host_of(url: &str) -> String {
@@ -231,33 +238,37 @@ fn version_in(stem: &str) -> Option<&str> {
     fit::version(&stem[at + 1..]).map(|_| &stem[at + 1..])
 }
 
-/// The newest of these releases that has the plugin's file under its own name.
-fn older(releases: &serde_json::Value, repo: &str, id: &str) -> Option<Offer> {
-    let out = |r: &serde_json::Value| r["draft"] != true && r["prerelease"] != true;
-    releases
-        .as_array()?
-        .iter()
-        .filter(|r| out(r))
-        .find_map(|r| released(r, repo, Some(id)).ok().filter(|o| is_named(o.file.rsplit('/').next().unwrap_or_default(), id)))
+/// Those of a list of releases that are meant for everybody.
+fn out(releases: &serde_json::Value) -> impl Iterator<Item = &serde_json::Value> {
+    releases.as_array().into_iter().flatten().filter(|r| r["draft"] != true && r["prerelease"] != true)
 }
 
-/// Whether a file is named for a plugin: `shop.wasm`, `shop-1.2.0.wasm`, and as Rust names files,
-/// `my_shop.wasm` for my-shop.
-fn is_named(file: &str, id: &str) -> bool {
+/// The newest of these releases that has the plugin's file under its own name.
+fn older(releases: &serde_json::Value, repo: &str, id: &str) -> Option<Offer> {
+    out(releases).find_map(|r| released(r, repo, Some(id)).ok().filter(|o| is_named(o.file.rsplit('/').next().unwrap_or_default(), id)))
+}
+
+/// The plugin a file is named for: `shop` of `shop.wasm` and `shop-1.2.0.wasm`, and `my-shop` also of
+/// `my_shop.wasm`, as Rust names files.
+fn named_for(file: &str) -> String {
     let stem = &file[..file.len().saturating_sub(".wasm".len())];
     let stem = version_in(stem).map_or(stem, |v| &stem[..stem.len() - v.len() - 1]);
-    stem.to_ascii_lowercase().replace('_', "-") == id.replace('_', "-")
+    stem.to_ascii_lowercase().replace('_', "-")
+}
+
+fn is_named(file: &str, id: &str) -> bool {
+    named_for(file) == id.replace('_', "-")
+}
+
+/// The plugins' files of a release on GitHub, by their names.
+fn files_of(release: &serde_json::Value) -> Vec<(&str, &serde_json::Value)> {
+    let all = release["assets"].as_array().into_iter().flatten().filter_map(|a| Some((a["name"].as_str()?, a)));
+    all.filter(|(name, _)| name.to_ascii_lowercase().ends_with(".wasm")).collect()
 }
 
 /// What a release on GitHub has of a plugin.
 fn released(release: &serde_json::Value, repo: &str, id: Option<&str>) -> Result<Offer, String> {
-    let files: Vec<(&str, &serde_json::Value)> = release["assets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|a| Some((a["name"].as_str()?, a)))
-        .filter(|(name, _)| name.to_ascii_lowercase().ends_with(".wasm"))
-        .collect();
+    let files = files_of(release);
     let names = || files.iter().map(|(name, _)| *name).collect::<Vec<_>>().join(", ");
     let named = id.and_then(|id| files.iter().find(|(name, _)| is_named(name, id)));
     let (name, asset) = match (named, files.as_slice(), id) {
@@ -273,6 +284,93 @@ fn released(release: &serde_json::Value, repo: &str, id: Option<&str>) -> Result
     let sum = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).map(String::from);
     let news = release["name"].as_str().map(plain).filter(|n| !n.is_empty() && Some(n.as_str()) != release["tag_name"].as_str());
     Ok(Offer { version, file, sum, news })
+}
+
+/// Something `/plugins find` found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Found {
+    /// A project on GitHub that has plugins, by its address.
+    Project { address: String, about: String, stars: u64 },
+    /// A plugin there. `get`: what to type after `/plugins get`.
+    Plugin { get: String, id: String, version: Option<String>, news: Option<String> },
+}
+
+/// How many projects are asked for.
+const PROJECTS: usize = 20;
+
+/// The question for the projects on GitHub that say they have plugins for Flint and go with these words.
+fn question(words: &str) -> String {
+    let coded = |b: u8| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { char::from(b).to_string() } else { format!("%{b:02X}") };
+    let words: String = words.bytes().take(200).map(coded).collect();
+    format!("https://api.github.com/search/repositories?q=topic%3A{TOPIC}%20archived%3Afalse%20{words}&sort=stars&per_page={PROJECTS}")
+}
+
+/// What GitHub answers to it.
+fn projects(answer: &serde_json::Value) -> Vec<Found> {
+    let project = |p: &serde_json::Value| {
+        let address = format!("github:{}", p["full_name"].as_str()?);
+        Place::read(&address).ok()?;
+        Some(Found::Project { address, about: p["description"].as_str().map(plain).unwrap_or_default(), stars: p["stargazers_count"].as_u64().unwrap_or(0) })
+    };
+    answer["items"].as_array().into_iter().flatten().filter_map(project).take(PROJECTS).collect()
+}
+
+/// All plugins in these releases, each as the newest one has it.
+fn plugins_in(releases: &serde_json::Value, repo: &str) -> Vec<Found> {
+    let mut there: BTreeMap<String, Offer> = BTreeMap::new();
+    for r in out(releases) {
+        for (file, _) in files_of(r) {
+            let id = named_for(file);
+            if valid_name(&id)
+                && !there.contains_key(&id)
+                && let Ok(offer) = released(r, repo, Some(&id))
+            {
+                there.insert(id, offer);
+            }
+        }
+    }
+    let only = there.len() == 1;
+    let get = |id: &str| if only { format!("github:{repo}") } else { format!("github:{repo} {id}") };
+    there.into_iter().map(|(id, o)| Found::Plugin { get: get(&id), id, version: o.version, news: o.news.filter(|_| only) }).collect()
+}
+
+/// All plugins that a list names.
+fn plugins_on(list: &serde_json::Value, url: &str) -> Vec<Found> {
+    let plugin = |id: Option<&String>, get: String| {
+        let o = listed(list, url, id.map(String::as_str)).ok()?;
+        let id = id.cloned().unwrap_or_else(|| named_for(o.file.rsplit('/').next().unwrap_or_default()));
+        Some(Found::Plugin { get, id, version: o.version, news: o.news })
+    };
+    if list["file"].is_string() {
+        return plugin(None, url.into()).into_iter().collect();
+    }
+    let ids = list.as_object().into_iter().flat_map(|o| o.keys()).filter(|id| valid_name(id));
+    ids.filter_map(|id| plugin(Some(id), format!("{url} {id}"))).collect()
+}
+
+/// Find plugins: those at an address, or the projects on GitHub that go with some words.
+fn find(what: &str) -> Result<Vec<Found>, String> {
+    let nothing = |found: Vec<Found>, why: String| if found.is_empty() { Err(why) } else { Ok(found) };
+    if !is_address(what) {
+        let found = projects(&Asker::new(None).json(&question(what))?);
+        let with = if what.is_empty() { String::new() } else { format!(" and goes with \"{}\"", plain(what)) };
+        return nothing(found, format!("No project on GitHub has the topic {TOPIC}{with}"));
+    }
+    let place = Place::read(what)?;
+    let mut asker = Asker::new(place.host());
+    match &place {
+        Place::File(url) => Err(format!("That is a plugin's file. /plugins get {url} installs it")),
+        Place::List(url) => nothing(plugins_on(&asker.json(url)?, url), format!("the list at {url} names no plugin's file")),
+        Place::Releases(repo) => {
+            let releases = asker.json(&format!("{}?per_page=50", releases_of(repo)))?;
+            nothing(plugins_in(&releases, repo), format!("no release of github.com/{repo} for everybody has a plugin's file (.wasm)"))
+        }
+    }
+}
+
+/// Whether somebody typed where to look, and not words to look for.
+fn is_address(what: &str) -> bool {
+    what.starts_with("github:") || what.contains("://")
 }
 
 /// A plugin that is there already.
@@ -297,12 +395,18 @@ pub enum Wish {
     Update(Vec<Have>),
     /// A plugin from this place, and which one of those that are there.
     Get(String, Option<String>),
+    /// To know which plugins there are at an address, or what goes with some words.
+    Find(String),
 }
 
 impl Wish {
     /// What is wrong with it, as far as one can tell without asking anybody.
     pub fn trouble(&self) -> Option<String> {
-        let Wish::Get(address, id) = self else { return None };
+        let (address, id) = match self {
+            Wish::Get(address, id) => (address, id),
+            Wish::Find(what) if is_address(what) => return Place::read(what).err(),
+            _ => return None,
+        };
         let bad = id.as_ref().filter(|id| !valid_name(id)).map(|id| format!("{id} is no plugin's id"));
         Place::read(address).err().or(bad)
     }
@@ -326,6 +430,7 @@ pub struct Got {
 pub struct Answer {
     pub lines: Vec<String>,
     pub got: Vec<Got>,
+    pub found: Vec<Found>,
 }
 
 /// A wish that is being seen to.
@@ -353,7 +458,7 @@ impl Fetching {
         match self.answer.try_recv() {
             Ok(a) => Some(a),
             Err(mpsc::TryRecvError::Empty) => None,
-            Err(mpsc::TryRecvError::Disconnected) => Some(Answer { lines: vec!["§cThat went wrong: the log says more".into()], got: Vec::new() }),
+            Err(mpsc::TryRecvError::Disconnected) => Some(Answer { lines: vec!["§cThat went wrong: the log says more".into()], ..Answer::default() }),
         }
     }
 }
@@ -364,6 +469,10 @@ fn see_to(s: &Settings, wish: Wish) -> Answer {
         Wish::Get(address, id) => match get(s, &address, id.as_deref()) {
             Ok(got) => out.got.push(got),
             Err(why) => out.lines.push(format!("§c{why}")),
+        },
+        Wish::Find(what) => match find(what.trim()) {
+            Ok(found) => out.found = found,
+            Err(why) => out.lines.push(format!("§e{why}")),
         },
         Wish::Look(all) => each(s, all, &mut out, |_, _, _, offer| match offer {
             Offer { version: Some(_), .. } => Ok(None),
@@ -470,7 +579,7 @@ fn load(s: &Settings, asker: &Asker, offer: &Offer, id: Option<&str>) -> Result<
     let at = folder.join(format!("{}.wasm", name.as_deref().unwrap_or("plugin")));
     std::fs::write(&at, file).map_err(|e| format!("cannot write {}: {e}", at.display()))?;
     let info = Ready::look_at(s, &at).and_then(|(info, wants)| match id {
-        Some(id) if info.id != id => Err(format!("the file there is another plugin, {}", info.id)),
+        Some(id) if info.id.replace('_', "-") != id.replace('_', "-") => Err(format!("the file there is another plugin, {}", info.id)),
         _ => Ok((info, wants)),
     });
     match info {
@@ -632,6 +741,57 @@ pub mod tests {
         assert_eq!(older(&all, "a/b", "market"), None);
         let o = released(&release("v1", &["shop.wasm"]), "a/b", None).unwrap();
         assert_eq!((o.sum.as_deref(), o.news.as_deref()), (Some("ab"), Some("aBetter")));
+    }
+
+    #[test]
+    fn plugins_are_found() {
+        // Projects on GitHub, by words.
+        assert_eq!(
+            question("shop & bänk"),
+            "https://api.github.com/search/repositories?q=topic%3Aflint-mc-plugin%20archived%3Afalse%20shop%20%26%20b%C3%A4nk&sort=stars&per_page=20"
+        );
+        let answer = serde_json::json!({"items": [
+            {"full_name": "some-one/shop", "description": "§cShops\nand more", "stargazers_count": 12},
+            {"full_name": "some-one/../x", "description": "no name for a project", "stargazers_count": 1},
+            {"full_name": "a/b", "description": null},
+        ]});
+        let project = |address: &str, about: &str, stars| Found::Project { address: address.into(), about: about.into(), stars };
+        assert_eq!(projects(&answer), [project("github:some-one/shop", "cShops", 12), project("github:a/b", "", 0)]);
+        assert_eq!(projects(&serde_json::json!({"message": "no"})), []);
+
+        // What there is in one: each plugin as the newest release for everybody has it.
+        let plugin = |get: &str, id: &str, version: Option<&str>, news: Option<&str>| Found::Plugin {
+            get: get.into(),
+            id: id.into(),
+            version: version.map(String::from),
+            news: news.map(String::from),
+        };
+        let release = |tag: &str, early: bool, files: &[&str]| {
+            let files: Vec<_> = files.iter().map(|f| serde_json::json!({"name": f, "browser_download_url": format!("https://x/{f}")})).collect();
+            serde_json::json!({"tag_name": tag, "name": "Better", "prerelease": early, "assets": files})
+        };
+        let all = serde_json::json!([
+            release("v3", true, &["shop-3.0.wasm"]),
+            release("v2", false, &["shop-2.1.wasm", "My_Bank.wasm", "notes.txt"]),
+            release("v1", false, &["shop-1.0.wasm", "old-1.0.wasm"]),
+        ]);
+        let here = [
+            plugin("github:a/b my-bank", "my-bank", None, None),
+            plugin("github:a/b old", "old", Some("1.0"), None),
+            plugin("github:a/b shop", "shop", Some("2.1"), None),
+        ];
+        assert_eq!(plugins_in(&all, "a/b"), here);
+        let one = serde_json::json!([release("v2", false, &["shop.wasm"]), release("v1", false, &["shop.wasm"])]);
+        assert_eq!(plugins_in(&one, "a/b"), [plugin("github:a/b", "shop", Some("2"), Some("Better"))]);
+
+        // And on a list, which may be of the owner's own network if they typed it.
+        let one = serde_json::json!({"version": "1.1", "file": "x/shop-1.1.wasm", "news": "New"});
+        let site =
+            site(vec![("/one.json", one.to_string().into()), ("/all.json", serde_json::json!({"shop": one, "a b": one, "bank": {}}).to_string().into())]);
+        assert_eq!(find(&format!("{site}/one.json")), Ok(vec![plugin(&format!("{site}/one.json"), "shop", Some("1.1"), Some("New"))]));
+        assert_eq!(find(&format!("{site}/all.json")), Ok(vec![plugin(&format!("{site}/all.json shop"), "shop", Some("1.1"), Some("New"))]));
+        assert!(find(&format!("{site}/shop.wasm")).unwrap_err().contains("/plugins get "));
+        assert!(Wish::Find("github:a".into()).trouble().is_some() && Wish::Find("shop with rent".into()).trouble().is_none());
     }
 
     #[test]

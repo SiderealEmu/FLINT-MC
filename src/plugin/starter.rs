@@ -1,10 +1,12 @@
-//! `flint --new-plugin <folder> [java | kotlin]`: a folder to write a plugin in, ready to build.
+//! `flint --new-plugin <folder> [java | kotlin | js | ts | python]`: a folder to write a plugin in, ready to build.
 //!
 //! The folder gets a copy of the SDK this Flint was made with (Rust's if no other language is said), so what is built there
 //! fits this server, the guide is at hand, and nobody fetches Flint's whole history for it.
 //! Run once more on the same folder, the command renews that copy and nothing else.
 
 mod java;
+mod js;
+mod python;
 
 use super::runtime::{API, API_VERSION};
 use std::path::Path;
@@ -37,6 +39,7 @@ const CHAPTERS: &[(&str, &str)] = &[
     ("examples.md", include_str!("../../plugin-sdk/guide/examples.md")),
     ("paper.md", include_str!("../../plugin-sdk/guide/paper.md")),
 ];
+const DEFAULTS: &str = include_str!("../../plugin-sdk/defaults.json");
 const SDK_MIT: &str = include_str!("../../plugin-sdk/LICENSE-MIT");
 const SDK_APACHE: &str = include_str!("../../plugin-sdk/LICENSE-APACHE");
 /// The example the first code is taken from (the examples are built with every change of
@@ -70,6 +73,24 @@ fn chapters() -> impl Iterator<Item = (String, String)> {
         let chapter = ELSEWHERE.iter().fold(chapter, |c, d| c.replace(&format!("](../{d}"), &format!("]({PAGES}/plugin-sdk/{d}")));
         (format!("guide/{name}"), chapter)
     })
+}
+
+/// What the SDK's copy in another language has besides that SDK: its page, the guide for all languages (in one folder there,
+/// so that is GUIDE.md), the plugin API and the licences.
+fn pages(language: &str, page: &str) -> Vec<(String, String)> {
+    let ours = format!("]({PAGES}/plugin-sdk/{language}/");
+    let page = text(page)
+        .replace("](../README.md", "](GUIDE.md")
+        .replace("](../wit/", "](wit/")
+        .replace("](../guide/", "](guide/")
+        .replace("](../", &format!("]({PAGES}/plugin-sdk/"))
+        .replace("](examples/", &format!("{ours}examples/"));
+    let own = format!("{ours}README.md");
+    let mut all = vec![("README.md".to_string(), page), ("GUIDE.md".to_string(), guide().replace(&own, "](README.md"))];
+    all.extend(chapters().map(|(name, chapter)| (name, chapter.replace("](../README.md", "](../GUIDE.md").replace(&own, "](../README.md"))));
+    let rest = [("defaults.json", DEFAULTS), ("wit/flint.wit", API), ("LICENSE-MIT", SDK_MIT), ("LICENSE-APACHE", SDK_APACHE)];
+    all.extend(rest.map(|(name, t)| (name.to_string(), text(t))));
+    all
 }
 
 /// The files of the SDK's copy.
@@ -178,16 +199,93 @@ use flint_plugin::prelude::*;{code}"
     .collect()
 }
 
+/// The languages, as far as their folders differ.
+#[derive(Clone, Copy, PartialEq)]
+enum Language {
+    Rust,
+    Java,
+    Kotlin,
+    JavaScript,
+    TypeScript,
+    Python,
+}
+
+impl Language {
+    fn named(name: &str) -> Option<Language> {
+        Some(match name.to_lowercase().as_str() {
+            "rust" => Language::Rust,
+            "java" => Language::Java,
+            "kotlin" => Language::Kotlin,
+            "javascript" | "js" => Language::JavaScript,
+            "typescript" | "ts" => Language::TypeScript,
+            "python" | "py" => Language::Python,
+            _ => return None,
+        })
+    }
+
+    /// Which SDK is in a plugin's folder.
+    fn of(folder: &Path) -> Option<Language> {
+        [
+            ("Cargo.toml", "name = \"flint-plugin\"", Language::Rust),
+            ("settings.gradle.kts", "rootProject.name = \"flint-plugin\"", Language::Java),
+            ("package.json", "\"name\": \"flint-plugin\"", Language::JavaScript),
+            ("pyproject.toml", "name = \"flint-plugin\"", Language::Python),
+        ]
+        .into_iter()
+        .find(|(file, says, _)| std::fs::read_to_string(folder.join(SDK).join(file)).is_ok_and(|t| t.contains(says)))
+        .map(|l| l.2)
+    }
+
+    /// The files of the SDK's copy.
+    fn sdk(self) -> Vec<(String, String)> {
+        match self {
+            Language::Rust => sdk(),
+            Language::Java | Language::Kotlin => java::sdk(),
+            Language::JavaScript | Language::TypeScript => js::sdk(),
+            Language::Python => python::sdk(),
+        }
+    }
+
+    /// The plugin's own files, the code first (or whichever begins with `src/`).
+    fn plugin(self, id: &str) -> Vec<(String, String)> {
+        match self {
+            Language::Rust => plugin(id),
+            Language::Java | Language::Kotlin => java::plugin(id, self == Language::Kotlin),
+            Language::JavaScript | Language::TypeScript => js::plugin(id, self == Language::TypeScript),
+            Language::Python => python::plugin(id),
+        }
+    }
+
+    /// What to type to build a plugin, what that makes, and where the tools for it are from.
+    fn build(self, id: &str) -> (&'static str, String, &'static str) {
+        match self {
+            Language::Rust => {
+                ("cargo build --release", format!("target/wasm32-wasip2/release/{}.wasm", id.replace('-', "_")), "Rust is from https://rustup.rs.")
+            }
+            Language::Java | Language::Kotlin => (
+                "gradle build",
+                format!("build/{id}.wasm"),
+                "That takes a JDK, 21 or newer, from https://aws.amazon.com/corretto and Gradle from https://gradle.org/install. IntelliJ IDEA has \
+                 both: open the folder with it.",
+            ),
+            Language::JavaScript | Language::TypeScript => {
+                ("npm install\n  npm run build", format!("{id}.wasm"), "npm comes with Node.js, 20 or newer, from https://nodejs.org.")
+            }
+            Language::Python => (
+                "python3 -m venv .venv\n  . .venv/bin/activate\n  pip install ./flint-plugin\n  flint-plugin build",
+                format!("{id}.wasm"),
+                "Python is from https://www.python.org, 3.11 or newer. On Windows it is `python`, and `.venv\\Scripts\\activate` for the second line.",
+            ),
+        }
+    }
+}
+
 /// Make the folder, or renew the SDK in one that was made before. Says what was done and what
 /// comes next.
 pub fn make(folder: &Path, language: Option<&str>) -> Result<String, String> {
-    let kotlin = match language.map(str::to_lowercase).as_deref() {
-        None | Some("rust") => None,
-        Some("java") => Some(false),
-        Some("kotlin") => Some(true),
-        Some("javascript" | "js" | "typescript" | "ts") => return Err(format!("for JavaScript and TypeScript see {PAGES}/plugin-sdk/js/README.md")),
-        Some("python") => return Err(format!("for Python see {PAGES}/plugin-sdk/python/README.md")),
-        Some(other) => return Err(format!("no plugins are made in \"{other}\" this way: rust, java or kotlin")),
+    let language = match language {
+        None => None,
+        Some(name) => Some(Language::named(name).ok_or_else(|| format!("no plugins are made in \"{name}\" this way: rust, java, kotlin, js, ts or python"))?),
     };
     let shown = folder.display();
     let there = std::fs::read_dir(folder).is_ok_and(|mut d| d.next().is_some());
@@ -199,15 +297,15 @@ pub fn make(folder: &Path, language: Option<&str>) -> Result<String, String> {
         })
     };
     if there {
-        let read = |name: &str| std::fs::read_to_string(folder.join(SDK).join(name)).unwrap_or_default();
-        let rust = read("Cargo.toml").contains("name = \"flint-plugin\"");
-        if !rust && !read("settings.gradle.kts").contains("rootProject.name = \"flint-plugin\"") {
+        let Some(here) = Language::of(folder) else {
             return Err(format!("{shown} is not empty: name a new folder, or one that was made this way to renew the SDK in it"));
-        }
-        let api = read("wit/flint.wit");
+        };
+        let api = std::fs::read_to_string(folder.join(SDK).join("wit/flint.wit")).unwrap_or_default();
         let old = api.lines().find_map(|l| l.strip_prefix("package flint:plugin@")).map_or("?", |v| v.trim_end_matches(';'));
-        write(if rust { sdk() } else { java::sdk() })?;
-        return Ok(format!("{shown}/{SDK} is the SDK of plugin API {API_VERSION} now (it was {old}); nothing else was changed"));
+        write(here.sdk())?;
+        // (Python's is not used where it lies.)
+        let then = if here == Language::Python { format!(". `pip install ./{SDK}` puts it to use") } else { String::new() };
+        return Ok(format!("{shown}/{SDK} is the SDK of plugin API {API_VERSION} now (it was {old}); nothing else was changed{then}"));
     }
     let full = std::path::absolute(folder).unwrap_or_else(|_| folder.to_path_buf());
     let id = full.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -215,23 +313,15 @@ pub fn make(folder: &Path, language: Option<&str>) -> Result<String, String> {
     if !good || id == SDK {
         return Err(format!("\"{id}\" cannot be a plugin's name, which the folder's is: a small letter first, then a to z, 0 to 9, _ and -"));
     }
-    if let Some(kotlin) = kotlin {
-        let files = java::plugin(&id, kotlin);
-        let code = files.iter().find(|f| f.0.starts_with("src/")).map_or("src", |f| &f.0).to_string();
-        write(files)?;
-        write(java::sdk())?;
-        return Ok(format!(
-            "{shown} is a plugin now, for plugin API {API_VERSION}. It says hello; the code is in {shown}/{code}, the guide in {shown}/{SDK}/README.md. Next:\n  \
-             cd {shown}\n  gradle build\n  flint --test-plugin\nand put build/{id}.wasm into the server's plugins folder. (That takes a JDK, 21 or newer, from \
-             https://aws.amazon.com/corretto and Gradle from https://gradle.org/install. IntelliJ IDEA has both: open the folder with it.)"
-        ));
-    }
-    write(plugin(&id))?;
-    write(sdk())?;
+    let language = language.unwrap_or(Language::Rust);
+    let files = language.plugin(&id);
+    let code = files.iter().find(|f| f.0.starts_with("src/")).or(files.first()).map_or("", |f| &f.0).to_string();
+    write(files)?;
+    write(language.sdk())?;
+    let (build, file, tools) = language.build(&id);
     Ok(format!(
-        "{shown} is a plugin now, for plugin API {API_VERSION}. It says hello; the code is in {shown}/src/lib.rs, the guide in {shown}/{SDK}/README.md. Next:\n  \
-         cd {shown}\n  cargo build --release\n  flint --test-plugin\nand put target/wasm32-wasip2/release/{}.wasm into the server's plugins folder. (Rust is from https://rustup.rs.)",
-        id.replace('-', "_")
+        "{shown} is a plugin now, for plugin API {API_VERSION}. It says hello; the code is in {shown}/{code}, the guide in {shown}/{SDK}/README.md. Next:\n  \
+         cd {shown}\n  {build}\n  flint --test-plugin\nand put {file} into the server's plugins folder. ({tools})"
     ))
 }
 
@@ -332,9 +422,9 @@ mod tests {
         assert!(table.contains("](guide/examples.md)"));
     }
 
-    /// All there is of the SDK for Java and Kotlin is in its copy, too.
+    /// All there is of the SDKs for other languages is in their copies, too.
     #[test]
-    fn the_copy_has_the_whole_java_sdk() {
+    fn the_copies_have_the_whole_sdks() {
         fn walk(dir: &Path, name: &str, into: &mut Vec<String>) {
             for f in std::fs::read_dir(dir).unwrap() {
                 let f = f.unwrap();
@@ -342,22 +432,57 @@ mod tests {
                 let whole = if name.is_empty() { own.clone() } else { format!("{name}/{own}") };
                 if !f.file_type().unwrap().is_dir() {
                     into.push(whole);
-                } else if !["build", ".gradle", ".kotlin", "examples", ".idea"].contains(&own.as_str()) {
+                } else if !own.ends_with(".egg-info") && !NOT.contains(&own.as_str()) {
                     walk(&f.path(), &whole, into);
                 }
             }
         }
-        let mut have = Vec::new();
-        walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/java"), "", &mut have);
-        have.extend(["GUIDE.md", "LICENSE-APACHE", "LICENSE-MIT", "defaults.json", "wit/flint.wit"].map(String::from));
-        have.extend(CHAPTERS.iter().map(|(name, _)| format!("guide/{name}")));
-        have.sort();
-        let files: std::collections::HashMap<_, _> = java::sdk().into_iter().collect();
-        let mut copied: Vec<String> = files.keys().map(|n| n[SDK.len() + 1..].to_string()).collect();
-        copied.sort();
-        assert_eq!(have, copied);
-        links_lead_somewhere(&files, "README.md");
-        links_lead_somewhere(&files, "GUIDE.md");
+        // (What is made there by building, and what is for the SDKs' own tests.)
+        const NOT: [&str; 10] = ["build", ".gradle", ".kotlin", "examples", ".idea", "node_modules", "test", "tests", "__pycache__", ".venv"];
+        const FILES: [&str; 3] = ["flint-plugin.d.ts", "package-lock.json", ".gitignore"];
+        for (language, folder) in [(Language::Java, "java"), (Language::TypeScript, "js"), (Language::Python, "python")] {
+            let mut have = Vec::new();
+            walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk").join(folder), "", &mut have);
+            have.retain(|f| !FILES.contains(&f.as_str()) && !f.ends_with(".pyi"));
+            have.extend(["GUIDE.md", "LICENSE-APACHE", "LICENSE-MIT", "defaults.json", "wit/flint.wit", ".gitignore"].map(String::from));
+            have.extend(CHAPTERS.iter().map(|(name, _)| format!("guide/{name}")));
+            have.sort();
+            let files: std::collections::HashMap<_, _> = language.sdk().into_iter().collect();
+            let mut copied: Vec<String> = files.keys().map(|n| n[SDK.len() + 1..].to_string()).collect();
+            copied.sort();
+            assert_eq!(have, copied);
+            links_lead_somewhere(&files, "README.md");
+            links_lead_somewhere(&files, "GUIDE.md");
+        }
+    }
+
+    #[test]
+    fn a_new_plugins_folder_in_a_script_language() {
+        let dir = std::env::temp_dir().join(format!("flint-starter-scripts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for (language, code, project) in
+            [("js", "plugin.js", "package.json"), ("TypeScript", "plugin.ts", "package.json"), ("python", "plugin.py", "pyproject.toml")]
+        {
+            let folder = dir.join(language).join("ruby-shop");
+            let said = make(&folder, Some(language)).unwrap();
+            assert!(said.contains(&format!("the code is in {}/{code}, ", folder.display())) && said.contains("\nand put ruby-shop.wasm into "), "{said}");
+            let read = |name: &str| std::fs::read_to_string(folder.join(name)).unwrap();
+            assert!(read(project).contains("\"ruby-shop\"") && !read(project).contains("my-plugin"), "{}", read(project));
+            if project == "package.json" {
+                let project: serde_json::Value = serde_json::from_str(&read(project)).unwrap();
+                assert_eq!((project["main"].as_str(), project["devDependencies"]["flint-plugin"].as_str()), (Some(code), Some("file:flint-plugin")));
+                let config: serde_json::Value = serde_json::from_str(&read(if code == "plugin.ts" { "tsconfig.json" } else { "jsconfig.json" })).unwrap();
+                assert_eq!(config["compilerOptions"]["checkJs"].as_bool(), (code == "plugin.js").then_some(true));
+            }
+            assert!(!crate::playtest::script::Script::read(&read("tests/hello.test")).unwrap().tests.is_empty());
+
+            std::fs::write(folder.join(code), "mine").unwrap();
+            std::fs::write(folder.join("flint-plugin/wit/flint.wit"), "package flint:plugin@0.60.0;\n").unwrap();
+            let said = make(&folder, None).unwrap();
+            assert!(said.contains("(it was 0.60.0)") && said.contains("pip install") == (language == "python"), "{said}");
+            assert!(read(code) == "mine" && read("flint-plugin/wit/flint.wit").contains(API_VERSION));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -382,7 +507,7 @@ mod tests {
             assert!(said.contains("(it was 0.60.0)"), "{said}");
             assert!(read(code) == "// mine" && read("flint-plugin/wit/flint.wit").contains(API_VERSION));
         }
-        assert!(make(&dir.join("x"), Some("cobol")).unwrap_err().contains("rust, java or kotlin"));
+        assert!(make(&dir.join("x"), Some("cobol")).unwrap_err().contains("rust, java, kotlin, js, ts or python"));
         let _ = std::fs::remove_dir_all(&dir);
         // A package has no name that is a word of the language.
         let first = |id: &str| java::plugin(id, false)[2].0.clone();

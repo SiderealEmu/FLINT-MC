@@ -203,6 +203,7 @@ such plugins, these things can still differ:
 | The view from inside a helmet, such as a diving helmet | Around your screen, as with a carved pumpkin | The same, made in another way | **Not seen on a real device yet** |
 | Earthquakes that shake your view | Jerks, as when something hits you | The view really shakes | **Can't fix**: Java has nothing better |
 | Standing on moving ships and lifts | Flint carries you along with invisible blocks that push and lift you | You stand on the moving blocks themselves | Each game needs its own way. Falling onto one was repaired for Java on December 25 |
+| Beds that a plugin brings, while somebody sleeps in them | Look as always | Look like the game's own bed of the nearest colour until they get up | **Can't fix**: Bedrock lays nobody down in a block it doesn't know as a bed |
 | Plugins' enchantments | Shown like any other | A line of text on the item. Those that change gravity or step height do nothing | **Can't fix**: Bedrock can't learn new ones |
 
 Most of what plugins add has been seen in the real Java game, but not yet in a real Bedrock game.

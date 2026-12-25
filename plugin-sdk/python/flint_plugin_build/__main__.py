@@ -14,41 +14,8 @@ USAGE = """flint-plugin new <folder>                     starts a plugin
 flint-plugin build [folder] [--out file.wasm]   builds it (--watch: again after every change)
 flint-plugin types                              writes the types for editors"""
 
-PLUGIN = '''from flint_plugin import command, on, server
-
-
-@command
-def hello(call):
-    """Says hello"""
-    call.reply(f"§aHello, {call.player.name if call.player else 'console'}!")
-
-
-@on.enable
-def start():
-    print("Hello from Python")
-
-
-@on.join
-def welcome(player):
-    server.send_message(player, f"§eWelcome, {player.name}")
-'''
-TESTS = """# What the plugin is to do. `flint --test-plugin` plays it, for Java and for Bedrock.
-
-test Whoever joins is greeted
-  Alex joins
-  Alex sees "Welcome, Alex" in chat
-
-test /hello says hello
-  Alex joins
-  Alex runs /hello
-  Alex sees "Hello, Alex!"
-"""
-PROJECT = """[project]
-name = "{id}"
-version = "0.1.0"
-description = "A plugin for Flint"
-requires-python = ">=3.11"
-"""
+# What a new plugin begins as. (`flint --new-plugin` takes the same files.)
+STARTER = Path(__file__).resolve().parent / "starter"
 
 
 def near(path: Path) -> str:
@@ -62,9 +29,9 @@ def new_plugin(folder: str) -> None:
     if path.exists() and any(path.iterdir()):
         raise Problem(f"{path} is not empty")
     (path / "tests").mkdir(parents=True, exist_ok=True)
-    (path / "tests/hello.test").write_text(TESTS, "utf-8")
-    (path / "pyproject.toml").write_text(PROJECT.format(id=path.name), "utf-8")
-    (path / "plugin.py").write_text(PLUGIN, "utf-8")
+    for name in ("pyproject.toml", "plugin.py", "hello.test"):
+        text = (STARTER / name).read_text("utf-8").replace('"my-plugin"', f'"{path.name}"')
+        (path / ("tests/hello.test" if name == "hello.test" else name)).write_text(text, "utf-8")
     (path / ".gitignore").write_text("__pycache__/\n.venv/\n*.wasm\n", "utf-8")
     print(f"{near(path)} is a plugin now. Next:\n  flint-plugin build {near(path)}")
 

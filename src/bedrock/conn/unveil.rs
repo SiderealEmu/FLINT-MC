@@ -187,6 +187,9 @@ impl Conn {
 
     /// Runs after every turn of the connection's loop: tells of some blocks in the ground.
     pub(super) fn unveil_turn(&mut self) {
+        if self.stage == Stage::Playing {
+            self.bared_turn();
+        }
         if self.unveil.veiled.is_empty() || self.stage != Stage::Playing {
             self.unveil.next = None;
             return;

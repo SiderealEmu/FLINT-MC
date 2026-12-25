@@ -10,14 +10,22 @@ use crate::game::sim::commands::Origin;
 use crate::plugin::menu::Do;
 use crate::plugin::powers::{self, EVERY, EVERYTHING, Power, Powers, Rules};
 use crate::plugin::room;
-use crate::plugin::updates::{self, Answer, Have, Wish};
+use crate::plugin::updates::{self, Answer, Found, Have, Wish};
 use crate::plugin::{self as pl, API_VERSION, Again, Asked, AskedBy, Downloads, Standing};
 use crate::text::Text;
 
-const USAGE: &str = "§cUsage: /plugins [list|menu [<plugin>]|check|reload [changed|<plugin>]|stopped|room|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|settings [<plugin> [<setting> [<value>]]]|<plugin>]";
+const USAGE: &str = "§cUsage: /plugins [list|menu [<plugin>]|check|reload [changed|<plugin>]|stopped|room|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|find [<words>|<address>]|get <address> [<plugin>]|words [<text>]|settings [<plugin> [<setting> [<value>]]]|<plugin>]";
 
 /// What `/plugins` takes besides plugins' names.
-const WORDS: [&str; 16] = ["allow", "back", "check", "forbid", "get", "list", "menu", "off", "on", "reload", "room", "settings", "stopped", "update", "updates", "words"];
+const WORDS: [&str; 17] = ["allow", "back", "check", "find", "forbid", "get", "list", "menu", "off", "on", "reload", "room", "settings", "stopped", "update", "updates", "words"];
+
+/// What to type next about something that was found.
+fn next_of(f: &Found) -> String {
+    match f {
+        Found::Project { address, .. } => format!("plugins find {address}"),
+        Found::Plugin { get, .. } => format!("plugins get {get}"),
+    }
+}
 
 /// `3 s`, `5 min`, `2 h`.
 fn ago(secs: u64) -> String {
@@ -127,6 +135,7 @@ impl Sim {
             ["update", id] => return self.fetch_plugins(origin, Wish::Update(self.plugins_here(|p| p.info.id == id))),
             ["get", address] => return self.fetch_plugins(origin, Wish::Get(address.into(), None)),
             ["get", address, id] => return self.fetch_plugins(origin, Wish::Get(address.into(), Some(id.into()))),
+            ["find", ..] => return self.fetch_plugins(origin, Wish::Find(words[1..].join(" "))),
             ["back", id] => return self.plugin_back(origin, id),
             ["settings", ..] => return self.config_command(origin, &words[1..]),
             ["words"] => self.words_told(None, who),
@@ -339,10 +348,10 @@ impl Sim {
         let answer = match self.fetch_begun(by, wish) {
             Err(no) => format!("§c{no}"),
             // (RCON gets what is said by now, and nothing later.)
-            Ok(answer) if by == AskedBy::Console => format!("§7{answer}: the log says what comes of it"),
+            Ok(answer) if by == AskedBy::Console => format!("{answer}: the log says what comes of it"),
             Ok(answer) => format!("§7{answer}"),
         };
-        self.send_to(origin, Text::plain(answer));
+        self.send_to(origin, Text::plain(if by == AskedBy::Console { strip_codes(&answer) } else { answer }));
     }
 
     /// Get plugins from the network, or ask there about newer versions, if the owner lets
@@ -367,6 +376,7 @@ impl Sim {
             Wish::Update(all) if all.len() == 1 => format!("Getting {}", all[0].id),
             Wish::Update(_) => "Getting newer versions".into(),
             Wish::Get(address, _) => format!("Getting the plugin at {address}"),
+            Wish::Find(_) => "Looking for plugins".into(),
         };
         let s = self.plugin_settings.clone();
         if self.plugins.start_fetching(&s, by, wish) { Ok(answer) } else { Err("That went wrong: the log says more".into()) }
@@ -375,6 +385,9 @@ impl Sim {
     /// What was got from the network is here: put it in the folder and say what came of it.
     pub(super) fn plugins_fetched(&mut self, answer: Answer, by: AskedBy) {
         let s = self.plugin_settings.clone();
+        if !answer.found.is_empty() {
+            return self.plugins_found(answer.found, by);
+        }
         let mut lines = answer.lines;
         let mut changed = false;
         for got in answer.got {
@@ -400,6 +413,54 @@ impl Sim {
         }
         if !changed || !self.plugins.start_reload(&s, by, false, Again::Changed) {
             self.menu_done(by);
+        }
+    }
+
+    /// What somebody looked for: on buttons if they wait for it with a form, else in the chat or the log.
+    fn plugins_found(&mut self, found: Vec<Found>, by: AskedBy) {
+        if let AskedBy::Player(id) = by
+            && self.menu_found(id, &found)
+        {
+            return;
+        }
+        let may_get = by == AskedBy::Console || self.plugin_settings.downloads == Downloads::Operators;
+        let projects = matches!(found[0], Found::Project { .. });
+        for f in &found {
+            let (line, what) = (self.found_told(f), next_of(f));
+            match by {
+                AskedBy::Player(id) => {
+                    let line = Text::plain(line);
+                    let line = match f {
+                        Found::Project { .. } => line.run_on_click(&format!("/{what}")).hover(Text::plain("See which plugins are there")),
+                        _ if may_get => line.suggest(&format!("/{what}")).hover(Text::plain(format!("/{what}"))),
+                        _ => line.copy_on_click(&what).hover(Text::plain(format!("Copy \"{what}\" for the server's console"))),
+                    };
+                    self.send_to(Origin::Player(id), line);
+                }
+                _ => log::info!("{} ({what})", strip_codes(&line)),
+            }
+        }
+        let more = match (projects, may_get) {
+            (true, _) => "§7/plugins find <address> tells which plugins are there",
+            (_, true) => "§7/plugins get <address> [<plugin>] installs one. Get plugins from people you trust",
+            _ => "§7New plugins are got from the server's console: plugins get <address> [<plugin>]",
+        };
+        self.tell_who_asked(by, more.into());
+    }
+
+    /// One line on something that was found.
+    pub(super) fn found_told(&self, f: &Found) -> String {
+        let about = |t: &str| if t.is_empty() { String::new() } else { format!(": {t}") };
+        match f {
+            Found::Project { address, about: said, stars } => {
+                format!("§a{address}§r{}{}", if *stars == 0 { String::new() } else { format!(" ({stars} stars)") }, about(said))
+            }
+            Found::Plugin { id, version, news, .. } => {
+                let here = self.plugins_here(|p| p.info.id.replace('_', "-") == id.replace('_', "-")).pop();
+                let here = here.map(|h| format!(" (you have {})", h.version)).unwrap_or_default();
+                let version = version.as_ref().map(|v| format!(" {v}")).unwrap_or_default();
+                format!("§a{id}§r{version}{here}{}", about(news.as_deref().unwrap_or_default()))
+            }
         }
     }
 

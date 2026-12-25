@@ -152,6 +152,23 @@ what it sends.
   view meanwhile is called off. A client that sees 32 chunks far has its whole view of a saved
   world after 1.6 seconds on 4 cores, and the game answers it within 8 ms all the while
   (measured without whole-program optimisation; [`src/world/packing.rs`](../src/world/packing.rs)).
+- **Rock nobody can see goes out as plain rock** (`plain_buried_rock = true`; `world/buried.rs`). Neither game draws the side
+  of a block that touches a solid one, so what has nothing but rock around it is on nobody's screen, yet ores, tuff,
+  gravel and the ragged border of deepslate are most of what a chunk packs into. Each section goes out with the commonest of
+  its hidden blocks in place of all of them. On natural land that makes a
+  chunk 33% smaller for Java (5.9 to 4.0 kB) and 39 to 42% for Bedrock (5.1 to 3.1 kB), in the Nether a sixth to a third. With all that is told
+  afterwards, players who fly over it are sent 28% fewer bytes a chunk on Java, and who joins on Bedrock (view of 8 chunks) 1,018 kB
+  instead of 1,503; it costs 4 to 5% more processor time while land is made, and nothing to speak of on saved land.
+  Players see the same as without it: hidden is only what has two blocks of rock on every side, so that what a dug block lays
+  open is there before the server has heard of the digging; when rock goes in any way (dug, blown up, pushed, replaced),
+  what loses its cover is told just before that; and within 12 blocks of a player's eyes nothing is hidden, for those who
+  dig faster than their line answers and for spectators inside the rock. A chunk that is made before its neighbours are takes
+  them to be rock, and what was wrong is told when the neighbour reaches the player. The world itself, saves, plugins and
+  commands know nothing of it. Cheats that look through the ground find plain rock as well. (Paper's `anti-xray` works alike.)
+  `bedrock_diff seen` and [`tools/parity/buried_watch.py`](../tools/parity/buried_watch.py) have a spectator go to the same
+  places, in the air and in the rock, on a server with it and one without, while holes are made around them, and
+  compare every block; random tunnels, blasts, pistons and slow lines are in `game/sim/buried_tests.rs`. Whoever compares
+  what a client was sent with the world itself (`chunk_compare.py`) turns it off first.
 - **Land a Bedrock player already has is only named** (`client_cache = true` under `[bedrock]`, off by
   default until somebody has seen it on a real device; `bedrock/parts.rs`, `bedrock/conn/keep.rs`). Bedrock
   games, but for the Switch's, keep the sub-chunks and biomes they were sent on the device, each under the hash
@@ -1690,9 +1707,9 @@ what it sends.
   works for it is told apart by wasmtime's hook around such calls. A plugin nobody looks at has no hook.
   The number from 1 to 10 for how heavy a plugin is comes from its author, in a part of the file of
   its own outside the API (`src/plugin/impact.rs`).
-  `/plugins get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub's releases or a web
+  `/plugins find`, `get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub or a web
   site on a thread of their own, and load, check and compile the file there; the game only moves
-  files and keeps the version before. Addresses a plugin or a list names lead out into the internet
+  files and keeps the version before. `find` asks GitHub for projects with the topic `flint-mc-plugin`. Addresses a plugin or a list names lead out into the internet
   by https and nowhere else.
   What a plugin may ask for beyond the game itself (commands, bans, operators, settings) is read from
   the calls its file imports, and `/plugins forbid` refuses it at the call (`src/plugin/powers.rs`).
@@ -1904,6 +1921,7 @@ online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; fals
 cross_save = true         # players may link their Java and Bedrock accounts to have one save (/link)
 enforce_secure_profile = true   # Java players' chat must be signed with their account's key
 compression_level = 4     # 1-9; chunks are precompressed once, harder than this, so it mainly affects other packets
+plain_buried_rock = true  # rock with nothing but rock around it is sent as plain rock: chunks get a third smaller, and nobody sees a difference
 worker_threads = 0        # threads for the network; 0 = as many as fit the machine
 op_permission_level = 4   # level /op gives (1-4)
 white_list = false        # only whitelisted players may join

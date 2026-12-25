@@ -55,6 +55,7 @@ bedrock_diff load -flint <binary> -players 10 -land world -top 14   # the same o
 bedrock_diff load -flint <binary> -players 4 -land world -about   # also what one player's packets were about: which mobs moved, sounded or changed, how far away, and what came together
 bedrock_diff visits -flint <binary> -land world -keep   # what joining costs, the first time and again; -keep: with devices that keep the land they were sent
 bedrock_diff visits -flint <binary> -land world -keep -roam 25   # a player who keeps land and one who does not go to 25 places while blocks change there: they must have the same land (-update: with live updates)
+bedrock_diff seen -flint <binary> -land world   # a spectator on a server that leaves out hidden rock (plain_buried_rock) and on one that does not, at the same places in the air and in the rock: every block in sight must be the same
 ```
 
 - `LAG=75` (environment) puts the players on a line that takes 75 ms each way.

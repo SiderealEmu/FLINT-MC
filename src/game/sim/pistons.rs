@@ -478,6 +478,10 @@ impl Sim {
         }
         let mut to_update: Vec<u16> = Vec::with_capacity(r.to_push.len() + r.to_destroy.len());
         let push_dir = if extending { dir } else { opposite(dir) };
+        // (The clients move the blocks they have there.)
+        self.tell_bared();
+        let bared = self.world.bared_by(&r.to_push, true);
+        self.tell_these(None, bared);
         // Bedrock draws the move from the arm and the blocks it takes along.
         let attached: Vec<P> = r.to_push.iter().rev().copied().collect();
         self.piston_arm(piston, sticky, if extending { 1 } else { 3 }, if extending { 0.0 } else { 1.0 }, attached);

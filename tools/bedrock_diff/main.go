@@ -35,6 +35,8 @@ func main() {
 		}
 	case "run":
 		os.Exit(run(os.Args[2:]))
+	case "seen":
+		os.Exit(seen(os.Args[2:]))
 	case "visits":
 		os.Exit(visits(os.Args[2:]))
 	case "load":

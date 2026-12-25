@@ -613,6 +613,8 @@ func (c *Client) handle(p packet.Packet) {
 		c.World.onSubChunk(c, pk)
 	case *packet.ClientCacheMissResponse:
 		c.World.onParts(c, pk)
+	case *packet.NetworkChunkPublisherUpdate:
+		c.World.middle, c.World.around = [2]int32{pk.Position[0] >> 4, pk.Position[2] >> 4}, int32(pk.Radius>>4)
 	case *packet.UpdateBlock:
 		if x, z := int(pk.Position[0]), int(pk.Position[2]); c.World.lacks(x, z) {
 			c.World.problem("told of a block at %v while its land is not there yet", pk.Position)
