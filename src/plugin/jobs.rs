@@ -246,12 +246,13 @@ impl Pool {
         }
     }
 
-    /// Wait until nothing runs any more, for a while. (Whoever calls this has stopped them.)
-    pub fn part(&self) {
+    /// Wait until no jobs of these plugins run any more, for a while. (Whoever calls this has
+    /// stopped them.)
+    pub fn part(&self, whose: impl Fn(&str) -> bool) {
         let until = Instant::now() + PARTING;
         let mut now = self.now.lock();
         now.waiting.retain(|w| !w.line.stopped());
-        while !now.running.is_empty() && !self.less.wait_until(&mut now, until).timed_out() {}
+        while now.running.iter().any(|p| whose(p)) && !self.less.wait_until(&mut now, until).timed_out() {}
     }
 }
 

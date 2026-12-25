@@ -6,6 +6,7 @@ use super::jobs::{self, Jobs, Line, News, Pool, Seen};
 use super::powers::{self, Power, Powers, Rules};
 use super::times::{For, Load, Ticks, Times};
 use super::fill::Said;
+use super::deeds::Deed;
 use super::{fill, ground, java, *};
 use crate::game::plugin_packs::PluginPack;
 use crate::plugin::older;
@@ -24,6 +25,10 @@ use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
 use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxView, WasiView};
 
+mod renew;
+
+pub use renew::{Again, Fresh, Renewal};
+
 pub mod bindings {
     wasmtime::component::bindgen!({
         path: "plugin-sdk/wit",
@@ -35,7 +40,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.112.0";
+pub const API_VERSION: &str = "0.113.0";
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -804,12 +809,18 @@ pub struct Ready {
 impl Ready {
     /// Make every plugin in the folder ready. None when there are none.
     pub fn make(s: &Settings) -> Option<Ready> {
+        Ready::make_for(s, None)
+    }
+
+    /// The same for an engine that is there already, so that some of them can go into a runtime
+    /// that others are in.
+    fn make_for(s: &Settings, there: Option<Engine>) -> Option<Ready> {
         let files = plugin_files(s);
         if files.is_empty() {
             return None;
         }
         let started = Instant::now();
-        let engine = match engine() {
+        let engine = match there.map_or_else(engine, Ok) {
             Ok(e) => e,
             Err(e) => {
                 log::error!("plugins are off: cannot start the WebAssembly engine: {e}");
@@ -877,11 +888,6 @@ impl Ready {
         }
         out.extend(self.broken.iter().map(|(file, why)| format!("{file}: cannot be loaded: {why}")));
         (out, good)
-    }
-
-    /// Whether these plugins add other things to the game than it has, which takes a restart.
-    pub fn needs_restart(&self, s: &Settings) -> bool {
-        content_differs(&mut Runtime::assemble(s, self))
     }
 
     /// What loading these plugins would change (`/plugins check`) in the ones there are. One
@@ -987,6 +993,15 @@ impl Runtime {
     pub fn start(s: &Settings, ready: Ready) -> Option<Runtime> {
         let started = Instant::now();
         let rt = Runtime::assemble(s, &ready);
+        let took = ready.took + started.elapsed();
+        drop(ready);
+        rt.begin(s, took);
+        Some(rt)
+    }
+
+    /// They are about to start: say how they are in the log. It took so long to make them ready.
+    pub fn begin(&self, s: &Settings, took: Duration) {
+        let rt = self;
         for (file, why) in &rt.unused {
             log::error!("plugin {file} is not used: {why}");
         }
@@ -998,7 +1013,7 @@ impl Runtime {
             }
         }
         for mut p in rt.plugins.iter_mut() {
-            if p.why.is_none() && !p.off {
+            if p.why.is_none() && !p.off && p.land.is_none() {
                 p.land = Landmaker::new(&p);
             }
         }
@@ -1009,15 +1024,12 @@ impl Runtime {
         if !older.is_empty() {
             log::info!("Built for an older plugin API than {API_VERSION}, and run all the same: {}", older.join(", "));
         }
-        let took = ready.took + started.elapsed();
-        drop(ready);
         // Compiling is a burst of allocation; give it back.
         crate::memory::release();
         log::info!("Loaded {} plugin(s) in {:.0} ms", rt.start.len(), took.as_secs_f64() * 1000.0);
         if !s.network.is_empty() {
             log::info!("Plugins allowed to use the network ([plugins.network]): {}", s.network.plugins().join(", "));
         }
-        Some(rt)
     }
 
     /// Tell every plugin which ones there are now, in the order they started, and how those in
@@ -1160,10 +1172,14 @@ impl Runtime {
         })
     }
 
-    /// Call every plugin's `enable` (once, after loading), what they need first.
+    /// Call every plugin's `enable` (once, after loading), what they need first. Those that run
+    /// already just go on.
     pub fn enable_all(&mut self, host: &mut (dyn Host + 'static)) {
         let deadline = self.plugins.deadline * START as u64;
         for i in self.start.clone() {
+            if self.plugins.at(i).enabled {
+                continue;
+            }
             if let Some(why) = self.let_down(i) {
                 let mut p = self.plugins.at_mut(i);
                 log::error!("plugin {} does not run: {why}", p.info.id);
@@ -1227,22 +1243,7 @@ impl Runtime {
 
     /// Call every running plugin's `disable` (shutdown or reload), what they need last.
     pub fn disable_all(&mut self, host: &mut (dyn Host + 'static)) {
-        let deadline = self.plugins.deadline;
-        for i in self.start.clone().into_iter().rev() {
-            let mut p = self.plugins.at_mut(i);
-            let p = &mut *p;
-            if p.enabled && !p.failed {
-                call(p, host, deadline, For::Itself, None, |b, s| b.call_disable(s));
-                p.enabled = false;
-                p.store.data_mut().sockets = Default::default();
-                p.store.data_mut().lines = Default::default();
-            }
-            p.store.data_mut().jobs.stop_all();
-            web::site(&p.info.id).clear();
-            p.store.data_mut().save_storage(true);
-        }
-        // (They may be writing in the plugins' folders.)
-        self.pool.part();
+        self.disable_some(host, |_| true);
     }
 
     pub fn wanted(&self) -> u128 {
@@ -2981,6 +2982,12 @@ impl State {
         self.host.get()
     }
 
+    /// The plugin did something that ends when it stops, or took it back.
+    fn did(&mut self, what: Deed, done: bool) {
+        let host = self.host.get();
+        host.did(&self.id, what, done);
+    }
+
     /// An error in a job, for what only the plugin itself can do.
     fn not_in_a_job(&self) -> Result<(), String> {
         match (&self.job, self.land) {
@@ -3220,7 +3227,9 @@ impl server::Host for State {
 
     fn open_away_items(&mut self, viewer: i32, uuid: String, items: PlayerItems, can_change: bool) -> Result<(), String> {
         self.may(Power::Away)?;
-        self.host().open_away_items(viewer, &uuid, items, can_change)
+        self.host().open_away_items(viewer, &uuid, items, can_change)?;
+        self.did(Deed::Screen(viewer), true);
+        Ok(())
     }
 
     fn move_away_player(&mut self, uuid: String, to: Location) -> Result<(), String> {
@@ -3347,7 +3356,8 @@ impl server::Host for State {
 
     fn set_flight(&mut self, player: i32, flight: Flight) {
         let speed = if flight.speed.is_finite() { flight.speed.clamp(0.0, 10.0) } else { 1.0 };
-        self.host().set_flight(player, Flight { speed, ..flight })
+        self.host().set_flight(player, Flight { speed, ..flight });
+        self.did(Deed::Flight(player), true);
     }
 
     fn get_flight(&mut self, player: i32) -> Option<Flight> {
@@ -3360,15 +3370,18 @@ impl server::Host for State {
     }
 
     fn hide_player(&mut self, player: i32, seen_by: Option<String>) {
-        self.host().hide_player(player, seen_by)
+        self.host().hide_player(player, seen_by);
+        self.did(Deed::Hidden(player), true);
     }
 
     fn show_player(&mut self, player: i32) {
-        self.host().show_player(player)
+        self.host().show_player(player);
+        self.did(Deed::Hidden(player), false);
     }
 
     fn show_own_body(&mut self, player: i32, shown: bool) {
-        self.host().show_own_body(player, shown)
+        self.host().show_own_body(player, shown);
+        self.did(Deed::OwnBody(player), shown);
     }
 
     fn set_fogs(&mut self, player: i32, fogs: Vec<String>) -> Result<(), String> {
@@ -3378,12 +3391,15 @@ impl server::Host for State {
         if let Some(f) = fogs.iter().find(|f| !is_fog(f)) {
             return Err(format!("{f:?} is no identifier of a fog, such as minecraft:fog_ocean"));
         }
+        let some = !fogs.is_empty();
         self.host().set_fogs(player, fogs);
+        self.did(Deed::Fogs(player), some);
         Ok(())
     }
 
     fn set_unnoticed_by(&mut self, player: i32, by: Onlookers) {
-        self.host().set_unnoticed_by(player, by)
+        self.host().set_unnoticed_by(player, by);
+        self.did(Deed::Unnoticed(player), by != Onlookers::empty());
     }
 
     fn unnoticed_by(&mut self, player: i32) -> Onlookers {
@@ -3391,7 +3407,11 @@ impl server::Host for State {
     }
 
     fn show_blocks(&mut self, player: i32, blocks: Vec<ShownBlock>) -> Result<(), String> {
-        self.host().show_blocks(player, &blocks)
+        self.host().show_blocks(player, &blocks)?;
+        for b in blocks {
+            self.did(Deed::Block(player, crate::game::game_dim(b.pos.dimension), [b.pos.x, b.pos.y, b.pos.z]), b.block.is_some());
+        }
+        Ok(())
     }
 
     fn show_real_blocks(&mut self, player: i32) {
@@ -3403,7 +3423,9 @@ impl server::Host for State {
     }
 
     fn set_saved(&mut self, entity: i32, saved: bool) -> Result<(), String> {
-        self.host().set_saved(entity, saved)
+        self.host().set_saved(entity, saved)?;
+        self.did(Deed::Entity(entity), !saved);
+        Ok(())
     }
 
     fn entity_by_uuid(&mut self, uuid: String) -> Option<Entity> {
@@ -3427,11 +3449,13 @@ impl server::Host for State {
     }
 
     fn set_player_time(&mut self, player: i32, time: Option<PlayerTime>) {
-        self.host().set_player_time(player, time)
+        self.host().set_player_time(player, time);
+        self.did(Deed::Time(player), time.is_some());
     }
 
     fn set_player_weather(&mut self, player: i32, weather: Option<Weather>) {
-        self.host().set_player_weather(player, weather)
+        self.host().set_player_weather(player, weather);
+        self.did(Deed::Weather(player), weather.is_some());
     }
 
     fn set_frozen_ticks(&mut self, entity: i32, ticks: u32) {
@@ -3439,18 +3463,23 @@ impl server::Host for State {
     }
 
     fn set_list_name(&mut self, player: i32, name: Option<String>) {
-        self.host().set_list_name(player, name.as_deref())
+        self.host().set_list_name(player, name.as_deref());
+        self.did(Deed::ListName(player), name.is_some());
     }
 
     fn set_list_order(&mut self, player: i32, order: i32) {
-        self.host().set_list_order(player, order)
+        self.host().set_list_order(player, order);
+        self.did(Deed::ListOrder(player), order != 0);
     }
 
     fn set_name_tag(&mut self, player: i32, tag: Option<NameTag>) -> Result<(), String> {
         if let Some(t) = &tag {
             super::words::check_tag(t)?;
         }
-        self.host().set_name_tag(player, tag)
+        let some = tag.is_some();
+        self.host().set_name_tag(player, tag)?;
+        self.did(Deed::NameTag(player), some);
+        Ok(())
     }
 
     fn name_tag(&mut self, player: i32) -> Option<NameTag> {
@@ -3459,7 +3488,9 @@ impl server::Host for State {
 
     fn set_server_list(&mut self, entry: Option<ServerList>) -> Result<(), String> {
         let listing = entry.map(super::words::listing).transpose()?;
+        let some = listing.is_some();
         self.host().set_server_list(listing);
+        self.did(Deed::ServerList, some);
         Ok(())
     }
 
@@ -3533,15 +3564,21 @@ impl server::Host for State {
     }
 
     fn open_workstation(&mut self, player: i32, station: Workstation) -> Result<(), String> {
-        self.host().open_workstation(player, station)
+        self.host().open_workstation(player, station)?;
+        self.did(Deed::Screen(player), true);
+        Ok(())
     }
 
     fn open_inventory(&mut self, viewer: i32, owner: i32, items: PlayerItems, can_change: bool) -> Result<(), String> {
-        self.host().open_inventory(viewer, owner, items, can_change)
+        self.host().open_inventory(viewer, owner, items, can_change)?;
+        self.did(Deed::Screen(viewer), true);
+        Ok(())
     }
 
     fn open_disposal(&mut self, player: i32, title: String, rows: u8) -> Result<(), String> {
-        self.host().open_disposal(player, &title, rows)
+        self.host().open_disposal(player, &title, rows)?;
+        self.did(Deed::Screen(player), true);
+        Ok(())
     }
 
     fn load_chunk(&mut self, chunk: ChunkPos) -> bool {
@@ -4023,11 +4060,15 @@ impl server::Host for State {
         } else {
             format!("{}:{name}", self.id)
         };
-        self.host().play_animation(entity, Some(&name))
+        self.host().play_animation(entity, Some(&name))?;
+        self.did(Deed::Moves(entity), true);
+        Ok(())
     }
 
     fn stop_animation(&mut self, entity: i32) -> Result<(), String> {
-        self.host().play_animation(entity, None)
+        self.host().play_animation(entity, None)?;
+        self.did(Deed::Moves(entity), false);
+        Ok(())
     }
 
     fn get_block(&mut self, pos: BlockPos) -> String {
@@ -4631,7 +4672,9 @@ impl server::Host for State {
 
     fn set_player_border(&mut self, player: i32, border: Option<Border>) -> Result<(), String> {
         border.as_ref().map_or(Ok(()), check_border)?;
-        self.host().set_player_border(player, border.as_ref())
+        self.host().set_player_border(player, border.as_ref())?;
+        self.did(Deed::Border(player), border.is_some());
+        Ok(())
     }
 
     fn roll_loot(&mut self, table: String, at: Location, who: Option<i32>, luck: f32) -> Result<Vec<ItemStack>, String> {
@@ -4948,7 +4991,9 @@ impl server::Host for State {
 
     fn set_disguise(&mut self, player: i32, disguise: Option<Disguise>) -> Result<(), String> {
         let plugin = self.id.clone();
-        self.host().set_disguise(&plugin, player, disguise.as_ref())
+        self.host().set_disguise(&plugin, player, disguise.as_ref())?;
+        self.did(Deed::Disguise(player), disguise.is_some());
+        Ok(())
     }
 
     fn get_disguise(&mut self, player: i32) -> Option<Disguise> {
@@ -4957,7 +5002,9 @@ impl server::Host for State {
 
     fn set_skin(&mut self, player: i32, skin: Option<NpcSkin>) -> Result<(), String> {
         let plugin = self.id.clone();
-        self.host().set_skin(&plugin, player, skin.as_ref())
+        self.host().set_skin(&plugin, player, skin.as_ref())?;
+        self.did(Deed::Skin(player), skin.is_some());
+        Ok(())
     }
 
     fn get_skin(&mut self, player: i32) -> Option<NpcSkin> {
@@ -4983,7 +5030,9 @@ impl server::Host for State {
     }
 
     fn fade_screen(&mut self, player: i32, color: u32, fade_in: u32, stay: u32, fade_out: u32) -> bool {
-        self.host().fade_screen(player, color, [fade_in, stay, fade_out])
+        let there = self.host().fade_screen(player, color, [fade_in, stay, fade_out]);
+        self.did(Deed::Fade(player), there);
+        there
     }
 
     fn set_sidebar(&mut self, player: i32, title: String, lines: Vec<String>) {

@@ -59,8 +59,8 @@ pub use bindings::flint::plugin::types::{
     Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, FullPicture,
     GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
     LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
-    OreSpread, OreTarget, Outcome, PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginInfo, PluginNeed,
-    PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
+    OreSpread, OreTarget, Outcome, PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginEnd, PluginInfo,
+    PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
     ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
     ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
@@ -211,8 +211,8 @@ pub mod prelude {
         CustomMob, CustomModel, CustomPainting, CustomParticle, CustomRecipe, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction,
         Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, FullPicture, GameMode, Given, Hand,
         HttpRequest, HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick,
-        MobShape, MobState, ModelAxis, ModelPose, Operator, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginInfo, PluginStanding, PluginState,
-        ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent,
+        MobShape, MobState, ModelAxis, ModelPose, Operator, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginEnd, PluginInfo, PluginStanding,
+        PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, SignOutcome, SocketEnd, SocketEvent,
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
         Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
@@ -890,6 +890,12 @@ pub trait Plugin: 'static {
     }
     /// Another plugin published a message with [`server::publish`].
     fn on_message(&mut self, from: String, topic: String, payload: String) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Another plugin stopped while this one goes on: let go of what it told this one. If it
+    /// [`PluginEnd::Restarts`], this comes before it does. (A plugin that needs the other one is
+    /// stopped and started with it, and hears this of it only when it [`PluginEnd::Failed`].)
+    fn on_plugin_stop(&mut self, id: String, why: PluginEnd) -> Outcome {
         Outcome::Unhandled
     }
     /// A mod in a Java player's game says something on a channel this plugin opened
@@ -1698,7 +1704,7 @@ impl Player {
     }
     /// Lay fogs over those of the biome, for a Bedrock player: each by the identifier in its file
     /// ([`Content::bedrock_file`]), the later ones on top; none: the biome's again. It takes the
-    /// place of what was laid before, and lasts until they leave or the plugins stop. Java players
+    /// place of what was laid before, and lasts until they leave or the plugin stops. Java players
     /// notice nothing.
     pub fn set_fogs(&self, fogs: &[&str]) -> Result<(), String> {
         server::set_fogs(self.id, &fogs.iter().map(|f| f.to_string()).collect::<Vec<_>>())
@@ -2345,7 +2351,7 @@ impl Entity {
         server::set_seen_by(self.id, Some(&uuids))
     }
     /// Whether the world keeps it when its chunk goes out of play. One that is not saved is gone
-    /// then, and when the plugins stop: right for what is only there for the moment.
+    /// then, and when the plugin stops: right for what is only there for the moment.
     pub fn set_saved(&self, saved: bool) -> Result<(), String> {
         server::set_saved(self.id, saved)
     }
@@ -6441,6 +6447,9 @@ pub mod rt {
         }
         fn on_message(from: String, topic: String, payload: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_message(from, topic, payload))
+        }
+        fn on_plugin_stop(id: String, why: PluginEnd) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_plugin_stop(id, why))
         }
         fn on_mod_message(player: Player, channel: String, data: Vec<u8>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_mod_message(player, channel, data))

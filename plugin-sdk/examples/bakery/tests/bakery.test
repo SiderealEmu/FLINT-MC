@@ -19,3 +19,46 @@ test Nobody eats that many
   Alex runs /bread 65
   Alex does not see "Enjoy"
   Alex has no minecraft:bread
+
+test An order takes a moment and is paid when it is done
+  Alex runs /bread order 20
+  Alex sees "20 bread are in the oven. You pay 60 coins when they are done"
+  Alex runs /bank
+  Alex sees "You have 40 coins, and 60 are set aside"
+  Alex runs /bread 14
+  Alex sees "You do not have 42 coins"
+  Alex has no minecraft:bread
+  wait 5 seconds
+  Alex sees "Your order is ready: 20 bread for 60 coins, 40 are left. Enjoy!"
+  Alex has 20 minecraft:bread
+
+test A bakery that starts anew loses an order, and nobody has paid for it
+  Alex runs /bread order 10
+  Alex runs /bank
+  Alex sees "You have 70 coins, and 30 are set aside"
+  console runs /plugins reload bakery
+  console sees "Restarted bakery. 1 other went on"
+  Alex runs /bank
+  Alex sees "You have 100 coins"
+  Alex does not see "set aside"
+  Alex runs /bread
+  Alex sees "1 bread for 3 coins, 97 are left. Enjoy!"
+
+test The bank takes the bakery along
+  console runs /plugins reload bank
+  console sees "Restarted bank and bakery (it uses bank)"
+  Alex runs /bread
+  Alex sees "97 are left"
+
+test A bakery that is switched off
+  Alex runs /bread order 10
+  console runs /plugins off bakery
+  console sees "Stopped bakery. 1 other went on"
+  Alex runs /bank
+  Alex sees "You have 100 coins"
+  console runs /plugins on bakery
+  console sees "Started bakery. 1 other went on"
+  Alex runs /bread
+  Alex sees "97 are left"
+  console runs /plugins reload changed
+  console sees "Nothing has changed: all 2 plugins go on"

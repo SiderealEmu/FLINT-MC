@@ -1586,6 +1586,12 @@ what it sends.
   event, no network but what the owner allows it in `[plugins.network]`, no files outside its folder
   and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
+  `/plugins reload changed` (also what switching, updating and watching the folder do) starts only the
+  plugins whose file or switch changed, and those that need them (`src/plugin/runtime/renew.rs`). The others keep
+  their instances, which move over into the new runtime with their memory, timers and lines. What a
+  plugin did to players that ends with it is written down as it is done (`src/plugin/deeds.rs`: the last
+  one to do a thing owns it), so that only this is undone (`src/game/sim/plugin_fallen.rs`), also when
+  one crashes.
   A clock runs during each call (`src/plugin/times.rs`): `/plugins times` adds up the last
   1,200 ticks, and a plugin that waits for another one's answer is not charged for it.
   `/plugins get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub's releases or a web

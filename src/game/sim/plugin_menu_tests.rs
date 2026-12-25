@@ -94,14 +94,14 @@ fn plugins_are_looked_after_with_buttons() {
     assert!(told(&mut rx).last().unwrap().starts_with("/plugins menu "));
 
     s.player_command(id, "plugins menu");
-    let tools = ["Look for newer versions", "Get all newer versions", "Load the plugins again", "What they take"];
+    let tools = ["Look for newer versions", "Get all newer versions", "Load what has changed", "Restart them all", "What they take"];
     let (title, body, buttons) = seen(&s, id);
     assert_eq!((&*title, &*body), ("Plugins (3)", ""));
     assert_eq!(buttons, [&["bakery 0.1.0", "bank 0.1.0", "showcase 0.1.0"], &tools[..]].concat());
     let (title, body, buttons) = press(&mut s, id, "bakery 0.1.0");
     assert_eq!(title, "bakery");
     assert!(body.contains("\nIt runs\nNeeds: economy (bank 0.1.0 is here)\n"), "{body}");
-    assert_eq!(buttons, ["What it takes", "Switch it off", "Back"], "it can do nothing beyond the game, and has no settings");
+    assert_eq!(buttons, ["What it takes", "Restart it", "Switch it off", "Back"], "it can do nothing beyond the game, and has no settings");
     press(&mut s, id, "Back");
 
     let (title, body, _) = press(&mut s, id, "What they take");
@@ -111,15 +111,14 @@ fn plugins_are_looked_after_with_buttons() {
     // Another one needs it: they are asked first.
     let (title, body, buttons) = press(&mut s, id, "bank 0.1.0");
     assert!(title == "bank" && !body.contains("/plugins"), "{body}");
-    assert_eq!(buttons, ["Settings", "What it may do", "What it takes", "Switch it off", "Back"]);
+    assert_eq!(buttons, ["Settings", "What it may do", "What it takes", "Restart it", "Switch it off", "Back"]);
     let asked = press(&mut s, id, "Switch it off");
     assert_eq!(asked, ("Switch bank off?".into(), "bakery needs bank: it stops too.".into(), vec!["Switch it off".into(), "Leave it on".into()]));
     assert_eq!(press(&mut s, id, "Leave it on").0, "bank");
     press(&mut s, id, "Switch it off");
     let (title, body, buttons) = press(&mut s, id, "Switch it off");
     assert!(
-        title == "bank" && body.starts_with("Reloaded 1 plugin(s)\n") && body.ends_with("\nIt is switched off\nCommands: /bank")
-            || body.contains("\nIt is switched off\n"),
+        title == "bank" && body.starts_with("Stopped bank and bakery (it uses bank). 1 other went on\n") && body.contains("\nIt is switched off\n"),
         "{body}"
     );
     assert!(!runs(&s, "bank") && !runs(&s, "bakery") && runs(&s, "showcase") && buttons.contains(&"Switch it on".to_string()));
@@ -134,9 +133,9 @@ fn plugins_are_looked_after_with_buttons() {
     // Whoever does not wait reads it in the chat.
     s.player_command(id, "plugins menu");
     told(&mut rx);
-    let reload = seen(&s, id).2.iter().position(|b| b == "Load the plugins again").unwrap();
+    let reload = seen(&s, id).2.iter().position(|b| b == "Restart them all").unwrap();
     answer(&mut s, id, Answer::Button(reload as u32));
-    assert_eq!(seen(&s, id), ("Plugins".into(), "Loading the plugins again...".into(), vec!["Do not wait for it".into()]));
+    assert_eq!(seen(&s, id), ("Plugins".into(), "Restarting the plugins...".into(), vec!["Do not wait for it".into()]));
     answer(&mut s, id, Answer::Button(0));
     wait(&mut s);
     assert_eq!((told(&mut rx), seen(&s, id).0), (vec!["Reloaded 3 plugin(s)".to_string()], String::new()));
@@ -202,7 +201,7 @@ fn newer_versions_from_the_menu() {
     assert!(title == "Plugins (2)" && body.starts_with("bank 0.2.0 is there, you have 0.1.0: "), "{body}");
     press(&mut s, id, "bank 0.1.0");
     let (_, body, buttons) = press(&mut s, id, "Get the newest version");
-    assert!(body.starts_with("bank goes from 0.1.0 to 0.2.0 (/plugins back bank undoes that)\nReloaded 2 plugin(s)\n"), "{body}");
+    assert!(body.starts_with("bank goes from 0.1.0 to 0.2.0 (/plugins back bank undoes that)\nRestarted bank and bakery (it uses bank)\n"), "{body}");
     assert!(buttons.contains(&"Put the version from before back".to_string()));
     let (_, body, _) = press(&mut s, id, "Put the version from before back");
     assert!(body.contains("\nbank 0.1.0 by "), "{body}");
@@ -217,9 +216,9 @@ fn newer_versions_from_the_menu() {
     assert!(title == "Get a new plugin" && body.starts_with("shop is no address: "), "{body}");
     answer(&mut s, id, Answer::Values(vec![Value::Empty, Value::Text(format!(" {site}/bakery.wasm "))]));
     wait(&mut s);
-    assert!(seen(&s, id).1.starts_with("bakery 0.1.0 is installed anew\nReloaded 2 plugin(s)"), "{:?}", seen(&s, id));
+    assert!(seen(&s, id).1.starts_with("bakery 0.1.0 is installed anew\nRestarted bakery. 1 other went on"), "{:?}", seen(&s, id));
     s.plugin_settings.downloads = pl::Downloads::Nobody;
     s.player_command(id, "plugins menu");
-    assert_eq!(seen(&s, id).2, ["bakery 0.1.0", "bank 0.1.0", "Load the plugins again", "What they take"]);
+    assert_eq!(seen(&s, id).2, ["bakery 0.1.0", "bank 0.1.0", "Load what has changed", "Restart them all", "What they take"]);
     done(s, settings);
 }

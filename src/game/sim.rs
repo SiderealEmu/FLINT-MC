@@ -148,6 +148,8 @@ mod plugin_fallen;
 #[cfg(test)]
 mod plugin_fallen_tests;
 #[cfg(test)]
+mod plugin_reload_tests;
+#[cfg(test)]
 mod plugin_fence_tests;
 #[cfg(test)]
 mod plugin_fixed_tests;
@@ -313,6 +315,7 @@ mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
 mod plugin_care;
+mod plugin_reload;
 mod plugin_config;
 mod plugin_menu;
 #[cfg(test)]
@@ -437,7 +440,7 @@ mod debug_views;
 #[cfg(test)]
 mod debug_views_tests;
 mod plugins;
-pub(crate) use plugins::{api_stack, block_input, game_stack, named_state, state_string};
+pub(crate) use plugins::{api_stack, block_input, game_dim, game_stack, named_state, state_string};
 mod rails;
 mod shoulders;
 mod shoves;

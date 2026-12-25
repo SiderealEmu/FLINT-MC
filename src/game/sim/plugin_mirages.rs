@@ -64,6 +64,15 @@ impl Sim {
         self.tell_mirages(id, tell);
     }
 
+    /// They see what is at these places again.
+    pub(super) fn plug_show_these_real(&mut self, id: i32, at: &[(Dim, [i32; 3])]) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let here = p.snap.dim;
+        let gone = at.iter().filter_map(|a| Some((a, p.mirages.remove(a)?)));
+        let tell = gone.filter(|((dim, _), _)| *dim == here).map(|((_, pos), was)| (*pos, None, Some(was))).collect();
+        self.tell_mirages(id, tell);
+    }
+
     /// Tells a player of places: what they are shown there now, and what they were.
     fn tell_mirages(&mut self, id: i32, list: Vec<([i32; 3], Option<u16>, Option<u16>)>) {
         if list.is_empty() {
@@ -235,11 +244,16 @@ impl Sim {
 
     /// The plugins stop, and what they made for the moment goes with them.
     pub(super) fn plugin_entities_clear(&mut self) {
+        self.plugin_entities_go(|_| true);
+    }
+
+    /// The same for some of them.
+    pub(super) fn plugin_entities_go(&mut self, which: impl Fn(i32) -> bool) {
         self.each_level(|s| {
-            for m in s.mobs.list.values_mut().filter(|m| m.unsaved) {
+            for m in s.mobs.list.values_mut().filter(|m| m.unsaved && which(m.id)) {
                 m.removed = true;
             }
-            let mut gone: Vec<i32> = s.entities.iter().filter(|(_, e)| e.unsaved()).map(|(id, _)| *id).collect();
+            let mut gone: Vec<i32> = s.entities.iter().filter(|(id, e)| e.unsaved() && which(**id)).map(|(id, _)| *id).collect();
             gone.sort_unstable();
             for id in &gone {
                 s.remove_light(*id);

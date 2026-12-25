@@ -139,11 +139,22 @@ impl Sim {
             self.scene_over(id, &scene);
         }
         for id in std::mem::take(&mut sc.fades).into_keys() {
-            let Some(p) = self.players.get(&id) else { continue };
-            match p.snap.edition {
-                Edition::Java => tell_fade(p, BossOp::Remove),
-                Edition::Bedrock => p.send(Event::Cmd(Arc::new(CmdEvent::Fade(Fade { color: 0, fade_in: 0, stay: 0, fade_out: 0, done: 0 })))),
-            }
+            self.fade_gone(id);
+        }
+    }
+
+    /// There is no colour over a player's screen any more.
+    pub(super) fn end_fade(&mut self, id: i32) {
+        if self.plugins.screens.fades.remove(&id).is_some() {
+            self.fade_gone(id);
+        }
+    }
+
+    fn fade_gone(&self, id: i32) {
+        let Some(p) = self.players.get(&id) else { return };
+        match p.snap.edition {
+            Edition::Java => tell_fade(p, BossOp::Remove),
+            Edition::Bedrock => p.send(Event::Cmd(Arc::new(CmdEvent::Fade(Fade { color: 0, fade_in: 0, stay: 0, fade_out: 0, done: 0 })))),
         }
     }
 

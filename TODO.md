@@ -977,7 +977,10 @@ side ([guide](plugin-sdk/README.md)).
   `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
   clients of both editions.
 - [x] `flint --new-plugin <folder>` makes a folder to write a Rust plugin in, with the SDK and the
-  guide in it, and `[plugins] watch` loads plugins again when their files change
+  guide in it, and `[plugins] watch` starts a plugin anew when its file changes
+- [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did
+  to players ends with it (`/plugins reload changed`, `/plugins reload <plugin>`; API 0.113). Tested with
+  scripted clients of both editions.
 - [x] Plugins are tested without a game: `flint --test-plugin` plays tests written in plain words
   ("Alex joins", "Alex runs /shop", "Alex sees ...") on a server of their own, for Java and for
   Bedrock. The example plugins' tests run with Flint's own.

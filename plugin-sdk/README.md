@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.112.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.113.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -22,8 +22,8 @@ Flint's official plugins are in their own repository,
 
 ## Running plugins
 
-Put the files into `plugins/` and restart the server, or type `/plugins reload` (operator
-level 4, or the console). There is no load order to work out: every plugin says which others
+Put the files into `plugins/` and restart the server, or type `/plugins reload changed`
+(operator level 4, or the console). There is no load order to work out: every plugin says which others
 it needs, and Flint starts them in an order that fits. When something does not fit, only the
 plugins it concerns stay off, and you are told which, why, and what to do about it: in the
 log, by `/plugins`, and in one line when you join.
@@ -33,7 +33,9 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins` | lists the plugins (for everyone); for level 4 also what is wrong and where plugins get in each other's way |
 | `/plugins menu`, `/plugins menu <plugin>` | [all of this on buttons](#looking-after-plugins-in-the-game), for players of level 4 on both editions |
 | `/plugins check` | says what the files in the folder would change, without changing anything: try a new or updated plugin's file there first |
-| `/plugins reload` | puts the files in the folder to use |
+| `/plugins reload changed` | puts the files in the folder to use: only plugins whose file is new, another one or gone start or stop, and those that need them; [all others go on](#one-plugin-starts-anew-the-others-go-on) |
+| `/plugins reload <plugin>` | the same, and starts this one anew in any case |
+| `/plugins reload` | starts all plugins anew, as if the server had just started |
 | `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands, [what it may do](#what-a-plugin-may-do) |
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
@@ -59,12 +61,26 @@ update to it.
 `/plugins menu` puts the plugins before you as buttons, those that need a look first, with what is wrong
 above them. Behind each plugin is what `/plugins <plugin>` says, and buttons to change its settings, choose
 what it may do, see how much it takes of each tick, get its newest version, put the version from before
-back, or switch it off or on. When others need a plugin that you switch off, you are told which and asked
+back, restart it, or switch it off or on. When others need a plugin that you switch off, you are told which and asked
 first. What takes a moment, such as getting a newer version, says there how it went. Close the form instead
 of waiting, and the chat tells you.
 
 It is made for phones and controllers, where typing is slow, and is the same on Java. It does nothing that
 the commands do not, and what flint.toml forbids in `[plugins] downloads` it does not offer.
+
+### One plugin starts anew, the others go on
+
+Whatever changes one plugin (`/plugins reload <plugin>`, `on`, `off`, `update`, `back`, `get`, or a new file
+in the folder and `/plugins reload changed`) leaves the others alone. The round of a minigame that another
+plugin runs goes on, menus stay open, and nothing is lost that a plugin has in its memory. You are told
+which ones it was: `Restarted bank and bakery (it uses bank). 25 others went on`.
+
+- Plugins that need or use the one that changes start anew with it, before anybody can notice.
+- What the plugin did to players ends with it: whom it hid is seen again, and a night that only one player saw
+  is over. What others did stays.
+- `/plugins check` says beforehand what all of this would do.
+- Items, blocks and the like that a new file brings are there from the next start of the server on, and
+  you are told so.
 
 ### Settings
 
@@ -313,7 +329,7 @@ cargo build --release --target wasm32-wasip2
 cp target/wasm32-wasip2/release/my_plugin.wasm /path/to/server/plugins/
 ```
 
-Then restart the server, or type `/plugins reload` (operator level 4, or the console). A new
+Then restart the server, or type `/plugins reload changed` (operator level 4, or the console). A new
 or changed plugin takes about a second to be made ready for the server's processor; the game
 and the plugins it has go on meanwhile. The result is kept in `cache/plugins`, so the next
 start takes no such time. (That folder holds code the server runs as it is: never put a file
@@ -326,7 +342,8 @@ The plugin's name, version, description and authors come from `Cargo.toml`.
 | --- | --- | --- |
 | The server starts | | `enable`, then `on_join` of whoever comes |
 | The server stops | `disable`, with everybody still online | |
-| `/plugins reload` | `disable`, with everybody still online | `enable`, with everybody online already |
+| `/plugins reload`, or it is [reloaded, switched or updated](#one-plugin-starts-anew-the-others-go-on) on its own | `disable`, with everybody still online | `enable`, with everybody online already |
+| The same happens to another plugin | nothing, or [`on_plugin_stop`](#when-another-plugin-stops) if it goes on | |
 | A [live update](../docs/live-updates.md) of Flint | `on_quit` of everybody, then `disable` | `enable`, then `on_join` of everybody |
 
 - What a plugin has in its memory goes with it. What is to stay belongs in a file, a
@@ -334,14 +351,16 @@ The plugin's name, version, description and authors come from `Cargo.toml`.
   something for a player when they leave does it in `on_quit` and, for everybody who is still
   online, in `disable`.
 - What it has put on players' screens goes too: sidebars, boss bars, open menus and the like. Put it
-  back in `on_join`, and for a reload in `enable`: `for player in server::online_players()`.
+  back in `on_join`, and for a reload in `enable`: `for player in server::online_players()`. So does
+  what it did to players, such as [hiding them](#looking-after-players), unless another plugin did the
+  same to them since.
 - In a live update nobody leaves and nobody comes, and the server says nothing of the kind. So ask
   `player.carried_over()` in `on_quit` and `on_join` before you greet somebody or tell others about
   them. The examples [`hello`](examples/hello/src/lib.rs) and [`bridge`](examples/bridge/src/lib.rs)
   do.
 
 A test can play all of it: `the server restarts`, `the server is updated` and
-`console runs /plugins reload`.
+`console runs /plugins reload`, or `/plugins reload bank` for one of them.
 
 ### Testing a plugin
 
@@ -674,6 +693,7 @@ of these again".
 | `on_timer` | a task from `server::schedule` is due | |
 | `on_job_done`, `on_job_progress` | a job the plugin started on another core is over, or says how far it is (see [work on other cores](#work-on-other-cores)) | |
 | `on_message` | another plugin published a message | |
+| `on_plugin_stop` | another plugin stopped or starts anew while this one goes on (see [when another plugin stops](#when-another-plugin-stops)) | |
 | `on_mod_message` | a mod in a Java player's game said something on a channel the plugin opened (see [mods in players' games](#mods-in-players-games)) | |
 | `on_ask` | another plugin asks this one something and waits for the answer (see [asking another plugin](#asking-another-plugin)) | `Reply` is the answer |
 | `on_http_response`, `on_socket`, `on_tcp` | an answer to a web request, or news from a web socket or a TCP line (see [web requests](#web-requests)) | |
@@ -959,7 +979,7 @@ own](#worlds-of-your-own)), and calls work in any of them.
   switched off or cannot run and why, each with its file and its commands, and
   `plugin_problems` says what else the owner should know. A plugin for the owner switches
   them with `run_command_as(player, "plugins off gems")`: the player needs the level for it as
-  always, and a reload starts all plugins anew, the one that asked too.
+  always, and the plugins that need that one stop too.
 - **Other plugins:** `ask(who, question, details)` asks one of them and has the answer at
   once, `publish(topic, payload)` tells all of them something (`on_message`): see
   [asking another plugin](#asking-another-plugin).
@@ -1073,10 +1093,32 @@ the ones the [`bank`](examples/bank/src/lib.rs) answers. Amounts are whole numbe
 
 | Question | Details | Answer |
 | --- | --- | --- |
-| `balance` | `<uuid>` | how much the player has |
+| `balance` | `<uuid>` | how much the player can spend |
 | `take` | `<uuid> <amount> <what for>` | how much is left; refused if they have too little |
 | `give` | `<uuid> <amount> <what for>` | how much they have now |
+| `hold` | `<uuid> <amount> <what for>` | sets coins aside until you `take` them for good: how much the player can spend meanwhile |
+| `release` | `<uuid>` | lets go of all that you had set aside for the player: how much they can spend now |
 | `show` | `<amount>` | the amount in words for players, such as `30 coins` |
+
+#### When another plugin stops
+
+A plugin can be started anew [while yours goes on](#one-plugin-starts-anew-the-others-go-on). If yours says
+that it `needs` or `can_use` the other one, it is started anew with it, and there is nothing to do: do in
+`enable` what you have to do with the other one. It is different the other way round, for a plugin that
+others tell something it keeps, such as the jobs, shops or map marks they want there. It goes on, and
+hears of it in time to let go of what is not so any more:
+
+```rust
+fn on_plugin_stop(&mut self, id: String, why: PluginEnd) -> Outcome {
+    self.shops.retain(|shop| shop.owner != id);
+    Outcome::Allow
+}
+```
+
+`why` says whether it `Restarts` (then it can tell you all of it again, right after this), is `Gone`
+(switched off, or its file was taken away), or `Failed` by a mistake of its own. The example
+[`bank`](examples/bank/src/lib.rs) gives players back what a plugin had set aside for something
+that will not come now, such as bread that is still in the bakery's oven.
 
 ### Settings for the server's owner
 
@@ -1311,7 +1353,7 @@ What the entry leaves out stays as the owner set it: the text (`motd`, up to two
 shows the first as the server's name), the numbers of players (only what is said: more than
 `max_players` never get in), the lines Java shows at the mouse and Java's picture (`icon`, a
 PNG of 64 by 64). It is asked for by people who are not on the server, so the plugin is not
-called: set it again when it should say something else. It ends when the plugins stop.
+called: set it again when it should say something else. It ends when your plugin stops.
 
 ### Scores and teams
 
@@ -1385,8 +1427,8 @@ p.set_border(None)?;
 
 Bedrock's own game has no world border: Flint shows its players a wall that they cannot walk
 through either. A player's own border holds in the dimension they were in when they got it, is
-what they see, are stopped and harmed by, and cannot build past, and ends when they leave or the
-plugins stop. Mobs, arrows and blocks go by the dimension's.
+what they see, are stopped and harmed by, and cannot build past, and ends when they leave or
+your plugin stops. Mobs, arrows and blocks go by the dimension's.
 
 **Finding places:** the nearest structure or biome, or the nearest of a tag. This can take
 seconds, so it goes on in the background, and the answer comes later:
@@ -1443,7 +1485,7 @@ The [`market`](examples/market/src/lib.rs) example saves a stall, shows it and b
 ### Looking after players
 
 What a server's staff needs is about one player at a time. All of it works for Java and
-Bedrock players, and ends when the plugins stop or the player leaves.
+Bedrock players, and ends when your plugin stops or the player leaves.
 
 ```rust
 p.allow_flight(true);                                   // fly in survival
@@ -1603,7 +1645,7 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
 
 - **Blocks** stay on the player's screen whatever happens to the real ones meanwhile, when the
   player walks away and comes back, and through a trip to another dimension. They go when the
-  plugin shows the real ones, when the plugins stop and when the player leaves. A player can be
+  plugin shows the real ones, when it stops and when the player leaves. A player can be
   shown 65536 at a time. Blocks of a plugin's own go too. Where many change all the time, a weak
   device and whoever plays over a slow line are told of fewer of the steps, each time how the
   blocks look then: nothing has to be done for them, and it ends with the right ones.
@@ -1621,7 +1663,7 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
   unless its data names an `Owner`. The world keeps the list with the entity.
 - **Nothing left behind:** the world keeps every entity unless it is told not to. With
   `set_saved(false)`, which is good for any helper of a plugin's and not only for these, it is
-  gone when its chunk goes out of play and when the server or the plugins stop. Take it away
+  gone when its chunk goes out of play and when the server or your plugin stops. Take it away
   yourself when the player leaves (`remove_entity`).
 - **An entity's id is not for keeping.** It gets another one each time its chunk comes back
   into play and when it changes dimensions. Remember its UUID and ask `entity_by_uuid`, which
@@ -5592,7 +5634,7 @@ The [`examples/`](examples) folder shows all of this.
   in a transaction, the richest players, each player's history) and posts every payment
   to a web address, such as a Discord webhook, once the owner allows its host.
 - [`bakery`](examples/bakery/src/lib.rs) sells bread for those coins: a plugin that needs
-  another one, and asks it for the coins.
+  another one, and asks it for the coins. Those for an order are set aside until it is baked.
 - [`atlas`](examples/atlas/src/lib.rs) draws the land around a player from whole chunks:
   in a corner of the screen or over all of it, where the movement keys move the map (`/atlas full`),
   on a map in anyone's hand and on a web page.
@@ -5740,7 +5782,8 @@ downloads = "console"  # see "Getting plugins and newer versions"
 
 - A plugin that panics, runs out of memory or runs longer than `timeout_ms` in one event is
   stopped and disabled. Its commands disappear, the error is logged, and the server and
-  other plugins carry on. `/plugins reload` starts it again.
+  other plugins carry on. What it did to players' screens and the like is put right.
+  `/plugins reload <plugin>` starts it again.
   What the server does for it in between (a command, a structure to build, another plugin's
   answer) is not held against it, up to 20 times `timeout_ms`, nor is what its database waits
   for a slow disk (on Windows only while the database is opened).
