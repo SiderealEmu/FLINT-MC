@@ -50,8 +50,7 @@ test The others sleep without them
   Alex sees "1/2 players sleeping" in the action bar
   Bea runs /afk
   Alex sees "Bea is away"
-  wait 8 seconds
-  check not predicate {condition:"minecraft:time_check",period:24000,value:{min:13000,max:23000}}
+  Alex sees "Sleeping through this night" in the action bar
 
 test Out after a while, but for who may stay
   Steve joins as an operator

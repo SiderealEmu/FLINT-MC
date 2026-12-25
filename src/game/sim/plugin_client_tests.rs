@@ -155,7 +155,8 @@ fn players_find_what_plugins_have_in_the_servers_menu() {
 
     // Who comes now has it too. The plugin goes, and what it had there with it.
     let (tx, mut late) = tokio::sync::mpsc::unbounded_channel();
-    let (uuid, name, reply) = (uuid::Uuid::from_u128(6), "late".into(), tokio::sync::oneshot::channel().0);
+    let (reply, _in) = tokio::sync::oneshot::channel();
+    let (uuid, name) = (uuid::Uuid::from_u128(6), "late".into());
     s.handle(ToGame::Join {
         uuid,
         name,

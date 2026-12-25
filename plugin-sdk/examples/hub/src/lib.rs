@@ -71,7 +71,11 @@ fn places() -> Vec<Place> {
 
 impl Hub {
     fn choose(&mut self, p: &Player) -> Result<(), String> {
-        let menu = self.places.iter().fold(Form::menu("Where to?", ""), |menu, place| menu.button(&place.name));
+        let mut menu = self.places.iter().fold(Form::menu("Where to?", ""), |menu, place| menu.button(&place.name));
+        if self.places.len() == 1 {
+            // (Closing a menu with a single button counts as that button.)
+            menu = menu.button("Stay here");
+        }
         self.menus.insert(p.show_form(&menu)?, p.id);
         Ok(())
     }
