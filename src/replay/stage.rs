@@ -375,6 +375,7 @@ fn update(u: &mut MobUpdate) {
     match u {
         MobUpdate::Move { id: n, .. }
         | MobUpdate::Exact { id: n, .. }
+        | MobUpdate::Far { id: n, .. }
         | MobUpdate::Head { id: n, .. }
         | MobUpdate::Motion { id: n, .. }
         | MobUpdate::Unfelt { id: n, .. }
@@ -517,7 +518,7 @@ pub fn sound(ev: &Event) -> bool {
     let kind = |ty: u16| (ty as usize) < LAYOUT.len();
     let update = |u: &MobUpdate| match u {
         MobUpdate::Move { ty, from, to, .. } => kind(*ty) && at(from) && at(to),
-        MobUpdate::Exact { at: s, .. } | MobUpdate::Head { at: s, .. } => kind(s.ty) && at(&s.pos),
+        MobUpdate::Exact { at: s, .. } | MobUpdate::Head { at: s, .. } | MobUpdate::Far { at: s, .. } => kind(s.ty) && at(&s.pos),
         MobUpdate::Data { data, .. } => fits(data),
         MobUpdate::Flight { pos, .. } => at(pos),
         _ => true,

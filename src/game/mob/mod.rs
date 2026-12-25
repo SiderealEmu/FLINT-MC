@@ -40,6 +40,7 @@ pub mod cloud;
 pub mod lightning;
 pub mod crystal;
 pub mod fangs;
+pub mod far;
 mod felt;
 pub mod decor;
 mod defaults;

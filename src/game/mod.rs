@@ -281,11 +281,14 @@ pub struct MobUpdates {
     pub wire: std::sync::OnceLock<Wire>,
     #[serde(skip)]
     pub bedrock: std::sync::OnceLock<crate::bedrock::shared::Shared>,
+    /// Those far from a mob need not hear of each move: `MobUpdate::Far` follows for them.
+    #[serde(skip)]
+    pub far: bool,
 }
 
 impl From<Vec<mob::track::MobUpdate>> for MobUpdates {
     fn from(list: Vec<mob::track::MobUpdate>) -> MobUpdates {
-        MobUpdates { list, wire: Default::default(), bedrock: Default::default() }
+        MobUpdates { list, wire: Default::default(), bedrock: Default::default(), far: false }
     }
 }
 
