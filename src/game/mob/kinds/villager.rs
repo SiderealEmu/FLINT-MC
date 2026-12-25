@@ -17,6 +17,7 @@ use crate::game::envattr::Attr;
 use crate::game::item::ItemStack;
 use crate::game::trade::{self, Offer};
 use crate::nbt::{Compound, Tag};
+use std::sync::OnceLock;
 
 /// `VillagerType` registry order (the network ids).
 pub const TYPES: [&str; 7] = ["desert", "jungle", "plains", "savanna", "snow", "swamp", "taiga"];
@@ -931,6 +932,14 @@ fn refresh_brain(m: &mut Mob, cx: &mut Cx) {
 
 /// The villager brain (`Villager.BRAIN_PROVIDER` and `VillagerGoalPackages`).
 fn make_brain(m: &mut Mob) {
+    // (There are three, and each villager has one of them: they share what they do not use.)
+    static BRAINS: [OnceLock<brain::Brain>; 3] = [const { OnceLock::new() }; 3];
+    let (baby, farmer) = (m.is_baby(), get(m).profession == FARMER);
+    let which = if baby { 2 } else { farmer as usize };
+    BRAINS[which].get_or_init(|| brain_of(baby, farmer)).clone().install(m);
+}
+
+fn brain_of(baby: bool, farmer: bool) -> brain::Brain {
     const SPEED: f32 = 0.5;
     let mut b = brain::Brain::new();
     b.sensor(sense::NearestLiving)
@@ -942,10 +951,10 @@ fn make_brain(m: &mut Mob) {
         .sensor(village::Babies)
         .sensor(village::SecondaryPois)
         .sensor(village::GolemDetected);
-    if m.is_baby() {
+    if baby {
         b.activity_with(Activity::Play, village::play_package(SPEED), &[], &[]);
     } else {
-        b.activity_with(Activity::Work, village::work_package(get(m).profession == FARMER, SPEED), &[(Mem::JobSite, brain::Status::Present)], &[]);
+        b.activity_with(Activity::Work, village::work_package(farmer, SPEED), &[(Mem::JobSite, brain::Status::Present)], &[]);
     }
     b.activity_with(Activity::Core, village::core_package(SPEED), &[], &[]);
     b.activity_with(Activity::Meet, village::meet_package(SPEED), &[(Mem::MeetingPoint, brain::Status::Present)], &[]);
@@ -955,7 +964,7 @@ fn make_brain(m: &mut Mob) {
     b.activity_with(Activity::PreRaid, village::pre_raid_package(SPEED), &[], &[]);
     b.activity_with(Activity::Raid, village::raid_package(SPEED), &[], &[]);
     b.activity_with(Activity::Hide, village::hide_package(SPEED), &[], &[]);
-    b.install(m);
+    b
 }
 
 /// Vanilla `Villager`.

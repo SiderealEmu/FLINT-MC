@@ -181,7 +181,7 @@ impl Sim {
             }
         }
         m.equipment_dirty = true;
-        if let Some(l) = into.leash.take() {
+        if let Some(l) = into.rare_mut().and_then(|r| r.leash.take()) {
             mob::leash::attach(m, l);
         }
         m.removed = false;

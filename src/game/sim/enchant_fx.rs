@@ -547,7 +547,7 @@ impl Sim {
         if !self.fx_wears(id) && self.fx_state(id).is_some_and(|w| !w.spectator && w.active.is_empty() && w.seen.iter().all(|s| s.is_empty())) {
             match self.players.get_mut(&id) {
                 Some(p) => p.fx = None,
-                None => drop(self.mobs.list.get_mut(&id).and_then(|m| m.fx.take())),
+                None => drop(self.mobs.list.get_mut(&id).and_then(|m| m.rare_mut()?.fx.take())),
             }
         }
     }

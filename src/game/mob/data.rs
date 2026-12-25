@@ -1,10 +1,10 @@
 //! Synched entity data (vanilla `SynchedEntityData`), kept in the Java layout: Java clients
 //! get it as it is, Bedrock connections translate it per type (as Geyser does).
 
-use super::types_gen::{LAYOUT, ser};
+use super::types_gen::{COUNT, LAYOUT, ser};
 use crate::game::ItemStack;
 use crate::nbt::Tag;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
 /// A particle as entity data carries it: its type id and, for the colour particles
@@ -49,7 +49,7 @@ pub enum Value {
     /// OPTIONAL_UNSIGNED_INT.
     OptUint(Option<u32>),
     /// OPTIONAL_GLOBAL_POS: dimension and position.
-    GlobalPos(Option<(Arc<str>, [i32; 3])>),
+    GlobalPos(Option<Box<(Arc<str>, [i32; 3])>>),
     Vec3([f32; 3]),
     Quat([f32; 4]),
     /// RESOLVABLE_PROFILE: a player profile in its saved form (`ResolvableProfile.CODEC`;
@@ -132,7 +132,7 @@ impl Value {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Synced {
     pub ty: u16,
-    pub vals: Vec<Value>,
+    pub vals: Vals,
     pub set: u64,
     /// Riding something (not Java data: Bedrock shows it as an actor flag).
     pub riding: bool,
@@ -226,10 +226,9 @@ pub struct Synced {
 
 impl Synced {
     pub fn new(ty: u16) -> Synced {
-        let layout = LAYOUT[ty as usize];
         Synced {
             ty,
-            vals: layout.iter().map(|&s| Value::zero(s)).collect(),
+            vals: Vals::of(ty),
             set: 0,
             riding: false,
             ranged: false,
@@ -275,6 +274,94 @@ impl Synced {
     #[inline]
     pub fn serializer(&self, id: u8) -> u8 {
         LAYOUT[self.ty as usize][id as usize]
+    }
+}
+
+/// The values of an entity, one for each id of its kind's layout. Most are what every new one of
+/// the kind has, so only the others lie here: a full list takes 24 bytes for each of up to 28,
+/// and a cow has four of its own.
+#[derive(Clone)]
+pub struct Vals {
+    usual: &'static [Value],
+    /// Those of its own (bit per id); `own` has them by rising ids.
+    owned: u64,
+    own: Vec<Value>,
+}
+
+impl Vals {
+    /// What a new entity of a kind has: all of them share it.
+    fn of(ty: u16) -> Vals {
+        static USUAL: [OnceLock<Box<[Value]>>; COUNT] = [const { OnceLock::new() }; COUNT];
+        let usual = USUAL[ty as usize].get_or_init(|| LAYOUT[ty as usize].iter().map(|&s| Value::zero(s)).collect());
+        Vals { usual, owned: 0, own: Vec::new() }
+    }
+    /// Where `own` has a value, or would have it.
+    #[inline]
+    fn place(&self, id: usize) -> usize {
+        (self.owned & ((1 << id) - 1)).count_ones() as usize
+    }
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.usual.len().max(64 - self.owned.leading_zeros() as usize)
+    }
+    pub fn iter(&self) -> impl ExactSizeIterator<Item = &Value> {
+        (0..self.len()).map(|i| &self[i])
+    }
+    /// A value to change.
+    pub fn get_mut(&mut self, id: usize) -> Option<&mut Value> {
+        if id >= self.len() {
+            return None;
+        }
+        let at = self.place(id);
+        if self.owned >> id & 1 == 0 {
+            self.own.reserve_exact(1);
+            self.own.insert(at, self.usual[id].clone());
+            self.owned |= 1 << id;
+        }
+        self.own.get_mut(at)
+    }
+}
+
+impl std::ops::Index<usize> for Vals {
+    type Output = Value;
+    #[inline]
+    fn index(&self, id: usize) -> &Value {
+        if id < 64 && self.owned >> id & 1 != 0 { &self.own[self.place(id)] } else { &self.usual[id] }
+    }
+}
+
+impl std::ops::IndexMut<usize> for Vals {
+    fn index_mut(&mut self, id: usize) -> &mut Value {
+        self.get_mut(id).expect("a value of its kind")
+    }
+}
+
+impl PartialEq for Vals {
+    fn eq(&self, other: &Vals) -> bool {
+        self.len() == other.len() && self.iter().eq(other.iter())
+    }
+}
+
+impl std::fmt::Debug for Vals {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.debug_list().entries(self.iter()).finish()
+    }
+}
+
+/// (Written as the whole list.)
+impl serde::Serialize for Vals {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(self.iter())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Vals {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Vals, D::Error> {
+        let own: Vec<Value> = Vec::deserialize(d)?;
+        if own.len() > 63 {
+            return Err(serde::de::Error::custom("more values than any entity has"));
+        }
+        Ok(Vals { usual: &[], owned: (1 << own.len()) - 1, own })
     }
 }
 
@@ -600,7 +687,7 @@ impl Data {
     /// Take what reading `new` out of changed data set differently than reading `same` out of
     /// its own data did; the rest is not saved and goes on as it was.
     pub fn become_like(&mut self, new: &Data, same: &Data) {
-        for (i, (v, was)) in new.cur.vals.iter().zip(&same.cur.vals).enumerate() {
+        for (i, (v, was)) in new.cur.vals.iter().zip(same.cur.vals.iter()).enumerate() {
             match (v, was, self.get(i as u8)) {
                 _ if v.same(was) => {}
                 (Value::Byte(v), Value::Byte(was), Value::Byte(now)) => {

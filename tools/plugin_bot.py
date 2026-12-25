@@ -96,7 +96,7 @@ CUTS = ('waxed_cut_copper_stairs', 'waxed_cut_copper_slab')
 SWINGS = {'gems:ruby_door': 'waxed_copper_door', 'gems:ruby_gate': 'oak_fence_gate', 'gems:ruby_trapdoor': 'iron_trapdoor'}
 # The vanilla walls a fence and a wall of the plugin share (each has too few states no real one
 # is ever in), and the bars its pane has the states of.
-BARRIERS = ('calcite_wall', 'polished_calcite_brick_wall', 'polished_calcite_wall')
+BARRIERS = ('prismarine_wall', 'red_nether_brick_wall', 'red_sandstone_wall')
 BARS = 'waxed_copper_bars'
 # What carries the blocks that lie flat, and the last of them in water.
 FLATS = ('light_weighted_pressure_plate', 'heavy_weighted_pressure_plate', 'tripwire', 'kelp')
@@ -5638,7 +5638,8 @@ def hunt(op, user, out):
     op.run('clear'); op.run('give PlugOp minecraft:stone 4')
     clear()
     op.run(f'setblock {x} {fy} {z + 8} minecraft:gold_block'); looks = updates(op, (x, fy, z + 8))[-1]
-    op.run(f'setblock {x} {fy} {z + 8} minecraft:light[level=10]'); lamp = updates(op, (x, fy, z + 8))[-1]; op.run(f'setblock {x} {fy} {z + 8} minecraft:air'); user.pump(0.3)
+    op.run(f'setblock {x} {fy} {z + 8} minecraft:light[level=10]'); lamp = updates(op, (x, fy, z + 8))[-1]
+    op.run(f'setblock {x} {fy} {z + 8} minecraft:light[level=9]'); darker = updates(op, (x, fy, z + 8))[-1]; op.run(f'setblock {x} {fy} {z + 8} minecraft:air'); user.pump(0.3)
     air = updates(op, (x, fy, z + 8))[-1]
     def lights(bot): return [updates(bot, (gx, gy + 1, gz)) for gx, gy, gz in gold]
     clear()
@@ -5656,12 +5657,14 @@ def hunt(op, user, out):
     # They go away, to where the client forgets it all, and to another dimension.
     op.run('tp PlugOp 2300 100 2300', 1.5); clear()
     op.run(there, 2.0)
-    far, (came, read) = said(op), words(op)
+    far, (came, read), lit = said(op), words(op), lights(op)
     op.run('execute in minecraft:the_nether run tp PlugOp 0 200 0', 1.5); clear()
     op.run('execute in minecraft:overworld run ' + there.replace('@s', 'PlugOp'), 2.0)
     back = said(op)
     expect(all(m.get(p, [None])[-1] == looks for m in (far, back) for p in gold) and len(came) == 1 and read[-1:] == ['5 blocks of gold to find'],
            f'it is all still there for who comes back ({far}, {back}, {came}, {read})')
+    # (The client lays the light of a chunk over what it made of the lights in it, some frames later.)
+    expect(all(l[:3] == [lamp, darker, lamp] and set(l) == {lamp, darker} for l in lit), f'and the lights are told of again after the light of their chunk ({lit}, {lamp}, {darker})')
 
     # Found with either button, and nothing in the world changes.
     clear()
@@ -5669,7 +5672,8 @@ def hunt(op, user, out):
     hit, (_, read) = said(op), words(op)
     expect(hit.get(gold[0], [looks])[-1] != looks and read[-1:] == ['4 blocks of gold to find'] and passed(op, f'if block {x} {fy - 1} {z + 4} minecraft:grass_block'),
            f'a hit finds one, and the ground under it is whole ({hit}, {read})')
-    expect(lights(op) == [[air]] + [[]] * 4, f'its light goes out, and the others stay ({lights(op)}, {air})')
+    lit = lights(op)
+    expect(lit[0][-1:] == [air] and all(set(l) <= {lamp, darker} for l in lit[1:]), f'its light goes out, and the others stay ({lit}, {air})')
     clear()
     op.dig(*gold[1]); op.pump(0.5)
     expect(said(op).get(gold[1]) and said(op)[gold[1]][-1] == planks[0] and passed(op, f'if block {x + 4} {fy} {z + 1} minecraft:oak_planks'),

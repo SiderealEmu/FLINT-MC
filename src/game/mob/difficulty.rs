@@ -128,7 +128,8 @@ pub fn enchant_afresh(m: &mut Mob, s: usize, local: &Local) {
 }
 
 fn enchant_item(m: &mut Mob, s: usize, local: &Local) {
-    enchant_provider::enchant(&mut m.equipment[s], "mob_spawn_equipment", local.special(), &mut m.rng);
+    let (gear, rng) = m.gear_and_rng();
+    enchant_provider::enchant(&mut gear[s], "mob_spawn_equipment", local.special(), rng);
     m.equipment_dirty = true;
 }
 

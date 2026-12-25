@@ -24,6 +24,7 @@ use super::{Cx, Mob};
 use memory::ActivityRules;
 pub use memory::{Mem, Mind, Status, Tracker, Val, WalkTarget};
 use sense::Sensor;
+use std::sync::Arc;
 
 /// Vanilla `Activity`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -87,9 +88,9 @@ pub trait Task: Send + Sync + CopyTask {
 /// Tasks are copied with a mob that is thought ahead (`sim/ahead.rs`), as goals are.
 pub trait CopyTask {
     fn copied(&self) -> Box<dyn Task>;
-    /// The same into one that is there already: as a rule of the same type, so that nothing has
-    /// to be allocated.
-    fn copy_to(&self, to: &mut Box<dyn Task>);
+    /// The same into one that is there already, if that is of the same type: nothing has to be
+    /// allocated then.
+    fn copy_to(&self, to: &mut dyn Task) -> bool;
     fn any(&mut self) -> &mut dyn std::any::Any;
 }
 
@@ -97,11 +98,8 @@ impl<T: Task + Clone + 'static> CopyTask for T {
     fn copied(&self) -> Box<dyn Task> {
         Box::new(self.clone())
     }
-    fn copy_to(&self, to: &mut Box<dyn Task>) {
-        match (**to).any().downcast_mut::<T>() {
-            Some(to) => to.clone_from(self),
-            None => *to = self.copied(),
-        }
+    fn copy_to(&self, to: &mut dyn Task) -> bool {
+        to.any().downcast_mut::<T>().map(|to| to.clone_from(self)).is_some()
     }
     fn any(&mut self) -> &mut dyn std::any::Any {
         self
@@ -113,7 +111,9 @@ impl Clone for Box<dyn Task> {
         (**self).copied()
     }
     fn clone_from(&mut self, from: &Self) {
-        (**from).copy_to(self);
+        if !(**from).copy_to(&mut **self) {
+            *self = from.clone();
+        }
     }
 }
 
@@ -130,7 +130,7 @@ fn conds_met(m: &Mob, conds: &[(Mem, Status)]) -> bool {
 /// A task that does its thing in one go when its memory conditions hold (vanilla `OneShot`
 /// built with `BehaviorBuilder`): it counts as running until the next tick.
 pub struct OneShot<F> {
-    conds: Vec<(Mem, Status)>,
+    conds: Arc<[(Mem, Status)]>,
     f: F,
     running: bool,
 }
@@ -168,7 +168,7 @@ impl<F: FnMut(&mut Mob, &mut Cx) -> bool + Send + Sync + Clone + 'static> Task f
 /// `BehaviorBuilder.create`: run `f` when every memory condition holds; `f` says whether
 /// it did anything.
 pub fn one_shot(conds: &[(Mem, Status)], f: impl FnMut(&mut Mob, &mut Cx) -> bool + Send + Sync + Clone + 'static) -> Box<dyn Task> {
-    Box::new(OneShot { conds: conds.to_vec(), f, running: false })
+    Box::new(OneShot { conds: conds.into(), f, running: false })
 }
 
 /// `BehaviorBuilder.triggerIf(predicate, behavior)`: a one-shot task that only triggers
@@ -338,8 +338,8 @@ impl Task for DoNothing {
 /// Vanilla `GateBehavior`: several tasks behind one gate, tried in order or in a weighted
 /// random order, one of them or all.
 pub struct Gate {
-    conds: Vec<(Mem, Status)>,
-    exit_erased: Vec<Mem>,
+    conds: Arc<[(Mem, Status)]>,
+    exit_erased: Arc<[Mem]>,
     shuffled: bool,
     run_one: bool,
     tasks: Vec<Weighed>,
@@ -366,8 +366,8 @@ crate::clone_fields!(Weighed {
 /// try all); `tasks` are (task, weight).
 pub fn gate(conds: &[(Mem, Status)], exit_erased: &[Mem], shuffled: bool, run_one: bool, tasks: Vec<(Box<dyn Task>, i32)>) -> Box<dyn Task> {
     Box::new(Gate {
-        conds: conds.to_vec(),
-        exit_erased: exit_erased.to_vec(),
+        conds: conds.into(),
+        exit_erased: exit_erased.into(),
         shuffled,
         run_one,
         order: (0..tasks.len() as u8).map(|i| (i, 0.0)).collect(),
@@ -435,7 +435,7 @@ impl Task for Gate {
                 t.do_stop(m, cx);
             }
         }
-        for &k in &self.exit_erased {
+        for &k in &*self.exit_erased {
             m.ai.mind.erase(k);
         }
     }
@@ -448,12 +448,41 @@ impl Task for Gate {
 struct Entry {
     prio: i32,
     activity: Activity,
-    task: Box<dyn Task>,
+    /// Shared by all that have it in the same state: the copies of a mob, and mobs with the same
+    /// brain. Who has it do something takes one of its own (`own`).
+    task: Arc<dyn Task>,
+    /// It did something in the last tick (or its activity is on, and it was asked to).
+    used: bool,
 }
 
-crate::clone_fields!(Entry {
-    prio, activity, task,
-});
+impl Entry {
+    /// The task, to do something: nobody else has it then.
+    fn own(&mut self) -> &mut dyn Task {
+        if Arc::get_mut(&mut self.task).is_none() {
+            self.task = Arc::from(self.task.copied());
+        }
+        Arc::get_mut(&mut self.task).expect("it is not shared")
+    }
+}
+
+/// (Nine of a villager's ten activities are off, and their tasks stay as they are for minutes.
+/// Only those in use are copied with a mob, into the memory of the copy before.)
+impl Clone for Entry {
+    fn clone(&self) -> Self {
+        let task = if self.used { Arc::from(self.task.copied()) } else { self.task.clone() };
+        Entry { prio: self.prio, activity: self.activity, task, used: self.used }
+    }
+    fn clone_from(&mut self, from: &Self) {
+        (self.prio, self.activity, self.used) = (from.prio, from.activity, from.used);
+        if Arc::ptr_eq(&self.task, &from.task) {
+            return;
+        }
+        let same = from.used && Arc::get_mut(&mut self.task).is_some_and(|to| from.task.copy_to(to));
+        if !same {
+            self.task = if from.used { Arc::from(from.task.copied()) } else { from.task.clone() };
+        }
+    }
+}
 
 /// The sensors and tasks of a mob's brain. Build one, then `install` it on the mob.
 #[derive(Default)]
@@ -478,6 +507,13 @@ impl Brain {
     pub fn sensor(&mut self, s: impl sense::Sense + 'static) -> &mut Brain {
         self.sensors.push(Sensor::new(Box::new(s)));
         self
+    }
+
+    /// How many of its tasks others have, too, and how many are its own.
+    #[cfg(test)]
+    pub fn shared(&self) -> (usize, usize) {
+        let shared = self.tasks.iter().filter(|e| Arc::strong_count(&e.task) > 1).count();
+        (shared, self.tasks.len() - shared)
     }
 
     /// `getRunningBehaviors`, by name.
@@ -516,7 +552,7 @@ impl Brain {
         self.rules.retain(|r| r.activity != a);
         self.rules.push(ActivityRules { activity: a, requires: conds.to_vec(), erase: erase.to_vec() });
         for (prio, task) in tasks {
-            self.tasks.push(Entry { prio, activity: a, task });
+            self.tasks.push(Entry { prio, activity: a, task: Arc::from(task), used: false });
         }
         self
     }
@@ -541,7 +577,7 @@ impl Brain {
         for k in need {
             mind.register(k);
         }
-        mind.rules = std::mem::take(&mut self.rules);
+        mind.rules = std::mem::take(&mut self.rules).into();
         mind.use_default_activity();
         m.ai.mind = mind;
         m.ai.brain = Some(Box::new(self));
@@ -560,13 +596,15 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         s.tick(m, cx);
     }
     for e in &mut brain.tasks {
-        if m.ai.mind.is_active(e.activity) && !e.task.running() {
-            e.task.try_start(m, cx);
+        e.used = m.ai.mind.is_active(e.activity) || e.task.running();
+        if e.used && !e.task.running() {
+            e.own().try_start(m, cx);
         }
     }
     for e in &mut brain.tasks {
         if e.task.running() {
-            e.task.tick_or_stop(m, cx);
+            e.used = true;
+            e.own().tick_or_stop(m, cx);
         }
     }
     m.ai.brain = Some(brain);
@@ -577,7 +615,8 @@ pub fn stop_all(m: &mut Mob, cx: &mut Cx) {
     let Some(mut brain) = m.ai.brain.take() else { return };
     for e in &mut brain.tasks {
         if e.task.running() {
-            e.task.do_stop(m, cx);
+            e.used = true;
+            e.own().do_stop(m, cx);
         }
     }
     m.ai.brain = Some(brain);
@@ -634,7 +673,8 @@ mod tests {
             ActivityRules { activity: Activity::Core, requires: Vec::new(), erase: Vec::new() },
             ActivityRules { activity: Activity::Idle, requires: Vec::new(), erase: Vec::new() },
             ActivityRules { activity: Activity::Fight, requires: vec![(Mem::AttackTarget, Status::Present)], erase: vec![Mem::AttackTarget] },
-        ];
+        ]
+        .into();
         m.use_default_activity();
         assert_eq!(m.activity(), Some(Activity::Idle));
         assert!(m.is_active(Activity::Core));
