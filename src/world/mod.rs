@@ -2167,6 +2167,27 @@ impl World {
         }
     }
 
+    /// The block ticks waiting in a box, both corners included.
+    pub fn block_ticks_inside(&self, min: [i32; 3], max: [i32; 3]) -> Vec<ticks::Scheduled> {
+        let chunks = (min[0] >> 4..=max[0] >> 4).flat_map(|x| (min[2] >> 4..=max[2] >> 4).map(move |z| ChunkPos { x, z }));
+        chunks.flat_map(|c| self.at(c).ticks.lock().blocks.inside(c, min, max)).collect()
+    }
+
+    /// The second half of vanilla's `LevelTicks.copyAreaFrom`: these block ticks at another place too, in
+    /// the same order among each other. Where one of the kind waits already, that one stays.
+    pub fn copy_block_ticks(&self, from: &[ticks::Scheduled], by: [i32; 3]) {
+        let (Some(first), Some(last)) = (from.iter().map(|t| t.sub).min(), from.iter().map(|t| t.sub).max()) else { return };
+        for t in from {
+            let pos = [0, 1, 2].map(|i| t.pos[i] + by[i]);
+            let chunk = ChunkPos::of_block(pos[0], pos[2]);
+            if self.at(chunk).ticks.lock().schedule_copy(ticks::Kind::Block, ticks::Scheduled { pos, sub: t.sub - first + last + 1, ..*t })
+                && let Some(l) = self.loaded(chunk)
+            {
+                l.dirty.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
     /// `read_chunk` if the chunk is in memory (never loads it).
     pub fn with_loaded_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> Option<R> {
         let c = self.loaded(pos)?.chunk.read().clone();

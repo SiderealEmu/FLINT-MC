@@ -91,6 +91,14 @@ pub struct BlockPredicate {
 }
 
 impl BlockPredicate {
+    /// Whether it fits a state, but for what the block holds.
+    pub fn matches(&self, state: u16) -> bool {
+        self.fits(state).unwrap_or_else(|| {
+            let r = crate::data::blocks::registry();
+            crate::data::items::tags().block(&self.id).is_some_and(|b| b.contains(r.block_index(state))) && self.props.iter().all(|(k, v)| r.prop(state, k) == Some(v.as_str()))
+        })
+    }
+
     /// Whether a state is of this block with these properties; `None` for a tag.
     #[inline]
     pub fn fits(&self, state: u16) -> Option<bool> {

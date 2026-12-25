@@ -361,13 +361,18 @@ impl Sim {
 
     /// `PistonBaseBlock.checkIfExtend`.
     pub(super) fn piston_check_if_extend(&mut self, state: u16, p: P) {
+        self.piston_check(state, p, p);
+    }
+
+    /// The same for a piston at `p`; the one at `turn` gets the turn that comes of it.
+    fn piston_check(&mut self, state: u16, p: P, turn: P) {
         let dir = facing(state);
         let extend = self.piston_neighbor_signal(p, dir);
         let extended = kind::get_bool(state, "extended");
         if extend && !extended {
             let mut r = Self::mk_resolver(p, dir, true);
             if self.resolve(&mut r) {
-                self.block_event(p, kind::block(state), 0, dir as i32);
+                self.block_event(turn, kind::block(state), 0, dir as i32);
             }
         } else if !extend && extended {
             let pushed = rel_n(p, dir, 2);
@@ -380,7 +385,7 @@ impl Sim {
                     }
                 }
             }
-            self.block_event(p, kind::block(state), event, dir as i32);
+            self.block_event(turn, kind::block(state), event, dir as i32);
         }
     }
 
@@ -975,7 +980,7 @@ impl Sim {
 
     pub(super) fn piston_on_place(&mut self, state: u16, p: P, old: u16) {
         if kind::block(old) != kind::block(state) && !self.eng.pistons.map.contains_key(&p) {
-            self.piston_check_if_extend(state, p);
+            self.piston_check(state, p, self.eng.fill_ends.unwrap_or(p));
         }
     }
 }

@@ -443,12 +443,39 @@ impl Guard {
 /// known sooner.
 #[derive(Debug, Default)]
 pub struct Recent {
-    list: Arc<VecDeque<(u32, [i32; 3])>>,
+    list: Arc<VecDeque<Change>>,
     /// Changes up to this tick are not all listed any more.
     lost: u32,
     /// Others look at the list too (`goes_beside`): what is new waits here.
     lent: bool,
-    fresh: VecDeque<(u32, [i32; 3])>,
+    fresh: VecDeque<Change>,
+}
+
+/// Blocks that changed in one tick.
+#[derive(Clone, Debug)]
+struct Change {
+    tick: u32,
+    /// The block, or the section (its place by sixteen) if it is about many of one.
+    at: [i32; 3],
+    /// A bit for each block of the section: `y << 8 | z << 4 | x`.
+    many: Option<Box<[u64; 64]>>,
+}
+
+impl Change {
+    /// So many of a section in one tick are noted together: it takes less room, and who looks for
+    /// a place need not go through all of them.
+    const TOGETHER: usize = 48;
+
+    /// Whether one of them is in the box.
+    fn is_in(&self, lo: [i32; 3], hi: [i32; 3]) -> bool {
+        let Some(bits) = &self.many else { return (0..3).all(|a| (lo[a]..=hi[a]).contains(&self.at[a])) };
+        if (0..3).any(|a| self.at[a] < lo[a] >> 4 || self.at[a] > hi[a] >> 4) {
+            return false;
+        }
+        let [(x0, x1), (y0, y1), (z0, z1)] = [0, 1, 2].map(|a| (lo[a].max(self.at[a] * 16) & 15, hi[a].min(self.at[a] * 16 + 15) & 15));
+        let row = (2u64 << x1) - (1 << x0);
+        (y0..=y1).any(|y| (z0..=z1).any(|z| bits[(y << 2 | z >> 2) as usize] >> ((z & 3) * 16) & row != 0))
+    }
 }
 
 impl Recent {
@@ -477,44 +504,42 @@ impl Recent {
         self.lent = false;
         // (The areas may have ticked for long.)
         let mut fresh = Vec::from(std::mem::take(&mut self.fresh));
-        fresh.sort_by_key(|f| f.0);
-        for (tick, p) in fresh {
-            self.push(tick, p);
+        fresh.sort_by_key(|f| f.tick);
+        for c in fresh {
+            self.push(c);
         }
     }
 
-    fn push(&mut self, tick: u32, p: [i32; 3]) {
+    fn push(&mut self, c: Change) {
         let list = Arc::make_mut(&mut self.list);
-        while list.front().is_some_and(|e| e.0 + Self::KEPT < tick) {
+        while list.front().is_some_and(|e| e.tick + Self::KEPT < c.tick) {
             list.pop_front();
         }
         if list.len() >= Self::MOST && let Some(e) = list.pop_front() {
-            self.lost = e.0;
+            self.lost = e.tick;
         }
-        list.push_back((tick, p));
+        list.push_back(c);
     }
 
     const MOST: usize = 1 << 16;
     const KEPT: u32 = 700;
 
-    pub fn note(&mut self, tick: u64, at: impl IntoIterator<Item = [i32; 3]>) {
+    pub fn note(&mut self, tick: u64, at: &[[i32; 3]]) {
         let tick = tick as u32;
         if self.lent {
-            self.fresh.extend(at.into_iter().map(|p| (tick, p)));
-            while self.fresh.front().is_some_and(|e| e.0 + Self::KEPT < tick) {
+            changes(tick, at, |c| self.fresh.push_back(c));
+            while self.fresh.front().is_some_and(|e| e.tick + Self::KEPT < tick) {
                 self.fresh.pop_front();
             }
             while self.fresh.len() > Self::MOST {
-                self.lost = self.fresh.pop_front().map_or(self.lost, |e| e.0);
+                self.lost = self.fresh.pop_front().map_or(self.lost, |e| e.tick);
             }
             return;
         }
         if let Some(list) = Arc::get_mut(&mut self.list) {
             slim(list);
         }
-        for p in at {
-            self.push(tick, p);
-        }
+        changes(tick, at, |c| self.push(c));
     }
 
     /// Whether anything in the box changed in or after `tick`.
@@ -523,7 +548,40 @@ impl Recent {
         if tick <= self.lost && self.lost > 0 {
             return true;
         }
-        self.fresh.iter().rev().chain(self.list.iter().rev()).take_while(|e| e.0 >= tick).any(|(_, p)| (0..3).all(|a| (lo[a]..=hi[a]).contains(&p[a])))
+        self.fresh.iter().rev().chain(self.list.iter().rev()).take_while(|e| e.tick >= tick).any(|c| c.is_in(lo, hi))
+    }
+}
+
+/// The changes of a tick, those of a section together where they are many.
+fn changes(tick: u32, at: &[[i32; 3]], mut add: impl FnMut(Change)) {
+    let one = |at: &[i32; 3]| Change { tick, at: *at, many: None };
+    if at.len() < Change::TOGETHER {
+        return at.iter().map(one).for_each(add);
+    }
+    let mut sections: Vec<([i32; 3], Vec<[i32; 3]>)> = Vec::new();
+    let mut index: rustc_hash::FxHashMap<[i32; 3], usize> = Default::default();
+    for p in at {
+        let of = p.map(|v| v >> 4);
+        // (Mostly the section of the block before.)
+        let i = match sections.last() {
+            Some(s) if s.0 == of => sections.len() - 1,
+            _ => *index.entry(of).or_insert_with(|| {
+                sections.push((of, Vec::new()));
+                sections.len() - 1
+            }),
+        };
+        sections[i].1.push(*p);
+    }
+    for (of, blocks) in sections {
+        if blocks.len() < Change::TOGETHER {
+            blocks.iter().map(one).for_each(&mut add);
+            continue;
+        }
+        let mut bits = Box::new([0; 64]);
+        for [x, y, z] in blocks {
+            bits[((y & 15) << 2 | (z & 15) >> 2) as usize] |= 1u64 << ((z & 3) << 4 | x & 15);
+        }
+        add(Change { tick, at: of, many: Some(bits) });
     }
 }
 
@@ -531,6 +589,24 @@ impl Recent {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn many_changes_are_known_as_one_by_one() {
+        let mut rng = fastrand::Rng::with_seed(7);
+        for round in 0..40 {
+            let wide = [4, 20, 40][round % 3];
+            let p = |rng: &mut fastrand::Rng| [0; 3].map(|_| rng.i32(-wide..wide));
+            let all: Vec<(u64, Vec<[i32; 3]>)> = (0..4).map(|t| (10 + t, (0..rng.usize(0..3000)).map(|_| p(&mut rng)).collect())).collect();
+            let mut r = Recent::default();
+            all.iter().for_each(|(tick, at)| r.note(*tick, at));
+            for _ in 0..300 {
+                let (a, size, since) = (p(&mut rng), rng.i32(0..20), rng.u64(9..15));
+                let hi = a.map(|v| v + rng.i32(0..=size));
+                let want = all.iter().any(|(tick, at)| *tick >= since && at.iter().any(|p| (0..3).all(|i| (a[i]..=hi[i]).contains(&p[i]))));
+                assert_eq!(r.any(since, a, hi), want, "{a:?} {hi:?} since {since}");
+            }
+        }
+    }
 
     #[test]
     fn a_client_that_moves_every_tick_needs_no_clock() {
@@ -602,11 +678,11 @@ mod tests {
     #[test]
     fn old_changes_are_forgotten() {
         let mut r = Recent::default();
-        r.note(100, [[1, 2, 3]]);
+        r.note(100, &[[1, 2, 3]]);
         assert!(r.any(100, [0; 3], [5; 3]) && !r.any(101, [0; 3], [5; 3]) && !r.any(100, [2; 3], [5; 3]));
-        r.note(900, [[9, 9, 9]]);
+        r.note(900, &[[9, 9, 9]]);
         assert!(!r.any(50, [0; 3], [5; 3]));
-        r.note(901, (0..70_000).map(|i| [i, 0, 0]));
+        r.note(901, &(0..70_000).map(|i| [i * 16, 0, 0]).collect::<Vec<_>>());
         assert!(r.any(900, [0, 5, 0], [1, 5, 0]), "too many to know");
     }
 }
