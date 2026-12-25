@@ -12,6 +12,8 @@ use std::sync::Arc;
 /// `NoiseColumn.SOLID`: the noise says stone (the material rules pick the block later).
 pub const SOLID: u16 = u16::MAX;
 pub const AIR: u16 = ids::AIR;
+/// What a block is depends on how thin its air is.
+pub const ASK: u16 = u16::MAX - 1;
 /// `DimensionType.WAY_BELOW_MIN_Y`.
 pub const WAY_BELOW_MIN_Y: i32 = -2032 << 4;
 
@@ -168,6 +170,8 @@ impl Aquifer {
         Aquifer::Noise(Box::new(aq))
     }
 
+    /// What a block is. With a density that is not a number (`cells`: one that is 0 or less),
+    /// `ASK` if more has to be known of it.
     #[inline]
     pub fn compute(&mut self, ctx: &mut Ctx, x: i32, y: i32, z: i32, density: f64) -> u16 {
         match self {
@@ -310,6 +314,9 @@ impl NoiseAquifer {
         if fluid == ids::WATER && self.picker.at(x, y - 1, z).at(y - 1) == ids::LAVA {
             self.schedule_fluid_update = true;
             return fluid;
+        }
+        if density.is_nan() {
+            return ASK;
         }
         let mut barrier = f64::NAN;
         let s2 = self.status(ctx, c2);

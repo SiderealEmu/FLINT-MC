@@ -19,12 +19,15 @@ const STEP: i32 = 8;
 const MARGIN: f32 = 1e-3;
 
 /// The blocks a bound is for: all with a height from `y0` to `y1`, in each column of `grid`
-/// by itself (`columns`), or in the whole of its area together.
+/// by itself (`columns`), or in the whole of its area together. With `cells`, one bound for
+/// each box of that size in `grid`, in the order of a volume's values; what does not look at
+/// single boxes then answers for all of `grid`, which is right for each of them.
 struct Over {
     grid: Volume,
     columns: bool,
     y0: i32,
     y1: i32,
+    cells: Option<[i32; 3]>,
 }
 
 /// How many layers of `vol`, from its bottom, may hold a density above zero.
@@ -40,12 +43,67 @@ pub fn layers_below_sky(density: &Sampler, ctx: &mut Ctx, vol: &Volume) -> i32 {
         let from = mid * STEP;
         let empty = from >= vol.size_y || {
             let mut b = [INFINITE];
-            bound(density, ctx, &Over { grid: *vol, columns: false, y0: vol.block_y(from), y1: vol.max_y() }, &mut b);
+            bound(density, ctx, &Over { grid: *vol, columns: false, y0: vol.block_y(from), y1: vol.max_y(), cells: None }, &mut b);
             b[0].max < -MARGIN
         };
         if empty { hi = mid } else { lo = mid + 1 }
     }
     if lo >= steps { vol.size_y } else { (lo * STEP).min(vol.size_y) }
+}
+
+/// What `s` can be in each box of `cell` blocks of `vol`, which is made of whole ones, in the
+/// order of a volume's values. The corners of its noise cells are sampled for that; the context
+/// keeps them (`Ctx::whole`).
+pub fn in_cells(s: &Sampler, ctx: &mut Ctx, vol: &Volume, cell: [i32; 3]) -> Vec<Interval> {
+    let n = vol.size() / (cell[0] * cell[1] * cell[2]) as usize;
+    let mut out = vec![INFINITE; n];
+    bound(s, ctx, &Over { grid: *vol, columns: false, y0: vol.min_y, y1: vol.max_y(), cells: Some(cell) }, &mut out);
+    out
+}
+
+/// Calls `f` for each box: its place in the order, its lowest block and its highest.
+fn each_cell(vol: &Volume, cell: [i32; 3], mut f: impl FnMut(usize, [i32; 3], [i32; 3])) {
+    let mut i = 0;
+    for x in (vol.min_x..=vol.max_x()).step_by(cell[0] as usize) {
+        for z in (vol.min_z..=vol.max_z()).step_by(cell[2] as usize) {
+            for y in (vol.min_y..=vol.max_y()).step_by(cell[1] as usize) {
+                f(i, [x, y, z], [x + cell[0] - 1, y + cell[1] - 1, z + cell[2] - 1]);
+                i += 1;
+            }
+        }
+    }
+}
+
+/// Every block of a box is a mix of the samples at its corners, so it is between the lowest and
+/// the highest of them. `cells` are the samples of `grid`, one box apart.
+fn between_corners(cells: &[f32], grid: &Volume, of: [i32; 3], out: &mut [Interval]) {
+    // (A sum of numbers is a number: one that is not would be lost among the lowest and highest.)
+    if !cells.iter().sum::<f32>().is_finite() {
+        return out.fill(INFINITE);
+    }
+    let rows = grid.size_y as usize;
+    let column = |x: i32, z: i32| &cells[grid.index(x.min(grid.size_x - 1), 0, z.min(grid.size_z - 1))..][..rows];
+    let (mut low, mut high) = (vec![0f32; rows], vec![0f32; rows]);
+    let mut boxes = out.chunks_exact_mut(of[1] as usize);
+    for x in 0..of[0] {
+        for z in 0..of[2] {
+            low.copy_from_slice(column(x, z));
+            high.copy_from_slice(&low);
+            for next in [column(x + 1, z), column(x, z + 1), column(x + 1, z + 1)] {
+                for ((l, h), v) in low.iter_mut().zip(&mut high).zip(next) {
+                    *l = if *v < *l { *v } else { *l };
+                    *h = if *v > *h { *v } else { *h };
+                }
+            }
+            for (y, o) in boxes.next().unwrap().iter_mut().enumerate() {
+                let up = (y + 1).min(rows - 1);
+                let (l, h) = (low[y].min(low[up]), high[y].max(high[up]));
+                // The mix is rounded a few times.
+                let e = 1e-5 * l.abs().max(h.abs());
+                *o = Interval::of(l - e, h + e);
+            }
+        }
+    }
 }
 
 /// What `s` can be for each column of `over`. What is not worked out here may be anything.
@@ -87,12 +145,25 @@ fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut [Interval]) {
             }
             ctx.release(v);
         }
+        // Of the boxes of one column, for those of all.
+        SliceXz(i, x, z) if let Some([_, height, _]) = over.cells => {
+            let g = &over.grid;
+            let grid = Volume::stepped(1, g.size_y, 1, *x, g.min_y, *z, 1, g.step_y, 1);
+            let mut v = vec![INFINITE; (g.size_y / height) as usize];
+            bound(i, ctx, &Over { grid, cells: Some([1, height, 1]), ..*over }, &mut v);
+            out.chunks_exact_mut(v.len()).for_each(|o| o.copy_from_slice(&v));
+        }
         // Of one column, for all of them.
         SliceXz(i, x, z) => {
             let grid = Volume::stepped(1, 1, 1, *x, 0, *z, over.grid.step_x, over.grid.step_y, over.grid.step_z);
             let mut v = [INFINITE];
             bound(i, ctx, &Over { grid, columns: true, ..*over }, &mut v);
             out.fill(v[0]);
+        }
+        Gradient { axis: Axis::Y, g: g @ sampler::Gradient::Clamped { .. }, from_value, factor } if over.cells.is_some() => {
+            each_cell(&over.grid, over.cells.unwrap(), |i, low, high| {
+                out[i] = Interval::encapsulating2(g.compute(low[1], *from_value, *factor), g.compute(high[1], *from_value, *factor));
+            });
         }
         Gradient { axis: Axis::Y, g: g @ sampler::Gradient::Clamped { .. }, from_value, factor } => {
             out.fill(Interval::encapsulating2(g.compute(over.y0, *from_value, *factor), g.compute(over.y1, *from_value, *factor)));
@@ -136,19 +207,29 @@ fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut [Interval]) {
                 }
             }
         }
-        RangeChoiceConst { inside, outside, .. } => out.fill(Interval::encapsulating2(*inside, *outside)),
+        RangeChoiceConst { input, min, max, inside, outside } => each!(input, |v| match in_range(&v, *min, *max) {
+            Some(true) => c(*inside),
+            Some(false) => c(*outside),
+            None => Interval::encapsulating2(*inside, *outside),
+        }),
         RangeChoice { input, min, max, inside, outside } => {
             let mut v = vec![INFINITE; out.len()];
             bound(input, ctx, over, &mut v);
-            let surely = |v: &Interval| v.min >= *min + MARGIN && v.max < *max - MARGIN;
-            bound(inside, ctx, over, out);
-            if !v.iter().all(surely) {
-                let mut other = vec![INFINITE; out.len()];
-                bound(outside, ctx, over, &mut other);
-                for ((o, other), v) in out.iter_mut().zip(other).zip(&v) {
-                    if !surely(v) {
-                        *o = Interval::encapsulating([*o, other]);
-                    }
+            let surely = |yes: bool| v.iter().all(|v| in_range(v, *min, *max) == Some(yes));
+            if surely(true) {
+                return bound(inside, ctx, over, out);
+            }
+            bound(outside, ctx, over, out);
+            if surely(false) {
+                return;
+            }
+            let mut other = vec![INFINITE; out.len()];
+            bound(inside, ctx, over, &mut other);
+            for ((o, inside), v) in out.iter_mut().zip(other).zip(&v) {
+                match in_range(v, *min, *max) {
+                    Some(true) => *o = inside,
+                    Some(false) => {}
+                    None => *o = Interval::encapsulating([*o, inside]),
                 }
             }
         }
@@ -156,6 +237,21 @@ fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut [Interval]) {
         Undivided(i) => bound(i, ctx, over, out),
         Blend(i) => bound(i, ctx, over, out),
         Beardifier if ctx.beardifier.is_none_or(|b| over.y0 > b.max_y()) => out.fill(c(0.0)),
+        Beardifier if let (Some(b), Some(cell)) = (ctx.beardifier, over.cells) => {
+            each_cell(&over.grid, cell, |i, low, high| out[i] = if b.is_zero_in(low, high) { c(0.0) } else { INFINITE });
+        }
+        // The corners of the boxes are samples of it.
+        Upscale { input, mode, cell, .. } if over.cells == Some(*cell) && mode.iter().all(|m| matches!(m, Mode::Linear | Mode::Nearest)) => {
+            let g = &over.grid;
+            let of = [g.size_x / cell[0], g.size_y / cell[1], g.size_z / cell[2]];
+            match sampler::corners_of_whole(ctx, input, *mode, *cell) {
+                Some(at) if ctx.grids[at].1.size_x > of[0] && ctx.grids[at].1.size_y > of[1] && ctx.grids[at].1.size_z > of[2] => {
+                    let (_, grid, samples) = &ctx.grids[at];
+                    between_corners(samples, grid, of, out);
+                }
+                _ => out.fill(INFINITE),
+            }
+        }
         // Every block is a mix of the grid points around it.
         Upscale { input, mode, cell, .. } if !over.columns && mode.iter().all(|m| matches!(m, Mode::Linear | Mode::Nearest)) => {
             let g = &over.grid;
@@ -163,7 +259,7 @@ fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut [Interval]) {
                 return out.fill(INFINITE);
             };
             let grid = Volume::stepped(px.sample_count, 1, pz.sample_count, px.sample_min, 0, pz.sample_min, px.sample_step, cell[1], pz.sample_step);
-            let columns = Over { grid, columns: true, y0: over.y0.div_euclid(cell[1]) * cell[1], y1: (over.y1.div_euclid(cell[1]) + 1) * cell[1] };
+            let columns = Over { grid, columns: true, y0: over.y0.div_euclid(cell[1]) * cell[1], y1: (over.y1.div_euclid(cell[1]) + 1) * cell[1], cells: None };
             let mut v = vec![INFINITE; grid.size()];
             bound(input, ctx, &columns, &mut v);
             let all = Interval::encapsulating(v);
@@ -177,6 +273,17 @@ fn bound(s: &Sampler, ctx: &mut Ctx, over: &Over, out: &mut [Interval]) {
         if o.is_nai() {
             *o = INFINITE;
         }
+    }
+}
+
+/// Whether all numbers of `v` are from `min` to below `max`, or none is. None if it may be either.
+fn in_range(v: &Interval, min: f32, max: f32) -> Option<bool> {
+    if v.min >= min + MARGIN && v.max < max - MARGIN {
+        Some(true)
+    } else if v.max < min - MARGIN || v.min >= max + MARGIN {
+        Some(false)
+    } else {
+        None
     }
 }
 
