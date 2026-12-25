@@ -1,7 +1,7 @@
 name: Draft a release
 
 # Started by hand (Actions, "Draft a release", "Run workflow") with a version number. Makes a draft
-# from the development build (scripts/draft_release.sh). The owner publishes it on the Releases
+# from a development build (scripts/draft_release.sh). The owner publishes it on the Releases
 # page; until then nobody else sees it and there is no tag.
 on:
   workflow_dispatch:
@@ -9,6 +9,9 @@ on:
       version:
         description: The version, such as 0.9.0
         required: true
+      commit:
+        description: The development build of which commit (empty means the newest)
+        required: false
       try:
         description: Only try it, and make no draft
         type: boolean
@@ -19,6 +22,7 @@ concurrency:
 
 permissions:
   contents: write
+  actions: read # the files of an earlier development build
 
 jobs:
   draft:
@@ -28,9 +32,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: main
+          fetch-depth: 0
           persist-credentials: false
-      - run: .github/scripts/draft_release.sh "$VERSION"
+      - uses: dtolnay/rust-toolchain@stable
+        if: inputs.commit
+      - run: .github/scripts/draft_release.sh "$VERSION" "$COMMIT"
         env:
           VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
           DRY_RUN: ${{ inputs.try && '1' || '' }}
           GH_TOKEN: ${{ github.token }}
