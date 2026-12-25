@@ -138,7 +138,7 @@ impl Skeleton {
                     volume: 1.0,
                     pitch: 1.0,
                     source: 5,
-                    mob: Some((ty::STRAY, false)),
+                    mob: Some((ty::SKELETON, false)), // (whom Bedrock keeps the sound with)
                     block: 0,
                 });
             }

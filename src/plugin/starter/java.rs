@@ -134,7 +134,7 @@ pub fn plugin(id: &str, kotlin: bool) -> Vec<(String, String)> {
         .collect();
     let build = format!(
         "// A plugin for Flint. `gradle build` makes `build/{id}.wasm`: put that file into the server's\n\
-         // `plugins` folder and type `/plugins reload`. `flint --test-plugin` in this folder plays the tests in `tests`.\n\
+         // `plugins` folder and type `/plugins reload changed`. `flint --test-plugin` in this folder plays the tests in `tests`.\n\
          // All that a plugin can do: `{SDK}/README.md`.\n{}",
         named(&build)
     );

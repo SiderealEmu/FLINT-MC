@@ -3,6 +3,7 @@
 //! biome zoom (`CachedChunkBiomeResolver`), plus the biome data generation needs
 //! (temperature, carvers, features).
 
+use super::nearest::Depths;
 use super::noise::Simplex;
 use super::rand::Random;
 use super::router::{self, RandomState};
@@ -55,8 +56,15 @@ impl From<Param> for Span {
     }
 }
 
+impl From<Span> for Param {
+    #[inline]
+    fn from(s: Span) -> Param {
+        Param { min: s.min as i64, max: s.max as i64 }
+    }
+}
+
 impl Span {
-    fn with(self, o: Span) -> Span {
+    pub(super) fn with(self, o: Span) -> Span {
         Span { min: self.min.min(o.min), max: self.max.max(o.max) }
     }
 
@@ -70,15 +78,30 @@ impl Span {
 }
 
 /// A point in the seven dimensions, or a box around some.
-type Space = [Span; 7];
+pub(super) type Space = [Span; 7];
 
 /// Its squared distance to a target.
 #[inline]
-fn distance(s: &Space, t: &[i64; 7]) -> i64 {
+pub(super) fn distance(s: &Space, t: &[i64; 7]) -> i64 {
+    let mut d = 0i64;
+    for i in 0..7 {
+        let v = Param::from(s[i]).distance(t[i]);
+        d = d.wrapping_add(v.wrapping_mul(v));
+    }
+    d
+}
+
+/// `distance` if it is below `best`, else any number from `best` up. Most boxes are too far off in
+/// one of the first dimensions, and the others need not be looked at then.
+#[inline]
+fn distance_below(s: &Space, t: &[i64; 7], best: i64) -> i64 {
     let mut d = 0i64;
     for i in 0..7 {
         let v = Param { min: s[i].min as i64, max: s[i].max as i64 }.distance(t[i]);
         d = d.wrapping_add(v.wrapping_mul(v));
+        if d >= best {
+            break;
+        }
     }
     d
 }
@@ -94,11 +117,6 @@ impl Node {
             Node::Leaf { space, .. } | Node::Sub { space, .. } => space,
         }
     }
-
-    #[inline]
-    fn distance(&self, t: &[i64; 7]) -> i64 {
-        distance(self.space(), t)
-    }
 }
 
 /// `Climate.RTree`: nearest parameter point search, built and searched exactly like vanilla
@@ -108,6 +126,8 @@ pub struct RTree {
     /// all the dimensions.
     root: OnceLock<Node>,
     leaves: Box<[(Space, BiomeId)]>,
+    /// For whole columns (`nearest`).
+    depths: OnceLock<Option<Depths>>,
     key: usize,
 }
 
@@ -194,55 +214,109 @@ impl Builder<'_> {
 }
 
 thread_local! {
-    static LAST: RefCell<HashMap<usize, usize>> = RefCell::new(HashMap::new());
+    /// The last answer of each tree the thread has searched, by the tree's key. (There are few.)
+    static LAST: RefCell<Vec<(usize, usize)>> = const { RefCell::new(Vec::new()) };
 }
 
 impl RTree {
     pub fn new(entries: Vec<(Space, BiomeId)>) -> Self {
         static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(1);
-        RTree { root: OnceLock::new(), leaves: entries.into(), key: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+        RTree { root: OnceLock::new(), leaves: entries.into(), depths: OnceLock::new(), key: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
     }
 
     fn root(&self) -> &Node {
         self.root.get_or_init(|| build(&self.leaves, 19))
     }
 
+    pub(super) fn points(&self) -> &[(Space, BiomeId)] {
+        &self.leaves
+    }
+
+    /// The points by their depths, unless those are too many.
+    pub(super) fn depths(&self) -> Option<&Depths> {
+        fn walk(n: &Node, out: &mut Vec<u32>) {
+            match n {
+                Node::Leaf { id, .. } => out.push(*id),
+                Node::Sub { children, .. } => children.iter().for_each(|c| walk(c, out)),
+            }
+        }
+        let depths = self.depths.get_or_init(|| {
+            let mut order = Vec::with_capacity(self.leaves.len());
+            walk(self.root(), &mut order);
+            Depths::new(&self.leaves, &order)
+        });
+        depths.as_ref()
+    }
+
+    /// What this thread's last search came to.
+    pub(super) fn last(&self) -> Option<usize> {
+        LAST.with(|l| l.borrow().iter().find(|(k, _)| *k == self.key).map(|(_, leaf)| *leaf))
+    }
+
+    pub(super) fn set_last(&self, leaf: Option<usize>) {
+        let Some(leaf) = leaf else { return };
+        LAST.with(|l| {
+            let mut l = l.borrow_mut();
+            match l.iter_mut().find(|(k, _)| *k == self.key) {
+                Some(e) => e.1 = leaf,
+                None => l.push((self.key, leaf)),
+            }
+        })
+    }
+
     fn leaf_distance(&self, i: usize, t: &[i64; 7]) -> i64 {
         distance(&self.leaves[i].0, t)
     }
 
-    fn search_node(&self, n: &Node, t: &[i64; 7], cand: Option<usize>) -> Option<usize> {
+    /// Puts the nearest point below `n` in `best` (its distance and its number), if it is nearer than what is there.
+    fn search_node(&self, n: &Node, t: &[i64; 7], best: &mut (i64, usize)) {
         match n {
-            Node::Leaf { id, .. } => Some(*id as usize),
+            Node::Leaf { space, id } => {
+                let d = distance_below(space, t, best.0);
+                if d < best.0 {
+                    *best = (d, *id as usize);
+                }
+            }
             Node::Sub { children, .. } => {
-                let mut min = cand.map_or(i64::MAX, |c| self.leaf_distance(c, t));
-                let mut closest = cand;
                 for c in children.iter() {
-                    let cd = c.distance(t);
-                    if min > cd {
-                        let leaf = self.search_node(c, t, closest);
-                        let ld = match c {
-                            Node::Leaf { .. } => cd,
-                            _ => leaf.map_or(i64::MAX, |l| self.leaf_distance(l, t)),
-                        };
-                        if min > ld {
-                            min = ld;
-                            closest = leaf;
-                        }
+                    // (Nothing is nearer than 0, and the next cell mostly lies in the box of the last one's point.)
+                    if best.0 == 0 {
+                        return;
+                    }
+                    if matches!(c, Node::Leaf { .. }) || distance_below(c.space(), t, best.0) < best.0 {
+                        self.search_node(c, t, best);
                     }
                 }
-                closest
             }
         }
     }
 
-    /// `findValue` for a quantized target (the 7th coordinate, offset, is 0).
-    pub fn find(&self, target: [i64; 6]) -> BiomeId {
+    /// The number of the point nearest to a target. `last`, what was found for the target before this
+    /// one, wins against points that are just as near.
+    fn nearest(&self, target: [i64; 6], last: Option<usize>) -> usize {
+        // (The 7th coordinate, offset, is 0.)
         let t = [target[0], target[1], target[2], target[3], target[4], target[5], 0];
-        let last = LAST.with(|l| l.borrow().get(&self.key).copied());
-        let leaf = self.search_node(self.root(), &t, last).unwrap();
-        LAST.with(|l| l.borrow_mut().insert(self.key, leaf));
-        self.leaves[leaf].1
+        let mut best = last.map_or((i64::MAX, usize::MAX), |l| (self.leaf_distance(l, &t), l));
+        self.search_node(self.root(), &t, &mut best);
+        best.1
+    }
+
+    /// `findValue` for a quantized target.
+    pub fn find(&self, target: [i64; 6]) -> BiomeId {
+        let mut biome = 0;
+        self.find_each([target], |b| biome = b);
+        biome
+    }
+
+    /// `find` for one target after the other.
+    pub fn find_each(&self, targets: impl IntoIterator<Item = [i64; 6]>, mut found: impl FnMut(BiomeId)) {
+        let mut last = self.last();
+        for t in targets {
+            let leaf = self.nearest(t, last);
+            last = Some(leaf);
+            found(self.leaves[leaf].1);
+        }
+        self.set_last(last);
     }
 }
 
@@ -496,7 +570,9 @@ impl Source {
     pub fn volume_biomes(&self, rs: &RandomState, ctx: &mut Ctx, vol: &Volume) -> Vec<BiomeId> {
         let Source::MultiNoise(tree) = self else { return Vec::new() };
         let bufs = self.volume_climates(rs, ctx, vol);
-        (0..vol.size()).map(|i| tree.find(std::array::from_fn(|k| quantize(bufs[k][i])))).collect()
+        let mut out = Vec::with_capacity(vol.size());
+        tree.find_each((0..vol.size()).map(|i| std::array::from_fn(|k| quantize(bufs[k][i]))), |b| out.push(b));
+        out
     }
 
     /// `createNoiseBiomes` for one chunk: noise biomes for its 4 x height/4 x 4 cells, with a
@@ -518,15 +594,8 @@ impl Source {
                     .collect();
                 // (In `NoiseBiomeChunk.fillSections`' order: of two biomes that fit equally well, a cell
                 // gets the one the cell before it got.)
-                for qy in 0..qh {
-                    for qz in 0..4 {
-                        for qx in 0..4 {
-                            let i = vol.index(qx, qy, qz);
-                            let t: [i64; 6] = std::array::from_fn(|k| quantize(bufs[k][i]));
-                            biomes[NoiseBiomes::idx(qx, qy, qz)] = tree.find(t);
-                        }
-                    }
-                }
+                let columns: [usize; 16] = std::array::from_fn(|i| (i & 3) * 4 + (i >> 2));
+                tree.find_columns(&bufs, &columns, qh as usize, &mut biomes);
             }
             _ => {
                 // NoiseBiomeChunk.fillSections walks sections bottom-up, cells y, z, x.
@@ -557,7 +626,9 @@ impl Source {
                 t[k] = quantize(buf[vol.index(0, i as i32, 0)]);
             }
         }
-        climate.into_iter().map(|t| tree.find(t)).collect()
+        let mut out = Vec::with_capacity(climate.len());
+        tree.find_each(climate, |b| out.push(b));
+        out
     }
 }
 
@@ -722,6 +793,7 @@ pub fn with_block_buffer<R>(height: i32, f: impl FnOnce(&mut [BiomeId]) -> R) ->
 /// Per-block biomes of one chunk from the noise biomes of it and its 8 neighbours
 /// (`CachedChunkBiomeResolver`). `nb(dx, dz)` gives the neighbour at chunk offset dx, dz.
 pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, nb: &dyn Fn(i32, i32) -> Arc<NoiseBiomes>, out: &mut [BiomeId]) {
+    debug_assert!(min_y % 4 == 0 && height % 4 == 0, "whole cells");
     let zseed = zoom_seed(seed);
     let min_qx = (cx << 2) - 1;
     let min_qy = (min_y >> 2) - 1;
@@ -729,86 +801,99 @@ pub fn fill_block_biomes(cx: i32, cz: i32, min_y: i32, height: i32, seed: i64, n
     let ysize = (height >> 2) + 2;
     let n = (6 * ysize * 6) as usize;
     let mut cells = vec![0u8; n];
-    // Written in full below, and large enough to be kept for the next chunk.
-    static FIDDLES: Kept<Vec<f64>> = Kept::new();
-    let mut fid = FIDDLES.take().unwrap_or_default();
-    fid.resize(n * 3, 0.0);
-    let index = |x: i32, y: i32, z: i32| ((x * 6 + z) * ysize + y) as usize;
-    let chunks: Vec<Arc<NoiseBiomes>> = (0..9).map(|i| nb(i / 3 - 1, i % 3 - 1)).collect();
-    for x in 0..6 {
+    let index = |x: i32, y: i32, z: i32| ((y * 6 + z) * 6 + x) as usize;
+    let chunks: [Arc<NoiseBiomes>; 9] = std::array::from_fn(|i| nb(i as i32 / 3 - 1, i as i32 % 3 - 1));
+    for y in 0..ysize {
         for z in 0..6 {
-            for y in 0..ysize {
-                let i = index(x, y, z);
+            for x in 0..6 {
                 let (qx, qy, qz) = (min_qx + x, min_qy + y, min_qz + z);
                 let c = &chunks[(((qx >> 2) - cx + 1) * 3 + ((qz >> 2) - cz + 1)) as usize];
-                cells[i] = c.get(qx, qy, qz);
-                let mut f = zseed;
-                for s in [qx, qy, qz, qx, qy, qz] {
-                    f = lcg(f, s as i64);
-                }
-                fid[3 * i] = fiddle(f);
-                f = lcg(f, zseed);
-                fid[3 * i + 1] = fiddle(f);
-                f = lcg(f, zseed);
-                fid[3 * i + 2] = fiddle(f);
+                cells[index(x, y, z)] = c.get(qx, qy, qz);
             }
         }
     }
-    // Where the 8 noise biomes around a block are all the same, the nearest of them is that
-    // biome whatever the distances are, so most blocks need no distance maths at all.
-    let mut uniform = vec![false; n];
-    for x in 0..5 {
-        for z in 0..5 {
-            for y in 0..ysize - 1 {
-                let b = cells[index(x, y, z)];
-                uniform[index(x, y, z)] = (1..8).all(|i| cells[index(x + (i >> 2), y + ((i >> 1) & 1), z + (i & 1))] == b);
+    // How far a cell's biome is moved along x, y and z. (NaN: nobody asked yet.)
+    static FIDDLES: Kept<Vec<[f64; 3]>> = Kept::new();
+    let mut fiddles = FIDDLES.take().unwrap_or_default();
+    fiddles.clear();
+    fiddles.resize(n, [f64::NAN; 3]);
+    let mut moved = |x: i32, y: i32, z: i32| {
+        let to = &mut fiddles[index(x, y, z)];
+        if to[0].is_nan() {
+            let mut f = zseed;
+            for s in [min_qx + x, min_qy + y, min_qz + z].into_iter().cycle().take(6) {
+                f = lcg(f, s as i64);
+            }
+            for by in to.iter_mut() {
+                *by = fiddle(f);
+                f = lcg(f, zseed);
             }
         }
-    }
-    let (bx0, bz0) = (cx << 4, cz << 4);
-    // Along x a row of 16 blocks crosses 5 cells of noise biomes: 2, 4, 4, 4 and 2 blocks.
-    const RUNS: [(i32, i32); 5] = [(0, 2), (2, 6), (6, 10), (10, 14), (14, 16)];
-    for y in 0..height {
-        let ay = min_y + y - 2;
-        let (py, fy) = ((ay >> 2) - min_qy, (ay & 3) as f64 / 4.0);
-        for z in 0..16 {
-            let az = bz0 + z - 2;
-            let (pz, fz) = ((az >> 2) - min_qz, (az & 3) as f64 / 4.0);
-            let row = &mut out[((y * 16 + z) * 16) as usize..][..16];
-            for (px, &(from, to)) in RUNS.iter().enumerate() {
-                let px = px as i32;
-                let k0 = index(px, py, pz);
-                if uniform[k0] {
-                    row[from as usize..to as usize].fill(cells[k0]);
-                    continue;
-                }
-                for x in from..to {
-                    let fx = ((bx0 + x - 2) & 3) as f64 / 4.0;
-                    let mut min_i = 0;
-                    let mut min_d = f64::INFINITY;
-                    for i in 0..8 {
-                        let (xe, ye, ze) = (i & 4 == 0, i & 2 == 0, i & 1 == 0);
-                        let k = index(if xe { px } else { px + 1 }, if ye { py } else { py + 1 }, if ze { pz } else { pz + 1 });
-                        let dx = if xe { fx } else { fx - 1.0 } + fid[3 * k];
-                        let dy = if ye { fy } else { fy - 1.0 } + fid[3 * k + 1];
-                        let dz = if ze { fz } else { fz - 1.0 } + fid[3 * k + 2];
-                        let d = dx * dx + dy * dy + dz * dz;
-                        if min_d > d {
-                            min_i = i;
-                            min_d = d;
+        *to
+    };
+    // The blocks that lie between the same 8 cells: from two before the second one, or the chunk's
+    // edge, to two before the next.
+    let between = |p: i32, size: i32| (p * 4 - 2).max(0)..(p * 4 + 2).min(size);
+    for py in 0..ysize - 1 {
+        let ys = between(py, height);
+        // Mostly there is only one biome far and wide.
+        let around = &cells[index(0, py, 0)..index(0, py + 2, 0)];
+        if around[1..] == around[..around.len() - 1] {
+            out[ys.start as usize * 256..ys.end as usize * 256].fill(around[0]);
+            continue;
+        }
+        for pz in 0..5 {
+            let zs = between(pz, 16);
+            for px in 0..5 {
+                let xs = between(px, 16);
+                let corner = |i: i32| (px + (i >> 2), py + (i >> 1 & 1), pz + (i & 1));
+                let biomes: [BiomeId; 8] = std::array::from_fn(|i| {
+                    let (x, y, z) = corner(i as i32);
+                    cells[index(x, y, z)]
+                });
+                // Where the 8 are all the same, it does not matter which is the nearest.
+                if biomes == [biomes[0]; 8] {
+                    for y in ys.clone() {
+                        for z in zs.clone() {
+                            out[((y * 16 + z) * 16 + xs.start) as usize..][..xs.len()].fill(biomes[0]);
                         }
                     }
-                    let k = index(
-                        if min_i & 4 == 0 { px } else { px + 1 },
-                        if min_i & 2 == 0 { py } else { py + 1 },
-                        if min_i & 1 == 0 { pz } else { pz + 1 },
-                    );
-                    row[x as usize] = cells[k];
+                    continue;
+                }
+                // Squares of the distances to each corner along each axis, for the 4 places between.
+                let mut squares = [[[0f64; 4]; 3]; 8];
+                for (i, of) in (0..).zip(&mut squares) {
+                    let (x, y, z) = corner(i);
+                    let by = moved(x, y, z);
+                    for (axis, far) in [i >> 2, i >> 1 & 1, i & 1].into_iter().enumerate() {
+                        for at in 0..4 {
+                            let d = at as f64 / 4.0 - far as f64 + by[axis];
+                            of[axis][at] = d * d;
+                        }
+                    }
+                }
+                for y in ys.clone() {
+                    for z in zs.clone() {
+                        let (fy, fz) = (((y + 2) & 3) as usize, ((z + 2) & 3) as usize);
+                        let (mut least, mut nearest) = ([f64::INFINITY; 4], [0u64; 4]);
+                        for (i, of) in (0u64..).zip(&squares) {
+                            for x in 0..4 {
+                                let d = of[0][x] + of[1][fy] + of[2][fz];
+                                let nearer = d < least[x];
+                                least[x] = if nearer { d } else { least[x] };
+                                nearest[x] = if nearer { i } else { nearest[x] };
+                            }
+                        }
+                        let row = &mut out[((y * 16 + z) * 16) as usize..][..16];
+                        for x in xs.clone() {
+                            row[x as usize] = biomes[nearest[((x + 2) & 3) as usize] as usize];
+                        }
+                    }
                 }
             }
         }
     }
-    FIDDLES.put(fid);
+    FIDDLES.put(fiddles);
 }
 
 // ---------------------------------------------------------------- biome data
@@ -1052,6 +1137,74 @@ mod tests {
                 let Some(leaves) = t.leaves.get(..n) else { continue };
                 let nodes = leaves.iter().enumerate().map(|(i, (s, _))| Node::Leaf { space: *s, id: i as u32 }).collect();
                 assert!(same(&build(leaves, 19), &as_vanilla(nodes, 19)), "{name}, {n} points");
+            }
+        }
+    }
+
+    /// The biomes of a chunk's blocks are those that `block_biome` finds for each: in land of one
+    /// biome, of a few, and with another one in every cell.
+    #[test]
+    fn a_chunks_blocks_get_their_biomes() {
+        let mut r = fastrand::Rng::with_seed(3);
+        for round in 0..24 {
+            let (cx, cz) = (r.i32(-2000..2000), r.i32(-2000..2000));
+            let (min_y, height, seed) = ([-64, 0, 16][round % 3], [384, 16, 96][round % 3], r.i64(..));
+            let often = [0, 40, 400, 1][round % 4];
+            let mut chunks = Vec::new();
+            for _ in 0..9 {
+                let cells = (0..height as usize * 4).map(|i| if often != 0 && r.usize(..often) == 0 { r.u8(..) } else { (i / 480) as u8 }).collect();
+                chunks.push(Arc::new(NoiseBiomes::from_cells(cells, min_y >> 2)));
+            }
+            let near = |dx: i32, dz: i32| chunks[((dx + 1) * 3 + dz + 1) as usize].clone();
+            let mut all = vec![255; height as usize * 256];
+            fill_block_biomes(cx, cz, min_y, height, seed, &near, &mut all);
+            let zseed = zoom_seed(seed);
+            for (i, got) in (0..).zip(&all) {
+                let (x, y, z) = ((cx << 4) + (i & 15), min_y + (i >> 8), (cz << 4) + (i >> 4 & 15));
+                let want = block_biome(zseed, x, y, z, &mut |qx, qy, qz| near((qx >> 2) - cx, (qz >> 2) - cz).get(qx, qy, qz));
+                assert_eq!(*got, want, "round {round}: {x} {y} {z}");
+            }
+        }
+    }
+
+    /// Vanilla's search, which works out every distance in full.
+    fn as_vanilla_finds(tree: &RTree, n: &Node, t: &[i64; 7], cand: Option<usize>) -> Option<usize> {
+        let children = match n {
+            Node::Leaf { id, .. } => return Some(*id as usize),
+            Node::Sub { children, .. } => children,
+        };
+        let mut min = cand.map_or(i64::MAX, |c| tree.leaf_distance(c, t));
+        let mut closest = cand;
+        for c in children.iter() {
+            if min > distance(c.space(), t) {
+                let leaf = as_vanilla_finds(tree, c, t, closest);
+                let d = leaf.map_or(i64::MAX, |l| tree.leaf_distance(l, t));
+                if min > d {
+                    min = d;
+                    closest = leaf;
+                }
+            }
+        }
+        closest
+    }
+
+    /// The same point is found as in vanilla, also where several are equally near: from one place to
+    /// the next close by, as in a chunk, and far from anywhere.
+    #[test]
+    fn climates_lead_to_vanillas_points() {
+        for name in ["overworld", "nether"] {
+            let tree = preset(name).unwrap();
+            let mut r = super::super::rand::Random::legacy(7);
+            let (mut last, mut t) = (None, [0i64; 6]);
+            for i in 0..40_000 {
+                for v in &mut t {
+                    // (Whole hundreds lie on the edges of boxes, where ties are.)
+                    *v = if i % 50 == 0 { (r.next_int_bound(500) as i64 - 250) * 100 } else { *v + (r.next_int_bound(5) as i64 - 2) * 50 };
+                }
+                let full = [t[0], t[1], t[2], t[3], t[4], t[5], 0];
+                let want = as_vanilla_finds(&tree, tree.root(), &full, last);
+                assert_eq!(Some(tree.nearest(t, last)), want, "{name} {t:?} after {last:?}");
+                last = want;
             }
         }
     }

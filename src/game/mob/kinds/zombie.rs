@@ -285,7 +285,7 @@ impl Zombie {
                 if !new.silent {
                     let p = new.block_pos();
                     cx.push(Action::LevelEvent { pos: p, java: event, bedrock: 0, data: 0 });
-                    cx.push(Action::Sound { java: "", bedrock, pos: new.pos, volume: 1.0, pitch: 1.0, source: 5, mob: Some((to, new.is_baby())), block: 0 });
+                    cx.push(Action::Sound { java: "", bedrock, pos: new.pos, volume: 1.0, pitch: 1.0, source: 5, mob: Some((m.ty, new.is_baby())), block: 0 });
                 }
                 convert::finish(m, cx, new);
                 return;

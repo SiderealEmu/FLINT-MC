@@ -244,7 +244,7 @@ func init() {
 			tell("somebody comes", "latecomer", c, 0)
 			e.Phase("gets up")
 			ma, mb = a.seq(), b.seq()
-			a.QueueBlockAction(protocol.PlayerActionStopSleeping, protocol.BlockPos{}, 0)
+			a.Send(&packet.PlayerAction{EntityRuntimeID: a.RuntimeID, ActionType: protocol.PlayerActionStopSleeping})
 			a.Ticks(20)
 			tell("gets up", "itself", a, ma)
 			tell("gets up", "watcher", b, mb)

@@ -294,7 +294,7 @@ anything in their game. Flint has its own kind of plugins, files that end in `.w
 Bukkit (`.jar` files) don't work.
 
 1. Put the `.wasm` file into the `plugins` folder.
-2. Type `plugins reload` in the console. A plugin with new blocks or items may need a restart; Flint tells you so.
+2. Type `plugins reload changed` in the console. The plugins you have already go on meanwhile. A plugin with new blocks or items may need a restart; Flint tells you so.
 3. Type `plugins`. It lists the plugins that run, and says what is wrong with those that don't.
 
 Flint can also fetch a plugin itself, from its author's page on GitHub or from a web address:
@@ -303,7 +303,7 @@ Flint can also fetch a plugin itself, from its author's page on GitHub or from a
 plugins get github:someone/shop
 ```
 
-To switch a plugin off, type `plugins off shop`. To remove it, delete its file and type `plugins reload`.
+To switch a plugin off, type `plugins off shop`. To remove it, delete its file and type `plugins reload changed`.
 
 Plugins can't reach the files on your computer, but in the game they can do a lot. Only use plugins from people you trust.
 Flint's official ones are at [FLINT-MC-PLUGINS](https://github.com/SiderealEmu/FLINT-MC-PLUGINS), and

@@ -7,7 +7,7 @@ use crate::game::form::{Field, Form};
 use crate::plugin::menu::{Do, Page};
 use crate::plugin::powers::{Power, Powers};
 use crate::plugin::updates::{self, Wish};
-use crate::plugin::{AskedBy, Downloads, FormResponse, FormValue, Standing};
+use crate::plugin::{Again, AskedBy, Downloads, FormResponse, FormValue, Standing};
 
 /// Whose forms these are, among the plugins' own.
 pub(super) const MENU: &str = "flint:plugins";
@@ -92,16 +92,21 @@ impl Sim {
                     };
                     return self.menu_page(id, ask, Page::Sure(Do::Switch { plugin: plugin.clone(), on, sure: true }, Do::Show(plugin)));
                 }
-                let begun = self.switched(&plugin, on).and_then(|()| self.reload_begun(by, false));
+                let begun = self.switched(&plugin, on).and_then(|()| self.reload_begun(by, false, Again::Changed));
                 self.menu_wait(id, begun.map(|()| format!("Switching {plugin} {}", if on { "on" } else { "off" })), Do::Show(plugin));
             }
             Do::Back(plugin) => {
-                let begun = self.version_back(&plugin).and_then(|()| self.reload_begun(by, false));
+                let begun = self.version_back(&plugin).and_then(|()| self.reload_begun(by, false, Again::Changed));
                 self.menu_wait(id, begun.map(|()| format!("Putting the {plugin} from before back")), Do::Show(plugin));
             }
-            Do::Reload => {
-                let begun = self.reload_begun(by, false);
-                self.menu_wait(id, begun.map(|()| "Loading the plugins again".into()), Do::List(0));
+            Do::Reload(again) => {
+                let (what, then) = match &again {
+                    Again::All => ("Restarting the plugins".to_string(), Do::List(0)),
+                    Again::Changed => ("Looking for what has changed".into(), Do::List(0)),
+                    Again::One(plugin) => (format!("Restarting {plugin}"), Do::Show(plugin.clone())),
+                };
+                let begun = self.reload_begun(by, false, again);
+                self.menu_wait(id, begun.map(|()| what), then);
             }
             Do::Look => {
                 let begun = self.fetch_begun(by, Wish::Look(self.plugins_here(|_| true)));
@@ -188,7 +193,10 @@ impl Sim {
         if downloads == Downloads::Operators {
             buttons.push(("Get a new plugin".into(), Do::Address));
         }
-        buttons.push(("Load the plugins again".into(), Do::Reload));
+        buttons.push(("Load what has changed".into(), Do::Reload(Again::Changed)));
+        if !all.is_empty() {
+            buttons.push(("Restart them all".into(), Do::Reload(Again::All)));
+        }
         if !all.is_empty() {
             buttons.push(("What they take".into(), Do::Takes(None)));
         }
@@ -227,6 +235,9 @@ impl Sim {
         }
         if p.runs {
             buttons.push(("What it takes".into(), Do::Takes(Some(plugin.into()))));
+        }
+        if !p.off {
+            buttons.push(("Restart it".into(), Do::Reload(Again::One(plugin.into()))));
         }
         let switch = if p.off { "Switch it on" } else { "Switch it off" };
         buttons.push((switch.into(), Do::Switch { plugin: plugin.into(), on: p.off, sure: false }));

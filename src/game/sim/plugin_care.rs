@@ -11,10 +11,10 @@ use crate::plugin::menu::Do;
 use crate::plugin::powers::{self, EVERY, EVERYTHING, Power, Powers, Rules};
 use crate::plugin::room;
 use crate::plugin::updates::{self, Answer, Have, Wish};
-use crate::plugin::{self as pl, API_VERSION, Asked, AskedBy, Downloads, Standing};
+use crate::plugin::{self as pl, API_VERSION, Again, Asked, AskedBy, Downloads, Standing};
 use crate::text::Text;
 
-const USAGE: &str = "§cUsage: /plugins [list|menu [<plugin>]|check|reload|stopped|room|times [<plugin>]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|settings [<plugin> [<setting> [<value>]]]|<plugin>]";
+const USAGE: &str = "§cUsage: /plugins [list|menu [<plugin>]|check|reload [changed|<plugin>]|stopped|room|times [<plugin>]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|settings [<plugin> [<setting> [<value>]]]|<plugin>]";
 
 /// What `/plugins` takes besides plugins' names.
 const WORDS: [&str; 17] = ["allow", "back", "check", "forbid", "get", "list", "menu", "off", "on", "reload", "room", "settings", "stopped", "times", "update", "updates", "words"];
@@ -103,8 +103,14 @@ impl Sim {
                 }
                 _ => vec!["§cThe menu is for players in the game. Here, /plugins and /plugins <plugin> tell the same".into()],
             },
-            ["check"] => return self.load_plugins_again(origin, true),
-            ["reload"] => return self.load_plugins_again(origin, false),
+            ["check"] => return self.load_plugins_again(origin, true, Again::All),
+            ["reload"] => return self.load_plugins_again(origin, false, Again::All),
+            ["reload", "changed"] => return self.load_plugins_again(origin, false, Again::Changed),
+            ["reload", id] => match self.plugins.runtime().into_iter().flat_map(|r| r.standings()).find(|p| p.info.id == id) {
+                Some(p) if p.off => vec![format!("§c{id} is switched off. /plugins on {id} starts it")],
+                Some(_) => return self.load_plugins_again(origin, false, Again::One(id.into())),
+                None => vec![format!("§cThere is no plugin {id}. (/plugins reload changed lets in what is new in the folder)")],
+            },
             ["stopped"] => self.plugins_stopped(),
             ["room"] => room_told(),
             ["times"] => self.plugin_times(),
@@ -142,6 +148,7 @@ impl Sim {
             [way, _] if way == "off" => ids(&|p| !p.off),
             [way, _] if way == "times" => ids(&|p| p.runs),
             [way, _] if way == "menu" => ids(&|_| true),
+            [way, _] if way == "reload" => ids(&|p| !p.off).into_iter().chain(["changed".to_string()]).collect(),
             [way, _] if way == "update" => ids(&|_| true).into_iter().chain(["all".to_string()]).collect(),
             [way, _] if way == "back" => updates::kept(&self.plugin_settings),
             [way, more @ ..] if way == "settings" => self.config_words(more),
@@ -310,7 +317,7 @@ impl Sim {
 
     fn switch_plugin(&mut self, origin: Origin, id: &str, on: bool) {
         match self.switched(id, on) {
-            Ok(()) => self.load_plugins_again(origin, false),
+            Ok(()) => self.load_plugins_again(origin, false, Again::Changed),
             Err(why) => self.send_to(origin, Text::plain(format!("§c{why}"))),
         }
     }
@@ -385,7 +392,7 @@ impl Sim {
         for l in lines {
             self.tell_who_asked(by, l);
         }
-        if !changed || !self.plugins.start_reload(&s, by, false) {
+        if !changed || !self.plugins.start_reload(&s, by, false, Again::Changed) {
             self.menu_done(by);
         }
     }
@@ -401,7 +408,7 @@ impl Sim {
 
     fn plugin_back(&mut self, origin: Origin, id: &str) {
         match self.version_back(id) {
-            Ok(()) => self.load_plugins_again(origin, false),
+            Ok(()) => self.load_plugins_again(origin, false, Again::Changed),
             Err(why) => self.send_to(origin, Text::plain(format!("§c{why}"))),
         }
     }
@@ -419,12 +426,12 @@ impl Sim {
     /// Make the plugins in the folder ready, to look at what they would change or to put
     /// them in the place of the ones there are. A plugin that changed takes most of a second:
     /// the game does not wait for that, and the plugins there are go on until it is done.
-    fn load_plugins_again(&mut self, origin: Origin, only_look: bool) {
+    fn load_plugins_again(&mut self, origin: Origin, only_look: bool, again: Again) {
         if self.plugins.busy() {
             return;
         }
         let by = if let Origin::Player(id) = origin { AskedBy::Player(id) } else { AskedBy::Console };
-        if let Err(why) = self.reload_begun(by, only_look) {
+        if let Err(why) = self.reload_begun(by, only_look, again) {
             self.send_to(origin, Text::plain(format!("§c{why}")));
         } else if by == AskedBy::Console {
             // (RCON gets what is said by now, and nothing later.)
@@ -437,29 +444,40 @@ impl Sim {
         }
     }
 
-    pub(super) fn reload_begun(&mut self, by: AskedBy, only_look: bool) -> Result<(), String> {
+    pub(super) fn reload_begun(&mut self, by: AskedBy, only_look: bool, again: Again) -> Result<(), String> {
         let s = self.plugin_settings.clone();
-        if self.plugins.start_reload(&s, by, only_look) { Ok(()) } else { Err("The plugins are being reloaded already".into()) }
+        if self.plugins.start_reload(&s, by, only_look, again) { Ok(()) } else { Err("The plugins are being reloaded already".into()) }
     }
 
-    /// A file in the plugins folder changed (`[plugins] watch`): the same without a command.
+    /// A file in the plugins folder changed (`[plugins] watch`): that plugin starts anew.
     pub(super) fn plugins_folder_changed(&mut self) {
-        log::info!("The plugins folder changed: reloading the plugins");
+        log::info!("The plugins folder changed: loading what is new there");
         let s = self.plugin_settings.clone();
-        self.plugins.start_reload(&s, AskedBy::Folder, false);
+        self.plugins.start_reload(&s, AskedBy::Folder, false, Again::Changed);
+    }
+
+    /// Wait for plugins that are being made ready and put them to use at once (`flint --test-plugin`:
+    /// that takes no time of the game there).
+    pub(super) fn plugins_made_ready_now(&mut self) {
+        while self.plugins.reloading.is_some() {
+            match self.plugins.reload_ready() {
+                Some((made, asked)) => self.plugins_made_ready(made, asked),
+                None => std::thread::sleep(std::time::Duration::from_millis(1)),
+            }
+        }
     }
 
     /// The plugins in the folder are ready: say what they would change, or let them in.
-    pub(super) fn plugins_made_ready(&mut self, ready: Option<pl::Ready>, asked: pl::Reloading) {
+    pub(super) fn plugins_made_ready(&mut self, made: Option<pl::Fresh>, asked: pl::Reloading) {
         if !asked.only_look {
-            return self.reload_plugins(ready, asked.by);
+            return self.reload_plugins(made, asked.by, &asked.again);
         }
         let rt = self.plugins.runtime();
-        let mut lines = match &ready {
-            Some(r) => r.compare(rt),
+        let mut lines = match &made {
+            Some(m) => m.ready.compare(rt),
             None => rt.iter().flat_map(|r| r.standings()).filter(|p| p.runs).map(|p| format!("§e{} {} is gone", p.info.id, p.info.version)).collect(),
         };
-        if ready.as_ref().is_some_and(|r| r.needs_restart(&self.plugin_settings)) {
+        if made.as_ref().is_some_and(|m| m.restart) {
             lines.push("§eWhat plugins add to the game (items, blocks, sounds, recipes, loot, ores, data pack files) changes with the next start of the server".into());
         }
         if lines.is_empty() {
@@ -469,6 +487,9 @@ impl Sim {
             });
         } else {
             lines.insert(0, "What /plugins reload would do:".into());
+            // (Who only starts anew because of another one is news to the owner.)
+            let which = made.as_ref().zip(rt).map(|(m, rt)| rt.renewal(&m.rt, &Again::Changed)).filter(|r| !r.stay.is_empty());
+            lines.extend(which.map(|r| format!("§7That starts all plugins anew. What /plugins reload changed would do: {}", plugin_reload::told(&r, false))));
         }
         for l in lines {
             self.tell_who_asked(asked.by, l);

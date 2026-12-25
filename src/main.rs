@@ -42,6 +42,7 @@ mod memory;
 mod nbt;
 mod net;
 mod open_files;
+mod own_code;
 mod playtest;
 mod plugin;
 mod query;
@@ -639,6 +640,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
             game.control.notify().send_bare("server/started");
         }
     }
+    own_code::read_ahead();
     // (A server that took over: once it has the world for good.)
     if let Some(h) = &history {
         h.begin(backup::came_from(&cfg.backup, std::path::Path::new(&cfg.world)));

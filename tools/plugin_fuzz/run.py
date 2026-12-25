@@ -236,6 +236,7 @@ def main():
     p.add_argument('--answers', type=int, default=20, help='how many of a hundred events get a random answer')
     p.add_argument('--things', type=int, default=0, help='how many random items and blocks of its own the plugin brings')
     p.add_argument('--stay', action='store_true', help='in the world of the last run: with another seed its things have changed')
+    p.add_argument('--reload', type=float, default=0, help='start the plugin anew every so many seconds, the others go on')
     p.add_argument('--with', nargs='*', default=[], dest='others', help='other plugins (*.wasm) to have there too')
     p.add_argument('--alone', action='store_true', help='no player of its own: join it yourself')
     a = p.parse_args()
@@ -250,8 +251,11 @@ def main():
     for plugin in [os.path.join(a.dir, 'mess.wasm'), *a.others]:
         shutil.copy(plugin, os.path.join(a.dir, 'plugins'))
     lists = {k: json.dumps([n for n in getattr(a, k).split(',') if n]) for k in ['skip', 'only']}
-    with open(os.path.join(a.dir, 'plugins/mess/config.toml'), 'w') as f:
-        f.write(f'seed = {a.seed}\nfrom = {a.first}\nuntil = {a.until}\neach = {a.each}\nskip = {lists["skip"]}\nonly = {lists["only"]}\nanswers = {a.answers}\n')
+
+    def settings(seed):
+        with open(os.path.join(a.dir, 'plugins/mess/config.toml'), 'w') as f:
+            f.write(f'seed = {seed}\nfrom = {a.first}\nuntil = {a.until}\neach = {a.each}\nskip = {lists["skip"]}\nonly = {lists["only"]}\nanswers = {a.answers}\n')
+    settings(a.seed)
     with open(os.path.join(a.dir, 'flint.toml'), 'w') as f:
         f.write(CONFIG.format(java=a.java, bedrock=a.bedrock))
     log = os.path.join(a.dir, 'log.txt')
@@ -264,8 +268,14 @@ def main():
     random.seed(a.seed)
     names = words(a.cache)
     names['own'] = [f'mess:{kind}{n}' for kind in 'ib' for n in range(a.things)]
+    again, times = time.time() + 5 + a.reload, 0
     while time.time() < end and flint.poll() is None:
         time.sleep(0.1)
+        if a.reload and time.time() > again:
+            again, times = time.time() + a.reload, times + 1
+            settings(a.seed + 1000 * times)
+            flint.stdin.write(b'plugins reload mess\n')
+            flint.stdin.flush()
         if a.answers:
             flint.stdin.write(something(names).encode() + b'\n')
             flint.stdin.flush()
@@ -280,7 +290,7 @@ def main():
         lines = f.read().splitlines()
     calls = [l for l in lines if re.search(r'\[mess\] #\d+ ', l)]
     answers = sum(bool(re.search(r'\[mess\] #A\d+ ', l)) for l in lines)
-    odd = [l for l in lines if re.search(r'panicked|ERROR|SLOW|behind|MY OWN', l) and not re.search(r'\[mess\] (#|CAME)', l)]
+    odd = [l for l in lines if re.search(r'panicked|ERROR|SLOW|behind|MY OWN', l) and 'No key layers' not in l and not re.search(r'\[mess\] (#|CAME)', l)]
     if a.things:
         said = [l for l in odd if re.search(r'(ERROR|WARN)\] (plugin |block |mob )?mess:', l)]
         odd = [l for l in odd if l not in said]

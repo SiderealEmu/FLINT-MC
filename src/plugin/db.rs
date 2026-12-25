@@ -8,12 +8,15 @@
 //! folder: the plugin can write any bytes it likes there, and SQLite should only ever
 //! read a file SQLite wrote.
 
+use super::db_log;
+pub use super::db_log::settle;
+use super::db_log::whole_file;
 use rusqlite::config::DbConfig;
 use rusqlite::hooks::{AuthAction, AuthContext, Authorization};
 use rusqlite::limits::Limit;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, OpenFlags};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -25,6 +28,21 @@ const VALUE_MAX: i32 = 8 << 20;
 /// The folder inside the plugins folder that holds the databases. Its name is not one a
 /// plugin's data folder can have.
 pub const FOLDER: &str = "sqlite.databases";
+
+/// Where the database of a plugin is.
+pub fn file(plugins: &Path, id: &str) -> PathBuf {
+    plugins.join(FOLDER).join(format!("{id}.sqlite"))
+}
+
+/// Put the logs that databases of these plugins left into their files. Nobody uses them now.
+pub fn whole(plugins: &Path) {
+    settle();
+    for f in std::fs::read_dir(plugins.join(FOLDER)).into_iter().flatten().flatten() {
+        if let Some(name) = f.file_name().to_str().and_then(|n| n.strip_suffix("-wal")) {
+            whole_file(&f.path().with_file_name(name));
+        }
+    }
+}
 
 /// A value in a row or for a `?`.
 #[derive(Clone, Debug, PartialEq)]
@@ -127,6 +145,10 @@ impl Database {
             conn.execute_batch(
                 "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA foreign_keys=ON; PRAGMA trusted_schema=OFF; PRAGMA cell_size_check=ON;",
             )?;
+            // What is in the log goes into the file on a thread (`db_log`), not in the call that
+            // happens to fill it, nor when it is closed: a plugin that starts anew goes on with it.
+            conn.wal_hook(Some(db_log::watch(file.to_path_buf())))?;
+            conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
             let page: i64 = conn.query_row("PRAGMA page_size", [], |r| r.get(0))?;
             let pages = ((max_mb.max(1) as i64) << 20) / page.max(512);
             conn.execute_batch(&format!("PRAGMA max_page_count={pages};"))?;
@@ -144,6 +166,23 @@ impl Database {
         };
         let until = setup(&mut conn).map_err(|e| format!("cannot set up the database {}: {e}", file.display()))?;
         Ok(Database { conn, until, budget, call_end: None, max_mb, warned: false })
+    }
+
+    /// Make the file of a plugin that has none yet, and its log. Both are flushed to the disk
+    /// several times for that.
+    pub fn prepare(file: &Path, max_mb: u32) {
+        // (When this does not go well, the plugin is told of it when it opens it.)
+        if !file.exists()
+            && let Ok(mut db) = Database::open(file, max_mb, Duration::from_secs(5))
+        {
+            // (A log begins with the first thing that is written.)
+            let _ = db.batch("PRAGMA user_version=0");
+        }
+    }
+
+    /// Close it with everything in the one file, however long that takes: the server stops.
+    pub fn finish(self) {
+        let _ = self.conn.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false);
     }
 
     /// What was written so far is to be on the disk soon: the world is being saved, and a power
@@ -420,6 +459,45 @@ mod tests {
         assert_eq!(db.query("SELECT json_extract('{\"a\": 5}', '$.a')", &[]).unwrap().rows, vec![vec![int(5)]]);
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// What is written goes into the file beside the game, while the database is in use too, and
+    /// its log does not grow without end.
+    #[test]
+    fn the_log_goes_into_the_file_by_itself() {
+        let dir = temp("log");
+        let path = file(&dir, "shop");
+        let size = |end: &str| std::fs::metadata(format!("{}{end}", path.display())).map_or(0, |m| m.len());
+        Database::prepare(&path, 64);
+        assert!(size("") > 0 && size("-wal") > 0, "there is a log to go on with");
+        let mut db = Database::open(&path, 64, Duration::from_secs(120)).unwrap();
+        db.batch("CREATE TABLE pictures (id INTEGER PRIMARY KEY, picture BLOB)").unwrap();
+        let mut most = 0;
+        for i in 0..160 {
+            let picture = Value::Blob(vec![i as u8; 200_000]);
+            assert_eq!(db.execute("INSERT INTO pictures (id, picture) VALUES (?, ?)", &[int(i), picture]), Ok(1));
+            // (Now and then the thread is as fast as the disk.)
+            if i % 10 == 9 {
+                settle();
+            }
+            most = most.max(size("-wal"));
+        }
+        assert!(size("") > 24 << 20, "{}", size(""));
+        assert!((4 << 20..16 << 20).contains(&most), "{most}");
+        // Closed, it leaves its log to the next one.
+        drop(db);
+        assert!(size("-wal") > 0);
+        let mut db = Database::open(&path, 64, Duration::from_secs(120)).unwrap();
+        assert_eq!(db.execute("UPDATE pictures SET picture = NULL WHERE id = ?", &[int(3)]), Ok(1));
+        assert_eq!(db.query("SELECT count(*), count(picture) FROM pictures", &[]).unwrap().rows, [[int(160), int(159)]]);
+        drop(db);
+        whole(&dir);
+        assert_eq!(size("-wal"), 0, "all in one file");
+        let mut db = Database::open(&path, 64, Duration::from_secs(120)).unwrap();
+        db.batch("DELETE FROM pictures WHERE id > 10").unwrap();
+        db.finish();
+        assert_eq!(size("-wal"), 0, "and at once");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

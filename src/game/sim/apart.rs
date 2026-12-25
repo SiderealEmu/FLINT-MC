@@ -684,7 +684,7 @@ impl Sim {
 
     /// Something that has to do with all players of a level, but not with its land, or with what is
     /// on it.
-    fn in_all_areas(&mut self, d: Dim, f: impl FnOnce(&mut Sim)) {
+    pub(super) fn in_all_areas(&mut self, d: Dim, f: impl FnOnce(&mut Sim)) {
         self.enter_lightly(d);
         let area = std::mem::replace(&mut self.players.area, levels::EVERY);
         f(self);

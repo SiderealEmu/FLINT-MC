@@ -449,8 +449,18 @@ impl Play<'_> {
         there
     }
 
+    /// Plugins that somebody has just loaded again are there now.
+    fn reloaded(&mut self) {
+        if self.sim.plugins.reloading.is_some() {
+            self.sim.plugins_made_ready_now();
+            self.read();
+            self.read_log();
+        }
+    }
+
     /// A tick of the game, and what the players' clients do in one.
     fn tick(&mut self) {
+        self.reloaded();
         // Answers from the network and jobs take the time they take: the game goes at its
         // normal speed while a plugin waits for one.
         let (started, paced) = (Instant::now(), self.sim.plugins.waits());
@@ -502,6 +512,7 @@ impl Play<'_> {
     // ---------- the lines ----------
 
     fn one(&mut self, what: &What) -> Done {
+        self.reloaded();
         // (Somebody may just have come to another place, where commands find land a tick later.)
         self.land();
         if matches!(what, What::Console(_) | What::Check(..)) && !self.settled() {

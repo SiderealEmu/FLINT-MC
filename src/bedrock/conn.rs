@@ -3081,8 +3081,9 @@ impl Conn {
         if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
-        let state = self.mirages.shown([x, y, z], state);
-        self.update_block(x, y, z, state, layer);
+        let state = self.shown_at([x, y, z], state);
+        // (A light may stand in water, or have stood in it.)
+        self.update_block(x, y, z, state, layer || self.mirages.lights.contains_key(&[x, y, z]));
         if let Some(a) = crate::world::encode::bedrock_block_actor(x, y, z, state, None) {
             self.send(BLOCK_ACTOR_DATA, |b| {
                 b.block_pos(x, y, z);
@@ -3094,12 +3095,22 @@ impl Conn {
         }
     }
 
+    /// What the client is shown for the block at `pos`, which really is `state`. (An item frame is a
+    /// block to it, so there can be no light where one hangs.)
+    fn shown_at(&self, pos: [i32; 3], state: u16) -> u16 {
+        if !self.mirages.lights.is_empty() && self.decor.frame_at.contains_key(&(pos[0], pos[1], pos[2])) {
+            return self.mirages.unlit(pos, state);
+        }
+        self.mirages.shown(pos, state)
+    }
+
     /// Many blocks changed. Who is shown them all as they are gets the packets made for
     /// everybody.
     fn many_blocks_changed(&mut self, m: &crate::game::ManyBlocks) {
         let frames = &self.decor.frame_at;
         let own_way = self.split.sub != 0
-            || !self.mirages.is_empty()
+            || !self.mirages.no_blocks()
+            || !self.mirages.lights.is_empty() && m.any(|at| self.mirages.lights.contains_key(&at))
             || self.border.covers(m)
             || !self.cracking.is_empty() && m.any(|[x, y, z]| self.cracking.contains((x, y, z)))
             || !frames.is_empty() && m.any(|[x, y, z]| frames.contains_key(&(x, y, z)));
@@ -3442,7 +3453,9 @@ impl Conn {
             let sent: Vec<ChunkPos> = group.iter().map(|(p, _, _)| *p).collect();
             self.border_chunks_sent(&sent);
             for p in &sent {
-                self.show_all(self.mirages.of_chunk(*p, &self.world));
+                let list = self.mirages.of_chunk(*p, &self.world);
+                self.mirages.tells(list.iter().map(|b| b.0));
+                self.show_all(list);
             }
             self.decor_in_chunks(&sent);
             self.entities_in_chunks(&sent);
@@ -3585,6 +3598,18 @@ impl Conn {
                 if list.iter().filter(|p| self.loaded.remove(p)).count() > 0 {
                     self.center = None;
                     self.update_chunks();
+                }
+            }
+            // (Told of in `mirages_turn`. When the last ones go out it is now: a live update may be next.)
+            Event::Lights(lights) => {
+                let again = self.mirages.set_lights(lights, &self.world);
+                if again.iter().filter(|p| self.loaded.remove(p)).count() > 0 {
+                    self.center = None;
+                    self.update_chunks();
+                }
+                if lights.is_empty() {
+                    let late = self.mirages.late.all();
+                    self.tell_late(late);
                 }
             }
             Event::Mirages(list) => {
@@ -3793,6 +3818,20 @@ impl Conn {
                         });
                     }
                 }
+            }
+            Event::BedrockSleepers { able, needed, sleeping } => {
+                /// `LevelEventSleepingPlayers`.
+                const SLEEPING_PLAYERS: i32 = 9801;
+                let mut tag = crate::nbt::Compound::new();
+                tag.insert("ableToSleep", crate::nbt::Tag::Int(*able as i32));
+                tag.insert("overworldPlayerCount", crate::nbt::Tag::Int(*needed as i32));
+                tag.insert("sleepingPlayerCount", crate::nbt::Tag::Int(*sleeping as i32));
+                let mut nbt = Vec::new();
+                crate::nbt::write_bedrock_network(&tag, &mut nbt);
+                self.send(LEVEL_EVENT_GENERIC, |b| {
+                    b.zz32(SLEEPING_PLAYERS);
+                    b.bytes(&nbt[2..]);
+                });
             }
             Event::BedrockLevelEventNbt { pos, id, body } => {
                 if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
@@ -4004,6 +4043,7 @@ impl Conn {
                 self.remove_entities(ids);
             }
             Event::EntitiesMoved(moves) => self.entities_moved(moves),
+            Event::ThingsGo { list, at } => self.things_go(list, Some(*at)),
             Event::SeatsMoved(seats) => self.seats_moved(seats),
             Event::Riders { .. } => {} // `SeatsMoved` is what this edition gets
             Event::MountEffect { .. } => {} // for Java
@@ -4095,23 +4135,20 @@ impl Conn {
                 }
                 self.equipment(*id, equipment);
             }
-            // /kill has no hurt animation on Bedrock, only the death.
-            Event::Hurt { kind: crate::game::DamageKind::Kill, .. } => {}
+            // What kills has no hurt animation on Bedrock, only the death.
+            Event::Hurt { kind: crate::game::DamageKind::Kill, .. } | Event::Hurt { deadly: true, .. } => {}
             Event::Hurt { id, kind, pos, .. } => self.hurt_event(*id, super::mobs::hurt_cause(*kind), pos),
             Event::Crit { id, magic } => self.crit(*id, *magic),
             Event::AttackMeter(meter) => self.attack_meter(*meter),
             Event::BedrockPlayerEvent { id, event, data } => self.actor_event(*id, *event, *data),
             Event::KineticHit { id } => self.actor_event(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 2),
-            Event::Died { id } => {
-                if *id != self.id {
-                    self.actor_event(*id, ACTOR_EVENT_DEATH, 0);
-                }
-            }
+            Event::Died { id } => self.actor_event(*id, ACTOR_EVENT_DEATH, 0),
             Event::Using { id, hand } => self.using(*id, *hand),
             Event::Bite { id, stack } => {
-                // The crumbs and the crunch of eating: the item's id and data value.
-                let (item, meta, _) = super::item::ids(stack);
-                self.actor_event(*id, ACTOR_EVENT_FEED, (item as i32) << 16 | meta as i32);
+                // The crumbs and the crunch of eating: the item's id. (There is room for its data
+                // value, but Mojang's server leaves out even which potion is drunk.)
+                let (item, ..) = super::item::ids(stack);
+                self.actor_event(*id, ACTOR_EVENT_FEED, (item as i32) << 16);
             }
             Event::UseFinished { stack, drink } => {
                 const EAT: i32 = 1;

@@ -146,7 +146,7 @@ pub(crate) fn block_input(block: &str) -> Result<crate::command::args::BlockInpu
 }
 
 /// The dimension a plugin means. (A number that stands for none is the overworld.)
-pub(super) fn game_dim(d: pl::Dimension) -> Dim {
+pub(crate) fn game_dim(d: pl::Dimension) -> Dim {
     match d {
         pl::Dimension::Overworld => Dim::Overworld,
         pl::Dimension::Nether => Dim::Nether,
@@ -579,6 +579,7 @@ impl Sim {
                     self.cmd.out = saved;
                 }
                 Queued::ReadCommand => self.plugin_command_waiting(),
+                Queued::PluginStopped(id, why) => self.plugin_stopped(&id, why),
             }
             if self.place() != place {
                 self.go_back(place);
@@ -1124,6 +1125,11 @@ impl Sim {
 
     /// Before the player is removed, so plugins still find them online.
     pub(super) fn plugin_quit(&mut self, id: i32) {
+        self.plugins_hear_of_quit(id);
+        self.plugins.deeds.forget(id);
+    }
+
+    fn plugins_hear_of_quit(&mut self, id: i32) {
         self.plugins.skins.forget(id);
         // What plugins had on this player's screen went with the connection.
         let sc = &mut self.plugins.screens;
@@ -1925,7 +1931,7 @@ impl Sim {
 
     /// Plugin blocks with items in them in chunks of this level that came into play: the
     /// plugins hear of those too, so that what was at work goes on.
-    fn plugin_contents_found(&mut self, chunks: impl Iterator<Item = (i32, i32)>) {
+    pub(super) fn plugin_contents_found(&mut self, chunks: impl Iterator<Item = (i32, i32)>) {
         if !self.plugins.subscribed(Ev::ContentsChange) || !content::get().is_some_and(|c| c.any_holds()) {
             return;
         }
@@ -2041,51 +2047,6 @@ impl Sim {
         self.with_cross_save(tree)
     }
 
-    /// Put plugins that were made ready in the place of the ones there are (the end of
-    /// `/plugins reload`), and tell the player who asked for it and the log. Nobody asked
-    /// when a file changed by itself: the owners who are here hear of it then.
-    pub(super) fn reload_plugins(&mut self, ready: Option<pl::Ready>, by: pl::AskedBy) {
-        let told: Vec<i32> = match by {
-            pl::AskedBy::Player(id) => vec![id],
-            pl::AskedBy::Console => Vec::new(),
-            pl::AskedBy::Folder => self.players.all_ids().copied().filter(|id| self.level_of(*id) >= 4).collect(),
-        };
-        let tell = |s: &mut Sim, what: String| told.iter().for_each(|id| s.tell_who_asked(pl::AskedBy::Player(*id), what.clone()));
-        self.stop_plugins(&[]);
-        let s = self.plugin_settings.clone();
-        let mut rt = ready.and_then(|r| pl::Runtime::start(&s, r)).map(Box::new);
-        if let (Some(new), Some(old)) = (&mut rt, self.plugins.runtime()) {
-            new.take_over_from(old);
-        }
-        self.plugins.replace(None);
-        // What plugins add to the game is fixed when the server starts.
-        if rt.as_mut().is_some_and(|r| pl::content_differs(r)) {
-            let note = "What plugins add to the game (items, blocks, sounds, recipes, loot, ores, data pack files) has changed: restart the server to apply that. Until then it keeps what it started with";
-            log::warn!("{note}");
-            tell(self, format!("§e{note}"));
-        }
-        self.plugins.replace(rt);
-        self.with_plugins(|rt, h| rt.enable_all(h));
-        if std::mem::take(&mut self.plugins.commands_changed) {
-            self.plugin_commands_changed();
-        }
-        // To a plugin that just started, every chunk in play is new.
-        let back = self.dim();
-        for dim in self.open_levels() {
-            self.enter(dim);
-            let chunks = self.mobs.chunks_in_play();
-            self.plugin_contents_found(chunks.into_iter());
-        }
-        self.enter(back);
-        let n = self.plugins.list().iter().filter(|(.., runs)| *runs).count();
-        log::info!("Reloaded {n} plugin(s)");
-        tell(self, format!("§aReloaded {n} plugin(s)"));
-        for t in self.plugins.troubles() {
-            tell(self, format!("§c{t}"));
-        }
-        self.menu_done(by);
-    }
-
     /// Java tab completion inside `/plugins`: where the last word starts (chars) and the
     /// candidates. None when `line` (no `/`) is not one.
     pub(super) fn plugin_suggestions(&mut self, id: i32, line: &str) -> Option<(u32, Vec<(String, Option<Text>)>)> {
@@ -2108,6 +2069,10 @@ impl Sim {
 
 /// What plugins may do, done the way the game's own commands do it.
 impl pl::Host for Sim {
+    fn did(&mut self, plugin: &str, what: pl::deeds::Deed, done: bool) {
+        self.plugin_did(plugin, what, done);
+    }
+
     fn about_to_look(&mut self) {
         self.whole_for_plugins();
     }
@@ -2382,8 +2347,13 @@ impl pl::Host for Sim {
         self.plug_show_blocks(id, blocks)
     }
 
+    fn show_lights(&mut self, plugin: &str, id: i32, lights: Vec<pl::ShownLight>) -> Result<(), String> {
+        self.plug_show_lights(plugin, id, lights)
+    }
+
     fn show_real_blocks(&mut self, id: i32) {
-        self.plug_show_real(id)
+        self.plug_show_real(id);
+        self.plugins.deeds.forget_blocks(id);
     }
 
     fn set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
@@ -4288,7 +4258,7 @@ impl pl::Host for Sim {
             Some(burst) => CmdEvent::Burst(burst),
             None => {
                 let ty = particle::by_name(&id).ok_or_else(|| format!("unknown particle {name}"))?;
-                let shown = particle::parse(ty, options.as_ref()).map_err(wrong)?;
+                let shown = particle::parse(ty, options.as_ref()).map_err(wrong)?.asked_for();
                 CmdEvent::Particle { particle: shown, force: false, pos, delta, speed, count }
             }
         });

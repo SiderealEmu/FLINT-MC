@@ -196,6 +196,35 @@ fn half_the_players_asleep_is_not_enough() {
     let _ = b;
 }
 
+/// The numbers a Bedrock player's bed screen shows (tools/bedrock_diff, `sleepers`).
+#[test]
+fn bedrock_players_are_told_how_many_sleep() {
+    let mut s = sim("bed-count");
+    let head = bed(&mut s, "white_bed", [0, -60, 0], "north");
+    let (a, mut ra) = join(&mut s, [1.5, -60.0, 0.5]);
+    s.players.get_mut(&a).unwrap().snap.edition = Edition::Bedrock;
+    night(&mut s);
+    drain(&mut ra);
+    let mut told = |s: &mut Sim| {
+        tick(s, 1);
+        drain(&mut ra).iter().filter_map(|e| if let Event::BedrockSleepers { able, needed, sleeping } = **e { Some((able, needed, sleeping)) } else { None }).collect::<Vec<_>>()
+    };
+    let (b, mut rb) = join(&mut s, [5.5, -60.0, 5.5]);
+    drain(&mut rb);
+    assert_eq!(told(&mut s), [(true, 2, 0)], "somebody comes");
+    right_click(&mut s, a, head);
+    assert_eq!(told(&mut s), [(true, 2, 1)]);
+    s.leave_bed(a);
+    assert_eq!(told(&mut s), [(true, 2, 0)]);
+    assert_eq!(told(&mut s), []);
+    s.rules.set("players_sleeping_percentage", 101);
+    right_click(&mut s, a, head);
+    assert_eq!(told(&mut s), [(false, 3, 1)], "no sleep passes this night");
+    s.players.get_mut(&b).unwrap().gamemode = 3;
+    assert_eq!(told(&mut s), [(false, 2, 1)], "spectators need no sleep");
+    assert!(!drain(&mut rb).iter().any(|e| matches!(**e, Event::BedrockSleepers { .. })), "Java players read it");
+}
+
 #[test]
 fn getting_up_and_being_woken() {
     let mut s = sim("bed-wake");

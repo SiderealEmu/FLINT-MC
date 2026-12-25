@@ -202,6 +202,16 @@ what it sends.
   natural land, a Bedrock player gets 3.9 KB a second instead of 6.5; in a crowd of 200 mobs, 22 instead
   of 36. The processor has as much to do as before. The script `herd` checks that a player among a
   herd and one 80 blocks away have every cow in the same place.
+- **Bedrock is not told what nobody can hear, and of far items less often.** A Bedrock client knows
+  from its own files how far each sound carries, so Flint sent it the sounds of mobs in every chunk it
+  had. A cow's step ends 16 blocks away, so everyday sounds of mobs now go only to players up to 32
+  blocks away, and those of ghasts, wardens, phantoms and other loud ones as far as Mojang's sound list
+  says, and 12 blocks more. Rare sounds and those of plugins' mobs go to everyone as before.
+  `tools/bedrock_sound_reach.py` holds the distances (`src/bedrock/sounds.rs`) to that list. Items,
+  orbs, falling blocks and lit TNT are told of every tick up to 22 blocks away, then every 2, 3 and,
+  from 66 blocks on, 6 ticks, close to Mojang's own rule. What came to rest is named until everybody
+  had a turn (`src/game/sim/light_tracker.rs`). Standing on natural land with a stream in view, a
+  Bedrock player gets 2.7 KB a second instead of 5.0. The script `afar` checks both.
 - **Leaving and touching the ground costs a third.** Vanilla sends Java players an absolute position
   (44 bytes) of whoever does. The game does the same with a relative move (14 bytes), so it gets that,
   and the last bits of the place (1/8192 block, half a degree) once they have stood still for 1.5
@@ -1368,6 +1378,9 @@ what it sends.
   `flint:look` before they join; the companion mod puts them into its own shaders.
   A plugin can lay fogs of the pack over the biome's for one Bedrock player (`set-fogs`). A client is
   told all its fogs at once, so the border's red one goes along with them (`src/bedrock/conn/border.rs`).
+  Neither client can be told of light alone, so a plugin's lights for one player (`show-lights`: the torch in a
+  hand, a burning mob) are the game's own light block, in air and still water only, and the client
+  works the light out (`src/game/mirage.rs`). The world knows nothing of them.
   Where a plugin wants it, players see their own body when they look down
   (`src/plugin/own_body.rs`). Bedrock draws only a hand in first person, with a model that hangs
   on the camera, so the pack adds a body without head and arms to Mojang's file of the player and
@@ -1468,7 +1481,10 @@ what it sends.
   thread with an interrupt tied to the plugin's time limit, the file has a size cap,
   results a size cap, a transaction left open at the end of an event is rolled back, and
   an authorizer refuses whatever reaches past that one file (`ATTACH`, `VACUUM INTO`,
-  temporary tables, extensions, the `PRAGMA`s that change how it is kept). Web requests
+  temporary tables, extensions, the `PRAGMA`s that change how it is kept). What is written goes to a
+  log, and a thread moves that into the file (`plugin/db_log.rs`), for this flushes both to the
+  disk: the game waits for one flush of a few bytes in some megabytes written. A plugin that is new
+  while the game runs gets its file from the thread that loads plugins. Web requests
   go only to the hosts the owner lists per plugin in flint.toml: a request is checked and
   numbered on the game thread, travels on a thread of its own, and its answer is handed
   to the plugin by the plugin clock, so the game never waits for the network. The name
@@ -1591,6 +1607,12 @@ what it sends.
   event, no network but what the owner allows it in `[plugins.network]`, no files outside its folder
   and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
+  `/plugins reload changed` (also what switching, updating and watching the folder do) starts only the
+  plugins whose file or switch changed, and those that need them (`src/plugin/runtime/renew.rs`). The others keep
+  their instances, which move over into the new runtime with their memory, timers and lines. What a
+  plugin did to players that ends with it is written down as it is done (`src/plugin/deeds.rs`: the last
+  one to do a thing owns it), so that only this is undone (`src/game/sim/plugin_fallen.rs`), also when
+  one crashes.
   A clock runs during each call (`src/plugin/times.rs`): `/plugins times` adds up the last
   1,200 ticks, and a plugin that waits for another one's answer is not charged for it.
   `/plugins get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub's releases or a web

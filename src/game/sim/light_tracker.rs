@@ -10,6 +10,21 @@
 use super::*;
 use crate::game::mob::track::{MobUpdate, Path, pack_degrees};
 
+/// Within so many ticks every Bedrock player has been told where a thing is that moved.
+pub(crate) const ROUND: u8 = 6;
+
+/// Every how many ticks a Bedrock player is told of a thing so many blocks away (squared). Mojang's
+/// server says it every (blocks / 11) ticks, 6 at most; here only every 1, 2, 3 or 6, so that what
+/// is due comes in the same ticks.
+pub(crate) fn pace(blocks_sq: f64) -> u8 {
+    match blocks_sq {
+        d if d < 22.0 * 22.0 => 1,
+        d if d < 33.0 * 33.0 => 2,
+        d if d < 66.0 * 66.0 => 3,
+        _ => ROUND,
+    }
+}
+
 /// What a light entity's Java viewers were last told.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Told {
@@ -49,7 +64,7 @@ fn lossy(v: f64) -> bool {
 impl Entity {
     /// It is new in the world: from here on its viewers are told how it goes.
     pub(super) fn track_from_here(&mut self) {
-        (self.sent_pos, self.kept_pos) = (self.pos, self.pos);
+        (self.kept_pos, self.last_move) = (self.pos, (self.pos, 0));
         self.told = Told { base: self.pos, vel: self.vel, yaw: pack_degrees(self.rot[0]), pitch: pack_degrees(self.rot[1]), ground: self.on_ground, ..Told::default() };
     }
 
@@ -145,19 +160,25 @@ impl Sim {
     }
 
     /// A Bedrock client leaves such a thing where the last packet put it: it is told of every
-    /// move every tick, as Mojang's server does. Recordings are told now and then.
+    /// move in its tick, and of far things every few ticks, as Mojang's server does. What has come
+    /// to rest is named until everybody has had a turn. Recordings are told now and then.
     fn tell_bedrock_moves(&mut self) {
         let watched = self.players.values().any(|p| p.snap.edition == Edition::Bedrock);
         let (mut moved, mut kept) = (Vec::new(), Vec::new());
         for e in self.entities.secretly_mut() {
             // (Riders go where their mount goes.)
             if e.rides() {
+                e.last_move = (e.pos, self.tick as u32);
                 continue;
             }
             let id = e.listed.id;
-            if watched && e.pos != e.sent_pos {
-                e.sent_pos = e.pos;
-                moved.push((id, e.pos, e.vel));
+            if watched {
+                if e.pos != e.last_move.0 {
+                    e.last_move = (e.pos, self.tick as u32);
+                }
+                if e.last_move.1 != 0 && (self.tick as u32).wrapping_sub(e.last_move.1) < ROUND as u32 {
+                    moved.push((id, e.pos, e.vel));
+                }
             }
             if (self.tick as i64 + id as i64) % 10 == 0 && e.pos != e.kept_pos {
                 e.kept_pos = e.pos;
@@ -166,7 +187,7 @@ impl Sim {
         }
         if !moved.is_empty() {
             moved.sort_unstable_by_key(|m| m.0);
-            self.broadcast_only(Some(Edition::Bedrock), Event::EntitiesMoved(moved));
+            self.broadcast_only(Some(Edition::Bedrock), Event::ThingsGo { list: moved, at: (self.tick % ROUND as u64) as u8 });
         }
         if !kept.is_empty() {
             kept.sort_unstable_by_key(|m| m.0);

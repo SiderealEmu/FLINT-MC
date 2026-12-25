@@ -10,6 +10,9 @@ use std::collections::BTreeMap;
 /// How many blocks one player can be shown at a time.
 const MOST: usize = 65536;
 
+/// And how many lights of one plugin.
+const MOST_LIGHTS: usize = 256;
+
 impl Sim {
     // ---------- blocks ----------
 
@@ -61,6 +64,15 @@ impl Sim {
         let here = p.snap.dim;
         let gone = std::mem::take(&mut p.mirages);
         let tell = gone.into_iter().filter(|((dim, _), _)| *dim == here).map(|((_, pos), was)| (pos, None, Some(was))).collect();
+        self.tell_mirages(id, tell);
+    }
+
+    /// They see what is at these places again.
+    pub(super) fn plug_show_these_real(&mut self, id: i32, at: &[(Dim, [i32; 3])]) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let here = p.snap.dim;
+        let gone = at.iter().filter_map(|a| Some((a, p.mirages.remove(a)?)));
+        let tell = gone.filter(|((dim, _), _)| *dim == here).map(|((_, pos), was)| (*pos, None, Some(was))).collect();
         self.tell_mirages(id, tell);
     }
 
@@ -116,6 +128,10 @@ impl Sim {
         let list: Vec<_> = p.mirages.iter().filter(|((d, _), _)| *d == dim).map(|(&(_, pos), &state)| (pos, Some(state), true)).collect();
         if !list.is_empty() {
             p.send(Event::Mirages(list.into()));
+        }
+        let lights = Self::lights_in(p, dim);
+        if !lights.is_empty() {
+            p.send(Event::Lights(Arc::new(lights)));
         }
     }
 
@@ -187,6 +203,47 @@ impl Sim {
         self.with_plugins(|rt, h| rt.on_shown_block_click(h, &player, at, &block, attack));
     }
 
+    // ---------- lights ----------
+
+    /// The lights a plugin shows a player from now on, in place of those it showed before.
+    pub(super) fn plug_show_lights(&mut self, plugin: &str, id: i32, lights: Vec<pl::ShownLight>) -> Result<(), String> {
+        if lights.len() > MOST_LIGHTS {
+            return Err(format!("{} lights are more than the {MOST_LIGHTS} one player can be shown", lights.len()));
+        }
+        if let Some(l) = lights.iter().find(|l| !(1..=15).contains(&l.level)) {
+            return Err(format!("a light of {} is not between 1 and 15", l.level));
+        }
+        let Some(p) = self.players.get_mut(&id) else { return Err("no such player".into()) };
+        let was = Self::lights_in(p, p.snap.dim);
+        if lights.is_empty() {
+            p.lights.remove(plugin);
+        } else {
+            p.lights.insert(plugin.into(), lights);
+        }
+        let now = Self::lights_in(p, p.snap.dim);
+        if was != now {
+            p.send(Event::Lights(Arc::new(now)));
+        }
+        Ok(())
+    }
+
+    /// What a player is shown of all plugins' lights in a dimension: where there are two, the brighter.
+    fn lights_in(p: &Player, dim: Dim) -> crate::game::mirage::Lights {
+        let mut out = crate::game::mirage::Lights::new();
+        for l in p.lights.values().flatten().filter(|l| game_dim(l.pos.dimension) == dim) {
+            let level = out.entry([l.pos.x, l.pos.y, l.pos.z]).or_default();
+            *level = l.level.max(*level);
+        }
+        out
+    }
+
+    /// The plugins stop.
+    pub(super) fn plug_lights_out(&mut self, id: i32) {
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.lights.is_empty()) else { return };
+        p.lights.clear();
+        p.send(Event::Lights(Default::default()));
+    }
+
     // ---------- entities ----------
 
     /// Let only these players see an entity (None: everybody).
@@ -235,11 +292,16 @@ impl Sim {
 
     /// The plugins stop, and what they made for the moment goes with them.
     pub(super) fn plugin_entities_clear(&mut self) {
+        self.plugin_entities_go(|_| true);
+    }
+
+    /// The same for some of them.
+    pub(super) fn plugin_entities_go(&mut self, which: impl Fn(i32) -> bool) {
         self.each_level(|s| {
-            for m in s.mobs.list.values_mut().filter(|m| m.unsaved) {
+            for m in s.mobs.list.values_mut().filter(|m| m.unsaved && which(m.id)) {
                 m.removed = true;
             }
-            let mut gone: Vec<i32> = s.entities.iter().filter(|(_, e)| e.unsaved()).map(|(id, _)| *id).collect();
+            let mut gone: Vec<i32> = s.entities.iter().filter(|(id, e)| e.unsaved() && which(**id)).map(|(id, _)| *id).collect();
             gone.sort_unstable();
             for id in &gone {
                 s.remove_light(*id);

@@ -572,7 +572,7 @@ pub struct PluginsConfig {
     pub java_pack_url: String,
     /// How big each plugin's database may grow (MB).
     pub database_max_mb: u32,
-    /// Load the plugins again by themselves when a file in the folder changes.
+    /// Start a plugin anew by itself when its file changes.
     pub watch: bool,
     /// Who may get plugins from the network with `/plugins get` and `update`.
     pub downloads: crate::plugin::Downloads,
@@ -1035,7 +1035,7 @@ keep_days = 7
 max_size_mb = 10240
 
 # Plugins: drop Flint plugins (*.wasm) into the folder and they load at start-up, or with
-# /plugins reload. They run on the server only and work for Java and Bedrock players alike.
+# /plugins reload changed. They run on the server only and work for Java and Bedrock players alike.
 # Flint works out which one starts first; /plugins says when something does not fit together,
 # and /plugins check what a changed folder would do.
 [plugins]
@@ -1063,8 +1063,8 @@ java_pack_url = ""
 # Every plugin may keep a SQL database of its own (plugins/sqlite.databases/<id>.sqlite).
 # How big one may grow, in MB.
 database_max_mb = 256
-# For whoever writes a plugin: load the plugins again by themselves when a file in the folder
-# changes, as /plugins reload does. (`flint --new-plugin my-plugin` makes a folder to write one in.)
+# For whoever writes a plugin: when a file in the folder changes, start that plugin anew by
+# itself, as /plugins reload changed does. (`flint --new-plugin my-plugin` makes a folder to write one in.)
 watch = false
 # /plugins get <address> installs a plugin from the network, /plugins updates and update look for
 # newer versions of the ones you have. Nothing is ever got without somebody asking for it.

@@ -418,6 +418,13 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   on Bedrock (scripts `spins` and `events`)
 - [x] Drops from dripstones, what they do to a cauldron, and eyeblossoms that open and close show on
   Bedrock (script `events`, `EVENT=grow`: 26 blocks that change with time)
+- [x] What burned hisses and smokes on Bedrock when it goes out in water or rain (scripts `harm`: 23 ways
+  in which a player comes to harm, and `events` with `EVENT=burn`)
+- [x] Who is frozen through shivers on Bedrock, a deadly blow shows the death alone (to the dead player too), lava hisses no
+  more at each hurt, a campfire or candle lit by a fire charge is heard (scripts `harm`, `events`)
+- [x] What water or lava washes away, and a portal that breaks, go without a word on Bedrock; a mob that turns into another
+  makes the sound of what it was; a spawner's smoke has the size of the mob (`events` with `EVENT=change`, `tinker`)
+- [x] Bedrock's bed screen counts who sleeps and how many have to (script `sleepers`)
 
 ## Players
 
@@ -983,7 +990,10 @@ side ([guide](plugin-sdk/README.md)).
   `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
   clients of both editions.
 - [x] `flint --new-plugin <folder>` makes a folder to write a Rust plugin in, with the SDK and the
-  guide in it, and `[plugins] watch` loads plugins again when their files change
+  guide in it, and `[plugins] watch` starts a plugin anew when its file changes
+- [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did
+  to players ends with it (`/plugins reload changed`, `/plugins reload <plugin>`; API 0.113). Tested with
+  scripted clients of both editions.
 - [x] Plugins are tested without a game: `flint --test-plugin` plays tests written in plain words
   ("Alex joins", "Alex runs /shop", "Alex sees ...") on a server of their own, for Java and for
   Bedrock. The example plugins' tests run with Flint's own.

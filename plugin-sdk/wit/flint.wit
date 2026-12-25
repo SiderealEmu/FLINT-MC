@@ -2,7 +2,7 @@
 //
 // A Flint plugin is one WebAssembly component (a `.wasm` file) that targets the `plugin`
 // world below. Put it in the server's `plugins/` folder and it loads at start-up (or with
-// `/plugins reload`). The same file runs on Windows, macOS and Linux.
+// `/plugins reload changed`). The same file runs on Windows, macOS and Linux.
 //
 // Plugins live only on the server. Everything in this API works the same for Java and
 // Bedrock players: Flint turns what a plugin does into each edition's own packets, so
@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.112.0;
+package flint:plugin@0.113.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -809,6 +809,13 @@ interface types {
         /// The block, as `set-block` takes it (`minecraft:glass`, `gems:ruby_ore`). None: the
         /// real one again.
         block: option<string>,
+    }
+
+    /// A light one player is shown (`show-lights`).
+    record shown-light {
+        pos: block-pos,
+        /// How bright it is there, 1 to 15 (a torch gives 14).
+        level: u8,
     }
 
     /// What is behind something that happens (`get-origin`).
@@ -3986,6 +3993,16 @@ interface types {
         stopped(string),
     }
 
+    /// Why a plugin does not run any more (`on-plugin-stop`).
+    enum plugin-end {
+        /// It starts again in a moment: the owner reloaded it, or its file has changed.
+        restarts,
+        /// It was switched off, or its file is gone.
+        gone,
+        /// It stopped by a mistake of its own.
+        failed,
+    }
+
     /// A plugin in the server's plugins folder, whether it runs or not.
     record plugin-standing {
         info: plugin-info,
@@ -4294,7 +4311,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{setting-value, player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{setting-value, player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4621,7 +4638,7 @@ interface server {
     /// pictures too, and what it leaves free is dark. Chat, titles, forms and menus are above it.
     /// Calling this again changes the picture. A player has one of them, and only the plugin that
     /// showed it can change it. It stays until `hide-full-picture`, until they leave or until the
-    /// plugins stop.
+    /// plugin stops.
     ///
     /// Java: up to 480 by 240 pixels of the game's interface (`width` times `scale`), at the
     /// top of the screen in the middle. Every window is at least 240 of them high; most are 427 to
@@ -4741,7 +4758,7 @@ interface server {
     set-game-mode: func(player: s32, mode: game-mode);
     /// Let a player fly in survival or adventure mode (or take it back), put them in the
     /// air or down, and set how fast they fly. A player who may fly takes no fall damage.
-    /// It lasts until it is changed, the player leaves or the plugins stop; walking speed
+    /// It lasts until it is changed, the player leaves or the plugin stops; walking speed
     /// is the attribute `minecraft:movement_speed`.
     set-flight: func(player: s32, flight: flight);
     /// Hold a player where they stand, or let them go again: while they work a control, watch a
@@ -4749,14 +4766,14 @@ interface server {
     /// air of creative mode too), but `held-keys` still tells which they hold. They look about,
     /// click and use things as ever; what pushes or carries them still does, they still fall,
     /// and what they ride goes where they steer it. (In deep water a Java player still swims,
-    /// slowly.) It lasts until it is taken back, the player leaves or the plugins stop.
+    /// slowly.) It lasts until it is taken back, the player leaves or the plugin stops.
     hold-still: func(player: s32, still: bool);
     /// What `set-flight` gave a player, and whether they fly right now.
     get-flight: func(player: s32) -> option<flight>;
     /// Take a player out of the others' sight: their body, their dot on the locator bar and
     /// their place in the player list are gone for everyone without the permission
     /// `seen-by` (none: for everybody), also for those who join later. The player notices
-    /// nothing. It lasts until `show-player`, until they leave or until the plugins stop.
+    /// nothing. It lasts until `show-player`, until they leave or until the plugin stops.
     /// Only sight is changed: chat, join and quit lines (`on-announce`) and commands such as
     /// `/list` still name them, mobs still attack them, and what they do to blocks is seen.
     /// `set-unnoticed-by` is for the rest.
@@ -4771,12 +4788,12 @@ interface server {
     /// (`minecraft:fog_hell`). The later ones lie on top, and what none of them says stays as the biome
     /// has it: one that only speaks of water leaves the air alone. The list takes the place of what
     /// was there before, also of what another plugin said; an empty one leaves the biome's. It lasts
-    /// until they leave or the plugins stop. Nothing happens for Java players, whose fog comes with
+    /// until they leave or the plugin stops. Nothing happens for Java players, whose fog comes with
     /// the biome. An error for more than 16 of them, or for what is no identifier.
     set-fogs: func(player: s32, fogs: list<string>) -> result<_, string>;
     /// Say who and what takes no notice of a player: with `hide-player`, a moderator who is
     /// really gone. It takes the place of what was said before (nothing: all notice them as
-    /// ever). It lasts until it is changed, until they leave or until the plugins stop.
+    /// ever). It lasts until it is changed, until they leave or until the plugin stops.
     set-unnoticed-by: func(player: s32, by: onlookers);
     /// Who and what takes no notice of a player.
     unnoticed-by: func(player: s32) -> onlookers;
@@ -4801,7 +4818,7 @@ interface server {
     get-disguise: func(player: s32) -> option<disguise>;
     /// Give a player another skin: some player's, one of this plugin's `content.skins`, one that a
     /// skin service signed (`textures`), or one of the game's own. None: their own again. It is seen by
-    /// everybody and by themself, and lasts until they leave or the plugins stop.
+    /// everybody and by themself, and lasts until they leave or the plugin stops.
     ///
     /// What the server has at hand is on them at once; the skin of a player who is not here has to be
     /// asked for at Mojang first. `on-skin` tells this plugin when it is on them, or why it cannot be had
@@ -4834,6 +4851,17 @@ interface server {
     show-blocks: func(player: s32, blocks: list<shown-block>) -> result<_, string>;
     /// Show a player the real blocks again, everywhere.
     show-real-blocks: func(player: s32);
+    /// The lights this plugin shows one player from now on, in place of those it showed them
+    /// before: around the torch in somebody's hand, a burning mob, a lantern on a ship. Their game
+    /// lights up what is around as if a lamp were there, and nobody else sees it. Nothing in the world
+    /// changes: mobs spawn, crops grow and `light` tells as without it.
+    ///
+    /// A light is only there while its place is air or still water to that player, also where that is
+    /// shown to them (`show-blocks`); any block that comes there is seen as ever, and can be put
+    /// there. So a light in a wall gives none: give the place of the air beside it. The
+    /// player's game works light out from block to block, so to move one, give it another place.
+    /// At most 256 of one plugin. They last until the player leaves or the plugin stops.
+    show-lights: func(player: s32, lights: list<shown-light>) -> result<_, string>;
     /// Let only some players see a mob, an item or another entity, by their UUIDs: words that
     /// float for one player, a helper of their own, a find that is only theirs. For everybody
     /// else it is not there on the screen; they may hear it, and mobs and blocks notice it as
@@ -5006,7 +5034,7 @@ interface server {
     /// remember that. None while its chunk is not in play.
     entity-by-uuid: func(uuid: string) -> option<entity>;
     /// Whether the world keeps an entity when its chunk goes out of play (yes, unless said).
-    /// One it does not keep is gone then, and when the server or the plugins stop: right for
+    /// One it does not keep is gone then, and when the server or the plugin stops: right for
     /// what a plugin makes for the moment, such as words that float or a helper, which would
     /// else be left behind for good. Fails for players.
     set-saved: func(entity: s32, saved: bool) -> result<_, string>;
@@ -5998,7 +6026,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{plugin-end, followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -6491,6 +6519,11 @@ interface events {
     on-timer: func(task: u32) -> outcome;
     /// Another plugin published a message (`from` is that plugin's id).
     on-message: func(%from: string, topic: string, payload: string) -> outcome;
+    /// Another plugin (`id`) stopped while this one goes on: let go of what it told this one, or
+    /// has here. If it `restarts`, this comes before it does, so that it can tell all of it again.
+    /// (A plugin that `needs` the other one is stopped and started with it, and does not hear this
+    /// of it, unless the other one `failed`. When all plugins stop nobody hears it.)
+    on-plugin-stop: func(id: string, why: plugin-end) -> outcome;
     /// A mod in a Java player's game says something on a channel this plugin opened
     /// (`open-mod-channel`). It is whatever that game sent: check it as anything from outside.
     on-mod-message: func(player: player, channel: string, data: list<u8>) -> outcome;

@@ -1,15 +1,19 @@
 //! Blocks one player is shown in place of the real ones (plugins' `show-blocks`). The game keeps
 //! which they are and hears the clicks on them (`sim/plugin_mirages.rs`); the player's connection
 //! keeps those of the dimension they are in, and puts them wherever it would send the real block.
-//! Structures far away are shown the same way (`shade`), where the world has air.
+//! Structures far away are shown the same way (`shade`), where the world has air. So are lights that
+//! plugins show (`show-lights`): the game's own light block, but only where a client would otherwise
+//! have air or still water, whoever put that there.
 
 use super::SectionChange;
 use super::shade::Shades;
 use crate::data::behavior;
+use crate::data::blocks::registry;
+use crate::game::mob::fluid;
 use crate::world::chunk::Chunk;
 use crate::world::{ChunkPos, World};
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The blocks a client is shown in the dimension it is in, by chunk.
@@ -18,7 +22,32 @@ pub struct Mirages {
     chunks: HashMap<ChunkPos, BTreeMap<[i32; 3], u16>>,
     /// Moving structures as blocks.
     pub shades: Shades,
+    pub lights: Lights,
+    /// Those of them that the client has.
+    lit: BTreeSet<[i32; 3]>,
     pub late: Late,
+}
+
+/// Where a client is shown light, and how much (1 to 15).
+pub type Lights = BTreeMap<[i32; 3], u8>;
+
+/// The light block of a level that stands in air, or in water.
+fn light_block(level: u8, wet: bool) -> u16 {
+    static STATES: OnceLock<[[u16; 16]; 2]> = OnceLock::new();
+    let states = STATES.get_or_init(|| {
+        ["false", "true"].map(|wet| {
+            std::array::from_fn(|level| {
+                let level = level.to_string();
+                let prop = |k: &str| match k {
+                    "level" => Some(&*level),
+                    "waterlogged" => Some(wet),
+                    _ => None,
+                };
+                registry().state("light", prop).unwrap_or_default()
+            })
+        })
+    });
+    states[wet as usize][level.min(15) as usize]
 }
 
 /// Places whose new look the client has yet to be told. What a plugin shows may change everywhere
@@ -65,6 +94,12 @@ impl Late {
         std::mem::take(&mut self.places)
     }
 
+    /// All of them, whenever they were due.
+    pub fn all(&mut self) -> BTreeMap<[i32; 3], bool> {
+        self.next = None;
+        std::mem::take(&mut self.places)
+    }
+
     /// When to ask again, if some wait.
     pub fn next_due(&self) -> Option<Instant> {
         self.next.filter(|_| !self.is_empty())
@@ -74,6 +109,11 @@ impl Late {
 impl Mirages {
     /// Whether the client is shown everything as it is.
     pub fn is_empty(&self) -> bool {
+        self.no_blocks() && self.lights.is_empty()
+    }
+
+    /// The same, but for lights, which are few.
+    pub fn no_blocks(&self) -> bool {
         self.chunks.is_empty() && self.shades.is_empty()
     }
 
@@ -87,8 +127,67 @@ impl Mirages {
 
     /// What to show for the block at `pos`, which really is `state`.
     pub fn shown(&self, pos: [i32; 3], state: u16) -> u16 {
+        self.lit(pos, self.unlit(pos, state))
+    }
+
+    /// The same without the lights.
+    pub fn unlit(&self, pos: [i32; 3], state: u16) -> u16 {
         let shade = || behavior::air(state).then(|| self.shades.at(pos)).flatten();
         self.at(pos).or_else(shade).unwrap_or(state)
+    }
+
+    /// A block the client is to have at `pos`, or the light that is shown in it.
+    pub fn lit(&self, pos: [i32; 3], state: u16) -> u16 {
+        if self.lights.is_empty() {
+            return state;
+        }
+        let Some(&level) = self.lights.get(&pos) else { return state };
+        if behavior::air(state) {
+            light_block(level, false)
+        } else if registry().block_index(state) == registry().block_index(crate::data::generated::WATER) && fluid::of(state).is_source() {
+            light_block(level, true)
+        } else {
+            state
+        }
+    }
+
+    /// The client is shown these lights now, and no others: it has yet to be told where (`late`), of
+    /// all together, so that one that moves does not flicker.
+    ///
+    /// Gives the chunks where it would keep one, for the game does not have what is really there at
+    /// hand any more: it is to get them again.
+    pub fn set_lights(&mut self, lights: &Lights, world: &World) -> Vec<ChunkPos> {
+        let was = std::mem::replace(&mut self.lights, lights.clone());
+        for pos in was.keys().chain(lights.keys()).filter(|p| was.get(*p) != lights.get(*p)) {
+            // (There may be water in it, or have been.)
+            self.late.add(*pos, true);
+        }
+        let mut again = Vec::new();
+        self.lit.retain(|pos| {
+            let chunk = ChunkPos::of_block(pos[0], pos[2]);
+            let there = lights.contains_key(pos);
+            if !there && !world.is_loaded(chunk) && !again.contains(&chunk) {
+                again.push(chunk);
+            }
+            there
+        });
+        again
+    }
+
+    /// The client is about to be told of these places (as they are without a light).
+    pub fn tells(&mut self, places: impl IntoIterator<Item = [i32; 3]>) {
+        if !self.lights.is_empty() {
+            self.lit.extend(places.into_iter().filter(|p| self.lights.contains_key(p)));
+        }
+    }
+
+    /// What to tell the client of a place that changed (`late`), with what lies in the world there.
+    /// None: nothing, as the chunk is not at hand.
+    pub fn now_at(&self, pos: [i32; 3], world: &World) -> Option<u16> {
+        self.at(pos).or_else(|| {
+            let chunk = ChunkPos::of_block(pos[0], pos[2]);
+            (world.dim.contains_y(pos[1]) && world.is_loaded(chunk)).then(|| self.unlit(pos, world.get_block(pos[0], pos[1], pos[2])))
+        })
     }
 
     pub fn set(&mut self, pos: [i32; 3], state: Option<u16>) {
@@ -108,7 +207,8 @@ impl Mirages {
         }
     }
 
-    /// What to show in one chunk, which the client just got as it really is.
+    /// What to show in one chunk, which the client just got as it really is. (The lights in what is
+    /// listed are not in it yet, as in `after`: see `lit`.)
     pub fn of_chunk(&self, chunk: ChunkPos, world: &World) -> Vec<([i32; 3], u16)> {
         let mut out = Vec::new();
         self.shades.of_chunk(chunk, &mut out);
@@ -116,7 +216,13 @@ impl Mirages {
             let real = world.glance(chunk);
             out.retain(|&(pos, _)| behavior::air(block(real.as_deref(), world, pos)));
         }
-        out.extend(self.chunks.get(&chunk).into_iter().flatten().map(|(&p, &s)| (p, s)));
+        let blocks = self.chunks.get(&chunk);
+        out.extend(blocks.into_iter().flatten().map(|(&p, &s)| (p, s)));
+        for &pos in self.lights.keys().filter(|p| ChunkPos::of_block(p[0], p[2]) == chunk) {
+            if blocks.is_none_or(|b| !b.contains_key(&pos)) {
+                out.extend(self.now_at(pos, world).map(|state| (pos, state)));
+            }
+        }
         out
     }
 
@@ -130,7 +236,7 @@ impl Mirages {
                 last = Some((chunk, world.glance(chunk)));
             }
             let real = block(last.as_ref().and_then(|l| l.1.as_deref()), world, pos);
-            (behavior::air(real) && self.at(pos).is_none()).then(|| (pos, self.shown(pos, real)))
+            (behavior::air(real) && self.at(pos).is_none()).then(|| (pos, self.unlit(pos, real)))
         };
         changes.into_iter().filter_map(now).collect()
     }
@@ -138,6 +244,8 @@ impl Mirages {
     pub fn clear(&mut self) {
         self.chunks.clear();
         self.shades.clear();
+        self.lights.clear();
+        self.lit.clear();
         self.late.places.clear();
     }
 }
