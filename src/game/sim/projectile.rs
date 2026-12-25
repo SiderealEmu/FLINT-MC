@@ -2109,7 +2109,11 @@ impl Sim {
         let accel = p.acceleration;
         let len = length(m.vel);
         let n = if len < 1.0e-5 { [0.0; 3] } else { [m.vel[0] / len, m.vel[1] / len, m.vel[2] / len] };
-        m.vel = [(m.vel[0] + n[0] * accel) * inertia, (m.vel[1] + n[1] * accel) * inertia, (m.vel[2] + n[2] * accel) * inertia];
+        let v: [f64; 3] = std::array::from_fn(|a| (m.vel[a] + n[a] * accel) * inertia);
+        // (`setDeltaMovement` takes no speed without an end.)
+        if v.iter().all(|c| c.is_finite()) {
+            m.vel = v;
+        }
         let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
         if !self.world.is_loaded(ChunkPos { x: bp[0] >> 4, z: bp[2] >> 4 }) {
             m.removed = true;

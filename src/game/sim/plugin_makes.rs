@@ -196,6 +196,24 @@ impl Sim {
 
     // ---------- dropped items ----------
 
+    /// A mob is about to pick up an item: false when a plugin has it leave that, or did a moment ago.
+    pub(super) fn plugin_mob_pickup(&mut self, mob: i32, item: i32) -> bool {
+        let now = self.worlds.overworld.game_time();
+        if self.plugins.left_lying.get(&(mob, item)).is_some_and(|&until| now < until) {
+            return false;
+        }
+        let Some(stack) = self.entities.get(&item).and_then(|e| if let super::Body::Item { stack, .. } = &e.body { api_stack(stack) } else { None }) else {
+            return true;
+        };
+        let Some(m) = self.api_entity(mob) else { return true };
+        let takes = self.with_plugins(|rt, h| rt.on_mob_pickup(h, &m, &stack, item)).unwrap_or(true);
+        if !takes {
+            self.plugins.left_lying.retain(|_, until| now < *until);
+            self.plugins.left_lying.insert((mob, item), now + 100);
+        }
+        takes
+    }
+
     /// Whether a dropped item that has lain there long enough vanishes.
     pub(super) fn plugin_despawn(&mut self, id: i32) -> bool {
         if !self.plugins.wants(Ev::ItemDespawn) {

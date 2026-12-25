@@ -12,7 +12,7 @@ use super::super::spawn::{self, Group};
 use super::super::types_gen::{id as ty, meta};
 use super::super::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, convert};
 use super::animal::ItemTag;
-use super::{Behavior, Kind, own_sound};
+use super::{Behavior, Kind};
 use crate::game::envattr::Attr;
 use crate::game::item::ItemStack;
 use crate::game::trade::{self, Offer};
@@ -211,7 +211,7 @@ pub fn play_work_sound(m: &mut Mob, cx: &mut Cx) {
     if let Some(s) = work_sound(get(m).profession) {
         let b = m.b;
         let (volume, pitch) = (b.sound_volume(m), b.voice_pitch(m));
-        cx.push(own_sound(m, s, "", volume, pitch));
+        super::super::combat::mob_sound(m, cx, s, "", volume, pitch);
     }
 }
 

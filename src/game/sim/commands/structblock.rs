@@ -126,7 +126,7 @@ impl Sb {
             show_air: bool_or(c, "showair", false),
             show_bb: bool_or(c, "showboundingbox", true),
             integrity: c.float("integrity").map_or(1.0, |v| v as f32),
-            seed: int_or(c, "seed", 0),
+            seed: c.long("seed").unwrap_or(0),
         }
     }
 

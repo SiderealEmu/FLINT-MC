@@ -86,7 +86,7 @@ jobs:
             echo "::error::plugin-sdk/older has another version of the plugin API than main under the same number. Give your change the next number (plugin-sdk/README.md, 'Versions of the API')."
             exit 1
           }
-      # The plugin runtime's tests run these example plugins (hello, showcase, warden, gems, menus, bank, atlas, staff, flood, herald, arena, bridge, misbehave).
+      # The plugin runtime's tests run these example plugins (hello, showcase, warden, gems, menus, bank, atlas, staff, flood, herald, treasure, arena, bridge, misbehave).
       - name: Build example plugins
         run: cargo build --release --locked --target wasm32-wasip2 --workspace
         working-directory: plugin-sdk

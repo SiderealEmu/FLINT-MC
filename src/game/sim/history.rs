@@ -282,6 +282,19 @@ impl Sim {
         Some(if registry().info(old).has(flag::BLOCK_ENTITY) { self.block_entity_data(p) } else { None })
     }
 
+    /// Changes of blocks are noted now.
+    pub(super) fn keeps_history(&self) -> bool {
+        self.log.as_deref().is_some_and(|l| l.by != By::Nobody)
+    }
+
+    /// A block has become `new`, one that holds nothing in the place of another such.
+    #[inline]
+    pub(super) fn noted_as_changed(&mut self, p: P, old: u16, new: u16) {
+        if self.keeps_history() && !only_runs(old, new) {
+            self.changed(p, old, new, None);
+        }
+    }
+
     /// It is.
     pub(super) fn changed(&mut self, p: P, old: u16, new: u16, held: Option<Compound>) {
         if let Some(by) = self.log.as_deref().map(|l| l.by) {

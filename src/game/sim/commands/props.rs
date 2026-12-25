@@ -262,10 +262,11 @@ impl Sim {
                 idle.push(id);
             }
         }
-        for p in self.players.all().filter(|p| idle.contains(&p.snap.id)) {
-            let reason = Text::key("multiplayer.disconnect.idling");
+        for p in self.players.all_mut().filter(|p| idle.contains(&p.snap.id)) {
+            let reason = Arc::new(Text::key("multiplayer.disconnect.idling"));
             log::info!("Kicked {}: {}", p.snap.name, reason.to_plain());
-            p.send(Event::Kick(Arc::new(reason)));
+            p.kicked = Some(reason.clone());
+            p.send(Event::Kick(reason));
         }
         for id in asking {
             self.answer_suggestion(id);

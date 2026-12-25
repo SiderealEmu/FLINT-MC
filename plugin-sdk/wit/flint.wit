@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.116.0;
+package flint:plugin@0.118.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2060,7 +2060,8 @@ interface types {
         /// `turns` and no `model`. `light` says how bright it is: nothing by itself. `texture`, and
         /// that of each value, is laid out as that of the game's torch: the two columns of pixels in
         /// the middle, from the seventh row down. Its item is a flat picture: `item-texture`, or else
-        /// `texture`. It has no flame that flickers and no smoke: see `server.spawn-particle`.
+        /// `texture`. It has no flame that flickers and no smoke by itself: see
+        /// `server.set-block-effects`.
         /// No water stands in it, and it washes it away.
         torch,
     }
@@ -2149,6 +2150,43 @@ interface types {
         /// It takes longer than a few seconds: it is then read while it plays, not all at
         /// once.
         long: bool,
+    }
+
+    /// Something that blocks give off by themselves, again and again (`server.set-block-effects`).
+    record block-effect {
+        what: given-off,
+        /// Where, in blocks from the lower corner of the block as its model stands as made: `0.5,
+        /// 1.0, 0.5` is in the middle of its top, x goes to the east and z to the south, and its
+        /// front is to the north. It turns with a block that turns, and goes with the flame of a
+        /// `torch` that leans from a wall. At most 4 blocks from its middle each way.
+        at: vec3,
+        /// How often: once in so many ticks, by chance, 1 to 72000. That is for a player within
+        /// 16 blocks; particles come a quarter as often further away.
+        every: u32,
+    }
+
+    /// What a `block-effect` is.
+    variant given-off {
+        particles(given-particles),
+        sound(given-sound),
+    }
+
+    /// Particles, as `server.spawn-particle` takes them. A `count` of 0 shows one that flies the
+    /// way `spread` points, which turns with the block too: the smoke of an exhaust.
+    record given-particles {
+        /// `minecraft:flame`, or one of a plugin's own, with its options after the name.
+        particle: string,
+        /// At most 64.
+        count: u32,
+        spread: vec3,
+        speed: f32,
+    }
+
+    /// A sound, as `server.play-sound` takes it: the game's or a plugin's own.
+    record given-sound {
+        sound: string,
+        volume: f32,
+        pitch: f32,
     }
 
     /// A particle of the plugin's own, for `server.spawn-particle` and `/particle`: a small
@@ -3689,6 +3727,25 @@ interface types {
         allow,
         /// Refuse them, with this reason on their screen.
         deny(string),
+        /// Let them in even if the server is full. (Bans and the allow list have had their say
+        /// by then.)
+        admit,
+    }
+
+    /// What a player points at.
+    variant picked {
+        block(block-pos),
+        entity(entity),
+    }
+
+    /// A plugin's answer to what a loot table put into a chest.
+    variant loot-outcome {
+        unhandled,
+        allow,
+        /// The chest is empty.
+        cancel,
+        /// This is in it instead.
+        change(list<item-stack>),
     }
 
     /// A plugin's answer to a player or mob about to be hurt.
@@ -4394,7 +4451,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4529,6 +4586,10 @@ interface server {
     reply: func(message: string);
     /// Disconnect a player with this reason.
     kick: func(player: s32, reason: string);
+    /// Why the server sent a player away (`/kick`, a ban, a plugin, too long without a move, the same
+    /// account from elsewhere), in English: for `on-quit`. None: they left by themselves, or
+    /// their connection broke.
+    kicked: func(player: s32) -> option<string>;
     /// Send a player to another server: their game leaves this one and joins that one by itself.
     /// The port is most often 25565 for Java players and 19132 for Bedrock players
     /// (`player.edition`). A Java server must let such players in: `accepts_transfers = true` in
@@ -5847,6 +5908,21 @@ interface server {
     /// `gems:spark{color:[1.0,0.3,0.3],scale:2.0}`. A player is shown at most 64 of a
     /// plugin's own at once from one call.
     spawn-particle: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;
+    /// From now on these blocks give this off by themselves, wherever they stand and whoever put
+    /// them there: the flame of a torch, the smoke of a chimney, the hum of a machine. Players
+    /// near them see and hear it, on both editions, each at other moments.
+    ///
+    /// `blocks` is an id (`gems:burner`, but also `minecraft:gold_block`), a tag
+    /// (`#minecraft:beds`, as it is now) or all blocks of a plugin (`gems:*`), and after it which
+    /// values their properties must have for it, if not any: `gems:burner[lit=true]`. A block can be
+    /// in several such lists, and gives off what is in each. Up to 16 effects for each, and 256
+    /// lists a plugin.
+    ///
+    /// This takes the place of what the plugin said for the very same text before; an empty list
+    /// ends it, and so does the end of the plugin. Players are shown at most 12 such effects a
+    /// tick, of blocks at most 32 blocks away. The blocks of moving structures do the same where
+    /// they are; those that only one player is shown give nothing off.
+    set-block-effects: func(blocks: string, effects: list<block-effect>) -> result<_, string>;
 
     // ----- commands -----
 
@@ -5889,6 +5965,9 @@ interface server {
     /// groups and the group `default`, else the permission's default level. Any node can
     /// be asked about (another plugin's too); one nobody declared needs operator level 4.
     has-permission: func(player: s32, node: string) -> bool;
+    /// The same of somebody who need not be here, by their UUID: who is logging in (`on-login`), the
+    /// owner of a plot. False for what is no UUID.
+    member-has-permission: func(uuid: string, node: string) -> bool;
     /// The groups of players there are, `default` among them.
     groups: func() -> list<player-group>;
     /// Make a group, or change it to this; one that says nothing is not kept. An error says what is
@@ -6150,7 +6229,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{plugin-end, followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, suspicion, suspicion-outcome, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{picked, loot-outcome, plugin-end, followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, suspicion, suspicion-outcome, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -6275,6 +6354,18 @@ interface events {
     /// A player is lying down in a bed, and could sleep in it. Can be cancelled (they stay up;
     /// their spawn point is set as usual).
     on-sleep: func(player: player, bed: block-pos) -> outcome;
+    /// Enough players have slept long enough in this dimension: its morning is about to come, and
+    /// a storm to end. `sleepers` are those in bed. Can be cancelled: the night goes on, they sleep
+    /// on, and it is asked about again five seconds later at the soonest.
+    on-night-skip: func(dimension: dimension, sleepers: list<player>) -> outcome;
+    /// A bed or a respawn anchor at `pos` is about to be the place where a player comes back when
+    /// they die. Can be cancelled: that place stays where it was. Commands and plugins do not ask.
+    on-set-spawn: func(player: player, pos: block-pos) -> outcome;
+    /// A player points at a block or an entity and wants the item of it in their hand (the middle
+    /// mouse button, or the key they chose for "pick block"). Can be cancelled: they go on holding
+    /// what they hold. With `data` they held the control key too, which copies a chest with all that
+    /// is in it (for operators in creative mode).
+    on-pick-item: func(player: player, what: picked, data: bool) -> outcome;
     /// A player got up from a bed: in the morning, because they chose to, or because something
     /// woke them.
     on-wake: func(player: player, bed: block-pos) -> outcome;
@@ -6324,6 +6415,12 @@ interface events {
     /// A player finished an advancement (`minecraft:story/mine_stone`). `title` is what the
     /// screen calls it, in English; one that is not on the screen has none (recipes).
     on-advancement: func(player: player, advancement: string, title: option<string>) -> outcome;
+    /// A chest, a barrel, a cart or another container that came with a loot table is looked into for
+    /// the first time, or broken, or reached into by a hopper, and `items` are what the table gives
+    /// this time. `player` is who opened it. It is still empty now; what the answer has goes into its
+    /// slots by chance, as the game does it. What mobs and blocks drop and what is fished up have
+    /// events of their own.
+    on-loot: func(table: string, at: location, player: option<player>, items: list<item-stack>) -> loot-outcome;
     /// A player is about to look into something: a chest, a furnace, a crafting table, a cart
     /// with a chest, a villager's trades. `screen` is the kind of screen by the game's name for
     /// it (`minecraft:generic_9x3`), and `block` or `entity` is what holds it. Can be cancelled
@@ -6445,6 +6542,10 @@ interface events {
     /// A dropped item has lain there for five minutes and is about to vanish. Can be cancelled: it
     /// stays for another five.
     on-item-despawn: func(item: entity) -> outcome;
+    /// A mob is about to pick up a dropped item (`entity` is the item on the ground): a zombie a
+    /// sword, a piglin gold, a villager bread, an allay what it was sent for. Can be cancelled: it
+    /// leaves it, and is asked about the same one again five seconds later at the soonest.
+    on-mob-pickup: func(mob: entity, item: item-stack, entity: s32) -> outcome;
     /// Two animals had a young one (or laid eggs: no `child`). `player` fed them, if they are
     /// here. To keep the young one out of the world, cancel its `on-entity-spawn`.
     on-breed: func(player: option<player>, parent: entity, other: entity, child: option<entity>) -> outcome;

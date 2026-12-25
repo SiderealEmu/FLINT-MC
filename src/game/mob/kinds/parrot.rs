@@ -6,7 +6,7 @@
 
 use super::animal::{ItemTag, animal_interact, use_item};
 use super::tame;
-use super::{Behavior, Interact, Kind, own_sound};
+use super::{Behavior, Interact, Kind};
 use crate::game::DamageKind;
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
@@ -201,7 +201,7 @@ impl Behavior for Parrot {
     }
     fn on_flap(&self, m: &mut Mob, cx: &mut Cx) {
         if !m.silent {
-            cx.push(own_sound(m, "entity.parrot.fly", "fly", 0.15, 1.0));
+            combat::mob_sound(m, cx, "entity.parrot.fly", "fly", 0.15, 1.0);
         }
         let (speed, _) = flap_state(m);
         let next = m.fly_dist + speed / 2.0;
@@ -233,7 +233,7 @@ impl Behavior for Parrot {
             let left = use_item(item, player);
             if !m.silent {
                 let p = 1.0 + (m.rng.float() - m.rng.float()) * 0.2;
-                cx.push(own_sound(m, "entity.parrot.eat", "eat", 1.0, p));
+                combat::mob_sound(m, cx, "entity.parrot.eat", "eat", 1.0, p);
             }
             if m.rng.int(10) == 0 {
                 tame::tame(m, player.uuid);

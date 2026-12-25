@@ -507,6 +507,12 @@ pub enum Action {
         speed: f32,
         count: i32,
     },
+    /// The puff over a brown mooshroom that is given a flower.
+    MooshroomPuff {
+        name: &'static str,
+        pos: [f64; 3],
+        count: i32,
+    },
     /// A snowflake that drifts off whoever moves in powder snow.
     Snowflake {
         pos: [f64; 3],

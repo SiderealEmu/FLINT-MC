@@ -12,7 +12,7 @@ use super::super::projectile as pj;
 use super::super::scene::Ent;
 use super::super::types_gen::{base, id as ty, meta};
 use super::super::{Action, Cx, Damage, Mob, combat, types};
-use super::{Behavior, Interact, own_sound};
+use super::{Behavior, Interact};
 use crate::game::damage::DamageKind;
 use crate::game::envattr::Attr;
 use crate::game::item::ItemStack;
@@ -87,7 +87,7 @@ impl Behavior for SnowGolem {
         cx.push(Action::Spawn(super::super::Spawned(Box::new(ball))));
         let pitch = 0.4 / (m.rng.float() * 0.4 + 0.8);
         // BDS 1.26.71 plays "shoot" by the golem.
-        cx.push(own_sound(m, "entity.snow_golem.shoot", "shoot", 1.0, pitch));
+        combat::mob_sound(m, cx, "entity.snow_golem.shoot", "shoot", 1.0, pitch);
     }
     fn shear(&self, m: &mut Mob, cx: &mut Cx, source: u8, tool: &ItemStack) -> bool {
         let ready = has_pumpkin(m);

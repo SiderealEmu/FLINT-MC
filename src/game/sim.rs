@@ -84,6 +84,10 @@ mod land_tests;
 mod interact;
 pub(super) mod equip;
 mod mace;
+mod many;
+mod marked;
+#[cfg(test)]
+mod many_tests;
 mod mob_loot;
 mod near;
 pub(super) mod spear;
@@ -146,6 +150,9 @@ mod plugin_block_tests;
 mod plugin_cut_tests;
 #[cfg(test)]
 mod plugin_door_tests;
+mod plugin_effects;
+#[cfg(test)]
+mod plugin_effect_tests;
 mod plugin_fallen;
 #[cfg(test)]
 mod plugin_fallen_tests;
@@ -177,6 +184,8 @@ mod plugin_command_tests;
 mod plugin_config_tests;
 #[cfg(test)]
 mod plugin_news_tests;
+#[cfg(test)]
+mod plugin_night_tests;
 #[cfg(test)]
 mod plugin_word_tests;
 #[cfg(test)]
@@ -1687,11 +1696,11 @@ impl Sim {
     /// vanilla for a `seed` that is not 0. `by` is who opened it, whose luck counts.
     fn fill_loot(&mut self, slots: &mut [ItemStack], table: &str, seed: i64, origin: [f64; 3], by: Option<i32>) {
         let luck = by.and_then(|id| self.players.get(&id)).map_or(0.0, |p| p.attr(super::attribute::LUCK) as f32);
-        let at = LootCtx { this: by, origin: Some(origin), luck, random: self.sequences.seeded(seed), ..Default::default() };
-        self.with_loot(at, |ctx| {
-            let rolled = super::loot::roll(table, ctx);
-            super::loot::fill(slots, rolled, ctx);
-        });
+        let random = self.sequences.seeded(seed);
+        let at = LootCtx { this: by, origin: Some(origin), luck, random: random.clone(), ..Default::default() };
+        let rolled = self.roll_loot(table, at);
+        let rolled = self.plugin_loot(table, origin, by, rolled);
+        super::loot::fill(slots, rolled, &super::loot::Ctx { random, ..Default::default() });
     }
 
     /// Someone opened (+1) or closed (-1) a block's screen: lid animation, sounds, and a
@@ -2989,9 +2998,13 @@ impl Sim {
         self.broadcast(Event::PlayerSkin { player, told, java: to_java, bedrock: to_bedrock });
     }
 
+    /// Whether there is no room for this player.
+    fn full_for(&self, uuid: Uuid) -> bool {
+        self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid)
+    }
+
     /// `PlayerList.canPlayerLogin`: bans, the whitelist, the player limit.
-    fn login_refusal(&mut self, uuid: Uuid, name: &str, ip: Option<std::net::IpAddr>) -> Option<Text> {
-        let full = self.players.total() >= self.s.max_players && !self.players.all().any(|p| p.snap.uuid == uuid);
+    fn login_refusal(&mut self, uuid: Uuid, name: &str, ip: Option<std::net::IpAddr>, full: bool) -> Option<Text> {
         // (Who is banned as one of two linked accounts is not let in as the other.)
         let banned = |s: &mut Sim, a: super::links::Account| s.cmd.admin.ban_refusal(a.uuid, &a.name);
         let linked = self.cmd.control.links.of(uuid);
@@ -3007,7 +3020,9 @@ impl Sim {
 
     /// `ServerLoginPacketListenerImpl.verifyLoginAndFinishConnectionSetup`.
     fn admit(&mut self, uuid: Uuid, name: &str, ip: std::net::IpAddr) -> Option<Text> {
-        let refused = self.login_refusal(uuid, name, Some(ip));
+        // (Plugins may have room for them, and are asked when they join.)
+        let full = self.full_for(uuid) && !self.plugins.wants(crate::plugin::Ev::Login);
+        let refused = self.login_refusal(uuid, name, Some(ip), full);
         if refused.is_none() {
             self.send_away_twins(|p| p.snap.uuid == uuid);
         }
@@ -3092,15 +3107,26 @@ impl Sim {
         }
         // Bans, the whitelist and the player limit (vanilla `PlayerList.canPlayerLogin`). A
         // player a live update carried over was let in before.
+        let full = resume.is_none() && self.full_for(uuid);
+        let asked = self.plugins.wants(crate::plugin::Ev::Login);
         if resume.is_none()
-            && let Some(reason) = self.login_refusal(uuid, &name, ip)
+            && let Some(reason) = self.login_refusal(uuid, &name, ip, full && !asked)
         {
             let _ = reply.send(Err(reason));
             return;
         }
-        if let Some(reason) = self.plugin_login(&name, uuid, edition, ip) {
+        let (refused, admitted) = self.plugin_login(&name, uuid, edition, ip);
+        if let Some(reason) = refused {
             log::info!("{name} was refused by a plugin: {reason}");
             let _ = reply.send(Err(reason.into()));
+            return;
+        }
+        if full
+            && asked
+            && !admitted
+            && let Some(reason) = self.login_refusal(uuid, &name, ip, true)
+        {
+            let _ = reply.send(Err(reason));
             return;
         }
         // Linked while they were on their way in: their save is the Java account's now.
@@ -3308,7 +3334,7 @@ impl Sim {
         p.moved = false;
         p.new_body();
         if dead && !p.dead {
-            p.send(Event::YouRespawned { pos, own: Box::new(p.spawn_info()) });
+            p.send(Event::YouRespawned { pos, own: Box::new(p.spawn_info()), why: Crossing::Rebirth });
             p.send(Event::Look { id, look: p.snap.look.clone() });
         } else {
             p.send(Event::Teleport(pos));
@@ -6260,19 +6286,19 @@ impl Sim {
             self.plugin_respawn(id);
             return;
         }
-        self.back_in_the_same_level(id, pos);
+        self.back_in_the_same_level(id, pos, Crossing::Rebirth);
         self.respawn_anchor_sound(id);
         self.plugin_respawn(id);
     }
 
     /// The end of `PlayerList.respawn` for somebody whose spawn point is in the level they were in.
-    fn back_in_the_same_level(&mut self, id: i32, pos: Pos) {
+    fn back_in_the_same_level(&mut self, id: i32, pos: Pos, why: Crossing) {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
         p.melee.grounded = false;
         p.new_body();
         self.plugins.skins.has_new_body(id);
-        p.send(Event::YouRespawned { pos: p.snap.pos, own: Box::new(p.spawn_info()) });
+        p.send(Event::YouRespawned { pos: p.snap.pos, own: Box::new(p.spawn_info()), why });
         // The new body's data for the player itself, as vanilla's new player sends it.
         p.send(Event::Look { id, look: p.snap.look.clone() });
         self.border_sync(id);

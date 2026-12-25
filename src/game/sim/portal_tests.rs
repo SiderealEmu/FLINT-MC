@@ -18,7 +18,7 @@ fn drain(rx: &mut Rx) -> Vec<Arc<Event>> {
 
 fn change(evs: &[Arc<Event>]) -> Option<(Dim, Pos, bool)> {
     evs.iter().find_map(|e| match &**e {
-        Event::ChangeDimension(c) => Some((c.dim, c.pos, c.respawn)),
+        Event::ChangeDimension(c) => Some((c.dim, c.pos, c.why == Crossing::Rebirth)),
         _ => None,
     })
 }
@@ -250,12 +250,23 @@ fn who_reads_the_poem_is_out_of_the_world() {
     t.track_players();
     t.track_mobs();
     let evs = drain(&mut ra);
-    assert!(evs.iter().any(|e| matches!(**e, Event::YouRespawned { .. })) && change(&evs).is_none());
+    assert!(evs.iter().any(|e| matches!(**e, Event::YouRespawned { why: Crossing::Poem, .. })) && change(&evs).is_none());
     assert!(drain(&mut rb).iter().any(|e| matches!(&**e, Event::PlayerShown(p, _) if p.id == a)));
     let p = &t.players[&a];
     assert_eq!((p.feet(), p.health, p.food, p.inv.slots[0].count), ([6.5, -59.9, 6.5], 15.0, 12, 5));
     assert!(p.alive() && p.sees[..] == [b] && t.mobs.seen[&a].contains(&cow));
     assert!(t.hurt(b, 1.0, DamageKind::Generic, None, 0.0));
+    // From another dimension: the client keeps their attributes, and hears anew how they look.
+    t.console_command(&format!("execute in minecraft:the_end run tp p{a} 100 60 0"), false);
+    let own_look = |evs: &[Arc<Event>]| evs.iter().any(|e| matches!(&**e, Event::Look { id, .. } if *id == a));
+    let crossing = |evs: &[Arc<Event>]| evs.iter().find_map(|e| if let Event::ChangeDimension(c) = &**e { Some(c.why) } else { None });
+    let evs = drain(&mut ra);
+    assert_eq!((crossing(&evs), own_look(&evs)), (Some(Crossing::Journey), false));
+    t.show_credits(a);
+    drain(&mut ra);
+    t.respawn(a);
+    let evs = drain(&mut ra);
+    assert_eq!((crossing(&evs), own_look(&evs), Crossing::Poem.java_keeps()), (Some(Crossing::Poem), true, 1));
 }
 
 #[test]

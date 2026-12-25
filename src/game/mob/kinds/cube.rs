@@ -17,7 +17,7 @@ use super::super::nav::{MoveKind, Op};
 use super::super::scene::Ent;
 use super::super::spawn::{self, Group};
 use super::super::types_gen::{attr, id as ty, meta};
-use super::super::{Action, Cx, Damage, HitSound, Mob, OnHit, SpawnReason, Spawned, own, rotlerp};
+use super::super::{Action, Cx, Damage, HitSound, Mob, OnHit, SpawnReason, Spawned, own, rotlerp, combat};
 use super::{Behavior, Kind};
 use crate::game::DamageKind;
 use crate::game::effect;
@@ -79,7 +79,7 @@ fn size_attrs(kind: u16, attrs: &mut Attrs, size: i32) {
 /// are read: the size's come back.
 pub fn attrs_before(kind: u16, attrs: &mut Attrs, c: &Compound) {
     if matches!(kind, ty::SLIME | ty::MAGMA_CUBE | ty::SULFUR_CUBE) {
-        size_attrs(kind, attrs, c.int("Size").map_or(0, |v| v as i32).saturating_add(1));
+        size_attrs(kind, attrs, c.int("Size").map_or(0, |v| v as i32).wrapping_add(1));
     }
 }
 
@@ -394,7 +394,7 @@ impl Behavior for Cube {
             let (volume, pitch) = (self.sound_volume(m), sound_pitch(m));
             let java = self.jump_sound(m);
             if !m.silent {
-                cx.push(super::own_sound(m, java, "jump", volume, pitch));
+                combat::mob_sound(m, cx, java, "jump", volume, pitch);
             }
         }
     }
@@ -447,7 +447,7 @@ impl Behavior for Cube {
             let volume = self.sound_volume(m);
             let pitch = squish_pitch(m);
             if !m.silent {
-                cx.push(super::own_sound(m, java, bedrock, volume, pitch));
+                combat::mob_sound(m, cx, java, bedrock, volume, pitch);
             }
         }
     }
@@ -492,7 +492,7 @@ pub(super) fn load(m: &mut Mob, c: &Compound) {
     // Vanilla sets the size before the living data loads: saved attributes and health
     // then win over the size's, and a cube without saved health has full health.
     let size = c.int("Size").map_or(0, |v| v as i32);
-    set_size(m, size.saturating_add(1), false);
+    set_size(m, size.wrapping_add(1), false);
     if let Some(l) = c.list("attributes") {
         m.attrs.load_nbt(l);
     }

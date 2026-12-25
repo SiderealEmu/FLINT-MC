@@ -16,7 +16,7 @@ use super::super::scene::Ent;
 use super::super::types_gen::{attr, base, id as ty, meta};
 use super::super::{Action, Cx, Damage, Mob, OnHit, combat, types};
 use super::tame;
-use super::{Behavior, Interact, own_sound};
+use super::{Behavior, Interact};
 use crate::data::items::item_id;
 use crate::game::item::ItemStack;
 use crate::game::mob::brain::village::{bottom_center, section, section_closest_to_village};
@@ -360,7 +360,7 @@ impl Behavior for IronGolem {
         });
         // BDS 1.26.71 plays "throw" for the golem's swing (and the generic "attack" every
         // mob hit plays there, which Flint does not send for any mob yet).
-        cx.push(own_sound(m, "entity.iron_golem.attack", "throw", 1.0, 1.0));
+        combat::mob_sound(m, cx, "entity.iron_golem.attack", "throw", 1.0, 1.0);
         m.last_hurt_mob = Some(target);
         m.last_hurt_mob_time = m.age;
     }
@@ -369,7 +369,7 @@ impl Behavior for IronGolem {
         let before = crackiness(m);
         let hurt = combat::living_hurt(m, cx, d, amount);
         if hurt && crackiness(m) != before {
-            cx.push(own_sound(m, "entity.iron_golem.damage", "irongolem.crack", 1.0, 1.0));
+            combat::mob_sound(m, cx, "entity.iron_golem.damage", "irongolem.crack", 1.0, 1.0);
         }
         Some(hurt)
     }
@@ -387,7 +387,7 @@ impl Behavior for IronGolem {
             return Interact::Pass;
         }
         let pitch = 1.0 + (m.rng.float() - m.rng.float()) * 0.2;
-        cx.push(own_sound(m, "entity.iron_golem.repair", "irongolem.repair", 1.0, pitch));
+        combat::mob_sound(m, cx, "entity.iron_golem.repair", "irongolem.repair", 1.0, pitch);
         let mut left = item.clone();
         left.shrink(1);
         Interact::Consume(left)

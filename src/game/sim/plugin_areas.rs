@@ -1,8 +1,8 @@
 //! Boxes of blocks that plugins read and put down all at once (plugin API 0.82).
 
+use super::many::Many;
 use super::plugin_templates::{mirrored, turned};
 use super::plugins::{block_input, parse_snbt, snbt, state_string};
-use super::update::fl;
 use super::*;
 use crate::command::args::BlockInput;
 use crate::data::blocks::flag;
@@ -20,7 +20,7 @@ const WHOLE: usize = 1024;
 
 /// The states that are blocks and nothing else (`World::set_section`): no block entity, no
 /// place of interest, nothing of the game's or a plugin's that wants to know when they go.
-fn plain() -> &'static [bool] {
+pub(super) fn plain() -> &'static [bool] {
     static PLAIN: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
     PLAIN.get_or_init(|| {
         let r = registry();
@@ -286,26 +286,21 @@ impl Sim {
         hi: [i32; 3],
         block: impl Fn(i32, i32, i32) -> Option<(&'a BlockInput, Option<&'a Compound>)>,
     ) -> u32 {
-        let mut changed = Vec::new();
+        let mut changed = 0;
+        let mut blocks = Many::new(self, lo, hi, false, true);
         for y in lo[1]..=hi[1] {
             for z in lo[2]..=hi[2] {
                 for x in lo[0]..=hi[0] {
                     let Some((b, data)) = block(x, y, z) else { continue };
-                    let old = self.world.get_block(x, y, z);
-                    let placed = match data {
-                        Some(data) => self.place_input(&BlockInput { nbt: Some(data.clone()), ..b.clone() }, [x, y, z], false),
-                        None => self.place_input(b, [x, y, z], false),
-                    };
-                    if placed {
-                        changed.push(([x, y, z], old));
-                    }
+                    changed += match data {
+                        Some(data) => blocks.place(self, &BlockInput { nbt: Some(data.clone()), ..b.clone() }, [x, y, z]),
+                        None => blocks.place(self, b, [x, y, z]),
+                    } as u32;
                 }
             }
         }
-        for &(at, old) in &changed {
-            self.update_neighbours_on_block_set(at, old);
-        }
+        blocks.finish(self);
         self.send_block_changes();
-        changed.len() as u32
+        changed
     }
 }

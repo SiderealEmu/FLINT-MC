@@ -359,6 +359,11 @@ impl LevelTicks {
         due.into_iter().map(|t| t.1).collect()
     }
 
+    /// The pending ticks of a chunk inside a box, both corners included, in no order.
+    pub fn inside(&self, cp: ChunkPos, min: [i32; 3], max: [i32; 3]) -> Vec<Scheduled> {
+        self.chunks.get(&cp).map_or_else(Vec::new, |c| c.iter(cp).filter(|t| (0..3).all(|i| t.pos[i] >= min[i] && t.pos[i] <= max[i])).collect())
+    }
+
     pub fn count(&self) -> usize {
         self.chunks.values().map(|c| c.len()).sum()
     }
@@ -497,6 +502,14 @@ impl Ticks {
             told.push(pos);
         }
         self.level(k).schedule(Scheduled { trigger, priority, sub, pos, ty })
+    }
+
+    /// A copy of a tick, number and all.
+    pub fn schedule_copy(&mut self, k: Kind, t: Scheduled) -> bool {
+        if let Some(told) = &mut self.told {
+            told.push(t.pos);
+        }
+        self.level(k).schedule(t)
     }
 
     pub fn has(&self, k: Kind, pos: [i32; 3], ty: TickType) -> bool {

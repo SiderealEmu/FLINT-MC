@@ -632,9 +632,11 @@ impl Sim {
     }
 
     pub(in crate::game::sim) fn kick(&mut self, id: i32, reason: Text) {
-        if let Some(p) = self.players.get(&id) {
+        if let Some(p) = self.players.get_mut(&id) {
             log::info!("Kicked {}: {}", p.snap.name, reason.to_plain());
-            p.send(Event::Kick(Arc::new(reason)));
+            let reason = Arc::new(reason);
+            p.kicked = Some(reason.clone());
+            p.send(Event::Kick(reason));
         }
     }
 

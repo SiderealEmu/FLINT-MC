@@ -31,6 +31,7 @@ pub mod cuts;
 pub mod db;
 mod db_log;
 pub mod doors;
+pub mod effects;
 pub mod enchants;
 pub mod fences;
 pub mod flats;
@@ -468,6 +469,11 @@ events! {
     WeatherChange,
     PluginStop,
     Suspicion,
+    Loot,
+    NightSkip,
+    SetSpawn,
+    PickItem,
+    MobPickup,
 }
 
 /// Every event there is.
@@ -580,6 +586,8 @@ pub trait Host {
     fn about_to_meet(&mut self, _player: i32) {}
     /// About one entity, or it does something with it that nothing else feels.
     fn about_to_touch(&mut self, _entity: i32) {}
+    /// It puts an entity somewhere else.
+    fn about_to_move(&mut self, _entity: i32, _to: Location) {}
     /// About nothing but the block at a place.
     fn about_to_see(&mut self, _d: Dimension, _x: i32, _z: i32) {}
     /// About what is between two places (x and z), or it does something that nobody farther away
@@ -978,6 +986,9 @@ pub trait Host {
     }
     fn suspicions(&mut self, player: i32) -> Vec<(Suspicion, u32)> {
         Vec::new()
+    }
+    fn kicked(&self, player: i32) -> Option<String> {
+        None
     }
     fn raids(&mut self, dimension: Dimension) -> Vec<Raid> {
         Vec::new()
@@ -1443,10 +1454,17 @@ pub trait Host {
     fn spawn_particle(&mut self, particle: &str, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
         Ok(())
     }
+    /// These blocks give this off by themselves from now on (`effects`).
+    fn set_block_effects(&mut self, plugin: &str, blocks: &str, effects: Vec<BlockEffect>) -> Result<(), String> {
+        Ok(())
+    }
     fn run_command(&mut self, line: &str) -> Vec<String>;
     fn run_command_as(&mut self, id: i32, line: &str);
     /// Whether player `id` has a permission (`perms`); false for nobody online.
     fn has_permission(&self, id: i32, node: &str) -> bool {
+        false
+    }
+    fn member_has_permission(&self, uuid: &str, node: &str) -> bool {
         false
     }
     fn groups(&self) -> Vec<PlayerGroup> {
@@ -2023,6 +2041,8 @@ pub struct Plugins {
     pub awaited: Vec<Awaited>,
     /// The blocks plugins follow (`follow-blocks`).
     pub follows: follow::Follows,
+    /// What blocks give off by themselves (`set-block-effects`).
+    pub effects: effects::Effects,
     /// Worlds plugins want gone: they go with this tick.
     pub doomed: Vec<crate::world::dim::Dim>,
     /// Worlds that are being made as copies of others.
@@ -2030,6 +2050,10 @@ pub struct Plugins {
     /// Pressure plates that plugins kept up, and under whom, with the world's time until which
     /// they are not asked about the same one again.
     pub kept_up: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3], i32), u64>,
+    /// The same for mobs that plugins kept from picking up an item (the mob, the item).
+    pub left_lying: std::collections::BTreeMap<(i32, i32), u64>,
+    /// And for nights that go on because a plugin said so.
+    pub long_nights: std::collections::BTreeMap<crate::world::dim::Dim, u64>,
 }
 
 /// Chunks a plugin waits for, each with its dimension.
@@ -2274,6 +2298,7 @@ impl Plugins {
         self.busy = false;
         self.names = Default::default();
         self.follows.clear();
+        self.effects.clear();
         self.watch_configs();
         self.set_commands(Vec::new());
         self.refresh();
@@ -2298,6 +2323,9 @@ impl Plugins {
         }
         if self.follows.any() {
             self.follows.follow(plugin, Default::default(), false);
+        }
+        if self.effects.any() {
+            self.effects.forget(plugin);
         }
         self.awaited.retain(|a| a.plugin != plugin);
     }
@@ -2597,6 +2625,11 @@ impl Ev {
             Ev::Note => "a note block",
             Ev::Raid => "a raid",
             Ev::Suspicion => "something the anti-cheat had against a player",
+            Ev::Loot => "what is in a chest",
+            Ev::NightSkip => "the end of a night",
+            Ev::SetSpawn => "where a player comes back",
+            Ev::PickItem => "picking a block's item",
+            Ev::MobPickup => "a mob picking up an item",
             Ev::PortalOpen => "a new portal",
             Ev::Push => "a blast's push",
             Ev::Lead => "a lead",

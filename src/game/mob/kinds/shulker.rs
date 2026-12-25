@@ -17,7 +17,7 @@ use super::super::scene::Ent;
 use super::super::types_gen::{attr, base, id as ty, meta};
 use super::super::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, Spawned, motion, projectile as pj, sin, types};
 use super::animal::BlockTag;
-use super::{Behavior, Kind, own_sound};
+use super::{Behavior, Kind};
 use crate::data::blocks::{flag as bflag, registry};
 use crate::game::collide::{self, Who};
 use crate::game::gameevent::GameEvent;
@@ -102,7 +102,7 @@ pub(crate) fn set_raw_peek(m: &mut Mob, cx: &mut Cx, amount: u8) {
 
 fn play(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
     if !m.silent {
-        cx.push(own_sound(m, java, bedrock, volume, pitch));
+        combat::mob_sound(m, cx, java, bedrock, volume, pitch);
     }
 }
 
