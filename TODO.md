@@ -782,7 +782,8 @@ side ([guide](plugin-sdk/README.md)).
   both editions (API 0.54). Tested with scripted clients.
 - [x] Moving structures one can stand on, ride and bump into: lifts, ships, trains (API 0.55).
   Tried in the official Java game; on Bedrock with scripted clients only.
-- [ ] Formulas (Molang) in such mobs' animations, and what they hold and wear
+- [x] Formulas (Molang) in such mobs' animations, and what they hold in their hands
+- [ ] What such mobs wear, and their shadow on Java
 - [x] Shots hit solid moving structures, and arrows stick in them and go along; hoppers, droppers and
   crafters fill and empty the chests on a structure that lets them (API 0.84; tried with scripted
   clients only)
@@ -1005,6 +1006,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did
   to players ends with it (`/plugins reload changed`, `/plugins reload <plugin>`; API 0.113). Tested with
   scripted clients of both editions.
+- [x] A whole sea with waves for one player, out to where they see no farther (`show-sea`, API 0.114).
+  Tried in the official Java game and with scripted clients of both editions, on slow lines too.
 - [x] Plugins are tested without a game: `flint --test-plugin` plays tests written in plain words
   ("Alex joins", "Alex runs /shop", "Alex sees ...") on a server of their own, for Java and for
   Bedrock. The example plugins' tests run with Flint's own.

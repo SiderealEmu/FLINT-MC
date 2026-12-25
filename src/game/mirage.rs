@@ -1,4 +1,4 @@
-//! Blocks one player is shown in place of the real ones (plugins' `show-blocks`). The game keeps
+//! Blocks one player is shown in place of the real ones (plugins' `show-blocks` and `show-sea`). The game keeps
 //! which they are and hears the clicks on them (`sim/plugin_mirages.rs`); the player's connection
 //! keeps those of the dimension they are in, and puts them wherever it would send the real block.
 //! Structures far away are shown the same way (`shade`), where the world has air. So are lights that
@@ -7,11 +7,12 @@
 
 use super::SectionChange;
 use super::shade::Shades;
-use crate::data::behavior;
 use crate::data::blocks::registry;
+use crate::data::{behavior, generated as ids};
 use crate::game::mob::fluid;
 use crate::world::chunk::Chunk;
 use crate::world::{ChunkPos, World};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -20,12 +21,86 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub struct Mirages {
     chunks: HashMap<ChunkPos, BTreeMap<[i32; 3], u16>>,
+    /// The sea, where it is shown higher or lower than it is.
+    seas: HashMap<ChunkPos, Arc<Sea>>,
+    /// Where that is no longer so and the client has yet to be told, by the still sea's top layer.
+    gone: HashMap<ChunkPos, i32>,
     /// Moving structures as blocks.
     pub shades: Shades,
     pub lights: Lights,
     /// Those of them that the client has.
     lit: BTreeSet<[i32; 3]>,
     pub late: Late,
+}
+
+/// The sea of a chunk as a plugin shows it (`show-sea`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sea {
+    /// The highest layer of the still sea.
+    pub y: i32,
+    /// How much higher it is shown in each column (`x + z * 16`), in eighths of a block.
+    pub high: [i8; 256],
+}
+
+impl Sea {
+    /// How far over the still sea's top layer the highest layer with water in it is that is shown,
+    /// or that there is.
+    fn top(high: i8) -> i32 {
+        (high as i32 + 7).div_euclid(8).max(0)
+    }
+
+    /// The highest layer that is full of water, counted in the same way.
+    fn full(high: i8) -> i32 {
+        high.div_euclid(8) as i32
+    }
+
+    /// What is shown `up` layers over the still sea's top one. None: what there is.
+    fn look(high: i8, up: i32) -> Option<u16> {
+        let (full, part) = (Sea::full(high), high.rem_euclid(8) as u16);
+        match up {
+            // (Water of level 1 is the fullest that is not full.)
+            _ if part > 0 && up == full + 1 => Some(ids::WATER + 8 - part),
+            1.. if up <= full => Some(ids::WATER),
+            ..=0 if up > full => Some(ids::AIR),
+            _ => None,
+        }
+    }
+
+    pub fn at(&self, [x, y, z]: [i32; 3]) -> Option<u16> {
+        Sea::look(self.high[((x & 15) | (z & 15) << 4) as usize], y - self.y)
+    }
+
+    /// Every place of the chunk that is not shown as it is, and what is shown there.
+    fn all(&self, chunk: ChunkPos) -> impl Iterator<Item = ([i32; 3], u16)> + '_ {
+        self.high.iter().enumerate().flat_map(move |(i, &high)| {
+            let (x, z) = (chunk.x * 16 + (i as i32 & 15), chunk.z * 16 + (i as i32 >> 4));
+            (Sea::full(high).min(0) + 1..=Sea::top(high)).filter_map(move |up| Some(([x, self.y + up, z], Sea::look(high, up)?)))
+        })
+    }
+
+    /// The places that look different when one sea of a chunk takes the place of another.
+    fn changes(was: Option<&Sea>, now: Option<&Sea>, chunk: ChunkPos) -> Vec<[i32; 3]> {
+        let Some(some) = now.or(was) else { return Vec::new() };
+        let of = |sea: Option<&Sea>, i: usize| sea.map_or((some.y, 0), |s| (s.y, s.high[i]));
+        let mut out = Vec::new();
+        for i in 0..256 {
+            let (a, b) = (of(was, i), of(now, i));
+            if a == b {
+                continue;
+            }
+            let (x, z) = (chunk.x * 16 + (i as i32 & 15), chunk.z * 16 + (i as i32 >> 4));
+            // (Under both all is as it is.)
+            let low = (a.0 + Sea::full(a.1).min(0)).min(b.0 + Sea::full(b.1).min(0)) + 1;
+            let high = (a.0 + Sea::top(a.1)).max(b.0 + Sea::top(b.1));
+            out.extend((low..=high).filter(|y| Sea::look(a.1, y - a.0) != Sea::look(b.1, y - b.0)).map(|y| [x, y, z]));
+        }
+        out
+    }
+
+    /// Whether anything within these columns and layers (all of one chunk) is not shown as it is.
+    pub fn differs(&self, [x0, y0, z0]: [i32; 3], [x1, y1, z1]: [i32; 3]) -> bool {
+        (z0..=z1).any(|z| (x0..=x1).any(|x| (y0..=y1).any(|y| self.at([x, y, z]).is_some())))
+    }
 }
 
 /// Where a client is shown light, and how much (1 to 15).
@@ -52,14 +127,26 @@ fn light_block(level: u8, wet: bool) -> u16 {
 
 /// Places whose new look the client has yet to be told. What a plugin shows may change everywhere
 /// from tick to tick (a sea with waves). A weak device, and whoever plays over a slow line, is told
-/// of fewer of the steps: each time how the places look then.
+/// of fewer of the steps: each time how the places look then. And a whole sea is told of in shares,
+/// so that everything else that is to be sent comes in between.
 #[derive(Default)]
 pub struct Late {
-    /// And whether it is told of Bedrock's second layer there (`Event::BlockChanged::layer`).
-    places: BTreeMap<[i32; 3], bool>,
+    /// By chunk, and whether it is told of Bedrock's second layer there (`Event::BlockChanged::layer`).
+    chunks: BTreeMap<(i32, i32), BTreeMap<[i32; 3], bool>>,
+    /// How many places that are.
+    count: usize,
     /// Not before then.
     next: Option<Instant>,
+    /// Where the next share goes on.
+    from: (i32, i32),
 }
+
+/// How many places make a share, about: 25 kB for a Java client.
+const SHARE: usize = 8192;
+/// Between two shares.
+const PAUSE: Duration = Duration::from_millis(10);
+/// The chunks so near to the player have the first half of each.
+const NEAR: i32 = 2;
 
 const TICK: Duration = Duration::from_millis(50);
 /// Ticks do not come to the millisecond.
@@ -67,22 +154,37 @@ const SLACK: Duration = Duration::from_millis(20);
 
 impl Late {
     pub fn is_empty(&self) -> bool {
-        self.places.is_empty()
+        self.count == 0
+    }
+
+    fn has(&self, chunk: ChunkPos) -> bool {
+        self.chunks.contains_key(&(chunk.x, chunk.z))
     }
 
     pub fn add(&mut self, pos: [i32; 3], layer: bool) {
-        *self.places.entry(pos).or_default() |= layer;
+        let place = self.chunks.entry((pos[0] >> 4, pos[2] >> 4)).or_default().entry(pos);
+        if let Entry::Vacant(_) = place {
+            self.count += 1;
+        }
+        *place.or_default() |= layer;
     }
 
     /// The client is about to be told of the real block there. Whether it was to be told of the
     /// second layer.
     pub fn drop(&mut self, pos: [i32; 3]) -> bool {
-        self.places.remove(&pos).unwrap_or_default()
+        let at = (pos[0] >> 4, pos[2] >> 4);
+        let Some(chunk) = self.chunks.get_mut(&at) else { return false };
+        let was = chunk.remove(&pos);
+        if chunk.is_empty() {
+            self.chunks.remove(&at);
+        }
+        self.count -= was.is_some() as usize;
+        was.unwrap_or_default()
     }
 
     /// The places to tell of now, which happens once in `every` ticks, and only if there is `room`
-    /// on the line.
-    pub fn take(&mut self, now: Instant, every: u8, room: bool) -> BTreeMap<[i32; 3], bool> {
+    /// on the line. When they are too many for once, those `near` the player come first.
+    pub fn take(&mut self, now: Instant, every: u8, room: bool, near: ChunkPos) -> BTreeMap<[i32; 3], bool> {
         if self.is_empty() || self.next.is_some_and(|t| now < t) {
             return BTreeMap::new();
         }
@@ -90,14 +192,35 @@ impl Late {
             self.next = Some(now + TICK);
             return BTreeMap::new();
         }
-        self.next = (every > 1).then(|| now + TICK * every as u32 - SLACK);
-        std::mem::take(&mut self.places)
+        let told = if self.count > SHARE { self.share(near) } else { self.all() };
+        let wait = if every > 1 { TICK * every as u32 - SLACK } else { PAUSE };
+        self.next = (every > 1 || !self.is_empty()).then(|| now + wait);
+        told
+    }
+
+    fn share(&mut self, near: ChunkPos) -> BTreeMap<[i32; 3], bool> {
+        let mut around: Vec<_> = (-NEAR..=NEAR).flat_map(|x| (-NEAR..=NEAR).map(move |z| (x, z))).collect();
+        around.sort_by_key(|(x, z)| x * x + z * z);
+        let mut around = around.into_iter().map(|(x, z)| (near.x + x, near.z + z));
+        let mut out = BTreeMap::new();
+        while out.len() < SHARE {
+            let chunk = if out.len() < SHARE / 2 { around.find(|c| self.chunks.contains_key(c)) } else { None };
+            // (All others have their turn, whatever happens in the first ones meanwhile.)
+            let turn = || self.chunks.range(self.from..).next().or_else(|| self.chunks.first_key_value()).map(|c| *c.0);
+            let Some(at) = chunk.or_else(turn) else { break };
+            if chunk.is_none() {
+                self.from = (at.0, at.1 + 1);
+            }
+            out.append(&mut self.chunks.remove(&at).unwrap_or_default());
+        }
+        self.count -= out.len();
+        out
     }
 
     /// All of them, whenever they were due.
     pub fn all(&mut self) -> BTreeMap<[i32; 3], bool> {
-        self.next = None;
-        std::mem::take(&mut self.places)
+        (self.next, self.count) = (None, 0);
+        std::mem::take(&mut self.chunks).into_values().flatten().collect()
     }
 
     /// When to ask again, if some wait.
@@ -114,15 +237,80 @@ impl Mirages {
 
     /// The same, but for lights, which are few.
     pub fn no_blocks(&self) -> bool {
-        self.chunks.is_empty() && self.shades.is_empty()
+        self.chunks.is_empty() && self.seas.is_empty() && self.shades.is_empty()
     }
 
     /// What a plugin shows in place of the block at `pos`, if anything.
     pub fn at(&self, pos: [i32; 3]) -> Option<u16> {
-        if self.chunks.is_empty() {
+        if self.chunks.is_empty() && self.seas.is_empty() {
             return None;
         }
-        self.chunks.get(&ChunkPos::of_block(pos[0], pos[2]))?.get(&pos).copied()
+        let chunk = ChunkPos::of_block(pos[0], pos[2]);
+        let block = self.chunks.get(&chunk).and_then(|c| c.get(&pos)).copied();
+        block.or_else(|| self.seas.get(&chunk)?.at(pos))
+    }
+
+    /// Another sea in a chunk (None: the real one). The client is to be told of what is different,
+    /// if it `has` the chunk.
+    pub fn set_sea(&mut self, chunk: ChunkPos, sea: Option<Arc<Sea>>, has: bool) {
+        let was = match &sea {
+            Some(s) => self.seas.insert(chunk, s.clone()),
+            None => self.seas.remove(&chunk),
+        };
+        match (&sea, &was) {
+            (None, Some(was)) if has => drop(self.gone.insert(chunk, was.y)),
+            _ => drop(self.gone.remove(&chunk)),
+        }
+        if has {
+            let blocks = self.chunks.get(&chunk);
+            for pos in Sea::changes(was.as_deref(), sea.as_deref(), chunk) {
+                if blocks.is_none_or(|b| !b.contains_key(&pos)) {
+                    self.late.add(pos, false);
+                }
+            }
+        }
+    }
+
+    /// Whether the sea is shown as it is, everywhere.
+    pub fn sea_is_still(&self) -> bool {
+        self.seas.is_empty()
+    }
+
+    /// The sea to show in a chunk that the client just got as it really is, with
+    /// `Event::BlockChanged::layer`.
+    pub fn sea_of(&self, chunk: ChunkPos, world: &World) -> Vec<([i32; 3], u16, bool)> {
+        let Some(sea) = self.seas.get(&chunk) else { return Vec::new() };
+        let blocks = self.chunks.get(&chunk);
+        let real = world.glance(chunk);
+        let real = |pos| real.as_deref().is_some_and(|c| water_layer(block(Some(c), world, pos)));
+        sea.all(chunk).filter(|(pos, _)| blocks.is_none_or(|b| !b.contains_key(pos))).map(|(pos, state)| (pos, state, real(pos))).collect()
+    }
+
+    /// What to tell the client of places that changed (`late`), as they are without a light.
+    /// `layers`: with Bedrock's second layer (`Event::BlockChanged::layer`).
+    pub fn told(&mut self, late: BTreeMap<[i32; 3], bool>, layers: bool, world: &World) -> Vec<([i32; 3], u16, bool)> {
+        // The chunks at hand (one that is stowed away has to be unpacked to look into it).
+        let mut known: HashMap<ChunkPos, Option<Arc<Chunk>>> = HashMap::new();
+        let look = |(pos, layer): ([i32; 3], bool)| {
+            let chunk = ChunkPos::of_block(pos[0], pos[2]);
+            let Some(still) = self.seas.get(&chunk).map(|s| s.y).or_else(|| self.gone.get(&chunk).copied()) else {
+                return Some((pos, self.now_at(pos, world)?, layer));
+            };
+            let shown = self.at(pos);
+            // (What is over the sea has nothing in its second layer.)
+            let over = pos[1] > still;
+            if let Some(state) = shown.filter(|_| layer || over || !layers) {
+                return Some((pos, state, layer));
+            }
+            let mut real = || known.entry(chunk).or_insert_with(|| world.glance(chunk)).as_deref().map(|c| block(Some(c), world, pos));
+            // (In what is seen from afar nothing stands on the open sea.)
+            let real = if over && !world.is_loaded(chunk) { None } else { real() };
+            let real = real.unwrap_or(if over { ids::AIR } else { ids::WATER });
+            Some((pos, shown.unwrap_or_else(|| self.unlit(pos, real)), layer || water_layer(real)))
+        };
+        let told = late.into_iter().filter_map(look).collect();
+        self.gone.retain(|chunk, _| self.late.has(*chunk));
+        told
     }
 
     /// The blocks that plugins show in this chunk.
@@ -254,11 +442,18 @@ impl Mirages {
 
     pub fn clear(&mut self) {
         self.chunks.clear();
+        self.seas.clear();
+        self.gone.clear();
         self.shades.clear();
         self.lights.clear();
         self.lit.clear();
-        self.late.places.clear();
+        self.late.all();
     }
+}
+
+/// Whether a block has water in Bedrock's second layer.
+fn water_layer(state: u16) -> bool {
+    state != ids::AIR && state != ids::WATER && crate::world::encode::bedrock_water_layer(state)
 }
 
 /// Blocks to show, those of a chunk section together.
@@ -283,13 +478,40 @@ fn block(chunk: Option<&Chunk>, world: &World, [x, y, z]: [i32; 3]) -> u16 {
 mod tests {
     use super::*;
 
+    /// Every place of a column that a sea shows otherwise than it is, by how far it is over the
+    /// still sea's top layer.
+    #[test]
+    fn a_sea_rises_and_falls_by_eighths() {
+        let look = |high| (-20..20).filter_map(|up| Some((up, Sea::look(high, up)? as i32 - ids::WATER as i32))).collect::<Vec<_>>();
+        let air = ids::AIR as i32 - ids::WATER as i32;
+        assert_eq!(look(0), []);
+        assert_eq!((look(8), look(17)), (vec![(1, 0)], vec![(1, 0), (2, 0), (3, 7)]));
+        assert_eq!((look(4), look(7)), (vec![(1, 4)], vec![(1, 1)]));
+        assert_eq!((look(-8), look(-4), look(-12)), (vec![(0, air)], vec![(0, 4)], vec![(-1, 4), (0, air)]));
+        assert_eq!((look(127).len(), look(-128).len()), (16, 16));
+        // What is told of when one follows another is just what is different, for all heights.
+        let chunk = ChunkPos { x: -2, z: 3 };
+        let sea = |y, high: i32| Sea { y, high: std::array::from_fn(|i| if i == 18 { high as i8 } else { 0 }) };
+        let seen = |s: &Sea, y| s.at([-30, y, 49]);
+        for a in -128..128 {
+            for (b, y) in (-128..128).step_by(3).map(|b| (b, 62)).chain([(a, 60), (0, 65)]) {
+                let (was, now) = (sea(62, a), sea(y, b));
+                let want: Vec<_> = (30..95).filter(|y| seen(&was, *y) != seen(&now, *y)).map(|y| [-30, y, 49]).collect();
+                assert_eq!(Sea::changes(Some(&was), Some(&now), chunk), want, "{a} {b}");
+            }
+            let all: Vec<_> = sea(62, a).all(chunk).map(|(pos, _)| pos).collect();
+            assert_eq!(Sea::changes(None, Some(&sea(62, a)), chunk), all);
+            assert_eq!(Sea::changes(Some(&sea(62, a)), None, chunk), all);
+        }
+    }
+
     #[test]
     fn many_steps_become_one_for_who_is_behind() {
         let (mut late, start) = (Late::default(), Instant::now());
         let at = |ticks: u32| start + TICK * ticks;
         let mut tell = |tick, every, room, pos: &[i32]| {
             pos.iter().for_each(|&x| late.add([x, 0, 0], x == 2));
-            let told: Vec<_> = late.take(at(tick), every, room).into_iter().map(|(p, layer)| (p[0], layer)).collect();
+            let told: Vec<_> = late.take(at(tick), every, room, ChunkPos { x: 0, z: 0 }).into_iter().map(|(p, layer)| (p[0], layer)).collect();
             (told, late.next_due().map(|t| (t + SLACK - start).as_millis() / 50))
         };
         // Who copes hears of each step at once.
@@ -307,5 +529,32 @@ mod tests {
         // The real block is there again.
         late.add([2, 0, 0], true);
         assert!(late.drop([2, 0, 0]) && !late.drop([2, 0, 0]) && late.is_empty());
+    }
+
+    /// A sea that changes everywhere all the time: whoever sees it is told of a share at a time, first of what
+    /// is near, and everything has its turn.
+    #[test]
+    fn a_whole_sea_is_told_of_in_shares() {
+        let (mut late, start, near) = (Late::default(), Instant::now(), ChunkPos { x: 3, z: -4 });
+        let sea = |late: &mut Late| (0..256 * 400).for_each(|i| late.add([i % 320 - 160, 62, i / 320 - 160], false));
+        let mut told: HashMap<(i32, i32), usize> = HashMap::new();
+        let mut now = start;
+        for _ in 0..30 {
+            sea(&mut late);
+            let share = late.take(now, 1, true, near);
+            assert!((SHARE..SHARE + 256).contains(&share.len()), "{}", share.len());
+            let chunks: BTreeSet<_> = share.keys().map(|p| (p[0] >> 4, p[2] >> 4)).collect();
+            assert!(chunks.contains(&(3, -4)) && chunks.contains(&(4, -3)) && chunks.len() == share.len() / 256);
+            chunks.into_iter().for_each(|c| *told.entry(c).or_default() += 1);
+            assert_eq!((late.count, late.next_due()), (256 * 400 - share.len(), Some(now + PAUSE)));
+            now += PAUSE;
+        }
+        assert_eq!((told.len(), told[&(3, -4)]), (400, 30));
+        // What is left goes when it stands still.
+        while !late.is_empty() {
+            assert!(!late.take(now, 1, true, near).is_empty());
+            now += PAUSE;
+        }
+        assert_eq!((late.next_due(), late.chunks.len()), (None, 0));
     }
 }

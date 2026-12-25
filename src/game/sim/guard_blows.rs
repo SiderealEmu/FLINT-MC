@@ -99,7 +99,7 @@ impl Sim {
     /// Whether whole blocks are between every place the player's eyes may have been at and
     /// every part of the target.
     fn guard_walled(&self, id: i32, boxes: &[Aabb]) -> bool {
-        let Some(p) = self.players.get(&id).filter(|p| p.mirages.is_empty()) else { return false };
+        let Some(p) = self.players.get(&id) else { return false };
         let some = [0, boxes.len() / 2, boxes.len() - 1];
         let mut all: Option<Aabb> = None;
         for eye in p.guard_eyes() {
@@ -113,8 +113,11 @@ impl Sim {
                 all = Some(all.map_or(way, |o| Aabb { min: [0, 1, 2].map(|a| o.min[a].min(way.min[a])), max: [0, 1, 2].map(|a| o.max[a].max(way.max[a])) }));
             }
         }
-        // (What was built there a moment ago was not there for it.)
-        all.is_some_and(|b| !self.eng.recent.any(p.guard.seen.min(self.tick.saturating_sub(p.sees_late() as u64)), b.min.map(|c| c.floor() as i32), b.max.map(|c| c.floor() as i32)))
+        // (What was built there a moment ago was not there for it, nor may be what plugins show it otherwise.)
+        all.is_some_and(|b| {
+            let (lo, hi) = (b.min.map(|c| c.floor() as i32), b.max.map(|c| c.floor() as i32));
+            !self.eng.recent.any(p.guard.seen.min(self.tick.saturating_sub(p.sees_late() as u64)), lo, hi) && !self.mirage_near(p, lo, hi)
+        })
     }
 
     fn guard_sees(&self, from: [f64; 3], to: [f64; 3]) -> bool {
@@ -132,14 +135,15 @@ impl Sim {
     /// point at it.
     fn guard_hidden(&self, p: &Player, at: [i32; 3]) -> bool {
         const SIDES: [[i32; 3]; 6] = [[0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1], [-1, 0, 0], [1, 0, 0]];
-        if !p.mirages.is_empty() || !SIDES.iter().all(|s| self.whole_block([at[0] + s[0], at[1] + s[1], at[2] + s[2]])) {
+        if !SIDES.iter().all(|s| self.whole_block([at[0] + s[0], at[1] + s[1], at[2] + s[2]])) {
             return false;
         }
         // (Not for one who is in a block, who sees out of it on all sides.)
         let near = p.guard_eyes().any(|e| (0..3).all(|a| (e[a] - at[a] as f64 - 0.5).abs() < 1.6));
         let digs = [&p.dig, &p.late_dig].into_iter().flatten().any(|d| (d.x - at[0]).abs() + (d.y - at[1]).abs() + (d.z - at[2]).abs() == 1);
         let since = p.guard.seen.min(self.tick.saturating_sub(p.sees_late() as u64));
-        !near && !digs && !self.eng.recent.any(since, at.map(|c| c - 1), at.map(|c| c + 1))
+        let (lo, hi) = (at.map(|c| c - 1), at.map(|c| c + 1));
+        !near && !digs && !self.eng.recent.any(since, lo, hi) && !self.mirage_near(p, lo, hi)
     }
 
     /// Whether a client can have begun, or finished, to dig `at`. What is finished too soon
@@ -203,7 +207,7 @@ impl Sim {
             return !self.guard_wrong(id, Wrong::HiddenBlock, || format!("clicks at {} {} {}", at[0], at[1], at[2]));
         }
         // (Bedrock's players build in front of the block they stand on without seeing its side.)
-        if p.snap.edition != Edition::Java || !p.mirages.is_empty() || !self.whole_block(at) {
+        if p.snap.edition != Edition::Java || !self.whole_block(at) || self.mirage_near(p, at, at) {
             return true;
         }
         let (axis, up) = ([1, 1, 2, 2, 0, 0][face as usize % 6], face % 2 == 1);

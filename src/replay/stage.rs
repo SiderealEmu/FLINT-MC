@@ -156,7 +156,7 @@ impl Stage {
                             }
                         }
                     }
-                    MobUpdate::Equipment { slots, .. } => {
+                    MobUpdate::Equipment { slots, .. } | MobUpdate::InHands { slots, .. } => {
                         for (slot, stack) in slots {
                             if let Some(s) = m.equipment.get_mut(*slot as usize) {
                                 *s = stack.clone();
@@ -383,6 +383,7 @@ fn update(u: &mut MobUpdate) {
         | MobUpdate::Power { id: n, .. }
         | MobUpdate::Attributes { id: n, .. }
         | MobUpdate::Equipment { id: n, .. }
+        | MobUpdate::InHands { id: n, .. }
         | MobUpdate::Event { id: n, .. }
         | MobUpdate::JavaEvent { id: n, .. }
         | MobUpdate::Drank { id: n, .. }

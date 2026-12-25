@@ -336,6 +336,8 @@ pub struct Player {
     /// The blocks plugins show this player in place of the real ones, and since when it digs at
     /// one of them, and whether that takes it any time (sim/plugin_mirages.rs).
     pub mirages: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u16>,
+    /// The sea as plugins show it to them, by chunk.
+    pub seas: std::collections::HashMap<(crate::world::dim::Dim, crate::world::ChunkPos), std::sync::Arc<super::mirage::Sea>>,
     pub at_mirage: Option<(u64, bool)>,
     /// The lights each plugin shows this player.
     pub lights: std::collections::BTreeMap<String, Vec<crate::plugin::ShownLight>>,
@@ -787,6 +789,7 @@ impl Player {
             cannot_see: Vec::new(),
             carried_over: false,
             mirages: Default::default(),
+            seas: Default::default(),
             at_mirage: None,
             lights: Default::default(),
             mod_channels: Vec::new(),
