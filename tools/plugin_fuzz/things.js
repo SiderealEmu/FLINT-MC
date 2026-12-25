@@ -126,7 +126,7 @@ export function things({ rnd, int, pick, chance, value }) {
       needs: value('ToolLevel', ''),
       drops: pick([{ tag: 'itself' }, { tag: 'nothing' }, { tag: 'items', val: drops() }, { tag: 'several', val: several(0, 3, drops) }]),
       turns,
-      emitsRedstone: !/plate/.test(shape) && chance(0.1),
+      emitsRedstone: !/plate|button|lever/.test(shape) && chance(0.1),
       fireproof: chance(0.2),
       look: plant || !plain ? 'see-through' : value('BlockLook', ''),
       model: plain ? maybe(0.2, () => local('models')) : undefined,

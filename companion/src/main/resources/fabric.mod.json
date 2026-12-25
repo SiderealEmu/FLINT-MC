@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "flint_companion",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "name": "Flint companion",
   "description": "Optional. On a Flint server, blocks that plugins add are dug at their own speed with the right tools, sound like themselves and give their own light; players move in the animations plugins have for them, and see their own body when they look down; with Iris, the world has the look the server gives it. Changes nothing anywhere else.",
   "authors": ["SiderealEmu"],

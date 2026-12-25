@@ -550,6 +550,8 @@ mod tests {
         let mut c = mixed_up(&mut fastrand::Rng::with_seed(3), Dim::Overworld);
         c.extra = chunk::flat_template().extra;
         c.extra.open().insert("structures", Tag::Compound(Compound::of(vec![("starts".into(), Tag::Compound(Compound::new())), ("References".into(), Tag::Compound(Compound::new()))])));
+        // (Land is seldom as steep as a heap of random blocks, whose heights may not fit in bytes.)
+        *c.heightmaps.plain() = [std::array::from_fn(|col| 100 + col as u16 % 40); 4];
         c.settle();
         let back = Stowed::pack(&c).unwrap().unpack();
         assert!(std::ptr::eq(c.extra.see().0.as_ptr(), back.extra.see().0.as_ptr()), "one for both");

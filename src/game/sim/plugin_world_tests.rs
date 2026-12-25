@@ -209,6 +209,14 @@ fn nothing_lies_past_the_edge() {
         let shown = pl::ShownBlock { pos, block: Some("stone".into()) };
         assert!(s.show_blocks(p, &[shown]).unwrap_err().ends_with("is outside the world"), "{x} {z}");
     }
+    // Who looks there sees nothing, and no land is made for it. (Its numbers stopped the server.)
+    for (dimension, dim) in [(Dimension::Nether, Dim::Nether), (Dimension::TheEnd, Dim::End)] {
+        s.load_chunk(Chunk { dimension, x: 0, z: 0 });
+        for (x, z) in far.iter().filter(|v| v.unsigned_abs() > 31_000_000).flat_map(|&v| [(v, 0), (0, v), (v, v)]) {
+            assert_eq!(s.get_block(place(dimension, x, 60, z)), "minecraft:air", "{x} {z}");
+            assert!(s.worlds.get(dim).is_loaded(ChunkPos::of_block(x, z)), "{x} {z}");
+        }
+    }
 }
 
 #[test]
