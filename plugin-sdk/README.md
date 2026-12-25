@@ -5272,7 +5272,7 @@ fn on_job_done(&mut self, job: u32, name: String, end: Result<Vec<u8>, String>) 
 - Several jobs run at once: as many as `job_threads` in `flint.toml` allows (half as many as the
   machine has cores), and the plugins take turns. The rest wait, up to 256 for each plugin. So cut
   big work into parts: a map into tiles, the land into squares.
-- The game comes first: when the machine is busy, jobs get what it leaves (on Linux).
+- The game comes first: when the machine is busy, jobs get what it leaves.
 - A job may take a minute (`job_seconds`). One that takes longer, crashes or runs out of memory
   (`max_memory_mb`, for each job) fails, and the plugin runs on. All of a plugin's jobs end
   with it, at a reload too.
@@ -5742,7 +5742,8 @@ downloads = "console"  # see "Getting plugins and newer versions"
   stopped and disabled. Its commands disappear, the error is logged, and the server and
   other plugins carry on. `/plugins reload` starts it again.
   What the server does for it in between (a command, a structure to build, another plugin's
-  answer) is not held against it, up to 20 times `timeout_ms`.
+  answer) is not held against it, up to 20 times `timeout_ms`, nor is what its database waits
+  for a slow disk (on Windows only while the database is opened).
 - Plugins cannot set each other off without an end, nor themselves. When commands of plugins
   run commands of plugins, such a chain may be 32 long: one more is not run, `run_command` says why, and
   the log names the command and its plugin. Of events that come of what plugins do when they hear of

@@ -189,6 +189,7 @@ fn main() {
     if cfg.console_editing {
         terminal::colour();
     }
+    cfg.news.iter().for_each(|n| log::info!("{n}"));
     cfg.remarks.iter().for_each(|r| log::warn!("{r}"));
     if let Some(wanted) = backups {
         std::process::exit(match wanted.and_then(|w| backup::shell::run(w, &cfg.backup, std::path::Path::new(&cfg.world))) {
@@ -569,7 +570,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         }
     }
     if cfg.enable_query {
-        let port = cfg.java.bind.parse::<std::net::SocketAddr>().map(|a| a.port()).unwrap_or(25565);
+        let port = cfg.java.bind.rsplit(':').next().and_then(|p| p.parse().ok()).unwrap_or(25565);
         let info = query::Info { motd: cfg.motd.clone(), world: cfg.world.clone(), max_players: cfg.max_players, port, host_ip: String::new() };
         let _ = query::listen(&cfg.java.bind, cfg.query_port, info, game.clone()).await;
     }

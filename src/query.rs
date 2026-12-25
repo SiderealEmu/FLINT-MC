@@ -116,7 +116,7 @@ pub async fn listen(java_bind: &str, query_port: i64, mut info: Info, game: Game
         log::warn!("Invalid query port {query_port} found in flint.toml (queries disabled)");
         return Ok(());
     }
-    let ip = java_bind.parse::<SocketAddr>().map(|a| a.ip()).unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
+    let ip = crate::upgrade::resolve(java_bind).await.map(|a| a.ip()).unwrap_or(std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED));
     info.host_ip = if ip.is_unspecified() { local_ip() } else { ip.to_string() };
     // Through the live-update helpers: the next process inherits the socket.
     let sock = match crate::upgrade::udp_socket("query", &SocketAddr::new(ip, query_port as u16).to_string()).await {
