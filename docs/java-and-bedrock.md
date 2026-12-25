@@ -9,9 +9,10 @@ It was put together on December 25, 2026, for Java Edition 26.4.1 and Bedrock Ed
 2. [With Java's rules](#with-javas-rules-the-default)
 3. [With Bedrock's rules](#with-bedrocks-rules)
 4. [Different under both rule sets](#different-under-both-rule-sets)
-5. [If you know Bedrock: where Flint plays like Java](#if-you-know-bedrock-where-flint-plays-like-java)
-6. [What is still to be fixed](#what-is-still-to-be-fixed)
-7. [Not yet seen on a real Bedrock device](#not-yet-seen-on-a-real-bedrock-device)
+5. [On servers with plugins](#on-servers-with-plugins)
+6. [If you know Bedrock: where Flint plays like Java](#if-you-know-bedrock-where-flint-plays-like-java)
+7. [What is still to be fixed](#what-is-still-to-be-fixed)
+8. [Not yet seen on a real Bedrock device](#not-yet-seen-on-a-real-bedrock-device)
 
 **How to read the last column of the tables:**
 
@@ -185,7 +186,26 @@ numbers and settings.
 | Becoming an operator, or getting on the whitelist | By name, at any time | You have to try to join once first | **Can't fix**: there is no public list of Bedrock names for a server to ask |
 | Opening your own world | Java worlds from 1.18 on | Bedrock worlds can't be opened | **Limit**: they are saved in another way |
 | Mods | Work if you have them, and there is an optional [Flint mod](../companion/README.md) | None | **Can't fix** |
-| The [anti-cheat](anti-cheat.md) | Puts back whoever cheats | Only writes it down for the owner | **To do**: first it has to be tried with real phones and consoles, so that no honest player is put back |
+| The [anti-cheat](anti-cheat.md) | Watches you and undoes cheating: you are put back, or your hit doesn't count | Watches you too, but only writes it to the server's log. The owner can have it act on Bedrock players as well, with `bedrock = "correct"` under `[anticheat]` | **To do**: act by default, once it has been tried with real phones and consoles, so that no honest player is put back |
+
+## On servers with plugins
+
+Plugins work for both editions, and nobody installs anything. New items, blocks, mobs, menus, weather that is only in
+some places, and biomes that change their look with the seasons are there for everybody. If the server you play on has
+such plugins, these things can still differ:
+
+| What you notice | On Java | On Bedrock | Why, and can it be fixed? |
+|---|---|---|---|
+| New blocks | Look right, but some show no cracks while you dig them | Real blocks of their own | **Can't fix** without a mod: Java can't learn new blocks from a server, so Flint disguises others |
+| Menus that look like a chest | As many rows as the menu needs | 3 or 6 rows, so some may be empty | **Can't fix**: Bedrock's chests have only these sizes |
+| A spyglass whose strength you can set | Works, from Java 1.21.5 on | Always the game's own strength | **To do**: find out on a real device whether it is possible |
+| Binoculars and other ways to look closer | Up to 10 times. The mouse is not slowed down, so aiming is harder | Up to about 2 times | **Can't fix**: Bedrock doesn't go closer |
+| The view from inside a helmet, such as a diving helmet | Around your screen, as with a carved pumpkin | The same, made in another way | **Not seen on a real device yet** |
+| Earthquakes that shake your view | Jerks, as when something hits you | The view really shakes | **Can't fix**: Java has nothing better |
+| Standing on moving ships and lifts | Flint carries you along with invisible blocks that push and lift you | You stand on the moving blocks themselves | Each game needs its own way. Falling onto one was repaired for Java on December 25 |
+| Plugins' enchantments | Shown like any other | A line of text on the item. Those that change gravity or step height do nothing | **Can't fix**: Bedrock can't learn new ones |
+
+Most of what plugins add has been seen in the real Java game, but not yet in a real Bedrock game.
 
 ## If you know Bedrock: where Flint plays like Java
 
@@ -221,7 +241,8 @@ These are on the [to-do list](../TODO.md):
 | Better floating items and blocks on Bedrock | Built, but switched off until someone has seen it on a real device |
 | Bedrock keeping land on the device, so that places you know load faster | Built, but switched off until someone has seen it on a real device |
 | The commands `/dialogue` and `/camera ... play_spline` | Not started |
-| Anti-cheat that corrects Bedrock players too | Built, and waits for more play on real devices |
+| Weaker spyglasses on Bedrock, for plugins | It has to be found out on a real device whether that is possible |
+| Anti-cheat that by default also acts on Bedrock players, as it does on Java players | Built, and waits for more play on real devices |
 | A sound setting that Mojang's Bedrock server turns on and Flint doesn't | Has to be tried on a real device to see what it changes |
 
 Besides that, Flint is regularly compared with Mojang's own Bedrock server, and differences that turn up are fixed.
@@ -233,6 +254,7 @@ the server sends, but not how it looks. Nobody has yet reported how these look o
 
 - Java's look on Bedrock: the sword that fills up, sweeps, hearts, armor stand poses and hit sounds
 - the world border and mannequins
+- most of what [plugins](#on-servers-with-plugins) add
 - command suggestions while you type
 - PlayStation and Nintendo Switch
 - a console that joins from outside the home network
