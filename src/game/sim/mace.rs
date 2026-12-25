@@ -40,7 +40,7 @@ impl Sim {
         // The attacker hangs in the air for a moment, and only what it falls from here on
         // can hurt it.
         a.melee.server_vel[1] = 0.01;
-        a.impulse_y = Some(a.impulse_y.filter(|y| *y <= a.snap.pos.y).unwrap_or(a.snap.pos.y));
+        a.impulse_at = a.impulse_at.filter(|at| at[1] <= a.snap.pos.y).or(Some(a.feet()));
         a.impulse_grace = a.impulse_grace.max(40);
         a.smash_landing |= grounded;
         let v = a.melee.server_vel;

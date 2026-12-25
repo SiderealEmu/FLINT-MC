@@ -400,7 +400,7 @@ impl Sim {
                     // `ServerPlayer.onExplosionHit`: a wind charge's blast spares the fall that
                     // follows from above where it hit (`setIgnoreFallDamageFromCurrentImpulse`).
                     if blast == Blast::WindCharge {
-                        p.impulse_y = Some(p.snap.pos.y);
+                        p.impulse_at = Some(p.feet());
                         p.impulse_grace = p.impulse_grace.max(40);
                     } else {
                         p.impulse_grace = 0;

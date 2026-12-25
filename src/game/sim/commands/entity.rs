@@ -243,7 +243,12 @@ impl Sim {
             self.wake_up(id);
             self.set_camera(id, None);
         }
-        self.travel(id, trip, false)
+        let there = self.travel(id, trip, false);
+        if there.is_some() && self.is_player(id) {
+            // `resetFlyingTicks`: who is held in the air by a pack is not thrown out for floating.
+            self.cmd.conns.entry(id).or_default().above_ground = 0;
+        }
+        there
     }
 
     /// `TeleportCommand.performTeleport`: then look at something, and stand still on the

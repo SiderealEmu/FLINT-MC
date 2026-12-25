@@ -321,6 +321,55 @@ fn who_hurt_a_mob_is_saved() {
     assert!(t.mob_nbt(twin).unwrap().get("last_hurt_by_player").is_none());
 }
 
+/// The same of a player, who may have done it themselves (`/damage @p 1 dry_out by @s`).
+#[test]
+fn who_hurt_a_player_is_saved() {
+    let mut t = sim("player-hurt-by");
+    calm(&mut t);
+    let (p, _rx) = join(&mut t, [2.5, -60.0, 0.5]);
+    let zombie = t.summon_nbt("zombie", [0.5, -60.0, 4.5], &nbt("{NoAI:1b}")).unwrap();
+    let (me, it) = (t.players[&p].snap.uuid, t.mobs.list[&zombie].uuid);
+    let run = |t: &mut TestSim, n: u32| {
+        for _ in 0..n {
+            run(t, 1);
+            t.player_base_tick(p);
+        }
+    };
+    let said = |t: &TestSim| {
+        let c = t.ent_nbt(p).unwrap();
+        let who = |k: &str| c.get(k).and_then(crate::game::mob::save::uuid_of);
+        (who("last_hurt_by_mob").zip(c.int("ticks_since_last_hurt_by_mob")), who("last_hurt_by_player").zip(c.int("last_hurt_by_player_memory_time")))
+    };
+    assert_eq!(said(&t), (None, None));
+    assert!(t.hurt(p, 1.0, DamageKind::MobAttack, Some(zombie), 0.0));
+    run(&mut t, 5);
+    assert_eq!(said(&t), (Some((it, 5)), None));
+    assert!(t.hurt(p, 2.0, DamageKind::DryOut, Some(p), 0.0));
+    run(&mut t, 5);
+    assert_eq!(said(&t), (Some((me, 5)), Some((me, 95))));
+    // Who leaves and comes back still knows it, for as long as it would have been.
+    let saved = t.players[&p].to_nbt();
+    let pl = t.players.get_mut(&p).unwrap();
+    (pl.hurt_by, pl.hurt_by_player) = (None, None);
+    pl.load_nbt(saved);
+    run(&mut t, 20);
+    assert_eq!((said(&t), t.kill_credit(p)), ((Some((me, 25)), Some((me, 75))), Some(p)));
+    run(&mut t, 75);
+    assert_eq!(said(&t), (Some((me, 100)), Some((me, 0))));
+    run(&mut t, 1);
+    assert_eq!(said(&t), (None, None));
+    // A dead mob is forgotten at once, one that is just gone never.
+    assert!(t.hurt(p, 1.0, DamageKind::MobAttack, Some(zombie), 0.0));
+    t.mobs.list.get_mut(&zombie).unwrap().removed = true;
+    run(&mut t, 120);
+    assert_eq!((said(&t), t.kill_credit(p)), ((Some((it, 120)), None), None));
+    let cow = t.summon_nbt("cow", [0.5, -60.0, 4.5], &nbt("{NoAI:1b}")).unwrap();
+    assert!(t.hurt(p, 1.0, DamageKind::MobAttack, Some(cow), 0.0));
+    t.hurt_mob(cow, 100.0, DamageKind::Generic, None);
+    run(&mut t, 2);
+    assert_eq!(said(&t), (None, None));
+}
+
 #[test]
 fn anger_lasts_as_long_as_the_data_says() {
     let mut t = sim("mob-anger-data");

@@ -4197,6 +4197,7 @@ impl Sim {
         if let Some(p) = self.players.get_mut(&id) {
             p.hurt_time = p.hurt_time.saturating_sub(1);
         }
+        self.forget_who_hurt(id);
         self.tick_effects(id);
         // A sneaking or seated Bedrock player holds its shield up whenever it can: again once an axe's
         // cooldown is over, or with a shield it took in hand while sneaking (Mojang's
@@ -5944,12 +5945,8 @@ impl Sim {
         }
         // `LivingEntity.resolveMobResponsibleForDamage`, of blows on a shield too: who hit it
         // last is what tamed animals and neutral mobs read.
-        let now = self.world.game_time();
         if let Some(a) = attacker {
-            if !kind.no_anger() {
-                p.hurt_by = Some((a, now));
-            }
-            self.player_to_blame(id, a, now);
+            self.note_attacker(id, a, kind);
         }
         let Some(p) = self.players.get_mut(&id) else { return false };
         let pos = p.snap.pos;
@@ -6017,7 +6014,7 @@ impl Sim {
         }
         let dead = p.health <= 0.0;
         let deadly = dead && (kind.bypasses_invulnerability() || super::sim::effects::totem(p).is_none());
-        p.last_damage = Some((kind, now));
+        p.last_damage = Some((kind, self.world.game_time()));
         let pos = p.snap.pos;
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
@@ -6045,7 +6042,7 @@ impl Sim {
     }
 
     fn die(&mut self, id: i32, blow: &mob::Damage, heard: bool) {
-        self.reach_doer(self.players.get(&id).and_then(|p| p.hurt_by_player).map(|p| p.0));
+        self.reach_doer(self.players.get(&id).and_then(|p| p.hurt_by_player).and_then(|p| self.online_by_uuid(p.0)));
         let kind = blow.kind;
         if self.player_is_saved(id, blow, heard) {
             return;

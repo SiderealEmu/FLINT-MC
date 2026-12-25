@@ -99,7 +99,7 @@ impl Sim {
             self.enter(here);
             if let Some(p) = self.players.get_mut(&o.id) {
                 p.end_fall();
-                (p.impulse_y, p.impulse_grace) = (None, 0);
+                (p.impulse_at, p.impulse_grace) = (None, 0);
             }
             self.hurt(o.id, 5.0, DamageKind::EnderPearl, None, 0.0);
         } else {
