@@ -580,7 +580,7 @@ async function care(c, run, cmds) {
   r = await run('/plugins check', 15000, 'Nothing would change')
   check('/plugins check finds nothing to change', r.some(t => t.includes('Nothing would change')), short(r))
   r = await run('/plugins times', 900)
-  check('/plugins times says how much of a tick the plugins take', r.some(t => /the plugins took .*[\d.]+ ms.* of each tick/.test(t)) && r.some(t => t.includes('showcase')), short(r))
+  check('what the plugins take is told on the console alone', r.some(t => t.includes("told on the server's console")) && !r.some(t => / ms/.test(t)), short(r))
   r = [...await run('/plugins bank', 900), ...await run('/plugins forbid bank network', 900), ...await run('/plugins bank', 900), ...await run('/plugins allow bank network', 900)]
   check('/plugins says what a plugin may do, forbids it and allows it again',
     ['It may use the network', 'bank may not use the network', 'You do not let it use the network', 'bank may use the network'].every(w => r.some(t => t.includes(w))), short(r))

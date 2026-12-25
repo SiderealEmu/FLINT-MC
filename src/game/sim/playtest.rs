@@ -518,6 +518,7 @@ impl Play<'_> {
         self.sim.let_through();
         let there = self.sim.dim();
         self.sim.run_tick();
+        self.sim.plugin_sounds();
         self.sim.enter(there);
         self.sim.near.forget();
         self.read();

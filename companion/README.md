@@ -137,6 +137,8 @@ there are, and each one's name and value as two strings. The mod has shaders of 
   ice, and so mirror what is around them, is in `flint_look/block.properties`.
 - Block pictures in the server's pack can come with a `_n` and an `_s` picture in the
   [labPBR](https://shaderlabs.org/wiki/LabPBR_Material_Standard) 1.3 format, for relief and shine.
+- Water has the colour of its biome, and under water it is as murky as the biome's `water_fog_start_distance` says: the
+  game's -8 is the usual, -4 twice as murky. (The game itself moves the fog's end for eyes new to the water.)
 - With [Distant Horizons](https://modrinth.com/mod/distanthorizons) the land it shows far away gets the
   same light, water and mist (`program/far.glsl`, `lib/depth.glsl`). It has a depth of its own, so whatever
   asks how far away something is has to ask `inFront` or `behindClear`.

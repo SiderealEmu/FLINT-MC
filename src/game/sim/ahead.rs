@@ -519,7 +519,7 @@ pub(super) fn think(m: &Mob, old: Option<Box<Thought>>, scene: &Scene, region: &
     };
     let Thought { mob, out, notes, .. } = &mut *t;
     notes::take(notes, || {
-        let mut cx = look.env.cx(region, scene, out);
+        let mut cx = look.env.cx_at(region, scene, out, [mob.pos[0], mob.pos[2]]);
         cx.poi = look.poi;
         cx.hive_full = &hive_full;
         mob::tick::tick(mob, &mut cx);

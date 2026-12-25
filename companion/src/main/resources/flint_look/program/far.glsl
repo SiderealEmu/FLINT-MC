@@ -52,7 +52,7 @@ void main() {
         if (n.y > 0.5) n = normalize(mix(waterNormal(player.xz + cameraPosition.xz, frameTimeCounter, away), vec3(0, 1, 0), smoothstep(100.0, 700.0, away)));
         color = vec4(toLinear(tint.rgb), 0.004);
         facing = vec4(packNormal(n), lit.y, lit.x);
-        material = vec4(1.0, 0.02, 0.0, (float(KIND_WATER) + 0.5) / 16.0);
+        material = vec4(tint.rgb, (float(KIND_WATER) + 0.5) / 16.0);
         return;
     }
     #endif
