@@ -3,7 +3,7 @@
 //! connection carries them, and far-away mobs move in fewer packets on weak devices.
 
 use super::*;
-use crate::net::tune::{Throttle, Tuner};
+use crate::net::tune::{Class, Throttle, Tuner};
 
 /// Chunks stop being queued once the transport holds back what the connection carries in
 /// this time. Game packets share the ordered stream with chunks, so this is also the most
@@ -57,6 +57,14 @@ impl Tune {
     /// Whether a latency probe is out that the client has not answered yet.
     pub fn probe_out(&self) -> bool {
         self.probe.is_some()
+    }
+
+    /// How many cubes of 16 blocks the client may be asked to draw at once. One that is told of what
+    /// changes once in some ticks, because it is weak or does not keep up, hears of more of them in one go
+    /// (40 of a sea with waves), and would stand still for them.
+    fn at_once(&self) -> usize {
+        let most = if self.tuner.class() == Class::High { 48 } else { 24 };
+        (most / self.tuner.profile().entity_every.max(1) as usize).max(8)
     }
 
     /// Whether this client gets every movement as it comes.
@@ -320,9 +328,10 @@ impl Conn {
 
     /// Tell of these places as they are to look now.
     pub(super) fn tell_late(&mut self, late: std::collections::BTreeMap<[i32; 3], bool>) {
+        let prompt = self.center.map(|c| self.mirages.prompt(&late, self.tune.at_once(), c)).unwrap_or_default();
         let mut list = self.mirages.told(late, true, &self.world);
         self.mirages.tells(list.iter().map(|b| b.0));
-        self.show_mirages(&mut list);
+        self.show_mirages(&mut list, &prompt);
     }
 
     fn flush_throttle(&mut self, now: Instant) {

@@ -13,7 +13,7 @@ use crate::game::mob::fluid;
 use crate::world::chunk::Chunk;
 use crate::world::{ChunkPos, World};
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -148,6 +148,10 @@ const PAUSE: Duration = Duration::from_millis(10);
 /// The chunks so near to the player have the first half of each.
 const NEAR: i32 = 2;
 
+/// How many chunks around the player a shown sea is drawn at once (`Mirages::prompt`): farther away the
+/// holes of a moment are small, and it is work for the device.
+const PROMPT: i32 = 3;
+
 const TICK: Duration = Duration::from_millis(50);
 /// Ticks do not come to the millisecond.
 const SLACK: Duration = Duration::from_millis(20);
@@ -271,9 +275,25 @@ impl Mirages {
         }
     }
 
-    /// Whether another sea than the real one is shown in a chunk.
-    pub fn has_sea(&self, chunk: ChunkPos) -> bool {
-        self.seas.contains_key(&chunk)
+    /// The cubes of 16 blocks that a Bedrock client is asked to draw at once when it is told of these
+    /// places: those of a shown sea near the player, the nearest first, and at `most` so
+    /// many. (Asked before `told`.)
+    pub fn prompt(&self, late: &BTreeMap<[i32; 3], bool>, most: usize, near: ChunkPos) -> HashSet<[i32; 3]> {
+        if self.seas.is_empty() && self.gone.is_empty() {
+            return HashSet::new();
+        }
+        let far = |c: &ChunkPos| (c.x - near.x).abs().max((c.z - near.z).abs());
+        let mut cubes = BTreeSet::new();
+        for (&[x, y, z], _) in late {
+            let chunk = ChunkPos::of_block(x, z);
+            // (Blocks that plugins show by themselves are told of as real ones are.)
+            let sea = || self.seas.contains_key(&chunk) || self.gone.contains_key(&chunk);
+            if far(&chunk) <= PROMPT && sea() && self.chunks.get(&chunk).is_none_or(|c| !c.contains_key(&[x, y, z])) {
+                let (dx, dz) = (chunk.x - near.x, chunk.z - near.z);
+                cubes.insert((dx * dx + dz * dz, [chunk.x, y >> 4, chunk.z]));
+            }
+        }
+        cubes.into_iter().take(most).map(|(_, cube)| cube).collect()
     }
 
     /// Whether the sea is shown as it is, everywhere.
@@ -561,5 +581,31 @@ mod tests {
             now += PAUSE;
         }
         assert_eq!((late.next_due(), late.chunks.len()), (None, 0));
+    }
+
+    /// A Bedrock client draws waves near its player at once, but never many cubes in one go, and nothing
+    /// that is no part of a shown sea.
+    #[test]
+    fn few_cubes_of_a_sea_are_drawn_at_once() {
+        let (mut m, near) = (Mirages::default(), ChunkPos { x: 3, z: -4 });
+        let everywhere: BTreeMap<_, _> = (0..160 * 160).map(|i| ([i % 160 - 32, 63 + i % 2, i / 160 - 144], false)).collect();
+        assert!(m.prompt(&everywhere, 12, near).is_empty(), "blocks where no sea is shown");
+        for (x, z) in (-2..8).flat_map(|x| (-9..1).map(move |z| (x, z))) {
+            m.set_sea(ChunkPos { x, z }, Some(Arc::new(Sea { y: 62, high: [9; 256] })), true);
+        }
+        // Two cubes a chunk: those here, and in the five chunks that are nearest.
+        let cubes = m.prompt(&everywhere, 12, near);
+        assert_eq!((cubes.len(), m.prompt(&everywhere, 999, near).len()), (12, 7 * 7 * 2));
+        assert!([3, 4].iter().all(|&y| cubes.contains(&[3, y, -4]) && cubes.contains(&[4, y, -4]) && cubes.contains(&[3, y, -5])));
+        assert!(cubes.iter().all(|c| (c[0] - 3).abs() + (c[2] + 4).abs() <= 2), "{cubes:?}");
+        // A few changes, near and far.
+        let some = |at: &[[i32; 3]]| at.iter().map(|p| (*p, false)).collect::<BTreeMap<_, _>>();
+        assert_eq!(m.prompt(&some(&[[48, 63, -64], [48 + 16 * 3, 64, -64], [48 + 16 * 4, 64, -64]]), 12, near), HashSet::from([[3, 3, -4], [6, 4, -4]]));
+        // A block a plugin shows by itself is told of like any other, and a sea that is taken back is
+        // drawn at once a last time.
+        m.set([48, 63, -64], Some(1));
+        assert!(m.prompt(&some(&[[48, 63, -64]]), 12, near).is_empty());
+        m.set_sea(near, None, true);
+        assert_eq!(m.prompt(&some(&[[50, 63, -64]]), 12, near), HashSet::from([[3, 3, -4]]));
     }
 }

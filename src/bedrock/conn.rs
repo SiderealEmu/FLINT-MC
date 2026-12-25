@@ -72,9 +72,6 @@ const MAX_PIECES: usize = 8192;
 const DATAGRAMS: usize = 256;
 /// Remarks of a client that go into the log.
 const MAX_REMARKS: u8 = 10;
-/// How many chunks around the player a shown sea is drawn at once: farther away holes are small, and it is
-/// work for the device.
-const PROMPT: i32 = 3;
 /// Chunks per spliced batch: keeps a batch comfortably under the client's limits.
 const CHUNKS_PER_BATCH: usize = 32;
 /// The most chunks as seen from afar a player has asked for at a time. Players take turns that
@@ -3564,7 +3561,7 @@ impl Conn {
             self.show_all(list);
             let mut sea = self.mirages.sea_of(*p, &self.world);
             self.mirages.tells(sea.iter().map(|b| b.0));
-            self.show_mirages(&mut sea);
+            self.show_mirages(&mut sea, &Default::default());
         }
         self.decor_in_chunks(list);
         self.entities_in_chunks(list);
@@ -3577,19 +3574,18 @@ impl Conn {
     }
 
     fn show_all(&mut self, list: Vec<([i32; 3], u16)>) {
-        self.show_mirages(&mut list.into_iter().map(|(at, state)| (at, state, true)).collect::<Vec<_>>());
+        self.show_mirages(&mut list.into_iter().map(|(at, state)| (at, state, true)).collect::<Vec<_>>(), &Default::default());
     }
 
     /// Show the client blocks that are not there, in the chunks it has as they really are.
-    /// (With `Event::BlockChanged::layer`.)
-    fn show_mirages(&mut self, list: &mut [([i32; 3], u16, bool)]) {
+    /// (With `Event::BlockChanged::layer`.) `prompt`: the cubes of 16 blocks to draw at once.
+    fn show_mirages(&mut self, list: &mut [([i32; 3], u16, bool)], prompt: &std::collections::HashSet<[i32; 3]>) {
         // (In the order that packs best, as with real ones: `blocks::Shared`.)
         let hashes = data::java_to_bedrock();
         list.sort_by_key(|([x, y, z], state, _)| (hashes[*state as usize], *y, *z, *x));
         for &(at, state, layer) in &*list {
-            let chunk = ChunkPos::of_block(at[0], at[2]);
-            if self.loaded.contains(&chunk) {
-                self.prompt = self.mirages.has_sea(chunk) && self.center.is_some_and(|c| (c.x - chunk.x).abs().max((c.z - chunk.z).abs()) <= PROMPT);
+            if self.loaded.contains(&ChunkPos::of_block(at[0], at[2])) {
+                self.prompt = !prompt.is_empty() && prompt.contains(&at.map(|n| n >> 4));
                 self.block_changed(at, state, layer);
             }
         }
