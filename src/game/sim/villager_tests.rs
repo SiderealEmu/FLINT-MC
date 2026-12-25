@@ -160,14 +160,17 @@ fn the_schedule_sets_the_activity_once_a_second() {
 fn villagers_run_from_zombies_and_calm_down_when_they_are_gone() {
     let mut t = setup("villager-panic", 1000);
     let v = villager_at(&mut t, [0.5, -60.0, 0.5]);
-    let z = t.summon_nbt("zombie", [4.5, -60.0, 0.5], &nbt(STILL)).unwrap();
+    // (Near: before it looked around, a villager on a walk got eight blocks away from one that
+    // stood twice as far off, once in 1,500 times.)
+    const AT: [f64; 3] = [2.5, -60.0, 0.5];
+    let z = t.summon_nbt("zombie", AT, &nbt(STILL)).unwrap();
     let ok = run_until(&mut t, 60, |t| activity(t, v) == Some(Activity::Panic));
-    assert!(ok, "it never panicked");
+    assert!(ok, "it never panicked ({:.1} blocks off)", flat_dist(&t, v, AT));
     assert_eq!(t.mobs.list[&v].ai.mind.entity(Mem::NearestHostile), Some(z));
     // It keeps running while the zombie is under 6 blocks away (how far each dash goes is
     // random).
-    let ok = run_until(&mut t, 300, |t| flat_dist(t, v, [4.5, -60.0, 0.5]) > 6.0);
-    assert!(ok, "it never ran away ({:.1} blocks off)", flat_dist(&t, v, [4.5, -60.0, 0.5]));
+    let ok = run_until(&mut t, 300, |t| flat_dist(t, v, AT) > 6.0);
+    assert!(ok, "it never ran away ({:.1} blocks off)", flat_dist(&t, v, AT));
     t.mobs.list.get_mut(&z).unwrap().removed = true;
     let ok = run_until(&mut t, 80, |t| activity(t, v) == Some(Activity::Idle));
     assert!(ok, "it never calmed down");
