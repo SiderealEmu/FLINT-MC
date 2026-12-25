@@ -13,3 +13,13 @@ test Somebody else's things can be looked at
   Alex clicks minecraft:diamond with shift
   Alex has 5 minecraft:diamond
   Steve has no minecraft:diamond
+
+test What the anti-cheat found can be read
+  Alex joins as an operator
+  Steve joins
+  Alex runs /suspects Steve
+  Alex sees "Nothing was wrong."
+  Alex runs /trust Steve
+  Alex sees "Whatever Steve does goes through."
+  Alex runs /trust Steve off
+  Alex sees "Steve is looked at like everybody else."

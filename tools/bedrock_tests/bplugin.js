@@ -4595,7 +4595,7 @@ async function warps(c, run, cmds) {
   check('or refused by the plugin', r.includes('There is no warp called nowhere: /warps lists them'), short(r))
   const names = list().dynamic_enums.find(e => e.name === 'plugin_id')
   check('/plugins and /perm are listed word by word for who runs the server', names && names.values.includes('warps') && forms('plugins').some(f => f.endsWith('plugin')) &&
-    forms('perm').some(f => f.endsWith('permission')) && forms('perm').some(f => f.endsWith('group')), short(names) + ' ' + short(forms('plugins')) + ' ' + short(forms('perm')))
+    forms('perm').some(f => f.endsWith('permission')) && forms('perm').some(f => f.endsWith('group')) && forms('perm').some(f => f.endsWith('group for time')), short(names) + ' ' + short(forms('plugins')) + ' ' + short(forms('perm')))
   r = [...await plain('/plugins warps'), ...await plain('/perm check BedPlug warps.edit')]
   check('and do what they did', r.some(t => t.startsWith('warps 0.1.0')) && r.includes('BedPlug has warps.edit'), short(r))
 }
@@ -4804,6 +4804,11 @@ async function main() {
   fs.appendFileSync(consoleFile, 'perm player BedPlug remove minecraft.command.time\n')
   await sleep(900)
   check('taking it back takes /time away', !cmds().some(d => d.name === 'time'), cmds().length + ' commands')
+  fs.appendFileSync(consoleFile, 'perm player BedPlug add minecraft.command.time for 3s\n')
+  await sleep(1200)
+  const forNow = cmds().some(d => d.name === 'time')
+  await sleep(3500)
+  check('given for three seconds, it goes by itself', forNow && !cmds().some(d => d.name === 'time'), forNow + ' ' + cmds().length + ' commands')
 
   // (No slime comes up from the flat land behind who stands still.)
   fs.appendFileSync(consoleFile, 'op BedPlug\ngamerule spawn_mobs false\nkill @e[type=slime]\n')

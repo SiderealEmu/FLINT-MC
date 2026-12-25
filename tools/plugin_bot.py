@@ -126,7 +126,7 @@ class Bot(CommandBot):
         # How often it was told of the team of what shoves nobody (`aboard`): once is enough.
         self.still = 0
         # Whether it answers pings while it plays, as the vanilla client does.
-        self.pongs = False
+        self.pongs, self.pinged = False, None
         super().__init__(name, out)
         Bot.online.append(self)
 
@@ -166,7 +166,9 @@ class Bot(CommandBot):
 
     def on_packet(self, pid, data):
         if self.state == 'play' and pid == SET_TEAM and b'flint.still' in data: self.still += 1
-        if self.state == 'play' and pid == 63 and self.pongs: self.send(45, data[:4])
+        if self.state == 'play' and pid == 63:
+            self.pinged = data[:4]
+            if self.pongs: self.send(45, data[:4])
         if self.state == 'config' and data[1:].startswith(b'minecraft:'): self.registries.append(data)
         if self.state == 'config' and pid == 14: self.tags = data
         if self.state == 'config' and pid == 1:
@@ -3318,6 +3320,16 @@ def vanilla_permissions(op, user, folder):
     r = list(op.run('perm nodes'))
     expect(any('minecraft.command.<command>' in x for x in r), f'/perm nodes names the vanilla nodes ({r})')
     op.run('perm player PlugOp remove -minecraft.command.difficulty', 0.3)
+    # For a while: over a time that is running it is counted anew, and then it goes by itself.
+    r = list(op.run('perm player PlugUser add minecraft.command.time for 30d', 0.3))
+    expect(any('for good' in x for x in r), f'what they have for good is not made shorter ({r})')
+    op.run('perm player PlugUser remove minecraft.command.time', 0.6)
+    r = list(op.run('perm player PlugUser add minecraft.command.time for 1h', 0.6)) + list(op.run('perm player PlugUser', 0.3))
+    expect('has minecraft.command.time for 60 minutes (until 20' in r[0] and re.search('for (59|60) minutes more', r[1]) and st('time') in tree(user), f'a command for an hour ({r})')
+    r = list(op.run('perm player PlugUser add minecraft.command.time for 2s', 0.3)); user.pk.clear()
+    user.pump(3.5)
+    expect('now has' in r[0] and st('time') not in tree(user) and tree(user), f'or for two seconds, and then it is gone ({r})')
+    op.run('perm player PlugUser add minecraft.command.time', 0.3)
     r = list(op.run('perm player PlugUser remove minecraft.command.time', 0.6))
     path = os.path.join(folder, 'permissions.json')
     saved = json.load(open(path)) if os.path.exists(path) else None
@@ -4666,6 +4678,31 @@ def staff(op, user, out):
     expect(len(r) == 1 and re.match(r'\d+ ms$', r[0]), f'/far knows the ping ({r})')
     op.chat.clear(); op.run('scout 300 300', 0.1)
     expect(wait(op, 'Chunk 300 300 is there', 10.0), f'/scout has a far chunk made ({op.chat})')
+
+    # What the anti-cheat finds wrong: somebody rises into the air. Staff read of it once, with a way
+    # there, and whom they trust goes up without anybody minding.
+    def rise():
+        back, (x, _, z) = 0, user.pos
+        for _ in range(30):
+            user.move(x, user.pos[1] + 0.4, z, False); at = list(user.pos); user.pump(0.05)
+            back += list(user.pos) != at
+        return back
+    # (It is only looked at once it is known what the client has seen: this one says so.)
+    user.pongs, asked = True, user.pongs
+    if user.pinged: user.send(45, user.pinged)
+    op.run('gamemode survival PlugUser'); op.run('tp PlugUser 151.5 -60 151.5', 0.6)
+    for _ in range(20):
+        user.move(*user.pos); user.pump(0.05)
+    fresh(op)
+    back = rise(); op.pump(0.3)
+    told = [x for x in op.chat if '[Look]' in x]
+    r = list(op.run('suspects PlugUser'))
+    expect(back > 0 and len(told) == 1 and 'stays up in the air' in told[0] and any('flying' in x for x in r), f'staff read what is wrong with a player ({back}, {told}, {r})')
+    op.run('trust PlugUser'); op.run('tp PlugUser 151.5 -60 151.5', 0.6); user.pump(0.8); fresh(op)
+    back = rise(); op.pump(0.3)
+    expect(back == 0 and user.pos[1] > -54 and not any('stays up' in x for x in op.chat), f'and let one through whom they trust ({back}, {user.pos})')
+    user.pongs = asked
+    op.run('trust PlugUser off'); op.run('gamemode creative PlugUser'); op.run('tp PlugUser PlugOp', 0.6); user.pump(0.4); fresh(user)
 
     # Dying, in the plugin\'s colour.
     fresh(op)

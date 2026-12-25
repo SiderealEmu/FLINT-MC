@@ -56,6 +56,8 @@ const word = name => {
   if (/^criteria$|^criterion$/.test(key)) return pick(['dummy', 'health', 'deathCount', 'trigger', 'crafting_table', 'elytra'])
   if (/^what$/.test(key)) return pick(['minecraft:village_plains', 'minecraft:plains', '#minecraft:village', 'minecraft:jump', 'minecraft:stone', 'minecraft:stronghold'])
   if (/^name$/.test(key)) return pick([...names, 'keepInventory', 'doDaylightCycle', 'motd', 'randomTickSpeed', 'minecraft:village/plains/houses/plains_small_house_1', 'minecraft:igloo/top'])
+  if (/^event$/.test(key)) return pick(Object.keys(events).filter(e => !usual.has(e))).replace(/[A-Z]/g, c => '_' + c.toLowerCase())
+  if (/^(group|permission)s?$/.test(key)) return pick(['vip', 'red', 'mess', 'a'])
   if (/^tag$/.test(key)) return pick(['minecraft:planks', '#minecraft:logs', 'minecraft:undead', 'none'])
   return chance(0.3) ? pick([...words.item, ...states]) : pick([...names, 'Some text', '§6Gold\nand more', 'one two three'])
 }
@@ -68,6 +70,9 @@ const whole = (type, name) => {
     if (/^(id|entity|by|only|owner|shooter|attacker|target|vehicle|who|ignore|mob|rider|passenger|other|structure|angryAt)$/.test(name)) return shownIds.length && chance(0.25) ? pick(shownIds) : chance(0.2) && players.length ? pick(players).id : entities.length ? pick(entities).id : 1
   }
   if (type === 's32' && /^[xyz]$|surface|minY|lowest|highest/i.test(name) && chance(0.97)) return near(name === 'z' ? 'z' : name === 'x' ? 'x' : 'y', 12)
+  if (type === 's8') return chance(0.03) ? pick(big) : int(40) - 20
+  // (Seconds since 1970, so that some come while it plays.)
+  if (type === 'u64' && name === 'at' && chance(0.9)) return BigInt(Math.floor(Date.now() / 1000) + int(20) - 3)
   const n = chance(0.03) ? pick(big) : pick([0, 1, 2, 3, 5, 10, 20, 64, 100, 1 + int(200)])
   return long ? BigInt(n) : typeof n === 'number' ? n : Number(n)
 }
@@ -83,7 +88,8 @@ function value(type, name) {
     const [is, of] = type
     if (is === 'list') {
       if (of === 'u8') return new Uint8Array(chance(0.05) ? 100000 : int(64)).map(() => int(256))
-      const n = depth > 4 ? 0 : chance(0.02) ? 300 : int(4)
+      // (A chunk's columns.)
+      const n = of === 's8' ? (chance(0.9) ? 256 : int(300)) : depth > 4 ? 0 : chance(0.02) ? 300 : int(4)
       return Array.from({ length: n }, () => value(of, name))
     }
     if (is === 'option') return chance(depth > 3 ? 0.15 : 0.55) ? value(of, name) : undefined

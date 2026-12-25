@@ -20,6 +20,9 @@
 //!   hide` shows no name at all);
 //! - `/call <words>` calls for help: everyone reads it, with words to click on that take
 //!   them there or answer;
+//! - staff read what the server's anti-cheat finds wrong with a player, with a word to click on that
+//!   takes them there. `/suspects [player]` says what there was so far, and `/trust <player>` has
+//!   everything of theirs go through (`/trust <player> off`: no more);
 //! - `/listing <text>` has the server list say something else (`|` starts a second line),
 //!   `/listing reset` what it said before;
 //! - `/lineup` says how every plugin in the folder is doing, and `/lineup <on|off> <plugin>`
@@ -40,7 +43,14 @@ const STATIONS: [(&str, Workstation); 7] = [
     ("stonecutter", Workstation::Stonecutter),
 ];
 
+/// How often something has to be wrong within a minute before staff hear of it, which is once a
+/// minute. (A bad line alone can look odd now and then.)
+const OFTEN: u32 = 3;
+const MINUTE: u64 = 1200;
+
 struct Staff {
+    /// What staff were told of: whose, what, and in which tick.
+    told: Vec<(String, Suspicion, u64)>,
     /// Chunks asked for that are not there yet: who asked, and where.
     scouted: Vec<(i32, ChunkPos)>,
 }
@@ -54,6 +64,27 @@ fn ago(then: u64) -> String {
         s @ 3600..86400 => format!("{} hours", s / 3600),
         s => format!("{} days", s / 86400),
     }
+}
+
+/// What was wrong, in a word or two.
+fn named(what: Suspicion) -> &'static str {
+    match what {
+        Suspicion::Speed => "speed",
+        Suspicion::Flight => "flying",
+        Suspicion::Pace => "a fast clock",
+        Suspicion::Landing => "falls without harm",
+        Suspicion::Walls => "walking through blocks",
+        Suspicion::Reach => "long arms",
+        Suspicion::ThroughWall => "blows through walls",
+        Suspicion::ManyAtOnce => "several targets at once",
+        Suspicion::DigSpeed => "fast digging",
+        Suspicion::HiddenBlock => "digging behind blocks",
+        Suspicion::FarSide => "clicks on far sides",
+    }
+}
+
+fn trusted(p: &Player) -> bool {
+    storage::get(&format!("trusted:{}", p.uuid)).is_some()
 }
 
 fn vanished(p: &Player) -> bool {
@@ -182,6 +213,25 @@ impl Staff {
                 ])?;
                 return Ok(None);
             }
+            ("suspects", names) => {
+                let all = match names {
+                    [name] => vec![other(name)?],
+                    _ => server::online_players(),
+                };
+                let found = |p: &Player| p.suspicions().iter().map(|(what, times)| format!("{} ({times} times)", named(*what))).collect::<Vec<_>>().join(", ");
+                let lines: Vec<String> = all.iter().map(|p| (p, found(p))).filter(|f| !f.1.is_empty()).map(|(p, f)| format!("{}: {f}", p.name)).collect();
+                if lines.is_empty() { "Nothing was wrong.".into() } else { lines.join("\n") }
+            }
+            ("trust", [name]) => {
+                let who = other(name)?;
+                storage::set(&format!("trusted:{}", who.uuid), true)?;
+                format!("Whatever {} does goes through.", who.name)
+            }
+            ("trust", [name, "off"]) => {
+                let who = other(name)?;
+                storage::delete(&format!("trusted:{}", who.uuid));
+                format!("{} is looked at like everybody else.", who.name)
+            }
             ("listing", ["reset"]) => {
                 server::set_server_list(None)?;
                 "The server list says what it always did.".into()
@@ -219,6 +269,7 @@ impl Staff {
 
 impl Plugin for Staff {
     fn enable() -> Result<Self, String> {
+        permission::declare("staff.suspects", "Read what the anti-cheat finds wrong", 2)?;
         permission::declare("staff.vanish", "Vanish, and see who has vanished", 2)?;
         for (name, usage, what) in [
             ("fly", "/fly [speed]", "Fly in any game mode"),
@@ -233,6 +284,8 @@ impl Plugin for Staff {
             ("far", "/far", "How long a message takes to you and back"),
             ("tag", "/tag [name]", "Your name in the player list"),
             ("rank", "/rank <player> <colour|hide|off> [prefix]", "What stands before a player's name"),
+            ("suspects", "/suspects [player]", "What the anti-cheat found wrong"),
+            ("trust", "/trust <player> [off]", "Let through whatever a player does"),
             ("listing", "/listing <text|reset>", "What the server list says"),
             ("scout", "/scout <chunk x> <chunk z>", "Have a chunk made"),
             ("lineup", "/lineup [on|off] [plugin]", "How the plugins are doing"),
@@ -245,7 +298,32 @@ impl Plugin for Staff {
         for p in server::online_players().iter().filter(|p| vanished(p)) {
             p.vanish(Some("staff.vanish"));
         }
-        Ok(Staff { scouted: Vec::new() })
+        Ok(Staff { told: Vec::new(), scouted: Vec::new() })
+    }
+
+    fn on_suspicion(&mut self, player: Player, what: Suspicion, details: String, times: u32, prevents: bool) -> SuspicionOutcome {
+        if trusted(&player) {
+            return SuspicionOutcome::LetThrough;
+        }
+        let now = server::current_tick();
+        self.told.retain(|t| now < t.2 + MINUTE);
+        if times < OFTEN || self.told.iter().any(|t| t.0 == player.uuid && t.1 == what) {
+            return SuspicionOutcome::Allow;
+        }
+        self.told.push((player.uuid.clone(), what, now));
+        let so = if prevents { "" } else { " (it goes through)" };
+        let line = [
+            MessagePart::new(&format!("{}{}{} {details}{so} ", color::RED, player.name, color::GRAY)),
+            MessagePart::new("§a[Look]").hover(&format!("Teleport to {}", player.name)).runs(&format!("tp {}", player.name)),
+            MessagePart::new(" "),
+            MessagePart::new("§b[Trust]").hover("Let through whatever they do").suggests(&format!("/trust {}", player.name)),
+        ];
+        for p in server::online_players().iter().filter(|p| p.has_permission("staff.suspects")) {
+            if let Err(why) = p.send_parts(&line) {
+                flint_plugin::warn!("{} was not told: {why}", p.name);
+            }
+        }
+        SuspicionOutcome::Allow
     }
 
     fn on_announce(&mut self, player: Player, kind: Announcement, message: String) -> ChatOutcome {
@@ -282,7 +360,8 @@ impl Plugin for Staff {
             ("sky", 1) => ["clear", "rain", "thunder", "reset"].map(String::from).to_vec(),
             ("rank", 2) => ["red", "gold", "green", "aqua", "blue", "light_purple", "hide", "off"].map(String::from).to_vec(),
             ("peek" | "seen" | "bring", 1) => server::known_players().into_iter().map(|p| p.name).collect(),
-            ("burn" | "chill" | "rank", 1) => server::online_players().into_iter().map(|p| p.name).collect(),
+            ("trust", 2) => vec!["off".into()],
+            ("burn" | "chill" | "rank" | "suspects" | "trust", 1) => server::online_players().into_iter().map(|p| p.name).collect(),
             ("peek", _) => ["ender", "look"].map(String::from).to_vec(),
             _ => Vec::new(),
         })
