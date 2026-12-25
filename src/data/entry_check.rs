@@ -127,7 +127,7 @@ mod tests {
                     wrong.extend(check(reg, &v, &mut names).err().map(|e| format!("{n}: {e}")));
                     any = true;
                 }
-                assert!(any || !root.is_empty() || reg == "dimension", "{reg}");
+                assert!(any || !root.is_empty() || matches!(reg, "dimension" | "worldgen/biome_look"), "{reg}");
             }
             // (The experiment's tags are not loaded here.)
             if root.is_empty() {

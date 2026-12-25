@@ -10,16 +10,19 @@
 //!
 //! The boxes are ordinary channels: order is kept, and nothing is lost without a ring, only
 //! read later.
+//!
+//! Some of what a player is sent can be laid aside instead (`sift`): the sounds of a tick, for a
+//! plugin that says how each of them is heard. Whoever has that done takes them out before it rings.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::{AcqRel, Relaxed, Release}};
+use std::sync::{Arc, Mutex};
 use tokio::sync::{Notify, mpsc};
 use tokio::sync::mpsc::error::{SendError, TryRecvError};
 
 pub fn post<T>() -> (Tx<T>, Rx<T>) {
     let (tx, rx) = mpsc::unbounded_channel();
     let bell = Arc::new(Notify::new());
-    (Tx { tx, mail: AtomicBool::new(false), bell: Bell(bell.clone()) }, Rx { rx, bell, open: true })
+    (Tx::new(tx, bell.clone()), Rx { rx, bell, open: true })
 }
 
 /// Rings when it goes away: the reader has to learn that nobody writes any more. (Declared
@@ -37,12 +40,107 @@ pub struct Tx<T> {
     /// Something was put in since the last ring.
     mail: AtomicBool,
     bell: Bell,
+    /// Something is laid aside of what is sent, as `aside` says.
+    sifts: AtomicBool,
+    aside: Mutex<Option<Box<Aside<T>>>>,
+}
+
+/// What becomes of something that is sent while a box is sifted.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Sift {
+    /// It goes into the box as ever.
+    Through,
+    /// It is laid aside.
+    Aside,
+    /// It goes into the box, and what was laid aside before it goes first: its reader would
+    /// understand that differently afterwards.
+    AfterAll,
+}
+
+struct Aside<T> {
+    how: fn(&T) -> Sift,
+    kept: Vec<Kept<T>>,
+}
+
+/// Something that was laid aside.
+pub struct Kept<T> {
+    pub what: T,
+    /// It was not for the reader of this box at all (`send_note`).
+    pub note: bool,
 }
 
 impl<T> Tx<T> {
+    fn new(tx: mpsc::UnboundedSender<T>, bell: Arc<Notify>) -> Self {
+        Tx { tx, mail: AtomicBool::new(false), bell: Bell(bell), sifts: AtomicBool::new(false), aside: Mutex::new(None) }
+    }
+
     /// Put `t` in the box. Its reader hears of it with the next `ring`.
     #[inline]
     pub fn send(&self, t: T) -> Result<(), SendError<T>> {
+        if self.sifts.load(Relaxed) { self.send_sifted(t) } else { self.send_through(t) }
+    }
+
+    #[cold]
+    fn send_sifted(&self, t: T) -> Result<(), SendError<T>> {
+        let mut aside = self.aside.lock().unwrap();
+        let Some(a) = aside.as_mut() else { return self.send_through(t) };
+        match (a.how)(&t) {
+            Sift::Through => {}
+            Sift::Aside => {
+                a.kept.push(Kept { what: t, note: false });
+                return Ok(());
+            }
+            Sift::AfterAll => {
+                for k in a.kept.drain(..).filter(|k| !k.note) {
+                    self.send_through(k.what)?;
+                }
+            }
+        }
+        self.send_through(t)
+    }
+
+    /// For whoever takes out what is laid aside, if anybody does: the reader itself is not to have it.
+    pub fn send_note(&self, t: T) {
+        if self.sifts.load(Relaxed)
+            && let Some(a) = self.aside.lock().unwrap().as_mut()
+            && (a.how)(&t) == Sift::Aside
+        {
+            a.kept.push(Kept { what: t, note: true });
+        }
+    }
+
+    /// Lay aside what `how` picks out from now on, or nothing any more: what is there then goes on
+    /// its way.
+    pub fn sift(&self, how: Option<fn(&T) -> Sift>) {
+        let mut aside = self.aside.lock().unwrap();
+        match (how, aside.as_mut()) {
+            (Some(how), Some(a)) => a.how = how,
+            (Some(how), None) => *aside = Some(Box::new(Aside { how, kept: Vec::new() })),
+            (None, _) => {
+                for k in aside.take().into_iter().flat_map(|a| a.kept).filter(|k| !k.note) {
+                    let _ = self.send_through(k.what);
+                }
+            }
+        }
+        self.sifts.store(aside.is_some(), Relaxed);
+    }
+
+    #[inline]
+    pub fn is_sifted(&self) -> bool {
+        self.sifts.load(Relaxed)
+    }
+
+    /// What was laid aside so far, in the order it was sent.
+    pub fn take_aside(&self) -> Vec<Kept<T>> {
+        if !self.is_sifted() {
+            return Vec::new();
+        }
+        self.aside.lock().unwrap().as_mut().map(|a| std::mem::take(&mut a.kept)).unwrap_or_default()
+    }
+
+    /// `send`, whatever is laid aside.
+    #[inline]
+    pub fn send_through(&self, t: T) -> Result<(), SendError<T>> {
         let sent = self.tx.send(t);
         // After it, so that whoever takes the mark rings for something that is there.
         self.mail.store(true, Release);
@@ -60,14 +158,14 @@ impl<T> Tx<T> {
 
 impl<T> Clone for Tx<T> {
     fn clone(&self) -> Self {
-        Tx { tx: self.tx.clone(), mail: AtomicBool::new(false), bell: Bell(self.bell.0.clone()) }
+        Tx::new(self.tx.clone(), self.bell.0.clone())
     }
 }
 
 /// A box whose reader looks into it by itself (tests).
 impl<T> From<mpsc::UnboundedSender<T>> for Tx<T> {
     fn from(tx: mpsc::UnboundedSender<T>) -> Self {
-        Tx { tx, mail: AtomicBool::new(false), bell: Bell(Arc::new(Notify::new())) }
+        Tx::new(tx, Arc::new(Notify::new()))
     }
 }
 
@@ -150,6 +248,41 @@ mod tests {
         other.send(2).unwrap();
         drop(other);
         assert_eq!([poll(&mut rx), poll(&mut rx)], [Poll::Ready(Some(2)), Poll::Ready(None)]);
+    }
+
+    #[test]
+    fn some_is_laid_aside() {
+        // Odd numbers stay, and 100 is not to come before any of them.
+        fn how(n: &i32) -> Sift {
+            match n {
+                100 => Sift::AfterAll,
+                n if n % 2 == 1 => Sift::Aside,
+                _ => Sift::Through,
+            }
+        }
+        let (tx, mut rx) = post();
+        let mut read = || std::iter::from_fn(|| rx.try_recv().ok()).collect::<Vec<i32>>();
+        tx.send_note(1); // Nobody asked.
+        tx.sift(Some(how));
+        for n in [1, 2, 3, 4] {
+            tx.send(n).unwrap();
+        }
+        tx.send_note(5);
+        tx.send_note(6);
+        assert_eq!(read(), [2, 4]);
+        assert_eq!(tx.take_aside().iter().map(|k| (k.what, k.note)).collect::<Vec<_>>(), [(1, false), (3, false), (5, true)]);
+        assert!(tx.take_aside().is_empty());
+        for n in [7, 8, 100, 9] {
+            tx.send(n).unwrap();
+        }
+        tx.send_note(11);
+        tx.send_through(13).unwrap();
+        assert_eq!(read(), [8, 7, 100, 13]);
+        // Whoever stops gives back what there is.
+        tx.sift(None);
+        tx.send(15).unwrap();
+        assert_eq!(read(), [9, 15]);
+        assert!(!tx.is_sifted() && !tx.clone().is_sifted());
     }
 
     /// Many writers against a reader on another thread: every message comes, in the order

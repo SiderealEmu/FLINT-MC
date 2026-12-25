@@ -275,6 +275,29 @@ Content::new()
 - Checked with unit tests, and the ore in the Nether with a scripted Java client;
   not yet in a real game.
 
+## Weather in one place
+
+`server::set_weather` changes the sky over everybody. With areas it rains in one valley and is fine in the next:
+
+```rust
+server::set_weather_areas(Dimension::Overworld, Some(&[
+    WeatherArea::rain(120.0, -300.0, 200.0),   // x, z, and how far it reaches
+    WeatherArea { thunder: 0.4, ..WeatherArea::storm(900.0, 0.0, 350.0) },
+]))?;
+let sky = server::weather_at(location);         // sky.rain and sky.thunder, 0 to 1
+server::set_weather_areas(Dimension::Overworld, None)?; // the world's own weather again
+```
+
+- All goes by it: fires go out, farmland is wet, cauldrons fill, snow lies and lightning strikes only where the
+  weather is, and each player sees and hears that of the place they are at, on both editions. It
+  fades in and out over up to five seconds.
+- Say the areas anew once or twice a second to let them drift. The new list takes the place of the old one.
+- The biome still decides what falls: rain, snow or, in a desert, nothing at all.
+- While areas are set, `/weather` and the world's own cycle change nothing that anybody notices there.
+  `on_weather_change` still tells of them, if your plugin wants to answer with a storm of its own.
+- Not everything knows of places: bees stay in their hives and predicates in data packs say it rains by the
+  whole dimension.
+
 ## Templates, trees and structures
 
 A template is a piece of land to put down as often as one likes. The server has the game's own
@@ -412,3 +435,28 @@ Nobody appears on top of a huge tree or a pillar of rock in such land: as soon a
 (with files like these, with something that grows on the surface, or by making the land itself), Flint
 looks for safe ground for new players and for those who come back without a bed. A plugin has nothing
 to do for that. Trees are known by the tags `leaves` and `logs`, so put blocks of your own into them.
+
+## Biomes that look different for a time
+
+A biome can put on a look, and take it off again, while everybody plays on: a wood in autumn,
+plains under snow. A look says what is different about one biome; the rest stays as it is.
+
+```rust
+// in content()
+.biome_look("moods", "winter/plains", "minecraft:plains", r##"{"temperature": 0.0, "effects": {"grass_color": "#8f8a5c"}}"##)
+// whenever you like
+server::set_biome_looks(&[("minecraft:plains".into(), Some("moods:winter/plains".into()))])?;
+server::set_biome_looks(&[("minecraft:plains".into(), None)])?;   // its own again
+```
+
+- Both editions show it: the colours of grass, leaves and water, the sky, fog, sounds and music,
+  and rain or snow. (Leaves of birch and spruce have a colour of their own in the Java game.)
+- The weather goes by the look too. Below 0.15 it snows, snow stays and water freezes. Nothing
+  melts by itself when it gets warm: that is up to you.
+- Everything else stays the biome's: its name in `server::biome`, its mobs, what grows, new land.
+- It holds for all worlds and all players, until you say otherwise or the plugin stops.
+- Players are told of all looks when they join, so new ones come with a restart, as new biomes do.
+  `server::biome_looks()` lists those for the biomes of this world. A look for a biome that is not
+  there (another plugin's) is left out without a word.
+- There can be 2,000. A change is sent chunk by chunk, the nearest first, and each client
+  draws them anew: something for a new season, not for every minute.

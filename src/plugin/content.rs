@@ -533,6 +533,8 @@ pub struct Registry {
     /// show it.
     pub own_body: bool,
     pub own_body_on_bedrock: bool,
+    /// Whether Bedrock's pack shows what some helmets look like from inside (`plugin::helmet_view`).
+    pub views_on_bedrock: bool,
     /// Whether the Java pack has a heading for plugins' toasts (`plugin::toasts`).
     pub toasts: bool,
     /// By id.
@@ -1360,7 +1362,8 @@ pub fn check(mut declared: Declared) -> Checked {
             icons.push((id, ic));
         }
     }
-    let looks_of_players = declared.own_body.then(super::own_body::looks_of_players).flatten();
+    let helmets = items.iter().any(|(_, it)| matches!(&it.behaviour, super::ItemBehaviour::Armour(a) if a.view.is_some()));
+    let looks_of_players = (declared.own_body || helmets).then(super::own_body::looks_of_players).flatten();
     let extra = pack_files::check(declared.pack_files, declared.look);
     let moves = player_moves::check(declared.player_animations);
     let order = blocks.iter().map(|(id, _)| id.clone()).chain(items.iter().map(|(id, _)| id.clone())).collect();
@@ -1694,9 +1697,9 @@ impl Registry {
             .map(|(i, (id, src))| {
                 match src {
                     Src::Item(it) => {
-                        let mut art = ItemArt { icon: &it.texture, worn: None, held: None, shield: None, in_hand: it.in_hand.as_ref() };
+                        let mut art = ItemArt { icon: &it.texture, worn: None, view: None, held: None, shield: None, in_hand: it.in_hand.as_ref() };
                         match &it.behaviour {
-                            super::ItemBehaviour::Armour(a) => art.worn = a.worn.as_ref(),
+                            super::ItemBehaviour::Armour(a) => (art.worn, art.view) = (a.worn.as_ref(), a.view.as_deref()),
                             super::ItemBehaviour::Held(h) => art.held = Some(h),
                             super::ItemBehaviour::Shield(s) => art.shield = Some(&s.texture),
                             _ => {}
@@ -1724,7 +1727,7 @@ impl Registry {
                         item_of_block[*k] = i;
                         let b = &declared[*k].1;
                         let flat = flat[*k].as_deref();
-                        item_art.push(flat.map(|icon| ItemArt { icon, worn: None, held: None, shield: None, in_hand: None }));
+                        item_art.push(flat.map(|icon| ItemArt { icon, worn: None, view: None, held: None, shield: None, in_hand: None }));
                         let uses = b.item_traits.as_ref().map(|t| super::item_uses::build_of_block(t, carrier));
                         // (Bedrock's game knows nothing of an item it makes from a block.)
                         let own = flat.is_some() || uses.as_ref().is_some_and(|u| u.traits.need_an_entry(u.info));
@@ -1896,7 +1899,8 @@ impl Registry {
             .collect();
         let looks = looks_apart(&blocks);
         let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, &translated, &extra.java);
-        let bedrock = bedrock_pack(&items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);
+        let views_on_bedrock = looks_of_players.is_some() && super::helmet_view::any(&items);
+        let bedrock = bedrock_pack(own_body, &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);
         // The pictures and sounds are in the packs now, and nobody needs them a second time.
         models.iter_mut().for_each(|m| m.textures = Vec::new());
         sounds.iter_mut().for_each(Sound::packed);
@@ -1919,7 +1923,8 @@ impl Registry {
             pictures: on_screen,
             own_body,
             toasts,
-            own_body_on_bedrock: looks_of_players.is_some(),
+            own_body_on_bedrock: own_body && looks_of_players.is_some(),
+            views_on_bedrock,
             sounds,
             mobs,
             extra: extra.packed(),
@@ -2685,6 +2690,8 @@ struct ItemArt<'a> {
     icon: &'a [u8],
     /// Its worn look, for armour that has one of its own.
     worn: Option<&'a super::WornLook>,
+    /// What its wearer sees round them, for a helmet that says so.
+    view: Option<&'a [u8]>,
     /// How it is held in use, for an item that is: its pose and the pictures it goes through.
     held: Option<&'a super::HeldSpec>,
     /// Its picture on the arm, for a shield.
@@ -2704,6 +2711,20 @@ fn set_turn(v: &mut serde_json::Value, (x, y): (u32, u32), locked: bool) {
             v[axis] = by.into();
         }
     }
+}
+
+/// The look of a spyglass that does less than the game's while somebody looks through it: nothing in
+/// their hand, itself in the hotbar; and its rim (`game::zoom`).
+fn raised_spyglass(zip: &mut Zip) {
+    let itself = serde_json::json!({ "type": "minecraft:model", "model": "minecraft:item/spyglass" });
+    let look = serde_json::json!({ "model": {
+        "type": "minecraft:select",
+        "property": "minecraft:display_context",
+        "cases": [{ "when": ["gui", "ground", "fixed"], "model": itself }],
+        "fallback": { "type": "minecraft:empty" },
+    } });
+    zip.file("assets/flint/items/spyglass_raised.json", &json(look));
+    zip.file("assets/flint/textures/misc/spyglass_rim.png", include_bytes!("../../assets/looks/spyglass_rim.png"));
 }
 
 /// The Java resource pack. For each item: an item definition (`assets/<plugin>/items`),
@@ -2738,6 +2759,7 @@ fn java_pack(
     let mut zip = Zip::new();
     zip.file("pack.mcmeta", &java_meta("What this server's plugins add"));
     java_looks_then(items, item_art, looks, &mut zip);
+    raised_spyglass(&mut zip);
     for (it, art) in items.iter().zip(item_art) {
         let (ns, name) = split(&it.id);
         let Some(art) = art else {
@@ -2817,6 +2839,9 @@ fn java_pack(
             &json(serde_json::json!({ "parent": parent, "textures": { "layer0": format!("{ns}:item/{name}") } })),
         );
         zip.picture(&format!("assets/{ns}/textures/item/{name}.png"), art.icon);
+        if let Some(png) = art.view {
+            zip.file(&super::helmet_view::java_path(&it.id), png);
+        }
         if let (Some(worn), Some(super::item_uses::Kind::Armour(piece, _))) = (art.worn, it.uses.as_ref().map(|u| u.kind)) {
             // The equipment asset the stack's `equippable` names, as vanilla writes its own:
             // a picture for each body shape, found in a folder of the shape's name.
@@ -3141,6 +3166,7 @@ fn glyph_sheet(pictures: &[&[u8]]) -> Vec<u8> {
 /// in the block atlas, its geometry and its sounds, the names of both, and the icons'
 /// glyph sheets.
 fn bedrock_pack(
+    own_body: bool,
     items: &[Item],
     item_art: &[Option<ItemArt>],
     blocks: &[Block],
@@ -3179,6 +3205,9 @@ fn bedrock_pack(
         let worn = art.worn.map(|w| (format!("textures/models/armor/{}", it.icon), w));
         if let Some((path, w)) = &worn {
             files.push((format!("{path}.png"), w.texture.clone()));
+        }
+        if let Some(png) = art.view {
+            files.push((format!("{}.png", super::helmet_view::bedrock_path(it)), png.to_vec()));
         }
         if let Some(png) = art.shield {
             let path = format!("textures/models/shield/{}", it.icon);
@@ -3386,9 +3415,15 @@ fn bedrock_pack(
     }
     sounds::bedrock_files(added_sounds, &mut files);
     player_moves::bedrock_files(moves, &mut files);
-    if let Some(looks) = looks_of_players {
+    if let Some(mut looks) = looks_of_players.cloned() {
         let worn = |it: &Item| items.iter().zip(item_art).any(|(i, art)| i.id == it.id && art.as_ref().is_some_and(|a| a.worn.is_some()));
-        super::own_body::bedrock_files(looks.clone(), items, worn, &mut files);
+        if own_body {
+            super::own_body::bedrock_files(&mut looks, items, worn, &mut files);
+        }
+        if super::helmet_view::any(items) {
+            super::helmet_view::bedrock_files(&mut looks, items, &mut files);
+        }
+        files.push((super::own_body::LOOKS_FILE.into(), json(looks)));
     }
     names.bedrock_files(&lang, &mut files);
     let made = files.iter().map(|(path, _)| path.clone()).collect();
@@ -4127,6 +4162,7 @@ pub mod tests {
                 knockback_resistance: None,
                 durability: None,
                 worn: Some(WornLook { texture, baby }),
+                view: None,
                 shades,
             }),
             ..item(name, name)
@@ -4169,6 +4205,58 @@ pub mod tests {
         let _content = with_content(reg);
         assert!(!super::super::item_uses::shades(&mask) && super::super::item_uses::shades(&jeans));
         assert!(super::super::item_uses::shades(&ItemStack::new(items::item_id("stone").unwrap(), 1)));
+    }
+
+    #[test]
+    fn a_helmet_one_looks_through() {
+        use crate::plugin::{ArmourLook, ArmourPiece, ArmourSpec, ItemBehaviour};
+        let piece = |name: &str, piece, view: Vec<u8>| CustomItem {
+            behaviour: ItemBehaviour::Armour(ArmourSpec {
+                piece,
+                look: ArmourLook::Copper,
+                protection: None,
+                toughness: None,
+                knockback_resistance: None,
+                durability: None,
+                worn: None,
+                view: Some(view),
+                shades: true,
+            }),
+            ..item(name, name)
+        };
+        let declared = vec![
+            ("gems".to_string(), piece("goggles", ArmourPiece::Helmet, header(320, 180))),
+            ("gems".to_string(), piece("bowl", ArmourPiece::Helmet, header(640, 360))),
+            ("gems".to_string(), piece("square", ArmourPiece::Helmet, header(256, 256))),
+            ("gems".to_string(), piece("boots", ArmourPiece::Boots, header(320, 180))),
+        ];
+        let mut checked = check(Declared { items: declared, ..Default::default() });
+        checked.looks_of_players = Some(serde_json::json!({ "minecraft:client_entity": { "description": {
+            "materials": {}, "textures": {}, "geometry": {}, "render_controllers": [{ "a": "b" }]
+        } } }));
+        let reg = Registry::build(checked, 900).expect("content");
+        assert_eq!(reg.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["gems:bowl", "gems:goggles"], "helmets with a picture of a screen's shape");
+        assert!(reg.views_on_bedrock && !reg.own_body_on_bedrock);
+        let goggles = reg.item("gems:goggles").unwrap();
+        assert!(goggles.behaviour.contains("a view of its own") && goggles.behaviour.len() < 500);
+
+        // Java: the game's own way.
+        let java = super::super::zip::read(&reg.java.zip);
+        assert_eq!(file(&java, "assets/gems/textures/misc/view/goggles.png"), header(320, 180));
+        let equippable = crate::game::item::component_id("equippable").unwrap();
+        let body = &goggles.uses.as_ref().unwrap().java().iter().find(|(id, _)| *id == equippable).unwrap().1;
+        let named = b"\x01\x16gems:misc/view/goggles";
+        assert!(body.windows(named.len()).any(|w| w == named));
+
+        // Bedrock: a plate before the eyes, with the pictures in the order the server counts them in.
+        let bedrock = super::super::zip::read(&reg.bedrock.zip);
+        let looks = &parsed(&bedrock, "entity/player.entity.json")["minecraft:client_entity"]["description"];
+        assert_eq!(looks["textures"]["flint_view_1"], "textures/flint/view/flint_gems_goggles");
+        assert_eq!(file(&bedrock, "textures/flint/view/flint_gems_goggles.png"), header(320, 180));
+        assert!(looks["render_controllers"][1]["controller.render.flint_helmet_view"].as_str().unwrap().contains("v.is_first_person"));
+        let (worn, bare) = (reg.stack(goggles, 1), ItemStack::new(items::item_id("stone").unwrap(), 1));
+        let _content = with_content(reg);
+        assert_eq!([worn, bare, ItemStack::EMPTY].map(|s| super::super::helmet_view::expression(&s)), ["v.flint_view=2;", "v.flint_view=0;", "v.flint_view=0;"]);
     }
 
     #[test]

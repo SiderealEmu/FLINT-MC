@@ -64,19 +64,31 @@ struct Glow {
 /// nearly every section, which the section's palette tells without a look at its blocks.
 fn section_glows(world: &World, sx: i32, sy: i32, sz: i32) -> Vec<Glow> {
     use crate::data::java_blocks::hidden_glow;
-    use crate::world::chunk::{min_section, sections};
+    use crate::world::chunk::{Inside, min_section, sections};
     let si = sy - min_section();
     if !(0..sections() as i32).contains(&si) {
         return Vec::new();
     }
-    let Some(chunk) = world.chunk_if_loaded(ChunkPos { x: sx, z: sz }) else { return Vec::new() };
-    let blocks = &chunk.sections[si as usize].blocks;
-    if !blocks.may_have(|s| hidden_glow(s).is_some()) {
+    // (Its light may wait: who sets many blocks one by one has it made once.)
+    let Some((chunk, _)) = world.blocks_if_loaded(ChunkPos { x: sx, z: sz }) else { return Vec::new() };
+    // (Its places are looked at in one go: a plugin may set thousands of blocks beside it, one by one.)
+    let mut places = [0u16; 4096];
+    let kinds: Vec<_> = match chunk.sections[si as usize].blocks.look() {
+        Inside::One(state) => vec![hidden_glow(state)],
+        Inside::Many(palette, idx) => {
+            let kinds: Vec<_> = palette.iter().map(|&s| hidden_glow(s)).collect();
+            if kinds.iter().any(Option::is_some) {
+                idx.unpack(&mut places);
+            }
+            kinds
+        }
+    };
+    if kinds.iter().all(Option::is_none) {
         return Vec::new();
     }
     let mut out: Vec<Glow> = Vec::new();
-    for i in 0..4096usize {
-        if let Some((faintest, brightest)) = hidden_glow(blocks.get(i)) {
+    for (i, kind) in places.iter().enumerate() {
+        if let Some((faintest, brightest)) = kinds[*kind as usize] {
             let at = [sx * 16 + (i & 15) as i32, sy * 16 + (i >> 8) as i32, sz * 16 + ((i >> 4) & 15) as i32];
             out.push(Glow { lo: at, hi: at, faintest: faintest as i32, brightest: brightest as i32 });
         }
@@ -1161,6 +1173,11 @@ impl Sim {
         for id in sc.sidebars.keys() {
             self.sidebar_gone(*id);
         }
+        for id in sc.fogs.keys() {
+            if let Some(p) = self.players.get(id) {
+                p.send(Event::Fogs([].into()));
+            }
+        }
         self.plugin_marks_gone(&sc.marks);
         self.plugins.screens.next = sc.next;
         self.plugin_players_clear();
@@ -1230,6 +1247,7 @@ impl Sim {
         sc.fades.remove(&id);
         sc.full_pictures.remove(&id);
         sc.held.remove(&id);
+        sc.fogs.remove(&id);
         if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
@@ -2105,6 +2123,9 @@ impl Sim {
         if !self.plugins.awaited.is_empty() {
             self.plugin_chunks_tick();
         }
+        if !self.plugins.nearer.is_empty() {
+            self.plugin_zoom_tick();
+        }
         if !self.plugins.shaking.is_empty() {
             self.plugin_shaking_tick();
         }
@@ -2671,10 +2692,24 @@ impl pl::Host for Sim {
         }
     }
 
-    fn set_fogs(&mut self, id: i32, fogs: Vec<String>) {
-        if let Some(p) = self.players.get(&id) {
-            p.send(Event::Fogs(fogs.into()));
+    fn set_fogs(&mut self, plugin: &str, id: i32, fogs: Vec<String>) {
+        let Some(p) = self.players.get(&id) else { return };
+        let of = &mut self.plugins.screens.fogs;
+        let had = of.get(&id).and_then(|all| all.get(plugin));
+        // (An empty list is told to who has none at all: a plugin may not know what is there.)
+        if had.map_or(fogs.is_empty() && of.contains_key(&id), |had| *had == fogs) {
+            return;
         }
+        let all = of.entry(id).or_default();
+        match fogs.is_empty() {
+            true => _ = all.remove(plugin),
+            false => _ = all.insert(plugin.to_string(), fogs),
+        }
+        let laid: Vec<String> = all.values().flatten().cloned().collect();
+        if laid.is_empty() {
+            of.remove(&id);
+        }
+        p.send(Event::Fogs(laid.into()));
     }
 
     fn set_compass(&mut self, id: i32, target: Option<pl::BlockPos>) {
@@ -2683,6 +2718,14 @@ impl pl::Host for Sim {
 
     fn set_view_distance(&mut self, id: i32, chunks: Option<u32>) {
         self.plug_view_distance(id, chunks)
+    }
+
+    fn set_zoom(&mut self, id: i32, times: f32, ticks: u32) {
+        self.plug_zoom(id, times, ticks)
+    }
+
+    fn set_spyglass(&mut self, id: i32, times: Option<f32>) {
+        self.plug_spyglass(id, times)
     }
 
     fn shake_camera(&mut self, id: i32, strength: f32, ticks: u32) {
@@ -2802,6 +2845,28 @@ impl pl::Host for Sim {
 
     fn set_player_weather(&mut self, id: i32, weather: Option<pl::Weather>) {
         self.plug_player_weather(id, weather)
+    }
+
+    fn set_player_clock(&mut self, id: i32, clock: usize, time: Option<pl::PlayerTime>) {
+        self.plug_player_clock(id, clock, time)
+    }
+
+    fn set_weather_areas(&mut self, plugin: &str, dim: pl::Dimension, areas: Option<Vec<pl::WeatherArea>>) {
+        let area = |a: pl::WeatherArea| crate::game::skies::Area { x: a.x, z: a.z, radius: a.radius, edge: a.edge, rain: a.rain, thunder: a.thunder };
+        let areas = areas.map(|a| a.into_iter().map(area).collect());
+        let dim = crate::game::game_dim(dim);
+        let world = (self.time.rain_level(), self.time.thunder_strength());
+        if areas.is_some() && self.time.skies.of(dim).is_none() {
+            // The world's weather is what they saw until now, and it fades from there.
+            let here: Vec<i32> = self.players.all().filter(|p| p.snap.dim == dim && p.sky.is_none()).map(|p| p.snap.id).collect();
+            here.into_iter().filter_map(|id| self.players.get_mut(&id).map(|p| p.sky = Some(world))).count();
+        }
+        self.time.skies.set(plugin, dim, areas);
+    }
+
+    fn weather_at(&self, at: pl::Location) -> pl::SkyStrength {
+        let (rain, thunder) = self.sky_over(crate::game::game_dim(at.dimension), at.x, at.z);
+        pl::SkyStrength { rain, thunder }
     }
 
     fn set_frozen_ticks(&mut self, id: i32, ticks: u32) {
@@ -4591,6 +4656,14 @@ impl pl::Host for Sim {
         }
     }
 
+    fn biome_looks(&mut self) -> Vec<pl::BiomeLook> {
+        self.plug_biome_looks()
+    }
+
+    fn wear_looks(&mut self, what: &[(u8, u16)]) {
+        self.plug_wear_looks(what);
+    }
+
     fn set_weather(&mut self, weather: pl::Weather, duration: Option<u32>) {
         let pick = |range: (i32, i32)| duration.map_or_else(|| wt::sample(range), |d| d as i32);
         match weather {
@@ -4643,20 +4716,27 @@ impl pl::Host for Sim {
             p.send(Event::Cmd(Arc::new(CmdEvent::StopSound { category: None, id: sound.map(namespaced) })));
         }
     }
-    fn play_sound(&mut self, sound: &str, at: pl::Location, volume: f32, pitch: f32, only: Option<i32>) {
+    fn play_sound(&mut self, category: Option<pl::SoundCategory>, sound: &str, at: pl::Location, volume: f32, pitch: f32, only: Option<i32>) {
         let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
         let id = namespaced(sound);
         let own = pl::content::get().and_then(|c| c.sound(&id));
-        let category = own.map_or(0, |s| pl::sounds::category(s.category));
+        let category = category.or(own.map(|s| s.category)).map_or(0, pl::sounds::category);
         // Louder sounds carry further, as vanilla's do.
         let range = own.map_or(16.0, |s| s.range as f64) * (volume as f64).max(1.0);
         let ev = Arc::new(CmdEvent::Sound { id, range: None, category, pos, volume, pitch, seed: fastrand::i64(..) });
         for p in self.players.all() {
             let d: f64 = [p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]].iter().map(|v| v * v).sum();
             if p.snap.dim == dim && only.is_none_or(|o| o == p.snap.id) && (only.is_some() || d <= range * range) {
-                p.send(Event::Cmd(ev.clone()));
+                match only {
+                    None => p.send(Event::Cmd(ev.clone())),
+                    Some(_) => p.send_unshaped(Event::Cmd(ev.clone())),
+                }
             }
         }
+    }
+
+    fn shape_sounds(&mut self, player: i32) -> Result<(), String> {
+        self.plug_shape_sounds(player)
     }
 
     fn spawn_particle(&mut self, particle: &str, at: pl::Location, count: u32, spread: pl::Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {

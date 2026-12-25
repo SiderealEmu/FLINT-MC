@@ -6,7 +6,7 @@
 
 use super::content::json;
 use super::sounds::Sound;
-use crate::data::start_files;
+use crate::data::{biome_looks, start_files};
 use serde_json::{Map, Value, json as j};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -56,31 +56,28 @@ const IN_THE_AIR: [(&str, &str, f64); 4] =
 /// Whether there are any. (Asks nothing of the block registry, which is not there yet when
 /// the plugins' content is looked through.)
 pub fn any() -> bool {
-    start_files::added("worldgen/biome/").next().is_some()
+    start_files::added("worldgen/biome/").next().is_some() || !biome_looks::files().is_empty()
 }
 
 /// All of them, by id.
 pub fn own() -> Vec<OwnBiome> {
     let within = |tag: &str| crate::game::predicate::tag_members("worldgen/biome", &format!("minecraft:{tag}")).unwrap_or_default();
     let mut ids: Vec<&str> = start_files::added("worldgen/biome/").filter_map(|p| p.strip_prefix("worldgen/biome/")).collect();
-    if ids.is_empty() {
+    if ids.is_empty() && biome_looks::files().is_empty() {
         return Vec::new();
     }
     ids.sort_unstable();
     let (nether, end) = (within("is_nether"), within("is_end"));
     let there = |list: &[_], id: &str| list.iter().any(|b: &String| start_files::full(b) == start_files::full(id));
-    let of = |id: &str| {
-        let home = if there(&nether, id) {
-            Home::Nether
-        } else if there(&end, id) {
-            Home::End
-        } else {
-            Home::Overworld
-        };
-        let file = start_files::get(&format!("worldgen/biome/{id}"))??;
-        Some(OwnBiome { id: start_files::full(id), home, file })
+    let home = |id: &str| match id {
+        _ if there(&nether, id) => Home::Nether,
+        _ if there(&end, id) => Home::End,
+        _ => Home::Overworld,
     };
-    ids.into_iter().filter_map(of).collect()
+    let of = |id: &str| Some(OwnBiome { id: start_files::full(id), home: home(id), file: start_files::get(&format!("worldgen/biome/{id}"))?? });
+    // (And what biomes can look like for a time.)
+    let looks = biome_looks::files().iter().map(|l| OwnBiome { id: l.id.clone(), home: home(&l.of), file: l.json.clone() });
+    ids.into_iter().filter_map(of).chain(looks).collect()
 }
 
 /// A colour as Java's files write one: `#rrggbb`, a number, or three parts of 1.

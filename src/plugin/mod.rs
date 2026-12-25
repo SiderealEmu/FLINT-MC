@@ -64,6 +64,7 @@ pub mod net;
 pub mod sockets;
 pub mod tcp;
 mod older;
+pub mod helmet_view;
 pub mod own_body;
 mod holding;
 pub mod toasts;
@@ -523,6 +524,7 @@ events! {
     Mend,
     Split,
     Hatch,
+    Sounds,
 }
 
 /// What plugins made of something a player fished up.
@@ -766,7 +768,7 @@ pub trait Host {
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
     fn show_own_body(&mut self, id: i32, shown: bool) {}
-    fn set_fogs(&mut self, id: i32, fogs: Vec<String>) {}
+    fn set_fogs(&mut self, plugin: &str, id: i32, fogs: Vec<String>) {}
     fn set_compass(&mut self, id: i32, target: Option<BlockPos>) {}
     fn set_view_distance(&mut self, id: i32, chunks: Option<u32>) {}
     fn set_unnoticed_by(&mut self, id: i32, by: Onlookers) {}
@@ -810,6 +812,12 @@ pub trait Host {
     }
     fn set_player_time(&mut self, id: i32, time: Option<PlayerTime>) {}
     fn set_player_weather(&mut self, id: i32, weather: Option<Weather>) {}
+    /// `clock`: its place in `envattr::clocks`.
+    fn set_player_clock(&mut self, id: i32, clock: usize, time: Option<PlayerTime>) {}
+    fn set_weather_areas(&mut self, plugin: &str, dim: Dimension, areas: Option<Vec<WeatherArea>>) {}
+    fn weather_at(&self, at: Location) -> SkyStrength {
+        SkyStrength { rain: 0.0, thunder: 0.0 }
+    }
     fn set_frozen_ticks(&mut self, id: i32, ticks: u32) {}
     fn set_list_name(&mut self, id: i32, name: Option<&str>) {}
     fn set_list_order(&mut self, id: i32, order: i32) {}
@@ -1505,6 +1513,11 @@ pub trait Host {
     fn weather(&self) -> Weather {
         Weather::Clear
     }
+    fn biome_looks(&mut self) -> Vec<BiomeLook> {
+        Vec::new()
+    }
+    /// Biomes by their numbers and what `data::biome_looks::find` gave for them.
+    fn wear_looks(&mut self, what: &[(u8, u16)]) {}
     fn set_weather(&mut self, weather: Weather, duration: Option<u32>) {}
     fn game_rule(&self, name: &str) -> Option<String> {
         None
@@ -1517,7 +1530,11 @@ pub trait Host {
         Err("not supported".into())
     }
     fn strike_lightning(&mut self, at: Location, effect_only: bool) {}
-    fn play_sound(&mut self, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<i32>) {}
+    fn play_sound(&mut self, category: Option<SoundCategory>, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<i32>) {}
+    /// Lay aside what a player is about to hear, for `on-sounds` to be asked about it.
+    fn shape_sounds(&mut self, player: i32) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn stop_sound(&mut self, player: i32, sound: Option<&str>) {}
     fn spawn_particle(&mut self, particle: &str, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
         Ok(())
@@ -1676,6 +1693,8 @@ pub trait Host {
         false
     }
     fn shake_camera(&mut self, id: i32, strength: f32, ticks: u32) {}
+    fn set_zoom(&mut self, id: i32, times: f32, ticks: u32) {}
+    fn set_spyglass(&mut self, id: i32, times: Option<f32>) {}
     fn show_screen_effect(&mut self, id: i32, what: ScreenEffect) {}
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {}
     fn clear_sidebar(&mut self, plugin: &str, id: i32) {}
@@ -1958,6 +1977,9 @@ pub struct Screens {
     pub full_pictures: std::collections::BTreeMap<i32, String>,
     /// Who holds a player still (`hold_still`).
     pub held: std::collections::BTreeMap<i32, String>,
+    /// The fogs each plugin has laid for a player. They get all of them, so that a diver's clear water
+    /// and a storm's mist do not take each other away.
+    pub fogs: std::collections::BTreeMap<i32, std::collections::BTreeMap<String, Vec<String>>>,
     pub marks: Marks,
     pub scenes: std::collections::BTreeMap<i32, crate::game::scene::Scene>,
     /// The colours over players' screens.
@@ -2086,8 +2108,8 @@ pub struct Plugins {
     pub reloading: Option<Reloading>,
     /// Plugins being got from the network, or being asked about there.
     pub fetching: Option<updates::Fetching>,
-    /// Plugins that are looked at closely (`/plugins times <plugin> <seconds>`), who asked for it, and until when.
-    pub looks: Vec<(AskedBy, String, std::time::Instant)>,
+    /// Plugins that are looked at closely (`plugins times <plugin> <seconds>`), and until when.
+    pub looks: Vec<(String, std::time::Instant)>,
     /// Hears of changes in the plugins folder (`[plugins] watch`).
     changes: Option<std::sync::mpsc::Receiver<()>>,
     /// Hears of changes in plugins' settings files.
@@ -2110,6 +2132,8 @@ pub struct Plugins {
     pub skins: crate::game::PluginSkins,
     /// Which plugin did what to whom, of all that ends with it.
     pub deeds: deeds::Deeds,
+    /// Somebody's sounds are laid aside for the end of the tick (sim/plugin_sounds.rs).
+    pub shaping: bool,
     /// Who has which permission (`permissions.json`), and the nodes plugins declared.
     pub perms: perms::Permissions,
     /// Command trees for players who may not use every plugin command they would see by
@@ -2142,6 +2166,9 @@ pub struct Plugins {
     pub next_renewal: u32,
     /// Java players whose view shakes (`shake-camera`).
     pub shaking: std::collections::BTreeMap<i32, crate::game::sim::Shaking>,
+    /// Java players who see everything nearer, or whose spyglass does less than others (`game::zoom`):
+    /// their games are told when they begin to run or to look through it.
+    pub nearer: std::collections::BTreeSet<i32>,
     /// The blocks plugins follow (`follow-blocks`).
     pub follows: follow::Follows,
     /// What blocks give off by themselves (`set-block-effects`).
@@ -2324,7 +2351,7 @@ impl Plugins {
         self.wanted
     }
 
-    /// A tick begins, for the clocks of `/plugins times`.
+    /// A tick begins, for the clocks of `plugins times`.
     pub fn count_tick(&mut self) {
         if let Some(rt) = &mut self.rt {
             rt.count_tick();
@@ -2518,19 +2545,19 @@ impl Plugins {
     }
 
     /// Look at a plugin closely for a while. An error when that cannot be.
-    pub fn look_closely(&mut self, id: &str, by: AskedBy, long: std::time::Duration) -> Result<(), String> {
+    pub fn look_closely(&mut self, id: &str, long: std::time::Duration) -> Result<(), String> {
         self.rt.as_mut().ok_or("The plugins are busy: try again in a moment")?.look_closely(id)?;
-        self.looks.push((by, id.into(), std::time::Instant::now() + long));
+        self.looks.push((id.into(), std::time::Instant::now() + long));
         self.timers = true;
         Ok(())
     }
 
-    /// The looks that are over: who asked, for which plugin, and what came of it. None: the plugin
-    /// is gone or was started anew meanwhile.
-    pub fn looked(&mut self) -> Vec<(AskedBy, String, Option<Sight>)> {
+    /// The looks that are over: at which plugin, and what came of it. None: the plugin is gone or was
+    /// started anew meanwhile.
+    pub fn looked(&mut self) -> Vec<(String, Option<Sight>)> {
         let now = std::time::Instant::now();
         let Some(rt) = &mut self.rt else { return Vec::new() };
-        self.looks.extract_if(.., |(_, _, until)| *until <= now).map(|(by, id, _)| (by, rt.looked(&id), id)).map(|(by, found, id)| (by, id, found)).collect()
+        self.looks.extract_if(.., |(_, until)| *until <= now).map(|(id, _)| (rt.looked(&id), id)).map(|(found, id)| (id, found)).collect()
     }
 
     /// Some plugin does something at a time of the day.
@@ -2826,6 +2853,7 @@ impl Ev {
             Ev::Mend => "an item being repaired",
             Ev::Split => "a slime falling apart",
             Ev::Hatch => "an egg that breaks",
+            Ev::Sounds => "what players hear",
             Ev::PortalOpen => "a new portal",
             Ev::Push => "a blast's push",
             Ev::Lead => "a lead",

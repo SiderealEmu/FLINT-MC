@@ -230,7 +230,7 @@ fn vec3(x: f64, y: f64, z: f64) -> pl::Vec3 {
 
 /// A raft of planks, `r` blocks to each side of the middle, with a wall two blocks high at its
 /// east end. Its floor is half a block above its place.
-fn raft(s: &mut Sim, at: P3, r: i32) -> i32 {
+pub(super) fn raft(s: &mut Sim, at: P3, r: i32) -> i32 {
     let mut b: Vec<pl::StructureBlock> = (-r..=r).flat_map(|x| (-r..=r).map(move |z| block(x, 0, z, "oak_planks"))).collect();
     b.extend((-1..=1).flat_map(|z| [block(r, 1, z, "stone_bricks"), block(r, 2, z, "stone_bricks")]));
     let id = s.spawn_structure(&b, pl::Location { dimension: pl::Dimension::Overworld, x: at[0], y: at[1], z: at[2], yaw: 0.0, pitch: 0.0 }).unwrap();
@@ -586,4 +586,41 @@ fn blocks_become_a_lift_and_blocks_again() {
         s.players.remove(&c.id);
         tick(&mut s);
     }
+}
+
+/// Who falls onto one stands on it, however it goes and however late the news is.
+#[test]
+fn players_fall_onto_it() {
+    let mut s = world("solid_fall");
+    let mut through = Vec::new();
+    for late in 0..4 {
+        for up in [0.0, 0.1, 0.2, 0.4, -0.2] {
+            for high in [3.0, 9.0, 20.0] {
+                if (late, up, high) == (3, 0.4, 3.0) {
+                    // (They meet before their client has heard of it.)
+                    continue;
+                }
+                let start = [0.5, if up < 0.0 { 0.5 } else { -57.5 }, 0.5];
+                let raft = raft(&mut s, start, 3);
+                go(&mut s, raft, [0.0, up, 0.0], 0.0);
+                let mut c = Client::new(&mut s, [0.5, start[1] + 0.5 + high, 1.5]);
+                (c.late, c.grounded) = (late, false);
+                super::interact_tests::survival(&mut s, c.id);
+                let me = s.players.get_mut(&c.id).unwrap();
+                (me.age, me.spawn_protection) = (100, 0);
+                s.s.fall_damage = high < 20.0;
+                run(&mut s, &mut c, 60);
+                let health = s.players[&c.id].health;
+                assert!(high != 9.0 || (5.0..20.0).contains(&health), "{high} blocks onto one that goes {up}, {late} late, and has {health}");
+                let floor = s.mobs.list[&raft].pos[1] + 0.5;
+                if (c.pos[1] - floor).abs() > 0.3 + up.abs() * (late + 1) as f64 {
+                    through.push((late, up, high, c.pos[1] - floor));
+                }
+                assert!(Host::remove_entity(&mut *s, raft));
+                s.players.remove(&c.id);
+                tick(&mut s);
+            }
+        }
+    }
+    assert!(through.is_empty(), "{through:?}");
 }

@@ -130,14 +130,21 @@ fn one_of(name: &'static str, list: &'static str) -> Part {
     Part { name, kind: Kind::Argument(parser), suggest: Some(Suggest::Names(list)), level: 0 }
 }
 
-/// How `/plugins` is written: everyone may list them, the rest is for level 4.
+/// How `/plugins` is written: everyone may list them, the rest is for level 4. (`plugins times` is for the
+/// server's console alone, so nobody is offered it in the game.)
 pub fn plugins_forms() -> Arc<[Vec<Part>]> {
     let plugin = || one_of("plugin", PLUGINS);
     let address = Part { name: "address", kind: Kind::Argument(Parser::Greedy), suggest: None, level: 0 };
     let text = Part { name: "text", kind: Kind::Argument(Parser::Greedy), suggest: None, level: 0 };
-    let mut owners =
-        vec![vec![word("words"), text], vec![word("times"), plugin()], vec![word("menu"), plugin()], vec![word("update"), word("all")], vec![word("reload"), word("changed")], vec![word("get"), address], vec![plugin()]];
-    owners.extend(["check", "menu", "reload", "room", "settings", "stopped", "times", "updates", "words"].map(|w| vec![word(w)]));
+    let mut owners = vec![
+        vec![word("words"), text],
+        vec![word("menu"), plugin()],
+        vec![word("update"), word("all")],
+        vec![word("reload"), word("changed")],
+        vec![word("get"), address],
+        vec![plugin()],
+    ];
+    owners.extend(["check", "menu", "reload", "room", "settings", "stopped", "updates", "words"].map(|w| vec![word(w)]));
     owners.extend(["on", "off", "reload", "update", "back"].map(|w| vec![word(w), plugin()]));
     owners.extend(["forbid", "allow"].map(|w| vec![word(w), plugin(), one_of("what", POWERS)]));
     let value = Part { name: "value", kind: Kind::Argument(Parser::Greedy), suggest: None, level: 0 };

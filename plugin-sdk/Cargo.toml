@@ -1,6 +1,6 @@
 [package]
 name = "flint-plugin"
-version = "0.126.0"
+version = "0.132.0"
 edition = "2024"
 description = "Write plugins for the Flint Minecraft server in Rust; they work for Java and Bedrock players alike"
 license = "MIT OR Apache-2.0"
@@ -16,7 +16,7 @@ wit-bindgen = "0.64"
 [workspace]
 members = ["examples/*"]
 
-# Small, fast plugins. (The names of functions stay in, for `/plugins times <plugin> 10`.)
+# Small, fast plugins. (The names of functions stay in, for `plugins times <plugin> 10`.)
 [profile.release]
 opt-level = 3
 lto = true

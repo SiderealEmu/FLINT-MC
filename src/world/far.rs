@@ -127,6 +127,20 @@ impl Far {
         Far { opts, pipeline, state, viewers: Mutex::new(Vec::new()) }
     }
 
+    /// `World::looks_changed`.
+    pub(super) fn looks_changed(&self) -> Vec<ChunkPos> {
+        let forget = |(p, f): (&ChunkPos, &Arc<FarChunk>)| {
+            (*f.java.write(), *f.bedrock.write()) = (None, None);
+            *p
+        };
+        self.state.chunks.lock().iter().map(forget).collect()
+    }
+
+    pub(super) fn glance(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
+        let f = self.state.chunks.lock().get(&pos).cloned()?;
+        Some(f.chunk.glance())
+    }
+
     /// Whose players see them: what is nearest to one is made first, and what nobody sees any
     /// more is not made.
     pub fn serve(&self, views: &Arc<Views>) {
@@ -469,11 +483,17 @@ impl World {
             Some(Err(f)) => {
                 f.sent.store(self.now(), Ordering::Relaxed);
                 let chunk = f.chunk.glance();
+                // (Made anew if biomes put on another look meanwhile.)
+                let looks = crate::data::biome_looks::changes();
                 if java && f.java.read().is_none() {
-                    *f.java.write() = Some(Arc::new(JavaChunk::build(&chunk, self.compression_level, true, self.java_raw_below)));
+                    let e = Arc::new(JavaChunk::build(&chunk, self.compression_level, true, self.java_raw_below));
+                    let mut place = f.java.write();
+                    *place = (looks == crate::data::biome_looks::changes()).then_some(e);
                 }
                 if bedrock && f.bedrock.read().is_none() {
-                    *f.bedrock.write() = Some(Arc::new(BedrockChunk::build(&chunk, self.compression_level, true, pos)));
+                    let e = Arc::new(BedrockChunk::build(&chunk, self.compression_level, true, pos));
+                    let mut place = f.bedrock.write();
+                    *place = (looks == crate::data::biome_looks::changes()).then_some(e);
                 }
                 // Nothing else reads it but the makers of the chunks beside it, once.
                 drop(chunk);
@@ -560,15 +580,15 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
             w.unload_idle(1000);
         }
-        // And comes back: it is all made again, the same.
+        // And comes back: it is all made again, the same. (But for what grows over from the chunks beside it:
+        // as in vanilla that goes by which of them was made first, and there are two workers.)
         player.look_far(&w, center, 3, 6);
         wait_far(&w, center, 6);
         let again = w.far.as_ref().unwrap().state.chunks.lock().get(&center).unwrap().clone();
-        for (a, b) in seen.sections.iter().zip(again.chunk.glance().sections.iter()) {
-            for i in 0..4096 {
-                assert_eq!(a.blocks.get(i), b.blocks.get(i));
-            }
-        }
+        let again = again.chunk.glance();
+        let both = seen.sections.iter().zip(again.sections.iter());
+        let other: usize = both.map(|(a, b)| (0..4096).filter(|&i| a.blocks.get(i) != b.blocks.get(i)).count()).sum();
+        assert!(other < 60, "{other} blocks are others");
         // Part of it is dropped while the rest stays; the dropped part is made again.
         w.far.as_ref().unwrap().viewers.lock().clear();
         player.look_far(&w, ChunkPos { x: center.x + 10, z: center.z }, 3, 6);
