@@ -1066,6 +1066,11 @@ pub enum Event {
     /// Falling blocks that became blocks: Java draws them until their chunk is built anew, or
     /// there would be nothing for a moment. For those who saw them fall.
     FallsLanded(Vec<Landing>),
+    /// The items, orbs, falling blocks and lit TNT that moved within the last `light_tracker::ROUND`
+    /// ticks, for Bedrock's players, and how far into such a round this tick is. Each client
+    /// hears of the near ones every tick and of the far ones now and then.
+    #[serde(skip)]
+    ThingsGo { list: Vec<(i32, [f64; 3], [f64; 3])>, at: u8 },
 }
 
 impl Event {

@@ -168,7 +168,7 @@ impl<T: Copy + PartialEq> Layers<T> {
         let sections = vals.as_chunks::<PART>().0;
         let mut to = Self { parts: Vec::with_capacity(sections.len()), each: Vec::new(), few: Vec::new(), words: Vec::new() };
         for s in sections {
-            if s.iter().all(|v| *v == s[0]) {
+            if s[1..] == s[..PART - 1] {
                 to.parts.push(Part::All(s[0]));
             } else if let Some(few) = Head::of(s, &mut to.words) {
                 to.parts.push(Part::Few(to.few.len()));

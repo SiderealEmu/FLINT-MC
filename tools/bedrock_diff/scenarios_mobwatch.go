@@ -191,9 +191,9 @@ func (w *watcher) motions(paces bool) (out []string) {
 			case *packet.StartGame:
 				types[pk.EntityRuntimeID] = "you"
 			case *packet.AddActor:
-				types[pk.EntityRuntimeID] = strings.TrimPrefix(pk.EntityType, "minecraft:")
+				types[pk.EntityRuntimeID], at[pk.EntityRuntimeID] = strings.TrimPrefix(pk.EntityType, "minecraft:"), pk.Position
 			case *packet.AddItemActor:
-				types[pk.EntityRuntimeID] = "item"
+				types[pk.EntityRuntimeID], at[pk.EntityRuntimeID] = "item", pk.Position
 			case *packet.AddPlayer:
 				types[pk.EntityRuntimeID] = "player"
 			case *packet.MoveActorAbsolute:

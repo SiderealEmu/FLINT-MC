@@ -7,7 +7,7 @@ use super::blend::{Blender, Past};
 use super::carver::{Carver, Mask};
 use super::df::Loader;
 use super::layers::Layers;
-use super::material::{Rules, State};
+use super::material::{Found, Rules, State, Stretch};
 use super::rand::Random;
 use super::router::{self, NoiseSettings, RandomState};
 use super::sampler::{self, Ctx};
@@ -1092,26 +1092,40 @@ impl Generator {
                     // (The surface's own blocks come first.)
                     try_from = y - 3;
                 } else if y <= try_from && !carved && !carved_top {
-                    let mut low = st.next_cut(by).max(min_y + next_ceiling.max(bottom));
+                    let mut low = min_y + next_ceiling.max(bottom);
                     if let Some(c) = mask.and_then(|m| m.highest_carved(x, low, by, z)) {
                         low = c + 1;
                     }
                     let (biome, low) = st.biome_run(by, low, &biomes);
                     if low < by {
-                        let stretch = super::material::Stretch { low, high: by, stone_above: solid_above, stone_below: solid_below, water_height: fluid_height, biome };
-                        match st.over(ctx, &stretch) {
-                            Ok(found) if !found.is_some_and(|b| registry().info(b).has(crate::data::blocks::flag::HAS_FLUID)) => {
-                                if let Some(b) = found {
-                                    for i in (idx(x, low, z)..=idx(x, by, z)).step_by(256) {
+                        let mut stretch = Stretch { low, high: by, stone_above: solid_above, stone_below: solid_below, water_height: fluid_height, biome };
+                        if let Ok(found) = st.over(ctx, &mut stretch) {
+                            let low = stretch.low;
+                            let fluid = |b: u16| registry().info(b).has(crate::data::blocks::flag::HAS_FLUID);
+                            // (From the top down, as one by one.)
+                            let places = (0..=by - low).map(|d| idx(x, by - d, z));
+                            match found {
+                                Found::One(None) => {}
+                                Found::One(Some(b)) => {
+                                    if fluid(b) {
+                                        post.extend(places.clone().map(|i| i as u32));
+                                    }
+                                    places.for_each(|i| blocks.set(i, b));
+                                }
+                                Found::Each(all) => {
+                                    for (i, b) in places.zip(all.iter().rev()).filter_map(|(i, b)| Some((i, (*b)?))) {
                                         blocks.set(i, b);
+                                        if fluid(b) {
+                                            post.push(i as u32);
+                                        }
                                     }
                                 }
-                                solid_above += by - low;
-                                y -= by - low + 1;
-                                continue;
                             }
-                            _ => try_from = y - 6,
+                            solid_above += by - low;
+                            y -= by - low + 1;
+                            continue;
                         }
+                        try_from = y - 6;
                     }
                 }
                 st.update_y(solid_above, solid_below, fluid_height, by);
@@ -1156,11 +1170,63 @@ impl Generator {
 
 #[cfg(test)]
 mod tests {
+    use super::super::material;
     use super::*;
+    use serde_json::{Value, json};
     use std::collections::HashMap;
 
     fn overworld(seed: i64) -> Generator {
         Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), seed, -64, 384).unwrap()
+    }
+
+    /// Whole stretches of a column and the rules left in a biome give the blocks that vanilla's way
+    /// does, one by one through all the rules: with vanilla's own, and with rules of each kind.
+    #[test]
+    fn stretches_are_the_same_as_one_by_one() {
+        let noise = |name: &str, is_3d: bool, min: f64, max: f64| json!({"type": "noise_threshold", "noise": name, "is_3d": is_3d, "min_threshold": min, "max_threshold": max});
+        let block = |name: &str| json!({"type": "block", "result_state": name});
+        let when = |c: Value, then: Value| json!({"type": "condition", "if_true": c, "then_run": then});
+        let not = |c: Value| json!({"type": "not", "invert": c});
+        let all = |of: Vec<Value>| json!({"type": "sequence", "sequence": of});
+        let depth = |ceiling: bool, offset: i32, secondary: i32| {
+            json!({"type": "stone_depth", "offset": offset, "add_surface_depth": secondary > 0, "secondary_depth_range": secondary,
+                "surface_type": if ceiling { "ceiling" } else { "floor" }})
+        };
+        let above = |y: i32, stone: bool| json!({"type": "y_above", "anchor": {"absolute": y}, "surface_depth_multiplier": 1, "add_stone_depth": stone});
+        let water = |offset: i32, stone: bool| json!({"type": "water", "offset": offset, "surface_depth_multiplier": -1, "add_stone_depth": stone});
+        let gradient = |low: i32, high: i32| json!({"type": "vertical_gradient", "random_name": "test", "true_at_and_below": {"absolute": low}, "false_at_and_above": {"absolute": high}});
+        let made_up = all(vec![
+            when(gradient(-60, -40), all(vec![when(noise("ice", true, 0.0, 0.3), block("ice")), when(not(noise("gravel", true, -0.1, 9.0)), block("gravel"))])),
+            when(depth(true, 1, 4), all(vec![when(json!({"type": "steep"}), block("tuff")), when(water(-3, true), block("calcite"))])),
+            when(depth(false, 0, 0), when(json!({"type": "temperature"}), block("snow_block"))),
+            when(depth(false, 2, 6), all(vec![when(water(0, false), block("water")), when(noise("surface", false, -0.2, 0.2), block("sand"))])),
+            when(json!({"type": "biome", "biome_is": ["minecraft:forest", "minecraft:ocean", "minecraft:river"]}), all(vec![
+                when(not(json!({"type": "temperature"})), when(noise("ice", true, 0.1, 9.0), block("mud"))),
+                when(above(20, true), when(noise("patch", true, 0.05, 9.0), json!({"type": "bandlands"}))),
+                when(not(above(-10, false)), block("deepslate")),
+            ])),
+            when(not(not(noise("patch", true, -0.1, 0.1))), all(vec![when(json!({"type": "above_preliminary_surface"}), block("clay")), when(gradient(-30, 90), block("andesite")), block("water")])),
+            when(json!({"type": "hole"}), block("glass")),
+            when(not(json!({"type": "biome", "biome_is": "minecraft:plains"})), json!({"type": "bandlands"})),
+        ]);
+        for (dimension, rules) in [("overworld", None), ("nether", None), ("overworld", Some(&made_up)), ("nether", Some(&made_up))] {
+            let mut settings = crate::data::items::datapack_json(&format!("worldgen/noise_settings/{dimension}")).unwrap();
+            if let Some(rules) = rules {
+                settings["material_rule"] = rules.clone();
+            }
+            let (min_y, height) = if dimension == "nether" { (0, 256) } else { (-64, 384) };
+            let g = Generator::with_settings(&settings, Source::MultiNoise(biome::preset(dimension).unwrap()), 77, min_y, height).unwrap();
+            for (cx, cz) in [(0, 0), (120, -45), (-300, 310), (41, 900)] {
+                let whole = g.generate(cx, cz);
+                material::one_by_one(true);
+                let single = g.generate(cx, cz);
+                material::one_by_one(false);
+                assert!(whole.post == single.post, "{dimension} {cx} {cz}: fluids");
+                for i in 0..(whole.height * 256) as usize {
+                    assert_eq!(whole.blocks[i], single.blocks[i], "{dimension} {cx} {cz}: {} {} {}", i & 15, whole.min_y + (i >> 8) as i32, i >> 4 & 15);
+                }
+            }
+        }
     }
 
     /// `GenDump terrain 12345 /tmp/gd/terrain.txt overworld 0,0 -37,112 5,-3 100,100 -200,50 33,-77`

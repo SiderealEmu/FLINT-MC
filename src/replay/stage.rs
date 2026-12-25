@@ -240,7 +240,7 @@ pub fn about(ev: &Event) -> About {
     use About::*;
     let at = |[x, y, z]: [i32; 3]| Place([x as f64 + 0.5, y as f64 + 0.5, z as f64 + 0.5]);
     match ev {
-        Event::Moves { .. } | Event::LightUpdates(_) | Event::EntitiesMoved(_) | Event::SeatsMoved(_) | Event::EntitiesRemoved(_) | Event::FallsLanded(_) | Event::PlayersHidden(_) | Event::MobUpdates(_) | Event::MobsShown(_) | Event::MobsHidden(_) => Many,
+        Event::Moves { .. } | Event::LightUpdates(_) | Event::EntitiesMoved(_) | Event::ThingsGo { .. } | Event::SeatsMoved(_) | Event::EntitiesRemoved(_) | Event::FallsLanded(_) | Event::PlayersHidden(_) | Event::MobUpdates(_) | Event::MobsShown(_) | Event::MobsHidden(_) => Many,
         Event::Time(_) | Event::Weather(_) => All,
         Event::BlockEntityData { x, y, z, .. } | Event::LevelEvent { x, y, z, .. } | Event::BlockBroken { x, y, z, .. } | Event::FallLanded { x, y, z, .. } | Event::Dug { x, y, z, .. } | Event::BlockAction { x, y, z, .. } | Event::PistonArm { x, y, z, .. } | Event::BedrockBlockEvent { x, y, z, .. } => at([*x, *y, *z]),
         // (One that ends them says no place.)
