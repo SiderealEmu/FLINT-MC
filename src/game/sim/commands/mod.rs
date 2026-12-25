@@ -87,6 +87,7 @@ mod spectate;
 mod tick;
 pub(in crate::game::sim) mod triggers;
 mod visual;
+mod roster;
 pub(in crate::game::sim) mod whois;
 pub(in crate::game::sim) mod world;
 
@@ -255,6 +256,8 @@ pub(super) struct CmdState {
     pub waypoints: waypoint::Waypoints,
     /// The commands and functions that are running, and what waits behind them.
     pub chain: chain::Chain,
+    /// Whom selectors mean, kept while they are asked again and again.
+    pub rosters: roster::Rosters,
     /// `/debug`, `/perf`, `/jfr` and background replies (`/fetchprofile`).
     pub prof: profiling::Profiling,
     /// `/debug function` is tracing the chain that runs.
@@ -427,6 +430,7 @@ impl CmdState {
             stopwatches: stopwatch::Stopwatches::load(dir),
             waypoints: waypoint::Waypoints::default(),
             chain: chain::Chain::default(),
+            rosters: Default::default(),
             prof: profiling::Profiling::default(),
             trace: None,
             gametest: gametest::GameTests::load(dir),

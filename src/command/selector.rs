@@ -90,6 +90,9 @@ pub struct Selector {
     pub uses_selectors: bool,
     /// `@e` and `@n` match only living entities.
     pub alive_only: bool,
+    /// A hash of what it asks that is a matter of the entity alone, not of who asks from where:
+    /// selectors with the same one mean the same entities (`Sim::find_kept`). 0: not known.
+    pub whom: u64,
 }
 
 impl Selector {
@@ -124,7 +127,29 @@ impl Selector {
             only_type: None,
             uses_selectors: false,
             alive_only: false,
+            whom: 0,
         }
+    }
+    /// `whom`, now that all is read.
+    fn mark(&mut self) {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        let s = self.seldom();
+        let bits = |r: &Option<Range<f32>>| r.map(|(a, b)| (a.map(f32::to_bits), b.map(f32::to_bits)));
+        (self.include_entities, self.alive_only, self.only_type.as_ref().map(|t| &t.id), s.level, bits(&s.rot_x), bits(&s.rot_y)).hash(&mut h);
+        for f in &self.filters {
+            match f {
+                Filter::Name(n, inv) => (1u8, n, inv).hash(&mut h),
+                Filter::Gamemode(g, inv) => (2u8, g, inv).hash(&mut h),
+                Filter::Type(ty, inv) => (3u8, &ty.id, inv).hash(&mut h),
+                Filter::TypeTag(tag, inv) => (4u8, tag, inv).hash(&mut h),
+                Filter::Tag(tag, inv) => (5u8, tag, inv).hash(&mut h),
+                // (`of_itself` in roster.rs.)
+                Filter::Team(..) | Filter::Nbt(..) | Filter::Scores(..) | Filter::Advancements(..) | Filter::Predicate(..) => {}
+            }
+        }
+        // (The last bit tells other things apart, and it is never 0.)
+        self.whom = h.finish() | 2;
     }
     /// A player name (no `@`).
     pub fn named(name: String) -> Self {
@@ -302,6 +327,7 @@ pub fn parse(r: &mut Reader, allow_selectors: bool) -> CResult<Selector> {
             options(r, &mut s)?;
         }
         let _ = start;
+        s.mark();
         return Ok(s);
     }
     // A name or UUID.

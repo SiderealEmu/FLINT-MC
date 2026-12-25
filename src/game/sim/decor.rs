@@ -65,7 +65,10 @@ impl Sim {
                 let (w, h) = decor::painting_size(v);
                 w * h
             };
-            let Some(largest) = fit.iter().map(|&v| area(v)).max() else { return false };
+            let Some(largest) = fit.iter().map(|&v| area(v)).max() else {
+                self.hanging_wasted(id, slot, clicked, &stack);
+                return false;
+            };
             fit.retain(|&v| area(v) >= largest);
             let pick = fit[m.rng.int(fit.len() as i32) as usize];
             decor::set_variant(&mut m, pick);
@@ -74,6 +77,8 @@ impl Sim {
         mob::from_item::apply_components(&mut m, &stack);
         m = mob::from_item::apply_entity_data(m, &stack, true);
         if !decor::survives(&m, &region, &scene) {
+            drop(scene);
+            self.hanging_wasted(id, slot, clicked, &stack);
             return false;
         }
         let mut out = Vec::new();
@@ -97,6 +102,13 @@ impl Sim {
         }
         self.swing(id);
         true
+    }
+
+    /// There is no room for it: nothing hangs there and nothing is used up, but it counts as a
+    /// use of the item (`InteractionResult.CONSUME`).
+    fn hanging_wasted(&mut self, id: i32, slot: usize, clicked: P, stack: &ItemStack) {
+        self.used_stat(id, slot);
+        self.adv_used_on_block(clicked, stack);
     }
 
     /// A new armor stand from its item (`createDefaultStackConfig`): the item's name and

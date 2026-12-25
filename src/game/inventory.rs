@@ -57,6 +57,8 @@ pub struct Inventory {
     /// Slots with something else in them since advancements and recipes last looked; the same
     /// since a screen other than the inventory came up; and which that is (its window).
     pub changed: u64,
+    /// What was in those of the inventory's own slots then.
+    before: Vec<(u8, ItemStack)>,
     /// The same since plugins last looked (sim/plugin_counts.rs).
     pub moved: u64,
     behind: u64,
@@ -106,7 +108,7 @@ pub type Drops = Vec<ItemStack>;
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { slots: vec![ItemStack::EMPTY; SIZE], tack: [ItemStack::EMPTY; 2], cursor: ItemStack::EMPTY, aside: Default::default(), selected: 0, state_id: 0, counted: 0, own_state: 0, dirty: 0, cursor_dirty: false, replaced: 0, changed: 0, moved: 0, behind: 0, screen: 0 }
+        Inventory { slots: vec![ItemStack::EMPTY; SIZE], tack: [ItemStack::EMPTY; 2], cursor: ItemStack::EMPTY, aside: Default::default(), selected: 0, state_id: 0, counted: 0, own_state: 0, dirty: 0, cursor_dirty: false, replaced: 0, changed: 0, before: Vec::new(), moved: 0, behind: 0, screen: 0 }
     }
 }
 
@@ -167,7 +169,10 @@ impl Inventory {
             return;
         }
         if self.slots[i] != s {
-            self.slots[i] = s;
+            let was = std::mem::replace(&mut self.slots[i], s);
+            if i < CRAFT && self.changed & 1 << i == 0 {
+                self.before.push((i as u8, was));
+            }
             self.dirty |= 1 << i;
             self.changed |= 1 << i;
             self.moved |= 1 << i;
@@ -229,7 +234,13 @@ impl Inventory {
     /// what is in the player's slots, and has none for armor and the other hand (a lectern's has
     /// none of them: `shown`); the inventory learns of what happened meanwhile when it closes.
     pub fn take_changed(&mut self, screen: u8, shown: bool) -> u64 {
-        let changed = std::mem::take(&mut self.changed) & ((1 << CRAFT) - 1);
+        let mut changed = std::mem::take(&mut self.changed) & ((1 << CRAFT) - 1);
+        // (What is as it was at the last look is no news.)
+        for (i, was) in self.before.drain(..) {
+            if self.slots[i as usize] == was {
+                changed &= !(1 << i);
+            }
+        }
         let mut now = changed;
         if screen != self.screen {
             self.screen = screen;
@@ -249,6 +260,7 @@ impl Inventory {
 
     /// A new body: everything in it is news (`initInventoryMenu`), and the client is told.
     pub fn begin(&mut self) {
+        self.before.clear();
         self.changed |= self.filled(CRAFT);
         self.all_dirty();
     }

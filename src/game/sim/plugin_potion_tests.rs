@@ -186,7 +186,10 @@ fn a_shulker_and_a_dog_stay_where_they_are() {
 
 #[test]
 fn villagers_work_as_plugins_let_them() {
-    let Some((mut s, _, mut rx)) = heralded("potion-jobs") else { return };
+    let Some((mut s, id, mut rx)) = heralded("potion-jobs") else { return };
+    // (Out of the way: one in it who does not budge can hold a villager back for good.)
+    let at = &mut s.players.get_mut(&id).unwrap().snap.pos;
+    (at.x, at.z) = (-2.5, 3.5);
     s.set_clock(OVERWORLD, 1000);
     wait_for_poi(&mut s);
     pen(&mut s, [-4, -4], [8, 5]);
