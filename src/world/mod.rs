@@ -2300,7 +2300,12 @@ impl World {
             Some(r) => r.get(&self.here.recent, x, y, z, || self.read_chunk_near(near, x, y, z, find)),
             None if near.thinks => self.thought_block(x, y, z),
             None => match &near.cubes {
-                Some(c) => c.get(&self.here.recent, x, y, z, || self.in_chunk_near(near, x, z, find, |c| c.cube(x & 15, y - min_y(), z & 15))),
+                Some(c) => {
+                    let block = c.get(&self.here.recent, x, y, z, || self.in_chunk_near(near, x, z, find, |c| c.cube(x & 15, y - min_y(), z & 15)));
+                    #[cfg(test)]
+                    assert_eq!(block, self.read_chunk_near(near, x, y, z, |pos| self.loaded(pos)), "the block kept for {x} {y} {z}");
+                    block
+                }
                 None => self.read_chunk_near(near, x, y, z, find),
             },
         }
