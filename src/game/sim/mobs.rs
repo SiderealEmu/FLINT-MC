@@ -65,6 +65,12 @@ pub(super) struct Mobs {
     /// What clients are told of mobs right after they were shown them: commands may make one
     /// do something in the tick it came.
     pub at_sight: Vec<Event>,
+    /// Mobs, items and orbs that came in this tick and that plugins have still to hear of, in the order
+    /// they came (`ask_of_new`).
+    pub unheard: Vec<i32>,
+    /// The same for changed blocks, and for chunks that came into play or left it.
+    pub changed: Vec<crate::plugin::changes::Change>,
+    pub came_and_went: Vec<(crate::world::dim::Dim, (i32, i32), super::plugins::ChunkNews)>,
     /// What each player has to click on blocks of moving structures with
     /// (`sim/structure_clicks.rs`).
     pub grips: BTreeMap<i32, super::structure_clicks::Grips>,
@@ -163,6 +169,9 @@ impl Mobs {
         }
         deal.tree(&mut self.frames, to, |l| &mut l.mobs.frames);
         deal.ids(&mut self.unseated, |id| *id, to, |l| &mut l.mobs.unseated);
+        deal.ids(&mut self.unheard, |id| *id, to, |l| &mut l.mobs.unheard);
+        deal.list(&mut self.changed, |c| c.at, to, |l| &mut l.mobs.changed);
+        deal.list(&mut self.came_and_went, |c| [c.1.0 << 4, 0, c.1.1 << 4], to, |l| &mut l.mobs.came_and_went);
         deal.ids(&mut self.at_sight, swings, to, |l| &mut l.mobs.at_sight);
         deal.keyed(&mut self.seen, of, to, |l| &mut l.mobs.seen);
         deal.keyed(&mut self.seen_entities, of, to, |l| &mut l.mobs.seen_entities);
@@ -2644,7 +2653,7 @@ impl Sim {
     pub(super) fn track_mobs(&mut self) {
         // One look at them all, on every core: most of them only move.
         let looks = self.mobs.list.of_each(|id, m, out| {
-            let odd = m.removed || m.effects_dirty || !m.passengers.is_empty() || m.vehicle.is_some() || m.seen_by.is_some();
+            let odd = m.removed || m.effects_dirty || !m.passengers.is_empty() || m.vehicle.is_some() || m.seen_by.is_some() || m.unheard;
             out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd));
         });
         let odd: Vec<i32> = looks.iter().filter(|l| l.1).map(|l| l.0.id).collect();
@@ -2681,6 +2690,7 @@ impl Sim {
         }
         // What a plugin lets only some players see.
         let private: Vec<(i32, Arc<[Uuid]>)> = odd.iter().filter_map(|id| Some((*id, self.mobs.list.get(id)?.seen_by.clone()?))).collect();
+        let unheard = is(self, &|m| m.unheard);
         let mut shown: Vec<(i32, Vec<MobSpawn>)> = Vec::new();
         let mut hidden: Vec<(i32, Vec<i32>)> = Vec::new();
         let mut now = Vec::new();
@@ -2689,6 +2699,10 @@ impl Sim {
             let seen = self.mobs.seen.entry(w.id).or_default();
             let (mut new, mut lost) = (Vec::new(), Vec::new());
             let mut kept: Vec<i32> = private.iter().filter(|(_, by)| !by.contains(&w.uuid)).map(|(id, _)| *id).collect();
+            if !unheard.is_empty() {
+                kept.extend(&unheard);
+                kept.sort_unstable();
+            }
             if !w.java && !(self.mobs.moving.is_empty() && far_out.is_empty()) {
                 kept.extend(self.mobs.shades.beyond(w, seen));
                 kept.extend(&far_out);
@@ -2741,6 +2755,9 @@ impl Sim {
         self.mobs.bodies.retain(|id, _| list.contains_key(id));
         let bedrock = players.iter().any(|w| !w.java);
         let mut updates = self.mobs.list.of_each(|_, m, out| {
+            if m.unheard {
+                return;
+            }
             let first = out.len();
             track::changes(m, out);
             if bedrock {

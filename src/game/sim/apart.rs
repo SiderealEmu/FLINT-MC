@@ -30,7 +30,8 @@ use super::*;
 use crate::game::crew::crew;
 use crate::game::mob::projectile as pj;
 use crate::game::mob::types_gen::id as ty;
-use crate::plugin::{Ev, Plugins};
+use crate::plugin::changes::Heard;
+use crate::plugin::{BlockCause, Ev, Plugins};
 use parking_lot::{Condvar, Mutex, MutexGuard};
 use std::cell::{OnceCell, RefCell};
 use std::ops::{Deref, DerefMut};
@@ -133,9 +134,11 @@ pub(super) struct PluginsHere {
     /// having them.
     wanted: u128,
     running: bool,
+    /// Which changes of blocks they hear of.
+    heard: Arc<Heard>,
     /// Why blocks are changing right now (the tick phase the game is in; None: a player's
     /// action or a command), for `on-block-change`.
-    pub cause: Option<crate::plugin::BlockCause>,
+    pub cause: Option<BlockCause>,
     /// What those changes come from, for `get-origin`.
     pub behind: crate::plugin::Behind,
     /// A block the plugins already said may break (its drops come first, then the block
@@ -166,6 +169,21 @@ impl PluginsHere {
     #[inline]
     pub fn wants(&self, ev: Ev) -> bool {
         self.all.here.get().map_or(self.wanted & ev.bit() != 0, |p| p.wants(ev))
+    }
+    /// Which changes of blocks somebody hears of, if anybody does and can right now.
+    #[inline]
+    pub fn hear_changes(&self) -> Option<&Heard> {
+        self.wants(Ev::BlockChange).then(|| self.all.here.get().map_or(&*self.heard, |p| &p.heard))
+    }
+    /// The same with why blocks change just now, for a helper that thinks ahead (blocks_ahead.rs):
+    /// where it would have to ask plugins it must not go on.
+    pub fn listeners(&self) -> (Option<BlockCause>, Option<Arc<Heard>>) {
+        (self.cause, self.hear_changes().map(|_| self.all.here.get().map_or(&self.heard, |p| &p.heard).clone()))
+    }
+    /// In such a helper.
+    pub fn listens_like(&mut self, (cause, heard): &(Option<BlockCause>, Option<Arc<Heard>>)) {
+        self.cause = *cause;
+        self.all.listens(heard.as_ref());
     }
     #[inline]
     pub fn subscribed(&self, ev: Ev) -> bool {
@@ -199,7 +217,7 @@ impl PluginsHere {
 
     /// Before the levels tick on their own. Without plugins each has a set of none.
     fn keep_up_with(&mut self, of: &PluginsHere) {
-        (self.wanted, self.running) = (of.all.wanted(), of.all.running());
+        (self.wanted, self.running, self.heard) = (of.all.wanted(), of.all.running(), of.all.heard.clone());
         if self.running {
             self.all.here = OnceCell::new();
         } else if self.all.here.get().is_none() {
@@ -307,6 +325,8 @@ pub(super) struct Relay {
     sims: Vec<Mutex<Option<Box<Sim>>>>,
     /// The players of each have their own turns there too, and it ends its tick.
     to_the_end: bool,
+    /// How long they had to wait for each other, all together (µs).
+    waited: std::sync::atomic::AtomicU64,
     /// The sooner its turn, the later a level begins: those after it are through by then (tests).
     #[cfg(test)]
     tardy: bool,
@@ -324,12 +344,20 @@ impl Relay {
 
     /// Wait until the levels before this one are through, and the server is there.
     fn my_turn(&self, me: usize) -> MutexGuard<'_, Places> {
-        self.wait_until(|s| s.whole.is_some() && s.before_are_through(me))
+        self.wait_for(|s| s.whole.is_some() && s.before_are_through(me))
+    }
+
+    /// `wait_until`, and count how long that took.
+    fn wait_for(&self, there: impl Fn(&Places) -> bool) -> MutexGuard<'_, Places> {
+        let began = std::time::Instant::now();
+        let s = self.wait_until(there);
+        self.waited.fetch_add(began.elapsed().as_micros() as u64, std::sync::atomic::Ordering::Relaxed);
+        s
     }
 
     /// The same without the server.
     fn let_those_before_finish(&self, me: usize) {
-        drop(self.wait_until(|s| s.before_are_through(me)));
+        drop(self.wait_for(|s| s.before_are_through(me)));
     }
 
     /// Tick the next level that nobody has begun with, on this thread: false if there is none.
@@ -472,18 +500,13 @@ pub(super) struct Sides {
     /// How many ticks went side by side, and how often a level had to take the whole server.
     pub ticks: u64,
     pub reached: u64,
-    /// When a level has had to take the whole server (as a rule for a plugin that wants to hear of
-    /// something), the levels tick one after another for a while: how long, and until when.
-    rest: u64,
-    reached_at: u64,
-    rest_until: u64,
+    /// When a level has to take the whole server in most ticks (as a rule for a plugin that wants to hear of
+    /// something), the levels tick one after another for a while.
+    rest: Spells,
     /// Never (tests).
     pub restless: bool,
-    /// When areas were last put together because a plugin looked at a level, and for how long none
-    /// were made after that.
-    looked: u64,
-    whole_for: u64,
-    whole_until: u64,
+    /// The same for areas, when plugins look at whole levels in most ticks and they have to be put together.
+    looked: Spells,
     /// How often plugins looked at whole levels in this tick (or would have, had they been in
     /// areas), and in the last.
     pub looks: u32,
@@ -493,26 +516,52 @@ pub(super) struct Sides {
 impl Sides {
     /// Areas were put together for a plugin in this tick.
     pub fn looked_at(&mut self, tick: u64) {
-        let since = tick - self.looked;
-        if since <= OFTEN {
-            self.whole_for = (self.whole_for * 2).clamp(20, 640);
-            self.whole_until = tick + self.whole_for;
-        } else if since > self.whole_for + 200 {
-            self.whole_for = 0;
-        }
-        self.looked = tick;
+        self.looked.tick(tick, 1.0);
     }
 
     /// Whether plugins look at the levels so often that areas are not worth it right now.
     pub fn looked_at_often(&self, tick: u64) -> bool {
-        !self.restless && (tick < self.whole_until || self.looked_before > MANY_LOOKS)
+        !self.restless && (self.looked.rests(tick) || self.looked_before > MANY_LOOKS)
     }
 }
 
-/// Putting the areas together and making them again costs as much as they save in some ticks.
-const OFTEN: u64 = 10;
+/// How much of what is gained by ticks side by side is lost to something in the way. When it is too much,
+/// it is better to do without them for a while.
+#[derive(Default)]
+struct Spells {
+    /// The part that was lost lately (0 to 1), and the last tick of which that was said.
+    lost: f32,
+    newest: u64,
+    /// Nothing side by side for so long, and until then.
+    long: u64,
+    until: u64,
+}
 
-/// So does having them put together that often within a tick.
+/// More than this is too much: ticks in which areas wait for each other all the time take
+/// twice as long as those of a whole level, whose mobs think on every core.
+const TOO_MUCH: f32 = 0.2;
+
+impl Spells {
+    /// So much was lost in this tick.
+    fn tick(&mut self, tick: u64, lost: f32) {
+        // (Ticks nobody spoke of had nothing in the way.)
+        self.lost = self.lost * (31.0f32 / 32.0).powi((tick - self.newest).min(1000) as i32) + lost.min(1.0) / 32.0;
+        self.newest = tick;
+        if self.lost > TOO_MUCH {
+            // (Again soon after the last time.)
+            self.long = if tick < self.until + 200 { (self.long * 2).clamp(80, 640) } else { 80 };
+            self.until = tick + self.long;
+            self.lost = 0.0;
+        }
+    }
+
+    fn rests(&self, tick: u64) -> bool {
+        tick < self.until
+    }
+}
+
+/// Putting the areas together and making them again costs as much as they save. So does
+/// having them put together that often within a tick.
 const MANY_LOOKS: u32 = 4;
 
 /// Less than this (ms) is not worth waking somebody for.
@@ -594,6 +643,7 @@ impl Sim {
             places: Mutex::new(Places { at: vec![At::Waits; parts.len()], pieces, whole: Some(whole), next_id, told: Vec::new(), reached: 0, strays: Vec::new(), broken: false }),
             moved: Condvar::new(),
             to_the_end,
+            waited: Default::default(),
             parts: parts.to_vec(),
             sims: sims.into_iter().map(|s| Mutex::new(Some(s))).collect(),
             #[cfg(test)]
@@ -611,6 +661,7 @@ impl Sim {
             }
         }
         let rest = slow.iter().sum::<f32>() - slow.iter().fold(0.0f32, |a, &b| a.max(b));
+        let began = std::time::Instant::now();
         if !sides.alone && crew().helpers() > 0 && (rest > LEAST_MS || cfg!(test)) {
             crew().run_long(&|_| while relay.tick_next() {});
         } else {
@@ -624,14 +675,11 @@ impl Sim {
         self.sequences.join();
         self.next_id = s.next_id;
         sides.reached += s.reached;
-        if s.reached > 0 {
-            // (Now and then costs less than ticking one after another for a while.)
-            let again = self.tick - sides.reached_at <= sides.rest + OFTEN;
-            sides.rest = if again { (sides.rest * 2).clamp(20, 640) } else { 0 };
-            sides.reached_at = self.tick;
-            if again && !sides.restless {
-                sides.rest_until = self.tick + sides.rest;
-            }
+        let waited = relay.waited.load(std::sync::atomic::Ordering::Relaxed) as f32 / 1e6;
+        if waited > 0.0 {
+            // (Of what as many cores could have done meanwhile.)
+            let cores = parts.len().min(crew().helpers() + 1) as f32;
+            sides.rest.tick(self.tick, waited / (began.elapsed().as_secs_f32() * cores).max(1e-6));
         }
         for piece in s.pieces.iter_mut().filter_map(Option::take) {
             self.put_in(piece);
@@ -1076,7 +1124,7 @@ impl Sim {
     /// Whether the levels that tick may do so side by side: nothing is on that is likely to have
     /// them meet.
     pub(super) fn keeps_apart(&self, dims: &[Dim]) -> bool {
-        if self.sides.never || self.tick < self.sides.rest_until || self.debug.watched() || !self.cmd.cameras.is_empty() || self.cmd.gametest.active() || crate::game::enchant_fx::any() {
+        if self.sides.never || (self.sides.rest.rests(self.tick) && !self.sides.restless) || self.debug.watched() || !self.cmd.cameras.is_empty() || self.cmd.gametest.active() || crate::game::enchant_fx::any() {
             return false;
         }
         // Whole nights are slept through at once, and scheduled functions are about to run.

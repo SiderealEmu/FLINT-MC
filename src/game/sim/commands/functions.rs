@@ -919,6 +919,7 @@ impl Sim {
             s.world.forget_all_walks();
             s.forget_scene();
         });
+        self.plugins.tags_changed();
         self.broadcast_all(crate::game::Event::Tags(crate::data::java_tags_or_vanilla()));
         let after = crate::game::recipe::recipes();
         let renumber = !std::ptr::eq(before, after);

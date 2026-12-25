@@ -203,7 +203,7 @@ impl Entity {
     fn mergable(&self) -> bool {
         match &self.body {
             Body::Item { stack, pickup_delay } => {
-                *pickup_delay != 32767 && self.age != UNLIMITED_AGE && self.age < DESPAWN_AGE && (stack.count as u32) < stack.max_stack() as u32
+                !self.unheard && *pickup_delay != 32767 && self.age != UNLIMITED_AGE && self.age < DESPAWN_AGE && (stack.count as u32) < stack.max_stack() as u32
             }
             _ => false,
         }
@@ -718,7 +718,7 @@ impl Sim {
         let Some(e) = self.entities.get(&id) else { return };
         let Body::Xp { value, .. } = e.body else { return };
         let area = e.bb().inflate(0.5, 0.5, 0.5);
-        let same = |o: &&Entity| (o.listed.id - id) % 40 == 0 && o.listed.id != id && matches!(o.body, Body::Xp { value: v, .. } if v == value);
+        let same = |o: &&Entity| !o.unheard && (o.listed.id - id) % 40 == 0 && o.listed.id != id && matches!(o.body, Body::Xp { value: v, .. } if v == value);
         let near: Vec<i32> = self.entities.near(&area).into_iter().filter(same).map(|o| o.listed.id).collect();
         for other in near {
             let Some(o) = self.remove_light(other) else { continue };

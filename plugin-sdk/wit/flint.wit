@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.114.0;
+package flint:plugin@0.115.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -485,6 +485,33 @@ interface types {
         /// such as redstone dust next to a lever (cannot be cancelled here: cancel the
         /// player's own event).
         other,
+    }
+
+    /// All blocks from one corner to the other, both included.
+    record block-range {
+        %from: block-pos,
+        to: block-pos,
+    }
+
+    /// Changes of blocks a plugin wants to hear of (`hear-changes`). A change fits a rule when all it
+    /// says is so; what is left empty may be anything.
+    record change-rule {
+        /// What the block was: ids of blocks (`gems:ruby_lamp`), block tags (`#minecraft:beds`, as they are
+        /// now) and all blocks of a plugin's (`gems:*`).
+        before: list<string>,
+        /// What it turns into, given the same way (`minecraft:air` when it goes).
+        after: list<string>,
+        /// Why it changes.
+        causes: list<block-cause>,
+        /// Where it is. Thousands of places cost next to nothing for changes elsewhere.
+        within: list<block-range>,
+        /// Also when it stays the same kind of block and only its state changes: a lamp that is
+        /// lit, a crop that grows, a wire whose power is another.
+        turns: bool,
+        /// It is enough to hear of it at the end of the tick, when it has happened. It cannot be cancelled
+        /// then and `get-origin` knows nothing of it, but nothing in the world has to wait for this plugin:
+        /// say so in every rule that is not there to stop something.
+        afterwards: bool,
     }
 
     /// Which way something faces or moves.
@@ -4321,7 +4348,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{setting-value, player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{setting-value, player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4374,6 +4401,16 @@ interface server {
     /// lit. This takes the place of what the plugin followed before; an empty list ends it. An
     /// error says which kind there is none of, and leaves all as it was.
     follow-blocks: func(kinds: list<string>, turns: bool) -> result<_, string>;
+    /// Say which changes of blocks this plugin wants to hear of. From then on `on-block-change` comes for
+    /// those alone that fit one of the rules, and can be cancelled as ever. Without this call it comes
+    /// for every block that changes anywhere, dozens in each tick of a busy world, and none of them
+    /// goes on before the plugin has answered: whoever uses that event should say what they need
+    /// it for, best in `enable`.
+    ///
+    /// Each call takes the place of the rules before it. With no rules at all the event does not
+    /// come. At most 256 rules with 100,000 places in all. An error says what is wrong, such as a block
+    /// or a tag there is none of, and leaves all as it was.
+    hear-changes: func(rules: list<change-rule>) -> result<_, string>;
 
     // ----- players -----
 
@@ -6312,7 +6349,8 @@ interface events {
 
     /// A mob or other entity is entering the world: spawned naturally, by an egg, a
     /// spawner, a command, or an item being dropped. Not for players. Can be cancelled
-    /// (it never appears).
+    /// (it never appears). What comes in the middle of a tick, such as mobs that spawn by themselves and
+    /// items that drop, is asked about at the end of that tick, before anybody is shown it.
     on-entity-spawn: func(entity: entity) -> outcome;
     /// A mob is about to take damage, from anything: a player, another mob, an
     /// explosion, a fall, fire, lava, drowning (players have `on-damage`). Can be
@@ -6442,7 +6480,8 @@ interface events {
     /// A block is about to change without a player placing or breaking it: crops
     /// growing, fire spreading, water flowing, redstone switching, leaves decaying, an
     /// enderman taking a block. `cause` says why, and whether it can be cancelled (the
-    /// block then stays as it was). Busy worlds send many of these, so keep it quick.
+    /// block then stays as it was). Busy worlds send many of these: say with `hear-changes` which
+    /// ones are of use, and keep it quick.
     on-block-change: func(pos: block-pos, old: string, new: string, cause: block-cause) -> outcome;
     /// A sapling, a mushroom or a fungus is about to turn into a tree (or a huge mushroom):
     /// `blocks` are all those that will change, its own among them. `player` is who used bone meal

@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.114.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.115.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -564,7 +564,7 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 
 | About | Read |
 | --- | --- |
-| Hear of things and act | [Events](#events), [Calls](#calls), [Many blocks at once](#many-blocks-at-once), [Whole chunks](#whole-chunks), [Breaking blocks for a player](#breaking-blocks-for-a-player), [Work on other cores](#work-on-other-cores) |
+| Hear of things and act | [Events](#events), [Only the changes you need](#only-the-changes-you-need), [Calls](#calls), [Many blocks at once](#many-blocks-at-once), [Whole chunks](#whole-chunks), [Breaking blocks for a player](#breaking-blocks-for-a-player), [Work on other cores](#work-on-other-cores) |
 | Commands and texts | [Commands with parts](#commands-with-parts), [Words to click on](#words-to-click-on), [Words that stand for something](#words-that-stand-for-something), [Icons in text](#icons-in-text), [Several languages](#several-languages) |
 | What players see | [Menus and the screen](#menus-and-the-screen), [What only one player sees](#what-only-one-player-sees), [Marks on the locator bar](#marks-on-the-locator-bar), [Scenes: the camera and the dark](#scenes-the-camera-and-the-dark), [Pictures and maps](#pictures-and-maps), [Fog for one Bedrock player](#fog-for-one-bedrock-player), [The server list](#the-server-list) |
 | Players | [Looking after players](#looking-after-players), [Scores and teams](#scores-and-teams), [Records, borders and finding places](#records-borders-and-finding-places), [Fights](#fights), [Protecting land](#protecting-land), [Disguises](#disguises), [Skins for players](#skins-for-players), [Animations for players](#animations-for-players), [Players see their own body](#players-see-their-own-body), [Clicks on a phone](#clicks-on-a-phone) |
@@ -644,7 +644,7 @@ of these again".
 | `on_knockback` | a blow or a shot is about to throw a player or a mob back (`push` is what it adds to their speed; see [fights](#fights)) | `KnockbackOutcome::Cancel` (they stay), or another push (`Change`) |
 | `on_ignite` | a player or a mob that did not burn is about to (`FireCause`: flames, lava, the sun, a blow, a shot, lightning) | `AmountOutcome::Cancel`, or for longer or shorter (`Change`) |
 | `on_death`, `on_respawn` | a player died (`Player::killer` tells by whose hand) or came back | |
-| `on_entity_spawn` | a mob, dropped item, projectile or other entity appears | yes |
+| `on_entity_spawn` | a mob, dropped item, projectile or other entity appears (mobs that spawn by themselves and items are asked about together at the end of the tick, before anybody sees them) | yes |
 | `on_entity_damage`, `on_entity_death` | a mob is about to be hurt (by a player, a mob, an explosion, a fall, fire, lava or drowning), or died (with its killer) | damage: `Cancel`, or another amount (`Change`) |
 | `on_target` | a mob goes after someone now | yes (it leaves them alone, and asks again after five seconds at the earliest) |
 | `on_arrive` | a mob or a person is where `walk_to` sent it, or at a place of its rounds (`there` is false when it gave up on the way): see [guards and companions](#guards-and-companions) | |
@@ -674,7 +674,7 @@ of these again".
 | `on_book_sign` | a player is signing a book and quill | yes (it stays a book and quill) |
 | `on_explode` | something is about to explode | `Cancel`, or `KeepBlocks` (hurts, breaks nothing) |
 | `on_push` | a blast, a wind charge or a mace's smash is about to push somebody or something, hurt or not | yes (it stays where it is) |
-| `on_block_change` | a block is about to change by itself (see below) | yes |
+| `on_block_change` | a block is about to change by itself (see below); say which ones with `hear_changes` | yes |
 | `on_tree_grow` | a sapling, a mushroom or a fungus is about to turn into a tree (`blocks` are all that will change; `player` used bone meal on it) | yes (it stays, and tries again some other time) |
 | `on_piston` | a piston is about to push or pull blocks (`blocks` are where they are now) | yes (nothing moves) |
 | `on_dispense` | a dispenser or dropper is about to fire an item | yes (the item stays) |
@@ -730,6 +730,43 @@ a kind are, whatever put them there, [follow them](#where-your-machines-are).
 it is (the water that flows on, the fire that spreads, the catalyst under the sculk) and `entity` whoever
 does it (the player who walks over the farmland, the mob, or for an explosion the player who lit the
 TNT). See [protecting land](#protecting-land).
+
+### Only the changes you need
+
+A busy world changes dozens of blocks in every tick. A plugin with an `on_block_change` is asked about each of
+them, and each waits for its answer; parts of the world that could go on side by side on several cores
+wait for each other too. Most plugins want to know of a few. Say of which, and the others cost nothing:
+
+```rust
+fn enable() -> Result<Self, String> {
+    server::hear_changes(&[
+        // Water or lava is about to turn into stone, wherever that is.
+        ChangeRule::after(["minecraft:stone", "minecraft:cobblestone"]).caused_by([BlockCause::Fluid]),
+        // One of this plugin's lamps went, or was lit or put out. It is enough to know that.
+        ChangeRule::before(["gems:*"]).with_turns().afterwards(),
+        // Whatever happens at the spawn.
+        ChangeRule::any().with_turns().within(BlockPos::new(-50, -64, -50), BlockPos::new(50, 319, 50)),
+    ])?;
+    Ok(Self::default())
+}
+```
+
+- `on_block_change` then comes for a change that fits any one of the rules, and can stop it as before. A change fits a
+  rule when all that the rule says is so: what the block was (`before`), what it turns into (`after`, or
+  `into_one_of` for a rule that has a `before` already), why (`caused_by`) and where (`within`, once for each place).
+- Kinds are ids of blocks, tags (`#minecraft:beds`) and all blocks of a plugin (`gems:*`). A block that goes turns
+  into `minecraft:air`, or into the water it stood in.
+- A change of the state alone, such as a crop that grows, a wire whose power changes or a lamp that is lit, fits only a rule
+  with `with_turns()`.
+- **`afterwards()`** belongs on each rule that is not there to stop something. The change is told at the end of the
+  tick then, with all others of that tick and in their order, and nothing in the world has to wait for your
+  plugin. It cannot be cancelled any more, the world is already as it is after that tick, and `get_origin()` knows
+  nothing of it. A change that fits a rule without it as well is only asked about.
+- Another call takes the place of the one before, so change the rules whenever something else matters: a plugin that
+  protects land gives the places there are now. Thousands of them cost no more than one. With no rules
+  (`&[]`) you are asked about nothing.
+- A plugin that never calls this is asked about everything, as always. After an answer `Outcome::Unhandled`, which
+  ends the event for good, a call to `hear_changes` begins it anew.
 
 ### Breaking blocks for a player
 
@@ -917,7 +954,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `insert_item` and `extract_item` (as a hopper does; see [machines](#machines)),
   `highest_block`, `biome`, `is_loaded`, `load_chunk` (asks for a chunk nobody is near; it
   is there a moment later), `hold_chunks` and `release_chunks` (keep them loaded; see
-  [worlds](#chunks-that-stay-loaded)), `follow_blocks` (hear of every block of some kinds,
+  [worlds](#chunks-that-stay-loaded)), `hear_changes` (which changes of blocks to be asked
+  about; see [only the changes you need](#only-the-changes-you-need)), `follow_blocks` (hear of every block of some kinds,
   wherever it is; see [where your machines are](#where-your-machines-are)), `fill_blocks` (a whole box at once, up to 32,768
   blocks), `redstone_power` (the power a block there would receive, 0 to
   15), `set_redstone_output` (the signal a block of your own gives off),
@@ -4635,6 +4673,9 @@ fn on_block_change(&mut self, pos: BlockPos, _old: String, _new: String, cause: 
 ```
 
 A block that is kept does nothing else either: TNT does not light, sand does not fall, a bucket stays empty.
+
+Give Flint the land that is protected with `server::hear_changes` whenever it changes, as the example does. Then
+nothing waits for your plugin where nobody's land is (see [only the changes you need](#only-the-changes-you-need)).
 
 ### Disguises
 
