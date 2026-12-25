@@ -48,6 +48,7 @@ impl Sim {
             Deed::Flight(id) => self.end_own_flight(id),
             Deed::Hidden(id) => self.plug_hide(id, None),
             Deed::Unnoticed(id) => self.plug_unnoticed(id, Onlookers::empty()),
+            Deed::BiomeLook(_) => self.undo_look(deed),
             Deed::Fogs(id) => self.set_fogs(id, Vec::new()),
             Deed::Time(id) => self.plug_player_time(id, None),
             Deed::Weather(id) => self.plug_player_weather(id, None),

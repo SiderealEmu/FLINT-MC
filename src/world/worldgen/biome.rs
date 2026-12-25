@@ -936,6 +936,19 @@ fn steps(biome: &serde_json::Value, all: bool) -> Vec<Vec<String>> {
     steps.filter(|s| s.is_string() || s.is_object() || s.is_array()).map(|s| holders("worldgen/placed_feature", Some(s), all)).collect()
 }
 
+impl BiomeData {
+    /// Only what a biome's file says of its climate.
+    pub fn climate_of(j: &serde_json::Value) -> BiomeData {
+        BiomeData {
+            temperature: j.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
+            downfall: j.get("downfall").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
+            precipitation: j.get("has_precipitation").and_then(|v| v.as_bool()).unwrap_or(true),
+            frozen: j.get("temperature_modifier").and_then(|v| v.as_str()) == Some("frozen"),
+            ..Default::default()
+        }
+    }
+}
+
 /// Generation data of every biome, by Flint biome id.
 pub fn data() -> &'static [BiomeData] {
     static D: OnceLock<Vec<BiomeData>> = OnceLock::new();
@@ -947,12 +960,9 @@ pub fn data() -> &'static [BiomeData] {
                 let Some(j) = crate::data::items::datapack_json(&format!("worldgen/biome/{name}")) else { return BiomeData::default() };
                 let all = crate::data::start_files::by_plugin("worldgen/biome", name);
                 BiomeData {
-                    temperature: j.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
-                    downfall: j.get("downfall").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
-                    precipitation: j.get("has_precipitation").and_then(|v| v.as_bool()).unwrap_or(true),
-                    frozen: j.get("temperature_modifier").and_then(|v| v.as_str()) == Some("frozen"),
                     carvers: holders("worldgen/carver", j.get("carvers"), all),
                     features: steps(&j, all),
+                    ..BiomeData::climate_of(&j)
                 }
             })
             .collect()
@@ -1006,7 +1016,10 @@ pub fn info_noise(x: f64, z: f64) -> f32 {
 
 /// `Biome.getTemperature` (height adjusted, with the frozen modifier).
 pub fn temperature(b: BiomeId, x: i32, y: i32, z: i32, sea_level: i32) -> f32 {
-    let d = &data()[b as usize];
+    temperature_in(&data()[b as usize], x, y, z, sea_level)
+}
+
+fn temperature_in(d: &BiomeData, x: i32, y: i32, z: i32, sea_level: i32) -> f32 {
     let mut t = d.temperature;
     if d.frozen {
         let n = climate_noises();
@@ -1031,6 +1044,17 @@ pub fn temperature(b: BiomeId, x: i32, y: i32, z: i32, sea_level: i32) -> f32 {
 
 pub fn cold_enough_to_snow(b: BiomeId, x: i32, y: i32, z: i32, sea_level: i32) -> bool {
     temperature(b, x, y, z, sea_level) < 0.15
+}
+
+/// The climate a biome has for now: that of the look it wears (`data::biome_looks`), or else its
+/// own. (Land is made by its own.)
+pub fn climate_now(b: BiomeId) -> &'static BiomeData {
+    crate::data::biome_looks::climate(b).unwrap_or_else(|| &data()[b as usize])
+}
+
+/// `cold_enough_to_snow` for the weather.
+pub fn cold_enough_now(b: BiomeId, x: i32, y: i32, z: i32, sea_level: i32) -> bool {
+    temperature_in(climate_now(b), x, y, z, sea_level) < 0.15
 }
 
 #[allow(dead_code)]

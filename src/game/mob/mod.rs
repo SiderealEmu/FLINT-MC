@@ -1246,9 +1246,9 @@ impl Cx<'_> {
     pub fn precipitation(&self, x: i32, y: i32, z: i32) -> Precipitation {
         use crate::world::worldgen::biome;
         let b = self.view.biome(x, y, z);
-        if !biome::data().get(b as usize).is_some_and(|d| d.precipitation) {
+        if !biome::climate_now(b).precipitation {
             Precipitation::None
-        } else if biome::cold_enough_to_snow(b, x, y, z, self.sea_level) {
+        } else if biome::cold_enough_now(b, x, y, z, self.sea_level) {
             Precipitation::Snow
         } else {
             Precipitation::Rain

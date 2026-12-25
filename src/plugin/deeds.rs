@@ -42,6 +42,8 @@ pub enum Deed {
     Shaking(i32),
     /// What the server list says.
     ServerList,
+    /// The look a biome wears.
+    BiomeLook(u8),
     /// An entity that is there for the moment (`set-saved`), by its id.
     Entity(i32),
 }
@@ -54,7 +56,7 @@ impl Deed {
             Deed::ListName(id) | Deed::ListOrder(id) | Deed::NameTag(id) | Deed::Disguise(id) | Deed::Skin(id) | Deed::Moves(id) => Some(id),
             Deed::OwnBody(id) | Deed::Fade(id) | Deed::Screen(id) | Deed::Block(id, ..) | Deed::Sea(id) => Some(id),
             Deed::Compass(id) | Deed::View(id) | Deed::Shaking(id) => Some(id),
-            Deed::ServerList | Deed::Entity(_) => None,
+            Deed::ServerList | Deed::BiomeLook(_) | Deed::Entity(_) => None,
         }
     }
 }

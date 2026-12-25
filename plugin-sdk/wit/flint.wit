@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.126.0;
+package flint:plugin@0.127.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -212,6 +212,16 @@ interface types {
     }
 
     enum weather { clear, rain, thunder }
+
+    /// A look a biome can take on for a time (`set-biome-looks`).
+    record biome-look {
+        /// `seasons:winter/plains`.
+        name: string,
+        /// The biome it is for, `minecraft:plains`.
+        biome: string,
+        /// Whether the biome wears it now.
+        worn: bool,
+    }
 
     /// A point in a dimension and which way it faces (degrees; yaw 0 faces south).
     record location {
@@ -4657,7 +4667,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{clock-time, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{biome-look, clock-time, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -6172,6 +6182,22 @@ interface server {
     set-time-of-day: func(ticks: u32);
     /// Ticks the world has been running.
     game-time: func() -> u64;
+    /// The looks there are for the biomes of this world, whoever brought them. A look is a file among
+    /// `world-files` (or in a data pack), `<plugin>/worldgen/biome_look/<name>.json`:
+    /// `{"of": "minecraft:plains", "changes": {"temperature": 0.0, "effects": {"grass_color": "#90814d"}}}`.
+    /// The changes are a JSON merge patch for the biome's own file: its climate, colours, sky, fog,
+    /// sounds and music. One for a biome that nobody has here is left out. Like biomes, looks are
+    /// told to players as they join, so new ones need a restart.
+    biome-looks: func() -> list<biome-look>;
+    /// Let biomes wear looks, by the names of both (none: what is their own again). In every world
+    /// and for everybody, both editions see the look: the colours of grass, leaves and water, the sky, and
+    /// snow where it is cold (below 0.15). The game's weather goes by the look's climate too: whether it
+    /// rains or snows, where snow stays and water freezes. (It melts nothing.) The land stays what it
+    /// is: `biome` gives the same name, the same mobs come and the same things grow. Players see it
+    /// within some seconds. It lasts until told otherwise or until the plugin stops; the last word
+    /// of several plugins counts. An error if a biome or a look is unknown or they do not go
+    /// together; nothing is changed then.
+    set-biome-looks: func(looks: list<tuple<string, option<string>>>) -> result<_, string>;
     get-weather: func() -> weather;
     /// Change the weather for `duration` ticks (none: for as long as vanilla would pick).
     set-weather: func(weather: weather, duration: option<u32>);

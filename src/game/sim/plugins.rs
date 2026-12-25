@@ -4588,6 +4588,14 @@ impl pl::Host for Sim {
         }
     }
 
+    fn biome_looks(&mut self) -> Vec<pl::BiomeLook> {
+        self.plug_biome_looks()
+    }
+
+    fn wear_looks(&mut self, what: &[(u8, u16)]) {
+        self.plug_wear_looks(what);
+    }
+
     fn set_weather(&mut self, weather: pl::Weather, duration: Option<u32>) {
         let pick = |range: (i32, i32)| duration.map_or_else(|| wt::sample(range), |d| d as i32);
         match weather {

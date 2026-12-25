@@ -2909,6 +2909,13 @@ impl Content {
         self.world_files.push(WorldFile { path: path.into(), contents: json.into(), mode: WorldFileMode::Merge });
         self
     }
+    /// A look that a biome can take on for a time ([`server::set_biome_looks`]), as the file
+    /// `<plugin>/worldgen/biome_look/<name>.json`: `changes` is a JSON merge patch for the biome's
+    /// own file, such as `{"temperature": 0.0, "effects": {"grass_color": "#90814d"}}`. Its whole
+    /// name is `<plugin>:<name>`.
+    pub fn biome_look(self, plugin: &str, name: &str, biome: &str, changes: &str) -> Content {
+        self.world_file(&format!("{plugin}/worldgen/biome_look/{name}.json"), format!("{{\"of\":\"{biome}\",\"changes\":{changes}}}"))
+    }
     /// Put things into a tag, the game's (`minecraft:logs`) or one of your own: blocks, items,
     /// kinds of entities and so on, vanilla's, yours and whole tags (`#minecraft:planks`). What
     /// the tag had stays in it. The game's own rules go by its tags: leaves hold on to blocks in

@@ -8,7 +8,7 @@
 //! HTTP signaling endpoint on the same port number over TCP, or over LAN discovery (UDP 7551).
 
 pub mod auth;
-mod biomes;
+pub(crate) mod biomes;
 pub mod blocks;
 mod camera;
 mod conn;
