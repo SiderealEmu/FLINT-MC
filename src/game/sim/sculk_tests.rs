@@ -368,6 +368,8 @@ fn catalyst_turns_a_death_into_sculk() {
     let (mut s, id) = with_block("catalyst", p, "sculk_catalyst");
     let pig = s.summon("pig", [3.5, -60.0, 0.5]).unwrap();
     let (_, mut seen) = join(&mut s, [8.5, -60.0, 0.5]);
+    let (other, mut told) = join(&mut s, [8.5, -60.0, 0.5]);
+    s.players.get_mut(&other).unwrap().snap.edition = Edition::Bedrock;
     s.hurt_mob(pig, 100.0, DamageKind::PlayerAttack, Some(id));
     assert_eq!(s.prop(p, "bloom"), "true");
     let soul = crate::game::particle::by_name("minecraft:sculk_soul").unwrap();
@@ -392,6 +394,18 @@ fn catalyst_turns_a_death_into_sculk() {
     let (sculk, veins) = sculk_blocks(&s, 8);
     assert!(sculk + veins > 0, "sculk grew where the pig died");
     assert!(s.eng.listeners.blocks[&p].cursors.is_empty(), "a small charge is used up");
+    // Bedrock hears of the bloom, the charge on its way and its end, and makes the rest itself.
+    let mut events = Vec::new();
+    while let Ok(e) = told.try_recv() {
+        match &*e {
+            Event::BedrockLevelEventNbt { id: id @ 2036..=2038, .. } => events.push(*id),
+            Event::Cmd(c) if matches!(&**c, CmdEvent::Particle { particle, .. } if particle.ty == soul) => panic!("souls twice"),
+            Event::LevelSound { name, .. } => assert!(!name.contains("bloom"), "the bloom twice"),
+            _ => {}
+        }
+    }
+    assert_eq!((events.first(), events.last()), (Some(&2036), Some(&2038)), "{events:?}");
+    assert!(events.contains(&2037), "{events:?}");
 }
 
 #[test]

@@ -11,6 +11,7 @@ use crate::game::crew::{Shares, crew};
 use crate::game::mob::Mob;
 use super::meanwhile::{Loans, back};
 use crate::game::physics::Aabb;
+use crate::memory::slim;
 use parking_lot::Mutex;
 use rustc_hash::FxHashMap;
 use std::collections::{BTreeMap, btree_map, hash_map};
@@ -153,6 +154,7 @@ macro_rules! logged {
             pub fn remove(&mut self, id: &i32) -> Option<$of> {
                 self.touched.one(*id);
                 let e = self.own().remove(id)?;
+                slim(self.own());
                 if self.sections.go(*id, &e) {
                     self.sections.sweep(|id| self.map.contains_key(&id));
                 }
