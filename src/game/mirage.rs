@@ -261,6 +261,11 @@ impl Mirages {
         told
     }
 
+    /// The blocks that plugins show in this chunk.
+    pub fn in_chunk(&self, chunk: ChunkPos) -> impl Iterator<Item = ([i32; 3], u16)> {
+        self.chunks.get(&chunk).into_iter().flatten().map(|(&pos, &state)| (pos, state))
+    }
+
     /// What to show for the block at `pos`, which really is `state`.
     pub fn shown(&self, pos: [i32; 3], state: u16) -> u16 {
         self.lit(pos, self.unlit(pos, state))
@@ -277,13 +282,19 @@ impl Mirages {
         if self.lights.is_empty() {
             return state;
         }
-        let Some(&level) = self.lights.get(&pos) else { return state };
+        self.light_in(pos, state, false).unwrap_or(state)
+    }
+
+    /// The light that is shown at `pos`, where the client has this block otherwise, or the same one
+    /// level `darker`.
+    pub fn light_in(&self, pos: [i32; 3], state: u16, darker: bool) -> Option<u16> {
+        let level = self.lights.get(&pos)? - darker as u8;
         if behavior::air(state) {
-            light_block(level, false)
+            Some(light_block(level, false))
         } else if registry().block_index(state) == registry().block_index(crate::data::generated::WATER) && fluid::of(state).is_source() {
-            light_block(level, true)
+            Some(light_block(level, true))
         } else {
-            state
+            None
         }
     }
 
