@@ -64,6 +64,7 @@
 # With the votes plugin (plugin-sdk/examples/votes) it is a list of servers that tells of votes.
 # With the board plugin (plugin-sdk/examples/board) the owner writes the sidebar and the lines of chat.
 # With the hub plugin (plugin-sdk/examples/hub) it is sent to other servers, but does not go.
+# With the afk plugin (plugin-sdk/examples/afk) there is something in the server's menu, on Java's pause screen too.
 # With the wagon plugin (plugin-sdk/examples/wagon) it loads a freight wagon with hoppers, shoots at it and pulls
 # the arrow out.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
@@ -123,6 +124,7 @@ class Bot(CommandBot):
         self.registries = []
         # The tags it was told of while joining, as they came.
         self.tags = None
+        self.dialog_tags = None  # the numbers of the dialogs on the pause screen
         # How often it was told of the team of what shoves nobody (`aboard`): once is enough.
         self.still = 0
         # Whether it answers pings while it plays, as the vanilla client does.
@@ -170,7 +172,10 @@ class Bot(CommandBot):
             self.pinged = data[:4]
             if self.pongs: self.send(45, data[:4])
         if self.state == 'config' and data[1:].startswith(b'minecraft:'): self.registries.append(data)
-        if self.state == 'config' and pid == 14: self.tags = data
+        if pid == (14 if self.state == 'config' else 138):
+            # (A second one may tell of dialogs alone: which of them the pause screen shows.)
+            if self.tags is None: self.tags = data
+            self.dialog_tags = tag_blocks(data, 'minecraft:pause_screen_additions', 'minecraft:dialog') or []
         if self.state == 'config' and pid == 1:
             t = blocks_table(data)
             if t is not None:
@@ -215,7 +220,9 @@ class Bot(CommandBot):
         if self.state == 'login' and pid == 0: self.kicked = data[rvi(data, 0)[1]:].decode()
         before = self.state
         super().on_packet(pid, data)
-        if self.language and before == 'login' and self.state == 'config': self.speak(self.language)
+        if before == 'login' and self.state == 'config':
+            self.send(2, st('minecraft:brand') + st('plugin_bot'))
+            if self.language: self.speak(self.language)
 
     def speak(self, language):
         """Tell the server the game's settings, with this language: while joining and, when a
@@ -6593,7 +6600,7 @@ def hub(op, user, folder):
     TRANSFER, mine = 133, os.path.join(folder, 'plugins', 'hub')
     os.makedirs(mine, exist_ok=True)
     with open(os.path.join(mine, 'config.toml'), 'w') as f:
-        f.write('# ours\nsurvival = "survival.example.org"\ncreative = "play.example.org:25570, [2001:db8::1]:19140"\n')
+        f.write('# ours\n[servers]\nsurvival = "survival.example.org"\ncreative = "play.example.org:25570, [2001:db8::1]:19140"\n')
     reload(op); user.send(12, vi(0)); user.pump(0.5)   # (main() has had them killed)
     def sent(bot):
         out = []
@@ -6610,6 +6617,55 @@ def hub(op, user, folder):
     expect(r and r[1] == ['creative'], f'the servers are completed ({r})')
     user.pk.clear(); op.run('transfer localhost 25999 PlugUser', 0.4); user.pump(0.2)
     expect(sent(user) == [('localhost', 25999)], f'as /transfer does ({sent(user)})')
+
+def away(op, user, staff):
+    """The afk plugin (API 0.119): the server's menu on Java's pause screen, for the key G and as `/menu`."""
+    known = []
+    for d in op.registries:
+        if not d.startswith(st('minecraft:dialog')): continue
+        n, i = rvi(d, len(st('minecraft:dialog')))
+        for _ in range(n):
+            k, i = rvi(d, i); name = d[i:i + k].decode(); i += k
+            value = None
+            if d[i]: value, i = nbt(d, i + 2, d[i + 1])
+            else: i += 1
+            known.append((name, value))
+    menu = dict(known).get('flint:menu') or {}
+    act = [(a['action'], a.get('tooltip')) for a in menu.get('actions', []) if 'Take a break' in json.dumps(a['label'])]
+    expect(act == [({'type': 'minecraft:custom', 'id': 'flint:menu', 'payload': {'entry': 'afk:break'}}, 'Tell the others that you are away')] and 'flint:menu_now' in dict(known),
+           f'a Java game is told what the server has in its menu before it plays ({[k for k, _ in known]}, {menu})')
+    shown = lambda: [known[n][0] for n in op.dialog_tags or []]
+    expect(shown() == ['flint:menu'], f'and shows it on the pause screen ({shown()})')
+    def pick(entry):
+        """A button of the pause screen's menu."""
+        data = b'\0' if entry is None else tag({'entry': entry})
+        op.chat.clear(); op.pk.clear()
+        op.send(68, st('flint:menu') + vi(len(data)) + data); op.pump(0.5)
+        return list(op.chat)
+    r = pick('afk:break'); closed = len(op.got(18))
+    expect(r == ['§7PlugOp is away: taking a break'] and closed == 1, f'who picks something there has it done and is back in the game ({r}, {closed})')
+    r = list(op.run('afk'))
+    expect(r == ['§7PlugOp is back'], f'/afk ({r})')
+    seen = []
+    for entry in (None, 'afk:nothing'):
+        said = pick(entry); d = dialog(op) or {}
+        seen.append((said, d.get('title'), [json.dumps(a['label']) for a in d.get('actions', [])]))
+    op.run('menu'); d = dialog(op) or {}
+    seen.append(([], d.get('title'), [json.dumps(a['label']) for a in d.get('actions', [])]))
+    expect(seen[0] == seen[1] == seen[2] and seen[0][0] == [] and any('Take a break' in b for b in seen[0][2]), f'what is out of date opens the menu as it is, as /menu does ({seen})')
+    took = [a['action']['payload'] for a in d.get('actions', []) if 'Take a break' in json.dumps(a['label'])]
+    r = press(op, took[0]) if took else None
+    expect(r == ['§7PlugOp is away: taking a break'], f'and that button works too ({r})')
+    op.run('afk')
+    # What is in the menu changes while they play: the tags are told again.
+    op.run('plugins off afk', 1.5); without = shown(); r = list(op.run('menu')); gone = dialog(op)
+    op.run('plugins on afk', 1.5); op.run('plugins', 0.5)
+    expect('flint:menu' not in without and shown() == ['flint:menu'], f'without the plugin the pause screen does not have it, with it again it does ({without}, {shown()}, {r}, {gone})')
+    if staff:
+        user.speak('en_us'); r = list(op.run('plays PlugUser'))
+        expect(len(r) == 1 and re.fullmatch(r"PlugUser plays Java \S+ \(plugin_bot\) with a keyboard, sees 8 chunks far, and has done nothing for \d+ seconds\.", r[0]), f'what somebody plays with ({r})')
+        r = list(op.run('count @a')) + list(op.run('count @a[name=PlugOp]'))
+        expect(r and r[0].startswith('2') and r[1].startswith('1'), f'a plugin uses selectors ({r})')
 
 def cinema(op, user):
     """The cinema plugin (API 0.89): a camera that flies along places, and a screen that goes dark before and after."""
@@ -7662,8 +7718,8 @@ def vats(op, user):
     area(); op.run(f'fill {x - 8} {fy - 1} {z - 8} {x + 8} {fy - 1} {z + 8} grass_block'); op.run('effect clear PlugOp'); op.run('effect give PlugOp instant_health 1 5')
     op.run('gamerule natural_health_regeneration true'); op.run('gamerule spawn_mobs true')
 
-def tag_blocks(data, tag):
-    """The numbers of the blocks in one of the tags a client was told of."""
+def tag_blocks(data, tag, registry='minecraft:block'):
+    """The numbers of the blocks (or of what another registry has) in one of the tags a client was told of."""
     registries, j = rvi(data, 0)
     for _ in range(registries):
         n, j = rvi(data, j); of = data[j:j+n].decode(); j += n
@@ -7672,7 +7728,7 @@ def tag_blocks(data, tag):
             n, j = rvi(data, j); name = data[j:j+n].decode(); j += n
             count, j = rvi(data, j); ids = []
             for _ in range(count): i, j = rvi(data, j); ids.append(i)
-            if (of, name) == ('minecraft:block', tag): return set(ids)
+            if (of, name) == (registry, tag): return set(ids)
     return set()
 
 def rigging(op, user):
@@ -8102,6 +8158,7 @@ def main():
     has_warps = any('warps' in x for x in r)
     has_votes = any('votes' in x for x in r)
     has_hub = any('hub' in x for x in r)
+    has_afk = any('afk' in x for x in r)
     has_cinema = any('cinema' in x for x in r)
     has_masks = any('masks' in x for x in r)
     has_wardrobe = any('wardrobe' in x for x in r)
@@ -8116,7 +8173,7 @@ def main():
     has_sheriff = any('sheriff' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_parlour + has_board + has_garrison + has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_parlour + has_board + has_garrison + has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_afk + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     if has_board: no_board(op, folder)
 
@@ -8126,7 +8183,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'parlour', 'claims', 'kennel', 'brawl', 'garrison', 'board', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'away', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'parlour', 'claims', 'kennel', 'brawl', 'garrison', 'board', 'votes', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -8272,6 +8329,9 @@ def main():
         mason(op, user, folder)
     if has_warps and 'warps' in parts:
         op, user = warps(op, user, out, folder)
+    # (Before `hub`, which changes what is in the server's menu.)
+    if has_afk and 'away' in parts:
+        away(op, user, has_staff)
     if has_hub and 'hub' in parts:
         hub(op, user, folder)
     if has_cinema and 'cinema' in parts:

@@ -1460,7 +1460,12 @@ what it sends.
   form (a menu of buttons, a yes-or-no question, or fields to fill in: text, a switch, a
   choice, a slider) is sent as a Bedrock form or as a Java dialog built for that one
   form, and the answer is checked against the form it belongs to before the plugin
-  hears it, the same answer from both editions. A player has one form at a time. Boss
+  hears it, the same answer from both editions. A player has one form at a time. What
+  plugins put into the server's menu (`plugin/server_menu.rs`) a Java client has as a dialog in
+  its registry, which it is told once, before it plays; the tags of dialogs, which can be told
+  again, say whether the pause screen shows that one or a second one that asks the server for the
+  menu as it is now (`java/conn/server_menu.rs`). A Bedrock client asks for the server's page when its
+  settings are opened. Boss
   bars, a sidebar (an objective of its own that takes the scoreboard's place for that
   player and gives it back) and the text around the player list are per player, and a
   change sends only the parts that changed. An item menu is a chest screen whose slots

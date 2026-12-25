@@ -82,6 +82,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   musters, and two paintings.
 - [`hub`](../examples/hub/src/lib.rs) takes players from one server of a network to another, from a menu
   or with `/server <name>`.
+- [`afk`](../examples/afk/src/lib.rs) shows who is away from the keyboard and lets the others sleep without them,
+  with an entry in [the server's menu](screens.md#the-servers-menu).
 - [`scout`](../examples/scout/src/lib.rs) is for explorers: the way to the nearest village, with a flag
   on the locator bar, marks that go along with friends, a record of what one has done, a camp to come back to, and a border that closes in on one player only.
 - [`duel`](../examples/duel/src/lib.rs) has a greatsword that lies larger in the hand than the game's

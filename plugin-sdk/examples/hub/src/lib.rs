@@ -1,6 +1,7 @@
 //! Several servers that players go between without leaving the game.
 //!
-//! - `/server` shows a menu of them, and `/server <name>` goes to one at once.
+//! - `/server` shows a menu of them, and `/server <name>` goes to one at once. "Other servers" in
+//!   the server's menu (`/menu`) shows them too.
 //! - `/server <name> <who>` sends others there, for operators or whom the owner gives `hub.send`.
 //!
 //! The setting `servers` says which there are (`/plugins settings hub`): of each its name, the address
@@ -74,6 +75,18 @@ impl Hub {
         self.menus.insert(p.show_form(&menu)?, p.id);
         Ok(())
     }
+
+    /// Have the way to the other servers in the server's menu, as long as there are any.
+    fn tell_menu(&self) {
+        if self.places.is_empty() {
+            server::remove_menu_entry("servers");
+            return;
+        }
+        let entry = MenuEntry::new("servers", "Other servers").about("Go to another server of the network").with_item("minecraft:ender_pearl");
+        if let Err(why) = server::set_menu_entry(&entry) {
+            flint_plugin::warn!("the server's menu does not have the other servers: {why}");
+        }
+    }
 }
 
 impl Plugin for Hub {
@@ -89,12 +102,15 @@ impl Plugin for Hub {
         permission::declare("hub.send", "Send others to another server", 2)?;
         let server = Command::new("server").description("Go to another server");
         server.form([]).form([part::name("name", SERVERS)]).form([part::name("name", SERVERS), part::players("who")]).register()?;
-        Ok(Hub { places: places(), menus: HashMap::new() })
+        let hub = Hub { places: places(), menus: HashMap::new() };
+        hub.tell_menu();
+        Ok(hub)
     }
 
     fn on_settings_change(&mut self, _settings: Vec<String>) -> Outcome {
         self.places = places();
         self.menus.clear();
+        self.tell_menu();
         Outcome::Allow
     }
 
@@ -126,6 +142,13 @@ impl Plugin for Hub {
         } else {
             let sent = given.players("who").iter().filter(|p| place.send(p)).count();
             server::reply(&format!("{sent} on the way to {}", place.name));
+        }
+        Outcome::Allow
+    }
+
+    fn on_menu_entry(&mut self, player: Player, _entry: String) -> Outcome {
+        if let Err(why) = self.choose(&player) {
+            player.send_message(&why);
         }
         Outcome::Allow
     }

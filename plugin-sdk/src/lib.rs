@@ -51,6 +51,7 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{BlockEffect, GivenOff, GivenParticles, GivenSound};
+pub use bindings::flint::plugin::types::{Controls, MenuEntry, PlayerClient};
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
     BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BlockRange, BossBar, ChangeRule,
@@ -279,7 +280,7 @@ pub mod prelude {
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
         Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
-    pub use crate::{BlockEffect, BlockNews, Dice, FollowedBlock, Grant, GroupMember, LandChunk, Noise, PlayerGroup, Setting, SettingValue};
+    pub use crate::{BlockEffect, BlockNews, Controls, Dice, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, Noise, PlayerClient, PlayerGroup, Setting, SettingValue};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
 }
 
@@ -1018,6 +1019,11 @@ pub trait Plugin: 'static {
     fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player picked something of this plugin's in the server's menu: `entry` is the
+    /// [`MenuEntry`]'s id.
+    fn on_menu_entry(&mut self, player: Player, entry: String) -> Outcome {
+        Outcome::Unhandled
+    }
     /// A player clicked a slot of an item menu this plugin showed them: `menu` is the
     /// number [`Player::show_menu`] returned, `slot` counts from 0 at the top left.
     /// Nothing moves by itself: what a click does is up to the plugin.
@@ -1126,7 +1132,8 @@ impl Form {
     pub fn input(title: &str) -> Form {
         Form::Input(InputForm { title: title.to_string(), fields: Vec::new(), submit: "Submit".to_string() })
     }
-    /// Add a button (to a [`Form::menu`]).
+    /// Add a button (to a [`Form::menu`]). A second line of `text`, if it has one, says what the
+    /// button is for: Java shows it when the button is pointed at, Bedrock below the first.
     pub fn button(mut self, text: &str) -> Form {
         if let Form::Buttons(b) = &mut self {
             b.buttons.push(text.to_string());
@@ -1184,6 +1191,36 @@ impl Form {
         if let Form::Input(i) = &mut self {
             i.submit = text.to_string();
         }
+        self
+    }
+}
+
+impl MenuEntry {
+    /// Something for the server's menu (`server::set_menu_entry`), which players open with `/menu`,
+    /// from Java's pause screen or from Bedrock's settings. `id` is the plugin's own name for it
+    /// (a-z, 0-9, `_`, `-`, `.`), `title` what its button says, or the key of one of the plugin's
+    /// texts ([`Content::language`]). Who picks it comes to [`Plugin::on_menu_entry`].
+    pub fn new(id: &str, title: &str) -> MenuEntry {
+        MenuEntry { id: id.to_string(), title: title.to_string(), about: String::new(), picture: None, permission: None }
+    }
+    /// A line on what it is for, or the key of one.
+    pub fn about(mut self, line: &str) -> MenuEntry {
+        self.about = line.to_string();
+        self
+    }
+    /// Show an item beside its title, the game's or a plugin's.
+    pub fn with_item(mut self, id: &str) -> MenuEntry {
+        self.picture = Some(ButtonPicture::Item(id.to_string()));
+        self
+    }
+    /// Show an icon of a plugin's beside its title ([`Content::icon`]).
+    pub fn with_icon(mut self, id: &str) -> MenuEntry {
+        self.picture = Some(ButtonPicture::Icon(id.to_string()));
+        self
+    }
+    /// Only players with this permission of the plugin's find it.
+    pub fn permission(mut self, node: &str) -> MenuEntry {
+        self.permission = Some(node.to_string());
         self
     }
 }
@@ -1593,6 +1630,11 @@ impl Player {
     pub fn close_form(&self) {
         server::close_form(self.id)
     }
+    /// Open the server's menu for them, as `/menu` does ([`MenuEntry`]). False: there is nothing in
+    /// it for them.
+    pub fn show_server_menu(&self) -> bool {
+        server::show_server_menu(self.id)
+    }
     /// Show the player an item menu: a chest-like screen of items to click. Clicks come
     /// to [`Plugin::on_menu_click`] with the number this returns.
     pub fn show_menu(&self, menu: &ItemMenu) -> Result<u32, String> {
@@ -1942,6 +1984,21 @@ impl Player {
     }
     pub fn send_message(&self, message: &str) {
         server::send_message(self.id, message)
+    }
+    /// What they play with: the game's version, the device, a keyboard or a touch screen. None if
+    /// they are gone.
+    pub fn client(&self) -> Option<PlayerClient> {
+        server::get_client(self.id)
+    }
+    /// For how long they have done nothing: no step, no click, no word, no look around.
+    pub fn idle(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(server::idle_time(self.id).into())
+    }
+    /// Whom a selector of the game's means for them, where they are: `@e[type=zombie,distance=..8]`,
+    /// `@p`, `@s`, a name (`server::select` reads one anywhere). Fails if it is not a right one.
+    pub fn select(&self, selector: &str) -> Result<Vec<Entity>, String> {
+        let here = server::get_player(self.id).map_or(self.location, |p| p.location);
+        server::select(selector, here, Some(self.id))
     }
     /// The language of their game as Minecraft Java names it: `en_us`, `de_de`.
     pub fn language(&self) -> String {
@@ -6700,6 +6757,9 @@ pub mod rt {
         }
         fn on_form_response(player: Player, form: u32, response: FormResponse) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_form_response(player, form, response))
+        }
+        fn on_menu_entry(player: Player, entry: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_menu_entry(player, entry))
         }
         fn on_menu_click(player: Player, menu: u32, slot: u32, click: MenuClick) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_menu_click(player, menu, slot, click))

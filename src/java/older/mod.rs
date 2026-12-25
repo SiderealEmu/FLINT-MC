@@ -69,6 +69,11 @@ pub fn oldest(setting: &str) -> i32 {
     }
 }
 
+/// What the version that speaks like this is called (the newest, where several do).
+pub fn called(protocol: i32) -> &'static str {
+    VERSIONS.iter().find(|v| v.0 == protocol).and_then(|v| v.1.last()).copied().unwrap_or(super::VERSION_NAME)
+}
+
 pub const V1_20_2: i32 = 764;
 pub const V1_20_3: i32 = 765;
 pub const V1_20_5: i32 = 766;

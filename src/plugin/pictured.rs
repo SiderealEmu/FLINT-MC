@@ -79,6 +79,15 @@ fn part(entries: Vec<(&str, Tag)>, colour: Option<&str>) -> Tag {
     Tag::Compound(c)
 }
 
+impl From<super::ButtonPicture> for Picture {
+    fn from(p: super::ButtonPicture) -> Picture {
+        match p {
+            super::ButtonPicture::Item(id) => Picture::Item(id),
+            super::ButtonPicture::Icon(id) => Picture::Icon(id),
+        }
+    }
+}
+
 impl Picture {
     /// Why there can be no such picture.
     pub fn check(&self) -> Result<(), String> {

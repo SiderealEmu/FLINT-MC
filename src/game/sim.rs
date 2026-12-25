@@ -331,6 +331,9 @@ mod plugin_care;
 mod plugin_reload;
 mod plugin_config;
 mod plugin_menu;
+mod plugin_server_menu;
+#[cfg(test)]
+mod plugin_client_tests;
 #[cfg(test)]
 mod plugin_menu_tests;
 #[cfg(test)]
@@ -1021,6 +1024,8 @@ struct Sim {
     log: Option<Box<history::Scribe>>,
     /// The languages of those who are about to join.
     tongues: std::collections::BTreeMap<Uuid, String>,
+    /// What those play with.
+    games: std::collections::BTreeMap<Uuid, Arc<super::player::PlayedOn>>,
     /// The hand of the right click being handled, for the swing it ends in (sim/arm.rs).
     click: arm::Click,
     /// World clocks (day/night) and weather.
@@ -1312,7 +1317,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -2392,6 +2397,10 @@ impl Sim {
                 }
             }
             ToGame::Speaks { uuid, language } => self.speaks(uuid, language),
+            ToGame::MenuFor { uuid, name, language, reply } => _ = reply.send(self.server_menu_of(uuid, &name, &language)),
+            ToGame::MenuPick { id, entry } => self.server_menu_pick(id, entry.as_deref()),
+            ToGame::MenuPage { id } => self.server_menu_page(id),
+            ToGame::PlaysOn { uuid, game } => self.plays_on(uuid, game),
             ToGame::SkinLayers { id, parts, left_handed } => {
                 if let Some(p) = self.players.get_mut(&id) {
                     let hat = |parts: u8| parts & 0x40 != 0;
@@ -3146,7 +3155,7 @@ impl Sim {
         let accounts = self.cmd.admin.settings.online_mode;
         self.send_away_twins(|p| p.snap.uuid == uuid || *p.snap.name == *name && (!accounts || p.snap.edition == edition));
         let saved = self.away_back(uuid).or(saved);
-        let language = self.tongue(uuid);
+        let (language, played_on) = (self.tongue(uuid), self.game_of(uuid));
         // A resumed player keeps the entity id its client knows itself by.
         let id = match resume {
             Some(r) if r.id > 0 && !self.players.all().any(|p| p.snap.id == r.id) && !self.entities.contains_key(&r.id) => {
@@ -3172,6 +3181,7 @@ impl Sim {
         let snap = PlayerSnapshot { id, uuid, name: name.clone(), edition, pos: spawn, gamemode: self.s.gamemode, properties, bedrock, skin, equipment: Arc::new(Default::default()), look: Default::default(), attrs: Default::default(), dim: world_spawn.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, op: false, chat_key: None };
         let mut p = Player::new(snap, tx, self.s.gamemode);
         p.language = language;
+        p.played_on = played_on;
         p.snap.op = self.cmd.admin.level(uuid, &name) >= 2;
         if let Some(c) = saved {
             if let Some(pos) = p.load_nbt(c) {
@@ -3303,8 +3313,11 @@ impl Sim {
             self.cmd.ips.insert(id, ip);
         }
         self.cmd.conns.insert(id, Default::default());
+        self.cmd.conns.entry(id).or_default().last_sign = self.tick;
         if edition == Edition::Bedrock {
             self.send_commands(id);
+        } else if self.plugins.running() {
+            self.tell_server_menu(id);
         }
         self.online.store(self.players.total(), Ordering::Relaxed);
         self.join_with_team(id);

@@ -795,6 +795,7 @@ impl Sim {
         if let Some(p) = self.players.get(&id) {
             p.send(Event::Commands { level: self.cmd.admin.level(p.snap.uuid, &p.snap.name), tree, lists });
         }
+        self.tell_server_menu(id);
     }
 
     // ---------- arguments ----------

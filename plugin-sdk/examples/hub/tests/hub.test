@@ -19,6 +19,18 @@ test To another server from the menu
   Bea presses "survival"
   Bea sees "sent to another server: survival.example.org:19132" in the goodbye
 
+test From the server's menu
+  Alex joins on java
+  Bea joins on bedrock
+  Alex runs /menu
+  Alex presses "Other servers"
+  Alex sees "Where to?" in the form
+  Bea runs /menu
+  Bea sees "Go to another server of the network" in the form
+  Bea presses "Other servers"
+  Bea presses "survival"
+  Bea sees "sent to another server: survival.example.org:19132" in the goodbye
+
 test Only some may send others there
   Alex joins
   Steve joins as an operator

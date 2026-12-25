@@ -9,6 +9,9 @@
 //!   move things in or (with `look`) only to see. They need not be online;
 //! - `/seen <player>` says when somebody was last here, and where, and `/bring <player>` takes
 //!   them to you, or has them come back where you are;
+//! - `/plays <player>` says what somebody plays with (the version, the device, a keyboard or a
+//!   touch screen) and for how long they have done nothing, and `/count <selector>` how many a
+//!   selector finds from where you stand (`/count @e[type=cow,distance=..20]`);
 //! - `/bench <station>` opens a crafting table, an anvil and so on wherever you are, and
 //!   `/trash` a chest that forgets what is put into it;
 //! - `/sky <ticks|weather|reset>` gives you a time of day or a weather of your own;
@@ -252,6 +255,30 @@ impl Staff {
                 };
                 server::plugin_standings().into_iter().map(one).chain(server::plugin_problems()).collect::<Vec<_>>().join("; ")
             }
+            ("plays", [name]) => {
+                let who = other(name)?;
+                let with = who.client().ok_or(format!("{name} is gone"))?;
+                // (A Java game does not say what it runs on, but what it calls itself.)
+                let on = [with.device, with.brand].into_iter().find(|s| !s.is_empty()).map(|s| format!(" ({s})")).unwrap_or_default();
+                let by = match with.controls {
+                    Controls::Keyboard => "a keyboard",
+                    Controls::Touch => "a touch screen",
+                    Controls::Controller => "a controller",
+                };
+                let game = if who.edition == Edition::Java { "Java" } else { "Bedrock" };
+                format!(
+                    "{} plays {game} {}{on} with {by}, sees {} chunks far, and has done nothing for {} seconds.",
+                    who.name,
+                    with.version,
+                    with.view_distance,
+                    who.idle().as_secs()
+                )
+            }
+            ("count", [selector @ ..]) => {
+                let found = p.select(&selector.join(" "))?;
+                let first: Vec<&str> = found.iter().take(3).map(|e| e.kind.as_str()).collect();
+                format!("{} found: {}", found.len(), first.join(", "))
+            }
             ("lineup", [way @ ("on" | "off"), id]) => {
                 // Flint asks whether the player may, and tells them how it went.
                 server::run_command_as(p.id, &format!("plugins {way} {id}"));
@@ -290,6 +317,8 @@ impl Plugin for Staff {
             ("trust", "/trust <player> [off]", "Let through whatever a player does"),
             ("listing", "/listing <text|reset>", "What the server list says"),
             ("scout", "/scout <chunk x> <chunk z>", "Have a chunk made"),
+            ("plays", "/plays <player>", "What somebody plays with"),
+            ("count", "/count <selector>", "How many a selector finds"),
             ("lineup", "/lineup [on|off] [plugin]", "How the plugins are doing"),
         ] {
             Command::new(name).description(what).usage(usage).op_level(2).register()?;
@@ -367,7 +396,7 @@ impl Plugin for Staff {
             ("rank", 2) => ["red", "gold", "green", "aqua", "blue", "light_purple", "hide", "off"].map(String::from).to_vec(),
             ("peek" | "seen" | "bring", 1) => server::known_players().into_iter().map(|p| p.name).collect(),
             ("trust", 2) => vec!["off".into()],
-            ("burn" | "chill" | "rank" | "suspects" | "trust", 1) => server::online_players().into_iter().map(|p| p.name).collect(),
+            ("plays" | "burn" | "chill" | "rank" | "suspects" | "trust", 1) => server::online_players().into_iter().map(|p| p.name).collect(),
             ("peek", _) => ["ender", "look"].map(String::from).to_vec(),
             _ => Vec::new(),
         })
