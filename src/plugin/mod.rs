@@ -766,7 +766,7 @@ pub trait Host {
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
     fn show_own_body(&mut self, id: i32, shown: bool) {}
-    fn set_fogs(&mut self, id: i32, fogs: Vec<String>) {}
+    fn set_fogs(&mut self, plugin: &str, id: i32, fogs: Vec<String>) {}
     fn set_compass(&mut self, id: i32, target: Option<BlockPos>) {}
     fn set_view_distance(&mut self, id: i32, chunks: Option<u32>) {}
     fn set_unnoticed_by(&mut self, id: i32, by: Onlookers) {}
@@ -1958,6 +1958,9 @@ pub struct Screens {
     pub full_pictures: std::collections::BTreeMap<i32, String>,
     /// Who holds a player still (`hold_still`).
     pub held: std::collections::BTreeMap<i32, String>,
+    /// The fogs each plugin has laid for a player. They get all of them, so that a diver's clear water
+    /// and a storm's mist do not take each other away.
+    pub fogs: std::collections::BTreeMap<i32, std::collections::BTreeMap<String, Vec<String>>>,
     pub marks: Marks,
     pub scenes: std::collections::BTreeMap<i32, crate::game::scene::Scene>,
     /// The colours over players' screens.

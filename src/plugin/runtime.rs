@@ -3885,9 +3885,8 @@ impl server::Host for State {
         if let Some(f) = fogs.iter().find(|f| !is_fog(f)) {
             return Err(format!("{f:?} is no identifier of a fog, such as minecraft:fog_ocean"));
         }
-        let some = !fogs.is_empty();
-        self.host().set_fogs(player, fogs);
-        self.did(Deed::Fogs(player), some);
+        let host = self.host.get();
+        host.set_fogs(&self.id, player, fogs);
         Ok(())
     }
 

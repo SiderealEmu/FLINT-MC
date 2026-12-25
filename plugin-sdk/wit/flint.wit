@@ -5191,9 +5191,10 @@ interface server {
     /// Lay fogs over those of the biomes a Bedrock player is in, as Bedrock's own `/fog` does. Each
     /// is the `identifier` of a fog file in the pack (`content.bedrock-files`) or of one of the game's
     /// (`minecraft:fog_hell`). The later ones lie on top, and what none of them says stays as the biome
-    /// has it: one that only speaks of water leaves the air alone. The list takes the place of what
-    /// was there before, also of what another plugin said; an empty one leaves the biome's. It lasts
-    /// until they leave or the plugin stops. Nothing happens for Java players, whose fog comes with
+    /// has it: one that only speaks of water leaves the air alone. The list takes the place of the
+    /// one this plugin gave before; an empty one takes it away. The fogs of all plugins lie there
+    /// together, in the order of the plugins' ids, so say only what is yours. It lasts until they
+    /// leave or the plugin stops. Nothing happens for Java players, whose fog comes with
     /// the biome. An error for more than 16 of them, or for what is no identifier.
     set-fogs: func(player: s32, fogs: list<string>) -> result<_, string>;
     /// Where a player's compass points, instead of the world spawn: a quest, a flag, their own camp.

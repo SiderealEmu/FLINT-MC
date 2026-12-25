@@ -1230,6 +1230,7 @@ impl Sim {
         sc.fades.remove(&id);
         sc.full_pictures.remove(&id);
         sc.held.remove(&id);
+        sc.fogs.remove(&id);
         if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
@@ -2671,10 +2672,24 @@ impl pl::Host for Sim {
         }
     }
 
-    fn set_fogs(&mut self, id: i32, fogs: Vec<String>) {
-        if let Some(p) = self.players.get(&id) {
-            p.send(Event::Fogs(fogs.into()));
+    fn set_fogs(&mut self, plugin: &str, id: i32, fogs: Vec<String>) {
+        let Some(p) = self.players.get(&id) else { return };
+        let of = &mut self.plugins.screens.fogs;
+        let had = of.get(&id).and_then(|all| all.get(plugin));
+        // (An empty list is told to who has none at all: a plugin may not know what is there.)
+        if had.map_or(fogs.is_empty() && of.contains_key(&id), |had| *had == fogs) {
+            return;
         }
+        let all = of.entry(id).or_default();
+        match fogs.is_empty() {
+            true => _ = all.remove(plugin),
+            false => _ = all.insert(plugin.to_string(), fogs),
+        }
+        let laid: Vec<String> = all.values().flatten().cloned().collect();
+        if laid.is_empty() {
+            of.remove(&id);
+        }
+        p.send(Event::Fogs(laid.into()));
     }
 
     fn set_compass(&mut self, id: i32, target: Option<pl::BlockPos>) {

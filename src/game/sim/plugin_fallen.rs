@@ -48,7 +48,6 @@ impl Sim {
             Deed::Flight(id) => self.end_own_flight(id),
             Deed::Hidden(id) => self.plug_hide(id, None),
             Deed::Unnoticed(id) => self.plug_unnoticed(id, Onlookers::empty()),
-            Deed::Fogs(id) => self.set_fogs(id, Vec::new()),
             Deed::Time(id) => self.plug_player_time(id, None),
             Deed::Weather(id) => self.plug_player_weather(id, None),
             Deed::Border(id) => _ = self.set_player_border(id, None),
@@ -111,6 +110,7 @@ impl Sim {
             self.clear_sidebar(plugin, id);
             self.close_form(plugin, id);
             self.close_menu(plugin, id);
+            self.set_fogs(plugin, id, Vec::new());
         }
     }
 }

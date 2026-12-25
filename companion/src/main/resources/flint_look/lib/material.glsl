@@ -6,7 +6,7 @@ uniform sampler2D specular;
 /* The G-buffer:
  * colortex0  the picture (gbuffers), then the lit scene
  * colortex1  direction of the surface (rg), light of the sky and of blocks (ba)
- * colortex2  smoothness, reflectance (labPBR), glow, kind / 16
+ * colortex2  smoothness, reflectance (labPBR), glow, kind / 16; of water the biome's colour, kind / 16
  */
 struct Look {
     vec3 normal;

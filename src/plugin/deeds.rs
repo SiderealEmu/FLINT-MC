@@ -13,7 +13,6 @@ pub enum Deed {
     Flight(i32),
     Hidden(i32),
     Unnoticed(i32),
-    Fogs(i32),
     Time(i32),
     Weather(i32),
     Border(i32),
@@ -50,7 +49,7 @@ impl Deed {
     /// The player it was done to.
     fn player(self) -> Option<i32> {
         match self {
-            Deed::Flight(id) | Deed::Hidden(id) | Deed::Unnoticed(id) | Deed::Fogs(id) | Deed::Time(id) | Deed::Weather(id) | Deed::Border(id) => Some(id),
+            Deed::Flight(id) | Deed::Hidden(id) | Deed::Unnoticed(id) | Deed::Time(id) | Deed::Weather(id) | Deed::Border(id) => Some(id),
             Deed::ListName(id) | Deed::ListOrder(id) | Deed::NameTag(id) | Deed::Disguise(id) | Deed::Skin(id) | Deed::Moves(id) => Some(id),
             Deed::OwnBody(id) | Deed::Fade(id) | Deed::Screen(id) | Deed::Block(id, ..) | Deed::Sea(id) => Some(id),
             Deed::Compass(id) | Deed::View(id) | Deed::Shaking(id) => Some(id),
