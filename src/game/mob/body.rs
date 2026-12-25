@@ -362,7 +362,7 @@ fn show_bedrock(m: &mut Mob) {
 
 /// It strikes.
 pub fn swung(m: &mut Mob) {
-    if let Some(b) = &mut m.body {
+    if let Some(b) = m.rare_mut().and_then(|r| r.body.as_mut()) {
         b.swung = true;
     }
 }
@@ -396,27 +396,27 @@ impl Mob {
 
 /// One tick of a mob's movements, before its viewers are told anything.
 pub fn tick(m: &mut Mob) {
-    let Some(b) = m.body.as_deref_mut() else { return };
+    let (at, rides, dead, hurt) = (m.pos, m.vehicle.is_some(), m.dead, m.hurt_time as i32);
+    let Some(b) = m.rare_mut().and_then(|r| r.body.as_deref_mut()) else { return };
     b.age += 1;
-    let went = (m.pos[0] - b.at[0]).powi(2) + (m.pos[2] - b.at[2]).powi(2);
-    b.at = m.pos;
+    let went = (at[0] - b.at[0]).powi(2) + (at[2] - b.at[2]).powi(2);
+    b.at = at;
     // (Not when it was carried off or put somewhere else, as a new one is.)
-    b.still = if went > 1e-4 && went < 4.0 && b.age > 1 && m.vehicle.is_none() { 0 } else { b.still.saturating_add(1) };
-    let walks = b.still < STANDS && !m.dead;
+    b.still = if went > 1e-4 && went < 4.0 && b.age > 1 && !rides { 0 } else { b.still.saturating_add(1) };
+    let walks = b.still < STANDS && !dead;
     if walks != b.walks {
         (b.walks, b.since, b.changed) = (walks, b.age, true);
     }
     if b.act.is_some_and(|a| a.ends.is_some_and(|e| b.age >= e)) {
         (b.act, b.changed) = (None, true);
     }
-    let hurt = m.hurt_time as i32;
     if hurt > std::mem::replace(&mut b.hurt, hurt) {
         b.start(shapes::HURT, Rank::Hurt);
     }
     if std::mem::take(&mut b.swung) {
         b.start(shapes::ATTACK, Rank::Attack);
     }
-    if m.dead && !b.dying {
+    if dead && !b.dying {
         (b.dying, b.changed) = (true, true);
         b.start(shapes::DEATH, Rank::Death);
     }
@@ -428,7 +428,7 @@ pub fn tick(m: &mut Mob) {
 /// It is back from the dead, and begins again as a new one.
 pub fn revive(m: &mut Mob) {
     let at = m.pos;
-    if let Some(b) = m.body.as_deref_mut() {
+    if let Some(b) = m.rare_mut().and_then(|r| r.body.as_deref_mut()) {
         *b = Body { first: b.first, light: b.light, size: b.size, ..Body::new(b.shape, at) };
     }
 }
@@ -450,7 +450,7 @@ fn first(m: &Mob, b: Option<&Body>) -> i32 {
 
 /// Number its bones from `first` on, and not after the mob's own id (a disguised player's).
 pub fn number(m: &mut Mob, first: i32) {
-    if let Some(b) = &mut m.body {
+    if let Some(b) = m.rare_mut().and_then(|r| r.body.as_mut()) {
         b.first = Some(first);
     }
 }
@@ -462,7 +462,7 @@ pub fn passengers(m: &Mob) -> Vec<i32> {
 
 /// Whether some Java player sees it; what they see is worked out from then on.
 pub fn watch(m: &mut Mob, watched: bool) {
-    let Some(mut b) = m.body.take() else { return };
+    let Some(mut b) = m.rare_mut().and_then(|r| r.body.take()) else { return };
     if watched && !b.watched {
         b.yaw = pack_degrees(m.body_yaw);
         b.look = look(m);
@@ -481,7 +481,7 @@ pub fn watch(m: &mut Mob, watched: bool) {
 pub fn wants_light(m: &mut Mob) -> Option<[[i32; 3]; 2]> {
     let up = seat(m, m.passengers.len())[1] as f64;
     let (pos, eye) = (m.pos, m.eye_height());
-    let b = m.body.as_deref_mut().filter(|b| b.watched)?;
+    let b = m.rare_mut().and_then(|r| r.body.as_deref_mut()).filter(|b| b.watched)?;
     let block = |y: f64| [pos[0].floor() as i32, (pos[1] + y).floor() as i32, pos[2].floor() as i32];
     let there = block(up);
     if there == b.lit.0 && b.age.wrapping_sub(b.lit.1) < 20 {
@@ -493,7 +493,7 @@ pub fn wants_light(m: &mut Mob) -> Option<[[i32; 3]; 2]> {
 
 /// The light to show it in (as Java packs it), -1 for what its client finds.
 pub fn set_light(m: &mut Mob, light: i32) {
-    if let Some(b) = &mut m.body {
+    if let Some(b) = m.rare_mut().and_then(|r| r.body.as_mut()) {
         b.light = light;
     }
 }
@@ -597,7 +597,7 @@ pub fn show(m: &Mob, at: [f64; 3], out: &mut Vec<MobSpawn>) {
 
 /// What Java viewers of a mob's bones need to hear this tick.
 pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
-    let Some(mut b) = m.body.take() else { return };
+    let Some(mut b) = m.rare_mut().and_then(|r| r.body.take()) else { return };
     if b.watched {
         b.tell(m, out);
     }

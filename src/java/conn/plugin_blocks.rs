@@ -306,6 +306,7 @@ impl Play {
                 b.var(pos.z);
                 b.bytes(&data);
             });
+            self.light_sent(pos, std::time::Instant::now());
         }
     }
 

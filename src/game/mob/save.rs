@@ -478,12 +478,14 @@ pub fn carry_on(mut old: Mob, new: &mut Mob) {
     (new.last_damage, new.last_damage_tick) = (old.last_damage, old.last_damage_tick);
     (new.no_action_time, new.ambient_sound_time, new.swing) = (old.no_action_time, old.ambient_sound_time, old.swing);
     (new.spawn_reason, new.xp_reward) = (old.spawn_reason, old.xp_reward);
-    new.team = old.team;
+    if new.team != old.team {
+        new.team = old.team.clone();
+    }
     // The goals it is busy with. (A brain is made anew from its memories in vanilla too, and
     // other gear can mean other goals.)
     if new.ai.brain.is_none() && new.equipment == old.equipment && new.ai.same_goals(&old.ai) {
-        new.ai = old.ai;
         (new.target, new.unfit_target) = (old.target, old.unfit_target);
+        new.ai = old.ai;
     }
 }
 

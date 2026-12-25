@@ -82,6 +82,22 @@ impl Notes {
         self.chunks.first().map_or((), crate::game::crew::fetch);
     }
 
+    /// Take over what `new` has, in no more room than that needs: every mob keeps its notes.
+    fn write(&mut self, new: &Notes) {
+        fn all<T: Copy>(to: &mut Vec<T>, from: &[T]) {
+            to.clear();
+            to.reserve_exact(from.len());
+            to.extend_from_slice(from);
+        }
+        (self.parts, self.spoiled, self.any_items, self.items) = (new.parts, new.spoiled, new.any_items, new.items);
+        all(&mut self.ids, &new.ids);
+        all(&mut self.kin, &new.kin);
+        all(&mut self.areas, &new.areas);
+        all(&mut self.item_areas, &new.item_areas);
+        all(&mut self.chunks, &new.chunks);
+        all(&mut self.hives, &new.hives);
+    }
+
     fn clear(&mut self) {
         (self.parts, self.spoiled, self.any_items, self.items) = (0, false, None, false);
         self.ids.clear();
@@ -113,15 +129,14 @@ pub fn take(notes: &mut Notes, f: impl FnOnce()) {
         }
     }
     let over = Over;
-    notes.clear();
-    NOTES.with_borrow_mut(|n| std::mem::swap(n, notes));
+    NOTES.with_borrow_mut(Notes::clear);
     // Dice that are not the mob's own are everybody's: whoever rolls them has to wait for its
     // turn, and they are put back.
     let dice = fastrand::get_seed();
     TAKING.set(true);
     f();
     drop(over);
-    NOTES.with_borrow_mut(|n| std::mem::swap(n, notes));
+    NOTES.with_borrow(|n| notes.write(n));
     if fastrand::get_seed() != dice {
         notes.spoiled = true;
         fastrand::seed(dice);

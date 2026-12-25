@@ -367,7 +367,9 @@ impl Sim {
         let gear = t.fx && lent.is_none() && self.mobs.list.get(&id).is_some_and(|m| fx_gear_on(m));
         let mut start = t.out.len();
         if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| !m.removed) {
-            m.controlled = lent;
+            if lent.is_some() || m.controlled.is_some() {
+                m.controlled = lent;
+            }
             let hives = &self.eng.spawners.hive;
             let hive_full = |p: [i32; 3]| hives.get(&p).is_some_and(|h| h.full());
             let mut cx = t.env.cx(&t.region, &scene, &mut t.out);
@@ -393,7 +395,7 @@ impl Sim {
                     mob::tick::lives(m, &mut cx);
                 }
             }
-            lent = self.mobs.list.get_mut(&id).and_then(|m| m.controlled.take());
+            lent = self.mobs.list.get_mut(&id).and_then(|m| m.rare_mut()?.controlled.take());
         }
         if let Some(v) = lent {
             self.mobs.list.insert(v.id, v);
