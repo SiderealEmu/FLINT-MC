@@ -89,6 +89,7 @@ pub(super) fn only_tells(a: &Action, quiet: bool) -> bool {
         | Action::Particle { .. }
         | Action::Particles { .. }
         | Action::LandingDust { .. }
+        | Action::MooshroomPuff { .. }
         | Action::Snowflake { .. }
         | Action::BubbleBurst { .. }
         | Action::Passed { .. }

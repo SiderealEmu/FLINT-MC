@@ -852,7 +852,10 @@ impl Conn {
                     b.str(&burst.for_bedrock(n));
                 });
             }
-            CmdEvent::Drifting { .. } => {}
+            CmdEvent::Drifting { count: ..=1, .. } => {}
+            CmdEvent::Drifting { particle, pos, spread, count, .. } => {
+                self.cmd_event(&CmdEvent::Particle { particle: particle.clone(), force: false, pos: *pos, delta: *spread, speed: 0.0, count: *count });
+            }
             CmdEvent::WorldSpawn(crate::world::SpawnPoint { pos, dim, .. }) => {
                 self.send(SET_SPAWN_POSITION, |b| {
                     b.zz32(1); // world spawn
