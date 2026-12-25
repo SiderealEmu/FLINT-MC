@@ -1,8 +1,9 @@
 # Multi-core world ticking
 
-Status: **being built, stage by stage.** Built so far: mobs, redstone, water and lava think
-ahead on every core, the overworld, the Nether and the End tick side by side, and so do areas of one
-world that are far apart ([what is built](#what-is-built)). The rest of this page is the plan. The
+Status: **built, and part of 0.9.** Mobs, redstone, water and lava think ahead on every core, the
+overworld, the Nether and the End tick side by side, and so do areas of one world that are far apart
+([what is built](#what-is-built)). The rest of this page is the plan it came from, with what may
+still follow: more cores for a crowd in one place, and worlds over several machines. The
 [coding rules](#coding-rules-for-every-thread-starting-now) at the end apply to all code.
 
 It is on by default. `multi_core_ticking = false` in flint.toml turns it off, and
@@ -10,7 +11,7 @@ It is on by default. `multi_core_ticking = false` in flint.toml turns it off, an
 
 ## Summary
 
-Most of the game still runs on one core. This is the plan to use every core while
+The plan is to use every core while
 giving **exactly the result the one-core tick gives**: the same blocks, the same redstone
 timing, the same farm output, the same packets in the same order.
 
@@ -729,9 +730,11 @@ the players, milliseconds a tick:
 | One player | 2.9 | 3.0 |
 | Nobody | 0.2 | 0.2 |
 
-The numbers of small servers differ by less than they vary from run to run. With 100 players all four
-cores are busy to the end of a tick, so this machine cannot tell how far it goes with more. A crowd in
-one place is one area: there the thinking ahead above is all there is.
+The numbers of small servers differ by less than they vary from run to run; in pairs run at the same
+time, five players together on a single core cost 3 to 5 in 100 more. With 100 players all four
+cores are busy to the end of a tick, so this machine cannot tell how far it goes with more. All of
+this was measured with bots. A crowd in one place is one area: there the thinking ahead above is all
+there is.
 
 **What clients are told of mobs** (`track_mobs`) is worked out on every core too, and the picture
 of all entities is kept from one tick to the next.
