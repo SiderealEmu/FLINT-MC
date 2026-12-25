@@ -2210,6 +2210,25 @@ impl pl::Host for Sim {
             _ => {}
         }
     }
+    fn about_to_move(&mut self, entity: i32, to: pl::Location) {
+        self.stay_in(None);
+        // (Players are told all kinds of things on a journey, and riders come along.)
+        let alone = |s: &Sim| !s.players.contains_key(&entity) && s.riders(entity).is_empty();
+        let (d, there) = (game_dim(to.dimension), [to.x, to.z]);
+        if self.apart.is_some() {
+            if self.goes_to(entity) && alone(self) && self.goes_between(d, there, there) {
+                self.stay_in(Some(d));
+                return;
+            }
+        } else if self.goes_to(entity) && alone(self) && self.dim() == d {
+            let from = self.place();
+            if self.goes_between(d, there, there) && self.place() == from {
+                self.stay_in(Some(d));
+                return;
+            }
+        }
+        self.about_to_look();
+    }
     fn about_to_look_around(&mut self, d: pl::Dimension, from: [f64; 2], to: [f64; 2]) {
         self.stay_in(None);
         let d = game_dim(d);

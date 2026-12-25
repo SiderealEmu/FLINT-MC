@@ -3487,7 +3487,9 @@ impl server::Host for State {
 
     fn teleport(&mut self, entity: i32, to: Location) {
         if sane(to) {
-            self.host().teleport(entity, to)
+            let host = self.host.get();
+            host.about_to_move(entity, to);
+            host.teleport(entity, to)
         }
     }
 
@@ -5237,7 +5239,7 @@ impl server::Host for State {
 
     fn start_job(&mut self, name: String, input: Vec<u8>) -> Result<u32, String> {
         self.not_in_a_job()?;
-        let (Some((pool, maker)), Some(reads)) = (self.pool.clone(), self.host().reads()) else { return Err("the server is not running yet".into()) };
+        let (Some((pool, maker)), Some(reads)) = (self.pool.clone(), self.lightly().reads()) else { return Err("the server is not running yet".into()) };
         if input.len() > jobs::DATA_MAX {
             return Err(format!("what it is to know is bigger than {} MiB", jobs::DATA_MAX >> 20));
         }

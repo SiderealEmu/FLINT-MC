@@ -575,3 +575,49 @@ fn sleepers_are_counted_over_all_areas() {
         assert_eq!(heard, Some((3, 1)), "{id}");
     }
 }
+
+/// A plugin that moves something a few steps leaves the areas as they are, and what it moves into the
+/// land of others gets there too.
+#[test]
+fn short_moves_by_plugins_keep_the_areas() {
+    use crate::plugin::{Host, Location};
+    let mut s = sim("areas-moves");
+    s.sides.split_small = true;
+    (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+    s.rules.set("spawn_mobs", 0);
+    s.next_id = 5000;
+    let _told: Vec<(i32, Rx)> = [0.5, 1200.5].map(|x| join(&mut s, Dim::Overworld, [x, -60.0, 0.5])).into();
+    let to = |x: f64| Location { dimension: crate::plugin::Dimension::Overworld, x, y: -60.0, z: 8.5, yaw: 0.0, pitch: 0.0 };
+    let made = ["armor_stand", "text_display"].map(|kind| Host::spawn_entity(&mut *s, &format!("minecraft:{kind}"), to(8.5), Some("{NoGravity:1b}")).unwrap());
+    let split = |s: &mut Sim| {
+        for _ in 0..3 {
+            s.run_tick();
+        }
+        assert!(s.scattered(Dim::Overworld), "no areas");
+    };
+    let moves = |s: &mut Sim, id: i32, x: f64| {
+        s.about_to_move(id, to(x));
+        Host::teleport(s, id, to(x));
+        s.has_looked();
+        let apart = s.scattered(Dim::Overworld);
+        assert!(s.goes_to(id), "{id} is gone");
+        let pos = s.mobs.list.get(&id).map(|m| m.pos).or(s.entities.get(&id).map(|e| e.pos));
+        assert_eq!(pos.unwrap()[0], x);
+        apart
+    };
+    for id in made {
+        split(&mut s);
+        assert!(moves(&mut s, id, 12.5), "a few steps put the level together");
+        split(&mut s);
+        assert!(!moves(&mut s, id, 1208.5), "into another area");
+        split(&mut s);
+        assert!(moves(&mut s, id, 1204.5), "it belongs to the other area now");
+        split(&mut s);
+    }
+    // Whoever rides comes along: that is for all of the level.
+    let [stand, sign] = made;
+    s.enter(Dim::Overworld);
+    assert!(s.start_riding(sign, stand, true));
+    split(&mut s);
+    assert!(!moves(&mut s, stand, 1206.5));
+}
