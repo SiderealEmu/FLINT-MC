@@ -183,10 +183,18 @@ fn amethyst_next_to_a_sensor_resonates() {
     let far = [9, -60, 0];
     s.command_setblock(far, "sculk_sensor");
     step(&mut s, 1);
+    let (_, mut told) = join(&mut s, [5.5, -60.0, 0.5]);
     s.game_event(GameEvent::Eat, [-2.5, -60.0, 0.5], GameCtx::NONE);
     step(&mut s, 3);
     assert_eq!(phase(&s, p), "active");
     assert_eq!(phase(&s, far), "inactive");
+    let mut hums = Vec::new();
+    while let Ok(e) = told.try_recv() {
+        if let Event::BedrockLevelEvent { pos, id: 1067, data } = &*e {
+            hums.push((*pos, *data));
+        }
+    }
+    assert_eq!(hums, [([1.0, -60.0, 0.0], 1000)], "Bedrock hears its pitch in thousandths");
     step(&mut s, 9);
     assert_eq!(phase(&s, far), "active", "the resonance travelled eight blocks");
     assert_eq!(s.eng.listeners.blocks[&far].last_frequency, 8, "resonate_8 carries the frequency on");
