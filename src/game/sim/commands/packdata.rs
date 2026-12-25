@@ -87,7 +87,7 @@ impl File {
 }
 
 /// The same for many files (their marks are known) and what else they depend on.
-pub(super) fn marks(files: &[File], more: impl Hash) -> u64 {
+pub(super) fn marks<'a>(files: impl IntoIterator<Item = &'a File>, more: impl Hash) -> u64 {
     let mut h = DefaultHasher::new();
     more.hash(&mut h);
     for f in files {
@@ -143,6 +143,7 @@ pub(super) fn load_data(files: Vec<File>, packs: &[String], vanilla_at: Option<u
     };
     let mut tag_lists: BTreeMap<(String, String), Vec<(usize, Value)>> = BTreeMap::new();
     let (mut entries, mut loot, mut advancements, mut recipes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let of_recipes = marks(files.iter().filter(|f| matches!(f.kind, Kind::Recipe)), (vanilla_at, gone));
     let read = crew::map(&files, 16, |f| f.stack.iter().map(|(at, raw)| (*at, raw.json())).collect::<Vec<_>>());
     for (f, read) in files.into_iter().zip(read) {
         let (list, dir) = match f.kind {
@@ -208,7 +209,7 @@ pub(super) fn load_data(files: Vec<File>, packs: &[String], vanilla_at: Option<u
     // Item tags decide what ingredients take, so changed tags need the recipes read again.
     let tags_changed = !crate::data::items::datapack_overlay_keys().is_empty();
     let old_recipes = crate::game::recipe::used();
-    crate::game::recipe::install((tags_changed || !crafted.is_empty()).then_some(crafted));
+    crate::game::recipe::install_known((tags_changed || !crafted.is_empty()).then_some(crafted), of_recipes);
     // Advancements name all of these.
     let read = check(&advancements, packs, &mut names, &mut errors, |v| v);
     let made: BTreeMap<String, Value> = advancements.iter().zip(read).filter_map(|(f, v)| Some((f.id.clone(), v?))).collect();

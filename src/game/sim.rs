@@ -68,6 +68,7 @@ pub(in crate::game) mod springs;
 mod bundle;
 mod bookshelf;
 mod cake;
+mod clock;
 mod composter;
 mod containers;
 mod tickers;
@@ -1026,8 +1027,11 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     if let Some(part) = test {
         playtest::play(&mut sim, &part);
     }
-    let mut tick = tokio::time::interval(Duration::from_millis(50));
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut clock = clock::Clock::new(tokio::time::Instant::now());
+    let alarm = tokio::time::sleep_until(clock.next);
+    tokio::pin!(alarm);
+    // Whether the game stood still the last time somebody looked: what it missed is not made up for.
+    let mut still = false;
     // `/tick rate` changes the period; `/tick sprint` runs ticks back to back.
     let mut period = sim.tick_period();
     sim.cmd.control.tick_millis.store(period.0.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
@@ -1046,6 +1050,14 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     // A tick is due, after this many messages: all that were there when its time came.
     let mut due: Option<(usize, bool)> = None;
     loop {
+        // Plugin timers keep running while nobody is online (the game itself waits).
+        // With nobody online the game runs for pause_when_empty_seconds, then only plugin
+        // timers and profilers keep the loop going.
+        let awake = !sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty() || sim.land.at_the_door();
+        if std::mem::replace(&mut still, !awake) && awake {
+            clock.restart(tokio::time::Instant::now());
+            alarm.as_mut().reset(clock.next);
+        }
         let turn = match &mut due {
             Some((left @ 1.., _)) => {
                 *left -= 1;
@@ -1065,10 +1077,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 msg = rx.recv() => Turn::Mail(msg),
                 _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => Turn::Keep,
                 _ = door.tick(), if sim.land.at_the_door() => Turn::Door,
-                // Plugin timers keep running while nobody is online (the game itself waits).
-                // With nobody online the game runs for pause_when_empty_seconds, then only plugin
-                // timers and profilers keep the loop going.
-                _ = tick.tick(), if !period.1 && (!sim.players.nobody() || sim.plugins.timers || sim.cmd.prof.active() || sim.awake_while_empty() || sim.land.at_the_door()) => {
+                _ = &mut alarm, if !period.1 && awake => {
                     due = Some((rx.len(), false));
                     continue;
                 }
@@ -1121,6 +1130,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                             }
                         }
                         sim.start_plugins(&plugins);
+                        still = true;
                     }
                     Some(msg) => {
                         // (Whoever needs land that is not there yet waits for it, alone.)
@@ -1163,6 +1173,13 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 sim.go_back(here);
             }
             Turn::Tick { sprint } => {
+                let now = tokio::time::Instant::now();
+                if sprint {
+                    clock.restart(now);
+                } else if let Some((behind, ticks)) = clock.tick(now, period.0) {
+                    log::warn!("Can't keep up! Is the server overloaded? Running {}ms or {ticks} ticks behind", behind.as_millis());
+                }
+                alarm.as_mut().reset(clock.next);
                 sim.cmd.control.begin();
                 sim.let_through();
                 if sim.count_empty_tick() || sprint { sim.run_tick() } else { sim.idle_tick() }
@@ -1175,11 +1192,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
         sim.cmd.control.end();
         let now = sim.tick_period();
         if now != period {
-            if now.0 != period.0 {
-                sim.cmd.control.tick_millis.store(now.0.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
-                tick = tokio::time::interval_at(tokio::time::Instant::now() + now.0, now.0);
-                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-            }
+            sim.cmd.control.tick_millis.store(now.0.as_millis() as u32, std::sync::atomic::Ordering::Relaxed);
             period = now;
         }
     }
@@ -1749,6 +1762,14 @@ impl Sim {
             if dx * dx + dy * dy + dz * dz <= range * range && self.notices(p, &ev) {
                 let _ = p.tx.send(ev.clone());
             }
+        }
+    }
+
+    /// `broadcast_near` for what only Bedrock's players are told: `ev` is asked for it if there is
+    /// one of them, or a recording is made.
+    fn tell_bedrock_near(&self, pos: [f64; 3], range: f64, ev: impl FnOnce() -> Event) {
+        if self.helper.is_some() || self.players.tape.is_some() || self.players.values().any(|p| p.snap.edition == Edition::Bedrock) {
+            self.broadcast_near(pos, range, ev());
         }
     }
 
@@ -3642,7 +3663,7 @@ impl Sim {
         }
         self.tell_places();
         self.scene_rests();
-        self.world.light_up();
+        self.world.light_up_in_time();
         self.flush();
     }
 

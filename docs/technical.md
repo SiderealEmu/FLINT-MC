@@ -221,15 +221,30 @@ what it sends.
   most kinds take less time than on vanilla (`@e[tag=x,limit=1]` a twentieth, scores, predicates
   and returns half to four fifths). Commands that put items in chests take longer than there,
   about 2 microseconds each.
+- **`/reload` reads what changed.** The game stands still while data packs are read again, on
+  vanilla as on Flint, so whoever works on a pack waits for it all day. Flint knows each file by a
+  hash of its bytes (of a zipped one, as it lies in the zip). If only functions changed, only those
+  are parsed again; if a tag, loot table or the like did, all that may name it is read again, on
+  every core, and the recipes only if one of them or a tag they name changed. A pack of
+  9,500 files took 700 ms to reload before; now it takes 20 ms with a changed function and 180 ms
+  with a changed tag on four cores (vanilla: 2 to 4 seconds)
+  ([`src/game/sim/commands/packdata.rs`](../src/game/sim/commands/packdata.rs)).
 - **Blocks that change are lit together.** A block that changes is put on a list
-  ([`src/world/due.rs`](../src/world/due.rs)), and all of a tick's changes are lit in one pass at
-  its end, or as soon as somebody asks for light near one of them, so nobody ever sees old light
-  (a chunk on its way to a player is one who asks). Light goes from the brightest place down, so
+  ([`src/world/due.rs`](../src/world/due.rs)), and all of them are lit in one pass, every fifth
+  tick or as soon as somebody asks for light near one of them, so nobody ever sees old light
+  (a chunk on its way to a player is one who asks). Clients work out light themselves, so beside a
+  machine often nobody does, and five ticks of it cost one pass. Light goes from the brightest place down, so
   each place gets it once however many lamps there are, and what is back as it was needs
   nothing. A roof of 1,024 blocks is lit in a fourteenth of the time it took block by block, a
   floor of 256 lamps in a sixteenth, flowing water in a half to a fifth, and new land, whose
   chunks only trade light where one side of a border is darker, in a third (`cargo test --release
   how_long_light_takes -- --ignored --nocapture`).
+- **Blocks on their way are numbers.** For vanilla each block a piston moves is a block entity with
+  shapes and saved data of its own. Flint keeps its state and how far it has got
+  ([`src/world/movers.rs`](../src/world/movers.rs)); its boxes are worked out when something comes
+  near, and what a save says of it is written down when somebody looks (`Compound::later`). With the
+  light above, 517 pistons that push rows of ten slime blocks back and forth, with ten players
+  around, went from 13.6 to 8.7 ms a tick, and their slowest tick from 70 to 32 ms.
 - **Light moves 256 blocks at a time.** The usual way to spread light is a queue: take a block,
   look at its six neighbours, put those that get brighter into the queue. Flint
   ([`src/world/flood.rs`](../src/world/flood.rs)) keeps the levels of a layer of 16 by 16 blocks as
@@ -1135,6 +1150,10 @@ what it sends.
   list with the names of items, blocks, mobs, effects, sounds and so on, and of this world's
   teams, objectives, boss bars and functions, which are told again when they change. RCON
   speaks vanilla's protocol.
+- Late ticks are made up for as in vanilla (`game/sim/clock.rs`): what a large `/fill` or a slow
+  plugin held up is run right after each other until the game is on time again. Only a game that is
+  more than two seconds behind lets ticks go, at most every 15 seconds, and the log says so
+  ("Can't keep up!").
 - Data packs and functions: packs in the world's `datapacks` folder (folders or zip files,
   with `pack.mcmeta` overlays, and a `filter` that takes away files of the packs below, vanilla's
   among them) are enabled like vanilla (level.dat `DataPacks`, new packs switched on). Their `.mcfunction` files run with `/function`, macros (`$` lines with
@@ -1182,14 +1201,22 @@ what it sends.
   plugin. A patch for one of the world's own dimensions is applied to the saved entry as the
   world opens (`world/dimgen.rs`) and not saved. The packs stand in the order the plugins
   start, and `plugin_packs::clashes` finds the files and keys two of them set differently.
-- Two keys of Flint's own in world files; vanilla passes over both. A jigsaw structure with
+- Three keys of Flint's own in world files; vanilla passes over them. A jigsaw structure with
   `"flint:level_ground": {"radius": 40, "max_difference": 12, "max_step": 6}` starts only where
   the ground within that many blocks of its middle differs by no more than that many blocks in
   height, and by no more than `max_step` between places six blocks apart, so not at the edge of
   a cliff, and lies under no more than `max_water` blocks of water (the last two may be left
   out); its set then tries its other structures, as when the biome is wrong. It
   looks at the heightmap of `project_start_to_heightmap` (`WORLD_SURFACE_WG` without one).
-  `/place` does not ask for it. A structure set's placement takes `"flint:exclusion_zones"`, a list
+  `/place` does not ask for it. Another key of a jigsaw structure, `"flint:even_ground": {"max_slope": 0.34, "max_change": 7,
+  "stairs": "minecraft:cobblestone_stairs", "bridge": "minecraft:oak_planks", "posts":
+  "minecraft:oak_log"}`, fits a village to hills (`structure/even.rs`): its `terrain_matching` pieces,
+  the streets, get heights of their own that climb no more than `max_slope` blocks in one, with
+  `stairs` where they climb; the ground is cut to streets and houses, and filled up by no more than two
+  blocks; where the land falls away further, streets go over it on `bridge` and all stands on
+  `posts`. Nothing is built where the land lies more than `max_change` blocks higher or lower. The
+  last three may be left out. It takes the place of the beard of `terrain_adaptation`, which must not be
+  `none`, and is passed over in land that a plugin makes. A structure set's placement takes `"flint:exclusion_zones"`, a list
   of more zones like vanilla's one `exclusion_zone`.
 - Dimensions (`world/dim.rs`) are a list settled as the world opens, with 64 places behind
   it for worlds that plugins make while the server runs. Everything that differs
@@ -1294,6 +1321,8 @@ what it sends.
   library do). The Bedrock pack declares `pbr`, without which players cannot turn Vibrant Visuals
   on while they are on the server. Look settings, names with numbers, go to Java players on
   `flint:look` before they join; the companion mod puts them into its own shaders.
+  A plugin can lay fogs of the pack over the biome's for one Bedrock player (`set-fogs`). A client is
+  told all its fogs at once, so the border's red one goes along with them (`src/bedrock/conn/border.rs`).
   Where a plugin wants it, players see their own body when they look down
   (`src/plugin/own_body.rs`). Bedrock draws only a hand in first person, with a model that hangs
   on the camera, so the pack adds a body without head and arms to Mojang's file of the player and

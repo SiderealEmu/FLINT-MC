@@ -556,9 +556,10 @@ pub enum Event {
     #[serde(skip)]
     ChunksAgain(Arc<[crate::world::ChunkPos]>),
     /// Blocks this player is shown in place of the real ones from now on, whatever becomes of
-    /// those (None: no longer; the real one follows). In the dimension they are in.
+    /// those (None: no longer; the real one follows), and `Event::BlockChanged::layer`. In the
+    /// dimension they are in.
     #[serde(skip)]
-    Mirages(Arc<[([i32; 3], Option<u16>)]>),
+    Mirages(Arc<[([i32; 3], Option<u16>, bool)]>),
     /// A moving structure as blocks, for those too far away to see its entities.
     #[serde(skip)]
     Shade(shade::Shade),
@@ -693,6 +694,9 @@ pub enum Event {
     /// Whether this player sees their own body when they look down (`plugin::own_body`).
     #[serde(skip)]
     OwnBody { shown: bool },
+    /// The fogs a plugin lays over the biome's for this player (`set-fogs`). Bedrock only.
+    #[serde(skip)]
+    Fogs(Arc<[String]>),
     /// Something for a mod in this player's game (`plugin::mods`). Java only.
     #[serde(skip)]
     ToMod { channel: Arc<str>, data: Arc<[u8]> },

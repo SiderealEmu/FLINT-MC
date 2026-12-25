@@ -156,7 +156,14 @@ func init() {
 			e.Console("tp Mover %d.5 60 %d.5", x, z)
 			a.WaitFor(20, func() bool { return a.Pos[1] > 0 })
 			a.Ticks(12)
-			scene("glides", 30, func() { a.Say(packet.InputFlagStartGliding) })
+			scene("glides", 30, func() {
+				// (The jump key, pressed while falling, opens the wings.)
+				a.Look(-90, 20)
+				a.Hold(Controls{Jump: true, Forward: 1})
+				a.Say(packet.InputFlagStartGliding)
+				a.Ticks(2)
+				a.Hold(Controls{Forward: 1})
+			})
 			scene("stops gliding", 50, func() { a.Say(packet.InputFlagStopGliding) })
 		},
 	})

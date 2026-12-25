@@ -672,6 +672,7 @@ pub trait Host {
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {}
     fn show_player(&mut self, id: i32) {}
     fn show_own_body(&mut self, id: i32, shown: bool) {}
+    fn set_fogs(&mut self, id: i32, fogs: Vec<String>) {}
     fn set_unnoticed_by(&mut self, id: i32, by: Onlookers) {}
     fn unnoticed_by(&self, id: i32) -> Onlookers {
         Onlookers::empty()

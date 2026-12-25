@@ -16,8 +16,8 @@ use super::update::*;
 use super::*;
 use crate::data::behavior::{self, Push};
 use crate::game::kind::{self, Kind};
-use crate::nbt::Tag;
-use crate::world::movers::Mover;
+use crate::nbt::{Compound, Tag};
+use crate::world::movers::{Mover, boxes_off};
 
 /// Vanilla `PistonStructureResolver.MAX_PUSH_DEPTH`.
 const MAX_PUSH: usize = 12;
@@ -52,7 +52,7 @@ impl Moving {
 /// Moving piston block entities and their tick order.
 #[derive(Default)]
 pub struct Pistons {
-    pub map: HashMap<P, Moving>,
+    pub map: rustc_hash::FxHashMap<P, Moving>,
     order: Vec<(P, u32)>,
     next_slot: u32,
     /// Vanilla `ServerLevel.isHandlingTick`: scheduled ticks are running.
@@ -82,6 +82,8 @@ struct Ids {
     sticky: u16,
     slime: u16,
     honey: u16,
+    /// Arms by the way they face, whole and short ones.
+    heads: [[u16; 6]; 2],
 }
 
 fn ids() -> &'static Ids {
@@ -89,7 +91,9 @@ fn ids() -> &'static Ids {
     IDS.get_or_init(|| {
         let r = registry();
         let b = |n: &str| r.block(n).map(|b| b.default).expect(n);
-        Ids { moving: b("moving_piston"), head: b("piston_head"), piston: b("piston"), sticky: b("sticky_piston"), slime: b("slime_block"), honey: b("honey_block") }
+        let head = |short, d| kind::set_dir(kind::set_bool(b("piston_head"), "short", short), "facing", d);
+        let heads = [false, true].map(|short| [0, 1, 2, 3, 4, 5].map(|d| head(short, d)));
+        Ids { heads, moving: b("moving_piston"), head: b("piston_head"), piston: b("piston"), sticky: b("sticky_piston"), slime: b("slime_block"), honey: b("honey_block") }
     })
 }
 
@@ -113,8 +117,7 @@ fn is_sticky_block(state: u16) -> bool {
 }
 
 fn can_stick_to_each_other(a: u16, b: u16) -> bool {
-    let (i, h, s) = (ids(), ids().honey, ids().slime);
-    let _ = i;
+    let (h, s) = (ids().honey, ids().slime);
     if is(a, h) && is(b, s) || is(a, s) && is(b, h) {
         return false;
     }
@@ -134,6 +137,23 @@ fn rel_n(p: P, d: u8, n: i32) -> P {
 fn moving_state(dir: u8, sticky: bool) -> u16 {
     let s = kind::set_dir(ids().moving, "facing", dir);
     kind::set_str(s, "type", if sticky { "sticky" } else { "normal" })
+}
+
+/// A `piston` block entity as vanilla saves it, from the numbers `save_moving` has for it.
+fn moving_entity([x, y, z, moved, told, progress]: [i32; 6]) -> Vec<(String, Tag)> {
+    let id = crate::data::block_entities::full_id("piston");
+    let all = [
+        ("blockState", crate::world::chunk::state_tag(moved as u16)),
+        ("facing", Tag::Byte(told as i8)),
+        ("progress", Tag::Float(f32::from_bits(progress as u32))),
+        ("extending", Tag::Byte((told >> 8 & 1) as i8)),
+        ("source", Tag::Byte((told >> 9 & 1) as i8)),
+        ("id", Tag::String(id)),
+        ("x", Tag::Int(x)),
+        ("y", Tag::Int(y)),
+        ("z", Tag::Int(z)),
+    ];
+    all.into_iter().map(|(k, v)| (k.to_string(), v)).collect()
 }
 
 impl Pistons {
@@ -471,7 +491,7 @@ impl Sim {
             let ms = kind::set_dir(ids().moving, "facing", dir);
             self.set_block_flags(to, ms, fl::SKIP_BE_SIDE_EFFECTS | fl::MOVE_BY_PISTON | fl::INVISIBLE);
             self.new_moving(to, shapes[i], dir, extending, false);
-            self.broadcast_near(pos_f(to), 64.0, Event::BedrockMovingBlock { pos: to, moved: shapes[i], piston, expanding: extending });
+            self.tell_bedrock_near(pos_f(to), 64.0, || Event::BedrockMovingBlock { pos: to, moved: shapes[i], piston, expanding: extending });
             to_update.push(s);
         }
         if extending {
@@ -480,7 +500,7 @@ impl Sim {
             delete_after.retain(|(q, _)| *q != arm);
             self.set_block_flags(arm, ms, fl::SKIP_BE_SIDE_EFFECTS | fl::MOVE_BY_PISTON | fl::INVISIBLE);
             self.new_moving(arm, head, dir, true, true);
-            self.broadcast_near(pos_f(arm), 64.0, Event::BedrockPistonHead { pos: arm, state: head });
+            self.tell_bedrock_near(pos_f(arm), 64.0, || Event::BedrockPistonHead { pos: arm, state: head });
         }
         let air = crate::data::generated::AIR;
         let mut keys: Vec<P> = delete_after.iter().map(|(p, _)| *p).collect();
@@ -516,7 +536,7 @@ impl Sim {
     }
 
     /// `MovingPistonBlock.newMovingBlockEntity` + `setBlockEntity`.
-    fn new_moving(&mut self, p: P, moved: u16, dir: u8, extending: bool, source: bool) {
+    pub(super) fn new_moving(&mut self, p: P, moved: u16, dir: u8, extending: bool, source: bool) {
         self.eng.pistons.put(p, Moving { slot: 0, moved, dir, extending, source, progress: 0.0, progress_o: 0.0, last_ticked: 0 });
         self.show_moving(p);
         self.save_moving(p);
@@ -525,13 +545,8 @@ impl Sim {
     /// Write a moving block's entity to the chunk (vanilla's `piston` block entity).
     fn save_moving(&mut self, p: P) {
         let Some(m) = self.eng.pistons.map.get(&p) else { return };
-        let mut c = crate::nbt::Compound::new();
-        c.insert("blockState", crate::world::chunk::state_tag(m.moved));
-        c.insert("facing", Tag::Byte(m.dir as i8));
-        c.insert("progress", Tag::Float(m.progress_o));
-        c.insert("extending", Tag::Byte(m.extending as i8));
-        c.insert("source", Tag::Byte(m.source as i8));
-        self.world.set_block_entity(p[0], p[1], p[2], "piston", c);
+        let told = [p[0], p[1], p[2], m.moved as i32, m.dir as i32 | (m.extending as i32) << 8 | (m.source as i32) << 9, m.progress_o.to_bits() as i32];
+        self.world.put_block_entity(p[0], p[1], p[2], Compound::later(moving_entity, told));
     }
 
     /// How far moving blocks are, for the chunks that are saved now.
@@ -609,7 +624,7 @@ impl Sim {
         if n == 0 {
             return;
         }
-        let mut cache: HashMap<ChunkPos, bool> = HashMap::new();
+        let mut cache: rustc_hash::FxHashMap<ChunkPos, bool> = Default::default();
         let mut dead = Vec::new();
         let border = self.world.border();
         for i in 0..n {
@@ -730,11 +745,10 @@ impl Sim {
     /// (`PistonMovingBlockEntity.getCollisionShape`).
     fn show_moving(&self, p: P) {
         let Some(m) = self.eng.pistons.map.get(&p) else { return self.world.at(ChunkPos::of_block(p[0], p[2])).movers.remove(p) };
-        let boxes = |state, at| Self::boxes_at(p, m.dir, at, state).into_iter().map(|b| [b.min, b.max]).collect();
         let base = (!m.extending && m.source && is_piston_base(m.moved)).then(|| kind::set_bool(m.moved, "extended", true));
         let block = if m.source {
             // (An arm: the type has no part in its shape.)
-            kind::set_dir(kind::set_bool(ids().head, "short", m.extending != (1.0 - m.progress < 0.25)), "facing", m.dir)
+            ids().heads[(m.extending != (1.0 - m.progress < 0.25)) as usize][m.dir as usize]
         } else {
             m.moved
         };
@@ -745,8 +759,8 @@ impl Sim {
             p,
             Mover {
                 way: (m.progress < 1.0).then(|| m.push_dir()),
-                still: base.map_or(Vec::new(), |b| boxes(if whole { m.moved } else { b }, 0.0)),
-                moving: if whole { Vec::new() } else { boxes(block, m.offset()) },
+                still: base.map(|b| if whole { m.moved } else { b }),
+                moving: (!whole).then(|| (block, m.dir, m.offset())),
                 // (On its way a block leaves no side whole that anything could lean on, but for the
                 // one it comes from.)
                 holds: if m.progress >= 1.0 { Some(if base.is_some() { m.moved } else { block }) } else { base },
@@ -761,21 +775,14 @@ impl Sim {
 
     /// The collision boxes of a block `cur` blocks from `p` in direction `dir`.
     fn boxes_at(p: P, dir: u8, cur: f64, state: u16) -> Vec<physics::Aabb> {
-        let reg = registry();
-        let (dx, dy, dz) = step(dir);
-        let o = [p[0] as f64 + cur * dx as f64, p[1] as f64 + cur * dy as f64, p[2] as f64 + cur * dz as f64];
-        reg.shapes[reg.info(state).shape as usize]
-            .iter()
-            .map(|b| physics::Aabb { min: [o[0] + b[0] as f64, o[1] + b[1] as f64, o[2] + b[2] as f64], max: [o[0] + b[3] as f64, o[1] + b[4] as f64, o[2] + b[5] as f64] })
-            .collect()
+        boxes_off(p, state, dir, cur).map(|[min, max]| physics::Aabb { min, max }).collect()
     }
 
     /// `getCollisionRelatedBlockState`: a retracting piston's own base moves as a head.
     fn moving_collision_state(m: &Moving) -> u16 {
         if !m.extending && m.source && is_piston_base(m.moved) {
-            let s = kind::set_bool(ids().head, "short", m.progress > 0.25);
-            let s = kind::set_str(s, "type", if is(m.moved, ids().sticky) { "sticky" } else { "normal" });
-            kind::set_dir(s, "facing", facing(m.moved))
+            // (Its type has no part in its shape.)
+            ids().heads[(m.progress > 0.25) as usize][facing(m.moved) as usize]
         } else {
             m.moved
         }
@@ -943,7 +950,7 @@ impl Sim {
     /// Mojang's server does, it says when a move begins, with the blocks that go along
     /// (`attached`, the farthest first), and when it is done: the client moves the arm.
     fn piston_arm(&mut self, p: P, sticky: bool, state: u8, progress: f32, attached: Vec<P>) {
-        self.broadcast_near(pos_f(p), 64.0, Event::PistonArm { x: p[0], y: p[1], z: p[2], sticky, state, progress, attached });
+        self.tell_bedrock_near(pos_f(p), 64.0, || Event::PistonArm { x: p[0], y: p[1], z: p[2], sticky, state, progress, attached });
     }
 
     /// A piston's own moving block (the arm or the base) has arrived.

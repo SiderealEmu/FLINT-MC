@@ -344,10 +344,8 @@ impl Sim {
             let holder = self.score_name(id);
             for i in (0..6).filter(|&i| v[i] != last[i]) {
                 let value = if i == 0 { f32::from_bits(v[0] as u32).ceil() as i32 } else { v[i] };
-                for at in 0..self.cmd.scores.objectives.len() {
-                    if self.cmd.scores.objectives[at].criteria == READ_ONLY[i] {
-                        self.change_score(at, &holder, |_| value);
-                    }
+                for at in self.cmd.scores.with_criterion(READ_ONLY[i]).to_vec() {
+                    self.change_score(at, &holder, |_| value);
                 }
             }
         }
@@ -355,10 +353,8 @@ impl Sim {
 
     /// Add to every objective of a criteria for a holder (deaths, kills).
     pub(in crate::game::sim) fn add_criteria_score(&mut self, criteria: &str, holder: &Holder, n: i32) {
-        for at in 0..self.cmd.scores.objectives.len() {
-            if self.cmd.scores.objectives[at].criteria == criteria {
-                self.change_score(at, holder, |v| v.wrapping_add(n));
-            }
+        for at in self.cmd.scores.with_criterion(criteria).to_vec() {
+            self.change_score(at, holder, |v| v.wrapping_add(n));
         }
     }
 
@@ -422,16 +418,13 @@ impl Sim {
     /// Whether any objective follows a statistic (a criterion with a `:`), so awarding
     /// stats can skip the scoreboard when none does.
     pub(in crate::game::sim) fn has_stat_objectives(&self) -> bool {
-        self.knows().map_or_else(|| self.cmd.scores.objectives.iter().any(|o| o.criteria.contains(':')), |s| s.stat_objectives)
+        self.knows().map_or_else(|| self.cmd.scores.follows_stats(), |s| s.stat_objectives)
     }
 
     /// A player's statistic changed (`ServerPlayer.awardStat` / `resetStat`): objectives
     /// whose criterion is that stat add `n`, or go back to 0 for None.
     pub(in crate::game::sim) fn stat_scores(&mut self, id: i32, stat: crate::game::stats::Stat, n: Option<i32>) {
-        let Some(value) = stat.value_name() else { return };
-        let all = &self.cmd.scores.objectives;
-        let follow = |o: &Objective| o.criteria.ends_with(value) && crate::game::stats::Stat::from_criterion(&o.criteria) == Some(stat);
-        let at: Vec<usize> = (0..all.len()).filter(|&i| follow(&all[i])).collect();
+        let at = self.cmd.scores.with_stat(stat).to_vec();
         if at.is_empty() {
             return;
         }

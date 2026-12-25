@@ -1,7 +1,8 @@
-// Calls everything the plugin API has with random values, and says each call before it makes it.
+// Calls everything the plugin API has with random values, and gives random answers to events. It says
+// each before it does it.
 import { every, plugin, server, settings } from 'flint-plugin'
 import * as host from 'flint:server'
-import { functions, types } from 'flint:tables'
+import { events, functions, types } from 'flint:tables'
 import words from './words.json'
 
 let state = 1
@@ -154,7 +155,24 @@ function mess() {
   }
 }
 
+// Events it does not answer at random: people have to get in, and its command has to run.
+const usual = new Set(['onLogin', 'onCommand', 'onComplete', 'onTimer', 'onWord'])
+let answers = 0
+const given = {}
+const answer = (event, type) => () => {
+  // (Fewer and fewer to what happens all the time.)
+  const times = (given[event] ??= 0)
+  if (rnd() * 100 >= settings.answers / (1 + times / 50)) return undefined
+  const say = value(type, event)
+  // (That would be the last it hears of this event.)
+  if (say === 'unhandled' || say?.tag === 'unhandled') return undefined
+  given[event]++
+  server.log('info', `#A${answers++} ${event} ${short(say)}`)
+  return say
+}
+
 export default plugin({
+  ...Object.fromEntries(Object.entries(events).filter(([event]) => !usual.has(event)).map(([event, type]) => [event, answer(event, type)])),
   name: 'Mess',
   settings: {
     seed: { whole: 1 },
@@ -163,6 +181,7 @@ export default plugin({
     each: { whole: 5 },
     only: { texts: [], about: "Only these calls" },
     skip: { texts: [], about: "Not these" },
+    answers: { whole: 0, about: 'How many of a hundred events get a random answer' },
   },
   commands: {
     mess: {
@@ -172,7 +191,7 @@ export default plugin({
           const s = said.get(name)
           server.log('info', `CAME ${name} ${s ? `${s.ok} ok ${s.no} no ${s.why.slice(0, 160).replaceAll('\n', ' ')}` : 'never'}`)
         }
-        reply(`${n} calls`)
+        reply(`${n} calls, ${answers} answers`)
       },
     },
   },

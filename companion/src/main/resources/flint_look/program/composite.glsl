@@ -21,6 +21,7 @@ uniform float blindness;
 uniform float darknessFactor;
 uniform int isEyeInWater;
 uniform float frameTimeCounter;
+uniform float nightVision;
 in vec2 uv;
 /* RENDERTARGETS: 0 */
 layout(location = 0) out vec4 color;
@@ -32,6 +33,17 @@ vec3 screenOf(vec3 view) {
 
 // The light that is left after some blocks of water.
 vec3 throughWater(float blocks) { return exp(-LOOK_WATER_TAKES * max(blocks, 0.0)); }
+
+// How murky the water is around the eyes: more with the depth, as on Bedrock (Daybreak's pack), and
+// less for who sees in the dark. (Iris counts a conduit's power as that, which diving gear gives.)
+float murk() {
+    #ifdef HAS_SUN
+    float deep = clamp((55.0 - cameraPosition.y) / 55.0, 0.0, 1.0);
+    #else
+    float deep = 0.0;
+    #endif
+    return (1.0 + 1.5 * LOOK_WATER_DEEP * deep) * mix(1.0, 0.3, clamp(nightVision, 0.0, 1.0));
+}
 
 // Mist lies in low places and gathers far away.
 float mist(vec3 player, float length_) {
@@ -150,7 +162,7 @@ void main() {
 
     float away = length(view);
     if (isEyeInWater == 1) {
-        vec3 left = throughWater(min(away, 64.0));
+        vec3 left = throughWater(min(away, 96.0) * murk());
         #ifdef HAS_SUN
         vec3 lit = (skyColor(vec3(0, 1, 0)) * 0.5 + sunColor() * 0.10) * max(lookInside, 0.05);
         #else

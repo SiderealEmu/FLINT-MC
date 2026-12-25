@@ -367,6 +367,24 @@ macro_rules! logged {
                 found
             }
 
+            /// `near_that` of these types: a few of a kind are looked at one by one, wherever they are.
+            #[allow(dead_code)]
+            pub fn near_of(&self, area: &Aabb, tag: Option<&str>, tys: &[u16]) -> Vec<&$of> {
+                let reach = Reach::of(area);
+                let many: usize = tys.iter().map(|&t| self.sections.of_kind(t).len()).sum();
+                if many > 16 + self.sections.effort(&reach) || tag.is_some_and(|t| self.tag_count(t) < many) {
+                    return self.near_that(area, tag, |e| e.kind().is_some_and(|k| tys.contains(&k)));
+                }
+                let mut found: Vec<&$of> = tys.iter().flat_map(|&t| self.of_kind(t)).filter(|e| reach.holds(e.at()) && e.bb().intersects(area)).collect();
+                self.in_turn(&mut found);
+                #[cfg(test)]
+                {
+                    let ids = |l: &[&$of]| l.iter().map(|e| e.listed().id).collect::<Vec<_>>();
+                    assert_eq!(ids(&found), ids(&self.found(area, true, |e| e.kind().is_some_and(|k| tys.contains(&k)))), "a search by type found others than one by place");
+                }
+                found
+            }
+
             /// Those whose box touches `area`, in the order vanilla finds them
             /// (`Level.getEntities`).
             pub fn near(&self, area: &Aabb) -> Vec<&$of> {

@@ -411,6 +411,7 @@ impl Sim {
             self.plug_hide(id, None);
             self.plug_unnoticed(id, pl::Onlookers::empty());
             self.plug_list_name(id, None);
+            pl::Host::set_fogs(self, id, Vec::new());
         }
     }
 }

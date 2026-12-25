@@ -5,20 +5,35 @@
 use super::*;
 use rustc_hash::FxHashMap;
 
-/// Least and greatest corner.
-type Box3 = [[f64; 3]; 2];
-
-/// One of them, kept under the position it will end at.
-#[derive(Default)]
+/// One of them, kept under the position it will end at. Its boxes are worked out when somebody
+/// comes near: hundreds of blocks move at once where nobody is.
+#[derive(Clone, Copy, Default)]
 pub struct Mover {
     /// The direction it goes in, until it is there.
     pub way: Option<u8>,
     /// The base of a piston whose arm comes back: it stays where it is.
-    pub still: Vec<Box3>,
-    /// The block or arm, as far as it has got.
-    pub moving: Vec<Box3>,
+    pub still: Option<u16>,
+    /// The block or arm, as far as it has got: so far from its place in that direction.
+    pub moving: Option<(u16, u8, f64)>,
     /// A block that holds things up as this one does now: that base, and all that has arrived.
     pub holds: Option<u16>,
+}
+
+/// The collision boxes of a block that is `off` blocks from `p` in direction `dir`.
+pub fn boxes_off(p: [i32; 3], state: u16, dir: u8, off: f64) -> impl Iterator<Item = [[f64; 3]; 2]> {
+    let reg = registry();
+    let (dx, dy, dz) = crate::game::place::DIRS[dir as usize];
+    let o = [p[0] as f64 + off * dx as f64, p[1] as f64 + off * dy as f64, p[2] as f64 + off * dz as f64];
+    let at = move |b: &[f32; 6], i: usize| [o[0] + b[i] as f64, o[1] + b[i + 1] as f64, o[2] + b[i + 2] as f64];
+    reg.shapes[reg.info(state).shape as usize].iter().map(move |b| [at(b, 0), at(b, 3)])
+}
+
+impl Mover {
+    /// All its boxes; without what is on its way if it is let `through`.
+    fn boxes(&self, p: [i32; 3], through: bool) -> impl Iterator<Item = [[f64; 3]; 2]> {
+        let still = self.still.into_iter().flat_map(move |s| boxes_off(p, s, 0, 0.0));
+        still.chain(self.moving.filter(|_| !through).into_iter().flat_map(move |(s, dir, off)| boxes_off(p, s, dir, off)))
+    }
 }
 
 /// How many blocks there are for each of so many keys: most places are asked about in vain, and
@@ -76,7 +91,7 @@ impl Movers {
     }
 
     pub fn remove(&self, p: [i32; 3]) {
-        if self.any.load(Ordering::Relaxed) {
+        if self.count.of(p).load(Ordering::Relaxed) != 0 {
             self.version.fetch_add(1, Ordering::Relaxed);
             let mut all = self.all.write();
             if let Some(here) = all.at.get_mut(&section(p)) {
@@ -144,7 +159,7 @@ impl Movers {
         }
         let all = self.all.read();
         let Some((_, m)) = all.at.get(&section(p)).and_then(|here| here.iter().find(|o| o.0 == p)) else { return Vec::new() };
-        m.still.iter().chain(&m.moving).map(|b| std::array::from_fn(|i| (b[i / 3][i % 3] - p[i % 3] as f64) as f32)).collect()
+        m.boxes(p, false).map(|b| std::array::from_fn(|i| (b[i / 3][i % 3] - p[i % 3] as f64) as f32)).collect()
     }
 
     #[cold]
@@ -160,7 +175,7 @@ impl Movers {
                     continue;
                 }
                 let through = m.way.is_some() && m.way == all.pushing;
-                m.still.iter().chain(m.moving.iter().filter(|_| !through)).for_each(|b| f(*p, b[0], b[1]));
+                m.boxes(*p, through).for_each(|b| f(*p, b[0], b[1]));
             }
         }
     }

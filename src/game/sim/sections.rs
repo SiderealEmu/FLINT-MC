@@ -565,6 +565,9 @@ mod tests {
             let area = Aabb { min: at, max: at.map(|c| c + 1.0) }.inflate(r, r, r);
             let found = s.mobs.list.near(&area);
             s.entities.near(&area);
+            let pigs = [crate::game::mob::types::by_name("pig").unwrap()];
+            s.mobs.list.near_of(&area, None, &pigs);
+            s.mobs.list.near_of(&area.inflate(60.0, 60.0, 60.0), None, &pigs);
             for m in &found {
                 assert_eq!(s.mobs.list.by_uuid(m.uuid), Some(m.id));
                 assert!(s.mobs.list.of_kind(m.ty).any(|o| o.id == m.id));

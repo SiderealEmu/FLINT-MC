@@ -310,6 +310,8 @@ impl Behavior for Fox {
                 } else if since > 560 && m.rng.float() < 0.1 {
                     self.eating_sound(m, cx);
                     cx.push(Action::EntityEvent { id: m.id, event: 45 });
+                    // (Bedrock's crumbs crunch by themselves.)
+                    cx.push(Action::Fed { id: m.id, item: mouth(m).with_count(1), grows: false });
                 }
             }
             if m.target.and_then(|id| cx.scene.get(id)).is_none_or(|t| !t.alive()) {
@@ -415,7 +417,7 @@ impl Behavior for Fox {
         true
     }
     fn eating_sound(&self, m: &mut Mob, cx: &mut Cx) {
-        sound(m, cx, "entity.fox.eat", "eat");
+        sound(m, cx, "entity.fox.eat", "");
     }
 
     // ----- players and cubs -----

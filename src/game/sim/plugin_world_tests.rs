@@ -193,6 +193,25 @@ fn worlds_of_every_kind_are_kept() {
 }
 
 #[test]
+fn nothing_lies_past_the_edge() {
+    let Some(dir) = own_process(module_path!(), "nothing_lies_past_the_edge") else { return };
+    let mut s = game(&dir);
+    let (p, _told) = join(&mut s, [0.5, -60.0, 0.5]);
+    // (The smallest number of all is its own absolute value: once it stopped the threads that make land.)
+    let far = [i32::MIN, i32::MIN + 1, -30_000_001, 30_000_000, i32::MAX];
+    for (x, z) in far.iter().flat_map(|&v| [(v, 0), (0, v), (v, v)]) {
+        let dimension = Dimension::Overworld;
+        let chunk = Chunk { dimension, x, z };
+        assert!(!s.load_chunk(chunk), "{x} {z}");
+        assert!(s.hold_chunks("pit", &[chunk]).unwrap_err().ends_with("is outside the world"), "{x} {z}");
+        let pos = place(dimension, x, 0, z);
+        assert_eq!(s.fill_blocks(pos, pos, "stone").unwrap_err(), "outside the world", "{x} {z}");
+        let shown = pl::ShownBlock { pos, block: Some("stone".into()) };
+        assert!(s.show_blocks(p, &[shown]).unwrap_err().ends_with("is outside the world"), "{x} {z}");
+    }
+}
+
+#[test]
 fn places_are_used_again() {
     let Some(dir) = own_process(module_path!(), "places_are_used_again") else { return };
     let mut s = game(&dir);

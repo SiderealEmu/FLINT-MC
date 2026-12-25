@@ -352,7 +352,7 @@ impl Behavior for Hoglin {
         s.time_in_overworld += 1;
         if s.time_in_overworld > CONVERSION_TIME && convert::may(m, cx) {
             let (v, p) = (self.sound_volume(m), combat::voice_pitch(m));
-            combat::mob_sound(m, cx, "entity.hoglin.converted_to_zombified", "converted_to_zombified", v, p);
+            combat::mob_sound(m, cx, "entity.hoglin.converted_to_zombified", "mob.hoglin.converted_to_zombified", v, p);
             finish_conversion(m, cx);
         }
     }
