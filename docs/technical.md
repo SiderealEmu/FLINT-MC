@@ -190,6 +190,18 @@ what it sends.
   blocks that can stand anywhere in a stream, and that piece goes into the batch of every player
   watching, also when the players see different mobs around it. With 20 Bedrock players
   among 200 mobs the connections cost about a quarter of what they did before.
+- **Bedrock hears of far mobs half as often, and only what is new.** On natural land most of what a
+  Bedrock player receives besides chunks is where mobs are, and that hardly gets smaller by
+  compression. So Flint says it the way Mojang's own Bedrock server does (measured with
+  `tools/bedrock_diff`, steps `motions` and `paces`). A move names only the coordinates and angles that changed. How
+  fast a mob goes is not said at all: the client is told where it is, and in how many ticks to take
+  it there. And the farther away a mob is, the less often its place is told. Mojang's server does so every
+  (blocks away / 11) ticks, up to 6. Flint does so every 3 ticks as vanilla has it, and every 6 from
+  66 blocks on. What those far away are told is the same for all of them, so it is still encoded and
+  compressed once (`src/game/mob/far.rs`), and whoever comes closer is told what they lack. Standing on
+  natural land, a Bedrock player gets 3.9 KB a second instead of 6.5; in a crowd of 200 mobs, 22 instead
+  of 36. The processor has as much to do as before. The script `herd` checks that a player among a
+  herd and one 80 blocks away have every cow in the same place.
 - **Leaving and touching the ground costs a third.** Vanilla sends Java players an absolute position
   (44 bytes) of whoever does. The game does the same with a relative move (14 bytes), so it gets that,
   and the last bits of the place (1/8192 block, half a degree) once they have stood still for 1.5
@@ -213,7 +225,7 @@ what it sends.
   motion that vanilla would have told. Half of these packets are left:
   everything but chunks went from 31.7 to 28.2 MB with 50 players walking over flat land for 25 seconds,
   and from 16.9 to 15.7 MB with 20 around one place in natural land for 90. Older versions of the Java
-  game and Bedrock are told every motion.
+  game are told every motion, Bedrock none.
 - **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
   blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
   keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first
@@ -292,6 +304,13 @@ what it sends.
   is worked out in one go, from the strongest wire down. Fields of dust take about a sixtieth of
   vanilla's time, lines a thirtieth, dust with lamps and repeaters all along it an eighth. Tests
   hold it to the plain way in random piles, and `FAMILY=dust tools/parity/block_fuzz.py` to vanilla.
+- **Repeaters that know who listens.** In vanilla a repeater that goes on or off asks twelve blocks
+  whether that means anything to them, and the next one in the row looks at the ground and to both
+  sides. Flint keeps the answers as sixteen bits for each repeater, comparator and observer
+  (`src/game/sim/ties.rs`) until something is built within two blocks, and only tells those who
+  do anything. Blocks that wait for their turn (`src/world/ticks.rs`) stand in rows, one for each
+  tick and priority, to which new ones only join at the end; vanilla sorts each into a tree. Rows
+  of repeaters take 0.6 times what they did. Checked like dust, with `FAMILY=diodes`.
 - **Blasts, flowing water and stuck arrows.** A blast sends 1,352 rays through the blocks around it.
   Flint keeps what each block does to a ray in one small cube around the blast, so a block is looked
   up once and a step of a ray costs a few additions (`src/game/sim/explosion.rs`). Flowing water looks

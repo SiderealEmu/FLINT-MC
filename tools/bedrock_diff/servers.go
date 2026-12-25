@@ -161,7 +161,10 @@ func freePorts(base, n int) int {
 	return base
 }
 
-// StartFlint starts Flint in dir with a fresh superflat survival world.
+// Land is a world folder Flint starts with a copy of, in place of flat land.
+var Land string
+
+// StartFlint starts Flint in dir with a fresh superflat survival world, or with a copy of Land.
 func StartFlint(bin, dir string, port int) (*Server, error) {
 
 	bin, err := filepath.Abs(bin)
@@ -201,6 +204,12 @@ lan_visibility = false
 		cfg += "\n[anticheat]\ncombat = \"watch\"\nbedrock = \"correct\"\n\n"
 	}
 	cfg += more + "\n"
+	if Land != "" {
+		if err := os.CopyFS(filepath.Join(dir, "world"), os.DirFS(Land)); err != nil {
+			return nil, err
+		}
+		cfg = strings.Replace(cfg, "level_type = \"flat\"\ngenerate_structures = false", "level_type = \"normal\"", 1)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "flint.toml"), []byte(cfg), 0o644); err != nil {
 		return nil, err
 	}

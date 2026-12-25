@@ -2221,6 +2221,14 @@ impl World {
         self.read_near(near, x, y, z, |pos| self.loaded(pos))
     }
 
+    /// `set_block` has just made this the block there: `block_near` need not look.
+    #[inline]
+    pub fn wrote_near(&self, near: &Near, [x, y, z]: [i32; 3], state: u16) {
+        if let Some(r) = &near.read {
+            r.wrote(&self.recent, x, y, z, state);
+        }
+    }
+
     #[inline]
     fn read_near(&self, near: &Near, x: i32, y: i32, z: i32, find: impl FnOnce(ChunkPos) -> Option<Arc<LiveChunk>>) -> Option<u16> {
         if !self.dim.contains_y(y) {
