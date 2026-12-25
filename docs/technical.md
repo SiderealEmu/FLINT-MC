@@ -1684,6 +1684,8 @@ what it sends.
   (`plugins times <plugin> <seconds>`, `src/plugin/runtime/closely.rs`) a second clock moves the engine's
   epoch on every millisecond; where the plugin can be stopped next, its stack is read. The time the server
   works for it is told apart by wasmtime's hook around such calls. A plugin nobody looks at has no hook.
+  The number from 1 to 10 for how heavy a plugin is comes from its author, in a part of the file of
+  its own outside the API (`src/plugin/impact.rs`).
   `/plugins get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub's releases or a web
   site on a thread of their own, and load, check and compile the file there; the game only moves
   files and keeps the version before. Addresses a plugin or a list names lead out into the internet

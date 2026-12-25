@@ -211,6 +211,9 @@ game waiting for 5 ms or more. The names are those in the plugin's file:
 file that is a little larger. The calls to the server have their names in any case. Work on other
 cores (`run_job`, making land) is not looked at.
 
+If a plugin's author says how heavy it is, `/plugins <plugin>` and `/plugins menu` show that as its impact on the
+server: a number from 1 (next to nothing) to 10 (very heavy).
+
 ### Room for more blocks
 
 Java's game takes no new blocks from a server. Flint shows each plugin block as a state of one of the
@@ -582,6 +585,25 @@ fn info(info: PluginInfo) -> PluginInfo {
 
 Versions are compared like those of Cargo: 1.10.0 is newer than 1.9.0. The version inside the
 file is the one that counts, so raise it in `Cargo.toml` before you publish.
+
+### How heavy your plugin is
+
+Say it with a number from 1 to 10, once, anywhere in the plugin, and owners see it with everything else about
+the plugin:
+
+```rust
+flint_plugin::impact!(4);
+```
+
+So that plugins can be compared, each number is for twice as much as the one before. Measure yours with
+`plugins times <plugin>` on the server's console while many players do what it is made for:
+
+| | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| ms of each tick, less than | 0.05 | 0.1 | 0.2 | 0.4 | 0.8 | 1.6 | 3.2 | 6.4 | 12.8 | |
+
+Work on other cores counts a tenth, since the game does not wait for it. The number does not go by the API's version. In
+other languages, put a custom section named `flint:impact` with the number as text into the WebAssembly file.
 
 ## What a plugin can do
 

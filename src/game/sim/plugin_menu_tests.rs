@@ -151,6 +151,17 @@ fn plugins_are_looked_after_with_buttons() {
 }
 
 #[test]
+fn the_menu_says_how_heavy_a_plugin_is() {
+    let Some((mut s, settings, id, _rx)) = world("menu-impact", &["gems", "bank"]) else { return };
+    s.player_command(id, "plugins menu gems");
+    assert!(seen(&s, id).1.contains("\nIt runs\nImpact on the server: 1 of 10\n"), "{:?}", seen(&s, id));
+    assert!(s.console_command("plugins gems", false).contains(&"Impact on the server: 1 of 10".to_string()));
+    s.player_command(id, "plugins menu bank");
+    assert!(!seen(&s, id).1.contains("Impact"), "its author says nothing");
+    done(s, settings);
+}
+
+#[test]
 fn settings_and_powers_from_the_menu() {
     let Some((mut s, settings, id, mut rx)) = world("menu-powers", &["bank", "sheriff"]) else { return };
     s.player_command(id, "plugins menu sheriff");
