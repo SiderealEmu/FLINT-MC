@@ -304,7 +304,11 @@ def stacks(h, names):
 
 def differ(v, f, names):
     a, b = stacks(v, names), stacks(f, names)
-    said = [f'slot {i}: {x[:300]} / {y[:300]}' for i, (x, y) in enumerate(zip(a, b)) if x != y]
+    def apart(x, y):
+        # (From a little before the place where they part.)
+        at = max(next((k for k, (p, q) in enumerate(zip(x, y)) if p != q), 0) - 40, 0)
+        return ('... ' if at else '') + f'{x[at:at + 300]} / {y[at:at + 300]}'
+    said = [f'slot {i}: {apart(x, y)}' for i, (x, y) in enumerate(zip(a, b)) if x != y]
     return '; '.join(said) or f'{v}\n      {f}'
 
 
