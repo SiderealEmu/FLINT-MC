@@ -382,7 +382,7 @@ impl Sim {
                 Ok(n)
             }
             "toggledownfall" => {
-                let rains = !self.time.is_raining();
+                let rains = !self.time.weather.raining;
                 if rains {
                     self.set_weather(0, wt::sample(wt::RAIN_DURATION), true, false);
                 } else {
@@ -880,11 +880,11 @@ mod tests {
             assert!(lines[0].starts_with("Unknown or incomplete command"), "{lines:?}");
         }
         assert!(s.console_command("toggledownfall", true)[0].starts_with("Unknown or incomplete command"));
-        assert!(!s.time.is_raining());
+        assert!(!s.time.weather.raining);
         assert_eq!(s.console_command("toggledownfall", false), ["It starts to rain"]);
-        assert!(s.time.is_raining());
+        assert!(s.time.weather.raining);
         s.console_command("toggledownfall", false);
-        assert!(!s.time.is_raining());
+        assert!(!s.time.weather.raining);
         let (_, words) = s.complete("camerashake add @a 1 1 ");
         assert_eq!(words, ["positional", "rotational"]);
         let tree = s.with_cross_save(None, Edition::Bedrock).unwrap();
