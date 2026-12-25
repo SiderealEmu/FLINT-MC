@@ -324,6 +324,7 @@ impl Sim {
                 anchors,
                 random: Random::legacy(fastrand::i64(..)),
                 frozen_wg: Some(std::cell::RefCell::new(frozen)),
+                floors: Default::default(),
                 log: if strict { None } else { Some(Vec::new()) },
                 shift: 0,
             };

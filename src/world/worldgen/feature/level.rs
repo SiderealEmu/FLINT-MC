@@ -645,6 +645,8 @@ pub struct Region<'a> {
     /// never updated after, so a structure put into a live world keeps reading the ground
     /// as it was when it first asked. Chunks by position; a read adds the missing entry.
     pub frozen_wg: Option<std::cell::RefCell<FrozenWg>>,
+    /// The highest OCEAN_FLOOR_WG of each of the chunks, once asked for.
+    pub floors: std::cell::OnceCell<Vec<i32>>,
     /// Live worlds only: every write in order with its flags, for the caller to replay
     /// through the world's own `setBlock` (vanilla's generator code writes straight into the
     /// live level there, so each write updates its neighbours' shapes as it happens).
@@ -660,7 +662,7 @@ pub type FrozenWg = std::collections::HashMap<(i32, i32), [Option<Box<[i32; 256]
 
 impl<'a> Region<'a> {
     #[inline]
-    fn slot(&self, x: i32, z: i32) -> usize {
+    pub(super) fn slot(&self, x: i32, z: i32) -> usize {
         let s = self.shift;
         let (dx, dz, r) = ((x >> (4 + s)) - (self.cx >> s), (z >> (4 + s)) - (self.cz >> s), self.r);
         assert!(dx.abs() <= r && dz.abs() <= r, "chunk {},{} outside the region of {},{}", x >> 4, z >> 4, self.cx, self.cz);
@@ -743,6 +745,24 @@ impl<'a> Region<'a> {
             return map[((x & 15) + (z & 15) * 16) as usize];
         }
         self.chunk(x, z).first_free(hm, self.col(x), self.col(z))
+    }
+    /// No column of an area has a higher OCEAN_FLOOR_WG: that of the highest one in the chunks it
+    /// is in. None where these heights are not what the terrain step left.
+    pub fn highest_floor(&self, low: [i32; 2], high: [i32; 2]) -> Option<i32> {
+        if self.frozen_wg.is_some() || self.shift > 0 {
+            return None;
+        }
+        let floors = self.floors.get_or_init(|| self.chunks.iter().map(|c| c.extra.heights[Hm::OceanFloorWg as usize].iter().copied().max().unwrap_or(i32::MAX)).collect());
+        // (Beyond the chunks there is nothing, as `height_at` has it.)
+        let mut highest = self.min_y;
+        for cz in low[1] >> 4..=high[1] >> 4 {
+            for cx in low[0] >> 4..=high[0] >> 4 {
+                if self.has_chunk(cx, cz) {
+                    highest = highest.max(floors[((cz - self.cz + self.r) * (2 * self.r + 1) + (cx - self.cx + self.r)) as usize]);
+                }
+            }
+        }
+        Some(highest)
     }
     pub fn heightmap_pos(&self, hm: Hm, p: P) -> P {
         p.at_y(self.height_at(hm, p.x, p.z))
@@ -1400,6 +1420,7 @@ mod tests {
             anchors: super::super::super::df::Anchors { min_y: 0, height: 64, sea_level: 32 },
             random: Random::legacy(0),
             frozen_wg: None,
+            floors: Default::default(),
             log: None,
             shift: 0,
         }
