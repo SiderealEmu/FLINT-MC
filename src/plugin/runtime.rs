@@ -8,6 +8,7 @@ use super::powers::{self, Power, Powers, Rules};
 use super::times::{For, Load, Ticks, Times};
 use super::fill::Said;
 use super::deeds::Deed;
+use super::holding::Holding;
 use super::{counts, fill, ground, java, memories, *};
 use crate::game::stats::Stat;
 use crate::game::plugin_packs::PluginPack;
@@ -42,7 +43,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.123.0";
+pub const API_VERSION: &str = "0.124.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -103,6 +104,8 @@ pub struct State {
     changes: Option<Arc<changes::Rules>>,
     /// Which statistics (`hear-statistics`; None: all).
     counts: Option<counts::Rules>,
+    /// With which items it hears of clicks and the like (`hear-with`).
+    holding: Holding,
     /// The command being handled.
     used: Option<Used>,
     wasi: WasiCtx,
@@ -243,6 +246,7 @@ impl State {
             host: HostPtr::default(),
             changes: None,
             counts: None,
+            holding: Holding::default(),
             used: None,
             wasi,
             table: ResourceTable::new(),
@@ -608,6 +612,8 @@ pub struct Runtime {
     /// The plugin that has just asked for what the others are being asked about: it is not
     /// asked itself.
     asking: Option<String>,
+    /// The item in the event that is told just now, for `hear-with`: outside of those that have one nobody asks.
+    item: Option<String>,
     commands_dirty: bool,
 }
 
@@ -1013,7 +1019,7 @@ impl Runtime {
             p.store.data_mut().shelf = Arc::downgrade(&plugins);
         }
         let mut rt =
-            Runtime { pool, plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), ticks: Ticks::default(), ticked: 0, asking: None, commands_dirty: true };
+            Runtime { pool, plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), ticks: Ticks::default(), ticked: 0, asking: None, item: None, commands_dirty: true };
         rt.tell_peers();
         rt
     }
@@ -1629,7 +1635,7 @@ impl Runtime {
         let mut stopped_by = None;
         for (i, mut p) in self.plugins.iter_mut().enumerate() {
             let p = &mut *p;
-            if !p.enabled || p.failed || !p.wanted.has(ev) || self.asking.as_deref() == Some(p.info.id.as_str()) {
+            if !p.enabled || p.failed || !p.wanted.has(ev) || self.asking.as_deref() == Some(p.info.id.as_str()) || !p.store.data().holding.hears(ev, self.item.as_deref()) {
                 continue;
             }
             let Some(r) = call(p, host, deadline, For::Event(ev), None, &mut f) else { continue };
@@ -1803,6 +1809,7 @@ impl Runtime {
     pub fn on_block_break(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, asked_by: Option<&str>) -> bool {
         let mut ok = true;
         self.asking = asked_by.map(String::from);
+        self.with(player.held_item.as_ref());
         self.each(host, Ev::BlockBreak, |b, s| b.flint_plugin_events().call_on_block_break(s, player, pos, block), |o| cancel(*o, &mut ok));
         self.asking = None;
         ok
@@ -1817,6 +1824,7 @@ impl Runtime {
 
     /// `face`: the side of the block the player hit.
     pub fn on_block_hit(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, face: Direction) -> bool {
+        self.with(player.held_item.as_ref());
         self.ask(host, Ev::BlockHit, |b, s| b.flint_plugin_events().call_on_block_hit(s, player, pos, block, face))
     }
 
@@ -1826,11 +1834,13 @@ impl Runtime {
 
     /// A player let go of an item they held in use (`finished`: it ended by itself).
     pub fn on_item_release(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack, hand: Hand, ticks: u32, finished: bool) {
+        self.with(Some(item));
         self.tell(host, Ev::ItemRelease, |b, s| b.flint_plugin_events().call_on_item_release(s, player, item, hand, ticks, finished));
     }
 
     pub fn on_interact(&mut self, host: &mut (dyn Host + 'static), player: &Player, hand: Hand, item: Option<&ItemStack>, block: Option<BlockPos>) -> bool {
         let mut ok = true;
+        self.with(item);
         let item = item.cloned();
         self.each(host, Ev::Interact, |b, s| b.flint_plugin_events().call_on_interact(s, player, hand, item.as_ref(), block), |o| cancel(*o, &mut ok));
         ok
@@ -2119,6 +2129,11 @@ impl Runtime {
         ok
     }
 
+    /// The event that comes next is about this item.
+    fn with(&mut self, item: Option<&ItemStack>) {
+        self.item = item.map(|i| i.id.clone());
+    }
+
     /// An event plugins only hear about.
     fn tell(&mut self, host: &mut (dyn Host + 'static), ev: Ev, f: impl FnMut(&Bindings, &mut Store<State>) -> wasmtime::Result<Outcome>) {
         self.each(host, ev, f, |o| answer(*o));
@@ -2290,6 +2305,7 @@ impl Runtime {
     }
 
     pub fn on_consume(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack) -> bool {
+        self.with(Some(item));
         self.ask(host, Ev::Consume, |b, s| b.flint_plugin_events().call_on_consume(s, player, item))
     }
 
@@ -2470,6 +2486,7 @@ impl Runtime {
     }
 
     pub fn on_swing(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: Option<&ItemStack>) {
+        self.with(item);
         self.tell(host, Ev::Swing, |b, s| b.flint_plugin_events().call_on_swing(s, player, item));
     }
 
@@ -3443,6 +3460,14 @@ fn tag_folder(kind: TagKind) -> &'static str {
         TagKind::Biome => "worldgen/biome",
         TagKind::DamageType => "damage_type",
     }
+}
+
+/// The event a plugin means by `on-block-hit` or `on_block_hit`.
+fn event_named(event: &str) -> Result<Ev, String> {
+    super::times::event(event).ok_or_else(|| match event {
+        e if e.starts_with("on") => format!("there is no event {e} that a plugin can stop hearing of"),
+        e => format!("there is no event {e}: their names begin with on, as on-block-hit does"),
+    })
 }
 
 impl server::Host for State {
@@ -5604,13 +5629,15 @@ impl server::Host for State {
 
     fn hear(&mut self, event: String, hears: bool) -> Result<(), String> {
         self.not_in_a_job()?;
-        let Some(ev) = super::times::event(&event) else {
-            return Err(match event.as_str() {
-                e if e.starts_with("on") => format!("there is no event {e} that a plugin can stop hearing of"),
-                e => format!("there is no event {e}: their names begin with on, as on-block-hit does"),
-            });
-        };
-        self.hears_again(ev, hears);
+        self.hears_again(event_named(&event)?, hears);
+        Ok(())
+    }
+
+    fn hear_with(&mut self, event: String, items: Vec<String>) -> Result<(), String> {
+        self.not_in_a_job()?;
+        let ev = event_named(&event)?;
+        self.holding.set(ev, &items)?;
+        self.hears_again(ev, true);
         Ok(())
     }
 

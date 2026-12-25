@@ -1037,6 +1037,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins hear what the anti-cheat finds wrong with a player, and may let it through or undo it
   (`on_suspicion`, API 0.116).
 - [x] A plugin stops hearing of an event for a while, and hears of it again (`hear`, API 0.116).
+- [x] A plugin hears of clicks, blows and dug blocks only with items it names, such as its own, in the hand
+  (`hear-with`, API 0.124).
 - [x] Blocks give off particles and sounds by themselves where a plugin says so: the flame of its torches,
   the smoke of a chimney, the hum of a machine (`set-block-effects`, API 0.117). Tried in the official Java game
   and with scripted clients of both editions.

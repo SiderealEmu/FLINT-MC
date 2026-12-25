@@ -23,6 +23,18 @@ A plugin that starts, or starts anew, hears of everything it has a method for. W
 itself (timers, forms, commands, settings, answers from the web) can't be stopped this way. `herald`
 hears of what shots hit only as long as that is forbidden.
 
+A plugin with items of its own needs clicks and dug blocks only when one of them is in the hand. Say so in
+`enable`, and all the others cost it nothing:
+
+```rust
+server::hear_with("on_interact", &["gems:*"])?;          // all of this plugin's items
+server::hear_with("on_block_break", &["gems:drill"])?;   // what is in the main hand as a block breaks
+```
+
+This is for `on_interact`, `on_item_release` and `on_consume` (the item that is used) and for `on_block_break`,
+`on_block_hit` and `on_swing` (what is in the main hand). With `on_interact` it leaves out clicks on your own blocks
+with something else in the hand, so don't use it there if you need those. An empty list brings all of them back.
+
 | Method | When | Can cancel |
 | --- | --- | --- |
 | `on_login` | someone is about to join (name, UUID, edition, address) | `LoginOutcome::Deny(reason)`, or `Admit`: they come in even if the server is full |
