@@ -878,7 +878,10 @@ impl Sim {
             return;
         };
         if message && Spawn::of(p).is_none_or(|o| !o.same_place(&s)) {
-            p.send(Event::Message { text: Arc::new(Text::key("block.minecraft.set_spawn")), overlay: false });
+            let said = Text::key("block.minecraft.set_spawn");
+            // (Mojang's Bedrock server says it in grey.)
+            let said = if p.snap.edition == Edition::Bedrock { said.color("gray") } else { said };
+            p.send(Event::Message { text: Arc::new(said), overlay: false });
         }
         p.extra.insert("respawn", Tag::Compound(s.write()));
         p.send(Event::SpawnPoint { dim: s.dim, pos: s.pos });

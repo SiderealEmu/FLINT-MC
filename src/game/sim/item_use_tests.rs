@@ -203,9 +203,11 @@ fn water_boils_away_in_the_nether() {
             }
         }
     }
-    let (id, _rx) = join(&mut s, [0.5, 64.0, 0.5]);
+    let (id, mut rx) = join(&mut s, [0.5, 64.0, 0.5]);
     s.players.get_mut(&id).unwrap().snap.dim = Dim::Nether;
     survival(&mut s, id);
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+    drain(&mut rx);
     give(&mut s, id, "water_bucket", 1);
     let floor = [0, 63, 1];
     {
@@ -214,7 +216,17 @@ fn water_boils_away_in_the_nether() {
     }
     s.use_item(id, 0);
     assert_eq!((block(&s, rel(floor, UP)).as_str(), held(&s, id)), ("air", ("bucket", 1)));
-    // A wet sponge dries at once.
+    // Bedrock hears it hiss and sees no smoke.
+    let evs = drain(&mut rx);
+    assert!(evs.iter().any(|e| matches!(&**e, Event::LevelSound { name: "fizz", .. })));
+    assert!(!evs.iter().any(|e| matches!(&**e, Event::Cmd(_))));
+    // The fish comes out all the same, and is heard where the player is.
+    give(&mut s, id, "cod_bucket", 1);
+    s.use_item(id, 0);
+    let evs = drain(&mut rx);
+    assert!(evs.iter().any(|e| matches!(&**e, Event::Sound { bedrock: "bucket.empty.fish", pos, .. } if *pos == [0.5, 64.0, 0.5])));
+    // A wet sponge dries at once, in a cloud of steam.
     s.set_block_flags(rel(floor, UP), st("wet_sponge", &[]), fl::ALL);
     assert_eq!(block(&s, rel(floor, UP)), "sponge");
+    assert!(drain(&mut rx).iter().any(|e| matches!(&**e, Event::BedrockLevelEvent { pos: [0.5, 64.875, 1.5], id: 3501, .. })));
 }

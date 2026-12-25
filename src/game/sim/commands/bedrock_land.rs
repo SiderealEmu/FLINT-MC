@@ -195,13 +195,15 @@ impl Sim {
         let name = if bare { typed.replacen("minecraft:", "mystructure:", 1) } else { typed.to_string() };
         match how {
             "save" => {
-                let (from, to) = (self.arg_loaded_pos(a, "from", src)?, self.arg_loaded_pos(a, "to", src)?);
+                let (from, to) = (self.arg_block_pos(a, "from", src)?, self.arg_block_pos(a, "to", src)?);
                 let lo: [i32; 3] = std::array::from_fn(|i| from[i].min(to[i]));
-                let size: [i32; 3] = std::array::from_fn(|i| (from[i] - to[i]).abs() + 1);
+                let size: [i32; 3] = std::array::from_fn(|i| i32::try_from(from[i].abs_diff(to[i])).unwrap_or(i32::MAX).saturating_add(1));
                 if (0..3).any(|i| size[i] > LARGEST[i]) {
                     let [x, y, z] = LARGEST;
                     return fail(format!("That is {} x {} x {} blocks, more than {x} x {y} x {z}", size[0], size[1], size[2]));
                 }
+                self.arg_loaded_pos(a, "from", src)?;
+                self.arg_loaded_pos(a, "to", src)?;
                 let author = src.entity.map(|id| self.display_name(id).to_plain()).unwrap_or_default();
                 // (Places where nothing is to change stand for structure voids.)
                 let mut t = self.template_from_world(lo, size, a.bool("includeEntities").unwrap_or(true), &author, structblock::void());

@@ -246,10 +246,11 @@ impl Sim {
     }
 
     /// A bucket sound at a block: Java players other than `user` (whose client played it
-    /// already) and every Bedrock player nearby.
+    /// already) and every Bedrock player nearby, who hears it from the user (as from BDS).
     pub(super) fn bucket_sound(&self, user: Option<i32>, at: [f64; 3], java: &'static str, bedrock: &'static str) {
         let ev_j = std::sync::Arc::new(Event::Sound { java, bedrock: "", pos: at, volume: 1.0, pitch: 1.0 });
-        let ev_b = std::sync::Arc::new(Event::Sound { java: "", bedrock, pos: at, volume: 1.0, pitch: 1.0 });
+        let from = user.and_then(|u| self.players.get(&u)).map_or(at, |p| p.feet());
+        let ev_b = std::sync::Arc::new(Event::Sound { java: "", bedrock, pos: from, volume: 1.0, pitch: 1.0 });
         self.players.overhear(&ev_j);
         self.players.overhear(&ev_b);
         for p in self.players.values() {
@@ -362,6 +363,10 @@ impl Sim {
             self.broadcast_near_except(user_id, pos, 16.0, Event::Sound { java: "block.fire.extinguish", bedrock: "", pos, volume: 0.5, pitch });
             self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: "fizz", extra: -1, state: 0, entity: "" });
             self.boil_smoke(p);
+            // (The fish is heard on Bedrock all the same.)
+            if let Some(m) = mob {
+                self.bucket_sound(user_id, pos, "", if user_id.is_some() { m.sound.1 } else { "" });
+            }
             return true;
         }
         // To plugins it is a block that a player places.

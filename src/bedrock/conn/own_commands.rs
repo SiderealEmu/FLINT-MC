@@ -142,8 +142,8 @@ impl Conn {
                 }
                 self.send(SET_HUD, |b| {
                     b.uvar(parts.len() as u32);
-                    parts.iter().for_each(|p| b.uvar(*p as u32));
-                    b.uvar(*shown as u32);
+                    parts.iter().for_each(|p| b.zz32(*p as i32));
+                    b.zz32(*shown as i32);
                 });
             }
             ForBedrock::Locks(bits) => {
