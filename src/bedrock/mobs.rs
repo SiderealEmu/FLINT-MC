@@ -10,7 +10,8 @@ use super::packets::*;
 use crate::game::{DamageKind, ItemStack};
 use crate::game::mob::data::{Synced, Value, flag, mob_flag};
 use crate::game::mob::kinds::sulfur_cube;
-use crate::game::mob::track::{MobSpawn, MobUpdate, Stance};
+use crate::game::mob::far::{self, News};
+use crate::game::mob::track::{MobSpawn, MobUpdate, Path, Stance};
 use crate::game::mob::types_gen::{attr, base, id as ty, meta as m};
 use crate::game::mob::{attrs, slot, types};
 use crate::net::buf::Put;
@@ -581,17 +582,52 @@ impl Shown {
 
     /// Takes in an update that goes to every client in the same words (`shared`). False for
     /// an actor that is shown in a way of its own: it has to be told by `update`.
-    pub fn follow(&mut self, u: &MobUpdate) -> bool {
+    /// A move may name only `news` of it, and is none for clients that lack more.
+    pub fn follow(&mut self, u: &MobUpdate, news: News) -> bool {
         if self.display.is_some() || self.tag.is_some() || self.sleep.is_some() || self.lift != 0.0 {
             return false;
         }
-        if let Some(at) = u.stance() {
-            (self.pos, self.yaw, self.pitch, self.on_ground) = (shown_pos(self.ty, at.pos), at.yaw, at.pitch, at.on_ground);
+        let (at, head_yaw, placed) = match *u {
+            MobUpdate::Move { head_yaw, .. } | MobUpdate::Head { head_yaw, .. } => (u.stance(), head_yaw, true),
+            MobUpdate::Far { at, head_yaw, placed, .. } => (Some(at), head_yaw, placed),
+            _ => return true,
+        };
+        let Some(at) = at else { return true };
+        let as_told = self.lacks(&at, head_yaw, placed) & !news == 0;
+        if as_told {
+            self.take(&at, head_yaw, placed);
         }
-        if let MobUpdate::Move { head_yaw, .. } | MobUpdate::Head { head_yaw, .. } = u {
-            self.head_yaw = *head_yaw;
+        as_told
+    }
+
+    /// What of a mob that stands like this is new to the client.
+    pub fn lacks(&self, at: &Stance, head_yaw: f32, placed: bool) -> News {
+        let bit = |differs: bool, bit: News| if differs { bit } else { 0 };
+        let turns = bit(byte_angle(self.pitch) != byte_angle(at.pitch), 0b1000) | bit(byte_angle(self.yaw) != byte_angle(at.yaw), 0b10000);
+        let place = if placed { far::gone(self.pos, shown_pos(self.ty, at.pos)) | bit(self.on_ground != at.on_ground, far::GROUND) } else { 0 };
+        turns | place | bit(!self.faces(head_yaw), far::HEAD)
+    }
+
+    /// Whether the client is not told of this at all, or not yet. `eye`: where its player is, if
+    /// `Far` follows for those who are far away.
+    pub fn skips(&self, u: &MobUpdate, eye: Option<[f64; 3]>) -> bool {
+        match u {
+            MobUpdate::Motion { .. } | MobUpdate::Unfelt { .. } => told_often(self.ty),
+            MobUpdate::Far { at, head_yaw, placed, .. } => !self.is_plain() || self.lacks(at, *head_yaw, *placed) == 0,
+            _ => eye.is_some_and(|eye| self.is_plain() && far::waits(u, eye)),
         }
-        true
+    }
+
+    fn take(&mut self, at: &Stance, head_yaw: f32, placed: bool) {
+        (self.yaw, self.pitch, self.head_yaw) = (at.yaw, at.pitch, head_yaw);
+        if placed {
+            (self.pos, self.on_ground) = (shown_pos(self.ty, at.pos), at.on_ground);
+        }
+    }
+
+    /// Whether the client has it as it is, not shifted, in a bed or in somebody's hand.
+    pub fn is_plain(&self) -> bool {
+        !own_way(self.ty) && self.display.is_none() && self.tag.is_none() && self.sleep.is_none() && self.held.is_none() && self.hand.is_none() && self.lift == 0.0 && self.shift == [0.0; 3]
     }
 
     /// Whether the client has the head this way already.
@@ -2503,10 +2539,52 @@ fn put_place(b: &mut Vec<u8>, id: i32, on_ground: bool, teleport: bool, at: [f64
     b.u8(byte_angle(turned.2));
 }
 
-/// The same for a mob that is shown as it stands (`Shown::follow`).
-pub fn put_move(b: &mut Vec<u8>, id: i32, at: &Stance, head_yaw: f32, teleport: bool) {
+/// MoveActorDelta, as Mojang's own server moves everything but players: what is new of where one
+/// that is shown as it stands (`Shown::follow`) is. It gets there within `ticks`, or `at_once`.
+pub fn put_move(b: &mut Vec<u8>, id: i32, at: &Stance, head_yaw: f32, news: News, at_once: bool, ticks: u16) {
     let (p, turn) = (shown_pos(at.ty, at.pos), yaw_offset(at.ty));
-    put_place(b, id, at.on_ground, teleport, [p[0], p[1] + y_offset(at.ty), p[2]], (at.pitch, at.yaw + turn, head_yaw + turn));
+    b.uvar64(id as u64);
+    for (k, c) in [p[0], p[1] + y_offset(at.ty), p[2]].into_iter().enumerate() {
+        b.bool(news & 1 << k != 0);
+        if news & 1 << k != 0 {
+            b.f32_le(c as f32);
+        }
+    }
+    for (k, a) in [at.pitch, at.yaw + turn, head_yaw + turn].into_iter().enumerate() {
+        b.bool(news & 8 << k != 0);
+        if news & 8 << k != 0 {
+            b.u8(byte_angle(a));
+        }
+    }
+    b.bool(at.on_ground);
+    b.bool(at_once);
+    b.bool(false); // also what the player moves
+    b.bool(false); // end what it is doing first
+    b.uvar64(if at_once { 0 } else { ticks as u64 });
+}
+
+/// The ticks clients are to take for a move: those until the next one. (Shots are told of every tick,
+/// `MobUpdate::Flight`.)
+pub fn glide(ty: u16, path: &Path) -> u16 {
+    if !told_often(ty) {
+        1
+    } else if path.is_plain() {
+        types::get(ty).interval as u16
+    } else {
+        path.ticks
+    }
+}
+
+/// Things whose moves are not told as they are: a stand turns by its one angle, a squid by how
+/// far it leans, a display by its transformation, and what looks like a player is one here.
+pub fn own_way(kind: u16) -> bool {
+    matches!(kind, ty::ARMOR_STAND | ty::MANNEQUIN | ty::PLAYER) || types::get(kind).is_a(base::SQUID) || types::get(kind).is_a(base::DISPLAY)
+}
+
+/// Whether clients are told where such a thing is so often that they need not know how fast it goes.
+/// Mojang's server never says it of anything but players.
+pub fn told_often(ty: u16) -> bool {
+    types::get(ty).interval <= 3
 }
 
 /// SetActorMotion.
@@ -2842,8 +2920,31 @@ fn pose_held(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut Sh
     far
 }
 
+/// A move of `news` to a mob that is shown plainly, if there are any.
+fn moved(id: i32, shown: &mut Shown, at: &Stance, head_yaw: f32, news: News, at_once: bool, ticks: u16) -> Option<(u32, Vec<u8>)> {
+    shown.take(at, head_yaw, true);
+    let mut b = Vec::with_capacity(32);
+    put_move(&mut b, id, &Stance { ty: shown.ty, ..*at }, head_yaw, news, at_once, ticks);
+    (news != 0).then_some((MOVE_ACTOR_DELTA, b))
+}
+
 fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) {
     match u {
+        MobUpdate::Move { id, head_yaw, sync, near, path, .. } if shown.is_plain() => {
+            let Some(at) = u.stance() else { return };
+            let at_once = *sync && !near;
+            let news = if at_once { far::ALL } else { shown.lacks(&at, *head_yaw, true) };
+            out.extend(moved(*id, shown, &at, *head_yaw, news, at_once, glide(shown.ty, path)));
+        }
+        MobUpdate::Head { id, head_yaw, at } if shown.is_plain() => {
+            out.extend(moved(*id, shown, at, *head_yaw, shown.lacks(at, *head_yaw, true), false, glide(shown.ty, &Path::default())));
+        }
+        MobUpdate::Far { id, head_yaw, at, placed, .. } if shown.is_plain() => {
+            let at = if *placed { *at } else { Stance { pos: shown.pos, on_ground: shown.on_ground, ..*at } };
+            out.extend(moved(*id, shown, &at, *head_yaw, shown.lacks(&at, *head_yaw, true), false, far::EVERY));
+        }
+        // (Who is shown in another way hears of each move.)
+        MobUpdate::Far { .. } => {}
         MobUpdate::Move { id, to, pos, rot, sync, yaw, pitch, head_yaw, on_ground, .. } => {
             if *pos || *sync {
                 shown.pos = shown_pos(shown.ty, *to);
@@ -2874,6 +2975,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
             out.push(move_absolute(*id, shown, false));
         }
         MobUpdate::Power { .. } | MobUpdate::Exact { .. } => {}
+        MobUpdate::Motion { .. } | MobUpdate::Unfelt { .. } if told_often(shown.ty) => {}
         // (Who lies in a bed is not where it is to the server, and stays there.)
         MobUpdate::Motion { .. } | MobUpdate::Unfelt { .. } if shown.sleep.is_some() => {}
         MobUpdate::Motion { id, vel } | MobUpdate::Unfelt { id, vel } => {
@@ -3723,7 +3825,7 @@ mod tests {
     /// The packets every client gets in the same words leave a mob as those of its own would.
     #[test]
     fn shared_moves_are_what_each_client_would_be_told() {
-        use crate::bedrock::shared::{Entry, Shared};
+        use crate::bedrock::shared::{Say, Shared};
         use crate::game::mob::types_gen;
         let mut rng = fastrand::Rng::with_seed(31);
         let (mut told, mut own_way, mut along) = (0, 0, 0);
@@ -3763,25 +3865,22 @@ mod tests {
                 let shared = Shared::new(&list);
                 let mut got = Vec::new();
                 for (i, u) in list.iter().enumerate() {
-                    match shared.entry(i) {
-                        Entry::Packet(n) if together.follow(u) => {
+                    match shared.say(i, u, &mut together, true) {
+                        Say::Packet(n) => {
                             let mut packet = Vec::new();
                             shared.packets.copy(&[n], &mut packet);
                             // (Its length and its id are a byte each.)
                             got.push(packet.split_off(2));
                         }
-                        Entry::Along if matches!(u, MobUpdate::Head { head_yaw, .. } if together.faces(*head_yaw)) => along += 1,
-                        _ => {
+                        Say::Nothing => along += 1,
+                        Say::Own => {
                             own_way += 1;
                             update(u, &mut together, &mut Vec::new());
                         }
                     }
                 }
-                if let Some(last) = got.last() {
-                    let name = types::get(kind).name;
-                    assert_eq!((got.len(), last), (1, &each.last().unwrap().1), "{name} in round {round}");
-                    told += 1;
-                }
+                assert!(got.len() <= 1, "{} in round {round}", types::get(kind).name);
+                told += got.len();
                 let stands = |s: &Shown| (s.pos, [s.yaw, s.pitch, s.head_yaw].map(byte_angle));
                 assert_eq!(stands(&alone), stands(&together));
             }

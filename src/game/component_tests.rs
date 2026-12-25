@@ -101,6 +101,15 @@ fn item_like(want: &Tag, have: &Tag) -> bool {
     have.as_compound().map(ItemStack::from_nbt).is_some_and(|s| predicate::item_pred(want).is_ok_and(|p| item(&p, &s)))
 }
 
+/// A test as it was read, made ready to be asked often: data, which is kept as text to be sent
+/// to clients, becomes data again.
+pub fn ready(kind: &str, want: Tag) -> Tag {
+    match &want {
+        Tag::String(s) if kind == "custom_data" => crate::command::snbt::parse_str(s).unwrap_or(want),
+        _ => want,
+    }
+}
+
 /// Whether what is asked of a kind of component holds.
 pub fn component(kind: &str, want: &Tag, get: Get) -> bool {
     let have = match get(kind) {
@@ -128,10 +137,7 @@ pub fn component(kind: &str, want: &Tag, get: Get) -> bool {
                 collection(w.get("effects"), &places, &|w, i| i.as_i64().and_then(|i| all.get(i as usize)).is_some_and(|e| effect(w, e)))
             }
         }
-        "custom_data" => match want {
-            Tag::String(s) => crate::command::snbt::parse_str(s).is_ok_and(|w| super::sim::nbt_matches(&w, have)),
-            _ => super::sim::nbt_matches(want, have),
-        },
+        "custom_data" => super::sim::nbt_matches(want, have),
         "container" | "bundle_contents" => collection(w.get("items"), &contents(have), &item_like),
         "firework_explosion" => explosion(want, have),
         "fireworks" => {
