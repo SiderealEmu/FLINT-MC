@@ -42,6 +42,12 @@ impl Tags {
         self.names.retain(|t| t != name);
     }
 
+    /// There are some, and the list its entity comes into knows of none of them.
+    pub fn unnoted(&mut self) -> bool {
+        self.noted = false;
+        !self.names.is_empty()
+    }
+
     /// Nothing is left to tell the list.
     #[inline]
     pub fn noted(&self) -> bool {

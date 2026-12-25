@@ -6,6 +6,7 @@
 //!
 //! Waking one for nothing does no harm (its turn finds nothing to do, as vanilla's does).
 
+use super::areas::{Deal, Levels};
 use crate::world::border::Edges;
 use rustc_hash::FxHashMap;
 use std::ops::Deref;
@@ -146,6 +147,25 @@ impl Tickers {
             if self.slots[id as usize].sleep == Sleep::Awake {
                 self.awake[at / 64] |= 1 << (at % 64);
             }
+        }
+    }
+
+    /// Those on land that others have now have their turns with them. (All awake, and last in line
+    /// until `Sim::refresh_tickers` looks at them.)
+    pub fn hand_over(&mut self, deal: &Deal, to: &mut Levels) {
+        let mut stay = self.list.clone();
+        let mut gone = Vec::new();
+        stay.retain(|p| deal.at(*p).map(|a| gone.push((a, *p))).is_none());
+        if gone.is_empty() {
+            return;
+        }
+        self.set(stay);
+        gone.sort_by_key(|g| g.0);
+        for some in gone.chunk_by(|a, b| a.0 == b.0) {
+            let t = &mut to[some[0].0].as_mut().expect("it is here").tickers;
+            let mut list = t.list.clone();
+            list.extend(some.iter().map(|g| g.1));
+            t.set(list);
         }
     }
 

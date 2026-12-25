@@ -106,6 +106,24 @@ impl Movers {
         }
     }
 
+    /// Give those away for which `to` names somebody else.
+    pub fn hand_over(&self, to: impl Fn([i32; 3]) -> Option<usize>, mut give: impl FnMut(usize, [i32; 3], Mover)) {
+        if !self.any.load(Ordering::Relaxed) {
+            return;
+        }
+        let gone: Vec<_> = self.all.read().at.values().flatten().filter_map(|(p, _)| Some((to(*p)?, *p))).collect();
+        for (to, p) in gone {
+            let m = {
+                let mut all = self.all.write();
+                let here = all.at.get_mut(&section(p)).expect("it is there");
+                let i = here.iter().position(|o| o.0 == p).expect("it is there");
+                std::mem::take(&mut here[i].1)
+            };
+            self.remove(p);
+            give(to, p, m);
+        }
+    }
+
     /// `PistonMovingBlockEntity.NOCLIP`: something is being pushed this way, and what goes the
     /// same way does not stop it.
     pub fn push(&self, way: Option<u8>) {

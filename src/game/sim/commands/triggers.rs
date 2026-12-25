@@ -437,19 +437,25 @@ pub(in crate::game::sim) struct Ev<'a> {
 }
 
 impl Sim {
-    fn adv_listening(&self, id: i32, c: &Crit) -> bool {
-        self.cmd.adv.listening(id, c.adv, c.number)
+    /// What a player has already, and all there is to listen for. (While the levels are apart it is known
+    /// how the tick began: nobody else gives anything to the players of a level.)
+    fn adv_known(&self, id: i32) -> (Option<&Arc<advcmd::Got>>, &Arc<Triggers>) {
+        match self.without_cmd() {
+            Some(a) => (a.away.iter().find(|p| p.id == id).and_then(|p| p.got.as_ref()), &a.seen.trig),
+            None => (self.cmd.adv.got(id), &self.cmd.adv.trig),
+        }
     }
 
     /// `SimpleCriterionTrigger.trigger`: award every listening criterion of trigger `t`
     /// (or of those listed in `only`) that passes `test` and then its `player` condition.
     /// Conditions are tested in the player's level.
     fn fire(&mut self, id: i32, t: usize, only: Option<&[u32]>, test: impl Fn(&Sim, &Ev) -> bool) {
-        let trig = self.cmd.adv.trig.clone();
-        let list = trig.get(t);
-        if list.is_empty() || !self.cmd.adv.has_player(id) {
+        let (Some(got), trig) = self.adv_known(id) else { return };
+        if trig.get(t).is_empty() {
             return;
         }
+        let (got, trig) = (got.clone(), trig.clone());
+        let list = trig.get(t);
         // Packs that count what one has collected ask for finished advancements every tick, some of
         // them thousands. The answers stay the same until the player's advancements change.
         let again = [kind::TICK, kind::LOCATION].iter().position(|&k| k == t).is_some_and(|slot| {
@@ -464,10 +470,10 @@ impl Sim {
                 let c = &list[n];
                 if again && c.by_progress {
                     #[cfg(test)]
-                    assert!(!s.adv_listening(id, c) || !s.test_cond(c.player.as_ref().unwrap(), &ctx, 0), "a criterion came true and nobody asked");
+                    assert!(!got.listening(c.adv, c.number) || !s.test_cond(c.player.as_ref().unwrap(), &ctx, 0), "a criterion came true and nobody asked");
                     return;
                 }
-                if s.adv_listening(id, c) && test(s, &Ev { player: id, pos, crit: c }) && c.player.as_ref().is_none_or(|pc| s.test_cond(pc, &ctx, 0)) {
+                if got.listening(c.adv, c.number) && test(s, &Ev { player: id, pos, crit: c }) && c.player.as_ref().is_none_or(|pc| s.test_cond(pc, &ctx, 0)) {
                     out.push(n);
                 }
             };
@@ -484,7 +490,8 @@ impl Sim {
 
     /// Whether some criterion of trigger `t` listens to player `id` (skip costly work).
     pub(in crate::game::sim) fn adv_wants(&self, id: i32, t: usize) -> bool {
-        self.cmd.adv.trig.get(t).iter().any(|c| self.adv_listening(id, c))
+        let (Some(got), trig) = self.adv_known(id) else { return false };
+        trig.get(t).iter().any(|c| got.listening(c.adv, c.number))
     }
 
     /// An entity condition (`EntityPredicate.createContext(player, entity)`): the entity

@@ -128,8 +128,8 @@ impl Sim {
         }
         let area = bb.inflate(2.0, 2.0, 2.0);
         let mut free = true;
-        self.world.lids.each(|min, max| free &= !Aabb { min, max }.intersects(&area));
-        self.world.movers.near(area.min, area.max, |_, _, _| free = false);
+        self.world.each_lid(|min, max| free &= !Aabb { min, max }.intersects(&area));
+        self.world.moved_near(area.min, area.max, |_, _, _| free = false);
         free && self.world.border().distance(bb.min[0], bb.min[2]) > 4.0 && (!pass.solids() || self.solids_in_box(&area).is_empty())
     }
 }
