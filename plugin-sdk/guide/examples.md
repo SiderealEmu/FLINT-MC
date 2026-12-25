@@ -83,6 +83,9 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   anybody's with `/skin of <player>`.
 - [`agenda`](../examples/agenda/src/lib.rs) does at set times what its owner wrote down, a line for each: a party on
   Friday evening, a reward at noon. It can stop the server every morning, and tells everybody ahead.
+- [`tour`](../examples/tour/src/lib.rs) leads a player with a real phone, console or computer from one thing to
+  the next: some 60 stops, many of them from these examples. It says what each should look like and writes down what
+  they answer. Your own stops for it are [a text file](#a-tour-of-your-own-plugin).
 - [`sheriff`](../examples/sheriff/src/lib.rs) keeps order: warnings, timeouts, a list of bans, a server closed
   to guests, and word to the staff of every ban and new operator.
 - [`gallery`](../examples/gallery/src/lib.rs) has a music disc with a waltz of its own, a goat horn that
@@ -175,3 +178,55 @@ Build all those in Rust with:
 cd plugin-sdk
 cargo build --release --target wasm32-wasip2 --workspace
 ```
+
+## A tour of your own plugin
+
+Tests can tell what a game is told, not what it draws. For that somebody has to look, best on every kind
+of device there is. The [`tour`](../examples/tour/src/lib.rs) plugin makes it easy for them: put it into the
+`plugins` folder beside yours, with a file such as this one in `plugins/tour/stops/lamps.txt`, and start the server
+(or `/plugins reload`):
+
+```text
+tour Lamps
+
+stop A street at night
+needs lamps
+shows night
+/fill ~-6 ~ ~8 ~6 ~ ~8 minecraft:cobblestone
+/setblock ~3 ~ ~6 lamps:tall[lit=true]
+/give @s lamps:wrench
+see A lamp on the left lights the street up to the wall.
+see Its glass is see-through, and nothing of it is black.
+
+stop The lamps blink
+needs lamps
+repeats
+/setblock ~ ~1 ~6 lamps:tall[lit=true]
+waits 1 second
+/setblock ~ ~1 ~6 lamps:tall[lit=false]
+waits 1 second
+see The lamp goes on and off, and nothing around it flickers.
+```
+
+Whoever types `/tour` is taken to a world that is empty but for a floor, and stands at `~ ~ ~` with the way ahead
+at `~ ~ ~5` and their left hand at `~5 ~ ~`. (What stands farther to the side than ahead is off most screens.) They read what there is to see, look, and answer with the clock
+in their hand. What they say comes into `plugins/tour/report.txt`, with the game and the device they have. After
+it they are home again, with the items they had.
+
+| Line | |
+| --- | --- |
+| `tour Lamps` | what the whole of it is called |
+| `stop A street at night` | the next thing to look at |
+| `needs lamps gems` | left out unless these plugins run |
+| `only bedrock`, `only java` | left out for the others |
+| `/setblock ~3 ~ ~6 lamps:tall` | a command of the server's; `@s` is the player |
+| `types /lamps` | a command that the player types, with their permissions |
+| `shows night` | something for their eyes only: `lines`, `fog`, `picture`, `full-picture`, `mark`, `compass`, `waves`, `lights`, `flight`, `shake`, `totem`, `guardian`, `list`, `bar`, `toast`, `book`, `title`, `night`, `rain`, `border` |
+| `waits 2 seconds`, `waits 5 ticks` | before the next line |
+| `repeats` | what follows is done again and again |
+| `see ...` | what there should be to see, a line for each |
+| `after /weather clear` | done when they go on; also `after types /lamps off` |
+| `place land` | they fly over the land that they came from: nothing is put up there |
+
+The blocks and creatures of a stop are taken away by themselves. `/tour check` (operators) runs past every stop,
+and says which lines did not work.

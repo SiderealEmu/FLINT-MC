@@ -516,11 +516,12 @@ impl Sim {
         self.fire(id, t, None, |_, _| true);
     }
 
-    /// Every tick (`ServerPlayer.tick` and `doTick`): tick, levitation, location every 20
+    /// Every tick (`ServerPlayer.tick` and `doTick`): inventory_changed, tick, levitation, location every 20
     /// ticks of the player's life, the blocks the player is inside, and what changed since
     /// the last tick (dimension, effects, falls, lava rides, recipes learned).
     pub(super) fn adv_player_tick(&mut self, id: i32) {
         self.adv_worn(id);
+        self.tell_inventory(id);
         self.adv_player(id, kind::TICK);
         self.adv_watch(id);
         let Some(age) = self.players.get(&id).map(|p| p.age) else { return };
@@ -532,9 +533,23 @@ impl Sim {
 
     /// item_durability_changed for what was worn since the last time.
     pub(in crate::game::sim) fn adv_worn(&mut self, id: i32) {
+        fn there(s: &mut Sim, id: i32, slot: usize) -> Option<&mut ItemStack> {
+            s.players.get_mut(&id).map(|p| &mut p.inv.slots[slot])
+        }
         let worn = self.players.get_mut(&id).map(|p| std::mem::take(&mut p.wear_later)).unwrap_or_default();
-        for (stack, damage) in worn {
+        if worn.is_empty() || !self.adv_wants(id, kind::ITEM_DURABILITY_CHANGED) {
+            return;
+        }
+        for (slot, stack, damage) in worn {
+            // Vanilla tells of it first and wears the item then: meanwhile it is there as it was, a
+            // piece that breaks is still worn, and what a function puts in its place stays.
+            let after = there(self, id, slot).filter(|now| now.is_empty() || now.id == stack.id).map(|now| std::mem::replace(now, stack.clone()));
             self.adv_durability(id, &stack, damage);
+            if let Some(after) = after
+                && let Some(now) = there(self, id, slot).filter(|now| **now == stack)
+            {
+                *now = after;
+            }
         }
     }
 
@@ -990,7 +1005,7 @@ impl Sim {
                 Some(F::Damage(p)) => {
                     p.dealt.matches(dealt as f64)
                         && p.taken.matches(taken as f64)
-                        && p.source.as_ref().is_none_or(|sp| dmg.attacker.is_some_and(|a| s.entity_matches(sp, Some(e.pos), a, 0)))
+                        && p.source.as_ref().is_none_or(|sp| predicate::cause(dmg).is_some_and(|a| s.entity_matches(sp, Some(e.pos), a, 0)))
                         && p.blocked.is_none_or(|b| b == blocked)
                         && p.ty.as_ref().is_none_or(|ty| s.damage_source_matches(ty, e.pos, dmg, 0))
                 }
@@ -1259,7 +1274,7 @@ mod tests {
         // Stone Age: cobblestone in the inventory (inventory_changed with an item tag).
         assert!(!done(&s, p, "minecraft:story/mine_stone"));
         s.players.get_mut(&p).unwrap().inv.add(stack("cobblestone"));
-        s.flush();
+        s.tell_inventory(p);
         assert!(done(&s, p, "minecraft:story/mine_stone"));
         // The recipe advancement for stone bricks wants stone, not cobblestone.
         assert!(!done(&s, p, "minecraft:recipes/building_blocks/stone_bricks"));
@@ -1309,6 +1324,26 @@ mod tests {
         assert!(done(&s, p, "minecraft:nether/fast_travel"));
     }
 
+    /// An arrow that nobody shot is what hit and who is behind it, and conditions can look at it.
+    #[test]
+    fn an_arrow_nobody_shot_is_its_own_cause() {
+        use crate::game::sim::brain_tests::{nbt, run};
+        let mut s = sim("adv-own-cause");
+        let arrow = serde_json::json!({"entity_type": "arrow"});
+        let kinds = [("own", serde_json::json!({"direct_entity": arrow, "source_entity": arrow, "is_direct": true})), ("another", serde_json::json!({"is_direct": false}))];
+        for (name, ty) in kinds {
+            let file = serde_json::json!({"criteria": {"a": {"trigger": "entity_hurt_player", "conditions": {"damage": {"type": ty}}}}});
+            s.cmd.fns.add_advancement(&format!("test:{name}"), file);
+        }
+        let (p, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        crate::game::sim::interact_tests::survival(&mut s, p);
+        s.adv_join(p);
+        s.summon_nbt("arrow", [0.5, -59.0, -1.5], &nbt("{Motion:[0d,0d,1.5d]}")).unwrap();
+        run(&mut s, 5);
+        assert!(s.players[&p].health < 20.0);
+        assert_eq!(["test:own", "test:another"].map(|n| done(&s, p, n)), [true, false]);
+    }
+
     /// Which of the triggers for clicks on blocks hear what (`ServerPlayerGameMode.useItemOn`
     /// and `handleUseItemOn`).
     #[test]
@@ -1346,6 +1381,8 @@ mod tests {
         assert_eq!(heard(&mut s, st("copper_block", &[]), "honeycomb"), [any, false, item]);
         assert!(done(&s, p, "minecraft:husbandry/wax_on"));
         assert_eq!(heard(&mut s, st("stone", &[]), "stick"), [false; 3]);
+        assert_eq!(heard(&mut s, st("stone", &[]), "item_frame"), [any, false, item]);
+        assert_eq!(heard(&mut s, st("stone", &[]), "item_frame"), [any, false, item], "there is no room for a second one, and yet");
         assert_eq!(heard(&mut s, st("composter", &[]), "wheat_seeds"), [any, false, item]);
         assert_eq!(heard(&mut s, st("composter", &[("level", "8")]), "wheat_seeds"), [any, bare, false], "the bone meal comes out");
     }

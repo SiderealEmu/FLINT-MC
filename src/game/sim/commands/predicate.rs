@@ -183,12 +183,17 @@ fn env_value(s: Option<&Sim>, a: Attr, ctx: &LootCtx) -> Val {
     v
 }
 
+/// Who is behind a harm: an arrow that nobody shot is its own cause.
+pub(super) fn cause(d: &crate::game::mob::Damage) -> Option<i32> {
+    crate::game::sim::shield::cause(d.kind, d.attacker, d.direct)
+}
+
 /// The entity a condition names.
 pub(super) fn loot_entity(s: Option<&Sim>, t: Target, ctx: &LootCtx) -> Option<i32> {
     match t {
         Target::This => ctx.this,
         Target::TargetEntity => ctx.target,
-        Target::Attacker => ctx.attacker.or(ctx.damage.as_ref().and_then(|d| d.attacker)),
+        Target::Attacker => ctx.attacker.or(ctx.damage.as_ref().and_then(cause)),
         Target::DirectAttacker => ctx.direct.or(ctx.damage.as_ref().and_then(|d| d.direct)),
         Target::AttackingPlayer => ctx.killer,
         Target::InteractingEntity => ctx.interacting,
@@ -664,7 +669,8 @@ impl Sim {
             return false;
         }
         let ent = |pred: &Option<EntityPred>, id: Option<i32>| pred.as_ref().is_none_or(|pr| id.is_some_and(|i| self.entity_matches(pr, Some(origin), i, d + 1)));
-        ent(&p.direct, dmg.direct) && ent(&p.source, dmg.attacker) && p.is_direct.is_none_or(|x| x == (dmg.attacker == dmg.direct))
+        let source = cause(dmg);
+        ent(&p.direct, dmg.direct) && ent(&p.source, source) && p.is_direct.is_none_or(|x| x == (source == dmg.direct))
     }
 
     /// `CampfireBlock.isSmokeyPos`: a lit campfire up to 5 blocks below, with nothing

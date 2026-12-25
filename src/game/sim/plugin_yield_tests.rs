@@ -248,7 +248,7 @@ fn recipes_are_learned_as_plugins_say() {
     console(&mut s, "herald forbid learning");
     told(&mut s, &mut rx);
     s.players.get_mut(&id).unwrap().inv.set(0, stack("oak_log", 1));
-    s.flush();
+    s.tell_inventory(id);
     let said = told(&mut s, &mut rx);
     assert!(said.contains(&"p1000 learns to make oak planks, but that is forbidden".to_string()), "{said:?}");
     assert!(!knows(&s, "oak_planks"));

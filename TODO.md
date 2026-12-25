@@ -671,6 +671,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   pillar of rock, also in worlds that were there before
 - [x] `/plugins times`: how much of each tick every plugin takes and what for, and a line in
   the log when one of them slows the game down
+- [x] A close look at one plugin for some seconds: which of its functions and which calls to the server
+  take the time (`/plugins times <plugin> 10`)
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
 - [x] Looking after plugins with buttons, for operators on phones and consoles: `/plugins menu` on both
@@ -871,6 +873,10 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins do things at times of the day and days of the week (`fri 20:00`), hear when a player's game shows
   the world, have a say in the console's commands, game rules, recipes learned, fuel, what piglins give,
   what Mending repairs, how many slimes a slime leaves and what comes out of eggs (API 0.124).
+- [x] Plugins run commands that operators do not read of, and know whether they worked (API 0.126)
+- [x] A tour for players with real devices, who are shown one thing after the other and say how it looks
+  (the example plugin `tour`)
+  - [ ] Go on it with a phone, a console and Java's game, and repair what looks wrong there
 - [x] Pictures on a Bedrock player's screen (tested with scripted clients)
 - [ ] A true book screen on Bedrock (today a book's pages come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and

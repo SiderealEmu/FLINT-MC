@@ -84,7 +84,7 @@ class Click:
         if DIG and 'ONLY' not in os.environ:
             item = r.choice(TOOLS)
             extra = r.choice(['', '', SILK, LUCK]) if item.endswith(('axe', 'shovel', 'hoe', 'shears')) else ''
-        self.item = item + (f'[{extra}]' if extra else '') + ' ' + str(1 if item in SINGLE else r.choice([1, 2, 16]))
+        self.item = item + ('[' + extra.replace(':', '=', 1) + ']' if extra else '') + ' ' + str(1 if item in SINGLE else r.choice([1, 2, 16]))
         self.other = os.environ['OTHER'] if 'OTHER' in os.environ else r.choice(OFF) if r.random() < 0.1 else 'air'
         self.mode = r.choice(['survival', 'survival', 'creative', 'adventure'] if r.random() < 0.3 else ['survival', 'creative'])
         on = one(os.environ['ON'].split(',')) if 'ON' in os.environ else one(ON) if r.random() < 0.7 else r.choice(blocks.names)

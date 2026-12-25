@@ -4521,7 +4521,13 @@ impl Sim {
     fn tell_news(&mut self, ids: &[i32]) {
         let mut equip = Vec::new();
         let (mut level_ups, mut levels) = (Vec::new(), Vec::new());
-        let mut inv_changed = Vec::new();
+        // Advancements hear of worn items at once, of the rest when the player's turn comes
+        // (`adv_player_tick`).
+        for &id in ids {
+            if self.players.get(&id).is_some_and(|p| !p.wear_later.is_empty()) {
+                self.adv_worn(id);
+            }
+        }
         // Screens over another player's items (that player may be in another dimension).
         let guests: HashMap<i32, Vec<ItemStack>> = ids.iter().filter_map(|id| self.players.get(id)).filter(|p| matches!(p.menu.sources.first(), Some(Store::Player { .. } | Store::Stash(_)))).map(|p| (p.snap.id, self.guest_items(p.snap.id))).collect();
         for id in ids {
@@ -4572,10 +4578,6 @@ impl Sim {
                     }
                 }
             }
-            let news = p.inventory_news();
-            if news != 0 {
-                inv_changed.push((p.snap.id, news));
-            }
             // (A Java player hears of what the open screen doesn't show once it is closed.)
             let behind = if p.menu.window != 0 && p.snap.edition == Edition::Java { p.inv.dirty & !p.menu.shows() } else { 0 };
             p.inv.dirty &= !behind;
@@ -4618,10 +4620,6 @@ impl Sim {
         }
         for ev in equip {
             self.broadcast(ev);
-        }
-        // Advancements (commands/triggers.rs): inventory_changed for each changed slot.
-        for (id, mask) in inv_changed {
-            self.adv_inventory_changed(id, mask);
         }
     }
 
@@ -7001,7 +6999,7 @@ fn wear_item(p: &mut Player, slot: usize, amount: i32) {
 fn wear_by(p: &mut Player, slot: usize, n: i32) {
     let mut s = p.inv.slots[slot].clone();
     let d = (s.damage() as i32 + n).clamp(0, u16::MAX as i32) as u16;
-    p.wear_later.push((s.clone(), d));
+    p.wear_later.push((slot, s.clone(), d));
     if d >= s.max_damage() {
         p.inv.set(slot, ItemStack::EMPTY);
         p.forget_worn(slot);

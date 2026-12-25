@@ -87,6 +87,7 @@ mod spectate;
 mod tick;
 pub(in crate::game::sim) mod triggers;
 mod visual;
+mod roster;
 pub(in crate::game::sim) mod whois;
 pub(in crate::game::sim) mod world;
 
@@ -226,6 +227,8 @@ pub(super) struct CmdState {
     pub out: Vec<String>,
     /// Whether that command failed.
     pub failed: bool,
+    /// A plugin runs that command quietly: whether it worked.
+    pub asked: Option<bool>,
     /// How many `nbt` parts the text being resolved has had filled in so far.
     pub nbt_parts: u32,
     pub scores: scoreboard::Scoreboard,
@@ -253,6 +256,8 @@ pub(super) struct CmdState {
     pub waypoints: waypoint::Waypoints,
     /// The commands and functions that are running, and what waits behind them.
     pub chain: chain::Chain,
+    /// Whom selectors mean, kept while they are asked again and again.
+    pub rosters: roster::Rosters,
     /// `/debug`, `/perf`, `/jfr` and background replies (`/fetchprofile`).
     pub prof: profiling::Profiling,
     /// `/debug function` is tracing the chain that runs.
@@ -408,6 +413,7 @@ impl CmdState {
             distances: None,
             out: Vec::new(),
             failed: false,
+            asked: None,
             nbt_parts: 0,
             scores: scoreboard::Scoreboard::load(dir),
             storage: data::Storage::load(dir),
@@ -424,6 +430,7 @@ impl CmdState {
             stopwatches: stopwatch::Stopwatches::load(dir),
             waypoints: waypoint::Waypoints::default(),
             chain: chain::Chain::default(),
+            rosters: Default::default(),
             prof: profiling::Profiling::default(),
             trace: None,
             gametest: gametest::GameTests::load(dir),
@@ -607,13 +614,17 @@ impl Sim {
 
     /// The console or RCON ran a command: returns the feedback lines.
     pub(super) fn console_command(&mut self, line: &str, rcon: bool) -> Vec<String> {
-        let src = self.server_source(if rcon { Origin::Rcon } else { Origin::Console });
+        let mut src = self.server_source(if rcon { Origin::Rcon } else { Origin::Console });
+        if self.cmd.asked.is_some() {
+            src.told = chain::asked();
+        }
         self.cmd.out.clear();
         self.cmd.failed = false;
         if !self.plugin_console_command(line, rcon) {
             return Vec::new();
         }
         if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) || self.try_backup(src.origin, line) || self.try_history(src.origin, line) || self.try_source(src.origin, line) || self.try_replays(src.origin, line) || self.try_own_of_bedrock(src.origin, line) {
+            self.cmd.asked = self.cmd.asked.map(|_| !self.cmd.failed);
             return std::mem::take(&mut self.cmd.out);
         }
         self.settle_tickets();
@@ -685,7 +696,7 @@ impl Sim {
         };
         let inform = match src.origin {
             Origin::Player(_) => true,
-            Origin::Console => self.cmd.admin.settings.broadcast_console_to_ops,
+            Origin::Console => self.cmd.asked.is_none() && self.cmd.admin.settings.broadcast_console_to_ops,
             Origin::Rcon => self.cmd.admin.settings.broadcast_rcon_to_ops,
             Origin::Quiet | Origin::Trace => false,
             Origin::Block => self.cb_tracks() && self.rules.bool("command_block_output"),
@@ -712,7 +723,15 @@ impl Sim {
             }
         }
         if accepts {
+            self.ask_went(src);
             self.send_to(src.origin, msg);
+        }
+    }
+
+    /// Something a plugin wants to know the end of worked (`run_quietly`).
+    pub(super) fn ask_went(&mut self, src: &Source) {
+        if let (Origin::Console, Some(worked)) = (src.origin, self.cmd.asked.as_mut()) {
+            *worked = true;
         }
     }
 

@@ -1325,10 +1325,8 @@ impl Sim {
             felt: matches!(m.t.name, "snowball" | "ice_ball") && p.is_some_and(|p| FELT.has(p.item.id)),
             name: t.player.then(|| self.mob_display_name(m)),
         };
-        // (Who is hit may look at what hit it: closed shulkers and armoured withers mind arrows.)
-        if t.player && !enchant_fx::any() {
-            return self.impact(shot, owner, t, kind, amount, push);
-        }
+        // (Who is hit may look at what hit it: closed shulkers and armoured withers mind arrows,
+        // and so do advancements that hear of a player's harm.)
         self.lend(m, |s| s.impact(shot, owner, t, kind, amount, push))
     }
 
@@ -3270,7 +3268,7 @@ impl Sim {
             if n != 0 {
                 let damage = (thrown.damage() as i32 + n).clamp(0, thrown.max_damage() as i32 - 1) as u16;
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.wear_later.push((thrown.clone(), damage));
+                    p.wear_later.push((slot, thrown.clone(), damage));
                 }
                 // (Told while it is still in the hand.)
                 self.adv_worn(id);

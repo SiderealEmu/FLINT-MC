@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.125.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.126.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -40,6 +40,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
 | `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them, what for, and how long it took to start |
+| `/plugins times <plugin> 10` | look at a plugin closely for 10 seconds (60 at most): which calls to the server and which of its own functions take the time |
 | `/plugins settings`, `/plugins settings <plugin>` | what you can [set about the plugins](#settings), in forms; also `/plugins settings <plugin> <setting> <value>`, on the console too |
 | `/plugins room` | how many blocks, items and pictures the plugins add, and [how many more there can be](#room-for-more-blocks) |
 | `/plugins updates` | asks which plugins there is a newer version of |
@@ -189,6 +190,26 @@ and of what it has the server do. `/plugins times guards` has a line for each ki
 says how long the plugin took to start. The log tells you without being asked when a plugin takes
 15 ms of every tick, or keeps the game waiting for 150 ms at once.
 
+To see what in a plugin is slow, look at it closely for some seconds while the game is busy:
+`/plugins times guards 10`.
+
+```
+guards took 5.87 ms of each tick: on_move 91%, on_timer 9%
+38% of that was the server at work for it: entities_near 29%, get_block 7%
+62% was its own code
+  41% guards::path::Finder::step
+  12% <str as core::fmt::Display>::fmt
+With all that they call:
+  88% guards::path::Finder::find
+  9% guards::Guards::look_around
+```
+
+Flint looks a thousand times a second at what the plugin is in the middle of, so the numbers are close
+but not exact, and what takes less than 2% is left out. The names are those in the plugin's file:
+`strip = true` in a `Cargo.toml` takes them out, `strip = "debuginfo"` leaves them in, for a
+file that is a little larger. The calls to the server have their names in any case. Work on other
+cores (`run_job`, making land) is not looked at.
+
 ### Room for more blocks
 
 Java's game takes no new blocks from a server. Flint shows each plugin block as a state of one of the
@@ -290,7 +311,7 @@ flint-plugin = { git = "https://github.com/SiderealEmu/FLINT-MC" }
 [profile.release]
 opt-level = "s"
 lto = true
-strip = true
+strip = "debuginfo"
 ```
 
 `src/lib.rs`:
@@ -486,7 +507,8 @@ What to know:
   that folder. The tests run side by side, so a port that a plugin opens is free for only one of
   them.
 - The players are not whole games. They are told what a game is told and answer as one of their
-  edition would, but nothing is drawn: look at models, pictures and sounds in the game.
+  edition would, but nothing is drawn: look at models, pictures and sounds in the game. To have others look
+  too, on devices that you don't have, make them [a tour](guide/examples.md#a-tour-of-your-own-plugin).
 
 The [examples](examples) have tests too: see [`menus/tests`](examples/menus/tests).
 
@@ -582,7 +604,7 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 | [Sound and looks](guide/sounds.md) | [Sounds of your own](guide/sounds.md#sounds-of-your-own), [Music discs, goat horns and paintings](guide/sounds.md#music-discs-goat-horns-and-paintings), [Particles of your own](guide/sounds.md#particles-of-your-own), [Blocks that smoke, spark and hum](guide/sounds.md#blocks-that-smoke-spark-and-hum), [Files of your own in the resource packs](guide/sounds.md#files-of-your-own-in-the-resource-packs), [Mods in players' games](guide/sounds.md#mods-in-players-games) |
 | [The server and its owner](guide/server.md) | [Settings for the server's owner](guide/server.md#settings-for-the-servers-owner), [Permissions](guide/server.md#permissions), [Running the server](guide/server.md#running-the-server) |
 | [Data, other plugins and the network](guide/data.md) | [A database](guide/data.md#a-database), [Asking another plugin](guide/data.md#asking-another-plugin), [Web requests](guide/data.md#web-requests), [A web site](guide/data.md#a-web-site), [Web sockets](guide/data.md#web-sockets), [TCP lines](guide/data.md#tcp-lines) |
-| [Ready to read and to copy](guide/examples.md) | [Examples](guide/examples.md), and what each of them shows |
+| [Ready to read and to copy](guide/examples.md) | [Examples](guide/examples.md), and what each of them shows; [a tour of your own plugin](guide/examples.md#a-tour-of-your-own-plugin) for people with real devices |
 | [Coming from Paper](guide/paper.md) | for who knows Bukkit's plugins: [What is different](guide/paper.md#what-is-different), [Where the well-known plugins' work is](guide/paper.md#where-the-well-known-plugins-work-is), [Events by their names there](guide/paper.md#events-by-their-names-there), [Calls by their names there](guide/paper.md#calls-by-their-names-there) |
 
 ## Not in the API yet

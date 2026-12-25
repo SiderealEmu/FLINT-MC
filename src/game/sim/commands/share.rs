@@ -185,7 +185,7 @@ impl super::execute::StoreTarget {
         use super::data::DataTarget;
         match self {
             Self::Score { .. } => SCORES,
-            Self::Bossbar { .. } => 0,
+            Self::Bossbar { .. } | Self::Asked => 0,
             Self::Nbt { target: DataTarget::Storage(_), .. } => STORAGE,
             Self::Nbt { .. } | Self::CommandBlock => ALL,
         }

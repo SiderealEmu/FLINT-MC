@@ -16,8 +16,6 @@ pub trait FieldSampler: Send + Sync {
     fn sample_value(&self, x: i32, y: i32, z: i32) -> f32;
     /// It is 0 everywhere above this.
     fn max_y(&self) -> i32;
-    /// Whether it is surely 0 in all of a box (its lowest block, its highest).
-    fn is_zero_in(&self, low: [i32; 3], high: [i32; 3]) -> bool;
     /// Of a `Beardifier`: ground that is made as high as a structure wants it.
     fn even_ground(&self) -> Option<&super::structure::even::Ground> {
         None
@@ -686,6 +684,14 @@ impl Sampler {
                 }
             }
             Beardifier => match ctx.beardifier {
+                Some(_) if let Some(at) = beard_of_whole(ctx, self, vol) => {
+                    let (_, whole, values) = &ctx.grids[at];
+                    let from = whole.index(vol.min_x - whole.min_x, vol.min_y - whole.min_y, vol.min_z - whole.min_z);
+                    for (i, column) in out.chunks_exact_mut(vol.size_y as usize).enumerate() {
+                        let (x, z) = (i / vol.size_z as usize, i % vol.size_z as usize);
+                        column.copy_from_slice(&values[from + (x * whole.size_z as usize + z) * whole.size_y as usize..][..vol.size_y as usize]);
+                    }
+                }
                 Some(b) => b.sample_volume(out, vol),
                 None => out.fill(0.0),
             },
@@ -1247,6 +1253,14 @@ pub(super) fn corners_of_whole(ctx: &mut Ctx, input: &Sampler, mode: [Mode; 3], 
     ctx.whole = Some(whole);
     ctx.grids.push((input, grid, b));
     Some(ctx.grids.len() - 1)
+}
+
+/// The values of a `Beardifier` for all blocks of the volume that is sampled in parts, if they were
+/// worked out (`bound::in_cells`) and `part` is one of those: their place in `Ctx::grids`.
+fn beard_of_whole(ctx: &Ctx, beardifier: &Sampler, part: &Volume) -> Option<usize> {
+    let whole = ctx.whole?;
+    let at = ctx.grids.iter().position(|g| std::ptr::eq(g.0, beardifier) && g.1 == whole)?;
+    place_in(part, &whole).map(|_| at)
 }
 
 /// Where in `grid` the points of `part` start, if all of them are points of `grid`.

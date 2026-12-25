@@ -105,6 +105,23 @@ fn a_cobweb_holds_an_item() {
     assert!(e.vel[1].abs() < 0.05, "stopped: {}", e.vel[1]);
 }
 
+/// What lies in powder snow counts its frost, and keeps it afterwards (`TicksFrozen`); fire takes it away.
+#[test]
+fn powder_snow_leaves_frost_on_an_item() {
+    let mut s = sim("imotion_frost");
+    put(&mut s, [0, -60, 0], block("powder_snow"));
+    let item = drop_stick(&mut s, [0.5, -59.9, 0.5], [0.0; 3], 1, 32767);
+    let frost = |s: &Sim| s.entities[&item].more.as_ref().map_or(0, |m| m.frozen);
+    (0..3).for_each(|_| s.tick_entities());
+    assert_eq!(frost(&s), 3);
+    put(&mut s, [0, -60, 0], 0);
+    (0..3).for_each(|_| s.tick_entities());
+    assert_eq!(frost(&s), 3);
+    put(&mut s, [0, -60, 0], block("fire"));
+    s.tick_entities();
+    assert_eq!(frost(&s), 0);
+}
+
 /// Two stacks lying still join on the item's 40th tick, the smaller into the bigger; a
 /// stack that can never be picked up (pickup delay 32767) never merges.
 #[test]

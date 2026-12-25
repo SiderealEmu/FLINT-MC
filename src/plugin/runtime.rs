@@ -5,7 +5,7 @@ use super::config::Config;
 use super::jobs::{self, Jobs, Line, News, Pool, Seen};
 use super::changes::{self, Change};
 use super::powers::{self, Power, Powers, Rules};
-use super::times::{For, Load, Ticks, Times};
+use super::times::{For, Load, Spent, Ticks, Times};
 use super::fill::Said;
 use super::deeds::Deed;
 use super::alarms::Alarms;
@@ -29,8 +29,10 @@ use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
 use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxView, WasiView};
 
+mod closely;
 mod renew;
 
+pub use closely::Sight;
 pub use renew::{Again, Fresh, Renewal};
 
 pub mod bindings {
@@ -44,7 +46,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.125.0";
+pub const API_VERSION: &str = "0.126.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -120,6 +122,8 @@ pub struct State {
     /// Its words that texts can hold (`register-word`), and what each is.
     words: BTreeMap<String, String>,
     commands_dirty: bool,
+    /// Somebody looks at the plugin closely.
+    look: Option<Box<closely::Look>>,
     timers: Vec<Timer>,
     /// What it does at times of the day.
     alarms: Alarms,
@@ -262,6 +266,7 @@ impl State {
             permissions: Vec::new(),
             words: BTreeMap::new(),
             commands_dirty: false,
+            look: None,
             timers: Vec::new(),
             alarms: Alarms::default(),
             hears: [Evs::NONE; 2],
@@ -3118,7 +3123,8 @@ fn call<R>(
         st.let_off = Duration::ZERO;
         st.others = Duration::ZERO;
     }
-    p.store.set_epoch_deadline(deadline);
+    let looked_at = p.store.data_mut().look.as_mut().map(|l| l.begins()).is_some();
+    p.store.set_epoch_deadline(if looked_at { 1 } else { deadline });
     let r = f(&p.bindings, &mut p.store);
     let st = p.store.data_mut();
     st.host.get().has_looked();
@@ -3133,6 +3139,9 @@ fn call<R>(
     }
     if what != For::Itself {
         let took = began.elapsed().saturating_sub(st.others);
+        if let Some(l) = &mut st.look {
+            l.ends(what, took);
+        }
         p.times.add(what, took);
         if let Some(hitch) = p.times.hitch(&p.info.id, what, took) {
             log::warn!("{hitch}");
@@ -3192,6 +3201,8 @@ fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &
     let mut probe = Store::new(engine, State::new("?", WasiCtx::builder().build(), max_memory));
     probe.limiter(|s| &mut s.limits);
     probe.set_epoch_deadline(deadline(s));
+    let (began, time) = (Instant::now(), Duration::from_millis(s.timeout_ms.max(1) as u64));
+    probe.epoch_deadline_callback(move |_| Ok(if began.elapsed() < time { UpdateDeadline::Continue(1) } else { UpdateDeadline::Interrupt }));
     let b = pre.instantiate(&mut probe).map_err(|e| format!("failed to start: {e}"))?;
     let info = b.call_info(&mut probe).map_err(|e| format!("failed to say who it is: {e}"))?;
     drop(probe);
@@ -3287,13 +3298,15 @@ impl Maker {
         store.set_epoch_deadline(deadline);
         // Out of time, unless others took it to answer, or commands to run: `call_started` has
         // moved on by that. The clock decides, since epochs come late on a busy machine.
-        store.epoch_deadline_callback(|s| {
+        store.epoch_deadline_callback(|mut s| {
+            closely::stopped(&mut s);
             let st = s.data();
             let left = st.timeout.saturating_sub(st.call_started.elapsed());
             Ok(match &st.job {
                 _ if left.is_zero() => UpdateDeadline::Interrupt,
                 Some((line, _)) if line.stopped() => UpdateDeadline::Interrupt,
                 Some(_) => UpdateDeadline::Continue(1),
+                None if st.look.is_some() => UpdateDeadline::Continue(1),
                 None => UpdateDeadline::Continue((left.as_millis() as u64).div_ceil(EPOCH_MS).max(1)),
             })
         });
@@ -5463,6 +5476,11 @@ impl server::Host for State {
             Ok(()) => self.build(|h| h.run_command(&line)),
             Err(why) => vec![why],
         }
+    }
+
+    fn run_quietly(&mut self, line: String) -> Result<Vec<String>, String> {
+        self.may(Power::Commands)?;
+        self.build(|h| h.run_quietly(&line))
     }
 
     fn run_command_as(&mut self, player: i32, line: String) {

@@ -821,10 +821,23 @@ impl Sim {
     /// Run a console command for a plugin, keeping the output of the console command
     /// this may be running inside.
     fn plug_command(&mut self, line: &str) -> Vec<String> {
-        let saved = std::mem::take(&mut self.cmd.out);
+        let (saved, failed, asked) = (std::mem::take(&mut self.cmd.out), self.cmd.failed, self.cmd.asked.take());
         let out = self.console_command(line, false);
-        self.cmd.out = saved;
+        (self.cmd.out, self.cmd.failed, self.cmd.asked) = (saved, failed, asked);
         out
+    }
+
+    /// The same, but nobody else hears of it, and the plugin is told whether it worked.
+    fn plug_quiet_command(&mut self, line: &str) -> Result<Vec<String>, String> {
+        let (saved, failed, asked) = (std::mem::take(&mut self.cmd.out), self.cmd.failed, self.cmd.asked.replace(false));
+        let out = self.console_command(line, false);
+        let worked = self.cmd.asked == Some(true);
+        (self.cmd.out, self.cmd.failed, self.cmd.asked) = (saved, failed, asked);
+        match worked {
+            true => Ok(out),
+            false if out.is_empty() => Err("nothing came of it".into()),
+            false => Err(out.join("\n")),
+        }
     }
 
     /// Send a player the blocks at these positions again (a plugin cancelled what their
@@ -1584,7 +1597,13 @@ impl Sim {
         if self.with_plugins(|rt, h| rt.on_drop_item(h, &p, &item)).unwrap_or(true) {
             return Some(stack);
         }
-        let rest = self.players.get_mut(&id)?.inv.add(stack);
+        // Back into the hand that it came from, if nothing is left in it.
+        let inv = &mut self.players.get_mut(&id)?.inv;
+        if inv.held().is_empty() {
+            inv.set(inv.selected, stack);
+            return None;
+        }
+        let rest = inv.add(stack);
         (!rest.is_empty()).then_some(rest)
     }
 
@@ -2061,6 +2080,9 @@ impl Sim {
                 self.plugins_fetched(answer, by);
             }
             self.flush();
+        }
+        if !self.plugins.looks.is_empty() {
+            self.plugins_looked_at();
         }
         if !self.plugins.breaks.is_empty() {
             self.plugin_breaks_tick();
@@ -5051,6 +5073,10 @@ impl pl::Host for Sim {
 
     fn run_command(&mut self, line: &str) -> Vec<String> {
         self.plug_command(line)
+    }
+
+    fn run_quietly(&mut self, line: &str) -> Result<Vec<String>, String> {
+        self.plug_quiet_command(line)
     }
 
     fn run_command_as(&mut self, id: i32, line: &str) {

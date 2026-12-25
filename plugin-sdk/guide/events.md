@@ -417,7 +417,8 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   checks its parts. `op_level(n)` hides it from players below that operator level;
   `permission("myplugin.node")` lets the server's owner decide who may use it instead
   (see [Permissions](server.md#permissions)). `run_command` runs any command as the console and returns
-  its output. `run_command_as` runs one as a player. (`/plugins` and plugins' commands run
+  its output. `run_quietly` does the same without a word to the operators' chat, and says whether it
+  worked and if not, why not. `run_command_as` runs one as a player. (`/plugins` and plugins' commands run
   after the call that asked for them.) Where a plugin has a command of the same name as one of the
   game's, that is the one that runs: if your plugin has a `/pardon`, `run_command("pardon Alex")` is
   your own again. `run_command("minecraft:pardon Alex")` is always the game's, also behind

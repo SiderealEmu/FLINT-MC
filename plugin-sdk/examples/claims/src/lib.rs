@@ -199,7 +199,12 @@ impl Plugin for Claims {
             if given.has("show") {
                 self.show(p)
             } else if given.has("remove") {
-                self.mine(p).map(|i| self.all.remove(i)).and_then(|_| self.save()).and_then(|()| self.listen()).map(|()| "This is nobody's land again".into())
+                self.mine(p)
+                    .map(|i| self.all.remove(i))
+                    .inspect(|_| p.erase_all())
+                    .and_then(|_| self.save())
+                    .and_then(|()| self.listen())
+                    .map(|()| "This is nobody's land again".into())
             } else if let Some(name) = given.text("player") {
                 self.trust(p, name, given.has("trust"))
             } else {

@@ -743,6 +743,9 @@ impl Sim {
                 if !forked {
                     return self.chain_error(src, e, false);
                 }
+                if self.asked_by(src) {
+                    self.chain_error(src, e, true);
+                }
                 0
             }
         };
@@ -891,6 +894,8 @@ impl Sim {
     /// `ExecutionCommandSource.handleError`.
     fn chain_error(&mut self, src: &Source, e: CmdError, forked: bool) {
         // (What breaks the whole chain is told at its end.)
+        // (A plugin that asks how a command went is told also what the game keeps to itself.)
+        let forked = forked && !self.asked_by(src);
         if self.cmd.chain.broken || self.unheard(src) || forked && self.cmd.trace.is_none() {
             return;
         }
@@ -899,6 +904,11 @@ impl Sim {
         if !forked {
             self.fail(src, msg);
         }
+    }
+
+    /// Whether a plugin runs this quietly, and wants to know how it goes.
+    fn asked_by(&self, src: &Source) -> bool {
+        self.cmd.asked.is_some() && src.origin == Origin::Console
     }
 
     /// How a command or a function ended.
@@ -925,6 +935,11 @@ impl Sim {
             }
         }
     }
+}
+
+/// A plugin that runs a command quietly is told whether it worked.
+pub(super) fn asked() -> Hearers {
+    smallvec![Told::Store(Arc::new(Store { success: true, target: StoreTarget::Asked }))]
 }
 
 /// A running command block counts the commands that succeed.

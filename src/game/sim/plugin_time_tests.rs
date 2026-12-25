@@ -53,3 +53,42 @@ fn an_owner_sees_which_plugin_takes_the_time() {
         "{said:?}"
     );
 }
+
+#[test]
+fn an_author_sees_what_in_a_plugin_takes_the_time() {
+    use std::time::Duration;
+    let Some(set) = pl::runtime_tests::settings_with("looks", &["misbehave", "showcase"]) else { return };
+    let mut s = sim("plugin-looks");
+    s.start_plugins(&set);
+    s.run_tick();
+    assert_eq!(plugins(&mut s, "times nobody 10"), ["There is no plugin nobody"]);
+    for wrong in ["0", "61", "soon"] {
+        assert!(plugins(&mut s, &format!("times misbehave {wrong}"))[0].starts_with("How many seconds? From 1 to 60"), "{wrong}");
+    }
+    assert_eq!(plugins(&mut s, "times misbehave 10s"), ["Looking at misbehave for 10 s: the log says what it does"]);
+    assert_eq!(plugins(&mut s, "times misbehave 5"), ["Somebody is looking at misbehave already"]);
+    s.console_command("ask misbehave slow 300", false);
+    s.run_tick();
+    assert!(s.plugins.looked().is_empty(), "it is not over yet");
+    s.plugins.looks[0].2 -= Duration::from_secs(10);
+    let (_, id, sight) = s.plugins.looked().pop().unwrap();
+    let sight = sight.unwrap();
+    assert_eq!((sight.times.len(), sight.times[0].1.calls), (1, 1));
+    // (The clock beats a thousand times a second, less often on a busy machine.)
+    assert!((50..400).contains(&sight.beats), "{} beats", sight.beats);
+    let said: Vec<String> = super::plugin_times::found_told(&id, &sight).iter().map(|l| strip_codes(l)).collect();
+    assert!(said[0].starts_with("misbehave took ") && said[0].ends_with(" ms of each tick: on_ask 100%"), "{said:?}");
+    assert!(said[1].contains(" of that was the server at work for it") && said[2].ends_with(" was its own code"), "{said:?}");
+    // What it asks of the server has a name.
+    s.console_command("plugins times misbehave 1", false);
+    s.console_command("ask misbehave nosy 300", false);
+    s.plugins.looks[0].2 -= Duration::from_secs(1);
+    let sight = s.plugins.looked().pop().unwrap().2.unwrap();
+    let most = sight.most(&sight.server);
+    assert!(most[0].0 == "dimensions" && most[0].1 > 0.3 && sight.server_part() < 1.0, "{most:?}");
+    // Nobody looks any more. The next one may, and hears of it when the plugin was loaded again.
+    assert_eq!(plugins(&mut s, "times misbehave 1"), ["Looking at misbehave for 1 s: the log says what it does"]);
+    s.plugins.looks[0].2 -= Duration::from_secs(1);
+    let sight = s.plugins.looked().pop().unwrap().2.unwrap();
+    assert_eq!(super::plugin_times::found_told("misbehave", &sight), ["misbehave did next to nothing meanwhile: 0.00 ms"]);
+}

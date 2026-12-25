@@ -35,6 +35,7 @@ impl Watched {
     /// The names of those that were met since the last look.
     fn told(&mut self) -> Vec<&str> {
         self.s.flush();
+        self.s.tell_inventory(self.p);
         let mut out = Vec::new();
         for n in &self.names {
             let i = self.s.cmd.adv.tree.get(&format!("test:{n}")).unwrap();
@@ -220,6 +221,11 @@ fn what_screens_tell_of() {
     assert_eq!(w.told(), ["stick", "helmet"]);
     put(&mut w, 3, "stick");
     assert!(w.told().is_empty(), "it was there already");
+    // (`AbstractContainerMenu.broadcastChanges` looks once a tick.)
+    put(&mut w, 3, "egg");
+    w.s.flush();
+    put(&mut w, 3, "stick");
+    assert!(w.told().is_empty(), "it is there again");
     w.s.set_block(2, -60, 0, st("chest", &[]), false);
     w.click([2, -60, 0], 1);
     assert_eq!(w.told(), ["stick"]);
@@ -241,6 +247,26 @@ fn what_screens_tell_of() {
     let nothing = ItemStack::new(0, 1);
     w.s.players.get_mut(&w.p).unwrap().inv.set(20, nothing);
     assert_eq!(w.s.players[&w.p].inv.changed, 0);
+}
+
+/// What is worn is told as it was, on the one who wears it, also when that breaks it; and a function
+/// that puts something else there is not undone.
+#[test]
+fn what_wears_is_still_worn() {
+    let on = |i: &str| json!({"player": who(json!({"equipment": {"head": {"items": i}}}))});
+    let mut w = Watched::new("trigger-wear", &[("on", "item_durability_changed", on("iron_helmet")), ("off", "item_durability_changed", json!({"durability": {"max": 0}}))]);
+    let wear = |w: &mut Watched, by: u16| {
+        let p = w.s.players.get_mut(&w.p).unwrap();
+        let mut helmet = stack("iron_helmet", 1);
+        helmet.set_damage(100);
+        p.inv.set(inventory::HEAD, helmet);
+        damage_item(p, inventory::HEAD, by);
+        let told = w.told().into_iter().map(String::from).collect::<Vec<_>>();
+        let now = &w.s.players[&w.p].inv.slots[inventory::HEAD];
+        (told, if now.is_empty() { None } else { Some(now.damage()) })
+    };
+    assert_eq!(wear(&mut w, 3), (vec!["on".to_string()], Some(103)));
+    assert_eq!(wear(&mut w, 200), (vec!["on".to_string(), "off".to_string()], None));
 }
 
 /// A loot table is told of by carts too.

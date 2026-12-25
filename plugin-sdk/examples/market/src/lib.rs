@@ -26,7 +26,7 @@ const COIN: &str = "market:coin";
 const STALL: &str = "market:stall";
 /// The skin of those who sell, and the line under their names.
 const KEEPER: &str = "keeper";
-const SELLS: &str = "§7Click to trade";
+const SELLS: &str = "§fClick to trade";
 /// Where the sword is in the list of offers, and how many there are at a time.
 const SWORD: u32 = 2;
 const SWORDS: u32 = 2;
