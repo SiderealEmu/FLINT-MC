@@ -1336,18 +1336,6 @@ pub struct Mob {
     pub t: &'static MobType,
     /// What a plugin declared of it, if it is a mob of a plugin's own.
     pub own: Option<&'static own::OwnMob>,
-    /// What it does with the shape its plugin gave it, if it has one of its own.
-    pub body: Option<Box<body::Body>>,
-    /// The id of a mob of a plugin's own that no plugin declares now (saved again as it was).
-    pub missing_own: Option<Box<str>>,
-    /// Where a plugin sent it.
-    pub errand: Option<Box<errand::Errand>>,
-    /// What it does for a plugin until it is told otherwise.
-    pub duty: Option<Box<duty::Duty>>,
-    /// Whom it was after when plugins last heard, while one listens (`Cx::ask_targets`).
-    pub hunt: Option<errand::Hunt>,
-    /// Until when (in game time) it turns into nothing else, as a plugin wants it (`convert::may`).
-    pub stays_until: u64,
     pub rng: Rng,
 
     // ----- position and motion (Entity) -----
@@ -1417,23 +1405,8 @@ pub struct Mob {
     pub invulnerable_time: i32,
     pub last_hurt: f32,
     pub last_hurt_by_mob: Option<i32>,
-    /// Its UUID: what is saved. Known without the id when it was read from data.
-    pub last_hurt_by_uuid: Option<Uuid>,
     pub last_hurt_by_mob_time: u32,
-    /// (Id 0: read from data, and that player has not been seen since.)
-    pub last_hurt_by_player: Option<(i32, Uuid)>,
-    pub last_hurt_by_player_time: i32,
-    pub last_hurt_mob: Option<i32>,
-    pub last_hurt_mob_time: u32,
-    pub last_damage: Option<Damage>,
-    pub last_damage_tick: u64,
-    /// The block its boots' enchantments last ran in (sim/enchant_effects.rs).
-    pub boots_at: Option<[i32; 3]>,
-    /// What the data packs' enchantments on it are at (sim/enchant_fx.rs).
-    pub fx: Option<Box<crate::game::enchant_fx::Worn>>,
     pub fire_ticks: i32,
-    /// What set it alight, until plugins are asked about it (sim/plugin_fights.rs).
-    pub lit: Option<crate::game::sim::plugin_fights::Lit>,
     /// Ticks before the next extinguish sound may play.
     pub extinguish_cooldown: i32,
     pub air: i32,
@@ -1444,29 +1417,15 @@ pub struct Mob {
     pub attrs: Attrs,
     pub effects: Vec<Effect>,
     pub effects_dirty: bool,
-    pub equipment: [ItemStack; slot::COUNT],
-    pub drop_chances: [f32; slot::COUNT],
     pub equipment_dirty: bool,
     /// Bumped whenever something worn or held changes, so an open mount's screen knows to
     /// look again.
     pub gear_version: u32,
-    /// The arm swing under way (`SwingState`): its ticks so far, and how many it takes.
-    pub swing: Option<(i32, i32)>,
 
     // ----- Mob -----
     pub persistent: bool,
-    /// "DeathLootTable" and its seed (kept, not used yet): what it drops in place of its
-    /// type's table. `/summon` and map makers set it.
-    pub death_loot: Option<Box<(Option<String>, i64)>>,
-    /// `invulnerable_time`: nothing hurts it for so long.
-    pub spared: i32,
     /// `HasVisualFire`: looks as if it burned.
     pub visual_fire: bool,
-    /// `current_impulse_context_reset_grace_time` and `current_explosion_impact_pos`: counted down and
-    /// saved, nothing more (they are for players).
-    pub impulse: (i32, Option<Box<[f64; 3]>>),
-    /// `locator_bar_icon`: what `/waypoint modify` made of its mark (sim/commands/waypoint.rs).
-    pub locator_icon: Option<Box<crate::nbt::Compound>>,
     pub no_ai: bool,
     pub left_handed: bool,
     pub can_pick_up_loot: bool,
@@ -1475,22 +1434,9 @@ pub struct Mob {
     pub glowing: bool,
     pub invulnerable: bool,
     pub custom_name: Option<Arc<Tag>>,
-    /// The entity's `data` (`Entity.customData`): anything commands and data packs keep
-    /// on it; the game itself never reads it. Markers exist to carry it.
-    pub custom_data: Option<Box<crate::nbt::Compound>>,
     pub tags: crate::game::sim::tagged::Tags,
-    /// Scoreboard team name.
-    pub team: Option<Arc<str>>,
     /// `getTarget`: what it goes for, as long as that may be attacked. Changed by `set_target`.
     pub target: Option<i32>,
-    /// `getTargetUnchecked`: the target while it may not be attacked. It counts again when it
-    /// may be (an axolotl that no longer plays dead).
-    pub unfit_target: Option<i32>,
-    /// Where the mob is told to stay (`restrictCenter`) and how far it may go.
-    pub home: Option<([i32; 3], i32)>,
-    pub leash: Option<Leash>,
-    /// How fast the lead is turning it (`LeashData.angularMomentum`), in degrees a tick.
-    pub leash_spin: f64,
     /// Passengers, first is the one that steers (if it can).
     pub passengers: Vec<i32>,
     /// The passenger steering this mob.
@@ -1499,51 +1445,17 @@ pub struct Mob {
     pub vehicle: Option<i32>,
     /// The controller is a mob (a jockey's rider steers), so goals leave moving to it.
     pub controlled_by_mob: bool,
-    /// Set while a player steers this living mount (`mob::steer`).
-    pub steer: Option<Box<steer::Steer>>,
-    /// `boardingCooldown`: ticks before it may get on something again after getting off.
-    pub boarding_cooldown: i32,
     /// The portal it stands in and the wait after a trip.
     pub portal: portal::Portal,
-    /// The vehicle this mob steers, lent to it while it ticks (vanilla `getControlledVehicle`:
-    /// its goals then use the vehicle's navigation and move control). None otherwise.
-    pub controlled: Option<Box<Mob>>,
-    /// A mount picked in `finalizeSpawn` (a baby zombie's chicken), ridden once the mob joins
-    /// the world.
-    pub jockey: Option<Jockey>,
-    /// The item being used (`useItem`: a skeleton drawing its bow), if any.
-    pub using: Option<Using>,
-    /// What a lowered spear touched in this charge, and when (`recentKineticEnemies`).
-    pub stabbed: Vec<(i32, u64)>,
-    pub in_boat: bool,
-    /// Sitting in a boat that is not under water: how high the boat goes. Fluids touch only
-    /// what is above that (`AbstractBoat.modifyPassengerFluidInteractionBox`).
-    pub dry_below: Option<f64>,
     pub ambient_sound_time: i32,
     pub xp_reward: i32,
     pub spawn_reason: SpawnReason,
-    /// Why it was in the world at first, for one that was saved or changed worlds since
-    /// (see `first_reason`).
-    pub came_as: Option<SpawnReason>,
-    /// The only players who are shown it, if a plugin said so.
-    pub seen_by: Option<std::sync::Arc<[uuid::Uuid]>>,
     /// A plugin made it for as long as it is in play: it is not kept with its chunk.
     pub unsaved: bool,
 
     // ----- AgeableMob / Animal / TamableAnimal -----
     /// Negative while a baby (vanilla `age`).
     pub baby_age: i32,
-    pub forced_age: i32,
-    /// Ticks of happy villager particles after a baby is fed (`forcedAgeTimer`).
-    pub forced_age_timer: i32,
-    /// Ticks of growth particles after a golden dandelion, and its cooldown.
-    pub age_lock_timer: i32,
-    pub in_love: i32,
-    pub love_cause: Option<Uuid>,
-    pub owner: Option<Uuid>,
-    /// The vibration this mob picked or is waiting for (`VibrationSystem.Data`), for types
-    /// with a `Behavior::vibration_user`.
-    pub vibration: Option<Box<crate::game::vibration::Data>>,
     /// The next arrow and the next stinger to fall out of it.
     pub stuck_things: [crate::game::effect::Stuck; 2],
     /// `orderedToSit` (the sitting pose is a data flag).
@@ -1553,7 +1465,6 @@ pub struct Mob {
     /// Game time the anger ends (`-1`: not angry); wolves sync it as data. Below that, just
     /// read from data that says how long it lasts (`save::anger_from_now`).
     pub anger_end: i64,
-    pub angry_at: Option<Uuid>,
 
     // ----- client state -----
     pub data: Data,
@@ -1570,22 +1481,275 @@ pub struct Mob {
     /// Patrols and raids (`PatrollingMonster`, `Raider`): illagers, ravagers and witches.
     pub raider: Option<Box<kinds::raider::Raider>>,
     pub b: &'static dyn kinds::Behavior,
+    /// The block its boots' enchantments last ran in (sim/enchant_effects.rs).
+    pub boots_at: Option<[i32; 3]>,
+    /// What most mobs never have (see `Rare`).
+    rare: Option<Box<Rare>>,
 }
 
 // (Every field: a new one goes in here too.)
 crate::clone_fields!(Mob {
-    id, uuid, ty, t, own, body, missing_own, errand, duty, hunt, stays_until, rng, pos, listed, old_pos, last_known_pos, known_speed, vel, yaw, pitch, old_yaw, old_look,
-    head_yaw, body_yaw, on_ground, h_collision, v_collision, v_collision_below, minor_h_collision, fall_distance, support, on_ground_no_blocks,
-    stuck, water, lava, in_powder_snow, move_dist, fly_dist, next_step, crystal_intensity, last_crystal_tick, was_in_powder_snow, swimming,
-    sprinting, crouching, moves, no_physics, fitted, solid, jumping, no_jump_delay, xxa, yya, zza, speed, health, absorption, dead, death_time,
-    hurt_time, hurt_duration, invulnerable_time, last_hurt, last_hurt_by_mob, last_hurt_by_uuid, last_hurt_by_mob_time, last_hurt_by_player,
-    last_hurt_by_player_time, last_hurt_mob, last_hurt_mob_time, last_damage, last_damage_tick, boots_at, fx, fire_ticks, lit, extinguish_cooldown, air,
-    frozen_ticks, age, no_action_time, attrs, effects, effects_dirty, equipment, drop_chances, equipment_dirty, gear_version, swing, persistent,
-    death_loot, spared, visual_fire, impulse, locator_icon, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable, custom_name, custom_data, tags, team, target,
-    unfit_target, home, leash, leash_spin, passengers, controller, vehicle, controlled_by_mob, steer, boarding_cooldown, portal, controlled, jockey,
-    using, stabbed, in_boat, dry_below, ambient_sound_time, xp_reward, spawn_reason, came_as, seen_by, unsaved, baby_age, forced_age, forced_age_timer, age_lock_timer, in_love,
-    love_cause, owner, vibration, stuck_things, sitting, anger_end, angry_at, data, tracker, viewers, removed, fresh, ai, kind, raider, b,
+    id, uuid, ty, t, own, rng, pos, listed, old_pos, last_known_pos, known_speed, vel, yaw, pitch, old_yaw, old_look, head_yaw, body_yaw, on_ground,
+    h_collision, v_collision, v_collision_below, minor_h_collision, fall_distance, support, on_ground_no_blocks, stuck, water, lava, in_powder_snow,
+    move_dist, fly_dist, next_step, crystal_intensity, last_crystal_tick, was_in_powder_snow, swimming, sprinting, crouching, moves, no_physics, fitted,
+    solid, jumping, no_jump_delay, xxa, yya, zza, speed, health, absorption, dead, death_time, hurt_time, hurt_duration, invulnerable_time, last_hurt,
+    last_hurt_by_mob, last_hurt_by_mob_time, fire_ticks, extinguish_cooldown, air, frozen_ticks, age, no_action_time, attrs, effects, effects_dirty,
+    equipment_dirty, gear_version, persistent, visual_fire, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable,
+    custom_name, tags, target, passengers, controller, vehicle, controlled_by_mob, portal, ambient_sound_time, xp_reward, spawn_reason, unsaved,
+    baby_age, stuck_things, sitting, anger_end, data, tracker, viewers, removed, fresh, ai, kind, raider, b, boots_at, rare,
 });
+
+/// The part of a mob that most mobs never have: they share `Rare::NONE`. It is read and written
+/// like the other fields (`m.leash`): a `Mob` is a `Rare`, too, by `Deref`. The first write makes
+/// the mob its own, so what is done every tick to every mob must look before it writes; a
+/// test (`most_mobs_have_nothing_rare`) says which write it was that did not.
+pub struct Rare {
+    /// What it does with the shape its plugin gave it, if it has one of its own.
+    pub body: Option<Box<body::Body>>,
+    /// The id of a mob of a plugin's own that no plugin declares now (saved again as it was).
+    pub missing_own: Option<Box<str>>,
+    /// Where a plugin sent it.
+    pub errand: Option<Box<errand::Errand>>,
+    /// What it does for a plugin until it is told otherwise.
+    pub duty: Option<Box<duty::Duty>>,
+    /// Whom it was after when plugins last heard, while one listens (`Cx::ask_targets`).
+    pub hunt: Option<errand::Hunt>,
+    /// Until when (in game time) it turns into nothing else, as a plugin wants it (`convert::may`).
+    pub stays_until: u64,
+    /// Its UUID: what is saved. Known without the id when it was read from data.
+    pub last_hurt_by_uuid: Option<Uuid>,
+    /// (Id 0: read from data, and that player has not been seen since.)
+    pub last_hurt_by_player: Option<(i32, Uuid)>,
+    pub last_hurt_by_player_time: i32,
+    pub last_hurt_mob: Option<i32>,
+    pub last_hurt_mob_time: u32,
+    pub last_damage: Option<Damage>,
+    pub last_damage_tick: u64,
+    /// What the data packs' enchantments on it are at (sim/enchant_fx.rs).
+    pub fx: Option<Box<crate::game::enchant_fx::Worn>>,
+    /// What set it alight, until plugins are asked about it (sim/plugin_fights.rs).
+    pub lit: Option<crate::game::sim::plugin_fights::Lit>,
+    pub equipment: [ItemStack; slot::COUNT],
+    pub drop_chances: [f32; slot::COUNT],
+    /// The arm swing under way (`SwingState`): its ticks so far, and how many it takes.
+    pub swing: Option<(i32, i32)>,
+    /// "DeathLootTable" and its seed (kept, not used yet): what it drops in place of its
+    /// type's table. `/summon` and map makers set it.
+    pub death_loot: Option<Box<(Option<String>, i64)>>,
+    /// `invulnerable_time`: nothing hurts it for so long.
+    pub spared: i32,
+    /// `current_impulse_context_reset_grace_time` and `current_explosion_impact_pos`: counted down and
+    /// saved, nothing more (they are for players).
+    pub impulse: (i32, Option<Box<[f64; 3]>>),
+    /// `locator_bar_icon`: what `/waypoint modify` made of its mark (sim/commands/waypoint.rs).
+    pub locator_icon: Option<Box<crate::nbt::Compound>>,
+    /// The entity's `data` (`Entity.customData`): anything commands and data packs keep
+    /// on it; the game itself never reads it. Markers exist to carry it.
+    pub custom_data: Option<Box<crate::nbt::Compound>>,
+    /// Scoreboard team name.
+    pub team: Option<Arc<str>>,
+    /// `getTargetUnchecked`: the target while it may not be attacked. It counts again when it
+    /// may be (an axolotl that no longer plays dead).
+    pub unfit_target: Option<i32>,
+    /// Where the mob is told to stay (`restrictCenter`) and how far it may go.
+    pub home: Option<([i32; 3], i32)>,
+    pub leash: Option<Leash>,
+    /// How fast the lead is turning it (`LeashData.angularMomentum`), in degrees a tick.
+    pub leash_spin: f64,
+    /// Set while a player steers this living mount (`mob::steer`).
+    pub steer: Option<Box<steer::Steer>>,
+    /// `boardingCooldown`: ticks before it may get on something again after getting off.
+    pub boarding_cooldown: i32,
+    /// The vehicle this mob steers, lent to it while it ticks (vanilla `getControlledVehicle`:
+    /// its goals then use the vehicle's navigation and move control). None otherwise.
+    pub controlled: Option<Box<Mob>>,
+    /// A mount picked in `finalizeSpawn` (a baby zombie's chicken), ridden once the mob joins
+    /// the world.
+    pub jockey: Option<Jockey>,
+    /// The item being used (`useItem`: a skeleton drawing its bow), if any.
+    pub using: Option<Using>,
+    /// What a lowered spear touched in this charge, and when (`recentKineticEnemies`).
+    pub stabbed: Vec<(i32, u64)>,
+    pub in_boat: bool,
+    /// Sitting in a boat that is not under water: how high the boat goes. Fluids touch only
+    /// what is above that (`AbstractBoat.modifyPassengerFluidInteractionBox`).
+    pub dry_below: Option<f64>,
+    /// Why it was in the world at first, for one that was saved or changed worlds since
+    /// (see `first_reason`).
+    pub came_as: Option<SpawnReason>,
+    /// The only players who are shown it, if a plugin said so.
+    pub seen_by: Option<std::sync::Arc<[uuid::Uuid]>>,
+    pub forced_age: i32,
+    /// Ticks of happy villager particles after a baby is fed (`forcedAgeTimer`).
+    pub forced_age_timer: i32,
+    /// Ticks of growth particles after a golden dandelion, and its cooldown.
+    pub age_lock_timer: i32,
+    pub in_love: i32,
+    pub love_cause: Option<Uuid>,
+    pub owner: Option<Uuid>,
+    /// The vibration this mob picked or is waiting for (`VibrationSystem.Data`), for types
+    /// with a `Behavior::vibration_user`.
+    pub vibration: Option<Box<crate::game::vibration::Data>>,
+    pub angry_at: Option<Uuid>,
+}
+
+crate::clone_fields!(Rare {
+    body, missing_own, errand, duty, hunt, stays_until, last_hurt_by_uuid, last_hurt_by_player, last_hurt_by_player_time, last_hurt_mob,
+    last_hurt_mob_time, last_damage, last_damage_tick, fx, lit, equipment, drop_chances, swing, death_loot, spared, impulse, locator_icon,
+    custom_data, team, unfit_target, home, leash, leash_spin, steer, boarding_cooldown, controlled, jockey, using, stabbed, in_boat, dry_below, came_as,
+    seen_by, forced_age, forced_age_timer, age_lock_timer, in_love, love_cause, owner, vibration, angry_at,
+});
+
+/// Tests: where the mobs of each kind were last given a part of their own.
+#[cfg(test)]
+pub mod rare_made {
+    use std::collections::BTreeMap;
+    use std::panic::Location;
+    use std::sync::Mutex;
+
+    static LAST: Mutex<BTreeMap<u16, &'static Location<'static>>> = Mutex::new(BTreeMap::new());
+
+    pub fn note(ty: u16, at: &'static Location<'static>) {
+        LAST.lock().unwrap_or_else(|e| e.into_inner()).insert(ty, at);
+    }
+    pub fn last(ty: u16) -> String {
+        LAST.lock().unwrap_or_else(|e| e.into_inner()).get(&ty).map_or("nowhere".into(), |l| l.to_string())
+    }
+}
+
+/// Whether a rare thing is what most mobs have.
+trait Usual {
+    fn usual(&self) -> bool;
+}
+impl<T> Usual for Option<T> {
+    fn usual(&self) -> bool {
+        self.is_none()
+    }
+}
+impl<T> Usual for Vec<T> {
+    fn usual(&self) -> bool {
+        self.is_empty()
+    }
+}
+macro_rules! usual_zero {
+    ($($t:ty),*) => {
+        $(impl Usual for $t {
+            fn usual(&self) -> bool {
+                *self == <$t>::default()
+            }
+        })*
+    };
+}
+usual_zero!(i32, u32, u64, f64, bool);
+impl Usual for [ItemStack; slot::COUNT] {
+    fn usual(&self) -> bool {
+        self.iter().all(|i| *i == ItemStack::EMPTY)
+    }
+}
+impl Usual for [f32; slot::COUNT] {
+    fn usual(&self) -> bool {
+        self.iter().all(|c| *c == DROP_CHANCE)
+    }
+}
+impl<T> Usual for (i32, Option<T>) {
+    fn usual(&self) -> bool {
+        self.0 == 0 && self.1.is_none()
+    }
+}
+
+macro_rules! usual_fields {
+    ($t:ident { $($f:ident),* $(,)? }) => {
+        impl $t {
+            /// Whether nothing of it is of the mob's own.
+            fn is_none(&self) -> bool {
+                $(self.$f.usual())&&*
+            }
+            /// Those that are.
+            #[cfg(test)]
+            fn names(&self) -> Vec<&'static str> {
+                [$((stringify!($f), self.$f.usual())),*].into_iter().filter(|f| !f.1).map(|f| f.0).collect()
+            }
+        }
+    };
+}
+usual_fields!(Rare {
+    body, missing_own, errand, duty, hunt, stays_until, last_hurt_by_uuid, last_hurt_by_player, last_hurt_by_player_time, last_hurt_mob,
+    last_hurt_mob_time, last_damage, last_damage_tick, fx, lit, equipment, drop_chances, swing, death_loot, spared, impulse, locator_icon,
+    custom_data, team, unfit_target, home, leash, leash_spin, steer, boarding_cooldown, controlled, jockey, using, stabbed, in_boat, dry_below, came_as,
+    seen_by, forced_age, forced_age_timer, age_lock_timer, in_love, love_cause, owner, vibration, angry_at,
+});
+
+impl Rare {
+    const NONE: Rare = Rare {
+        body: None,
+        missing_own: None,
+        errand: None,
+        duty: None,
+        hunt: None,
+        stays_until: 0,
+        last_hurt_by_uuid: None,
+        last_hurt_by_player: None,
+        last_hurt_by_player_time: 0,
+        last_hurt_mob: None,
+        last_hurt_mob_time: 0,
+        last_damage: None,
+        last_damage_tick: 0,
+        fx: None,
+        lit: None,
+        equipment: [ItemStack::EMPTY; slot::COUNT],
+        drop_chances: [DROP_CHANCE; slot::COUNT],
+        swing: None,
+        death_loot: None,
+        spared: 0,
+        impulse: (0, None),
+        locator_icon: None,
+        custom_data: None,
+        team: None,
+        unfit_target: None,
+        home: None,
+        leash: None,
+        leash_spin: 0.0,
+        steer: None,
+        boarding_cooldown: 0,
+        controlled: None,
+        jockey: None,
+        using: None,
+        stabbed: Vec::new(),
+        in_boat: false,
+        dry_below: None,
+        came_as: None,
+        seen_by: None,
+        forced_age: 0,
+        forced_age_timer: 0,
+        age_lock_timer: 0,
+        in_love: 0,
+        love_cause: None,
+        owner: None,
+        vibration: None,
+        angry_at: None,
+    };
+}
+
+impl std::ops::Deref for Mob {
+    type Target = Rare;
+    #[inline]
+    fn deref(&self) -> &Rare {
+        static NONE: Rare = Rare::NONE;
+        self.rare.as_deref().unwrap_or(&NONE)
+    }
+}
+
+impl std::ops::DerefMut for Mob {
+    #[inline]
+    #[cfg_attr(test, track_caller)]
+    fn deref_mut(&mut self) -> &mut Rare {
+        #[cfg(test)]
+        if self.rare.is_none() {
+            rare_made::note(self.ty, std::panic::Location::caller());
+        }
+        self.rare.get_or_insert_with(|| Box::new(Rare::NONE))
+    }
+}
 
 /// An item in use (`LivingEntity.useItem`, `useItemRemaining`).
 #[derive(Clone, Copy, Debug)]
@@ -1701,6 +1865,34 @@ impl SpawnReason {
 }
 
 impl Mob {
+    /// Whether it has rare things of its own.
+    pub fn has_rare(&self) -> bool {
+        self.rare.is_some()
+    }
+
+    #[cfg(test)]
+    pub fn rare_names(&self) -> Vec<&'static str> {
+        self.rare.as_ref().map_or(Vec::new(), |r| r.names())
+    }
+
+    /// Its own rare things, if it has any. (To write one that is nothing for the others anyway.)
+    #[inline]
+    pub fn rare_mut(&mut self) -> Option<&mut Rare> {
+        self.rare.as_deref_mut()
+    }
+
+    /// Give back the memory of its rare things if none is left.
+    pub fn shed(&mut self) {
+        if self.rare.as_ref().is_some_and(|r| r.is_none()) {
+            self.rare = None;
+        }
+    }
+
+    /// What it wears and holds, and its dice.
+    pub fn gear_and_rng(&mut self) -> (&mut [ItemStack; slot::COUNT], &mut Rng) {
+        (&mut self.rare.get_or_insert_with(|| Box::new(Rare::NONE)).equipment, &mut self.rng)
+    }
+
     /// Something Flint keeps with a mob for plugins, among its custom data; None: no more.
     pub fn keep_for_plugins(&mut self, key: &str, what: Option<crate::nbt::Tag>) {
         match what {
@@ -1751,7 +1943,7 @@ impl Mob {
     /// mob (equipment, variants).
     pub fn new(ty: u16, id: i32, pos: [f64; 3], reason: SpawnReason) -> Mob {
         let t = types::get(ty);
-        let attrs = Attrs::new(t);
+        let attrs = Attrs::new(ty);
         let health = attrs.get(attr::MAX_HEALTH) as f32;
         let b = kinds::behavior(ty);
         let mut m = Mob {
@@ -1760,12 +1952,6 @@ impl Mob {
             ty,
             t,
             own: None,
-            body: None,
-            missing_own: None,
-            errand: None,
-            duty: None,
-            hunt: None,
-            stays_until: 0,
             rng: Rng::new(),
             pos,
             listed: Default::default(),
@@ -1819,18 +2005,8 @@ impl Mob {
             invulnerable_time: 0,
             last_hurt: 0.0,
             last_hurt_by_mob: None,
-            last_hurt_by_uuid: None,
             last_hurt_by_mob_time: 0,
-            last_hurt_by_player: None,
-            last_hurt_by_player_time: 0,
-            last_hurt_mob: None,
-            last_hurt_mob_time: 0,
-            last_damage: None,
-            last_damage_tick: 0,
-            boots_at: None,
-            fx: None,
             fire_ticks: 0,
-            lit: None,
             extinguish_cooldown: 0,
             air: 300,
             frozen_ticks: 0,
@@ -1839,17 +2015,10 @@ impl Mob {
             attrs,
             effects: Vec::new(),
             effects_dirty: false,
-            equipment: Default::default(),
-            drop_chances: [DROP_CHANCE; slot::COUNT],
             gear_version: 0,
             equipment_dirty: false,
-            swing: None,
             persistent: false,
-            death_loot: None,
-            spared: 0,
             visual_fire: false,
-            impulse: (0, None),
-            locator_icon: None,
             no_ai: false,
             left_handed: false,
             can_pick_up_loot: false,
@@ -1858,47 +2027,23 @@ impl Mob {
             glowing: false,
             invulnerable: false,
             custom_name: None,
-            custom_data: None,
             tags: Default::default(),
-            team: None,
             target: None,
-            unfit_target: None,
-            home: None,
-            leash: None,
-            leash_spin: 0.0,
             passengers: Vec::new(),
             controller: None,
             vehicle: None,
             controlled_by_mob: false,
-            steer: None,
-            boarding_cooldown: 0,
             portal: Default::default(),
-            controlled: None,
-            jockey: None,
-            using: None,
-            stabbed: Vec::new(),
-            in_boat: false,
-            dry_below: None,
             ambient_sound_time: 0,
             // `Monster` sets 5; other types set their own in `create`.
             xp_reward: if t.is_a(base::MONSTER) { 5 } else { 0 },
             spawn_reason: reason,
-            came_as: None,
-            seen_by: None,
             unsaved: false,
             baby_age: 0,
-            forced_age: 0,
-            forced_age_timer: 0,
-            age_lock_timer: 0,
-            in_love: 0,
-            love_cause: None,
-            owner: None,
-            vibration: None,
             stuck_things: Default::default(),
             sitting: false,
             // (Wolves and bees tell clients, and begin with "never".)
             anger_end: if matches!(ty, types_gen::id::WOLF | types_gen::id::BEE) { -1 } else { 0 },
-            angry_at: None,
             data: Data::new(ty),
             tracker: track::Tracker::default(),
             viewers: Vec::new(),
@@ -1908,6 +2053,8 @@ impl Mob {
             kind: kinds::Kind::None,
             raider: t.is_a(base::PATROLLINGMONSTER).then(Box::default),
             b,
+            boots_at: None,
+            rare: None,
         };
         // Mobs start out facing a random way; an armor stand faces where it is put (a leash
         // knot faces nowhere), and so
@@ -2128,7 +2275,9 @@ impl Mob {
     /// `setTarget`.
     pub fn set_target(&mut self, target: Option<i32>) {
         self.target = target;
-        self.unfit_target = None;
+        if self.unfit_target.is_some() {
+            self.unfit_target = None;
+        }
     }
     /// Tamed (has an owner, or is a tamed horse).
     pub fn tame(&self) -> bool {
@@ -2228,7 +2377,9 @@ impl Mob {
     /// `LivingEntity.stopUsingItem`.
     pub fn stop_using_item(&mut self) {
         self.data.set_flag(meta::LIVING_ENTITY_LIVING_ENTITY_FLAGS, 1, false);
-        self.using = None;
+        if self.using.is_some() {
+            self.using = None;
+        }
     }
     pub fn is_using_item(&self) -> bool {
         self.using.is_some()
@@ -2239,9 +2390,9 @@ impl Mob {
     }
     /// `LivingEntity.updatingUsingItem`: count down while the same item stays in the hand.
     pub fn update_using_item(&mut self) {
-        let Some(u) = &mut self.using else { return };
+        let Some(u) = self.using else { return };
         if self.equipment[u.slot].id == u.item && !self.equipment[u.slot].is_empty() {
-            u.remaining -= 1;
+            self.using = Some(Using { remaining: u.remaining - 1, ..u });
         } else {
             self.stop_using_item();
         }

@@ -621,7 +621,10 @@ impl Sim {
             // Entity.rideTick: no motion of its own, a normal tick, then the seat.
             let dry_below = self.dry_below(vehicle);
             if let Some(m) = self.mobs.list.get_mut(&passenger) {
-                (m.vel, m.dry_below) = ([0.0; 3], dry_below);
+                m.vel = [0.0; 3];
+                if m.dry_below != dry_below {
+                    m.dry_below = dry_below;
+                }
             } else if let Some(e) = self.entities.get_mut(&passenger) {
                 e.vel = [0.0; 3];
                 if let Some(r) = e.ride.as_mut() {

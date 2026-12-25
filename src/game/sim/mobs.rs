@@ -515,7 +515,7 @@ impl Sim {
     pub(super) fn add_mob(&mut self, mut m: Mob) -> i32 {
         // A jockey chosen in finalizeSpawn: vanilla adds a new mount before its rider.
         let (mut rider, mut second) = (None, None);
-        let mount = match m.jockey.take() {
+        let mount = match m.rare_mut().and_then(|r| r.jockey.take()) {
             Some(mob::Jockey::Ride(v)) => Some(v),
             Some(mob::Jockey::RideNew(v)) => Some(self.add_mob(*v)),
             Some(mob::Jockey::Share(v, r)) => {
@@ -567,7 +567,11 @@ impl Sim {
         m.tracker = track::Tracker::start(&m);
         // Teams list entities by UUID (vanilla looks them up on the scoreboard), so a mob
         // loaded from disk or from data rejoins its team.
-        m.team = if self.no_teams() { None } else { self.teams().team_of(&m.uuid.to_string()).map(|t| Arc::from(t.name.as_str())) };
+        let team: Option<Arc<str>> = if self.no_teams() { None } else { self.teams().team_of(&m.uuid.to_string()).map(|t| Arc::from(t.name.as_str())) };
+        if m.team != team {
+            m.team = team;
+        }
+        m.shed();
         let id = m.id;
         if m.b.vibration_user().is_some() {
             self.register_listening_mob(id);

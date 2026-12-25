@@ -121,7 +121,8 @@ impl Behavior for Pillager {
         difficulty::populate_enchantments(m, &local);
         // `enchantSpawnedWeapon` (Piercing I).
         if m.rng.int(300) == 0 && crossbow::is_crossbow(&m.equipment[slot::MAINHAND]) {
-            enchant_provider::enchant(&mut m.equipment[slot::MAINHAND], "pillager_spawn_crossbow", local.special(), &mut m.rng);
+            let (gear, rng) = m.gear_and_rng();
+            enchant_provider::enchant(&mut gear[slot::MAINHAND], "pillager_spawn_crossbow", local.special(), rng);
             m.equipment_dirty = true;
         }
         raider::finalize(m, m.spawn_reason);

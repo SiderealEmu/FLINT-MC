@@ -8,6 +8,7 @@ use super::Activity;
 use crate::game::mob::Cx;
 use crate::game::mob::scene::Ent;
 use crate::nbt::{Compound, Tag};
+use std::sync::Arc;
 use uuid::Uuid;
 
 /// The memories brains use (vanilla `MemoryModuleType`); `name` gives the vanilla id of the
@@ -440,7 +441,8 @@ pub struct Mind {
     slots: Vec<Slot>,
     /// The active activities: the core one first, then the one in use.
     active: Vec<Activity>,
-    pub(super) rules: Vec<ActivityRules>,
+    /// (The same for the mob's whole life.)
+    pub(super) rules: Arc<[ActivityRules]>,
     /// `defaultActivity`: `Idle` unless a task changed it (villagers in a raid). Not saved;
     /// a new brain starts at `Idle`.
     default: Activity,

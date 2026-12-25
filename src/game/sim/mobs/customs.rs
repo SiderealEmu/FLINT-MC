@@ -263,8 +263,9 @@ impl Sim {
         snap_to(&mut m, middle(spot), rng.float() * 360.0);
         // Vanilla leaves the chicken of a small rider in the middle of the world, and the rider
         // goes there with it. Here both come to the village.
-        if let Some(Jockey::RideNew(chicken)) = &mut m.jockey {
-            snap_to(chicken, middle(spot), m.yaw);
+        let yaw = m.yaw;
+        if m.jockey.is_some() && let Some(Jockey::RideNew(chicken)) = &mut m.jockey {
+            snap_to(chicken, middle(spot), yaw);
         }
         self.add_visitor(m);
         self.run_mob_actions(env, &region, out);

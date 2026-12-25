@@ -254,7 +254,9 @@ impl Luck {
         next_of(&mut self.old, id)
     }
 
-    fn done_with(&mut self, id: i32, t: Box<Thought>) {
+    fn done_with(&mut self, id: i32, mut t: Box<Thought>) {
+        // (Few mobs do something in every tick, and room for one sound takes a kilobyte.)
+        t.out = Vec::new();
         self.done.push_back((id, t));
     }
 }

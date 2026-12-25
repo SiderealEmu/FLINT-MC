@@ -213,7 +213,7 @@ pub const GENERIC_PARTICLE: i32 = 2009;
 
 /// The `Animal.aiStep` work: love wears off (and never lasts outside adulthood).
 pub fn animal_ai_step(m: &mut Mob, cx: &mut Cx) {
-    if m.baby_age != 0 {
+    if m.baby_age != 0 && m.in_love != 0 {
         m.in_love = 0;
     }
     if m.in_love > 0 {

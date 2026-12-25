@@ -38,7 +38,12 @@ pub fn begin(m: &mut Mob, cx: &mut Cx) -> bool {
     m.old_yaw = m.yaw;
     m.old_look = [m.head_yaw, m.pitch];
     m.age = m.age.wrapping_add(1);
-    m.spared -= (m.spared > 0) as i32;
+    if m.spared > 0 {
+        m.spared -= 1;
+    }
+    if m.age % 64 == 0 {
+        m.shed();
+    }
     // Displays, interactions and markers have an empty tick: they only grow older.
     if inert {
         return false;
@@ -181,7 +186,9 @@ pub fn lives(m: &mut Mob, cx: &mut Cx) {
     if super::sleep::sleeping(m) {
         m.pitch = 0.0;
     }
-    m.impulse.0 -= (m.impulse.0 > 0) as i32;
+    if m.impulse.0 > 0 {
+        m.impulse.0 -= 1;
+    }
 
     // Mob.tick
     if is_mob && m.age % 5 == 0 {
@@ -215,12 +222,14 @@ fn living_base_tail(m: &mut Mob, cx: &mut Cx) {
     }
     if m.last_hurt_by_player_time > 0 {
         m.last_hurt_by_player_time -= 1;
-    } else {
+    } else if m.last_hurt_by_player.is_some() {
         m.last_hurt_by_player = None;
     }
     // What was read from data names them by UUID.
-    if let Some((id @ 0, uuid)) = &mut m.last_hurt_by_player {
-        *id = cx.scene.player_by_uuid(*uuid).map_or(0, |p| p.id);
+    if let Some((0, uuid)) = m.last_hurt_by_player
+        && let Some(p) = cx.scene.player_by_uuid(uuid)
+    {
+        m.last_hurt_by_player = Some((p.id, uuid));
     }
     if m.last_hurt_by_mob.is_none()
         && let Some(uuid) = m.last_hurt_by_uuid
@@ -239,7 +248,9 @@ fn living_base_tail(m: &mut Mob, cx: &mut Cx) {
         let alive = cx.scene.get(id).is_some_and(|e| e.alive());
         if !alive || m.age.wrapping_sub(m.last_hurt_by_mob_time) > 100 {
             m.last_hurt_by_mob = None;
-            m.last_hurt_by_uuid = None;
+            if let Some(r) = m.rare_mut() {
+                r.last_hurt_by_uuid = None;
+            }
         }
     }
     combat::tick_effects(m, cx);

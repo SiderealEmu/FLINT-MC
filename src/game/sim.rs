@@ -255,6 +255,8 @@ mod hit_push_tests;
 #[cfg(test)]
 mod push_tests;
 #[cfg(test)]
+mod rare_tests;
+#[cfg(test)]
 mod turns_tests;
 #[cfg(test)]
 mod loot_tests;
