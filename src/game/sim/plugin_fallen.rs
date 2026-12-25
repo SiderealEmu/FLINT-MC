@@ -62,6 +62,9 @@ impl Sim {
             Deed::Fade(id) => self.end_fade(id),
             Deed::Screen(id) => self.end_opened_screen(id),
             Deed::Sea(id) => self.plug_still_sea(id),
+            Deed::Compass(id) => self.plug_compass(id, None),
+            Deed::View(id) => self.plug_view_distance(id, None),
+            Deed::Shaking(id) => self.plug_shake(id, 0.0, 0),
             Deed::ServerList => self.plug_server_list(None),
             // (Many at a time: `plugin_gone`.)
             Deed::Block(..) | Deed::Entity(_) => {}
@@ -103,6 +106,7 @@ impl Sim {
         for id in self.players.all_ids().copied().collect::<Vec<_>>() {
             self.hide_full_picture(plugin, id);
             _ = self.plug_show_lights(plugin, id, Vec::new());
+            self.plug_erase(plugin, id, None);
             self.release_camera(plugin, id);
             self.clear_sidebar(plugin, id);
             self.close_form(plugin, id);

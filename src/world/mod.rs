@@ -43,6 +43,7 @@ mod packing;
 pub mod pipeline;
 mod read;
 pub mod ready;
+pub mod renew;
 pub mod stow;
 pub mod region;
 pub mod safe_spawn;
@@ -901,10 +902,27 @@ struct Terrain {
 
 impl Terrain {
     fn new(gen_settings: Option<&Compound>, d: dim::Dim, threads: usize, structures: bool) -> Result<Terrain, String> {
-        Terrain::of(dimgen::terrain(gen_settings, d)?, dimgen::seed(gen_settings), d, threads, structures)
+        Terrain::of(dimgen::terrain(gen_settings, d)?, dimgen::seed(gen_settings), d, threads, structures, false)
     }
 
-    fn of(made_of: Option<dimgen::Terrain>, seed: i64, d: dim::Dim, threads: usize, structures: bool) -> Result<Terrain, String> {
+    /// The terrain of a dimension of an open world, its seed, and whether it has structures.
+    /// `aside`: once more, for `renew.rs`.
+    fn in_world(dir: &Path, d: dim::Dim, threads: usize, seed: i64, structures: bool, aside: bool) -> (Result<Terrain, String>, i64, bool) {
+        if d.is_spare() {
+            // A plugin made it.
+            return match made::read(dir).ok().and_then(|mut l| l.worlds.remove(d.key())) {
+                Some(m) => (m.terrain().and_then(|t| Terrain::of(Some(t), m.seed, d, threads, m.structures, aside)), m.seed, m.structures),
+                None => (Err(format!("{} is not in the list of worlds plugins made", d.key())), seed, false),
+            };
+        }
+        let settings = gen_settings_of(dir);
+        let terrain = dimgen::terrain(settings.as_ref(), d).and_then(|t| Terrain::of(t, dimgen::seed(settings.as_ref()), d, threads, structures, aside));
+        (terrain, seed, structures)
+    }
+
+    fn of(made_of: Option<dimgen::Terrain>, seed: i64, d: dim::Dim, threads: usize, structures: bool, aside: bool) -> Result<Terrain, String> {
+        let start = |g, builds| if aside { pipeline::Pipeline::aside(g, threads, builds, d) } else { pipeline::Pipeline::for_dim(g, threads, builds, d) };
+        let level = if aside { log::Level::Debug } else { log::Level::Info };
         let main = d == dim::Dim::Overworld;
         let empty = || {
             let biome = registry().biome(match d {
@@ -922,23 +940,23 @@ impl Terrain {
         match made_of {
             Some(dimgen::Terrain::Noise(n)) => {
                 let g = n.generator(seed, d).map_err(|e| format!("cannot generate \"{}\" terrain: {e}", n.name()))?;
-                log::info!("{title}: vanilla \"{}\", seed {seed}, {threads} generator thread(s)", n.name());
+                log::log!(level, "{title}: vanilla \"{}\", seed {seed}, {threads} generator thread(s)", n.name());
                 if main && !structures {
-                    log::info!("Structures are off (generate_structures)");
+                    log::log!(level, "Structures are off (generate_structures)");
                 }
                 if crate::data::start_files::any() {
                     g.check_features().map_err(|e| format!("cannot generate \"{}\" terrain: {e}", n.name()))?;
                 }
-                t.pipeline = Some(pipeline::Pipeline::for_dim(g, threads, structures, d));
+                t.pipeline = Some(start(g, structures));
             }
             Some(dimgen::Terrain::Debug) => {
-                log::info!("{title}: every block state (the debug world)");
-                t.pipeline = Some(pipeline::Pipeline::for_dim(worldgen::terrain::Generator::debug(seed, d.min_y(), d.height())?, threads, false, d));
+                log::log!(level, "{title}: every block state (the debug world)");
+                t.pipeline = Some(start(worldgen::terrain::Generator::debug(seed, d.min_y(), d.height())?, false));
             }
             Some(dimgen::Terrain::Own(plan)) => {
-                log::info!("{title}: made by the plugin {}, seed {seed}, {threads} generator thread(s)", plan.plugin);
+                log::log!(level, "{title}: made by the plugin {}, seed {seed}, {threads} generator thread(s)", plan.plugin);
                 let builds = structures && plan.structures.is_some();
-                t.pipeline = Some(pipeline::Pipeline::for_dim(plan.generator(seed, d)?, threads, builds, d));
+                t.pipeline = Some(start(plan.generator(seed, d)?, builds));
             }
             Some(dimgen::Terrain::Flat(f)) => t.flat = Some(f),
             // A world from before Flint saved its settings is a default superflat one.
@@ -955,14 +973,15 @@ impl Terrain {
                 Ok(Some(g)) => {
                     let builds = structures && !g.structure_state().possible.is_empty();
                     if builds || f.lakes || f.features {
-                        log::info!(
+                        log::log!(
+                            level,
                             "{} with {}{}{}",
                             if main { "Superflat world".to_string() } else { format!("{title}: superflat") },
                             if builds { "structures" } else { "no structures" },
                             if f.lakes { ", lava lakes" } else { "" },
                             if f.features { ", biome features" } else { "" }
                         );
-                        t.flat_pipeline = Some(pipeline::Pipeline::for_dim(g, threads, builds, d));
+                        t.flat_pipeline = Some(start(g, builds));
                     } else {
                         let _ = t.flat_generator.set(Some(g));
                     }
@@ -1202,15 +1221,7 @@ impl World {
         assert_ne!(d, dim::Dim::Overworld);
         let dir = &overworld.dir;
         let threads = overworld.gen_threads;
-        let (terrain, seed, structures) = if d.is_spare() {
-            // A plugin made it.
-            match made::read(dir).ok().and_then(|mut l| l.worlds.remove(d.key())) {
-                Some(m) => (m.terrain().and_then(|t| Terrain::of(Some(t), m.seed, d, threads, m.structures)), m.seed, m.structures),
-                None => (Err(format!("{} is not in the list of worlds plugins made", d.key())), overworld.seed, false),
-            }
-        } else {
-            (Terrain::new(gen_settings_of(dir).as_ref(), d, threads, overworld.structures), overworld.seed, overworld.structures)
-        };
+        let (terrain, seed, structures) = Terrain::in_world(dir, d, threads, overworld.seed, overworld.structures, false);
         // Its settings were read when the world opened, so a failure here is a rare one
         // (material rules or density functions a pack broke): no terrain rather than wrong
         // terrain that would stay.
@@ -1645,6 +1656,44 @@ impl World {
             }
         }
         out
+    }
+
+    /// What makes this dimension's chunks, a second time: a pipeline that has no host yet, or the one
+    /// all chunks are like. (It takes a moment.)
+    fn made_again(&self, threads: usize) -> Result<(Option<Arc<pipeline::Pipeline>>, Arc<Chunk>), String> {
+        let t = Terrain::in_world(&self.dir, self.dim, threads, self.seed, self.structures, true).0?;
+        Ok((t.pipeline.or(t.flat_pipeline), t.template))
+    }
+
+    /// What `new`, a chunk made again (`renew.rs`), has still to do from `lo` to `hi`: water that will
+    /// flow, blocks that will look around. It comes as it does with new land.
+    pub fn renew_ticks(&self, pos: ChunkPos, new: &Chunk, lo: [i32; 3], hi: [i32; 3]) {
+        use crate::nbt::Tag;
+        let inside = |p: [i32; 3]| (0..3).all(|i| (lo[i]..=hi[i]).contains(&p[i]));
+        if let Some(fresh) = &new.fresh {
+            self.at(pos).ticks.lock().add_some_fresh(pos, fresh, self.dim, self.game_time(), inside);
+        }
+        let Some(l) = self.shards[pos.shard()].read().get(&pos).cloned() else { return };
+        let Some(Tag::List(_, secs)) = new.extra.see().get("PostProcessing").cloned() else { return };
+        let mut any = false;
+        let (bx, by, bz) = (pos.x * 16, self.dim.min_y(), pos.z * 16);
+        let secs: Vec<Tag> = secs
+            .into_iter()
+            .enumerate()
+            .map(|(i, sec)| {
+                let Tag::List(_, mut v) = sec else { return sec };
+                v.retain(|t| matches!(t, Tag::Short(s) if inside([bx + (*s as i32 & 15), by + i as i32 * 16 + (*s as i32 >> 4 & 15), bz + (*s as i32 >> 8 & 15)])));
+                any |= !v.is_empty();
+                Tag::List(if v.is_empty() { 0 } else { 2 }, v)
+            })
+            .collect();
+        if any {
+            // (What it had left to do itself is done by now, or was where this is.)
+            Arc::make_mut(&mut *l.chunk.write()).extra.open().insert("PostProcessing", Tag::List(9, secs));
+            l.dirty.store(true, Ordering::Relaxed);
+            self.changes.mark(pos);
+            self.at(pos).post_pending.lock().push(pos);
+        }
     }
 
     /// The chunk at `pos` if it can be had without waiting: loaded, on disk, or (in a

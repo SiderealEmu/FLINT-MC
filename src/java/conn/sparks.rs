@@ -37,9 +37,9 @@ const SHORTEST: u32 = 3;
 /// How far a straight way may be from the bent one, in blocks.
 const OFF: f32 = 0.05;
 /// Of 26.x's `Display.BillboardConstraints`: it always faces the player.
-const CENTER: u8 = 3;
+pub(super) const CENTER: u8 = 3;
 /// `Brightness.FULL_BRIGHT` packed.
-const BRIGHT: i32 = 15 << 4 | 15 << 20;
+pub(super) const BRIGHT: i32 = 15 << 4 | 15 << 20;
 
 /// The particles a client has.
 pub(super) struct Sparks {
@@ -247,19 +247,19 @@ fn gaussian() -> f64 {
     (-2.0 * u.ln()).sqrt() * (std::f64::consts::TAU * v).cos()
 }
 
-fn put_floats(b: &mut Vec<u8>, at: u8, kind: i32, values: &[f32]) {
+pub(super) fn put_floats(b: &mut Vec<u8>, at: u8, kind: i32, values: &[f32]) {
     b.u8(at);
     b.var(kind);
     values.iter().for_each(|v| b.f32_be(*v));
 }
 
-fn put_int(b: &mut Vec<u8>, at: u8, value: i32) {
+pub(super) fn put_int(b: &mut Vec<u8>, at: u8, value: i32) {
     b.u8(at);
     b.var(ser::INT);
     b.var(value);
 }
 
-fn put_byte(b: &mut Vec<u8>, at: u8, value: u8) {
+pub(super) fn put_byte(b: &mut Vec<u8>, at: u8, value: u8) {
     b.u8(at);
     b.var(ser::BYTE);
     b.u8(value);

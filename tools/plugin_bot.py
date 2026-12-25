@@ -65,6 +65,7 @@
 # With the board plugin (plugin-sdk/examples/board) the owner writes the sidebar and the lines of chat.
 # With the hub plugin (plugin-sdk/examples/hub) it is sent to other servers, but does not go.
 # With the afk plugin (plugin-sdk/examples/afk) there is something in the server's menu, on Java's pause screen too.
+# With the quarry plugin (plugin-sdk/examples/quarry) land is put back as it was generated, and the view shakes.
 # With the wagon plugin (plugin-sdk/examples/wagon) it loads a freight wagon with hoppers, shoots at it and pulls
 # the arrow out.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
@@ -5449,10 +5450,16 @@ def scout(op, user):
     at = re.search(r'\[?(-?\d+), ~, (-?\d+)', said)
     r = find('structure', '#minecraft:village')
     expect(bool(at) and len(r) == 2 and r[1].startswith('minecraft:village_') and r[1].endswith(f'at {at[1]} {at[2]}'), f'and the nearest structure, which is the one /locate finds ({r}, {said})')
-    op.pump(0.2); ids = []; flag = marks(op, ids)
+    op.pump(0.2); ids = []; flag, points = marks(op, ids), compass(op)
     expect(flag == [('+', 0, [int(at[1]), fy, int(at[2])], 'scout:flag', 'ff5555')], f'a flag on the locator bar leads there ({flag})')
-    r = plain(op.run('find off', 0.3)); flag = marks(op, ids)
-    expect(r == ['The flag is gone'] and flag == [('-', 0)], f'until it is taken away ({r}, {flag})')
+    expect(points == [('minecraft:overworld', int(at[1]), fy, int(at[2]))], f'and so does a compass ({points})')
+    op.pk.clear(); r = plain(op.run('find off', 0.3)); flag, points = marks(op, ids), compass(op)
+    expect(r == ['The flag is gone'] and flag == [('-', 0)] and len(points) == 1 and points[0][1:] != (int(at[1]), fy, int(at[2])), f'until it is taken away ({r}, {flag}, {points})')
+    # The nearest village, seen from in it.
+    op.run(f'tp PlugOp {at[1]} {fy} {at[2]}', 3.0); r = plain(op.run('around'))
+    expect(len(r) == 1 and re.match(r'You are in minecraft:village_\w+, \d+ by \d+ blocks, in one of its houses or rooms$', r[0]), f'a plugin knows what the land was made with ({r})')
+    op.run(there % ('PlugOp', x, fy, z), 1.0); r = plain(op.run('around'))
+    expect(r == ['Nothing was built here when the world was made'], f'and where it was made with nothing ({r})')
     op.run('find biome minecraft:plains', 0.1); wait(op, 'You are there', 0.3); op.pump(1.5); flag = marks(op, ids)
     expect(flag == [('+', 0, [x, fy, z], 'scout:flag', 'ff5555'), ('-', 0)] or flag == [('+', 1, [x, fy, z], 'scout:flag', 'ff5555'), ('-', 1)], f'or one is there ({flag})')
     op.run(f'tp PlugUser {x + 5} {fy} {z}', 0.5); ids = []
@@ -6468,6 +6475,35 @@ def warps(op, user, out, folder):
     expect(r == ['There is no gate any more', 'There is no warp called gate'] and hint == (6, ['home']), f'a forgotten name is no longer completed ({r}, {hint})')
     return op, user
 
+def beams(op, all):
+    """The lines a plugin draws (API 0.122) as this client has them: {entity: [from, to, block]} in
+    `all`, brought up to date by the packets that came since. Each is a block display that stands
+    above the world, stretched to a beam a sixteenth of a block thick."""
+    for p, d in op.pk:
+        if p == 1:
+            eid, j = rvi(d, 0); ty, j = rvi(d, j + 16)
+            if ty == BLOCK_DISPLAY and eid < -1 << 30: all[eid] = [struct.unpack('>ddd', d[j:j+24]), None, None]
+        elif p == REMOVE_ENTITIES:
+            n, j = rvi(d, 0)
+            for _ in range(n): eid, j = rvi(d, j); all.pop(eid, None)
+        elif p == SET_ENTITY_DATA:
+            eid, v = display_values(d)
+            if eid not in all: continue
+            stands, (a, b, _, w), t = all[eid][0], v[13], 1 / 16
+            def lies(p):
+                p = [p[0] * t, p[1] * t, p[2]]
+                c = [b * p[2], -a * p[2], a * p[1] - b * p[0]]
+                e = [b * c[2], -a * c[2], a * c[1] - b * c[0]]
+                return tuple(round(stands[i] + v[11][i] + p[i] + 2 * w * c[i] + 2 * e[i], 2) + 0.0 for i in range(3))
+            all[eid] = [stands, (lies((0.5, 0.5, t / 2)), lies((0.5, 0.5, v[12][2] - t / 2))), v.get(9)]
+    return all
+
+def edges(lo, hi):
+    """The edges of the box around these blocks."""
+    hi = [v + 1 for v in hi]
+    corner = lambda n: tuple(float(hi[i] if n >> i & 1 else lo[i]) for i in range(3))
+    return sorted((corner(n), corner(n | 1 << i)) for n in range(8) for i in range(3) if not n >> i & 1)
+
 def mason(op, user, folder):
     """Many blocks changed at once (API 0.82), with the small world editor."""
     x, y, z = 1196, -60, 1196
@@ -6486,11 +6522,22 @@ def mason(op, user, folder):
                                          (2, 0, 0, 'stone'), (2, 1, 0, 'stone'), (1, 1, 0, 'wall_torch[facing=west]'), (2, 1, 1, 'oak_planks'), (0, 1, 1, 'oak_planks')]):
         op.run(f'setblock {x + dx} {y + dy} {z + dz} {b}', 0.1)
     op.run('mason wand', 0.4); op.send(54, struct.pack('>h', 0)); op.pump(0.2)
+    user.pump(0.1); user.pk.clear()
     op.pk.clear(); op.dig(x, y, z); op.pump(0.4)
     first = [d for p, d in op.pk if f'Corner 1: {x} {y} {z}'.encode() in d]
+    drawn = beams(op, {}); one = sorted(b[1] for b in drawn.values())
     op.pk.clear(); op.use_on(x + 2, y + 1, z + 1, 4); op.pump(0.4)
     second = [d for p, d in op.pk if f'Corner 2: {x + 2} {y + 1} {z + 1}'.encode() in d and b'(12 blocks)' in d]
+    beams(op, drawn); user.pump(0.2)
     expect(first and second and there(f'if block {x} {y} {z} oak_stairs') and there(f'if block {x + 2} {y + 2} {z + 1} air'), f'the axe marks two corners and does nothing else ({len(first)}, {len(second)})')
+    three = sorted(b[1] for b in drawn.values())
+    want = edges((x, y, z), (x, y, z)), edges((x, y, z), (x, y, z)) + edges((x, y, z), (x + 2, y + 1, z + 1)) + edges((x + 2, y + 1, z + 1), (x + 2, y + 1, z + 1))
+    expect(one == want[0] and three == sorted(want[1]) and not beams(user, {}), f'whoever marks a box sees its edges, and nobody else does ({one}, {three}, {len(beams(user, {}))})')
+    op.pk.clear(); op.run('mason 2', 0.4); ids = set(drawn); beams(op, drawn)
+    lines = sorted(b[1] for b in drawn.values())
+    expect(set(drawn) == ids and {b[2] for b in drawn.values()} == {None, 2} and lines == sorted(edges((x, y, z), (x, y, z)) + edges((x, y, z - 2), (x + 1, y, z)) + edges((x + 1, y, z - 2), (x + 1, y, z - 2))),
+           f'the lines glide to the new corner ({lines})')
+    op.use_on(x + 2, y + 1, z + 1, 4); op.pump(0.4)
     op.run('mason size'); r = said()
     expect('3 x 2 x 2' in r and 'oak_planks 2' in r and 'stone 2' in r and 'air 5' in r, f'/mason size counts what is in it ({r})')
 
@@ -6535,7 +6582,10 @@ def mason(op, user, folder):
     expect(ok and there(f'if block {lo[0] - 1} {y} {z} air') and there(f'if block {x} {y + 1} {z} water[level=0]'), f'water stays where it was put ({said()})')
     ok = changed('mason set nonsense', 'nothing', 1); r = said()
     expect('nonsense' in r, f'a block that is none is told ({r})')
-    changed('mason set air', '24,576'); op.run('gamerule random_tick_speed 3'); op.run('clear'); op.run('kill @e[type=item]')
+    changed('mason set air', '24,576'); op.run('gamerule random_tick_speed 3')
+    op.run('mason none', 0.3); op.pk.clear(); op.run('mason 1', 0.3); drawn = beams(op, {}); had = len(drawn); op.pk.clear(); op.run('mason none', 0.3); beams(op, drawn)
+    expect(had == 12 and not drawn, f'/mason none takes the lines away ({had}, {len(drawn)} are left)')
+    op.run('clear'); op.run('kill @e[type=item]')
     buildings(op, os.path.join(folder, 'plugins', 'mason', 'buildings'), changed)
 
 def nbt_file(root):
@@ -6678,6 +6728,46 @@ def away(op, user, staff):
         expect(len(r) == 1 and re.fullmatch(r"PlugUser plays Java \S+ \(plugin_bot\) with a keyboard, sees 8 chunks far, and has done nothing for \d+ seconds\.", r[0]), f'what somebody plays with ({r})')
         r = list(op.run('count @a')) + list(op.run('count @a[name=PlugOp]'))
         expect(r and r[0].startswith('2') and r[1].startswith('1'), f'a plugin uses selectors ({r})')
+
+def compass(bot):
+    """Where its compass was told to point since the last look."""
+    out = []
+    for d in bot.got(100):
+        n, i = rvi(d, 0)
+        v = struct.unpack('>Q', d[i + n:i + n + 8])[0]
+        signed = lambda v, bits: v - (1 << bits) if v >> (bits - 1) else v
+        out.append((d[i:i + n].decode(), signed(v >> 38, 26), signed(v & 0xfff, 12), signed(v >> 12 & 0x3ffffff, 26)))
+    return out
+
+def quarry(op, user, staff):
+    """The quarry plugin (API 0.121): land that is put back, compasses that point there, a view that shakes; and how far
+    one sees, with the staff plugin."""
+    HURT, RADIUS = 44, 98
+    x, y, z = 500, -60, 500
+    op.run('gamemode creative'); op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 0', 1.0); op.run(f'tp PlugUser {x + 30}.5 {y} {z}.5 0 0', 1.0); user.pump(0.5)
+    op.pk.clear(); r = list(op.run('quarry here 6')); r += list(op.run('quarry find'))
+    at = compass(op)
+    expect(r == ['The land 6 blocks round you is the quarry', 'Your compass points to the quarry'] and at == [('minecraft:overworld', x, y, z)], f'a compass points where a plugin wants it to ({r}, {at})')
+    op.pk.clear(); op.run('setworldspawn 3 -60 4', 0.5); moved = compass(op)
+    op.run('setworldspawn 0 -60 0', 0.5); op.pk.clear()
+    r = list(op.run('quarry find')); back = compass(op)
+    expect(set(moved) <= {('minecraft:overworld', x, y, z)} and back == [('minecraft:overworld', 0, y, 0)],
+           f'whatever becomes of the world spawn, until it points there again ({moved}, {r}, {back})')
+    op.run(f'fill {x - 6} {y - 3} {z - 6} {x + 6} {y - 1} {z + 6} air', 0.5); op.run(f'setblock {x} {y + 2} {z} gold_block'); op.run(f'setblock {x + 7} {y} {z} gold_block')
+    op.pk.clear(); user.pk.clear(); op.run('quarry renew', 0.1); wait(op, 'blocks came back', 15.0); user.pump(0.5); op.pump(0.5)
+    jerks = [len(b.got(HURT)) for b in (op, user)]
+    # (Five seconds: once in 3 ticks in the quarry, in 9 near it.)
+    expect(30 <= jerks[0] <= 36 and 10 <= jerks[1] <= 13, f'the ground trembles, most of all in it ({jerks})')
+    r = [re.sub('§.', '', l) for l in op.chat]
+    expect(any(l == f'The quarry is as new: {13 * 13 * 3 + 1} blocks came back' for l in r), f'the land is as it was ({r})')
+    expect(passed(op, f'if block {x} {y - 1} {z} grass_block') and passed(op, f'if block {x + 6} {y - 3} {z - 6} dirt') and passed(op, f'if block {x} {y + 2} {z} air') and passed(op, f'if block {x + 7} {y} {z} gold_block'),
+           'to its last block, and no block further')
+    expect(op.pos and abs(op.pos[0] - (x + 8.5)) < 0.1, f'who was in it stands at its edge ({op.pos})')
+    op.run(f'setblock {x + 7} {y} {z} air')
+    if staff:
+        op.pk.clear(); r = list(op.run('view 5', 0.6)); near = [rvi(d, 0)[0] for d in op.got(RADIUS)]
+        op.pk.clear(); r += list(op.run('view off', 0.6)); far = [rvi(d, 0)[0] for d in op.got(RADIUS)]
+        expect(near == [5] and far and far[-1] > 5, f'a plugin says how far somebody sees ({r}, {near}, {far})')
 
 def cinema(op, user):
     """The cinema plugin (API 0.89): a camera that flies along places, and a screen that goes dark before and after."""
@@ -8184,8 +8274,9 @@ def main():
     has_gallery = any('gallery' in x for x in r)
     has_sheriff = any('sheriff' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
+    has_quarry = any('quarry' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_parlour + has_board + has_garrison + has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_afk + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_quarry + has_parlour + has_board + has_garrison + has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_afk + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     if has_board: no_board(op, folder)
 
@@ -8195,7 +8286,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'away', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'parlour', 'claims', 'kennel', 'brawl', 'garrison', 'board', 'votes', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'away', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'parlour', 'claims', 'kennel', 'brawl', 'garrison', 'board', 'votes', 'quarry', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -8346,6 +8437,8 @@ def main():
         away(op, user, has_staff)
     if has_hub and 'hub' in parts:
         hub(op, user, folder)
+    if has_quarry and 'quarry' in parts:
+        quarry(op, user, has_staff)
     if has_cinema and 'cinema' in parts:
         cinema(op, user)
     if has_masks and 'masks' in parts:

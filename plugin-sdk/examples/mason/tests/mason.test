@@ -22,6 +22,22 @@ test A wall, and as if there never was one
   Alex sees "4 blocks changed"
   check block 2 -61 3 minecraft:stone
 
+test Whoever marks a box sees it
+  Steve joins as an operator
+  Alex runs /mason 1
+  Alex sees the drawing "first"
+  Alex does not see the drawing "box"
+  console runs /tp Alex 9 -58 9
+  Alex runs /mason 2
+  Alex sees the drawing "second"
+  Alex sees the drawing "box"
+  Steve does not see the drawing "box"
+  Alex leaves
+  Alex joins as an operator
+  Alex sees the drawing "box"
+  Alex runs /mason none
+  Alex does not see the drawing "first"
+
 test A copy comes to lie before one, turned round
   console runs /setblock 2 -60 0 minecraft:oak_stairs[facing=east]
   console runs /setblock 3 -60 0 minecraft:gold_block

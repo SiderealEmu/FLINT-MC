@@ -229,6 +229,9 @@ pub struct Luck {
     /// Blocks wait for their turns until all mobs are thought.
     #[cfg(test)]
     pub patient: bool,
+    /// Thoughts are taken without thinking them again to see that they hold (as in the real game).
+    #[cfg(test)]
+    pub trusted: bool,
 }
 
 impl Luck {
@@ -440,7 +443,9 @@ impl Ahead {
             return Taken::No;
         }
         #[cfg(test)]
-        tests::same_as_now(m, &t, scene, look);
+        if !luck.trusted {
+            tests::same_as_now(m, &t, scene, look);
+        }
         m.listed.vain = 0;
         (t.mob.listed, self.vain) = (m.listed, 0);
         std::mem::swap(m, &mut t.mob);

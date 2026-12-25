@@ -413,6 +413,46 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
 The [`hunt`](../examples/hunt/src/lib.rs) example is made of these: gold that everybody looks for
 on their own.
 
+**How far they see:** `player.set_view_distance(Some(6))` shows a player fewer chunks than the
+server's `view_distance` says, in a crowded arena for example, or more (up to 32), for whoever
+builds there. The setting of their own game still counts, and what their device and line can take.
+`None`: as everybody.
+
+### Drawing into the world
+
+Lines, arrows, the edges of boxes, circles and words in the world, for one player: where a claim ends, what an
+editor has marked, how far a tower shoots, the way to the next quest.
+
+```rust
+p.draw(&[
+    Drawing::blocks("claim", low, high).color(0x55ff55).through_blocks().lasts(200),    // ticks
+    Drawing::arrow("way", p.location.offset(0.0, 1.0, 0.0), goal),
+    Drawing::circle("reach", tower, 12.0).color(0xff5555),
+    Drawing::text("name", tower.offset(0.0, 3.0, 0.0), "§cArcher tower\n§7Level 3"),
+])?;
+p.erase(&["way"]);
+p.erase_all();
+```
+
+- **Names** are your plugin's own. Another drawing of the same name takes the place of the first, so an arrow that
+  turns with the player is the same call again every few ticks: on Java it glides to where it is to be. One that is
+  just as it was costs nothing.
+- **Shapes:** `line`, `arrow`, `edges` (a box by two corners), `blocks` (the box around all blocks from the one to the
+  other), `circle` (level), `ball` (three circles) and `text`, whose words stand above their place and turn to whoever looks.
+- **They are there** until their time is over (`lasts`), you erase them, the player leaves or your plugin stops.
+  After a trip through a portal the player finds them again. Nobody can touch them, and the world knows nothing of them.
+- **How it looks:** Bedrock's game draws thin lines in just the colour you say. Java's has none for servers: its
+  players see beams a sixteenth of a block thick, in the colour of the wool, concrete or other block that comes closest.
+  `through_blocks` has them glow through walls on Java, with the outline that all glowing things have; on Bedrock only
+  words are seen through walls.
+- **How many:** a player sees up to 256 drawings of all plugins, of 4,096 lines together. A circle has up to 96, and a long
+  line counts anew every 32 blocks. If something is wrong with one drawing of a call, none of them is drawn.
+- In [tests](../README.md#testing-a-plugin): `Alex sees the drawing "claim"`, `Alex sees "Archer tower" in the world`.
+- Not seen on a real Bedrock game yet.
+
+The examples [`claims`](../examples/claims/src/lib.rs) (`/claim show`) and [`mason`](../examples/mason/src/lib.rs) (the box that
+is marked) use it.
+
 ## Marks on the locator bar
 
 The locator bar stands above the hotbar and shows which way others are. A plugin can put marks of
@@ -487,6 +527,22 @@ player.fade_screen(0x000000, 10, 20, 10);   // black in half a second, for a sec
   `/scene add intro`, stand somewhere else, `/scene add intro 5s`, and `/scene play intro`.
   Checked with scripted clients of both editions and in the real Java game,
   not yet in a real Bedrock game.
+
+### A view that shakes
+
+```rust
+player.shake_camera(2.0, 40);                                    // two seconds
+player.show_screen_effect(ScreenEffect::ElderGuardian);          // or Totem
+```
+
+`shake_camera` is for an earthquake, a boss that stamps its foot, a ship that runs aground: how strong
+(0.5 trembles, 4 is the most) and for how many ticks. A second call takes the place of the first, and 0
+ticks end it. Bedrock's game shakes its camera. Java's has nothing like it but the jerk of a blow, so
+Java players get that again and again, the more often the stronger. Players of both can turn it down in
+their settings, so do not let it be all that tells them of something.
+
+`show_screen_effect` shows what the game itself shows over everything else for a moment: the ghost of
+an elder guardian, or a totem of undying that springs up. It does nothing to the player.
 
 ## Pictures and maps
 

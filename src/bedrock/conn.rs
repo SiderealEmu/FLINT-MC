@@ -38,6 +38,7 @@ pub(in crate::bedrock) mod cmd;
 mod cmdlist;
 mod cracks;
 mod decor;
+mod drawings;
 mod keep;
 mod locator;
 mod mob_list;
@@ -242,6 +243,8 @@ struct Conn {
     cfg: Arc<Config>,
     /// The server's view distance as it is now.
     server_view: i32,
+    /// Where a plugin has the compass point, instead of to the world spawn.
+    own_compass: Option<crate::world::SpawnPoint>,
     game: GameHandle,
     shared: Arc<Shared>,
     stage: Stage,
@@ -283,6 +286,7 @@ struct Conn {
     far_more: bool,
     /// The blocks the client is shown in place of the real ones.
     mirages: crate::game::mirage::Mirages,
+    drawings: drawings::Drawings,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -343,6 +347,8 @@ struct Conn {
     /// What this client was last told each inventory slot (and the cursor) holds, with the
     /// stack network id it was given.
     inv: Vec<(ItemStack, i32)>,
+    /// The slot of the hotbar it holds.
+    hotbar: u8,
     next_stack_id: i32,
     /// Slots named by item stack requests the game has not answered yet.
     pending_reqs: HashMap<i32, Vec<survival::Named>>,
@@ -406,7 +412,7 @@ struct Conn {
     /// Blocks that moved.
     steps: steps::Steps,
     /// Other players whose shield just moved: when TransitionBlocking changes, and to what.
-    shield_turns: Vec<(Instant, i32, bool)>,
+    shield_turns: Vec<(Instant, i32, survival::ShieldTurn)>,
     /// Mannequins shown here (Bedrock players see them as players): their uuid and the
     /// profile their skin was last asked for.
     mannequins: HashMap<i32, (Uuid, Arc<crate::nbt::Tag>, u8)>,
@@ -655,6 +661,7 @@ impl Conn {
             link,
             cfg,
             server_view: radius,
+            own_compass: None,
             game,
             shared,
             stage: Stage::NetworkSettings,
@@ -683,6 +690,7 @@ impl Conn {
             far_asked: FxHashSet::default(),
             far_more: false,
             mirages: Default::default(),
+            drawings: Default::default(),
             viewer: Default::default(),
             chunks_rx,
             dim: Dim::Overworld,
@@ -723,6 +731,7 @@ impl Conn {
             air: MAX_AIR,
             look: Default::default(),
             inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
+            hotbar: 0,
             next_stack_id: 0,
             pending_reqs: HashMap::new(),
             differing_req: None,
@@ -2205,7 +2214,7 @@ impl Conn {
         let bedrock = p.edition == crate::game::Edition::Bedrock;
         let turning = survival::blocks(&p.look, 0, bedrock);
         let body = survival::other_body(&p.look, 0, bedrock, turning);
-        self.bodies.insert(p.id, survival::Shown { acting: 0, shields: [false; 2], equipment: None, turning, sent: Some(body.key(p.look.bedrock)) });
+        self.bodies.insert(p.id, survival::Shown { turning, sent: Some(body.key(p.look.bedrock)), ..Default::default() });
         // The body of a split-screen sub-client is sent "from" that sub-client, as Mojang's
         // server does, so the console it plays on knows it for one of its own players.
         self.send(ADD_PLAYER | split::from_sub(p.bedrock.as_ref().map_or(0, |b| b.sub)), |b| {
@@ -2498,7 +2507,7 @@ impl Conn {
             }
             now.push(p);
             if self.seated.insert(p) {
-                self.other_data(p);
+                self.shield_data(p);
             }
         }
         if !now.is_empty() {
@@ -2696,13 +2705,13 @@ impl Conn {
 
     /// A rider's vehicle no longer carries it: another player stands where they are now.
     fn got_off(&mut self, id: i32) {
-        if self.seated.remove(&id)
-            && self.stage == Stage::Playing
-            && let Some(o) = self.others.get(&id)
-        {
-            self.move_player(id, o.pos);
-            self.other_data(id);
+        if !self.seated.remove(&id) || self.stage != Stage::Playing {
+            return;
         }
+        if let Some(o) = self.others.get(&id) {
+            self.move_player(id, o.pos);
+        }
+        self.shield_data(id);
     }
 
     /// A player became visible: seat them if they ride something shown.
@@ -2962,7 +2971,9 @@ impl Conn {
         if sneaking != self.sneaking && self.stage == Stage::Playing {
             self.game.send(ToGame::Sneak { id: self.id, sneaking });
         }
-        self.sneaking = sneaking;
+        if std::mem::replace(&mut self.sneaking, sneaking) != sneaking {
+            self.own_sneak();
+        }
         if self.stage == Stage::Playing {
             if has(INPUT_START_SPRINTING) {
                 self.game.send(ToGame::Sprint { id: self.id, on: true });
@@ -3209,6 +3220,7 @@ impl Conn {
         for id in gone {
             self.send(REMOVE_ACTOR, |b| b.zz64(id));
         }
+        self.no_drawings();
         self.pending_entities.clear();
         self.pending_mobs.clear();
         self.late.clear();
@@ -3587,7 +3599,7 @@ impl Conn {
         match ev {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::ChatLine(line) => self.message_event(&line.text(), false),
-            Event::Distances { view, .. } => self.new_view_distance(*view),
+            Event::Distances { view, own, .. } => self.new_view_distance(*view, *own),
             Event::Commands { level, tree, lists } => self.commands_event(*level, tree.as_deref(), lists.as_ref()),
             Event::CommandLists(lists) => self.command_lists(lists),
             Event::Kick(reason) => self.kick_event(reason),
@@ -3671,6 +3683,7 @@ impl Conn {
                     self.tell_late(late);
                 }
             }
+            Event::Drawings(news) => self.draw(news),
             Event::Mirages(list) => {
                 for &(pos, state, layer) in list.iter() {
                     self.mirages.set(pos, state);
@@ -3992,7 +4005,10 @@ impl Conn {
             Event::ScreenData { window, data, changed } => self.screen_data_event(*window, *data, *changed),
             Event::EnchantOptions(options) => self.enchant_options_event(options),
             Event::ScreenClosed { window } => self.screen_closed_event(*window),
-            Event::SelectSlot(slot) => self.select_slot_event(*slot),
+            Event::SelectSlot(slot) => {
+                self.hotbar = (*slot).min(8);
+                self.select_slot_event(*slot)
+            }
             Event::Health { health, max, food, saturation, absorption } => self.health_event(*health, *max, *food, *saturation, *absorption),
             Event::EffectSet { effect, amplifier, duration, flags, new } => self.effect_event(*effect, *amplifier, *duration, *flags, *new),
             Event::EffectRemoved { effect } => self.effect_removed(*effect),
@@ -4199,6 +4215,8 @@ impl Conn {
             Event::KineticHit { id } => self.actor_event(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 2),
             Event::Died { id } => self.actor_event(*id, ACTOR_EVENT_DEATH, 0),
             Event::Using { id, hand } => self.using(*id, *hand),
+            Event::Guarded { id, rests } => self.guarded(*id, *rests),
+            Event::ShieldDown { id, ticks } => self.shield_down(*id, *ticks),
             Event::Bite { id, stack } => {
                 // The crumbs and the crunch of eating: the item's id. (There is room for its data
                 // value, but Mojang's server leaves out even which potion is drunk.)

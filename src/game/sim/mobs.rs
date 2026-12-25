@@ -65,6 +65,9 @@ pub(super) struct Mobs {
     /// What clients are told of mobs right after they were shown them: commands may make one
     /// do something in the tick it came.
     pub at_sight: Vec<Event>,
+    /// How many had ever caught fire (`mob::motion::lit_so_far`) when plugins were last asked
+    /// about those here, and how many times more to look for them (`plugins_mind_fires`).
+    pub lit_heard: (u64, u8),
     /// Mobs, items and orbs that came in this tick and that plugins have still to hear of, in the order
     /// they came (`ask_of_new`).
     pub unheard: Vec<i32>,
@@ -2471,6 +2474,7 @@ impl Sim {
         } else if self.mobs.list.get(&target).is_none_or(|m| !matches!(m.ty, mob::types_gen::id::ITEM_FRAME | mob::types_gen::id::GLOW_ITEM_FRAME)) {
             // (Frames are blocks to a Bedrock client, which swings at blocks by itself.)
             self.broadcast(Event::SwingFor { id, source: "interact", own: true });
+            self.swing_lowers_shield(id);
             self.disguise_swings(id, false, None);
         }
     }

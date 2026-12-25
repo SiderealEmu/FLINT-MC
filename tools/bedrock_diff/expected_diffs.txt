@@ -526,6 +526,7 @@ nether@*/*/Text[type 10] (never-sent)  # Mojang tells whoever a console command 
 nether@*/fish*/AddActor[mob 1 cod_bucket]* (*)  # which attributes, data and looks go along, as in the summon script
 nether@*/*/LevelSoundEvent[mob 1 cod_bucket *]* (*)  # where the fish was at that tick, and mob sounds that Flint plays itself without naming the mob (see sounds)
 nether@*/*/LevelSoundEvent[flop] (only-flint)  # as above
+nether@*/*/LevelSoundEvent[ambient] (only-flint)  # as above: the fish gurgles, now and then
 nether@*/*/LevelSoundEvent[death] (only-flint)  # as above
 nether@*/*/LevelSoundEvent[fizz] (only-flint)  # the land is Java's: lava that flows there washes plants away, which burn up
 nether@*/bed*/LevelSoundEvent[place]:Position[*] (value)  # Mojang sounds a bed from a corner of its head

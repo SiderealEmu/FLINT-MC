@@ -60,6 +60,7 @@ pub mod predicate_format;
 pub mod machine;
 pub mod map;
 pub mod menu;
+pub mod drawing;
 pub mod mirage;
 pub mod shade;
 pub mod mob;
@@ -588,6 +589,10 @@ pub enum Event {
     /// The lights this player is shown from now on, in the dimension they are in (`show-lights`).
     #[serde(skip)]
     Lights(Arc<mirage::Lights>),
+    /// What plugins draw into the world for this player from now on, in the dimension they are in, and
+    /// what no longer (`draw`).
+    #[serde(skip)]
+    Drawings(Arc<drawing::News>),
     /// A moving structure as blocks, for those too far away to see its entities.
     #[serde(skip)]
     Shade(shade::Shade),
@@ -719,6 +724,11 @@ pub enum Event {
     Poof { id: i32 },
     /// A player started (`Some(hand)`) or stopped using an item (eating animation).
     Using { id: i32, hand: Option<u8> },
+    /// A player's shield stopped a blow, and rests for so many ticks if that put it down. Bedrock
+    /// clients show it from flags; Java clients hear the sound alone.
+    Guarded { id: i32, rests: u16 },
+    /// A Bedrock player swings an arm: its shield is down for so many ticks, though it sneaks on.
+    ShieldDown { id: i32, ticks: u16 },
     /// A player took a bite or a sip of what it is eating or drinking (every fourth tick,
     /// vanilla `Consumable.shouldEmitParticlesAndSounds`). A Bedrock client shows the crumbs
     /// and plays the crunch from it, for its own player too (Mojang's server sends the
@@ -1043,7 +1053,8 @@ pub enum Event {
     CommandLists(Arc<crate::command::live::Lists>),
     /// The server's view and simulation distances are others now.
     #[serde(skip)]
-    Distances { view: i32, sim: i32 },
+    /// `own`: a plugin has a view distance of this player's own instead.
+    Distances { view: i32, sim: i32, own: Option<i32> },
     /// Java: the tags after a data pack reload (an update_tags packet body).
     #[serde(skip)]
     Tags(Arc<Vec<u8>>),

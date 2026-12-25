@@ -30,6 +30,13 @@ static FOOD: ItemTag = ItemTag::new("sniffer_food");
 static EGG: ItemRef = ItemRef::new("sniffer_egg");
 static DIGGABLE: BlockTag = BlockTag::new("sniffer_diggable_block");
 
+/// It lays an egg.
+pub fn lay_egg(m: &mut Mob, cx: &mut Cx) {
+    let pitch = (m.rng.float() - m.rng.float()) * 0.2 + 0.5;
+    combat::mob_sound(m, cx, "block.sniffer_egg.plop", "plop", 1.0, pitch);
+    combat::drop_item(m, cx, ItemStack::new(EGG.id(), 1));
+}
+
 /// `Sniffer.State`, by its number.
 pub mod state {
     pub const IDLING: i32 = 0;
@@ -487,9 +494,7 @@ impl Behavior for Sniffer {
             let xp = a.rng.int(7) + 1;
             cx.push(Action::Xp { pos: a.pos, amount: xp });
         }
-        let pitch = (a.rng.float() - a.rng.float()) * 0.2 + 0.5;
-        combat::mob_sound(a, cx, "block.sniffer_egg.plop", "mob.chicken.plop", 1.0, pitch);
-        combat::drop_item(a, cx, ItemStack::new(EGG.id(), 1));
+        lay_egg(a, cx);
         true
     }
     fn eating_sound(&self, m: &mut Mob, cx: &mut Cx) {

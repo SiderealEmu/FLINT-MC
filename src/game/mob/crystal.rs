@@ -35,6 +35,15 @@ pub fn placed(pos: [f64; 3]) -> Mob {
     m
 }
 
+/// It is gone, with a blast or without, by whoever did it.
+pub fn go(m: &mut Mob, cx: &mut Cx, by: Option<i32>, blows_up: bool) {
+    m.removed = true;
+    if blows_up {
+        cx.push(Action::ExplodeBlocks { pos: m.pos, power: 6.0, source: Some(m.id), by });
+    }
+    destroyed(m, cx, by);
+}
+
 /// `EndCrystal.onDestroyedBy`: the fight hears of it.
 fn destroyed(m: &Mob, cx: &mut Cx, attacker: Option<i32>) {
     if cx.fight.is_some() {
@@ -84,11 +93,8 @@ impl Behavior for CrystalBehavior {
         if attacker.is_some_and(|e| e.ty == id::ENDER_DRAGON) {
             return false;
         }
-        m.removed = true;
-        if d.kind != DamageKind::Kill && !d.kind.is_explosion() {
-            cx.push(Action::ExplodeBlocks { pos: m.pos, power: 6.0, source: Some(m.id), by: d.attacker });
-        }
-        destroyed(m, cx, d.attacker);
+        let blows_up = d.kind != DamageKind::Kill && !d.kind.is_explosion();
+        go(m, cx, d.attacker, blows_up);
         true
     }
     fn save(&self, m: &Mob, c: &mut Compound) {

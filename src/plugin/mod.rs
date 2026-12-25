@@ -638,6 +638,10 @@ pub trait Host {
         Err("not supported".into())
     }
     fn release_chunks(&mut self, plugin: &str, chunks: &[ChunkPos]) {}
+    /// Put land back as it was generated. The number `Runtime::on_land_renewed` will come with.
+    fn renew_land(&mut self, plugin: &str, from: BlockPos, to: BlockPos, entities: bool) -> Result<u32, String> {
+        Err("not supported".into())
+    }
     fn follow_blocks(&mut self, plugin: &str, kinds: &[String], turns: bool) -> Result<(), String> {
         Err("not supported".into())
     }
@@ -750,6 +754,8 @@ pub trait Host {
     fn show_player(&mut self, id: i32) {}
     fn show_own_body(&mut self, id: i32, shown: bool) {}
     fn set_fogs(&mut self, id: i32, fogs: Vec<String>) {}
+    fn set_compass(&mut self, id: i32, target: Option<BlockPos>) {}
+    fn set_view_distance(&mut self, id: i32, chunks: Option<u32>) {}
     fn set_unnoticed_by(&mut self, id: i32, by: Onlookers) {}
     fn unnoticed_by(&self, id: i32) -> Onlookers {
         Onlookers::empty()
@@ -764,6 +770,10 @@ pub trait Host {
     fn show_lights(&mut self, plugin: &str, id: i32, lights: Vec<ShownLight>) -> Result<(), String> {
         Err("not supported".into())
     }
+    fn draw(&mut self, plugin: &str, id: i32, drawings: &[Drawing]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn erase(&mut self, plugin: &str, id: i32, names: Option<&[String]>) {}
     fn set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
         Err("not supported".into())
     }
@@ -1462,6 +1472,9 @@ pub trait Host {
         false
     }
     /// The portal somebody who goes through one here comes out of.
+    fn structures_at(&mut self, pos: BlockPos) -> Vec<StructureHere> {
+        Vec::new()
+    }
     fn portal_exit(&mut self, pos: BlockPos) -> Result<Option<BlockPos>, String> {
         Ok(None)
     }
@@ -1487,6 +1500,9 @@ pub trait Host {
         Err("not supported".into())
     }
     fn explode(&mut self, at: Location, power: f32, fire: bool, break_blocks: bool) {}
+    fn make_vibration(&mut self, at: Location, event: &str, by: Option<i32>) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn strike_lightning(&mut self, at: Location, effect_only: bool) {}
     fn play_sound(&mut self, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<i32>) {}
     fn stop_sound(&mut self, player: i32, sound: Option<&str>) {}
@@ -1642,6 +1658,8 @@ pub trait Host {
     fn fade_screen(&mut self, id: i32, color: u32, ticks: [u32; 3]) -> bool {
         false
     }
+    fn shake_camera(&mut self, id: i32, strength: f32, ticks: u32) {}
+    fn show_screen_effect(&mut self, id: i32, what: ScreenEffect) {}
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {}
     fn clear_sidebar(&mut self, plugin: &str, id: i32) {}
     fn set_tab_list(&mut self, id: i32, header: &str, footer: &str) {}
@@ -2097,6 +2115,12 @@ pub struct Plugins {
     pub next_crack: i32,
     /// Chunks plugins wait for (`hold-chunks`), the first asked for first.
     pub awaited: Vec<Awaited>,
+    /// Land that is being put back as it was generated (`renew-land`), the first asked for first.
+    pub renewals: Vec<Renewing>,
+    /// Counts them, for their numbers.
+    pub next_renewal: u32,
+    /// Java players whose view shakes (`shake-camera`).
+    pub shaking: std::collections::BTreeMap<i32, crate::game::sim::Shaking>,
     /// The blocks plugins follow (`follow-blocks`).
     pub follows: follow::Follows,
     /// What blocks give off by themselves (`set-block-effects`).
@@ -2120,6 +2144,23 @@ pub struct Plugins {
 pub struct Awaited {
     pub plugin: String,
     pub chunks: Vec<(crate::world::dim::Dim, i32, i32)>,
+}
+
+/// Land that is being put back as it was generated.
+pub struct Renewing {
+    pub plugin: String,
+    pub number: u32,
+    pub dim: crate::world::dim::Dim,
+    /// The corners of the box.
+    pub lo: [i32; 3],
+    pub hi: [i32; 3],
+    /// Whether the mobs come back that the land was made with.
+    pub entities: bool,
+    pub land: crate::world::renew::Renewal,
+    /// The chunks that are not put back yet.
+    pub left: std::collections::VecDeque<crate::world::ChunkPos>,
+    /// How many blocks changed so far.
+    pub changed: u32,
 }
 
 /// Breakers numbered this or below are plugins' machines (`show-cracks`), not entities.
@@ -2275,12 +2316,12 @@ impl Plugins {
 
     /// Whether a plugin waits for something that does not come with the game's ticks.
     pub fn waits(&self) -> bool {
-        self.rt.as_ref().is_some_and(|rt| rt.waits()) || !self.awaited.is_empty() || !self.copies.is_empty()
+        self.rt.as_ref().is_some_and(|rt| rt.waits()) || !self.awaited.is_empty() || !self.renewals.is_empty() || !self.copies.is_empty()
     }
 
     /// Whether something is being done for a plugin that comes to an end by itself.
     pub fn at_work(&self) -> bool {
-        self.rt.as_ref().is_some_and(|rt| rt.at_work()) || !self.awaited.is_empty() || !self.copies.is_empty()
+        self.rt.as_ref().is_some_and(|rt| rt.at_work()) || !self.awaited.is_empty() || !self.renewals.is_empty() || !self.copies.is_empty()
     }
 
     /// Lend out the runtime for a call (None: no plugins, or already busy).
@@ -2397,6 +2438,7 @@ impl Plugins {
         }
         self.server_menu.forget(plugin);
         self.awaited.retain(|a| a.plugin != plugin);
+        self.renewals.retain(|r| r.plugin != plugin);
     }
 
     /// Bring the lists that `/plugins` and `/perm` complete from up to date.

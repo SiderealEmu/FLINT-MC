@@ -295,7 +295,9 @@ impl Sim {
     pub(super) fn melee_end(&mut self, id: i32, h: &Hit, hurt: bool, target: i32, bb: &Aabb) {
         if !hurt {
             // Mojang's Bedrock server plays its hit sound for a hit that did nothing too.
-            let bedrock = if self.s.combat.damage == Flavor::Bedrock { "attack.strong" } else { "attack.nodamage" };
+            // (And for one a shield stopped.)
+            let stopped = self.eng.last_block == Some((target, self.tick));
+            let bedrock = if stopped || self.s.combat.damage == Flavor::Bedrock { "attack.strong" } else { "attack.nodamage" };
             self.melee_sound(id, h.apos, "entity.player.attack.nodamage", bedrock);
             return;
         }

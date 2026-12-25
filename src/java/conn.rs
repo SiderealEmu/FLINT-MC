@@ -31,6 +31,7 @@ use uuid::Uuid;
 const STILL: &str = "flint.still";
 
 pub(crate) mod apart;
+mod drawings;
 mod sparks;
 mod blockfx;
 mod bossbars;
@@ -1553,6 +1554,8 @@ struct Play {
     c: Conn,
     /// The entity the player looks through while a plugin has their camera (`scene`).
     scene: Option<i32>,
+    /// Where a plugin has the compass point, instead of to the world spawn.
+    own_compass: Option<crate::world::SpawnPoint>,
     /// What the server list says of this server (text, icon), for the client to keep.
     listed: Option<(String, Option<Vec<u8>>)>,
     game: GameHandle,
@@ -1587,6 +1590,7 @@ struct Play {
     /// The entities that are the looks of some of the plugins' blocks.
     apart: apart::Apart,
     sparks: sparks::Sparks,
+    drawings: drawings::Drawings,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
     /// Generated chunks as they become ready (None in superflat worlds).
@@ -1732,6 +1736,7 @@ impl Play {
             gamemode: join.gamemode,
             flight: join.flight,
             difficulty: join.difficulty,
+            own_compass: None,
             difficulty_locked: join.difficulty_locked,
             rules: join.rules.clone(),
             hardcore: cfg.hardcore,
@@ -1747,6 +1752,7 @@ impl Play {
             relight: Default::default(),
             apart: Default::default(),
             sparks: Default::default(),
+            drawings: Default::default(),
             viewer: Default::default(),
             chunks_rx: Some(join.world.chunks_ready()),
             dim: join.dim,
@@ -1811,7 +1817,7 @@ impl Play {
 
     /// Everything the next server process needs to carry this connection on.
     fn record(&self, peer: SocketAddr) -> Record {
-        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).chain(self.apart.ids()).chain(self.sparks.ids()).collect();
+        let mut entities: Vec<i32> = self.entities.iter().copied().chain(self.mobs.iter().copied()).chain(self.apart.ids()).chain(self.sparks.ids()).chain(self.drawings.ids()).collect();
         entities.sort_unstable();
         entities.dedup();
         Record {
@@ -2016,6 +2022,7 @@ impl Play {
         self.relight.clear();
         self.apart.clear();
         self.sparks.clear();
+        self.drawings.clear();
         self.view_for_world();
         self.entities.clear();
         self.mobs.clear();
@@ -2049,7 +2056,7 @@ impl Play {
             self.game_event(8, thunder);
         }
         self.game_event(13, 0.0); // level chunks load start
-        self.world_spawn(&self.game.world.spawn_point());
+        self.compass_points(self.game.world.spawn_point());
         self.update_chunks(true);
         self.teleport_by(c.told.0, c.told.1);
     }
@@ -2059,7 +2066,7 @@ impl Play {
     /// point its compass shows (vanilla `PlayerList.respawn`, `ServerPlayer.teleport`).
     fn new_body(&mut self) {
         self.told_health = None;
-        self.world_spawn(&self.game.world.spawn_point());
+        self.compass_points(self.game.world.spawn_point());
         let (difficulty, locked) = (self.difficulty, self.difficulty_locked);
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
             b.u8(difficulty);
@@ -2193,7 +2200,7 @@ impl Play {
             self.game_event(8, thunder);
         }
         self.game_event(13, 0.0); // level chunks load start
-        self.world_spawn(&self.game.world.spawn_point());
+        self.compass_points(self.game.world.spawn_point());
         self.update_chunks(true);
         self.teleport();
     }
@@ -2292,7 +2299,7 @@ impl Play {
                 self.game_event(8, 0.0);
             }
         }
-        self.world_spawn(&self.game.world.spawn_point());
+        self.compass_points(self.game.world.spawn_point());
         // Chunks: every one in view is sent again (the client replaces its copy in place, so
         // whatever this process loaded is what it shows); the rest are dropped.
         if rec.dim == self.dim.key() {
@@ -3531,7 +3538,7 @@ impl Play {
                 self.send_commands(*level, tree.as_deref());
             }
             Event::ChatKey { uuid, key } => self.chat_key(uuid, key),
-            Event::Distances { view, sim } => self.new_distances(*view, *sim),
+            Event::Distances { view, sim, own } => self.new_distances(*view, *sim, *own),
             Event::Tags(body) => {
                 self.c.send(cb::UPDATE_TAGS, |b| b.bytes(body));
                 self.menu_tags_again();
@@ -3607,6 +3614,7 @@ impl Play {
                     self.tell_late(late);
                 }
             }
+            Event::Drawings(news) => self.draw(news),
             Event::BlockLight(list) => self.plugin_block_light(list),
             // A plugin's form is an inline dialog (`Dialog.STREAM_CODEC`: 0, then the
             // definition), whose buttons answer with a custom click.
@@ -3709,7 +3717,7 @@ impl Play {
                 });
             }
             // Bedrock-only sounds and block events.
-            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockItemBreak { .. } | Event::BedrockLevelEventNbt { .. } | Event::BedrockSleepers { .. } | Event::BedrockFalls(_) | Event::PistonArm { .. } | Event::BedrockMovingBlock { .. } | Event::BedrockPistonHead { .. } | Event::DragonParts { .. } => {}
+            Event::LevelSound { .. } | Event::Guarded { .. } | Event::ShieldDown { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockItemBreak { .. } | Event::BedrockLevelEventNbt { .. } | Event::BedrockSleepers { .. } | Event::BedrockFalls(_) | Event::PistonArm { .. } | Event::BedrockMovingBlock { .. } | Event::BedrockPistonHead { .. } | Event::DragonParts { .. } => {}
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {
