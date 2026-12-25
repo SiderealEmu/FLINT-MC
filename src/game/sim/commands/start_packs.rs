@@ -1179,7 +1179,9 @@ mod tests {
         let odd: Vec<&str> = found.passed.iter().map(|(_, id, _)| id.as_str()).collect();
         assert!(["one:high", "one:moor", "one:huts"].iter().all(|id| odd.contains(id)), "{:?}", found.passed);
         check().unwrap();
-        assert!(start_files::tag_ids("worldgen/biome", "one:ours").is_none());
+        // (Its name is no constant: `data::reloaded` looks up those the source has among vanilla's.)
+        let ours = ("worldgen/biome", "one:ours");
+        assert!(start_files::tag_ids(ours.0, ours.1).is_none());
 
         let w = World::open_with(&dir, 1, 256, &normal()).unwrap();
         let p = ChunkPos { x: 3, z: -2 };
