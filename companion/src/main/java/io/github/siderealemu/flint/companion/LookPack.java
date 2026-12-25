@@ -23,7 +23,7 @@ final class LookPack {
     private static final String HOME = "/flint_look/";
     private static final String[] FILES = {
         "shaders.properties", "block.properties", "lang/en_US.lang", "lib/common.glsl", "lib/sky.glsl", "lib/shadow.glsl", "lib/light.glsl", "lib/material.glsl",
-        "lib/water.glsl", "lib/depth.glsl", "program/solid.glsl", "program/clear.glsl", "program/shadow.glsl", "program/screen.vsh.glsl", "program/deferred.glsl",
+        "lib/water.glsl", "lib/wind.glsl", "lib/depth.glsl", "program/solid.glsl", "program/clear.glsl", "program/shadow.glsl", "program/screen.vsh.glsl", "program/deferred.glsl",
         "program/composite.glsl", "program/final.glsl", "program/sky.glsl", "program/weather.glsl", "program/far.glsl",
     };
     /** The programs of the pack: which of the files above each is made of, and with what. */

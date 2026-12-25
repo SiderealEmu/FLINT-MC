@@ -3636,6 +3636,14 @@ impl Play {
                     }
                 }
             }
+            Event::StormLeaves(chunks) => {
+                self.mirages.set_storm(chunks, |at| self.loaded.contains(at), &self.world);
+                // (As with lights.)
+                if self.mirages.is_calm() {
+                    let late = self.mirages.late.all();
+                    self.tell_late(late);
+                }
+            }
             Event::Seas(list) => {
                 for (chunk, sea) in list.iter() {
                     self.mirages.set_sea(*chunk, sea.clone(), self.loaded.contains(chunk));
@@ -4491,12 +4499,13 @@ impl Play {
                         let sound = own.sound.as_ref().filter(|_| !*silent);
                         b.bool(sound.is_some());
                         if let Some(s) = sound {
-                            match s.strip_prefix("minecraft:") {
+                            match s.id.strip_prefix("minecraft:").filter(|_| s.range.is_none()) {
                                 Some(s) => sounds::put_sound(b, s),
                                 None => {
                                     b.var(0); // direct sound event
-                                    b.str(s);
-                                    b.bool(false);
+                                    b.str(&s.id);
+                                    b.bool(s.range.is_some());
+                                    s.range.iter().for_each(|r| b.f32_be(*r));
                                 }
                             }
                         }

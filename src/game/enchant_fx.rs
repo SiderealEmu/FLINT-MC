@@ -145,9 +145,11 @@ fn binomial(n: f32, p: f32, rng: &mut dyn FnMut() -> f32) -> i32 {
 #[derive(Clone, Debug)]
 pub struct Heard {
     pub id: String,
+    /// How far it carries, if the file says so.
+    pub range: Option<f32>,
 }
 
-/// How far the files' sounds carry that say so themselves (`range` of a sound event).
+/// The same by the sounds' names, for mobs, who know them by these alone.
 static RANGES: std::sync::LazyLock<parking_lot::Mutex<HashMap<String, f32>>> = std::sync::LazyLock::new(Default::default);
 
 pub fn sound_range(id: &str) -> Option<f32> {
@@ -211,7 +213,7 @@ pub struct OwnBlast {
     pub large: Option<super::particle::Particle>,
     /// (particle, scaling, speed, weight).
     pub block_particles: Vec<(super::particle::Particle, f32, f32, i32)>,
-    pub sound: Option<String>,
+    pub sound: Option<Heard>,
 }
 
 impl PartialEq for OwnBlast {
@@ -903,11 +905,12 @@ pub fn sound(v: &Value) -> R<Heard> {
         Value::Object(o) => o.get("sound_id").ok_or_else(|| format!("No key sound_id in {v}")).and_then(id_of)?,
         _ => id_of(v)?,
     };
-    match v.get("range").and_then(Value::as_f64) {
-        Some(r) => RANGES.lock().insert(id.clone(), r as f32),
+    let range = v.get("range").and_then(Value::as_f64).map(|r| r as f32);
+    match range {
+        Some(r) => RANGES.lock().insert(id.clone(), r),
         None => RANGES.lock().remove(&id),
     };
-    Ok(Heard { id })
+    Ok(Heard { id, range })
 }
 
 /// A number provider whose results stay within bounds (`FloatProviders.codec`).
@@ -982,7 +985,7 @@ fn explode(v: &Value) -> R<ExplodeFx> {
         small: look("small_particle")?,
         large: look("large_particle")?,
         block_particles: blocks,
-        sound: v.get("sound").map(sound).transpose()?.map(|s| s.id),
+        sound: v.get("sound").map(sound).transpose()?,
     };
     Ok(ExplodeFx {
         by_user: flag("attribute_to_user"),
@@ -1007,9 +1010,10 @@ mod tests {
     /// `SoundEvent`: by its name, or written out with how far it carries.
     #[test]
     fn sounds_say_how_far_they_carry() {
-        assert_eq!(sound(&json!({"sound_id": "test:far", "range": 48})).unwrap().id, "test:far");
+        let far = sound(&json!({"sound_id": "test:far", "range": 48})).unwrap();
+        assert_eq!((far.id.as_str(), far.range), ("test:far", Some(48.0)));
         assert_eq!((sound_range("test:far"), sound_range("minecraft:entity.pig.hurt")), (Some(48.0), None));
-        assert_eq!(sound(&json!({"sound_id": "test:far"})).unwrap().id, "test:far");
+        assert_eq!(sound(&json!({"sound_id": "test:far"})).unwrap().range, None);
         assert_eq!(sound_range("test:far"), None);
     }
 
