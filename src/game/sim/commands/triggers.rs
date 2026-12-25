@@ -1346,6 +1346,8 @@ mod tests {
         assert_eq!(heard(&mut s, st("copper_block", &[]), "honeycomb"), [any, false, item]);
         assert!(done(&s, p, "minecraft:husbandry/wax_on"));
         assert_eq!(heard(&mut s, st("stone", &[]), "stick"), [false; 3]);
+        assert_eq!(heard(&mut s, st("stone", &[]), "item_frame"), [any, false, item]);
+        assert_eq!(heard(&mut s, st("stone", &[]), "item_frame"), [any, false, item], "there is no room for a second one, and yet");
         assert_eq!(heard(&mut s, st("composter", &[]), "wheat_seeds"), [any, false, item]);
         assert_eq!(heard(&mut s, st("composter", &[("level", "8")]), "wheat_seeds"), [any, bare, false], "the bone meal comes out");
     }
