@@ -19,8 +19,9 @@ fn most_mobs_have_nothing_rare() {
     }
     drop(join(&mut t, [40.5, -60.0, 0.5]));
     let (mut rare, mut none) = (Vec::new(), 0);
-    for kind in (0..types::get_count()).map(types::get).filter(|k| k.has(types::MobType::LIVING) && k.name != "player") {
-        let Some(id) = t.summon_nbt(kind.name, [0.5, -60.0, 0.5], &nbt("{}")) else { continue };
+    let kinds = (0..types::get_count()).map(types::get).filter(|k| k.has(types::MobType::LIVING) && k.name != "player");
+    for (kind, how) in kinds.flat_map(|k| [(k, "{Age:0,IsBaby:0b}"), (k, "{Age:-24000,IsBaby:1b}")]) {
+        let Some(id) = t.summon_nbt(kind.name, [0.5, -60.0, 0.5], &nbt(how)) else { continue };
         for _ in 0..130 {
             let g = t.world.game_time() + 1;
             t.world.set_game_time(g);
@@ -30,14 +31,14 @@ fn most_mobs_have_nothing_rare() {
         if let Some(m) = t.mobs.list.get(&id) {
             // (At 128 ticks it was given back if there was nothing in it.)
             if m.has_rare() && m.rare_names().is_empty() {
-                rare.push(format!("{} ({})", kind.name, rare_made::last(m.ty)));
+                rare.push(format!("{} {how} ({})", kind.name, rare_made::last(m.ty)));
             }
             none += !m.has_rare() as usize;
         }
         t.mobs.list.retain(|_, _| false);
     }
     assert!(rare.is_empty(), "written without need: {rare:#?}");
-    assert!(none > 50, "only {none} kinds have nothing rare");
+    assert!(none > 100, "only {none} kinds have nothing rare");
 }
 
 /// Villagers share the tasks of what they are not at, and nobody else notices when one starts with

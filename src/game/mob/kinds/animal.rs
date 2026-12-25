@@ -238,7 +238,7 @@ pub fn born_heard(child: &Mob, cx: &mut Cx) {
 
 /// `Animal.customServerAiStep`.
 pub fn animal_custom_ai(m: &mut Mob) {
-    if m.baby_age != 0 {
+    if m.baby_age != 0 && m.in_love != 0 {
         m.in_love = 0;
     }
 }
