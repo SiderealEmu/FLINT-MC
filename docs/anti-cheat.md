@@ -65,7 +65,7 @@ a word to click on that takes them to the player.
 | Speed | The speed after one tick follows from the one before: ground, ice, air, water and wings slow a player down by known amounts, and legs add a known amount. More than that is too much. |
 | Flying, hovering, climbing walls, high jumps | The same for up and down: gravity pulls unless there is ground, a ladder, water, wings, levitation, a bounce or a push. |
 | A faster game | The client's ticks are counted against real time. Time a bad line held up may be made up for. |
-| Falling without harm | Who says that they stand on the ground in the middle of a fall goes on falling. Who lies on the ground and says nothing of it has landed. |
+| Falling without harm | Who says that they stand on the ground in the middle of a fall goes on falling. Who lies on the ground, or goes up from it, and says nothing of it has landed. A move up that nothing in the game explains does not end a fall. |
 | Walls | Java players are held to every wall by the game's own rules. Bedrock players cannot go through whole blocks. |
 
 **Fights** (`guard_blows.rs`): a hit from further away than the arm is long, through a wall, or on
