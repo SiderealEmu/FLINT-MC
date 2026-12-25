@@ -98,7 +98,6 @@ fn many_real_blocks_come_back_at_once() {
     assert_eq!(layers(&mut ra), [[true; 5]]);
 }
 
-/// Water stands over a boat, but its driver is shown a sea that is lower: they stay on board.
 /// Leaves that shake as in a storm are the player's own matter: the world has the same leaves, and
 /// what is new or goes in such a chunk is shown as it should be.
 #[test]
@@ -153,6 +152,7 @@ fn leaves_shake_where_a_storm_is() {
     assert!(s.players[&a].storm_leaves.is_empty());
 }
 
+/// Water stands over a boat, but its driver is shown a sea that is lower: they stay on board.
 #[test]
 fn a_boat_floats_on_the_water_its_driver_is_shown() {
     for lower in [false, true] {
