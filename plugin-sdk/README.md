@@ -5742,7 +5742,8 @@ downloads = "console"  # see "Getting plugins and newer versions"
   stopped and disabled. Its commands disappear, the error is logged, and the server and
   other plugins carry on. `/plugins reload` starts it again.
   What the server does for it in between (a command, a structure to build, another plugin's
-  answer) is not held against it, up to 20 times `timeout_ms`.
+  answer) is not held against it, up to 20 times `timeout_ms`, nor is what its database waits
+  for a slow disk (on Windows only while the database is opened).
 - Plugins cannot set each other off without an end, nor themselves. When commands of plugins
   run commands of plugins, such a chain may be 32 long: one more is not run, `run_command` says why, and
   the log names the command and its plugin. Of events that come of what plugins do when they hear of
