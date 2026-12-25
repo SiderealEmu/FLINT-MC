@@ -5,8 +5,10 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
+	"github.com/cespare/xxhash/v2"
 	"github.com/sandertv/gophertunnel/minecraft/nbt"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -24,13 +26,17 @@ type World struct {
 	// What the server told of blocks with data of their own, by position. What was told of a
 	// block that is gone stays.
 	Actors  map[[3]int32]map[string]any
-	pending map[[2]int32]int // sub chunks asked for and not yet answered, per chunk
+	biomes  map[[2]int32]uint64 // what the biomes of each chunk hash to
+	pending map[[2]int32]int    // sub chunks asked for and not yet answered, per chunk
 	// Sub chunks still to ask the server for (servers that send chunks without blocks).
 	want     []wanted
 	Problems []string
 	// Counts for the report.
 	LevelChunks, SubChunkReplies, Requested int
 	BlockEntities                           int
+	// The land the player's device keeps (nil: none), and what waits for parts it lacks.
+	keep    *Keep
+	landing []*landing
 }
 
 type wanted struct {
@@ -87,7 +93,7 @@ func (w *World) Column(x, z, y0, y1 int) string {
 }
 
 func NewWorld() *World {
-	return &World{subs: map[[3]int32]*[4096]uint32{}, extra: map[[3]int32]*[4096]uint32{}, chunks: map[[2]int32]bool{}, pending: map[[2]int32]int{}, Actors: map[[3]int32]map[string]any{}}
+	return &World{subs: map[[3]int32]*[4096]uint32{}, extra: map[[3]int32]*[4096]uint32{}, chunks: map[[2]int32]bool{}, pending: map[[2]int32]int{}, biomes: map[[2]int32]uint64{}, Actors: map[[3]int32]map[string]any{}}
 }
 
 var airHash = blockHash("minecraft:air")
@@ -199,7 +205,11 @@ func (w *World) onLevelChunk(c *Client, pk *packet.LevelChunk) {
 	cx, cz := pk.Position[0], pk.Position[1]
 	minSub, height := dimRange(pk.Dimension)
 	if pk.CacheEnabled {
-		w.problem("LevelChunk %d,%d uses the blob cache although the client did not enable it", cx, cz)
+		if w.keep == nil {
+			w.problem("LevelChunk %d,%d uses the blob cache although the client did not enable it", cx, cz)
+			return
+		}
+		w.named(c, &landing{chunk: pk, cols: map[[2]int32]bool{{cx, cz}: true}}, pk.BlobHashes)
 		return
 	}
 	buf := bytes.NewBuffer(pk.RawPayload)
@@ -216,6 +226,12 @@ func (w *World) onLevelChunk(c *Client, pk *packet.LevelChunk) {
 		w.Requested += int(n)
 		requested = int(n)
 	} else {
+		// A chunk that comes as a whole takes the place of what was there or was to come.
+		for y := minSub; y < minSub+height; y++ {
+			delete(w.subs, [3]int32{cx, y, cz})
+			delete(w.extra, [3]int32{cx, y, cz})
+		}
+		w.landing = slices.DeleteFunc(w.landing, func(l *landing) bool { return l.chunk != nil && l.chunk.Position == pk.Position })
 		for i := uint32(0); i < pk.SubChunkCount; i++ {
 			blocks, extra, y, err := decodeSubChunk(buf, minSub+int32(i))
 			if err != nil {
@@ -226,12 +242,14 @@ func (w *World) onLevelChunk(c *Client, pk *packet.LevelChunk) {
 		}
 	}
 	// 3D biomes: one paletted storage per sub chunk of the dimension.
+	biomes := buf.Bytes()
 	for i := int32(0); i < height; i++ {
 		if _, err := decodePaletted(buf, i > 0); err != nil {
 			w.problem("LevelChunk %d,%d biome storage %d: %v", cx, cz, i, err)
 			return
 		}
 	}
+	w.biomes[[2]int32{cx, cz}] = xxhash.Sum64(biomes[:len(biomes)-buf.Len()])
 	border, err := buf.ReadByte()
 	if err != nil {
 		w.problem("LevelChunk %d,%d: payload ends before the border block count", cx, cz)
@@ -276,9 +294,21 @@ func (w *World) blockEntities(buf *bytes.Buffer, what string) {
 	}
 }
 
-func (w *World) onSubChunk(pk *packet.SubChunk) {
+func (w *World) onSubChunk(c *Client, pk *packet.SubChunk) {
 	if pk.CacheEnabled {
-		w.problem("SubChunk uses the blob cache although the client did not enable it")
+		if w.keep == nil {
+			w.problem("SubChunk uses the blob cache although the client did not enable it")
+			return
+		}
+		l := &landing{subs: pk, cols: map[[2]int32]bool{}}
+		var hashes []uint64
+		for _, e := range pk.SubChunkEntries {
+			if h, ok := e.BlobHash.Value(); ok && h != 0 {
+				hashes = append(hashes, h)
+				l.cols[[2]int32{pk.Position[0] + int32(e.Offset[0]), pk.Position[2] + int32(e.Offset[2])}] = true
+			}
+		}
+		w.named(c, l, hashes)
 		return
 	}
 	for _, e := range pk.SubChunkEntries {

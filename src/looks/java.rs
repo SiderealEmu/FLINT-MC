@@ -395,7 +395,7 @@ mod tests {
         assert_eq!(pack.sha1.len(), 40);
         for name in SPRITES.iter().map(|s| s.0).chain(["tooltip/background", "tooltip/frame", "hud/experience_bar_progress"]) {
             let name = format!("assets/minecraft/textures/gui/sprites/{name}.png");
-            assert!(pack.zip.windows(name.len()).any(|w| w == name.as_bytes()), "{name}");
+            assert!(pack.zip.read().unwrap().windows(name.len()).any(|w| w == name.as_bytes()), "{name}");
         }
         let long = bar(&Image::decode_png(&picture("experience").unwrap()).unwrap(), 6);
         let xs = [0, 5, 6, 175, 176, 181].map(|x| long.get(x, 2)[0]);

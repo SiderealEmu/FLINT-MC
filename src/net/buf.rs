@@ -232,6 +232,9 @@ impl<'a> Reader<'a> {
     pub fn f64_be(&mut self) -> DResult<f64> {
         Ok(f64::from_be_bytes(self.arr()?))
     }
+    pub fn u64_le(&mut self) -> DResult<u64> {
+        Ok(u64::from_le_bytes(self.arr()?))
+    }
     pub fn i16_le(&mut self) -> DResult<i16> {
         Ok(i16::from_le_bytes(self.arr()?))
     }

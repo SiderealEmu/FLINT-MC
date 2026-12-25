@@ -613,6 +613,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   sessions against the Bedrock Dedicated Server and Flint and compares every packet (in CI).
 - [x] The Bedrock gaps that comparison listed: entity properties, the list of entities, the camera
   presets, and players who sit with a shield (they block without sneaking).
+- [ ] See `client_cache = true` on a real Bedrock game (land it keeps from earlier is only named to
+  it): is all land there, at the first visit and at the second? Then on by default. The log says
+  which devices "keep land"
 - [ ] Try with a real Bedrock game what the "server authoritative sound" setting changes. Mojang's
   server turns it on, Flint leaves it off, and it is documented nowhere.
 - [x] Bedrock players hear their own actions (doors, trapdoors, gates, placing, eating, burps):

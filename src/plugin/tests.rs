@@ -1137,7 +1137,7 @@ fn plugins_bring_their_own_items() {
     assert_eq!((trees.trees.len(), trees.big_trees.len(), trees.one_in, trees.light, trees.bone_meal), (1, 1, 14, 9, true));
     let files: Vec<_> = declared.world_files.iter().flat_map(|p| p.files.keys()).collect();
     assert_eq!(files, ["gems/worldgen/feature/big_ruby_tree.json", "gems/worldgen/feature/ruby_tree.json", "minecraft/tags/block/logs_that_burn.json", "minecraft/tags/item/logs_that_burn.json"]);
-    assert_eq!(declared.world_files[0].files["minecraft/tags/block/logs_that_burn.json"], br#"{"values":["gems:ruby_log"]}"#);
+    assert_eq!(declared.world_files[0].files["minecraft/tags/block/logs_that_burn.json"].read().unwrap(), br#"{"values":["gems:ruby_log"]}"#);
     assert_eq!(
         declared.blocks[4..8].iter().map(|(_, b)| (b.shape, b.model.as_deref())).collect::<Vec<_>>(),
         [(BlockShape::Cube, None), (BlockShape::Rod, Some("shaft")), (BlockShape::Rod, None), (BlockShape::Slab, Some("pedestal"))]

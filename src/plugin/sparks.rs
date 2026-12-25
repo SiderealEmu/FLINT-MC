@@ -61,6 +61,13 @@ pub struct Kind {
     pub colour: [f32; 3],
 }
 
+impl Kind {
+    /// Once its picture is in the packs.
+    pub fn packed(&mut self) {
+        self.png = Vec::new();
+    }
+}
+
 /// Some of them that appear together, as players are told.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Burst {
@@ -433,7 +440,7 @@ mod tests {
             CustomParticle { gravity: 0.04, drag: 0.1, spin: 9.0, fades: true, end_size: Some(0.0), ..declared("ash", strip(8, 4, [200, 100, 0, 255])) };
         let reg = Registry::build(check_all(Declared { particles: vec![("gems".into(), p.clone())], ..Default::default() }), 900).unwrap();
         // Java: a font with a character for each picture, all of the same width.
-        let files = |zip: &[u8]| crate::plugin::zip::read(zip).into_iter().collect::<std::collections::BTreeMap<_, _>>();
+        let files = |zip: &crate::memory::Cold| crate::plugin::zip::read(zip).into_iter().collect::<std::collections::BTreeMap<_, _>>();
         let java = files(&reg.java_pack().unwrap().zip);
         let font: serde_json::Value = serde_json::from_slice(&java["assets/flint/font/particles.json"]).unwrap();
         assert_eq!(font["providers"][0], j!({ "type": "space", "advances": { "\u{e000}": 1 } }));

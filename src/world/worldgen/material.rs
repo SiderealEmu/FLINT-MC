@@ -3,6 +3,7 @@
 //! `MaterialSystem` (surface depth, clay bands) and the deprecated `SurfaceExtensions`.
 
 use super::biome::{self, BiomeId};
+use super::cells::Density;
 use super::df::{Coord, DfRef, Loader};
 use super::noise::{ColumnNoise, NoiseStack};
 use super::providers::Whole;
@@ -44,6 +45,8 @@ enum Rule {
 struct Getter {
     sampler: Arc<Sampler>,
     is2d: bool,
+    /// It says where an ore vein is: only values above 0 count.
+    of_vein: bool,
 }
 
 impl Cond {
@@ -233,7 +236,7 @@ impl Builder<'_> {
             Some(i) => i,
             None => {
                 let is2d = f.axes() & 2 == 0;
-                self.getters.push(Getter { sampler: self.rs.sampler(&f), is2d });
+                self.getters.push(Getter { sampler: self.rs.sampler(&f), is2d, of_vein: false });
                 self.keys.push(f);
                 self.prefilled.push(false);
                 self.keys.len() - 1
@@ -326,6 +329,7 @@ impl Builder<'_> {
             "ore_vein" => {
                 let density = self.getter(v.get("density").ok_or("ore_vein: missing density")?, true)?;
                 let richness = self.getter(v.get("richness").ok_or("ore_vein: missing richness")?, true)?;
+                self.getters[density].of_vein = true;
                 let gap = self.getter(v.get("filler_gap").ok_or("ore_vein: missing filler_gap")?, false)?;
                 Rule::OreVein {
                     ore: st("ore_block")?,
@@ -455,7 +459,10 @@ pub struct State<'r> {
     vol: Volume,
     vol2d: Volume,
     prelim_buf: Option<Vec<f32>>,
-    getters: Vec<(Option<Vec<f32>>, i64, f32)>,
+    getters: Vec<(Option<Density<'r>>, i64, f32)>,
+    /// The other prefilled getters: they are looked at in an ore vein only, and get their values
+    /// for the chunk's volume when the first is asked for.
+    waiting: Vec<bool>,
     /// Prefilled getters with no value above zero anywhere in the chunk's volume: an ore
     /// vein reading one of these can never start inside the volume.
     never_positive: Vec<bool>,
@@ -509,21 +516,24 @@ impl<'r> State<'r> {
 
     /// The chunk is done: gives its buffers back.
     pub fn release(self, ctx: &mut Ctx) {
-        self.getters.into_iter().filter_map(|g| g.0).for_each(|b| ctx.release(b));
+        self.getters.into_iter().filter_map(|g| g.0).for_each(|d| d.release(ctx));
+        ctx.release_grids(0);
     }
 
     fn build(rules: &'r Rules, rs: &RandomState, ctx: &mut Ctx, vol: Volume, prefill: bool) -> Self {
         let vol2d = Volume::stepped(vol.size_x, 1, vol.size_z, vol.min_x, 0, vol.min_z, vol.step_x, 1, vol.step_z);
         let start = -9223372036854775807i64;
-        let mut getters: Vec<(Option<Vec<f32>>, i64, f32)> = rules.getters.iter().map(|_| (None, start, 0.0)).collect();
+        let mut getters: Vec<(Option<Density>, i64, f32)> = rules.getters.iter().map(|_| (None, start, 0.0)).collect();
         let mut never_positive = vec![false; rules.getters.len()];
+        let mut waiting = vec![false; rules.getters.len()];
         for &g in rules.prefill.iter().filter(|_| prefill) {
             let gv = &rules.getters[g];
-            let pv = if gv.is2d { &vol2d } else { &vol };
-            let mut buf = ctx.acquire(pv.size());
-            gv.sampler.sample_in_parts(ctx, &mut buf, pv);
-            never_positive[g] = buf.iter().all(|&v| v <= 0.0);
-            getters[g].0 = Some(buf);
+            if gv.of_vein {
+                getters[g].0 = Density::above_zero(&gv.sampler, ctx, if gv.is2d { &vol2d } else { &vol });
+                never_positive[g] = getters[g].0.is_none();
+            } else {
+                waiting[g] = true;
+            }
         }
         let prelim = rs.router[super::router::SURFACE_LEVEL].clone();
         State {
@@ -533,6 +543,7 @@ impl<'r> State<'r> {
             vol2d,
             prelim_buf: None,
             getters,
+            waiting,
             never_positive,
             veins_off: false,
             xz_in_volume: false,
@@ -640,17 +651,21 @@ impl<'r> State<'r> {
     }
 
     fn get_density(&mut self, ctx: &mut Ctx, g: usize) -> f32 {
-        let is2d = self.rules.getters[g].is2d;
-        if let Some(buf) = &self.getters[g].0 {
-            let pv = if is2d { &self.vol2d } else { &self.vol };
-            if let Some(i) = pv.index_of_block(self.block_x, if is2d { 0 } else { self.block_y }, self.block_z) {
-                return buf[i];
-            }
+        let Getter { sampler, is2d, .. } = &self.rules.getters[g];
+        let y = if *is2d { 0 } else { self.block_y };
+        if self.waiting[g] {
+            self.waiting[g] = false;
+            self.getters[g].0 = Some(Density::nothing_yet(sampler, ctx, if *is2d { &self.vol2d } else { &self.vol }));
         }
-        let upd = if is2d { self.update_xz } else { self.update_y };
+        if let Some(d) = &mut self.getters[g].0
+            && let Some(i) = d.index_of_block(self.block_x, y, self.block_z)
+        {
+            return d.ask(ctx, i);
+        }
+        let upd = if *is2d { self.update_xz } else { self.update_y };
         if upd != self.getters[g].1 {
             self.getters[g].1 = upd;
-            self.getters[g].2 = self.rules.getters[g].sampler.sample_value(ctx, self.block_x, self.block_y, self.block_z);
+            self.getters[g].2 = sampler.sample_value(ctx, self.block_x, self.block_y, self.block_z);
         }
         self.getters[g].2
     }
@@ -834,10 +849,10 @@ impl<'r> State<'r> {
                     return Ok(false);
                 }
                 // No ore where the vein's density is not above zero.
-                let (Some(buf), false) = (&self.getters[*density].0, self.rules.getters[*density].is2d) else { return Err(Varies) };
-                let at = |y: i32| self.vol.index_of_block(self.block_x, y, self.block_z);
+                let (Some(d), false) = (&self.getters[*density].0, self.rules.getters[*density].is2d) else { return Err(Varies) };
+                let at = |y: i32| d.index_of_block(self.block_x, y, self.block_z);
                 let (Some(a), Some(b), 1) = (at(s.low), at(s.high), self.vol.step_y) else { return Err(Varies) };
-                let none = buf[a..=b].iter().rev().take_while(|&&d| d <= 0.0).count() as i32;
+                let none = d.run(a, b).iter().rev().take_while(|&&d| d <= 0.0).count() as i32;
                 if none == 0 {
                     return Err(Varies);
                 }
@@ -1128,4 +1143,54 @@ thread_local! {
 #[cfg(test)]
 pub(super) fn one_by_one(yes: bool) {
     ONE_BY_ONE.set(yes);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::worldgen::biome::Source;
+    use crate::world::worldgen::cells::has_cells;
+    use crate::world::worldgen::terrain::Generator;
+
+    /// The ore veins' densities found cell by cell are those of all blocks wherever a vein is, and
+    /// 0 or less where none is; what else a vein asks for is the same number.
+    #[test]
+    fn veins_by_cell_are_the_same() {
+        let g = Generator::new("overworld", Source::MultiNoise(biome::preset("overworld").unwrap()), 12345, -64, 384).unwrap();
+        assert!(g.rules.prefill.iter().all(|&slot| has_cells(&g.rules.getters[slot].sampler)));
+        let (mut blocks, mut chunks, mut without) = (0, 0, 0);
+        for at in 0..24 {
+            let vol = Volume::blocks(16, 133, 16, (at * 37 - 400) << 4, -64, (at * at * 11 - 900) << 4);
+            let mut ctx = Ctx::cached();
+            let mut st = State::new(&g.rules, &g.rs, &mut ctx, vol);
+            for &slot in &g.rules.prefill {
+                let mut full = vec![0f32; vol.size()];
+                g.rules.getters[slot].sampler.sample_volume(&mut Ctx::cached(), &mut full, &vol);
+                let of_vein = g.rules.getters[slot].of_vein;
+                chunks += of_vein as i32;
+                without += st.never_positive[slot] as i32;
+                for x in 0..16 {
+                    for z in 0..16 {
+                        for y in 0..133 {
+                            let v = full[vol.index(x, y, z)];
+                            (st.block_x, st.block_y, st.block_z) = (vol.block_x(x), vol.block_y(y), vol.block_z(z));
+                            st.update_xz += 1;
+                            st.update_y += 1;
+                            if of_vein && v <= 0.0 {
+                                assert!(st.never_positive[slot] || st.get_density(&mut ctx, slot) <= 0.0);
+                            } else {
+                                assert!(!st.never_positive[slot]);
+                                assert_eq!(st.get_density(&mut ctx, slot).to_bits(), v.to_bits(), "chunk {at}, block {x} {y} {z}");
+                                blocks += of_vein as i32;
+                            }
+                        }
+                    }
+                }
+            }
+            st.release(&mut ctx);
+            assert!(ctx.grids.is_empty());
+        }
+        eprintln!("{blocks} blocks of veins; {without} of {chunks} chunks have none");
+        assert!(blocks > 0 && without > 0);
+    }
 }

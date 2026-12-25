@@ -286,8 +286,8 @@ fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
         // (`java_pack_url`). The folder's name is not one a plugin's data folder can have.
         let dir = s.folder.join("resource.packs");
         let saved = std::fs::create_dir_all(&dir)
-            .and_then(|_| std::fs::write(dir.join("java.zip"), &reg.java.zip))
-            .and_then(|_| std::fs::write(dir.join("bedrock.mcpack"), &reg.bedrock.zip));
+            .and_then(|_| std::fs::write(dir.join("java.zip"), reg.java.zip.read()?))
+            .and_then(|_| std::fs::write(dir.join("bedrock.mcpack"), reg.bedrock.zip.read()?));
         if let Err(e) = saved {
             log::warn!("cannot save the resource packs in {}: {e}", dir.display());
         }
@@ -312,7 +312,24 @@ fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
     if !land.is_empty() {
         log::info!("Plugins add {} thing(s) to newly made land", land::install(land));
     }
+    // Most of the plugins' code and of what lies ready for them was only needed for this. (Until
+    // the game has them no plugin runs, so nothing is written there.)
+    let _ = CODE.set(s.code_folder.clone());
+    let_go_of_code(true);
     *s.preloaded.0.lock() = Some(Box::new(rt));
+}
+
+/// Where the plugins' code lies that this server runs.
+static CODE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// The parts of the plugins' code that nobody runs need no memory. `data`: nor does what lies
+/// ready for them to start with, which only goes while none of them runs.
+pub fn let_go_of_code(data: bool) {
+    let Some(folder) = CODE.get() else { return };
+    match crate::memory::let_go(folder, data) {
+        Ok(gone) => log::debug!("{} KiB of the plugins' code let go of", gone >> 10),
+        Err(e) => log::debug!("the plugins' code stays in memory: {e}"),
+    }
 }
 
 /// Whether freshly loaded plugins (a reload) declare other content than the server

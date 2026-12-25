@@ -105,41 +105,13 @@ pub fn changes(name: &str) -> bool {
     !changes.is_empty() && changes.iter().any(|c| c.tables.covers(&full_id(name)))
 }
 
-/// The changed table, or the table itself when no plugin changes it. A table that does
-/// not exist stays missing: changes only change tables.
-pub fn apply(name: &str, table: Option<Arc<Value>>) -> Option<Arc<Value>> {
-    let changes = get();
-    if changes.is_empty() {
-        return table;
-    }
-    let table = table?;
-    let id = full_id(name);
-    if !changes.iter().any(|c| c.tables.covers(&id)) {
-        return Some(table);
-    }
-    // Made once for each table the game rolls (a data pack reload brings new tables, so the
-    // table it was made from is kept to tell).
-    type Memo = Mutex<HashMap<String, (usize, Arc<Value>, Arc<Value>)>>;
-    static MEMO: OnceLock<Memo> = OnceLock::new();
-    let memo = MEMO.get_or_init(Default::default);
-    let set = changes.as_ptr() as usize;
-    if let Some((s, from, made)) = memo.lock().get(&id) {
-        if *s == set && Arc::ptr_eq(from, &table) {
-            return Some(made.clone());
-        }
-    }
-    let made = Arc::new(changed(&id, &table, changes));
-    memo.lock().insert(id, (set, table, made.clone()));
-    Some(made)
-}
-
 /// A table with every change for it made, in order.
-fn changed(id: &str, table: &Value, changes: &[Change]) -> Value {
-    let mut t = table.clone();
+pub fn changed(name: &str, table: &Value) -> Value {
+    let (id, mut t) = (full_id(name), table.clone());
     if !t.is_object() {
         return t;
     }
-    for c in changes.iter().filter(|c| c.tables.covers(id)) {
+    for c in get().iter().filter(|c| c.tables.covers(&id)) {
         for e in &c.edits {
             let pools = t.as_object_mut().unwrap().entry("pools").or_insert_with(|| json!([]));
             if !pools.is_array() {

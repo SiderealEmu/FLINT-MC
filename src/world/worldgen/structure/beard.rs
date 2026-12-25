@@ -204,7 +204,65 @@ impl FieldSampler for Beardifier {
         self.affected.max_y
     }
 
+    fn is_zero_in(&self, low: [i32; 3], high: [i32; 3]) -> bool {
+        let near = |b: BoundingBox| b.intersects(&BoundingBox::new(low[0], low[1], low[2], high[0], high[1], high[2]));
+        // (A piece reaches less than `RADIUS` blocks to all sides, from its box or its ground.)
+        let reaches = |r: &Rigid| {
+            let (b, ground) = (&r.bb, r.bb.min_y + r.ground_level_delta);
+            let (from, to) = match r.adapt {
+                Adapt::None => return false,
+                Adapt::Bury | Adapt::BeardThin => (ground, ground),
+                Adapt::BeardBox | Adapt::Encapsulate => (ground.min(b.min_y), ground.max(b.max_y)),
+            };
+            near(BoundingBox::new(b.min_x, from, b.min_z, b.max_x, to, b.max_z).inflated(RADIUS, RADIUS, RADIUS))
+        };
+        let joins = |j: &Junction| {
+            let (x, y, z) = (j.source_x, j.source_ground_y, j.source_z);
+            near(BoundingBox::new(x, y, z, x, y, z).inflated(RADIUS, RADIUS, RADIUS))
+        };
+        !near(self.affected) || !(self.rigids.iter().any(reaches) || self.junctions.iter().any(joins))
+    }
+
     fn sample_value(&self, x: i32, y: i32, z: i32) -> f32 {
         if self.affected.is_inside(crate::world::worldgen::feature::level::P::new(x, y, z)) { self.value(x, y, z) } else { 0.0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::worldgen::rand::Random;
+
+    /// Where a box is said to be untouched by all structures, it is, block by block; and not
+    /// all others are.
+    #[test]
+    fn boxes_far_from_structures_are_zero() {
+        let mut r = Random::xoroshiro(7);
+        let mut far = 0;
+        for _ in 0..300 {
+            let mut any = |n: i32| r.next_int_bound(n);
+            let mut rigids = Vec::new();
+            for _ in 0..1 + any(3) {
+                let (x, y, z) = (any(40) - 20, any(40), any(40) - 20);
+                let bb = BoundingBox::new(x, y, z, x + any(12), y + any(20), z + any(12));
+                let adapt = [Adapt::None, Adapt::Bury, Adapt::BeardThin, Adapt::BeardBox, Adapt::Encapsulate][any(5) as usize];
+                rigids.push(Rigid { bb, adapt, ground_level_delta: any(8) - 3 });
+            }
+            let mut affected = rigids[0].bb;
+            rigids.iter().for_each(|r| affected.encapsulate(&r.bb));
+            let b = Beardifier { rigids, junctions: Vec::new(), affected: affected.inflated(24, 24, 24), even: None };
+            for _ in 0..40 {
+                let low = [any(96) - 48, any(96) - 28, any(96) - 48];
+                let high = [low[0] + 3, low[1] + 7, low[2] + 3];
+                if !b.is_zero_in(low, high) {
+                    continue;
+                }
+                far += 1;
+                for (x, y, z) in (0..128).map(|i| (low[0] + i % 4, low[1] + i / 16, low[2] + i / 4 % 4)) {
+                    assert_eq!(b.sample_value(x, y, z), 0.0, "at {x},{y},{z}");
+                }
+            }
+        }
+        assert!(far > 3000, "{far} of 12000 boxes");
     }
 }

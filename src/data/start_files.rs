@@ -9,6 +9,7 @@
 //! "worldgen/biome/ns:path"; the biome list and the registries Java clients are told of
 //! include them too.
 
+use super::packed::Packed;
 use parking_lot::RwLock;
 use serde_json::Value;
 use std::cmp::Ordering;
@@ -79,10 +80,10 @@ pub const REGISTRIES: [&str; 54] = [
 pub type Files = BTreeMap<String, Option<Arc<Value>>>;
 
 struct Start {
-    files: Files,
+    files: BTreeMap<String, Option<Packed>>,
     /// The paths vanilla has no file for.
     added: Vec<&'static str>,
-    patches: BTreeMap<String, Vec<Value>>,
+    patches: BTreeMap<String, Vec<Packed>>,
     in_tags: Vec<(&'static str, String)>,
     by_plugins: BTreeSet<String>,
 }
@@ -118,6 +119,9 @@ pub fn install(files: Files, patches: BTreeMap<String, Vec<Value>>, in_tags: Vec
     }
     let vanilla = crate::vanilla::datapack();
     let added = files.keys().filter(|k| !vanilla.contains(k)).map(|k| &*Box::leak(k.clone().into_boxed_str())).collect();
+    // (They are asked for at the start, and hardly ever again.)
+    let files = files.into_iter().map(|(k, v)| (k, v.map(|v| Packed::new(&v)))).collect();
+    let patches = patches.into_iter().map(|(k, v)| (k, v.iter().map(Packed::new).collect())).collect();
     if START.set(Start { files, added, patches, in_tags, by_plugins }).is_err() {
         log::error!("the data packs' world files were already in place");
     }
@@ -143,20 +147,20 @@ pub fn fingerprint() -> u64 {
     static F: OnceLock<u64> = OnceLock::new();
     *F.get_or_init(|| {
         START.get().map_or(0, |s| {
-            let patches = s.patches.iter().map(|(k, v)| (format!("{k} patches"), Some(Arc::new(Value::from(v.clone())))));
-            hash(&s.files.iter().map(|(k, v)| (k.clone(), v.clone())).chain(patches).collect())
+            let patches = s.patches.iter().map(|(k, v)| (format!("{k} patches"), Some(Arc::new(Value::Array(v.iter().map(Packed::open).collect())))));
+            hash(s.files.iter().map(|(k, v)| (k.clone(), v.as_ref().map(|v| Arc::new(v.open())))).chain(patches))
         })
     })
 }
 
 /// JSON merge patches for a file that no pack has: a dimension's, whose entry stands in the
 /// world's own settings ("dimension/overworld"). Applied in order.
-pub fn patches(path: &str) -> &'static [Value] {
-    START.get().and_then(|s| s.patches.get(path)).map_or(&[], |v| v.as_slice())
+pub fn patches(path: &str) -> Vec<Value> {
+    START.get().and_then(|s| s.patches.get(path)).map_or(Vec::new(), |v| v.iter().map(Packed::open).collect())
 }
 
 /// FNV-1a over the paths and contents, never 0.
-fn hash(files: &Files) -> u64 {
+fn hash(files: impl Iterator<Item = (String, Option<Arc<Value>>)>) -> u64 {
     let mut h = 0xcbf2_9ce4_8422_2325u64;
     let mut add = |b: &[u8]| b.iter().chain(&[0]).for_each(|&b| h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3));
     for (k, v) in files {
@@ -168,12 +172,18 @@ fn hash(files: &Files) -> u64 {
 
 /// Whether a pack takes away this file of vanilla's.
 pub fn gone(path: &str) -> bool {
-    get(path).is_some_and(|f| f.is_none())
+    START.get().and_then(|s| s.files.get(path)).is_some_and(|f| f.is_none())
 }
 
-/// A pack's file (Some(None): a tag the packs broke, or a file they take away).
-pub fn get(path: &str) -> Option<Option<&'static Arc<Value>>> {
-    START.get()?.files.get(path).map(Option::as_ref)
+/// Whether the packs have this file.
+pub fn has(path: &str) -> bool {
+    START.get().and_then(|s| s.files.get(path)).is_some_and(|f| f.is_some())
+}
+
+/// A pack's file (Some(None): a tag the packs broke, or a file they take away). It is made anew
+/// for each who asks: keep what is needed of it.
+pub fn get(path: &str) -> Option<Option<Value>> {
+    START.get()?.files.get(path).map(|f| f.as_ref().map(Packed::open))
 }
 
 /// The packs' files vanilla has none for, below a folder ("worldgen/structure/").
@@ -182,7 +192,16 @@ pub fn added(prefix: &str) -> impl Iterator<Item = &'static str> + use<'_> {
 }
 
 /// Every file of the packs in a registry, as (id without `minecraft:`, contents).
-pub fn entries(registry: &str) -> impl Iterator<Item = (&'static str, &'static Arc<Value>)> + use<'_> {
+pub fn entries(registry: &str) -> impl Iterator<Item = (&'static str, Value)> + use<'_> {
+    files_in(registry).map(|(id, f)| (id, f.open()))
+}
+
+/// The ids alone.
+pub fn ids(registry: &str) -> impl Iterator<Item = &'static str> + use<'_> {
+    files_in(registry).map(|(id, _)| id)
+}
+
+fn files_in(registry: &str) -> impl Iterator<Item = (&'static str, &'static Packed)> + use<'_> {
     START
         .get()
         .into_iter()

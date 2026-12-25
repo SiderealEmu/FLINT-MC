@@ -10,6 +10,7 @@ use crate::data::start_files::{self, Files};
 use crate::world::worldgen::structure::template;
 use crate::game::plugin_packs;
 use crate::game::features::Features;
+use crate::memory::Cold;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -70,7 +71,7 @@ struct Gathered {
     /// The patches for dimensions no pack has a file for (`start_files::patches`).
     patches: BTreeMap<String, Vec<Value>>,
     /// The structure templates.
-    structures: std::collections::HashMap<String, Arc<Vec<u8>>>,
+    structures: std::collections::HashMap<String, Cold>,
     /// Vanilla's templates that a pack takes away.
     gone_templates: std::collections::HashSet<&'static str>,
     /// The tags of the game's own registries (`start_files::install_tags`).
@@ -117,7 +118,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
         }
         let Some((at, raw)) = stack.into_iter().next() else { continue };
         if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
-            structures.extend(raw.read().ok().map(|bytes| (format!("{ns}:{name}"), Arc::new(bytes.into_owned()))));
+            structures.extend(raw.keep().map(|file| (format!("{ns}:{name}"), file)));
             continue;
         }
         let Some((reg, name)) = rest.strip_suffix(".json").and_then(registry_of) else { continue };
@@ -539,7 +540,7 @@ mod tests {
         let run = |s: &mut Sim, c: &str| s.console_command(c, false).join("\n").rsplit(": ").next().unwrap().to_string();
         // (The test's world does not have the pack in its folder.)
         let tags = ["bypasses_armor", "is_fire", "d:mine"].map(|t| format!("tags/damage_type/{t}"));
-        super::super::packtags::install(tags.into_iter().map(|t| (t.clone(), start_files::get(&t).unwrap().cloned())).collect());
+        super::super::packtags::install(tags.into_iter().map(|t| (t.clone(), start_files::get(&t).unwrap().map(Arc::new))).collect());
         let kind = |n: &str| DamageKind::by_name(n).unwrap();
         let (plain, frost) = (kind("d:plain"), kind("d:deep/frost"));
         assert_eq!((plain.message_id(), plain.scaling(), frost.scaling(), frost.id()), ("d.plain", Scaling::Never, Scaling::Always, "d:deep/frost".to_string()));

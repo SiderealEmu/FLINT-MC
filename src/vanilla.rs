@@ -87,7 +87,7 @@ pub fn ensure() -> Result<(), String> {
     let jar = match std::env::var_os("FLINT_SERVER_JAR") {
         Some(p) => fs::read(&p).map_err(|e| format!("cannot read FLINT_SERVER_JAR {}: {e}", Path::new(&p).display()))?,
         None => {
-            log::info!("First start: downloading Minecraft's server jar {VERSION} from Mojang (61 MB, once) to read vanilla data");
+            log::info!("First start: downloading Minecraft's server jar {VERSION} from Mojang (about 65 MB, once) to read vanilla data");
             download()?
         }
     };

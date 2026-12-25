@@ -193,7 +193,8 @@ bind = "127.0.0.1:%d"
 [bedrock]
 bind = "0.0.0.0:%d"
 lan_visibility = false
-`, port+1, port)
+client_cache = %t
+`, port+1, port, os.Getenv("BEDROCK_DIFF_CLIENT_CACHE") != "off")
 	// More settings for a run, such as "[combat]\nrules = \"bedrock\"" for the pvp scenarios.
 	more := os.Getenv("BEDROCK_DIFF_FLINT_CONFIG")
 	// Mojang's server has no resource pack to compare Java's look with: it is on only where a
@@ -207,6 +208,9 @@ lan_visibility = false
 		cfg += "\n[anticheat]\ncombat = \"watch\"\nbedrock = \"correct\"\n\n"
 	}
 	cfg += more + "\n"
+	if v := os.Getenv("BEDROCK_DIFF_VIEW"); v != "" {
+		cfg = strings.Replace(cfg, "view_distance = 8", "view_distance = "+v, 1)
+	}
 	if Land != "" {
 		if err := os.CopyFS(filepath.Join(dir, "world"), os.DirFS(Land)); err != nil {
 			return nil, err

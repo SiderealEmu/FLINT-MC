@@ -13,6 +13,7 @@ pub mod block_entities;
 pub mod sounds;
 pub mod start_files;
 pub mod entity_tags;
+pub mod packed;
 pub mod packjson;
 pub mod pattern;
 pub mod reloaded;
@@ -100,14 +101,13 @@ fn bedrocks_water() -> bool {
 /// leave alone if that is wanted. None: vanilla's packet will do.
 fn with_pack_entries(reg: &str, mut vanilla: Vec<&str>, water: bool) -> Option<Vec<u8>> {
     use crate::net::buf::Put;
-    use std::borrow::Cow;
-    let mut own: std::collections::BTreeMap<String, Cow<serde_json::Value>> = start_files::entries(reg).map(|(id, v)| (start_files::full(id), Cow::Borrowed(&**v))).collect();
+    let mut own: std::collections::BTreeMap<String, serde_json::Value> = start_files::entries(reg).map(|(id, v)| (start_files::full(id), v)).collect();
     if water && reg == "worldgen/biome" {
         for name in &vanilla {
             let short = name.strip_prefix("minecraft:").unwrap_or(name);
             let Some(mut j) = items::datapack_json(&format!("worldgen/biome/{short}")).filter(|_| !own.contains_key(&start_files::full(name))) else { continue };
             if crate::looks::java::bedrock_water(short, &mut j) {
-                own.insert(start_files::full(name), Cow::Owned(j));
+                own.insert(start_files::full(name), j);
             }
         }
     }
