@@ -16,6 +16,22 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
     }
 }
 
+/// `setOldPosAndRot`, `tickCount++`: what a tick does to anybody, and all it does to displays,
+/// interactions and markers.
+#[inline]
+pub fn grow_older(m: &mut Mob) {
+    m.old_pos = m.pos;
+    m.old_yaw = m.yaw;
+    m.old_look = [m.head_yaw, m.pitch];
+    m.age = m.age.wrapping_add(1);
+    if m.spared > 0 {
+        m.spared -= 1;
+    }
+    if m.age % 64 == 0 {
+        m.shed();
+    }
+}
+
 /// The first part of a tick, up to the look at what it wears (`LivingEntity.detectEquipmentUpdates`).
 /// Whether there is more to come (`lives`).
 pub fn begin(m: &mut Mob, cx: &mut Cx) -> bool {
@@ -33,17 +49,7 @@ pub fn begin(m: &mut Mob, cx: &mut Cx) -> bool {
         return false;
     }
     let inert = super::decor::display::is_inert(m.ty, m.t.base);
-    // setOldPosAndRot, tickCount++
-    m.old_pos = m.pos;
-    m.old_yaw = m.yaw;
-    m.old_look = [m.head_yaw, m.pitch];
-    m.age = m.age.wrapping_add(1);
-    if m.spared > 0 {
-        m.spared -= 1;
-    }
-    if m.age % 64 == 0 {
-        m.shed();
-    }
+    grow_older(m);
     // Displays, interactions and markers have an empty tick: they only grow older.
     if inert {
         return false;
