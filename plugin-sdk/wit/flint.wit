@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.111.0;
+package flint:plugin@0.112.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1580,7 +1580,7 @@ interface types {
         /// can say so, or a plant (a vine, a rope: nobody bumps into those). Up goes who jumps, or
         /// walks against something behind it. A `ladder` always does. Java players see such plants
         /// and ladders as a state of a vanilla vine that looks just like another, of which there
-        /// are 75, all plugins of a server together: a plant takes one for each way its
+        /// are 67, all plugins of a server together: a plant takes one for each way its
         /// properties can be combined, and a ladder 4. Past that their looks are shown by an
         /// entity, which asks more of the players' computers.
         climbable: bool,
@@ -1984,6 +1984,33 @@ interface types {
         /// everyone. As a shelf has, it has a ledge at its top and one at its foot, two
         /// sixteenths further out, which one bumps into and sees the outline of.
         panel,
+        /// A button, as vanilla's: it is put on a floor, a wall or a ceiling, drops when that goes,
+        /// and gives redstone power for a moment when somebody clicks on it (`on-interact` sees
+        /// that first and may prevent it). What it is made of says which of vanilla's it works and
+        /// sounds like: one of stone or metal as stone's, for a second, and any other as oak's, for
+        /// a second and a half, and arrows press it too. Its states are vanilla's (`face`,
+        /// `facing`, `powered`), so it has no properties of its own, no `turns` and no `model`. It
+        /// has the one picture `texture`, of which it shows the middle, as vanilla's do of planks,
+        /// and its item looks like it. No water stands in it, and it washes it away.
+        ///
+        /// There is no end to those that Java players can see, nor to levers and torches. What they
+        /// point at in a wall is a little larger than the block.
+        button,
+        /// A lever, as vanilla's: it stays on until somebody clicks on it again. `texture` is laid
+        /// out as that of the game's lever: the stick is the two columns of pixels in the middle,
+        /// from the seventh row down. `top` is the picture its foot is cut from (vanilla's is
+        /// cobblestone); without one that is `texture` too. Its item is a flat picture:
+        /// `item-texture`, or else the stick on its foot. For the rest it is as `button` is.
+        lever,
+        /// A torch: it stands on the ground or leans from a wall, and drops when that goes. It is one
+        /// block, where vanilla has two: its state `facing` is `up` on the ground, and on a wall
+        /// where it leans to. It may have properties of its own beside that (`lit`, say), but has no
+        /// `turns` and no `model`. `light` says how bright it is: nothing by itself. `texture`, and
+        /// that of each value, is laid out as that of the game's torch: the two columns of pixels in
+        /// the middle, from the seventh row down. Its item is a flat picture: `item-texture`, or else
+        /// `texture`. It has no flame that flickers and no smoke: see `server.spawn-particle`.
+        /// No water stands in it, and it washes it away.
+        torch,
     }
 
     /// How a block of a plugin's own is drawn, and with that whether light goes through

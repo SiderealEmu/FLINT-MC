@@ -18,6 +18,16 @@ use std::sync::{Arc, OnceLock};
 /// with it. (Past that one the search reads air, and may go anywhere.)
 const ALONG: i32 = 2;
 
+/// How many chunks the land goes in each direction: past the edge of the world (at thirty million
+/// blocks) as far as a player there may see, and a little more.
+const EDGE: u32 = 1_876_000;
+
+/// Whether there is no land at all here, and never will be. (Commands and players do not come here,
+/// but a plugin may ask for any place there is a number for, and land is not made with those.)
+pub(super) fn past_the_edge(pos: ChunkPos) -> bool {
+    pos.x.unsigned_abs() > EDGE || pos.z.unsigned_abs() > EDGE
+}
+
 thread_local! {
     /// The search this thread is in the middle of (`without_waiting`).
     static SEARCH: Cell<Search> = const { Cell::new(Search::None) };

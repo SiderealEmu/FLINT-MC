@@ -393,7 +393,8 @@ fn add_plugin_blocks(block: &mut [(&'static str, Bits)]) {
             let tool = name.strip_prefix("mineable/").is_some_and(|t| c.tool == Some(t));
             let of_tier = name.starts_with("needs_") || name.starts_with("incorrect_for_");
             let tier = of_tier && needs.is_some_and(|w| bits.contains(w));
-            let washed = (c.plant.is_some() || c.body().shape == super::blocks::Shape::Thin) && *name == "washed_away_by_fluids";
+            let light = matches!(c.body().shape, super::blocks::Shape::Thin | super::blocks::Shape::Torch);
+            let washed = (c.plant.is_some() || light) && *name == "washed_away_by_fluids";
             let kind = !of_tier && !name.starts_with("mineable/") && kin.is_some_and(|kin| bits.contains(kin));
             let climbs = c.body().climbs && *name == "climbable";
             if tool || tier || washed || kind || climbs {
@@ -470,6 +471,9 @@ pub fn tier_witness(tier: u8) -> Option<&'static str> {
 /// The class of the boards plugins hang on walls, which no block of the game's is of.
 pub const PANEL: &str = "PanelBlock";
 
+/// That of plugins' torches, each of which is both of vanilla's: one that stands and one on a wall.
+pub const TORCH: &str = "StandingOrWallTorchBlock";
+
 pub struct BlockExtra {
     pub friction: f32,
     pub speed_factor: f32,
@@ -507,7 +511,7 @@ pub fn block_extra(block: u16) -> &'static BlockExtra {
             .collect();
         // Blocks plugins add: their template's row, with their own blast resistance and loot
         // (and stairs, doors, rails and the like with the class of vanilla's, a sheet on the ground
-        // with that of a carpet, and a board on a wall with one of its own).
+        // with that of a carpet, and a board on a wall and a torch with ones of their own).
         let reg = super::blocks::registry();
         for (k, (c, _, template)) in reg.custom().enumerate() {
             let t = &rows[template as usize];
@@ -515,6 +519,7 @@ pub fn block_extra(block: u16) -> &'static BlockExtra {
                 Some(kin) => rows[kin as usize].class,
                 None if c.body().shape == super::blocks::Shape::Thin => "CarpetBlock",
                 None if c.body().shape == super::blocks::Shape::Panel => PANEL,
+                None if c.body().shape == super::blocks::Shape::Torch => TORCH,
                 None => t.class,
             };
             let row = BlockExtra { blast_resistance: c.blast_resistance.unwrap_or(t.blast_resistance), loot: c.loot, class, ..*t };

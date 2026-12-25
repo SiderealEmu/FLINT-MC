@@ -1629,6 +1629,9 @@ impl World {
             l.last_used.store(self.now(), Ordering::Relaxed);
             return Some(l.clone());
         }
+        if ready::past_the_edge(pos) {
+            return Some(self.insert(&mut shard.write(), pos, Arc::new(Chunk::empty_in(0, self.dim)), false, false));
+        }
         let pl = match (&self.pipeline, &self.flat_pipeline) {
             (Some(pl), _) => pl,
             (None, Some(fp)) if self.pending[pos.shard()].lock().contains_key(&pos) || self.flat_needs(fp, pos) => fp,
