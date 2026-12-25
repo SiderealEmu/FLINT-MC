@@ -869,6 +869,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins hear of splashed potions and clouds (and say whom they spare), effects on mobs, beacons, mobs
   that teleport, villagers' jobs and new offers, of what the game counts of a player, and of whatever
   changes among their items (API 0.123).
+- [x] Plugins do things at times of the day and days of the week (`fri 20:00`), hear when a player's game shows
+  the world, have a say in the console's commands, game rules, recipes learned, fuel, what piglins give,
+  what Mending repairs, how many slimes a slime leaves and what comes out of eggs (API 0.124).
 - [x] Pictures on a Bedrock player's screen (tested with scripted clients)
 - [ ] A true book screen on Bedrock (today a book's pages come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and

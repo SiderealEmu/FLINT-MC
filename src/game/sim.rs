@@ -189,6 +189,8 @@ mod plugin_night_tests;
 #[cfg(test)]
 mod plugin_potion_tests;
 #[cfg(test)]
+mod plugin_yield_tests;
+#[cfg(test)]
 mod plugin_word_tests;
 #[cfg(test)]
 mod plugin_world_tests;
@@ -451,6 +453,7 @@ mod plugin_follow_tests;
 #[cfg(test)]
 mod plugin_hear_tests;
 mod plugin_worlds;
+mod plugin_yields;
 mod plugin_disguises;
 pub mod plugin_skins;
 #[cfg(test)]
@@ -1079,6 +1082,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     sim.cmd.control = control;
     if test.is_some() {
         crate::plugin::count_ticks();
+        crate::wall::count(test.as_ref().and_then(|t| t.clock));
     }
     sim.start_plugins(&plugins);
     if let Some(part) = test {
@@ -1098,10 +1102,14 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     let mut door = tokio::time::interval(Duration::from_millis(5));
     door.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut stopped = None;
+    // Whether the clock on the wall shows a time that plugins do something at, while the game sleeps.
+    let mut bell = tokio::time::interval(Duration::from_secs(1));
+    bell.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     enum Turn {
         Mail(Option<ToGame>),
         Door,
         Keep,
+        Bell,
         Tick { sprint: bool },
     }
     // A tick is due, after this many messages: all that were there when its time came.
@@ -1137,6 +1145,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 msg = rx.recv() => Turn::Mail(msg),
                 _ = keep.tick(), if !sim.players.nobody() || sim.has_forced_chunks() => Turn::Keep,
                 _ = door.tick(), if sim.land.at_the_door() => Turn::Door,
+                _ = bell.tick(), if !awake && sim.plugins.has_alarms() => Turn::Bell,
                 _ = &mut alarm, if !period.1 && awake => {
                     due = Some((rx.len(), false));
                     continue;
@@ -1222,6 +1231,13 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             Turn::Door => {
                 sim.cmd.control.begin();
                 if sim.let_in() {
+                    sim.players.ring(None);
+                }
+            }
+            Turn::Bell => {
+                if sim.plugins.has_work() {
+                    sim.cmd.control.begin();
+                    sim.idle_tick();
                     sim.players.ring(None);
                 }
             }
@@ -2079,12 +2095,7 @@ impl Sim {
         if xp > 0 {
             self.award_xp(at, xp);
         }
-        if let Some(p) = self.players.get_mut(&id) {
-            let new = p.book.add(&learned);
-            if !new.is_empty() {
-                p.send(Event::RecipesUnlocked(new));
-            }
-        }
+        self.learn_recipes(id, &learned);
     }
 
     /// Resend a player's whole open screen (after a click the client predicted differently).
@@ -2442,9 +2453,10 @@ impl Sim {
             ToGame::SeenAdvancements { id, tab } => self.adv_seen_tab(id, &tab),
             // `hasClientLoaded`: the client's world is there, so it can be hurt.
             ToGame::Loaded { id } => {
-                if let Some(p) = self.players.get_mut(&id) {
+                if let Some(p) = self.players.get_mut(&id).filter(|p| p.snap.edition == Edition::Java) {
                     p.spawn_protection = 0;
                 }
+                self.plugin_ready(id);
             }
             ToGame::RequestStats { id } => self.stats_request(id),
             ToGame::Ask { id, ask } => self.client_asks(id, ask),
@@ -3960,7 +3972,8 @@ impl Sim {
                 }
                 self.load_container(pos);
             }
-            let says = self.machine_says(pos);
+            let fuel = self.fuel_says(pos);
+            let says = self.machine_says(pos, fuel);
             let Some(c) = self.containers.machine(&pos) else { continue };
             let Some(m) = &mut c.machine else { continue };
             match m {
@@ -3988,7 +4001,7 @@ impl Sim {
                 _ => {}
             }
             let before = m.data();
-            let out = m.tick(&mut c.items, says);
+            let out = m.tick(&mut c.items, says, fuel);
             // A lit furnace crackles every one to five seconds (a Java client does that itself).
             let mut crackles = "";
             if let super::machine::Machine::Furnace(f) = m {
@@ -4010,7 +4023,7 @@ impl Sim {
             }
             if out.changed || m.data() != before {
                 c.machine_dirty = true;
-            } else if out.lit.is_none() && out.bottles.is_none() {
+            } else if out.lit.is_none() && out.bottles.is_none() && fuel != Some(0) {
                 // It does nothing with what it holds, and goes on doing so.
                 self.rests(&tickers::Rest::beside(pos));
             }
@@ -4121,7 +4134,7 @@ impl Sim {
                 Some((super::machine::Machine::Hopper(h), _)) => assert!(h.cooldown <= 0 && self.hopper_finds_nothing(pos), "the hopper at {pos:?} sleeps and has something to do"),
                 Some((mut m, mut items)) => {
                     let was = (m.data(), items.clone());
-                    let out = m.tick(&mut items, crate::plugin::Say::Usual);
+                    let out = m.tick(&mut items, crate::plugin::Say::Usual, None);
                     assert!(!out.changed && was == (m.data(), items), "the machine at {pos:?} sleeps and has something to do");
                 }
                 None => panic!("what sleeps at {pos:?} is no machine"),
@@ -6582,6 +6595,7 @@ impl Sim {
         let denied = self.plugin_pickups();
         let ask_xp = self.plugins.wants(crate::plugin::Ev::Experience);
         let mut gained: Vec<(i32, i32)> = Vec::new();
+        let (ask_mend, mut mending) = (self.plugins.wants(crate::plugin::Ev::Mend), Vec::new());
         let mut removed = Vec::new();
         let mut events = Vec::new();
         // Items someone threw: who took them, who threw them, and the stack.
@@ -6638,8 +6652,10 @@ impl Sim {
                     Body::Xp { value, count } => {
                         p.xp_delay = 2;
                         let v = *value as i32;
-                        let left = enchant_fx::mend(p, v);
-                        if left > 0 && ask_xp {
+                        let left = if ask_mend { 0 } else { enchant_fx::mend(p, v) };
+                        if ask_mend {
+                            mending.push((p.snap.id, v));
+                        } else if left > 0 && ask_xp {
                             gained.push((p.snap.id, left));
                         } else if left > 0 {
                             p.give_xp(left);
@@ -6666,6 +6682,7 @@ impl Sim {
             self.thrown_item_taken(id, thrower, &stack);
         }
         self.plugin_experience(gained);
+        self.plugin_mend(mending);
     }
 
     /// `LivingEntity.onItemPickup` and `ServerPlayer.onItemPickup`: a player or mob took an

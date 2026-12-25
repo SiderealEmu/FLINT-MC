@@ -336,6 +336,11 @@ pub enum Action {
     /// A villager takes up this job, or loses the one it has (`villager::NONE`), if plugins have
     /// nothing against it.
     TakesJob { id: i32, job: i32 },
+    /// A piglin gives this for the gold it was `paid`, if plugins have nothing against it
+    /// (sim/plugin_yields.rs).
+    Barters { id: i32, paid: ItemStack, items: Vec<ItemStack> },
+    /// A cube fell apart into the first `count` of these, or as many as plugins say.
+    Splits { from: i32, count: usize, team: Option<Arc<str>>, young: Vec<Spawned> },
     /// It is where a plugin sent it, or on its rounds for one (`there`), or gave up on the way.
     Arrived { id: i32, place: [f64; 3], there: bool },
     /// The mob holds its spear lowered: whatever it runs into is stabbed (sim/spear.rs).
@@ -1174,8 +1179,12 @@ pub struct Cx<'a> {
     pub ask_targets: bool,
     /// The same of mobs that teleport (`teleport::ask`)...
     pub ask_teleports: bool,
-    /// ...and of villagers' jobs (`Action::TakesJob`).
+    /// ...of villagers' jobs (`Action::TakesJob`)...
     pub ask_jobs: bool,
+    /// ...of what piglins give for gold (`Action::Barters`)...
+    pub ask_barters: bool,
+    /// ...and of cubes that fall apart (`Action::Splits`).
+    pub ask_splits: bool,
     /// An operator's client wants to see how mobs look for their ways (sim/debug_views.rs).
     pub tell_paths: bool,
     /// The same, and which blocks everything goes through.

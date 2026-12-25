@@ -230,7 +230,11 @@ impl Sim {
         let Some(&(name, is_bool, _)) = RULES.get(rule as usize) else { return false };
         let Some(v) = read_rule(name, is_bool, value) else { return false };
         if enabled(name, self.s.features) {
-            self.set_rule(name, v);
+            if !self.set_rule(name, v) {
+                // (The screens show what they were set to.)
+                self.rule_changed(name, self.rules.get(name));
+                return true;
+            }
         } else {
             log::warn!("Tried to set invalid game rule 'minecraft:{name}' to value '{}'", show_rule(is_bool, v));
         }

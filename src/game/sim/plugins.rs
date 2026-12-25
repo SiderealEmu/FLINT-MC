@@ -1167,6 +1167,9 @@ impl Sim {
 
     pub(super) fn plugin_join(&mut self, id: i32) {
         self.tell_of_plugin_troubles(id);
+        if self.plugins.subscribed(Ev::Ready) && !self.plugins.unready.contains(&id) {
+            self.plugins.unready.push(id);
+        }
         if !self.plugins.subscribed(Ev::Join) {
             return;
         }
@@ -1175,6 +1178,29 @@ impl Sim {
         }
         let Some(p) = self.api_player(id) else { return };
         self.with_plugins(|rt, h| rt.on_join(h, &p));
+    }
+
+    /// Their game shows the world, as it says itself.
+    pub(super) fn plugin_ready(&mut self, id: i32) {
+        // (It says so after every journey and every death: the first time counts.)
+        if let Some(i) = self.plugins.unready.iter().position(|p| *p == id) {
+            self.plugins.unready.remove(i);
+            if let Some(p) = self.api_player(id) {
+                self.with_plugins(|rt, h| rt.on_ready(h, &p));
+            }
+        }
+    }
+
+    /// Java games that never say it are taken to be ready after a while, as the game itself does it. Who
+    /// stayed connected while the server started anew has the world on their screen all along.
+    fn plugin_ready_late(&mut self) {
+        for id in self.plugins.unready.clone() {
+            match self.players.get(&id) {
+                Some(p) if p.carried_over || p.snap.edition == Edition::Java && p.spawn_protection == 0 => self.plugin_ready(id),
+                Some(_) => {}
+                None => self.plugins.unready.retain(|p| *p != id),
+            }
+        }
     }
 
     /// Before the player is removed, so plugins still find them online.
@@ -1433,6 +1459,58 @@ impl Sim {
         };
         let (uuid, ip) = (uuid.to_string(), ip.map(|a| a.to_string()));
         self.with_plugins(|rt, h| rt.on_login(h, name, &uuid, edition, ip.as_deref())).unwrap_or_default()
+    }
+
+    /// The console or RCON is running a command: false when a plugin cancelled it.
+    pub(super) fn plugin_console_command(&mut self, line: &str, remote: bool) -> bool {
+        if !self.plugins.wants(Ev::ConsoleCommand) {
+            return true;
+        }
+        let line = line.strip_prefix('/').unwrap_or(line);
+        self.with_plugins(|rt, h| rt.on_console_command(h, line, remote)).unwrap_or(true)
+    }
+
+    /// A game rule is about to be another: false when a plugin will not have it.
+    pub(super) fn plugin_game_rule(&mut self, name: &str, v: i32) -> bool {
+        let was = self.rules.get(name);
+        if !self.plugins.wants(Ev::GameRule) || was == v {
+            return true;
+        }
+        let is_bool = crate::game::rules::find(name).is_some_and(|i| crate::game::rules::RULES[i].1);
+        let show = |v: i32| if is_bool { (v != 0).to_string() } else { v.to_string() };
+        let (now, was) = (show(v), show(was));
+        self.with_plugins(|rt, h| rt.on_game_rule(h, name, &now, &was)).unwrap_or(true)
+    }
+
+    /// Which of these recipes a player may learn: all but the ones they know, unless plugins say otherwise.
+    pub(super) fn may_learn(&mut self, id: i32, list: &[u16]) -> Vec<u16> {
+        if !self.plugins.wants(Ev::RecipeUnlock) {
+            return list.to_vec();
+        }
+        let r = recipe::recipes();
+        let mut may = Vec::new();
+        for &i in list {
+            let Some(p) = self.players.get(&id) else { break };
+            if r.get(i).kind.is_special() || p.book.known.contains(&i) || may.contains(&i) {
+                continue;
+            }
+            let Some(p) = self.api_player(id) else { break };
+            let key = crate::data::start_files::full(&r.get(i).key);
+            if self.with_plugins(|rt, h| rt.on_recipe_unlock(h, &p, &key)).unwrap_or(true) {
+                may.push(i);
+            }
+        }
+        may
+    }
+
+    /// A player comes to know recipes, by what they have or make.
+    pub(super) fn learn_recipes(&mut self, id: i32, list: &[u16]) {
+        let list = self.may_learn(id, list);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let new = p.book.add(&list);
+        if !new.is_empty() {
+            p.send(Event::RecipesUnlocked(new));
+        }
     }
 
     /// A player is running a command: false when a plugin cancelled it.
@@ -1971,7 +2049,10 @@ impl Sim {
         if self.plugins.effects.any() {
             self.block_effects_tick();
         }
-        if self.plugins.timers {
+        if !self.plugins.unready.is_empty() {
+            self.plugin_ready_late();
+        }
+        if self.plugins.has_work() {
             self.with_plugins(|rt, h| rt.tick(h));
             if let Some((ready, asked)) = self.plugins.reload_ready() {
                 self.plugins_made_ready(ready, asked);
@@ -2620,6 +2701,7 @@ impl pl::Host for Sim {
             controls: on.controls,
             view_distance: p.view.max(0) as u32,
             left_handed: p.left_handed,
+            pack: p.has_pack || p.snap.edition == Edition::Bedrock,
         })
     }
 

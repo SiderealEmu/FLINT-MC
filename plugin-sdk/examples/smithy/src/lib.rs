@@ -6,6 +6,8 @@
 //! - Nothing anybody holds or wears breaks: its last bit stays (`on_item_wear`).
 //! - Villagers stay what they are, whatever strikes them (`on_transform`), and diamonds lie where
 //!   they were dropped until somebody comes (`on_item_despawn`).
+//! - Fuel lasts twice as long in a blast furnace (`on_fuel`), experience mends twice as much
+//!   (`on_mend`), and piglins give ingots of iron where they would give nuggets (`on_barter`).
 //! - `/beyond` says where the nether portal you look at leads (`BlockPos::portal_exit`).
 
 use flint_plugin::color;
@@ -62,6 +64,20 @@ impl Plugin for Smithy {
         let name = item.name.unwrap_or_else(|| item.id.replace("minecraft:", "").replace('_', " "));
         player.send_action_bar(&format!("{}Your {name} needs mending.", color::GOLD));
         AmountOutcome::Change(left.saturating_sub(1))
+    }
+
+    fn on_fuel(&mut self, _pos: BlockPos, block: String, _fuel: ItemStack, lasts: u32) -> AmountOutcome {
+        if block.starts_with("minecraft:blast_furnace") { AmountOutcome::Change(lasts * 2) } else { AmountOutcome::Allow }
+    }
+
+    fn on_mend(&mut self, _player: Player, _item: ItemStack, points: u32) -> AmountOutcome {
+        AmountOutcome::Change(points * 2)
+    }
+
+    fn on_barter(&mut self, _piglin: Entity, _player: Option<Player>, _paid: ItemStack, mut items: Vec<ItemStack>) -> LootOutcome {
+        let nuggets = items.iter_mut().filter(|i| i.id == "minecraft:iron_nugget");
+        nuggets.for_each(|i| *i = ItemStack::new("minecraft:iron_ingot", i.count.div_ceil(9)));
+        LootOutcome::Change(items)
     }
 
     fn on_transform(&mut self, mob: Entity, _into: String) -> Outcome {

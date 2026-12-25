@@ -58,6 +58,7 @@ mod text;
 mod textfilter;
 mod upgrade;
 mod vanilla;
+mod wall;
 mod watchdog;
 mod world;
 

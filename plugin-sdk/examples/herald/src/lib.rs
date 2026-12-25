@@ -10,7 +10,10 @@
 //!   sleep), homes (beds and respawn anchors), picking (the middle mouse button), scavenging (mobs
 //!   picking things up), treasure (chests that came with loot are empty), splashing (potions reach
 //!   nobody), beacons, blinking (mobs that are somewhere else at once), jobs and trades (villagers
-//!   take up no work, and come to sell nothing).
+//!   take up no work, and come to sell nothing), fuel (furnaces and brewing stands stay cold),
+//!   bartering (piglins keep the gold), mending, learning (recipes), splitting (slimes leave no
+//!   smaller ones), hatching (no chicks out of thrown eggs), rules (game rules stay as they are) and
+//!   console (it runs nothing but this).
 //!
 //! Each event is one method: this is what a plugin that counts, rewards or forbids any of
 //! them starts from.
@@ -18,7 +21,7 @@
 use flint_plugin::prelude::*;
 use flint_plugin::storage;
 
-const RULES: [&str; 26] = [
+const RULES: [&str; 34] = [
     "sleeping",
     "teleporting",
     "hunger",
@@ -45,6 +48,14 @@ const RULES: [&str; 26] = [
     "blinking",
     "jobs",
     "trades",
+    "fuel",
+    "bartering",
+    "mending",
+    "learning",
+    "splitting",
+    "hatching",
+    "rules",
+    "console",
 ];
 
 struct Herald {
@@ -88,6 +99,11 @@ impl Herald {
     /// long as it is forbidden.
     fn hear_of_hits(&self) -> Result<(), String> {
         server::hear("on_projectile_hit", self.forbidden.iter().any(|f| f == "hitting"))
+    }
+
+    /// The same for a number that could be another.
+    fn weigh(&self, rule: &str, line: &str) -> AmountOutcome {
+        if self.judge(rule, line) == Outcome::Cancel { AmountOutcome::Cancel } else { AmountOutcome::Allow }
     }
 
     /// Lets it happen and tells of it, or stops it if it is forbidden.
@@ -227,6 +243,56 @@ impl Plugin for Herald {
             Outcome::Cancel => OffersOutcome::Cancel,
             _ => OffersOutcome::Allow,
         }
+    }
+
+    fn on_ready(&mut self, player: Player) -> Outcome {
+        self.say(&format!("{} sees the world", player.name));
+        Outcome::Allow
+    }
+
+    fn on_fuel(&mut self, pos: BlockPos, block: String, fuel: ItemStack, lasts: u32) -> AmountOutcome {
+        self.weigh("fuel", &format!("the {} at {} burns {} for {lasts}", plain(&block), at(&pos), plain(&fuel.id)))
+    }
+
+    fn on_barter(&mut self, piglin: Entity, player: Option<Player>, paid: ItemStack, items: Vec<ItemStack>) -> LootOutcome {
+        let to = player.map_or("nobody".to_string(), |p| p.name);
+        match self.judge("bartering", &format!("{} gives {to} {} for {}", who(&piglin), list(&items), plain(&paid.id))) {
+            Outcome::Cancel => LootOutcome::Cancel,
+            _ => LootOutcome::Allow,
+        }
+    }
+
+    fn on_mend(&mut self, player: Player, item: ItemStack, points: u32) -> AmountOutcome {
+        self.weigh("mending", &format!("{}'s {} is mended by {points}", player.name, plain(&item.id)))
+    }
+
+    fn on_recipe_unlock(&mut self, player: Player, recipe: String) -> Outcome {
+        self.judge("learning", &format!("{} learns to make {}", player.name, plain(&recipe)))
+    }
+
+    fn on_split(&mut self, mob: Entity, young: u32) -> AmountOutcome {
+        self.weigh("splitting", &format!("{} leaves {young} smaller ones", who(&mob)))
+    }
+
+    /// (Most eggs have nothing in them, which is not worth a word.)
+    fn on_hatch(&mut self, _egg: ItemStack, _at: Location, thrower: Option<i32>, chicks: u32) -> AmountOutcome {
+        if chicks == 0 {
+            return AmountOutcome::Allow;
+        }
+        let by = thrower.and_then(server::get_entity).map_or("somebody".to_string(), |e| who(&e));
+        self.weigh("hatching", &format!("{chicks} chicks come out of an egg from {by}"))
+    }
+
+    fn on_game_rule(&mut self, rule: String, value: String, was: String) -> Outcome {
+        self.judge("rules", &format!("{rule} is {value} from now on, and was {was}"))
+    }
+
+    fn on_console_command(&mut self, line: String, remote: bool) -> Outcome {
+        // (Or nobody there could allow it again.)
+        if line.starts_with("herald ") {
+            return Outcome::Allow;
+        }
+        self.judge("console", &format!("{} runs /{line}", if remote { "somebody from afar" } else { "the console" }))
     }
 
     fn on_sleep(&mut self, player: Player, bed: BlockPos) -> Outcome {

@@ -1633,6 +1633,11 @@ what it sends.
   asked, and then all of it happens or nothing. A villager's job goes the same way.
   What the game counts of a player and what comes and goes among their items is gathered while the
   tick runs and told once it is over (`game/sim/plugin_counts.rs`).
+  Times of the day (`fri 20:00`) go by the clock on the wall (`wall.rs`), looked at once a second for plugins that
+  gave some (`plugin/alarms.rs`), also while the empty game rests. What a machine slept through
+  is left out. A played test has a wall clock of its own, which goes with the game's ticks.
+  A furnace asks plugins for each piece of fuel, and one that may not burn it asks again after five seconds, not in
+  every tick (`game/sim/plugin_yields.rs`).
   A picture that fills the screen may be a hundred kilobytes and change ten times a second, so none of
   them waits in line behind another. A Java client is asked for a word (a ping) after each and gets the
   newest when it has answered; on a long line as many are on their way as fit on it
@@ -3224,6 +3229,7 @@ identity, so a login naming a player who is already on the console is taken as a
   of their own.
   With the quests plugin a player walks, strikes down a zombie and brings iron, and the bar at the top
   says how far they are.
+  With the agenda plugin a player writes down what is to happen in the next minute, and it does.
   With the arena plugin players go into a world made on the spot, with the floor the plugin
   laid and all the chunks around them, meet there, are put out of it when it is thrown away,
   go into the next one of the same name and into one with land of another seed; whoever left

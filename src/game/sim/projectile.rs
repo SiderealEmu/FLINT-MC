@@ -2369,8 +2369,14 @@ impl Sim {
         let pos = hit.pos();
         match m.ty {
             ty::SNOWBALL | ty::EGG => {
-                if m.ty == ty::EGG && m.rng.int(8) == 0 {
-                    let n = if m.rng.int(32) == 0 { 4 } else { 1 };
+                let mut n = 0;
+                if m.ty == ty::EGG {
+                    if m.rng.int(8) == 0 {
+                        n = if m.rng.int(32) == 0 { 4 } else { 1 };
+                    }
+                    n = self.plugin_hatch(m, owner.map(|o| o.id), n);
+                }
+                if n > 0 && pj::proj(m).is_some() {
                     let item = pj::proj(m).unwrap().item.info().name;
                     for _ in 0..n {
                         if !self.hatch_chick(m.pos, m.yaw, item) {

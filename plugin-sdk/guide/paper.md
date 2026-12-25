@@ -62,9 +62,12 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | --- | --- |
 | `AsyncPlayerPreLoginEvent`, `PlayerLoginEvent`, `PlayerServerFullCheckEvent` | `on_login`; `LoginOutcome::Admit` for a full server |
 | `PlayerQuitEvent`, `PlayerKickEvent` | `on_quit`, with `Player::kicked` |
+| `PlayerClientLoadedWorldEvent` | `on_ready`, for Bedrock players too |
+| `PlayerResourcePackStatusEvent` | `Player::client`: `pack` says whether their game took it |
 | `setJoinMessage`, `setQuitMessage`, `setDeathMessage` | `on_announce` |
 | `AsyncChatEvent` with its renderer | `on_chat` and `ChatOutcome::Format` |
 | `PlayerCommandPreprocessEvent`, `TabCompleteEvent` | `on_player_command`; commands of your own complete [by themselves](texts.md#commands-with-parts) |
+| `ServerCommandEvent`, `RemoteServerCommandEvent` | `on_console_command` |
 | `BlockDamageEvent` | `on_block_hit` |
 | `BlockDropItemEvent`, `BlockExpEvent`, `EntityDeathEvent.getDrops` | `on_block_drops`, `on_entity_drops` |
 | `PlayerDeathEvent` | `on_dying` before it, `on_player_drops` for what they keep, `on_death` after it |
@@ -83,11 +86,16 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | `PlayerBedEnterEvent`, `PlayerBedLeaveEvent`, `TimeSkipEvent` | `on_sleep`, `on_wake`, `on_night_skip` |
 | `FoodLevelChangeEvent`, `EntityRegainHealthEvent`, `EntityPotionEffectEvent` | `on_hunger`, `on_heal`, `on_effect` and `on_effect_end` for players, `on_mob_effect` for mobs |
 | `PlayerStatisticIncrementEvent` | `on_statistics`, after `hear_statistics` |
+| `PlayerRecipeDiscoverEvent` | `on_recipe_unlock` |
 | `PlayerInventorySlotChangeEvent` | `on_inventory_change` |
 | `PlayerItemHeldEvent`, `PlayerArmorChangeEvent` | `on_hold_slot`, `on_wear` |
 | `PlayerItemDamageEvent`, `PlayerItemBreakEvent` | `on_item_wear`, `on_item_break` |
+| `PlayerItemMendEvent` | `on_mend` |
 | `CreatureSpawnEvent` with its reason, `ItemSpawnEvent`, `EntityPlaceEvent` | `on_entity_spawn`, and `server::spawn_reason` |
 | `EntityTargetEvent`, `EntityTransformEvent` | `on_target`, `on_transform` |
+| `SlimeSplitEvent` | `on_split` |
+| `PlayerEggThrowEvent`, `ThrownEggHatchEvent` | `on_hatch` |
+| `PiglinBarterEvent` | `on_barter` |
 | `EntityPickupItemEvent` | `on_pickup_item` for players, `on_mob_pickup` for mobs |
 | `EntityTeleportEvent`, `EndermanEscapeEvent` | `on_mob_teleport` |
 | `VillagerCareerChangeEvent`, `VillagerAcquireTradeEvent` | `on_villager_job`, `on_offers` |
@@ -101,8 +109,10 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | `InventoryMoveItemEvent`, `InventoryPickupItemEvent` | `on_hopper_move` |
 | `PrepareItemCraftEvent`, `PrepareAnvilEvent`, `PrepareSmithingEvent`, `PrepareGrindstoneEvent` | `on_prepare_result` |
 | `FurnaceSmeltEvent`, `BrewEvent`, `CrafterCraftEvent` | `on_prepare_make`, `on_make` |
+| `FurnaceBurnEvent`, `BrewingStandFuelEvent` | `on_fuel` |
 | `PrepareItemEnchantEvent`, `EnchantItemEvent` | `on_prepare_enchant`, `on_enchant` |
 | `ServerListPingEvent` | no event: say what the list shows with `set_server_list` |
+| `WorldGameRuleChangeEvent` | `on_game_rule` |
 | `PluginMessageListener` | `on_mod_message` ([mods in players' games](sounds.md#mods-in-players-games)) |
 
 ## Calls by their names there
@@ -111,6 +121,7 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | --- | --- |
 | `Bukkit.getOnlinePlayers`, `getPlayer`, `getOfflinePlayer` | `server::online_players`, `server::find_player`, `KnownPlayer::find` |
 | `Bukkit.getScheduler().runTaskLater`, `runTaskTimer` | `server::schedule`, and `on_timer` |
+| Cron-like tasks ("every day at 5:00") | [`server::schedule_at`](events.md#times-of-the-day) |
 | `World.getBlockAt(..).setType`, `getHighestBlockAt`, `getChunkAtAsync` | `server::set_block`, `server::highest_block`, `server::hold_chunks` with `on_chunks_ready` |
 | `World.regenerateChunk` | `server::renew_land`, for any box of blocks ([Land as it was the first time](land.md#land-as-it-was-the-first-time)) |
 | `Chunk.getStructures`, `World.getStructures` | `BlockPos::structures` |

@@ -259,9 +259,14 @@ fn random_nearby_pos(m: &mut Mob, cx: &Cx) -> [f64; 3] {
     pos::land_pos(m, cx, 4, 2).unwrap_or(m.pos)
 }
 
+/// The player it throws things to: the nearest it sees.
+pub fn gives_to(m: &Mob) -> Option<i32> {
+    m.ai.mind.entity(Mem::NearestVisiblePlayer)
+}
+
 /// `throwItems`: to the nearest player it sees, else to a random spot near it.
-fn throw_items(m: &mut Mob, cx: &mut Cx, items: Vec<ItemStack>) {
-    let target = match m.ai.mind.entity(Mem::NearestVisiblePlayer).and_then(|id| cx.scene.get(id)) {
+pub fn throw_items(m: &mut Mob, cx: &mut Cx, items: Vec<ItemStack>) {
+    let target = match gives_to(m).and_then(|id| cx.scene.get(id)) {
         Some(p) => p.pos,
         None => random_nearby_pos(m, cx),
     };
@@ -285,7 +290,13 @@ fn stop_holding_off_hand_item(m: &mut Mob, cx: &mut Cx, bartering: bool) {
         let currency = is_barter_currency(&item);
         if bartering && currency {
             // `getBarterResponseItems`
-            drops::roll(m, cx, "gameplay/piglin_bartering", About::Barter, throw_items);
+            drops::roll(m, cx, "gameplay/piglin_bartering", About::Barter, move |m, cx, items| {
+                if cx.ask_barters {
+                    cx.push(Action::Barters { id: m.id, paid: item, items });
+                } else {
+                    throw_items(m, cx, items);
+                }
+            });
         } else if !currency {
             let equipped = !pickup::equip_item_if_possible(m, cx, item.clone()).is_empty();
             if !equipped {

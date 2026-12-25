@@ -1,0 +1,58 @@
+# The clock on the wall is the test's own: `it is ...` puts it forward, and it goes on by itself.
+
+test What the owner wrote down happens at its time
+  it is 19:58 on a friday
+  console runs /plugins settings agenda agenda.tasks ["The party > fri 20:00 > say The party begins", "Good morning > 7:00 > say Good morning"]
+  Alex joins
+  Alex sees "The party" in the title
+  Alex sees "in 2 minutes, at 20:00" in the subtitle
+  Alex runs /agenda
+  Alex sees "Fri * 20:00: The party (in 2 minutes)" in the chat
+  Alex sees "Sat * 07:00: Good morning (in 11 h * min)" in the chat
+  Alex does not see "The party begins"
+  wait 2 minutes
+  Alex sees "The party begins" in the chat
+  Alex runs /agenda
+  Alex sees "Fri * 20:00: The party (in 6 d 23 h)" in the chat
+  it is 6:59 on a saturday
+  wait 1 minute
+  Alex sees "Good morning" in the chat
+
+test What the server slept through is not made up for
+  it is 12:00
+  console runs /plugins settings agenda agenda.tasks ["Lunch > 13:00 > say Lunch is ready"]
+  Alex joins
+  it is 2 hours later
+  wait 5 seconds
+  Alex does not see "Lunch is ready"
+
+test A mistake is told to operators
+  Alex joins as an operator
+  Steve joins
+  console runs /plugins settings agenda agenda.tasks ["The party > on friday > say Hello", "Lunch"]
+  Alex runs /agenda
+  Alex sees "Nothing is planned"
+  Alex sees "* is no time: write *" in the chat
+  Alex sees "*Lunch* is not like *" in the chat
+  Steve runs /agenda
+  Steve does not see "is no time"
+
+test The server stops at its time, and players hear of it
+  it is 4:49 on a monday
+  console runs /plugins settings agenda stop.command say Goodbye
+  console runs /plugins settings agenda stop.times ["mon-fri 5:00"]
+  Alex joins
+  wait 70 seconds
+  Alex sees "The server starts again in 10 minutes" in the chat
+  Alex runs /agenda
+  Alex sees "Mon * 05:00: The server starts again (in 9 minutes)" in the chat
+  it is 4:58
+  Alex does not see "in 1 minute" in the chat
+  wait 90 seconds
+  Alex sees "The server starts again in 1 minute" in the chat
+  Alex sees "The server starts again in 30 seconds" in the chat
+  wait 25 seconds
+  Alex sees "5" in the title
+  Alex does not see "Goodbye"
+  wait 7 seconds
+  Alex sees "Goodbye" in the chat

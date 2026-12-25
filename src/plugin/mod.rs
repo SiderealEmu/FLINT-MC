@@ -17,6 +17,7 @@
 //! allowed it ([`net`]) and show a web site where the owner lets it ([`web`]); none of
 //! these goes through the simulation.
 
+mod alarms;
 pub mod arts;
 mod biome_looks;
 pub mod buildings;
@@ -512,6 +513,15 @@ events! {
     Beacon,
     Statistics,
     InventoryChange,
+    Ready,
+    ConsoleCommand,
+    GameRule,
+    RecipeUnlock,
+    Fuel,
+    Barter,
+    Mend,
+    Split,
+    Hatch,
 }
 
 /// What plugins made of something a player fished up.
@@ -2065,6 +2075,8 @@ pub struct Plugins {
     /// typed.
     pub names: Arc<OwnLists>,
     pub timers: bool,
+    /// Some plugin does something at a time of the day.
+    alarms: bool,
     /// Plugins being made ready to take the place of these, and who asked for it.
     pub reloading: Option<Reloading>,
     /// Plugins being got from the network, or being asked about there.
@@ -2138,6 +2150,10 @@ pub struct Plugins {
     pub kept_up: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3], i32), u64>,
     /// The same for mobs that plugins kept from picking up an item (the mob, the item).
     pub left_lying: std::collections::BTreeMap<(i32, i32), u64>,
+    /// The same for machines whose fuel they kept.
+    pub cold: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u64>,
+    /// Who joined and whose game does not show the world yet, while a plugin waits for that.
+    pub unready: Vec<i32>,
     /// And for nights that go on because a plugin said so.
     pub long_nights: std::collections::BTreeMap<crate::world::dim::Dim, u64>,
 }
@@ -2479,6 +2495,7 @@ impl Plugins {
                     }
                 }
                 self.timers = rt.has_timers() || self.reloading.is_some() || self.fetching.is_some();
+                self.alarms = rt.has_alarms();
                 if let Some(list) = rt.take_commands() {
                     self.fallen.extend(rt.take_fallen());
                     self.perms.set_declared(rt.declared_permissions());
@@ -2488,8 +2505,20 @@ impl Plugins {
             None => {
                 self.wanted = Evs::NONE;
                 self.timers = self.reloading.is_some() || self.fetching.is_some();
+                self.alarms = false;
             }
         }
+    }
+
+    /// Some plugin does something at a time of the day.
+    pub fn has_alarms(&self) -> bool {
+        self.alarms
+    }
+
+    /// `Runtime::tick` has something to do now: a timer waits, or the clock on the wall shows a time
+    /// that some plugin does something at.
+    pub fn has_work(&self) -> bool {
+        self.timers || self.alarms && self.runtime().is_some_and(Runtime::alarm_rings)
     }
 
     /// A plugin has changed something about groups and players (`changed`), also what they may do
@@ -2766,6 +2795,14 @@ impl Ev {
             Ev::VillagerJob => "a villager's job",
             Ev::Offers => "what a villager sells",
             Ev::Beacon => "a beacon",
+            Ev::ConsoleCommand => "a command in the console",
+            Ev::GameRule => "a game rule",
+            Ev::RecipeUnlock => "a recipe somebody learns",
+            Ev::Fuel => "a machine's fuel",
+            Ev::Barter => "what a piglin gives",
+            Ev::Mend => "an item being repaired",
+            Ev::Split => "a slime falling apart",
+            Ev::Hatch => "an egg that breaks",
             Ev::PortalOpen => "a new portal",
             Ev::Push => "a blast's push",
             Ev::Lead => "a lead",

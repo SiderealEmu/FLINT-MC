@@ -34,7 +34,9 @@ impl Sim {
         if v == cur {
             return Err(CmdError::tr("commands.gamerule.not_set", vec![t(short), t(show(v))]));
         }
-        self.set_rule(short, v);
+        if !self.set_rule(short, v) {
+            return Err(CmdError::new(Text::plain(format!("A plugin keeps {short} as it is"))));
+        }
         ok!(self, src, Text::tr("commands.gamerule.set", vec![t(short), t(show(v))]), true);
         Ok(v)
     }

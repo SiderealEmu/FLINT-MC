@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.123.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.124.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -463,7 +463,9 @@ server does. The [example plugins](examples) have tests to look at.
 
 **Everything else**: `console runs /give Alex minecraft:apple`, `wait 3 seconds` (or `5 ticks`, `2 minutes`),
 `the server restarts` (everybody is gone after it, and what was saved is there), `the server is
-updated` (a new version of Flint takes over while everybody stays), and `#` before a remark.
+updated` (a new version of Flint takes over while everybody stays), and `#` before a remark. The clock on the wall,
+for [what is to happen at a time of the day](guide/events.md#times-of-the-day): `it is 19:59`, `it is fri 19:59`,
+`it is 2026-12-31 23:59`, `it is 3 days later`. It goes on from there with the game.
 
 What to know:
 
@@ -567,7 +569,7 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 
 | About | Read |
 | --- | --- |
-| [Hear of things and act](guide/events.md) | [Events](guide/events.md#events), [Only the changes you need](guide/events.md#only-the-changes-you-need), [Calls](guide/events.md#calls), [Many blocks at once](guide/events.md#many-blocks-at-once), [Whole chunks](guide/events.md#whole-chunks), [Breaking blocks for a player](guide/events.md#breaking-blocks-for-a-player), [Work on other cores](guide/events.md#work-on-other-cores) |
+| [Hear of things and act](guide/events.md) | [Events](guide/events.md#events), [Only the changes you need](guide/events.md#only-the-changes-you-need), [Calls](guide/events.md#calls), [Times of the day](guide/events.md#times-of-the-day), [Many blocks at once](guide/events.md#many-blocks-at-once), [Whole chunks](guide/events.md#whole-chunks), [Breaking blocks for a player](guide/events.md#breaking-blocks-for-a-player), [Work on other cores](guide/events.md#work-on-other-cores) |
 | [Commands and texts](guide/texts.md) | [Commands with parts](guide/texts.md#commands-with-parts), [Words to click on](guide/texts.md#words-to-click-on), [Words that stand for something](guide/texts.md#words-that-stand-for-something), [Icons in text](guide/texts.md#icons-in-text), [Several languages](guide/texts.md#several-languages) |
 | [What players see](guide/screens.md) | [Menus and the screen](guide/screens.md#menus-and-the-screen), [The server's menu](guide/screens.md#the-servers-menu), [What only one player sees](guide/screens.md#what-only-one-player-sees), [Marks on the locator bar](guide/screens.md#marks-on-the-locator-bar), [Scenes: the camera and the dark](guide/screens.md#scenes-the-camera-and-the-dark), [Pictures and maps](guide/screens.md#pictures-and-maps), [Fog for one Bedrock player](guide/screens.md#fog-for-one-bedrock-player), [The server list](guide/screens.md#the-server-list) |
 | [Players](guide/players.md) | [Looking after players](guide/players.md#looking-after-players), [What the anti-cheat finds](guide/players.md#what-the-anti-cheat-finds), [Scores and teams](guide/players.md#scores-and-teams), [Records, borders and finding places](guide/players.md#records-borders-and-finding-places), [Fights](guide/players.md#fights), [Protecting land](guide/players.md#protecting-land), [Disguises](guide/players.md#disguises), [Skins for players](guide/players.md#skins-for-players), [Animations for players](guide/players.md#animations-for-players), [Players see their own body](guide/players.md#players-see-their-own-body), [Clicks on a phone](guide/players.md#clicks-on-a-phone) |

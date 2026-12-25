@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.123.0;
+package flint:plugin@0.124.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -4336,6 +4336,27 @@ interface types {
         view-distance: u32,
         /// Their main hand is the left one.
         left-handed: bool,
+        /// Their game has the pack Flint makes of what plugins add, so that their own pictures, shapes
+        /// and sounds are there. Bedrock games always do; on Java somebody may have said no to it.
+        pack: bool,
+    }
+
+    /// A moment as the calendar and the clock on the wall say it where the server stands
+    /// (`local-time`).
+    record clock-time {
+        year: s32,
+        /// 1 to 12.
+        month: u8,
+        /// 1 to 31.
+        day: u8,
+        /// 1 for Monday to 7 for Sunday.
+        weekday: u8,
+        hour: u8,
+        minute: u8,
+        second: u8,
+        /// How many minutes the clock is ahead of UTC then (behind it: less than 0), summer time
+        /// counted in.
+        ahead: s32,
     }
 
     // ----- borders, light, places and advancements -----
@@ -4636,7 +4657,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{clock-time, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -6313,6 +6334,28 @@ interface server {
     schedule: func(delay: u32, period: u32) -> u32;
     cancel-task: func(task: u32);
 
+    /// What the calendar and the clock say where the server stands, now or at another `moment`
+    /// (seconds since 1970, as bans and grants have them).
+    local-time: func(moment: option<u64>) -> clock-time;
+
+    /// Run the plugin's `timer` event whenever the clock shows one of these times, until the task is
+    /// cancelled or the plugin stops. Returns the task's number. A time is one of
+    ///
+    /// - `20:00` (or `8 pm`): every day at that time
+    /// - `sat 20:00`, `mon,wed,fri 6:30`, `mon-fri 17:00`: on these days of the week
+    /// - `*:00`, `sat,sun *:30`: every hour, so many minutes past it
+    /// - `2027-01-01 00:00`: once, on that day (never, if it is over)
+    ///
+    /// It goes by the clock of the machine, summer time too: a time the clocks leave out in spring comes
+    /// an hour later, one that comes twice in autumn counts the first time. What the server slept
+    /// through or was not running for is not made up for. Fails if one of them is no such time (it
+    /// says which), or there are none or more than 256.
+    schedule-at: func(times: list<string>) -> result<u32, string>;
+
+    /// When one of these times comes next, written as for `schedule-at`: in seconds since 1970. None: they
+    /// are all over. Fails as `schedule-at` does.
+    next-time: func(times: list<string>) -> result<option<u64>, string>;
+
     // ----- work on other cores -----
 
     /// Have the plugin's `run-job` do a piece of work on another core of the machine, for what
@@ -6512,6 +6555,10 @@ interface events {
     on-login: func(name: string, uuid: string, edition: edition, address: option<string>) -> login-outcome;
     /// A player finished joining.
     on-join: func(player: player) -> outcome;
+    /// The game of a player who joined shows the world now: a moment after `on-join`, on a slow device
+    /// many seconds. What is to be seen from its beginning (a title, a scene, a sound) is best shown
+    /// here. Told once for each time they join (right after `on-join` if they are `carried-over`).
+    on-ready: func(player: player) -> outcome;
     /// A player left (they are still in `online-players` during this call).
     on-quit: func(player: player) -> outcome;
 
@@ -6537,6 +6584,9 @@ interface events {
     /// A player is running any command (`line` has no `/`), before it runs. Can be
     /// cancelled.
     on-player-command: func(player: player, line: string) -> outcome;
+    /// The same for the server's console, and with `remote` for what comes in by RCON. What a
+    /// plugin runs with `run-command` is not told.
+    on-console-command: func(line: string, remote: bool) -> outcome;
 
     // ----- what players do -----
 
@@ -6685,8 +6735,26 @@ interface events {
     /// one after the other; a campfire and a crafter throw out all of it. A list without anything
     /// uses up what went in for nothing.
     on-prepare-make: func(pos: block-pos, block: string, used: list<item-stack>, made: list<item-stack>) -> machine-outcome;
+    /// A furnace, a smoker, a blast furnace or a brewing stand is about to use one of its `fuel`.
+    /// `lasts` is how long it burns, in ticks (a coal in a furnace: 1600), and for a brewing stand how
+    /// many times it brews with it (20). Can be changed (up to 32767), or cancelled: it goes out, or stays as
+    /// it is, and asks again after five seconds. 0 is as cancelled.
+    on-fuel: func(pos: block-pos, block: string, fuel: item-stack, lasts: u32) -> amount-outcome;
     /// A player bought something from a villager or a wandering trader.
     on-trade: func(player: player, trader: entity, item: item-stack) -> outcome;
+    /// A piglin has looked at the gold it was given for long enough and is about to throw `items` for it,
+    /// to `player` (none: it sees nobody). `paid` is the ingot. Of a changed list it throws all; cancelled,
+    /// it keeps the gold and gives nothing.
+    on-barter: func(piglin: entity, player: option<player>, paid: item-stack, items: list<item-stack>) -> loot-outcome;
+    /// A player is about to learn a recipe, so that their recipe book has it (`minecraft:torch`): they
+    /// picked up what it takes, used what it makes, or a command or a knowledge book gave it to them.
+    /// Asked for each recipe on its own. Can be cancelled: the game does not try again by itself
+    /// for what they picked up, but `learn-recipe` can give it to them later.
+    on-recipe-unlock: func(player: player, recipe: string) -> outcome;
+    /// The experience a player picked up is about to repair `item`, which they wear or hold (Mending),
+    /// by so many `points`. Can be changed (for the same experience), or cancelled: the experience goes to
+    /// their other things and to them.
+    on-mend: func(player: player, item: item-stack, points: u32) -> amount-outcome;
     /// A player finished an advancement (`minecraft:story/mine_stone`). `title` is what the
     /// screen calls it, in English; one that is not on the screen has none (recipes).
     on-advancement: func(player: player, advancement: string, title: option<string>) -> outcome;
@@ -6828,8 +6896,15 @@ interface events {
     /// struck, a villager a zombie killed, a tadpole, a shorn mooshroom. `into` is what it would be,
     /// `minecraft:drowned`. Can be cancelled: it stays what it is, and is asked about again five
     /// seconds later at the soonest (a villager that was killed is dead then). Not for slimes that
-    /// split.
+    /// split (`on-split`).
     on-transform: func(mob: entity, into: string) -> outcome;
+    /// A slime, a magma cube or a sulfur cube fell apart and is about to leave so many smaller ones. Can
+    /// be changed (up to 16), or cancelled: there are none.
+    on-split: func(mob: entity, young: u32) -> amount-outcome;
+    /// A thrown egg broke, and so many chicks are about to come out of it: mostly none, one time in
+    /// eight one, and now and then four. Told for every egg, whoever threw it (`thrower` is the id of the
+    /// player or mob; none: a dispenser, or they are gone). Can be changed (up to 16) or cancelled.
+    on-hatch: func(egg: item-stack, at: location, thrower: option<s32>, chicks: u32) -> amount-outcome;
     /// A dropped item has lain there for five minutes and is about to vanish. Can be cancelled: it
     /// stays for another five.
     on-item-despawn: func(item: entity) -> outcome;
@@ -6961,6 +7036,10 @@ interface events {
     /// The weather is about to turn: by itself, by a command or after a night's sleep. Can be
     /// cancelled (it stays as it is, and tries again later).
     on-weather-change: func(weather: weather) -> outcome;
+    /// A game rule (`keep_inventory`) is about to have another `value`, as text: by a command, in an
+    /// operator's settings or by a tool that manages the server. Can be cancelled. Not told of what
+    /// plugins set themselves.
+    on-game-rule: func(rule: string, value: string, was: string) -> outcome;
     /// A block is about to change without a player placing or breaking it: crops
     /// growing, fire spreading, water flowing, redstone switching, leaves decaying, an
     /// enderman taking a block. `cause` says why, and whether it can be cancelled (the

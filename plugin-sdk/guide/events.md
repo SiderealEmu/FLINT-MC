@@ -27,10 +27,12 @@ hears of what shots hit only as long as that is forbidden.
 | --- | --- | --- |
 | `on_login` | someone is about to join (name, UUID, edition, address) | `LoginOutcome::Deny(reason)`, or `Admit`: they come in even if the server is full |
 | `on_join`, `on_quit` | a player joined or is leaving (`Player::kicked` tells why the server sent them away, if it did) | |
+| `on_ready` | the game of a player who joined shows the world now, a moment after `on_join` or many seconds on a slow device: the time for a title, a scene or a sound | |
 | `on_announce` | the server is about to tell everyone that a player joined, left or died (`Announcement`) | yes (nothing is said), or other words (`ChatOutcome::Rewrite`) |
 | `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`), or say how the whole line looks (`ChatOutcome::Format("§6[VIP] Alex§7: §f{message}")`) |
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
 | `on_player_command` | a player runs any command, vanilla ones too (operators may write those `minecraft:pardon`) | yes |
+| `on_console_command` | the console runs a command, or somebody by RCON (`remote`); what plugins run is not told | yes |
 | `on_block_break`, `on_block_place` | a player breaks or places a block, or pours out a bucket (`face`: the side of the clicked block a new one goes against) | yes |
 | `on_block_drops`, `on_entity_drops` | a block that goes, or a mob that dies, is about to drop its items and experience (see [what is left behind](game.md#what-is-left-behind)) | `DropsOutcome::Cancel` (nothing drops), or other drops (`Change`) |
 | `on_block_hit` | a player hits a block, which starts to dig it (`face`: the side they hit) | yes (the block stays whole) |
@@ -67,11 +69,14 @@ hears of what shots hit only as long as that is forbidden.
 | `on_blow` | a player swung their arm at somebody or at nothing: whom it struck and how far the weapon had recharged | |
 | `on_level_change` | a player's experience level changed | |
 | `on_craft` | a player crafted something, at any table that makes things from a recipe (`item` with how many; `recipe` is its id) | |
+| `on_recipe_unlock` | a player is about to learn a recipe for their recipe book | yes |
 | `on_make` | a machine made something: a furnace, a smoker, a blast furnace or a campfire cooked, a brewing stand brewed, a crafter crafted (`used` and `made` are the items; once for each time) | |
+| `on_fuel` | a furnace, a smoker, a blast furnace or a brewing stand is about to use one of its `fuel`, which `lasts` so many ticks (in a stand: potions) | `AmountOutcome::Cancel` (it goes out, and asks again after five seconds), or for longer or shorter (`Change`) |
 | `on_prepare_make` | one of those machines is done and about to give what it made (see [what the game does by itself](game.md#what-the-game-does-by-itself)) | `MachineOutcome::Cancel` (it makes nothing and starts anew), or other items (`Change`) |
 | `on_enchant` | a player enchanted an item at an enchanting table | |
 | `on_prepare_enchant` | an enchanting table is about to offer a player something for the item in it (see [what the game does by itself](game.md#what-the-game-does-by-itself)) | `EnchantOutcome::Cancel` (it offers nothing), or other offers (`Change`) |
 | `on_item_wear` | something a player holds or wears is about to wear down by `amount`, with `left` until it breaks | `AmountOutcome::Cancel` (it does not), or another amount (`Change`) |
+| `on_mend` | the experience a player picked up is about to repair something they hold or wear, by so many `points` | `AmountOutcome::Cancel` (it goes to their other things, and to them), or another number (`Change`) |
 | `on_trade` | a player bought something from a villager or a wandering trader | |
 | `on_offers` | a villager has these new offers besides those it had, or a wandering trader comes to know what they sell | `OffersOutcome::Cancel` (nothing new), or other offers (`Change`) |
 | `on_villager_job` | a villager is about to take up a job (`farmer`), or to lose the one it had, as its block is gone and it never sold anything | yes (it stays what it was; its block is free for another) |
@@ -95,6 +100,9 @@ hears of what shots hit only as long as that is forbidden.
 | `on_target` | a mob goes after someone now | yes (it leaves them alone, and asks again after five seconds at the earliest) |
 | `on_arrive` | a mob or a person is where `walk_to` sent it, or at a place of its rounds (`there` is false when it gave up on the way): see [guards and companions](mobs.md#guards-and-companions) | |
 | `on_transform` | a mob is about to turn into another: a villager into a zombie villager, a pig struck by lightning, a zombie under water, a tadpole that grows up (`into` is the kind) | yes (it stays what it is, and asks again after five seconds at the earliest) |
+| `on_split` | a slime or a magma cube fell apart and is about to leave so many smaller ones | `AmountOutcome::Cancel` (none), or up to 16 (`Change`) |
+| `on_hatch` | a thrown egg broke, with so many chicks in it: mostly none | `AmountOutcome::Cancel` (none), or up to 16 (`Change`) |
+| `on_barter` | a piglin is about to throw these `items` for the gold it was given | `LootOutcome::Cancel` (it gives nothing), or others (`Change`) |
 | `on_mob_pickup` | a mob is about to pick up an item from the ground | yes (it leaves it, and asks about the same one again after five seconds at the soonest) |
 | `on_mob_effect` | a mob is about to get an effect it does not have, or a stronger one (`source` is the entity that gives it, if one does) | yes |
 | `on_mob_teleport` | a mob is about to be somewhere else at once: an enderman, a shulker, a dog that follows its owner, somebody who ate a chorus fruit | yes (it stays, and tries again after a second at the soonest) |
@@ -114,6 +122,7 @@ hears of what shots hit only as long as that is forbidden.
 | `on_operator` | somebody became an operator, is one of another level now, or is none any more | |
 | `on_suspicion` | the server's anti-cheat finds something wrong with a player, maybe many times a second (see [What the anti-cheat finds](players.md#what-the-anti-cheat-finds)) | `SuspicionOutcome::Cancel` (it does not happen), or `LetThrough` |
 | `on_weather_change` | the weather is about to turn: by itself, by a command, or after a night's sleep | yes (it stays as it is) |
+| `on_game_rule` | a game rule is about to be another, by a command or in an operator's settings | yes |
 | `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
 | `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
 | `on_launch` | a player or a mob shot or threw a projectile, which is on its way (change its speed or its data right there) | yes (it is gone) |
@@ -142,7 +151,7 @@ hears of what shots hit only as long as that is forbidden.
 | `on_menu_entry` | a player picked something of the plugin's in [the server's menu](screens.md#the-servers-menu) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
 | `on_menu_take`, `on_menu_change` | a player is about to take what is in a `take_only` slot of such a menu; they changed what is in its open slots | `on_menu_take` |
-| `on_timer` | a task from `server::schedule` is due | |
+| `on_timer` | a task from `server::schedule` is due, or the clock shows a time you gave to [`server::schedule_at`](#times-of-the-day) | |
 | `on_job_done`, `on_job_progress` | a job the plugin started on another core is over, or says how far it is (see [work on other cores](#work-on-other-cores)) | |
 | `on_message` | another plugin published a message | |
 | `on_plugin_stop` | another plugin stopped or starts anew while this one goes on (see [when another plugin stops](data.md#when-another-plugin-stops)) | |
@@ -402,7 +411,8 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   your own again. `run_command("minecraft:pardon Alex")` is always the game's, also behind
   `execute ... run`. (The console and operators can type it so too, others cannot.)
 - **Time:** `schedule(delay, period)` in ticks (20 a second), `cancel_task`,
-  `current_tick`. Timers also run while nobody is online.
+  `current_tick`. Timers also run while nobody is online. For "every day at eight" see
+  [Times of the day](#times-of-the-day).
 - **Saved data:** `flint_plugin::storage` is a key-value store that survives restarts
   (`storage::set("home/<uuid>", "...")`, `get`, `get_as::<u32>`, `delete`, `keys(prefix)`).
   Flint keeps it in `plugins/<id>/storage.json`. For anything bigger, `std::fs` works
@@ -429,6 +439,48 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   whoever knows it: see [words that stand for something](texts.md#words-that-stand-for-something).
 - **Logging:** `info!`, `warn!`, `error!` write to the server log, labelled with the
   plugin's id.
+
+## Times of the day
+
+What is to happen at eight in the evening, or every Saturday, goes by the clock on the wall where the
+server stands:
+
+```rust
+fn enable() -> Result<Self, String> {
+    let party = server::schedule_at(&["fri 20:00", "sat 20:00"])?;
+    Ok(Events { party })
+}
+
+fn on_timer(&mut self, task: u32) -> Outcome {
+    if task == self.party {
+        server::broadcast("The party begins!");
+    }
+    Outcome::Allow
+}
+```
+
+| Written so | it is |
+| --- | --- |
+| `20:00`, `8 pm` | every day |
+| `sat 20:00`, `mon,wed,fri 6:30`, `mon-fri 17:00` | on these days of the week |
+| `*:00`, `sat,sun *:30` | every hour, so many minutes past it |
+| `2027-01-01 00:00` | once |
+
+- That is easy to write for the owner of a server, too: take the times from a
+  [setting](server.md#settings-for-the-servers-owner) that is a list of texts, and show them the error if one is wrong,
+  which says what a time looks like. [`agenda`](../examples/agenda/src/lib.rs) does no more than that: a list
+  of times and commands, and a server that stops itself every morning, with a word to everybody ahead of it.
+- **`server::next_time(&["sat 20:00"])`** says when that is next, in seconds since 1970, and
+  **`ClockTime::now()`** and `ClockTime::at(seconds)` make a date of such a number: `year`, `month`, `day`, `hour`,
+  `minute`, `second`, `day_name()`, and all of it as text (`2026-12-24 18:00`).
+- What the server was not running for is not made up for, nor what the machine slept through. If something
+  has to be done once a day whatever happens, keep in `storage` when it was last done.
+- It goes by the clock of the machine with its summer time. A time that the clocks leave out in spring comes an hour
+  later, and one that comes twice in autumn counts the first time. Many rented servers have their clocks
+  at UTC: `ClockTime::now().ahead` tells how many minutes ahead of that they are.
+- The times come also while nobody is online and the game rests.
+- In a [test](../README.md#testing-a-plugin) `it is fri 19:59` puts the clock on the wall where you want it, so nobody
+  has to wait for Friday.
 
 ## Many blocks at once
 

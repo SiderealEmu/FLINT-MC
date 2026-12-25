@@ -1529,6 +1529,7 @@ impl Conn {
                 if std::mem::take(&mut self.own_late) {
                     self.own_data();
                 }
+                self.game.send(ToGame::Loaded { id: self.id });
                 let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
                 for p in &others {
                     self.add_player(p);
