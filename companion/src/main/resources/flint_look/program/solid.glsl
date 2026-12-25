@@ -7,8 +7,9 @@ in vec4 at_tangent;
 uniform mat4 gbufferModelView;
 uniform mat4 gbufferModelViewInverse;
 uniform vec3 cameraPosition;
-uniform float frameTimeCounter;
-uniform float rainStrength;
+#if defined TERRAIN && WAVING == 1
+#include "/lib/wind.glsl"
+#endif
 in vec2 mc_midTexCoord;
 out vec2 uv;
 out vec2 lit;
@@ -35,10 +36,8 @@ void main() {
     if (kind == KIND_LEAVES || kind == KIND_PLANT) {
         vec4 player = gbufferModelViewInverse * view;
         vec3 at = player.xyz + cameraPosition;
-        float loose = kind == KIND_LEAVES ? 0.35 : float(gl_MultiTexCoord0.y < mc_midTexCoord.y);
-        float gust = 0.6 + 0.8 * valueNoise(at.xz * 0.06 + frameTimeCounter * 0.25) + rainStrength;
-        vec2 sway = vec2(sin(frameTimeCounter * 1.7 + at.x * 1.1 + at.z * 0.7 + at.y), cos(frameTimeCounter * 1.4 + at.z * 1.3 + at.y * 0.5));
-        player.xz += sway * 0.035 * gust * loose * lit.y;
+        float loose = kind == KIND_LEAVES ? 1.0 : float(gl_MultiTexCoord0.y < mc_midTexCoord.y);
+        player.xyz += windSway(at, kind, loose, lit.y);
         view = gbufferModelView * player;
     }
     #endif

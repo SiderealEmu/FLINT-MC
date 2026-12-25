@@ -60,11 +60,22 @@ const FAR_DOWN: f64 = 24.0;
 const ABOVE: f64 = 6.0;
 /// The same as `NEAR` for what the server moves itself.
 const STEADY: f64 = 0.02;
-/// How much of its speed a player has left after a tick on the ground and in the air.
-const GROUND: f64 = 0.6 * 0.91;
-const AIR: f64 = 0.91;
-/// How fast a player who stands on something falls in the next tick.
-const FALLS: f64 = 0.0784;
+/// What a client leaves its player of their speed in a tick, on the ground and in the air, and how
+/// fast one who stands on something falls in the next.
+#[derive(Clone, Copy)]
+struct Drag {
+    ground: f64,
+    air: f64,
+    falls: f64,
+}
+
+const DRY: Drag = Drag { ground: 0.6 * 0.91, air: 0.91, falls: 0.0784 };
+
+impl Default for Drag {
+    fn default() -> Drag {
+        DRY
+    }
+}
 /// Java clients are told places in these.
 const GRAIN: f64 = 4096.0;
 
@@ -202,6 +213,9 @@ pub struct Footing {
     /// How fast it goes because of those before, after its last step.
     flow: [f64; 2],
     grounded: bool,
+    drag: Drag,
+    /// How far they have yet to be pushed: what was too slow for a client to move by.
+    owed: [f64; 2],
     /// For a Bedrock player: where they were, their last step, and what the floor did in the
     /// last ticks, the newest first.
     last: Option<P3>,
@@ -210,10 +224,23 @@ pub struct Footing {
     /// The tick of their last jump, and whether they have yet to jump once more.
     leapt: Option<u64>,
     again: bool,
+    /// How far up or down their last step was for somebody on the structure they were on, or
+    /// over, before and after it.
+    own: Option<f64>,
 }
 
 fn minus(a: P3, b: P3) -> P3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+/// Whether a client lets its player stand still instead of going that slowly.
+fn too_slow(v: [f64; 2]) -> bool {
+    v[0] * v[0] + v[1] * v[1] < 9.0e-6
+}
+
+/// How fast a player goes on, sideways, after a tick at that speed.
+fn slowed(v: [f64; 2], keeps: f64) -> [f64; 2] {
+    if too_slow(v) { [0.0; 2] } else { v.map(|v| v * keeps) }
 }
 
 /// Down to what a client can be told. (With a hair on top, so that a sum that ought to be
@@ -355,10 +382,14 @@ impl Footing {
         self.rose.is_some_and(|t| now < t + 5)
     }
 
+    fn keeps(&self) -> f64 {
+        if self.grounded { self.drag.ground } else { self.drag.air }
+    }
+
     /// How fast the client goes because of pushes when the next one arrives.
     fn flows(&self) -> [f64; 2] {
-        let keeps = if self.grounded { GROUND } else { AIR };
-        self.pushes.iter().fold(self.flow, |f, (_, p)| [(f[0] + p[0]) * keeps, (f[1] + p[1]) * keeps])
+        let keeps = self.keeps();
+        self.pushes.iter().fold(self.flow, |f, (_, p)| slowed([f[0] + p[0], f[1] + p[1]], keeps))
     }
 
     /// The client took a step: what was pushed until then is on its way.
@@ -367,8 +398,7 @@ impl Footing {
         while let Some((_, p)) = self.pushes.pop_front_if(|p| p.0 <= known) {
             (self.flow[0], self.flow[1]) = (self.flow[0] + p[0], self.flow[1] + p[1]);
         }
-        let keeps = if self.grounded { GROUND } else { AIR };
-        self.flow = self.flow.map(|v| if (v * keeps).abs() < 1.0e-4 { 0.0 } else { v * keeps });
+        self.flow = slowed(self.flow, self.keeps());
         self.grounded = grounded;
     }
 }
@@ -596,8 +626,28 @@ impl Sim {
         ids
     }
 
-    /// A Java player took a step: does it stand on a structure now?
+    /// How far a player who took a step down fell, `down` in the world: on a floor that sinks it
+    /// is less by what that sank, so that who jumps on a lift lands as softly as on the earth.
+    pub(super) fn fell(&mut self, id: i32, down: f64) -> f64 {
+        let own = self.mobs.solids.feet.get_mut(&id).and_then(|f| f.own.take());
+        own.map_or(down, |own| down.min((-own).max(0.0)))
+    }
+
+    /// A player took a step: do they stand on a structure now?
     pub(super) fn stepped_on(&mut self, id: i32, pos: Pos) {
+        let on = |s: &Sim| s.mobs.solids.feet.get(&id).and_then(|f| f.on);
+        let was = on(self);
+        self.step_on(id, pos);
+        let own = was.zip(on(self)).filter(|(was, now)| was.structure == now.structure).and_then(|(was, now)| {
+            let turn = moving::of(self.mobs.list.get(&now.structure)?)?.turn;
+            Some(turn::turned(turn, minus(now.at, was.at))[1])
+        });
+        if let Some(f) = self.mobs.solids.feet.get_mut(&id) {
+            f.own = own;
+        }
+    }
+
+    fn step_on(&mut self, id: i32, pos: Pos) {
         let Some(p) = self.players.get(&id) else { return };
         let (width, now) = (p.width(), self.tick);
         let feet = [pos.x, pos.y, pos.z];
@@ -825,7 +875,7 @@ impl Sim {
                     && let Some(took) = f.took.iter().find(moves)
                 {
                     let up = took[1].max(0.0) + AGAIN;
-                    self.players[&id].send(Event::Impulse([f.step[0] * AIR, up, f.step[2] * AIR]));
+                    self.players[&id].send(Event::Impulse([f.step[0] * f.drag.air, up, f.step[2] * f.drag.air]));
                 }
                 return;
             }
@@ -836,8 +886,8 @@ impl Sim {
             // that they did least themselves.)
             let own = |t: &P3| [0, 2].map(|i| f.step[i] - t[i]);
             let least = |a: &[f64; 2], b: &[f64; 2]| a[0].hypot(a[1]).total_cmp(&b[0].hypot(b[1]));
-            let own = f.took.iter().map(own).min_by(least).unwrap_or([f.step[0], f.step[2]]).map(|v| (v * GROUND).clamp(-0.4, 0.4));
-            let up = if d[1] > 0.0 { d[1] } else { d[1] - FALLS };
+            let own = f.took.iter().map(own).min_by(least).unwrap_or([f.step[0], f.step[2]]).map(|v| (v * f.drag.ground).clamp(-0.4, 0.4));
+            let up = if d[1] > 0.0 { d[1] } else { d[1] - f.drag.falls };
             self.players[&id].send(Event::Impulse([d[0] + own[0], up, d[2] + own[1]]));
         }
         f.took.push_front(d);
@@ -1026,8 +1076,34 @@ impl Sim {
         }
     }
 
+    /// `LivingEntity.travel`: on a deck under water a push lasts longer than on a dry one, and
+    /// nobody falls fast.
+    fn drag(&self, p: &Player) -> Drag {
+        use crate::data::behavior::{LAVA, WATER, fluid};
+        // (What a plugin shows there is what the client is in: air in a submarine, a wave's water.)
+        let fluid = match p.shown_at(p.snap.dim, p.feet().map(|v| v.floor() as i32)) {
+            Some(shown) => fluid(shown).0,
+            None if p.env.in_water => WATER,
+            None if p.env.in_lava => LAVA,
+            None => return DRY,
+        };
+        let shoes = p.attr(attribute::WATER_MOVEMENT_EFFICIENCY);
+        match fluid {
+            _ if p.is_flying() => DRY,
+            LAVA => Drag { ground: 0.5, air: 0.5, falls: 0.02 },
+            WATER if p.effect_level(effect::DOLPHINS_GRACE) > 0 => Drag { ground: 0.96, air: 0.96, falls: 0.005 },
+            WATER => {
+                let bare = if p.sprinting { 0.9 } else { 0.8 };
+                let keeps = |shoes: f64| bare + (DRY.ground - bare) * shoes;
+                Drag { ground: keeps(shoes), air: keeps(shoes * 0.5), falls: 0.005 }
+            }
+            _ => DRY,
+        }
+    }
+
     /// False when the player needs nothing of it any more.
     fn update_footing(&mut self, id: i32, f: &mut Footing) -> bool {
+        f.drag = self.drag(&self.players[&id]);
         let near = self.solids_near(id);
         let (now, mut out) = (self.tick, Vec::new());
         if near.is_empty() {
@@ -1070,16 +1146,21 @@ impl Sim {
         if let Some(d) = d {
             // Sideways, and down.
             let flows = f.flows();
-            let mut push = [d[0] - flows[0], 0.0, d[2] - flows[1]];
-            if d[1] < -0.07 && f.grounded && f.on.is_some() {
-                push[1] = d[1] + FALLS - 0.02;
+            let to = [d[0] + f.owed[0], d[2] + f.owed[1]];
+            let mut push = [to[0] - flows[0], 0.0, to[1] - flows[1]];
+            if d[1] < -0.9 * f.drag.falls && f.grounded && f.on.is_some() {
+                push[1] = d[1] + f.drag.falls - 0.02;
             }
             if push.iter().any(|v| v.abs() > 5.0e-4) {
                 out.push(Event::Impulse(push));
                 f.pushes.push_back((now, [push[0], push[2]]));
+                f.owed = if too_slow(to) { to } else { [0.0; 2] };
             } else {
                 f.pushes.push_back((now, [0.0; 2]));
+                f.owed = if too_slow(flows) { to } else { [push[0], push[2]] };
             }
+        } else {
+            f.owed = [0.0; 2];
         }
         if let (Some((_, at, _)), Some(on), Some(d)) = (stood, f.on, d) {
             // Where the client has the feet by the time it hears of this.

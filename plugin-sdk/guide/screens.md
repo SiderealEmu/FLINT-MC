@@ -403,6 +403,18 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
   ```rust
   p.show_covered_sea(&["ocean:foam"], &[CoveredSea { sea, cover }])?;   // cover: x + z * 16, like the heights
   ```
+- **Leaves that move in the wind:** the game's own, on the block itself, for everybody and with nothing
+  installed. Your content says so once, with how far they are pushed (1 is what looks right for most) and how
+  many seconds one round takes, on a usual day and in a storm:
+
+  ```rust
+  Content::new().leaves_in_wind((1.0, 4.0), (1.0, 2.4))
+  ```
+
+  From then on all leaves move gently. `player.show_storm_leaves(&chunks)` names the chunks whose leaves that
+  player sees shake as in a storm, in place of those they did before (`&[]`: nowhere). Only what is
+  different is sent, but the game draws a chunk anew when that changes: keep to those near the player and
+  change a few at a time. Flint makes the pictures from the game's own, which it reads from Mojang once.
 - **Clicks** on them, with either button, do nothing to the world and come as
   `on_shown_block_click`, to all plugins: compare `pos` with your own.
 - **Entities** of any kind but players (`hide` is for those) can be shown to a list of players,

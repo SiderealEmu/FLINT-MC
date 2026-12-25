@@ -920,6 +920,9 @@ pub enum Look {
     SeeThrough,
     /// Nothing is drawn where it stands (a plugin's model stands there instead).
     Unseen,
+    /// As a kind of the game's leaves (an index into `leaves::KINDS`): the blocks that stand in for
+    /// those in a storm.
+    Leaves(u8),
 }
 
 impl Look {
@@ -1023,8 +1026,18 @@ fn custom_list() -> &'static [Custom] {
             lights: &[],
             waterlogs: false,
         };
-        static TEST: [Custom; 39] = [
+        static TEST: [Custom; 40] = [
             // In the order of their ids, as plugin content is.
+            Custom {
+                name: "flint:storm_in_oak_leaves",
+                template: LEAVES_TEMPLATE,
+                hardness: Some(0.2),
+                tool: Some("hoe"),
+                look: Look::Leaves(8),
+                shape: Shape::Cube,
+                waterlogs: true,
+                ..FLAT_ONE
+            },
             Custom {
                 name: TEST_AXLE,
                 template: "iron_block",
@@ -2364,13 +2377,14 @@ mod tests {
         // property of their own), a sapling, a plant of two halves and one that becomes that, two
         // liquids, and what hangs: a chain, a ladder, a lantern, a board with a property and a vine.
         // The bench turns four ways, dry or wet, with a property and three places. The button and the
-        // lever have 24 states each, the torch stands five ways, lit or out, and the bed has 16 states.
+        // lever have 24 states each, the torch stands five ways, lit or out, the bed has 16 states,
+        // and oak leaves in a storm, before all others, are dry or wet.
         let flat = 4 + 2 + 16 + 20 + 24 + 24;
         let bench = 4 * 2 * 2 * 3;
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1 + 2 * 16 + 6 + 8 + 4 + 16 + 1 + bench + 2 * 24 + 10 + 16));
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1 + 2 * 16 + 6 + 8 + 4 + 16 + 1 + bench + 2 * 24 + 10 + 16 + 2));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
-        assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 16));
+        assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 14, ids::JAVA_STATE_COUNT + 18));
         assert!(r.is_custom(glow) && !r.is_custom(ids::STONE));
         assert_eq!(r.template_of(glow), Some(ids::STONE));
         assert_eq!(r.template_of(ids::STONE), None);
@@ -2385,6 +2399,7 @@ mod tests {
         assert_eq!(
             r.custom().map(|(c, s, _)| (c.name, s)).collect::<Vec<_>>(),
             [
+                ("flint:storm_in_oak_leaves", r.block(LEAVES_TEMPLATE).unwrap().default),
                 (TEST_AXLE, iron),
                 (TEST_CRATE, oak),
                 (TEST_STONE, ids::STONE),
@@ -2427,7 +2442,7 @@ mod tests {
             ]
         );
         assert_eq!(r.props(glow).count(), 0);
-        assert_eq!(r.block_index(planks) as usize, r.vanilla_blocks + 4);
+        assert_eq!(r.block_index(planks) as usize, r.vanilla_blocks + 5);
         // A block that turns has vanilla's property for it, with vanilla's values in
         // vanilla's order, so commands, saves and the placing code know it.
         let values = |name: &str, prop: &str| r.block(name).unwrap().props.iter().find(|p| p.name == prop).unwrap().values.clone();
@@ -2435,7 +2450,7 @@ mod tests {
         assert_eq!(Turn::Horizontal.property().unwrap().1, values("furnace", "facing"));
         assert_eq!(Turn::Axis.property().unwrap().1, values("oak_log", "axis"));
         let krate = r.block(TEST_CRATE).unwrap();
-        assert_eq!((krate.base as usize, krate.state_count(), krate.default), (ids::JAVA_STATE_COUNT + 6, 6, krate.base));
+        assert_eq!((krate.base as usize, krate.state_count(), krate.default), (ids::JAVA_STATE_COUNT + 8, 6, krate.base));
         assert_eq!(r.prop(krate.default, "facing"), Some("north"));
         let up = r.state(TEST_CRATE, |k| (k == "facing").then_some("up")).unwrap();
         assert_eq!((up - krate.base, r.block_of(up).name, r.template_of(up)), (4, TEST_CRATE, Some(oak)));
