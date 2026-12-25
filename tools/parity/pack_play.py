@@ -441,8 +441,9 @@ def chance(line):
 
 def orbs(name, line):
     """How much of the experience of something killed or mined Ann has by now: players pick orbs up
-    in a frozen game too, so that hangs on how long each server took over the last commands."""
-    return re.search(r"blow|killed|gone|mined|broken", name) and re.match(r'\W*(Score|XpTotal|XpLevel|XpP)\b', line)
+    in a frozen game too, so that hangs on how long each server took over the last commands. (Some of
+    it only while the next one stands there already.)"""
+    return re.search(r"blow|killed|gone|mined|broken|there|^a (cow|villager|sheep|armor_stand)$", name) and re.match(r'\W*(Score|XpTotal|XpLevel|XpP)\b', line)
 
 
 def masked(x):
