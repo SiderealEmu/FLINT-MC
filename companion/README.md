@@ -120,7 +120,7 @@ What Bedrock players see is made to look the same (`plugin::own_body` on the ser
 ## The server's look
 
 When a plugin sets a look (`Content::look`, see the
-[SDK's README](../plugin-sdk/README.md#files-of-your-own-in-the-resource-packs)), the server sends
+[SDK's README](../plugin-sdk/guide/sounds.md#files-of-your-own-in-the-resource-packs)), the server sends
 the settings on the channel `flint:look` while the player joins: a version (1), how many settings
 there are, and each one's name and value as two strings. The mod has shaders of its own
 (`src/main/resources/flint_look`, written for Flint); it puts the settings into them, writes them to

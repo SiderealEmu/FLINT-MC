@@ -132,7 +132,7 @@ In Kotlin it is all the same, with `Command("home").run { call -> ... }` and `va
 ## Events
 
 A plugin has the methods of `Events` that it wants to hear of: `onJoin`, `onBlockBreak`, `onChat` and
-[all the others](../README.md#events). What one returns decides:
+[all the others](../guide/events.md#events). What one returns decides:
 
 - `Outcome.ALLOW`: it happens, as if the plugin were not there;
 - `Outcome.CANCEL`: it does not, where the event can be cancelled;
@@ -188,18 +188,18 @@ Nothing in a plugin may wait: the game would stand still. What takes a while is 
 | --- | --- |
 | `Timers.after(20, () -> ...)` | a second later (20 ticks); `.cancel()` on what it returns ends it |
 | `Timers.every(20, () -> ...)` | again and again |
-| `Forms.ask(player, form, answer -> ...)` | asks with a [form](../README.md#menus-and-the-screen): the number of the button, yes or no, or what each field holds |
-| `Http.send(new HttpRequest(url), answer -> ...)` | a [web request](../README.md#web-requests) to the hosts the owner allows: `answer.worked()`, `answer.get().text()` |
-| `Jobs.start("count", input, made -> ...)` | long work [on another core](../README.md#work-on-other-cores), done by `runJob` in a copy of the plugin |
-| `Places.find(near, PlaceKind.BIOME, "minecraft:desert", found -> ...)` | the nearest [biome or structure](../README.md#records-borders-and-finding-places) |
+| `Forms.ask(player, form, answer -> ...)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, yes or no, or what each field holds |
+| `Http.send(new HttpRequest(url), answer -> ...)` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `answer.worked()`, `answer.get().text()` |
+| `Jobs.start("count", input, made -> ...)` | long work [on another core](../guide/events.md#work-on-other-cores), done by `runJob` in a copy of the plugin |
+| `Places.find(near, PlaceKind.BIOME, "minecraft:desert", found -> ...)` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |
 
-After a wait the world has moved on, and a player may have left. [Web sockets](../README.md#web-sockets) and
-[TCP lines](../README.md#tcp-lines) are there as in the guide: `Server.tcpConnect(...)`, then `onTcp` hears of each line.
+After a wait the world has moved on, and a player may have left. [Web sockets](../guide/data.md#web-sockets) and
+[TCP lines](../guide/data.md#tcp-lines) are there as in the guide: `Server.tcpConnect(...)`, then `onTcp` hears of each line.
 
 ## Settings for the server's owner
 
 What an owner can set is said in `info()`. Flint writes `plugins/<id>/config.toml` with it, checks what is put there, and
-shows operators forms for it in the game ([the guide](../README.md#settings-for-the-servers-owner) has the rest):
+shows operators forms for it in the game ([the guide](../guide/server.md#settings-for-the-servers-owner) has the rest):
 
 ```java
 @Override
@@ -225,7 +225,7 @@ name say what it is now. `Settings.set("welcome", false)` changes one, in the ow
 ## Keeping things
 
 `Storage` keeps small things under names, also when the server stops: `Storage.set("round", 3)`, `Storage.get("round", 0)`. For
-more, there is the [database](../README.md#a-database):
+more, there is the [database](../guide/data.md#a-database):
 
 ```java
 Db.batch("CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))");
@@ -241,7 +241,7 @@ The plugin's folder on the server is the current one: `new FileReader("settings.
 
 An owner writes `Hello {player}, you have {bank.balance|no} coins` in your plugin's settings, and `Words.fillIn(text, player)`
 fills it in, with the game's words and those of other plugins
-([the guide](../README.md#words-that-stand-for-something) has the rules). `Words.add` makes a word of your own.
+([the guide](../guide/texts.md#words-that-stand-for-something) has the rules). `Words.add` makes a word of your own.
 
 ## What there is of Java
 
@@ -263,7 +263,7 @@ code. What to know:
 - A plugin starts in a few hundredths of a second. The first time Flint sees a new file it makes machine code of it, which
   takes a second or two.
 - A call such as `Server.getBlock` takes about 2 microseconds. For many blocks at once use `Server.readBlocks`,
-  `Server.fillBlocks` and the like ([Many blocks at once](../README.md#many-blocks-at-once)).
+  `Server.fillBlocks` and the like ([Many blocks at once](../guide/events.md#many-blocks-at-once)).
 - Java's objects are looked after by Flint: those that nobody needs any more go by themselves. At most half of the memory
   that the owner allows (`max_memory_mb` in `[plugins]`, 64 if nothing is said) can be taken by objects that are in use, which is
   room for some hundred thousand entries of a map. Keep more than that in the database.

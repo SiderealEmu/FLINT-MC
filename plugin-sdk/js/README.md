@@ -119,10 +119,10 @@ its answer comes too late: decide before the first `await`, in a function that i
 | | |
 | --- | --- |
 | `await sleep(20)` | goes on a second later (20 ticks) |
-| `await ask(player, form)` | asks with a [form](../README.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds; `undefined` when they closed it or left |
-| `await fetch(url, { method, headers, body })` | a [web request](../README.md#web-requests), as in a browser, to the hosts the owner allows |
+| `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds; `undefined` when they closed it or left |
+| `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
-| `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome or structure](../README.md#records-borders-and-finding-places) |
+| `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |
 | `await job('count', input)` | has [work done on another core](#work-on-other-cores) |
 
 After a wait the world has moved on: a player may have left. `server.getPlayer(player.id)` says
@@ -133,7 +133,7 @@ how they are now, or `undefined`.
 
 ## Lines that stay open
 
-[Web sockets](../README.md#web-sockets) are as in a browser. Bytes come as a `Uint8Array`, and headers can be sent along:
+[Web sockets](../guide/data.md#web-sockets) are as in a browser. Bytes come as a `Uint8Array`, and headers can be sent along:
 
 ```js
 const socket = new WebSocket('wss://chat.example.org/room', { headers: { Authorization: 'Bearer ...' } })
@@ -142,7 +142,7 @@ socket.onmessage = ({ data }) => server.broadcast(data)
 socket.onclose = ({ code, reason }) => after(200, open)     // try again in ten seconds
 ```
 
-[TCP lines](../README.md#tcp-lines) are read with `await`. `line.readLine()` is the next line of text, `line.read(4)` the next
+[TCP lines](../guide/data.md#tcp-lines) are read with `await`. `line.readLine()` is the next line of text, `line.read(4)` the next
 four bytes and `line.read()` whatever has come. They are `undefined` when the line is over, and `line.closed` says why:
 
 ```js
@@ -173,7 +173,7 @@ that the plugin did not read.
 ## Work on other cores
 
 A plugin runs between two ticks, and the game waits for it. What takes longer than a moment (drawing a map, searching
-the land, counting) goes into `jobs`, and `job` has it done [on another core](../README.md#work-on-other-cores):
+the land, counting) goes into `jobs`, and `job` has it done [on another core](../guide/events.md#work-on-other-cores):
 
 ```js
 export default plugin({
@@ -204,7 +204,7 @@ export default plugin({
 ## Land of your own
 
 `server.createWorld({ name: 'hills', ground: { own: { land: 'gentle', biomes: ['meadow', 'cherry_grove'], features: true } } })`
-makes a world whose [chunks the plugin makes itself](../README.md#land-you-make-yourself), with the function of that name
+makes a world whose [chunks the plugin makes itself](../guide/land.md#land-you-make-yourself), with the function of that name
 in `land`. (`caves: true` beside `features` has the game dig its caves through it, and `structures: true` beside `ground`
 build its villages.)
 
@@ -236,7 +236,7 @@ export default plugin({
 ## Many blocks at once
 
 An `Area` is a box of blocks with what is in its chests: read one, change it, and put it down there or elsewhere. It is
-many times as fast as block after block ([what to know](../README.md#many-blocks-at-once)).
+many times as fast as block after block ([what to know](../guide/events.md#many-blocks-at-once)).
 
 ```js
 import { Area } from 'flint-plugin'
@@ -277,7 +277,7 @@ commands: {
 
 With `forms` a command says how it is written. Both editions then show and complete its parts, only what fits
 one of the forms gets to `run`, and `given` has what was typed, worked out ([all kinds of
-parts](../README.md#commands-with-parts)):
+parts](../guide/texts.md#commands-with-parts)):
 
 ```js
 commands: {
@@ -302,7 +302,7 @@ server.setCommandNames('places', ['mine', 'shop'])   // in enable, and whenever 
 ## Settings for the server's owner
 
 What an owner can set stands under `settings`. Flint writes `plugins/<id>/config.toml` with it, checks what is put there, and
-shows operators forms for it in the game ([the guide](../README.md#settings-for-the-servers-owner) has the rest):
+shows operators forms for it in the game ([the guide](../guide/server.md#settings-for-the-servers-owner) has the rest):
 
 ```js
 import { plugin, server, settings } from 'flint-plugin'
@@ -335,7 +335,7 @@ export default plugin({
 ## Words in texts
 
 An owner writes `Hello {player}, you have {bank.balance|no} coins` in your plugin's settings, and
-whoever knows it, the game or another plugin, fills it in ([the guide](../README.md#words-that-stand-for-something)
+whoever knows it, the game or another plugin, fills it in ([the guide](../guide/texts.md#words-that-stand-for-something)
 has the rules). Words of your own stand under `words`, by what comes behind the plugin's id and a dot:
 
 ```js
@@ -358,7 +358,7 @@ export default plugin({
 ## Keeping things
 
 `storage.get(name, otherwise)` and `storage.set(name, value)` keep whatever JSON can say. For more,
-there is the [database](../README.md#a-database):
+there is the [database](../guide/data.md#a-database):
 
 ```js
 db.batch('CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))')
@@ -369,7 +369,7 @@ const home = db.get('SELECT * FROM homes WHERE owner = ? AND name = ?', player.u
 
 ## What the plugin adds
 
-`content` holds lists, by the names of [`Content`](../README.md#items-of-your-own): `items`, `blocks`, `recipes`,
+`content` holds lists, by the names of [`Content`](../guide/items.md#items-of-your-own): `items`, `blocks`, `recipes`,
 `loot`, `sounds`, `mobs`, `land`, `worldFiles` and so on. `tags` is there for ease:
 `tags: [{ kind: 'block', tag: 'minecraft:logs', members: ['my-plugin:log'] }]`.
 

@@ -50,6 +50,7 @@ pub mod bindings {
     });
 }
 
+pub use bindings::flint::plugin::types::{BlockEffect, GivenOff, GivenParticles, GivenSound};
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
     BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BlockRange, BossBar, ChangeRule,
@@ -278,7 +279,7 @@ pub mod prelude {
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
         Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
-    pub use crate::{BlockNews, Dice, FollowedBlock, Grant, GroupMember, LandChunk, Noise, PlayerGroup, Setting, SettingValue};
+    pub use crate::{BlockEffect, BlockNews, Dice, FollowedBlock, Grant, GroupMember, LandChunk, Noise, PlayerGroup, Setting, SettingValue};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
 }
 
@@ -2758,6 +2759,82 @@ impl CustomSound {
     /// It takes longer than a few seconds, as music does.
     pub fn long(mut self) -> CustomSound {
         self.long = true;
+        self
+    }
+}
+
+impl BlockEffect {
+    /// Particles that blocks give off (`server::set_block_effects`): `minecraft:flame`, or one of a
+    /// plugin's own. One that hardly moves, from the middle of the block and about once a second,
+    /// until something else is said here.
+    pub fn particles(particle: &str) -> BlockEffect {
+        let what = GivenParticles { particle: particle.to_string(), count: 1, spread: Vec3 { x: 0.0, y: 0.0, z: 0.0 }, speed: 0.0 };
+        BlockEffect { what: GivenOff::Particles(what), at: Vec3 { x: 0.5, y: 0.5, z: 0.5 }, every: 20 }
+    }
+
+    /// A sound that blocks make, about every five seconds until something else is said here.
+    pub fn sound(sound: &str) -> BlockEffect {
+        let what = GivenSound { sound: sound.to_string(), volume: 1.0, pitch: 1.0 };
+        BlockEffect { what: GivenOff::Sound(what), at: Vec3 { x: 0.5, y: 0.5, z: 0.5 }, every: 100 }
+    }
+
+    /// The flame and the smoke of the game's own torches, for a block that looks like one
+    /// (`CustomBlock::torch`).
+    pub fn torch() -> Vec<BlockEffect> {
+        ["minecraft:smoke", "minecraft:flame"].map(|p| BlockEffect::particles(p).at(0.5, 0.7, 0.5).every(12)).to_vec()
+    }
+
+    /// Where, in blocks from the lower corner of the block as its model stands as made (its front
+    /// to the north). It turns with the block.
+    pub fn at(mut self, x: f64, y: f64, z: f64) -> BlockEffect {
+        self.at = Vec3 { x, y, z };
+        self
+    }
+
+    /// Once in so many ticks, by chance.
+    pub fn every(mut self, ticks: u32) -> BlockEffect {
+        self.every = ticks;
+        self
+    }
+
+    /// So many particles at once, this far from each other.
+    pub fn many(mut self, count: u32, spread: [f64; 3]) -> BlockEffect {
+        if let GivenOff::Particles(p) = &mut self.what {
+            (p.count, p.spread) = (count, Vec3 { x: spread[0], y: spread[1], z: spread[2] });
+        }
+        self
+    }
+
+    /// The particles fly any way, about so many blocks a tick.
+    pub fn speed(mut self, speed: f32) -> BlockEffect {
+        if let GivenOff::Particles(p) = &mut self.what {
+            p.speed = speed;
+        }
+        self
+    }
+
+    /// One particle at a time that flies this way, so many blocks a tick: `[0.0, 0.0, -0.1]` is out
+    /// of the block's front, whichever way it faces.
+    pub fn flies(mut self, way: [f64; 3]) -> BlockEffect {
+        if let GivenOff::Particles(p) = &mut self.what {
+            (p.count, p.speed, p.spread) = (0, 1.0, Vec3 { x: way[0], y: way[1], z: way[2] });
+        }
+        self
+    }
+
+    /// How loud a sound is, 1 as the game's own.
+    pub fn volume(mut self, volume: f32) -> BlockEffect {
+        if let GivenOff::Sound(s) = &mut self.what {
+            s.volume = volume;
+        }
+        self
+    }
+
+    /// How high a sound is, 0.5 to 2.
+    pub fn pitch(mut self, pitch: f32) -> BlockEffect {
+        if let GivenOff::Sound(s) = &mut self.what {
+            s.pitch = pitch;
+        }
         self
     }
 }
