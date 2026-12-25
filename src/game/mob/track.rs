@@ -499,6 +499,14 @@ impl Tracker {
         }
     }
 
+    /// It sits at `pos` now. Riders send no moves: a new viewer gets the seat. One that came into the
+    /// world this tick is shown where it came, as vanilla shows it at once.
+    pub fn rides_at(&mut self, pos: [f64; 3]) {
+        if self.ticks > 0 {
+            self.base = pos;
+        }
+    }
+
     /// Begin tracking at the mob's current state (the `ServerEntity` constructor).
     pub fn start(m: &Mob) -> Tracker {
         Tracker {
