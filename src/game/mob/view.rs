@@ -82,6 +82,8 @@ type Last = ((i32, i32), Option<Rc<Seen>>);
 
 struct Seen {
     chunk: Arc<Chunk>,
+    /// The one to read light from, if that was still due when the other was looked up.
+    lit: OnceCell<Arc<Chunk>>,
     /// What path finding knows of its places (`World::walks`), once some mob looks for a way.
     walks: OnceCell<Option<Arc<Walks>>>,
 }
@@ -113,7 +115,13 @@ impl<'w> Region<'w> {
     }
 
     fn look_up(&self, cx: i32, cz: i32) -> Option<Rc<Seen>> {
-        let load = || self.world.chunk_if_loaded(ChunkPos { x: cx, z: cz }).map(|chunk| Rc::new(Seen { chunk, walks: OnceCell::new() }));
+        let load = || {
+            let pos = ChunkPos { x: cx, z: cz };
+            // (Whoever thinks ahead has to be told of light that changes later as of a block.)
+            let (chunk, lit) = if notes::taking() { (self.world.chunk_if_loaded(pos)?, true) } else { self.world.blocks_if_loaded(pos)? };
+            let known = if lit { OnceCell::from(chunk.clone()) } else { OnceCell::new() };
+            Some(Rc::new(Seen { chunk, lit: known, walks: OnceCell::new() }))
+        };
         let seen = self.chunks.borrow_mut().entry((cx, cz)).or_insert_with(load).clone();
         // (`last` answers for the rest of a mob's turn: `another`.)
         notes::chunk(cx, cz, seen.is_some());
@@ -205,8 +213,10 @@ impl BlockView for Region<'_> {
         if ly >= lys.end {
             return (if self.world.dim.has_skylight() { 15 } else { 0 }, 0);
         }
-        self.with(x >> 4, z >> 4, |c| {
-            let Some(c) = c else { return (0, 0) };
+        let (cx, cz) = (x >> 4, z >> 4);
+        self.seen(cx, cz, |s| {
+            let Some(s) = s else { return (0, 0) };
+            let c = s.lit.get_or_init(|| self.world.chunk_if_loaded(ChunkPos { x: cx, z: cz }).unwrap_or_else(|| s.chunk.clone()));
             let i = (((ly & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize;
             (c.sky[(ly >> 4) as usize].get(i), c.block_light[(ly >> 4) as usize].get(i))
         })

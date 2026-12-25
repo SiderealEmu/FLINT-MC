@@ -66,6 +66,21 @@ enum Held {
     Nothing,
     Few(Arc<Vec<Entry>>),
     Many(Arc<Table>),
+    Later(Arc<Later>),
+}
+
+/// A few entries that nobody has looked at yet: the numbers they are made from.
+struct Later {
+    make: fn([i32; 6]) -> Vec<Entry>,
+    of: [i32; 6],
+    made: OnceLock<Vec<Entry>>,
+}
+
+impl Later {
+    #[cold]
+    fn look(&self) -> &Vec<Entry> {
+        self.made.get_or_init(|| (self.make)(self.of))
+    }
 }
 
 /// A compound with this many entries looks for them by an index.
@@ -184,6 +199,7 @@ impl Entries {
             (Held::Nothing, Held::Nothing) => true,
             (Held::Few(a), Held::Few(b)) => Arc::ptr_eq(a, b),
             (Held::Many(a), Held::Many(b)) => Arc::ptr_eq(a, b),
+            (Held::Later(a), Held::Later(b)) => Arc::ptr_eq(a, b) || std::ptr::fn_addr_eq(a.make, b.make) && a.of == b.of,
             _ => false,
         }
     }
@@ -193,13 +209,17 @@ impl Entries {
             Held::Nothing => None,
             Held::Few(all) => all.iter().position(|(n, _)| n == k),
             Held::Many(table) => table.find(k),
+            Held::Later(l) => l.look().iter().position(|(n, _)| n == k),
         }
     }
 
     /// The value there, for a change. (The names stay as they are.)
     fn value_at(&mut self, i: usize) -> &mut Tag {
+        if let Held::Later(_) = self.0 {
+            return &mut self[i].1;
+        }
         match &mut self.0 {
-            Held::Nothing => unreachable!("found in nothing"),
+            Held::Nothing | Held::Later(_) => unreachable!("found in nothing"),
             Held::Few(all) => &mut own(all)[i].1,
             Held::Many(table) => &mut own(table).all[i].1,
         }
@@ -235,17 +255,20 @@ impl std::ops::Deref for Entries {
             Held::Nothing => &NOTHING,
             Held::Few(all) => all,
             Held::Many(table) => &table.all,
+            Held::Later(l) => l.look(),
         }
     }
 }
 
 impl std::ops::DerefMut for Entries {
     fn deref_mut(&mut self) -> &mut Vec<Entry> {
-        if let Held::Nothing = self.0 {
-            self.0 = Held::Few(Arc::default());
+        match &self.0 {
+            Held::Nothing => self.0 = Held::Few(Arc::default()),
+            Held::Later(l) => self.0 = Held::Few(Arc::new(l.look().clone())),
+            _ => {}
         }
         match &mut self.0 {
-            Held::Nothing => unreachable!("just made"),
+            Held::Nothing | Held::Later(_) => unreachable!("just made"),
             Held::Few(all) => own(all),
             Held::Many(table) => own(table).open(),
         }
@@ -260,6 +283,7 @@ impl IntoIterator for Entries {
             Held::Nothing => Vec::new(),
             Held::Few(all) => Arc::unwrap_or_clone(all),
             Held::Many(table) => Arc::try_unwrap(table).map_or_else(|table| table.all.clone(), |table| table.all),
+            Held::Later(l) => l.look().clone(),
         }
         .into_iter()
     }
@@ -288,6 +312,13 @@ impl std::fmt::Debug for Compound {
 }
 
 impl Compound {
+    /// One that is written down only when somebody looks into it: until then it is no more than
+    /// the numbers `make` makes it from. (For what a block keeps that changes all the time and is
+    /// hardly ever looked at.)
+    pub fn later(make: fn([i32; 6]) -> Vec<(String, Tag)>, of: [i32; 6]) -> Compound {
+        Compound(Entries(Held::Later(Arc::new(Later { make, of, made: OnceLock::new() }))))
+    }
+
     /// Let go of the room it was read into and does not need, for one that is kept for long.
     pub fn fit(&mut self) {
         if self.0.is_empty() {

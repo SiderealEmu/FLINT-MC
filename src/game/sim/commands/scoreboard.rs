@@ -2,6 +2,7 @@
 //! vanilla 26.x saves them.
 
 use super::*;
+use crate::game::stats::Stat;
 use crate::nbt::{Compound, Tag};
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
@@ -157,12 +158,22 @@ impl Sides {
     }
 }
 
+/// The objectives that count something by themselves, by what they count: their places in
+/// `Scoreboard::objectives`, in that order.
+#[derive(Default)]
+struct Followers {
+    names: FxHashMap<String, Vec<usize>>,
+    stats: FxHashMap<Stat, Vec<usize>>,
+}
+
 #[derive(Default)]
 pub(in crate::game::sim) struct Scoreboard {
     /// In creation order.
     pub objectives: Vec<Objective>,
     /// Where each is in that list.
     places: FxHashMap<String, usize>,
+    /// Which of them count what, as soon as someone asks.
+    followers: std::sync::OnceLock<Followers>,
     /// How many scores each holder has. (Who lost the last with its objective is still in here,
     /// as in vanilla's `playerScores`.)
     holders: FxHashMap<Holder, u32>,
@@ -381,6 +392,29 @@ impl Scoreboard {
     pub fn objective(&self, name: &str) -> Option<&Objective> {
         self.objectives.get(self.place(name)?)
     }
+    /// The objectives with this criterion, by their places (vanilla `objectivesByCriteria`).
+    pub fn with_criterion(&self, criterion: &str) -> &[usize] {
+        self.followers().names.get(criterion).map_or(&[], Vec::as_slice)
+    }
+    /// The same of those that follow a statistic.
+    pub fn with_stat(&self, stat: Stat) -> &[usize] {
+        self.followers().stats.get(&stat).map_or(&[], Vec::as_slice)
+    }
+    pub fn follows_stats(&self) -> bool {
+        !self.followers().stats.is_empty()
+    }
+    fn followers(&self) -> &Followers {
+        self.followers.get_or_init(|| {
+            let mut f = Followers::default();
+            for (i, o) in self.objectives.iter().enumerate().filter(|(_, o)| o.criteria != "dummy") {
+                match Stat::from_criterion(&o.criteria) {
+                    Some(stat) => f.stats.entry(stat).or_default().push(i),
+                    None => f.names.entry(o.criteria.clone()).or_default().push(i),
+                }
+            }
+            f
+        })
+    }
     /// Where an objective is in `objectives`.
     pub fn place(&self, name: &str) -> Option<usize> {
         self.places.get(name).copied()
@@ -388,6 +422,7 @@ impl Scoreboard {
     /// Add an objective whose name is free.
     pub fn add(&mut self, o: Objective) {
         self.places.insert(o.name.clone(), self.objectives.len());
+        self.followers.take();
         self.objective_order.insert(&o.name);
         self.objectives.push(o);
         self.dirty = true;
@@ -396,6 +431,7 @@ impl Scoreboard {
     /// (`removeObjective`).
     pub fn take(&mut self, name: &str) -> Option<Objective> {
         let i = self.places.remove(name)?;
+        self.followers.take();
         let o = self.objectives.remove(i);
         self.places.values_mut().filter(|p| **p > i).for_each(|p| *p -= 1);
         self.objective_order.remove(name);
