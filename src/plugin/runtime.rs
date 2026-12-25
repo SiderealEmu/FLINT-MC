@@ -157,8 +157,8 @@ pub struct State {
     shelf: Weak<Shelf>,
     /// How many plugins wait for the answer of this one, each for the next.
     depth: u32,
-    /// The time it waited in this call for others' answers, for commands and for what the server
-    /// builds, which is not its own: no more than `PATIENCE` allows.
+    /// The time it waited in this call for others' answers, for commands, for the disk under its
+    /// database and for what the server builds, which is not its own: no more than `PATIENCE` allows.
     let_off: Duration,
     /// The time other plugins worked on their answers for it in this call.
     others: Duration,
@@ -267,7 +267,9 @@ impl State {
     fn db(&mut self) -> Result<&mut db::Database, String> {
         if self.db.is_none() {
             let file = self.db_file.clone().ok_or("the database is not available here")?;
-            let db = db::Database::open(&file, self.db_max_mb, self.timeout)?;
+            let (max_mb, budget) = (self.db_max_mb, self.timeout);
+            // (A new one is flushed to the disk several times.)
+            let db = self.away_from_the_world(|| db::Database::open(&file, max_mb, budget))?;
             if self.job.is_some() || self.land {
                 db.wait_longer();
             }
@@ -277,6 +279,18 @@ impl State {
         let db = self.db.as_mut().unwrap();
         db.set_call_end(until);
         Ok(db)
+    }
+
+    /// Statements in the database. The time they wait for the disk, or for whoever else has the
+    /// database, is not the plugin's: only what they compute counts.
+    fn in_db<R>(&mut self, work: impl FnOnce(&mut db::Database) -> Result<R, String>) -> Result<R, String> {
+        let db = self.db()?;
+        let (began, busy) = (Instant::now(), busy());
+        let r = work(db);
+        if let (Some(before), Some(after)) = (busy, self::busy()) {
+            self.let_off(began.elapsed().saturating_sub(after.saturating_sub(before)));
+        }
+        r
     }
 
     /// Write the store if it changed (`force`: now; otherwise only every so often).
@@ -2773,6 +2787,18 @@ fn call<R>(
 /// read and a database to make, on a slow disk.
 const START: u32 = 5;
 
+/// The processor time this thread has used so far, where the system tells it.
+fn busy() -> Option<Duration> {
+    #[cfg(unix)]
+    {
+        let mut t: libc::timespec = unsafe { std::mem::zeroed() };
+        // SAFETY: it only fills in `t`.
+        (unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) } == 0).then(|| Duration::new(t.tv_sec as u64, t.tv_nsec as u32))
+    }
+    #[cfg(not(unix))]
+    None
+}
+
 /// How many times as long as a plugin itself the server and other plugins may work for it in one
 /// call.
 const PATIENCE: u32 = 20;
@@ -3019,7 +3045,11 @@ impl State {
     /// The time since `began` does not count towards how long this call may take, within reason:
     /// a plugin that has the server work without end is stopped too.
     fn not_mine(&mut self, began: Instant) {
-        let took = began.elapsed().min((self.timeout * PATIENCE).saturating_sub(self.let_off));
+        self.let_off(began.elapsed());
+    }
+
+    fn let_off(&mut self, took: Duration) {
+        let took = took.min((self.timeout * PATIENCE).saturating_sub(self.let_off));
         self.let_off += took;
         self.call_started += took;
     }
@@ -5059,17 +5089,17 @@ impl server::Host for State {
 
     fn db_execute(&mut self, sql: String, params: Vec<DbValue>) -> Result<u64, String> {
         let params: Vec<db::Value> = params.into_iter().map(db_in).collect();
-        self.db()?.execute(&sql, &params)
+        self.in_db(|db| db.execute(&sql, &params))
     }
 
     fn db_query(&mut self, sql: String, params: Vec<DbValue>) -> Result<DbRows, String> {
         let params: Vec<db::Value> = params.into_iter().map(db_in).collect();
-        let rows = self.db()?.query(&sql, &params)?;
+        let rows = self.in_db(|db| db.query(&sql, &params))?;
         Ok(DbRows { columns: rows.columns, rows: rows.rows.into_iter().map(|r| r.into_iter().map(db_out).collect()).collect() })
     }
 
     fn db_batch(&mut self, sql: String) -> Result<(), String> {
-        self.db()?.batch(&sql)
+        self.in_db(|db| db.batch(&sql))
     }
 
     fn db_last_insert_id(&mut self) -> i64 {

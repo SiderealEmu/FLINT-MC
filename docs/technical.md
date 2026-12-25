@@ -1646,8 +1646,9 @@ what it sends.
   the server, the other takes the server's events and passes them to the plugin, and each turns the
   one version's types into the other's, field by field and case by case. They are made on the spot
   from the types the plugin's file names and those of `plugin-sdk/wit/flint.wit`, where a comment
-  says what a new field is to older plugins if it is not simply off, none or empty. The rest of the
-  server, and the kept code, know only plugins of this version.
+  says what a new field is to older plugins if it is not simply off, none or empty. Functions that
+  are the same in both versions, which most are, go past the two and cost nothing extra. The rest of
+  the server, and the kept code, know only plugins of this version.
   Plugins in Java and Kotlin come from TeaVM, which makes no component but a module that expects a
   browser's JavaScript around it, with objects that the WebAssembly engine looks after. The SDK
   (`plugin-sdk/java`) makes the classes of the API and the code that takes them apart into numbers out of

@@ -297,7 +297,8 @@ impl World {
             let settings = super::gen_settings_of(&self.dir);
             let super::dimgen::Terrain::Noise(n) = super::dimgen::terrain(settings.as_ref(), self.dim).ok()?? else { return None };
             let g = n.generator(super::dimgen::seed(settings.as_ref()), self.dim).ok()?;
-            Some(Far::scouts(g, (self.gen_threads / 2).max(1), real))
+            // (Half of them, and no fewer than two where there are three: one alone leaves cores idle.)
+            Some(Far::scouts(g, self.gen_threads.div_ceil(2), real))
         };
         self.scouts.get_or_init(make).as_ref()
     }

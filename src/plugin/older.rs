@@ -15,7 +15,9 @@
 //! one, or the other way round: fields and cases are found by their names. A field that was not
 //! there yet is off, none, empty or nothing, or what its comment says (`@older: 1.0`); a case an
 //! older plugin does not know is told as the one its comment names. A plugin is not asked about
-//! events it has never heard of. The rest of the server knows nothing of all this: to it the three
+//! events it has never heard of. Most functions are the same in both versions: those go past the
+//! translators, from the one side straight to the other, and cost nothing more than they do for a
+//! plugin of this version. The rest of the server knows nothing of all this: to it the three
 //! together are a plugin of its own version.
 //!
 //! The older types are read from the plugin itself, so no list of them is needed to run one.
@@ -25,7 +27,7 @@
 mod shim;
 
 use shim::Shim;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
 use wasm_compose::graph::{Component, CompositionGraph, EncodeOptions};
 use wit_component::{ComponentEncoder, DecodedWasm, StringEncoding, decode, embed_component_metadata};
@@ -192,11 +194,18 @@ fn wrap(plugin: &[u8], mut r: Resolve, world: WorldId, package: PackageId, (then
             let id = r.push_str("host.wit", &world).map_err(|e| bad(&e))?;
             let mut shim = Shim::new(&r)?;
             let (from, to) = (r.id_of(is).unwrap_or_default(), r.id_of(was).unwrap_or_default());
+            let mut same = BTreeSet::new();
             for (name, f) in &r.interfaces[was].functions {
                 let g = r.interfaces[is].functions.get(name).ok_or(format!("the plugin API has no {name} any more"))?;
-                shim.function(&format!("{to}#{name}"), f, Some((&from, g))).map_err(|e| format!("{name}: {e}"))?;
+                let export = format!("{to}#{name}");
+                if shim.alike(f, g) {
+                    shim.passed_on(&export, f, (&from, g));
+                    same.insert(name.as_str());
+                } else {
+                    shim.function(&export, f, Some((&from, g))).map_err(|e| format!("{name}: {e}"))?;
+                }
             }
-            Some((component(shim.finish(), &r, r.packages[id].worlds["host"])?, to))
+            Some((passed_on(&component(shim.finish(), &r, r.packages[id].worlds["host"])?, &from, &same)?, to))
         }
     };
 
@@ -229,14 +238,24 @@ fn wrap(plugin: &[u8], mut r: Resolve, world: WorldId, package: PackageId, (then
     }
     let from = was.and_then(|i| r.id_of(i));
     let to = r.id_of(is).unwrap_or_default();
+    let mut same = BTreeSet::new();
     for (name, f) in &r.interfaces[is].functions {
-        let g = was.and_then(|i| r.interfaces[i].functions.get(name));
-        shim.function(&format!("{to}#{name}"), f, from.as_deref().zip(g)).map_err(|e| format!("{name}: {e}"))?;
+        let export = format!("{to}#{name}");
+        match from.as_deref().zip(was.and_then(|i| r.interfaces[i].functions.get(name))) {
+            Some((from, g)) if shim.alike(f, g) => {
+                shim.passed_on(&export, f, (from, g));
+                same.insert(name.as_str());
+            }
+            other => shim.function(&export, f, other).map_err(|e| format!("{name}: {e}"))?,
+        }
     }
     if let Some(gone) = was.and_then(|i| r.interfaces[i].functions.keys().find(|n| !r.interfaces[is].functions.contains_key(*n))) {
         return Err(format!("the plugin API has no {gone} any more"));
     }
-    let guest = component(shim.finish(), &r, r.packages[id].worlds["guest"])?;
+    let mut guest = component(shim.finish(), &r, r.packages[id].worlds["guest"])?;
+    if let Some(from) = &from {
+        guest = passed_on(&guest, from, &same)?;
+    }
 
     // And all of it together.
     let (mut g, mut types) = (CompositionGraph::new(), wasmparser::Validator::new());
@@ -264,6 +283,119 @@ fn wrap(plugin: &[u8], mut r: Resolve, world: WorldId, package: PackageId, (then
         join((plugin_id, plugin), (guest_id, guest), name)?;
     }
     g.encode(EncodeOptions { define_components: true, export: Some(guest), validate: cfg!(debug_assertions) }).map_err(|e| bad(&e))
+}
+
+/// Have a translator give `same`, functions of the interface it exports, as they come from `from`, the
+/// interface it imports, instead of its own.
+///
+/// Such a component lifts its functions out of its module and hands them to a component inside
+/// it, which gives them their names (`import-func-on-join`). So each `lift` of these becomes an alias
+/// of the function that was imported. Both make one more function, so all other numbers stay right.
+fn passed_on(translator: &[u8], from: &str, same: &BTreeSet<&str>) -> Result<Vec<u8>, String> {
+    use wasm_encoder::{Alias, ComponentAliasSection, ComponentExportKind, RawSection};
+    use wasmparser::{CanonicalFunction, ComponentAlias, ComponentExternalKind as Kind, ComponentInstance, Parser, Payload};
+    if same.is_empty() {
+        return Ok(translator.to_vec());
+    }
+    let bad = |e: wasmparser::BinaryReaderError| format!("{e:#}");
+    // The sections of the component itself, not of what is in it.
+    let (mut sections, mut inside) = (Vec::new(), 0);
+    for p in Parser::new(0).parse_all(translator) {
+        let p = p.map_err(bad)?;
+        let (enters, ends) = (matches!(p, Payload::ModuleSection { .. } | Payload::ComponentSection { .. }), matches!(p, Payload::End(_)));
+        if inside == 0 && !ends {
+            sections.push(p);
+        }
+        inside += enters as i32 - ends as i32;
+    }
+    // The number of the instance the functions come from, that of the first function of each section, and
+    // what the functions are called that are handed on.
+    let (mut instance, mut instances, mut functions) = (None, 0, 0);
+    let (mut first, mut names) = (Vec::new(), HashMap::new());
+    for s in &sections {
+        first.push(functions);
+        let mut count = |kind: Kind| {
+            functions += (kind == Kind::Func) as u32;
+            instances += (kind == Kind::Instance) as u32;
+            instances
+        };
+        match s {
+            Payload::ComponentImportSection(all) => {
+                for i in all.clone() {
+                    let i = i.map_err(bad)?;
+                    let n = count(i.ty.kind());
+                    if i.name.name == from {
+                        instance = Some(n - 1);
+                    }
+                }
+            }
+            Payload::ComponentAliasSection(all) => {
+                for a in all.clone() {
+                    if let ComponentAlias::InstanceExport { kind, .. } = a.map_err(bad)? {
+                        count(kind);
+                    }
+                }
+            }
+            Payload::ComponentExportSection(all) => {
+                for e in all.clone() {
+                    count(e.map_err(bad)?.kind);
+                }
+            }
+            Payload::ComponentCanonicalSection(all) => {
+                for c in all.clone() {
+                    if let CanonicalFunction::Lift { .. } = c.map_err(bad)? {
+                        count(Kind::Func);
+                    }
+                }
+            }
+            Payload::ComponentInstanceSection(all) => {
+                for i in all.clone() {
+                    count(Kind::Instance);
+                    if let ComponentInstance::Instantiate { args, .. } = i.map_err(bad)? {
+                        names.extend(args.iter().filter(|a| a.kind == Kind::Func).filter_map(|a| Some((a.index, a.name.strip_prefix("import-func-")?))));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let instance = instance.ok_or_else(|| format!("{from} is not asked for"))?;
+    let mut out = wasm_encoder::Component::new();
+    let mut left = same.clone();
+    for (s, first) in sections.iter().zip(first) {
+        let Some((id, range)) = s.as_section() else { continue };
+        let raw = |from: u64, to: u64| &translator[from as usize..to as usize];
+        let Payload::ComponentCanonicalSection(all) = s else {
+            out.section(&RawSection { id, data: raw(range.start, range.end) });
+            continue;
+        };
+        // One by one: what stays is a section of its own, and so is each alias.
+        let mut function = first;
+        let mut all = all.clone().into_iter_with_offsets().peekable();
+        while let Some(c) = all.next() {
+            let (start, c) = c.map_err(bad)?;
+            let end = match all.peek() {
+                Some(Ok((next, _))) => *next,
+                _ => range.end,
+            };
+            let mut name = None;
+            if let CanonicalFunction::Lift { .. } = c {
+                name = names.get(&function).copied().filter(|n| left.remove(n));
+                function += 1;
+            }
+            if let Some(name) = name {
+                let mut alias = ComponentAliasSection::new();
+                alias.alias(Alias::InstanceExport { instance, kind: ComponentExportKind::Func, name });
+                out.section(&alias);
+            } else {
+                out.section(&RawSection { id, data: &[&[1], raw(start, end)].concat() });
+            }
+        }
+    }
+    match left.first() {
+        Some(name) => Err(format!("{name} is not handed on")),
+        None => Ok(out.finish()),
+    }
 }
 
 /// A core module as a component of the world it was made for.
@@ -627,6 +759,30 @@ world plugin {
         for _ in 0..100 {
             assert_eq!(call(&mut store, &plugin, "swap", &[big.clone(), Val::Bool(true), Val::U32(1)]), seen(&"x".repeat(1 << 20)));
         }
+    }
+
+    /// What both versions have alike goes past the translators: they make no function of their own of it.
+    #[test]
+    fn what_did_not_change_is_passed_on() {
+        let made = |wasm: &[u8]| {
+            let lifts = |s: wasmparser::ComponentCanonicalSectionReader| s.into_iter().filter(|c| matches!(c, Ok(wasmparser::CanonicalFunction::Lift { .. }))).count();
+            let all = wasmparser::Parser::new(0).parse_all(wasm).map(Result::unwrap);
+            all.map(|p| if let wasmparser::Payload::ComponentCanonicalSection(s) = p { lifts(s) } else { 0 }).sum::<usize>()
+        };
+        let count = |then: &str, now: &str| {
+            let plugin = echo(then);
+            made(&carried(&plugin, now).unwrap().1) - made(&plugin)
+        };
+        // Only `info`, which is asked once.
+        assert_eq!(count(THEN, &THEN.replace("0.51.0", "0.60.0")), 1);
+        // And three of the four each way, for `plain` is as it was, and the event that is new.
+        assert_eq!(count(THEN, NOW), 1 + 3 + 3 + 1);
+        // They still get there and back.
+        let (mut store, plugin, asked) = play(&carried(&echo(THEN), &THEN.replace("0.51.0", "0.60.0")).unwrap().1);
+        let all = Val::List(vec![case("text", Some(text("§a ä 漢"))), case("big", Some(Val::U64(7)))]);
+        asked.lock().unwrap().1.push(Val::List(vec![one("red"), one("green")]));
+        assert_eq!(call(&mut store, &plugin, "many", &[all.clone()]), Val::List(vec![one("red"), one("green")]));
+        assert_eq!(asked.lock().unwrap().0.pop().unwrap(), [all]);
     }
 
     /// What moved is found where an older plugin has it, and what plugins tell the server may have
