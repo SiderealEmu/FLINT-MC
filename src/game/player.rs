@@ -95,6 +95,18 @@ pub struct HurtBy {
     pub ticks: i32,
 }
 
+/// What somebody plays with, as far as their game says.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PlayedOn {
+    /// The game's version (`26.4.1`, `1.26.71`).
+    pub version: String,
+    /// What a Java game calls itself (`vanilla`, `fabric`).
+    pub brand: String,
+    /// The device, which only Bedrock's tell.
+    pub device: String,
+    pub controls: crate::plugin::Controls,
+}
+
 pub struct Player {
     pub snap: PlayerSnapshot,
     /// The chunk section they are in and since when (`sim/sections.rs`); `id` is the level's.
@@ -344,6 +356,10 @@ pub struct Player {
     pub kicked: Option<Arc<crate::text::Text>>,
     /// The language of the game they play with (`de_de`).
     pub language: String,
+    /// What they play with.
+    pub played_on: Arc<PlayedOn>,
+    /// Their game may have been told of something in the server's menu.
+    pub has_menu: bool,
     /// The hidden players this one may not see, sorted.
     pub cannot_see: Vec<i32>,
     /// Whether they were online when a live update (or a backup) took the game's place.
@@ -802,6 +818,8 @@ impl Player {
             unnoticed_by: Onlookers::empty(),
             kicked: None,
             language: "en_us".into(),
+            played_on: Default::default(),
+            has_menu: true,
             cannot_see: Vec::new(),
             carried_over: false,
             mirages: Default::default(),

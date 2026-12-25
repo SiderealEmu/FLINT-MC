@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.118.0;
+package flint:plugin@0.119.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3173,7 +3173,24 @@ interface types {
         icon(string),
     }
 
-    /// A text and buttons to pick from (1 to 32).
+    /// Something players find in the server's menu (`server.set-menu-entry`): one place, the same
+    /// for all plugins, where they see what the server has for them and need not know any command.
+    record menu-entry {
+        /// What the plugin knows it by: 1 to 64 of a-z, 0-9, `_`, `-` and `.`.
+        id: string,
+        /// What its button says, up to 64 characters. The key of one of the plugin's texts
+        /// (`language-texts`) stands for that text, in each player's language.
+        title: string,
+        /// A line on what it is for, or the key of one: Java shows it when the button is pointed at,
+        /// Bedrock below the title. Up to 256 characters; may be empty.
+        about: string,
+        picture: option<button-picture>,
+        /// The permission of this plugin's that a player needs to find it. None: everybody does.
+        permission: option<string>,
+    }
+
+    /// A text and buttons to pick from (1 to 32). A button's second line, if it has one, says what
+    /// it is for: Java shows it when the button is pointed at, Bedrock below the first.
     record button-form {
         title: string,
         body: string,
@@ -4165,6 +4182,30 @@ interface types {
         last,
     }
 
+    // ----- what players play with -----
+
+    /// How somebody plays. Java players have a keyboard and a mouse, as far as anybody knows; on
+    /// Bedrock it can change while they play.
+    enum controls { keyboard, touch, controller }
+
+    /// What a player plays with, as far as their game tells.
+    record player-client {
+        /// The game's version: `26.4.1`, `1.21.8` (of versions that speak alike the newest), on
+        /// Bedrock `1.26.71`.
+        version: string,
+        /// What a Java game calls itself: `vanilla`, `fabric`, `neoforge`. It may say anything.
+        /// Empty on Bedrock.
+        brand: string,
+        /// What a Bedrock game runs on: `Android`, `iOS`, `Windows`, `Xbox`, `PlayStation`,
+        /// `Nintendo Switch`... Empty on Java, which does not tell.
+        device: string,
+        controls: controls,
+        /// How many chunks far they want to see (the server may send fewer).
+        view-distance: u32,
+        /// Their main hand is the left one.
+        left-handed: bool,
+    }
+
     // ----- borders, light, places and advancements -----
 
     /// The border of a dimension, or one that a player has for themself (`get-border`).
@@ -4451,7 +4492,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4528,6 +4569,11 @@ interface server {
     /// The language of a player's game as Minecraft Java names it: `en_us`, `de_de`, `pt_br`.
     /// (On Java it can change while they play.)
     player-language: func(player: s32) -> string;
+    /// What a player plays with: the version, the device, a keyboard or a touch screen.
+    get-client: func(player: s32) -> option<player-client>;
+    /// For how many seconds a player has done nothing: no step, no click, no word, no look around.
+    /// (Of the game's time: twenty ticks are one.)
+    idle-time: func(player: s32) -> u32;
     /// A text by its key in a language: the plugin's own (`content.languages`), or else the
     /// game's (`death.attack.fall`, `container.chest`). `%s` in it is the next of `args`,
     /// `%2$s` the second one. None if neither has such a key. What there is not in this
@@ -4653,6 +4699,17 @@ interface server {
     show-form: func(player: s32, form: form) -> result<u32, string>;
     /// Close the form this plugin is showing the player (answered `closed`).
     close-form: func(player: s32);
+    /// Put something into the server's menu, or in the place of what has this id. Players open the
+    /// menu with `/menu`, on Java also from the pause screen and with the key for quick actions
+    /// (G), on Bedrock from the game's settings. Who picks it is told of in `on-menu-entry`: show
+    /// them a form or an item menu then, or do what it says. Up to 16 a plugin, listed in the order
+    /// they were added; they go when the plugin stops. An error says what is wrong with it.
+    set-menu-entry: func(entry: menu-entry) -> result<_, string>;
+    /// Take one of this plugin's out of the server's menu. False: there is none with this id.
+    remove-menu-entry: func(id: string) -> bool;
+    /// Open the server's menu for a player, as `/menu` does (a compass in their hand that does it
+    /// when used, say). False: there is nothing in it for them.
+    show-server-menu: func(player: s32) -> bool;
     /// Show a player an item menu. A click on one of its slots arrives as
     /// `on-menu-click` with the number this returns, and `on-menu-close` when it is gone
     /// from the screen. A player has one screen open at a time: a menu closes the chest
@@ -5205,6 +5262,10 @@ interface server {
     entities: func(dimension: dimension) -> list<entity>;
     /// The entities within `radius` blocks of a point.
     entities-near: func(center: location, radius: f64) -> list<entity>;
+    /// Whom a selector of the game's means, as in a command: `@e[type=zombie,distance=..8]`, `@a[team=red]`,
+    /// `@p`, a name or a UUID. It is read at `at`; `by` is who `@s` is, if anybody. Players are
+    /// among them. Fails if the selector is not a right one.
+    select: func(selector: string, at: location, by: option<s32>) -> result<list<entity>, string>;
     /// Why a mob is in the world, by the game's own names: `natural`, `chunk_generation`,
     /// `spawner`, `trial_spawner`, `structure`, `breeding`, `mob_summoned`, `jockey`,
     /// `event`, `conversion`, `reinforcement`, `triggered`, `bucket`, `spawn_item_use` (a
@@ -5713,6 +5774,10 @@ interface server {
     place-structure: func(id: string, at: block-pos) -> result<_, string>;
     /// Use bone meal on a block, as a player or a dispenser would. False: nothing came of it.
     bone-meal: func(at: block-pos) -> bool;
+    /// Give a block one of the turns by which crops grow, leaves fall and ice melts, and which come
+    /// to a block about once in 68 seconds by themselves. Most of the time nothing comes of one, as
+    /// ever. False: no loaded block, or one that does nothing with it.
+    random-tick: func(at: block-pos) -> bool;
     /// Where a nether portal here leads (`pos` need not be one): a block at the foot of the portal
     /// nearest to the place in the other dimension, as the game picks it for somebody who goes
     /// through. None
@@ -6723,6 +6788,9 @@ interface events {
     /// A player answered a form this plugin showed them (`form` is the number
     /// `show-form` returned). Only the plugin that showed the form hears of it.
     on-form-response: func(player: player, form: u32, response: form-response) -> outcome;
+    /// A player picked something of this plugin's in the server's menu (`server.set-menu-entry`).
+    /// Only that plugin hears of it.
+    on-menu-entry: func(player: player, entry: string) -> outcome;
     /// A player clicked a slot of an item menu this plugin showed them (`menu` is the
     /// number `show-menu` returned; `slot` counts from 0 at the top left). Nothing moves:
     /// what the click does is up to the plugin.

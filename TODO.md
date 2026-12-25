@@ -1032,6 +1032,10 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Held against all 468 events of Paper: plugins hear of the loot of a chest, nights that are skipped, places
   to come back to, items picked with the middle button and what mobs pick up, may have room on a full server for
   some, and know why somebody was sent away (API 0.118)
+- [x] One menu where players find what all plugins have for them (`set-menu-entry`, API 0.119): a button on Java's pause
+  screen and the key for quick actions, a page in Bedrock's settings, `/menu`. With it plugins know what somebody plays
+  with (version, device, touch or keys) and for how long they have done nothing, and use the game's selectors.
+- [ ] See the server's page in the settings of a real Bedrock game
 - [x] Plugins are tested without a game: `flint --test-plugin` plays tests written in plain words
   ("Alex joins", "Alex runs /shop", "Alex sees ...") on a server of their own, for Java and for
   Bedrock. The example plugins' tests run with Flint's own.

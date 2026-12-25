@@ -9,12 +9,14 @@ use super::recipes::Unlock;
 use super::skin::SkinData;
 use crate::config::Config;
 use crate::data;
+use crate::game::player::PlayedOn;
 use crate::game::{BedrockProfile, Crossing, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
 use crate::net::pace::Pace;
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, stored_block, with_deflater};
 use crate::net::pieces::Pieces;
 use crate::looks::SwordPlace;
+use crate::plugin::Controls;
 use crate::plugin::content::{self, BedrockPack};
 use crate::plugin::pictures::bedrock as pictures;
 use crate::text::Text;
@@ -55,6 +57,10 @@ pub use resume::{Parked, resume_relayed};
 use survival::{MAX_AIR, TRACKED, meta};
 
 const MAX_DECOMPRESSED: usize = 8 * 1024 * 1024;
+
+/// How a player plays (`InputMode`).
+const INPUT_MODE_TOUCH: u32 = 2;
+const INPUT_MODE_GAMEPAD: u32 = 3;
 /// The size of the pieces a resource pack is sent in (the client asks for them one by one).
 const PACK_CHUNK: usize = 128 * 1024;
 /// So much of the packs is on its way at once, and so many pieces may be asked for ahead.
@@ -548,7 +554,7 @@ async fn drive(mut c: Conn, mut rx: mpsc::Receiver<Datagram>) -> io::Result<()> 
 fn work(id: u32) -> f32 {
     match id {
         PLAYER_AUTH_INPUT => 1.0,
-        COMMAND_REQUEST | MODAL_FORM_RESPONSE | PLAYER_SKIN | EMOTE_LIST | SETTINGS_COMMAND => 20.0,
+        COMMAND_REQUEST | MODAL_FORM_RESPONSE | SERVER_SETTINGS_REQUEST | PLAYER_SKIN | EMOTE_LIST | SETTINGS_COMMAND => 20.0,
         SUB_CLIENT_LOGIN => 500.0,
         _ => 4.0,
     }
@@ -1577,6 +1583,7 @@ impl Conn {
                 }
                 self.game.send(ToGame::FormAnswer { id: self.id, form, answer: crate::game::form::Raw::Bedrock(data) });
             }
+            (Stage::Playing, SERVER_SETTINGS_REQUEST) => self.game.send(ToGame::MenuPage { id: self.id }),
             (Stage::Spawning | Stage::Playing, COMMAND_BLOCK_UPDATE) => {
                 if let Some(msg) = cmd::command_block_update(self.id, r).map_err(derr)? {
                     self.game.send(msg);
@@ -1997,6 +2004,19 @@ impl Conn {
         let language = self.language();
         self.reads = Some(language.as_str().into()).filter(|_| language != "en_us");
         self.game.send(ToGame::Speaks { uuid: self.uuid, language });
+        self.say_game();
+    }
+
+    /// The same for what this player plays with.
+    fn say_game(&mut self) {
+        let device = &self.tune.tuner.device;
+        let controls = match device.input_mode as u32 {
+            INPUT_MODE_TOUCH => Controls::Touch,
+            INPUT_MODE_GAMEPAD => Controls::Controller,
+            _ => Controls::Keyboard,
+        };
+        let game = PlayedOn { version: device.game_version.clone(), brand: String::new(), device: device.os_name().into(), controls };
+        self.game.send(ToGame::PlaysOn { uuid: self.uuid, game: Arc::new(game) });
     }
 
     /// The profile properties this player joins with: its skin as Java clients take it,
@@ -3000,6 +3020,11 @@ impl Conn {
             }
         }
         let input_mode = r.uvar()?;
+        if input_mode as i32 != self.tune.tuner.device.input_mode {
+            // (They took the controller, or put it down.)
+            self.tune.tuner.device.input_mode = input_mode as i32;
+            self.say_game();
+        }
         r.uvar()?; // play mode
         let interaction_model = r.zz32()?;
         r.skip(8)?; // interact pitch/yaw
@@ -3051,7 +3076,6 @@ impl Conn {
         if self.stage == Stage::Playing {
             // Touch screens: tap to interact (0), a joystick and a crosshair (1), or the classic
             // controls (2), which row with two paddle buttons.
-            const INPUT_MODE_TOUCH: u32 = 2;
             const INTERACTION_CROSSHAIR: i32 = 1;
             const INTERACTION_CLASSIC: i32 = 2;
             self.no_crosshair = input_mode == INPUT_MODE_TOUCH && interaction_model != INTERACTION_CROSSHAIR;
@@ -3576,6 +3600,13 @@ impl Conn {
             // A plugin's form: the game lays it out from JSON and answers with its number.
             Event::Form { id, form } => {
                 self.form_open(*id, form.bedrock());
+            }
+            Event::SettingsPage { id, form } => {
+                let page = form.bedrock();
+                self.send(SERVER_SETTINGS_RESPONSE, |b| {
+                    b.uvar(*id);
+                    b.str(&page);
+                });
             }
             Event::CloseForm => {
                 self.sent_form = None;

@@ -1,0 +1,60 @@
+before every test
+  Alex joins
+
+test Who does nothing for a while is away, and back with the first step
+  Bea joins
+  wait 4 minutes
+  Alex says hello
+  Bea looks at 5 -60 5
+  wait 4 minutes
+  Alex does not see "is away"
+  wait 70 seconds
+  Alex sees "Alex is away" in chat
+  Bea sees "Bea is away" in chat
+  Bea sees "Alex (away)" in the player list
+  Alex walks to 2 -60 2
+  Bea sees "Alex is back" in chat
+  Bea sees "Alex" in the player list
+  Bea does not see "Alex (away)" in the player list
+
+test By one's own word
+  Bea joins
+  Alex runs /afk for a coffee
+  Bea sees "Alex is away: for a coffee"
+  wait 5 seconds
+  Bea does not see "is back"
+  console runs /afk
+  console sees "1 away: Alex for a coffee"
+  Alex runs /afk
+  Bea sees "Alex is back"
+
+test From the server's menu
+  Alex runs /menu
+  Alex sees "Take a break" in the form
+  Alex presses "Take a break"
+  Alex sees "Alex is away: taking a break"
+  wait 5 seconds
+  Alex jumps
+  Alex sees "Alex is back"
+  Alex runs /menu
+  Alex presses "Done"
+  Alex does not see "is away"
+
+test The others sleep without them
+  Bea joins
+  console runs /time set 14000
+  console runs /setblock 2 -60 0 minecraft:white_bed[facing=east,part=foot]
+  console runs /setblock 3 -60 0 minecraft:white_bed[facing=east,part=head]
+  Alex uses 2 -60 0
+  wait 8 seconds
+  Alex sees "1/2 players sleeping" in the action bar
+  Bea runs /afk
+  Alex sees "Bea is away"
+  Alex sees "Sleeping through this night" in the action bar
+
+test Out after a while, but for who may stay
+  Steve joins as an operator
+  console runs /plugins settings afk kick 8m
+  wait 9 minutes
+  Alex is offline
+  Steve is online

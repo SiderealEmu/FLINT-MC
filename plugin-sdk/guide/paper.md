@@ -45,6 +45,7 @@ With `flint --new-plugin my-plugin java` (or `kotlin`) you stay in the language 
 | Citizens | [people who are no players](mobs.md#people-who-are-no-players) |
 | MythicMobs, ModelEngine | [mobs of your own](mobs.md#mobs-of-your-own), with shapes and movements from Blockbench |
 | ItemsAdder, Oraxen, Nexo | [items](items.md), [blocks](blocks.md), armour, icons and sounds of your own, for Bedrock as well |
+| EssentialsX's `/afk`, a menu plugin such as DeluxeMenus | [the server's menu](screens.md#the-servers-menu) and [forms](screens.md#menus-and-the-screen); `afk` is an example |
 | HolographicDisplays | text in the air is an entity: `minecraft:text_display`; [some players only](screens.md#what-only-one-player-sees), if you like |
 | ProtocolLib | what it is used for: [what only one player sees](screens.md#what-only-one-player-sees), [scenes](screens.md#scenes-the-camera-and-the-dark), [disguises](players.md#disguises), [skins](players.md#skins-for-players) |
 | Multiverse | [worlds of your own](land.md#worlds-of-your-own), made while the server runs |
@@ -111,6 +112,11 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | `rayTraceBlocks`, `getTargetBlock` | `Player::looking_at`, `server::raycast` |
 | `PersistentDataContainer` | `data` and `set_data` on items, blocks, entities and players |
 | `getConfig`, `saveDefaultConfig` | [settings](server.md#settings-for-the-servers-owner), with forms for the owner in the game |
+| `Player.getClientBrandName`, `getProtocolVersion`, `getClientViewDistance` | `Player::client` |
+| `Player.getIdleDuration` | `Player::idle` |
+| `Bukkit.selectEntities` | `server::select`, `Player::select` |
+| `Block.randomTick` | `server::random_tick` |
+| `Dialog` in the pause screen, `ServerLinks` | [the server's menu](screens.md#the-servers-menu), for Bedrock too |
 | `Bukkit.createInventory` | `ItemMenu`, and `open(slots)` for slots that keep what is put there |
 | `BossBar`, `Scoreboard`, `sendTitle`, `sendActionBar` | [the same](screens.md#menus-and-the-screen), and [scores and teams](players.md#scores-and-teams) |
 | `MapRenderer` | [pictures and maps](screens.md#pictures-and-maps) |

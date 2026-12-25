@@ -130,6 +130,7 @@ hears of what shots hit only as long as that is forbidden.
 | `on_chunk_load`, `on_chunk_unload` | a chunk came into play because a player came near (`new` when it was just made), or left play | |
 | `on_settings_change` | the owner changed [settings](server.md#settings-for-the-servers-owner) of this plugin, in the file or in the game: their names (only that plugin hears of it) | |
 | `on_form_response` | a player answered or closed a form the plugin showed (see below) | |
+| `on_menu_entry` | a player picked something of the plugin's in [the server's menu](screens.md#the-servers-menu) | |
 | `on_menu_click`, `on_menu_close` | a player clicked a slot of an item menu the plugin showed, or the menu went from their screen | |
 | `on_menu_take`, `on_menu_change` | a player is about to take what is in a `take_only` slot of such a menu; they changed what is in its open slots | `on_menu_take` |
 | `on_timer` | a task from `server::schedule` is due | |
@@ -242,7 +243,7 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
   `set_frozen_ticks`, `breath`, `set_breath`, `absorption` (golden hearts), `set_absorption`,
   `rest_after_hurt`, `set_rest_after_hurt` ([fights](players.md#fights); all of them for mobs too), `ping`, `language` (see [Several languages](texts.md#several-languages)).
   `Player::looking_at(range)`, `target_block` and `target_entity` tell what they point
-  at.
+  at, `Player::client` what they play with, `Player::idle` for how long they have done nothing.
 - **One player at a time:** `set_flight` and `get_flight`, `hold_still`, `hide_player`, `show_player`,
   `can_see` and `set_unnoticed_by`, `set_player_time` and `set_player_weather`, `set_list_name`,
   `set_list_order`, `set_name_tag`,
@@ -263,7 +264,8 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
 - **The server list:** `set_server_list` has it say something else than `flint.toml` does.
 - **Scores and teams:** `set_objective`, `show_objective`, `set_score`, `add_score`,
   `scores`, `set_team`, `join_team`, `team_of` and the rest: see [Scores and teams](players.md#scores-and-teams).
-- **The screen:** `show_form` and `close_form`, `show_menu`, `set_menu_item` and
+- **The screen:** `show_form` and `close_form`, `set_menu_entry` and `remove_menu_entry`
+  ([the server's menu](screens.md#the-servers-menu)), `show_menu`, `set_menu_item` and
   `close_menu`, `open_trades` and `set_trades`, `set_boss_bar` and `remove_boss_bar`, `set_sidebar` and `clear_sidebar`,
   `set_tab_list`, `show_toast`, `show_book`: see [Menus and the screen](screens.md#menus-and-the-screen).
   `show_picture`, `show_full_picture`, `new_map`, `draw_map`: see [Pictures and maps](screens.md#pictures-and-maps). `set_mark` and
@@ -285,7 +287,8 @@ own](land.md#worlds-of-your-own)), and calls work in any of them.
       .components("{\"minecraft:custom_data\":{quest:3}}");
   player.give_stack(&sword)?;
   ```
-- **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `get_entity`,
+- **Entities:** `entities(dimension)`, `entities_near(center, radius)`, `select` (whom a selector finds,
+  as in a command: `player.select("@e[type=zombie,distance=..8]")`), `get_entity`,
   `entity_by_uuid`, `spawn_entity(kind, at, data)` (any vanilla entity or a mob of a plugin's own, with optional NBT such as
   `{CustomName:"Rex",NoAI:1b}`), `remove_entity`, `damage`, `set_health`, `teleport`,
   `velocity`, `set_velocity` and `add_velocity` (on top of how it moves already: a player

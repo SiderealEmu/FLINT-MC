@@ -69,8 +69,30 @@ impl Sim {
             self.cmd.conns.remove(id);
             return;
         }
-        if let Some(id) = self.counts_as_action(msg) {
-            self.cmd.conns.entry(id).or_default().last_action = Instant::now();
+        let acts = self.counts_as_action(msg);
+        if let Some(id) = acts.or_else(|| self.shows_life(msg)) {
+            let c = self.cmd.conns.entry(id).or_default();
+            c.last_sign = self.tick;
+            if acts.is_some() {
+                c.last_action = Instant::now();
+            }
+        }
+    }
+
+    /// For how many ticks a player has shown no sign of life, as plugins are told.
+    pub(in crate::game::sim) fn idle_ticks(&self, id: i32) -> u64 {
+        self.cmd.conns.get(&id).map_or(0, |c| self.tick.saturating_sub(c.last_sign))
+    }
+
+    /// What vanilla's idle timer takes no note of, but somebody who is there does: they look
+    /// around, write, or answer a form.
+    fn shows_life(&self, msg: &ToGame) -> Option<i32> {
+        let turns = |id: &i32, yaw: f32, pitch: f32| self.players.get(id).is_some_and(|p| (p.snap.pos.yaw, p.snap.pos.pitch) != (yaw, pitch));
+        match msg {
+            ToGame::Move { id, pos, turns: true, .. } if turns(id, pos.yaw, pos.pitch) => Some(*id),
+            ToGame::Turn { id, yaw, pitch } if turns(id, *yaw, *pitch) => Some(*id),
+            ToGame::Chat { id, .. } | ToGame::FormAnswer { id, .. } | ToGame::MenuPick { id, .. } => Some(*id),
+            _ => None,
         }
     }
 
@@ -292,6 +314,8 @@ pub(in crate::game::sim) struct VehicleGood {
 pub(in crate::game::sim) struct ConnState {
     /// The last action (vanilla `lastActionTime`, which starts at the join).
     pub last_action: Instant,
+    /// The tick of the last sign of life (`idle_ticks`).
+    pub last_sign: u64,
     /// Chat and command throttles.
     pub chat: u32,
     pub commands: u32,
@@ -330,6 +354,7 @@ impl Default for ConnState {
     fn default() -> Self {
         ConnState {
             last_action: Instant::now(),
+            last_sign: 0,
             chat: 0,
             commands: 0,
             thrown: 0,

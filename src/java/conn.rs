@@ -9,6 +9,7 @@ use crate::data::java_blocks::{shown, shown_moving};
 use crate::data::{self, generated as ids};
 use crate::game::command_out::{CmdEvent, TeamInfo};
 use crate::game::hashed::Hashed;
+use crate::game::player::PlayedOn;
 use crate::game::{ClientAsk, Crossing, DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, EntityToldAt, Event, EventRx, GameHandle, PlayerSnapshot, Pos, SectionChange, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::net::pace::Pace;
@@ -42,6 +43,7 @@ mod plugin_blocks;
 mod plugin_screen;
 mod relight;
 mod scene;
+mod server_menu;
 mod sounds;
 pub(crate) use sounds::sound_source;
 mod tune;
@@ -782,6 +784,13 @@ struct Setup {
     companion: i32,
     animates: bool,
     has_pack: bool,
+    brand: String,
+    menu: server_menu::Told,
+}
+
+/// What a player plays with, as far as the game tells.
+fn played_on(c: &Conn, brand: String) -> Arc<PlayedOn> {
+    Arc::new(PlayedOn { version: super::older::called(c.protocol()).into(), brand, ..Default::default() })
 }
 
 /// What the companion mod is told of plugins before it plays: their blocks, how they want the
@@ -795,7 +804,7 @@ pub fn told_mods() -> Vec<Vec<u8>> {
 }
 
 /// The configuration state: registries, packs, and what the client says about itself.
-async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared, dialled: &Dialled, name: &str, uuid: Uuid) -> io::Result<Setup> {
+async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared, game: &GameHandle, dialled: &Dialled, name: &str, uuid: Uuid) -> io::Result<Setup> {
     c.send(cb::CFG_CUSTOM_PAYLOAD, |b| {
         b.str("minecraft:brand");
         b.str("Flint");
@@ -844,6 +853,11 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
     let mut worn = (0, false);
     let mut text_filter = false;
     let mut locale = String::from("en_us");
+    // What the game calls itself.
+    let mut brand = String::new();
+    // What the server's menu has for the player: asked for as soon as their language is known.
+    let mut menu_asked = None;
+    let mut menu = server_menu::Told::default();
     // The plugin block table version the companion mod read (0: no mod).
     let mut companion = 0;
     // Whether that mod plays the plugins' animations for players.
@@ -923,6 +937,14 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
                     }
                     c.wr.out.extend_from_slice(&shared.config_frames[2]);
                 }
+                if game.control.plugins.load(std::sync::atomic::Ordering::Relaxed) {
+                    let asked = menu_asked.take().or_else(|| server_menu::ask(game, uuid, name, &locale));
+                    let what = match asked {
+                        Some(asked) => asked.await.unwrap_or_default(),
+                        None => Default::default(),
+                    };
+                    menu = server_menu::configure(c, &what, shared.bug_report_link.is_some());
+                }
                 next_task = true;
             }
             sb::CFG_ACCEPT_CODE_OF_CONDUCT if current == Some(CfgTask::CodeOfConduct) => next_task = true,
@@ -959,6 +981,9 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
             sb::CFG_CLIENT_INFORMATION => {
                 let mut r = Reader::new(&data);
                 locale = r.str(16)?.to_lowercase();
+                if !told_registries {
+                    menu_asked = server_menu::ask(game, uuid, name, &locale);
+                }
                 let (v, allows, part, chat, skin, filter) = tune::client_information(&mut r)?;
                 (worn, text_filter) = (skin, filter);
                 asked = Some(v);
@@ -980,6 +1005,10 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
                     companion = v;
                 }
                 animates |= crate::plugin::player_moves::answers(&data);
+                let mut r = Reader::new(&data);
+                if r.str(256).is_ok_and(|channel| channel == "minecraft:brand") {
+                    brand = r.str(256)?.chars().filter(|c| !c.is_control() && *c != '§').take(40).collect();
+                }
             }
             _ if c.stage.packet(id).is_none() => return Err(farewell::unknown_packet(id)),
             _ => {}
@@ -1039,7 +1068,7 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
         }
     }
     c.stage = Stage::Play;
-    Ok(Setup { asked, particles, chat_mode, sim_view, allows_listing, worn, text_filter, locale, companion, animates, has_pack })
+    Ok(Setup { asked, particles, chat_mode, sim_view, allows_listing, worn, text_filter, locale, companion, animates, has_pack, brand, menu })
 }
 
 async fn login(
@@ -1055,7 +1084,7 @@ async fn login(
         // `ServerLoginPacketListenerImpl.tick`: 600 ticks are enough to log in.
         let who = tokio::time::timeout(Duration::from_secs(30), log_in(&mut c, peer, &cfg, &game, &shared)).await;
         let who = who.unwrap_or_else(|_| Err(farewell::key("multiplayer.disconnect.slow_login")))?;
-        let setup = configure(&mut c, peer, &cfg, &shared, &dialled, &who.name, who.uuid).await?;
+        let setup = configure(&mut c, peer, &cfg, &shared, &game, &dialled, &who.name, who.uuid).await?;
         Ok((who, setup))
     };
     let (who, setup) = match entered.await {
@@ -1066,7 +1095,7 @@ async fn login(
         }
     };
     let Account { name, uuid, properties, trip } = who;
-    let Setup { asked, particles, chat_mode, sim_view, allows_listing, worn, text_filter, locale, companion, animates, has_pack } = setup;
+    let Setup { asked, particles, chat_mode, sim_view, allows_listing, worn, text_filter, locale, companion, animates, has_pack, brand, menu } = setup;
 
     // ---- play ----
     let (tx, rx) = crate::game::post::post();
@@ -1075,6 +1104,7 @@ async fn login(
     let skin = skin_for_bedrock(&look);
     let language = crate::vanilla::languages::named(&locale);
     game.send(ToGame::Speaks { uuid, language: language.clone() });
+    game.send(ToGame::PlaysOn { uuid, game: played_on(&c, brand.clone()) });
     let join = match game.join_as(uuid, name.clone().into(), Edition::Java, properties.clone(), None, skin.clone().flatten(), Some(peer.ip()), None, tx).await {
         Ok(j) => j,
         Err(reason) => return c.goodbye(&reason).await,
@@ -1105,6 +1135,8 @@ async fn login(
     });
     p.skin = worn;
     p.language = language;
+    p.brand = brand;
+    p.menu = menu;
     p.set_text_filter(text_filter);
     p.companion = companion;
     p.animates = animates;
@@ -1158,6 +1190,12 @@ pub struct Record {
     skin: (u8, bool),
     /// The language of its game (`de_de`).
     language: String,
+    /// What the game calls itself.
+    #[serde(default)]
+    brand: String,
+    /// What it has of the server's menu.
+    #[serde(default)]
+    menu: server_menu::Told,
     /// The debug subscriptions it asked for (sim/debug_views.rs).
     debug: u16,
     chat_mode: u8,
@@ -1318,6 +1356,7 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     let skin = skin_for_bedrock(&look);
     let language = crate::vanilla::languages::named(&rec.language);
     game.send(ToGame::Speaks { uuid, language: language.clone() });
+    game.send(ToGame::PlaysOn { uuid, game: played_on(&c, rec.brand.clone()) });
     let join = match game.join_as(uuid, name.clone(), Edition::Java, properties.clone(), None, skin.clone().flatten(), Some(peer.ip()), Some(resume_game), tx).await {
         Ok(j) => j,
         Err(reason) => return c.goodbye(&reason).await,
@@ -1339,6 +1378,8 @@ async fn resume(mut c: Conn, rec: Record, mut resume_game: crate::game::Resume, 
     // The client counts chat messages: the count goes on where the old process stopped.
     (p.chat_mode, p.chat_index) = (rec.chat_mode, rec.chat_index);
     p.skin = rec.skin;
+    p.brand = rec.brand.clone();
+    p.menu = rec.menu;
     p.set_text_filter(rec.text_filter);
     p.debug = rec.debug;
     // Its login packet said whether chat is secure, so that stays as it is.
@@ -1623,6 +1664,10 @@ struct Play {
     skin: (u8, bool),
     /// The language of its game (`de_de`).
     language: String,
+    /// What the game calls itself.
+    brand: String,
+    /// What the client has of the server's menu.
+    menu: server_menu::Told,
     /// The debug subscriptions the client asked for.
     debug: u16,
     /// The client's chat setting (0 shown, 1 commands only, 2 hidden), and the number of
@@ -1740,6 +1785,8 @@ impl Play {
             kicked: false,
             chat_mode: 0,
             language: String::new(),
+            brand: String::new(),
+            menu: Default::default(),
             chat_index: 0,
             text_filter: false,
             chat: Box::new(signed::State { secure: super::services::enforce_secure_chat(), ..Default::default() }),
@@ -1777,6 +1824,8 @@ impl Play {
             allows_listing: self.listing,
             skin: self.skin,
             language: self.language.clone(),
+            brand: self.brand.clone(),
+            menu: self.menu,
             debug: self.debug,
             chat_mode: self.chat_mode,
             chat_index: self.chat_index,
@@ -2221,6 +2270,7 @@ impl Play {
         let tags = data::java_tags_or_vanilla();
         if rec.tags != tags_told(&tags) {
             self.c.send(cb::UPDATE_TAGS, |b| b.bytes(&tags));
+            self.menu_tags_again();
         }
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
@@ -2917,12 +2967,18 @@ impl Play {
             }
             // A dialog button's custom click: an id, then (length-prefixed) the payload
             // as network NBT, where a lone End tag means none. Only a plugin form's
-            // buttons are listened to.
+            // buttons are listened to, and those of the server's menu.
             sb::CUSTOM_CLICK_ACTION => {
-                if r.str(32767)? == crate::game::form::JAVA_CLICK {
+                let what = r.str(32767)?;
+                let menu = server_menu::clicks(what);
+                if menu || what == crate::game::form::JAVA_CLICK {
                     let len = r.var()?.clamp(0, 65536) as usize;
                     let payload = r.take(len)?;
                     let tag = if payload.first().is_none_or(|&t| t == 0) { None } else { crate::nbt::read_network(payload).ok().map(|(t, _)| t) };
+                    if menu {
+                        self.menu_clicked(tag.as_ref());
+                        return Ok(());
+                    }
                     let form = match &tag {
                         Some(crate::nbt::Tag::Compound(c)) => c.get("form").and_then(crate::nbt::Tag::as_i64),
                         _ => None,
@@ -3473,7 +3529,12 @@ impl Play {
             }
             Event::ChatKey { uuid, key } => self.chat_key(uuid, key),
             Event::Distances { view, sim } => self.new_distances(*view, *sim),
-            Event::Tags(body) => self.c.send(cb::UPDATE_TAGS, |b| b.bytes(body)),
+            Event::Tags(body) => {
+                self.c.send(cb::UPDATE_TAGS, |b| b.bytes(body));
+                self.menu_tags_again();
+            }
+            Event::ServerMenu(menu) => self.server_menu(menu),
+            Event::SettingsPage { .. } => {} // for Bedrock
             Event::CommandLists(_) => {}
             Event::Suggestions { transaction, start, len, list } => self.send_suggestions(*transaction, *start, *len, list),
             Event::Kick(reason) => {

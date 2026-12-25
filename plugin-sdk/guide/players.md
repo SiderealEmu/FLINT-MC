@@ -70,6 +70,13 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   ```
 - **Why somebody left:** in `on_quit`, `player.kicked()` is the reason the server sent them away with
   (`/kick`, a ban, a plugin, too long without a move). None: they went by themselves, or their line broke.
+- **What they play with:** `player.client()` has the game's version, the device (`Android`, `Xbox`, `Windows`;
+  Java does not tell), whether they use a keyboard, a touch screen or a controller, how far they want to see and
+  whether they are left-handed. A Java game says what it calls itself (`brand`: `vanilla`, `fabric`), which may be
+  anything. Use it to be kind (bigger buttons for a thumb), not to shut somebody out.
+- **Away from the keyboard:** `player.idle()` is for how long they have done nothing: no step, no click, no
+  word, no look around. The example [`afk`](../examples/afk/src/lib.rs) shows who is away and lets the others sleep
+  without them.
 - **Workstations:** crafting table, anvil, grindstone, cartography table, loom, smithing
   table and stonecutter. What is left in them goes back to the player, and an anvil opened
   this way never wears down.

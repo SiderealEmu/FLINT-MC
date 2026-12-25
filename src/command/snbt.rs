@@ -5,6 +5,7 @@
 use super::grammar::Grammar;
 use super::reader::{CResult, CmdError, Reader};
 use crate::nbt::{Compound, Tag};
+use smallvec::SmallVec;
 
 /// Parse one SNBT value at the reader.
 pub fn parse_tag(r: &mut Reader) -> CResult<Tag> {
@@ -55,18 +56,29 @@ impl Plain<'_> {
 
     /// A word or a number.
     fn bare(&mut self) -> Option<Tag> {
+        let rest = &self.s[self.pos..];
+        if rest.first().is_some_and(|c| starts_number(*c)) {
+            // (Animations are nearly all numbers: no text is made of each.)
+            let digits: SmallVec<[u8; 40]> = rest.iter().take_while(|c| Reader::is_unquoted(**c)).map(|c| *c as u8).collect();
+            self.pos += digits.len();
+            return if self.ends() { plain_number(std::str::from_utf8(&digits).ok()?) } else { None };
+        }
         let word = self.word()?;
-        // What stands behind white space can still belong to it (`1 e5`, `bool (1)`).
-        let next = self.s[self.pos..].iter().find(|c| !c.is_whitespace());
-        if !matches!(next, None | Some(',' | ']' | '}')) {
+        if !self.ends() {
             return None;
         }
         Some(match &*word {
-            w if w.starts_with(starts_number) => return plain_number(w),
             w if w.eq_ignore_ascii_case("true") => Tag::Byte(1),
             w if w.eq_ignore_ascii_case("false") => Tag::Byte(0),
             _ => Tag::String(word),
         })
+    }
+
+    /// Whether the value that ends here is all there is of it.
+    fn ends(&self) -> bool {
+        // What stands behind white space can still belong to it (`1 e5`, `bool (1)`).
+        let next = self.s[self.pos..].iter().find(|c| !c.is_whitespace());
+        matches!(next, None | Some(',' | ']' | '}'))
     }
 
     /// Whether another one follows in a list or compound that `close` ends; goes past what says so.
@@ -78,7 +90,8 @@ impl Plain<'_> {
 
     fn map(&mut self, depth: u32) -> Option<Tag> {
         self.pos += 1;
-        let mut all = Compound::new();
+        // (Both are gathered here first: what is kept has the room it needs, no more.)
+        let mut all: SmallVec<[(String, Tag); 8]> = SmallVec::new();
         loop {
             let key = match self.next()? {
                 '}' => {
@@ -93,12 +106,19 @@ impl Plain<'_> {
             }
             self.pos += 1;
             let v = self.value(depth)?;
-            all.insert(key, v);
+            all.push((key, v));
             if !self.more('}')? {
                 break;
             }
         }
-        Some(Tag::Compound(all))
+        let twice = all.len() < 64 && (1..all.len()).any(|i| all[..i].iter().any(|(k, _)| *k == all[i].0));
+        Some(Tag::Compound(if twice || all.len() >= 64 {
+            let mut c = Compound::new();
+            all.into_iter().for_each(|(k, v)| c.insert(k, v));
+            c
+        } else {
+            Compound::of(exact(all))
+        }))
     }
 
     fn list(&mut self, depth: u32) -> Option<Tag> {
@@ -107,7 +127,7 @@ impl Plain<'_> {
         if matches!(kind, 'B' | 'L' | 'I') && self.s[self.pos + 1..].iter().find(|c| !c.is_whitespace()) == Some(&';') {
             return if kind == 'I' { self.ints() } else { None };
         }
-        let mut all = Vec::new();
+        let mut all: SmallVec<[Tag; 16]> = SmallVec::new();
         loop {
             if self.next()? == ']' {
                 self.pos += 1;
@@ -118,7 +138,7 @@ impl Plain<'_> {
                 break;
             }
         }
-        Some(make_list(all))
+        Some(make_list(exact(all)))
     }
 
     fn ints(&mut self) -> Option<Tag> {
@@ -135,6 +155,13 @@ impl Plain<'_> {
             }
         }
     }
+}
+
+/// The same in a `Vec` without room to spare.
+fn exact<A: smallvec::Array>(all: SmallVec<A>) -> Vec<A::Item> {
+    let mut v = all.into_vec();
+    v.shrink_to_fit();
+    v
 }
 
 /// `12`, `-3b`, `4L`, `1.5` or `.5f`.

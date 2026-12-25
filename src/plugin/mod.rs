@@ -71,6 +71,7 @@ pub mod powers;
 pub mod recipes;
 pub mod room;
 mod runtime;
+pub mod server_menu;
 pub mod shapes;
 pub mod shields;
 pub mod skins;
@@ -99,6 +100,13 @@ use std::sync::Arc;
 
 /// The plugin API's types, generated from the WIT file.
 pub use runtime::bindings::flint::plugin::types::*;
+
+/// Who tells nothing else has a keyboard.
+impl Default for Controls {
+    fn default() -> Self {
+        Controls::Keyboard
+    }
+}
 
 impl PartialEq for Dimension {
     fn eq(&self, o: &Dimension) -> bool {
@@ -640,6 +648,12 @@ pub trait Host {
     fn player_language(&self, id: i32) -> String {
         "en_us".into()
     }
+    fn client(&self, id: i32) -> Option<PlayerClient> {
+        None
+    }
+    fn idle_time(&self, id: i32) -> u32 {
+        0
+    }
     /// What something is called in a language.
     fn name_of(&self, what: Named, id: &str, language: &str) -> String {
         id.into()
@@ -940,6 +954,9 @@ pub trait Host {
     }
     fn entities_near(&mut self, center: Location, radius: f64) -> Vec<Entity> {
         Vec::new()
+    }
+    fn select(&mut self, selector: &str, at: Location, by: Option<i32>) -> Result<Vec<Entity>, String> {
+        Err("not supported".into())
     }
     fn spawn_entity(&mut self, kind: &str, at: Location, data: Option<&str>) -> Result<i32, String> {
         Err("not supported".into())
@@ -1439,6 +1456,9 @@ pub trait Host {
     fn bone_meal(&mut self, at: BlockPos) -> bool {
         false
     }
+    fn random_tick(&mut self, at: BlockPos) -> bool {
+        false
+    }
     /// The portal somebody who goes through one here comes out of.
     fn portal_exit(&mut self, pos: BlockPos) -> Result<Option<BlockPos>, String> {
         Ok(None)
@@ -1528,6 +1548,16 @@ pub trait Host {
         Err("not supported".into())
     }
     fn close_form(&mut self, plugin: &str, id: i32) {}
+    /// Put something into the server's menu (`server_menu`), with the texts its words can be keys of.
+    fn set_menu_entry(&mut self, plugin: &str, entry: MenuEntry, texts: Arc<languages::Texts>) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn remove_menu_entry(&mut self, plugin: &str, id: &str) -> bool {
+        false
+    }
+    fn show_server_menu(&mut self, id: i32) -> bool {
+        false
+    }
     /// Show player `id` an item menu on behalf of `plugin`: the menu's number, or what
     /// is wrong with it.
     fn show_menu(&mut self, plugin: &str, id: i32, menu: ItemMenu) -> Result<u32, String> {
@@ -1876,6 +1906,10 @@ pub struct Screens {
     pub settings_back: std::collections::BTreeMap<i32, String>,
     /// What operators have before them of `/plugins menu`.
     pub menu: std::collections::BTreeMap<i32, menu::Page>,
+    /// What the buttons of the server's menu before players pick (`/menu`),
+    pub server_menu: std::collections::BTreeMap<i32, Vec<String>>,
+    /// and the page of it that Bedrock players have in the game's settings.
+    pub pages: std::collections::BTreeMap<i32, (u32, Arc<crate::game::form::Form>, Vec<String>)>,
     /// Pictures by (plugin, the plugin's name for it). One boss bar carries all of a
     /// player's (`pictures`); it is there as long as there are any.
     pub pictures: std::collections::BTreeMap<i32, std::collections::BTreeMap<(String, String), ScreenPicture>>,
@@ -1897,6 +1931,7 @@ impl Screens {
         self.settings.remove(&id);
         self.settings_back.remove(&id);
         self.menu.remove(&id);
+        self.server_menu.remove(&id);
     }
 }
 
@@ -2060,6 +2095,8 @@ pub struct Plugins {
     pub follows: follow::Follows,
     /// What blocks give off by themselves (`set-block-effects`).
     pub effects: effects::Effects,
+    /// What players find in the server's menu.
+    pub server_menu: server_menu::ServerMenu,
     /// Worlds plugins want gone: they go with this tick.
     pub doomed: Vec<crate::world::dim::Dim>,
     /// Worlds that are being made as copies of others.
@@ -2316,6 +2353,7 @@ impl Plugins {
         self.names = Default::default();
         self.follows.clear();
         self.effects.clear();
+        self.server_menu.clear();
         self.watch_configs();
         self.set_commands(Vec::new());
         self.refresh();
@@ -2344,6 +2382,7 @@ impl Plugins {
         if self.effects.any() {
             self.effects.forget(plugin);
         }
+        self.server_menu.forget(plugin);
         self.awaited.retain(|a| a.plugin != plugin);
     }
 
@@ -2408,7 +2447,7 @@ impl Plugins {
     fn set_commands(&mut self, list: Vec<CommandInfo>) {
         self.commands.clear();
         self.hidden_trees.clear();
-        let mut extra = vec![plugins_command(), perm_command()];
+        let mut extra = self.own_commands();
         for c in list {
             extra.push(extra_of(&c, self.shown_level(&c)));
             self.commands.insert(c.name.clone(), Arc::new(c));
@@ -2418,6 +2457,24 @@ impl Plugins {
         extra.retain(|e| self.commands.contains_key(&e.name) && vanilla.command(&e.name).is_none());
         self.quiet_tree = (!extra.is_empty()).then(|| Arc::new(vanilla.with_extra(&extra)));
         self.commands_changed = true;
+    }
+
+    /// The commands that are there for plugins and by none of them.
+    fn own_commands(&self) -> Vec<Extra> {
+        [plugins_command(), perm_command()].into_iter().chain(self.server_menu.any().then(menu_command)).collect()
+    }
+
+    /// Have `/menu` among the commands if there is anything in the server's menu, and not if there
+    /// is nothing. True: that has changed.
+    pub fn menu_command(&mut self) -> bool {
+        let there = self.tree.as_ref().is_some_and(|t| t.command("menu").is_some()) && !self.commands.contains_key("menu");
+        if self.commands.contains_key("menu") || there == self.server_menu.any() {
+            return false;
+        }
+        let list = std::collections::BTreeMap::from_iter(self.commands.drain());
+        self.set_commands(list.into_values().map(Arc::unwrap_or_clone).collect());
+        self.commands_changed = false;
+        true
     }
 
     /// The tree functions' and command blocks' commands are read with (None: vanilla's).
@@ -2525,7 +2582,7 @@ impl Plugins {
             return Some(t.clone());
         }
         // The same commands again, each at the level this player has or lacks.
-        let mut extra = vec![plugins_command(), perm_command()];
+        let mut extra = self.own_commands();
         let mut names: Vec<&String> = self.commands.keys().collect();
         names.sort();
         for name in names {
@@ -2664,6 +2721,11 @@ impl Ev {
 fn plugins_command() -> Extra {
     let description = "The server's plugins: list, check, reload, get, update, switch on and off".into();
     Extra { name: "plugins".into(), level: 0, description, shown: true, forms: typed::plugins_forms() }
+}
+
+/// (A plugin's own `/menu` goes before it.)
+fn menu_command() -> Extra {
+    Extra { name: "menu".into(), level: 0, description: "What there is to do on this server".into(), shown: true, forms: Default::default() }
 }
 
 fn perm_command() -> Extra {
