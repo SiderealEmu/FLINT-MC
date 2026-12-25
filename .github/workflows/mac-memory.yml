@@ -1,0 +1,42 @@
+name: mac memory (throwaway)
+on:
+  push:
+    branches: [claude/project-thread-kgvdat]
+    paths: ['.github/workflows/mac-memory.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: arm as it is, os: macos-latest, lto: fat, units: 1 }
+          - { name: intel for arm, os: macos-15-intel, lto: fat, units: 1 }
+          - { name: arm thin, os: macos-latest, lto: thin, units: 16 }
+    env:
+      CARGO_PROFILE_RELEASE_LTO: ${{ matrix.lto }}
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: ${{ matrix.units }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - run: sysctl hw.memsize hw.ncpu machdep.cpu.brand_string; sw_vers
+      - name: Dependencies
+        run: cargo fetch --locked
+      - name: Build
+        run: |
+          ( while :; do echo "$(date +%T) $(sysctl -n vm.swapusage | cut -d' ' -f4-7) rustc $(ps axo rss,comm | grep rustc | sort -n | tail -1 | awk '{print int($1/1024)}') MB"; sleep 60; done ) &
+          S=$!
+          /usr/bin/time -l cargo build --release --locked --target aarch64-apple-darwin 2>&1 | grep -vE "^ *(Compiling|Downloaded|Downloading)|warning|^ *[|=0-9]|-->|^$|help" | tail -40
+          kill $S
+      - run: ls -l target/aarch64-apple-darwin/release/flint; file target/aarch64-apple-darwin/release/flint; codesign -dv target/aarch64-apple-darwin/release/flint 2>&1 | head -5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: target/aarch64-apple-darwin/release/flint
+          retention-days: 1
