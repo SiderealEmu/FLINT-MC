@@ -46,7 +46,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.130.0";
+pub const API_VERSION: &str = "0.131.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -3967,9 +3967,8 @@ impl server::Host for State {
         if let Some(f) = fogs.iter().find(|f| !is_fog(f)) {
             return Err(format!("{f:?} is no identifier of a fog, such as minecraft:fog_ocean"));
         }
-        let some = !fogs.is_empty();
-        self.host().set_fogs(player, fogs);
-        self.did(Deed::Fogs(player), some);
+        let plugin = self.id.clone();
+        self.meeting(player).set_fogs(&plugin, player, fogs);
         Ok(())
     }
 

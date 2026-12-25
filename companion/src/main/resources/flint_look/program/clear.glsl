@@ -1,5 +1,6 @@
 // Water, glass and the like, lit as they are drawn, over what is behind them. Water itself only
-// says how its surface lies: its colour comes from what one sees through it (composite.glsl).
+// says how its surface lies and what colour the biome gives it: how it looks comes from what one sees
+// through it (composite.glsl).
 #include "/lib/common.glsl"
 #ifdef VSH
 in vec4 mc_Entity;
@@ -51,7 +52,7 @@ void main() {
         }
         color = vec4(toLinear(tint.rgb), 0.004);
         facing = vec4(packNormal(n), lit.y, lit.x);
-        material = vec4(1.0, 0.02, 0.0, (float(KIND_WATER) + 0.5) / 16.0);
+        material = vec4(tint.rgb, (float(KIND_WATER) + 0.5) / 16.0);
         return;
     }
     vec4 c = texture(gtexture, uv) * tint;

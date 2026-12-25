@@ -1406,7 +1406,8 @@ what it sends.
   on while they are on the server. Look settings, names with numbers, go to Java players on
   `flint:look` before they join; the companion mod puts them into its own shaders.
   A plugin can lay fogs of the pack over the biome's for one Bedrock player (`set-fogs`). A client is
-  told all its fogs at once, so the border's red one goes along with them (`src/bedrock/conn/border.rs`).
+  told all its fogs at once, so those of all plugins go together (`Host::set_fogs`), and the border's red
+  one along with them (`src/bedrock/conn/border.rs`).
   Neither client can be told of light alone, so a plugin's lights for one player (`show-lights`: the torch in a
   hand, a burning mob) are the game's own light block, in air and still water only, and the client
   works the light out (`src/game/mirage.rs`). The world knows nothing of them.

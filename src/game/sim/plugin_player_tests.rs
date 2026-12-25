@@ -109,8 +109,19 @@ fn fogs_go_when_the_plugins_do() {
         drain(&mut rx).iter().filter_map(|e| if let Event::Fogs(f) = &**e { Some(f.to_vec()) } else { None }).collect::<Vec<_>>()
     };
     let deep = vec!["diver:deep".to_string()];
-    assert_eq!(laid(&mut s, &|s| Host::set_fogs(s, id, deep.clone())), [deep.clone()]);
-    assert_eq!(laid(&mut s, &|s| s.stop_plugins(&[])), [Vec::<String>::new()]);
+    let storm = vec!["storm:rain".to_string(), "storm:dark".to_string()];
+    let both = [deep.clone(), storm.clone()].concat();
+    let none = Vec::<String>::new();
+    assert_eq!(laid(&mut s, &|s| Host::set_fogs(s, "diver", id, deep.clone())), [deep.clone()]);
+    // Another plugin's lie beside them, in the order of the plugins' ids.
+    assert_eq!(laid(&mut s, &|s| Host::set_fogs(s, "storm", id, storm.clone())), [both.clone()]);
+    assert!(laid(&mut s, &|s| Host::set_fogs(s, "storm", id, storm.clone())).is_empty(), "nothing new");
+    assert!(laid(&mut s, &|s| Host::set_fogs(s, "bakery", id, Vec::new())).is_empty(), "it had none");
+    assert_eq!(laid(&mut s, &|s| Host::set_fogs(s, "diver", id, Vec::new())), [storm.clone()]);
+    assert_eq!(laid(&mut s, &|s| Host::set_fogs(s, "diver", id, deep.clone())), [both.clone()]);
+    // One that stops takes only its own along.
+    assert_eq!(laid(&mut s, &|s| s.plugin_gone("storm")), [deep.clone()]);
+    assert_eq!(laid(&mut s, &|s| s.stop_plugins(&[])), [none]);
 }
 
 #[test]
