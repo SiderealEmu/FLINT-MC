@@ -825,12 +825,13 @@ pub struct BiomeData {
 
 /// A holder set in a biome (`Holder` or `HolderSet` of carvers or placed features) as ids:
 /// a tag's members, and an entry spelled out in place as its JSON text. (What cannot be read is
-/// left out: `promotePartial`. `entry_check` has told of it.)
-fn holders(registry_name: &'static str, v: Option<&serde_json::Value>) -> Vec<String> {
+/// left out: `promotePartial`. `entry_check` has told of it. A plugin's biome, `all`, has whatever
+/// can be made.)
+fn holders(registry_name: &'static str, v: Option<&serde_json::Value>, all: bool) -> Vec<String> {
     use serde_json::Value;
     let one = |v: &Value| match v {
-        Value::String(s) => crate::game::codec::is_id(s).then(|| s.clone()),
-        o @ Value::Object(_) => crate::game::entry_format::can_be_read(registry_name, o).then(|| o.to_string()),
+        Value::String(s) => (all || crate::game::codec::is_id(s)).then(|| s.clone()),
+        o @ Value::Object(_) => (all || crate::game::entry_format::can_be_read(registry_name, o)).then(|| o.to_string()),
         _ => None,
     };
     match v {
@@ -842,9 +843,9 @@ fn holders(registry_name: &'static str, v: Option<&serde_json::Value>) -> Vec<St
 
 /// The features of each step (`PlacedFeature.LIST_OF_LISTS_CODEC`): a step that is none at all does
 /// not count, and the next ones take its place.
-fn steps(biome: &serde_json::Value) -> Vec<Vec<String>> {
+fn steps(biome: &serde_json::Value, all: bool) -> Vec<Vec<String>> {
     let steps = biome.get("features").and_then(|f| f.as_array()).into_iter().flatten();
-    steps.filter(|s| s.is_string() || s.is_object() || s.is_array()).map(|s| holders("worldgen/placed_feature", Some(s))).collect()
+    steps.filter(|s| s.is_string() || s.is_object() || s.is_array()).map(|s| holders("worldgen/placed_feature", Some(s), all)).collect()
 }
 
 /// Generation data of every biome, by Flint biome id.
@@ -856,13 +857,14 @@ pub fn data() -> &'static [BiomeData] {
             .iter()
             .map(|(name, _)| {
                 let Some(j) = crate::data::items::datapack_json(&format!("worldgen/biome/{name}")) else { return BiomeData::default() };
+                let all = crate::data::start_files::by_plugin("worldgen/biome", name);
                 BiomeData {
                     temperature: j.get("temperature").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
                     downfall: j.get("downfall").and_then(|v| v.as_f64()).unwrap_or(0.5) as f32,
                     precipitation: j.get("has_precipitation").and_then(|v| v.as_bool()).unwrap_or(true),
                     frozen: j.get("temperature_modifier").and_then(|v| v.as_str()) == Some("frozen"),
-                    carvers: holders("worldgen/carver", j.get("carvers")),
-                    features: steps(&j),
+                    carvers: holders("worldgen/carver", j.get("carvers"), all),
+                    features: steps(&j, all),
                 }
             })
             .collect()
@@ -870,20 +872,21 @@ pub fn data() -> &'static [BiomeData] {
 }
 
 /// Whether everything a data pack's biome names can be used.
-pub fn check(_id: &str, v: &serde_json::Value) -> Result<(), String> {
+pub fn check(id: &str, v: &serde_json::Value) -> Result<(), String> {
+    let all = crate::data::start_files::by_plugin("worldgen/biome", id);
     let tag = |reg: &str, v: Option<&serde_json::Value>| match v.and_then(|v| v.as_str()).and_then(|s| s.strip_prefix('#')) {
         Some(t) if crate::data::start_files::tag_ids(reg, t).is_none() => Err(format!("unknown tag {t} of {reg}")),
         _ => Ok(()),
     };
     let carvers = v.get("carvers").ok_or("No key carvers")?;
     tag("worldgen/carver", Some(carvers))?;
-    for c in holders("worldgen/carver", Some(carvers)) {
+    for c in holders("worldgen/carver", Some(carvers), all) {
         super::carver::Carver::get(&c).ok_or_else(|| format!("unknown or broken carver {c}"))?;
     }
     for step in v.get("features").and_then(|f| f.as_array()).ok_or("No key features")? {
         tag("worldgen/placed_feature", Some(step))?;
     }
-    for f in steps(v).into_iter().flatten() {
+    for f in steps(v, all).into_iter().flatten() {
         super::feature::placed_ref(&f)?;
     }
     Ok(())

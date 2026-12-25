@@ -65,6 +65,8 @@ pub struct Config {
     pub white_list: bool,
     /// Kick players who are not on the whitelist when it is reloaded or turned on.
     pub enforce_whitelist: bool,
+    /// A line to type in at the bottom of a terminal, with Tab and the arrow keys.
+    pub console_editing: bool,
     /// Show commands run from the console / RCON to online operators.
     pub broadcast_console_to_ops: bool,
     pub broadcast_rcon_to_ops: bool,
@@ -686,6 +688,7 @@ impl Default for Config {
             function_permission_level: 2,
             white_list: false,
             enforce_whitelist: false,
+            console_editing: true,
             broadcast_console_to_ops: true,
             broadcast_rcon_to_ops: true,
             force_gamemode: false,
@@ -847,6 +850,10 @@ function_permission_level = 2
 # enforce_whitelist kicks the rest when it changes.
 white_list = false
 enforce_whitelist = false
+# The console in a terminal: the line you type stays at the bottom, Tab completes commands,
+# and the arrow keys bring back earlier ones (.console_history). false: plain lines, for a
+# program that shows the console and is confused by this.
+console_editing = true
 # Show console and RCON commands to online operators.
 broadcast_console_to_ops = true
 broadcast_rcon_to_ops = true

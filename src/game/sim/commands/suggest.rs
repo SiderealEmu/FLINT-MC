@@ -47,6 +47,23 @@ impl Sim {
         }
     }
 
+    /// How a line typed on the console can go on.
+    pub(in crate::game::sim) fn complete(&mut self, typed: &str) -> (usize, Vec<String>) {
+        let line = typed.trim_start().trim_start_matches('/');
+        let before = typed.chars().count() - line.chars().count();
+        let (start, list) = match self.plugin_suggestions(CONSOLE, line).or_else(|| self.cross_save_suggestions(CONSOLE, line)) {
+            Some(answer) => answer,
+            None => self.suggestions(&self.server_source(Origin::Console), line),
+        };
+        let mut words: Vec<String> = list.into_iter().map(|(word, _)| word).collect();
+        // (`upgrade::is_command`: no command of the game's.)
+        if "upgrade".starts_with(line) {
+            words.push("upgrade".into());
+            words.sort_unstable();
+        }
+        (before + start as usize, words)
+    }
+
     /// `CommandDispatcher.getCompletionSuggestions` at the end of `line`: the character the
     /// completions begin at, and the completions.
     pub(in crate::game::sim) fn suggestions(&mut self, src: &Source, line: &str) -> Answer {
@@ -67,6 +84,9 @@ impl Sim {
                 Kind::Literal => complete::literal(&mut b, &node.name),
                 Kind::Argument(parser) if node.suggest == Some(Suggest::Plugin) => self.suggest_of_plugin(&mut b, &at, src, &input, parser),
                 Kind::Argument(parser) => {
+                    if matches!(src.origin, Origin::Console) {
+                        complete::unaided(&mut b, parser);
+                    }
                     if !self.suggest_own(&mut b, &args, src, &node.name, parser, node.suggest.as_ref()) && !complete::argument(&mut b, parser) {
                         self.suggest_known(&mut b, src, parser);
                     }
@@ -110,6 +130,7 @@ impl Sim {
                 b.named_ids(games.chain(crate::plugin::content::get().into_iter().flat_map(|c| c.mobs()).map(|m| m.id.clone())), "entity");
             }
             // (Clients know them.)
+            Some(Suggest::AvailableSounds) if matches!(src.origin, Origin::Console) => b.ids(crate::game::wire::sound_names().iter().map(|n| format!("minecraft:{n}"))),
             Some(Suggest::AvailableSounds | Suggest::PostEffects) => {}
             Some(Suggest::AskServer) => return self.suggest_asked(b, a, src, name, parser),
         }

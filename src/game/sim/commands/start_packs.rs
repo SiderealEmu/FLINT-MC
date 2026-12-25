@@ -55,9 +55,9 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
     if old && packs::safe_mode() && !plugin_packs::get().is_empty() {
         log::warn!("Safe mode leaves out what plugins add to the world too: new land will not have it");
     }
-    let Gathered { files, patches, structures, gone_templates, tags, in_tags } = gather(&found, &selected)?;
+    let Gathered { files, patches, structures, gone_templates, tags, in_tags, by_plugins } = gather(&found, &selected)?;
     template::set_sources(world.join("generated"), Some(template::PackTemplates { files: structures, vanilla_off: false, gone: gone_templates }));
-    start_files::install(files, patches, in_tags);
+    start_files::install(files, patches, in_tags, by_plugins);
     start_files::install_tags(tags);
     // (A plugin may have asked for a tag before its packs were there.)
     crate::data::items::tags_changed();
@@ -77,6 +77,8 @@ struct Gathered {
     tags: Files,
     /// What tags of these registries need and is not there (`start_files::in_tags`).
     in_tags: Vec<(&'static str, String)>,
+    /// The files that are a plugin's, or that one has changed.
+    by_plugins: BTreeSet<String>,
 }
 
 /// The files of each tag, by registry and id, each with its pack's place.
@@ -94,6 +96,8 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     let packs::Counting { files: counting, merges, gone, gone_templates, .. } = packs::counting(found, selected);
     // Each whole file's pack, by its place.
     let mut from: BTreeMap<String, usize> = BTreeMap::new();
+    let of_plugin = |at: usize| selected[at].starts_with(plugin_packs::PREFIX);
+    let mut by_plugins = BTreeSet::new();
     for (path, stack) in counting {
         let Some((ns, rest)) = path.split_once('/') else { continue };
         if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(|r| r.strip_suffix(".json")).and_then(packtags::split) {
@@ -122,6 +126,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
         match raw.json() {
             Ok(v) => {
                 from.insert(key.clone(), at);
+                by_plugins.extend(of_plugin(at).then(|| key.clone()));
                 files.insert(key, Some(Arc::new(v)));
             }
             Err(e) => errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}")),
@@ -151,6 +156,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
             None if gone.contains(key.as_str()) => None,
             None => vanilla.get(&key).and_then(|b| serde_json::from_slice(&b).ok()),
         };
+        by_plugins.extend(of_plugin(at).then(|| key.clone()));
         match have {
             Some(mut v) => {
                 plugin_packs::merge(&mut v, &patch);
@@ -167,13 +173,24 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     for path in gone.iter().filter(|p| registry_of(p).is_some()) {
         files.entry(path.to_string()).or_insert(None);
     }
+    // What tags of data packs need, and what only plugins' tags do.
+    let (mut needed, mut by_plugins_only) = (BTreeSet::new(), BTreeSet::new());
+    for ((reg, _), list) in &tags {
+        for (at, file) in list {
+            let set = if of_plugin(*at) { &mut by_plugins_only } else { &mut needed };
+            set.extend(packtags::needs(file).map(|id| (reg.clone(), id)));
+        }
+    }
+    by_plugins_only.retain(|n| !needed.contains(n));
     // A tag's members are the registry's entries: vanilla's files and the ones above. One that a
-    // tag needs may still come, as far as vanilla knows here; the start ends if it does not.
+    // tag needs may still come, as far as vanilla knows here; the start ends if it does not. (With
+    // a plugin's tag it does not: there is no such tag then.)
     let wanted = std::cell::RefCell::new(BTreeSet::new());
     let vanilla_at = selected.iter().position(|s| s == "vanilla");
     let exists = |reg: &str, id: &str, required: bool| {
         let key = format!("{reg}/{}", id.strip_prefix("minecraft:").unwrap_or(id));
         let there = files.get(&key).map_or_else(|| vanilla.contains(&key), |f| f.is_some());
+        let required = required && (there || !by_plugins_only.contains(&(reg.to_string(), id.to_string())));
         if !there && required {
             wanted.borrow_mut().extend(start_files::REGISTRIES.into_iter().find(|r| *r == reg).map(|r| (r, id.to_string())));
         }
@@ -182,7 +199,7 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     let merged = packtags::merge_checked(tags, vanilla_at, &gone, &|reg| start_files::REGISTRIES.contains(&reg), &exists, Some((selected, &mut |_, e| log::error!("{e}"))));
     let in_tags = wanted.into_inner().into_iter().collect();
     files.extend(merged);
-    Ok(Gathered { files, patches, structures, gone_templates, in_tags, tags: packtags::merge_unasked(own_tags, vanilla_at, &gone).into_iter().collect() })
+    Ok(Gathered { files, patches, structures, gone_templates, in_tags, by_plugins, tags: packtags::merge_unasked(own_tags, vanilla_at, &gone).into_iter().collect() })
 }
 
 /// A file's registry and its name in it, from its path below the namespace without `.json`.
@@ -225,7 +242,7 @@ pub fn check() -> Result<(), String> {
     if !errors.is_empty() {
         return Err(report(&errors));
     }
-    let records = crate::data::entry_check::check_packs();
+    let crate::data::entry_check::Found { wrong: records, passed } = crate::data::entry_check::check_packs();
     // (The generator only reads files that are in order.)
     let mut world = if records.is_empty() { crate::world::worldgen::check_packs() } else { Vec::new() };
     world.extend(crate::game::enchant_fx::check_packs().into_iter().map(|(id, e)| ("enchantment", id, e)));
@@ -237,7 +254,27 @@ pub fn check() -> Result<(), String> {
         let by = if who.is_empty() { String::new() } else { format!(" (data pack {})", who.join(", ")) };
         errors.entry(reg).or_default().push(format!("{}{by}: {e}", if id.contains(':') { id } else { format!("minecraft:{id}") }));
     }
-    if errors.is_empty() { Ok(()) } else { Err(report(&errors)) }
+    if !errors.is_empty() {
+        return Err(report(&errors));
+    }
+    tell_passed(passed);
+    Ok(())
+}
+
+/// What vanilla would refuse of the plugins' files, though they are used: a line for each plugin.
+fn tell_passed(passed: Vec<crate::data::entry_check::Wrong>) {
+    const MOST: usize = 5;
+    let mut by: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for (reg, id, e) in passed {
+        by.entry(plugin_packs::who_has(reg, &id).join(" and ")).or_default().push(if reg == "root" { e } else { format!("{reg}/{id}: {e}") });
+    }
+    for (who, mut what) in by {
+        let more = what.len().saturating_sub(MOST);
+        what.truncate(MOST);
+        let more = if more > 0 { format!("\n> and {more} more") } else { String::new() };
+        let who = if who.is_empty() { "Files of plugins hold".to_string() } else { format!("Files of {who} hold") };
+        log::warn!("plugins: {who} what Minecraft's own server would not take. They are used all the same:\n> {}{more}", what.join("\n> "));
+    }
 }
 
 /// For a test that changes what holds for the whole process: it runs in one of its own. This
@@ -1105,6 +1142,56 @@ mod tests {
             };
             assert_eq!(has, takes, "{preset}");
         }
+    }
+
+    /// What vanilla refuses in a data pack for its limits, a plugin may ask for, and gets it.
+    #[test]
+    fn plugins_may_go_beyond_vanillas_limits() {
+        use crate::game::plugin_packs::{self, PluginPack};
+        use crate::plugin::{WorldFile, WorldFileMode};
+        let Some(dir) = own_process("plugins_may_go_beyond_vanillas_limits") else { return };
+        let file = |path: &str, v: Value, mode| WorldFile { path: path.into(), contents: v.to_string().into_bytes(), mode };
+        let (whole, part) = (WorldFileMode::Replace, WorldFileMode::Merge);
+        let up = |y: i32, block: &str| {
+            json!({"feature": {"type": "minecraft:simple_block", "to_place": {"id": block}}, "placement": [
+                {"type": "minecraft:heightmap", "heightmap": "WORLD_SURFACE_WG"}, {"type": "minecraft:offset", "x": 0, "y": y, "z": 0},
+            ]})
+        };
+        let biome = json!({"features": [["one:high", up(50, "minecraft:emerald_block")]], "carvers": []});
+        let source = json!({"type": "minecraft:multi_noise", "preset": null, "biomes": [
+            {"biome": "one:moor", "parameters": {"temperature": 0, "humidity": 0, "continentalness": 0, "erosion": 0, "depth": 0, "weirdness": 0, "offset": 0}},
+        ]});
+        let pool = json!({"fallback": "minecraft:empty", "elements": [
+            {"weight": 200, "element": {"element_type": "minecraft:single_pool_element", "location": "minecraft:igloo/top", "processors": "minecraft:empty", "projection": "rigid"}},
+        ]});
+        let files = vec![
+            file("one/worldgen/placed_feature/high.json", up(40, "minecraft:gold_block"), whole),
+            file("one/worldgen/biome/moor.json", changed("worldgen/biome/plains", biome), whole),
+            file("minecraft/dimension/overworld.json", json!({"generator": {"biome_source": source}}), part),
+            file("one/worldgen/template_pool/huts.json", pool, whole),
+            file("one/tags/worldgen/biome/ours.json", json!({"values": ["one:moor", "one:not_there"]}), whole),
+            file("one/villager_trade/odd.json", json!({"wants": {"id": "minecraft:stick", "count": 1000}, "gives": {"id": "minecraft:stone", "count": -5}}), whole),
+        ];
+        plugin_packs::install(vec![PluginPack::new("one", "One", files)]);
+        read(&dir, Some((&[], &[]))).unwrap();
+        let found = crate::data::entry_check::check_packs();
+        assert_eq!(found.wrong, []);
+        let odd: Vec<&str> = found.passed.iter().map(|(_, id, _)| id.as_str()).collect();
+        assert!(["one:high", "one:moor", "one:huts"].iter().all(|id| odd.contains(id)), "{:?}", found.passed);
+        check().unwrap();
+        assert!(start_files::tag_ids("worldgen/biome", "one:ours").is_none());
+
+        let w = World::open_with(&dir, 1, 256, &normal()).unwrap();
+        let p = ChunkPos { x: 3, z: -2 };
+        let t = std::time::Instant::now();
+        while !w.load_if_ready(p) {
+            assert!(t.elapsed().as_secs() < 60, "no chunk");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let r = data::blocks::registry();
+        let all: Vec<(i32, &str)> = (-60..300).flat_map(|y| (0..256).map(move |i| (y, w.get_block(48 + i % 16, y, -32 + i / 16)))).map(|(y, b)| (y, r.block_of(b).name)).collect();
+        let at = |name: &str| all.iter().find(|b| b.1 == name).unwrap_or_else(|| panic!("no {name}")).0;
+        assert_eq!(at("emerald_block"), at("gold_block") + 10);
     }
 
     #[test]

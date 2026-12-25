@@ -13,6 +13,9 @@ macro_rules! ok {
     };
 }
 
+/// Whoever types on the console, where a player's id is asked for.
+const CONSOLE: i32 = i32::MIN;
+
 pub(super) mod admin;
 pub(super) mod advcmd;
 mod stopwatch;
@@ -538,8 +541,11 @@ pub(super) fn wrap_degrees(d: f32) -> f32 {
 impl Sim {
     // ---------- sources ----------
 
-    /// The permission level of a player (op level, or 0).
+    /// The permission level of a player (op level, or 0), or of whoever types on the console.
     pub(super) fn level_of(&self, id: i32) -> u8 {
+        if id == CONSOLE {
+            return 4;
+        }
         self.players.get(&id).map(|p| self.cmd.admin.level(p.snap.uuid, &p.snap.name)).unwrap_or(0)
     }
 
