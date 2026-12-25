@@ -17,6 +17,10 @@
 //! - `/quit <number>`: cancels a job.
 //! - `/ruin <land>`: makes a world of land that `make_chunk` gets wrong in one way or another.
 //! - `/tune`: plays and stops sounds by names that are none.
+//! - `/pardon <player>`: comes before the game's own and wants to run that, but runs itself.
+//! - `/circle [<times>]`: runs itself, so many times each time.
+//! - `/litter <times>`: whenever something dies, so many others are born and die.
+//! - `/pingpong`: goes to the Nether, and back from wherever it gets.
 //!
 //! Asked `back` by another plugin, it asks that one something in turn; asked `slow <ms>`, it takes
 //! that long for its answer, `spin` never ends, and `crash` panics.
@@ -29,17 +33,34 @@ unsafe extern "C" {
     fn symlink(to: *const std::ffi::c_char, at: *const std::ffi::c_char) -> std::ffi::c_int;
 }
 
-struct Misbehave;
+struct Misbehave {
+    /// How many are born when something dies.
+    litter: usize,
+    pingpong: bool,
+}
+
+impl Misbehave {
+    /// A mob is born, and dies at once.
+    fn short_life(&self) {
+        let at = Location { dimension: Dimension::Overworld, x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 };
+        if let Ok(id) = server::spawn_entity("minecraft:silverfish", at, None) {
+            server::damage(id, 1000.0, None);
+        }
+    }
+}
 
 impl Plugin for Misbehave {
     fn enable() -> Result<Self, String> {
-        for name in ["spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit", "ruin", "tune"] {
+        for name in [
+            "spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit", "ruin", "tune", "pardon", "circle", "litter",
+            "pingpong",
+        ] {
             Command::new(name).register()?;
         }
-        Ok(Misbehave)
+        Ok(Misbehave { litter: 0, pingpong: false })
     }
 
-    fn on_command(&mut self, _sender: CommandSender, command: String, args: Vec<String>) -> Outcome {
+    fn on_command(&mut self, sender: CommandSender, command: String, args: Vec<String>) -> Outcome {
         match command.as_str() {
             "spin" => {
                 let mut n = 0u64;
@@ -107,7 +128,38 @@ impl Plugin for Misbehave {
                 }
                 server::stop_sound(1, None);
             }
+            "pardon" => {
+                let said = server::run_command(&format!("execute run pardon {}", args.join(" ")));
+                server::reply(&format!("pardon said: {}", said.join(" / ")));
+            }
+            "circle" => {
+                for _ in 0..args.first().and_then(|n| n.parse().ok()).unwrap_or(1) {
+                    server::run_command(&format!("circle {}", args.join(" ")));
+                }
+            }
+            "litter" => {
+                self.litter = args.first().and_then(|n| n.parse().ok()).unwrap_or(1);
+                self.short_life();
+            }
+            "pingpong" => {
+                self.pingpong = !self.pingpong;
+                if let CommandSender::Player(p) = sender {
+                    p.teleport(Location { dimension: Dimension::Nether, ..p.location });
+                }
+            }
             _ => return Outcome::Cancel,
+        }
+        Outcome::Allow
+    }
+
+    fn on_entity_death(&mut self, _entity: Entity, _killer: Option<i32>) -> Outcome {
+        (0..self.litter).for_each(|_| self.short_life());
+        Outcome::Allow
+    }
+
+    fn on_change_dimension(&mut self, player: Player, from: Dimension) -> Outcome {
+        if self.pingpong {
+            player.teleport(Location { dimension: from, ..player.location });
         }
         Outcome::Allow
     }

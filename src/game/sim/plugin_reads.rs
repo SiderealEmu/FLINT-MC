@@ -71,7 +71,16 @@ fn chunk_blocks(c: &crate::world::chunk::Chunk) -> pl::ChunkBlocks {
         }
         // Light sections start one below the world's.
         let (sky, glow) = (&c.sky[s + 1], &c.block_light[s + 1]);
-        light.extend((0..4096).map(|i| sky.get(i) << 4 | glow.get(i) & 15));
+        match (sky.uniform(), glow.uniform()) {
+            (Some(sky), Some(glow)) => light.resize(light.len() + 4096, sky << 4 | glow),
+            // (Two of a kind in each byte.)
+            _ => {
+                let from = light.len();
+                light.resize(from + 4096, 0);
+                let two = light[from..].as_chunks_mut::<2>().0.iter_mut();
+                two.zip(sky.levels().iter().zip(&glow.levels())).for_each(|(two, (sky, glow))| *two = [sky << 4 | glow & 15, sky & 0xf0 | glow >> 4]);
+            }
+        }
     }
     let bottom = c.dim.min_y();
     let surface: Vec<i32> = (0..256).map(|i| (c.top(HM_WORLD_SURFACE, i & 15, i >> 4) - 1).max(bottom - 1)).collect();

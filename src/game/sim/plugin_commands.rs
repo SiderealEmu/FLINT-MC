@@ -72,7 +72,9 @@ impl Sim {
         let Some(cmd) = self.plugins.command(name) else { return Err(CmdError::key("command.unknown.command")) };
         if self.plugins.busy() {
             // From inside a plugin call: it runs once that call returns.
-            self.cmd.for_plugins.push((a.st.clone(), src.clone()));
+            self.one_more_command(&cmd).map_err(|why| CmdError::new(Text::plain(why)))?;
+            self.cmd.for_plugins.push_back((a.st.clone(), src.clone()));
+            self.plugins.queue.push(pl::Queued::ReadCommand);
             return Ok(1);
         }
         let values = if cmd.forms.is_empty() { Vec::new() } else { self.command_values(a, &typed.kinds, src)? };
@@ -80,15 +82,28 @@ impl Sim {
         self.use_plugin_command(&cmd, src, &words, values)
     }
 
-    /// Commands that something a plugin did wanted from plugins.
-    pub(super) fn plugin_commands_waiting(&mut self) {
-        for (st, src) in std::mem::take(&mut self.cmd.for_plugins) {
-            let back = self.dim();
-            self.enter(src.dim);
-            if let Err(e) = self.cmd_of_plugin(&Args { st: &st }, &src) {
-                self.fail(&src, e.into_msg());
-            }
-            self.enter(back);
+    /// Whether a plugin may have one more plugin's command done: not if commands have set each other
+    /// off without an end up to here (a plugin's `/pardon` that runs `pardon` runs itself).
+    pub(super) fn one_more_command(&mut self, cmd: &pl::CommandInfo) -> Result<(), String> {
+        if self.plugins.queue.takes_command() {
+            return Ok(());
+        }
+        let name = cmd.own_name();
+        let most = pl::Chain::COMMANDS;
+        let why = format!(
+            "/{name} of the plugin {} was not run: plugins' commands went on and on running each other (a chain may be {most} long)",
+            self.plugins.owner_of(cmd)
+        );
+        self.plugins_go_on(&why);
+        Err(why)
+    }
+
+    /// The next command that something a plugin did wanted from a plugin.
+    pub(super) fn plugin_command_waiting(&mut self) {
+        let Some((st, src)) = self.cmd.for_plugins.pop_front() else { return };
+        self.enter(src.dim);
+        if let Err(e) = self.cmd_of_plugin(&Args { st: &st }, &src) {
+            self.fail(&src, e.into_msg());
         }
     }
 

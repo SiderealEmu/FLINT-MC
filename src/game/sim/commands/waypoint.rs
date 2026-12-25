@@ -622,7 +622,7 @@ impl Sim {
     /// A player joined or left a team, or their team changed (`ServerScoreboard
     /// .updatePlayerWaypoint`): their locator bar colour may differ.
     pub(in crate::game::sim) fn waypoint_team_changed(&mut self, holder: &str) {
-        if let Some(p) = self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(holder)) {
+        if let Some(p) = self.players.named(holder) {
             let (id, d) = (p.snap.id, p.snap.dim);
             self.cmd.waypoints.levels.entry(d).or_default().retrack.push(id);
         }

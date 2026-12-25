@@ -895,7 +895,8 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `permission("myplugin.node")` lets the server's owner decide who may use it instead
   (see "Permissions" below). `run_command` runs any command as the console and returns
   its output. `run_command_as` runs one as a player. (`/plugins` and plugins' commands run
-  after the call that asked for them.)
+  after the call that asked for them. Beware of running your own command: where your plugin
+  has a `/pardon`, `run_command("pardon Alex")` is that one.)
 - **Time:** `schedule(delay, period)` in ticks (20 a second), `cancel_task`,
   `current_tick`. Timers also run while nobody is online.
 - **Saved data:** `flint_plugin::storage` is a key-value store that survives restarts
@@ -5626,6 +5627,11 @@ downloads = "console"  # see "Getting plugins and newer versions"
   other plugins carry on. `/plugins reload` starts it again.
   What the server does for it in between (a command, a structure to build, another plugin's
   answer) is not held against it, up to 20 times `timeout_ms`.
+- Plugins cannot set each other off without an end, nor themselves. When commands of plugins
+  run commands of plugins, such a chain may be 32 long: one more is not run, `run_command` says why, and
+  the log names the command and its plugin. Of events that come of what plugins do when they hear of
+  others (a mob dies, and the plugin kills the next one), the game takes 64 in a row, then has a tick
+  of its own before it goes on.
 - Plugins see only their own data folder and their own database. They have no network
   access beyond the web requests and the web site the owner allows them, no environment variables and no
   other files.

@@ -269,7 +269,7 @@ pub(super) struct CmdState {
     pub block: Option<cmdblock::Run>,
     /// The plugin's command that is being done, and those that wait until no plugin is at work.
     pub given: Option<plugin_commands::Given>,
-    pub for_plugins: Vec<(Stage, Source)>,
+    pub for_plugins: std::collections::VecDeque<(Stage, Source)>,
 }
 
 /// What runs a command for one source.
@@ -422,7 +422,7 @@ impl CmdState {
             conns: HashMap::new(),
             block: None,
             given: None,
-            for_plugins: Vec::new(),
+            for_plugins: Default::default(),
         }
     }
 

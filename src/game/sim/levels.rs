@@ -26,6 +26,23 @@ pub(super) struct Players {
     pub elsewhere: Option<Arc<Vec<super::apart::Away>>>,
     /// What everyone is told is taken down here while a recording is made (replays.rs).
     pub tape: Option<Arc<Tape>>,
+    /// Who may have a name, by its hash (`small_hash`): made when a name is looked for (`named`),
+    /// forgotten when somebody comes or goes.
+    names: std::sync::OnceLock<rustc_hash::FxHashMap<u64, smallvec::SmallVec<[i32; 2]>>>,
+}
+
+/// A hash of a name that is the same in capitals and in small letters.
+fn small_hash(name: &str) -> u64 {
+    use std::hash::Hasher;
+    let mut h = rustc_hash::FxHasher::default();
+    for part in name.as_bytes().chunks(8) {
+        let mut eight = [0; 8];
+        eight[..part.len()].copy_from_slice(part);
+        // (This bit is all that tells a capital from a small letter. That a few signs become one
+        // as well does no harm.)
+        h.write_u64(u64::from_le_bytes(eight) | 0x2020_2020_2020_2020);
+    }
+    h.finish()
 }
 
 impl std::ops::Index<&i32> for Players {
@@ -37,7 +54,7 @@ impl std::ops::Index<&i32> for Players {
 
 impl Players {
     pub fn new() -> Self {
-        Players { map: Default::default(), touched: Default::default(), dim: Dim::Overworld, sleep: Dim::every().map(|_| Default::default()).collect(), tape: None, #[cfg(test)] elsewhere: None }
+        Players { map: Default::default(), touched: Default::default(), dim: Dim::Overworld, sleep: Dim::every().map(|_| Default::default()).collect(), tape: None, names: Default::default(), #[cfg(test)] elsewhere: None }
     }
 
     // ----- recordings -----
@@ -75,6 +92,9 @@ impl Players {
     #[inline]
     pub fn get_mut(&mut self, id: &i32) -> Option<&mut Player> {
         self.touched.one(*id);
+        // (Only tests give somebody another name.)
+        #[cfg(test)]
+        self.names.take();
         self.map.get_mut(id)
     }
     #[inline]
@@ -85,10 +105,12 @@ impl Players {
     pub fn insert(&mut self, id: i32, mut p: Player) -> Option<Player> {
         p.tape.clone_from(&self.tape);
         self.touched.one(id);
+        self.names.take();
         self.map.insert(id, p)
     }
     pub fn remove(&mut self, id: &i32) -> Option<Player> {
         self.touched.one(*id);
+        self.names.take();
         self.map.remove(id)
     }
     /// Everyone online that this simulation has: only the players of its own level while levels
@@ -99,6 +121,7 @@ impl Players {
     /// The players of a level leave this simulation.
     pub fn drain_level(&mut self, d: Dim, to: &mut Vec<Player>) {
         self.touched.all();
+        self.names.take();
         to.extend(self.map.extract_if(|_, p| p.snap.dim == d).map(|(_, p)| p));
     }
     /// Tests: nobody may look for the players of other levels where they are not.
@@ -112,6 +135,23 @@ impl Players {
     pub fn all(&self) -> Values<'_, i32, Player> {
         self.complete();
         self.map.values()
+    }
+    /// Who is online by this name, in capitals or small letters (`PlayerList.getPlayerByName`): of
+    /// several the first in the list of players. Data packs ask this for every score of a made-up
+    /// name, so it does not look at everybody.
+    #[track_caller]
+    pub fn named(&self, name: &str) -> Option<&Player> {
+        self.complete();
+        let names = self.names.get_or_init(|| {
+            let mut names = rustc_hash::FxHashMap::<_, smallvec::SmallVec<_>>::default();
+            self.map.iter().for_each(|(&id, p)| names.entry(small_hash(&p.snap.name)).or_default().push(id));
+            names
+        });
+        let is = |p: &&Player| p.snap.name.eq_ignore_ascii_case(name);
+        let found = names.get(&small_hash(name)).and_then(|ids| ids.iter().filter_map(|id| self.map.get(id)).filter(is).min_by_key(|p| p.online_place()));
+        #[cfg(test)]
+        assert_eq!(found.map(|p| p.snap.id), self.map.values().filter(is).min_by_key(|p| p.online_place()).map(|p| p.snap.id), "the index of names is old");
+        found
     }
     pub fn all_mut(&mut self) -> ValuesMut<'_, i32, Player> {
         self.touched.all();
