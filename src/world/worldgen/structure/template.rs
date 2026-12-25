@@ -995,28 +995,49 @@ fn clamped_lerp_inverse(dist: i32, min_dist: i32, max_dist: i32, min_chance: f32
     }
 }
 
+impl Modifier {
+    /// None: it cannot be read, and the rule leaves the block's data alone.
+    fn read(m: &Value) -> Option<Modifier> {
+        Some(match strip(m.get("type")?.as_str()?) {
+            "passthrough" => Modifier::Passthrough,
+            "clear" => Modifier::Clear,
+            "append_loot" => Modifier::AppendLoot(m.get("loot_table")?.as_str().filter(|id| crate::game::codec::is_id(id))?.to_string()),
+            "append_static" => match crate::game::component_format::smallest(&json_to_nbt(m.get("data")?)) {
+                Tag::Compound(c) => Modifier::AppendStatic(c),
+                _ => return None,
+            },
+            _ => return None,
+        })
+    }
+}
+
 impl PosTest {
-    fn parse(v: Option<&Value>) -> Result<PosTest, String> {
-        let Some(v) = v else { return Ok(PosTest::Always) };
-        let f = |k: &str, d: f32| v.get(k).and_then(|x| x.as_f64()).map_or(d, |x| x as f32);
-        let i = |k: &str, d: i32| v.get(k).and_then(|x| x.as_i64()).map_or(d, |x| x as i32);
-        Ok(match strip(v.get("predicate_type").and_then(|t| t.as_str()).unwrap_or("")) {
+    /// (One that cannot be read holds everywhere: `lenientOptionalFieldOf`.)
+    fn parse(v: Option<&Value>) -> PosTest {
+        v.and_then(Self::read).unwrap_or(PosTest::Always)
+    }
+
+    fn read(v: &Value) -> Option<PosTest> {
+        let of = |k: &str| v.get(k).map_or(Some(0.0), Value::as_f64);
+        let (f, i) = (|k: &str| of(k).map(|v| v as f32), |k: &str| of(k).map(|v| v as i32));
+        Some(match strip(v.get("predicate_type").and_then(|t| t.as_str()).unwrap_or("")) {
             "always_true" => PosTest::Always,
             "linear_pos" => {
-                PosTest::Linear { min_chance: f("min_chance", 0.0), max_chance: f("max_chance", 0.0), min_dist: i("min_dist", 0), max_dist: i("max_dist", 0) }
+                PosTest::Linear { min_chance: f("min_chance")?, max_chance: f("max_chance")?, min_dist: i("min_dist")?, max_dist: i("max_dist")? }
             }
             "axis_aligned_linear_pos" => PosTest::AxisLinear {
-                min_chance: f("min_chance", 0.0),
-                max_chance: f("max_chance", 0.0),
-                min_dist: i("min_dist", 0),
-                max_dist: i("max_dist", 0),
-                axis: match v.get("axis").and_then(|a| a.as_str()).unwrap_or("y") {
+                min_chance: f("min_chance")?,
+                max_chance: f("max_chance")?,
+                min_dist: i("min_dist")?,
+                max_dist: i("max_dist")?,
+                axis: match v.get("axis").map_or(Some("y"), Value::as_str)? {
                     "x" => 0,
+                    "y" => 1,
                     "z" => 2,
-                    _ => 1,
+                    _ => return None,
                 },
             },
-            t => return Err(format!("unknown pos rule test {t}")),
+            _ => return None,
         })
     }
 
@@ -1139,28 +1160,12 @@ impl Processor {
             "rule" => {
                 let mut rules = Vec::new();
                 for r in v.get("rules").and_then(|r| r.as_array()).ok_or("rules")? {
-                    let modifier = match r.get("block_entity_modifier") {
-                        None => Modifier::Passthrough,
-                        Some(m) => match strip(m.get("type").and_then(|t| t.as_str()).unwrap_or("")) {
-                            "passthrough" => Modifier::Passthrough,
-                            "clear" => Modifier::Clear,
-                            "append_loot" => Modifier::AppendLoot(m.get("loot_table").and_then(|t| t.as_str()).ok_or("loot_table")?.to_string()),
-                            "append_static" => match json_to_nbt(m.get("data").ok_or("data")?) {
-                                t @ Tag::Compound(_) => match crate::game::component_format::smallest(&t) {
-                                    Tag::Compound(c) => Modifier::AppendStatic(c),
-                                    _ => unreachable!("still a compound"),
-                                },
-                                _ => return Err("append_static data".into()),
-                            },
-                            t => return Err(format!("unknown block entity modifier {t}")),
-                        },
-                    };
                     rules.push(Rule {
                         input: RuleTest::parse(r.get("input_predicate").ok_or("input_predicate")?)?,
                         location: RuleTest::parse(r.get("location_predicate").ok_or("location_predicate")?)?,
-                        position: PosTest::parse(r.get("position_predicate"))?,
+                        position: PosTest::parse(r.get("position_predicate")),
                         output: state_of(r.get("output_state").ok_or("output_state")?)?,
-                        modifier,
+                        modifier: r.get("block_entity_modifier").and_then(Modifier::read).unwrap_or(Modifier::Passthrough),
                     });
                 }
                 Processor::Rule(rules)
@@ -1172,7 +1177,7 @@ impl Processor {
             "block_age" => Processor::BlockAge(v.get("mossiness").and_then(|x| x.as_f64()).ok_or("mossiness")? as f32),
             "gravity" => Processor::Gravity(
                 Hm::from_name(v.get("heightmap").and_then(|x| x.as_str()).unwrap_or("WORLD_SURFACE_WG")).ok_or("heightmap")?,
-                v.get("offset").and_then(|x| x.as_i64()).unwrap_or(0) as i32,
+                v.get("offset").and_then(crate::world::worldgen::providers::Whole::whole).unwrap_or(0) as i32,
             ),
             "jigsaw_replacement" => Processor::JigsawReplacement,
             "protected_blocks" => Processor::Protected(BlockSet::parse(v.get("value").ok_or("value")?)?),

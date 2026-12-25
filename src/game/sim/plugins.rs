@@ -122,14 +122,6 @@ pub(crate) fn state_string(state: u16) -> String {
     s
 }
 
-/// Takes the picture that fills a player's screen away.
-fn no_full_picture(edition: Edition) -> CmdEvent {
-    match edition {
-        Edition::Bedrock => CmdEvent::FullPicture(None),
-        Edition::Java => CmdEvent::BossBar { uuid: pictures::FULL_BAR, op: BossOp::Remove },
-    }
-}
-
 fn same_picture(a: &pl::ScreenPicture, b: &pl::ScreenPicture) -> bool {
     (a.width, a.height, a.corner as u8, a.x, a.y) == (b.width, b.height, b.corner as u8, b.x, b.y) && a.pixels == b.pixels
 }
@@ -536,6 +528,9 @@ impl Sim {
         self.enter(level);
         if std::mem::take(&mut self.plugins.commands_changed) {
             self.plugin_commands_changed();
+        }
+        if !self.plugins.fallen.is_empty() {
+            self.plugins_fell();
         }
         self.perms_settle();
         // What came of something in the queue goes to its end: it would fill the stack otherwise,
@@ -1063,7 +1058,7 @@ impl Sim {
         }
         for id in sc.full_pictures.keys() {
             if let Some(p) = self.players.get(id) {
-                p.send(Event::Cmd(Arc::new(no_full_picture(p.snap.edition))));
+                p.send(Event::Cmd(Arc::new(CmdEvent::FullPicture(None))));
             }
         }
         for id in sc.pictures.keys() {
@@ -1114,6 +1109,7 @@ impl Sim {
         sc.scenes.remove(&id);
         sc.fades.remove(&id);
         sc.full_pictures.remove(&id);
+        sc.held.remove(&id);
         if !(sc.forms.is_empty() && sc.bars.is_empty() && sc.sidebars.is_empty() && sc.menus.is_empty() && sc.pictures.is_empty() && sc.marks.is_empty()) {
             sc.menus.remove(&id);
             sc.forms.remove(&id);
@@ -2304,7 +2300,13 @@ impl pl::Host for Sim {
         self.plug_flight(id)
     }
 
-    fn hold_still(&mut self, id: i32, still: bool) {
+    fn hold_still(&mut self, plugin: &str, id: i32, still: bool) {
+        let held = &mut self.plugins.screens.held;
+        if still && self.players.get(&id).is_some() {
+            held.insert(id, plugin.to_string());
+        } else {
+            held.remove(&id);
+        }
         self.plug_hold_still(id, still)
     }
 
@@ -4026,17 +4028,10 @@ impl pl::Host for Sim {
         if full.get(&id).is_some_and(|by| by != plugin) {
             return Err("another plugin's picture fills this player's screen".into());
         }
-        let event = if p.snap.edition == Edition::Bedrock {
-            pictures::check_full_on_bedrock(&picture)?;
-            CmdEvent::FullPicture(Some(Box::new(picture)))
-        } else {
-            let name = pictures::full_text(&picture);
-            let first = !full.contains_key(&id);
-            let op = if first { BossOp::Add { name, progress: 0.0, color: pictures::BLANK_BAR, style: 0, flags: 0 } } else { BossOp::Name(name) };
-            CmdEvent::BossBar { uuid: pictures::FULL_BAR, op }
-        };
+        pictures::check_full(&picture, p.snap.edition == Edition::Bedrock)?;
         full.insert(id, plugin.to_string());
-        p.send(Event::Cmd(Arc::new(event)));
+        // (The connection makes of it what the client is sent, when the line has room for it.)
+        p.send(Event::Cmd(Arc::new(CmdEvent::FullPicture(Some(Arc::new(picture))))));
         Ok(())
     }
 
@@ -4045,7 +4040,7 @@ impl pl::Host for Sim {
         if full.get(&id).is_some_and(|by| by == plugin) {
             full.remove(&id);
             if let Some(p) = self.players.get(&id) {
-                p.send(Event::Cmd(Arc::new(no_full_picture(p.snap.edition))));
+                p.send(Event::Cmd(Arc::new(CmdEvent::FullPicture(None))));
             }
         }
     }

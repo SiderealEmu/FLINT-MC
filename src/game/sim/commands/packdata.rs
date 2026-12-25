@@ -133,28 +133,35 @@ fn check<R: Send>(files: &[Json], packs: &[String], names: &mut Named, errors: &
 
 /// Read all of `files` (no functions, function tags or structures), check them and put them in
 /// place, or leave everything as it was and say what is wrong. The advancements come back.
-/// `packs`: the selection; `gone`: vanilla's files that a pack takes away; `told`: what was
-/// logged.
-pub(super) fn load_data(files: Vec<File>, packs: &[String], vanilla_at: Option<usize>, gone: &BTreeSet<&'static str>, told: &mut Vec<String>) -> Result<BTreeMap<String, Value>, Vec<String>> {
+/// `packs`: the selection; `gone`: vanilla's files that a pack takes away; `told`: what there is
+/// to log about them; `first`: this is the start, which has already told what is wrong with the
+/// tags of the registries it read.
+pub(super) fn load_data(files: Vec<File>, packs: &[String], vanilla_at: Option<usize>, gone: &BTreeSet<&'static str>, told: &mut Vec<String>, first: bool) -> Result<BTreeMap<String, Value>, Vec<String>> {
     let mut errors: Vec<String> = Vec::new();
-    let mut tell = |e: String| {
-        log::error!("{e}");
+    let mut tell = |reg: &str, e: String| {
+        if !(first && crate::data::start_files::REGISTRIES.contains(&reg)) {
+            log::error!("{e}");
+        }
         told.push(e);
     };
     let mut tag_lists: BTreeMap<(String, String), Vec<(usize, Value)>> = BTreeMap::new();
     let (mut entries, mut loot, mut advancements, mut recipes) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     let of_recipes = marks(files.iter().filter(|f| matches!(f.kind, Kind::Recipe)), (vanilla_at, gone));
-    let read = crew::map(&files, 16, |f| f.stack.iter().map(|(at, raw)| (*at, raw.json())).collect::<Vec<_>>());
+    let read = crew::map(&files, 16, |f| {
+        let tag = matches!(f.kind, Kind::Tag(_));
+        let one = |raw: &Raw| if tag { packtags::read_file(raw) } else { raw.json().map_err(|e| (e, false)) };
+        f.stack.iter().map(|(at, raw)| (*at, one(raw))).collect::<Vec<_>>()
+    });
     for (f, read) in files.into_iter().zip(read) {
         let (list, dir) = match f.kind {
             Kind::Tag(reg) => {
                 for (at, v) in read {
-                    match v {
-                        Ok(v) => tag_lists.entry((reg.clone(), f.id.clone())).or_default().push((at, v)),
-                        Err(e) => {
-                            let (ns, name) = f.id.split_once(':').unwrap_or(("minecraft", &f.id));
-                            tell(format!("Couldn't read tag list {} from {ns}:tags/{reg}/{name}.json in data pack {}: {e}", f.id, packs[at]));
-                        }
+                    if let Err((e, _)) = &v {
+                        let (ns, name) = f.id.split_once(':').unwrap_or(("minecraft", &f.id));
+                        tell(&reg, format!("Couldn't read tag list {} from {ns}:tags/{reg}/{name}.json in data pack {}: {e}", f.id, packs[at]));
+                    }
+                    if !matches!(v, Err((_, false))) {
+                        tag_lists.entry((reg.clone(), f.id.clone())).or_default().extend(v.ok().map(|v| (at, v)));
                     }
                 }
                 continue;
@@ -169,7 +176,7 @@ pub(super) fn load_data(files: Vec<File>, packs: &[String], vanilla_at: Option<u
         let mut file = Json { dir, id: f.id, pack, v: None };
         match v {
             Ok(v) => file.v = Some(Arc::new(v)),
-            Err(e) => errors.push(file.error(packs, &e)),
+            Err((e, _)) => errors.push(file.error(packs, &e)),
         }
         list.push(file);
     }

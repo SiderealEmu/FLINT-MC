@@ -813,9 +813,9 @@ side ([guide](plugin-sdk/README.md)).
   text goes (chat, titles, boss bars, the sidebar, forms, item names). Tested with
   scripted clients; the official games still to be tried.
 - [x] What a map plugin needs: whole chunks read at once and lists of the ones that changed,
-  pictures on a Java player's screen (with the server's pack), maps drawn by plugins for
-  both editions, and a web site of the plugin's own. Tested with scripted clients;
-  pictures on the screen still to be seen in the official game.
+  pictures on a player's screen (with the server's pack), in a corner or over all of it (API
+  0.111), maps drawn by plugins for both editions, and a web site of the plugin's own. Seen in the
+  Java game and tested with scripted clients; still to be seen on a phone, a controller and a console.
 - [x] Item menus players can put items into: backpacks, workbenches of a plugin's own, trade
   and donation boxes, and stashes that keep the items with the world. Tested with scripted
   clients.

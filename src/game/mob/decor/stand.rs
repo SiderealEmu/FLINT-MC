@@ -3,6 +3,7 @@
 //! its own (two quick hits from a player, one arrow, any blast).
 
 use super::super::kinds::{Behavior, Interact, Kind};
+use super::super::pickup;
 use super::super::scene::Ent;
 use super::super::types_gen::{id, meta};
 use super::super::{Action, Cx, Damage, Mob, MobType, combat, data::Value, motion, slot};
@@ -110,15 +111,6 @@ fn pose(m: &Mob, id: u8) -> [f32; 3] {
     match m.data.get(id) {
         Value::Rotations(r) => *r,
         _ => [0.0; 3],
-    }
-}
-
-/// The slot an item goes to on a stand (`getEquipmentSlotForItem` with the stand's
-/// `canUseSlot`: no body or saddle slot, and a switched-off slot sends it to the hand).
-fn slot_for(m: &Mob, stack: &ItemStack) -> usize {
-    match made_for(stack) {
-        Some(s) if s != slot::BODY && s != slot::SADDLE && !disabled(m, s) => s,
-        _ => slot::MAINHAND,
     }
 }
 
@@ -454,6 +446,11 @@ impl Behavior for ArmorStand {
     }
 
     /// Bedrock draws a hidden, named stand by whether it wears anything (`Synced.dressed`).
+    /// No body or saddle slot, and none that is switched off.
+    fn can_use_slot(&self, m: &Mob, s: usize) -> bool {
+        s != slot::BODY && s != slot::SADDLE && !disabled(m, s)
+    }
+
     fn equipment_changed(&self, m: &mut Mob, _cx: &mut Cx) {
         let dressed = m.equipment.iter().any(|i| !i.is_empty());
         m.data.set_dressed(dressed);
@@ -522,7 +519,7 @@ impl Behavior for ArmorStand {
         if is_marker(m) {
             return Interact::Pass;
         }
-        let wanted = slot_for(m, held);
+        let wanted = pickup::slot_for_item(m, held);
         if held.is_empty() {
             let clicked = clicked_slot(m, at);
             let target = if disabled(m, clicked) { wanted } else { clicked };

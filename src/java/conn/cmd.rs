@@ -786,20 +786,24 @@ impl Play {
                     });
                 }
             }
-            CmdEvent::Pictures(_) | CmdEvent::FullPicture(_) | CmdEvent::Fade(_) => {} // Bedrock's
+            CmdEvent::Pictures(_) | CmdEvent::Fade(_) => {} // Bedrock's
+            CmdEvent::FullPicture(p) => self.full_picture(p.as_ref()),
             CmdEvent::Scene(told) => self.scene(told),
-            CmdEvent::BossBar { uuid, op } => {
-                let around = self.bossbars.apply(uuid, op);
-                for bar in &around.before {
-                    self.boss_bar(bar, &BossOp::Remove);
-                }
-                if around.send {
-                    self.boss_bar(uuid, op);
-                }
-                for (bar, op) in &around.after {
-                    self.boss_bar(bar, op);
-                }
-            }
+            CmdEvent::BossBar { uuid, op } => self.change_bar(uuid, op),
+        }
+    }
+
+    /// A bar changes, and those around it have to follow.
+    pub(super) fn change_bar(&mut self, uuid: &Uuid, op: &BossOp) {
+        let around = self.bossbars.apply(uuid, op);
+        for bar in &around.before {
+            self.boss_bar(bar, &BossOp::Remove);
+        }
+        if around.send {
+            self.boss_bar(uuid, op);
+        }
+        for (bar, op) in &around.after {
+            self.boss_bar(bar, op);
         }
     }
 
