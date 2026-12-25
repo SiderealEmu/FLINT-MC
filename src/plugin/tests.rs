@@ -305,6 +305,9 @@ impl Host for Mock {
             CommandSender::Console => self.log.push(format!("console {msg}")),
         }
     }
+    fn refuse(&mut self, why: &str) {
+        self.log.push(format!("refused: {why}"));
+    }
     fn kick(&mut self, id: i32, reason: &str) {
         self.log.push(format!("kick {id} {reason}"));
     }
