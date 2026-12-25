@@ -76,8 +76,9 @@ fn land_comes_back_as_it_was() {
     let now = s.read_blocks(low, high).unwrap();
     let mut left = others(&first, &now);
     assert_eq!(left.remove(&("minecraft:air", "minecraft:gold_block")), Some(9), "what is outside of it stays");
-    // (Which of two chunks was the first to put its plants into the other is up to the threads.)
-    assert!(left.values().sum::<usize>() < 500, "{left:?}");
+    // Which of two chunks was the first to put its plants into the other is up to the threads. There is
+    // a cave full of moss here, so that makes some hundred blocks, of more than 100,000.
+    assert!(left.values().sum::<usize>() < 2_500, "{left:?}");
     assert_eq!(first.data.len(), now.data.len());
 }
 
