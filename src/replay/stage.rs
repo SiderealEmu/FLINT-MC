@@ -148,6 +148,7 @@ impl Stage {
                         m.data = data.clone();
                         (m.health, m.max_health) = (*health, *max_health);
                     }
+                    MobUpdate::Air { data, .. } => m.data = data.clone(),
                     MobUpdate::Attributes { list, .. } => {
                         for a in list {
                             match m.attrs.iter_mut().find(|o| o.0 == a.0) {
@@ -398,7 +399,7 @@ fn update(u: &mut MobUpdate) {
         | MobUpdate::Flight { id: n, .. }
         | MobUpdate::Piece { id: n, .. }
         | MobUpdate::CartSteps { id: n, .. } => id(n),
-        MobUpdate::Data { id: n, data: d, .. } => {
+        MobUpdate::Data { id: n, data: d, .. } | MobUpdate::Air { id: n, data: d, .. } => {
             id(n);
             data(d);
         }
@@ -523,7 +524,7 @@ pub fn sound(ev: &Event) -> bool {
     let update = |u: &MobUpdate| match u {
         MobUpdate::Move { ty, from, to, .. } => kind(*ty) && at(from) && at(to),
         MobUpdate::Exact { at: s, .. } | MobUpdate::Head { at: s, .. } | MobUpdate::Far { at: s, .. } => kind(s.ty) && at(&s.pos),
-        MobUpdate::Data { data, .. } => fits(data),
+        MobUpdate::Data { data, .. } | MobUpdate::Air { data, .. } => fits(data),
         MobUpdate::Flight { pos, .. } => at(pos),
         MobUpdate::Piece { pos, turn, .. } => at(pos) && turn.iter().all(|c| c.is_finite()),
         _ => true,

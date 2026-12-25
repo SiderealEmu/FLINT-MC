@@ -405,7 +405,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
                 }
             }
         }
-        MobUpdate::Far { .. } => return None, // for Bedrock
+        MobUpdate::Far { .. } | MobUpdate::Air { due: true, .. } => return None, // for Bedrock
         MobUpdate::Exact { id, head_yaw, at } => {
             b.var(*id);
             b.var(0); // a plain way
@@ -449,6 +449,12 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
         }
         MobUpdate::Data { id, data, dirty, .. } => {
             if !entity_data(&mut b, *id, data, *dirty) {
+                return None;
+            }
+            super::packets::cb::SET_ENTITY_DATA
+        }
+        MobUpdate::Air { id, data, .. } => {
+            if !entity_data(&mut b, *id, data, crate::game::mob::track::AIR) {
                 return None;
             }
             super::packets::cb::SET_ENTITY_DATA

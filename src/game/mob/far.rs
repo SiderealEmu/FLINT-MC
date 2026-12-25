@@ -6,6 +6,9 @@
 //! hears of a mob every third tick, as vanilla has it; Bedrock players at least [`FAR`] away do every
 //! sixth, which for a mob on natural land is most of the time.
 //!
+//! And what no client shows, how much air a mob has left, Bedrock players hear on those ticks only,
+//! however near it is.
+//!
 //! What they are told is the same for all of them, so its packet is made once too: every sixth tick
 //! a mob that did anything says what of it is new since the last time (`MobUpdate::Far`). A client that
 //! was told something else meanwhile, because its player came closer or went away, is told
@@ -43,6 +46,8 @@ pub struct Told {
     ground: bool,
     /// The others were told something since.
     due: bool,
+    /// Its air changed since.
+    air: bool,
 }
 
 #[cfg(test)]
@@ -69,13 +74,21 @@ pub fn tick(m: &mut Mob, out: &mut Vec<MobUpdate>, first: usize) {
     }
     let far = &mut m.tracker.far;
     far.due |= out[first..].iter().any(|u| matches!(u, MobUpdate::Move { .. } | MobUpdate::Head { .. }));
+    far.air |= out[first..].iter().any(|u| matches!(u, MobUpdate::Air { .. }));
     // (Its clock has gone on already.)
-    if !far.due || (m.tracker.ticks - 1) % EVERY as i32 != 0 {
+    if (m.tracker.ticks - 1) % EVERY as i32 != 0 {
+        return;
+    }
+    if std::mem::take(&mut far.air) {
+        let data = if m.looks_like_a_person() { super::own::person(m) } else { m.data.snapshot() };
+        out.push(MobUpdate::Air { id: m.id, data, due: true });
+    }
+    if !m.tracker.far.due {
         return;
     }
     let placed = m.vehicle.is_none();
     let t = &m.tracker;
-    let now = Told { pos: if placed { t.base } else { t.far.pos }, pitch: t.pitch, yaw: t.yaw, head: t.head, ground: m.on_ground, due: false };
+    let now = Told { pos: if placed { t.base } else { t.far.pos }, pitch: t.pitch, yaw: t.yaw, head: t.head, ground: m.on_ground, due: false, air: false };
     let was = &t.far;
     let bit = |differs: bool, bit: News| if differs { bit } else { 0 };
     let news = gone(was.pos, now.pos)

@@ -145,6 +145,8 @@ type Client struct {
 	forget               bool
 	rawPackets, rawBytes atomic.Int64
 	rawPacked            atomic.Int64        // the batches as they came, compressed
+	rawMixes             map[string]int      // which kinds came together, and how often
+	rawBatches           atomic.Int64        // how many they were
 	packed               atomic.Int64        // those of all times, also before `raw`
 	rawKinds             map[uint32][2]int64 // by packet id: how many, and their bytes
 

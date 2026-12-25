@@ -106,11 +106,12 @@ func load(args []string) int {
 	}
 	time.Sleep(5 * time.Second)
 	bytes, packets := counted(all)
-	packed := make([]int64, len(all))
+	packed, batches := make([]int64, len(all)), int64(0)
 	for i, c := range all {
+		batches -= c.rawBatches.Load()
 		packed[i] = c.rawPacked.Load()
 	}
-	kinds0, wire0 := byKind(all[0]), wireBytes()
+	kinds0, wire0, sent0 := byKind(all[0]), wireBytes(), netstat("/proc/net/snmp", "Udp:", "OutDatagrams")
 	from, start := threads(s.cmd.Process.Pid), time.Now()
 	time.Sleep(time.Duration(*secs) * time.Second)
 	took := time.Since(start).Seconds()
@@ -123,10 +124,11 @@ func load(args []string) int {
 	}
 	least, most := math.Inf(1), 0.0
 	for i, c := range all {
+		batches += c.rawBatches.Load()
 		v := float64(c.rawPacked.Load()-packed[i]) / took / 1000
 		least, most = min(least, v), max(most, v)
 	}
-	kinds1, wire1 := byKind(all[0]), wireBytes()
+	kinds1, wire1, sent1 := byKind(all[0]), wireBytes(), netstat("/proc/net/snmp", "Udp:", "OutDatagrams")
 	sum := map[string]float64{}
 	total := 0.0
 	for id, t := range to {
@@ -152,18 +154,30 @@ func load(args []string) int {
 	}
 	each := took * float64(*players)
 	fmt.Printf("; each player %.0f packets and %.1f kB a second; packed %.1f to %.1f; %d lost\n", float64(p-packets)/each, float64(b-bytes)/each/1000, least, most, lost)
-	fmt.Printf("on the wire, both ways: %.1f kB a second for each player; the packets of one player, a second:", float64(wire1-wire0)/each/1000)
-	pool := packet.NewServerPool()
+	fmt.Printf("on the wire, both ways: %.1f kB in %.1f datagrams a second for each player, who hears something %.1f times a second; the packets of one player, a second:", float64(wire1-wire0)/each/1000, float64(sent1-sent0)/each, float64(batches)/each)
 	ids := slices.SortedFunc(maps.Keys(kinds1), func(a, b uint32) int { return cmp.Compare(kinds1[b][1]-kinds0[b][1], kinds1[a][1]-kinds0[a][1]) })
 	for _, id := range ids[:min(*kindsShown, len(ids))] {
-		name := fmt.Sprint(id)
-		if f, ok := pool[id]; ok {
-			name = strings.TrimPrefix(fmt.Sprintf("%T", f()), "*packet.")
-		}
-		fmt.Printf(" %s %.0f (%.0f B)", name, float64(kinds1[id][0]-kinds0[id][0])/took, float64(kinds1[id][1]-kinds0[id][1])/took)
+		fmt.Printf(" %s %.0f (%.0f B)", kindName(id), float64(kinds1[id][0]-kinds0[id][0])/took, float64(kinds1[id][1]-kinds0[id][1])/took)
 	}
 	fmt.Println()
+	if LoadLists {
+		all[0].mu.Lock()
+		defer all[0].mu.Unlock()
+		mixes := all[0].rawMixes
+		for _, m := range slices.SortedFunc(maps.Keys(mixes), func(a, b string) int { return cmp.Or(mixes[b]-mixes[a], cmp.Compare(a, b)) }) {
+			fmt.Printf("%6d times together: %s\n", mixes[m], m)
+		}
+	}
 	return 0
+}
+
+var serverPackets = packet.NewServerPool()
+
+func kindName(id uint32) string {
+	if f, ok := serverPackets[id]; ok {
+		return strings.TrimPrefix(fmt.Sprintf("%T", f()), "*packet.")
+	}
+	return fmt.Sprint(id)
 }
 
 // LoadLists is set if `load` is to keep and take apart the packets it counts.
@@ -203,6 +217,9 @@ func about(c *Client, ms int64) (lines []string) {
 			say("%s moved, up to %.0f blocks away", types[pk.EntityRuntimeID], far(p))
 		case *packet.SetActorData:
 			say("%s data %v", types[pk.EntityRuntimeID], slices.Sorted(maps.Keys(pk.EntityMetadata)))
+		case *packet.UpdateBlock:
+			p := pk.Position
+			say("block %08x, layer %d, up to %.0f blocks away", pk.NewBlockRuntimeID, pk.Layer, far([3]float32{float32(p[0]), float32(p[1]), float32(p[2])}))
 		case *packet.LevelSoundEvent:
 			say("%s sound %v, up to %.0f blocks away", pk.EntityType, pk.SoundType, far(pk.Position))
 		}
@@ -221,19 +238,22 @@ func byKind(c *Client) map[uint32][2]int64 {
 }
 
 // wireBytes is what this machine has sent over IP so far.
-func wireBytes() int64 {
-	raw, _ := os.ReadFile("/proc/net/netstat")
+func wireBytes() int64 { return netstat("/proc/net/netstat", "IpExt:", "OutOctets") }
+
+// netstat is one of the kernel's counters: lines come in pairs, names and values.
+func netstat(file, group, name string) int64 {
+	raw, _ := os.ReadFile(file)
 	var names []string
 	for _, line := range strings.Split(string(raw), "\n") {
 		f := strings.Fields(line)
-		if len(f) == 0 || f[0] != "IpExt:" {
+		if len(f) == 0 || f[0] != group {
 			continue
 		}
 		if names == nil {
 			names = f
 			continue
 		}
-		if i := slices.Index(names, "OutOctets"); i > 0 {
+		if i := slices.Index(names, name); i > 0 {
 			n, _ := strconv.ParseInt(f[i], 10, 64)
 			return n
 		}
