@@ -232,6 +232,26 @@ const SPAWNS: C = Rec(&[
     Must("spawn_costs", Map(&Named("entity_type"), &Rec(&[Must("energy_budget", Double), Must("charge", Double)]))),
 ]);
 
+/// `ChatType.DIRECT_CODEC`.
+pub fn chat_type(t: &Tag) -> Read {
+    const DECORATION: C = Rec(&[
+        Must("translation_key", Str),
+        Must("parameters", List(&Enum(&["sender", "target", "content"]))),
+        Or("style", C::Own(super::component_format::style), D::Empty),
+    ]);
+    read(&Rec(&[Must("chat", DECORATION), Must("narration", DECORATION)]), t)
+}
+
+/// `EnchantmentProvider.DIRECT_CODEC`.
+pub fn enchantment_provider(t: &Tag) -> Read {
+    const PROVIDER: C = By("type", &Named("enchantment_provider_type"), |kind| match kind {
+        "single" => &[Must("enchantment", Reg("enchantment")), Must("level", COUNT)],
+        "by_cost" => &[Must("enchantments", Set("enchantment")), Must("cost", COUNT)],
+        _ => &[Must("enchantments", Set("enchantment")), Must("min_cost", IntIn(1, 10000)), Must("max_cost_span", IntIn(0, 10000))],
+    });
+    read(&PROVIDER, t)
+}
+
 /// `IntProviders.CODEC`.
 const COUNT: C = C::Own(|t| read(&Either(&Int, &COUNTS), t));
 const COUNTS: C = By("type", &Named("int_provider_type"), |kind| match kind {

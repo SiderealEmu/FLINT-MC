@@ -48,7 +48,6 @@ use Is::*;
 const COST: &[Field] = &[("base", true, Int(i32::MIN as i64, i32::MAX as i64)), ("per_level_above_first", true, Int(i32::MIN as i64, i32::MAX as i64))];
 const SPAWN: Field = ("spawn_conditions", true, Recs(&[("priority", true, Int(i32::MIN as i64, i32::MAX as i64)), ("condition", false, Rec(&[("type", true, Id)]))]));
 const WOLF_ASSETS: &[Field] = &[("wild", true, Id), ("tame", true, Id), ("angry", true, Id)];
-const DECORATION: &[Field] = &[("translation_key", true, Str), ("parameters", true, List)];
 const TRADE_COST: &[Field] = &[("id", true, Id), ("count", false, Provider)];
 const PET_SOUNDS: &[Field] = &[("ambient_sound", true, Sound), ("death_sound", true, Sound), ("hurt_sound", true, Sound)];
 
@@ -104,7 +103,6 @@ const FORMATS: &[(&str, &[Field])] = &[
             ("death_message_type", false, OneOf(&["default", "fall_variants", "intentional_game_design"])),
         ],
     ),
-    ("chat_type", &[("chat", true, Rec(DECORATION)), ("narration", true, Rec(DECORATION))]),
     ("wolf_variant", &[("assets", true, Rec(WOLF_ASSETS)), ("baby_assets", true, Rec(WOLF_ASSETS)), SPAWN]),
     ("pig_variant", &[("asset_id", true, Id), ("baby_asset_id", true, Id), ("model", false, OneOf(&["normal", "cold"])), SPAWN]),
     ("cow_variant", &[("asset_id", true, Id), ("baby_asset_id", true, Id), ("model", false, OneOf(&["normal", "cold", "warm"])), SPAWN]),
@@ -140,7 +138,13 @@ const FORMATS: &[(&str, &[Field])] = &[
 
 /// Those whose formats are there in full.
 const EXACT: &[(&str, fn(&crate::nbt::Tag) -> Read)] =
-    &[("world_clock", |t| codec::read(&codec::C::Unit, t)), ("timeline", env_format::timeline), ("dimension_type", env_format::dimension_type)];
+    &[
+        ("world_clock", |t| codec::read(&codec::C::Unit, t)),
+        ("timeline", env_format::timeline),
+        ("dimension_type", env_format::dimension_type),
+        ("enchantment_provider", env_format::enchantment_provider),
+        ("chat_type", env_format::chat_type),
+    ];
 
 /// What is wrong with the packs' entries: (registry, id, the reasons).
 pub fn check_packs() -> Vec<(&'static str, String, String)> {
