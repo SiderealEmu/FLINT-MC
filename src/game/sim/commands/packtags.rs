@@ -605,7 +605,7 @@ mod tests {
             (json!({}), "No key values in MapLike[{}]"),
             (json!({"values": 3}), "Not a json array: 3"),
             (json!({"values": ["a", "A B"]}), "Failed to parse either. First: Not a valid resource location: A B Non [a-z0-9/._-] character in path of location: minecraft:A B; Second: Not a JSON object: \"A B\""),
-            (json!({"values": [{"id": "a", "required": 1}]}), "Failed to parse either. First: Not a string: {\"id\":\"a\",\"required\":1}; Second: Not a boolean: 1"),
+            (json!({"values": [{"id": "a", "required": 1}]}), "Not a boolean: 1"),
             (json!({"values": [], "replace": "no"}), "Not a boolean: \"no\""),
         ] {
             assert_eq!(misread(&bad).as_deref(), Some(words), "{bad}");

@@ -87,8 +87,9 @@ mod tests {
         assert_eq!(read.to_string().matches("null").count(), 0, "{read}");
         assert_eq!(told("recipe", Value::Null), "Not a JSON object: null");
         assert_eq!(told("advancement", json!({"criteria": {"a": null}})), "Not a JSON object: null missed input: {\"a\":null}; Advancement criteria cannot be empty");
-        assert_eq!(told("advancement", json!({"criteria": {"a": {"trigger": "tick"}}, "requirements": [null]})), "Not a json array: null");
-        assert_eq!(told("advancement", json!({"criteria": {"a": {"trigger": "tick"}}, "requirements": [[null]]})), "Not a string: null");
+        let unmet = "Advancement completion requirements did not exactly match specified criteria. Missing: [a]. Unknown: []";
+        assert_eq!(told("advancement", json!({"criteria": {"a": {"trigger": "tick"}}, "requirements": [null]})), format!("Not a json array: null; {unmet}"));
+        assert_eq!(told("advancement", json!({"criteria": {"a": {"trigger": "tick"}}, "requirements": [[null]]})), format!("Not a string: null; {unmet}"));
         assert!(told("loot_table", json!({"pools": [{"rolls": null, "entries": []}]})).starts_with("No key rolls in MapLike[{\"entries\":[],\"rolls\":null}]"));
     }
 
