@@ -203,6 +203,61 @@ fn end_portal_platform_credits_and_respawn() {
     assert!(!evs.iter().any(|e| matches!(**e, Event::PortalTravel | Event::ShowCredits)), "no sound or credits this time");
 }
 
+/// Whoever reads the End's poem is in no level: nobody sees them, they see nobody, and nothing can
+/// happen to them (`ServerPlayer.showEndCredits`). Then they are back whole.
+#[test]
+fn who_reads_the_poem_is_out_of_the_world() {
+    let mut t = sim("portal-poem");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    let (b, mut rb) = join(&mut t, [2.5, -60.0, 0.5]);
+    let cow = super::riding_tests::mob_at(&mut t, "cow", [4.5, -60.0, 0.5]);
+    // The spawn point is close by, so that they come back to the same level.
+    t.console_command(&format!("spawnpoint p{a} 6 -60 6"), false);
+    let p = t.players.get_mut(&a).unwrap();
+    (p.health, p.food, p.view, p.age) = (15.0, 12, 10, 100);
+    p.inv.slots[0] = ItemStack::new(items::item_id("dirt").unwrap(), 5);
+    t.track_players();
+    t.track_mobs();
+    drain(&mut ra);
+    drain(&mut rb);
+    t.show_credits(a);
+    let evs = drain(&mut ra);
+    let hidden = |evs: &[Arc<Event>], who: i32| evs.iter().any(|e| matches!(&**e, Event::PlayersHidden(l) if l.contains(&who)));
+    assert!(hidden(&evs, b) && evs.iter().any(|e| matches!(&**e, Event::MobsHidden(l) if l[..] == [cow])));
+    assert!(matches!(**evs.last().unwrap(), Event::ShowCredits));
+    t.track_players();
+    t.track_mobs();
+    let evs = drain(&mut rb);
+    assert!(hidden(&evs, a) && !evs.iter().any(|e| matches!(**e, Event::Poof { .. })));
+    assert!(t.players[&a].sees.is_empty() && !t.mobs.seen.contains_key(&a));
+    // Nothing hurts them, nobody finds them near, and what lies there stays.
+    assert!(!t.hurt(a, 5.0, DamageKind::Generic, None, 0.0) && !t.hurt(a, 1000.0, DamageKind::Kill, None, 0.0));
+    let orb = t.spawn_entity([0.5, -60.0, 0.5], [0.0; 3], Body::Xp { value: 7, count: 1 });
+    t.tick += 1;
+    t.tick_one_level(true);
+    assert!(t.entities.contains_key(&orb), "nobody takes the orb");
+    assert_eq!((t.players[&a].xp_total, t.players[&a].health), (0, 15.0));
+    t.console_command("execute positioned 0 -60 0 run tag @e[type=player,limit=1,sort=nearest] add near", false);
+    t.console_command("tag @a add here", false);
+    let tags = |t: &Sim, id: i32| format!("{:?}", t.players[&id].extra.get("Tags"));
+    assert!(tags(&t, b).contains("near") && !tags(&t, a).contains("near") && tags(&t, a).contains("here"));
+    // Showing them again changes nothing.
+    drain(&mut ra);
+    t.show_credits(a);
+    assert!(!drain(&mut ra).iter().any(|e| matches!(**e, Event::ShowCredits)));
+    drain(&mut rb);
+    t.respawn(a);
+    t.track_players();
+    t.track_mobs();
+    let evs = drain(&mut ra);
+    assert!(evs.iter().any(|e| matches!(**e, Event::YouRespawned { .. })) && change(&evs).is_none());
+    assert!(drain(&mut rb).iter().any(|e| matches!(&**e, Event::PlayerShown(p, _) if p.id == a)));
+    let p = &t.players[&a];
+    assert_eq!((p.feet(), p.health, p.food, p.inv.slots[0].count), ([6.5, -59.9, 6.5], 15.0, 12, 5));
+    assert!(p.alive() && p.sees[..] == [b] && t.mobs.seen[&a].contains(&cow));
+    assert!(t.hurt(b, 1.0, DamageKind::Generic, None, 0.0));
+}
+
 #[test]
 fn spawn_points_in_other_dimensions() {
     let mut t = sim("portal-spawn");

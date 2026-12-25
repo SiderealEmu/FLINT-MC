@@ -757,7 +757,7 @@ impl Sim {
             .players
             .iter()
             .filter_map(|u| self.players.values().find(|q| q.snap.uuid == *u))
-            .filter(|q| q.gamemode != 1 && q.draws_mobs() && !q.dead)
+            .filter(|q| q.gamemode != 1 && q.draws_mobs() && q.alive())
             .map(|q| ([q.snap.pos.x, q.snap.pos.y, q.snap.pos.z], q.height()))
             .filter(|e| dist2f(e.0, c) <= r2)
             .collect();

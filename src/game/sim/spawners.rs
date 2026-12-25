@@ -96,7 +96,7 @@ fn player_near(players: &Players, p: P, range: i32) -> bool {
     let c = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
     let r2 = (range as f64) * (range as f64);
     players.values().any(|q| {
-        if !q.draws_mobs() || q.dead {
+        if !q.draws_mobs() || !q.alive() {
             return false;
         }
         let (dx, dy, dz) = (q.snap.pos.x - c[0], q.snap.pos.y - c[1], q.snap.pos.z - c[2]);

@@ -231,7 +231,7 @@ impl Sim {
     /// `Entity.push` on a player: added to its motion. As on vanilla a Java player's client
     /// hears of it only if a hurt goes with it; `sync` sends it either way.
     pub(super) fn push_player(&mut self, id: i32, vel: [f64; 3], sync: bool) {
-        let Some(p) = self.players.get_mut(&id).filter(|p| !p.dead && p.gamemode != 3) else { return };
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.alive() && p.gamemode != 3) else { return };
         p.pushed(vel);
         if vel != [0.0; 3] && (sync || p.snap.edition == Edition::Bedrock) {
             p.melee.owed = Owed::Push;
@@ -349,7 +349,7 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return NOT };
         let gone = motion::len2(m.moved);
-        if !p.dead && (gone > 1.0e-7 || motion::len2(m.asked) - gone < 1.0e-7) {
+        if p.alive() && (gone > 1.0e-7 || motion::len2(m.asked) - gone < 1.0e-7) {
             p.record_move(Move { from: p.feet(), to: pos, asked: Some(m.asked) });
         }
         // Its steps count as well: somebody on a ladder slides down in the server's eyes,

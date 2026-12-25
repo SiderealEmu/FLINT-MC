@@ -179,7 +179,7 @@ impl Sim {
         self.mobs.customs.cats = 1200;
         // `getRandomPlayer`: anyone alive.
         let mut players = self.who_is_here();
-        players.retain(|(id, _)| !self.players[id].dead);
+        players.retain(|(id, _)| self.players[id].alive());
         if players.is_empty() {
             return;
         }

@@ -745,7 +745,7 @@ impl Sim {
         let target = self
             .players
             .values()
-            .filter(|p| !p.dead && p.gamemode != 3 && p.inv.at(slot.unwrap_or(p.inv.selected)).is_empty())
+            .filter(|p| p.alive() && p.gamemode != 3 && p.inv.at(slot.unwrap_or(p.inv.selected)).is_empty())
             .filter(|p| p.bb().intersects(&bb))
             .map(|p| p.snap.id)
             .min();

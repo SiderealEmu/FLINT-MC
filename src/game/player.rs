@@ -1166,9 +1166,15 @@ impl Player {
         self.health_dirty = true;
     }
 
-    /// `LivingEntity.tickDeath`: a second after dying the body is taken out of the world.
+    /// `LivingEntity.isAlive`: not dead, nor out of the world to read the End's poem.
+    pub fn alive(&self) -> bool {
+        !self.dead && !self.portal.won_game
+    }
+
+    /// `Entity.isRemoved`: a second after dying the body is taken out of the world
+    /// (`LivingEntity.tickDeath`), and at once when the credits begin (`showEndCredits`).
     pub fn body_gone(&self) -> bool {
-        self.dead && self.death_ticks >= 20
+        self.dead && self.death_ticks >= 20 || self.portal.won_game
     }
 
     /// Dead, and nothing more happens to the body. (On Mojang's Bedrock server that is so at once.)
@@ -1176,9 +1182,10 @@ impl Player {
         self.body_gone() || self.dead && self.snap.edition == super::Edition::Bedrock
     }
 
-    /// A dead Java player whose body is gone sees nobody and nothing until it respawns.
+    /// A dead Java player whose body is gone sees nobody and nothing until it respawns, and nor
+    /// does anybody who reads the End's poem.
     pub fn unseeing(&self) -> bool {
-        self.snap.edition == super::Edition::Java && self.body_gone()
+        self.portal.won_game || self.snap.edition == super::Edition::Java && self.body_gone()
     }
 
     /// Whether the world around the player goes on (`ChunkMap.skipPlayer`, `updatePlayerStatus`): it

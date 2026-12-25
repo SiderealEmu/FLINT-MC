@@ -533,3 +533,4 @@ nether@*/sleep*/LevelEvent[event 2021] (never-sent)  # crumbs of the bed that bl
 nether@*/sleep*/LevelEvent[event 2001] (only-flint)  # as above
 nether@*/sleep*/LevelEventGeneric:SerialisedEventData (value)  # the list of blocks an explosion took, as in the explosion scripts
 nether@*/*/LevelSoundEvent[player:* land]:Position[*] (value)  # where they were thrown to
+nether@*/campfire*/LevelSoundEvent[block.campfire.crackle] (*)  # at random, every one to five seconds, on both

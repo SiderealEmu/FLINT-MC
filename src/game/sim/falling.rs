@@ -387,7 +387,7 @@ impl Sim {
         let players: Vec<i32> = self
             .players
             .values()
-            .filter(|p| !p.dead && p.gamemode != 1 && p.gamemode != 3 && p.bb().intersects(&bb))
+            .filter(|p| p.alive() && p.gamemode != 1 && p.gamemode != 3 && p.bb().intersects(&bb))
             .map(|p| p.snap.id)
             .collect();
         let mobs: Vec<i32> = self.entities_in_box(&bb).into_iter().map(|(m, _)| m).filter(|m| self.mobs.list.get(m).is_some_and(|m| m.alive() && m.t.has(MobType::LIVING))).collect();

@@ -20,7 +20,11 @@ func init() {
 			at := protocol.BlockPos{int32(x), -60, int32(z + 2)}
 			look := func() { c.useBlock(at, 1, [3]float32{0.5, 0.8, 0.5}) }
 			shut := func() { c.Send(&packet.ContainerClose{WindowID: 0xff, ContainerType: 0xff}) }
-			for _, b := range []string{"chest", "ender_chest", "barrel", "undyed_shulker_box"} {
+			box := "undyed_shulker_box"
+			if e.Srv.Kind == "flint" {
+				box = "shulker_box"
+			}
+			for _, b := range []string{"chest", "ender_chest", "barrel", box} {
 				e.Phase("get " + b)
 				e.Console("setblock %d -60 %d %s", x, z+2, b)
 				c.Ticks(12)

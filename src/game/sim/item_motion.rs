@@ -639,11 +639,11 @@ impl Sim {
             let mut best: Option<(f64, i32)> = None;
             for (&pid, p) in self.players.iter() {
                 let d = dist2(p);
-                if p.picks_up() && d < 64.0 && best.is_none_or(|(bd, bid)| d < bd || (d == bd && pid < bid)) {
+                if p.picks_up() && !p.body_gone() && d < 64.0 && best.is_none_or(|(bd, bid)| d < bd || (d == bd && pid < bid)) {
                     best = Some((d, pid));
                 }
             }
-            best.map(|(_, pid)| pid).filter(|pid| !self.players[pid].dead)
+            best.map(|(_, pid)| pid).filter(|pid| self.players[pid].alive())
         };
         let target = following
             .and_then(|f| self.players.get(&f))

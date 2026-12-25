@@ -169,7 +169,7 @@ impl Sim {
         let Some(by) = &mut p.hurt_by else { return };
         by.ticks = by.ticks.wrapping_add(1);
         let by = *by;
-        let lives = |id: i32| self.players.get_near(&id).map(|p| !p.dead).or_else(|| self.mobs.list.get(&id).map(|m| m.alive()));
+        let lives = |id: i32| self.players.get_near(&id).map(|p| p.alive()).or_else(|| self.mobs.list.get(&id).map(|m| m.alive()));
         let found = match lives(by.id) {
             Some(alive) => Some((by.id, alive)),
             // (Not looked for in every tick: it may be gone for good.)
