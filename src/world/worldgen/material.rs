@@ -897,6 +897,8 @@ impl<'r> State<'r> {
         let many = (s.high - s.low + 1) as usize;
         self.each.clear();
         self.each.resize(many, None);
+        // Whose values `noise_run` has: the cases mostly are bands of one and the same noise.
+        let mut noise_of = None;
         // The last case first: those before it go over what it gave.
         for case in self.cases.iter().rev() {
             self.holds.clear();
@@ -904,8 +906,11 @@ impl<'r> State<'r> {
             for a in &self.asked[case.from..case.to] {
                 match a.cond {
                     Cond::Noise { slot, min, max, .. } => {
-                        self.noise_run.resize(many, 0.0);
-                        self.noise3d_columns[*slot].run(&self.rules.noises[*slot].1, x, s.low, z, &mut self.noise_run);
+                        if noise_of != Some(*slot) {
+                            noise_of = Some(*slot);
+                            self.noise_run.resize(many, 0.0);
+                            self.noise3d_columns[*slot].run(&self.rules.noises[*slot].1, x, s.low, z, &mut self.noise_run);
+                        }
                         for (h, v) in self.holds.iter_mut().zip(&self.noise_run) {
                             let v = *v as f64;
                             *h &= (v >= *min && v <= *max) == a.want;

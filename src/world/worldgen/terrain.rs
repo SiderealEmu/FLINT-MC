@@ -1196,7 +1196,7 @@ mod tests {
         let water = |offset: i32, stone: bool| json!({"type": "water", "offset": offset, "surface_depth_multiplier": -1, "add_stone_depth": stone});
         let gradient = |low: i32, high: i32| json!({"type": "vertical_gradient", "random_name": "test", "true_at_and_below": {"absolute": low}, "false_at_and_above": {"absolute": high}});
         let made_up = all(vec![
-            when(gradient(-60, -40), all(vec![when(noise("ice", true, 0.0, 0.3), block("ice")), when(not(noise("gravel", true, -0.1, 9.0)), block("gravel"))])),
+            when(gradient(-60, -40), all(vec![when(noise("ice", true, 0.0, 0.3), block("ice")), when(noise("ice", true, 0.4, 9.0), block("blue_ice")), when(not(noise("gravel", true, -0.1, 9.0)), block("gravel"))])),
             when(depth(true, 1, 4), all(vec![when(json!({"type": "steep"}), block("tuff")), when(water(-3, true), block("calcite"))])),
             when(depth(false, 0, 0), when(json!({"type": "temperature"}), block("snow_block"))),
             when(depth(false, 2, 6), all(vec![when(water(0, false), block("water")), when(noise("surface", false, -0.2, 0.2), block("sand"))])),
