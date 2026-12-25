@@ -32,7 +32,9 @@ use commands::Origin;
 use commands::data::DataTarget;
 use explosion::Interaction;
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::hash::BuildHasher;
 
 /// What a plugin model's display shows and how it stands, if `e` is one (and still here).
 fn model_look(e: &mob::Mob) -> Option<Look> {
@@ -165,7 +167,44 @@ pub(super) fn snbt(c: Compound) -> String {
     to_snbt(&Tag::Compound(c))
 }
 
+/// Texts of data that came more than once, with what they say. A plugin that puts up a hundred
+/// displays a second writes the same few texts for all of them, and to read one takes as long as
+/// to put the display up. Copies share what is in them (`nbt::Entries`).
+struct Known(Vec<(u64, Option<(Box<str>, Compound)>)>);
+
+impl Known {
+    /// So many places, each for whatever came there last.
+    const PLACES: usize = 256;
+    /// Longer ones are not kept.
+    const LONGEST: usize = 4096;
+
+    fn read(&mut self, s: &str, parse: impl FnOnce(&str) -> Result<Compound, String>) -> Result<Compound, String> {
+        if s.len() > Self::LONGEST {
+            return parse(s);
+        }
+        let hash = rustc_hash::FxBuildHasher.hash_one(s);
+        if self.0.is_empty() {
+            self.0.resize(Self::PLACES, (0, None));
+        }
+        let place = &mut self.0[hash as usize % Self::PLACES];
+        if let (_, Some((text, said))) = place
+            && **text == *s
+        {
+            return Ok(said.clone());
+        }
+        let said = parse(s)?;
+        // One that comes only once (with a place in it, say) is not worth a copy.
+        *place = (hash, (place.0 == hash).then(|| (s.into(), said.clone())));
+        Ok(said)
+    }
+}
+
 pub(super) fn parse_snbt(s: &str) -> Result<Compound, String> {
+    thread_local!(static KNOWN: RefCell<Known> = const { RefCell::new(Known(Vec::new())) });
+    KNOWN.with_borrow_mut(|k| k.read(s, read_snbt))
+}
+
+fn read_snbt(s: &str) -> Result<Compound, String> {
     parse_compound(&mut Reader::new(s.trim())).map_err(|e| format!("bad data: {}", e.msg().to_plain()))
 }
 
@@ -5139,4 +5178,29 @@ fn comes_by_itself(m: &mob::Mob) -> bool {
     use SpawnReason::*;
     let world = matches!(m.spawn_reason, Natural | ChunkGeneration | Spawner | TrialSpawner | Structure | MobSummoned | Jockey | Event | Reinforcement | Patrol);
     world && mob::projectile::class(m.ty).is_none()
+}
+
+#[cfg(test)]
+mod known_tests {
+    use super::*;
+
+    /// A text that comes again is read twice at most, and whoever changes what it says changes
+    /// only their own copy.
+    #[test]
+    fn data_that_come_again_are_not_read_again() {
+        let (mut k, mut times) = (Known(Vec::new()), 0);
+        let text = "{Tags:[\"a\"],item:{count:1,id:\"stone\"}}";
+        for _ in 0..5 {
+            let mut c = k.read(text, |s| (times += 1, read_snbt(s)).1).unwrap();
+            assert_eq!(snbt(c.clone()), snbt(read_snbt(text).unwrap()));
+            c.insert("Tags", Tag::Int(3));
+        }
+        assert_eq!(times, 2);
+        assert!((0..3).all(|_| k.read("{a:", read_snbt).is_err()));
+        // Of texts that are all different none stays.
+        for n in 0..1000 {
+            assert_eq!(k.read(&format!("{{n:{n}}}"), read_snbt).unwrap().int("n"), Some(n));
+        }
+        assert!(k.0.len() == Known::PLACES && k.0.iter().filter(|p| p.1.is_some()).count() <= 1);
+    }
 }
