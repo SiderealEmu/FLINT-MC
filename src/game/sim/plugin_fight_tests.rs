@@ -393,7 +393,8 @@ fn plugins_say_whether_fire_takes() {
 #[test]
 fn plugins_are_asked_of_mobs_that_caught_fire_in_a_thought() {
     let Some(mut r) = ring("fight_fire_thought", Edition::Java, Rules::java(), true) else { return };
-    r.s.mobs.luck.patient = true;
+    // (Thinking again whether a thought holds would light one more fire.)
+    (r.s.mobs.luck.patient, r.s.mobs.luck.trusted) = (true, true);
     let cow = new(&mut r.s, "minecraft:cow", 4.5, 4.5, None);
     r.s.run_tick();
     r.s.set_and_update([4, -60, 4], st("lava", &[]));
