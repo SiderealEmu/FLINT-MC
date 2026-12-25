@@ -539,3 +539,40 @@ fn areas_with_plugins_come_to_the_same_as_on_one_thread() {
     }
     assert!(ticks > 0 && areas > 1, "{ticks} ticks, {areas} areas");
 }
+
+/// Everybody in a level counts for its nights, whichever area they are in.
+#[test]
+fn sleepers_are_counted_over_all_areas() {
+    let mut s = sim("areas-sleepers");
+    s.sides.split_small = true;
+    (s.s.simulation_distance, s.s.view_distance) = (3, 5);
+    s.rules.set("spawn_mobs", 0);
+    s.next_id = 5000;
+    let mut told: Vec<(i32, Rx)> = Vec::new();
+    for (n, x) in [0.5, 1200.5, -1600.5].into_iter().enumerate() {
+        let (id, rx) = join(&mut s, Dim::Overworld, [x, -60.0, 0.5]);
+        s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+        told.push((id, rx));
+        // (What the test's players are told as they come: they were no Bedrock players yet.)
+        s.update_sleeping_list();
+        for _ in 0..3 {
+            s.run_tick();
+        }
+        for (id, rx) in &mut told {
+            let heard: Vec<u32> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::BedrockSleepers { needed, sleeping: 0, .. } = *e { Some(needed) } else { None }).collect();
+            assert!(heard.iter().all(|&all| all == n as u32 + 1), "{id} hears {heard:?}, there are {}", n + 1);
+            assert!(heard.len() <= 1, "once: {heard:?}");
+        }
+    }
+    let areas = s.areas.iter().flatten().map(|a| a.taken().len()).max().unwrap_or(0);
+    assert!(areas >= 3, "{areas} areas");
+    // Someone lies down in one of them.
+    let (id, _) = told[1];
+    s.enter_player(id);
+    s.players.get_mut(&id).unwrap().sleep.bed = Some([1200, -60, 0]);
+    s.update_sleeping_list();
+    for (id, rx) in &mut told {
+        let heard = std::iter::from_fn(|| rx.try_recv().ok()).find_map(|e| if let Event::BedrockSleepers { needed, sleeping, .. } = *e { Some((needed, sleeping)) } else { None });
+        assert_eq!(heard, Some((3, 1)), "{id}");
+    }
+}
