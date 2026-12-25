@@ -108,10 +108,11 @@ impl Sim {
 
     /// `ServerPlayer.swingAndResetAttackStrength`. Not for Bedrock players: their game swings at
     /// blocks and with items by itself and says so (`ToGame::SwingFor`), and Mojang's server
-    /// tells the others no more than that.
+    /// tells the others no more than that; their shield goes down all the same.
     fn click_swing(&mut self, id: i32, own: bool) {
         self.click.done = true;
         if self.players.get(&id).is_none_or(|p| p.snap.edition != Edition::Java) {
+            self.swing_lowers_shield(id);
             return;
         }
         if self.arm_swing(id, self.click.offhand, self.click.motion, own) {
