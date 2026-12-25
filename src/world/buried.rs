@@ -82,11 +82,6 @@ fn rocks<'a>(c: &'a Chunk, of: Range<usize>, near: impl Fn(i32, i32) -> Option<&
     for dz in -1..=1i32 {
         for dx in -1..=1i32 {
             // The part of it that is asked for, and where that lies.
-            let part = |d: i32| match d {
-                -1 => (16 - DEEP..16, 0),
-                0 => (0..16, DEEP),
-                _ => (0..DEEP, 16 + DEEP),
-            };
             let ((xs, x_to), (zs, z_to)) = (part(dx), part(dz));
             let full = ((1u32 << xs.len()) - 1) << x_to;
             let Some(from) = (if (dx, dz) == (0, 0) { Some(c) } else { near(dx, dz) }) else {
@@ -339,6 +334,7 @@ impl World {
                 }
             }
             // What had rock all around then, and what is near a place that opened.
+            let rock_then = was.clone();
             let mut near = gone.clone();
             for _ in 0..DEEP {
                 let (deep, wide) = (was.clone(), near.clone());
@@ -355,7 +351,21 @@ impl World {
             for y in 0..h {
                 for z in 0..d {
                     let r = y * d + z;
-                    let mut bare = was[r] & near[r] & is[r] & if too { !0 } else { !gone[r] };
+                    let mut may = near[r] & is[r] & if too { !0 } else { !gone[r] };
+                    let mut bare = may & was[r];
+                    // (What only a chunk beside laid open is still hidden for a client that lacks that one: `Hiding::guess`.)
+                    may &= !was[r];
+                    while may != 0 {
+                        let x = may.trailing_zeros();
+                        may &= may - 1;
+                        let at = [x as i32, y as i32, z as i32];
+                        let hidden = STEPS.iter().all(|s| {
+                            let [bx, by, bz]: [i32; 3] = std::array::from_fn(|a| at[a] + s[a]);
+                            let beside = (lo[0] + bx) >> 4 != (lo[0] + at[0]) >> 4 || (lo[2] + bz) >> 4 != (lo[2] + at[2]) >> 4;
+                            beside || rock_then[by as usize * d + bz as usize] >> bx & 1 != 0
+                        });
+                        bare |= (hidden as u32) << x;
+                    }
                     while bare != 0 {
                         let x = bare.trailing_zeros() as usize;
                         bare &= bare - 1;
@@ -388,40 +398,77 @@ impl World {
     }
 }
 
+/// The part of a chunk so far away that lies at the edge of one, along x or z, and where that is in a `Layer`.
+fn part(d: i32) -> (Range<usize>, usize) {
+    match d {
+        -1 => (16 - DEEP..16, 0),
+        0 => (0..16, DEEP),
+        _ => (0..DEEP, 16 + DEEP),
+    }
+}
+
+/// The steps to the places a block is hidden by.
+static STEPS: std::sync::LazyLock<Vec<[i32; 3]>> = std::sync::LazyLock::new(|| {
+    let all = (-D..=D).flat_map(|x| (-D..=D).flat_map(move |y| (-D..=D).map(move |z| [x, y, z])));
+    all.filter(|s| s.iter().map(|v| v.abs()).sum::<i32>() <= D).collect()
+});
+
 /// The rock of chunk `p` that is not hidden with chunk `n` beside it (None: it may be anything), where it is not what
 /// went out for it.
 fn laid_open(p: ChunkPos, c: &Chunk, plain: &Plain, n: ChunkPos, beside: Option<&Chunk>, out: &mut Vec<SectionChange>) {
-    let (dx, dz) = ((n.x - p.x) * 16, (n.z - p.z) * 16);
-    // The places of `p` that are near it, by the steps left from there, and those of `n` beyond: x and z as in `p`.
-    let edge = |d: i32| match d {
-        0 => 0..16,
-        ..0 => 0..D,
-        _ => 16 - D..16,
-    };
+    let ((xs, x_to), (zs, z_to)) = (part(n.x - p.x), part(n.z - p.z));
+    let full = ((1u32 << xs.len()) - 1) << x_to;
+    let inside = 0xffffu32 << DEEP;
+    // Layers of a section, and those above and below that count.
+    const HIGH: usize = 16 + 2 * DEEP;
+    let high = c.sections.len() * 16;
     for (si, &filler) in plain.iter().enumerate().filter(|(_, p)| **p != NONE) {
-        let rows = si * 16;
-        // (Nothing to do where all is rock beyond the edge.)
-        let near = rows.saturating_sub(DEEP) / 16..=((rows + 15 + DEEP) / 16).min(c.sections.len() - 1);
-        if beside.is_some_and(|b| near.clone().all(|i| matches!(b.sections[i].blocks.look(), Inside::One(v) if rock(v)))) {
+        // What is no rock in the other chunk, ...
+        let mut near = [[0u32; SIDE]; HIGH];
+        for of in (si.saturating_sub(1)..=si + 1).filter(|i| *i < c.sections.len()) {
+            let look = beside.map(|b| b.sections[of].blocks.look());
+            let (open, idx) = match &look {
+                None => (vec![true], None),
+                Some(Inside::One(v)) => (vec![!rock(*v)], None),
+                Some(Inside::Many(palette, idx)) => (palette.iter().map(|&v| !rock(v)).collect(), Some(idx)),
+            };
+            if !open.contains(&true) {
+                continue;
+            }
+            for y in 0..16 {
+                let Some(l) = (of * 16 + y + DEEP).checked_sub(si * 16).and_then(|l| near.get_mut(l)) else { continue };
+                for z in zs.clone() {
+                    l[z - zs.start + z_to] = match idx {
+                        None => full,
+                        Some(idx) => xs.clone().fold(0, |r, x| r | (open[idx.get(y << 8 | z << 4 | x) as usize] as u32) << (x - xs.start + x_to)),
+                    };
+                }
+            }
+        }
+        if near.iter().flatten().all(|r| *r == 0) {
             continue;
         }
-        let high = c.sections.len() as i32 * 16;
-        let open = |x: i32, y: i32, z: i32| {
-            let (x, z) = (x - dx, z - dz);
-            (0..16).contains(&x) && (0..16).contains(&z) && (0..high).contains(&y) && beside.is_none_or(|b| !rock(b.get(x, y, z)))
-        };
+        // ... and what is as near to that as counts.
+        for _ in 0..DEEP {
+            let was = near;
+            for (y, l) in near.iter_mut().enumerate() {
+                for (z, r) in l.iter_mut().enumerate() {
+                    let at = |y: usize, z: usize| was.get(y).and_then(|l| l.get(z)).copied().unwrap_or(0);
+                    *r |= *r << 1 | *r >> 1 | at(y.wrapping_sub(1), z) | at(y + 1, z) | at(y, z.wrapping_sub(1)) | at(y, z + 1);
+                }
+            }
+        }
+        // (What can be seen from within the chunk itself went out as it is.)
+        let seen = |[x, y, z]: [i32; 3]| (0..16).contains(&x) && (0..16).contains(&z) && (0..high as i32).contains(&y) && !rock(c.get(x, y, z));
         let mut blocks = Vec::new();
-        for z in edge(dz) {
-            for x in edge(dx) {
-                for y in rows as i32..rows as i32 + 16 {
-                    let state = c.get(x, y, z);
-                    if state == filler || !rock(state) {
-                        continue;
-                    }
-                    let mut steps = (-D..=D).flat_map(|a| (-D..=D).flat_map(move |b| (-D..=D).map(move |c| (a, b, c)))).filter(|(a, b, c)| a.abs() + b.abs() + c.abs() <= D);
-                    if steps.any(|(a, b, c)| open(x + a, y + b, z + c)) {
-                        blocks.push((SectionChange::pack([x, y, z]), state, false));
-                    }
+        for (l, z) in (0..16).flat_map(|l| (0..16).map(move |z| (l, z))) {
+            let mut row = near[l + DEEP][z + DEEP] & inside;
+            while row != 0 {
+                let at = [row.trailing_zeros() as i32 - D, (si * 16 + l) as i32, z as i32];
+                row &= row - 1;
+                let state = c.get(at[0], at[1], at[2]);
+                if state != filler && rock(state) && !STEPS.iter().any(|s| seen([at[0] + s[0], at[1] + s[1], at[2] + s[2]])) {
+                    blocks.push((SectionChange::pack(at), state, false));
                 }
             }
         }

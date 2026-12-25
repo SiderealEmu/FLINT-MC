@@ -419,7 +419,9 @@ async fn bot(addr: String, name: String, secs: u64, mode: Mode, session: Option<
     let mut angle = fastrand::f64() * std::f64::consts::TAU;
     let (ox, oz) = (fastrand::f64() * 32.0 - 16.0, fastrand::f64() * 32.0 - 16.0);
     let (mut cx, mut cz) = (ox, oz);
-    let dir = fastrand::f64() * std::f64::consts::TAU;
+    // (BENCH_WAY: by its name and this number instead, so that two runs see the same land.)
+    let way = std::env::var("BENCH_WAY").ok().map(|n| name.bytes().chain(n.bytes()).fold(7, |h, b| h * 31 % 1_000_003 + b as u64));
+    let dir = way.map_or_else(fastrand::f64, |w| fastrand::Rng::with_seed(w).f64()) * std::f64::consts::TAU;
     // Height the bot climbs to before it moves sideways (hover and fly modes).
     let mut climb_to: Option<f64> = None;
     // Where somebody at home goes next, and how many ticks they rest once they are there.

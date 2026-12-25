@@ -58,6 +58,18 @@ func stateHash(name, state string, kind byte, value []byte) uint32 {
 	return h
 }
 
+// OpenIn reports whether a block of rock has a side that is not covered by rock, in both of two worlds. (Where
+// new land meets other new land, what grows over the edge goes by which was made first: it may differ.)
+func (w *World) OpenIn(o *World, x, y, z int) bool {
+	for _, s := range [6][3]int{{1}, {-1}, {0, 1}, {0, -1}, {0, 0, 1}, {0, 0, -1}} {
+		px, py, pz := x+s[0], y+s[1], z+s[2]
+		if py >= -64 && w.Loaded(px, pz) && o.Loaded(px, pz) && !rockHashes[w.Block(px, py, pz)] && !rockHashes[o.Block(px, py, pz)] {
+			return true
+		}
+	}
+	return false
+}
+
 // Hidden reports whether a block of rock has nothing but rock around it, so that no game draws it. (What
 // lies beyond the land a client has is not looked at.)
 func (w *World) Hidden(x, y, z int) bool {
@@ -76,6 +88,7 @@ func seen(args []string) int {
 	flint := fs.String("flint", "", "Flint binary")
 	land := fs.String("land", "", "a world folder with natural land")
 	places := fs.Int("places", 30, "how many places")
+	seed := fs.Int("seed", 1, "another seed, other places")
 	view := fs.Int("view", 5, "the servers' view distance")
 	out := fs.String("out", "bedrock_seen_out", "directory for the servers")
 	_ = fs.Parse(args)
@@ -118,7 +131,7 @@ func seen(args []string) int {
 	console("gamerule random_tick_speed 0")
 	console("gamerule spawn_mobs false")
 	console("tick freeze")
-	dice := rand.New(rand.NewPCG(11, uint64(*places)))
+	dice := rand.New(rand.NewPCG(11, uint64(*seed)))
 	bad, blocks, left, grown := 0, 0, 0, map[[2]string]int{}
 	for n := range *places {
 		x, y, z := dice.IntN(160)-80, dice.IntN(150)-60, dice.IntN(160)-80
@@ -126,6 +139,12 @@ func seen(args []string) int {
 		for range 30 {
 			ax, ay, az := x+dice.IntN(60)-30, y+dice.IntN(30)-15, z+dice.IntN(60)-30
 			what := []string{"air", "air", "glass", "iron_ore", "stone"}[dice.IntN(5)]
+			// (Where there is no land yet nothing can be filled, and each server has it at another moment.)
+			for _, c := range both {
+				c.WaitFor(200, func() bool {
+					return c.World.Loaded(ax, az) && c.World.Loaded(ax+5, az+5) && c.World.Loaded(ax+5, az) && c.World.Loaded(ax, az+5)
+				})
+			}
 			console("fill %d %d %d %d %d %d %s", ax, ay, az, ax+dice.IntN(5), ay+dice.IntN(5), az+dice.IntN(5), what)
 			time.Sleep(time.Duration(dice.IntN(30)) * time.Millisecond)
 		}
@@ -159,6 +178,14 @@ func seen(args []string) int {
 		a, b := both[0], both[1]
 		a.State(func() {
 			b.State(func() {
+				// (A game lets go of chunks out of view by itself.)
+				for _, w := range []*World{a.World, b.World} {
+					for at := range w.chunks {
+						if dx, dz := at[0]-w.middle[0], at[1]-w.middle[1]; dx*dx+dz*dz > (w.around+1)*(w.around+1) {
+							delete(w.chunks, at)
+						}
+					}
+				}
 				wrong, first := 0, ""
 				for at, on := range a.World.chunks {
 					if !on || !b.World.chunks[at] {
@@ -179,9 +206,12 @@ func seen(args []string) int {
 							}
 							left++
 							close := max(px-x, x-px, py-y, y-py, pz-z, z-pz) <= 10
-							if close || !a.World.Hidden(px, py, pz) || !b.World.Hidden(px, py, pz) {
+							if close || a.World.OpenIn(b.World, px, py, pz) {
 								if wrong++; wrong == 1 {
 									first = fmt.Sprintf("%d %d %d (%d blocks from the player): %s and %s", px, py, pz, max(px-x, x-px, py-y, y-py, pz-z, z-pz), a.World.Column(px, pz, py, py), b.World.Column(px, pz, py, py))
+									for _, s := range [6][3]int{{1}, {-1}, {0, 1}, {0, -1}, {0, 0, 1}, {0, 0, -1}} {
+										first += fmt.Sprintf("; beside %v %s", s, a.World.Column(px+s[0], pz+s[2], py+s[1], py+s[1])+" and "+b.World.Column(px+s[0], pz+s[2], py+s[1], py+s[1]))
+									}
 								}
 							}
 						}
