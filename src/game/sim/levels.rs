@@ -679,7 +679,10 @@ impl Sim {
         p.xp_dirty = true;
         p.attrs_sent.clear();
         p.attrs_changed = true;
-        p.env.air_sent = -1;
+        // (Full breath is what a client begins with.)
+        if p.env.air != crate::game::player::MAX_AIR {
+            p.env.air_sent = -1;
+        }
         p.send(Event::SelectSlot(p.inv.selected as u8));
         for e in &p.effects {
             p.send(Event::EffectSet { effect: e.id, amplifier: e.amplifier, duration: e.duration, flags: e.java_flags(false), new: true });
