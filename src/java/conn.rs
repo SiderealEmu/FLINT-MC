@@ -2695,7 +2695,7 @@ impl Play {
             }
         }
         for (p, ..) in &ready {
-            self.show_mirages(*p, &self.mirages.of_chunk(*p, &self.world));
+            self.show_mirages(&self.mirages.of_chunk(*p, &self.world));
             self.apart_in(*p);
         }
         self.send_light();
@@ -2704,23 +2704,26 @@ impl Play {
     /// Show what became of the structures the client sees from afar.
     fn shades_changed(&mut self, changes: crate::game::shade::Changes) {
         let list = self.mirages.after(changes, &self.world);
-        for part in list.chunk_by(|(a, _), (b, _)| (a[0] >> 4, a[2] >> 4) == (b[0] >> 4, b[2] >> 4)) {
-            let [x, _, z] = part[0].0;
-            self.show_mirages(ChunkPos::of_block(x, z), part);
-        }
+        self.show_mirages(&list);
         self.apart_changed(list.iter().map(|(pos, _)| *pos));
     }
 
-    /// Show the client blocks that are not there, in a chunk it has as it really is.
-    fn show_mirages(&mut self, chunk: ChunkPos, list: &[([i32; 3], u16)]) {
-        if !self.loaded.contains(&chunk) {
-            return;
-        }
-        for &([x, y, z], state) in list {
-            self.c.send(cb::BLOCK_UPDATE, |b| {
-                b.block_pos(x, y, z);
-                b.var(shown(state) as i32);
-            });
+    /// Show the client blocks that are not there, in the chunks it has as they really are.
+    fn show_mirages(&mut self, list: &[([i32; 3], u16)]) {
+        for s in crate::game::mirage::by_section(list) {
+            if !self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
+                continue;
+            }
+            match s.blocks[..] {
+                [(at, state, _)] => {
+                    let [x, y, z] = s.pos(at);
+                    self.c.send(cb::BLOCK_UPDATE, |b| {
+                        b.block_pos(x, y, z);
+                        b.var(shown(state) as i32);
+                    });
+                }
+                _ => super::sections::send(&s, &Default::default(), &mut self.c.wr),
+            }
         }
     }
 
@@ -3478,13 +3481,16 @@ impl Play {
             }
             Event::ChunksAgain(list) => self.chunks_again(list),
             Event::Mirages(list) => {
-                for &(pos, state) in list.iter() {
+                for &(pos, state, _) in list.iter() {
                     self.mirages.set(pos, state);
                     let chunk = ChunkPos::of_block(pos[0], pos[2]);
-                    if let Some(state) = state {
-                        self.show_mirages(chunk, &[(pos, state)]);
-                        self.apart_changed(std::iter::once(pos));
-                    } else if !self.world.is_loaded(chunk) {
+                    if state.is_some() {
+                        // (Told of in `mirages_turn`.)
+                        self.mirages.late.add(pos, false);
+                        continue;
+                    }
+                    self.mirages.late.drop(pos);
+                    if !self.world.is_loaded(chunk) {
                         // The game does not have the real one at hand: the client gets the whole
                         // chunk again when it is there.
                         self.chunks_again(&[chunk]);
@@ -3810,6 +3816,7 @@ impl Play {
                 b.str(channel);
                 b.bytes(data);
             }),
+            Event::Fogs(_) => {}
             Event::OwnBody { shown } => self.c.send(cb::CUSTOM_PAYLOAD, |b| b.bytes(&crate::plugin::own_body::payload(*shown))),
             Event::PlayerMove { id, play } => {
                 if *id == self.id || self.entities.contains(id) {

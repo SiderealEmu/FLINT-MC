@@ -1184,7 +1184,8 @@ fn dispensers_fill_and_empty_buckets() {
 #[test]
 fn bedrock_is_told_what_a_piston_moves() {
     let mut s = sim("bedrock_piston");
-    let (_, mut rx) = super::environment_tests::join(&mut s, [8.5, -60.0, 0.5]);
+    let (id, mut rx) = super::environment_tests::join(&mut s, [8.5, -60.0, 0.5]);
+    s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
     s.command_setblock([0, -60, 0], "sticky_piston[facing=east]");
     s.command_setblock([1, -60, 0], "stone");
     super::interact_tests::drain(&mut rx);

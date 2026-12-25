@@ -5,7 +5,7 @@
 
 See README.md. The folder (--dir) is made anew each time, but for the plugin and Mojang's files.
 """
-import argparse, json, os, re, shutil, signal, subprocess, sys, threading, time
+import argparse, base64, collections, json, os, random, re, shutil, signal, struct, subprocess, sys, threading, time, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -16,6 +16,7 @@ online_mode = false
 level_type = "flat"
 gamemode = "creative"
 difficulty = "easy"
+allow_flight = true
 view_distance = 6
 [java]
 bind = "127.0.0.1:{java}"
@@ -36,7 +37,28 @@ def words(cache):
     return {k: sorted(v) for k, v in found.items()}
 
 
-def build(work, cache):
+def picture(wide, high):
+    """A PNG with coloured spots, some of them see-through."""
+    def piece(kind, data):
+        return struct.pack('>I', len(data)) + kind + data + struct.pack('>I', zlib.crc32(kind + data))
+    colours = [bytes(random.randint(0, 255) for _ in 'rgb') + bytes([random.choice([255, 255, 255, 0, 128])]) for _ in range(5)]
+    rows = b''.join(b'\0' + b''.join(random.choice(colours) for _ in range(wide)) for _ in range(high))
+    return b'\x89PNG\r\n\x1a\n' + piece(b'IHDR', struct.pack('>IIBBBBB', wide, high, 8, 6, 0, 0, 0)) + piece(b'IDAT', zlib.compress(rows)) + piece(b'IEND', b'')
+
+
+def material(things, seed):
+    """What the plugin makes its own things of."""
+    if not things:
+        return {}
+    random.seed(seed)
+    text = lambda data: base64.b64encode(data).decode()
+    with open(os.path.join(REPO, 'plugin-sdk/examples/gems/assets/chime.ogg'), 'rb') as f:
+        sounds = [text(f.read())]
+    sizes = [(16, 16)] * 4 + [(32, 32), (64, 64), (128, 128), (1, 1), (16, 48), (16, 17), (24, 16), (1024, 1)]
+    return {'things': things, 'seed': seed, 'sounds': sounds, 'skin': text(picture(64, 64)), 'worn': text(picture(64, 32)), 'pictures': [text(picture(*size)) for size in sizes]}
+
+
+def build(work, cache, things=0, seed=0):
     """The plugin, with a copy of the SDK that lets NaN through, as a plugin in Rust could."""
     sdk = os.path.join(work, 'plugin-sdk')
     shutil.rmtree(sdk, ignore_errors=True)
@@ -53,16 +75,113 @@ def build(work, cache):
     mess = os.path.join(work, 'mess')
     shutil.copytree(HERE, mess, dirs_exist_ok=True, ignore=shutil.ignore_patterns('*.py', '*.md', '__pycache__'))
     with open(os.path.join(mess, 'words.json'), 'w') as f:
-        json.dump(words(cache), f)
+        json.dump({**words(cache), **material(things, seed)}, f)
     subprocess.run(['node', 'flint-plugin.mjs', 'build', mess, '--out', os.path.join(work, 'mess.wasm')], cwd=os.path.join(sdk, 'js'), check=True)
 
 
-def player(port, end, out):
-    """A Java player who stands there, so that calls have somebody to be about."""
+NEAR = 'execute at @r run '
+MOBS = 'zombie skeleton creeper{ignited:1b} villager iron_golem wolf cow witch blaze evoker bee sheep pillager ravager enderman slime{Size:3} chicken breeze goat phantom ' \
+       'lightning_bolt tnt{fuse:20} arrow experience_orb{Value:9} chest_minecart oak_boat wandering_trader snow_golem wither_skull item{Item:{id:"minecraft:diamond",count:3}}'.split()
+FUEL = '{id:"minecraft:coal",count:9,Slot:1b}'
+BLOCKS = ['water', 'lava', 'fire', 'sand', 'spawner', 'hopper', 'bell', 'jukebox', 'lectern', 'redstone_block', 'note_block', 'sculk_sensor', 'cactus', 'chest', 'crafting_table', 'enchanting_table', 'anvil',
+          'tnt', 'nether_portal', 'end_gateway', 'oak_sapling', 'wheat[age=7]', 'sugar_cane', 'composter[level=7]', 'white_bed', 'stone_pressure_plate', 'oak_sign', 'smithing_table', 'grindstone', 'loom',
+          'dropper[triggered=true]{Items:[{id:"minecraft:arrow",count:5,Slot:0b}]}', 'furnace{Items:[{id:"minecraft:iron_ore",count:9,Slot:0b},' + FUEL + ']}',
+          'brewing_stand{Fuel:9b,Items:[{id:"minecraft:potion",count:1,Slot:0b},{id:"minecraft:nether_wart",count:9,Slot:3b}]}', 'campfire{Items:[{id:"minecraft:beef",count:1,Slot:0b}]}',
+          'sticky_piston[facing=up]', 'piston[facing=east]', 'stone_button[powered=true]', 'dispenser{Items:[{id:"minecraft:fire_charge",count:9,Slot:0b}]}', 'cherry_sapling', 'crafter', 'loom',
+          'beacon', 'respawn_anchor[charges=2]', 'chiseled_bookshelf', 'decorated_pot', 'oak_door', 'lever', 'cake', 'end_portal_frame', 'cartography_table', 'stonecutter', 'anvil', 'barrel']
+# What the player gets in the hand, to do something with.
+TOOLS = 'fishing_rod shears lead saddle name_tag[custom_name="Bob"] bow crossbow shield golden_apple cooked_beef milk_bucket potion[potion_contents="minecraft:poison"] splash_potion wheat bone ' \
+        'flint_and_steel bone_meal water_bucket lava_bucket bucket ender_pearl snowball egg trident mace wind_charge firework_rocket writable_book oak_sign bell stone oak_boat minecart armor_stand ' \
+        'item_frame painting redstone_block goat_horn spyglass brush wooden_pickaxe[damage=58] diamond_axe honeycomb name_tag glow_ink_sac zombie_spawn_egg ender_eye fire_charge iron_spear'.split()
+WORN = {'head': 'turtle_helmet[damage=274]', 'chest': 'elytra', 'legs': 'diamond_leggings', 'feet': 'golden_boots[damage=90]', 'offhand': 'shield'}
+
+
+def something(words):
+    """A command that makes things happen around the players, for the events there are."""
+    r, spot = random, lambda: ' '.join(f'~{random.randint(-4, 4)}' for _ in 'xyz').replace('~0', '~')
+    return r.choice([
+        lambda: NEAR + 'summon ' + r.choice(MOBS).replace('{', ' ' + spot() + ' {', 1) if r.random() < 0.4 else NEAR + f'summon {r.choice(MOBS).split("{")[0]} {spot()}',
+        lambda: NEAR + f'setblock {spot()} {r.choice(BLOCKS)}',
+        lambda: NEAR + f'fill ~-4 ~-1 ~-4 ~4 ~-1 ~4 {r.choice(["grass_block", "farmland", "stone", "ice", "sand", "tnt", "netherrack"])}',
+        lambda: NEAR + f'fill ~-4 ~ ~-4 ~4 ~4 ~4 {r.choice(["air", "air", "water", "fire"])} replace',
+        lambda: f'give @r {r.choice(words["item"])} {r.randint(1, 9)}',
+        lambda: f'give @r {r.choice(words["own"] or ["stone"])} {r.randint(1, 9)}',
+        lambda: NEAR + f'setblock {spot()} {r.choice([n for n in words["own"] if ":b" in n] or ["stone"])}',
+        lambda: f'item replace entity @r weapon.mainhand with {r.choice(TOOLS)} {r.choice([1, 1, 3])}',
+        lambda: f'item replace entity @r weapon.mainhand with {r.choice(TOOLS)}',
+        lambda: (lambda at: f'item replace entity @r {"weapon.offhand" if at == "offhand" else "armor." + at} with {WORN[at]}')(r.choice(list(WORN))),
+        lambda: r.choice(['ride @r mount @e[limit=1,sort=random,type=!player]', 'ride @r dismount', 'op Bob', 'deop Bob', 'ban Bob', 'pardon Bob', 'whitelist add Bob', 'whitelist remove Bob',
+                          'tp @r ~ ~3 ~', 'execute as @r at @s run tp @s ~ ~1 ~', 'enchant @r unbreaking', 'recipe give @r *', 'spawnpoint @r', 'say hello', 'time add 9000',
+                          'execute at @r run fill ~2 ~ ~ ~5 ~4 ~ obsidian', 'execute at @r run fill ~3 ~1 ~ ~4 ~3 ~ air', 'execute at @r run setblock ~3 ~1 ~ fire']),
+        lambda: 'plugins reload mess' if r.random() < 0.1 else 'plugins',
+        lambda: f'gamemode {r.choice(["survival", "survival", "creative", "adventure"])} @r',
+        lambda: f'damage @r {r.randint(1, 9)} minecraft:{r.choice(["generic", "fall", "lava", "drown", "magic", "in_wall", "cactus", "freeze"])}',
+        lambda: f'effect give @r {r.choice(words["effect"])} {r.randint(1, 20)} {r.randint(0, 4)}',
+        lambda: f'experience add @r {r.randint(1, 300)}',
+        lambda: r.choice(['time set night', 'time set day', 'weather thunder', 'weather rain', 'weather clear', 'gamerule random_tick_speed 200', 'raid start @r', 'kill @e[type=!player]', 'kill @r']),
+        lambda: f'execute as @e[limit=1,sort=random] at @s run damage @s {r.randint(1, 20)} minecraft:mob_attack by @r',
+    ])()
+
+
+def act(b):
+    """The player does something, with what they hold or have open."""
+    import javabot
+    from javabot import st, vi
+    r = random
+    x, y, z = [int(v // 1) for v in b.pos]
+    near = [v + r.randint(-3, 3) for v in (x, y, z)]
+    r.choice([
+        lambda: b.use_on(*near, r.randint(0, 5)),
+        lambda: b.use_item(r.uniform(-180, 180), r.uniform(-90, 90)),
+        lambda: b.dig(*near),
+        b.drop_one,
+        lambda: b.sneak(r.random() < 0.5),
+        lambda: b.click(r.randint(-1, 45), r.randint(0, 1), r.choice([0, 0, 1, 2, 4])),
+        b.close,
+        lambda: b.send(54, struct.pack('>h', r.randint(0, 8))),
+        lambda: b.send(1, vi(r.choice(list(b.entities) or [1]))),
+        lambda: b.move(b.pos[0] + r.uniform(-0.3, 0.3), b.pos[1], b.pos[2] + r.uniform(-0.3, 0.3)),
+        lambda: b.move(b.pos[0], b.pos[1] + 0.42, b.pos[2], ground=False),
+        lambda: b.send(26, vi(r.choice(list(b.entities) or [1])) + vi(0) + b'\0\0'),
+        lambda: b.send(26, vi(r.choice(list(b.entities) or [1])) + vi(0) + b'\0\0'),
+        lambda: b.send(41, vi(r.choice([4, 6, 7, 8, 9])) + javabot.pos_long(0, 0, 0) + b'\0' + vi(0)),
+        lambda: b.send(42, vi(b.id) + vi(r.choice([0, 1, 2, 5, 6])) + vi(0)),
+        lambda: b.send(9, st(r.choice(['hello', 'one two', '/x', 'é' * 90])) + struct.pack('>qq', int(time.time() * 1000), 0) + b'\0' + vi(0) + b'\0\0\0\0'),
+        lambda: b.send(7, st(r.choice(['me waves', 'mess', 'list', 'seed', 'msg @s hi', 'nothing']))),
+        lambda: b.send(62, javabot.pos_long(*near) + st('one') + st('two') + st('') + st('§4') + vi(1)),
+        lambda: b.send(24, vi(r.randint(0, 8)) + vi(1) + st('A page') + (b'\1' + st('Title') if r.random() < 0.5 else b'\0')),
+        lambda: b.send(17, vi(b.window) + vi(r.randint(0, 3))),
+        lambda: b.send(52, vi(r.randint(0, 3))),
+        lambda: b.send(49, st(r.choice(['Bob', '']))),
+    ])()
+
+
+def not_to_hit():
+    """The entity types nobody can hit: who tries is sent away, as in vanilla."""
+    with open(os.path.join(REPO, 'src/game/mob/types_gen.rs')) as f:
+        ids = dict(re.findall(r'pub const (\w+): u16 = (\d+);', f.read()))
+    return {int(ids[name]) for name in ('ITEM', 'EXPERIENCE_ORB', 'ARROW', 'SPECTRAL_ARROW', 'TRIDENT')}
+
+
+def player(port, end, out, busy):
+    """A Java player, so that calls have somebody to be about."""
     import javabot
     javabot.HOST, javabot.PORT = '127.0.0.1', port
 
     class Bot(javabot.Client):
+        entities = collections.deque(maxlen=100)
+        no_foes = not_to_hit()
+
+        def on_packet(self, pid, data):
+            if self.state == 'play' and pid == 1:  # an entity appears
+                entity, at = javabot.rvi(data, 0)
+                if javabot.rvi(data, at + 16)[0] not in self.no_foes:
+                    self.entities.append(entity)
+            if self.state == 'config' and pid == 9:  # a resource pack: they have it
+                self.send(6, data[:16] + b'\3')
+                self.send(6, data[:16] + b'\0')
+            super().on_packet(pid, data)
+
         # (The bots' own way keeps every packet as a file.)
         def pump(self, secs):
             stop = time.time() + secs
@@ -87,10 +206,14 @@ def player(port, end, out):
         try:
             bot = Bot('Alex', out)
             while time.time() < end:
-                bot.pump(0.5)
+                bot.pump(0.1 if busy else 0.5)
+                if busy and bot.state == 'play' and bot.pos:
+                    act(bot)
                 if bot.state == 'play' and getattr(bot, 'health', 20) <= 0:
                     bot.send(12, b'\0')
                     bot.health = 20
+        except ConnectionRefusedError:  # (It is starting still.)
+            time.sleep(1)
         except (EOFError, OSError) as e:
             print('the player was sent away:', repr(e)[:100], flush=True)
             time.sleep(1)
@@ -110,20 +233,25 @@ def main():
     p.add_argument('--until', type=int, default=0, help='and of the last (0: none)')
     p.add_argument('--skip', default='', help='calls to leave out: explode,runCommandAs')
     p.add_argument('--only', default='', help='the only calls to make')
+    p.add_argument('--answers', type=int, default=20, help='how many of a hundred events get a random answer')
+    p.add_argument('--things', type=int, default=0, help='how many random items and blocks of its own the plugin brings')
+    p.add_argument('--stay', action='store_true', help='in the world of the last run: with another seed its things have changed')
+    p.add_argument('--with', nargs='*', default=[], dest='others', help='other plugins (*.wasm) to have there too')
     p.add_argument('--alone', action='store_true', help='no player of its own: join it yourself')
     a = p.parse_args()
     os.makedirs(a.dir, exist_ok=True)
-    build(a.dir, a.cache)
-    for left in ['world', 'plugins', 'permissions.json']:
+    build(a.dir, a.cache, a.things, a.seed)
+    for left in ['world', 'plugins', 'permissions.json'][a.stay:]:
         path = os.path.join(a.dir, left)
         shutil.rmtree(path) if os.path.isdir(path) else os.path.exists(path) and os.remove(path)
     if not os.path.exists(os.path.join(a.dir, 'cache')):
         os.symlink(os.path.abspath(a.cache), os.path.join(a.dir, 'cache'))
     os.makedirs(os.path.join(a.dir, 'plugins/mess'))
-    shutil.copy(os.path.join(a.dir, 'mess.wasm'), os.path.join(a.dir, 'plugins'))
+    for plugin in [os.path.join(a.dir, 'mess.wasm'), *a.others]:
+        shutil.copy(plugin, os.path.join(a.dir, 'plugins'))
     lists = {k: json.dumps([n for n in getattr(a, k).split(',') if n]) for k in ['skip', 'only']}
     with open(os.path.join(a.dir, 'plugins/mess/config.toml'), 'w') as f:
-        f.write(f'seed = {a.seed}\nfrom = {a.first}\nuntil = {a.until}\neach = {a.each}\nskip = {lists["skip"]}\nonly = {lists["only"]}\n')
+        f.write(f'seed = {a.seed}\nfrom = {a.first}\nuntil = {a.until}\neach = {a.each}\nskip = {lists["skip"]}\nonly = {lists["only"]}\nanswers = {a.answers}\n')
     with open(os.path.join(a.dir, 'flint.toml'), 'w') as f:
         f.write(CONFIG.format(java=a.java, bedrock=a.bedrock))
     log = os.path.join(a.dir, 'log.txt')
@@ -132,9 +260,15 @@ def main():
     end = time.time() + a.secs
     if not a.alone:
         time.sleep(3)
-        threading.Thread(target=player, args=(a.java, end, a.dir), daemon=True).start()
+        threading.Thread(target=player, args=(a.java, end, a.dir, a.answers > 0), daemon=True).start()
+    random.seed(a.seed)
+    names = words(a.cache)
+    names['own'] = [f'mess:{kind}{n}' for kind in 'ib' for n in range(a.things)]
     while time.time() < end and flint.poll() is None:
-        time.sleep(0.5)
+        time.sleep(0.1)
+        if a.answers:
+            flint.stdin.write(something(names).encode() + b'\n')
+            flint.stdin.flush()
     gone = flint.poll()
     if gone is None:
         flint.stdin.write(b'mess\n')
@@ -145,10 +279,16 @@ def main():
     with open(log, encoding='utf-8', errors='replace') as f:
         lines = f.read().splitlines()
     calls = [l for l in lines if re.search(r'\[mess\] #\d+ ', l)]
+    answers = sum(bool(re.search(r'\[mess\] #A\d+ ', l)) for l in lines)
     odd = [l for l in lines if re.search(r'panicked|ERROR|SLOW|behind|MY OWN', l) and not re.search(r'\[mess\] (#|CAME)', l)]
-    print(f'{len(calls)} calls, seed {a.seed}' + (f': THE SERVER ENDED ({gone}), the last was {calls[-1][:300]}' if gone is not None else ''))
+    if a.things:
+        said = [l for l in odd if re.search(r'(ERROR|WARN)\] (plugin |block |mob )?mess:', l)]
+        odd = [l for l in odd if l not in said]
+        print(f'{len(said)} times the server found something wrong with a thing of its own (see {log})')
+    print(f'{len(calls)} calls, {answers} answers, seed {a.seed}' + (f': THE SERVER ENDED ({gone}), the last was {calls[-1][:300]}' if gone is not None else ''))
     print('\n'.join(l[:300] for l in odd[:40]))
     sys.exit(1 if gone is not None or odd else 0)
 
 
-main()
+if __name__ == "__main__":
+    main()

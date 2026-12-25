@@ -1,12 +1,16 @@
 package main
 
 import (
+	"archive/zip"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"math"
 	"os"
+	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -19,11 +23,15 @@ import (
 // texts that are no text are printed. It comes back when it is sent away.
 //
 //	bedrock_diff listen -url http://127.0.0.1:19132 -for 60s
+//
+// With -keep it writes what it was given before it came in to a folder: the files of the resource
+// packs, and the blocks and items of the server's own (tools/plugin_fuzz/packs.py checks them).
 func listen(args []string) int {
 	fs := flag.NewFlagSet("listen", flag.ExitOnError)
 	url := fs.String("url", "http://"+localIP()+":19132", "where the server listens for Bedrock")
 	long := fs.Duration("for", time.Minute, "how long")
 	name := fs.String("name", "Listener", "the player's name")
+	folder := fs.String("keep", "", "a folder for the resource packs and the definitions of blocks and items")
 	_ = fs.Parse(args)
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError + 4}))
 	end := time.Now().Add(*long)
@@ -41,6 +49,12 @@ func listen(args []string) int {
 			continue
 		}
 		joins++
+		if *folder != "" {
+			if err := c.keep(*folder); err != nil {
+				fmt.Println("cannot keep the packs:", err)
+			}
+			*folder = ""
+		}
 		why := ""
 		for time.Now().Before(end) && why == "" {
 			time.Sleep(250 * time.Millisecond)
@@ -78,6 +92,34 @@ func listen(args []string) int {
 		fmt.Printf("%6d %s\n       %s\n", found[k], k, first[k])
 	}
 	return min(len(found), 1)
+}
+
+// keep writes the packs' files, and what the server says of its own blocks and items.
+func (c *Client) keep(folder string) error {
+	for _, p := range c.conn.ResourcePacks() {
+		r, err := zip.NewReader(io.NewSectionReader(readerAt{p.ReadAt}, 0, int64(p.Len())), int64(p.Len()))
+		if err != nil {
+			return err
+		}
+		to := filepath.Join(folder, p.UUID().String())
+		if err := os.MkdirAll(to, 0o755); err != nil {
+			return err
+		}
+		if err := os.CopyFS(to, r); err != nil {
+			return err
+		}
+	}
+	data := c.conn.GameData()
+	for name, what := range map[string]any{"blocks": data.CustomBlocks, "items": data.Items} {
+		text, err := json.Marshal(what)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(folder, name+".json"), text, 0o644); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func total(m map[string]int) (n int) {

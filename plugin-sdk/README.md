@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.108.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.109.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -188,6 +188,12 @@ them in sight are fine, a mountain range of them is not. `/plugins room` names t
 players get real blocks, however many there are. (Only [liquids](#liquids-of-your-own) have an end:
 past the last one they look like water to Java players. And Java players older than 1.21.4 see
 stairs, fences, walls and panes past the last one as vanilla's of about the same material.)
+
+Which of the game's blocks a plugin's is shown as also decides what players on older Java versions
+see. Full cubes, see-through ones, plants, slabs, stairs, doors, trapdoors, gates, fences and walls
+look the same for them, back to 1.20 (copper doors to 1.20.3), but for the last of a server with
+very many. Rods, panes, chains, lanterns and boards on walls look like one of vanilla's to players
+older than 1.21.9, because the blocks that carry them came with that version.
 
 A server holds up to 27,695 ways that blocks can be, of all its plugins together: a full cube has one,
 a slab 6, a door or trapdoor 64, stairs 80 and a wall 324. It holds up to 16,384 items, blocks'
@@ -1555,10 +1561,14 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
 - **Blocks** stay on the player's screen whatever happens to the real ones meanwhile, when the
   player walks away and comes back, and through a trip to another dimension. They go when the
   plugin shows the real ones, when the plugins stop and when the player leaves. A player can be
-  shown 16384 at a time. Blocks of a plugin's own go too.
+  shown 65536 at a time. Blocks of a plugin's own go too. Where many change all the time, a weak
+  device and whoever plays over a slow line are told of fewer of the steps, each time how the
+  blocks look then: nothing has to be done for them, and it ends with the right ones.
 - **They are pictures.** The world, its mobs and its light know nothing of them, and the server
   goes by the real blocks: a wall shown as air still stops whoever walks into it, and a floor
-  that is only shown does not hold them. For something everybody can stand on, see
+  that is only shown does not hold them. (Two things follow what the player sees: with the eyes
+  in a place shown as air they breathe, and nobody is thrown out of the boat they steer because
+  the real water stands over it. So a plugin can show a sea with waves.) For something everybody can stand on, see
   [Structures that move](#structures-that-move).
 - **Clicks** on them, with either button, do nothing to the world and come as
   `on_shown_block_click`, to all plugins: compare `pos` with your own.
@@ -4575,6 +4585,18 @@ Content::new().own_body()
   swims, crawls, glides or sleeps there is no body to see.
 - `player.show_own_body(false)` turns it off for one player, until they leave. Write down who wants
   that, and say it again in `on_join`.
+
+### Fog for one Bedrock player
+
+A fog file in the pack is the same for everybody. `set_fogs` lays one over the biome's for a single
+player, such as clearer water for who wears a diver's helmet:
+
+```rust
+Content::new().bedrock_file("fogs/clear_water.json", CLEAR_WATER)  // "identifier": "diver:clear_water"
+player.set_fogs(&["diver:clear_water"])?;                          // and set_fogs(&[]) to take it back
+```
+
+What the file does not say stays as the biome has it. Java players notice nothing of it.
 
 ### Menus and the screen
 

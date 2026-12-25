@@ -1,7 +1,9 @@
-// Calls everything the plugin API has with random values, and says each call before it makes it.
+// Calls everything the plugin API has with random values, and gives random answers to events. It says
+// each before it does it.
 import { every, plugin, server, settings } from 'flint-plugin'
 import * as host from 'flint:server'
-import { functions, types } from 'flint:tables'
+import { events, functions, types } from 'flint:tables'
+import { names as own, things } from './things.js'
 import words from './words.json'
 
 let state = 1
@@ -14,6 +16,8 @@ const rnd = () => {
 const int = n => Math.floor(rnd() * n)
 const pick = list => list[int(list.length)]
 const chance = p => rnd() < p
+// A name of the game's, or of the things it brings itself.
+const one = kind => (own[kind] && chance(0.3) ? pick(own[kind]) : pick(words[kind]))
 
 const nasty = ['', ' ', '§', '§k§l%s', 'a'.repeat(300), 'x'.repeat(70000), 'minecraft:', ':', 'no:such_thing', '\u0000', '😀\u202e', '../../..', '{', '[', '"', "'; DROP", '#minecraft:planks', '-1', 'NaN', '\n\n\n', '%1$s %n %', 'é'.repeat(1000), '@a', '@e[limit=1]', '\\u0000', '~ ~ ~']
 const names = ['a', 'b', 'mess:thing', 'Alex', 'Steve', 'red', 'mess', 'mess:one', 'minecraft:overworld']
@@ -33,18 +37,18 @@ const word = name => {
   if (/uuid|^who$|holder/.test(key)) return chance(0.7) && players.length ? pick(pick([players.map(p => p.uuid), players.map(p => p.name)])) : pick(['00000000-0000-0000-0000-000000000000', ...names])
   if (key === 'particle') return pick(particles) + pick(extra)
   if (/sound|hurt|death|ambient/.test(key)) return pick(sounds)
-  if (/effect/.test(key)) return pick(words.effect)
-  if (/enchant/.test(key)) return pick(words.enchantment)
+  if (/effect/.test(key)) return one('effect')
+  if (/enchant/.test(key)) return one('enchantment')
   if (/biome/.test(key)) return pick(words.biome)
   if (/attribute/.test(key)) return pick(['minecraft:scale', 'minecraft:max_health', 'minecraft:movement_speed', 'minecraft:gravity', 'minecraft:entity_interaction_range', 'minecraft:jump_strength', 'minecraft:follow_range'])
   if (/^components$/.test(key)) return pick(components)
   if (/^data$/.test(key)) return pick(snbt)
-  if (/^block$|palette|places|breaks|stops/.test(key)) return chance(0.5) ? pick(states) : pick(words.block)
-  if (/^item$|icon|ingredient|base|addition|template|reagent|bottle|shapeless/.test(key)) return pick(words.item)
-  if (/^kind$|^kinds$/.test(key)) return pick(words.entity)
+  if (/^block$|palette|places|breaks|stops/.test(key)) return chance(0.5) ? pick(states) : one('block')
+  if (/^item$|icon|ingredient|base|addition|template|reagent|bottle|shapeless/.test(key)) return one('item')
+  if (/^kind$|^kinds$/.test(key)) return one('entity')
   if (/^fluid$/.test(key)) return pick(['minecraft:water', 'minecraft:lava', 'minecraft:flowing_water', 'mess:none'])
   if (/sql/.test(key)) return pick(['SELECT 1', 'CREATE TABLE IF NOT EXISTS t (a)', 'INSERT INTO t VALUES (?)', 'SELECT * FROM t', 'DROP TABLE t', 'PRAGMA user_version', 'ATTACH "x" AS y', 'WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c LIMIT 100000) SELECT max(x) FROM c', 'garbage'])
-  if (/^id$/.test(key)) return chance(0.5) ? pick(names) : pick(words[pick(Object.keys(words))])
+  if (/^id$/.test(key)) return chance(0.5) ? pick(names) : one(pick(['item', 'block', 'entity', 'effect', 'enchantment', 'biome']))
   if (/^language$/.test(key)) return pick(['en_us', 'de_de', 'xx_xx', 'pt_br'])
   if (/^table$/.test(key)) return pick(['minecraft:blocks/stone', 'minecraft:chests/simple_dungeon', 'minecraft:entities/zombie', 'minecraft:gameplay/fishing'])
   if (/^recipe$/.test(key)) return pick(['minecraft:stick', 'minecraft:oak_planks', 'minecraft:none'])
@@ -95,7 +99,7 @@ function value(type, name) {
   if (/^[us]\d+$/.test(type)) return whole(type, name)
   const [kind, is] = types[type] ?? []
   if (type === 'ItemStack') {
-    return { id: chance(0.9) ? pick(words.item) : word('item'), count: chance(0.9) ? 1 + int(64) : whole('u8', 'count'), damage: chance(0.8) ? 0 : int(300), name: chance(0.2) ? 'A name' : undefined, lore: [], enchantments: chance(0.2) ? [{ id: pick(words.enchantment), level: 1 + int(255) }] : [], components: chance(0.25) ? pick(components) : undefined }
+    return { id: chance(0.9) ? one('item') : word('item'), count: chance(0.9) ? 1 + int(64) : whole('u8', 'count'), damage: chance(0.8) ? 0 : int(300), name: chance(0.2) ? 'A name' : undefined, lore: [], enchantments: chance(0.2) ? [{ id: one('enchantment'), level: 1 + int(255) }] : [], components: chance(0.25) ? pick(components) : undefined }
   }
   depth++
   try {
@@ -154,8 +158,30 @@ function mess() {
   }
 }
 
+// Events it does not answer at random: people have to get in, and its command has to run.
+const usual = new Set(['onLogin', 'onCommand', 'onComplete', 'onTimer', 'onWord'])
+let answers = 0
+const given = {}
+const answer = (event, type) => () => {
+  // (Fewer and fewer to what happens all the time.)
+  const times = (given[event] ??= 0)
+  if (rnd() * 100 >= settings.answers / (1 + times / 50)) return undefined
+  const say = value(type, event)
+  // (That would be the last it hears of this event.)
+  if (say === 'unhandled' || say?.tag === 'unhandled') return undefined
+  given[event]++
+  server.log('info', `#A${answers++} ${event} ${short(say)}`)
+  return say
+}
+
 export default plugin({
+  ...Object.fromEntries(Object.entries(events).filter(([event]) => !usual.has(event)).map(([event, type]) => [event, answer(event, type)])),
   name: 'Mess',
+  content() {
+    if (!words.things) return {}
+    state = words.seed
+    return things({ rnd, int, pick, chance, value })
+  },
   settings: {
     seed: { whole: 1 },
     from: { whole: 0 },
@@ -163,6 +189,7 @@ export default plugin({
     each: { whole: 5 },
     only: { texts: [], about: "Only these calls" },
     skip: { texts: [], about: "Not these" },
+    answers: { whole: 0, about: 'How many of a hundred events get a random answer' },
   },
   commands: {
     mess: {
@@ -172,7 +199,7 @@ export default plugin({
           const s = said.get(name)
           server.log('info', `CAME ${name} ${s ? `${s.ok} ok ${s.no} no ${s.why.slice(0, 160).replaceAll('\n', ' ')}` : 'never'}`)
         }
-        reply(`${n} calls`)
+        reply(`${n} calls, ${answers} answers`)
       },
     },
   },
