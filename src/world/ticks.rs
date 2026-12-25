@@ -583,6 +583,15 @@ impl Ticks {
         }
     }
 
+    /// Those that are `inside`, for a chunk that is there already.
+    pub fn add_some_fresh(&mut self, pos: ChunkPos, fresh: &Fresh, dim: Dim, now: u64, inside: impl Fn([i32; 3]) -> bool) {
+        for k in [Kind::Block, Kind::Fluid] {
+            for t in fresh.ticks(k, pos, dim, now, 0).into_iter().filter(|t| inside(t.pos)) {
+                self.schedule(k, t.pos, t.ty, t.trigger, t.priority);
+            }
+        }
+    }
+
     /// A chunk unloaded.
     pub fn unload_chunk(&mut self, pos: ChunkPos) {
         self.blocks.remove_chunk(pos);

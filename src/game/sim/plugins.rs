@@ -157,7 +157,7 @@ pub(crate) fn game_dim(d: pl::Dimension) -> Dim {
 }
 
 /// An id with its namespace (`diamond` is `minecraft:diamond`).
-fn namespaced(id: &str) -> String {
+pub(super) fn namespaced(id: &str) -> String {
     if id.contains(':') { id.to_string() } else { format!("minecraft:{id}") }
 }
 
@@ -1962,6 +1962,12 @@ impl Sim {
         if !self.plugins.awaited.is_empty() {
             self.plugin_chunks_tick();
         }
+        if !self.plugins.shaking.is_empty() {
+            self.plugin_shaking_tick();
+        }
+        if !self.plugins.renewals.is_empty() {
+            self.plugin_renew_tick();
+        }
         self.plugin_liquids_tick();
     }
 
@@ -2526,6 +2532,34 @@ impl pl::Host for Sim {
         if let Some(p) = self.players.get(&id) {
             p.send(Event::Fogs(fogs.into()));
         }
+    }
+
+    fn set_compass(&mut self, id: i32, target: Option<pl::BlockPos>) {
+        self.plug_compass(id, target)
+    }
+
+    fn set_view_distance(&mut self, id: i32, chunks: Option<u32>) {
+        self.plug_view_distance(id, chunks)
+    }
+
+    fn shake_camera(&mut self, id: i32, strength: f32, ticks: u32) {
+        self.plug_shake(id, strength, ticks)
+    }
+
+    fn show_screen_effect(&mut self, id: i32, what: pl::ScreenEffect) {
+        self.plug_screen_effect(id, what)
+    }
+
+    fn structures_at(&mut self, pos: pl::BlockPos) -> Vec<pl::StructureHere> {
+        self.plug_structures_at(pos)
+    }
+
+    fn make_vibration(&mut self, at: pl::Location, event: &str, by: Option<i32>) -> Result<(), String> {
+        self.plug_vibration(at, event, by)
+    }
+
+    fn renew_land(&mut self, plugin: &str, from: pl::BlockPos, to: pl::BlockPos, entities: bool) -> Result<u32, String> {
+        self.plug_renew_land(plugin, from, to, entities)
     }
 
     fn set_unnoticed_by(&mut self, id: i32, by: pl::Onlookers) {

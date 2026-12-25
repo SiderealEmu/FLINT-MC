@@ -1553,6 +1553,8 @@ struct Play {
     c: Conn,
     /// The entity the player looks through while a plugin has their camera (`scene`).
     scene: Option<i32>,
+    /// Where a plugin has the compass point, instead of to the world spawn.
+    own_compass: Option<crate::world::SpawnPoint>,
     /// What the server list says of this server (text, icon), for the client to keep.
     listed: Option<(String, Option<Vec<u8>>)>,
     game: GameHandle,
@@ -1732,6 +1734,7 @@ impl Play {
             gamemode: join.gamemode,
             flight: join.flight,
             difficulty: join.difficulty,
+            own_compass: None,
             difficulty_locked: join.difficulty_locked,
             rules: join.rules.clone(),
             hardcore: cfg.hardcore,
@@ -2049,7 +2052,7 @@ impl Play {
             self.game_event(8, thunder);
         }
         self.game_event(13, 0.0); // level chunks load start
-        self.world_spawn(&self.game.world.spawn_point());
+        self.compass_points(self.game.world.spawn_point());
         self.update_chunks(true);
         self.teleport_by(c.told.0, c.told.1);
     }
@@ -2059,7 +2062,7 @@ impl Play {
     /// point its compass shows (vanilla `PlayerList.respawn`, `ServerPlayer.teleport`).
     fn new_body(&mut self) {
         self.told_health = None;
-        self.world_spawn(&self.game.world.spawn_point());
+        self.compass_points(self.game.world.spawn_point());
         let (difficulty, locked) = (self.difficulty, self.difficulty_locked);
         self.c.send(cb::CHANGE_DIFFICULTY, |b| {
             b.u8(difficulty);
@@ -2193,7 +2196,7 @@ impl Play {
             self.game_event(8, thunder);
         }
         self.game_event(13, 0.0); // level chunks load start
-        self.world_spawn(&self.game.world.spawn_point());
+        self.compass_points(self.game.world.spawn_point());
         self.update_chunks(true);
         self.teleport();
     }
@@ -2292,7 +2295,7 @@ impl Play {
                 self.game_event(8, 0.0);
             }
         }
-        self.world_spawn(&self.game.world.spawn_point());
+        self.compass_points(self.game.world.spawn_point());
         // Chunks: every one in view is sent again (the client replaces its copy in place, so
         // whatever this process loaded is what it shows); the rest are dropped.
         if rec.dim == self.dim.key() {
@@ -3531,7 +3534,7 @@ impl Play {
                 self.send_commands(*level, tree.as_deref());
             }
             Event::ChatKey { uuid, key } => self.chat_key(uuid, key),
-            Event::Distances { view, sim } => self.new_distances(*view, *sim),
+            Event::Distances { view, sim, own } => self.new_distances(*view, *sim, *own),
             Event::Tags(body) => {
                 self.c.send(cb::UPDATE_TAGS, |b| b.bytes(body));
                 self.menu_tags_again();

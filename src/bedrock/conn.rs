@@ -242,6 +242,8 @@ struct Conn {
     cfg: Arc<Config>,
     /// The server's view distance as it is now.
     server_view: i32,
+    /// Where a plugin has the compass point, instead of to the world spawn.
+    own_compass: Option<crate::world::SpawnPoint>,
     game: GameHandle,
     shared: Arc<Shared>,
     stage: Stage,
@@ -653,6 +655,7 @@ impl Conn {
             link,
             cfg,
             server_view: radius,
+            own_compass: None,
             game,
             shared,
             stage: Stage::NetworkSettings,
@@ -3576,7 +3579,7 @@ impl Conn {
         match ev {
             Event::Message { text, overlay } => self.message_event(text, *overlay),
             Event::ChatLine(line) => self.message_event(&line.text(), false),
-            Event::Distances { view, .. } => self.new_view_distance(*view),
+            Event::Distances { view, own, .. } => self.new_view_distance(*view, *own),
             Event::Commands { level, tree, lists } => self.commands_event(*level, tree.as_deref(), lists.as_ref()),
             Event::CommandLists(lists) => self.command_lists(lists),
             Event::Kick(reason) => self.kick_event(reason),

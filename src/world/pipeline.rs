@@ -313,6 +313,13 @@ impl Pipeline {
         Self::start(generator, threads, structures, dim, None, ready, false)
     }
 
+    /// The same for chunks that are made beside those of the world (`renew.rs`): nobody but its host
+    /// hears of them, and its workers give way to all others.
+    pub fn aside(generator: Generator, threads: usize, structures: bool, dim: super::dim::Dim) -> Arc<Self> {
+        let (ready, _) = tokio::sync::broadcast::channel(1);
+        Self::start(generator, threads, structures, dim, None, ready, true)
+    }
+
     /// A pipeline making surface chunks for the overworld. Its chunks are announced on
     /// `ready`, the channel of the pipeline that makes the real ones.
     /// `real`: the pipeline of the real chunks.

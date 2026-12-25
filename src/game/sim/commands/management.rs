@@ -839,7 +839,9 @@ impl Sim {
             self.s.view_distance = view.clamp(2, 32);
         }
         self.s.simulation_distance = sim.clamp(2, self.s.view_distance);
-        self.broadcast_all(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
+        for p in self.players.all() {
+            p.send(self.distances_for(p));
+        }
     }
 
     /// `enforceGameTypeForPlayers`: everyone plays the default game mode.

@@ -423,6 +423,13 @@ mod plugin_times;
 #[cfg(test)]
 mod plugin_time_tests;
 mod plugin_areas;
+mod plugin_renew;
+#[cfg(test)]
+mod plugin_renew_tests;
+mod plugin_sights;
+#[cfg(test)]
+mod plugin_sights_tests;
+pub use plugin_sights::Shaking;
 mod plugin_buildings;
 #[cfg(test)]
 mod plugin_building_tests;
@@ -3271,7 +3278,7 @@ impl Sim {
             p.send(Event::Commands { level, tree: self.with_cross_save(tree, edition), lists: None });
         }
         if self.cmd.distances.is_some() {
-            p.send(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
+            p.send(self.distances_for(&p));
         }
         if p.snap.shoulders.iter().any(Option::is_some) {
             p.send(Event::Shoulders { id, shoulders: p.snap.shoulders });

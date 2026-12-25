@@ -108,7 +108,9 @@ fn goal_reached(tree: &Tree, (i, times): &(usize, Vec<Option<i64>>)) -> bool {
 
 impl Play {
     /// Where compasses point, and the angle that goes with it.
-    pub(super) fn world_spawn(&mut self, at: &crate::world::SpawnPoint) {
+    /// Where the client's compass points: to the world spawn, or where a plugin wants it to.
+    pub(super) fn compass_points(&mut self, world_spawn: crate::world::SpawnPoint) {
+        let at = self.own_compass.unwrap_or(world_spawn);
         self.c.send(cb::SET_DEFAULT_SPAWN_POSITION, |b| {
             b.str(at.dim.key());
             b.block_pos(at.pos[0], at.pos[1], at.pos[2]);
@@ -670,7 +672,11 @@ impl Play {
                     b.var(*random as i32);
                 })
             }
-            CmdEvent::WorldSpawn(at) => self.world_spawn(at),
+            CmdEvent::WorldSpawn(at) => self.compass_points(*at),
+            CmdEvent::Compass(to) => {
+                self.own_compass = *to;
+                self.compass_points(self.game.world.spawn_point());
+            }
             CmdEvent::Objective { name, method, display, hearts, format } => {
                 match method {
                     1 => self.objectives.remove(name),

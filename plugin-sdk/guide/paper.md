@@ -106,8 +106,14 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | `Bukkit.getOnlinePlayers`, `getPlayer`, `getOfflinePlayer` | `server::online_players`, `server::find_player`, `KnownPlayer::find` |
 | `Bukkit.getScheduler().runTaskLater`, `runTaskTimer` | `server::schedule`, and `on_timer` |
 | `World.getBlockAt(..).setType`, `getHighestBlockAt`, `getChunkAtAsync` | `server::set_block`, `server::highest_block`, `server::hold_chunks` with `on_chunks_ready` |
+| `World.regenerateChunk` | `server::renew_land`, for any box of blocks ([Land as it was the first time](land.md#land-as-it-was-the-first-time)) |
+| `Chunk.getStructures`, `World.getStructures` | `BlockPos::structures` |
 | `World.spawnEntity`, `dropItem`, `strikeLightning`, `createExplosion` | `server::spawn_entity`, `drop_item`, `strike_lightning`, `explode` |
 | `Player.sendBlockChange` | `Player::show_block`, which stays until you take it back |
+| `Player.setCompassTarget`, `setViewDistance` | `Player::set_compass`, `Player::set_view_distance` |
+| `Player.showElderGuardian`, `playEffect(EntityEffect.TOTEM_RESURRECT)` | `Player::show_screen_effect` |
+| `Player.sendHurtAnimation` | `Player::shake_camera`, which is the same on Java and shakes the camera on Bedrock |
+| `World.sendGameEvent` | `server::make_vibration` |
 | `Player.hidePlayer`, `hideEntity` | `Player::hide`, `Entity::show_only_to` |
 | `rayTraceBlocks`, `getTargetBlock` | `Player::looking_at`, `server::raycast` |
 | `PersistentDataContainer` | `data` and `set_data` on items, blocks, entities and players |

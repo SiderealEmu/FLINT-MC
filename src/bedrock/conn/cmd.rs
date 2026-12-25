@@ -856,7 +856,12 @@ impl Conn {
             CmdEvent::Drifting { particle, pos, spread, count, .. } => {
                 self.cmd_event(&CmdEvent::Particle { particle: particle.clone(), force: false, pos: *pos, delta: *spread, speed: 0.0, count: *count });
             }
-            CmdEvent::WorldSpawn(crate::world::SpawnPoint { pos, dim, .. }) => {
+            CmdEvent::Compass(to) => {
+                self.own_compass = *to;
+                self.cmd_event(&CmdEvent::WorldSpawn(self.world.spawn_point()));
+            }
+            CmdEvent::WorldSpawn(at) => {
+                let crate::world::SpawnPoint { pos, dim, .. } = self.own_compass.unwrap_or(*at);
                 self.send(SET_SPAWN_POSITION, |b| {
                     b.zz32(1); // world spawn
                     b.zz32(pos[0]);

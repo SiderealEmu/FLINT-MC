@@ -338,6 +338,16 @@ fn places(places: &[Place], name: &str, seed: u64, way: Way, plugins: &[&str]) -
                         (m.last_hurt_by_player, m.last_hurt_by_player_time, m.health) = (Some((by, uuid)), 100, m.health.min(1.0));
                     }
                 }
+                // Land as it was the first time. (When it is made is up to other threads.)
+                17 if s.plugins.running() => {
+                    let corner = |y: i32, side: i32| plugins::api_pos([p[0] + side, FLOOR + y, p[2] + side], d);
+                    s.plug_renew_land("hello", corner(-1, -12), corner(8, 12), false).unwrap();
+                    let new = s.plugins.renewals.last().unwrap();
+                    while !new.left.iter().all(|c| new.land.has(*c)) {
+                        assert_eq!(new.land.failed(), None);
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
                 _ => {}
             }
             // (No longer than a few ticks at a time.)

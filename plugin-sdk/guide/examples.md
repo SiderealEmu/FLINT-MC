@@ -70,6 +70,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   floor of glass that `/arena new` throws away and makes afresh, `/match`, which has
   everybody in it fight in two teams in a copy of it and counts who struck down whom, and
   `/wild <seed>`, a world like the overworld with another seed.
+- [`quarry`](../examples/quarry/src/lib.rs) has a quarry that is never dug out: every hour the ground
+  trembles, and the land is as it was when the world was made, with its ore.
 - [`hunt`](../examples/hunt/src/lib.rs) hides gold that only the player who typed `/hunt` sees,
   under words that only they can read.
 - [`cinema`](../examples/cinema/src/lib.rs) flies players' cameras along places that somebody chose in the
@@ -86,7 +88,7 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`afk`](../examples/afk/src/lib.rs) shows who is away from the keyboard and lets the others sleep without them,
   with an entry in [the server's menu](screens.md#the-servers-menu).
 - [`scout`](../examples/scout/src/lib.rs) is for explorers: the way to the nearest village, with a flag
-  on the locator bar, marks that go along with friends, a record of what one has done, a camp to come back to, and a border that closes in on one player only.
+  on the locator bar and a compass that points there, which structures a place belongs to, marks that go along with friends, a record of what one has done, a camp to come back to, and a border that closes in on one player only.
 - [`duel`](../examples/duel/src/lib.rs) has a greatsword that lies larger in the hand than the game's
   swords do, three blows of its own that follow each other, and a bow to greet the other.
 - [`market`](../examples/market/src/lib.rs) sells on the game's own trade screen for coins of its

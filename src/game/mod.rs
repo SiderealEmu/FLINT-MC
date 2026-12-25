@@ -1043,7 +1043,8 @@ pub enum Event {
     CommandLists(Arc<crate::command::live::Lists>),
     /// The server's view and simulation distances are others now.
     #[serde(skip)]
-    Distances { view: i32, sim: i32 },
+    /// `own`: a plugin has a view distance of this player's own instead.
+    Distances { view: i32, sim: i32, own: Option<i32> },
     /// Java: the tags after a data pack reload (an update_tags packet body).
     #[serde(skip)]
     Tags(Arc<Vec<u8>>),

@@ -41,7 +41,10 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.120.0";
+pub const API_VERSION: &str = "0.121.0";
+
+/// How many ticks a player's view shakes at most (`shake-camera`).
+const MOST_SHAKING: u32 = 72_000;
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -1682,6 +1685,13 @@ impl Runtime {
         let deadline = self.plugins.deadline;
         let Some(mut p) = self.running(plugin) else { return };
         call(&mut p, host, deadline, For::Other("on_chunks_ready"), None, |b, s| b.flint_plugin_events().call_on_chunks_ready(s, chunks));
+    }
+
+    /// Land a plugin wanted back as it was is there, or will not be: only that plugin hears.
+    pub fn on_land_renewed(&mut self, host: &mut (dyn Host + 'static), plugin: &str, number: u32, changed: Result<u32, &str>) {
+        let deadline = self.plugins.deadline;
+        let Some(mut p) = self.running(plugin) else { return };
+        call(&mut p, host, deadline, For::Other("on_land_renewed"), None, |b, s| b.flint_plugin_events().call_on_land_renewed(s, number, changed));
     }
 
     /// Blocks a plugin follows came, went or turned: only that plugin hears.
@@ -3540,6 +3550,11 @@ impl server::Host for State {
         self.host().release_chunks(&id, &chunks)
     }
 
+    fn renew_land(&mut self, from: BlockPos, to: BlockPos, entities: bool) -> Result<u32, String> {
+        let id = self.id.clone();
+        self.lightly().renew_land(&id, from, to, entities)
+    }
+
     fn follow_blocks(&mut self, kinds: Vec<String>, turns: bool) -> Result<(), String> {
         let id = self.id.clone();
         self.host().follow_blocks(&id, &kinds, turns)
@@ -3630,6 +3645,16 @@ impl server::Host for State {
         self.host().set_fogs(player, fogs);
         self.did(Deed::Fogs(player), some);
         Ok(())
+    }
+
+    fn set_compass(&mut self, player: i32, target: Option<BlockPos>) {
+        self.meeting(player).set_compass(player, target);
+        self.did(Deed::Compass(player), target.is_some());
+    }
+
+    fn set_view_distance(&mut self, player: i32, chunks: Option<u32>) {
+        self.meeting(player).set_view_distance(player, chunks.map(|c| c.clamp(2, 32)));
+        self.did(Deed::View(player), chunks.is_some());
     }
 
     fn set_unnoticed_by(&mut self, player: i32, by: Onlookers) {
@@ -4685,6 +4710,10 @@ impl server::Host for State {
         Ok(number)
     }
 
+    fn structures_at(&mut self, pos: BlockPos) -> Vec<StructureHere> {
+        self.seeing(pos.dimension, pos.x, pos.z).structures_at(pos)
+    }
+
     fn portal_exit(&mut self, pos: BlockPos) -> Result<Option<BlockPos>, String> {
         self.build(|h| h.portal_exit(pos))
     }
@@ -4999,6 +5028,13 @@ impl server::Host for State {
             // takes depends on who stands there: a slime 50 blocks wide takes a second.
             self.build(|h| h.explode(at, power.min(32.0), fire, break_blocks))
         }
+    }
+
+    fn make_vibration(&mut self, at: Location, event: String, by: Option<i32>) -> Result<(), String> {
+        if !sane(at) {
+            return Err("that is nowhere".into());
+        }
+        self.around(at.dimension, [at.x, at.z], 48.0).make_vibration(at, &event, by)
     }
 
     fn strike_lightning(&mut self, at: Location, effect_only: bool) {
@@ -5353,6 +5389,16 @@ impl server::Host for State {
         let there = self.host().fade_screen(player, color, [fade_in, stay, fade_out]);
         self.did(Deed::Fade(player), there);
         there
+    }
+
+    fn shake_camera(&mut self, player: i32, strength: f32, ticks: u32) {
+        let strength = if strength.is_finite() { strength.clamp(0.0, 4.0) } else { 0.0 };
+        self.meeting(player).shake_camera(player, strength, if strength > 0.0 { ticks.min(MOST_SHAKING) } else { 0 });
+        self.did(Deed::Shaking(player), strength > 0.0 && ticks > 0);
+    }
+
+    fn show_screen_effect(&mut self, player: i32, what: ScreenEffect) {
+        self.meeting(player).show_screen_effect(player, what)
     }
 
     fn set_sidebar(&mut self, player: i32, title: String, lines: Vec<String>) {

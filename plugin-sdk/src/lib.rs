@@ -51,7 +51,7 @@ pub mod bindings {
 }
 
 pub use bindings::flint::plugin::types::{BlockEffect, GivenOff, GivenParticles, GivenSound};
-pub use bindings::flint::plugin::types::{Controls, MenuEntry, PlayerClient};
+pub use bindings::flint::plugin::types::{Controls, MenuEntry, PlayerClient, ScreenEffect, StructureHere};
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
     BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BlockRange, BossBar, ChangeRule,
@@ -280,7 +280,7 @@ pub mod prelude {
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
         Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
-    pub use crate::{BlockEffect, BlockNews, Controls, Dice, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PlayerGroup, Setting, SettingValue};
+    pub use crate::{BlockEffect, BlockNews, Controls, Dice, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PlayerGroup, ScreenEffect, Setting, SettingValue, StructureHere};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
 }
 
@@ -969,6 +969,11 @@ pub trait Plugin: 'static {
     /// Chunks this plugin asked for with [`server::hold_chunks`] are all there (the same list
     /// comes back), with the creatures in them: now blocks can be read and changed there.
     fn on_chunks_ready(&mut self, chunks: Vec<ChunkPos>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Land this plugin wanted back as it was ([`server::renew_land`], which gave the number) is
+    /// there, and so many of its blocks changed; or it is not, and why.
+    fn on_land_renewed(&mut self, number: u32, changed: Result<u32, String>) -> Outcome {
         Outcome::Unhandled
     }
     /// Blocks this plugin follows ([`server::follow_blocks`]) came, went or turned, or the land
@@ -1789,6 +1794,16 @@ impl Player {
     pub fn fade_screen(&self, color: u32, fade_in: u32, stay: u32, fade_out: u32) -> bool {
         server::fade_screen(self.id, color, fade_in, stay, fade_out)
     }
+    /// Let their view shake for some ticks: `strength` up to 4 (0.5 trembles). 0 ticks: it is still
+    /// again. Java's game knows no such thing: there it jerks as from blows.
+    pub fn shake_camera(&self, strength: f32, ticks: u32) {
+        server::shake_camera(self.id, strength, ticks)
+    }
+    /// Show them something of the game's own over everything else, for a moment: the ghost of an
+    /// elder guardian, a totem of undying. It does nothing to them.
+    pub fn show_screen_effect(&self, what: ScreenEffect) {
+        server::show_screen_effect(self.id, what)
+    }
     /// Show a title and up to 15 lines at the right edge of the screen.
     pub fn set_sidebar(&self, title: &str, lines: &[&str]) {
         server::set_sidebar(self.id, title, &lines.iter().map(|l| l.to_string()).collect::<Vec<_>>())
@@ -1879,6 +1894,16 @@ impl Player {
     /// notice nothing.
     pub fn set_fogs(&self, fogs: &[&str]) -> Result<(), String> {
         server::set_fogs(self.id, &fogs.iter().map(|f| f.to_string()).collect::<Vec<_>>())
+    }
+    /// Where their compass points, instead of to the world spawn; none: there again. Until they
+    /// leave or the plugin stops.
+    pub fn set_compass(&self, target: Option<BlockPos>) {
+        server::set_compass(self.id, target)
+    }
+    /// How many chunks far they are shown the world at most (2 to 32), instead of what the server
+    /// says; none: as the server says. Until they leave or the plugin stops.
+    pub fn set_view_distance(&self, chunks: Option<u32>) {
+        server::set_view_distance(self.id, chunks)
     }
     /// What the button says with which others click on this player on a phone or tablet
     /// ([`Entity::set_touch_button`]).
@@ -5808,6 +5833,11 @@ impl BlockPos {
     pub fn find_structure(&self, what: &str) -> Result<u32, String> {
         server::find_place(*self, PlaceKind::Structure, what)
     }
+    /// The structures the land was made with that this place is in ([`StructureHere`]); none where
+    /// nothing is loaded.
+    pub fn structures(&self) -> Vec<StructureHere> {
+        server::structures_at(*self)
+    }
     /// Look for the nearest place with this biome, or one of a tag's. The answer comes to
     /// [`Plugin::on_place_found`].
     pub fn find_biome(&self, what: &str) -> Result<u32, String> {
@@ -6616,6 +6646,9 @@ pub mod rt {
         }
         fn on_chunks_ready(chunks: Vec<ChunkPos>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_chunks_ready(chunks))
+        }
+        fn on_land_renewed(number: u32, changed: Result<u32, String>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_land_renewed(number, changed))
         }
         fn on_followed_blocks(blocks: Vec<FollowedBlock>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_followed_blocks(blocks))
