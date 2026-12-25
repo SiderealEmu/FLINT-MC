@@ -187,8 +187,7 @@ drawn for Java players by an entity each, which they cannot tell from a block bu
 them in sight are fine, a mountain range of them is not. `/plugins room` names these blocks. Bedrock
 players get real blocks, however many there are. (Only [liquids](#liquids-of-your-own) have an end:
 past the last one they look like water to Java players. And Java players older than 1.21.4 see
-stairs, fences, walls, panes, buttons, levers and torches past the last one as vanilla's of about the
-same material.)
+stairs, fences, walls and panes past the last one as vanilla's of about the same material.)
 
 Which of the game's blocks a plugin's is shown as also decides what players on older Java versions
 see. Full cubes, see-through ones, plants, slabs, stairs, doors, trapdoors, gates, fences and walls

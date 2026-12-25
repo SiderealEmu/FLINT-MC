@@ -1745,7 +1745,7 @@ mod tests {
                 assert_eq!(reg.info(shown(s)).dampening, reg.info(s).dampening);
             }
         }
-        // Where they have no look of their own (Java before 1.21.4) they look like vanilla's.
+        // What they are like among the blocks of the game.
         let alike = |s: u16| of(look_alike(reg, s));
         assert_eq!(alike(state(TEST_BUTTON, &[("face", "wall"), ("facing", "west"), ("powered", "true")])), ("oak_button", "wall", "west"));
         assert_eq!(alike(state(TEST_TORCH, &[("facing", "west"), ("lit", "false")])), ("wall_torch", "-", "west"));
