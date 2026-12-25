@@ -284,6 +284,10 @@ impl Behavior for Skeleton {
             // Loaded from disk (readAdditionalSaveData reassesses).
             self.reassess_weapon(m, cx);
         }
+    }
+    /// (Before all else: whoever comes back with its land has not felt the snow yet, and freezes
+    /// from the start again.)
+    fn pre_tick(&self, m: &mut Mob, cx: &mut Cx) {
         self.tick_freezing(m, cx);
     }
     fn save(&self, m: &Mob, c: &mut crate::nbt::Compound) {

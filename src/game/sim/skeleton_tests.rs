@@ -147,6 +147,11 @@ fn skeletons_in_powder_snow_become_strays() {
     // Bedrock's sound is one of what it was, not of what it becomes.
     let heard = std::iter::from_fn(|| rp.try_recv().ok()).find_map(|e| if let Event::MobSound { bedrock: "convert_to_stray", entity, .. } = *e { Some(entity.to_string()) } else { None });
     assert_eq!(heard.as_deref(), Some("minecraft:skeleton"));
+    // One that comes back with its land has not felt the snow yet, and begins anew.
+    let late = t.summon_nbt("skeleton", [0.5, -60.0, 0.5], &nbt("{StrayConversionTime:10}")).unwrap();
+    assert!(t.mobs.list[&late].data.bool(meta::SKELETON_STRAY_CONVERSION));
+    run(&mut t, 20);
+    assert!(!t.mobs.list[&late].data.bool(meta::SKELETON_STRAY_CONVERSION), "no longer shaking");
 }
 
 #[test]
