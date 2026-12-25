@@ -576,14 +576,4 @@ impl Sim {
             }
         }
     }
-
-    /// A sound at a block: Java's sound event and Bedrock's resource pack sound name.
-    pub(super) fn play_named(&self, p: P, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) {
-        let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
-        let range = 16.0 * volume.max(1.0) as f64;
-        self.broadcast_near(at, range, Event::Sound { java, bedrock: "", pos: at, volume, pitch });
-        if !bedrock.is_empty() {
-            self.broadcast_near(at, range, Event::Fx(Fx::BedrockSound { name: bedrock, pos: at, volume, pitch }));
-        }
-    }
 }

@@ -394,7 +394,6 @@ impl Sim {
         e.pos = trip.pos;
         e.sent_pos = trip.pos;
         e.vel = vel;
-        e.sent_vel = vel;
         e.moves.clear();
         // (Vanilla makes it anew in the other dimension from what is saved of it.)
         if let Body::Falling(f) = &mut e.body

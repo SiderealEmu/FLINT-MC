@@ -304,7 +304,7 @@ impl Sim {
         let Some(e) = self.entities.get_mut(&id) else { return };
         let was = e.snapshot(id);
         let there = e.read(c);
-        (e.sent_pos, e.sent_vel) = (e.pos, e.vel);
+        e.sent_pos = e.pos;
         // (`Entity.load`: `needsSync`.)
         e.told.due = true;
         let (pos, vel) = (e.pos, e.vel);

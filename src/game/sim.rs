@@ -764,7 +764,8 @@ struct Entity {
     body: Body,
     /// What Bedrock clients were last told of where it is.
     sent_pos: [f64; 3],
-    sent_vel: [f64; 3],
+    /// The same as recordings have it, which are told now and then.
+    kept_pos: [f64; 3],
     /// What Java clients were (sim/light_tracker.rs).
     told: light_tracker::Told,
     /// The portal it is in and the wait after a trip (sim/travel.rs).
@@ -829,7 +830,7 @@ impl Entity {
             age: 0,
             body,
             sent_pos: [0.0; 3],
-            sent_vel: [0.0; 3],
+            kept_pos: [0.0; 3],
             told: Default::default(),
             portal: Default::default(),
             no_gravity: false,

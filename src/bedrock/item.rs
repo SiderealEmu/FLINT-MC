@@ -487,7 +487,12 @@ pub fn firework_display(s: &ItemStack) -> Compound {
     let mut c = Compound::new();
     let fw = match s.component("fireworks") {
         Some(Tag::Compound(fw)) => bedrock_fireworks(fw),
-        _ => bedrock_fireworks(&Compound::new()),
+        // (The item's own: one flight.)
+        _ => {
+            let mut plain = Compound::new();
+            plain.insert("flight_duration", Tag::Int(1));
+            bedrock_fireworks(&plain)
+        }
     };
     c.insert("Fireworks", Tag::Compound(fw));
     c

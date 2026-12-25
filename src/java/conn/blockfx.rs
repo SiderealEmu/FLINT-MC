@@ -21,7 +21,7 @@ impl Play {
             Fx::OpenBook { offhand } => self.c.send(cb::OPEN_BOOK, |b| b.var(*offhand as i32)),
             // Vanilla's `LecternMenu`: menu type 18, one slot (the book) and no player
             // slots, one data value (the page).
-            Fx::OpenLectern { window, book, page } => {
+            Fx::OpenLectern { window, book, page, .. } => {
                 let w = *window as i32;
                 self.c.send(cb::OPEN_SCREEN, |b| {
                     b.var(w);

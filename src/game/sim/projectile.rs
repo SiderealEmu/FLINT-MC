@@ -506,7 +506,7 @@ fn bedrock_sound(java: &str) -> &'static str {
         | "entity.lingering_potion.throw"
         | "entity.wind_charge.throw" => "throw",
         "entity.player.teleport" => "teleport",
-        "entity.firework_rocket.launch" | "entity.firework_rocket.shoot" => "launch",
+        "entity.firework_rocket.launch" => "launch",
         "entity.fishing_bobber.throw" => "throw",
         "entity.fishing_bobber.splash" => "splash",
         "entity.shulker_bullet.hit" | "entity.shulker_bullet.hurt" => "bullet.hit",
@@ -572,7 +572,8 @@ impl Sim {
             None if m.ty == ty::OMINOUS_ITEM_SPAWNER => self.item_spawner_tick(&mut m),
             None => {}
         }
-        if !m.removed && m.pos != m.old_pos && !pj::proj(&m).is_some_and(|p| p.in_ground) {
+        // (Where it hit too.)
+        if !m.removed && m.pos != m.old_pos {
             flights.0.push(MobUpdate::Flight { id, pos: m.pos, yaw: m.yaw, pitch: m.pitch });
         }
         if m.removed && m.age == 1 {
@@ -2940,7 +2941,8 @@ impl Sim {
         };
         let volume = float_provider(&sound["volume"], 1.0);
         let pitch = float_provider(&sound["pitch"], 1.2);
-        // (BDS 1.26.71: a bow or a ghast, at a pitch of 1.2, and nothing of a wind charge's own.)
+        // (BDS 1.26.71: a bow or a ghast, at a pitch of 1.2, and nothing of a wind charge's own.
+        // A rocket is heard when it sets off.)
         let bedrock_event = match java {
             "block.dispenser.launch" | "entity.wind_charge.throw" => 1002,
             "entity.blaze.shoot" => 1008,
@@ -2950,8 +2952,6 @@ impl Sim {
         self.broadcast_near(pos, reach, Event::MobSound { java, bedrock: "", pos, volume, pitch, source: 4, entity: "", baby: false, block: 0 });
         if bedrock_event != 0 {
             self.broadcast_near(pos, 64.0, Event::BedrockLevelEvent { pos: bedrock.map(|v| v as f32), id: bedrock_event, data: 78_642 });
-        } else {
-            self.broadcast_near(pos, reach, Event::Sound { java: "", bedrock: bedrock_sound(java), pos, volume, pitch });
         }
     }
 

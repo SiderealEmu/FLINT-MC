@@ -392,6 +392,14 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Maps in Bedrock's own colours for Bedrock players: grass, leaves and water in each biome's,
   water in one shade at every depth, lighter purple, bluer sculk, the map's own middle and
   dimension, a player's marker bound to that player (scripts `maps`, `mapcolours`)
+- [x] On Bedrock orbs, dropped items, falling sand and lit TNT are told of every move in its tick, as
+  Mojang's server does (they went in jumps), and sand falls at its right height (`drift`, `xp`)
+- [x] Signs on Bedrock: players there can write in colours (`§` codes), an edit that is refused is
+  taken back on their screen, and dye, ink and wax sound as on Mojang's server; books and
+  lecterns compared too (scripts `signs`, `books`)
+- [x] Shots on Bedrock are moved step by step and by nothing else, as on Mojang's server; skulls,
+  fireballs and wind charges look where they fly, and rockets know which way they were shot and
+  whom they push (scripts `flights`, `fireworks`)
 
 ## Players
 

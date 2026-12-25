@@ -89,3 +89,35 @@ fn a_boat_rocks_on_and_an_eye_of_ender_flies_on_when_their_data_is_merged() {
         }
     }
 }
+
+/// Bedrock players hear of every move in the tick it is made, and of nothing that lies still; Java
+/// players never do in that way.
+#[test]
+fn bedrock_players_hear_of_every_move() {
+    let mut s = sim("light-tracker-bedrock");
+    let (_, mut java) = join(&mut s, [8.5, -60.0, 0.5]);
+    let (p, mut rx) = join(&mut s, [8.5, -60.0, 2.5]);
+    s.players.get_mut(&p).unwrap().snap.edition = crate::game::Edition::Bedrock;
+    let id = s.spawn_entity([0.5, -50.0, 0.5], [0.0; 3], Body::Item { stack: stack("stone", 1), pickup_delay: 32767 });
+    let (mut falling, mut lying) = (0, 0);
+    for t in 0..80 {
+        while rx.try_recv().is_ok() || java.try_recv().is_ok() {}
+        let was = s.entities[&id].pos;
+        s.run_tick();
+        let now = s.entities[&id].pos;
+        let told: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|e| if let Event::EntitiesMoved(l) = &*e { Some(l.clone()) } else { None })
+            .flatten()
+            .map(|(i, pos, _)| (i, pos))
+            .collect();
+        if now == was {
+            lying += 1;
+            assert!(told.is_empty(), "tick {t}: {told:?}");
+        } else {
+            falling += 1;
+            assert_eq!(told, [(id, now)], "tick {t}");
+        }
+        assert!(!std::iter::from_fn(|| java.try_recv().ok()).any(|e| matches!(&*e, Event::EntitiesMoved(_))));
+    }
+    assert!(falling > 15 && lying > 20, "{falling} {lying}");
+}

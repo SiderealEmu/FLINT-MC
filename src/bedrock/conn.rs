@@ -399,12 +399,16 @@ struct Conn {
     fake_chest: Option<plugin_menu::FakeChest>,
     /// The screen the server closed last, until the client has answered.
     closing: Option<(u8, Instant)>,
+    /// The window of the lectern the player reads at.
+    lectern: Option<u8>,
     sent_form: Option<plugin_menu::SentForm>,
     dead: bool,
     /// Item and experience-orb entities spawned on this client.
-    entities: FxHashSet<i32>,
-    /// Primed TNT shown on this client: Bedrock places it 0.49 higher (Geyser's offset).
-    tnt: HashSet<i32>,
+    entities: FxHashMap<i32, survival::Thing>,
+    /// Those far away from a device that gets fewer updates, where they are now, and when it is
+    /// told so.
+    late: BTreeMap<i32, [f64; 3]>,
+    late_due: Option<Instant>,
     /// Where something falling has just come from or become a block, until the block is told:
     /// which one, and whether it landed (`Event::BedrockFalls`).
     falls: FxHashMap<[i32; 3], (i32, bool)>,
@@ -747,10 +751,12 @@ impl Conn {
             shopkeeper: false,
             fake_chest: None,
             closing: None,
+            lectern: None,
             sent_form: None,
             dead: false,
             entities: Default::default(),
-            tnt: HashSet::new(),
+            late: BTreeMap::new(),
+            late_due: None,
             falls: Default::default(),
             settling: Vec::new(),
             pending_entities: HashMap::new(),
@@ -3096,7 +3102,7 @@ impl Conn {
         }
         // (These two ways of saying it go together: the second changes nothing.)
         for (at, (id, landed)) in std::mem::take(&mut self.falls) {
-            if self.entities.contains(&id) && self.loaded.contains(&ChunkPos::of_block(at[0], at[2])) {
+            if self.entities.contains_key(&id) && self.loaded.contains(&ChunkPos::of_block(at[0], at[2])) {
                 let state = self.world.get_block(at[0], at[1], at[2]);
                 self.send(UPDATE_BLOCK_SYNCED, |b| put_synced(b, at, data::java_to_bedrock()[state as usize], id, landed));
             }
@@ -3120,7 +3126,7 @@ impl Conn {
         if hash == data::java_to_bedrock()[0] && self.decor_block_changed((x, y, z)) {
             return;
         }
-        match self.falls.remove(&[x, y, z]).filter(|f| self.entities.contains(&f.0)) {
+        match self.falls.remove(&[x, y, z]).filter(|f| self.entities.contains_key(&f.0)) {
             Some((id, landed)) => self.send(UPDATE_BLOCK_SYNCED, |b| put_synced(b, [x, y, z], hash, id, landed)),
             None => self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], hash, false)),
         }
@@ -3137,7 +3143,7 @@ impl Conn {
         for p in seated {
             self.hide_shoulders(p);
         }
-        let mut gone: Vec<i64> = self.entities.drain().map(|i| i as i64).collect();
+        let mut gone: Vec<i64> = self.entities.drain().map(|(i, _)| i as i64).collect();
         gone.extend(self.decor.take_actors());
         self.records_end();
         for (i, m) in std::mem::take(&mut self.mobs).iter() {
@@ -3159,6 +3165,7 @@ impl Conn {
         }
         self.pending_entities.clear();
         self.pending_mobs.clear();
+        self.late.clear();
         self.tune.throttle.clear();
         self.cracking.clear();
         // A change to the dimension the client is in does nothing there. So between two that
@@ -3516,7 +3523,7 @@ impl Conn {
             Event::BlockChanged { x, y, z, state, layer } => self.block_changed([*x, *y, *z], *state, *layer),
             Event::BedrockFalls(list) => {
                 self.falls = list.iter().map(|f| (f.at, (f.id, f.landed))).collect();
-                self.settling.extend(list.iter().filter(|f| f.landed && self.entities.contains(&f.id)).map(|f| (f.id, SETTLES)));
+                self.settling.extend(list.iter().filter(|f| f.landed && self.entities.contains_key(&f.id)).map(|f| (f.id, SETTLES)));
             }
             Event::BlocksChanged(s) => {
                 for &(at, state, layer) in &s.blocks {
@@ -3933,7 +3940,7 @@ impl Conn {
                 // Only one this client was shown (the game shows each player what is near).
                 if let Some(p) = self.pending_entities.get_mut(&e.id) {
                     *p = e.clone();
-                } else if self.stage == Stage::Playing && self.entities.contains(&e.id) {
+                } else if self.stage == Stage::Playing && self.entities.contains_key(&e.id) {
                     self.entity_changed(e);
                 }
             }
@@ -4028,7 +4035,7 @@ impl Conn {
             Event::TakeItem { collector, item, orb: None, .. } => self.take_item(*collector, *item),
             Event::TakeItem { item, orb: Some(at), .. } => {
                 // The sound of an orb; it just goes away then.
-                if self.entities.contains(item) {
+                if self.entities.contains_key(item) {
                     self.send(LEVEL_EVENT, |b| {
                         b.zz32(1051);
                         b.vec3(at[0] as f32, at[1] as f32, at[2] as f32);
