@@ -4,27 +4,56 @@
 //! can be (`world::worldgen::check_packs`). A file that fails stops the server before the world
 //! opens, as in vanilla.
 
+use super::plugin_entries;
 use super::start_files::{self, REGISTRIES};
 use crate::game::codec::{self, Named};
 use crate::game::{entry_format, envattr, predicate};
 use serde_json::Value;
 
-/// What is wrong with the packs' entries: (registry, id, the reasons).
-pub fn check_packs() -> Vec<(&'static str, String, String)> {
-    let (mut out, mut names) = (Vec::new(), Named::new());
+/// An entry that is wrong: its registry, its id, the reasons.
+pub type Wrong = (&'static str, String, String);
+
+/// What is not as vanilla's formats have it.
+pub struct Found {
+    /// With these the server does not start.
+    pub wrong: Vec<Wrong>,
+    /// These are plugins', and are used all the same.
+    pub passed: Vec<Wrong>,
+}
+
+/// What is wrong with the packs' entries.
+pub fn check_packs() -> Found {
+    let (mut wrong, mut passed) = (Vec::new(), Vec::new());
+    let (mut names, mut theirs) = (Named::new(), Named::new());
     for reg in REGISTRIES {
         for (id, v) in start_files::entries(reg) {
-            if let Err(e) = check(reg, v, &mut names) {
-                out.push((reg, id.to_string(), e));
+            let plugin = start_files::by_plugin(reg, id);
+            let read = check(reg, v, if plugin { &mut theirs } else { &mut names });
+            for e in codec::left_out() {
+                if plugin {
+                    passed.push((reg, id.to_string(), e));
+                } else {
+                    log::error!("{e}");
+                }
+            }
+            if let Err(e) = read {
+                if plugin && plugin_entries::usable(reg, v) { &mut passed } else { &mut wrong }.push((reg, id.to_string(), e));
             }
         }
     }
     // (The tags of these registries are read with them, `ElementLookup.fromWritableRegistry`.)
     names.extend(start_files::in_tags().iter().map(|(reg, id)| (*reg, false, id.clone())));
-    let broken: std::collections::HashSet<(&str, String)> = out.iter().map(|(reg, id, _)| (*reg, start_files::full(id))).collect();
-    let missing = codec::unbound(&names, |reg, id| broken.contains(&(reg, id.to_string())));
-    out.extend(missing.into_iter().map(|(reg, e)| ("root", reg.to_string(), e)));
-    if out.is_empty() { markers_there_twice() } else { out }
+    // (No plugin's kind of dimension can do without its clock.)
+    names.extend(theirs.extract_if(.., |(reg, ..)| matches!(*reg, "world_clock" | "timeline")));
+    theirs.retain(|n| !names.contains(n));
+    let broken: std::collections::HashSet<(&str, String)> = wrong.iter().map(|(reg, id, _)| (*reg, start_files::full(id))).collect();
+    let missing = |names: &Named| codec::unbound(names, |reg, id| broken.contains(&(reg, id.to_string()))).into_iter().map(|(reg, e)| ("root", reg.to_string(), e)).collect::<Vec<_>>();
+    wrong.extend(missing(&names));
+    passed.extend(missing(&theirs));
+    if wrong.is_empty() {
+        wrong = markers_there_twice();
+    }
+    Found { wrong, passed }
 }
 
 /// What is wrong with an entry; what it names of these registries is added to `names`.
@@ -34,7 +63,7 @@ fn check(reg: &str, v: &Value, names: &mut Named) -> Result<(), String> {
 }
 
 /// `Timeline.validateRegistry`: a clock has each time marker once.
-fn markers_there_twice() -> Vec<(&'static str, String, String)> {
+fn markers_there_twice() -> Vec<Wrong> {
     let mut out = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for m in envattr::markers() {
@@ -122,6 +151,8 @@ mod tests {
         // Whole numbers may be written with a point.
         let ore = |size: Value| told("feature", json!({"type": "ore", "size": size, "discard_chance_on_air_exposure": 0, "targets": []}));
         assert_eq!((ore(json!(64.0)).as_str(), ore(json!(65)).is_empty(), ore(json!("9")).is_empty()), ("", false, false));
+        let up = |y: i32| told("placed_feature", json!({"feature": "a:b", "placement": [{"type": "offset", "x": 0, "y": y, "z": 0}]}));
+        assert_eq!((up(16).as_str(), up(17).as_str(), up(-18).as_str()), ("", "Value provider too high: 16 [17-17]", "Value provider too low: -16 [-18--18]"));
         assert_ne!(told("density_function", json!({"type": "nonsense"})), "");
         assert_ne!(told("feature", json!({"type": "nonsense"})), "");
     }
