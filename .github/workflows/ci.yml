@@ -123,10 +123,11 @@ jobs:
           done
         shell: bash
         working-directory: plugin-sdk/java
+      # (On one system also with the checks that only debug builds have.)
       - name: Build tests
-        run: cargo test --profile ci --locked --no-run
+        run: cargo test --profile ci --locked --no-run ${{ matrix.name == 'linux-x86_64' && '--config .github/tests-with-checks.toml' || '' }}
       - name: Test
-        run: cargo test --profile ci --locked
+        run: cargo test --profile ci --locked ${{ matrix.name == 'linux-x86_64' && '--config .github/tests-with-checks.toml' || '' }}
         env:
           FLINT_REQUIRE_PLUGIN_TESTS: 1
           FLINT_REQUIRE_JS_PLUGIN: 1

@@ -294,10 +294,11 @@ impl World {
         // New turns come after all there are, wherever they go.
         let turn = (0..=all.len()).map(|i| get(i).next_turn.load(Ordering::Relaxed)).max().unwrap_or(0);
         let sub = (0..=all.len()).map(|i| get(i).ticks.lock().next_sub()).max().unwrap_or(0);
+        // (Before anything is handed over: land comes from the areas before as well.)
+        debug_assert!((0..=all.len()).all(|i| get(i).tickers.lock().keys().all(|p| was(*p) == i)));
         for i in 0..=all.len() {
             let from = get(i);
             let moves = |p: ChunkPos| Some(of(p)).filter(|&to| to != i);
-            debug_assert!(from.tickers.lock().keys().all(|p| was(*p) == i));
             let gone: Vec<_> = {
                 let mut t = from.tickers.lock();
                 let keys: Vec<ChunkPos> = t.keys().copied().filter(|p| moves(*p).is_some()).collect();
