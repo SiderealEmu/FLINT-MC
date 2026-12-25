@@ -3955,7 +3955,7 @@ async function quarry(c, run, eye, staff) {
   c.got.camera_shake = []; c.got.move_player = []
   r = said(await run('/quarry renew', 15000, 'blocks came back'))
   const shakes = (c.got.camera_shake || []).map(p => [p.action, p.intensity, p.duration].join(' '))
-  check('the ground trembles', short(shakes) === short(['1 0 0', '0 2 5']), short(shakes))
+  check('the ground trembles', short(shakes) === short(['stop 0 0', 'add 2 5']), short(shakes))
   await sleep(300)
   const ground = await run(`/execute if block ${x + 6} ${y - 1} ${z - 6} grass_block`), edge = (c.got.move_player || []).pop()
   check('and the land is as it was', r.some(t => t.includes(`${13 * 13 * 3} blocks came back`)) && ground.some(t => t.includes('Test passed')) && edge && Math.abs(edge.position.x - (x + 8.5)) < 0.1,
