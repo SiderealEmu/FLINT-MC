@@ -19,7 +19,7 @@ Flint is a Minecraft server built from scratch in Rust. It is made to use as lit
 memory and bandwidth as possible. Java Edition and Bedrock Edition players join the same
 world directly, with no proxy and no plugins needed.
 
-It runs on Windows, macOS and Linux as a single file (50 to 70 MB). You don't need to install
+It runs on Windows, macOS and Linux as a single file (less than 100 MB). You don't need to install
 Java.
 
 **Who can join:** Java Edition **1.20 to 26.4.1** and Bedrock Edition **1.26.71**, with nothing
@@ -168,7 +168,7 @@ download to backups and plugins. In short:
    check. On Linux and macOS, make the file runnable with `chmod +x`. You can also build Flint
    yourself with `cargo build --release` (Rust 1.97 or newer).
 2. **Run it.** The first start creates a `flint.toml` settings file and downloads Minecraft's
-   official server files from Mojang once (about 61 MB). It also measures your machine for a second
+   official server files from Mojang once (about 65 MB). It also measures your machine for a second
    or two and [chooses settings that fit it](docs/technical.md#fitting-the-machine).
 3. **Join:**
    - **Java:** connect to `your-server-address` (port 25565).
