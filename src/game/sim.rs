@@ -2260,6 +2260,7 @@ impl Sim {
             ToGame::ServerCommand { line, rcon, reply } => self.take_job(Job::Server { line, rcon, reply }),
             ToGame::Management { method, param, conn, reply } => self.take_job(Job::Management { method, param, conn, reply }),
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, text),
+            ToGame::Complete { line, reply } => _ = reply.send(self.complete(&line)),
             ToGame::FormAnswer { id, form, answer } => self.plugin_form_answer(id, form, answer),
             ToGame::Act { id, act } => self.block_act(id, act),
             ToGame::SetCommandBlock { id, pos, command, mode, track_output, conditional, automatic } => self.set_command_block(id, pos, command, mode, track_output, conditional, automatic),
