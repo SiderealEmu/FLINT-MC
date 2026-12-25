@@ -148,6 +148,11 @@ struct Look {
 
 const NEVER: u32 = u32::MAX;
 
+/// How far away a client draws a particle that everyone is to see (`/particle ... force`), as
+/// `Display.shouldRenderAtSqrDistance` counts: in 64 blocks. That is as far as such a particle is
+/// sent. The others are left as every display is: nobody further away than 32 blocks hears of them.
+const FAR: f32 = 8.0;
+
 impl Spark {
     fn due(&self) -> u32 {
         self.life.min(self.moves).min(self.looks)
@@ -337,6 +342,9 @@ impl Play {
                 put_floats(b, meta::DISPLAY_LEFT_ROTATION, ser::QUATERNION, &turn(s.angle));
             }
             put_byte(b, meta::DISPLAY_BILLBOARD_RENDER_CONSTRAINTS, CENTER);
+            if burst.force {
+                put_floats(b, meta::DISPLAY_VIEW_RANGE, ser::FLOAT, &[FAR]);
+            }
             if s.kind.glows {
                 put_int(b, meta::DISPLAY_BRIGHTNESS_OVERRIDE, BRIGHT);
             }
