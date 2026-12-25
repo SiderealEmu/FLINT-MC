@@ -113,6 +113,7 @@ def something(words):
         lambda: r.choice(['ride @r mount @e[limit=1,sort=random,type=!player]', 'ride @r dismount', 'op Bob', 'deop Bob', 'ban Bob', 'pardon Bob', 'whitelist add Bob', 'whitelist remove Bob',
                           'tp @r ~ ~3 ~', 'execute as @r at @s run tp @s ~ ~1 ~', 'enchant @r unbreaking', 'recipe give @r *', 'spawnpoint @r', 'say hello', 'time add 9000',
                           'execute at @r run fill ~2 ~ ~ ~5 ~4 ~ obsidian', 'execute at @r run fill ~3 ~1 ~ ~4 ~3 ~ air', 'execute at @r run setblock ~3 ~1 ~ fire']),
+        lambda: 'plugins reload mess' if r.random() < 0.1 else 'plugins',
         lambda: f'gamemode {r.choice(["survival", "survival", "creative", "adventure"])} @r',
         lambda: f'damage @r {r.randint(1, 9)} minecraft:{r.choice(["generic", "fall", "lava", "drown", "magic", "in_wall", "cactus", "freeze"])}',
         lambda: f'effect give @r {r.choice(words["effect"])} {r.randint(1, 20)} {r.randint(0, 4)}',
@@ -211,6 +212,8 @@ def player(port, end, out, busy):
                 if bot.state == 'play' and getattr(bot, 'health', 20) <= 0:
                     bot.send(12, b'\0')
                     bot.health = 20
+        except ConnectionRefusedError:  # (It is starting still.)
+            time.sleep(1)
         except (EOFError, OSError) as e:
             print('the player was sent away:', repr(e)[:100], flush=True)
             time.sleep(1)
@@ -232,12 +235,13 @@ def main():
     p.add_argument('--only', default='', help='the only calls to make')
     p.add_argument('--answers', type=int, default=20, help='how many of a hundred events get a random answer')
     p.add_argument('--things', type=int, default=0, help='how many random items and blocks of its own the plugin brings')
+    p.add_argument('--stay', action='store_true', help='in the world of the last run: with another seed its things have changed')
     p.add_argument('--with', nargs='*', default=[], dest='others', help='other plugins (*.wasm) to have there too')
     p.add_argument('--alone', action='store_true', help='no player of its own: join it yourself')
     a = p.parse_args()
     os.makedirs(a.dir, exist_ok=True)
     build(a.dir, a.cache, a.things, a.seed)
-    for left in ['world', 'plugins', 'permissions.json']:
+    for left in ['world', 'plugins', 'permissions.json'][a.stay:]:
         path = os.path.join(a.dir, left)
         shutil.rmtree(path) if os.path.isdir(path) else os.path.exists(path) and os.remove(path)
     if not os.path.exists(os.path.join(a.dir, 'cache')):
@@ -278,7 +282,7 @@ def main():
     answers = sum(bool(re.search(r'\[mess\] #A\d+ ', l)) for l in lines)
     odd = [l for l in lines if re.search(r'panicked|ERROR|SLOW|behind|MY OWN', l) and not re.search(r'\[mess\] (#|CAME)', l)]
     if a.things:
-        said = [l for l in odd if re.search(r'ERROR\] (plugin|block|mob) mess:', l)]
+        said = [l for l in odd if re.search(r'(ERROR|WARN)\] (plugin |block |mob )?mess:', l)]
         odd = [l for l in odd if l not in said]
         print(f'{len(said)} times the server found something wrong with a thing of its own (see {log})')
     print(f'{len(calls)} calls, {answers} answers, seed {a.seed}' + (f': THE SERVER ENDED ({gone}), the last was {calls[-1][:300]}' if gone is not None else ''))
