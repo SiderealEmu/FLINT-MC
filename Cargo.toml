@@ -23,7 +23,8 @@ libmimalloc-sys = { version = "0.1", default-features = false, features = ["exte
 parking_lot = "0.12"
 uuid = { version = "1", features = ["v3", "v4", "serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
-serde_json = { version = "1", features = ["unbounded_depth"] }
+# float_roundtrip: the numbers in data packs are Java's to the last bit.
+serde_json = { version = "1", features = ["unbounded_depth", "float_roundtrip"] }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 # Changes plugins' settings files and leaves the owner's words in them (`toml` reads with it, too).
 toml_edit = { version = "0.22", default-features = false, features = ["parse", "display"] }
