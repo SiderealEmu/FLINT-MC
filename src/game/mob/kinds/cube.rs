@@ -17,7 +17,7 @@ use super::super::nav::{MoveKind, Op};
 use super::super::scene::Ent;
 use super::super::spawn::{self, Group};
 use super::super::types_gen::{attr, id as ty, meta};
-use super::super::{Action, Cx, Damage, HitSound, Mob, OnHit, SpawnReason, Spawned, own, rotlerp};
+use super::super::{Action, Cx, Damage, HitSound, Mob, OnHit, SpawnReason, Spawned, own, rotlerp, combat};
 use super::{Behavior, Kind};
 use crate::game::DamageKind;
 use crate::game::effect;
@@ -394,7 +394,7 @@ impl Behavior for Cube {
             let (volume, pitch) = (self.sound_volume(m), sound_pitch(m));
             let java = self.jump_sound(m);
             if !m.silent {
-                cx.push(super::own_sound(m, java, "jump", volume, pitch));
+                combat::mob_sound(m, cx, java, "jump", volume, pitch);
             }
         }
     }
@@ -447,7 +447,7 @@ impl Behavior for Cube {
             let volume = self.sound_volume(m);
             let pitch = squish_pitch(m);
             if !m.silent {
-                cx.push(super::own_sound(m, java, bedrock, volume, pitch));
+                combat::mob_sound(m, cx, java, bedrock, volume, pitch);
             }
         }
     }

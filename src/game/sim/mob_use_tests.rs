@@ -308,3 +308,54 @@ fn a_wolfs_armour_is_heard() {
     let told = told_of(&mut t, &mut rx, 1);
     assert!(told.iter().any(|t| t == "item.wolf_armor.crack") && !told.iter().any(|t| t == "item.wolf_armor.break"), "clients play the break by its event: {told:?}");
 }
+
+/// `Entity.playSound` asks whether the mob is silent; `Level.playSound(null, mob, ..)`, as when a goat eats, does not.
+#[test]
+fn mobs_told_to_be_silent_make_no_sound_of_their_own() {
+    use super::horse_tests::sounds;
+    use crate::game::command_out::CmdEvent;
+    let (mut t, p) = world("silent-mobs");
+    let (_q, mut rx) = join(&mut t, [3.5, -60.0, 2.5]);
+    let mut heard = |t: &mut TestSim, kind: &str, data: &str, item: &str| {
+        let m = t.summon_nbt(kind, [2.5, -60.0, 0.5], &nbt(&format!("{{NoAI:1b,PersistenceRequired:1b{data}}}"))).unwrap();
+        hold(t, p, item, 2);
+        t.run_tick();
+        sounds(&mut rx);
+        t.interact_mob(p, m, 0);
+        t.run_tick();
+        let all: Vec<_> = sounds(&mut rx).into_iter().filter(|s| s.starts_with("entity.") && !s.starts_with("entity.item")).collect();
+        t.mobs.list.retain(|_, m| m.removed);
+        all
+    };
+    let owner = "Owner:[I;0,0,0,1]";
+    for (kind, data, item, own) in [
+        ("cat", format!(",{owner}"), "cod", "entity.cat.eat"),
+        ("iron_golem", ",Health:50f".to_string(), "iron_ingot", "entity.iron_golem.repair"),
+        ("armadillo", String::new(), "brush", "entity.armadillo.brush"),
+        ("creeper", String::new(), "flint_and_steel", "entity.creeper.primed"),
+    ] {
+        assert!(heard(&mut t, kind, &data, item).contains(&own), "{own}");
+        assert_eq!(heard(&mut t, kind, &format!("{data},Silent:1b"), item), [""; 0], "{kind}");
+    }
+    // (As any animal, and once more as a goat.)
+    assert_eq!(heard(&mut t, "goat", ",Silent:1b", "wheat"), ["entity.goat.eat"; 2]);
+    // A flower for a brown mooshroom: the sparkle rises (`ALTERNATIVE_WITH_SPEED`).
+    let m = t.summon_nbt("mooshroom", [2.5, -60.0, 0.5], &nbt("{NoAI:1b,Type:\"brown\"}")).unwrap();
+    hold(&mut t, p, "allium", 2);
+    t.run_tick();
+    while rx.try_recv().is_ok() {}
+    for count in [4, 2] {
+        t.interact_mob(p, m, 0);
+        t.run_tick();
+        let puffs: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
+            .filter_map(|e| match &*e {
+                Event::Cmd(c) => match &**c {
+                    CmdEvent::Drifting { spread, speed, random, count, .. } => Some((*spread, *speed, *random, *count)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        assert_eq!(puffs, [([0.5, 0.0, 0.5], [0.0, 0.2, 0.0], 2, count)]);
+    }
+}

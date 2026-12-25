@@ -12,7 +12,7 @@ use super::super::goals::target::{HurtByTarget, NearestAttackableTarget};
 use super::super::goals::{line_of_sight, nav_of};
 use super::super::scene::Ent;
 use super::super::types_gen::{id as ty, meta};
-use super::super::{Action, Cx, Mob, Spawned, cloud};
+use super::super::{Action, Cx, Mob, Spawned, cloud, combat};
 use super::{Behavior, Interact, Kind};
 use crate::game::ItemStack;
 use crate::goal_any;
@@ -147,8 +147,7 @@ impl Behavior for Creeper {
         }
         let dir = swell_dir(m);
         if dir > 0 && *state(m).0 == 0 {
-            let a = super::own_sound(m, "entity.creeper.primed", "fuse", 1.0, 0.5);
-            cx.push(a);
+            combat::mob_sound(m, cx, "entity.creeper.primed", "fuse", 1.0, 0.5);
             cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::PrimeFuse, pos: m.pos, by: Some(m.id), state: None });
         }
         let (swell, _, max, _, _) = state(m);

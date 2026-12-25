@@ -10,7 +10,7 @@ use super::animal::{
     variant_names,
 };
 use super::tame;
-use super::{Behavior, Interact, own_sound};
+use super::{Behavior, Interact};
 use crate::data::blocks::registry;
 use crate::game::ItemStack;
 use crate::game::envattr::Attr;
@@ -333,7 +333,7 @@ impl Behavior for Cat {
         let s = sounds(m);
         if !s.eat.is_empty() {
             let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
-            cx.push(own_sound(m, s.eat, "eat", v, p));
+            crate::game::mob::combat::mob_sound(m, cx, s.eat, "eat", v, p);
         }
     }
     fn tick(&self, m: &mut Mob, cx: &mut Cx) {
@@ -341,7 +341,7 @@ impl Behavior for Cat {
             let s = sounds(m);
             if !s.beg.is_empty() {
                 let (v, p) = (m.b.sound_volume(m), voice_pitch(m));
-                cx.push(own_sound(m, s.beg, "", v, p));
+                crate::game::mob::combat::mob_sound(m, cx, s.beg, "", v, p);
             }
         }
         // handleLieDown: purr while curled up.
@@ -349,7 +349,7 @@ impl Behavior for Cat {
             let s = sounds(m);
             if !s.purr.is_empty() {
                 let v = 0.6 + 0.4 * (m.rng.float() - m.rng.float());
-                cx.push(own_sound(m, s.purr, "purr", v, 1.0));
+                crate::game::mob::combat::mob_sound(m, cx, s.purr, "purr", v, 1.0);
             }
         }
     }

@@ -2031,6 +2031,7 @@ impl Sim {
                     self.landing_dust(state, pos, count);
                     updates.push(MobUpdate::LandingDust { id });
                 }
+                Action::MooshroomPuff { name, pos, count } => self.mooshroom_puff(name, pos, count),
                 Action::Snowflake { pos } => self.snowflake(pos),
                 Action::Passed { blocks } => blocks.into_iter().for_each(|(p, how)| self.passed(p, how)),
                 Action::BubbleBurst { pos } => self.bubble_burst(pos),

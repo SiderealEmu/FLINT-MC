@@ -211,7 +211,7 @@ impl Sim {
             self.wake_up(id);
             let pos = Pos { x: trip.pos[0], y: trip.pos[1], z: trip.pos[2], yaw, pitch, on_ground: false };
             let by = Pos { yaw: trip.yaw.angle(), pitch: trip.pitch.angle(), ..pos };
-            self.change_dimension_by(id, trip.dim, pos, (by, trip.relative() & !7), false);
+            self.change_dimension_by(id, trip.dim, pos, (by, trip.relative() & !7), Crossing::Journey);
             self.watchers_along(id, trip);
         } else if as_rider && bedrock {
             // The vehicle's seat has them; their client moves with it.
