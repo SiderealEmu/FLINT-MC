@@ -66,8 +66,8 @@ pub(super) struct Mobs {
     /// do something in the tick it came.
     pub at_sight: Vec<Event>,
     /// How many had ever caught fire (`mob::motion::lit_so_far`) when plugins were last asked
-    /// about those here.
-    pub lit_heard: u64,
+    /// about those here, and how many times more to look for them (`plugins_mind_fires`).
+    pub lit_heard: (u64, u8),
     /// Mobs, items and orbs that came in this tick and that plugins have still to hear of, in the order
     /// they came (`ask_of_new`).
     pub unheard: Vec<i32>,
