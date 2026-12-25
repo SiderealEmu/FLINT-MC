@@ -52,6 +52,8 @@ pub(super) struct Written {
 pub(super) struct Files {
     waiting: Arc<parking_lot::Mutex<BTreeMap<Uuid, Job>>>,
     writing: Arc<parking_lot::Mutex<()>>,
+    /// The time each file got when it was last written here.
+    times: Arc<parking_lot::Mutex<BTreeMap<Uuid, SystemTime>>>,
 }
 
 struct Job {
@@ -108,6 +110,16 @@ impl Files {
             let time = SystemTime::UNIX_EPOCH + Duration::from_secs(seen);
             let _ = std::fs::File::options().write(true).open(&path).and_then(|f| f.set_modified(time));
         }
+        if let Ok(time) = std::fs::metadata(&path).and_then(|m| m.modified()) {
+            self.times.lock().insert(uuid, time);
+        }
+    }
+
+    /// Whether somebody else changed this file since it was written here: whoever looks after
+    /// the server, with an editor of their own.
+    fn edited(&self, uuid: Uuid, path: &std::path::Path) -> bool {
+        let Some(ours) = self.times.lock().get(&uuid).copied() else { return false };
+        !self.waiting.lock().contains_key(&uuid) && std::fs::metadata(path).and_then(|m| m.modified()).is_ok_and(|t| t != ours)
     }
 }
 
@@ -167,7 +179,12 @@ impl Sim {
             self.guests_leave(id);
             return self.aways.open.remove(&id).map(|a| a.data());
         }
-        written.map(|w| Arc::unwrap_or_clone(w.data))
+        let path = player::data_path(&self.world.dir, &uuid);
+        match written {
+            Some(_) if self.aways.files.edited(uuid, &path) => player::read_file(&path),
+            Some(w) => Some(Arc::unwrap_or_clone(w.data)),
+            None => None,
+        }
     }
 
     /// Nobody looks into this player's file any more, and what was kept of it here is let go.
@@ -186,6 +203,7 @@ impl Sim {
         let tick = self.tick;
         self.aways.open.retain(|id, a| watched.contains(id) || a.used + 200 > tick);
         self.aways.written.retain(|_, w| w.tick + KEPT > tick);
+        self.aways.files.times.lock().retain(|u, _| self.aways.written.contains_key(u));
     }
 
     pub(super) fn write_aways(&mut self, now: bool) {
@@ -239,10 +257,10 @@ impl Sim {
             }
             return Ok(id);
         }
-        let (data, seen) = match self.aways.written.get(&uuid) {
+        let path = player::data_path(&self.world.dir, &uuid);
+        let (data, seen) = match self.aways.written.get(&uuid).filter(|_| !self.aways.files.edited(uuid, &path)) {
             Some(w) => ((*w.data).clone(), w.seen),
             None => {
-                let path = player::data_path(&self.world.dir, &uuid);
                 let data = player::read_file(&path).ok_or("nobody with that UUID has been here")?;
                 (data, std::fs::metadata(&path).and_then(|m| m.modified()).map_or(0, seconds))
             }
