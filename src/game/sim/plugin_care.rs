@@ -14,7 +14,7 @@ use crate::plugin::updates::{self, Answer, Have, Wish};
 use crate::plugin::{self as pl, API_VERSION, Again, Asked, AskedBy, Downloads, Standing};
 use crate::text::Text;
 
-const USAGE: &str = "§cUsage: /plugins [list|menu [<plugin>]|check|reload [changed|<plugin>]|stopped|room|times [<plugin>]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|settings [<plugin> [<setting> [<value>]]]|<plugin>]";
+const USAGE: &str = "§cUsage: /plugins [list|menu [<plugin>]|check|reload [changed|<plugin>]|stopped|room|times [<plugin> [<seconds>]]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|settings [<plugin> [<setting> [<value>]]]|<plugin>]";
 
 /// What `/plugins` takes besides plugins' names.
 const WORDS: [&str; 17] = ["allow", "back", "check", "forbid", "get", "list", "menu", "off", "on", "reload", "room", "settings", "stopped", "times", "update", "updates", "words"];
@@ -115,6 +115,7 @@ impl Sim {
             ["room"] => room_told(),
             ["times"] => self.plugin_times(),
             ["times", id] => self.times_of_plugin(id),
+            ["times", id, long] => self.look_at_plugin(origin, id, long),
             [way @ ("on" | "off"), id] => return self.switch_plugin(origin, id, way == "on"),
             [way @ ("forbid" | "allow"), id, what] => self.forbid_plugin(id, what, way == "forbid"),
             ["updates"] => return self.fetch_plugins(origin, Wish::Look(self.plugins_here(|_| true))),
@@ -147,6 +148,7 @@ impl Sim {
             [way, _] if way == "on" => ids(&|p| p.off),
             [way, _] if way == "off" => ids(&|p| !p.off),
             [way, _] if way == "times" => ids(&|p| p.runs),
+            [way, _, _] if way == "times" => vec!["10".into()],
             [way, _] if way == "menu" => ids(&|_| true),
             [way, _] if way == "reload" => ids(&|p| !p.off).into_iter().chain(["changed".to_string()]).collect(),
             [way, _] if way == "update" => ids(&|_| true).into_iter().chain(["all".to_string()]).collect(),

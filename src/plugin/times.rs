@@ -134,7 +134,7 @@ impl Times {
     }
 }
 
-fn put(list: &mut Vec<(For, Spent)>, what: For, s: Spent) {
+pub fn put(list: &mut Vec<(For, Spent)>, what: For, s: Spent) {
     match list.iter_mut().find(|(w, _)| *w == what) {
         Some((_, all)) => all.add(s),
         None => list.push((what, s)),

@@ -671,6 +671,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   pillar of rock, also in worlds that were there before
 - [x] `/plugins times`: how much of each tick every plugin takes and what for, and a line in
   the log when one of them slows the game down
+- [x] A close look at one plugin for some seconds: which of its functions and which calls to the server
+  take the time (`/plugins times <plugin> 10`)
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
 - [x] Looking after plugins with buttons, for operators on phones and consoles: `/plugins menu` on both

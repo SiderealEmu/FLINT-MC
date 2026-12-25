@@ -276,6 +276,14 @@ impl Plugin for Misbehave {
                 while began.elapsed().as_millis() < ms {}
                 Reply::Answer("at last".into())
             }
+            "nosy" => {
+                let (began, ms) = (std::time::Instant::now(), details.parse().unwrap_or(0));
+                let mut asked = 0;
+                while began.elapsed().as_millis() < ms {
+                    asked += server::dimensions().len();
+                }
+                Reply::Answer(format!("{asked}"))
+            }
             "spin" => loop {
                 std::hint::black_box(&from);
             },
