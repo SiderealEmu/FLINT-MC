@@ -339,6 +339,14 @@ func (h *Hud) known(c *Client) map[string]string {
 	for k, v := range h.other {
 		out[k] = v
 	}
+	out["rides"] = "nothing"
+	if on := c.Rides[c.UniqueID]; on != 0 {
+		for _, e := range c.Ents {
+			if e.UniqueID == on {
+				out["rides"] = e.Type
+			}
+		}
+	}
 	for k, v := range h.rules {
 		out["rule "+k] = v
 	}
@@ -379,8 +387,8 @@ func (h *Hud) known(c *Client) map[string]string {
 		out["attribute "+k] = fmt.Sprintf("%s of %.3f to %.3f", at, math.Max(float64(a.Min), -1e9), math.Min(float64(a.Max), 1e9))
 	}
 	for k, v := range c.Meta {
-		if k == protocol.EntityDataKeyScore {
-			continue // stands under their own name, which they do not see
+		if k == protocol.EntityDataKeyScore || out["rides"] == "nothing" && k >= protocol.EntityDataKeySeatOffset && k < protocol.EntityDataKeySeatOffset+5 {
+			continue // stands under their own name, which they do not see; or where they sat
 		}
 		out[fmt.Sprint("data ", k)] = fmt.Sprint(v)
 	}

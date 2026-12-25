@@ -158,10 +158,11 @@ func sights(old, fresh *Client) []string {
 		}
 	}
 	ids := map[uint64]bool{}
-	for id := range old.Ents {
+	was, is := plain(old.Ents), plain(fresh.Ents)
+	for id := range was {
 		ids[id] = true
 	}
-	for id := range fresh.Ents {
+	for id := range is {
 		ids[id] = true
 	}
 	delete(ids, old.RuntimeID)
@@ -172,7 +173,7 @@ func sights(old, fresh *Client) []string {
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i] < all[j] })
 	for _, id := range all {
-		x, y := old.Ents[id], fresh.Ents[id]
+		x, y := was[id], is[id]
 		switch {
 		case y == nil:
 			out = append(out, fmt.Sprintf("%s %d at %v: a newcomer does not see it", x.Type, id, x.Pos))
@@ -222,10 +223,26 @@ func (c *Client) rides(e *Ent) int64 {
 	on := c.Rides[e.UniqueID]
 	for _, v := range c.Ents {
 		if v.UniqueID == on {
-			return on
+			return on &^ second
 		}
 	}
 	return 0
+}
+
+// second tells the two numbers of a block display apart, which comes anew under the other one
+// when it moved (steps.rs).
+const second = 1 << 29
+
+// plain is who is there, block displays under their own number.
+func plain(ents map[uint64]*Ent) map[uint64]*Ent {
+	out := map[uint64]*Ent{}
+	for id, e := range ents {
+		if e.Type == "minecraft:falling_block" {
+			id &^= second
+		}
+		out[id] = e
+	}
+	return out
 }
 
 // unlike is what a holds that b lacks or has otherwise.
