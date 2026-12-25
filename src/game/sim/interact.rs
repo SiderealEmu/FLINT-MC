@@ -203,6 +203,8 @@ pub(super) struct State {
     /// Chests a copper golem holds open: the golem and the chest (copper_golem.rs). A few
     /// at most, in the order they were opened.
     pub golem_lids: Vec<(i32, P)>,
+    /// Lids on their way, for the sounds of Bedrock (`tick_heard_lids`).
+    pub heard_lids: std::collections::BTreeMap<P, super::HeardLid>,
     /// Conduits that were checked (conduit.rs). Only looked up by position.
     pub conduits: HashMap<P, super::conduit::Conduit>,
     /// Creaking hearts in range, and those of creakings in range (creaking_heart.rs). Only
@@ -220,6 +222,7 @@ impl State {
         deal.map(&mut self.brushed, to, |l| &mut l.bx.brushed);
         deal.ids(&mut self.brush_sound_of, |v| v.0, to, |l| &mut l.bx.brush_sound_of);
         deal.ids(&mut self.golem_lids, |v| v.0, to, |l| &mut l.bx.golem_lids);
+        deal.tree(&mut self.heard_lids, to, |l| &mut l.bx.heard_lids);
         deal.map(&mut self.conduits, to, |l| &mut l.bx.conduits);
         deal.map(&mut self.hearts, to, |l| &mut l.bx.hearts);
         deal.map(&mut self.springs, to, |l| &mut l.bx.springs);

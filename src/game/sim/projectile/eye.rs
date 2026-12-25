@@ -147,7 +147,8 @@ impl Sim {
         let c = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         // Level event 1503: the fill sound and smoke (Bedrock: its own sound).
         self.broadcast_near(c, 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 1503, bedrock: 0, data: 0 });
-        self.broadcast_near(c, 16.0, Event::LevelSound { pos: c, name: "block.end_portal_frame.fill", extra: -1, state: 0, entity: "" });
+        let top = |p: P| [p[0] as f64 + 0.5, p[1] as f64 + 1.0, p[2] as f64 + 0.5];
+        self.broadcast_near(c, 16.0, Event::LevelSound { pos: top(p), name: "block.end_portal_frame.fill", extra: -1, state: 0, entity: "" });
         if let Some(front_top_left) = self.find_portal_shape(p) {
             let corner = [front_top_left[0] - 3, front_top_left[1], front_top_left[2] - 3];
             let portal = registry().block("end_portal").map_or(0, |b| b.default);
@@ -158,7 +159,10 @@ impl Sim {
                     self.set_block_flags(at, portal, fl::CLIENTS);
                 }
             }
-            self.global_level_event(1038, [corner[0] + 1, corner[1], corner[2] + 1], 0, "block.end_portal.spawn");
+            // Java hears it all over the server, Bedrock where it is.
+            let middle = [corner[0] + 1, corner[1], corner[2] + 1];
+            self.global_level_event(1038, middle, 0, "");
+            self.broadcast_near(top(middle), 64.0, Event::LevelSound { pos: top(middle), name: "block.end_portal.spawn", extra: -1, state: 0, entity: "" });
         }
         self.swing(id);
         true

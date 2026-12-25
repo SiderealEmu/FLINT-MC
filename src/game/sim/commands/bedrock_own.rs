@@ -317,7 +317,7 @@ fn java_text(raw: &serde_json::Value) -> serde_json::Value {
 impl Sim {
     /// Run one of these commands. False when `line` is none, or not from somebody who has them.
     pub(super) fn try_own_of_bedrock(&mut self, origin: Origin, line: &str) -> bool {
-        let line = line.strip_prefix('/').unwrap_or(line);
+        let line = line.strip_prefix('/').unwrap_or(line).trim_end();
         let name = line.split_whitespace().next().unwrap_or("");
         let has = match origin {
             Origin::Player(id) => self.players.get(&id).is_some_and(|p| p.snap.edition == Edition::Bedrock) && self.level_of(id) >= NEEDS,

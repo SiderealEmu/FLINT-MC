@@ -173,6 +173,11 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `settings` | the settings screen and the list of players in the pause menu: an operator, and a guest who may not, change a game rule, the difficulty, game modes and who is an operator |
 | `answers` | a measurement: what a client sends by itself (a name typed on an anvil, its emotes, flying, hidden armour, inventory and multiplayer settings): what is answered and who hears of it |
 | `own` | a measurement: the commands only Bedrock has (`/camerashake`, `/fog`, `/hud`, `/music`, `/testfor`, `/replaceitem`, `/camera`, raw texts...), typed by an operator with somebody standing by |
+| `nether` | wet sponges, water, ice, beds and anchors in the Nether |
+| `homes` | a measurement: respawn points at beds and anchors, used up, blocked and taken away |
+| `rise` | a measurement: `/structure load` block by block and layer by layer |
+| `modes` | a measurement: a player becomes a spectator, an adventurer, a creative player, and what others see of it |
+| `lids` | a measurement: how long after a glance into a chest, a barrel or a shulker box it is heard closing |
 | `build`, `buildeast`, `buildwall`, `buildceiling`, `buildwater`, `unbuild` | a measurement: every item of the creative inventory that places something is placed on the ground, looking another way, against a wall, against a ceiling, in water, and (`unbuild`) broken again: the block that comes of it, its block actor, and what is heard; `BUILD="stairs\|door"` picks some, `PART=0/4` does a quarter |
 | `digpace` | a measurement: every kind of block is dug at for a moment with a hand and six tools: the pace of the cracks (level event 3600, 65535 divided by the ticks it takes); `BUILD` and `PART` as above. `-` and 0 are blocks that break at once |
 | `digways` | a measurement: the same pace with enchantments, effects, under water and in the air |

@@ -238,6 +238,8 @@ pub(super) struct CmdState {
     pub tick: tick::TickRate,
     /// Spectators looking through another entity (`/spectate`): player -> target.
     pub cameras: HashMap<i32, i32>,
+    /// Structures that are being built bit by bit (`/structure load`).
+    pub rising: Vec<bedrock_land::Rising>,
     /// Those of them whose clients do not know their target yet: they are told once they do.
     pub cameras_due: Vec<i32>,
     /// Data packs, functions, function tags and scheduled calls.
@@ -414,6 +416,7 @@ impl CmdState {
             borders,
             tick: tick::TickRate::default(),
             cameras: HashMap::new(),
+            rising: Vec::new(),
             cameras_due: Vec::new(),
             fns,
             adv: advcmd::Advancements::new(),

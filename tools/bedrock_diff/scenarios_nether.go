@@ -87,7 +87,7 @@ func init() {
 							item = "bed 1 14"
 						}
 						e.Console("give %s %s", c.Name, item)
-						c.WaitFor(20, func() bool { return c.has(strings.Fields(item)[0]) >= 0 || c.has("red_bed") >= 0 })
+						c.WaitFor(20, func() bool { return c.has("minecraft:"+strings.Fields(item)[0]) >= 0 })
 					}
 					c.selectSlot(0)
 					c.Ticks(3)

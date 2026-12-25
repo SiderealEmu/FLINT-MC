@@ -248,7 +248,15 @@ impl Sim {
                     only = template::Template { size: tpl.size, palettes: Vec::new(), entities: tpl.entities.clone(), author: tpl.author.clone() };
                     &only
                 };
-                if !self.place_template_at(tpl, pos, mirror, rotation, integrity, seed, false, !entities) {
+                // (`block_by_block 2`: two seconds long.)
+                let ticks = (a.float("animationSeconds").unwrap_or(0.0) * 20.0).round() as i64;
+                if let Some(by) = a.str("animationMode").filter(|_| ticks > 0) {
+                    let rising = Rising::new(tpl, by == "layer_by_layer", ticks, integrity, seed, entities);
+                    let rising = Rising { dim: self.dim(), pos, mirror, rotation, ..rising };
+                    if self.rise(rising).is_none() {
+                        return fail(format!("{name} could not be placed there"));
+                    }
+                } else if !self.place_template_at(tpl, pos, mirror, rotation, integrity, seed, false, !entities) {
                     return fail(format!("{name} could not be placed there"));
                 }
                 ok!(self, src, Text::plain(format!("Loaded {name}")), true);
@@ -266,6 +274,85 @@ impl Sim {
             }
         }
         Ok(1)
+    }
+}
+
+/// A structure that is being built block by block or layer by layer (`/structure load` with an
+/// `animationMode`): from the bottom up, and in a layer first along z, then along x, as the
+/// structure lay before it was turned.
+pub(in crate::game::sim) struct Rising {
+    dim: Dim,
+    pos: [i32; 3],
+    mirror: Mirror,
+    rotation: Rotation,
+    size: P,
+    /// What is still to come, the last first, each with the tick it comes in.
+    blocks: Vec<(i64, template::BlockInfo)>,
+    /// They come once all blocks stand.
+    entities: Vec<template::EntityInfo>,
+    age: i64,
+}
+
+impl Rising {
+    fn new(tpl: &template::Template, layers: bool, ticks: i64, integrity: f32, seed: i64, entities: bool) -> Rising {
+        let size = tpl.size;
+        let mut dice = if seed == 0 { fastrand::Rng::with_seed(fastrand::u64(..)) } else { fastrand::Rng::with_seed(seed as u64) };
+        let mut blocks: Vec<_> = tpl.palettes.first().into_iter().flat_map(|p| p.iter()).filter(|_| integrity >= 1.0 || dice.f32() <= integrity).collect();
+        blocks.sort_by_key(|b| std::cmp::Reverse((b.pos.y, b.pos.x, b.pos.z)));
+        // (Air and places left out take their time as well.)
+        let (x, y, z) = (size.x.max(1) as i64, size.y.max(1) as i64, size.z.max(1) as i64);
+        let when = |p: P| {
+            let (n, of) = if layers { (p.y as i64, y) } else { ((p.y as i64 * x + p.x as i64) * z + p.z as i64, x * y * z) };
+            (n as f64 / of as f64 * ticks as f64) as i64
+        };
+        Rising {
+            dim: Dim::Overworld,
+            pos: [0; 3],
+            mirror: Mirror::None,
+            rotation: Rotation::None,
+            size,
+            blocks: blocks.into_iter().map(|b| (when(b.pos), b)).collect(),
+            entities: if entities { tpl.entities.clone() } else { Vec::new() },
+            age: 0,
+        }
+    }
+}
+
+impl Sim {
+    /// Build what is to stand by now and keep the rest for later. None: there is no place for it.
+    fn rise(&mut self, mut r: Rising) -> Option<()> {
+        let rest = r.blocks.partition_point(|b| b.0 > r.age);
+        let mut now: Vec<_> = r.blocks.split_off(rest).into_iter().map(|b| b.1).collect();
+        now.reverse();
+        let over = r.blocks.is_empty();
+        if over || !now.is_empty() {
+            let entities = if over { std::mem::take(&mut r.entities) } else { Vec::new() };
+            let part = template::Template { size: r.size, palettes: vec![now.into()], entities, author: String::new() };
+            if !self.place_template_at(&part, r.pos, r.mirror, r.rotation, 1.0, 0, false, false) {
+                return None;
+            }
+        }
+        if !over {
+            r.age += 1;
+            self.cmd.rising.push(r);
+        }
+        Some(())
+    }
+
+    /// One tick of all that are being built.
+    pub(in crate::game::sim) fn tick_rising(&mut self) {
+        for r in std::mem::take(&mut self.cmd.rising) {
+            if self.worlds.opened(r.dim).is_some() {
+                self.enter(r.dim);
+                self.rise(r);
+            }
+        }
+    }
+
+    /// The server stops: what is being built is finished at once.
+    pub(in crate::game::sim) fn finish_rising(&mut self) {
+        self.cmd.rising.iter_mut().for_each(|r| r.age = i64::MAX);
+        self.tick_rising();
     }
 }
 
@@ -330,5 +417,37 @@ mod tests {
         }
         assert_eq!(say(&mut s, "structure delete box"), "Deleted mystructure:box");
         assert!(say(&mut s, "structure load box 8 -60 8").contains("no structure"));
+    }
+
+    /// Measured on BDS 1.26.71: 18 blocks in two seconds, one every 2.2 ticks, from below.
+    #[test]
+    fn structures_rise_bit_by_bit() {
+        let mut s = sim("own-rise");
+        let say = |s: &mut crate::game::sim::Sim, line: &str| s.console_command(line, false).join("\n");
+        say(&mut s, "fill 0 -60 0 2 -58 1 stone");
+        assert_eq!(say(&mut s, "structure save tower 0 -60 0 2 -58 1 memory"), "Saved mystructure:tower");
+        let there = |s: &mut crate::game::sim::Sim| {
+            s.enter(Dim::Overworld);
+            let all = (0..3).flat_map(|y| (0..3).flat_map(move |x| (0..2).map(move |z| [5 + x, -60 + y, 5 + z])));
+            all.map(|p| s.bs(p) != 0).collect::<Vec<_>>()
+        };
+        assert_eq!(say(&mut s, "structure load tower 5 -60 5 0_degrees none block_by_block 2"), "Loaded mystructure:tower");
+        for tick in 0..40i64 {
+            let n = (0..18).filter(|k| k * 40 / 18 <= tick).count();
+            assert_eq!(there(&mut s), (0..18).map(|k| k < n).collect::<Vec<_>>(), "after {tick} ticks");
+            s.tick_rising();
+        }
+        assert!(s.cmd.rising.is_empty());
+        say(&mut s, "fill 5 -60 5 7 -58 6 air");
+        say(&mut s, "structure load tower 5 -60 5 0_degrees none layer_by_layer 2");
+        for (ticks, layers) in [(12, 1), (1, 2), (13, 3)] {
+            (0..ticks).for_each(|_| s.tick_rising());
+            assert_eq!(there(&mut s).iter().filter(|b| **b).count(), layers * 6);
+        }
+        // A server that stops finishes it.
+        say(&mut s, "fill 5 -60 5 7 -58 6 air");
+        say(&mut s, "structure load tower 5 -60 5 0_degrees none block_by_block 60");
+        s.finish_rising();
+        assert!(there(&mut s).iter().all(|b| *b) && s.cmd.rising.is_empty());
     }
 }

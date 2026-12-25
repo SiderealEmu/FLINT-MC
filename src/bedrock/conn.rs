@@ -3931,19 +3931,8 @@ impl Conn {
             Event::YouRespawned { pos, .. } => self.respawned_event(*pos),
             Event::Sleeping { id, bed } => self.sleeping(*id, *bed),
             Event::SpawnPoint { dim, pos } => self.spawn_point(*dim, *pos),
-            Event::PortalTravel => {
-                let p = self.pos;
-                self.send(LEVEL_SOUND_EVENT, |b| {
-                    b.str("portal.travel");
-                    b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
-                    b.zz32(-1);
-                    b.str(""); // no entity (as Mojang's server sends it)
-                    b.bool(false); // baby
-                    b.bool(true); // global
-                    b.i64_le(-1);
-                    b.bool(false); // no separate firing position
-                });
-            }
+            // (Mojang's server sends nothing: tools/bedrock_diff script `portals`.)
+            Event::PortalTravel => {}
             Event::ShowCredits => {
                 let id = self.id;
                 self.send(SHOW_CREDITS, |b| {

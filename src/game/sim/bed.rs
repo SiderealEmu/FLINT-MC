@@ -944,6 +944,6 @@ impl Sim {
         }
         let at = [s.pos[0] as f64, s.pos[1] as f64, s.pos[2] as f64];
         p.send(Event::Sound { java: "block.respawn_anchor.deplete", bedrock: "", pos: at, volume: 1.0, pitch: 1.0 });
-        p.send(Event::LevelSound { pos: at, name: "respawn_anchor.deplete", extra: -1, state: 0, entity: "" });
+        p.send(Event::LevelSound { pos: center(s.pos), name: "respawn_anchor.deplete", extra: -1, state: 0, entity: "" });
     }
 }
