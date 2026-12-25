@@ -199,7 +199,8 @@ what it can:
 
 The world with its Nether and End, the players' things, operators, the whitelist, bans and data packs come along. The first
 start writes the settings of `server.properties` into a new `flint.toml` and says which ones. From then on only
-`flint.toml` counts. The old server's `.jar` file, `libraries` and `versions` are not needed any more.
+`flint.toml` counts. The old server's `.jar` file, `libraries` and `versions` are not needed any more. If a script started it
+with options such as `--nogui`, `--port` or `--world`, Flint takes the same ones (`./flint --help` lists them).
 
 Plugins for Paper and Spigot, what they saved, worlds they added, and the settings in `bukkit.yml`, `spigot.yml` and `config` don't come
 along. If your players came through a proxy such as Velocity or BungeeCord, don't move yet: Flint can't check whom a
