@@ -533,9 +533,23 @@ impl Sim {
 
     /// item_durability_changed for what was worn since the last time.
     pub(in crate::game::sim) fn adv_worn(&mut self, id: i32) {
+        fn there(s: &mut Sim, id: i32, slot: usize) -> Option<&mut ItemStack> {
+            s.players.get_mut(&id).map(|p| &mut p.inv.slots[slot])
+        }
         let worn = self.players.get_mut(&id).map(|p| std::mem::take(&mut p.wear_later)).unwrap_or_default();
-        for (stack, damage) in worn {
+        if worn.is_empty() || !self.adv_wants(id, kind::ITEM_DURABILITY_CHANGED) {
+            return;
+        }
+        for (slot, stack, damage) in worn {
+            // Vanilla tells of it first and wears the item then: meanwhile it is there as it was, a
+            // piece that breaks is still worn, and what a function puts in its place stays.
+            let after = there(self, id, slot).filter(|now| now.is_empty() || now.id == stack.id).map(|now| std::mem::replace(now, stack.clone()));
             self.adv_durability(id, &stack, damage);
+            if let Some(after) = after
+                && let Some(now) = there(self, id, slot).filter(|now| **now == stack)
+            {
+                *now = after;
+            }
         }
     }
 
