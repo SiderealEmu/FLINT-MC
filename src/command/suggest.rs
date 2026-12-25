@@ -291,6 +291,28 @@ pub fn registry_tags(reg: &str) -> Vec<String> {
     crate::data::items::tag_ids(reg)
 }
 
+/// What a player's game completes by itself, for whoever types on the console.
+pub fn unaided(b: &mut Builder, parser: &Parser) {
+    let full = |n: &&str| format!("minecraft:{n}");
+    let tags = |b: &mut Builder, reg: &str| b.prefixed_ids(registry_tags(reg), "#");
+    match parser {
+        Parser::ItemStack | Parser::ItemPredicate => {
+            if matches!(parser, Parser::ItemPredicate) {
+                tags(b, "item");
+            }
+            b.ids(crate::data::generated::ITEM_NAMES.iter().map(full));
+        }
+        Parser::BlockState | Parser::BlockPredicate => {
+            if matches!(parser, Parser::BlockPredicate) {
+                tags(b, "block");
+            }
+            b.ids(crate::data::blocks::registry().blocks.iter().filter(|x| !x.name.contains(':')).map(|x| x.id()));
+        }
+        Parser::Particle => b.ids(crate::game::particle::NAMES.iter().map(full)),
+        _ => {}
+    }
+}
+
 /// Every slot name of vanilla's `SlotRanges`; `single`: those of one slot.
 fn slot_names(single: bool) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();

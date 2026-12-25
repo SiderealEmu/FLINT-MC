@@ -137,6 +137,8 @@ op Steve
 It answers `Made Steve a server operator`. If you play on Bedrock, join the server once first, because Flint can't look
 up Bedrock names. A name with a space in it works like any other: `op Two Words`.
 
+In the console, the Tab key completes what you type, and the arrow keys bring back earlier lines.
+
 `deop Steve` takes the rights away again.
 
 As soon as there is an operator, everyone else can no longer build within 16 blocks of the world's

@@ -105,8 +105,7 @@ pub struct CornerTest {
 
 impl CornerTest {
     /// `CornerConstraint.CODEC` (what it may look like: `land_format`).
-    fn parse(v: Option<&Value>) -> Result<Corners, String> {
-        let Some(v) = v else { return Ok(Vec::new()) };
+    fn parse(v: Option<&Value>) -> Corners {
         let ends = |v: Option<&Value>| -> Option<(f64, f64)> {
             match v? {
                 Value::Array(a) => Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?)),
@@ -129,7 +128,7 @@ impl CornerTest {
                 to: to as usize,
             })
         };
-        v.as_array().and_then(|l| l.iter().map(one).collect()).ok_or_else(|| "bad corner_constraint".into())
+        v.and_then(Value::as_array).and_then(|l| l.iter().map(one).collect()).unwrap_or_default()
     }
 
     /// `test`: whether the land is so around a box.
@@ -228,7 +227,7 @@ impl Element {
     fn parse(v: &Value, forced: Option<Projection>) -> Result<Element, String> {
         let ty = v.get("element_type").and_then(|t| t.as_str()).ok_or("element_type")?;
         let projection = forced.unwrap_or_else(|| Projection::parse(v.get("projection")));
-        let corners = CornerTest::parse(v.get("corner_constraint"))?;
+        let corners = CornerTest::parse(v.get("corner_constraint"));
         let mut tag = json_to_nbt(v);
         if let (Some(p), Tag::Compound(c)) = (forced, &mut tag) {
             c.insert("projection", Tag::String(p.name().to_string()));
@@ -472,9 +471,10 @@ fn load_pool(id: &str) -> Result<Option<Pool>, String> {
     let mut templates = Vec::new();
     for e in j.get("elements").and_then(|e| e.as_array()).into_iter().flatten() {
         let el = Arc::new(Element::parse(e.get("element").ok_or("element")?, None)?);
-        let weight = e.get("weight").and_then(|w| w.whole()).ok_or("No key weight")?;
-        if !(1..=150).contains(&weight) {
-            return Err(format!("Value {weight} outside of range [1:150]"));
+        // (Data packs give one from 1 to 150: `land_format`. A plugin may go further.)
+        let weight = e.get("weight").and_then(|w| w.whole()).unwrap_or(1);
+        if weight > 100_000 {
+            return Err(format!("a weight of {weight} is too much"));
         }
         for _ in 0..weight {
             templates.push(el.clone());
