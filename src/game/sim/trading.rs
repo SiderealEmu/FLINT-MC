@@ -20,7 +20,7 @@ impl Sim {
     /// asleep, grown): with no offers it shakes its head; otherwise its trading screen opens.
     /// A wandering trader with nothing to sell does nothing.
     pub(super) fn villager_trade_click(&mut self, villager: i32, player: i32, main_hand: bool) {
-        if !self.players.get(&player).is_some_and(|p| !p.dead) {
+        if !self.players.get(&player).is_some_and(|p| p.alive()) {
             return;
         }
         // Two clicks in one tick: the first one trades.

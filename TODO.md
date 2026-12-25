@@ -427,6 +427,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Bedrock hears lids as they move (a glance into a chest doesn't sound closed), the End's dragon as on Mojang's server
   (wing beats, roars, its last warning and its death once), the End portal opening, and explosions as far as its land goes;
   water, wet sponges, buckets, beds and anchors in the Nether sound and steam as there.
+- [x] Whoever reads the End's poem is out of the world until they come back: nobody sees them, no creature minds them,
+  nothing hurts them and they pick nothing up
 - [x] Bedrock's bed screen counts who sleeps and how many have to (script `sleepers`)
 
 ## Players

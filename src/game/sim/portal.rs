@@ -363,15 +363,17 @@ impl Sim {
         self.travel(id, &super::travel::Trip::out_of(&exit), false);
     }
 
-    /// `ServerPlayer.showEndCredits`.
-    fn show_credits(&mut self, id: i32) {
-        let Some(p) = self.players.get_mut(&id) else { return };
-        if !p.portal.won_game {
-            p.portal.won_game = true;
-            p.portal.timer = None;
-            p.extra.insert("seenCredits", crate::nbt::Tag::Byte(1));
-            p.send(Event::ShowCredits);
-        }
+    /// `ServerPlayer.showEndCredits`: whoever reads is out of the world until they are done. The
+    /// others lose sight of them and they of the others, and nothing can happen to them.
+    pub(super) fn show_credits(&mut self, id: i32) {
+        self.body_off_its_seat(id);
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.portal.won_game) else { return };
+        p.portal.won_game = true;
+        p.portal.timer = None;
+        p.extra.insert("seenCredits", crate::nbt::Tag::Byte(1));
+        self.screens_go(id);
+        self.body_vanishes(id);
+        self.players[&id].send(Event::ShowCredits);
     }
 
     /// After the credits (vanilla `PERFORM_RESPAWN` with `wonGame`): to the respawn point,
@@ -383,15 +385,16 @@ impl Sim {
         }
         p.portal.won_game = false;
         p.lands_in_a_new_body(self.s.gamemode);
-        self.item_cooldowns.retain(|(who, _), _| *who != id);
         let from = p.snap.dim;
+        self.has_a_new_body(id);
         self.starts_over(id);
         let (dim, at, yaw, pitch) = self.respawn_target(id, false, true);
         let pos = Pos { x: at[0], y: at[1], z: at[2], yaw, pitch, on_ground: true };
         let back = self.dim();
         if dim == from {
             self.enter(from);
-            self.teleport_ent(id, at, Some([yaw, pitch]));
+            self.back_in_the_same_level(id, pos);
+            self.tell_all_about_them(id);
         } else {
             self.change_dimension(id, dim, pos, false);
         }

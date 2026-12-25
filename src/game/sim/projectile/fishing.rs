@@ -206,14 +206,14 @@ impl Sim {
         let rod = |s: &ItemStack| !s.is_empty() && s.info().name == "fishing_rod";
         let holding = rod(p.inv.held()) || rod(&p.inv.slots[inventory::OFFHAND]);
         let near = dist2(m.pos, [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z]) <= 1024.0;
-        p.dead || p.gamemode == 3 || !holding || !near
+        !p.alive() || p.gamemode == 3 || !holding || !near
     }
 
     /// Where a bobber caught on an entity sits (`hookedIn.getY(0.8)`), or None once the
     /// entity is gone (removed, dead, a spectator, elsewhere).
     fn hooked_anchor(&self, id: i32) -> Option<[f64; 3]> {
         if let Some(p) = self.players.get(&id) {
-            if p.dead || p.gamemode == 3 || p.snap.dim != self.players.dim {
+            if !p.alive() || p.gamemode == 3 || p.snap.dim != self.players.dim {
                 return None;
             }
             let h = p.height();

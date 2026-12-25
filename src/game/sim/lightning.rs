@@ -173,7 +173,7 @@ impl Sim {
         let area = Aabb { min: [at[0] - 15.0, at[1] - 15.0, at[2] - 15.0], max: [at[0] + 15.0, at[1] + 6.0 + 15.0, at[2] + 15.0] };
         let mut viewers = Vec::new();
         for p in self.players.values() {
-            if !p.dead && p.bb().intersects(&area) {
+            if p.alive() && p.bb().intersects(&area) {
                 viewers.push(p.snap.id);
             }
         }
@@ -190,7 +190,7 @@ impl Sim {
     /// The living (and simple) entities a flash reaches, in the order vanilla finds them.
     fn struck_in(&self, area: &Aabb, me: i32) -> Vec<Struck> {
         let struck = |id: i32| match (self.players.get(&id), self.mobs.list.get(&id)) {
-            (Some(p), _) => (!p.dead && p.gamemode != 3).then_some(Struck::Player(id)),
+            (Some(p), _) => (p.alive() && p.gamemode != 3).then_some(Struck::Player(id)),
             (_, Some(_)) => (id != me).then_some(Struck::Mob(id)),
             _ => Some(Struck::Simple(id)),
         };
@@ -448,7 +448,7 @@ impl Sim {
         for pl in self.players.values() {
             let pos = [pl.snap.pos.x, pl.snap.pos.y, pl.snap.pos.z];
             let bp = [pos[0].floor() as i32, pos[1].floor() as i32, pos[2].floor() as i32];
-            if !pl.dead && pl.bb().intersects(&area) && self.world.sky_light(bp[0], bp[1], bp[2]) >= 15 {
+            if pl.alive() && pl.bb().intersects(&area) && self.world.sky_light(bp[0], bp[1], bp[2]) >= 15 {
                 found.push(bp);
             }
         }

@@ -412,7 +412,7 @@ impl Sim {
             .players
             .values()
             .filter(|p| {
-                !p.dead && {
+                p.alive() && {
                     let (dx, dy, dz) = (p.snap.pos.x, p.snap.pos.y - DRAGON_Y as f64, p.snap.pos.z);
                     dx * dx + dy * dy + dz * dz < 192.0 * 192.0
                 }

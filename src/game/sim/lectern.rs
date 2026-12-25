@@ -266,7 +266,7 @@ impl Sim {
 
     /// Bedrock `LecternUpdate`: the page a player turned the book to.
     pub(super) fn lectern_page_bedrock(&mut self, id: i32, pos: P, page: i32) {
-        let near = self.players.get(&id).is_some_and(|p| !p.dead && p.gamemode != 3 && p.reaches_block(pos, 4.0));
+        let near = self.players.get(&id).is_some_and(|p| p.alive() && p.gamemode != 3 && p.reaches_block(pos, 4.0));
         let state = self.bs(pos);
         if near && super::interact::ib(state) == super::interact::Ib::Lectern && has_book(state) {
             self.lectern_set_page(pos, page);

@@ -5900,7 +5900,7 @@ impl Sim {
         let direct = self.take_direct();
         let shot = from.and_then(|f| f.shot);
         let Some(p) = self.players.get_mut(&id) else { return false };
-        if p.dead || amount <= 0.0 {
+        if !p.alive() || amount <= 0.0 {
             return false;
         }
         let bypass = kind.bypasses_invulnerability();
@@ -6162,6 +6162,25 @@ impl Sim {
         (p.fall_distance, p.invulnerable, p.hurt_time) = (0.0, 0, 0);
     }
 
+    /// The rest of it that is so at once: how old it is, whose turn is when, how it stands and
+    /// what it wears.
+    fn has_a_new_body(&mut self, id: i32) {
+        // Those around the old body stay for whoever comes back: its chunks were let go of at once.
+        self.mobs.watched_from.remove(&id);
+        self.arrivals = self.arrivals.wrapping_add(1);
+        let place = Some((self.next_id.wrapping_sub(1), self.arrivals));
+        let Some(p) = self.players.get_mut(&id) else { return };
+        (p.age, p.level_up_age) = (0, 0);
+        (p.place, p.listed) = (super::player::Place { online: place, level: place }, Default::default());
+        // It stands, however low the old one had to crouch.
+        (p.stance, p.stance_shown) = Default::default();
+        // (A Java client whose new body runs on says so again.)
+        p.sprinting &= p.snap.edition == Edition::Bedrock;
+        p.worn = std::array::from_fn(|_| ItemStack::EMPTY);
+        p.emit = Default::default();
+        (p.attack_ticker, p.last_held) = (0, 0);
+    }
+
     fn respawn(&mut self, id: i32) {
         // Leaving the end credits (portal.rs).
         if self.players.get(&id).is_some_and(|p| p.portal.won_game) {
@@ -6179,18 +6198,14 @@ impl Sim {
         self.player_effects_end(id);
         self.take_effects(id);
         self.adv_levitates(id, false);
-        // Those around the old body stay for whoever comes back: its chunks were let go of at once.
-        self.mobs.watched_from.remove(&id);
         let keep = self.s.keep_inventory;
         self.item_cooldowns.retain(|(who, _), _| *who != id);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
         p.lands_in_a_new_body(self.s.gamemode);
         p.death_ticks = 0;
-        (p.age, p.level_up_age) = (0, 0);
-        self.arrivals = self.arrivals.wrapping_add(1);
-        let place = Some((self.next_id.wrapping_sub(1), self.arrivals));
-        (p.place, p.listed) = (super::player::Place { online: place, level: place }, Default::default());
+        self.has_a_new_body(id);
+        let Some(p) = self.players.get_mut(&id) else { return };
         // (`restoreFrom`: the score goes with the inventory.)
         if !keep && p.gamemode != 3 {
             p.score = 0;
@@ -6202,12 +6217,7 @@ impl Sim {
         self.starts_over(id);
         self.takes_over_belongings(id);
         let Some(p) = self.players.get_mut(&id) else { return };
-        // It stands, however low the old one had to crouch.
-        (p.stance, p.stance_shown) = Default::default();
-        // (A Java client whose new body runs on says so again.)
-        p.sprinting &= p.snap.edition == Edition::Bedrock;
         p.effects_dirty = true;
-        p.worn = std::array::from_fn(|_| ItemStack::EMPTY);
         super::attribute::forget_modifiers(&mut p.extra);
         p.refresh_attrs();
         // The client's new body has the usual attributes: whatever else holds is told again.
@@ -6222,8 +6232,6 @@ impl Sim {
         p.saturation = 5.0;
         p.exhaustion = 0.0;
         p.food_timer = 0;
-        p.emit = Default::default();
-        (p.attack_ticker, p.last_held) = (0, 0);
         p.spawn_protection = 60;
         p.health_dirty = true;
         p.xp_dirty = true;
@@ -6241,6 +6249,13 @@ impl Sim {
             self.plugin_respawn(id);
             return;
         }
+        self.back_in_the_same_level(id, pos);
+        self.respawn_anchor_sound(id);
+        self.plugin_respawn(id);
+    }
+
+    /// The end of `PlayerList.respawn` for somebody whose spawn point is in the level they were in.
+    fn back_in_the_same_level(&mut self, id: i32, pos: Pos) {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
         p.melee.grounded = false;
@@ -6261,8 +6276,6 @@ impl Sim {
         self.take_body(id);
         self.track_players();
         self.send_post_effects(id);
-        self.respawn_anchor_sound(id);
-        self.plugin_respawn(id);
     }
 
     // ---------- entities ----------
@@ -6489,7 +6502,7 @@ impl Sim {
         let mut events = Vec::new();
         // Items someone threw: who took them, who threw them, and the stack.
         let mut thrown: Vec<(i32, Uuid, ItemStack)> = Vec::new();
-        let mut takers: Vec<i32> = self.players.values().filter(|p| !p.dead && p.picks_up()).map(|p| p.snap.id).collect();
+        let mut takers: Vec<i32> = self.players.values().filter(|p| p.alive() && p.picks_up()).map(|p| p.snap.id).collect();
         // (Who joined first has their turn first.)
         takers.sort_unstable();
         for id in takers {

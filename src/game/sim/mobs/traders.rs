@@ -125,7 +125,7 @@ impl Sim {
         let players: Vec<[i32; 3]> = self
             .players
             .values()
-            .filter(|p| !p.dead)
+            .filter(|p| p.alive())
             .map(|p| [p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32, p.snap.pos.z.floor() as i32])
             .collect();
         if players.is_empty() {

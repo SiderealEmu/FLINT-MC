@@ -26,7 +26,7 @@ impl Sim {
         }
         let Some(p) = self.players.get_mut(&id) else { return false };
         // (A Java player whose body is gone still gets effects, until it has a new one.)
-        if p.laid_to_rest() && p.snap.edition == Edition::Bedrock {
+        if p.dead && p.snap.edition == Edition::Bedrock {
             return false;
         }
         let mut changed = false;
@@ -151,7 +151,7 @@ impl Sim {
     /// One tick of every running effect (vanilla `tickEffects` and `MobEffectInstance.tickServer`).
     pub(super) fn tick_effects(&mut self, id: i32) {
         // `BadOmenMobEffect`: in a village it becomes Raid Omen.
-        let bad_omen_turns = self.players.get(&id).is_some_and(|p| !p.dead && p.effects.iter().any(|e| e.id == effect::BAD_OMEN)) && self.bad_omen_turns(id);
+        let bad_omen_turns = self.players.get(&id).is_some_and(|p| p.alive() && p.effects.iter().any(|e| e.id == effect::BAD_OMEN)) && self.bad_omen_turns(id);
         // (Plugins are asked about healing once all effects had their turn.)
         let ask = self.plugins.wants(crate::plugin::Ev::Heal);
         let Some(mut p) = self.players.get_mut(&id) else { return };
