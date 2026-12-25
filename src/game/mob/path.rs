@@ -251,6 +251,8 @@ pub struct Finder<'a> {
     heap: Vec<u32>,
     /// Keep what was looked at (`Path::searched`).
     tell: bool,
+    /// A plugin sent the mob (`Finder::sent`).
+    sent: bool,
     ew: i32,
     eh: i32,
     ed: i32,
@@ -272,6 +274,7 @@ impl<'a> Finder<'a> {
             collisions,
             heap,
             tell: false,
+            sent: false,
             ew,
             eh,
             ed: ew,
@@ -288,6 +291,12 @@ impl<'a> Finder<'a> {
     /// `PathFinder.setCaptureDebug`.
     pub fn telling(mut self, tell: bool) -> Finder<'a> {
         self.tell = tell;
+        self
+    }
+
+    /// A way a plugin asks for: it may be as long as is said, however often the search looks at its nodes.
+    pub fn sent(mut self, sent: bool) -> Finder<'a> {
+        self.sent = sent;
         self
     }
 
@@ -1086,8 +1095,13 @@ impl<'a> Finder<'a> {
                 let walked = c.walked + d;
                 let g = c.g + d + nn.cost_malus;
                 let in_open = nn.heap >= 0;
-                self.nodes[n as usize].walked = walked;
+                if !self.sent {
+                    // (Vanilla notes it also when the way there from here is not the one it takes, so
+                    // that long ways round seem longer than they are.)
+                    self.nodes[n as usize].walked = walked;
+                }
                 if walked < max_len && (!in_open || g < self.nodes[n as usize].g) {
+                    self.nodes[n as usize].walked = walked;
                     self.nodes[n as usize].came_from = cur;
                     self.nodes[n as usize].g = g;
                     let h = best_h(&self, &mut ts, n) * 1.5;
