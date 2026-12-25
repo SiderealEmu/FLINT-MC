@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
@@ -34,6 +35,7 @@ func load(args []string) int {
 	do := fs.String("do", "", "a file of console commands to run once everybody is there (redstone to watch, say)")
 	land := fs.String("land", "", "a world folder to play in, with its own mobs, instead of flat land (-mobs is 0 then)")
 	kindsShown := fs.Int("top", 6, "how many kinds of packets to list")
+	fs.BoolVar(&LoadLists, "about", false, "also list what one player's packets were about: which kinds of things moved or were heard, and how far away (costs this tool time)")
 	out := fs.String("out", "bedrock_load_out", "directory for the server")
 	_ = fs.Parse(args)
 	dress, ok := wardrobes[*skins]
@@ -114,6 +116,11 @@ func load(args []string) int {
 	took := time.Since(start).Seconds()
 	to := threads(s.cmd.Process.Pid)
 	b, p := counted(all)
+	if LoadLists {
+		for _, line := range about(all[0], int64(*secs)*1000) {
+			fmt.Println(line)
+		}
+	}
 	least, most := math.Inf(1), 0.0
 	for i, c := range all {
 		v := float64(c.rawPacked.Load()-packed[i]) / took / 1000
@@ -157,6 +164,53 @@ func load(args []string) int {
 	}
 	fmt.Println()
 	return 0
+}
+
+// LoadLists is set if `load` is to keep and take apart the packets it counts.
+var LoadLists bool
+
+// about lists what the packets of the last `ms` were about, the most frequent first.
+func about(c *Client, ms int64) (lines []string) {
+	n, types, at := map[string]int{}, map[uint64]string{}, map[uint64][3]float32{}
+	recs := c.Records()
+	var me [3]float64
+	c.State(func() { me = c.Pos })
+	far := func(p [3]float32) float64 {
+		return math.Ceil(math.Hypot(float64(p[0])-me[0], float64(p[2])-me[2])/16) * 16
+	}
+	for _, r := range recs {
+		say := func(f string, a ...any) {
+			if recs[len(recs)-1].Ms-r.Ms < ms {
+				n[fmt.Sprintf(f, a...)]++
+			}
+		}
+		switch pk := r.Pk.(type) {
+		case *packet.AddActor:
+			types[pk.EntityRuntimeID], at[pk.EntityRuntimeID] = pk.EntityType, pk.Position
+		case *packet.AddItemActor:
+			types[pk.EntityRuntimeID], at[pk.EntityRuntimeID] = "item", pk.Position
+		case *packet.MoveActorAbsolute:
+			at[pk.EntityRuntimeID] = pk.Position
+			say("%s placed, up to %.0f blocks away", types[pk.EntityRuntimeID], far(pk.Position))
+		case *packet.MoveActorDelta:
+			p := at[pk.EntityRuntimeID]
+			for k, f := range []protocol.Optional[float32]{pk.PositionX, pk.PositionY, pk.PositionZ} {
+				if v, ok := f.Value(); ok {
+					p[k] = v
+				}
+			}
+			at[pk.EntityRuntimeID] = p
+			say("%s moved, up to %.0f blocks away", types[pk.EntityRuntimeID], far(p))
+		case *packet.SetActorData:
+			say("%s data %v", types[pk.EntityRuntimeID], slices.Sorted(maps.Keys(pk.EntityMetadata)))
+		case *packet.LevelSoundEvent:
+			say("%s sound %v, up to %.0f blocks away", pk.EntityType, pk.SoundType, far(pk.Position))
+		}
+	}
+	for _, k := range slices.SortedFunc(maps.Keys(n), func(a, b string) int { return cmp.Or(n[b]-n[a], cmp.Compare(a, b)) }) {
+		lines = append(lines, fmt.Sprintf("%6d %s", n[k], k))
+	}
+	return
 }
 
 // byKind is how many packets of each kind came to a player so far, and their bytes.
