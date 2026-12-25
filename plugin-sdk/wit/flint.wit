@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.132.0;
+package flint:plugin@0.133.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -878,6 +878,14 @@ interface types {
         /// How much higher the sea stands than the still one in each column, in eighths of a
         /// block, by `x + z * 16`. Below zero it is lower. Empty: the sea as it is again.
         heights: list<s8>,
+    }
+
+    /// The sea of one chunk with something on top of it (`show-covered-sea`).
+    record covered-sea {
+        sea: shown-sea,
+        /// What lies in the block over the highest water shown in each column, by `x + z * 16`: 0 for
+        /// nothing, 1 for the first of the call's `covers`, and so on. Empty: nothing anywhere.
+        cover: list<u8>,
     }
 
     /// A light one player is shown (`show-lights`).
@@ -4748,7 +4756,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -5382,6 +5390,11 @@ interface server {
     /// have waves too. Give 0 for each column that is not open water, or the sea stands in what is
     /// there. At most 16384 chunks for one player at a time.
     show-sea: func(player: s32, chunks: list<shown-sea>) -> result<_, string>;
+    /// The same with something that lies on the water: foam on the crests, thin ice. `covers` are
+    /// the blocks, as `set-block` takes them, at most 255. They go up and down with the sea, are told to the
+    /// player together with it and cost as little, where `show-blocks` takes each of them one by one.
+    /// A chunk that `show-sea` is called for has nothing on its sea any more.
+    show-covered-sea: func(player: s32, covers: list<string>, chunks: list<covered-sea>) -> result<_, string>;
     /// Show a player the real blocks again, everywhere, and the sea as it is.
     show-real-blocks: func(player: s32);
     /// The lights this plugin shows one player from now on, in place of those it showed them

@@ -47,7 +47,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.132.0";
+pub const API_VERSION: &str = "0.133.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -4024,6 +4024,14 @@ impl server::Host for State {
         self.lightly().show_sea(player, &chunks)?;
         // (Taking a sea back is no deed: the chunks it is still in are the rest of one.)
         if chunks.iter().any(|c| c.heights.iter().any(|h| *h != 0)) {
+            self.did(Deed::Sea(player), true);
+        }
+        Ok(())
+    }
+
+    fn show_covered_sea(&mut self, player: i32, covers: Vec<String>, chunks: Vec<CoveredSea>) -> Result<(), String> {
+        self.lightly().show_covered_sea(player, &covers, &chunks)?;
+        if chunks.iter().any(|c| c.sea.heights.iter().any(|h| *h != 0) || c.cover.iter().any(|n| *n != 0)) {
             self.did(Deed::Sea(player), true);
         }
         Ok(())
