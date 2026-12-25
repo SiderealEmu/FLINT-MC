@@ -41,7 +41,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.121.0";
+pub const API_VERSION: &str = "0.122.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -3677,6 +3677,16 @@ impl server::Host for State {
     fn show_lights(&mut self, player: i32, lights: Vec<ShownLight>) -> Result<(), String> {
         let plugin = self.id.clone();
         self.lightly().show_lights(&plugin, player, lights)
+    }
+
+    fn draw(&mut self, player: i32, drawings: Vec<Drawing>) -> Result<(), String> {
+        let plugin = self.id.clone();
+        self.meeting(player).draw(&plugin, player, &drawings)
+    }
+
+    fn erase(&mut self, player: i32, names: Option<Vec<String>>) {
+        let plugin = self.id.clone();
+        self.meeting(player).erase(&plugin, player, names.as_deref());
     }
 
     fn show_sea(&mut self, player: i32, chunks: Vec<ShownSea>) -> Result<(), String> {

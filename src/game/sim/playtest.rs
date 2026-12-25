@@ -169,7 +169,7 @@ impl What {
     fn does(&self) -> bool {
         match self {
             What::Player(_, act) => {
-                !matches!(act, Act::See(..) | Act::Hear(..) | Act::Particles(..) | Act::Have(..) | Act::Hold(_) | Act::BeAt(_) | Act::Be(_))
+                !matches!(act, Act::See(..) | Act::Hear(..) | Act::Particles(..) | Act::Drawing(..) | Act::Have(..) | Act::Hold(_) | Act::BeAt(_) | Act::Be(_))
             }
             What::Console(_) | What::Restart | What::Update => true,
             What::Logged(..) | What::Wait(_) | What::Check(..) => false,
@@ -681,6 +681,14 @@ impl Play<'_> {
                 })?
             }
             Act::Particles(kind, false) => self.never(|s| s.sees_particles(i, kind).then(|| format!("{name} sees {kind} particles")))?,
+            Act::Drawing(drawing, true) => {
+                let found = self.until(|s| Ok(s.drawn_for(i).contains(drawing).then_some(())))?;
+                found.ok_or_else(|| match self.drawn_for(i) {
+                    none if none.is_empty() => format!("nothing is drawn for {name}"),
+                    others => format!("{name} sees only the drawings {}", list(others)),
+                })?
+            }
+            Act::Drawing(drawing, false) => self.never(|s| s.drawn_for(i).contains(drawing).then(|| format!("{name} sees the drawing \"{drawing}\"")))?,
             Act::Hear(sound, false) => self.never(|s| s.hears(i, sound).then(|| format!("{name} hears {sound}")))?,
             Act::Have(count, item) => self.has(name, *count, item)?,
             Act::Hold(item) => {
@@ -926,6 +934,8 @@ impl Play<'_> {
         let listed = self.sim.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id));
         out.extend(listed.map(|o| (Spot::PlayerList, plain(o.snap.list_name.as_ref().unwrap_or(&o.snap.name)))));
         out.push((Spot::Button, p.touch.text.to_string()));
+        let drawn = p.drawings.all.values().filter(|o| o.drawn.dim == p.snap.dim).filter_map(|o| o.drawn.words.as_ref());
+        out.extend(drawn.map(|(_, words)| (Spot::World, plain(words))));
         if p.menu.kind != MenuKind::Inventory {
             out.push((Spot::Menu, g.menu.clone()));
             for s in self.in_menu(g.id).into_iter().filter(|s| !s.is_empty()) {
@@ -1032,6 +1042,12 @@ impl Play<'_> {
 
     fn hears(&self, i: usize, sound: &str) -> bool {
         self.guests[i].heard.iter().any(|(at, s)| *at >= self.since && s == short(sound))
+    }
+
+    /// The names of what is drawn for a player where they are.
+    fn drawn_for(&self, i: usize) -> Vec<String> {
+        let Some(p) = self.sim.players.get(&self.guests[i].id) else { return Vec::new() };
+        p.drawings.all.iter().filter(|(_, o)| o.drawn.dim == p.snap.dim).map(|((_, name), _)| name.clone()).collect()
     }
 
     fn sees_particles(&self, i: usize, kind: &str) -> bool {
@@ -1476,7 +1492,7 @@ fn offer(form: &Form) -> String {
 
 /// Whether only the living do this.
 fn act_needs_life(act: &Act) -> bool {
-    !matches!(act, Act::Leave | Act::Respawn | Act::Say(_) | Act::Run(_) | Act::Hear(..) | Act::Particles(..) | Act::Have(..) | Act::Hold(_) | Act::BeAt(_))
+    !matches!(act, Act::Leave | Act::Respawn | Act::Say(_) | Act::Run(_) | Act::Hear(..) | Act::Particles(..) | Act::Drawing(..) | Act::Have(..) | Act::Hold(_) | Act::BeAt(_))
 }
 
 #[cfg(test)]

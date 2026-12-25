@@ -358,6 +358,7 @@ mod plugin_drop_tests;
 mod plugin_items;
 mod plugin_liquids;
 mod plugin_machines;
+mod plugin_drawings;
 mod plugin_mirages;
 mod plugin_creatures;
 mod plugin_guard;
@@ -369,6 +370,8 @@ mod plugin_mark_tests;
 mod structure_shades;
 #[cfg(test)]
 mod structure_shade_tests;
+#[cfg(test)]
+mod plugin_drawing_tests;
 #[cfg(test)]
 mod plugin_mirage_tests;
 mod plugin_languages;
@@ -4189,6 +4192,9 @@ impl Sim {
 
     /// `ServerPlayer.tick`, which comes with the level's entities: what a player digs goes on.
     fn player_in_level(&mut self, id: i32) {
+        if self.players.get(&id).and_then(|p| p.drawings.ends).is_some_and(|t| t <= self.tick) {
+            self.drawings_end(id);
+        }
         let Some(p) = self.players.get_mut(&id) else { return };
         if p.body_gone() {
             return;

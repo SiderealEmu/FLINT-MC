@@ -418,6 +418,41 @@ server's `view_distance` says, in a crowded arena for example, or more (up to 32
 builds there. The setting of their own game still counts, and what their device and line can take.
 `None`: as everybody.
 
+### Drawing into the world
+
+Lines, arrows, the edges of boxes, circles and words in the world, for one player: where a claim ends, what an
+editor has marked, how far a tower shoots, the way to the next quest.
+
+```rust
+p.draw(&[
+    Drawing::blocks("claim", low, high).color(0x55ff55).through_blocks().lasts(200),    // ticks
+    Drawing::arrow("way", p.location.offset(0.0, 1.0, 0.0), goal),
+    Drawing::circle("reach", tower, 12.0).color(0xff5555),
+    Drawing::text("name", tower.offset(0.0, 3.0, 0.0), "§cArcher tower\n§7Level 3"),
+])?;
+p.erase(&["way"]);
+p.erase_all();
+```
+
+- **Names** are your plugin's own. Another drawing of the same name takes the place of the first, so an arrow that
+  turns with the player is the same call again every few ticks: on Java it glides to where it is to be. One that is
+  just as it was costs nothing.
+- **Shapes:** `line`, `arrow`, `edges` (a box by two corners), `blocks` (the box around all blocks from the one to the
+  other), `circle` (level), `ball` (three circles) and `text`, whose words stand above their place and turn to whoever looks.
+- **They are there** until their time is over (`lasts`), you erase them, the player leaves or your plugin stops.
+  After a trip through a portal the player finds them again. Nobody can touch them, and the world knows nothing of them.
+- **How it looks:** Bedrock's game draws thin lines in just the colour you say. Java's has none for servers: its
+  players see beams a sixteenth of a block thick, in the colour of the wool, concrete or other block that comes closest.
+  `through_blocks` has them glow through walls on Java, with the outline that all glowing things have; on Bedrock only
+  words are seen through walls.
+- **How many:** a player sees up to 256 drawings of all plugins, of 4,096 lines together. A circle has up to 96, and a long
+  line counts anew every 32 blocks. If something is wrong with one drawing of a call, none of them is drawn.
+- In [tests](../README.md#testing-a-plugin): `Alex sees the drawing "claim"`, `Alex sees "Archer tower" in the world`.
+- Not seen on a real Bedrock game yet.
+
+The examples [`claims`](../examples/claims/src/lib.rs) (`/claim show`) and [`mason`](../examples/mason/src/lib.rs) (the box that
+is marked) use it.
+
 ## Marks on the locator bar
 
 The locator bar stands above the hotbar and shows which way others are. A plugin can put marks of
