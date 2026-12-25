@@ -84,6 +84,8 @@ pub(super) struct Click {
     pub item: bool,
     /// Whether the block took it, whatever was in the hand.
     pub by_block: bool,
+    /// Whether it put a block there, as its client knew it would.
+    pub placed: bool,
 }
 
 impl Sim {

@@ -319,6 +319,7 @@ fn a_viewer_moves_things_in_another_players_inventory() {
     assert!(s.players[&b].inv.slots[9].is_empty());
     click(&mut s, 28, inventory::mode::PICKUP);
     assert_eq!(s.players[&b].inv.slots[1], stack("diamond", 5));
+    s.flush();
     assert!(drain(&mut rb).iter().any(|e| matches!(&**e, Event::Inventory { slots, .. } if slots.iter().any(|(i, st)| *i == 1 && st.count == 5))));
     // A shift-click takes the helmet; the panes stay; stone is no hat.
     click(&mut s, 36, inventory::mode::QUICK_MOVE);
