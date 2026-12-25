@@ -47,3 +47,29 @@ test A toast
   Alex joins
   Alex runs /toast
   Alex sees "Kit ready" as a toast
+
+test A sword and four ingots make a gilded sword
+  Alex joins
+  console runs /give Alex minecraft:iron_sword
+  console runs /give Alex minecraft:gold_ingot 5
+  Alex runs /gild
+  Alex sees "menus:bench" in the menu
+  Alex clicks minecraft:iron_sword in the inventory with shift
+  Alex clicks minecraft:gold_ingot in the inventory with shift
+  Alex sees "Gilded iron sword" in the menu
+  Alex clicks "Gilded iron sword" with shift
+  Alex closes
+  Alex has 1 minecraft:gold_ingot
+
+test The market shows one shelf and then the other
+  Alex joins
+  Alex runs /market
+  Alex sees "Market: Food" in the menu
+  Alex sees "menus:stall" in the menu
+  Alex sees "menus:first_shelf" in the menu
+  Alex clicks "Light"
+  Alex sees "Market: Light" in the menu
+  Alex sees "menus:second_shelf" in the menu
+  Alex does not see "menus:first_shelf" in the menu
+  Alex clicks minecraft:lantern
+  Alex has 1 minecraft:lantern

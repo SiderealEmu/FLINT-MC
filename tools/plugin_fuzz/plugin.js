@@ -47,6 +47,8 @@ const word = name => {
   if (key === 'blocks') return chance(0.6) ? pick(['minecraft:grass_block', 'minecraft:dirt', '#minecraft:dirt', 'mess:*', 'minecraft:furnace[lit=true]']) : pick(states)
   if (key === 'every') return pick([1, 2, 5, 20, 100])
   if (/^block$|palette|places|breaks|stops/.test(key)) return chance(0.5) ? pick(states) : one('block')
+  // (Of a menu.)
+  if (key === 'pictures' && chance(0.9)) return pick(own.menuPicture ?? ['mess:none'])
   if (/^item$|icon|ingredient|base|addition|template|reagent|bottle|shapeless/.test(key)) return one('item')
   if (/^kind$|^kinds$/.test(key)) return one('entity')
   if (/^fluid$/.test(key)) return pick(['minecraft:water', 'minecraft:lava', 'minecraft:flowing_water', 'mess:none'])

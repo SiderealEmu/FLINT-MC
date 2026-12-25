@@ -99,6 +99,7 @@ pub fn rooms() -> Vec<Room> {
         out.push(Room::new("Items, blocks' among them", all.items.len(), content::MAX_ITEMS));
         out.push(Room::new("Models", all.models.len(), super::models::MAX_MODELS));
         out.push(Room::new("Icons in text", all.icons.len(), content::MAX_ICONS));
+        out.push(Room::new("Pictures for menus", all.menu_pictures().len(), super::menu_pictures::MAX_PICTURES));
     }
     out.retain(|r| r.taken > 0);
     out

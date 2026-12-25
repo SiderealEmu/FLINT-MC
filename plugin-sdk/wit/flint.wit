@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.119.0;
+package flint:plugin@0.120.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2115,6 +2115,29 @@ interface types {
         texture: list<u8>,
     }
 
+    /// A picture for item menus (`item-menu.pictures`): a background of the plugin's own over the
+    /// game's grey one, or something on it. It lies behind the items and the title. Players of
+    /// both editions see it through the pack the server sends them.
+    record menu-picture {
+        /// Its name within the plugin: lowercase letters, digits and `_`. The plugin `gems` with
+        /// one named `shop` makes `gems:shop`.
+        name: string,
+        /// The bytes of a PNG file, at most 256x256. What it leaves clear shows the menu below. A
+        /// pixel of it is as big as one of the game's own screens.
+        texture: list<u8>,
+        /// How many such pixels its upper left corner lies to the right of the menu's, and below
+        /// it: -128 to 255 (a picture may reach out of the menu).
+        ///
+        /// A menu is 176 wide and `114 + 18 * rows` high. Its cells are 18 by 18: the first of the
+        /// menu's own is at 7, 17, the first of the player's inventory at 7, `30 + 18 * rows` and
+        /// the first of the hotbar at 7, `88 + 18 * rows`. The title begins at 8, 6 and the word
+        /// "Inventory" at 8, `20 + 18 * rows`.
+        left: s32,
+        top: s32,
+        /// Which of a menu's pictures lies over which: 0 (at the bottom) to 7.
+        layer: u8,
+    }
+
     /// Which volume slider a sound goes by. (Bedrock has no master and voice sounds of their
     /// own: they go by the sliders for friendly creatures and for players.)
     enum sound-category {
@@ -2914,6 +2937,8 @@ interface types {
         items: list<custom-item>,
         blocks: list<custom-block>,
         icons: list<custom-icon>,
+        /// Pictures for item menus (`item-menu.pictures`).
+        menu-pictures: list<menu-picture>,
         recipes: list<custom-recipe>,
         /// Changes to the game's loot tables.
         loot: list<loot-change>,
@@ -3306,6 +3331,10 @@ interface types {
         /// The slots players can put items into or take them out of. All others are buttons.
         open: list<open-slot>,
         keeping: menu-keeping,
+        /// Pictures behind the items, by id (`content.menu-pictures`: `gems:shop`), at most 8. A
+        /// Bedrock player then sees as many rows as the menu has, and on phones the screen as it
+        /// is on a computer.
+        pictures: list<string>,
     }
 
     /// How a player clicked a slot of an item menu.
@@ -4718,6 +4747,12 @@ interface server {
     /// Change what one slot of the menu this plugin is showing the player holds (none:
     /// nothing). The menu stays open.
     set-menu-item: func(player: s32, slot: u32, item: option<item-stack>);
+    /// Change the title of the menu this plugin is showing the player, and the pictures behind it
+    /// (all of them: a list like `item-menu.pictures`). It stays the same menu, with the same
+    /// number and what is in it. Java shows the change at once. A Bedrock game has to close the
+    /// screen and open it anew, which takes it about a second: good for another page, not for
+    /// something that moves. An error says what is wrong, or that there is no such menu.
+    set-menu-title: func(player: s32, title: string, pictures: list<string>) -> result<_, string>;
     /// What is in the open slots of the menu this plugin is showing the player.
     menu-items: func(player: s32) -> list<menu-item>;
     /// Close the menu this plugin is showing the player.

@@ -858,6 +858,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Item menus players can put items into: backpacks, workbenches of a plugin's own, trade
   and donation boxes, and stashes that keep the items with the world. Tested with scripted
   clients.
+- [x] Pictures of a plugin's own behind the items of its menus, the same ones for both editions (API
+  0.120). Seen in the Java game; the Bedrock part is tested against the game's own files and still
+  to be seen on a real Bedrock game.
 - [x] Pictures on a Bedrock player's screen (tested with scripted clients)
 - [ ] A true book screen on Bedrock (today a book's pages come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and

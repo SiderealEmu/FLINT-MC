@@ -198,6 +198,12 @@ def main(folder):
             name in atlas['item'] or outside('picture of an item', name, i['Name'])
         icon or 'minecraft:block_placer' in c or say(f'{i["Name"]} has no picture')
 
+    # Screens.
+    for path, datas in files.items():
+        for data in datas if path.startswith('ui/') and path.endswith('.json') else []:
+            for name in values(data, 'texture'):
+                name.startswith('textures/') and texture(name, path)
+
     print(f'{len(files)} files, {len(shapes)} shapes, {len(blocks)} blocks and {len(own)} items of its own: {len(wrong)} things wrong')
     for line in wrong[:60]:
         print('  ' + line[:300])

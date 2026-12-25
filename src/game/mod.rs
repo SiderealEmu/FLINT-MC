@@ -854,6 +854,9 @@ pub enum Event {
     /// inventory state id; `window` is the open screen (0: the inventory).
     #[serde(skip)]
     Inventory { window: u8, slots: Vec<(u8, ItemStack)>, cursor: Option<ItemStack>, state_id: i32 },
+    /// The pictures behind the items of the screen that opens next, a plugin's item menu.
+    #[serde(skip)]
+    MenuPictures(crate::plugin::menu_pictures::Shown),
     /// A container screen opened (the inventory screen is never opened by the server).
     /// `title` is a custom name (text component) when the block has one.
     #[serde(skip)]

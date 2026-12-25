@@ -13,7 +13,7 @@ use crate::game::player::PlayedOn;
 use crate::game::{ClientAsk, Crossing, DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, EntityToldAt, Event, EventRx, GameHandle, PlayerSnapshot, Pos, SectionChange, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::net::pace::Pace;
-use crate::plugin::{content, mods};
+use crate::plugin::{content, menu_pictures, mods};
 use crate::world::{ChunkPos, view::View};
 use crate::world::dim::Dim;
 use rustc_hash::FxHashMap;
@@ -1624,6 +1624,8 @@ struct Play {
     mod_channels: Vec<String>,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
+    /// For the screen that opens next.
+    menu_pictures: Option<menu_pictures::Shown>,
     /// The walking keys last passed on (`ToGame::Input`).
     ride_keys: u8,
     dead: bool,
@@ -1766,6 +1768,7 @@ impl Play {
             animates: false,
             mod_channels: Vec::new(),
             has_pack: false,
+            menu_pictures: None,
             ride_keys: 0,
             dead: false,
             death_told: false,
@@ -3974,6 +3977,7 @@ impl Play {
                     });
                 }
             }
+            Event::MenuPictures(shown) => self.menu_pictures = Some(shown.clone()),
             Event::OpenScreen { window, kind: kind @ crate::game::menu::MenuKind::Mount { columns, .. }, entity: Some(mount), .. } => {
                 self.c.send(cb::MOUNT_SCREEN_OPEN, |b| {
                     b.var(*window as i32);
@@ -3985,6 +3989,10 @@ impl Play {
             Event::OpenScreen { window, kind, title: custom, .. } => {
                 let (w, ty) = (*window, kind.java_type().unwrap_or(0));
                 let title = kind.title();
+                // (Whoever refused the pack would see what a font has for characters it lacks.)
+                let pictures = self.menu_pictures.take().filter(|_| self.has_pack);
+                let pictured = pictures.and_then(|shown| Some(menu_pictures::java_title(custom.as_ref()?, &shown)));
+                let custom = pictured.as_ref().or(custom.as_ref());
                 self.c.send(cb::OPEN_SCREEN, |b| {
                     b.var(w as i32);
                     b.var(ty);

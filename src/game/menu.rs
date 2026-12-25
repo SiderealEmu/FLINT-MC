@@ -2013,6 +2013,24 @@ impl View<'_> {
         }
     }
 
+    /// A Bedrock game finds the place for a quick move itself, the first one with room, and does not
+    /// know which slots of a plugin's menu take what. The slot of the screen such a move is out of,
+    /// if one of those it goes to does not take what is sent there.
+    pub fn quick_move_astray(&self, actions: &[StackAction]) -> Option<usize> {
+        let (mut out_of, mut sum, mut astray) = (None, 0, false);
+        for a in actions {
+            let &StackAction::Move { count, from: ReqSlot::Slot(from), to: ReqSlot::Menu(to) } = a else { return None };
+            let (from, to) = (from as usize, to as usize);
+            // (Rows a chest has below the menu's come after all others: no game picks those.)
+            let stack = self.inv.slots.get(from).filter(|s| !s.is_empty() && out_of.is_none_or(|o| o == from) && to < self.menu.kind.own_count())?;
+            out_of = Some(from);
+            sum += count as u32;
+            astray |= !self.may_place(to, stack) || self.get(to).count as u32 + count as u32 > self.max_size(to, stack) as u32;
+        }
+        let from = out_of.filter(|&f| astray && sum == self.inv.slots[f].count as u32)?;
+        self.menu.slot_of_inv(from)
+    }
+
     /// A request takes `count` of the items in a slot away (to another slot, or into the
     /// world): whether the slot gives them, and what comes of it.
     fn req_taken(&mut self, from: ReqSlot, src: &ItemStack, count: u8, to: Option<ReqSlot>) -> Result<(), &'static str> {
