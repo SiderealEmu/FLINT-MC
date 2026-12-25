@@ -1624,11 +1624,22 @@ pub fn begun(mut c: Chunk, heights: Option<&Compound>, cx: i32, cz: i32) -> Prot
 /// A world chunk as a proto chunk, for a neighbour's features step to read. Its blocks are
 /// final, so whatever is written into the copy is dropped.
 pub fn from_chunk(c: &Chunk, cx: i32, cz: i32) -> Proto {
+    from_chunk_between(c, cx, cz, i32::MIN..=i32::MAX)
+}
+
+/// The sections of a chunk that have blocks at these heights. The others are air here, and no ground
+/// is to be looked for in it.
+pub fn from_chunk_between(c: &Chunk, cx: i32, cz: i32, ys: std::ops::RangeInclusive<i32>) -> Proto {
+    static AIR: crate::world::chunk::Blocks = crate::world::chunk::Blocks::one(0);
     let dim = c.dim;
+    let wanted = |i: usize| {
+        let low = dim.min_y() + i as i32 * 16;
+        low <= *ys.end() && low + 15 >= *ys.start()
+    };
     let mut p = Proto::new(cx, cz, dim.min_y(), dim.height());
     let mut palette = [0u64; 4];
     let first = dim.first_section();
-    p.blocks = Layers::from_packed(p.height, c.sections.range(dim.section_range()).map(|s| &s.blocks), |v| v);
+    p.blocks = Layers::from_packed(p.height, c.sections.range(dim.section_range()).enumerate().map(|(i, s)| if wanted(i) { &s.blocks } else { &AIR }), |v| v);
     p.biomes = Layers::from_packed(p.height, c.sections.range(dim.section_range()).map(|s| &s.biomes), |v| v as BiomeId);
     for sec in c.sections.range(dim.section_range()) {
         match sec.biomes.look() {

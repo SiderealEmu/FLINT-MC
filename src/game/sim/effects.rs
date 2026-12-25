@@ -405,7 +405,7 @@ impl Sim {
                 p.snap.pos = pos;
                 p.melee.server_vel = known;
                 p.end_fall();
-                (p.impulse_y, p.impulse_grace) = (None, 0);
+                (p.impulse_at, p.impulse_grace) = (None, 0);
                 p.moved = true;
                 self.any_moved = true;
                 p.send(Event::TeleportBy { pos, by: Pos { yaw: 0.0, pitch: 0.0, ..pos }, rel: super::commands::KEEP_MOTION });

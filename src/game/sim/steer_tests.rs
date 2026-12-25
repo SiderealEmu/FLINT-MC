@@ -134,6 +134,25 @@ fn a_bedrock_player_who_got_ground_under_the_feet_stays() {
     }
 }
 
+/// Data packs hold players in the air by teleporting them there in every tick, and vanilla
+/// begins to count anew each time.
+#[test]
+fn who_is_teleported_again_and_again_may_hang_in_the_air() {
+    for held in [true, false] {
+        let (mut t, p, mut rx) = world(&format!("held-in-the-air-{held}"));
+        let (up, d) = ([8.5, 2000.0, 8.5], t.dim());
+        t.teleport_to(p, &super::travel::Trip::to(d, up, None));
+        for _ in 0..200 {
+            if held {
+                t.teleport_to(p, &super::travel::Trip::to(d, up, None));
+            }
+            t.note_floating(p, 0.0, false);
+            t.count_floating(p);
+        }
+        assert_eq!(thrown_out(&mut rx), !held);
+    }
+}
+
 /// It stands on the back of a happy ghast, though the place it can name is a hair inside.
 #[test]
 fn a_bedrock_player_stands_on_a_happy_ghast() {

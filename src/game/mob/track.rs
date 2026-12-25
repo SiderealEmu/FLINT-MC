@@ -297,6 +297,13 @@ pub enum MobUpdate {
         news: u8,
         placed: bool,
     },
+    /// Where a block of a moving structure is, by the middle of its bottom before it is turned,
+    /// and how it is turned (Bedrock only: Java clients turn it by its data).
+    Piece {
+        id: i32,
+        pos: [f64; 3],
+        turn: [f32; 4],
+    },
 }
 
 impl MobUpdate {
@@ -328,6 +335,7 @@ impl MobUpdate {
             | MobUpdate::BedrockEvent { id, .. }
             | MobUpdate::Fish { id, .. }
             | MobUpdate::CartSteps { id, .. }
+            | MobUpdate::Piece { id, .. }
             | MobUpdate::Unfelt { id, .. } => *id,
         }
     }

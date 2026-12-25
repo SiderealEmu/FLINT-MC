@@ -2186,10 +2186,10 @@ def gem_beetle(op, host, port):
     op.send(26, vi(eid) + vi(0) + b'\0' + b'\0')
     op.pump(1.2)
     wings = [e for e, v, _ in data() if e == busy and 13 in v]
-    r = list(op.run('clear @s gems:ruby 0', 0.3))
-    expect(len(wings) >= 3 and any('Found 2 matching' in t for t in r), f'given a ruby it flutters and keeps it ({len(wings)}, {r})')
     held = [d for p, d in op.pk if p == SET_ENTITY_DATA and rvi(d, 0)[0] == hand and b'gems:ruby' in d]
     worn = [d for d in op.got(SET_EQUIPMENT) if rvi(d, 0)[0] == eid]
+    r = list(op.run('clear @s gems:ruby 0', 0.3))
+    expect(len(wings) >= 3 and any('Found 2 matching' in t for t in r), f'given a ruby it flutters and keeps it ({len(wings)}, {r})')
     expect(held and not worn, f'the ruby is in the display of what it holds, not in the hand of the mob nobody sees ({len(held)}, {worn})')
     op.run('gamemode creative', 0.2)
     op.run(f'damage @e[type={BEETLE},limit=1] 1', 0.3)

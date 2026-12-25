@@ -45,7 +45,7 @@ impl Player {
             self.env.held = by;
         }
         if self.impulse_grace == 0 {
-            self.impulse_y = None;
+            self.impulse_at = None;
         }
     }
 
@@ -224,7 +224,7 @@ impl Sim {
         let dy = pos.y - old.y;
         let portals = self.rules.int("players_nether_portal_default_delay") == 0;
         let Some(p) = self.players.get(&id) else { return };
-        if p.gamemode == 3 || dy.abs() > TOO_FAR {
+        if p.gamemode == 3 {
             if let Some(p) = self.players.get_mut(&id) {
                 p.end_fall();
             }
@@ -234,7 +234,8 @@ impl Sim {
         let near = (pos.x - old.x).abs().max((pos.z - old.z).abs()) <= TOO_FAR;
         let caught = if dy < 0.0 && near {
             let region = Region::new(&self.world);
-            way::caught(&region, [old.x, old.y, old.z], [pos.x, pos.y, pos.z], [p.width(), p.height()], |s| ends_falls(s, portals))
+            // (Of a longer fall only the end is looked at.)
+            way::caught(&region, [old.x, old.y.min(pos.y + TOO_FAR), old.z], [pos.x, pos.y, pos.z], [p.width(), p.height()], |s| ends_falls(s, portals))
         } else {
             way::Caught::default()
         };

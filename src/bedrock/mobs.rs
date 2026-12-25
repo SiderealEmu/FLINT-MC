@@ -9,6 +9,7 @@ use super::item;
 use super::packets::*;
 use crate::game::{DamageKind, ItemStack};
 use crate::game::mob::data::{Synced, Value, flag, mob_flag};
+use crate::game::mob::decor::moving::Piece;
 use crate::game::mob::kinds::sulfur_cube;
 use crate::game::mob::far::{self, News};
 use crate::game::mob::track::{MobSpawn, MobUpdate, Path, Stance};
@@ -400,6 +401,14 @@ pub struct Shown {
     pub dim: i32,
     /// A block that has to come anew to be seen elsewhere (`conn::steps`).
     still: Option<Still>,
+    /// A block is shown by the second of its two actors, and what it moves with: its structure,
+    /// or it alone.
+    second: bool,
+    group: i32,
+    /// The actor that showed it until now, which is to go once the client has drawn the new one.
+    pub replaced: Option<i32>,
+    /// How a block of a structure is turned.
+    turn: [f32; 4],
     /// How a display is shown, and what a fox that holds it was told, or a hand of Flint's own
     /// pack (`own_hand`: the client has one).
     pub form: Form,
@@ -430,12 +439,8 @@ pub struct Shown {
 /// How a client has a block that stays where it came.
 #[derive(Clone, Copy, Debug)]
 struct Still {
-    /// It is drawn by the second of its two actors.
-    second: bool,
     at: [f64; 3],
     block: (Option<i32>, f32),
-    /// What it moves with: its structure, or it alone.
-    group: i32,
 }
 
 /// How far a block is from where a client draws it.
@@ -451,7 +456,7 @@ const SECOND: i32 = 0x2000_0000;
 
 /// The actor that shows an entity now.
 pub fn actor(id: i32, shown: &Shown) -> i32 {
-    if shown.still.is_some_and(|s| s.second) { id ^ SECOND } else { id }
+    if shown.second { id ^ SECOND } else { id }
 }
 
 /// The entity an actor shows, if it is the second one of a block.
@@ -473,11 +478,12 @@ fn block_drawn(d: &Synced, yaw: f32, pitch: f32) -> (Option<i32>, f32) {
 pub fn step(id: i32, shown: &mut Shown) -> Option<(i32, Vec<(u32, Vec<u8>)>)> {
     let (old, data) = (actor(id, shown), shown.display.clone()?);
     let still = shown.still.as_mut()?;
-    still.second ^= true;
+    shown.second ^= true;
     still.at = [0, 1, 2].map(|i| shown.pos[i] + shown.shift[i]);
     still.block = block_drawn(&data, shown.yaw, shown.pitch);
     let shift = super::display::shift(&data, shown.yaw, shown.pitch);
-    let (pos, new) = ([0, 1, 2].map(|i| still.at[i] - shift[i]), actor(id, shown));
+    let pos = [0, 1, 2].map(|i| still.at[i] - shift[i]);
+    let new = actor(id, shown);
     shown.sent = metadata(&data, new, [shown.yaw, shown.pitch]).prints();
     Some((old, add_actor(&spawned(new, data, pos, [shown.yaw, shown.pitch]), None)))
 }
@@ -494,7 +500,7 @@ pub fn lags(shown: &Shown) -> Option<(i32, Lag)> {
     } else {
         Lag::None
     };
-    Some((still.group, lag))
+    Some((shown.group, lag))
 }
 
 /// How far a block moves before it is drawn there.
@@ -503,12 +509,13 @@ const STEP: f64 = 0.25;
 impl Shown {
     /// The block a display is to be drawn as by itself, from here on.
     fn stand_still(&mut self, id: i32, group: i32) {
+        (self.second, self.group) = (false, if group == 0 { id } else { group });
         let Some(d) = self.display.as_ref().filter(|d| d.ty == ty::BLOCK_DISPLAY && self.form == Form::Own) else {
             self.still = None;
             return;
         };
         let at = [0, 1, 2].map(|i| self.pos[i] + self.shift[i]);
-        self.still = Some(Still { second: false, at, block: block_drawn(d, self.yaw, self.pitch), group: if group == 0 { id } else { group } });
+        self.still = Some(Still { at, block: block_drawn(d, self.yaw, self.pitch) });
     }
 
     /// An entity that comes into view. `own_hand`: the client has Flint's own hand for displays.
@@ -542,6 +549,10 @@ impl Shown {
             display,
             dim: 0,
             still: None,
+            second: false,
+            group: 0,
+            replaced: None,
+            turn: [0.0, 0.0, 0.0, 1.0],
             form,
             held: None,
             hand: None,
@@ -924,6 +935,12 @@ fn meta(b: &mut Vec<u8>, key: u32, ty: u32) {
     b.u8(ty as u8);
 }
 
+/// One whole number of an actor's data.
+pub(super) fn meta_int(b: &mut Vec<u8>, key: u32, v: i32) {
+    meta(b, key, META_T_I32);
+    b.zz32(v);
+}
+
 /// Actor data being put together: (key, type, where its value is in the bytes).
 #[derive(Default)]
 struct Meta {
@@ -1148,7 +1165,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     let cart = t.is_a(base::ABSTRACTMINECART);
     set(bf::SILENT, !boat && !cart && !matches!(d.ty, ty::CUSHION | ty::LEASH_KNOT | ty::WARDEN | ty::BREEZE | ty::FISHING_BOBBER) || d.get(m::ENTITY_SILENT).as_bool());
     // A block of a structure to stand on is as solid as a boat.
-    let solid = matches!(d.piece, Some(crate::game::mob::decor::moving::Piece::Block { tall, .. }) if tall > 0.0);
+    let solid = tall(d) > 0.0;
     set(bf::STACKABLE, boat || cart || solid);
     if solid {
         set(bf::COLLIDABLE, true);
@@ -2945,7 +2962,12 @@ fn pose_in_hand(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut
     let Some(new) = hand::Told::new(data, shown.yaw, shown.pitch, shown.shift) else { return false };
     let Some(told) = shown.hand.as_mut() else { return false };
     let change = if data_came { change_time(data, dirty) } else { (0.0, 0.0) };
-    let new = new.after(told, change, turn_time(data));
+    tell_hand(id, new.after(told, change, turn_time(data)), told, out);
+    far
+}
+
+/// Tell a hand what it holds now, and how, if that is not what it was told.
+fn tell_hand(id: i32, new: hand::Told, told: &mut hand::Told, out: &mut Vec<(u32, Vec<u8>)>) {
     if new.item != told.item {
         out.push(hold(id, &new.item));
     }
@@ -2957,8 +2979,7 @@ fn pose_in_hand(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut
         b.uvar64(0); // tick
         out.push((SET_ACTOR_DATA, b));
     }
-    **told = new;
-    far
+    *told = new;
 }
 
 /// Have the fox hold what a display shows now, the way it is shown now. Says whether the fox
@@ -2970,16 +2991,111 @@ fn pose_held(id: i32, data: &Synced, dirty: u64, data_came: bool, shown: &mut Sh
         told.item = drawn.item.clone();
         out.push(hold(id, &told.item));
     }
+    let (wait, time) = if data_came { change_time(data, dirty) } else { (0.0, turn_time(data)) };
+    let differs = told.differs(&drawn.pose(data, shown.yaw, shown.pitch, shown.shift, Some(&told.pose)));
+    if differs && super::display::billboard(data) == 0 && !super::held::glides(wait, time) && told.is_led() {
+        // What it holds is where the fox is, so one expression does for every turn.
+        let at = drawn.at(data, shown.yaw, shown.pitch);
+        told.turn_display(id, &drawn, shown.yaw, shown.pitch, out);
+        return std::mem::replace(&mut shown.shift, at) != at;
+    }
     let far = follow_far(data, drawn.at(data, shown.yaw, shown.pitch), shown);
     let Some(told) = shown.held.as_mut() else { return false };
     let pose = drawn.pose(data, shown.yaw, shown.pitch, shown.shift, Some(&told.pose));
     if pose.is_like(&told.pose) {
         return far;
     }
-    let (wait, time) = if data_came { change_time(data, dirty) } else { (0.0, turn_time(data)) };
     told.go(pose, wait, if far { 0.0 } else { time });
     out.push(told.set(id));
     far
+}
+
+/// How high a structure's block is to stand on.
+fn tall(data: &Synced) -> f32 {
+    match data.piece {
+        Some(Piece::Block { tall, .. } | Piece::Held { tall, .. }) => tall,
+        _ => 0.0,
+    }
+}
+
+/// The data of a structure's block, for what holds it.
+fn in_hands(data: &Synced) -> Synced {
+    let piece = match data.piece {
+        Some(Piece::Block { state, at, tall, .. }) => Some(Piece::Held { state, at, tall }),
+        other => other,
+    };
+    Synced { piece, ..data.clone() }
+}
+
+/// What tells of a structure's block that just came into view how it is turned, if that is a
+/// way no falling block can stand.
+pub fn askew(id: i32, shown: &Shown) -> Option<MobUpdate> {
+    let data = shown.display.as_ref().filter(|d| matches!(d.piece, Some(Piece::Block { many: false, .. })))?;
+    let turn = super::display::quat(data, m::DISPLAY_LEFT_ROTATION);
+    let straight = super::display::from_quat(turn).iter().flatten().all(|v| (v - v.round()).abs() < 0.01);
+    (!straight).then_some(MobUpdate::Piece { id, pos: shown.pos, turn })
+}
+
+/// Have something hold a structure's block, turned as it is now (`Shown::turn`): that glides on
+/// the client, which a falling block does not. True if it was held already and still is. False
+/// too for what cannot be held, which goes on in steps.
+fn hold_piece(id: i32, data: &std::sync::Arc<Synced>, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>) -> bool {
+    let Value::State(state) = *data.get(m::BLOCK_DISPLAY_BLOCK_STATE) else { return false };
+    let Some(drawn) = super::held::standing(state, shown.turn) else {
+        if shown.form == Form::Held {
+            let_go(shown);
+        }
+        if !matches!(data.piece, Some(Piece::Held { .. })) {
+            shown.display = Some(data.clone());
+        }
+        return false;
+    };
+    let hand = shown.own_hand.then(|| hand::Told::piece(&drawn));
+    if shown.form != Form::Held {
+        shown.replaced = Some(actor(id, shown));
+        shown.second ^= true;
+        (shown.form, shown.still, shown.shift) = (Form::Held, None, [0.0; 3]);
+        let data = std::sync::Arc::new(in_hands(data));
+        shown.display = Some(data.clone());
+        match hand {
+            Some(hand) => shown.hand = Some(Box::new(hand)),
+            None => shown.held = Some(Box::new(Told::piece(&drawn))),
+        }
+        let new = actor(id, shown);
+        shown.sent = metadata_as(&data, new, [0.0; 2], shown.own_hand).prints();
+        out.extend(add_actor(&spawned(new, data.clone(), shown.pos, [0.0; 2]), shown.in_hand()));
+        out.extend(dress(new, &data, shown));
+        return false;
+    }
+    let new = actor(id, shown);
+    if !matches!(data.piece, Some(Piece::Held { .. })) {
+        let data = std::sync::Arc::new(in_hands(data));
+        if shown.display.as_ref().is_none_or(|d| tall(d) != tall(&data)) {
+            out.extend(changed_data(new, &data, 0, shown));
+        }
+        shown.display = Some(data);
+    }
+    if let (Some(hand), Some(told)) = (hand, shown.hand.as_mut()) {
+        // (As long as it takes the client to get to its new place.)
+        tell_hand(new, hand.after(told, (0.0, 0.15), 0.0), told, out);
+    } else if let Some(told) = shown.held.as_mut() {
+        if told.item != drawn.item {
+            told.item = drawn.item.clone();
+            out.push(hold(new, &told.item));
+        }
+        told.turn_piece(new, &drawn, out);
+    }
+    true
+}
+
+/// Nothing holds a structure's block any more: it is to come as a falling block (`step`).
+fn let_go(shown: &mut Shown) {
+    (shown.held, shown.hand, shown.form) = (None, None, Form::Own);
+    // (What it is drawn as by itself.)
+    if let Some((data, Piece::Held { state, at, tall })) = shown.display.as_ref().and_then(|d| Some((d, d.piece?))) {
+        shown.display = Some(std::sync::Arc::new(Synced { piece: Some(Piece::Block { state, at, tall, many: true }), ..(**data).clone() }));
+    }
+    shown.still = Some(Still { at: shown.pos, block: (None, -1.0) });
 }
 
 /// A move of `news` to a mob that is shown plainly, if there are any.
@@ -3041,7 +3157,24 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
         // (Mojang's server never says how fast anything but a player goes.)
         MobUpdate::Motion { .. } | MobUpdate::Unfelt { .. } => {}
         // A block of a moving structure: the rest of its data is how Java clients turn it.
-        MobUpdate::Data { data, .. } if data.piece.is_some() => shown.display = Some(data.clone()),
+        MobUpdate::Data { id, data, .. } if data.piece.is_some() => {
+            if shown.form == Form::Held {
+                // (Mostly it is only how Java clients turn it.)
+                let state = |d: &Synced| d.get(m::BLOCK_DISPLAY_BLOCK_STATE).clone();
+                if shown.display.as_ref().is_none_or(|d| tall(d) != tall(data) || state(d) != state(data)) {
+                    hold_piece(*id, data, shown, out);
+                }
+            } else {
+                shown.display = Some(data.clone());
+            }
+        }
+        MobUpdate::Piece { id, pos, turn } => {
+            (shown.pos, shown.turn) = (*pos, *turn);
+            let Some(data) = shown.display.clone() else { return };
+            if hold_piece(*id, &data, shown, out) {
+                out.push(move_absolute(actor(*id, shown), shown, false));
+            }
+        }
         MobUpdate::Data { id, data, health, max_health, .. } => {
             out.extend(changed_data(*id, data, 0, shown));
             if std::mem::replace(&mut shown.asleep, asleep(data)) && !shown.asleep {
@@ -3215,6 +3348,9 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
         MobUpdate::Flight { id, pos, yaw, pitch } => {
             let at = Stance { ty: shown.ty, pos: *pos, yaw: *yaw, pitch: *pitch, on_ground: false };
             if !shown.is_plain() {
+                if shown.form == Form::Held && shown.display.as_ref().is_some_and(|d| d.piece.is_some()) {
+                    let_go(shown);
+                }
                 shown.take(&at, *yaw, true);
                 if shown.still.is_none() {
                     out.push(move_absolute(*id, shown, false));
@@ -3730,7 +3866,7 @@ mod tests {
         assert!(stays(&d));
         // The blocks of a moving structure, solid ones too.
         for tall in [0.0, 1.0] {
-            d.piece = Some(crate::game::mob::decor::moving::Piece::Block { state: 1, at: [0.0; 3], tall });
+            d.piece = Some(crate::game::mob::decor::moving::Piece::Block { state: 1, at: [0.0; 3], tall, many: false });
             assert!(stays(&d));
         }
         // An armor stand falls.
@@ -3769,7 +3905,7 @@ mod tests {
     fn a_block_that_moves_comes_anew() {
         use crate::game::mob::decor::moving::Piece;
         let mut d = Synced::new(ty::BLOCK_DISPLAY);
-        d.piece = Some(Piece::Block { state: 1, at: [2.0, -0.5, 0.0], tall: 0.0 });
+        d.piece = Some(Piece::Block { state: 1, at: [2.0, -0.5, 0.0], tall: 0.0, many: false });
         let mut s = spawn(d.clone());
         (s.vehicle, s.pos) = (Some(8), [0.5, 64.5, 0.5]);
         let mut shown = Shown::of(&s, false);
@@ -3794,13 +3930,83 @@ mod tests {
         assert_eq!([r.f32_le().unwrap(), r.f32_le().unwrap(), r.f32_le().unwrap()], [3.0, 64.0, 0.5]);
         // As another block, or one to stand on.
         for (state, tall) in [(2, 0.0), (1, 1.0)] {
-            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall });
+            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false });
             tell(&mut shown, MobUpdate::Data { id: 9, data: d.clone().into(), dirty: 1, health: 0.0, max_health: 0.0 });
             assert_eq!(lags(&shown), Some((8, Lag::Far)));
         }
         assert_eq!(step(9, &mut shown).unwrap().0, 9 | SECOND);
         assert_eq!(gone(9, &shown).len(), 1);
         assert_eq!(actor(9, &shown), 9);
+    }
+
+    /// A block of a structure that moves is held by something that glides, turned as the structure
+    /// is, until it becomes a block that nothing can hold.
+    #[test]
+    fn a_structures_block_is_held_once_it_moves() {
+        let stone = crate::data::blocks::registry().block("stone").unwrap().default;
+        let door = crate::data::blocks::registry().block("oak_door").unwrap().default;
+        let data = |state: u16, tall: f32| {
+            let mut d = Synced::new(ty::BLOCK_DISPLAY);
+            d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(state);
+            d.piece = Some(Piece::Block { state, at: [2.0, -0.5, 0.0], tall, many: false });
+            d
+        };
+        let mut s = spawn(data(stone, 1.0));
+        (s.vehicle, s.pos) = (Some(8), [0.5, 64.5, 0.5]);
+        for own_hand in [false, true] {
+            let mut shown = Shown::of(&s, own_hand);
+            let tell = |shown: &mut Shown, u: MobUpdate| {
+                let mut out = Vec::new();
+                update(&u, shown, &mut out);
+                out
+            };
+            let go = |x: f64, deg: f32| {
+                let (sin, cos) = (deg.to_radians() / 2.0).sin_cos();
+                MobUpdate::Piece { id: 9, pos: [x, 64.0, 0.5], turn: [0.0, sin, 0.0, cos] }
+            };
+            let out = tell(&mut shown, go(2.6, 0.0));
+            assert_eq!(kinds(&out)[..2], [ADD_ACTOR, MOB_EQUIPMENT]);
+            let mut r = crate::net::buf::Reader::new(&out[0].1);
+            assert_eq!((r.zz64().unwrap(), r.uvar64().unwrap()), ((9 | SECOND) as i64, (9 | SECOND) as u64));
+            assert_eq!(r.str(64).unwrap(), if own_hand { hand::ACTOR } else { "minecraft:fox" });
+            assert_eq!([r.f32_le().unwrap(), r.f32_le().unwrap(), r.f32_le().unwrap()], [2.6, 64.0, 0.5]);
+            assert_eq!((shown.replaced.take(), actor(9, &shown), lags(&shown)), (Some(9), 9 | SECOND, None), "it takes no steps");
+            // Still something to stand on, and not to be seen.
+            let held = shown.display.clone().unwrap();
+            assert_eq!(flags_of(&held) & (1 << bf::STACKABLE | 1 << bf::INVISIBLE), 1 << bf::STACKABLE | 1 << bf::INVISIBLE);
+            // It moves by itself, and is told of a turn only when there is one.
+            assert_eq!(kinds(&tell(&mut shown, go(3.0, 0.0))), [MOVE_ACTOR_ABSOLUTE]);
+            // (Either is numbers of the actor: a client does not follow one expression after another.)
+            assert_eq!(kinds(&tell(&mut shown, go(3.1, 4.0))), [SET_ACTOR_DATA, MOVE_ACTOR_ABSOLUTE]);
+            let change = |state: u16, tall: f32| MobUpdate::Data { id: 9, data: data(state, tall).into(), dirty: 1, health: 0.0, max_health: 0.0 };
+            assert!(tell(&mut shown, change(stone, 1.0)).is_empty(), "how Java turns it");
+            assert_eq!(kinds(&tell(&mut shown, change(stone, 0.0))), [SET_ACTOR_DATA]);
+            // A door is no picture in a hand: a falling block again.
+            assert!(tell(&mut shown, change(door, 0.0)).is_empty());
+            assert_eq!(lags(&shown), Some((8, Lag::Far)));
+            assert_eq!(step(9, &mut shown).unwrap().0, 9 | SECOND);
+            assert!(tell(&mut shown, go(3.3, 8.0)).is_empty() && actor(9, &shown) == 9);
+            // And one that is told of no turn (a very large structure) too.
+            tell(&mut shown, change(stone, 0.0));
+            assert_eq!(kinds(&tell(&mut shown, go(3.4, 8.0)))[0], ADD_ACTOR);
+            shown.replaced = None;
+            assert!(tell(&mut shown, MobUpdate::Flight { id: 9, pos: [4.0, 64.0, 0.5], yaw: 0.0, pitch: 0.0 }).is_empty());
+            assert_eq!(lags(&shown), Some((8, Lag::Far)));
+            // (By itself, not as something empty that would hold it.)
+            let (_, body) = step(9, &mut shown).unwrap();
+            let mut r = crate::net::buf::Reader::new(&body[0].1);
+            (r.zz64().unwrap(), r.uvar64().unwrap());
+            assert_eq!(r.str(64).unwrap(), "minecraft:falling_block");
+        }
+        // One that comes into view while it stands askew.
+        let mut d = data(stone, 0.0);
+        d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
+        assert!(askew(9, &Shown::of(&spawn(d.clone()), false)).is_none());
+        d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.6, 0.0, 0.8]);
+        assert!(matches!(askew(9, &Shown::of(&spawn(d.clone()), false)), Some(MobUpdate::Piece { turn: [0.0, 0.6, 0.0, 0.8], .. })));
+        // (Nothing holds those of a very large structure.)
+        d.piece = Some(Piece::Block { state: stone, at: [0.0; 3], tall: 0.0, many: true });
+        assert!(askew(9, &Shown::of(&spawn(d), false)).is_none());
     }
 
     #[test]
@@ -3827,6 +4033,21 @@ mod tests {
         assert!(change(&mut shown, &d, 0).is_empty());
         d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = item("paper");
         assert_eq!(change(&mut shown, &d, 0), [MOB_EQUIPMENT]);
+        // Changed again and again it is led: the expression comes once, then its fox moves.
+        let mut often = shown.clone();
+        d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([0.0, 1.0, 0.0]);
+        assert_eq!(change(&mut often, &d, 0), [SET_ACTOR_DATA, ANIMATE_ENTITY, MOVE_ACTOR_ABSOLUTE]);
+        assert!(change(&mut often, &d, 0).is_empty());
+        d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([0.0, 1.5, 0.0]);
+        assert_eq!(change(&mut often, &d, 0), [MOVE_ACTOR_ABSOLUTE]);
+        d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.6, 0.0, 0.8]);
+        change(&mut often, &d, 0);
+        d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat([0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(change(&mut often, &d, 0), [SET_ACTOR_DATA]);
+        let mut change = |shown: &mut Shown, d: &Synced, dirty: u64| {
+            shown.held.as_mut().unwrap().calm();
+            change(shown, d, dirty)
+        };
         // Moved a little it stays where it is and holds the item elsewhere; far off it goes too.
         d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([0.0, 1.0, 0.0]);
         assert_eq!((change(&mut shown, &d, 0), shown.shift), (vec![ANIMATE_ENTITY], [0.0; 3]));

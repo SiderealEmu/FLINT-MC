@@ -576,8 +576,7 @@ pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
         target: None,
         looting: held.enchantment_level("looting") as u8,
         team: p.team.clone(),
-        // LivingEntity.baseTick forgets an attacker after 100 ticks.
-        hurt_by: p.hurt_by.filter(|&(_, t)| now.saturating_sub(t) <= 100),
+        hurt_by: p.hurt_by.map(|by| (by.id, by.at)),
         hurt_mob: p.hurt_mob,
         vehicle: p.vehicle,
         turn: super::sections::turn(&p.listed, pos),
