@@ -277,6 +277,10 @@ fn plugins_may_call_mobs_off() {
         run(&mut s, 1);
         s.plugin_targets();
     }
+    // With nothing new to ask, no mob counts as changed: the kept picture stays good.
+    let before = s.mobs.list.touched.mark();
+    s.plugin_targets();
+    assert_eq!(s.mobs.list.touched.since(before), Some(&[][..]));
     let health = s.players[&id].health;
     console(&mut s, "herald forbid hunting");
     // It goes on after whom it was after already; when it looks for someone again it is told.
