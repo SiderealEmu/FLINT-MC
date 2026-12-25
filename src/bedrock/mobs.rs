@@ -2563,9 +2563,16 @@ pub fn put_move(b: &mut Vec<u8>, id: i32, at: &Stance, head_yaw: f32, news: News
     b.uvar64(if at_once { 0 } else { ticks as u64 });
 }
 
-/// The ticks clients are to take for a move.
+/// The ticks clients are to take for a move: those until the next one. (Shots are told of every tick,
+/// `MobUpdate::Flight`.)
 pub fn glide(ty: u16, path: &Path) -> u16 {
-    if path.is_plain() { types::get(ty).interval.min(20) as u16 } else { path.ticks }
+    if !told_often(ty) {
+        1
+    } else if path.is_plain() {
+        types::get(ty).interval as u16
+    } else {
+        path.ticks
+    }
 }
 
 /// Things whose moves are not told as they are: a stand turns by its one angle, a squid by how

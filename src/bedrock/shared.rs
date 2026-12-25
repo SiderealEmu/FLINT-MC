@@ -101,7 +101,6 @@ impl Shared {
             _ => Say::Own,
         }
     }
-
 }
 
 /// A packet after its length, as it lies in a batch. It is shorter than 128 bytes.
