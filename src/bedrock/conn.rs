@@ -9,7 +9,7 @@ use super::recipes::Unlock;
 use super::skin::SkinData;
 use crate::config::Config;
 use crate::data;
-use crate::game::{BedrockProfile, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
+use crate::game::{BedrockProfile, Crossing, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
 use crate::net::pace::Pace;
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, stored_block, with_deflater};
@@ -3189,13 +3189,14 @@ impl Conn {
         self.radius_for_world();
         self.center = None;
         self.pos = c.pos;
-        if c.respawn {
+        let respawn = c.why == Crossing::Rebirth;
+        if respawn {
             self.dead = false;
         }
         if self.gamemode != c.gamemode {
             self.game_mode_event(c.gamemode);
         }
-        let (p, respawn, id) = (c.pos, c.respawn, self.id);
+        let (p, id) = (c.pos, self.id);
         self.show_dimension(to, p, respawn);
         if respawn {
             self.send(RESPAWN, |b| {

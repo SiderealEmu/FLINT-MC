@@ -249,7 +249,7 @@ impl Behavior for Skeleton {
         pj::shoot(&mut arrow, [xd, yd + dist * 0.2, zd], 1.6, uncertainty);
         cx.push(Action::Spawn(Spawned(Box::new(arrow))));
         let pitch = 1.0 / (m.rng.float() * 0.4 + 0.8);
-        cx.push(super::own_sound(m, "entity.skeleton.shoot", "bow", 1.0, pitch));
+        combat::mob_sound(m, cx, "entity.skeleton.shoot", "bow", 1.0, pitch);
     }
     fn freezes(&self, _m: &Mob) -> bool {
         // Skeleton.canFreeze: they turn into strays instead.

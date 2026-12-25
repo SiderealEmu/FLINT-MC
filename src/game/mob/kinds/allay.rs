@@ -172,7 +172,7 @@ fn throw_one(m: &mut Mob, cx: &mut Cx, target: [f64; 3]) {
     }
     if cx.tick % 7 == 0 && m.rng.double() < 0.9 {
         let pitch = THROW_PITCHES[m.rng.int(THROW_PITCHES.len() as i32) as usize];
-        combat::mob_sound(m, cx, "entity.allay.item_thrown", "item_thrown", 1.0, pitch);
+        combat::sound_along(m, cx, "entity.allay.item_thrown", "item_thrown", 1.0, pitch);
     }
 }
 

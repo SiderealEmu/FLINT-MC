@@ -310,7 +310,8 @@ impl Run for LongJump {
         }
         m.set_pose(pose::INHALING);
         // Bedrock clients play this one, the breath of a shot and the slide by themselves.
-        sound(m, cx, "entity.breeze.charge", "");
+        // (`Level.playSound(null, breeze, ..)`)
+        cx.push(Action::SoundFrom { id: m.id, java: "entity.breeze.charge", bedrock: "", pos: m.pos, volume: 1.0, pitch: 1.0, source: 5, mob: None, except: None });
         if let Some(p) = m.ai.mind.pos(Mem::BreezeJumpTarget) {
             face(m, p.map(|c| c as f64 + 0.5));
         }

@@ -16,7 +16,7 @@ use super::super::goals::target::{HurtByTarget, NearestAttackableTarget};
 use super::super::scene::Ent;
 use super::super::types_gen::{TYPES, attr, base, id as ty, meta};
 use super::super::{Action, Cx, Damage, Mob, Spawned, combat, projectile as pj, slot};
-use super::{Behavior, Kind, own_sound};
+use super::{Behavior, Kind};
 use crate::data::items::item_id;
 use crate::game::ItemStack;
 use crate::game::effect::{self, potion_effects};
@@ -209,7 +209,7 @@ impl Behavior for Witch {
             m.data.set_bool(meta::WITCH_USING_ITEM, true);
             let pitch = 0.8 + m.rng.float() * 0.4;
             if !m.silent {
-                cx.push(own_sound(m, "entity.witch.drink", "drink", 1.0, pitch));
+                combat::mob_sound(m, cx, "entity.witch.drink", "drink", 1.0, pitch);
             }
             m.attrs.remove_modifier(attr::MOVEMENT_SPEED, DRINKING);
             m.attrs.set_transient(attr::MOVEMENT_SPEED, DRINKING, -0.25, 0);
@@ -256,7 +256,7 @@ impl Behavior for Witch {
         cx.push(Action::Spawn(Spawned(Box::new(thrown))));
         let pitch = 0.8 + m.rng.float() * 0.4;
         if !m.silent {
-            cx.push(own_sound(m, "entity.witch.throw", "throw", 1.0, pitch));
+            combat::mob_sound(m, cx, "entity.witch.throw", "throw", 1.0, pitch);
         }
     }
 }

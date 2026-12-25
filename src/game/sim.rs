@@ -3334,7 +3334,7 @@ impl Sim {
         p.moved = false;
         p.new_body();
         if dead && !p.dead {
-            p.send(Event::YouRespawned { pos, own: Box::new(p.spawn_info()) });
+            p.send(Event::YouRespawned { pos, own: Box::new(p.spawn_info()), why: Crossing::Rebirth });
             p.send(Event::Look { id, look: p.snap.look.clone() });
         } else {
             p.send(Event::Teleport(pos));
@@ -6286,19 +6286,19 @@ impl Sim {
             self.plugin_respawn(id);
             return;
         }
-        self.back_in_the_same_level(id, pos);
+        self.back_in_the_same_level(id, pos, Crossing::Rebirth);
         self.respawn_anchor_sound(id);
         self.plugin_respawn(id);
     }
 
     /// The end of `PlayerList.respawn` for somebody whose spawn point is in the level they were in.
-    fn back_in_the_same_level(&mut self, id: i32, pos: Pos) {
+    fn back_in_the_same_level(&mut self, id: i32, pos: Pos, why: Crossing) {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
         p.melee.grounded = false;
         p.new_body();
         self.plugins.skins.has_new_body(id);
-        p.send(Event::YouRespawned { pos: p.snap.pos, own: Box::new(p.spawn_info()) });
+        p.send(Event::YouRespawned { pos: p.snap.pos, own: Box::new(p.spawn_info()), why });
         // The new body's data for the player itself, as vanilla's new player sends it.
         p.send(Event::Look { id, look: p.snap.look.clone() });
         self.border_sync(id);

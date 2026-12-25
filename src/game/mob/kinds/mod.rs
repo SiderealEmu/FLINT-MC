@@ -274,8 +274,8 @@ pub enum Kind {
     Warden(crate::game::mob::suspects::Suspects),
 }
 
-/// `Entity.playSound` for a mob's own sound: at the mob, in its sound source, played by
-/// entity on Bedrock.
+/// A mob's own sound: at the mob, in its sound source, played by entity on Bedrock. Whoever sends
+/// it asks whether the mob is silent (`combat::mob_sound` does both).
 pub fn own_sound(m: &Mob, java: &'static str, bedrock: &'static str, volume: f32, pitch: f32) -> Action {
     Action::Sound { java, bedrock, pos: m.pos, volume, pitch, source: m.b.sound_source(m), mob: Some((m.ty, m.is_baby())), block: 0 }
 }

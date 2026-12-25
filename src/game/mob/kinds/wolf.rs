@@ -8,7 +8,7 @@ use super::animal::{
     variant_names,
 };
 use super::tame::{self, is_angry};
-use super::{Behavior, Interact, Kind, own_sound};
+use super::{Behavior, Interact, Kind};
 use crate::game::mob::goals::nav_of;
 use crate::game::ItemStack;
 use crate::game::mob::blocks::PathType;
@@ -262,7 +262,7 @@ impl Behavior for Wolf {
         super::super::combat::damage_item(m, cx, slot::BODY, dmg.ceil() as i32);
         // (Armour that broke has no cracks, which is another state than before too.)
         if cracks(m) != before {
-            cx.push(own_sound(m, "item.wolf_armor.crack", "armor.crack_wolf", 1.0, 1.0));
+            crate::game::mob::combat::mob_sound(m, cx, "item.wolf_armor.crack", "armor.crack_wolf", 1.0, 1.0);
             let at = [m.pos[0], m.pos[1] + 1.0, m.pos[2]];
             cx.push(Action::Particles { name: "item", item: "armadillo_scute", pos: at, spread: [0.2, 0.1, 0.2], speed: 0.1, count: 20 });
         }
@@ -337,7 +337,7 @@ impl Behavior for Wolf {
                     let unit = (a.max_damage() as f32 * 0.125) as u16;
                     a.set_damage(a.damage().saturating_sub(unit));
                     m.set_item(slot::BODY, a);
-                    cx.push(own_sound(m, "item.wolf_armor.repair", "armor.repair_wolf", 1.0, 1.0));
+                    crate::game::mob::combat::mob_sound(m, cx, "item.wolf_armor.repair", "armor.repair_wolf", 1.0, 1.0);
                     return Interact::Consume(use_item(item, player));
                 }
             }
@@ -394,7 +394,7 @@ impl Behavior for Wolf {
         } else if shaking {
             if anim == 0.0 {
                 let pitch = (m.rng.float() - m.rng.float()) * 0.2 + 1.0;
-                cx.push(own_sound(m, "entity.wolf.shake", "shake", 0.4, pitch));
+                crate::game::mob::combat::mob_sound(m, cx, "entity.wolf.shake", "shake", 0.4, pitch);
                 cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::EntityAction, pos: m.pos, by: Some(m.id), state: None });
             }
             let old = anim;

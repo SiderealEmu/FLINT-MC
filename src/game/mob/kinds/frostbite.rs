@@ -14,7 +14,7 @@ use super::super::goals::nav;
 use super::super::goals::target::{HurtByTarget, NearestAttackableTarget};
 use super::super::projectile as pj;
 use super::super::types_gen::id as ty;
-use super::super::{Action, Cx, Difficulty, Mob, Spawned, difficulty, slot};
+use super::super::{Action, Cx, Difficulty, Mob, Spawned, difficulty, slot, combat};
 use super::zombie::{Extra, baby_turtle_on_land, extra, iron_golem, villager};
 use crate::goal_any;
 
@@ -152,6 +152,6 @@ pub fn perform_ranged_attack(m: &mut Mob, cx: &mut Cx, target: i32) {
     pj::shoot(&mut ball, [xd, yd + dist * 0.12, zd], 1.6, uncertainty);
     cx.push(Action::Spawn(Spawned(Box::new(ball))));
     let pitch = 0.4 / (m.rng.float() * 0.4 + 0.8);
-    cx.push(super::own_sound(m, "entity.frostbite.throw", "shoot", 1.0, pitch));
+    combat::mob_sound(m, cx, "entity.frostbite.throw", "shoot", 1.0, pitch);
     cx.push(m.blow(false));
 }

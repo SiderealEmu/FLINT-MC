@@ -11,10 +11,10 @@ use super::super::goals::target::{HurtByTarget, NearestAttackableTarget};
 use super::super::scene::Ent;
 use super::super::spawn::{Group, finalize_base};
 use super::super::types_gen::{TYPES, attr, base, id as ty};
-use super::super::{Action, Cx, Damage, Mob, OnHit, motion};
+use super::super::{Action, Cx, Damage, Mob, OnHit, motion, combat};
 use super::pillager::raider_type;
 use super::raider;
-use super::{Behavior, Kind, own_sound};
+use super::{Behavior, Kind};
 use crate::game::damage::DamageKind;
 use crate::game::gameevent::GameEvent;
 use crate::nbt::{Compound, Tag};
@@ -108,7 +108,7 @@ pub fn blocked_by_shield(m: &mut Mob, defender: [f64; 3], cx: &mut Cx) -> Option
     }
     if m.rng.double() < 0.5 {
         st(m).stun = STUN_TICKS;
-        cx.push(own_sound(m, "entity.ravager.stunned", "stun", 1.0, 1.0));
+        combat::mob_sound(m, cx, "entity.ravager.stunned", "stun", 1.0, 1.0);
         cx.push(Action::EntityEvent { id: m.id, event: 39 });
         // `defender.push(ravager)`: the collision nudge, away from it.
         let (xa, za) = (m.pos[0] - defender[0], m.pos[2] - defender[2]);
@@ -211,7 +211,7 @@ impl Behavior for Ravager {
             s.stun -= 1;
             if s.stun == 0 {
                 s.roar = 20;
-                cx.push(own_sound(m, "entity.ravager.roar", "roar", 1.0, 1.0));
+                combat::mob_sound(m, cx, "entity.ravager.roar", "roar", 1.0, 1.0);
             }
         }
     }
@@ -219,7 +219,7 @@ impl Behavior for Ravager {
     fn do_hurt_target(&self, m: &mut Mob, cx: &mut Cx, target: i32) {
         st(m).attack = ATTACK_TICKS;
         cx.push(Action::EntityEvent { id: m.id, event: 4 });
-        cx.push(own_sound(m, "entity.ravager.attack", "attack.strong", 1.0, 1.0));
+        combat::mob_sound(m, cx, "entity.ravager.attack", "attack.strong", 1.0, 1.0);
         super::super::combat::do_hurt_target(m, cx, target);
     }
     fn update_no_action_time(&self, m: &mut Mob, _cx: &Cx) {

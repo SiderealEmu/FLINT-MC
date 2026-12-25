@@ -17,7 +17,7 @@ use super::super::nav::{MoveKind, Op};
 use super::super::projectile as pj;
 use super::super::scene::Ent;
 use super::super::types_gen::{attr, id as ty, meta};
-use super::super::{Action, Cx, Mob, Spawned, difficulty, motion, rotlerp, slot};
+use super::super::{Action, Cx, Mob, Spawned, difficulty, motion, rotlerp, slot, combat};
 use super::zombie::{Extra, baby_turtle_on_land, extra, iron_golem, villager};
 use crate::goal_any;
 
@@ -185,7 +185,7 @@ pub fn perform_ranged_attack(m: &mut Mob, cx: &mut Cx, target: i32) {
     pj::shoot(&mut trident, [xd, yd + dist * 0.2, zd], 1.6, uncertainty);
     cx.push(Action::Spawn(Spawned(Box::new(trident))));
     let pitch = 1.0 / (m.rng.float() * 0.4 + 0.8);
-    cx.push(super::own_sound(m, "entity.drowned.shoot", "item.trident.throw", 1.0, pitch));
+    combat::mob_sound(m, cx, "entity.drowned.shoot", "item.trident.throw", 1.0, pitch);
 }
 
 /// `DrownedGoToWaterGoal`: by day, a drowned on land heads for water nearby.

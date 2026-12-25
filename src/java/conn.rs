@@ -9,7 +9,7 @@ use crate::data::java_blocks::{shown, shown_moving};
 use crate::data::{self, generated as ids};
 use crate::game::command_out::{CmdEvent, TeamInfo};
 use crate::game::hashed::Hashed;
-use crate::game::{ClientAsk, DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, EntityToldAt, Event, EventRx, GameHandle, PlayerSnapshot, Pos, SectionChange, ToGame, inventory};
+use crate::game::{ClientAsk, Crossing, DamageKind, DebugOf, Dig, Edition, EntityKind, EntitySnapshot, EntityToldAt, Event, EventRx, GameHandle, PlayerSnapshot, Pos, SectionChange, ToGame, inventory};
 use crate::net::buf::{Put, Reader};
 use crate::net::pace::Pace;
 use crate::plugin::{content, mods};
@@ -1972,19 +1972,19 @@ impl Play {
         self.gamemode = c.gamemode;
         self.own = c.own.clone();
         self.flight.game_mode(c.gamemode);
-        if c.respawn {
+        if c.why == Crossing::Rebirth {
             self.dead = false;
             self.flight.flying = c.gamemode == 3;
+        }
+        if c.why != Crossing::Journey {
             // The client's new player starts from the default entity data.
             self.looks.remove(&self.id);
         }
         let mut info = Vec::new();
         self.spawn_info(&mut info);
-        // Travel keeps the player's attributes and data; a respawn starts over.
-        let keep: u8 = if c.respawn { 0 } else { 3 };
         self.c.send(cb::RESPAWN, |b| {
             b.extend_from_slice(&info);
-            b.u8(keep);
+            b.u8(c.why.java_keeps());
         });
         self.new_body();
         self.abilities();
@@ -4324,7 +4324,7 @@ impl Play {
                     b.f32_be(0.0);
                 });
             }
-            Event::YouRespawned { pos, own } => {
+            Event::YouRespawned { pos, own, why } => {
                 self.dead = false;
                 // The client's new body has pressed no keys yet (`LocalPlayer.lastSentInput`).
                 self.sneaking = false;
@@ -4336,7 +4336,7 @@ impl Play {
                 self.spawn_info(&mut info);
                 self.c.send(cb::RESPAWN, |b| {
                     b.extend_from_slice(&info);
-                    b.u8(0); // keep nothing
+                    b.u8(why.java_keeps());
                 });
                 self.new_body();
                 self.abilities();

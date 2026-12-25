@@ -19,7 +19,7 @@ use super::super::{Action, Cx, Damage, Mob, OnHit, cos, leash, sin, slot};
 use super::animal::{self, ItemTag};
 use super::bucket;
 use super::cube::{self, CubeFloat, KeepOnJumping, RandomDirection};
-use super::{Behavior, Interact, Kind, own_sound, steps};
+use super::{Behavior, Interact, Kind, steps};
 use crate::data::items;
 use crate::data::reloaded::Reloaded;
 use crate::game::enchant_fx::{self, Act, OF_A_CUBE, When};
@@ -318,7 +318,7 @@ fn sound(m: &Mob, cx: &mut Cx, java: &'static str, bedrock: &'static str, volume
         return;
     }
     if !java.is_empty() {
-        cx.push(own_sound(m, java, "", volume, pitch));
+        combat::mob_sound(m, cx, java, "", volume, pitch);
     }
     if !bedrock.is_empty() {
         cx.push(Action::ActorSound { id: m.id, name: bedrock });
