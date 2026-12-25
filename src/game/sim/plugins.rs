@@ -1908,6 +1908,9 @@ impl Sim {
             self.plugins_folder_changed();
         }
         self.config_changes();
+        if self.tick % 20 == 0 {
+            self.perms_end();
+        }
         if self.plugins.perms_told.changed && self.tick % 100 == 0 {
             self.perms_kept();
         }
@@ -2209,6 +2212,25 @@ impl pl::Host for Sim {
             (false, true) => self.about_to_look(),
             _ => {}
         }
+    }
+    fn about_to_move(&mut self, entity: i32, to: pl::Location) {
+        self.stay_in(None);
+        // (Players are told all kinds of things on a journey, and riders come along.)
+        let alone = |s: &Sim| !s.players.contains_key(&entity) && s.riders(entity).is_empty();
+        let (d, there) = (game_dim(to.dimension), [to.x, to.z]);
+        if self.apart.is_some() {
+            if self.goes_to(entity) && alone(self) && self.goes_between(d, there, there) {
+                self.stay_in(Some(d));
+                return;
+            }
+        } else if self.goes_to(entity) && alone(self) && self.dim() == d {
+            let from = self.place();
+            if self.goes_between(d, there, there) && self.place() == from {
+                self.stay_in(Some(d));
+                return;
+            }
+        }
+        self.about_to_look();
     }
     fn about_to_look_around(&mut self, d: pl::Dimension, from: [f64; 2], to: [f64; 2]) {
         self.stay_in(None);
@@ -3209,6 +3231,10 @@ impl pl::Host for Sim {
 
     fn touch_button(&mut self, id: i32) -> Option<String> {
         self.plug_find(id).then(|| self.own_touch_text(id).map(str::to_string)).flatten()
+    }
+
+    fn suspicions(&mut self, player: i32) -> Vec<(pl::Suspicion, u32)> {
+        self.plug_suspicions(player)
     }
 
     fn raids(&mut self, dimension: pl::Dimension) -> Vec<pl::Raid> {
@@ -4820,6 +4846,14 @@ impl pl::Host for Sim {
 
     fn set_member(&mut self, member: pl::GroupMember) -> Result<(), String> {
         self.plug_set_member(member)
+    }
+
+    fn endings(&self, uuid: &str) -> Vec<(pl::Grant, u64)> {
+        self.plug_endings(uuid)
+    }
+
+    fn set_ending(&mut self, uuid: &str, what: pl::Grant, at: Option<u64>) -> Result<(), String> {
+        self.plug_set_ending(uuid, what, at)
     }
 
     fn value_of(&self, uuid: &str, name: &str) -> Option<String> {

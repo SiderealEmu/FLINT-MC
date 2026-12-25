@@ -52,6 +52,10 @@ Players in creative or spectator mode, players a plugin or a command lets fly, a
 checks. So are servers whose tick rate was changed with `/tick`.
 Next to blocks that a plugin shows only to them, how players move is not judged either.
 
+Plugins hear of everything it finds, and can let it through or undo it ("What the anti-cheat finds" in
+[the guide](../plugin-sdk/README.md)). The example plugin `staff` tells your moderators in the game, with
+a word to click on that takes them to the player.
+
 ## What is checked
 
 **How players move** (`src/game/sim/guard_moves.rs`)

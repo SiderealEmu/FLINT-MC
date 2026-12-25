@@ -14,18 +14,18 @@ use crate::game::mob::types_gen::attr;
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
 /// A client with legs: `LocalPlayer.aiStep` and `LivingEntity.travel` on land.
-struct Client {
-    t: TestSim,
-    p: i32,
-    rx: Rx,
-    at: [f64; 3],
+pub(super) struct Client {
+    pub(super) t: TestSim,
+    pub(super) p: i32,
+    pub(super) rx: Rx,
+    pub(super) at: [f64; 3],
     vel: [f64; 3],
     ground: bool,
     yaw: f32,
     /// Forward, sprinting, jumping, sneaking.
     keys: (f64, bool, bool, bool),
     /// Puts back so far.
-    back: usize,
+    pub(super) back: usize,
     tick: u32,
     /// Its ticks come as fast as they can. (Else there is time enough, whatever the test's clock says.)
     hurries: bool,
@@ -39,8 +39,12 @@ fn stack(name: &str) -> ItemStack {
 
 const FLOOR: f64 = -60.0;
 
-fn client(name: &str) -> Client {
-    let mut t = sim(name);
+pub(super) fn client(name: &str) -> Client {
+    of(sim(name))
+}
+
+/// The same in a world that is there.
+pub(super) fn of(mut t: TestSim) -> Client {
     (t.s.guard, t.s.fall_damage) = (Rules::ON, true);
     let (p, rx) = join(&mut t, [0.5, FLOOR, 0.5]);
     survival(&mut t, p);
@@ -54,7 +58,7 @@ fn client(name: &str) -> Client {
 }
 
 impl Client {
-    fn me(&mut self) -> &mut Player {
+    pub(super) fn me(&mut self) -> &mut Player {
         self.t.players.get_mut(&self.p).unwrap()
     }
 
@@ -80,7 +84,7 @@ impl Client {
     }
 
     /// Says where it is after one of its ticks, and the server has one.
-    fn says(&mut self, to: [f64; 3], ground: bool) {
+    pub(super) fn says(&mut self, to: [f64; 3], ground: bool) {
         self.tick += 1;
         self.has_time();
         let placed = self.me().placed.load(Ordering::Relaxed);
@@ -99,7 +103,7 @@ impl Client {
     }
 
     /// Stands there for so long; all that is heard of it is its clock.
-    fn waits(&mut self, ticks: u32) {
+    pub(super) fn waits(&mut self, ticks: u32) {
         for _ in 0..ticks {
             self.tick += 1;
             self.has_time();
@@ -119,7 +123,7 @@ impl Client {
     }
 
     /// A tick by the game's rules.
-    fn plays(&mut self) {
+    pub(super) fn plays(&mut self) {
         let (forward, sprint, jump, sneak) = self.keys;
         let v = &mut self.vel;
         if v[0] * v[0] + v[2] * v[2] < 9.0e-6 {
@@ -184,7 +188,7 @@ impl Client {
         }
     }
 
-    fn wrong(&self, what: Wrong) -> u32 {
+    pub(super) fn wrong(&self, what: Wrong) -> u32 {
         self.t.guard_tally(self.p, what).count
     }
 }
@@ -491,7 +495,7 @@ impl Client {
     }
 
     /// Another player there, who has stood there for a while.
-    fn other(&mut self, at: [f64; 3]) -> (i32, Rx) {
+    pub(super) fn other(&mut self, at: [f64; 3]) -> (i32, Rx) {
         let (o, rx) = join(&mut self.t, at);
         survival(&mut self.t, o);
         let p = self.t.players.get_mut(&o).unwrap();
@@ -500,7 +504,7 @@ impl Client {
         (o, rx)
     }
 
-    fn hits(&mut self, whom: i32) -> bool {
+    pub(super) fn hits(&mut self, whom: i32) -> bool {
         let me = self.p;
         self.t.guard_blow(me, whom)
     }

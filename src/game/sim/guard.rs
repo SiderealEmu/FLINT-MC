@@ -147,7 +147,7 @@ impl Sim {
     }
 
     /// Something no client does by itself: it is counted, and told of now and then. Whether it
-    /// is kept from happening.
+    /// is kept from happening. (Plugins that hear of it may have put the player somewhere else.)
     pub(super) fn guard_wrong(&mut self, id: i32, what: Wrong, detail: impl FnOnce() -> String) -> bool {
         let (rules, tick) = (self.s.guard, self.tick);
         let act = match what {
@@ -167,6 +167,24 @@ impl Sim {
         t.count += 1;
         t.lately += 1;
         let (count, lately) = (t.count, t.lately);
+        let (mut act, mut detail, mut text) = (act, Some(detail), None);
+        if self.plugins.wants(crate::plugin::Ev::Suspicion) {
+            use crate::plugin::SuspicionOutcome as Say;
+            let details = text.insert(detail.take().map(|d| d()).unwrap_or_default());
+            let say = self.plugin_suspicion(id, what, &format!("{}: {details}", what.text()), lately, act == Act::Correct);
+            let Some(p) = self.players.get_mut(&id) else { return false };
+            match say {
+                Say::Allow | Say::Unhandled => {}
+                Say::Cancel => act = Act::Correct,
+                Say::LetThrough => {
+                    let t = &mut p.guard.tallies[what as usize];
+                    (t.count, t.lately) = (t.count.saturating_sub(1), t.lately.saturating_sub(1));
+                    return false;
+                }
+            }
+        }
+        let Some(p) = self.players.get_mut(&id) else { return false };
+        let t = &mut p.guard.tallies[what as usize];
         let due = |last: &mut Option<u64>, every: u64| {
             let due = last.is_none_or(|l| tick >= l + every);
             if due {
@@ -182,7 +200,7 @@ impl Sim {
         let all: u32 = p.guard.tallies.iter().filter(|t| tick < t.since + LATELY).map(|t| t.lately).sum();
         let times = if count > 1 { format!(" ({count} times)") } else { String::new() };
         if log {
-            log::warn!("Anti-cheat: {name} {}{times}: {}{}", what.text(), detail(), if act == Act::Watch { " (only watched)" } else { "" });
+            log::warn!("Anti-cheat: {name} {}{times}: {}{}", what.text(), text.or_else(|| detail.map(|d| d())).unwrap_or_default(), if act == Act::Watch { " (only watched)" } else { "" });
         }
         if tell {
             let line = Arc::new(Text::plain(format!("[Anti-cheat] {name} {}{times}", what.text())).color("gray").italic());

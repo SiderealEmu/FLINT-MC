@@ -23,6 +23,7 @@ use crate::text::Text;
 use crate::world::{ChunkPos, Near, World};
 use containers::Containers;
 pub(super) use commands::admin::admin_dir;
+pub(crate) use commands::admin::{date_secs, date_text, now_secs};
 use rustc_hash::FxHashSet;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::Duration;
@@ -347,6 +348,9 @@ mod plugin_liquids;
 mod plugin_machines;
 mod plugin_mirages;
 mod plugin_creatures;
+mod plugin_guard;
+#[cfg(test)]
+mod plugin_guard_tests;
 mod plugin_marks;
 #[cfg(test)]
 mod plugin_mark_tests;

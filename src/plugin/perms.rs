@@ -24,7 +24,11 @@
 //! Players and groups can have values too, words under a name such as `prefix` that say nothing
 //! about rights: plugins show them (`{player.prefix}`). The first who has one decides, in the order
 //! above.
+//!
+//! A group a player is in, or a permission of their own, can be theirs for a while only. When that
+//! is over stands in the file, by the clock on the wall: it goes by while the server is off, too.
 
+use crate::game::sim::{date_secs, date_text};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -74,6 +78,90 @@ pub struct Member {
     pub groups: Vec<String>,
     pub permissions: Vec<String>,
     pub values: Values,
+    /// What of these ends by itself, and when, in seconds since 1970.
+    pub until: BTreeMap<Given, i64>,
+}
+
+/// Something a player was given. In the file it is `group vip`, or the permission as it stands.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Given {
+    Group(String),
+    Permission(String),
+}
+
+impl Given {
+    fn read(text: &str) -> Given {
+        text.strip_prefix("group ").map_or_else(|| Given::Permission(text.into()), |g| Given::Group(g.into()))
+    }
+}
+
+impl std::fmt::Display for Given {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Given::Group(g) => write!(f, "group {g}"),
+            Given::Permission(p) => f.write_str(p),
+        }
+    }
+}
+
+impl Member {
+    pub fn has(&self, what: &Given) -> bool {
+        match what {
+            Given::Group(g) => self.groups.contains(g),
+            Given::Permission(p) => self.permissions.contains(p),
+        }
+    }
+
+    pub fn give(&mut self, what: &Given) {
+        if !self.has(what) {
+            match what {
+                Given::Group(g) => self.groups.push(g.clone()),
+                Given::Permission(p) => self.permissions.push(p.clone()),
+            }
+        }
+    }
+
+    pub fn take(&mut self, what: &Given) {
+        match what {
+            Given::Group(g) => self.groups.retain(|x| x != g),
+            Given::Permission(p) => self.permissions.retain(|x| x != p),
+        }
+    }
+}
+
+/// The longest that something is given for: a hundred years.
+const LONGEST: i64 = 100 * 365 * 86400;
+
+/// A time as an owner writes it, in seconds: `30d`, `2h`, `1w3d`, `90s`.
+pub fn span(text: &str) -> Option<i64> {
+    let mut all = 0i64;
+    let mut rest = text;
+    while !rest.is_empty() {
+        let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+        let n: i64 = rest[..digits].parse().ok()?;
+        let unit = match rest.as_bytes()[digits].to_ascii_lowercase() {
+            b's' => 1,
+            b'm' => 60,
+            b'h' => 3600,
+            b'd' => 86400,
+            b'w' => 7 * 86400,
+            _ => return None,
+        };
+        all = all.checked_add(n.checked_mul(unit)?)?;
+        rest = &rest[digits + 1..];
+    }
+    (1..=LONGEST).contains(&all).then_some(all)
+}
+
+/// How long that is, in the largest unit that says it well.
+pub fn long(secs: i64) -> String {
+    let (n, unit) = match secs {
+        ..120 => (secs.max(0), "second"),
+        120..7200 => (secs / 60, "minute"),
+        7200..172_800 => (secs / 3600, "hour"),
+        _ => (secs / 86400, "day"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
 /// A node a plugin declared.
@@ -91,6 +179,8 @@ pub struct Permissions {
     pub players: BTreeMap<Uuid, Member>,
     /// Nodes plugins declared, by node.
     pub declared: BTreeMap<String, Declared>,
+    /// When the first thing of somebody's ends.
+    next: Option<i64>,
 }
 
 /// Whether a node is well formed: dot-separated parts of lowercase letters, digits, `-`
@@ -180,10 +270,18 @@ impl Permissions {
                     continue;
                 };
                 let name = m.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-                let m = Member { name, groups: strings(m.get("groups")), permissions: strings(m.get("permissions")), values: values(m.get("values")) };
+                let mut until = BTreeMap::new();
+                for (what, when) in values(m.get("until")) {
+                    match date_secs(&when) {
+                        Some(when) => drop(until.insert(Given::read(&what), when)),
+                        None => log::warn!("{}: \"{when}\" is not a time such as 2027-01-31 18:00:00 +0000; {name} keeps {what}", file.display()),
+                    }
+                }
+                let m = Member { name, groups: strings(m.get("groups")), permissions: strings(m.get("permissions")), values: values(m.get("values")), until };
                 p.players.insert(uuid, m);
             }
         }
+        p.tidy();
         p
     }
 
@@ -202,7 +300,11 @@ impl Permissions {
         }
         let mut players = Map::new();
         for (uuid, m) in &self.players {
-            players.insert(uuid.to_string(), with(json!({"name": m.name, "groups": m.groups, "permissions": m.permissions}), &m.values));
+            let mut told = with(json!({"name": m.name, "groups": m.groups, "permissions": m.permissions}), &m.values);
+            if !m.until.is_empty() {
+                told["until"] = m.until.iter().map(|(what, when)| (what.to_string(), Value::String(date_text(*when)))).collect::<Map<_, _>>().into();
+            }
+            players.insert(uuid.to_string(), told);
         }
         let text = serde_json::to_string_pretty(&json!({"groups": groups, "players": players})).unwrap_or_default();
         if let Err(e) = crate::files::write(file, text.into_bytes()) {
@@ -309,8 +411,31 @@ impl Permissions {
         had
     }
 
+    /// Whether something of somebody's is over.
+    pub fn over(&self, now: i64) -> bool {
+        self.next.is_some_and(|n| n <= now)
+    }
+
+    /// Take from everybody what is over: who that was, and what.
+    pub fn end(&mut self, now: i64) -> Vec<(String, Given)> {
+        let mut over = Vec::new();
+        for m in self.players.values_mut() {
+            for what in m.until.extract_if(.., |_, when| *when <= now).map(|(what, _)| what).collect::<Vec<_>>() {
+                m.take(&what);
+                over.push((m.name.clone(), what));
+            }
+        }
+        self.tidy();
+        over
+    }
+
     /// Drop entries that say nothing any more.
     pub fn tidy(&mut self) {
+        for m in self.players.values_mut().filter(|m| !m.until.is_empty()) {
+            let until = std::mem::take(&mut m.until);
+            m.until = until.into_iter().filter(|(what, _)| m.has(what)).collect();
+        }
+        self.next = self.players.values().flat_map(|m| m.until.values()).min().copied();
         self.players.retain(|_, m| !m.groups.is_empty() || !m.permissions.is_empty() || !m.values.is_empty());
         self.groups.retain(|name, g| name == DEFAULT_GROUP || !g.permissions.is_empty() || !g.parents.is_empty() || !g.values.is_empty());
     }
@@ -379,6 +504,16 @@ mod tests {
         // Nobody else gets a tree of their own.
         assert!(pl.own_tree(Uuid::from_u128(11), 2).is_none());
         assert!(pl.tree_for(Uuid::from_u128(11), 2).is_none());
+    }
+
+    #[test]
+    fn times_as_owners_write_them() {
+        let spans = ["30d", "12h", "1w3d", "90S", "1d12h30m"].map(|t| span(t).unwrap());
+        assert_eq!(spans, [2_592_000, 43_200, 864_000, 90, 131_400]);
+        for wrong in ["", "30", "d", "3 d", "-3d", "3y", "0s", "99999999999999999999d", "9223372036854775807w"] {
+            assert_eq!(span(wrong), None, "{wrong}");
+        }
+        assert_eq!([1, 119, 120, 7199, 7200, 172_800].map(long), ["1 second", "119 seconds", "2 minutes", "119 minutes", "2 hours", "2 days"]);
     }
 
     #[test]

@@ -118,7 +118,7 @@ pub(in crate::game::sim) fn now_date() -> String {
 }
 
 /// Seconds since 1970 (wall clock: ban dates, not game logic).
-pub(in crate::game::sim) fn now_secs() -> i64 {
+pub(crate) fn now_secs() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
@@ -151,13 +151,13 @@ pub(in crate::game::sim) fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
 }
 
 /// A time in vanilla's ban date format, in UTC.
-pub(in crate::game::sim) fn date_text(secs: i64) -> String {
+pub(crate) fn date_text(secs: i64) -> String {
     let (y, m, d, h, mi, s) = civil(secs);
     format!("{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02} +0000")
 }
 
 /// Read a ban date (`yyyy-MM-dd HH:mm:ss Z`, any offset: vanilla writes its own time zone).
-pub(in crate::game::sim) fn date_secs(s: &str) -> Option<i64> {
+pub(crate) fn date_secs(s: &str) -> Option<i64> {
     let (date, rest) = s.trim().split_once(' ')?;
     let (time, zone) = rest.split_once(' ').unwrap_or((rest, "+0000"));
     let mut d = date.splitn(3, '-').map(|x| x.parse::<i64>().ok());

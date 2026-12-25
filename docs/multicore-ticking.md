@@ -707,7 +707,8 @@ ledger and the tickets of stage 3, for entities, machines, random ticks and the 
   moment, and stay so until the blocks that are ticking, or the blast, are through
   (`Sim::plugins_may_look`). A plugin that only reads blocks, talks to players or looks at its own notes
   needs none of that, and most questions about one player, one entity or one place are answered by
-  the area it is in (`about_to_touch`, `about_to_look_around` and the like, set by `State` in
+  the area it is in (`about_to_touch`, `about_to_move`, `about_to_look_around` and the like, set by
+  `State` in
   plugin/runtime.rs). When plugins look at whole levels in too many ticks they stay whole for a while.
 - A plugin is one thing for the whole server. So a call into one waits for the areas before. Therefore:
   - what comes by itself in a tick (mobs that spawn, dropped items and orbs, chunks) is kept in lists of the
@@ -737,11 +738,12 @@ the players, milliseconds a tick:
 | Five players together | 5.4 | 4.3 |
 | Five together, one core | 11.7 | 12.0 |
 | One player | 2.9 | 3.0 |
+| Nobody | 0.2 | 0.2 |
 
 With 25 published plugins and 30 players far apart (measured on another day, 17 ms without plugins): 33 ms
 before plugins heard of new mobs at the end of the tick and four of them had rules for block changes, 21.5 with
-both, 33 with the first alone.
-| Nobody | 0.2 | 0.2 |
+both, 33 with the first alone. With 28, among them maps drawn by jobs: 52 as long as
+starting a job and moving a mob a few steps put the areas together, 34 since they do not.
 
 The numbers of small servers differ by less than they vary from run to run; in pairs run at the same
 time, five players together on a single core cost 3 to 5 in 100 more. With 100 players all four

@@ -1,7 +1,7 @@
 //! Reading the world from mob code: chunk snapshots taken once per tick, so block, light
 //! and collision lookups take no locks.
 
-use crate::data::blocks::registry;
+use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::game::collide::{self, Who};
 use crate::game::physics::Aabb;
@@ -285,29 +285,69 @@ pub fn block_boxes<V: BlockView + ?Sized>(v: &V, area: &Aabb, out: &mut Vec<Aabb
     block_boxes_for(v, &Who::NONE, area, out)
 }
 
+/// The blocks whose shapes may reach into a box: the first, and those behind the last. (A fence
+/// reaches into the block above.)
+pub fn cells_of(area: &Aabb) -> ([i32; 3], [i32; 3]) {
+    let lo = area.min.map(|c| c.floor() as i32);
+    ([lo[0], lo[1].saturating_sub(1), lo[2]], area.max.map(|c| c.ceil() as i32))
+}
+
+/// Whether somebody is so large, or goes so far in a tick, that empty parts of the world are
+/// better passed over as a whole.
+pub fn is_vast(lo: [i32; 3], hi: [i32; 3]) -> bool {
+    (0..3).map(|a| (hi[a] as i64 - lo[a] as i64).max(0)).fold(1i64, i64::saturating_mul) > 8192
+}
+
+/// Calls `f` with the corners of what is to be looked at of the blocks from `lo` to before `hi`,
+/// until it says no: all of them at once, or if they are many, section by section of the chunks
+/// what is not all air. Whether it wanted them all.
+#[inline]
+pub fn in_parts<V: BlockView + ?Sized>(v: &V, lo: [i32; 3], hi: [i32; 3], mut f: impl FnMut([i32; 3], [i32; 3]) -> bool) -> bool {
+    if is_vast(lo, hi) { filled_parts(v, lo, hi, &mut f) } else { f(lo, hi) }
+}
+
+/// (Who goes thousands of chunks in a tick meets nothing: vanilla would look at them for hours.)
+#[cold]
+fn filled_parts<V: BlockView + ?Sized>(v: &V, lo: [i32; 3], hi: [i32; 3], f: &mut dyn FnMut([i32; 3], [i32; 3]) -> bool) -> bool {
+    let low = crate::world::min_y();
+    let (y0, y1) = (lo[1].max(low), hi[1].min(low + crate::world::height()));
+    let chunks = |a: usize| (lo[a] >> 4, (hi[a] - 1) >> 4);
+    let ((cx0, cx1), (cz0, cz1)) = (chunks(0), chunks(2));
+    if y0 >= y1 || (cx1 as i64 - cx0 as i64 + 1) * (cz1 as i64 - cz0 as i64 + 1) > 1 << 16 {
+        return true;
+    }
+    let filled = |s: u16| !registry().info(s).has(flag::AIR);
+    (cx0..=cx1).flat_map(|cx| (cz0..=cz1).map(move |cz| (cx, cz))).all(|(cx, cz)| {
+        let (x, z) = (cx << 4, cz << 4);
+        (y0 >> 4..=(y1 - 1) >> 4).map(|s| s << 4).all(|y| {
+            let from = [lo[0].max(x), y0.max(y), lo[2].max(z)];
+            let to = [hi[0].min(x + 16), y1.min(y + 16), hi[2].min(z + 16)];
+            !v.may_have(from, to.map(|c| c - 1), &filled) || f(from, to)
+        })
+    })
+}
+
 /// Collision boxes `who` meets of the blocks a box touches.
 pub fn block_boxes_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb, out: &mut Vec<Aabb>) {
-    let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
-    let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
-    let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
-    if (x1 - x0) as i64 * (y1 - y0) as i64 * (z1 - z0) as i64 > 8192 {
-        return;
-    }
-    for x in x0..x1 {
-        for z in z0..z1 {
-            for y in y0..y1 {
-                for b in collide::boxes(v.block(x, y, z), [x, y, z], who) {
-                    let bb = Aabb {
-                        min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
-                        max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
-                    };
-                    if bb.intersects(area) {
-                        out.push(bb);
+    let (lo, hi) = cells_of(area);
+    in_parts(v, lo, hi, |lo, hi| {
+        for x in lo[0]..hi[0] {
+            for z in lo[2]..hi[2] {
+                for y in lo[1]..hi[1] {
+                    for b in collide::boxes(v.block(x, y, z), [x, y, z], who) {
+                        let bb = Aabb {
+                            min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
+                            max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
+                        };
+                        if bb.intersects(area) {
+                            out.push(bb);
+                        }
                     }
                 }
             }
         }
-    }
+        true
+    });
     v.lids(&mut |b| out.extend(Some(b).filter(|b| b.intersects(area))));
     v.movers(area, &mut |_, b| out.extend(Some(b).filter(|b| b.intersects(area))));
 }
@@ -320,14 +360,17 @@ pub fn boxes_in_way<V: BlockView + ?Sized>(v: &V, who: &Who, from: &Aabb, area: 
     if !out[first..].iter().any(|b| (0..3).all(|a| from.min[a] + 1.0e-7 < b.max[a] && from.max[a] - 1.0e-7 > b.min[a])) {
         return;
     }
-    let (lo, hi) = (from.min.map(|c| c.floor() as i32), from.max.map(|c| c.ceil() as i32));
-    for x in lo[0]..hi[0] {
-        for z in lo[2]..hi[2] {
-            for y in lo[1] - 1..hi[1] {
-                collide::cells_around(v.block(x, y, z), [x, y, z], from, area, out);
+    let (lo, hi) = cells_of(from);
+    in_parts(v, lo, hi, |lo, hi| {
+        for x in lo[0]..hi[0] {
+            for z in lo[2]..hi[2] {
+                for y in lo[1]..hi[1] {
+                    collide::cells_around(v.block(x, y, z), [x, y, z], from, area, out);
+                }
             }
         }
-    }
+        true
+    });
     // What a piston moves, block by block.
     let mut moved: Vec<([i32; 3], Vec<[f32; 6]>)> = Vec::new();
     v.movers(area, &mut |p, b| {
@@ -345,22 +388,25 @@ pub fn boxes_in_way<V: BlockView + ?Sized>(v: &V, who: &Who, from: &Aabb, area: 
 /// The whole collision shape of each block that `who` meets in `area` (vanilla
 /// `getBlockCollisions`).
 pub fn shapes_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb, f: &mut dyn FnMut(&[Aabb])) {
-    let (lo, hi) = (area.min.map(|c| c.floor() as i32), area.max.map(|c| c.ceil() as i32));
+    let (lo, hi) = cells_of(area);
     let mut shape = Vec::new();
-    for x in lo[0]..hi[0] {
-        for z in lo[2]..hi[2] {
-            for y in lo[1] - 1..hi[1] {
-                shape.clear();
-                shape.extend(collide::boxes(v.block(x, y, z), [x, y, z], who).iter().map(|b| Aabb {
-                    min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
-                    max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
-                }));
-                if shape.iter().any(|b| b.intersects(area)) {
-                    f(&shape);
+    in_parts(v, lo, hi, |lo, hi| {
+        for x in lo[0]..hi[0] {
+            for z in lo[2]..hi[2] {
+                for y in lo[1]..hi[1] {
+                    shape.clear();
+                    shape.extend(collide::boxes(v.block(x, y, z), [x, y, z], who).iter().map(|b| Aabb {
+                        min: [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64],
+                        max: [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64],
+                    }));
+                    if shape.iter().any(|b| b.intersects(area)) {
+                        f(&shape);
+                    }
                 }
             }
         }
-    }
+        true
+    });
     v.lids(&mut |b| {
         if b.intersects(area) {
             f(&[b]);
@@ -384,25 +430,29 @@ pub fn has_collision_for<V: BlockView + ?Sized>(v: &V, who: &Who, area: &Aabb) -
     if who.at.is_some_and(|[x, z]| v.border().in_wall(x, z, area)) {
         return true;
     }
-    let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
-    let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
-    let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
-    for x in x0..x1 {
-        for z in z0..z1 {
-            for y in y0..y1 {
-                let shape = collide::boxes(v.block(x, y, z), [x, y, z], who);
-                // What is not a whole block has to be overlapped by more than rounding
-                // (`Shapes.joinIsNotEmpty`).
-                let least = if matches!(shape, [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]) { 0.0 } else { 1.0e-7 };
-                for b in shape {
-                    let min = [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64];
-                    let max = [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64];
-                    if (0..3).all(|a| min[a] + least < area.max[a] && max[a] - least > area.min[a]) {
-                        return true;
+    let (lo, hi) = cells_of(area);
+    let free = in_parts(v, lo, hi, |lo, hi| {
+        for x in lo[0]..hi[0] {
+            for z in lo[2]..hi[2] {
+                for y in lo[1]..hi[1] {
+                    let shape = collide::boxes(v.block(x, y, z), [x, y, z], who);
+                    // What is not a whole block has to be overlapped by more than rounding
+                    // (`Shapes.joinIsNotEmpty`).
+                    let least = if matches!(shape, [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]) { 0.0 } else { 1.0e-7 };
+                    for b in shape {
+                        let min = [x as f64 + b[0] as f64, y as f64 + b[1] as f64, z as f64 + b[2] as f64];
+                        let max = [x as f64 + b[3] as f64, y as f64 + b[4] as f64, z as f64 + b[5] as f64];
+                        if (0..3).all(|a| min[a] + least < area.max[a] && max[a] - least > area.min[a]) {
+                            return false;
+                        }
                     }
                 }
             }
         }
+        true
+    });
+    if !free {
+        return true;
     }
     let mut hit = false;
     v.lids(&mut |b| hit |= b.intersects(area));
