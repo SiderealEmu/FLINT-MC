@@ -1651,6 +1651,9 @@ impl World {
             l.last_used.store(self.now(), Ordering::Relaxed);
             return Some(l.clone());
         }
+        if ready::past_the_edge(pos) {
+            return Some(self.insert(&mut shard.write(), pos, Arc::new(Chunk::empty_in(0, self.dim)), false, false));
+        }
         let pl = match (&self.pipeline, &self.flat_pipeline) {
             (Some(pl), _) => pl,
             (None, Some(fp)) if self.pending[pos.shard()].lock().contains_key(&pos) || self.flat_needs(fp, pos) => fp,
@@ -2836,6 +2839,7 @@ impl World {
                 // chunks beside it is still to come in.
                 if Arc::strong_count(&l) == 2 && !self.due.around(p) && !l.dirty.load(Ordering::Relaxed) && now.saturating_sub(l.last_used.load(Ordering::Relaxed)) >= idle_secs {
                     w.remove(&p);
+                    crate::memory::slim(&mut *w);
                     self.travel.fetch_add(1, Ordering::Release);
                     self.next_edit();
                     self.ticks.lock().unload_chunk(p);
@@ -2901,6 +2905,15 @@ impl World {
     /// What holds surface chunks, for players and for plugins.
     fn fars(&self) -> impl Iterator<Item = &far::Far> {
         self.far.iter().chain(self.scouts.get().and_then(|f| f.as_ref()))
+    }
+
+    /// To be called every few seconds: what is only kept for a while goes when nobody asked for
+    /// it lately.
+    pub fn forget_idle(&self) {
+        if let Some(p) = self.gen_pipeline() {
+            p.generator.forget_idle();
+        }
+        self.fars().for_each(|f| f.forget_idle());
     }
 
     /// Give memory that was freed back to the system: what other threads freed of the chunks

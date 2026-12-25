@@ -40,7 +40,9 @@ def packets(c, since, pid):
 def pump_both(a, b, secs):
     end = time.time() + secs
     while time.time() < end:
-        a.pump(0.05); b.pump(0.05)
+        for c in (a, b):
+            c.pump(0.05)
+            if c.state == 'play': c.send(13)  # client_tick_end: the game always has something to say
 
 def chat(c, text):
     c.send(9, st(text) + struct.pack('>q', int(time.time() * 1000)) + struct.pack('>q', 0) + b'\x00' + vi(0) + b'\x00\x00\x00' + b'\x00')

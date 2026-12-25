@@ -118,6 +118,11 @@ impl Sim {
         self.broadcast_near(center(p), 64.0, Event::BedrockLevelEvent { pos: [p[0] as f32 + 0.5, y, p[2] as f32 + 0.5], id, data: WATER_COLOR });
     }
 
+    /// The same when a drop from a dripstone fills it.
+    pub(super) fn dripped_into_cauldron(&self, p: P, water: bool, level: u8) {
+        self.cauldron_event(p, if water { cauldron_event::FILL_WATER } else { cauldron_event::FILL_LAVA }, level);
+    }
+
     /// `LayeredCauldronBlock.lowerFillLevel`.
     pub(super) fn lower_cauldron(&mut self, p: P, state: u16) {
         let level = kind::get_int(state, "level") - 1;

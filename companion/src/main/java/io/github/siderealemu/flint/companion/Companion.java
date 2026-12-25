@@ -6,6 +6,7 @@ import net.minecraft.network.codec.StreamCodec;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.ButtonBlock;
 import net.minecraft.world.level.block.ChainBlock;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.FenceGateBlock;
@@ -19,6 +20,7 @@ import net.minecraft.world.level.block.ShelfBlock;
 import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.StairBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
+import net.minecraft.world.level.block.TripWireHookBlock;
 import net.minecraft.world.level.block.WallBlock;
 import net.minecraft.world.level.block.WeightedPressurePlateBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -45,9 +47,9 @@ public final class Companion {
      * version 5 those of waxed copper stairs and slabs, version 6 those of doors, trapdoors and
      * fence gates, version 7 those of walls and copper bars, version 8 those of weighted pressure
      * plates, tied tripwires and kelp, version 9 those of the tips of vines, waxed copper chains and
-     * lanterns, and shelves; they are laid out the same.
+     * lanterns, and shelves, version 10 those of buttons and tripwire hooks; they are laid out the same.
      */
-    public static final int VERSION = 9;
+    public static final int VERSION = 10;
 
     private static final Logger LOG = LoggerFactory.getLogger("Flint companion");
     /** The states that carry a plugin block now, to forget them again. */
@@ -107,7 +109,8 @@ public final class Companion {
             || state.is(Blocks.SUGAR_CANE) || block instanceof SaplingBlock || state.is(Blocks.TRIPWIRE) || block instanceof StairBlock
             || block instanceof SlabBlock || block instanceof DoorBlock || block instanceof TrapDoorBlock || block instanceof FenceGateBlock
             || block instanceof WallBlock || block instanceof IronBarsBlock || block instanceof WeightedPressurePlateBlock
-            || block instanceof GrowingPlantHeadBlock || block instanceof ChainBlock || block instanceof LanternBlock || block instanceof ShelfBlock;
+            || block instanceof GrowingPlantHeadBlock || block instanceof ChainBlock || block instanceof LanternBlock || block instanceof ShelfBlock
+            || block instanceof ButtonBlock || block instanceof TripWireHookBlock;
     }
 
     /** Take the server's table. False when it is of a version this mod cannot read. */

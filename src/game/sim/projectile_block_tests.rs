@@ -17,7 +17,7 @@ fn fly(s: &mut Sim, n: u32) {
 }
 
 /// Projectile ticks with the block ticks (scheduled ticks first, as in vanilla).
-fn tick(s: &mut Sim, n: u32) {
+pub(super) fn tick(s: &mut Sim, n: u32) {
     for _ in 0..n {
         s.run(1);
         fly(s, 1);

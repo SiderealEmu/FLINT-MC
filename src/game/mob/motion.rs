@@ -606,6 +606,12 @@ fn restitute(m: &mut Mob, cx: &mut Cx, effect_state: u16, xc: bool, zc: bool, mv
             let p = pos_below(m, cx.view);
             cx.sound("block.shelf_mushroom.bounce", "", [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5], 1.0, 1.0);
         }
+        // Mojang's Bedrock server has a sound for whatever comes off slime, a bed or a shelf
+        // mushroom, from the middle of it.
+        if m.v_collision_below && bounce_restitution(effect_state) > 0.0 {
+            let pos = [m.pos[0], m.pos[1] + m.height() / 2.0, m.pos[2]];
+            cx.push(super::Action::Sound { java: "", bedrock: "bounce", pos, volume: 1.0, pitch: 1.0, source: 5, mob: Some((m.ty, m.is_baby())), block: 0 });
+        }
         cx.push(super::Action::GameEvent { event: GameEvent::Bounce, pos: m.pos, by: Some(m.id), state: None });
         m.tracker.bounced = true;
     }

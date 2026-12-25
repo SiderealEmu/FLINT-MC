@@ -5,6 +5,7 @@
 use super::brain_tests::{calm, nbt, run};
 use super::environment_tests::join;
 use super::redstone_tests::{TestSim, sim};
+use crate::game::Event;
 
 /// A shaft of five by five blocks and fifteen high, full of `what`.
 fn shaft(name: &str, what: &str, floor: &str) -> TestSim {
@@ -123,4 +124,27 @@ fn chickens_and_phantoms_flap() {
     }
     assert_eq!(wings, 4);
     assert!(beats > 5, "{beats} beats");
+}
+
+/// What comes off slime, a bed or a shelf mushroom has a sound of its own on Bedrock
+/// (tools/bedrock_diff, `events` with EVENT=bounces).
+#[test]
+fn bounces_are_heard_on_bedrock() {
+    for (floor, heard) in [("slime_block", true), ("shelf_mushroom", true), ("red_bed", true), ("stone", false)] {
+        let mut t = sim(&format!("fall-bounce-{floor}"));
+        calm(&mut t);
+        let (_, mut rx) = join(&mut t, [6.5, -60.0, 0.5]);
+        t.command_setblock([0, -60, 0], "stone");
+        t.command_setblock([0, -59, 0], floor);
+        let pig = t.summon_nbt("pig", [0.5, -54.0, 0.5], &nbt("{NoGravity:0b}")).unwrap();
+        let mut bounces = 0;
+        for _ in 0..30 {
+            run(&mut t, 1);
+            while let Ok(e) = rx.try_recv() {
+                bounces += matches!(&*e, Event::MobSound { java: "", bedrock: "bounce", entity: "minecraft:pig", .. }) as i32;
+            }
+        }
+        assert_eq!(bounces > 0, heard, "{bounces} on {floor}");
+        assert!(!heard || !t.mobs.list[&pig].removed);
+    }
 }
