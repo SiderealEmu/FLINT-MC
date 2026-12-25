@@ -81,7 +81,7 @@ fn a_smash_stops_the_fall_and_pushes_who_stands_near() {
     let evs = drain(&mut t.arx);
     assert_eq!(pushes(&evs), [[0.0, 0.01, 0.0]]);
     assert!(sounds(&evs).contains(&"item.mace.smash_ground"));
-    assert_eq!(t.s.players[&t.a].impulse_y, Some(-58.5));
+    assert_eq!(t.s.players[&t.a].impulse_at.map(|p| p[1]), Some(-58.5));
     // Two blocks away: (3.5 - 2) x 0.7 sideways, 0.7 up.
     let v = pushes(&drain(&mut t.brx))[0];
     assert!((v[0] - 1.05).abs() < 1e-6 && (v[1] - 0.7).abs() < 1e-6 && v[2].abs() < 1e-6, "{v:?}");
@@ -94,6 +94,14 @@ fn a_smash_stops_the_fall_and_pushes_who_stands_near() {
     // The landing then throws up dust, and does not hurt.
     let p = t.s.players.get_mut(&t.a).unwrap();
     assert!(p.smash_landing);
+    // All that is in the player's data, for who leaves in the air.
+    let saved = p.to_nbt();
+    let said = (saved.int("current_impulse_context_reset_grace_time"), saved.flag("spawn_extra_particles_on_fall"));
+    assert_eq!((said, saved.list("current_explosion_impact_pos").map(|l| l[1].as_f64())), ((Some(p.impulse_grace as i64), true), Some(Some(-58.5))));
+    let before = (p.impulse_at, p.impulse_grace);
+    (p.impulse_at, p.impulse_grace, p.smash_landing) = (None, 0, false);
+    p.load_nbt(saved);
+    assert!(before.1 > 0 && (p.impulse_at, p.impulse_grace) == before && p.smash_landing);
     let mut to = p.snap.pos;
     (to.y, to.on_ground) = (-60.0, true);
     t.s.moved(t.a, to);

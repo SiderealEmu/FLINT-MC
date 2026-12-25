@@ -97,11 +97,11 @@ impl Sim {
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         // `LivingEntity.causeFallDamage`: after a wind charge's push only the drop below
         // where it hit counts.
-        let fell = match p.impulse_y {
-            Some(y) => {
+        let fell = match p.impulse_at {
+            Some([_, y, _]) => {
                 let f = fell.min(y - pos[1]);
                 if f <= 0.0 || p.impulse_grace == 0 {
-                    p.impulse_y = None;
+                    p.impulse_at = None;
                     p.impulse_grace = 0;
                 }
                 f
@@ -115,7 +115,7 @@ impl Sim {
         if dmg <= 0.0 {
             return false;
         }
-        p.impulse_y = None;
+        p.impulse_at = None;
         p.impulse_grace = 0;
         let (java, bedrock) = if dmg > 4.0 { (BIG, "fall.big") } else { (SMALL, "fall.small") };
         self.landing_sound(id, pos, java, 1.0, 1.0);
