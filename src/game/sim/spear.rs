@@ -429,7 +429,6 @@ impl Sim {
                 for f in [mob::combat::KNOCKBACK, level as f64 * 0.5].into_iter().filter(|f| *f > 0.0) {
                     e.vel = [e.vel[0] - look[0] * f, e.vel[1] + 0.1, e.vel[2] - look[1] * f];
                 }
-                e.sent_vel = [f64::INFINITY; 3];
                 e.told.due = true;
             }
         } else {

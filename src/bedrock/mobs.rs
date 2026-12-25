@@ -2555,20 +2555,27 @@ fn put_place(b: &mut Vec<u8>, id: i32, on_ground: bool, teleport: bool, at: [f64
 /// that is shown as it stands (`Shown::follow`) is. It gets there within `ticks`, or `at_once`.
 pub fn put_move(b: &mut Vec<u8>, id: i32, at: &Stance, head_yaw: f32, news: News, at_once: bool, ticks: u16) {
     let (p, turn) = (shown_pos(at.ty, at.pos), yaw_offset(at.ty));
+    let to = [p[0], p[1] + y_offset(at.ty), p[2]].map(|c| c as f32);
+    put_delta(b, id, to, [at.pitch, at.yaw + turn, head_yaw + turn].map(byte_angle), news, at.on_ground, at_once, ticks);
+}
+
+/// The same for anything: where it is, its pitch, yaw and head's yaw.
+#[allow(clippy::too_many_arguments)]
+pub fn put_delta(b: &mut Vec<u8>, id: i32, to: [f32; 3], turns: [u8; 3], news: News, on_ground: bool, at_once: bool, ticks: u16) {
     b.uvar64(id as u64);
-    for (k, c) in [p[0], p[1] + y_offset(at.ty), p[2]].into_iter().enumerate() {
+    for (k, c) in to.into_iter().enumerate() {
         b.bool(news & 1 << k != 0);
         if news & 1 << k != 0 {
-            b.f32_le(c as f32);
+            b.f32_le(c);
         }
     }
-    for (k, a) in [at.pitch, at.yaw + turn, head_yaw + turn].into_iter().enumerate() {
+    for (k, a) in turns.into_iter().enumerate() {
         b.bool(news & 8 << k != 0);
         if news & 8 << k != 0 {
-            b.u8(byte_angle(a));
+            b.u8(a);
         }
     }
-    b.bool(at.on_ground);
+    b.bool(on_ground);
     b.bool(at_once);
     b.bool(false); // also what the player moves
     b.bool(false); // end what it is doing first

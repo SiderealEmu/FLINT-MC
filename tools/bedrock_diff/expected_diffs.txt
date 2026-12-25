@@ -145,9 +145,7 @@ break/dig/LevelSoundEvent[hit] (only-flint)  # Flint plays the hit sound to the 
 */AddItemActor[mob]:Position[*] (value)  # a dropped item pops out at a random spot
 */AddItemActor[mob]:Velocity[*] (value)  # and in a random direction
 */SetActorData[mob] (never-sent)  # Mojang updates a dropped item's data as it lands
-*/MoveActorDelta[mob] (never-sent)  # Flint moves dropped items with MoveActorAbsolute
-*/MoveActorAbsolute[mob] (only-flint)  # as above
-*/SetActorMotion[mob] (only-flint)  # as above
+*/MoveActorDelta[mob]* (*)  # where a dropped item goes from there is random too
 break/*/RemoveActor[mob] (*)  # the picked up item goes away in the pickup step on Flint and a moment later on Mojang's server
 */InventoryTransaction (never-sent)  # Mojang tells a pickup or /give as a transaction; Flint sets the slot
 */InventorySlot[window 0 slot *] (only-flint)  # as above

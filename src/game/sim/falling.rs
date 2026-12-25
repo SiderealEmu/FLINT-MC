@@ -240,7 +240,6 @@ impl Sim {
                 *v *= AIR_DRAG as f64;
             }
         }
-        self.falling_sync(id);
     }
 
     /// The landing part of `FallingBlockEntity.tick`: place the block if it fits and can
@@ -417,24 +416,6 @@ impl Sim {
         self.broadcast(Event::EntitiesRemoved(vec![id]));
         if let (true, Body::Falling(f)) = (drop && self.rules.bool("entity_drops"), &e.body) {
             self.drop_falling_item(f.state, e.pos);
-        }
-    }
-
-    /// Position corrections every 20 ticks (vanilla's update interval for falling blocks),
-    /// and whenever the block stops.
-    fn falling_sync(&mut self, id: i32) {
-        let tick = self.tick;
-        let Some(e) = self.entities.get_mut(&id).filter(|e| !e.rides()) else { return };
-        if (tick as i64 + id as i64) % 20 != 0 && !e.on_ground {
-            return;
-        }
-        let dp = (0..3).map(|a| (e.pos[a] - e.sent_pos[a]).abs()).fold(0.0, f64::max);
-        let dv = (0..3).map(|a| (e.vel[a] - e.sent_vel[a]).abs()).fold(0.0, f64::max);
-        if dp > 1e-3 || dv > 1e-3 {
-            e.sent_pos = e.pos;
-            e.sent_vel = e.vel;
-            let ev = Event::EntitiesMoved(vec![(id, e.pos, e.vel)]);
-            self.broadcast(ev);
         }
     }
 }

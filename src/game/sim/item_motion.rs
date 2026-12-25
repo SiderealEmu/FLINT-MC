@@ -811,7 +811,6 @@ impl Sim {
     fn light_pushed(&mut self, id: i32, d: [f64; 3], room: &mut Room, piston: bool) {
         let Some(e) = self.entities.get_mut(&id) else { return };
         let (_, hit) = e.do_move(&room.v, room.solids, d, room.boxes, piston);
-        e.sent_pos = [f64::INFINITY; 3]; // told at the next correction
         self.item_bounced(id, hit.bounced);
     }
 

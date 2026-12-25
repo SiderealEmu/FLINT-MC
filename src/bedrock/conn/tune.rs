@@ -186,6 +186,7 @@ impl Conn {
             }
         }
         self.flush_throttle(now);
+        self.entities_late(now);
         self.mirages_turn(now);
         if self.stage != Stage::Playing {
             return;
@@ -290,7 +291,7 @@ impl Conn {
 
     /// When the loop must wake for held-back movement.
     pub(super) fn tune_deadline(&self) -> Option<Instant> {
-        let due = |c: &Conn| c.tune.throttle.next_due().into_iter().chain(c.mirages.late.next_due()).min();
+        let due = |c: &Conn| c.tune.throttle.next_due().into_iter().chain(c.mirages.late.next_due()).chain(c.late_due).min();
         due(self).into_iter().chain(self.split.subs.iter().flatten().filter_map(|s| due(s))).min()
     }
 

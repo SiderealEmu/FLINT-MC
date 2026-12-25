@@ -193,6 +193,9 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `effectends` | a measurement: cows that die infested, oozing, weaving and wind charged |
 | `effects` | a measurement (4 minutes for each server): 36 effects begin, grow stronger, are taken away and run out, then several at once, fire that does no harm and a cow: what the player, a bystander and a newcomer are told; `EFFECT=poison` picks some, `EFFECT=several` the second part (a minute) |
 | `fishing` | a measurement (2 minutes for each server): a rod is cast into a pool until something bites and is reeled in, three times, then on land, put away with the line out, and at a cow |
+| `drift` | a measurement (1 minute): items, orbs, sand and TNT fall, drift in a stream and come to a player: where each is told to be, how often, and the longest silence while it moves |
+| `spill` | a measurement (1 minute): 200 blocks of sand, 100 orbs, 216 stacks and 40 lit TNT fall: packets and bytes that telling one player of it takes |
+| `xp` | a measurement (1 minute): levels given and taken, orbs of every source on their way to a player: bar, sounds and orbs, for the player and a bystander |
 | `maps` | a measurement (1 minute): an empty map is opened, turned with, sneaked with, asked for, carried off its edge, far away and back: every map packet its holder and a bystander get |
 | `mapcolours` | a measurement (1 minute): the colour of 140 blocks and of water 1 to 12 deep on a map. `ONLY="poppy lily_pad=waterlily"` asks for others (Java's name, and Bedrock's where it differs), `FLAT_BIOME=6` has Mojang's server make another biome (Bedrock's number); the biomes' colours in `src/game/map/tints.rs` were read this way |
 | `blockids` | not a comparison: prints the runtime ids Mojang's server sends for the blocks listed in the file `BEDROCK_DIFF_BLOCKS` (for `tools/bedrock_states.py`) |

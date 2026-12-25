@@ -226,8 +226,20 @@ const META_T_POS: u32 = 6;
 const META_NAME: u32 = 4;
 const META_ALWAYS_SHOW_NAME: u32 = 81;
 const SET_SPAWN_POSITION_ID: u32 = 43;
-/// Geyser's TNT offset: Bedrock draws primed TNT from 0.49 above its position.
-const TNT_OFFSET: f64 = 0.49;
+/// Bedrock draws falling blocks and lit TNT around their middles, so far above their feet.
+const BLOCK_MIDDLE: f64 = 0.49;
+/// What goes further than this in one tick was put there.
+const LEAP: f32 = 8.0;
+/// The sides of an orb's box, and of a falling block's and lit TNT's.
+const ORB_SIZE: f32 = 0.25;
+const BLOCK_SIZE: f32 = 0.98;
+
+/// An item, orb, falling block or lit TNT as this client has it.
+pub(super) struct Thing {
+    /// Where it was last told to be, so far above its feet.
+    at: [f32; 3],
+    rise: f64,
+}
 
 /// The flags of a player body: visible effects, burning, using an item, and whether it holds
 /// its breath (the client shows the bubble bar while the flag is off).
@@ -1978,8 +1990,10 @@ impl Conn {
             self.pending_entities.insert(e.id, e.clone());
             return;
         }
-        self.entities.insert(e.id);
-        let (p, v) = (e.pos, e.vel);
+        let rise = if matches!(e.kind, EntityKind::Tnt { .. } | EntityKind::FallingBlock(..)) { BLOCK_MIDDLE } else { 0.0 };
+        let (p, v) = ([e.pos[0], e.pos[1] + rise, e.pos[2]], e.vel);
+        self.late.remove(&e.id);
+        self.entities.insert(e.id, Thing { at: p.map(|c| c as f32), rise });
         let gravity = entity_flags(e);
         // A name that always shows (Java shows the others only on what can be aimed at).
         let name = e.look.as_ref().filter(|l| l.name_visible).and_then(|l| l.name.as_ref()).map(|n| crate::text::Text((**n).clone()).to_bedrock());
@@ -2011,11 +2025,12 @@ impl Conn {
                         b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
                     }
                     b.uvar(0); // attributes
-                    b.uvar(2 + name_meta_len(&name));
+                    b.uvar(4 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity);
                     meta(b, META_VALUE, META_T_I32);
                     b.zz32(value as i32);
+                    box_meta(b, ORB_SIZE);
                     name_meta(b, &name);
                     b.uvar(0); // int properties
                     b.uvar(0); // float properties
@@ -2025,22 +2040,22 @@ impl Conn {
             }
             EntityKind::Tnt { fuse, .. } => {
                 let fuse = *fuse;
-                self.tnt.insert(e.id);
                 self.send(ADD_ACTOR, |b| {
                     b.zz64(e.id as i64);
                     b.uvar64(e.id as u64);
                     b.str("minecraft:tnt");
-                    b.vec3(p[0] as f32, (p[1] + TNT_OFFSET) as f32, p[2] as f32);
+                    b.vec3(p[0] as f32, p[1] as f32, p[2] as f32);
                     b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
                     for _ in 0..4 {
                         b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
                     }
                     b.uvar(0); // attributes
-                    b.uvar(2 + name_meta_len(&name));
+                    b.uvar(4 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity | 1 << FLAG_IGNITED);
                     meta(b, META_FUSE_TIME, META_T_I32);
                     b.zz32(fuse);
+                    box_meta(b, BLOCK_SIZE);
                     name_meta(b, &name);
                     b.uvar(0); // int properties
                     b.uvar(0); // float properties
@@ -2060,11 +2075,12 @@ impl Conn {
                         b.f32_le(0.0); // pitch, yaw, head yaw, body yaw
                     }
                     b.uvar(0); // attributes
-                    b.uvar(2 + name_meta_len(&name));
+                    b.uvar(4 + name_meta_len(&name));
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity);
                     meta(b, META_VARIANT, META_T_I32);
                     b.zz32(block as i32);
+                    box_meta(b, BLOCK_SIZE);
                     name_meta(b, &name);
                     b.uvar(0); // int properties
                     b.uvar(0); // float properties
@@ -2077,11 +2093,10 @@ impl Conn {
 
     pub(super) fn remove_entities(&mut self, ids: &[i32]) {
         for &id in ids {
-            self.tnt.remove(&id);
             if self.settling.iter().any(|s| s.0 == id) {
                 continue;
             }
-            if self.entities.remove(&id) {
+            if self.entities.remove(&id).is_some() {
                 self.send(REMOVE_ACTOR, |b| b.zz64(id as i64));
             }
         }
@@ -2115,28 +2130,47 @@ impl Conn {
     }
 
     pub(super) fn entities_moved(&mut self, moves: &[(i32, [f64; 3], [f64; 3])]) {
+        let profile = self.tune.tuner.profile();
+        let near = if profile.entity_every <= 1 { f64::INFINITY } else { (profile.entity_near as f64).powi(2) };
         for &(id, p, v) in moves {
             if let Some(e) = self.pending_entities.get_mut(&id) {
                 (e.pos, e.vel) = (p, v);
                 continue;
             }
-            if !self.entities.contains(&id) {
+            if !self.entities.contains_key(&id) {
                 continue;
             }
-            let dy = if self.tnt.contains(&id) { TNT_OFFSET } else { 0.0 };
-            self.send(MOVE_ACTOR_ABSOLUTE, |b| {
-                b.uvar64(id as u64);
-                b.u8(0);
-                b.vec3(p[0] as f32, (p[1] + dy) as f32, p[2] as f32);
-                b.u8(0);
-                b.u8(0);
-                b.u8(0);
-            });
-            self.send(SET_ACTOR_MOTION, |b| {
-                b.uvar64(id as u64);
-                b.vec3(v[0] as f32, v[1] as f32, v[2] as f32);
-                b.uvar64(0);
-            });
+            if (p[0] - self.pos.x).powi(2) + (p[1] - self.pos.y).powi(2) + (p[2] - self.pos.z).powi(2) >= near {
+                // (As with mobs: fewer packets, but always the last place.)
+                self.late.insert(id, p);
+                self.late_due.get_or_insert_with(|| Instant::now() + Duration::from_millis(50 * profile.entity_every as u64));
+                continue;
+            }
+            self.late.remove(&id);
+            self.entity_goes(id, p, 1);
+        }
+    }
+
+    /// Tell of the moves that waited (`late`).
+    pub(super) fn entities_late(&mut self, now: Instant) {
+        if self.late_due.is_none_or(|t| now < t) {
+            return;
+        }
+        self.late_due = None;
+        let ticks = self.tune.tuner.profile().entity_every.max(1) as u16;
+        for (id, p) in std::mem::take(&mut self.late) {
+            self.entity_goes(id, p, ticks);
+        }
+    }
+
+    /// An item, orb, falling block or lit TNT is there within `ticks`.
+    fn entity_goes(&mut self, id: i32, p: [f64; 3], ticks: u16) {
+        let Some(t) = self.entities.get_mut(&id) else { return };
+        let was = std::mem::replace(&mut t.at, [p[0], p[1] + t.rise, p[2]].map(|c| c as f32));
+        let (to, news) = (t.at, (0..3).filter(|&k| was[k] != t.at[k]).fold(0, |n, k| n | 1 << k));
+        if news != 0 {
+            let at_once = (0..3).any(|k| (to[k] - was[k]).abs() > LEAP * ticks as f32);
+            self.send(MOVE_ACTOR_DELTA, |b| crate::bedrock::mobs::put_delta(b, id, to, [0; 3], news, false, at_once, ticks));
         }
     }
 
@@ -2156,7 +2190,7 @@ impl Conn {
 
     /// An item or orb started or stopped burning: its flags again.
     pub(super) fn entity_flags_changed(&mut self, e: &EntitySnapshot) {
-        if !self.entities.contains(&e.id) {
+        if !self.entities.contains_key(&e.id) {
             return;
         }
         let flags = entity_flags(e);
@@ -2173,7 +2207,7 @@ impl Conn {
 
     pub(super) fn entity_changed(&mut self, e: &EntitySnapshot) {
         // Bedrock cannot change an item entity's stack in place: replace it.
-        if self.entities.remove(&e.id) {
+        if self.entities.remove(&e.id).is_some() {
             self.send(REMOVE_ACTOR, |b| b.zz64(e.id as i64));
         }
         self.spawn_entity(e);
@@ -2181,7 +2215,7 @@ impl Conn {
 
     pub(super) fn take_item(&mut self, collector: i32, item: i32) {
         let visible_collector = collector == self.id || self.others.contains_key(&collector);
-        if (self.entities.contains(&item) || self.mobs.contains_key(&item)) && visible_collector {
+        if (self.entities.contains_key(&item) || self.mobs.contains_key(&item)) && visible_collector {
             self.send(TAKE_ITEM_ACTOR, |b| {
                 b.uvar64(item as u64);
                 b.uvar64(collector as u64);
@@ -2239,7 +2273,7 @@ impl Conn {
     }
 
     fn actor_event_at(&mut self, id: i32, event: u8, data: i32, at: Option<[f64; 3]>) {
-        if id != self.id && !self.others.contains_key(&id) && !self.entities.contains(&id) {
+        if id != self.id && !self.others.contains_key(&id) && !self.entities.contains_key(&id) {
             return;
         }
         self.send(ACTOR_EVENT, |b| {
@@ -2670,6 +2704,14 @@ fn name_meta(b: &mut Vec<u8>, name: &Option<String>) {
         b.str(n);
         meta(b, META_ALWAYS_SHOW_NAME, META_T_BYTE);
         b.u8(1);
+    }
+}
+
+/// The entity data of a box as wide as high.
+fn box_meta(b: &mut Vec<u8>, side: f32) {
+    for key in [KEY_WIDTH, KEY_HEIGHT] {
+        meta(b, key, META_T_F32);
+        b.f32_le(side);
     }
 }
 

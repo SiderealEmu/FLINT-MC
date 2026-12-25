@@ -395,7 +395,7 @@ impl Conn {
     /// Where this connection stands, for the process that carries it on.
     fn record(&self) -> Record {
         let playing = self.stage == Stage::Playing;
-        let mut actors: Vec<i64> = self.entities.iter().chain(self.tnt.iter()).map(|&i| i as i64).collect();
+        let mut actors: Vec<i64> = self.entities.keys().map(|&i| i as i64).collect();
         actors.extend(self.decor.actors());
         for (i, m) in self.mobs.iter() {
             if m.form != super::Form::Hidden {
