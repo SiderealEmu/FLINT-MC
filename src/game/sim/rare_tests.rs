@@ -69,9 +69,14 @@ fn villagers_share_what_they_do_not_use() {
     }
     // One is struck and panics: the other goes on as it did.
     t.hurt_mob(two[0], 1.0, DamageKind::PlayerAttack, None);
+    // (It feels that once a second.)
+    let panics = |t: &TestSim, id: i32| t.mobs.list[&id].ai.mind.activities().contains(&"panic".to_string());
+    assert!((0..40).any(|_| {
+        step(&mut t, 1);
+        panics(&t, two[0])
+    }));
     step(&mut t, 5);
-    let active = |t: &TestSim, id: i32| t.mobs.list[&id].ai.mind.activities().contains(&"panic".to_string());
-    assert!(active(&t, two[0]) && !active(&t, two[1]));
+    assert!(!panics(&t, two[1]));
     let (shared, own) = of(&t, two[1]);
     assert!(shared > own, "{shared} shared, {own} of its own");
 }
