@@ -47,7 +47,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.134.0";
+pub const API_VERSION: &str = "0.135.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -1156,6 +1156,9 @@ impl Runtime {
                 out.icons.extend(c.icons.into_iter().map(|ic| (p.info.id.clone(), ic)));
                 out.menu_pictures.extend(c.menu_pictures.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.models.extend(c.models.into_iter().map(|m| (p.info.id.clone(), m)));
+                if out.leaves.is_none() {
+                    out.leaves = c.leaves_in_wind.map(|l| (p.info.id.clone(), l));
+                }
                 if !c.enchantments.is_empty() {
                     enchantments.push((p.info.clone(), c.enchantments, !p.off && p.why.is_none()));
                 }
@@ -4045,6 +4048,12 @@ impl server::Host for State {
         if chunks.iter().any(|c| c.sea.heights.iter().any(|h| *h != 0) || c.cover.iter().any(|n| *n != 0)) {
             self.did(Deed::Sea(player), true);
         }
+        Ok(())
+    }
+
+    fn show_storm_leaves(&mut self, player: i32, chunks: Vec<ChunkPos>) -> Result<(), String> {
+        self.meeting(player).show_storm_leaves(player, &chunks)?;
+        self.did(Deed::StormLeaves(player), !chunks.is_empty());
         Ok(())
     }
 

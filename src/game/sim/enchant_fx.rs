@@ -827,7 +827,7 @@ impl Sim {
                     Some(_) => 7,
                     None => self.mobs.list.get(&id).map_or(6, |m| m.b.sound_source(m)),
                 };
-                self.fx_sound(&s.id, category, pos, volume, pitch);
+                self.fx_sound(s, category, pos, volume, pitch);
             }
             Act::ReplaceBlock { offset, when, state, event } => {
                 let p = off(offset);
@@ -898,15 +898,15 @@ impl Sim {
         }
     }
 
-    /// A sound by its Java name, for everyone near (`Level.playSound`).
-    pub(super) fn fx_sound(&self, id: &str, category: u8, pos: [f64; 3], volume: f32, pitch: f32) {
-        let range = ef::sound_range(id);
+    /// A sound of a file's, for everyone near (`Level.playSound`).
+    pub(super) fn fx_sound(&self, ef::Heard { id, range }: &ef::Heard, category: u8, pos: [f64; 3], volume: f32, pitch: f32) {
+        let range = *range;
         self.fx_heard(id, pos, volume, range, CmdEvent::Sound { id: id.to_string(), range, category, pos, volume, pitch, seed: fastrand::i64(..) });
     }
 
     /// The same from an entity: it goes along with it.
-    pub(super) fn fx_sound_from(&self, entity: i32, id: &str, category: u8, pos: [f64; 3]) {
-        let range = ef::sound_range(id);
+    pub(super) fn fx_sound_from(&self, entity: i32, ef::Heard { id, range }: &ef::Heard, category: u8, pos: [f64; 3]) {
+        let range = *range;
         self.fx_heard(id, pos, 1.0, range, CmdEvent::SoundFrom { entity, id: id.to_string(), range, category, pos, volume: 1.0, pitch: 1.0, seed: fastrand::i64(..) });
     }
 

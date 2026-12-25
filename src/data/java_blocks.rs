@@ -18,6 +18,8 @@
 //!   plugin blocks that stand in water. What a leaf block
 //!   does by itself on a client stays: water drips from it in the rain, and most kinds let
 //!   a leaf fall now and then. The kinds are used in the order of how little they do.
+//! - The last of those of each kind, dry and in water, is not for plugins: it is what leaves of that
+//!   kind are shown as that shake in a storm (`leaves`), so that they are coloured as they are.
 //! - A block that is not a full cube borrows a state of a vanilla block of the same shape,
 //!   because the client walks its player against the shape it knows. A lightning rod looks
 //!   the same waxed and not, so waxed ones are shown as the others and all their states
@@ -72,6 +74,7 @@
 //! Without plugin blocks nothing is translated.
 
 use super::blocks::{BlockDef, Body, COVERED, Clicks, Look, Opens, Registry, SIDES, Shape, Stand, Turn, registry};
+use super::leaves::KINDS;
 use crate::net::buf::{DecodeError, Put, Reader};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -98,6 +101,8 @@ const OPEN_CARRIERS: [&str; 14] = [
     "yellow_poplar_leaves",
     "cherry_leaves",
 ];
+/// How many states of each of them do, dry and in water: all to spare but one (`Form::Leaves`).
+const SPARE_LEAVES: usize = 12;
 
 /// The ones that carry rods, and the one that carries slabs.
 const ROD_CARRIERS: [&str; 4] = ["waxed_lightning_rod", "waxed_exposed_lightning_rod", "waxed_weathered_lightning_rod", "waxed_oxidized_lightning_rod"];
@@ -330,6 +335,8 @@ pub enum Form {
     OnWall(usize),
     /// Levers on a ceiling.
     Hanging,
+    /// What stands in for a kind of leaves (an index into `leaves::KINDS`).
+    Leaves(u8),
 }
 
 impl Form {
@@ -380,6 +387,7 @@ impl Pool {
     fn of(body: Body, stand: Stand) -> Pool {
         let form = match (body.look, body.shape) {
             (Look::Solid, _) => Form::Solid,
+            (Look::Leaves(kind), _) => Form::Leaves(kind),
             (_, Shape::Cube) => Form::Open,
             (_, Shape::Slab) => Form::Slab,
             (_, Shape::Rod) => Form::Rod(body.axis(stand.way)),
@@ -423,7 +431,8 @@ impl Pool {
             Form::Solid if self.wet => 0,
             // The note block's 1,350 less the 25 real note blocks are shown as.
             Form::Solid => 1325,
-            Form::Open => OPEN_CARRIERS.len() * 13,
+            Form::Open => OPEN_CARRIERS.len() * SPARE_LEAVES,
+            Form::Leaves(_) => 1,
             Form::Slab => 30,
             Form::Plant if self.wet => 0,
             // 15 canes, a sapling of each of nine trees, and the 64 tripwires that hang free
@@ -469,7 +478,8 @@ impl Pool {
                 let trumpet = move |&s: &u16| reg.prop(s, "instrument").is_some_and(|i| i.starts_with("trumpet"));
                 Box::new(spare(reg, CARRIER, wet).filter(move |s| !trumpet(s)).chain(spare(reg, CARRIER, wet).filter(trumpet)))
             }
-            Form::Open => Box::new(OPEN_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet))),
+            Form::Open => Box::new(OPEN_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet).take(SPARE_LEAVES))),
+            Form::Leaves(kind) => Box::new(spare(reg, KINDS[kind as usize].name, wet).skip(SPARE_LEAVES)),
             Form::Slab => Box::new(spare(reg, SLAB_CARRIER, wet)),
             // (A tripwire that is tied lies too low for a plant, and one that is not hangs too high
             // for anything flat.)
@@ -1276,6 +1286,8 @@ mod tests {
             Form::OnWall(0),
             Form::OnWall(3),
             Form::Hanging,
+            Form::Leaves(0),
+            Form::Leaves(13),
             Form::Like(Shape::Button(Clicks::Wood), 2),
             Form::Like(Shape::Button(Clicks::Stone), 5),
         ] {
@@ -1325,7 +1337,7 @@ mod tests {
         let apart = |s: &&Shown| matches!(s, Shown::Apart(_));
         assert_eq!(many.iter().filter(apart).collect::<Vec<_>>(), [&Shown::Apart(first); 3]);
         let states: std::collections::BTreeSet<u16> = many.iter().filter_map(|s| s.state()).collect();
-        assert_eq!((states.len(), dry(Form::Open).capacity()), (dry(Form::Open).capacity() + 3, 182));
+        assert_eq!((states.len(), dry(Form::Open).capacity()), (dry(Form::Open).capacity() + 3, 168));
         // Blocks that can stand in water use up as many states in water as dry ones.
         let many = assign(reg, std::iter::repeat_n(Body { wet: true, ..body(Look::SeeThrough, Turn::Fixed) }, windows));
         assert_eq!((many.len(), many.iter().filter(apart).count()), (windows * 2, 6));
@@ -1334,7 +1346,7 @@ mod tests {
         let all: Vec<&Variant> = made.iter().flat_map(|c| &c.variants).collect();
         let hollow: Vec<&&Variant> = all.iter().filter(|v| v.hollow).collect();
         assert_eq!((hollow.len(), hollow[0].carries, hollow[0].name.contains("waterlogged=true")), (1, None, false));
-        assert_eq!(all.iter().filter_map(|v| v.carries).max(), Some(180));
+        assert_eq!(all.iter().filter_map(|v| v.carries).max(), Some(166));
         assert_eq!(looks_apart(std::iter::repeat_n(body(Look::SeeThrough, Turn::Fixed), windows)).filter(|apart| *apart).count(), 3);
         // As long as all of them find room, that one is as good as the others.
         let many = assign(reg, std::iter::repeat_n(body(Look::SeeThrough, Turn::Fixed), windows - 2));
@@ -1438,7 +1450,7 @@ mod tests {
         let all = carriers(blocks());
         assert_eq!(
             all.iter().map(|c| c.name).collect::<std::collections::BTreeSet<_>>(),
-            [CARRIER, "spruce_leaves", rod, SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0], "oak_door", "oak_fence_gate", "iron_trapdoor"]
+            [CARRIER, "spruce_leaves", "oak_leaves", rod, SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0], "oak_door", "oak_fence_gate", "iron_trapdoor"]
                 .into_iter()
                 .chain([PANE_CARRIERS[0], WET_FLAT_CARRIER, CHAIN_CARRIERS[0], LANTERN_CARRIERS[0], VINE_CARRIERS[0], SHELF_CARRIERS[0]])
                 .chain(FLAT_CARRIERS)
@@ -2039,7 +2051,7 @@ mod tests {
         // every vanilla state but the carriers' is sent as it is
         for s in 0..reg.vanilla_states as u16 {
             let carry =
-                [CARRIER, "spruce_leaves", "waxed_lightning_rod", SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0], WOOD_DOORS[0], GATES[0]];
+                [CARRIER, "spruce_leaves", "oak_leaves", "waxed_lightning_rod", SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0], WOOD_DOORS[0], GATES[0]];
             let others = ["iron_trapdoor", PANE_CARRIERS[0], WALL_CARRIERS[0], WALL_CARRIERS[1], WALL_CARRIERS[2], WET_FLAT_CARRIER];
             let hung = [CHAIN_CARRIERS[0], LANTERN_CARRIERS[0], VINE_CARRIERS[0], SHELF_CARRIERS[0]];
             let fixed = [WOOD_BUTTONS[0], WALL_CARRIER, CEILING_CARRIER, BED_CARRIERS[0]];
@@ -2109,7 +2121,7 @@ mod tests {
         let flooded = reg.with_prop(window, "waterlogged", "true");
         assert_eq!((reg.block_of(shown(flooded)).name, reg.prop(shown(flooded), "waterlogged")), ("spruce_leaves", Some("true")));
         assert_ne!(shown(flooded), wet);
-        assert_eq!(shown(reg.block("oak_leaves").unwrap().base), reg.block("oak_leaves").unwrap().base, "a kind that carries nothing is not touched");
+        assert_eq!(shown(reg.block("jungle_leaves").unwrap().base), reg.block("jungle_leaves").unwrap().base, "a kind that carries nothing is not touched");
         // The pack: the shaft's first state, the window's two, and the two of a tree's leaves.
         let all = carriers(blocks());
         let leaf = &all.iter().find(|c| c.name == "spruce_leaves").unwrap().variants;

@@ -12,7 +12,7 @@ pub(crate) mod biomes;
 pub mod blocks;
 mod camera;
 mod conn;
-mod custom_blocks;
+pub(crate) mod custom_blocks;
 mod display;
 pub mod hand;
 mod held;

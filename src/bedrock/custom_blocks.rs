@@ -68,13 +68,23 @@ fn material(texture: &str, method: &str) -> Tag {
 
 /// The same with how much darker its corners get where blocks meet (nothing for a plant).
 fn shaded(texture: &str, method: &str, occlusion: f32) -> Tag {
+    tinted(texture, method, occlusion, "none")
+}
+
+/// The same, coloured by where the block stands.
+fn tinted(texture: &str, method: &str, occlusion: f32, tint: &str) -> Tag {
     compound(vec![
         ("ambient_occlusion", Tag::Float(occlusion)),
         ("packed_bools", Tag::Byte(5)),
         ("render_method", text(method)),
         ("texture", text(texture)),
-        ("tint_method", text("none")),
+        ("tint_method", text(tint)),
     ])
+}
+
+/// How a block is coloured by where it stands: not at all, but for what stands in for leaves.
+fn tint(b: &Block) -> &'static str {
+    if let Look::Leaves(kind) = b.look { crate::data::leaves::KINDS[kind as usize].tint } else { "none" }
 }
 
 /// The tags that make Bedrock's tools treat a block as they treat vanilla's: which kind
@@ -121,7 +131,7 @@ fn geometry_of_bones(identifier: &str, bones: Vec<(&str, Tag)>) -> Tag {
 
 /// A block's pictures on its faces, in one of the ways it is drawn.
 fn pictures(b: &Block, d: &Drawn) -> Tag {
-    materials(d.pictures.iter().map(|(name, texture)| (name.as_str(), shaded(texture, d.render, occlusion(b)))).collect())
+    materials(d.pictures.iter().map(|(name, texture)| (name.as_str(), tinted(texture, d.render, occlusion(b), tint(b)))).collect())
 }
 
 /// A plate's, a rail's or a tall plant's other picture: pressed, with power, round a corner, or that
@@ -316,9 +326,11 @@ pub fn definition(b: &Block, k: usize) -> Compound {
         root.insert("blockTags", Tag::List(8, tags));
     }
     root.insert("components", compound(components));
+    // (Nobody is offered what stands in for leaves.)
+    let menu = if matches!(b.look, Look::Leaves(_)) { "none" } else if plant { "nature" } else { "construction" };
     root.insert(
         "menu_category",
-        compound(vec![("category", text(if plant { "nature" } else { "construction" })), ("group", text("")), ("is_hidden_in_commands", flag(false))]),
+        compound(vec![("category", text(menu)), ("group", text("")), ("is_hidden_in_commands", flag(false))]),
     );
     root.insert("molangVersion", Tag::Int(13));
     // Its states: the way it is turned, and the properties of its own. What is different
@@ -537,7 +549,7 @@ fn conductivity(conducts: bool) -> Tag {
 /// The bits that fly when a block breaks: a picture of its own where its faces do not say.
 fn bits(b: &Block, d: &Drawn) -> Tag {
     let texture = if b.look == Look::Unseen || d.model.is_some() { d.textures[0].as_str() } else { "" };
-    compound(vec![("particle_count", Tag::Int(100)), ("texture", text(texture)), ("tint_method", text("none"))])
+    compound(vec![("particle_count", Tag::Int(100)), ("texture", text(texture)), ("tint_method", text(tint(b)))])
 }
 
 fn emission(d: &Drawn) -> Tag {
