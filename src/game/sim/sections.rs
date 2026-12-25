@@ -12,6 +12,7 @@ use crate::data::reloaded::Reloaded;
 use crate::game::mob::types_gen::{self, base, id};
 use crate::game::mob::{Mob, projectile, types};
 use crate::game::physics::Aabb;
+use crate::memory::slim;
 use rustc_hash::FxHashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -335,6 +336,7 @@ impl Sections {
             c.leave(l.id, l.slot);
             if c.0.iter().all(|l| l.is_empty()) {
                 self.cubes.remove(&l.section);
+                slim(&mut self.cubes);
             }
         }
     }

@@ -9,7 +9,7 @@ use crate::data::generated as ids;
 use crate::game::collide::Who;
 use crate::game::physics::Aabb;
 use rustc_hash::FxHashMap;
-use std::cell::Cell;
+use crate::memory::Kept;
 use std::sync::Arc;
 
 /// Which node evaluator a navigation uses.
@@ -179,7 +179,7 @@ struct Place {
     ty: Option<PathType>,
 }
 
-/// The room a search works in, left (empty) for the thread's next one.
+/// The room a search works in, left (empty) for the next one.
 #[derive(Default)]
 struct Room {
     nodes: Vec<Node>,
@@ -188,7 +188,7 @@ struct Room {
     heap: Vec<u32>,
 }
 
-thread_local!(static ROOM: Cell<Option<Room>> = const { Cell::new(None) });
+static ROOM: Kept<Room> = Kept::new();
 
 impl Drop for Finder<'_> {
     fn drop(&mut self) {
@@ -199,7 +199,7 @@ impl Drop for Finder<'_> {
         room.places.clear();
         room.collisions.clear();
         room.heap.clear();
-        ROOM.set(Some(room));
+        ROOM.put(room);
     }
 }
 

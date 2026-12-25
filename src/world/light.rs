@@ -13,6 +13,7 @@ use super::dim::Dim;
 use super::flood::{Buffers, Flood, levels_of};
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
+use crate::memory::Kept;
 use std::ops::Range;
 
 /// The chunks the engine works on: one, or a rectangle of the world's.
@@ -324,11 +325,11 @@ pub fn relight_chunk_standalone(c: &mut Chunk) {
         c.sky[li] = Light::one(0);
         c.block_light[li] = Light::one(0);
     }
-    let mut buffers = BUFFERS.take();
+    let mut buffers = BUFFERS.take().unwrap_or_default();
     if c.dim.has_skylight() {
         buffers = sky_light_standalone(c, buffers);
     }
-    BUFFERS.set(block_light_standalone(c, buffers));
+    BUFFERS.put(block_light_standalone(c, buffers));
     for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
         l.normalize();
     }
@@ -417,7 +418,7 @@ pub fn relight_borders<V: LightView + ?Sized>(v: &mut V) {
         if sky && !v.has_sky() {
             continue;
         }
-        let mut f = Flood::new(&*v, sky, lys.clone(), BUFFERS.take());
+        let mut f = Flood::new(&*v, sky, lys.clone(), BUFFERS.take().unwrap_or_default());
         // Each pair of chunks side by side. Within a chunk light has gone where it goes. It
         // crosses over where the other side is darker by more than the step takes.
         for slot in 0..9 {
@@ -457,19 +458,12 @@ pub fn relight_borders<V: LightView + ?Sized>(v: &mut V) {
             }
         }
         f.go();
-        BUFFERS.set(f.changed().write(v, sky));
+        BUFFERS.put(f.changed().write(v, sky));
     }
 }
 
-thread_local! {
-    /// Grows large with every chunk, so it is kept from one to the next.
-    static BUFFERS: std::cell::Cell<Buffers> = const { std::cell::Cell::new(Buffers::new()) };
-}
-
-/// This thread will not light chunks for a while.
-pub fn drop_buffers() {
-    BUFFERS.take();
-}
+/// They grow large with every chunk, so they are kept from one to the next.
+static BUFFERS: Kept<Buffers> = Kept::new();
 
 #[cfg(test)]
 mod tests {
