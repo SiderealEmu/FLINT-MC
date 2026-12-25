@@ -39,7 +39,7 @@ With `flint --new-plugin my-plugin java` (or `kotlin`) you stay in the language 
 | Vault, an economy | plugins [ask each other](data.md#asking-another-plugin): `bank` answers what somebody has, `bakery` sells for it |
 | PlaceholderAPI | [words that stand for something](texts.md#words-that-stand-for-something): `{player.health}`, `{bank.balance}`, in every text |
 | LuckPerms | built in: `/perm`, groups, prefixes, ranks that end ([Permissions](server.md#permissions)) |
-| WorldEdit, FAWE, schematics | [many blocks at once](events.md#many-blocks-at-once) and [buildings from other programs](land.md#buildings-from-other-programs) |
+| WorldEdit, FAWE, schematics | [many blocks at once](events.md#many-blocks-at-once) and [buildings from other programs](land.md#buildings-from-other-programs); `mason` is an example: shapes, copies, brushes, undo |
 | WorldGuard, claims | [protecting land](players.md#protecting-land), with all the ways a change can come |
 | CoreProtect | built into the server: `/history` and what goes with it |
 | Citizens | [people who are no players](mobs.md#people-who-are-no-players) |

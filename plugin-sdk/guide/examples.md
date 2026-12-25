@@ -137,9 +137,10 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`watchman`](../examples/watchman/src/lib.rs) keeps watch over a village: a person with news and a button for
   phones, `/siege` for a raid with waves told to all, a bell that calls everybody but not all the time, and
   note blocks that are silent at night.
-- [`mason`](../examples/mason/src/lib.rs) is a small world editor: mark a box with an axe (and see it drawn), then `/mason set`,
-  `replace`, `walls`, `copy`, `paste right` and `undo`; `load` and `save` for the files of WorldEdit,
-  Litematica and structure blocks of both editions.
+- [`mason`](../examples/mason/src/lib.rs) is a world editor: mark a box with an axe (and see it drawn), then
+  `/mason set 3 stone 1 andesite`, `walls`, `ball`, `tube`, `pyramid`, `replace`, `stack`, `move`, `copy`, `paste right`,
+  `renew` (the land as it was) and `undo`; brushes that build, paint and smooth the ground where one looks;
+  `load` and `save` for the files of WorldEdit, Litematica and structure blocks of both editions.
 - [`board`](../examples/board/src/lib.rs) shows a sidebar, texts around the player list, names and lines
   of chat as the owner writes them in `plugins/board/board.txt`, with [words](texts.md#words-that-stand-for-something)
   such as `{bank.balance}` that any other plugin fills in.

@@ -82,3 +82,166 @@ test Not everybody may
   Steve joins
   Steve runs /mason wand
   Steve has no minecraft:wooden_axe
+
+test What there is of a shape
+  console runs /tp Alex 0 -60 0
+  Alex runs /mason around 2 5
+  Alex sees "Corner 2: 2 -56 2 (125 blocks)" in the action bar
+  Alex runs /mason set hollow stone
+  Alex sees "98 blocks changed"
+  check blocks -1 -59 -1 1 -57 1 -1 -40 -1 all
+  Alex runs /mason undo
+  Alex runs /mason walls glass
+  Alex sees "80 blocks changed"
+  Alex runs /mason undo
+  Alex runs /mason ball stone
+  Alex sees "81 blocks changed"
+  check block 0 -60 0 minecraft:stone
+  check block 2 -60 0 minecraft:air
+  check block 2 -58 0 minecraft:stone
+  Alex runs /mason undo
+  Alex runs /mason tube hollow stone
+  Alex sees "60 blocks changed"
+  check block 0 -58 0 minecraft:air
+  Alex runs /mason undo
+  console runs /tp Alex 0 -60 0
+  Alex runs /mason around 2 3
+  Alex runs /mason pyramid sandstone
+  Alex sees "35 blocks changed"
+  check block 0 -58 0 minecraft:sandstone
+  check block 1 -58 0 minecraft:air
+  check block 1 -59 1 minecraft:sandstone
+  check block 2 -60 2 minecraft:sandstone
+
+test Several blocks in one place
+  console runs /tp Alex 0 -60 0
+  Alex runs /mason around 4 1
+  Alex runs /mason set 3 stone 1 minecraft:gold_block
+  Alex sees "81 blocks changed"
+  Alex runs /mason size
+  Alex sees "9 x 1 x 9: stone *, gold_block *"
+  Alex runs /mason replace gold_block oak_stairs[facing=east] oak_stairs[facing=west]
+  Alex runs /mason replace oak_stairs[facing=east] stone
+  Alex runs /mason replace oak_stairs stone
+  Alex runs /mason size
+  Alex sees "9 x 1 x 9: stone 81"
+  Alex runs /mason set stone 3
+  Alex sees "3 of what?"
+
+test Beside it again, and away
+  console runs /setblock 0 -60 0 minecraft:gold_block
+  console runs /setblock 1 -60 0 minecraft:iron_block
+  console runs /tp Alex 0 -60 0 -90 0
+  Alex runs /mason 1
+  console runs /tp Alex 1 -60 0 -90 0
+  Alex runs /mason 2
+  Alex runs /mason stack 2
+  Alex sees "4 blocks changed"
+  check block 4 -60 0 minecraft:gold_block
+  check block 5 -60 0 minecraft:iron_block
+  Alex runs /mason undo
+  check block 4 -60 0 minecraft:air
+  console runs /tp Alex 0 -60 0 0 -90
+  Alex runs /mason move 3
+  Alex sees "4 blocks changed"
+  check block 0 -60 0 minecraft:air
+  check block 0 -57 0 minecraft:gold_block
+  Alex runs /mason size
+  Alex sees "2 x 1 x 1: gold_block 1, iron_block 1"
+  console runs /tp Alex 0 -60 0 90 0
+  Alex runs /mason move 1
+  Alex sees "3 blocks changed"
+  check block 1 -57 0 minecraft:air
+  check block 0 -57 0 minecraft:iron_block
+  check block -1 -57 0 minecraft:gold_block
+  Alex runs /mason undo
+  Alex runs /mason undo
+  check block 0 -60 0 minecraft:gold_block
+  check block 1 -60 0 minecraft:iron_block
+
+test A copy as in a mirror
+  console runs /setblock 1 -60 1 minecraft:gold_block
+  console runs /setblock 2 -60 1 minecraft:oak_stairs[facing=east]
+  console runs /tp Alex 1 -60 1 0 0
+  Alex runs /mason 1
+  console runs /tp Alex 2 -60 1 0 0
+  Alex runs /mason 2
+  console runs /tp Alex 0 -60 0 0 0
+  Alex runs /mason copy
+  Alex runs /mason paste mirrored
+  Alex sees "2 blocks changed"
+  check block -1 -60 1 minecraft:gold_block
+  check block -2 -60 1 minecraft:oak_stairs[facing=west]
+
+test Land as it was
+  console runs /setblock 3 -61 3 minecraft:gold_block
+  console runs /tp Alex 3 -61 3
+  Alex runs /mason around 0
+  Alex runs /mason renew
+  wait 3 seconds
+  Alex sees "1 block changed"
+  check block 3 -61 3 minecraft:grass_block
+  Alex runs /mason undo
+  check block 3 -61 3 minecraft:gold_block
+
+test Brushes
+  console runs /tp Alex 0 -60 0
+  Alex looks at 0 -61 2
+  Alex runs /mason brush ball 1 gold_block
+  Alex selects minecraft:brush
+  Alex uses
+  Alex sees "19 blocks changed" in the action bar
+  check block 0 -61 2 minecraft:gold_block
+  check block 0 -60 3 minecraft:gold_block
+  check block 1 -60 3 minecraft:air
+  console runs /clear Alex
+  Alex looks at 0 -60 1
+  Alex runs /mason brush paint 1 stone
+  Alex selects minecraft:brush
+  Alex uses
+  Alex sees "9 blocks changed" in the action bar
+  check block 0 -60 2 minecraft:stone
+  check block 0 -59 1 minecraft:air
+  check block 0 -61 1 minecraft:stone
+  Alex runs /mason undo
+  Alex runs /mason undo
+  check block 0 -60 1 minecraft:air
+  check block 0 -61 1 minecraft:grass_block
+
+test The ground made smoother
+  console runs /tp Alex 0 -60 0
+  Alex runs /mason brush smooth 3
+  Alex selects minecraft:brush
+  console runs /setblock 0 -60 5 minecraft:dirt
+  console runs /setblock 1 -61 5 minecraft:air
+  console runs /setblock -1 -60 5 minecraft:poppy
+  Alex looks at 0 -60 5
+  Alex uses
+  check block 0 -60 5 minecraft:air
+  check block 0 -61 5 minecraft:dirt
+  check block 1 -61 5 minecraft:dirt
+  check block -1 -60 5 minecraft:poppy
+  check block -1 -61 5 minecraft:grass_block
+  console runs /fill -8 -60 6 8 -57 14 minecraft:grass_block
+  console runs /setblock 0 -56 6 minecraft:poppy
+  Alex looks at 0 -57 6
+  Alex uses
+  check block 0 -57 6 minecraft:poppy
+  check block 0 -60 5 minecraft:dirt
+  Alex runs /mason undo
+  check block 0 -57 6 minecraft:grass_block
+  check block 0 -56 6 minecraft:poppy
+
+test What cannot be
+  Alex runs /mason undo
+  Alex sees "There is nothing left to undo"
+  Alex runs /mason around 200
+  Alex runs /mason set stone
+  Alex sees "are too many: at most 4,000,000 blocks"
+  Alex runs /mason around 2
+  Alex runs /mason ball nonsense
+  Alex sees "It stopped there: *nonsense"
+  Alex runs /mason set
+  Alex sees "Unknown or incomplete command"
+  Alex runs /mason brush ball 1 3
+  Alex sees "3 of what?"

@@ -4780,6 +4780,21 @@ async function mason(c, run, rid) {
   check('blocks go into a file of Bedrock\'s structure blocks and come out the same', said[0].includes('4 blocks copied') && said[1].includes('bed.mcstructure: ') && said[2].includes('2 x 1 x 2 with 0 living in it') && said[3].includes('4 blocks changed') &&
     await is(`if blocks ${X} ${Y} ${Z} ${X + 1} ${Y} ${Z + 1} ${X + 8} ${Y} ${Z} all`) && val(again[0], 'color') === 5 && val(again[1], 'color') === 5 && val(again[2], 'Rotation') === 112.5, short([said, again]))
   await run('/mason undo', 500); await run(`/fill ${X} ${Y} ${Z} ${X + 9} ${Y} ${Z + 1} air`); await run('/kill @e[type=item]')
+
+  // A brush works where one looks, with a click in the air.
+  await run('/clear'); await run(`/tp BedPlug ${X}.5 ${Y} ${Z}.5 0 30`, 500)
+  c.got.inventory_slot = []
+  await run('/mason brush ball 1 stone', 500)
+  const brush = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id !== 0).pop()
+  if (brush) c.queue('mob_equipment', { runtime_entity_id: rid, item: brush.item, slot: brush.slot, selected_slot: brush.slot, window_id: 'inventory' })
+  await sleep(200); c.got.text = []
+  if (brush) c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+    transaction_data: { action_type: 'click_air', trigger_type: 'player_input', block_position: { x: 0, y: 0, z: 0 }, face: 255, hotbar_slot: brush.slot, hand: 'main_hand',
+      held_item: brush.item, player_pos: { x: X + 0.5, y: Y + 1.62, z: Z + 0.5 }, click_pos: { x: 0, y: 0, z: 0 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+  await sleep(400)
+  check('a brush builds a ball where its player looks', tips().some(t => t.includes('19 blocks changed')) && await is(`if block ${X} ${Y} ${Z + 3} stone`), short(tips()))
+  await run('/mason undo', 400); await run('/clear')
+  check('and it is gone again', await is(`if block ${X} ${Y} ${Z + 3} air`), short(tips()))
 }
 
 // Commands whose plugin says how they are written (API 0.87): what the client is told of them,

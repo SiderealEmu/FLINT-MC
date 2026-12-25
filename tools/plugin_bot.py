@@ -6584,6 +6584,16 @@ def mason(op, user, folder):
     changed('mason set air', '24,576'); op.run('gamerule random_tick_speed 3')
     op.run('mason none', 0.3); op.pk.clear(); op.run('mason 1', 0.3); drawn = beams(op, {}); had = len(drawn); op.pk.clear(); op.run('mason none', 0.3); beams(op, drawn)
     expect(had == 12 and not drawn, f'/mason none takes the lines away ({had}, {len(drawn)} are left)')
+    # Shapes of several blocks, and a brush used in the air, which works where its player looks.
+    op.run('clear'); op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 30', 0.4); op.run('mason around 3 7')
+    ok = changed('mason ball hollow 3 stone 1 gold_block', '98'); r = said()
+    expect(ok and there(f'if block {x} {y + 3} {z} air') and not there(f'if block {x} {y + 6} {z} air'), f'a hollow ball of two blocks ({r})')
+    expect(changed('mason undo', '98') and there(f'if block {x} {y + 6} {z} air'), f'and it is gone again ({said()})')
+    op.run('mason brush smooth 2'); op.send(54, struct.pack('>h', 0)); op.run(f'setblock {x} {y} {z + 3} dirt', 0.3); op.pk.clear()
+    op.use_item(0.0, 25.0); op.pump(0.4)
+    expect(any(b'2 blocks changed' in d for p, d in op.pk) and there(f'if block {x} {y} {z + 3} air'), f'a brush smooths a heap of earth away from afar ({[d[:60] for p, d in op.pk if b"chang" in d or b"reach" in d]})')
+    op.run('mason undo', 0.3); expect(there(f'if block {x} {y} {z + 3} dirt'), 'and undo puts it back')
+    op.run(f'setblock {x} {y} {z + 3} air'); op.run('mason none')
     op.run('clear'); op.run('kill @e[type=item]')
     buildings(op, os.path.join(folder, 'plugins', 'mason', 'buildings'), changed)
 
