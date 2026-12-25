@@ -384,7 +384,13 @@ impl Sim {
             }
             let mut dice = Default::default();
             for e in &p.extra.entities {
-                self.add_generated(e, &mut dice);
+                let id = self.add_generated(e, &mut dice);
+                // (Vanilla turns it after its data are read, which bring what they say into one full turn.)
+                if let (Some(id), Some([yaw, pitch])) = (id, e.numbers::<2>("Rotation").map(|v| v.map(|n| n as f32)))
+                    && yaw.abs() >= 360.0
+                {
+                    self.turn_ent(id, [yaw, pitch]);
+                }
             }
         }
     }
