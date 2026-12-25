@@ -344,7 +344,7 @@ impl RegionFile {
 
     /// Have the header name the chunks written since the last time, once they are on the disk,
     /// and let go of those before them.
-    fn commit(&mut self) -> io::Result<()> {
+    pub(super) fn commit(&mut self) -> io::Result<()> {
         if self.begun.is_empty() {
             return Ok(());
         }
@@ -384,6 +384,13 @@ impl RegionFile {
             self.file.sync_data()?;
         }
         Ok(())
+    }
+
+    /// The chunks it has, row by row, and when each was written.
+    pub(super) fn held(&self) -> Vec<(i32, i32, u32)> {
+        let name = self.path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        let Some((rx, rz)) = RegionStore::named(name).filter(|(x, z)| x.abs() <= 60_000 && z.abs() <= 60_000) else { return Vec::new() };
+        (0..1024).filter(|&i| self.locations[i as usize].1 > 0).map(|i| (rx * 32 + i % 32, rz * 32 + i / 32, self.timestamps[i as usize])).collect()
     }
 
     /// When each chunk was written, None where there is none.

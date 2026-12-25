@@ -449,6 +449,8 @@ pub(super) struct Seen {
     pub sides: Arc<commands::scoreboard::Sides>,
     /// The time of the world in this tick.
     pub now: u64,
+    /// The five days of `--demo` are over.
+    pub demo_over: bool,
 }
 
 /// What the server keeps for this from tick to tick.
@@ -551,6 +553,7 @@ impl Sim {
         let now = self.world.game_time() + 1;
         let seen = Seen {
             chain_limit: self.cmd.admin.settings.max_chained_neighbor_updates,
+            demo_over: self.demo_is_over(now),
             range_pct: self.cmd.admin.settings.entity_broadcast_range_percentage,
             no_holders: self.cmd.scores.no_holders(),
             stat_objectives: self.has_stat_objectives(),
