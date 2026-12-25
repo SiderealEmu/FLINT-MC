@@ -155,7 +155,8 @@ what it sends.
 - **Rock nobody can see goes out as plain rock** (`plain_buried_rock = true`; `world/buried.rs`). Neither game draws the side
   of a block that touches a solid one, so what has nothing but rock around it is on nobody's screen, yet ores, tuff,
   gravel and the ragged border of deepslate are most of what a chunk packs into. Each section goes out with the commonest of
-  its hidden blocks in place of all of them. @@NUMBERS@@
+  its hidden blocks in place of all of them. On natural land that makes a
+  chunk 33% smaller for Java (5.9 to 4.0 kB) and 39 to 42% for Bedrock (5.1 to 3.1 kB), in the Nether a sixth to a third.
   Players see the same as without it: hidden is only what has two blocks of rock on every side, so that what a dug block lays
   open is there before the server has heard of the digging; when rock goes in any way (dug, blown up, pushed, replaced),
   what loses its cover is told just before that; and within 12 blocks of a player's eyes nothing is hidden, for those who

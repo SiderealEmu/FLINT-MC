@@ -167,7 +167,12 @@ def main():
     pairs = {}
 
     def say(c):
-        for s in both: s.rc.cmd(c)
+        """On both; again on one whose land there is not loaded yet."""
+        for s in both:
+            for _ in range(100):
+                if 'not loaded' not in s.rc.cmd(c): break
+                pump(0.05)
+            else: print('never loaded:', c)
 
     def pump(secs):
         end = time.time() + secs
