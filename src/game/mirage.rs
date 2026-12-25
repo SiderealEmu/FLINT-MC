@@ -271,6 +271,11 @@ impl Mirages {
         }
     }
 
+    /// Whether another sea than the real one is shown in a chunk.
+    pub fn has_sea(&self, chunk: ChunkPos) -> bool {
+        self.seas.contains_key(&chunk)
+    }
+
     /// Whether the sea is shown as it is, everywhere.
     pub fn sea_is_still(&self) -> bool {
         self.seas.is_empty()

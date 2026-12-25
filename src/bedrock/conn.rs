@@ -1,6 +1,6 @@
 //! One Bedrock connection: network settings → login → resource packs → start game → play.
 
-use super::blocks::{liquid, put_synced, put_update};
+use super::blocks::{liquid, put_prompt, put_synced, put_update};
 use super::display::Form;
 use super::packets::*;
 use super::link::{self, Datagram, Link, Listed, Piece};
@@ -72,6 +72,9 @@ const MAX_PIECES: usize = 8192;
 const DATAGRAMS: usize = 256;
 /// Remarks of a client that go into the log.
 const MAX_REMARKS: u8 = 10;
+/// How many chunks around the player a shown sea is drawn at once: farther away holes are small, and it is
+/// work for the device.
+const PROMPT: i32 = 3;
 /// Chunks per spliced batch: keeps a batch comfortably under the client's limits.
 const CHUNKS_PER_BATCH: usize = 32;
 /// The most chunks as seen from afar a player has asked for at a time. Players take turns that
@@ -287,6 +290,8 @@ struct Conn {
     far_more: bool,
     /// The blocks the client is shown in place of the real ones.
     mirages: crate::game::mirage::Mirages,
+    /// The blocks told of now are to be drawn at once (`put_prompt`).
+    prompt: bool,
     drawings: drawings::Drawings,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
@@ -696,6 +701,7 @@ impl Conn {
             far_asked: FxHashSet::default(),
             far_more: false,
             mirages: Default::default(),
+            prompt: false,
             drawings: Default::default(),
             viewer: Default::default(),
             chunks_rx,
@@ -3220,6 +3226,7 @@ impl Conn {
         }
         match self.falls.remove(&[x, y, z]).filter(|f| self.entities.contains_key(&f.0)) {
             Some((id, landed)) => self.send(UPDATE_BLOCK_SYNCED, |b| put_synced(b, [x, y, z], hash, id, landed)),
+            None if self.prompt => self.send(UPDATE_BLOCK, |b| put_prompt(b, [x, y, z], hash, false)),
             None => self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], hash, false)),
         }
         if layer {
@@ -3580,10 +3587,13 @@ impl Conn {
         let hashes = data::java_to_bedrock();
         list.sort_by_key(|([x, y, z], state, _)| (hashes[*state as usize], *y, *z, *x));
         for &(at, state, layer) in &*list {
-            if self.loaded.contains(&ChunkPos::of_block(at[0], at[2])) {
+            let chunk = ChunkPos::of_block(at[0], at[2]);
+            if self.loaded.contains(&chunk) {
+                self.prompt = self.mirages.has_sea(chunk) && self.center.is_some_and(|c| (c.x - chunk.x).abs().max((c.z - chunk.z).abs()) <= PROMPT);
                 self.block_changed(at, state, layer);
             }
         }
+        self.prompt = false;
     }
 
     fn text(&mut self, msg: &str) {
