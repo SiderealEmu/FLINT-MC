@@ -542,6 +542,22 @@ Everything below works the same for Java and Bedrock players. Names are vanilla 
 names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 `minecraft:entity.enderman.teleport`), and Flint translates them for Bedrock.
 
+| About | Read |
+| --- | --- |
+| Hear of things and act | [Events](#events), [Calls](#calls), [Many blocks at once](#many-blocks-at-once), [Whole chunks](#whole-chunks), [Breaking blocks for a player](#breaking-blocks-for-a-player), [Work on other cores](#work-on-other-cores) |
+| Commands and texts | [Commands with parts](#commands-with-parts), [Words to click on](#words-to-click-on), [Words that stand for something](#words-that-stand-for-something), [Icons in text](#icons-in-text), [Several languages](#several-languages) |
+| What players see | [Menus and the screen](#menus-and-the-screen), [What only one player sees](#what-only-one-player-sees), [Marks on the locator bar](#marks-on-the-locator-bar), [Scenes: the camera and the dark](#scenes-the-camera-and-the-dark), [Pictures and maps](#pictures-and-maps), [Fog for one Bedrock player](#fog-for-one-bedrock-player), [The server list](#the-server-list) |
+| Players | [Looking after players](#looking-after-players), [Scores and teams](#scores-and-teams), [Records, borders and finding places](#records-borders-and-finding-places), [Fights](#fights), [Protecting land](#protecting-land), [Disguises](#disguises), [Skins for players](#skins-for-players), [Animations for players](#animations-for-players), [Players see their own body](#players-see-their-own-body), [Clicks on a phone](#clicks-on-a-phone) |
+| Items | [Items of your own](#items-of-your-own), [Food, tools, armour and shields](#food-tools-armour-and-shields), [Items held in use](#items-held-in-use), [Larger in the hand](#larger-in-the-hand), [What an item is good for, and what its tooltip says](#what-an-item-is-good-for-and-what-its-tooltip-says), [Enchanting and repairing](#enchanting-and-repairing), [Enchantments of your own](#enchantments-of-your-own), [Recipes](#recipes), [Where things come from](#where-things-come-from) |
+| Blocks | [Blocks of your own](#blocks-of-your-own), [Plants and crops](#plants-and-crops), [Trees](#trees), [Liquids of your own](#liquids-of-your-own), [Models that turn and spin](#models-that-turn-and-spin), [Machines](#machines), [Structures that move](#structures-that-move) |
+| Mobs and people | [Mobs of your own](#mobs-of-your-own), [Guards and companions](#guards-and-companions), [Pets, young ones and leads](#pets-young-ones-and-leads), [People who are no players](#people-who-are-no-players), [Raids](#raids) |
+| The land | [Worlds of your own](#worlds-of-your-own), [Ores and plants in the land](#ores-and-plants-in-the-land), [Templates, trees and structures](#templates-trees-and-structures), [Buildings from other programs](#buildings-from-other-programs), [World generation and other data pack files](#world-generation-and-other-data-pack-files) |
+| Changing the game itself | [Loot](#loot), [What is left behind](#what-is-left-behind), [The game's own screens](#the-games-own-screens), [What the game does by itself](#what-the-game-does-by-itself) |
+| Sound and looks | [Sounds of your own](#sounds-of-your-own), [Music discs, goat horns and paintings](#music-discs-goat-horns-and-paintings), [Particles of your own](#particles-of-your-own), [Files of your own in the resource packs](#files-of-your-own-in-the-resource-packs), [Mods in players' games](#mods-in-players-games) |
+| The server and its owner | [Settings for the server's owner](#settings-for-the-servers-owner), [Permissions](#permissions), [Running the server](#running-the-server) |
+| Data, other plugins and the network | [A database](#a-database), [Asking another plugin](#asking-another-plugin), [Web requests](#web-requests), [A web site](#a-web-site), [Web sockets](#web-sockets), [TCP lines](#tcp-lines) |
+| Ready to read and to copy | [Examples](#examples) |
+
 ### Events
 
 Implement any of these `Plugin` methods. Leave out the ones you don't need: Flint stops
