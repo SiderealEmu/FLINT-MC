@@ -140,9 +140,11 @@ fn to_screen(to: &mut impl Write, lines: &[String], lost: usize) {
     for line in lines {
         let _ = to.write_all(line.as_bytes());
     }
-    if lost > 0 {
-        let _ = to.write_all(format!("({lost} more lines are not shown: the terminal took none for a while)\n").as_bytes());
-    }
+    let _ = to.write_all(left_out(lost).as_bytes());
+}
+
+fn left_out(lost: usize) -> String {
+    if lost == 0 { String::new() } else { format!("({lost} more lines are not shown: the terminal took none for a while)\n") }
 }
 
 fn put(line: String, matters: bool) {
@@ -198,6 +200,7 @@ pub fn file_is_mine(mine: bool) {
 
 /// Before the process ends: see that what was logged is in the file, unless it takes too long.
 pub fn finish() {
+    crate::terminal::close();
     let last = FILE.state.lock().taken;
     FILE.wait(last, Duration::from_secs(2));
 }
@@ -222,13 +225,18 @@ pub fn init() {
         Ok("error") => log::LevelFilter::Error,
         _ => log::LevelFilter::Info,
     };
-    SCREEN.start("log", |lines, lost| to_screen(&mut std::io::stderr(), lines, lost));
+    SCREEN.start("log", |lines, lost| {
+        crate::terminal::show(lines, &left_out(lost), || to_screen(&mut std::io::stderr(), lines, lost));
+    });
     // What a thread says when it panics goes to the terminal by itself.
     let usual = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |p| {
         let (_, time) = crate::watchdog::utc_now();
         let who = std::thread::current();
         let kept = FILE.push(format!("[{time} ERROR] thread '{}' {p}\n", who.name().unwrap_or("<unnamed>")));
+        if cfg!(panic = "abort") {
+            crate::terminal::close();
+        }
         usual(p);
         FILE.wait(kept, Lines::PATIENCE);
     }));

@@ -583,8 +583,8 @@ impl NormalNoise {
             .and_then(|a| a.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_f64()).collect())
             .unwrap_or_default();
-        // (`Parameters.CODEC`; the words for it come from `land_format`.)
-        if !(-32..=32).contains(&base_octave) || !(1..=32).contains(&octave_count) || !modifiers.is_empty() && modifiers.len() != octave_count as usize {
+        // (What data packs may ask for is less: `land_format`.)
+        if !(0..=1000).contains(&octave_count) || !modifiers.is_empty() && modifiers.len() < octave_count as usize {
             return None;
         }
         Some(Self::new(base_amplitude, base_octave, octave_count, normalize, modifiers))
