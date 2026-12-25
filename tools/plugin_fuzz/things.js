@@ -35,12 +35,13 @@ const kinds = {
   paintings: ['CustomPainting', 'p', 0.2],
   particles: ['CustomParticle', 'q', 0.3],
   enchantments: ['CustomEnchantment', 'n', 0.3],
+  menuPictures: ['MenuPicture', 'w', 0.2],
 }
 const count = kind => Math.ceil(kinds[kind][2] * words.things)
 const own = kind => Array.from({ length: count(kind) }, (_, i) => `mess:${kinds[kind][1]}${i}`)
 
 /** The names of its own things, for calls to be about: { item: ['mess:i0', ...], block, entity, ... } */
-export const names = !words.things ? {} : { item: [...own('items'), ...own('blocks')], block: own('blocks'), entity: own('mobs'), enchantment: own('enchantments') }
+export const names = !words.things ? {} : { item: [...own('items'), ...own('blocks')], block: own('blocks'), entity: own('mobs'), enchantment: own('enchantments'), menuPicture: own('menuPictures') }
 
 export function things({ rnd, int, pick, chance, value }) {
   // (The first pictures are square; the others are wrong for nearly everything.)
@@ -194,6 +195,7 @@ export function things({ rnd, int, pick, chance, value }) {
     CustomHorn: name => ({ name, sound: local('sounds'), title: shown(), seconds: between(1, 10), range: between(1, 256) }),
     CustomPainting: name => ({ name, picture: picture(), ...(n => ({ width: n, height: n }))(some(1, 4)), title: maybe(0.5, shown), author: maybe(0.5, shown), common: chance(0.5) }),
     CustomParticle: name => ({ name, texture: picture(), size: between(0.05, 4), endSize: maybe(0.4, () => between(0, 4)), minLife: some(1, 20), maxLife: some(20, 200), gravity: between(-0.05, 0.1), drag: between(0, 1), spin: between(0, 45), glows: chance(0.5), fades: chance(0.5) }),
+    MenuPicture: name => ({ name, texture: picture(), left: some(-128, 255), top: some(-128, 255), layer: some(0, 7) }),
     CustomEnchantment: name => ({
       name,
       displayName: shown(),
