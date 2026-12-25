@@ -2,7 +2,7 @@
 //! what its numbers may be. The generator's own code (`world::worldgen`) builds on that: it
 //! reads what was let through here.
 
-use super::codec::{C, C::*, F, F::*, Read, either, elements, field, list_of, not, read, read_fields};
+use super::codec::{C, C::*, F, F::*, Read, either, elements, field, in_turn, list_of, not, read, read_fields};
 use super::component_format::{FLOATS, POS, STATE};
 use super::entry_format::ANY;
 use super::env_format::{self, COUNT, doubles_within, some_weight, within};
@@ -370,7 +370,8 @@ const A_PROVIDER: C = C::Own(|t| {
         (true, true) => Read::fail(format!("Both alternatives read successfully, can not pick the correct one; first: {}; second: {}", show(t), show(t))),
         (true, false) => state,
         (false, true) => kind,
-        _ => Read::fail(format!("Failed to parse either. First: {}; Second: {}", state.err.unwrap_or_default(), kind.err.unwrap_or_default())),
+        // (`XorCodec` names the second first.)
+        _ => Read::fail(format!("{}; {}", kind.err.unwrap_or_default(), state.err.unwrap_or_default())),
     }
 });
 
@@ -1167,7 +1168,7 @@ const POOL_ALIAS: C = C::Own(|t| {
 /// `StructureTemplatePool.DIRECT_CODEC`.
 const POOL: C = Rec(&[
     Must("fallback", C::Own(|t| read(&TEMPLATE_POOL, t))),
-    Must("elements", List(&Rec(&[Must("element", ELEMENT), Must("weight", IntOf(1, 150))]))),
+    Must("elements", List(&C::Own(|t| in_turn(&[Must("element", ELEMENT)], &[Must("element", ELEMENT), Must("weight", IntOf(1, 150))], t)))),
 ]);
 
 /// `StructurePoolElement.CODEC`.
@@ -1282,7 +1283,7 @@ fn level_stem(t: &Tag) -> Read {
         "checkerboard" => &[Must("biomes", Set("worldgen/biome")), May("scale", IntOf(0, 62))],
         "fixed" => &[Must("biome", Reg("worldgen/biome"))],
         "multi_noise" => &[F::Own(|c| {
-            const LIST: &[F] = &[Must("biomes", NonEmpty(&List(&Rec(&[Must("parameters", POINT), Must("biome", Reg("worldgen/biome"))]))))];
+            const LIST: &[F] = &[Must("biomes", NonEmpty(&List(&C::Own(|t| in_turn(&[Must("parameters", POINT)], &[Must("parameters", POINT), Must("biome", Reg("worldgen/biome"))], t)))))];
             const PRESET: &[F] = &[Must("preset", Reg("worldgen/multi_noise_biome_source_parameter_list"))];
             either(read_fields(LIST, c).map(Tag::Compound), || read_fields(PRESET, c).map(Tag::Compound)).map(|t| match t {
                 Tag::Compound(c) => c,

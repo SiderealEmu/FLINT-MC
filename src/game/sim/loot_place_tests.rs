@@ -190,3 +190,25 @@ fn blocks_of_two_halves_drop_once() {
         }
     }
 }
+
+/// A real pack has whole numbers that are rounded from others of the same name.
+#[test]
+fn numbers_of_both_kinds_may_have_one_name() {
+    use crate::game::{loot_context, predicate};
+    use serde_json::{Value, json};
+    let Some(_) = own_process(module_path!(), "numbers_of_both_kinds_may_have_one_name") else { return };
+    let whole = json!({"type": "from_float", "input": {"type": "round", "input": {"type": "mul", "inputs": [1000, "t:n"]}}});
+    let files = |float: Value| {
+        let named = |kind: &str, v: &Value| (format!("context_{kind}_provider/t:n"), predicate::json_tag(v));
+        predicate::set_pack_entries([named("int", &whole), named("float", &float)].into_iter());
+        loot_context::check_file("context_int_provider", "t:n").and(loot_context::check_file("context_float_provider", "t:n"))
+    };
+    assert_eq!(files(json!({"type": "uniform", "min": "t:other", "max": 2})), Ok(()));
+    assert_eq!(files(json!({"type": "mul", "inputs": [2, "t:n"]})), Err("t:n of type minecraft:context_float_provider is recursively called".into()));
+    let chest = loot_context::id("chest").unwrap();
+    let refused = |modifier: Value| loot_context::check("item_modifier", &modifier, chest).is_err();
+    assert!(refused(json!({"type": "set_damage", "damage": "t:n"})), "that is the one that names itself");
+    let level = json!({"type": "enchantment_level", "amount": 1});
+    assert!(refused(json!({"type": "set_custom_model_data", "floats": {"values": [level]}})));
+    assert!(refused(json!({"type": "set_enchantments", "enchantments": {"sharpness": {"type": "from_float", "input": level}}})));
+}
