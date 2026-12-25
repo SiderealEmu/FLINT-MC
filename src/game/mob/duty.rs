@@ -11,6 +11,7 @@
 use super::brain::memory::{Mem, Tracker, Val, WalkTarget};
 use super::combat;
 use super::data::flag as shared;
+use super::decor::solid::Spot;
 use super::errand::{self, Errand};
 use super::goal::flag;
 use super::goals::{self, combat::within_melee_range, monster, pos};
@@ -100,6 +101,8 @@ pub struct Duty {
     /// To which place of its rounds it goes next, and whether it is on its way back.
     leg: usize,
     back: bool,
+    /// Which of its task's places are on moving structures, once that was looked at.
+    spots: Option<Vec<Option<Spot>>>,
     /// For how many ticks it rests still.
     rest: u32,
     foe: Option<Foe>,
@@ -146,7 +149,7 @@ pub fn set_task(m: &mut Mob, task: Option<Task>) -> Result<(), String> {
         Some(Task::Patrol { places, .. }) => nearest(m, places),
         _ => 0,
     };
-    d.task = task;
+    (d.task, d.spots) = (task, None);
     d.put_back(m);
     Ok(())
 }
@@ -244,7 +247,8 @@ pub fn tick(m: &mut Mob, cx: &mut Cx) {
         if let Some(t) = &mut d.trip {
             t.pause(m);
         }
-    } else if let Some(t) = d.task.take() {
+    } else if let Some(mut t) = d.task.take() {
+        d.sail(&mut t, cx);
         let held = std::mem::take(&mut d.holds);
         // Pets that sit, passengers and mobs on a lead stay where they are.
         if !(m.sitting || m.vehicle.is_some() || m.leash.is_some()) {
@@ -275,6 +279,22 @@ impl Duty {
     }
 
     // ----- its task -----
+
+    /// Its task's places that are on a moving structure go along with it.
+    fn sail(&mut self, task: &mut Task, cx: &Cx) {
+        let ships = &cx.scene.ships;
+        let places = match task {
+            Task::Stay { at, .. } => std::slice::from_mut(at),
+            Task::Patrol { places, .. } => &mut places[..],
+            Task::Follow { .. } | Task::Avoid { .. } => return,
+        };
+        let spots = self.spots.get_or_insert_with(|| places.iter().map(|&p| Spot::of(ships, p)).collect());
+        for (place, spot) in places.iter_mut().zip(spots) {
+            if let Some(now) = spot.and_then(|s| s.now(ships)) {
+                *place = now;
+            }
+        }
+    }
 
     fn work(&mut self, task: &Task, m: &mut Mob, cx: &mut Cx) {
         match task {
@@ -353,9 +373,8 @@ impl Duty {
         sleep::wake(m, cx);
         self.trip = Some(Errand::new(m, to, speed, close));
         if m.ai.brain.is_none() {
-            let block = to.map(|v| v.floor() as i32);
             goals::nav(m, |n, m| {
-                let way = n.way_to(m, cx, block);
+                let way = n.way_to(m, cx, to);
                 n.move_along(m, cx, way, speed)
             });
         }

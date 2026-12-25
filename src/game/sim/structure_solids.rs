@@ -526,7 +526,7 @@ impl Sim {
         let ship = |id: &i32| {
             let m = self.mobs.list.get(id).filter(|m| !m.removed)?;
             let s = moving::of(m)?;
-            Some(Ship { shape: s.solid()?.clone(), pos: m.pos, turn: s.turn })
+            Some(Ship::new(*id, s.solid()?.clone(), m.pos, s.turn))
         };
         self.mobs.moving.keys().filter_map(ship).collect()
     }
@@ -540,7 +540,7 @@ impl Sim {
             self.vehicle_of(*id).is_none() && !self.flies(*id) && {
                 let mut on = false;
                 let under = Aabb { min: [b.min[0], b.min[1] - STEADY, b.min[2]], max: [b.max[0], b.min[1] + STEADY, b.max[2]] };
-                Stands { shape, pos, turn }.each_in(&under, |c| on |= (c.bb.max[1] - b.min[1]).abs() < STEADY);
+                Stands { shape, pos, turn }.each_box(&under, |c| on |= (c.max[1] - b.min[1]).abs() < STEADY);
                 on
             }
         });
@@ -553,22 +553,37 @@ impl Sim {
     pub(super) fn take_along(&mut self, id: i32, was: (P3, Quat), now: (P3, Quat)) {
         let Some(shape) = self.solid_shape(id) else { return };
         let mut goes = self.feet_on(&shape, was);
+        let stood = goes.len();
         let r = shape.radius() + 1.0;
         for (e, b) in self.entities_in_box(&Aabb { min: now.0.map(|v| v - r), max: now.0.map(|v| v + r) }) {
             let hit = |(pos, turn): (P3, Quat)| {
                 let mut hit = false;
-                Stands { shape: &shape, pos, turn }.each_in(&b.inflate(-1.0e-3, -1.0e-3, -1.0e-3), |_| hit = true);
+                Stands { shape: &shape, pos, turn }.each_box(&b.inflate(-1.0e-3, -1.0e-3, -1.0e-3), |_| hit = true);
                 hit
             };
             if self.vehicle_of(e).is_none() && !self.flies(e) && !goes.iter().any(|g| g.0 == e) && hit(now) && !hit(was) {
                 goes.push((e, b));
             }
         }
-        for (e, b) in goes {
+        for (i, (e, b)) in goes.into_iter().enumerate() {
             let feet = [(b.min[0] + b.max[0]) / 2.0, b.min[1], (b.min[2] + b.max[2]) / 2.0];
             let there = turn::turned(now.1, turn::turned(turn::undone(was.1), minus(feet, was.0)));
+            let grounded = i < stood && self.is_grounded(e);
             self.nudge_entity(e, minus([0, 1, 2].map(|i| now.0[i] + there[i]), feet));
+            // (Who is only moved sideways has met no floor on that way, but the one under them came
+            // along. In the air they could hardly walk, and would find no way.)
+            if grounded && !self.is_grounded(e) {
+                if let Some(m) = self.mobs.list.get_mut(&e) {
+                    m.on_ground = true;
+                } else if let Some(l) = self.entities.get_mut(&e) {
+                    l.on_ground = true;
+                }
+            }
         }
+    }
+
+    fn is_grounded(&self, id: i32) -> bool {
+        self.mobs.list.get(&id).map_or_else(|| self.entities.get(&id).is_some_and(|e| e.on_ground), |m| m.on_ground)
     }
 
     /// A client has seen everything up to a tick (`Event::Stamp`).

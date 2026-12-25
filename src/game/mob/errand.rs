@@ -9,6 +9,7 @@
 //! What it does until it is told otherwise is its duty (`duty`), which waits for an errand.
 
 use super::brain::memory::{Mem, Val, WalkTarget};
+use super::decor::solid::Spot;
 use super::kinds::{piglin_base, warden};
 use super::types_gen::id as ty;
 use super::{Action, Cx, Mob, duty, goals};
@@ -26,6 +27,8 @@ pub struct Errand {
     /// The nearest it has been to the place, and for how many looks it came no nearer.
     nearest: f64,
     no_nearer: u8,
+    /// Where that is on a moving structure, once it was looked at whether it is on one.
+    spot: Option<Option<Spot>>,
 }
 
 /// How often the mob's progress is looked at, in ticks.
@@ -64,7 +67,7 @@ pub fn goes_after(m: &Mob) -> Option<i32> {
 
 impl Errand {
     pub fn new(m: &Mob, to: [f64; 3], speed: f64, close: f64) -> Errand {
-        Errand { to, speed, close, was: m.pos, still: 0, nearest: away(m, to), no_nearer: 0 }
+        Errand { to, speed, close, was: m.pos, still: 0, nearest: away(m, to), no_nearer: 0, spot: None }
     }
     pub fn to(&self) -> [f64; 3] {
         self.to
@@ -78,6 +81,11 @@ impl Errand {
     /// Keep the mob on it for a tick. Whether it is there, or false when it gives up; None: it
     /// is still on its way.
     pub fn step(&mut self, m: &mut Mob, cx: &mut Cx) -> Option<bool> {
+        let ships = &cx.scene.ships;
+        let spot = self.spot.get_or_insert_with(|| Spot::of(ships, self.to));
+        if let Some(now) = spot.and_then(|s| s.now(ships)) {
+            self.to = now;
+        }
         if there(m, self.to, self.close) {
             return Some(true);
         }
@@ -103,9 +111,8 @@ pub fn walk(m: &mut Mob, cx: &mut Cx, to: [f64; 3], speed: f64) {
         let w = WalkTarget::point(to, speed as f32, 0);
         m.ai.mind.set(Mem::WalkTarget, Val::Walk(w));
     } else if m.age % 10 == 0 && m.ai.nav.done() {
-        let to_block = to.map(|v| v.floor() as i32);
         goals::nav(m, |n, m| {
-            let way = n.way_to(m, cx, to_block);
+            let way = n.way_to(m, cx, to);
             n.move_along(m, cx, way, speed)
         });
     }
@@ -128,8 +135,7 @@ pub fn send(m: &mut Mob, cx: &mut Cx, to: [f64; 3], speed: f64) -> Result<bool, 
     if !finds_ways(m) {
         return Err(format!("a {} finds no ways", m.t.name));
     }
-    let to_block = to.map(|v| v.floor() as i32);
-    let way = goals::nav(m, |n, m| n.way_to(m, cx, to_block));
+    let way = goals::nav(m, |n, m| n.way_to(m, cx, to));
     let all_the_way = there(m, to, 0.0) || way.as_ref().is_some_and(|p| p.reached);
     m.errand = Some(Box::new(Errand::new(m, to, speed, 0.0)));
     if m.ai.brain.is_none() && !fights(m) {

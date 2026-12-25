@@ -79,7 +79,7 @@ pub fn prepare_ram(how: Rammer) -> Box<dyn Task> {
 
 /// `isWalkableBlock`.
 fn walkable(m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
-    m.ai.nav.stable_destination(cx.view, p) && m.ai.malus(walk_type(cx, p)) == 0.0
+    m.ai.nav.stable_destination(cx.ways().view(), p) && m.ai.malus(walk_type(cx, p)) == 0.0
 }
 
 fn block_of(e: &Ent) -> [i32; 3] {

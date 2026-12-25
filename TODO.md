@@ -802,7 +802,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Shots hit solid moving structures, and arrows stick in them and go along; hoppers, droppers and
   crafters fill and empty the chests on a structure that lets them (API 0.84; tried with scripted
   clients only)
-- [ ] Mobs that find their way on moving structures
+- [x] Mobs find their way on solid moving structures, come aboard and go ashore, and pets follow onto them. Where a
+  plugin sends them on one goes along with it (tested without players' games)
 - [x] Bedrock players see each other's emotes, and plugins hear of them (API 0.86; tried with scripted clients only)
 - [x] What lies flat, of a plugin's own: rugs and other sheets, pressure plates and rails that work as
   vanilla's do, on both editions, and an event for whoever steps on a pressure plate (API
