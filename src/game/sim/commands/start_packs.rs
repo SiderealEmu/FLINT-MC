@@ -1189,8 +1189,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let r = data::blocks::registry();
-        let all: Vec<(i32, &str)> = (-60..300).flat_map(|y| (0..256).map(move |i| (y, w.get_block(48 + i % 16, y, -32 + i / 16)))).map(|(y, b)| (y, r.block_of(b).name)).collect();
-        let at = |name: &str| all.iter().find(|b| b.1 == name).unwrap_or_else(|| panic!("no {name}")).0;
+        let at = |name: &str| (-60..300).find(|y| (0..256).any(|i| r.block_of(w.get_block(48 + i % 16, *y, -32 + i / 16)).name == name)).unwrap_or_else(|| panic!("no {name}"));
         assert_eq!(at("emerald_block"), at("gold_block") + 10);
     }
 
