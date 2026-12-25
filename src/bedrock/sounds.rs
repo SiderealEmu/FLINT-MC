@@ -53,6 +53,31 @@ pub fn carried(java: &str, blocks: f32) -> (Cow<'_, str>, f32, f32) {
     (name.into(), pitch, volume * (blocks / 16.0).max(1.0))
 }
 
+/// How far a mob's sound carries in a Bedrock game: 16 blocks at volume 1 and further when
+/// louder, by Mojang's own sound list (tools/bedrock_sound_reach.py holds this to it). Only the
+/// everyday sounds are looked at; any other may carry as far as it likes.
+fn carries(entity: &str, event: &str) -> f64 {
+    if !matches!(event, "step" | "ambient" | "ambient.in.water" | "swim" | "splash" | "flop" | "eat" | "drink" | "hurt" | "hurt.in.water" | "death" | "death.in.water") {
+        return f64::INFINITY;
+    }
+    match entity.strip_prefix("minecraft:") {
+        Some("warden" | "phantom") => 160.0,
+        Some("ghast") => 80.0,
+        Some("happy_ghast") => 64.0,
+        Some("nautilus" | "zombie_nautilus") => 48.0,
+        Some("blaze" | "horse" | "sulfur_cube") => 32.0,
+        // (Nor is anything known of what a plugin made.)
+        Some("ender_dragon") | None => f64::INFINITY,
+        Some(_) => 20.0,
+    }
+}
+
+/// From how far away a mob's sound is worth telling a Bedrock client: a little further than it
+/// carries, for whoever comes closer while it lasts, and for the camera behind the player.
+pub fn worth_telling(entity: &str, event: &str) -> f64 {
+    carries(entity, event) + 12.0
+}
+
 /// The Java ids of the sounds that Bedrock has too, and of plugins' own.
 pub fn names() -> Vec<String> {
     let mut out: Vec<String> = table().keys().map(|k| k.to_string()).collect();
@@ -83,5 +108,19 @@ mod tests {
         let declared = content::Declared { sounds: vec![("ship".into(), horn)], ..Default::default() };
         let _content = content::tests::with_content(content::Registry::build(content::check(declared), 900).unwrap());
         assert_eq!((bedrock("ship:horn"), bedrock("ship:bell")), (("ship.horn", 1.0, 2.5), ("ship:bell", 1.0, 1.0)));
+    }
+}
+
+#[cfg(test)]
+mod reach_tests {
+    use super::worth_telling;
+
+    #[test]
+    fn only_everyday_sounds_of_known_mobs_end_somewhere() {
+        assert_eq!(worth_telling("minecraft:cow", "step"), 32.0);
+        assert_eq!(worth_telling("minecraft:ghast", "ambient"), 92.0);
+        for (entity, event) in [("minecraft:ender_dragon", "hurt"), ("minecraft:vindicator", "ambient.in.raid"), ("flint_ships:gull", "ambient"), ("", "splash")] {
+            assert_eq!(worth_telling(entity, event), f64::INFINITY, "{entity} {event}");
+        }
     }
 }

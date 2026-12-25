@@ -287,7 +287,7 @@ func (c *Client) onPacket(h packet.Header, payload []byte, src, dst net.Addr) {
 			c.rawKinds[h.PacketID] = [2]int64{k[0] + 1, k[1] + int64(len(payload))}
 			c.mu.Unlock()
 		}
-		if h.PacketID != packet.IDNetworkStackLatency {
+		if h.PacketID != packet.IDNetworkStackLatency && !LoadLists {
 			return
 		}
 	}

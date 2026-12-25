@@ -52,6 +52,7 @@ bedrock_diff list                                   # the scripts
 bedrock_diff load -flint <binary> -players 30 -mobs 200   # Flint alone: the processor time that many Bedrock players among mobs cost
 bedrock_diff load -flint <binary> -players 10 -mobs 0 -do machine.txt   # the same around whatever these console commands build
 bedrock_diff load -flint <binary> -players 10 -land world -top 14   # the same on natural land with its own mobs (a copy of a saved world), and the 14 kinds of packets that weigh most
+bedrock_diff load -flint <binary> -players 4 -land world -about   # also what one player's packets were about: which mobs moved, sounded or changed, and how far away
 ```
 
 - `LAG=75` (environment) puts the players on a line that takes 75 ms each way.

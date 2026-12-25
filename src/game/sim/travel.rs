@@ -392,7 +392,6 @@ impl Sim {
         let (yaw, pitch, vel) = trip.arrive(e.rot[0], e.rot[1], e.vel);
         e.rot = [yaw, pitch];
         e.pos = trip.pos;
-        e.sent_pos = trip.pos;
         e.vel = vel;
         e.moves.clear();
         // (Vanilla makes it anew in the other dimension from what is saved of it.)
