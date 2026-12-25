@@ -232,7 +232,8 @@ fn killing_every_wave_wins_the_raid_and_heroes_get_their_reward() {
     let hero = t.players[&p].effect(effect::HERO_OF_THE_VILLAGE).expect("Hero of the Village");
     assert_eq!((hero.amplifier, hero.duration, hero.particles, hero.icon), (0, 47999, false, true), "40 minutes (ticked once since)");
     assert_eq!(stat(&t, p, custom::RAID_WIN), 1);
-    events(&mut rx);
+    let pictures = events(&mut rx).iter().filter(|e| format!("{e:?}").contains("OnScreen(29)")).count();
+    assert_eq!(pictures, 1, "Bedrock players there see the heroes' picture");
     step(&mut t, 20);
     let ops = boss_ops(&events(&mut rx));
     assert!(ops.iter().any(|o| matches!(o, BossOp::Name(n) if n.to_plain() == Text::key("event.minecraft.raid.victory.full").to_plain())), "{ops:?}");

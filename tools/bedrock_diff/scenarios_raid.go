@@ -156,6 +156,15 @@ func runRaid(e *Env) {
 	}
 	done := false
 	for wave := 0; wave < 9 && !done; wave++ {
+		if wave == 0 {
+			// The player strikes down the first wave's pillagers, which makes a hero of it.
+			if flint {
+				e.Console("execute as @e[type=pillager] run damage @s 1000 player_attack by Omen")
+			} else {
+				e.Console("damage @e[type=pillager] 1000 entity_attack entity Omen")
+			}
+			c.Ticks(20)
+		}
 		for _, mob := range []string{"pillager", "vindicator", "witch", "ravager", evoker, "vex"} {
 			e.Console("kill @e[type=%s]", mob)
 		}

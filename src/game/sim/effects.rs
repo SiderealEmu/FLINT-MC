@@ -16,8 +16,13 @@ impl Sim {
     /// that gives the effect does (BDS 1.26.71, bedrock_diff scripts `stirred`, `effects`, `trials`).
     pub(super) fn raid_omen(&mut self, id: i32, amplifier: u8) {
         self.add_effect(id, Effect::new(effect::RAID_OMEN, 600, amplifier));
+        self.picture_of(id, effect::RAID_OMEN);
+    }
+
+    /// Fills a Bedrock player's screen with an effect's picture for a moment.
+    pub(super) fn picture_of(&self, id: i32, effect: u8) {
         if let Some(p) = self.players.get(&id) {
-            let picture = crate::game::command_out::ForBedrock::OnScreen(effect::bedrock_id(effect::RAID_OMEN));
+            let picture = crate::game::command_out::ForBedrock::OnScreen(effect::bedrock_id(effect));
             p.send(Event::Cmd(Arc::new(crate::game::command_out::CmdEvent::ForBedrock(picture))));
         }
     }

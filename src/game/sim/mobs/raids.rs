@@ -866,6 +866,10 @@ impl Sim {
                 r.post_raid_ticks += 1;
             } else {
                 r.status = Status::Victory;
+                // Bedrock shows the heroes' picture to everybody there, heroes or not.
+                for pid in r.bar.players.clone() {
+                    self.picture_of(pid, effect::HERO_OF_THE_VILLAGE);
+                }
                 self.raid_heroes(id);
                 self.plugin_raid(id, RaidStep::Won);
             }
