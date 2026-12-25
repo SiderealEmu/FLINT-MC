@@ -423,7 +423,7 @@ impl Sim {
     pub(super) fn enter(&mut self, d: Dim) {
         let from = self.dim();
         if from == d {
-            if self.apart.is_none() && self.scattered(d) {
+            if self.apart.is_none() && self.scattered(d) && !self.stays_in(d) {
                 self.be_whole(d);
             }
             return;

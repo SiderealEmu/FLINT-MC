@@ -792,7 +792,7 @@ impl Sim {
         let mut found = Vec::new();
         for at in item_blocks(area) {
             for id in self.item_index.1.get(&at).into_iter().flatten() {
-                if let Some(e) = self.entities.get(id).filter(|e| e.bb().intersects(area)) {
+                if let Some(e) = self.entities.get(id).filter(|e| !e.unheard && e.bb().intersects(area)) {
                     found.push((turn(&e.listed, e.pos), *id));
                 }
             }

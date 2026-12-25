@@ -1456,6 +1456,8 @@ pub struct Mob {
     pub ambient_sound_time: i32,
     pub xp_reward: i32,
     pub spawn_reason: SpawnReason,
+    /// Plugins have still to hear of it, at the end of this tick: until then nobody is shown it.
+    pub unheard: bool,
     /// A plugin made it for as long as it is in play: it is not kept with its chunk.
     pub unsaved: bool,
 
@@ -1501,7 +1503,7 @@ crate::clone_fields!(Mob {
     solid, jumping, no_jump_delay, xxa, yya, zza, speed, health, absorption, dead, death_time, hurt_time, hurt_duration, invulnerable_time, last_hurt,
     last_hurt_by_mob, last_hurt_by_mob_time, fire_ticks, extinguish_cooldown, air, frozen_ticks, age, no_action_time, attrs, effects, effects_dirty,
     equipment_dirty, gear_version, persistent, visual_fire, no_ai, left_handed, can_pick_up_loot, silent, no_gravity, glowing, invulnerable,
-    custom_name, tags, target, passengers, controller, vehicle, controlled_by_mob, portal, ambient_sound_time, xp_reward, spawn_reason, unsaved,
+    custom_name, tags, target, passengers, controller, vehicle, controlled_by_mob, portal, ambient_sound_time, xp_reward, spawn_reason, unheard, unsaved,
     baby_age, stuck_things, sitting, anger_end, data, tracker, viewers, removed, fresh, ai, kind, raider, b, boots_at, rare,
 });
 
@@ -2044,6 +2046,7 @@ impl Mob {
             // `Monster` sets 5; other types set their own in `create`.
             xp_reward: if t.is_a(base::MONSTER) { 5 } else { 0 },
             spawn_reason: reason,
+            unheard: false,
             unsaved: false,
             baby_age: 0,
             stuck_things: Default::default(),

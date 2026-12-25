@@ -418,6 +418,8 @@ mod plugin_words;
 mod plugin_follow;
 #[cfg(test)]
 mod plugin_follow_tests;
+#[cfg(test)]
+mod plugin_hear_tests;
 mod plugin_worlds;
 mod plugin_disguises;
 pub mod plugin_skins;
@@ -829,6 +831,9 @@ struct Entity {
     more: Option<Box<entity_save::More>>,
     /// What it rides and what rides it, if anything (sim/stacks.rs).
     ride: Option<Box<stacks::Ride>>,
+    /// Plugins have still to hear of it, at the end of this tick (`ask_of_new`): until then nobody
+    /// is shown it, takes it or puts it together with another.
+    unheard: bool,
 }
 
 impl Entity {
@@ -869,6 +874,7 @@ impl Entity {
             visual_fire: false,
             more: None,
             ride: None,
+            unheard: false,
         }
     }
 
@@ -3549,6 +3555,7 @@ impl Sim {
             self.finish_level();
         }
         self.looks.in_level = false;
+        self.ask_of_new();
         self.enter_lightly(Dim::Overworld);
         self.tick_history();
         // Spam counters and the idle kick.
@@ -6282,9 +6289,16 @@ impl Sim {
         let id = self.alloc_id();
         self.entities.insert(id, e);
         // Plugins see it in the world before anyone is shown it, and may take it out again.
-        if self.plugins.wants(crate::plugin::Ev::EntitySpawn) && !self.plugin_entity_spawn(id) {
-            self.entities.remove(&id);
-            return id;
+        if self.plugins.wants(crate::plugin::Ev::EntitySpawn) {
+            if self.asks_of_new_later() && let Some(e) = self.entities.get_mut(&id).filter(|e| matches!(e.body, Body::Item { .. } | Body::Xp { .. })) {
+                e.unheard = true;
+                self.mobs.unheard.push(id);
+                return id;
+            }
+            if !self.plugin_entity_spawn(id) {
+                self.entities.remove(&id);
+                return id;
+            }
         }
         self.show_entity(id);
         id
@@ -6293,7 +6307,7 @@ impl Sim {
     /// Show a new item, orb, falling block or TNT to the players who see it now, rather than
     /// at the end of the tick (`track_entities`).
     pub(super) fn show_entity(&mut self, id: i32) {
-        let Some(e) = self.entities.get(&id) else { return };
+        let Some(e) = self.entities.get(&id).filter(|e| !e.unheard) else { return };
         let mut told = None;
         for w in self.watchers() {
             if w.sees(e.tracking(), e.pos) && !(e.is_gift() && !w.java) && e.seen_by().is_none_or(|by| by.contains(&w.uuid)) {
@@ -6329,7 +6343,7 @@ impl Sim {
             return;
         }
         // In id order, the order they were made. What is told of one to many is made once.
-        let mut here: Vec<(i32, &Entity, Option<Arc<Event>>)> = self.entities.iter().map(|(&id, e)| (id, e, None)).collect();
+        let mut here: Vec<(i32, &Entity, Option<Arc<Event>>)> = self.entities.iter().filter(|(_, e)| !e.unheard).map(|(&id, e)| (id, e, None)).collect();
         here.sort_unstable_by_key(|e| e.0);
         for w in &watchers {
             let seen = all.entry(w.id).or_default();
@@ -6507,7 +6521,7 @@ impl Sim {
                 }
                 None => body.inflate(1.0, 0.5, 1.0),
             };
-            let near = self.entities.near(&reach).into_iter().map(|e| (matches!(e.body, Body::Xp { .. }), e.listed.id));
+            let near = self.entities.near(&reach).into_iter().filter(|e| !e.unheard).map(|e| (matches!(e.body, Body::Xp { .. }), e.listed.id));
             // The items one after the other, then one of the orbs, whichever.
             let (orbs, mut near): (Vec<_>, Vec<_>) = near.partition(|e| e.0);
             if p.xp_delay == 0 && !orbs.is_empty() {

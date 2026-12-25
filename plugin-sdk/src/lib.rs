@@ -52,7 +52,7 @@ pub mod bindings {
 
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
-    BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BossBar,
+    BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BlockRange, BossBar, ChangeRule,
     BrewingInput, ButtonForm, ButtonPicture, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec,
     CommandTakes, CommandValue, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel,
     CustomPainting, CustomParticle, CustomRecipe, CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField,
@@ -189,6 +189,68 @@ pub mod server {
         let kinds: Vec<String> = kinds.iter().map(|k| k.to_string()).collect();
         crate::bindings::flint::plugin::server::follow_blocks(&kinds, turns)
     }
+
+    /// Say which changes of blocks [`Plugin::on_block_change`](crate::Plugin::on_block_change) is to come for,
+    /// from now on and instead of all of them. Whoever uses that event should do so in
+    /// `on_enable`: a plugin that hears of every block holds the game up dozens of times a tick.
+    ///
+    /// ```ignore
+    /// server::hear_changes(&[
+    ///     // Fluids that turn into stone, wherever.
+    ///     ChangeRule::after(["minecraft:stone", "minecraft:cobblestone"]).caused_by([BlockCause::Fluid]),
+    ///     // All that happens to blocks of this plugin's, also that they are lit or go out.
+    ///     // It is enough to know of them afterwards.
+    ///     ChangeRule::before(["gems:*"]).with_turns().afterwards(),
+    /// ])?;
+    /// ```
+    pub fn hear_changes(rules: &[ChangeRule]) -> Result<(), String> {
+        crate::bindings::flint::plugin::server::hear_changes(rules)
+    }
+}
+
+/// Which changes of blocks to hear of ([`server::hear_changes`]): all that is said of one has to be so.
+/// Blocks are given by id (`"minecraft:stone"`), by tag (`"#minecraft:beds"`) or all of a plugin's
+/// (`"gems:*"`).
+impl ChangeRule {
+    /// Every change of a block into another.
+    pub fn any() -> ChangeRule {
+        ChangeRule { before: Vec::new(), after: Vec::new(), causes: Vec::new(), within: Vec::new(), turns: false, afterwards: false }
+    }
+    /// One of these goes or turns into another block.
+    pub fn before<K: Into<String>>(kinds: impl IntoIterator<Item = K>) -> ChangeRule {
+        ChangeRule { before: kinds.into_iter().map(Into::into).collect(), ..ChangeRule::any() }
+    }
+    /// One of these comes to be.
+    pub fn after<K: Into<String>>(kinds: impl IntoIterator<Item = K>) -> ChangeRule {
+        ChangeRule::any().into_one_of(kinds)
+    }
+    /// It turns into one of these.
+    pub fn into_one_of<K: Into<String>>(mut self, kinds: impl IntoIterator<Item = K>) -> ChangeRule {
+        self.after = kinds.into_iter().map(Into::into).collect();
+        self
+    }
+    /// For one of these reasons.
+    pub fn caused_by(mut self, causes: impl IntoIterator<Item = BlockCause>) -> ChangeRule {
+        self.causes = causes.into_iter().collect();
+        self
+    }
+    /// Between these two corners, both included. Call it again for more places: it is enough to be
+    /// in one of them.
+    pub fn within(mut self, from: BlockPos, to: BlockPos) -> ChangeRule {
+        self.within.push(BlockRange { from, to });
+        self
+    }
+    /// Also when only the state changes: a lamp that is lit, a crop that grows.
+    pub fn with_turns(mut self) -> ChangeRule {
+        self.turns = true;
+        self
+    }
+    /// It is enough to hear of it at the end of the tick, when it has happened. It cannot be stopped then,
+    /// but nothing in the world waits for the plugin: right for everything that only keeps count.
+    pub fn afterwards(mut self) -> ChangeRule {
+        self.afterwards = true;
+        self
+    }
 }
 
 /// Everything a plugin usually needs.
@@ -206,7 +268,7 @@ pub mod prelude {
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, Ban, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
-        BlockLook, BlockMaterial, BlockPos, BlockShape, BlockSounds, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command,
+        BlockLook, BlockMaterial, BlockPos, BlockShape, BlockSounds, BlockTurn, BlockValue, Book, BossBar, ChangeRule, ChatOutcome, ChunkBlocks, ChunkPos, Command,
         CommandGiven, CommandPart, CommandSender, CommandTakes, CommandValue, Content, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem,
         CustomMob, CustomModel, CustomPainting, CustomParticle, CustomRecipe, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction,
         Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, FullPicture, GameMode, Given, Hand,
