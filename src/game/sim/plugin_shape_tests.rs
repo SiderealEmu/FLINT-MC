@@ -21,9 +21,12 @@ type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
 /// Of the beetle: thirteen with boxes, and the one it holds things in.
 const BONES: i32 = 14;
+/// With the two that make its shadow.
+const ALL: i32 = BONES + 2;
 
 /// A world that knows a beetle (a spider underneath) and a crab (a zombie) of the same
-/// shape, a strider (a husk) that holds things and moves by formulas, and a cow with no shape.
+/// shape, a strider (a husk) that holds things and moves by formulas, a knight (a husk) that wears armour,
+/// and a cow with no shape.
 fn zoo(name: &str) -> (TestSim, impl Drop) {
     let mut s = sim(name);
     calm(&mut s);
@@ -31,7 +34,8 @@ fn zoo(name: &str) -> (TestSim, impl Drop) {
     let beetle = pl::CustomMob { look: look(), ..mob_like("beetle", "Beetle", "minecraft:spider") };
     let crab = pl::CustomMob { look: look(), ..mob_like("crab", "Crab", "minecraft:zombie") };
     let strider = pl::CustomMob { look: pl::MobLook::Shape(shapes::strider()), ..mob_like("strider", "Strider", "minecraft:husk") };
-    let mobs = [beetle, crab, strider, mob_like("doe", "Doe", "cow")].map(|m| ("zoo".to_string(), m)).into();
+    let knight = pl::CustomMob { look: pl::MobLook::Shape(shapes::knight()), ..mob_like("knight", "Knight", "minecraft:husk") };
+    let mobs = [beetle, crab, strider, knight, mob_like("doe", "Doe", "cow")].map(|m| ("zoo".to_string(), m)).into();
     let registry = content::Registry::build(content::check(content::Declared { mobs, ..Default::default() }), 900).unwrap();
     (s, content::tests::with_content(registry))
 }
@@ -78,7 +82,7 @@ impl Client {
         while let Ok(ev) = self.rx.try_recv() {
             match &*ev {
                 Event::MobsShown(list) => {
-                    for m in list.iter().filter(|m| m.ty == ty::ITEM_DISPLAY) {
+                    for m in list.iter().filter(|m| m.ty == ty::ITEM_DISPLAY && !is_shadow(m)) {
                         let to = placed(&m.data);
                         self.bones.insert(m.id, (to, to, self.now, 0));
                     }
@@ -120,6 +124,15 @@ impl Client {
     }
 }
 
+/// Whether it is what makes a mob's shadow: a display that shows nothing.
+fn is_shadow(m: &MobSpawn) -> bool {
+    m.vehicle_passengers[..] == [m.id]
+}
+
+fn float(d: &mob::data::Synced, id: u8) -> f32 {
+    if let Value::Float(v) = d.get(id) { *v } else { panic!("not a number") }
+}
+
 fn int(d: &mob::data::Synced, id: u8) -> i32 {
     if let Value::Int(v) = d.get(id) { *v } else { panic!("not a number") }
 }
@@ -148,7 +161,7 @@ fn a_shape_is_bones_on_java_and_a_type_on_bedrock() {
     let id = new(&mut s, "zoo:beetle", 0.5, 0.5, Some("{NoAI:1b}"));
     // The next one is numbered after its bones.
     let after = new(&mut s, "zoo:doe", 9.5, 0.5, Some("{NoAI:1b}"));
-    assert_eq!((doe < id, after), (true, id + BONES + 1));
+    assert_eq!((doe < id, after), (true, id + ALL + 1));
     step(&mut s, &mut java, 1);
     bedrock.tick();
 
@@ -157,8 +170,11 @@ fn a_shape_is_bones_on_java_and_a_type_on_bedrock() {
     assert_eq!(java.bones.keys().copied().collect::<Vec<_>>(), bones);
     let first = of(&java, id + 1).unwrap();
     assert_eq!((first.vehicle, first.passengers.is_empty()), (Some(id), true));
-    // They ride it from the moment the last one is there.
-    assert_eq!(of(&java, id + BONES).unwrap().vehicle_passengers[..], bones[..]);
+    // They ride it from the moment the last one is there, and one more, which the shadow rides.
+    let ride: Vec<i32> = (id + 1..id + ALL).collect();
+    assert_eq!(of(&java, id + ALL - 1).unwrap().vehicle_passengers[..], ride[..]);
+    let shadow = of(&java, id + ALL).unwrap();
+    assert_eq!((shadow.vehicle, is_shadow(&shadow)), (Some(id + ALL - 1), true));
     let Value::Item(item) = first.data.get(meta::ITEM_DISPLAY_ITEM_STACK) else { panic!("no item") };
     assert_eq!(item.component("item_model").and_then(Tag::as_str), Some("zoo:mob/beetle/0"));
     let mob = of(&java, id).unwrap();
@@ -175,7 +191,7 @@ fn a_shape_is_bones_on_java_and_a_type_on_bedrock() {
     assert!(s.start_riding(rider, id, true));
     step(&mut s, &mut java, 1);
     let list = java.updates().find_map(|u| if let MobUpdate::Passengers { id: i, list, .. } = u { (*i == id).then(|| list.clone()) } else { None });
-    let all: Vec<i32> = [rider].into_iter().chain(bones.iter().copied()).collect();
+    let all: Vec<i32> = [rider].into_iter().chain(ride).collect();
     assert_eq!(list, Some(all));
     // Where they sit changes nothing about where they are.
     step(&mut s, &mut java, 8);
@@ -190,7 +206,7 @@ fn a_shape_is_bones_on_java_and_a_type_on_bedrock() {
         gone.append(&mut java.hidden);
     }
     gone.sort();
-    assert_eq!(gone, (id..=id + BONES).collect::<Vec<_>>());
+    assert_eq!(gone, (id..=id + ALL).collect::<Vec<_>>());
     assert!(s.mobs.bodies.is_empty() && java.bones.is_empty());
 }
 
@@ -209,9 +225,9 @@ fn a_shape_brings_its_bones_from_afar() {
     let mut bones = Vec::new();
     for _ in 0..3 {
         step(&mut s, &mut c, 1);
-        bones.extend(c.shown.iter().filter(|m| m.id > id && m.id <= id + BONES).map(|m| m.pos));
+        bones.extend(c.shown.iter().filter(|m| m.id > id && m.id <= id + ALL).map(|m| m.pos));
     }
-    assert_eq!(bones, [[0.5, -60.0, 0.5]; BONES as usize]);
+    assert_eq!(bones, [[0.5, -60.0, 0.5]; ALL as usize]);
 }
 
 /// Clients let bones glide in straight lines: those stay close to the real movement, and
@@ -311,7 +327,7 @@ fn it_holds_things() {
     let at = [sword.at[0] * 16.0, (sword.at[1] - seat) * 16.0, sword.at[2] * 16.0];
     assert!((0..3).all(|i| (at[i] - [-6.0, 12.0, 2.0][i]).abs() < 0.01), "{at:?}");
     assert!((shapes::ahead(sword.turn).to_degrees() + 90.0).abs() < 0.1);
-    // Bedrock's are told what is in hands there are, and nobody of the helmet.
+    // Bedrock's are told what is in hands there are, and nobody of the helmet, which this shape does not show.
     let gear = |id: i32| bedrock.shown.iter().find(|m| m.id == id).unwrap().equipment.clone().map(|i| (!i.is_empty()).then(|| i.info().name));
     assert_eq!((gear(id)[..2].to_vec(), gear(id)[2..].iter().flatten().count()), (vec![Some("iron_sword"), None], 0));
     assert!(gear(beetle).iter().flatten().next().is_none());
@@ -333,13 +349,103 @@ fn it_holds_things() {
     let mut seen = Vec::new();
     for u in bedrock.updates() {
         match u {
-            MobUpdate::InHands { id: i, slots } => seen.push((*i, slots.iter().map(|(at, i)| (*at, i.info().name)).collect::<Vec<_>>())),
+            MobUpdate::OnShape { id: i, slots } => seen.push((*i, slots.iter().map(|(at, i)| (*at, i.info().name)).collect::<Vec<_>>())),
             MobUpdate::Equipment { .. } => panic!("Java clients would draw it in the air"),
             _ => {}
         }
     }
     assert_eq!(seen, [(id, vec![(1, "torch")])]);
     assert_eq!(takes, [(1, Some("torch"))]);
+}
+
+/// The armour it wears is part of what its limbs show on Java, whose clients are told nothing they would
+/// draw round a mob nobody sees. Bedrock's draw it by themselves.
+#[test]
+fn it_wears_armour() {
+    let (mut s, _content) = zoo("shape_wears");
+    let (_, rx) = join(&mut s, [0.5, -60.0, 3.5]);
+    let (_, rx_b) = join_bedrock(&mut s, [1.5, -60.0, 3.5]);
+    let (mut java, mut bedrock) = (Client::new(rx), Client::new(rx_b));
+    let id = new(&mut s, "zoo:knight", 0.5, 0.5, Some(r#"{NoAI:1b,equipment:{head:{id:"iron_helmet"},chest:{id:"leather_chestplate"}}}"#));
+    step(&mut s, &mut java, 1);
+    bedrock.tick();
+    let looks = |d: &mob::data::Synced| {
+        let Value::Item(i) = d.get(meta::ITEM_DISPLAY_ITEM_STACK) else { panic!("no item") };
+        let Some(Tag::Compound(c)) = i.component("custom_model_data") else { return (vec![], vec![]) };
+        let words = c.get("strings").and_then(Tag::as_list).unwrap().iter().map(|t| t.as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let Some(Tag::IntArray(colors)) = c.get("colors") else { panic!("no colors") };
+        (words, colors.clone())
+    };
+    let first = |k: i32| looks(&java.shown.iter().find(|m| m.id == id + 1 + k).unwrap().data);
+    let words = |a: &str, b: &str| vec![a.to_string(), b.to_string()];
+    let leather = 0xa06540;
+    assert_eq!(first(0), (words("minecraft:leather", ""), vec![0xffffff, leather, leather]));
+    assert_eq!(first(1).0, words("minecraft:iron", ""));
+    assert_eq!((first(3).0, first(4).0), (words("minecraft:leather", ""), words("", "")));
+    // (A tail wears nothing.)
+    assert_eq!(first(5), (vec![], vec![]));
+    let gear = bedrock.shown.iter().find(|m| m.id == id).unwrap().equipment.clone().map(|i| (!i.is_empty()).then(|| i.info().name));
+    assert_eq!(gear.iter().flatten().copied().collect::<Vec<_>>(), ["leather_chestplate", "iron_helmet"]);
+
+    // It puts on leggings: they are seen on the body and the leg.
+    let legs = pl::ItemStack { id: "minecraft:golden_leggings".into(), count: 1, name: None, lore: vec![], enchantments: vec![], damage: 0, components: None };
+    Host::set_equipment(&mut *s, id, pl::EquipmentSlot::Legs, Some(&legs), None).unwrap();
+    let mut told = BTreeMap::new();
+    for _ in 0..2 {
+        step(&mut s, &mut java, 1);
+        for u in java.updates() {
+            if let MobUpdate::Data { id: i, data, dirty, .. } = u
+                && dirty & 1 << meta::ITEM_DISPLAY_ITEM_STACK != 0
+            {
+                told.insert(*i - id - 1, looks(data).0);
+            }
+        }
+    }
+    assert_eq!((&told[&0], &told[&4]), (&words("minecraft:leather", "minecraft:gold"), &words("", "minecraft:gold")));
+    bedrock.tick();
+    let of_gear = |u: &MobUpdate| match u {
+        MobUpdate::OnShape { id: i, slots } if *i == id => slots.iter().map(|(_, i)| i.info().name).collect(),
+        MobUpdate::Equipment { .. } => panic!("Java clients would draw it in the air"),
+        _ => vec![],
+    };
+    assert_eq!(bedrock.updates().flat_map(of_gear).collect::<Vec<_>>(), ["golden_leggings"]);
+}
+
+/// Its shadow on Java: of a display that stands at its feet, as what it rides goes as far down as the seat on the mob
+/// is up. It has none while nobody sees it.
+#[test]
+fn it_has_a_shadow() {
+    let (mut s, _content) = zoo("shape_shadow");
+    let (_, rx) = join(&mut s, [0.5, -60.0, 3.5]);
+    let mut c = Client::new(rx);
+    let id = new(&mut s, "zoo:beetle", 0.5, 0.5, Some("{NoAI:1b}"));
+    step(&mut s, &mut c, 1);
+    let of = |id: i32| c.shown.iter().find(|m| m.id == id).unwrap();
+    let seat = |s: &Sim| body::seat(&s.mobs.list[&id], BONES as usize)[1];
+    let (rides, shadow) = (of(id + ALL - 1), of(id + ALL));
+    assert_eq!((rides.ty, float(&rides.data, meta::INTERACTION_WIDTH)), (ty::INTERACTION, 0.0));
+    let told = [&rides.data, &shadow.data].map(|d| d.set);
+    assert!(told[0] >> meta::INTERACTION_WIDTH & 1 == 1 && told[0] >> meta::INTERACTION_HEIGHT & 1 == 1 && told[1] >> meta::DISPLAY_SHADOW_RADIUS & 1 == 1);
+    let down = float(&rides.data, meta::INTERACTION_HEIGHT);
+    // (A little above its feet: clients draw none for one that is only a hair below the ground's top.)
+    assert!(down < -0.3 && (down + seat(&s) - 0.05).abs() < 1e-3, "{down}");
+    let wide = float(&shadow.data, meta::DISPLAY_SHADOW_RADIUS);
+    // (A spider is 1.4 wide.)
+    assert!((0.7..1.1).contains(&wide), "{wide}");
+
+    Host::run_command(&mut *s, "effect give @e[type=zoo:beetle] invisibility 1000");
+    let mut now = None;
+    for _ in 0..3 {
+        step(&mut s, &mut c, 1);
+        now = c
+            .updates()
+            .find_map(|u| match u {
+                MobUpdate::Data { id: i, data, .. } if *i == id + ALL => Some(float(data, meta::DISPLAY_SHADOW_RADIUS)),
+                _ => None,
+            })
+            .or(now);
+    }
+    assert_eq!(now, Some(0.0));
 }
 
 /// What it does is played over standing and walking, the more important first, and Bedrock

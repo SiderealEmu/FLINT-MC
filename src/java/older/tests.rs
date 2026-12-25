@@ -431,6 +431,21 @@ fn tags_come_back_as_what_they_were() {
     }
 }
 
+/// What says which armour a mob of a plugin's wears (`plugin::worn`) names none whose picture a version has not.
+#[test]
+fn copper_armour_is_drawn_where_it_is_there() {
+    let mut look = crate::nbt::Compound::new();
+    look.insert("strings", Tag::List(8, ["minecraft:copper", "minecraft:iron"].map(|s| Tag::String(s.into())).into()));
+    let mut s = crate::command::args::item_stack("stone").unwrap_or_else(|_| panic!("no stone"));
+    s.set_component("custom_model_data", Tag::Compound(look));
+    let words = |protocol: i32| {
+        let c = items::components(tables::of(protocol).unwrap(), &s, Some(s.id));
+        let words = c.get("minecraft:custom_model_data").and_then(Tag::as_compound).and_then(|c| c.get("strings")).and_then(Tag::as_list).unwrap();
+        words.iter().map(|w| w.as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    assert_eq!((words(V1_21_6), words(V1_21_9)), (vec![String::new(), "minecraft:iron".into()], vec!["minecraft:copper".into(), "minecraft:iron".into()]));
+}
+
 /// Pictures of items on the buttons of plugins' forms: every version finds them where it has them,
 /// and is not sent to look for one that came later.
 #[test]

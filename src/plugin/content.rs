@@ -52,6 +52,7 @@ use super::arts::{self, Painting};
 use super::skins::{self, OwnSkin};
 use super::sounds::{self, Sound};
 use super::sparks::{self, Kind};
+use super::worn;
 use super::runtime::bindings::flint::plugin::types::{BlockSeat, PlantBoneMeal, Tree as PluginTree, Vec3};
 use super::whole;
 use super::zip::Zip;
@@ -3163,7 +3164,8 @@ fn java_pack(
         let (ns, name) = split(id);
         zip.picture(&format!("assets/{ns}/textures/item/slot/{name}.png"), png);
     }
-    mobs::java_files(own_mobs, &mut zip);
+    let own_looks = items.iter().zip(item_art).filter_map(|(it, art)| Some((it, art.as_ref()?.worn?.texture.as_slice())));
+    mobs::java_files(own_mobs, own_looks, &mut zip);
     skins::java_files(own_skins, &mut zip);
     arts::java_files(paintings, &mut zip);
     sparks::java_files(particles, &mut zip);
@@ -3187,11 +3189,15 @@ fn java_pack(
         }
     }
     names.java_files(&mut zip);
-    let headings = if toasts { super::toasts::java_files(own_files) } else { Default::default() };
-    for (path, data) in pack_files::beside("Java", own_files, zip.files()).into_iter().filter(|(path, _)| !headings.contains_key(*path)) {
+    // Files that also have what a plugin's own file of the same name says.
+    let mut joined = if toasts { super::toasts::java_files(own_files) } else { Default::default() };
+    if mobs::wear_armour(own_mobs) {
+        joined.insert(worn::ATLAS.into(), worn::atlas(own_files.get(worn::ATLAS).map(Vec::as_slice)));
+    }
+    for (path, data) in pack_files::beside("Java", own_files, zip.files()).into_iter().filter(|(path, _)| !joined.contains_key(*path)) {
         zip.file(path, data);
     }
-    headings.iter().for_each(|(path, data)| zip.file(path, data));
+    joined.iter().for_each(|(path, data)| zip.file(path, data));
     JavaPack::of(zip)
 }
 
