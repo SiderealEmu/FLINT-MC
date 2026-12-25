@@ -100,6 +100,13 @@ impl Sim {
             && !self.on_structure(p.snap.id)
     }
 
+    /// Whether what this player's client gets wrong about how it moves is undone.
+    fn guard_undoes(&self, p: &Player) -> bool {
+        let rules = self.s.guard;
+        let act = if p.snap.edition == Edition::Java { rules.movement } else { rules.movement.min(rules.bedrock) };
+        act == Act::Correct
+    }
+
     /// A client says it is at `pos` now. What the game goes on with: None if the player was
     /// put back.
     pub(super) fn guard_move(&mut self, id: i32, mut pos: Pos) -> Option<Pos> {
@@ -160,6 +167,7 @@ impl Sim {
         let d = [to[0] - from[0], to[1] - from[1], to[2] - from[2]];
         let (java, dim) = (p.snap.edition == Edition::Java, self.dim());
         let slack = if java { JAVA } else { BEDROCK };
+        let fell = p.fall_distance;
         let placed = p.placed.load(Ordering::Relaxed);
         let anew = p.guard.placed != placed || p.guard.good.is_none_or(|g| g.dim != dim);
         let now = p.guard_limits();
@@ -173,7 +181,7 @@ impl Sim {
             let Some(p) = self.players.get_mut(&id) else { return true };
             let g = &mut p.guard;
             (g.judged, g.placed, g.over) = (clock, placed, 0.0);
-            g.good = Some(Good { at: to, up: 0.0, clock: g.clock, dim });
+            g.good = Some(Good { at: to, up: 0.0, fell, clock: g.clock, dim });
             let ease = if anew && !java { 40 } else if looks { 5 } else { 10 };
             g.moves = if anew && looks && java { Moves::moved(may.speed, &g.moves) } else { Moves { ease, vel: d, ..Moves::default() } };
             return true;
@@ -183,14 +191,14 @@ impl Sim {
             let g = &mut p.guard;
             g.moves = Moves { ease: if java { 0 } else { 40 }, stuck: true, ..Moves::moved(may.speed, &g.moves) };
             g.placed = placed;
-            g.good = Some(Good { at: from, up: 0.0, clock: g.clock, dim });
+            g.good = Some(Good { at: from, up: 0.0, fell, clock: g.clock, dim });
         }
         if java && let Some(p) = self.players.get_mut(&id) && p.guard.moves.fresh > 0 {
             // (Moved by some way it has gone on from where it was by then.)
             let by = p.guard.moves.fresh == 3 && p.guard.pushes.iter().any(|p| p.0 == Push::Loose);
             p.guard.moves.fresh -= 1;
             if ticks == 1 && motion::len2(d) < if by { 4.0 } else { 1.0e-6 } {
-                p.guard.judged = clock;
+                (p.guard.judged, p.guard.moves.risen, p.guard.moves.sprang) = (clock, !by, false);
                 return true;
             }
             p.guard.moves.fresh = 0;
@@ -206,13 +214,25 @@ impl Sim {
         let m = p.guard.moves;
         let (mut wide, mut high, mut used, mut leaps) = (0.0, 0.0, None, false);
         if m.ease == 0 {
-            (wide, high, used, leaps) = self.guard_excess(p, &may, d, pos, slack, ticks);
+            (wide, high, used, leaps) = self.guard_excess(p, &may, m.vel, d, pos, slack, ticks, true);
         }
         let inside = !java && self.guard_inside(p, from, to);
         let mut into = inside && !m.stuck;
-        let excuse = if wide > 0.0 || high > 0.0 || into { self.guard_excuse(p, from, to) } else { Excuse::None };
+        // Moving up ends a fall. Who falls goes up by a push, a ladder and the like, but not by the
+        // speed of a move that had no reason, and jumps and climbs steps only once they have said
+        // that they came down.
+        let ends = self.guard_undoes(p) && d[1] > 0.0 && ticks == 1 && m.ease == 0;
+        let last = if m.risen { [m.vel[0], m.vel[1].min(0.0), m.vel[2]] } else { m.vel };
+        let again = if ends && m.risen { self.guard_excess(p, &may, last, d, pos, slack, ticks, true).1 } else { high };
+        let falling = if ends && p.fall_distance > 1.5 && !pos.on_ground { self.guard_excess(p, &may, last, d, pos, slack, ticks, false).1 } else { again };
+        let excuse = if wide > 0.0 || high > 0.0 || into || falling > 0.0 { self.guard_excuse(p, from, to) } else { Excuse::None };
         let stuck = inside && (m.stuck || excuse != Excuse::None || m.ease > 0);
         into &= !stuck;
+        let rules = self.s.guard;
+        // (Even the least move up is most of a tick's gravity too much.)
+        let much = |high: f64| ends && excuse == Excuse::None && high > 0.0 && high + slack.up > may.gravity * 0.75;
+        let risen = much(again);
+        let sprang = !risen && much(falling);
         match excuse {
             Excuse::None => {}
             // (Who builds a bridge under its feet does not fly beside it for ever.)
@@ -224,13 +244,15 @@ impl Sim {
         let pace = if over > 0.0 && m.ease == 0 { motion::len2(d).sqrt() * over } else { 0.0 };
         let walls = if into { slack.limit * 0.4 } else { 0.0 };
         let sneaks = p.env.sneaking;
-        let rules = self.s.guard;
         let limit = slack.limit * rules.tolerance;
         let debt = (m.debt - WEARS_OFF * ticks as f64).max(0.0) + wide + high + pace + walls;
         let up = m.vel[1];
         let detail = move || format!("moved {:.3} {:.3} {:.3} in {ticks} tick(s) to {:.2} {:.2} {:.2}, up {up:.3} before, too much by {wide:.3} and {high:.3}", d[0], d[1], d[2], to[0], to[1], to[2]);
         if wide + high + pace + walls > 0.0 {
             log::debug!("Anti-cheat: {} {}; {debt:.3} of {limit}{}", p.snap.name, detail(), if excuse == Excuse::Changed { ", blocks changed" } else { "" });
+        }
+        if (risen || sprang) && fell > 0.0 {
+            log::debug!("Anti-cheat: {} {}; its fall of {fell:.1} goes on", p.snap.name, detail());
         }
         let Some(p) = self.players.get_mut(&id) else { return true };
         let g = &mut p.guard;
@@ -247,14 +269,14 @@ impl Sim {
         if leaps {
             n.leapt = (clock, from[1]);
         }
-        (n.vel, n.twice) = (d, false);
+        (n.vel, n.twice, n.risen, n.sprang) = (d, false, risen, sprang);
         n.ground = if ticks > 1 { [m.ground[0]; 2] } else { [pos.on_ground, m.ground[0] && !lifted] };
         n.ease = m.ease.saturating_sub(ticks.min(255) as u8);
         n.debt = debt;
         n.stuck = stuck;
         if debt <= limit {
             if wide + high + pace + walls == 0.0 && debt < limit * 0.25 {
-                g.good = Some(Good { at: to, up: d[1], clock: g.clock, dim });
+                g.good = Some(Good { at: to, up: d[1], fell, clock: g.clock, dim });
             }
             return true;
         }
@@ -265,22 +287,23 @@ impl Sim {
         // (A plugin that heard of it may have put them somewhere.)
         let Some(p) = self.players.get_mut(&id).filter(|p| Some(p.placed.load(Ordering::Relaxed)) == placed) else { return false };
         if !wrong {
-            p.guard.good = Some(Good { at: to, up: d[1], clock: p.guard.clock, dim });
+            p.guard.good = Some(Good { at: to, up: d[1], fell, clock: p.guard.clock, dim });
+            (p.guard.moves.risen, p.guard.moves.sprang) = (false, false);
             return true;
         }
         self.guard_back(id, pos);
         false
     }
 
-    /// How much further, flat and up, `d` goes than the player's client could have gone, and
-    /// which push explains it. And whether it is a sprinting jump.
-    fn guard_excess(&self, p: &Player, may: &Limits, d: [f64; 3], pos: Pos, slack: Slack, ticks: u32) -> (f64, f64, Option<usize>, bool) {
+    /// How much further, flat and up, `d` goes than the player's client could have gone after `last`, and
+    /// which push explains it. And whether it is a sprinting jump. One that has not `landed`
+    /// has no ground to go up from.
+    fn guard_excess(&self, p: &Player, may: &Limits, last: [f64; 3], d: [f64; 3], pos: Pos, slack: Slack, ticks: u32, landed: bool) -> (f64, f64, Option<usize>, bool) {
         let m = &p.guard.moves;
         let drag = motion::modified_friction(0.98, may.air_drag) as f64;
         let air = motion::modified_friction(0.91, may.air_drag) as f64;
         let slows = |slip: f32| motion::modified_friction(slip, may.friction) as f64 * air;
         let falls = |v: f64| (v - may.gravity) * drag;
-        let last = m.vel;
         let to = [pos.x, pos.y, pos.z];
         let far = to.iter().fold(0.0_f64, |a, c| a.max(c.abs()));
         // (Bedrock's places are single floats.)
@@ -292,13 +315,13 @@ impl Sim {
         if wide <= 0.0 && high <= 0.0 && ticks == 1 {
             return (0.0, 0.0, None, false);
         }
-        let under = self.guard_footing(p, to);
+        let under = landed && self.guard_footing(p, to);
         if wide <= 0.0 && d[1].abs() < 1.0e-4 && under {
             return (0.0, 0.0, None, false);
         }
         let from = p.feet();
         let near = self.guard_near(p, from, to);
-        let stood = m.ground[0] && self.guard_footing(p, from);
+        let stood = landed && m.ground[0] && self.guard_footing(p, from);
         // Every jump of one who sprints adds to the speed; under a low ceiling it is one too. On
         // level ground the next is ten ticks away.
         let roof = || self.guard_ceiling(p, to);
@@ -575,7 +598,8 @@ impl Sim {
             p.guard.unheard = false;
         }
         // (Who says so all the way down has never fallen far.)
-        let falls = |p: &Player| p.fall_distance > 1.5 || pos.on_ground && pos.y - p.snap.pos.y < -0.25;
+        let far = |p: &Player| p.fall_distance > 1.5 || pos.on_ground && pos.y - p.snap.pos.y < -0.25;
+        let falls = |p: &Player| far(p) || pos.on_ground && (p.fall_distance > 0.0 || pos.y < p.snap.pos.y) && self.guard_undoes(p);
         let Some(p) = self.players.get(&id).filter(|p| falls(p) && self.guard_looks(p) && !p.may_fly()) else {
             if let Some(p) = self.players.get_mut(&id) {
                 p.guard.moves.rested = 0;
@@ -589,9 +613,12 @@ impl Sim {
             if !self.walls_for(p).free(&around) || self.guard_excuse(p, from, at) != Excuse::None || p.guard.moves.ease > 0 {
                 return;
             }
-            if self.guard_wrong(id, Wrong::Landing, || format!("after {fell:.1} blocks at {:.2} {:.2} {:.2}", at[0], at[1], at[2])) {
+            // (A little of a fall is nothing to tell of, but many of them are a long one.)
+            if !far(p) || self.guard_wrong(id, Wrong::Landing, || format!("after {fell:.1} blocks at {:.2} {:.2} {:.2}", at[0], at[1], at[2])) {
                 pos.on_ground = false;
             }
+        } else if p.guard.moves.sprang && !p.guard.unheard {
+            pos.on_ground = self.guard_wrong(id, Wrong::Landing, || format!("goes up from the ground after {fell:.1} blocks at {:.2} {:.2} {:.2} and says nothing of it", at[0], at[1], at[2]));
         } else if (at[1] - from[1]).abs() < 1.0e-3 && !p.guard.unheard && self.held_up(id) {
             let Some(p) = self.players.get_mut(&id) else { return };
             p.guard.moves.rested += ticks;
@@ -611,7 +638,7 @@ impl Sim {
         let Some(p) = self.players.get(&id) else { return };
         let old = p.snap.pos;
         let good = p.guard.good.filter(|g| g.dim == dim && motion::len2([g.at[0] - old.x, g.at[1] - old.y, g.at[2] - old.z]) < 64.0 * 64.0);
-        let good = good.unwrap_or(Good { at: p.feet(), up: 0.0, clock: p.guard.clock, dim });
+        let good = good.unwrap_or(Good { at: p.feet(), up: 0.0, fell: p.fall_distance, clock: p.guard.clock, dim });
         let may = p.guard.may(p.guard_limits());
         let ticks = (p.guard.clock.wrapping_sub(good.clock) as i32).clamp(1, 100);
         let near = self.guard_near(p, good.at, good.at);
@@ -627,18 +654,22 @@ impl Sim {
         let d = [0.0, down, 0.0];
         let mut boxes = Vec::new();
         self.walls_for(p).boxes(&bb, &motion::expand_towards(&bb, d), &mut boxes);
-        let down = if down < 0.0 { motion::collide_with(d, &bb, &boxes)[1] } else { 0.0 };
+        let (asked, down) = (down, if down < 0.0 { motion::collide_with(d, &bb, &boxes)[1] } else { 0.0 });
         let to = Pos { x: good.at[0], y: good.at[1] + down, z: good.at[2], on_ground: false, ..old };
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = to;
         // (What it fell beyond that is a fall no more; what it did not fall it does now.)
-        self.player_falls(id, Pos { y: good.at[1], ..to }, to);
+        p.fall_distance = good.fell;
+        self.player_falls(id, Pos { y: good.at[1], ..to }, Pos { on_ground: down != asked, ..to });
+        if self.players.get(&id).is_none_or(|p| p.dead) {
+            return;
+        }
         self.put_back(id, look);
         if let Some(p) = self.players.get_mut(&id) {
             let g = &mut p.guard;
             g.placed = p.placed.load(Ordering::Relaxed);
-            g.good = Some(Good { at: [to.x, to.y, to.z], up: down.max(-0.1), clock: g.clock, dim });
-            g.moves = Moves { debt: g.moves.debt, stuck: g.moves.stuck, ..Moves::placed(may.speed) };
+            g.good = Some(Good { at: [to.x, to.y, to.z], up: down.max(-0.1), fell: p.fall_distance, clock: g.clock, dim });
+            g.moves = Moves { debt: g.moves.debt, stuck: g.moves.stuck, risen: true, ..Moves::placed(may.speed) };
         }
     }
 }
