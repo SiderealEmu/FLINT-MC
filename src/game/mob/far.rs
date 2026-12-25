@@ -15,6 +15,7 @@
 //! what it lacks (`Shown::follow`).
 
 use super::track::{MobUpdate, Stance};
+use super::types_gen::id;
 use super::{Mob, MobType, types};
 
 /// From here on it is every sixth tick.
@@ -67,8 +68,27 @@ pub fn waits(u: &MobUpdate, eye: [f64; 3]) -> bool {
     u.stance().is_some_and(|at| types::get(at.ty).has(MobType::LIVING) && (0..3).map(|k| (at.pos[k] - eye[k]).powi(2)).sum::<f64>() >= FAR * FAR)
 }
 
+/// Whether a display goes by itself on Bedrock when it rides something: what shows it there does
+/// not stand where the display is, but where its transformation has it, and no seat could say so.
+pub fn goes_alone(ty: u16) -> bool {
+    matches!(ty, id::ITEM_DISPLAY | id::BLOCK_DISPLAY)
+}
+
 /// After what a mob had to say in a tick went to `out`, from `first` on.
 pub fn tick(m: &mut Mob, out: &mut Vec<MobUpdate>, first: usize) {
+    if goes_alone(m.ty) {
+        let told = &mut m.tracker.far.pos;
+        if m.vehicle.is_none() {
+            // (Everybody hears of its moves then, and what was told before is worth nothing.)
+            if !told[0].is_nan() {
+                told[0] = f64::NAN;
+            }
+        } else if *told != m.pos {
+            *told = m.pos;
+            out.push(MobUpdate::Flight { id: m.id, pos: m.pos, yaw: m.yaw, pitch: m.pitch });
+        }
+        return;
+    }
     if !types::get(m.shown_type()).has(MobType::LIVING) {
         return;
     }

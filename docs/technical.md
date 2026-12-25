@@ -1123,7 +1123,11 @@ what it sends.
   blocks turned by their state too. One axis can have a size of its own; with three different
   sizes the block gets the nearest shape. A name on a display or an interaction is an actor of
   its own. Seen on an Xbox: displays at rest and turning in steps are right, and foxes glide; turning by
-  numbers has not been seen on a device. The maths is held
+  numbers has not been seen on a device. A block or item display that rides something (the parts of most
+  animated models) is not seated on Bedrock, where a seat would put it on the vehicle whatever its
+  transformation says: it is told of where it is whenever that changes (`mob/far.rs`). An item display
+  without an item is there, unseen, as long as somebody rides it, and whoever sits on a display sits
+  where Java has the seat, not where the actor stands that shows it (`Shown::seat`). The maths is held
   to the published formulas by unit tests that run the animations' expressions, and the packets
   to what `/playanimation` sends on Mojang's server (script `display` of `tools/bedrock_diff`).
   Another way is there to be tried (`display_entity = true` under `[bedrock]`, off by default

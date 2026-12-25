@@ -477,6 +477,162 @@ fn no_landing_in_the_middle_of_a_fall() {
     assert!(health < 8.0, "twenty blocks hurt: {health}");
 }
 
+/// Who falls, and how.
+#[derive(Clone, Copy, Debug)]
+struct Faller {
+    edition: Edition,
+    /// It goes on from where it is put back to. Another one says its own way.
+    heeds: bool,
+    /// It says that it stands, all the way.
+    stands: bool,
+    /// No faster than this.
+    speed: f64,
+}
+
+/// The health after a fall of `high` blocks in which the client does `trick` before each of its moves,
+/// and how often it was put back.
+fn after_a_fall(high: f64, who: Faller, trick: &mut dyn FnMut(&mut Client, u32)) -> (f32, usize) {
+    let mut c = client("guard-fall");
+    let (me, heeds) = (c.p, who.heeds);
+    c.t.s.guard.bedrock = Act::Correct;
+    c.me().snap.edition = who.edition;
+    c.t.teleport_ent(me, [0.5, FLOOR + high, 0.5], None);
+    c.hear();
+    // (A Bedrock player may wait for the land where it was put.)
+    c.says(c.at, false);
+    c.me().guard.moves.ease = 0;
+    c.back = 0;
+    let (mut y, mut v, mut back) = (c.at[1], 0.0_f64, 0);
+    for i in 0..400 {
+        trick(&mut c, i);
+        if heeds {
+            y = c.at[1];
+            if c.back > back {
+                (v, back) = (0.0, c.back);
+            }
+        }
+        v = ((v - 0.08) * 0.98).max(-who.speed);
+        y = (y + v).max(FLOOR);
+        c.at[1] = y;
+        c.says(c.at, who.stands || y == FLOOR);
+        if y == FLOOR && c.at[1] == FLOOR && c.me().feet()[1] == FLOOR {
+            break;
+        }
+    }
+    if c.me().feet()[1] > FLOOR + 1.0 {
+        // (Vanilla's own limit of ten blocks a move keeps one that never listens in the air.)
+        assert!(!heeds && high > 10.0);
+        return (20.0 - high as f32 + 3.0, 0);
+    }
+    c.says([0.5, FLOOR, 0.5], true);
+    (c.me().health, c.back)
+}
+
+#[test]
+fn no_trick_takes_the_harm_out_of_a_fall() {
+    let mut tricks: Vec<(String, Box<dyn FnMut(&mut Client, u32)>)> = vec![("falls".into(), Box::new(|_, _| {}))];
+    for n in 1..5 {
+        tricks.push((format!("waits {n} ticks"), Box::new(move |c, _| c.waits(n))));
+        tricks.push((format!("waits every {n} moves"), Box::new(move |c, i| if i % (n + 1) == n { c.waits(1) })));
+        tricks.push((format!("stands every {n} moves"), Box::new(move |c, i| if i % (n + 1) == n { c.says(c.at, true) })));
+    }
+    for (up, every) in [(0.001, 1), (0.001, 4), (0.05, 5), (0.3, 6), (0.9, 9), (0.9, 3)] {
+        let hops = move |c: &mut Client, i: u32| {
+            if i % every == every - 1 {
+                c.at[1] += up;
+                c.says(c.at, false);
+            }
+        };
+        tricks.push((format!("goes up by {up} every {every} moves"), Box::new(hops)));
+    }
+    let mut bad = Vec::new();
+    for (high, all) in [(12.0, 24), (17.0, 8)] {
+        for n in 0..all {
+            let who = Faller { edition: if n & 1 == 0 { Edition::Java } else { Edition::Bedrock }, heeds: n & 2 == 0, stands: n & 4 != 0, speed: [9.0, 0.24, 0.1][n >> 3] };
+            for (what, trick) in &mut tricks {
+                let (health, back) = after_a_fall(high, who, trick);
+                // (Who was put back may have fallen a little further than it is high. And half a
+                // block above the ground nobody asks whether it stands there.)
+                let harm = 20.0 - health as f64;
+                let fine = if what == "falls" && !who.stands { harm == high - 3.0 } else { (high - 4.0..=high).contains(&harm) };
+                if !fine {
+                    bad.push(format!("{what} from {high}: {harm} harm, put back {back} times, {who:?}"));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{} {bad:#?}", bad.len());
+}
+
+/// Who plays by the rules falls as far as without the anti-cheat, at every tick.
+#[test]
+fn honest_falls_hurt_as_ever() {
+    // What happens at a tick, in the air and on the ground.
+    let scenes: [(&str, fn(&mut Client, u32)); 7] = [
+        ("falls", |_, _| {}),
+        ("is hit now and then", |c, i| {
+            if i % 9 == 4 {
+                c.me().thrown([0.2, 0.36, -0.1]);
+                c.me().tell_speed();
+                c.hear();
+            }
+        }),
+        ("is blown up", |c, i| {
+            if i % 14 == 9 {
+                c.me().send(Event::Impulse([0.3, 0.8, 0.0]));
+                c.hear();
+            }
+        }),
+        ("jumps about", |c, _| c.keys = (1.0, true, true, false)),
+        ("onto slime", |c, i| {
+            if i == 0 {
+                for x in -3..4 {
+                    for z in -3..4 {
+                        c.put([x, -61, z], "slime_block");
+                    }
+                }
+            }
+        }),
+        ("past ledges", |c, i| {
+            c.keys = (1.0, false, i % 3 == 0, false);
+            if i == 0 {
+                for n in 0..11 {
+                    c.put([0, -51 - n, 1 + n], "stone");
+                }
+            }
+        }),
+        ("somebody moves it", |c, i| {
+            if i % 11 == 7 {
+                let (me, at) = (c.p, c.at);
+                c.t.teleport_ent(me, [at[0] + 1.0, at[1] + 0.5, at[2]], None);
+                c.hear();
+            }
+        }),
+    ];
+    for (what, scene) in scenes {
+        for (edition, old) in [(Edition::Java, false), (Edition::Java, true), (Edition::Bedrock, false)] {
+            let all = [Act::Off, Act::Correct].map(|act| {
+                let mut c = client("guard-honest-fall");
+                let me = c.p;
+                (c.t.s.guard.movement, c.t.s.guard.bedrock, c.old) = (act, Act::Correct, old);
+                c.me().guard.counts &= !old;
+                c.me().snap.edition = edition;
+                c.t.teleport_ent(me, [0.5, FLOOR + 12.0, 0.5], None);
+                c.hear();
+                (0..120).map(|i| {
+                    scene(&mut c, i);
+                    c.plays();
+                    let p = c.me();
+                    (p.feet(), p.fall_distance, p.health)
+                }).collect::<Vec<_>>()
+            });
+            let differs = (0..120).find(|&i| all[0][i] != all[1][i]);
+            assert!(differs.is_none(), "{what}, {edition:?}, old: {old}: tick {differs:?}, without {:?}, with {:?}", all[0][differs.unwrap()], all[1][differs.unwrap()]);
+            assert!(what != "falls" || all[0][119].2 == 11.0, "it was hurt: {}", all[0][119].2);
+        }
+    }
+}
+
 #[test]
 fn a_faster_clock_gets_nobody_further() {
     let mut c = client("guard-timer");

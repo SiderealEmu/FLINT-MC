@@ -93,6 +93,18 @@ Any of the random tests in `tools/parity` can be the command (`use_fuzz.py` with
 `block_fuzz.py` with `-at "8 131 40"`). The server needs `view_distance = 8` or more. A pot that shakes is
 left out (the shake passes), and so are riders' places (their seat holds them).
 
+### Rejoining: does a player know all about themselves?
+
+`bedrock_diff rejoin` asks the same of what only the player themselves is told: a player joins, a command
+runs that does things to them, then they leave and join again, and what they are told on joining is held
+against what they knew: sidebar and scores, boss bars, bag, attributes, effects, abilities, game rules,
+weather, difficulty, the names commands offer, their own flags, what they ride.
+
+```sh
+bedrock_diff rejoin -url http://<ip>:19132 -rcon 127.0.0.1:25575 -password <password> -name Player \
+    sh -c 'my_rcon "effect give Player speed 100"; my_rcon "team join red Player"'
+```
+
 ### Listening: is everything a client could read?
 
 `bedrock_diff listen -url http://<ip>:19132 -for 60s` joins a running Flint server, reads all it
