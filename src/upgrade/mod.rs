@@ -1123,11 +1123,12 @@ fn start_child(ctx: &Ctx, exe: &std::path::Path) -> Result<Starting, Failed> {
 
 impl Starting {
     /// Wait until the new binary says it is ready for the world. The game is still running
-    /// meanwhile, so a slow start costs the players nothing; two minutes is the limit.
+    /// meanwhile, so a slow start costs the players nothing (a slow machine with many plugins makes
+    /// their code ready for minutes); a quarter of an hour is the limit.
     /// On an error the child comes back to be stopped, unless it already ended. With the
     /// connection comes what the new version tells players who join, if it says so.
     async fn ready(&mut self, mark: u64) -> Result<(TcpStream, Option<Told>), (String, Option<&mut std::process::Child>)> {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(900);
         let mut poll = tokio::time::interval(Duration::from_millis(25));
         let (stream, told) = loop {
             tokio::select! {

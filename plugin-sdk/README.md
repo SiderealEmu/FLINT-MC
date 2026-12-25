@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.109.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.110.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -319,6 +319,29 @@ start takes no such time. (That folder holds code the server runs as it is: neve
 from somebody else there. The `plugins` folder is the one for those.)
 The plugin's name, version, description and authors come from `Cargo.toml`.
 
+### When a plugin starts and stops
+
+| What happens | The plugin that ran sees | The one that starts sees |
+| --- | --- | --- |
+| The server starts | | `enable`, then `on_join` of whoever comes |
+| The server stops | `disable`, with everybody still online | |
+| `/plugins reload` | `disable`, with everybody still online | `enable`, with everybody online already |
+| A [live update](../docs/live-updates.md) of Flint | `on_quit` of everybody, then `disable` | `enable`, then `on_join` of everybody |
+
+- What a plugin has in its memory goes with it. What is to stay belongs in a file, a
+  [database](#a-database) or on the [player, mob or block](#blocks-of-your-own) it is about. Whoever saves
+  something for a player when they leave does it in `on_quit` and, for everybody who is still
+  online, in `disable`.
+- What it has put on players' screens goes too: sidebars, boss bars, open menus and the like. Put it
+  back in `on_join`, and for a reload in `enable`: `for player in server::online_players()`.
+- In a live update nobody leaves and nobody comes, and the server says nothing of the kind. So ask
+  `player.carried_over()` in `on_quit` and `on_join` before you greet somebody or tell others about
+  them. The examples [`hello`](examples/hello/src/lib.rs) and [`bridge`](examples/bridge/src/lib.rs)
+  do.
+
+A test can play all of it: `the server restarts`, `the server is updated` and
+`console runs /plugins reload`.
+
 ### Testing a plugin
 
 A plugin is tried out without a game, and without a server to look after:
@@ -418,8 +441,8 @@ server does. The [example plugins](examples) have tests to look at.
 | `console sees "Hello"` | in the answers to its commands, and in the log |
 
 **Everything else**: `console runs /give Alex minecraft:apple`, `wait 3 seconds` (or `5 ticks`),
-`the server restarts` (everybody is gone after it, and what was saved is there), and `#` before a
-remark.
+`the server restarts` (everybody is gone after it, and what was saved is there), `the server is
+updated` (a new version of Flint takes over while everybody stays), and `#` before a remark.
 
 What to know:
 

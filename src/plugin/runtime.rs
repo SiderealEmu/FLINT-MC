@@ -35,7 +35,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.109.0";
+pub const API_VERSION: &str = "0.110.0";
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -3366,6 +3366,10 @@ impl server::Host for State {
 
     fn can_see(&mut self, viewer: i32, player: i32) -> bool {
         self.host().can_see(viewer, player)
+    }
+
+    fn carried_over(&mut self, player: i32) -> bool {
+        self.host().carried_over(player)
     }
 
     fn ping(&mut self, player: i32) -> Option<u32> {

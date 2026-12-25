@@ -40,6 +40,8 @@ pub enum What {
     Check(String, bool),
     /// The server stops and starts again.
     Restart,
+    /// A newer version of Flint takes over while everybody stays.
+    Update,
 }
 
 /// What a player does, or what is so of them.
@@ -492,6 +494,8 @@ fn step(text: &str) -> Result<What, String> {
         },
         "the" if r.takes("server restarts") => What::Restart,
         "server" if r.takes("restarts") => What::Restart,
+        "the" if r.takes("server is updated") => What::Update,
+        "server" if r.takes("is updated") => What::Update,
         name => {
             if !(name.len() <= 16 && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
                 return Err(format!("\"{name}\" cannot be a player's name: a line says who does what, like \"Alex runs /shop\""));
@@ -648,13 +652,13 @@ mod tests {
     fn a_file_of_tests() {
         let s = Script::read(
             "# Greetings\n\nbefore every test\n  console runs /gamerule pvp false\n\ntest The plugin greets who joins\n  Alex joins\n  Alex sees \"Welcome, Alex\"\n\
-             test Two editions\n  Alex joins on java\n  Steve joins on bedrock as an operator in creative at 3 -60 3 speaking de_de\n  the server restarts\n",
+             test Two editions\n  Alex joins on java\n  Steve joins on bedrock as an operator in creative at 3 -60 3 speaking de_de\n  the server restarts\n  the server is updated\n",
         )
         .unwrap();
         assert_eq!(s.before.len(), 1);
         assert_eq!(
             s.tests.iter().map(|t| (t.name.as_str(), t.line, t.steps.len())).collect::<Vec<_>>(),
-            [("The plugin greets who joins", 6, 2), ("Two editions", 9, 3)]
+            [("The plugin greets who joins", 6, 2), ("Two editions", 9, 4)]
         );
         // Everybody's edition is said, or the test is for both.
         assert_eq!(s.editions(0), [Some(Edition::Java), Some(Edition::Bedrock)]);
@@ -669,6 +673,7 @@ mod tests {
         };
         assert_eq!(s.tests[1].steps[1].what, What::Player("Steve".into(), Act::Join(steve)));
         assert_eq!(s.tests[1].steps[2].what, What::Restart);
+        assert_eq!(s.tests[1].steps[3].what, What::Update);
     }
 
     #[test]
