@@ -1758,6 +1758,14 @@ impl Sim {
         }
     }
 
+    /// `broadcast_near` for what only Bedrock's players are told: `ev` is asked for it if there is
+    /// one of them, or a recording is made.
+    fn tell_bedrock_near(&self, pos: [f64; 3], range: f64, ev: impl FnOnce() -> Event) {
+        if self.helper.is_some() || self.players.tape.is_some() || self.players.values().any(|p| p.snap.edition == Edition::Bedrock) {
+            self.broadcast_near(pos, range, ev());
+        }
+    }
+
     /// `broadcast_near` that leaves one player out: vanilla Java's `playSound(player, ..)`,
     /// for a sound the acting player's own Java client has already made. A sound a Bedrock
     /// player needs too goes out separately as `LevelSound`, to everyone: Bedrock clients
@@ -3612,7 +3620,7 @@ impl Sim {
         }
         self.tell_places();
         self.scene_rests();
-        self.world.light_up();
+        self.world.light_up_in_time();
         self.flush();
     }
 

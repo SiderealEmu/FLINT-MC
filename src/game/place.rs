@@ -1139,7 +1139,7 @@ pub fn shape(world: &World, x: i32, y: i32, z: i32, state: u16) -> u16 {
             for d in 2..6u8 {
                 conn[d as usize] = wall_connects(nb(d), d);
             }
-            s = wall_sides(s, conn, nb(UP));
+            s = wall_sides(world, step(x, y, z, UP), s, conn, nb(UP));
         }
         "StairBlock" | "WeatheringCopperStairBlock" => s = r.with_prop(s, "shape", stair_shape(world, x, y, z, s)),
         // A gate beside a wall sits a little lower.
@@ -1192,7 +1192,7 @@ pub fn shape_from(world: &World, [x, y, z]: [i32; 3], state: u16, d: u8, nb: u16
             for e in 2..6u8 {
                 conn[e as usize] = if e == d { wall_connects(arm_coming_back(world, [x, y, z], e, nb), e) } else { r.prop(state, DIR_NAMES[e as usize]).is_some_and(|v| v != "none") };
             }
-            wall_sides(state, conn, if d == UP { nb } else { at(UP) })
+            wall_sides(world, step(x, y, z, UP), state, conn, if d == UP { nb } else { at(UP) })
         }
         "StairBlock" | "WeatheringCopperStairBlock" if d >= 2 => r.with_prop(state, "shape", stair_shape(world, x, y, z, state)),
         // Only a wall beside a gate changes it, not one in front or behind.
@@ -1276,8 +1276,15 @@ fn wall_connects(o: u16, d: u8) -> bool {
 }
 
 /// A wall's side heights and post from which sides connect and the block above.
-fn wall_sides(state: u16, conn: [bool; 6], above: u16) -> u16 {
-    crate::world::worldgen::feature::shape_blocks::wall_shape(state, above, conn[2], conn[5], conn[3], conn[4])
+/// `up` is where the block `above` is.
+fn wall_sides(world: &World, up: (i32, i32, i32), state: u16, conn: [bool; 6], above: u16) -> u16 {
+    use crate::world::worldgen::feature::shape_blocks::{boxes_cover, wall_shape, wall_shape_under};
+    if class(above) == "MovingPistonBlock" {
+        // What moves there covers it as far as it has got, and so does a base whose arm comes back.
+        let boxes = world.movers.boxes_at([up.0, up.1, up.2]);
+        return wall_shape_under(state, above, |test| boxes_cover(&boxes, test), [conn[2], conn[5], conn[3], conn[4]]);
+    }
+    wall_shape(state, above, conn[2], conn[5], conn[3], conn[4])
 }
 
 fn gate_perpendicular(gate: u16, d: u8) -> bool {

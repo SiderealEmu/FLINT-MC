@@ -149,7 +149,11 @@ fn covered(s: u16, test: [i32; 6]) -> bool {
         return true; // honey block: its outline is a full cube
     }
     let r = registry();
-    let boxes = &r.shapes[r.info(s).shape as usize];
+    boxes_cover(&r.shapes[r.info(s).shape as usize], test)
+}
+
+/// Whether what these boxes have at the bottom covers the test box's x/z footprint.
+pub fn boxes_cover(boxes: &[[f32; 6]], test: [i32; 6]) -> bool {
     let inside = |x: i32, z: i32| {
         let (cx, cz) = ((x as f32 + 0.5) / 16.0, (z as f32 + 0.5) / 16.0);
         boxes.iter().any(|bx| bx[1] < 1.0e-4 && bx[4] > 1.0e-4 && cx > bx[0] && cx < bx[3] && cz > bx[2] && cz < bx[5])
@@ -164,6 +168,11 @@ fn wall_connects(n: u16, face_solid: bool, d: Dir) -> bool {
 
 /// `WallBlock.updateShape(level, state, topPos, topNeighbour, n, e, s, w)`.
 pub fn wall_shape(s: u16, top: u16, n: bool, e: bool, so: bool, w: bool) -> u16 {
+    wall_shape_under(s, top, |test| covered(top, test), [n, e, so, w])
+}
+
+/// The same (sides north, east, south, west) below something that knows itself what it covers.
+pub fn wall_shape_under(s: u16, top: u16, covers: impl Fn([i32; 6]) -> bool, [n, e, so, w]: [bool; 4]) -> u16 {
     // TEST_SHAPE_POST and TEST_SHAPES_WALL, in 1/16 of a block
     const POST: [i32; 6] = [7, 0, 7, 9, 16, 9];
     const SIDES: [(Dir, [i32; 6]); 4] =
@@ -178,7 +187,7 @@ pub fn wall_shape(s: u16, top: u16, n: bool, e: bool, so: bool, w: bool) -> u16 
     for (d, test) in SIDES {
         let v = if !conn(d) {
             "none"
-        } else if covered(top, test) {
+        } else if covers(test) {
             "tall"
         } else {
             "low"
@@ -196,7 +205,7 @@ pub fn wall_shape(s: u16, top: u16, n: bool, e: bool, so: bool, w: bool) -> u16 
             true
         } else {
             let high = (side(Dir::North) == "tall" && side(Dir::South) == "tall") || (side(Dir::East) == "tall" && side(Dir::West) == "tall");
-            !high && (in_tag(top, tag("wall_post_override")) || covered(top, POST))
+            !high && (in_tag(top, tag("wall_post_override")) || covers(POST))
         }
     };
     with_prop(st, "up", b(raise))
