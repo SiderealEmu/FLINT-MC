@@ -160,7 +160,6 @@ fn main() {
         terminal::shared(upgrade::shares_terminal());
     }
     open_files::allow_many();
-    own_code::read_ahead();
     // A request to update that comes while the server still starts waits until it runs.
     #[cfg(unix)]
     upgrade::sockets::note_early(false);
@@ -621,6 +620,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
             game.control.notify().send_bare("server/started");
         }
     }
+    own_code::read_ahead();
     // (A server that took over: once it has the world for good.)
     if let Some(h) = &history {
         h.begin(backup::came_from(&cfg.backup, std::path::Path::new(&cfg.world)));

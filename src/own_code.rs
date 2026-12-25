@@ -3,9 +3,12 @@
 //! The system reads a program from the disk piece by piece, each as it first runs. After the
 //! machine itself has started, a third of Flint is still on the disk when the server is up, and
 //! what a tick runs for the first time then keeps the whole game waiting: up to tenths of a
-//! second while the disk is busy. So a thread reads the file once from end to end while the
-//! server starts. It lies in the system's cache of files then, which is not memory of this
+//! second while the disk is busy. So a thread reads the file once from end to end as soon as the
+//! server is ready. It lies in the system's cache of files then, which is not memory of this
 //! process, and goes when something needs the room.
+//!
+//! Not earlier: on a slow disk (60 MB/s) reading all of it takes a second, and the start, which
+//! needs only a part of it and the world, would take twice as long.
 //!
 //! Plugins need nothing like it: their code is read whole when its sum is checked
 //! (`plugin::compiled`).
