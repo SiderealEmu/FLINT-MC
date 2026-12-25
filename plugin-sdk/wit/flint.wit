@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.133.0;
+package flint:plugin@0.134.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3084,6 +3084,29 @@ interface types {
         /// What the plugin says in several languages: names of what is above, and texts of its
         /// own (`server.translate`).
         languages: list<language-texts>,
+        /// The game's own leaves move in the wind, on both editions with nothing installed: a little
+        /// all the time, and more in the chunks where `server.show-storm-leaves` says so. The
+        /// leaves in their pictures move, not the blocks. Of several plugins the first one's word
+        /// counts. Flint makes the pictures from the game's own, which it reads from Mojang once;
+        /// where it cannot, leaves stay still.
+        leaves-in-wind: option<leaves-in-wind>,
+    }
+
+    /// How the game's leaves move in the wind.
+    record leaves-in-wind {
+        /// Everywhere.
+        calm: leaf-sway,
+        /// In the chunks of `server.show-storm-leaves`.
+        storm: leaf-sway,
+    }
+
+    record leaf-sway {
+        /// How far leaves are pushed: 1 is what looks right for most, 0 not at all, 4 the most. (In a
+        /// storm 1 is about three times as far as without.)
+        reach: f32,
+        /// How long one round of the movement takes, in seconds, from 0.5 to 60. About 4 is gentle,
+        /// and 2.4 is a storm, where leaves shake several times in one round.
+        seconds: f32,
     }
 
     /// A plugin's texts in one language.
@@ -5399,6 +5422,13 @@ interface server {
     /// have waves too. Give 0 for each column that is not open water, or the sea stands in what is
     /// there. At most 16384 chunks for one player at a time.
     show-sea: func(player: s32, chunks: list<shown-sea>) -> result<_, string>;
+    /// The chunks whose leaves a player sees shake as in a storm from now on, in place of those they
+    /// did before (none: nowhere). A plugin has to say in its `content` that leaves move
+    /// (`leaves-in-wind`); without that it is an error, or nothing happens where the game's pictures
+    /// could not be had. The game draws a chunk again when that changes, so keep to those near the
+    /// player and change a few at a time. Nothing in the world changes, and leaves are dug and clicked
+    /// as ever. Only chunks that are loaded do so, and at most 1024 for one player.
+    show-storm-leaves: func(player: s32, chunks: list<chunk-pos>) -> result<_, string>;
     /// Show a player the real blocks again, everywhere, and the sea as it is.
     show-real-blocks: func(player: s32);
     /// The lights this plugin shows one player from now on, in place of those it showed them

@@ -12,6 +12,8 @@ use std::collections::BTreeMap;
 const MOST: usize = 65536;
 /// In how many chunks one player can be shown another sea.
 const MOST_SEAS: usize = 16384;
+/// In how many their leaves can shake as in a storm.
+const MOST_STORMY: usize = 1024;
 
 impl Player {
     /// What plugins show them at a place, if it is something else than there is.
@@ -120,6 +122,35 @@ impl Sim {
         p.send(Event::Seas(gone.into_keys().filter(|(dim, _)| *dim == here).map(|(_, at)| (at, None)).collect()));
     }
 
+    /// The chunks whose leaves a player sees shake as in a storm from now on.
+    pub(super) fn plug_show_storm_leaves(&mut self, id: i32, chunks: &[pl::ChunkPos]) -> Result<(), String> {
+        if chunks.len() > MOST_STORMY {
+            return Err(format!("leaves can shake in {MOST_STORMY} chunks at most for one player"));
+        }
+        if !chunks.is_empty() && !crate::data::leaves::can_storm() {
+            return Err("leaves do not move here: no plugin's content has them do so (`leaves-in-wind`), or the game's pictures of them could not be had".into());
+        }
+        let Some(p) = self.players.get_mut(&id) else { return Err("no such player".into()) };
+        let now = chunks.iter().map(|c| (game_dim(c.dimension), ChunkPos { x: c.x, z: c.z })).collect();
+        let was = std::mem::replace(&mut p.storm_leaves, now);
+        let now = Self::storm_in(p, p.snap.dim);
+        if now.len() != was.iter().filter(|(dim, _)| *dim == p.snap.dim).count() || now.iter().any(|at| !was.contains(&(p.snap.dim, *at))) {
+            p.send(Event::StormLeaves(Arc::new(now)));
+        }
+        Ok(())
+    }
+
+    /// Their leaves only move as they do everywhere.
+    pub(super) fn plug_calm_leaves(&mut self, id: i32) {
+        if self.players.get(&id).is_some_and(|p| !p.storm_leaves.is_empty()) {
+            let _ = self.plug_show_storm_leaves(id, &[]);
+        }
+    }
+
+    fn storm_in(p: &Player, dim: Dim) -> std::collections::HashSet<ChunkPos> {
+        p.storm_leaves.iter().filter(|(d, _)| *d == dim).map(|(_, at)| *at).collect()
+    }
+
     /// A player sees everything as it is again.
     pub(super) fn plug_show_real(&mut self, id: i32) {
         self.plug_still_sea(id);
@@ -195,6 +226,10 @@ impl Sim {
         let seas: Vec<_> = p.seas.iter().filter(|((d, _), _)| *d == dim).map(|(&(_, at), sea)| (at, Some(sea.clone()))).collect();
         if !seas.is_empty() {
             p.send(Event::Seas(seas.into()));
+        }
+        let storm = Self::storm_in(p, dim);
+        if !storm.is_empty() {
+            p.send(Event::StormLeaves(Arc::new(storm)));
         }
         let lights = Self::lights_in(p, dim);
         if !lights.is_empty() {

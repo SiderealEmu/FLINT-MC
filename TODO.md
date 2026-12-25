@@ -884,6 +884,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins bring what a player sees nearer, and say how strong their spyglass is (`set-zoom`, `set-spyglass`, API 0.132).
   Tested with scripted clients and seen in the real Java game.
   - [ ] See on a real Bedrock game how the zoom looks, and whether its spyglass can be made weaker too
+- [x] Leaves move in the wind on the block itself, on both editions with nothing installed, and more in the chunks
+  where a plugin says a storm is (`leaves-in-wind`, `show-storm-leaves`, API 0.134)
+  - [ ] See on a real Bedrock device how they look, near and far away
 - [x] A tour for players with real devices, who are shown one thing after the other and say how it looks
   (the example plugin `tour`)
   - [ ] Go on it with a phone, a console and Java's game, and repair what looks wrong there

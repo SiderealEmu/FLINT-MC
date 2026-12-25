@@ -2798,6 +2798,10 @@ impl pl::Host for Sim {
         self.plug_show_sea(id, chunks)
     }
 
+    fn show_storm_leaves(&mut self, id: i32, chunks: &[pl::ChunkPos]) -> Result<(), String> {
+        self.plug_show_storm_leaves(id, chunks)
+    }
+
     fn show_lights(&mut self, plugin: &str, id: i32, lights: Vec<pl::ShownLight>) -> Result<(), String> {
         self.plug_show_lights(plugin, id, lights)
     }

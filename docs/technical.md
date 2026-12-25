@@ -1415,6 +1415,12 @@ what it sends.
   Neither client can be told of light alone, so a plugin's lights for one player (`show-lights`: the torch in a
   hand, a burning mob) are the game's own light block, in air and still water only, and the client
   works the light out (`src/game/mirage.rs`). The world knows nothing of them.
+  Leaves move in the wind where a plugin wants it (`content.leaves-in-wind`, `src/plugin/leaves.rs`). Neither
+  client can bend a block, so the packs give leaves pictures that move, made at the start from Mojang's own (which are
+  neither in Flint nor in a plugin). A pack says once how fast that is, so for storms there are 14 more blocks
+  (`src/data/leaves.rs`), which a player is shown in place of the leaves of some chunks (`show-storm-leaves`). On Java each
+  is carried by the last spare state of its own kind of leaves, so that the biome colours it; blocks
+  light goes through have 168 states of leaves for that reason, not 182.
   Lines, boxes, circles and words that a plugin draws for one player (`draw`) are taken apart into straight
   lines of up to 32 blocks for both editions (`src/game/drawing.rs`). A Bedrock client has lines of its own
   (PrimitiveShapes). For Java each is a block display, stretched and turned, whose entity stands above the

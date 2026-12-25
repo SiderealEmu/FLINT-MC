@@ -67,6 +67,7 @@ pub mod sockets;
 pub mod tcp;
 mod older;
 pub mod helmet_view;
+pub mod leaves;
 pub mod own_body;
 mod holding;
 pub mod toasts;
@@ -793,6 +794,9 @@ pub trait Host {
         Err("not supported".into())
     }
     fn show_sea(&mut self, id: i32, chunks: &[ShownSea]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn show_storm_leaves(&mut self, id: i32, chunks: &[ChunkPos]) -> Result<(), String> {
         Err("not supported".into())
     }
     fn show_real_blocks(&mut self, id: i32) {}

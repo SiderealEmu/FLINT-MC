@@ -8,7 +8,7 @@
 use super::SectionChange;
 use super::shade::Shades;
 use crate::data::blocks::registry;
-use crate::data::{behavior, generated as ids};
+use crate::data::{behavior, generated as ids, leaves};
 use crate::game::mob::fluid;
 use crate::world::chunk::Chunk;
 use crate::world::{ChunkPos, World};
@@ -25,6 +25,8 @@ pub struct Mirages {
     seas: HashMap<ChunkPos, Arc<Sea>>,
     /// Where that is no longer so and the client has yet to be told, by the still sea's top layer.
     gone: HashMap<ChunkPos, i32>,
+    /// Where leaves shake as in a storm (`data::leaves`).
+    storm: Arc<HashSet<ChunkPos>>,
     /// Moving structures as blocks.
     pub shades: Shades,
     pub lights: Lights,
@@ -241,7 +243,7 @@ impl Mirages {
 
     /// The same, but for lights, which are few.
     pub fn no_blocks(&self) -> bool {
-        self.chunks.is_empty() && self.seas.is_empty() && self.shades.is_empty()
+        self.chunks.is_empty() && self.seas.is_empty() && self.shades.is_empty() && self.storm.is_empty()
     }
 
     /// What a plugin shows in place of the block at `pos`, if anything.
@@ -294,6 +296,22 @@ impl Mirages {
             }
         }
         cubes.into_iter().take(most).map(|(_, cube)| cube).collect()
+    }
+
+    /// Leaves shake as in a storm in these chunks now, and in no others. The client is to be told of the
+    /// leaves in those of them that it `has` and where that is new, or no longer so.
+    pub fn set_storm(&mut self, storm: &Arc<HashSet<ChunkPos>>, has: impl Fn(&ChunkPos) -> bool, world: &World) {
+        let was = std::mem::replace(&mut self.storm, storm.clone());
+        for chunk in was.symmetric_difference(storm).filter(|c| has(c)) {
+            for pos in leaves_in(*chunk, world) {
+                self.late.add(pos, false);
+            }
+        }
+    }
+
+    /// Whether leaves shake as in a storm nowhere.
+    pub fn is_calm(&self) -> bool {
+        self.storm.is_empty()
     }
 
     /// Whether the sea is shown as it is, everywhere.
@@ -351,7 +369,8 @@ impl Mirages {
     /// The same without the lights.
     pub fn unlit(&self, pos: [i32; 3], state: u16) -> u16 {
         let shade = || behavior::air(state).then(|| self.shades.at(pos)).flatten();
-        self.at(pos).or_else(shade).unwrap_or(state)
+        let storm = || leaves::in_storm(state).filter(|_| self.storm.contains(&ChunkPos::of_block(pos[0], pos[2])));
+        self.at(pos).or_else(shade).or_else(storm).unwrap_or(state)
     }
 
     /// A block the client is to have at `pos`, or the light that is shown in it.
@@ -447,6 +466,9 @@ impl Mirages {
                 out.extend(self.now_at(pos, world).map(|state| (pos, state)));
             }
         }
+        if self.storm.contains(&chunk) {
+            out.extend(leaves_in(chunk, world).into_iter().filter(|&pos| self.at(pos).is_none()).filter_map(|pos| Some((pos, self.now_at(pos, world)?))));
+        }
         out
     }
 
@@ -469,11 +491,25 @@ impl Mirages {
         self.chunks.clear();
         self.seas.clear();
         self.gone.clear();
+        self.storm = Default::default();
         self.shades.clear();
         self.lights.clear();
         self.lit.clear();
         self.late.all();
     }
+}
+
+/// Where leaves are in a chunk that is loaded.
+fn leaves_in(chunk: ChunkPos, world: &World) -> Vec<[i32; 3]> {
+    let mut out = Vec::new();
+    let Some(c) = world.is_loaded(chunk).then(|| world.glance(chunk)).flatten() else { return out };
+    let is = |state| leaves::in_storm(state).is_some();
+    for (s, section) in c.sections.iter().enumerate().filter(|(_, s)| s.blocks.may_have(is)) {
+        let y = crate::world::min_y() + s as i32 * 16;
+        let at = |i: i32| [chunk.x * 16 + (i & 15), y + (i >> 8), chunk.z * 16 + (i >> 4 & 15)];
+        out.extend((0..4096).filter(|&i| is(section.blocks.get(i))).map(|i| at(i as i32)));
+    }
+    out
 }
 
 /// Whether a block has water in Bedrock's second layer.

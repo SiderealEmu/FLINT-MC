@@ -24,6 +24,7 @@ fn blocks(rx: &mut Rx) -> Vec<String> {
         match &*e {
             Event::Mirages(list) => out.extend(list.iter().map(|(p, s, _)| format!("~{p:?} {}", s.map_or("-", name)))),
             Event::Seas(list) => out.extend(list.iter().map(|(c, sea)| format!("~~{} {} {:?}", c.x, c.z, sea.as_ref().map(|s| s.high[0])))),
+            Event::StormLeaves(at) => out.push(format!("storm in {}", at.len())),
             Event::BlockChanged { x, y, z, state, .. } => out.push(format!("{:?} {}", [x, y, z], name(*state))),
             Event::BlocksChanged(c) => out.extend(c.blocks.iter().map(|b| format!("{:?} {}", c.pos(b.0), name(b.1)))),
             _ => {}
@@ -98,6 +99,60 @@ fn many_real_blocks_come_back_at_once() {
 }
 
 /// Water stands over a boat, but its driver is shown a sea that is lower: they stay on board.
+/// Leaves that shake as in a storm are the player's own matter: the world has the same leaves, and
+/// what is new or goes in such a chunk is shown as it should be.
+#[test]
+fn leaves_shake_where_a_storm_is() {
+    let mut s = sim("mirage-storm");
+    let oak = st("oak_leaves", &[("persistent", "true")]);
+    let wet = st("oak_leaves", &[("persistent", "true"), ("waterlogged", "true")]);
+    let storm = |wet: bool| registry().with_prop(st("flint:storm_in_oak_leaves", &[]), "waterlogged", if wet { "true" } else { "false" });
+    s.set_block(3, -50, 3, oak, false);
+    s.set_block(4, -50, 3, wet, false);
+    s.set_block(20, -50, 3, oak, false);
+    s.set_block(5, -50, 3, st("birch_leaves", &[]), false);
+    let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    blocks(&mut ra);
+    let chunk = |x| pl::ChunkPos { dimension: pl::Dimension::Overworld, x, z: 0 };
+    s.plug_show_storm_leaves(a, &[chunk(0)]).unwrap();
+    s.plug_show_storm_leaves(a, &[chunk(0)]).unwrap();
+    assert_eq!(blocks(&mut ra), ["storm in 1"], "told once");
+    // (Those of another dimension are told of when they go there.)
+    s.plug_show_storm_leaves(a, &[chunk(0), pl::ChunkPos { dimension: pl::Dimension::Nether, x: 0, z: 0 }]).unwrap();
+    assert!(blocks(&mut ra).is_empty());
+    assert!(s.plug_show_storm_leaves(a, &vec![chunk(1); 1025]).unwrap_err().contains("1024"));
+    assert!(!s.players[&a].is_shown_things(), "a click on them is one on the real leaves");
+
+    // What the connection makes of it.
+    let mut m = crate::game::mirage::Mirages::default();
+    let (here, beside) = (ChunkPos { x: 0, z: 0 }, ChunkPos { x: 1, z: 0 });
+    let set = |list: &[ChunkPos]| Arc::new(list.iter().copied().collect::<std::collections::HashSet<_>>());
+    let now = |m: &mut crate::game::mirage::Mirages, s: &Sim| {
+        let late = m.late.all();
+        m.told(late, true, &s.world)
+    };
+    m.set_storm(&set(&[here, beside]), |c| *c == here, &s.world);
+    let both = vec![([3, -50, 3], storm(false), false), ([4, -50, 3], storm(true), false)];
+    assert_eq!(now(&mut m, &s), both, "the client does not have the other chunk yet, and birch has no stand-in in tests");
+    assert_eq!(m.of_chunk(beside, &s.world), [([20, -50, 3], storm(false))], "it comes with the chunk");
+    assert_eq!((m.shown([6, -50, 3], oak), m.shown([6, -50, 35], oak), m.shown([6, -50, 3], 1)), (storm(false), oak, 1));
+    assert!(!m.no_blocks() && m.at([3, -50, 3]).is_none());
+    // A block that a plugin shows goes before them.
+    m.set([3, -50, 3], Some(1));
+    assert_eq!((m.shown([3, -50, 3], oak), m.of_chunk(here, &s.world).len()), (1, 2));
+    m.set([3, -50, 3], None);
+    m.set_storm(&set(&[beside]), |_| true, &s.world);
+    assert_eq!(now(&mut m, &s), [([3, -50, 3], oak, false), ([4, -50, 3], wet, false)]);
+    m.set_storm(&set(&[]), |_| true, &s.world);
+    assert_eq!((now(&mut m, &s), m.is_empty()), (vec![([20, -50, 3], oak, false)], true));
+
+    // It ends with the plugin.
+    s.plugin_did("daybreak", crate::plugin::deeds::Deed::StormLeaves(a), true);
+    s.plugin_gone("daybreak");
+    assert_eq!(blocks(&mut ra), ["storm in 0"]);
+    assert!(s.players[&a].storm_leaves.is_empty());
+}
+
 #[test]
 fn a_boat_floats_on_the_water_its_driver_is_shown() {
     for lower in [false, true] {

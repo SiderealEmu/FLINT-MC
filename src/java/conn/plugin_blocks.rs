@@ -386,8 +386,8 @@ mod tests {
         let fixed = 2 * 2 * 2 + 2 * 4 + 2;
         // Both halves of a bed, whether somebody is in it or not.
         let bed = 4 * 2;
-        // (And two liquids of ten looks.)
-        let all = 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green + hung + fixed + 2 * 10 + bench + bed;
+        // (And two liquids of ten looks, and leaves in a storm, dry or wet.)
+        let all = 2 + 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green + hung + fixed + 2 * 10 + bench + bed;
         assert_eq!((count, states.len()), (all, all));
         let mut seen = Vec::new();
         for state in states {
@@ -440,6 +440,7 @@ mod tests {
                     );
                     on
                 }
+                ("flint:storm_in_oak_leaves", _) => "oak_leaves",
                 (_, 1) => "spruce_leaves",
                 _ => "note_block",
             };
