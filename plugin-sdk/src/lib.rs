@@ -4963,7 +4963,7 @@ impl ArmourSpec {
     /// An armour piece worn where `piece` says, with the look and numbers of vanilla's
     /// piece of that `look`.
     pub fn new(piece: ArmourPiece, look: ArmourLook) -> ArmourSpec {
-        ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None, worn: None, shades: true }
+        ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None, worn: None, view: None, shades: true }
     }
     /// Armour points (0 to 30).
     pub fn protection(mut self, points: u8) -> ArmourSpec {
@@ -4999,6 +4999,12 @@ impl ArmourSpec {
             Some(w) => w.baby = Some(texture.to_vec()),
             None => self.worn = Some(WornLook { texture: Vec::new(), baby: Some(texture.to_vec()) }),
         }
+        self
+    }
+    /// What the wearer of this helmet sees round them, as with a carved pumpkin on the head: a
+    /// PNG over the whole screen with a see-through hole, 16 wide for 9 tall (640x360).
+    pub fn view(mut self, picture: &[u8]) -> ArmourSpec {
+        self.view = Some(picture.to_vec());
         self
     }
     /// A mask or a hairstyle rather than a helmet: an undead mob that wears it on its head
