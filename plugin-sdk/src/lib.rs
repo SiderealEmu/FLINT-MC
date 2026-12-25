@@ -1760,6 +1760,14 @@ impl Player {
     pub fn can_see(&self, other: &Player) -> bool {
         server::can_see(self.id, other.id)
     }
+    /// Whether they stay connected while Flint moves on to a newer version of itself (`upgrade`), or
+    /// to a backup of its world. All plugins stop and start again then: the old ones see
+    /// [`Plugin::on_quit`] of everybody, the new ones [`Plugin::on_join`], though nobody leaves or
+    /// comes. Ask before you greet somebody, or tell others that they came or went: true in that
+    /// `on_quit`, and from that `on_join` until the player really leaves.
+    pub fn carried_over(&self) -> bool {
+        server::carried_over(self.id)
+    }
     /// Show them, and nobody else, another block than the one at `pos` (none: the real one
     /// again). Nothing in the world changes. A click on it comes as
     /// [`Plugin::on_shown_block_click`].

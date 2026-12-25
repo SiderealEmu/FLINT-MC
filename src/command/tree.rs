@@ -163,6 +163,8 @@ pub struct Tree {
     literal_index: Vec<rustc_hash::FxHashMap<&'static str, u32>>,
     /// Argument children of each node.
     arg_children: Vec<Vec<u32>>,
+    /// The game's own top-level commands, where others were added (`with_extra`).
+    games: rustc_hash::FxHashMap<&'static str, u32>,
 }
 
 impl std::fmt::Debug for Tree {
@@ -445,7 +447,7 @@ impl Tree {
         }
         add(root, "", &mut nodes, &mut redirects);
         nodes.shrink_to_fit();
-        let mut tree = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new() };
+        let mut tree = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new(), games: Default::default() };
         for (id, path) in redirects {
             let mut at = ROOT;
             for p in &path {
@@ -518,7 +520,8 @@ impl Tree {
             root.push(lit as u32);
         }
         nodes[ROOT as usize].children = root;
-        let mut t = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new() };
+        let games = if self.games.is_empty() { self.literal_index[ROOT as usize].clone() } else { self.games.clone() };
+        let mut t = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new(), games };
         t.index();
         t
     }
@@ -527,7 +530,7 @@ impl Tree {
     /// worlds with the `minecart_improvements` experiment have.
     pub fn with_minecart_rule(&self) -> Tree {
         let mut nodes = self.nodes.clone();
-        let Some(gamerule) = self.command("gamerule") else { return Tree { nodes, literal_index: self.literal_index.clone(), arg_children: self.arg_children.clone() } };
+        let Some(gamerule) = self.command("gamerule") else { return Tree { nodes, literal_index: self.literal_index.clone(), arg_children: self.arg_children.clone(), games: self.games.clone() } };
         let level = nodes[gamerule as usize].level;
         for name in ["max_minecart_speed", "minecraft:max_minecart_speed"] {
             let value = nodes.len() as u32;
@@ -536,7 +539,7 @@ impl Tree {
             nodes.push(Node { name, kind: Kind::Literal, children: vec![value], redirect: None, executable: true, level, suggest: None, description: None, hidden: false });
             nodes[gamerule as usize].children.push(lit);
         }
-        let mut t = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new() };
+        let mut t = Tree { nodes, literal_index: Vec::new(), arg_children: Vec::new(), games: self.games.clone() };
         t.index();
         t
     }
@@ -550,7 +553,7 @@ impl Tree {
                 nodes[c as usize].level = *level;
             }
         }
-        Tree { nodes, literal_index: self.literal_index.clone(), arg_children: self.arg_children.clone() }
+        Tree { nodes, literal_index: self.literal_index.clone(), arg_children: self.arg_children.clone(), games: self.games.clone() }
     }
 
     pub fn node(&self, id: u32) -> &Node {
@@ -560,6 +563,11 @@ impl Tree {
     /// A top-level command by name.
     pub fn command(&self, name: &str) -> Option<u32> {
         self.literal_index[ROOT as usize].get(name).copied()
+    }
+
+    /// The game's own command of this name, also where a plugin has one of that name.
+    pub fn games_own(&self, name: &str) -> Option<u32> {
+        self.games.get(name).copied()
     }
 
     pub fn literal_child(&self, id: u32, name: &str) -> Option<u32> {

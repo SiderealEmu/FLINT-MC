@@ -107,6 +107,8 @@ func (e *Env) Cmd(format string, a ...any) {
 		switch {
 		case f[0] == "effect" && len(f) == 3 && f[2] == "clear":
 			line = "effect clear " + f[1]
+		case f[0] == "effect" && len(f) == 4 && f[3] == "0":
+			line = "effect clear " + f[1] + " " + f[2]
 		case f[0] == "effect":
 			line = "effect give " + strings.Join(f[1:], " ")
 		case f[0] == "replaceitem" && len(f) == 6:

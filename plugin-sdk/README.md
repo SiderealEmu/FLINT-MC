@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.109.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.110.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -319,6 +319,29 @@ start takes no such time. (That folder holds code the server runs as it is: neve
 from somebody else there. The `plugins` folder is the one for those.)
 The plugin's name, version, description and authors come from `Cargo.toml`.
 
+### When a plugin starts and stops
+
+| What happens | The plugin that ran sees | The one that starts sees |
+| --- | --- | --- |
+| The server starts | | `enable`, then `on_join` of whoever comes |
+| The server stops | `disable`, with everybody still online | |
+| `/plugins reload` | `disable`, with everybody still online | `enable`, with everybody online already |
+| A [live update](../docs/live-updates.md) of Flint | `on_quit` of everybody, then `disable` | `enable`, then `on_join` of everybody |
+
+- What a plugin has in its memory goes with it. What is to stay belongs in a file, a
+  [database](#a-database) or on the [player, mob or block](#blocks-of-your-own) it is about. Whoever saves
+  something for a player when they leave does it in `on_quit` and, for everybody who is still
+  online, in `disable`.
+- What it has put on players' screens goes too: sidebars, boss bars, open menus and the like. Put it
+  back in `on_join`, and for a reload in `enable`: `for player in server::online_players()`.
+- In a live update nobody leaves and nobody comes, and the server says nothing of the kind. So ask
+  `player.carried_over()` in `on_quit` and `on_join` before you greet somebody or tell others about
+  them. The examples [`hello`](examples/hello/src/lib.rs) and [`bridge`](examples/bridge/src/lib.rs)
+  do.
+
+A test can play all of it: `the server restarts`, `the server is updated` and
+`console runs /plugins reload`.
+
 ### Testing a plugin
 
 A plugin is tried out without a game, and without a server to look after:
@@ -418,8 +441,8 @@ server does. The [example plugins](examples) have tests to look at.
 | `console sees "Hello"` | in the answers to its commands, and in the log |
 
 **Everything else**: `console runs /give Alex minecraft:apple`, `wait 3 seconds` (or `5 ticks`),
-`the server restarts` (everybody is gone after it, and what was saved is there), and `#` before a
-remark.
+`the server restarts` (everybody is gone after it, and what was saved is there), `the server is
+updated` (a new version of Flint takes over while everybody stays), and `#` before a remark.
 
 What to know:
 
@@ -519,6 +542,22 @@ Everything below works the same for Java and Bedrock players. Names are vanilla 
 names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 `minecraft:entity.enderman.teleport`), and Flint translates them for Bedrock.
 
+| About | Read |
+| --- | --- |
+| Hear of things and act | [Events](#events), [Calls](#calls), [Many blocks at once](#many-blocks-at-once), [Whole chunks](#whole-chunks), [Breaking blocks for a player](#breaking-blocks-for-a-player), [Work on other cores](#work-on-other-cores) |
+| Commands and texts | [Commands with parts](#commands-with-parts), [Words to click on](#words-to-click-on), [Words that stand for something](#words-that-stand-for-something), [Icons in text](#icons-in-text), [Several languages](#several-languages) |
+| What players see | [Menus and the screen](#menus-and-the-screen), [What only one player sees](#what-only-one-player-sees), [Marks on the locator bar](#marks-on-the-locator-bar), [Scenes: the camera and the dark](#scenes-the-camera-and-the-dark), [Pictures and maps](#pictures-and-maps), [Fog for one Bedrock player](#fog-for-one-bedrock-player), [The server list](#the-server-list) |
+| Players | [Looking after players](#looking-after-players), [Scores and teams](#scores-and-teams), [Records, borders and finding places](#records-borders-and-finding-places), [Fights](#fights), [Protecting land](#protecting-land), [Disguises](#disguises), [Skins for players](#skins-for-players), [Animations for players](#animations-for-players), [Players see their own body](#players-see-their-own-body), [Clicks on a phone](#clicks-on-a-phone) |
+| Items | [Items of your own](#items-of-your-own), [Food, tools, armour and shields](#food-tools-armour-and-shields), [Items held in use](#items-held-in-use), [Larger in the hand](#larger-in-the-hand), [What an item is good for, and what its tooltip says](#what-an-item-is-good-for-and-what-its-tooltip-says), [Enchanting and repairing](#enchanting-and-repairing), [Enchantments of your own](#enchantments-of-your-own), [Recipes](#recipes), [Where things come from](#where-things-come-from) |
+| Blocks | [Blocks of your own](#blocks-of-your-own), [Plants and crops](#plants-and-crops), [Trees](#trees), [Liquids of your own](#liquids-of-your-own), [Models that turn and spin](#models-that-turn-and-spin), [Machines](#machines), [Structures that move](#structures-that-move) |
+| Mobs and people | [Mobs of your own](#mobs-of-your-own), [Guards and companions](#guards-and-companions), [Pets, young ones and leads](#pets-young-ones-and-leads), [People who are no players](#people-who-are-no-players), [Raids](#raids) |
+| The land | [Worlds of your own](#worlds-of-your-own), [Ores and plants in the land](#ores-and-plants-in-the-land), [Templates, trees and structures](#templates-trees-and-structures), [Buildings from other programs](#buildings-from-other-programs), [World generation and other data pack files](#world-generation-and-other-data-pack-files) |
+| Changing the game itself | [Loot](#loot), [What is left behind](#what-is-left-behind), [The game's own screens](#the-games-own-screens), [What the game does by itself](#what-the-game-does-by-itself) |
+| Sound and looks | [Sounds of your own](#sounds-of-your-own), [Music discs, goat horns and paintings](#music-discs-goat-horns-and-paintings), [Particles of your own](#particles-of-your-own), [Files of your own in the resource packs](#files-of-your-own-in-the-resource-packs), [Mods in players' games](#mods-in-players-games) |
+| The server and its owner | [Settings for the server's owner](#settings-for-the-servers-owner), [Permissions](#permissions), [Running the server](#running-the-server) |
+| Data, other plugins and the network | [A database](#a-database), [Asking another plugin](#asking-another-plugin), [Web requests](#web-requests), [A web site](#a-web-site), [Web sockets](#web-sockets), [TCP lines](#tcp-lines) |
+| Ready to read and to copy | [Examples](#examples) |
+
 ### Events
 
 Implement any of these `Plugin` methods. Leave out the ones you don't need: Flint stops
@@ -535,7 +574,7 @@ of these again".
 | `on_announce` | the server is about to tell everyone that a player joined, left or died (`Announcement`) | yes (nothing is said), or other words (`ChatOutcome::Rewrite`) |
 | `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`), or say how the whole line looks (`ChatOutcome::Format("§6[VIP] Alex§7: §f{message}")`) |
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
-| `on_player_command` | a player runs any command, vanilla ones too | yes |
+| `on_player_command` | a player runs any command, vanilla ones too (operators may write those `minecraft:pardon`) | yes |
 | `on_block_break`, `on_block_place` | a player breaks or places a block, or pours out a bucket (`face`: the side of the clicked block a new one goes against) | yes |
 | `on_block_drops`, `on_entity_drops` | a block that goes, or a mob that dies, is about to drop its items and experience (see [what is left behind](#what-is-left-behind)) | `DropsOutcome::Cancel` (nothing drops), or other drops (`Change`) |
 | `on_block_hit` | a player hits a block, which starts to dig it (`face`: the side they hit) | yes (the block stays whole) |
@@ -895,8 +934,10 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `permission("myplugin.node")` lets the server's owner decide who may use it instead
   (see "Permissions" below). `run_command` runs any command as the console and returns
   its output. `run_command_as` runs one as a player. (`/plugins` and plugins' commands run
-  after the call that asked for them. Beware of running your own command: where your plugin
-  has a `/pardon`, `run_command("pardon Alex")` is that one.)
+  after the call that asked for them.) Where a plugin has a command of the same name as one of the
+  game's, that is the one that runs: if your plugin has a `/pardon`, `run_command("pardon Alex")` is
+  your own again. `run_command("minecraft:pardon Alex")` is always the game's, also behind
+  `execute ... run`. (The console and operators can type it so too, others cannot.)
 - **Time:** `schedule(delay, period)` in ticks (20 a second), `cancel_task`,
   `current_tick`. Timers also run while nobody is online.
 - **Saved data:** `flint_plugin::storage` is a key-value store that survives restarts

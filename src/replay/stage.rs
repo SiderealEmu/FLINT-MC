@@ -390,6 +390,7 @@ fn update(u: &mut MobUpdate) {
         | MobUpdate::Fed { id: n, .. }
         | MobUpdate::Hearts { id: n }
         | MobUpdate::BedrockEvent { id: n, .. }
+        | MobUpdate::Fish { id: n, .. }
         | MobUpdate::Shrugged { id: n, .. }
         | MobUpdate::Swing { id: n, .. }
         | MobUpdate::Flight { id: n, .. }

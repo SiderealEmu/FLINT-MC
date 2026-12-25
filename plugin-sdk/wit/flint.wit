@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.109.0;
+package flint:plugin@0.110.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -4721,6 +4721,11 @@ interface server {
     unnoticed-by: func(player: s32) -> onlookers;
     /// Whether `viewer` may see `player` (false only for one hidden from them).
     can-see: func(viewer: s32, player: s32) -> bool;
+    /// Whether a player stays connected while Flint moves on to a newer version of itself (or to a
+    /// backup of its world). All plugins stop and start again then: the old ones see `on-quit` of
+    /// everybody, the new ones `on-join`, though nobody leaves or comes, and nobody is told so.
+    /// True in that `on-quit`, and from that `on-join` until the player really leaves.
+    carried-over: func(player: s32) -> bool;
     /// Make a player look like something else to everybody but themself: a wolf, a mob of the
     /// plugin's own, a person with another skin. It goes where they go and looks where they
     /// look, it swings, crouches, burns, glows, is hurt and dies with them, and it holds and wears
@@ -5676,7 +5681,9 @@ interface server {
     set-command-names: func(name-list: string, names: list<string>) -> result<_, string>;
     /// Run a vanilla (or plugin) command as the console; returns what it printed. A plugin's
     /// command and `/plugins` run once this call into the plugin is over: the log has what they
-    /// print.
+    /// print. When plugins' commands run each other on and on, the 33rd in a row is not run, and
+    /// this says so. `minecraft:pardon Alex` is the game's own `/pardon`, also where a plugin has a
+    /// command of that name.
     run-command: func(line: string) -> list<string>;
     /// Run a command as a player, with their permissions; its feedback goes to them.
     run-command-as: func(player: s32, line: string);

@@ -238,7 +238,28 @@ mod tests {
         }
     }
 
-    /// The same for Java and Kotlin.
+    /// The table under "What a plugin can do" names every part of the guide that follows it, and
+    /// links inside the guide lead to a part that is there.
+    #[test]
+    fn the_guide_lists_what_is_in_it() {
+        let link = |name: &str| {
+            let kept = name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'));
+            kept.map(|c| if c == ' ' { '-' } else { c.to_ascii_lowercase() }).collect::<String>()
+        };
+        let text = text(GUIDE);
+        let parts: std::collections::HashSet<String> = text.lines().filter(|l| l.starts_with("##")).map(|l| link(l.trim_start_matches('#').trim())).collect();
+        for to in text.split("](#").skip(1).filter_map(|l| l.split(')').next()) {
+            assert!(parts.contains(to), "no part of the guide is #{to}");
+        }
+        let (_, what) = text.split_once("\n## What a plugin can do\n").unwrap();
+        let (table, rest) = what.split_once("\n### ").unwrap();
+        let (rest, _) = rest.split_once("\n## ").unwrap();
+        for part in rest.split("\n### ").filter_map(|p| p.lines().next()).filter(|p| *p != "Not in the API yet") {
+            assert_eq!(table.matches(&format!("[{part}](#{})", link(part))).count(), 1, "the table does not name \"{part}\" once");
+        }
+    }
+
+    /// All there is of the SDK for Java and Kotlin is in its copy, too.
     #[test]
     fn the_copy_has_the_whole_java_sdk() {
         fn walk(dir: &Path, name: &str, into: &mut Vec<String>) {

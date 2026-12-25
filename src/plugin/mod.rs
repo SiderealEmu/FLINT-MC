@@ -694,6 +694,9 @@ pub trait Host {
     fn can_see(&self, viewer: i32, id: i32) -> bool {
         true
     }
+    fn carried_over(&self, id: i32) -> bool {
+        false
+    }
     fn ping(&self, id: i32) -> Option<u32> {
         None
     }

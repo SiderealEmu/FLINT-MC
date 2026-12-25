@@ -109,6 +109,9 @@ fn a_fish_bites_and_reeling_in_lands_the_catch() {
     fly(&mut s, 20);
     drain(&mut rx);
     // Skip the wait: the fish is about to reach the bobber.
+    pj::proj_mut(s.mobs.list.get_mut(&h).unwrap()).unwrap().hook.until_lured = 0;
+    pj::proj_mut(s.mobs.list.get_mut(&h).unwrap()).unwrap().hook.until_hooked = 5;
+    fly(&mut s, 1);
     let mut bit = false;
     for _ in 0..20 {
         let p = pj::proj_mut(s.mobs.list.get_mut(&h).unwrap()).unwrap();
@@ -130,6 +133,15 @@ fn a_fish_bites_and_reeling_in_lands_the_catch() {
     assert!(hk.open_water, "a wide, deep pond is open water");
     let evs = drain(&mut rx);
     assert!(sounded(&evs, "entity.fishing_bobber.splash"), "splash");
+    // Bedrock's game is told where the fish swims, and that it bites.
+    let fish: Vec<(u8, [f32; 3])> = evs
+        .iter()
+        .filter_map(|e| if let Event::MobUpdates(l) = &**e { Some(l.iter().filter_map(|u| if let MobUpdate::Fish { event, at, .. } = u { Some((*event, *at)) } else { None }).collect::<Vec<_>>()) } else { None })
+        .flatten()
+        .collect();
+    assert_eq!(fish.iter().filter(|f| f.0 == 13).count(), 1, "{fish:?}");
+    let (_, [x, z, angle]) = *fish.iter().find(|f| f.0 == 12).expect("it swims up");
+    assert!((x.hypot(z) - 0.4).abs() < 0.1 && (angle.sin() * 0.4 - x).abs() < 0.1, "{fish:?}");
     assert!(evs.iter().any(|e| matches!(&**e, Event::Cmd(c) if matches!(&**c, crate::game::command_out::CmdEvent::Particle { .. }))), "bubbles");
     let hook_z = m.pos[2];
     assert!(items(&s).is_empty() && orbs(&s) == 0);
@@ -145,6 +157,7 @@ fn a_fish_bites_and_reeling_in_lands_the_catch() {
         assert!(!st.is_empty());
     }
     assert_eq!(orbs(&s), caught.len(), "an orb for each catch");
+    assert!(s.entities.values().all(|e| e.fished == matches!(e.body, Body::Item { .. })));
     assert_eq!(rod_damage(&s, id), 1, "a catch wears the rod by 1");
     assert!(sounded(&drain(&mut rx), "entity.fishing_bobber.retrieve"));
 

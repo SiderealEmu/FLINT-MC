@@ -20,6 +20,11 @@ const MAX_OUT_OF_WATER: i32 = 10;
 /// `FishingHook.retrieve`'s entity event: the client pulls the hooked entity in (its own
 /// player).
 const PULL_EVENT: u8 = 31;
+/// Bedrock's actor events of a bobber (BDS 1.26.71): where the fish swims, seen from the
+/// bobber, that it bites, and where in the world the water splashes before it comes.
+const BEDROCK_FISH_SWIMS: u8 = 12;
+const BEDROCK_FISH_BITES: u8 = 13;
+const BEDROCK_FISH_TEASES: u8 = 14;
 /// `FishingHook.GRAVITY`.
 const GRAVITY: f64 = 0.03_f32 as f64;
 
@@ -300,24 +305,26 @@ impl Sim {
                 let fy = m.pos[1].floor() + 1.0;
                 let fz = m.pos[2] + (c * h.until_hooked as f32 * 0.1) as f64;
                 if self.water_source_at([fx, fy - 1.0, fz]) {
+                    self.fish_news(m, BEDROCK_FISH_SWIMS, [(fx - m.pos[0]) as f32, (fz - m.pos[2]) as f32, a]);
                     if m.rng.float() < 0.15 {
-                        self.send_particles("minecraft:bubble", [fx, fy - 0.1_f32 as f64, fz], 1, [s as f64, 0.1, c as f64], 0.0);
+                        self.java_specks("minecraft:bubble", [fx, fy - 0.1_f32 as f64, fz], 1, [s as f64, 0.1, c as f64], 0.0);
                     }
                     let (px, pz) = ((s * 0.04) as f64, (c * 0.04) as f64);
-                    self.send_particles("minecraft:fishing", [fx, fy, fz], 0, [pz, 0.01, -px], 1.0);
-                    self.send_particles("minecraft:fishing", [fx, fy, fz], 0, [-pz, 0.01, px], 1.0);
+                    self.java_specks("minecraft:fishing", [fx, fy, fz], 0, [pz, 0.01, -px], 1.0);
+                    self.java_specks("minecraft:fishing", [fx, fy, fz], 0, [-pz, 0.01, px], 1.0);
                 }
             } else {
                 // The bite.
                 let pitch = 1.0 + (m.rng.float() - m.rng.float()) * 0.4;
                 if !m.silent {
-                    self.projectile_sound(m.pos, "entity.fishing_bobber.splash", 0.25, pitch);
+                    self.broadcast_near(m.pos, 16.0, Event::Sound { java: "entity.fishing_bobber.splash", bedrock: "", pos: m.pos, volume: 0.25, pitch });
                 }
                 let y = m.pos[1] + 0.5;
                 let w = m.width();
                 let n = (1.0 + w as f32 * 20.0) as i32;
-                self.send_particles("minecraft:bubble", [m.pos[0], y, m.pos[2]], n, [w, 0.0, w], 0.2_f32 as f64);
-                self.send_particles("minecraft:fishing", [m.pos[0], y, m.pos[2]], n, [w, 0.0, w], 0.2_f32 as f64);
+                self.java_specks("minecraft:bubble", [m.pos[0], y, m.pos[2]], n, [w, 0.0, w], 0.2_f32 as f64);
+                self.java_specks("minecraft:fishing", [m.pos[0], y, m.pos[2]], n, [w, 0.0, w], 0.2_f32 as f64);
+                self.fish_news(m, BEDROCK_FISH_BITES, [0.0, 0.0, h.fish_angle * deg]);
                 h.nibble = m.rng.range(20, 40);
                 bite = Some(true);
             }
@@ -339,7 +346,8 @@ impl Sim {
                 let fz = m.pos[2] + (mob::cos(a) * d) as f64 * 0.1;
                 if self.water_source_at([fx, fy - 1.0, fz]) {
                     let n = 2 + m.rng.int(2);
-                    self.send_particles("minecraft:splash", [fx, fy, fz], n, [0.1_f32 as f64, 0.0, 0.1_f32 as f64], 0.0);
+                    self.java_specks("minecraft:splash", [fx, fy, fz], n, [0.1_f32 as f64, 0.0, 0.1_f32 as f64], 0.0);
+                    self.fish_news(m, BEDROCK_FISH_TEASES, [fx as f32, fz as f32, h.fish_angle * deg]);
                 }
             }
             if h.until_lured <= 0 {
@@ -356,6 +364,12 @@ impl Sim {
         if let Some(b) = bite {
             pj::set_biting(m, b);
         }
+    }
+
+    /// What the fish does, for Bedrock's game, which draws the splashes, the wake and the bite
+    /// and plays their sounds itself.
+    fn fish_news(&self, m: &Mob, event: u8, at: [f32; 3]) {
+        self.broadcast(Event::MobUpdates(vec![MobUpdate::Fish { id: m.id, event, at }].into()));
     }
 
     /// `FluidState.is(Fluids.WATER)`: a water source at the block holding `pos`.
@@ -522,7 +536,11 @@ impl Sim {
                 }
                 let d = [op[0] - m.pos[0], op[1] - m.pos[1], op[2] - m.pos[2]];
                 let up = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().sqrt() * 0.08;
-                self.spawn_entity(m.pos, [d[0] * 0.1, d[1] * 0.1 + up, d[2] * 0.1], Body::Item { stack, pickup_delay: 0 });
+                let yaw = fastrand::f32() * 360.0;
+                let mut item = Entity::new(Body::Item { stack, pickup_delay: 0 });
+                (item.pos, item.vel, item.rot) = (m.pos, [d[0] * 0.1, d[1] * 0.1 + up, d[2] * 0.1], [yaw, 0.0]);
+                item.fished = true;
+                self.add_entity(item);
                 let v = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
                 let value = m.rng.int(6) as u16 + 1;
                 self.spawn_entity([op[0], op[1] + 0.5, op[2] + 0.5], v, Body::Xp { value, count: 1 });

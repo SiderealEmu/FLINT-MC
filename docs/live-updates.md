@@ -142,8 +142,11 @@ earlier update while players who were online during it are still connected.
   chunks, the tab list, scoreboards and boss bars. Open chests and crafting screens close.
   Mobs carry on from their saved state; what a mob was thinking about at that instant (its
   current path or target) starts over.
-- Plugins stop and start again, as on `/plugins reload`; they see a join for every player
-  who was carried over.
+- Plugins stop and start again. They see everybody leave and join, and can ask of each player
+  whether they are only carried over (`player.carried_over()`, see
+  [when a plugin starts and stops](../plugin-sdk/README.md#when-a-plugin-starts-and-stops)). Nobody
+  is told that players left or came. A new version first makes the plugins ready for this machine
+  while the game goes on, and says in the log how far it is.
 - Split screen: every player on a console is carried over, the extra players with the
   console's first one, since they share its connection.
 - A player who is still logging in when the update starts gets up to 15 seconds to finish

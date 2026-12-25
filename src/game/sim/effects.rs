@@ -64,15 +64,7 @@ impl Sim {
             p.health_dirty = true;
         }
         if added {
-            // Effects that announce themselves (bad omen, trial omen, raid omen, freezing).
-            let sound = match new.id {
-                effect::BAD_OMEN => Some(("event.mob_effect.bad_omen", "apply_effect.bad_omen")),
-                effect::TRIAL_OMEN => Some(("event.mob_effect.trial_omen", "apply_effect.trial_omen")),
-                effect::RAID_OMEN => Some(("event.mob_effect.raid_omen", "apply_effect.raid_omen")),
-                effect::FREEZING => Some(("event.mob_effect.freezing", "")),
-                _ => None,
-            };
-            if let Some((java, bedrock)) = sound {
+            if let Some((java, bedrock)) = heard_when_added(new.id) {
                 let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
                 self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
                 if !bedrock.is_empty() {
@@ -82,6 +74,21 @@ impl Sim {
             }
         }
         changed
+    }
+
+    /// `LivingEntity.addEffect` of a mob, with the sound of those that announce themselves.
+    pub(super) fn mob_takes_effect(&mut self, id: i32, e: effect::Effect) -> bool {
+        let Some(m) = self.mob_mut(id) else { return false };
+        let new = !m.has_effect(e.id);
+        let which = e.id;
+        if !super::super::mob::combat::add_effect(m, e) {
+            return false;
+        }
+        if let Some((java, bedrock)) = heard_when_added(which).filter(|_| new && !m.silent) {
+            let (pos, source, entity, baby) = (m.pos, m.b.sound_source(m), m.t.bedrock, m.is_baby());
+            self.broadcast_near(pos, 16.0, Event::MobSound { java, bedrock, pos, volume: 1.0, pitch: 1.0, source, entity, baby, block: 0 });
+        }
+        true
     }
 
     pub(super) fn remove_effect(&mut self, id: i32, which: u8) -> bool {
@@ -477,4 +484,15 @@ fn turtle_helmet_worn(p: &Player) -> bool {
 /// `ServerPlayer.getRaidOmenPosition` (saved as "raid_omen_position").
 fn raid_omen_position(p: &Player) -> Option<[i32; 3]> {
     p.extra.ints("raid_omen_position")
+}
+
+/// Effects that announce themselves (`MobEffect.withSoundOnAdded`): Java's sound and Bedrock's.
+fn heard_when_added(which: u8) -> Option<(&'static str, &'static str)> {
+    Some(match which {
+        effect::BAD_OMEN => ("event.mob_effect.bad_omen", "apply_effect.bad_omen"),
+        effect::TRIAL_OMEN => ("event.mob_effect.trial_omen", "apply_effect.trial_omen"),
+        effect::RAID_OMEN => ("event.mob_effect.raid_omen", "apply_effect.raid_omen"),
+        effect::FREEZING => ("event.mob_effect.freezing", ""),
+        _ => return None,
+    })
 }

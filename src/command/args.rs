@@ -19,14 +19,23 @@ pub struct ParseCtx {
     /// Vanilla's `commands/entity_selectors`: from level 2, unless a player's permissions say
     /// otherwise (`minecraft.command.selector`).
     selectors: bool,
+    /// `minecraft:<command>` is the game's own command, whatever plugins have of that name.
+    /// (Vanilla has no such thing: only where plugins run, see `Sim::may_ask_the_game`.)
+    games_own: bool,
 }
 
 impl ParseCtx {
     pub fn new(level: u8) -> ParseCtx {
-        ParseCtx { level, selectors: level >= 2 }
+        ParseCtx { level, selectors: level >= 2, games_own: false }
     }
     pub fn with_selectors(self, selectors: bool) -> ParseCtx {
         ParseCtx { selectors, ..self }
+    }
+    pub fn with_games_own(self, games_own: bool) -> ParseCtx {
+        ParseCtx { games_own, ..self }
+    }
+    pub fn games_own(&self) -> bool {
+        self.games_own
     }
     pub fn selectors(&self) -> bool {
         self.selectors
