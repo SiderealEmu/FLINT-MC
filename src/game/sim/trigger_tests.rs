@@ -249,6 +249,26 @@ fn what_screens_tell_of() {
     assert_eq!(w.s.players[&w.p].inv.changed, 0);
 }
 
+/// What is worn is told as it was, on the one who wears it, also when that breaks it; and a function
+/// that puts something else there is not undone.
+#[test]
+fn what_wears_is_still_worn() {
+    let on = |i: &str| json!({"player": {"condition": "entity_properties", "entity": "this", "predicate": {"equipment": {"head": {"items": i}}}}});
+    let mut w = Watched::new("trigger-wear", &[("on", "item_durability_changed", on("iron_helmet")), ("off", "item_durability_changed", json!({"durability": {"max": 0}}))]);
+    let wear = |w: &mut Watched, by: u16| {
+        let p = w.s.players.get_mut(&w.p).unwrap();
+        let mut helmet = stack("iron_helmet", 1);
+        helmet.set_damage(100);
+        p.inv.set(inventory::HEAD, helmet);
+        damage_item(p, inventory::HEAD, by);
+        let told = w.told().into_iter().map(String::from).collect::<Vec<_>>();
+        let now = &w.s.players[&w.p].inv.slots[inventory::HEAD];
+        (told, if now.is_empty() { None } else { Some(now.damage()) })
+    };
+    assert_eq!(wear(&mut w, 3), (vec!["on".to_string()], Some(103)));
+    assert_eq!(wear(&mut w, 200), (vec!["on".to_string(), "off".to_string()], None));
+}
+
 /// A loot table is told of by carts too.
 #[test]
 fn chests_and_carts_with_loot() {
