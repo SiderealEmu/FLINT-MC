@@ -219,7 +219,7 @@ impl Sim {
         let players: Cow<[i32]> = players.map_or_else(|| self.players.keys().copied().collect(), Into::into);
         let mut moved = new_tick || !players.is_empty() || lights.is_none();
         for &id in &*players {
-            match self.players.get(&id).filter(|p| p.snap.dim == self.players.dim) {
+            match self.players.get_here(&id) {
                 // Players come before all mobs, in the list's own order.
                 Some(_) if !s.knows(id) => return None,
                 Some(p) => {

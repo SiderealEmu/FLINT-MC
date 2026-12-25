@@ -25,6 +25,7 @@ use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, BlockView, Cx, Difficulty, Dim, Mob, Scene, SpawnReason, combat};
 use crate::game::sim::plugin_fights::Lit;
 use crate::nbt::Tag;
+use super::areas::{self, Census};
 use crate::plugin::{Ev, FireCause, KnockbackCause};
 use crate::world::worldgen::rand::Random;
 use crate::world::worldgen::structure::FINALIZE;
@@ -99,13 +100,13 @@ pub(super) struct Mobs {
     piston: HashMap<i32, [f64; 3]>,
     piston_tick: u64,
     /// Entity region files (opened on first use).
-    pub(super) store: Option<mob::store::Store>,
+    pub(super) store: Option<Arc<mob::store::Store>>,
     /// Chunks whose saved entities are being read or are in the world.
     chunks: FxHashMap<(i32, i32), Saved>,
     /// Where the players of this level were when idle mobs were last asked whether they stay.
     pub watched_from: FxHashMap<i32, (i32, i32)>,
     /// The level's random for spawning.
-    rng: mob::Rng,
+    pub(super) rng: mob::Rng,
     /// The dice of the next tick's natural spawning, and what the crew has found out about it.
     next_dice: Option<u64>,
     pub early_spawns: Option<spawner::Early>,
@@ -117,13 +118,117 @@ pub(super) struct Mobs {
     /// The pillager patrol spawner (the overworld's; `mobs/patrols.rs`).
     patrols: patrols::PatrolSpawner,
     pub(in crate::game::sim) customs: customs::Customs,
+    /// These three are in another area of the level for this tick (`lend_visitors`).
+    no_visitors: bool,
+    /// The mobs of the level's other areas, as the tick began.
+    pub(super) census: Census,
+    /// Those that were counted here last.
+    pub(super) counted: Census,
     /// The level's raids (`mobs/raids.rs`).
     pub(super) raids: raids::Raids,
     /// The boss bars of the level's withers, by mob (`mobs/withers.rs`).
     pub(super) bars: BTreeMap<i32, withers::Bar>,
 }
 
+/// Who does it in one of `Mobs::at_sight`.
+fn swings(ev: &Event) -> i32 {
+    match ev {
+        Event::Cmd(c) if let command_out::CmdEvent::SwingArm { id, .. } = **c => id,
+        _ => 0,
+    }
+}
+
 impl Mobs {
+    /// What belongs to mobs, players and land that others have now goes to them. (The mobs
+    /// themselves went before.)
+    pub(super) fn hand_over(&mut self, deal: &Deal, to: &mut Levels) {
+        let of = |id: &i32| deal.one(*id);
+        for id in self.carts.extract_if(.., |id| of(id).is_some()) {
+            areas::here(to, of(&id).expect("it goes")).mobs.carts.insert(id);
+        }
+        for id in self.stacked.extract_if(.., |id| of(id).is_some()) {
+            areas::here(to, of(&id).expect("it goes")).mobs.stacked.insert(id);
+        }
+        for (id, n) in self.moving.extract_if(.., |id, _| of(id).is_some()) {
+            areas::here(to, of(&id).expect("it goes")).mobs.moving.insert(id, n);
+        }
+        for (id, n) in self.bodies.extract_if(.., |id, _| of(id).is_some()) {
+            areas::here(to, of(&id).expect("it goes")).mobs.bodies.insert(id, n);
+        }
+        for (id, bar) in self.bars.extract_if(.., |id, _| of(id).is_some()) {
+            areas::here(to, of(&id).expect("it goes")).mobs.bars.insert(id, bar);
+        }
+        for (id, g) in self.grips.extract_if(.., |id, _| of(id).is_some()) {
+            areas::here(to, of(&id).expect("it goes")).mobs.grips.insert(id, g);
+        }
+        deal.tree(&mut self.frames, to, |l| &mut l.mobs.frames);
+        deal.ids(&mut self.unseated, |id| *id, to, |l| &mut l.mobs.unseated);
+        deal.ids(&mut self.at_sight, swings, to, |l| &mut l.mobs.at_sight);
+        deal.keyed(&mut self.seen, of, to, |l| &mut l.mobs.seen);
+        deal.keyed(&mut self.seen_entities, of, to, |l| &mut l.mobs.seen_entities);
+        deal.keyed(&mut self.watched_from, of, to, |l| &mut l.mobs.watched_from);
+        deal.keyed(&mut self.piston, of, to, |l| &mut l.mobs.piston);
+        deal.keyed(&mut self.chunks, |c| (deal.land)(*c), to, |l| &mut l.mobs.chunks);
+        self.poi.hand_over(|c| (deal.land)(c), |a, poi| areas::here(to, a).mobs.poi.take_over(poi));
+        self.raids.hand_over(deal, to);
+        for l in to.iter_mut().flatten() {
+            l.mobs.piston_tick = l.mobs.piston_tick.max(self.piston_tick);
+            if l.mobs.store.is_none() {
+                l.mobs.store.clone_from(&self.store);
+            }
+        }
+    }
+
+    /// Nothing that was worked out about who and what is here holds any more.
+    pub(super) fn look_again(&mut self) {
+        self.kept = None;
+        self.early_spawns = None;
+        self.sight = Default::default();
+    }
+
+    /// Those of an area: what it has of its own begins as here.
+    pub(super) fn beside(&self) -> Mobs {
+        let mut m = Mobs { rng: mob::Rng::seeded(fastrand::u64(..)), no_visitors: true, shades: self.shades.beside(), ..Mobs::default() };
+        m.customs.goes_beside(&self.customs);
+        m
+    }
+
+    /// The area is about to get what is in its land.
+    pub(super) fn goes_beside(&mut self, all: &Mobs, area: usize, of: usize) {
+        self.raids.goes_beside(&all.raids, area as i32, of as i32);
+        self.store.clone_from(&all.store);
+    }
+
+    /// Where the entities of this level are saved.
+    pub(super) fn store_of(&mut self, world: &World) -> &mob::store::Store {
+        self.store.get_or_insert_with(|| Arc::new(mob::store::Store::open(world.entities_dir())))
+    }
+
+    /// The areas are about to tick again: what was with one of them for a tick, and what all of them
+    /// count.
+    pub(super) fn follows(&mut self, of: &mut Mobs) {
+        self.raids.counts_on(&of.raids);
+        if !of.no_visitors {
+            of.lend_visitors(self);
+        }
+    }
+
+    /// An area has given back all that was in its land: and now what belongs to no place.
+    pub(super) fn after(&mut self, of: &mut Mobs) {
+        self.saved_away.extend(of.saved_away.drain());
+        self.scoreless.extend(of.scoreless.drain());
+        self.raids.after(&mut of.raids);
+        if !of.no_visitors {
+            of.lend_visitors(self);
+        }
+        of.store = None;
+    }
+
+    /// Nothing is here that goes for a whole level at once: structures that move.
+    pub(super) fn stands_still(&self) -> bool {
+        self.moving.is_empty() && self.solids.is_empty() && self.shades.none()
+    }
+
     #[cfg(test)]
     pub(super) fn all_in_play(&mut self, chunk: (i32, i32)) {
         self.chunks.insert(chunk, Saved::Loaded { had: false });
@@ -145,7 +250,7 @@ impl Mobs {
 
     /// Finish with the entity files: the dimension goes for good.
     pub(super) fn close_store(&mut self) {
-        if let Some(s) = self.store.take() {
+        if let Some(s) = self.store.take().and_then(Arc::into_inner) {
             s.close();
         }
     }
@@ -260,6 +365,9 @@ pub(super) struct AwakeRules {
     world: Option<Arc<World>>,
     dist: i32,
     near: Vec<(i32, i32)>,
+    /// What tickets keep going. (As of now: those that come while entities have their turns, a
+    /// pearl's say, count from the next tick on, whoever asks first.)
+    held: rustc_hash::FxHashSet<(i32, i32)>,
     arena: bool,
 }
 
@@ -270,20 +378,25 @@ fn chunk_at(pos: [f64; 3]) -> (i32, i32) {
 }
 
 impl Awake {
-    pub fn at(&self, forced: &super::commands::forceload::Forced, region: &Region, pos: [f64; 3]) -> bool {
-        self.rules.at(&mut self.known.borrow_mut(), forced, region, pos)
+    pub fn at(&self, region: &Region, pos: [f64; 3]) -> bool {
+        self.rules.at(&mut self.known.borrow_mut(), region, pos)
     }
 }
 
 impl AwakeRules {
-    /// The same with somebody's own list of what is `known`.
-    pub fn at(&self, known: &mut Known, forced: &super::commands::forceload::Forced, region: &Region, pos: [f64; 3]) -> bool {
-        *known.entry(chunk_at(pos)).or_insert_with_key(|&c| self.ask(forced, region, c))
+    /// Only the land around players, and where dragons are fought.
+    pub fn without_tickets(self) -> AwakeRules {
+        AwakeRules { held: Default::default(), ..self }
     }
 
-    fn ask(&self, forced: &super::commands::forceload::Forced, region: &Region, (cx, cz): (i32, i32)) -> bool {
+    /// The same with somebody's own list of what is `known`.
+    pub fn at(&self, known: &mut Known, region: &Region, pos: [f64; 3]) -> bool {
+        *known.entry(chunk_at(pos)).or_insert_with_key(|&c| self.ask(region, c))
+    }
+
+    fn ask(&self, region: &Region, (cx, cz): (i32, i32)) -> bool {
         (self.near.iter().any(|&(px, pz)| (cx - px).abs() <= self.dist && (cz - pz).abs() <= self.dist)
-            || forced.entities_tick((cx, cz))
+            || self.held.contains(&(cx, cz))
             || (self.arena && cx.abs() <= super::dragon_fight::ARENA_RADIUS - 2 && cz.abs() <= super::dragon_fight::ARENA_RADIUS - 2))
             && region.loaded(cx << 4, cz << 4)
             // What is next to it may be asked for any moment: nothing comes to the end of the land.
@@ -709,10 +822,7 @@ impl Sim {
     }
 
     pub(super) fn mob_store(&mut self) -> &mob::store::Store {
-        if self.mobs.store.is_none() {
-            self.mobs.store = Some(mob::store::Store::open(self.world.entities_dir()));
-        }
-        self.mobs.store.as_ref().unwrap()
+        self.mobs.store_of(&self.world)
     }
 
     /// Whether the entities of a chunk of the active level are in the world. They come a few ticks
@@ -726,7 +836,7 @@ impl Sim {
     /// shown. Those out there stand still, but they are seen, and they count when new ones want
     /// to come. Past the furthest that animals and monsters are seen Flint leaves them on the disk).
     fn update_entity_chunks(&mut self, env: &Env) {
-        let loaded = self.mobs.store.as_ref().map_or_else(Vec::new, |s| s.take_loaded());
+        let loaded = self.mobs.store.as_ref().map_or_else(Vec::new, |s| s.take_loaded(|c| self.world.is_ours(ChunkPos { x: c.0, z: c.1 })));
         // For plugins (`on-chunk-load`, `on-chunk-unload`).
         let mut came: Vec<(i32, i32, bool)> = Vec::new();
         let mut gone: Vec<(i32, i32)> = Vec::new();
@@ -822,8 +932,10 @@ impl Sim {
             self.mob_store().read(c.0, c.1);
         }
         // Unload.
-        let far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c)).map(|(c, s)| (*c, *s)).collect();
-        let mut by_chunk: HashMap<(i32, i32), Vec<i32>> = HashMap::new();
+        // (In order of place: everybody is told of it.)
+        let mut far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c)).map(|(c, s)| (*c, *s)).collect();
+        far.sort_unstable_by_key(|f| f.0);
+        let mut by_chunk: BTreeMap<(i32, i32), Vec<i32>> = BTreeMap::new();
         for (id, m) in &self.mobs.list {
             if m.removed {
                 continue;
@@ -1018,7 +1130,9 @@ impl Sim {
             self.mob_store().write_poi(c.0, c.1, poi);
         }
         if shutdown && !by_chunk.is_empty() {
-            for c in by_chunk.keys() {
+            let mut left: Vec<(i32, i32)> = by_chunk.keys().copied().collect();
+            left.sort_unstable();
+            for c in &left {
                 for id in roots.remove(c).unwrap_or_default() {
                     self.remove_with_passengers(id);
                 }
@@ -1266,10 +1380,12 @@ impl Sim {
         self.tick_spawning(&env);
         self.think_on();
         self.tick_phantom_spawner(&env);
-        self.tick_patrol_spawner(&env);
-        self.tick_cat_spawner(&env);
-        self.tick_village_siege(&env);
-        self.tick_trader_spawner();
+        if !self.mobs.no_visitors {
+            self.tick_patrol_spawner(&env);
+            self.tick_cat_spawner(&env);
+            self.tick_village_siege(&env);
+            self.tick_trader_spawner();
+        }
         self.eject_from_removed();
         self.steerers_look();
     }
@@ -1324,6 +1440,7 @@ impl Sim {
             world: (!self.land.all_wait()).then(|| self.world.clone()),
             dist: self.s.simulation_distance,
             near: self.kept_going(),
+            held: self.forced.whose_entities_tick().collect(),
             arena: self.arena_active(),
         };
         Awake { rules, known: Default::default() }

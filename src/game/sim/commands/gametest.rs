@@ -900,7 +900,7 @@ impl Sim {
                 }
             }
         }
-        self.world.ticks.lock().blocks.clear_area(bb.min, bb.max);
+        self.world.here().ticks.lock().blocks.clear_area(bb.min, bb.max);
         self.eng.block_events.retain(|e| !bb.contains(e.0));
         let dim = self.world.dim();
         self.cmd.gametest.blocks.retain(|(d, p)| *d != dim || !bb.contains(*p));
@@ -1884,7 +1884,7 @@ impl Sim {
             s.encase(pos);
             if let Some(t) = s.tib_at(pos) {
                 let bb = test_bb(pos, &t);
-                s.world.ticks.lock().blocks.clear_area(bb.min, bb.max);
+                s.world.here().ticks.lock().blocks.clear_area(bb.min, bb.max);
                 s.eng.block_events.retain(|e| !bb.contains(e.0));
             }
             ok

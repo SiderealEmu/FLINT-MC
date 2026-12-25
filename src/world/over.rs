@@ -287,7 +287,7 @@ impl World {
 
     /// Something at a place has changed that is no block (`Ticks::told`).
     pub fn tell_of(&self, p: P) {
-        if let Some(told) = &mut self.ticks.lock().told {
+        if let Some(told) = &mut self.at(ChunkPos::of_block(p[0], p[2])).ticks.lock().told {
             told.push(p);
         }
     }
@@ -303,12 +303,12 @@ impl World {
                 return true;
             }
         }
-        self.ticks.lock().has(kind, p, ty)
+        self.at(ChunkPos::of_block(p[0], p[2])).ticks.lock().has(kind, p, ty)
     }
 
     /// Whether a tick of this moment is still to come there (vanilla `willTickThisTick`).
     pub fn will_tick(&self, kind: Kind, p: P, ty: u16) -> bool {
-        let due = self.ticks.lock().will_tick_this_tick(kind, p, ty);
+        let due = self.at(ChunkPos::of_block(p[0], p[2])).ticks.lock().will_tick_this_tick(kind, p, ty);
         if due && on() {
             let (ran, mine) = SHEET.with_borrow(|s| (s.ran.contains(&(kind, p, ty)), s.mine.contains(&ChunkPos::of_block(p[0], p[2]))));
             if !mine {

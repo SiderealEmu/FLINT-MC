@@ -238,6 +238,10 @@ impl Borders {
         self.1.get(&id).filter(|(of, _)| *of == d).map(|(_, b)| b)
     }
 
+    pub fn none_own(&self) -> bool {
+        self.1.is_empty()
+    }
+
     /// A player left.
     pub fn forget(&mut self, id: i32) {
         self.1.remove(&id);
@@ -272,6 +276,9 @@ impl Sim {
 
     /// Where the land ends for player `id` in the dimension at hand.
     pub(in crate::game::sim) fn border_for(&self, id: i32) -> Edges {
+        if self.knows().is_some_and(|s| s.common_borders) {
+            return self.world.border();
+        }
         self.cmd.borders.own(id, self.dim()).map_or_else(|| self.world.border(), Border::edges)
     }
 

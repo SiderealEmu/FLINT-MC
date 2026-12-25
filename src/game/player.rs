@@ -318,6 +318,8 @@ pub struct Player {
     pub in_scene: bool,
     /// Where it is written down what the player gets to see, while a recording is made.
     pub tape: Option<Arc<crate::replay::record::Tape>>,
+    /// Which part of their level they are in, while it is in areas (`sim/areas.rs`).
+    pub area: u16,
     /// They have left their body behind to watch somebody, or a recording (sim/watch.rs).
     pub(in crate::game) watching: Option<Box<super::sim::watch::Watching>>,
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
@@ -775,6 +777,7 @@ impl Player {
             held_still: false,
             in_scene: false,
             tape: None,
+            area: 0,
             watching: None,
             hidden: None,
             unnoticed_by: Onlookers::empty(),

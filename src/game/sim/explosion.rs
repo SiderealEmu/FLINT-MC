@@ -211,7 +211,7 @@ impl Sim {
         if let Some(who) = by.or(source) {
             self.plugins.behind = crate::plugin::Behind::who(who);
         }
-        self.explode_now(center, power, fire, interaction, source, by, special);
+        self.plugins_may_look(|s| s.explode_now(center, power, fire, interaction, source, by, special));
         self.plugins.behind = behind;
     }
 

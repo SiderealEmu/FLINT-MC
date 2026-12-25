@@ -431,7 +431,7 @@ impl Sim {
         src.told = chain::counted();
         let outer = self.cmd.block.replace(Run { track, name, out: None, successes: 0 });
         let (cause, behind) = (self.plugins.cause, self.plugins.behind);
-        self.own_chain(|s| s.run_command(src, command));
+        self.with_whole_level(|s| s.own_chain(|s| s.run_command(src, command)));
         (self.plugins.cause, self.plugins.behind) = (cause, behind);
         self.enter(dim);
         let run = std::mem::replace(&mut self.cmd.block, outer);

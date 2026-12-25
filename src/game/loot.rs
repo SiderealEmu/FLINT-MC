@@ -118,6 +118,8 @@ enum Source {
     Chance,
     Seed(enchant::JavaRandom),
     Sequence(Sequence),
+    /// The sequence of that name, once something is drawn: others have their turn with it first.
+    Awaited(Box<str>),
 }
 
 impl Rand {
@@ -139,14 +141,19 @@ impl Rand {
 
     fn begin_at(&self, sequence: Option<&str>) {
         if let (Some(w), Some(from)) = (&self.world, &self.from) {
-            *from.borrow_mut() = sequence.map_or(Source::Chance, |id| Source::Sequence(w.get(id)));
+            *from.borrow_mut() = sequence.map_or(Source::Chance, |id| w.begin(id).map_or_else(|| Source::Awaited(id.into()), Source::Sequence));
         }
     }
 
     /// Draw from whatever generator there is, None for plain chance.
     fn draw<T>(&self, f: impl FnOnce(&mut dyn enchant::Draw) -> T) -> Option<T> {
-        match &mut *self.from.as_ref()?.borrow_mut() {
-            Source::Chance => None,
+        let mut from = self.from.as_ref()?.borrow_mut();
+        if let (Source::Awaited(id), Some(w)) = (&*from, &self.world) {
+            let s = w.get(id);
+            *from = Source::Sequence(s);
+        }
+        match &mut *from {
+            Source::Chance | Source::Awaited(_) => None,
             Source::Seed(r) => Some(f(r)),
             Source::Sequence(s) => Some(f(&mut *s.lock())),
         }
