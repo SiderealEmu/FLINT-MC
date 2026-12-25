@@ -680,6 +680,9 @@ pub trait Host {
         Err("not supported".into())
     }
     fn show_real_blocks(&mut self, id: i32) {}
+    fn show_lights(&mut self, plugin: &str, id: i32, lights: Vec<ShownLight>) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn set_seen_by(&mut self, id: i32, players: Option<Vec<String>>) -> Result<(), String> {
         Err("not supported".into())
     }

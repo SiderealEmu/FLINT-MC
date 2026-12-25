@@ -3081,8 +3081,9 @@ impl Conn {
         if !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
-        let state = self.mirages.shown([x, y, z], state);
-        self.update_block(x, y, z, state, layer);
+        let state = self.shown_at([x, y, z], state);
+        // (A light may stand in water, or have stood in it.)
+        self.update_block(x, y, z, state, layer || self.mirages.lights.contains_key(&[x, y, z]));
         if let Some(a) = crate::world::encode::bedrock_block_actor(x, y, z, state, None) {
             self.send(BLOCK_ACTOR_DATA, |b| {
                 b.block_pos(x, y, z);
@@ -3094,12 +3095,22 @@ impl Conn {
         }
     }
 
+    /// What the client is shown for the block at `pos`, which really is `state`. (An item frame is a
+    /// block to it, so there can be no light where one hangs.)
+    fn shown_at(&self, pos: [i32; 3], state: u16) -> u16 {
+        if !self.mirages.lights.is_empty() && self.decor.frame_at.contains_key(&(pos[0], pos[1], pos[2])) {
+            return self.mirages.unlit(pos, state);
+        }
+        self.mirages.shown(pos, state)
+    }
+
     /// Many blocks changed. Who is shown them all as they are gets the packets made for
     /// everybody.
     fn many_blocks_changed(&mut self, m: &crate::game::ManyBlocks) {
         let frames = &self.decor.frame_at;
         let own_way = self.split.sub != 0
-            || !self.mirages.is_empty()
+            || !self.mirages.no_blocks()
+            || !self.mirages.lights.is_empty() && m.any(|at| self.mirages.lights.contains_key(&at))
             || self.border.covers(m)
             || !self.cracking.is_empty() && m.any(|[x, y, z]| self.cracking.contains((x, y, z)))
             || !frames.is_empty() && m.any(|[x, y, z]| frames.contains_key(&(x, y, z)));
@@ -3587,6 +3598,8 @@ impl Conn {
                     self.update_chunks();
                 }
             }
+            // (Told of in `mirages_turn`.)
+            Event::Lights(lights) => self.mirages.set_lights(lights),
             Event::Mirages(list) => {
                 for &(pos, state, layer) in list.iter() {
                     self.mirages.set(pos, state);

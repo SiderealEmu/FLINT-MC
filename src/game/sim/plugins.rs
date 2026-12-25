@@ -2354,6 +2354,10 @@ impl pl::Host for Sim {
         self.plug_show_blocks(id, blocks)
     }
 
+    fn show_lights(&mut self, plugin: &str, id: i32, lights: Vec<pl::ShownLight>) -> Result<(), String> {
+        self.plug_show_lights(plugin, id, lights)
+    }
+
     fn show_real_blocks(&mut self, id: i32) {
         self.plug_show_real(id)
     }

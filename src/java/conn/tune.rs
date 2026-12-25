@@ -362,7 +362,7 @@ impl Play {
             return;
         }
         let late = self.mirages.late.take(now, self.tune.tuner.profile().entity_every, true);
-        let list: Vec<_> = late.into_keys().filter_map(|at| Some((at, self.mirages.at(at)?))).collect();
+        let list: Vec<_> = late.into_keys().filter_map(|at| Some((at, self.mirages.now_at(at, &self.world)?))).collect();
         self.show_mirages(&list);
         self.apart_changed(list.iter().map(|(pos, _)| *pos));
     }

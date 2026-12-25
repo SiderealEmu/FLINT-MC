@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.112.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.113.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -1601,6 +1601,11 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
 }
 ```
 
+- **Lights** (`p.show_lights([(pos, 14)])`) light up what is around for them, as a lamp there would: the torch
+  in a hand, a burning mob, the lanterns of a ship. Each call says all the lights your plugin shows them from now on. A light
+  gives way to every block, real or shown, and is only there in air and still water; the player walks and
+  builds through it. In the world it stays dark: mobs spawn there as before. The `light` blocks of `show_blocks` would
+  hide what is really built there, so take this for anything that moves.
 - **Blocks** stay on the player's screen whatever happens to the real ones meanwhile, when the
   player walks away and comes back, and through a trip to another dimension. They go when the
   plugin shows the real ones, when the plugins stop and when the player leaves. A player can be

@@ -242,3 +242,71 @@ fn entities_only_some_players_see() {
     // Players are hidden in another way, and what is no UUID is said.
     assert!(s.plug_set_seen_by(a, None).is_err() && s.plug_set_seen_by(cow, Some(vec!["Steve".into()])).is_err() && s.plug_set_seen_by(-5, None).is_err());
 }
+
+/// The lights a client is told of, by place.
+fn lights(rx: &mut Rx) -> Vec<Vec<([i32; 3], u8)>> {
+    std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::Lights(l) = &*e { Some(l.iter().map(|(p, v)| (*p, *v)).collect()) } else { None }).collect()
+}
+
+#[test]
+fn a_player_is_shown_the_lights_of_all_plugins() {
+    let mut s = sim("mirage-lights");
+    let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (_b, mut rb) = join(&mut s, [2.5, -60.0, 0.5]);
+    let light = |x, level| pl::ShownLight { pos: at(x, -59, 0), level };
+    lights(&mut ra);
+    s.plug_show_lights("lamps", a, vec![light(1, 14), light(2, 7)]).unwrap();
+    s.plug_show_lights("glow", a, vec![light(2, 9)]).unwrap();
+    assert_eq!(lights(&mut ra), [vec![([1, -59, 0], 14), ([2, -59, 0], 7)], vec![([1, -59, 0], 14), ([2, -59, 0], 9)]]);
+    // The same again is no news, and it lights nothing for others or in the world.
+    s.plug_show_lights("glow", a, vec![light(2, 9)]).unwrap();
+    assert!(lights(&mut ra).is_empty() && lights(&mut rb).is_empty());
+    assert_eq!(s.world.block_light(1, -59, 0), 0);
+    // Each plugin's list takes the place of its own.
+    s.plug_show_lights("lamps", a, vec![]).unwrap();
+    assert_eq!(lights(&mut ra), [vec![([2, -59, 0], 9)]]);
+    let many = (0..257).map(|x| light(x, 1)).collect();
+    assert!(s.plug_show_lights("lamps", a, many).unwrap_err().contains("256"));
+    assert!(s.plug_show_lights("lamps", a, vec![light(1, 0)]).is_err() && s.plug_show_lights("lamps", a, vec![light(1, 16)]).is_err());
+
+    // They are gone in another dimension, and there again on the way back.
+    s.change_dimension(a, Dim::Nether, Pos { x: 0.5, y: 60.0, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: false }, false);
+    assert!(lights(&mut ra).is_empty());
+    s.change_dimension(a, Dim::Overworld, Pos { x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: false }, false);
+    assert_eq!(lights(&mut ra), [vec![([2, -59, 0], 9)]]);
+    s.plugin_screens_clear();
+    assert_eq!(lights(&mut ra), [vec![]]);
+}
+
+/// A light is there only in air and still water, and never in place of a block.
+#[test]
+fn a_light_gives_way_to_blocks() {
+    let s = sim("mirage-light-in");
+    let mut m = crate::game::mirage::Mirages::default();
+    let (p, level) = ([1, -59, 1], |n: &str, wet: &str| st("light", &[("level", n), ("waterlogged", wet)]));
+    m.set_lights(&[(p, 14)].into());
+    assert!(!m.is_empty() && m.no_blocks());
+    let (stone, flows) = (st("stone", &[]), st("water", &[("level", "3")]));
+    assert_eq!(m.shown(p, 0), level("14", "false"));
+    assert_eq!(m.shown(p, st("cave_air", &[])), level("14", "false"));
+    assert_eq!(m.shown(p, st("water", &[])), level("14", "true"));
+    assert_eq!([stone, flows, st("kelp", &[]), st("torch", &[])].map(|b| m.shown(p, b)), [stone, flows, st("kelp", &[]), st("torch", &[])]);
+    assert_eq!(m.shown([1, -58, 1], 0), 0);
+    // It is lit in what another plugin shows there, too: the air in a ship, a wave.
+    m.set(p, Some(st("water", &[])));
+    assert_eq!((m.shown(p, stone), m.at(p)), (level("14", "true"), Some(st("water", &[]))));
+    m.set(p, Some(stone));
+    assert_eq!(m.shown(p, 0), stone);
+    m.set(p, None);
+
+    // The client is told of where one was and of where one is, together.
+    let now = std::time::Instant::now();
+    m.late.take(now, 1, true);
+    m.set_lights(&[([2, -59, 1], 14), ([3, -59, 1], 5)].into());
+    m.set_lights(&[([2, -59, 1], 14), ([3, -59, 1], 6)].into());
+    let told: Vec<_> = m.late.take(now, 1, true).into_keys().map(|at| (at[0], m.now_at(at, &s.world).map(|b| m.lit(at, b)))).collect();
+    assert_eq!(told, [(1, Some(0)), (2, Some(level("14", "false"))), (3, Some(level("6", "false")))]);
+    // Who gets the chunk gets them with it.
+    let listed: Vec<_> = m.of_chunk(ChunkPos { x: 0, z: 0 }, &s.world).into_iter().map(|(at, b)| (at[0], m.lit(at, b))).collect();
+    assert_eq!(listed, [(2, level("14", "false")), (3, level("6", "false"))]);
+}

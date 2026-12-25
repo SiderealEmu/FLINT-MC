@@ -2714,7 +2714,8 @@ impl Play {
 
     /// Show the client blocks that are not there, in the chunks it has as they really are.
     fn show_mirages(&mut self, list: &[([i32; 3], u16)]) {
-        for s in crate::game::mirage::by_section(list) {
+        let lit: Vec<_> = list.iter().map(|&(at, state)| (at, self.mirages.lit(at, state))).collect();
+        for s in crate::game::mirage::by_section(&lit) {
             if !self.loaded.contains(&ChunkPos { x: s.section[0], z: s.section[2] }) {
                 continue;
             }
@@ -3503,6 +3504,8 @@ impl Play {
                     }
                 }
             }
+            // (Told of in `mirages_turn`.)
+            Event::Lights(lights) => self.mirages.set_lights(lights),
             Event::BlockLight(list) => self.plugin_block_light(list),
             // A plugin's form is an inline dialog (`Dialog.STREAM_CODEC`: 0, then the
             // definition), whose buttons answer with a custom click.

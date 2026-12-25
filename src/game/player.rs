@@ -335,6 +335,8 @@ pub struct Player {
     /// one of them, and whether that takes it any time (sim/plugin_mirages.rs).
     pub mirages: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u16>,
     pub at_mirage: Option<(u64, bool)>,
+    /// The lights each plugin shows this player.
+    pub lights: std::collections::BTreeMap<String, Vec<crate::plugin::ShownLight>>,
     /// The channels that mods in their game listen to (`plugin::mods`).
     pub mod_channels: Vec<String>,
     /// The time of day and the weather (rain, thunder) a plugin shows them.
@@ -783,6 +785,7 @@ impl Player {
             carried_over: false,
             mirages: Default::default(),
             at_mirage: None,
+            lights: Default::default(),
             mod_channels: Vec::new(),
             own_time: None,
             own_weather: None,

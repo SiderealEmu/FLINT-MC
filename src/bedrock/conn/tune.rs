@@ -315,7 +315,7 @@ impl Conn {
         let room = self.backlog() < share * self.tune.tuner.chunk_bytes(self.tune.room);
         let every = self.tune.tuner.profile().entity_every.max(rest);
         let late = self.mirages.late.take(now, every, room);
-        let mut list: Vec<_> = late.into_iter().filter_map(|(at, layer)| Some((at, self.mirages.at(at)?, layer))).collect();
+        let mut list: Vec<_> = late.into_iter().filter_map(|(at, layer)| Some((at, self.mirages.now_at(at, &self.world)?, layer))).collect();
         self.show_mirages(&mut list);
     }
 
