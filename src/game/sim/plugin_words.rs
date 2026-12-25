@@ -3,7 +3,7 @@
 
 use super::Sim;
 use crate::plugin::fill::{self, Said};
-use crate::plugin::perms::{self, DEFAULT_GROUP, Group, Member, Values, valid_group, valid_node, valid_value};
+use crate::plugin::perms::{self, DEFAULT_GROUP, Given, Group, Member, Values, valid_group, valid_node, valid_value};
 use crate::plugin::{self as pl, Host};
 use uuid::Uuid;
 
@@ -165,9 +165,39 @@ impl Sim {
         // (Everyone is in the group `default`, which comes after all others.)
         let groups = m.groups.into_iter().filter(|g| g != DEFAULT_GROUP).collect();
         let name = if m.name.is_empty() { self.name_known(id) } else { m.name };
-        let now = Member { name, groups, permissions: rights(m.permissions)?, values: values(m.values)? };
+        // (What stays of what they have for a while still ends when it did.)
+        let until = self.plugins.perms.players.get(&id).map(|m| m.until.clone()).unwrap_or_default();
+        let now = Member { name, groups, permissions: rights(m.permissions)?, values: values(m.values)?, until };
         let was = self.plugins.perms.players.insert(id, now.clone()).unwrap_or_default();
         self.plugins.perms_told(was != now, (was.permissions, was.groups) != (now.permissions, now.groups));
+        Ok(())
+    }
+
+    pub(super) fn plug_endings(&self, uuid: &str) -> Vec<(pl::Grant, u64)> {
+        let told = |what: &Given| match what {
+            Given::Group(g) => pl::Grant::Group(g.clone()),
+            Given::Permission(p) => pl::Grant::Permission(p.clone()),
+        };
+        let m = Uuid::parse_str(uuid).ok().and_then(|id| self.plugins.perms.players.get(&id));
+        m.into_iter().flat_map(|m| &m.until).map(|(what, when)| (told(what), *when as u64)).collect()
+    }
+
+    pub(super) fn plug_set_ending(&mut self, uuid: &str, what: pl::Grant, at: Option<u64>) -> Result<(), String> {
+        let id = some_uuid(uuid)?;
+        let what = match what {
+            pl::Grant::Group(g) => Given::Group(g),
+            pl::Grant::Permission(p) => Given::Permission(p),
+        };
+        let Some(m) = self.plugins.perms.players.get_mut(&id).filter(|m| m.has(&what)) else {
+            return Err(format!("the player does not have {what}"));
+        };
+        let was = match at {
+            Some(at) => m.until.insert(what, at.min(i64::MAX as u64) as i64),
+            None => m.until.remove(&what),
+        };
+        // (Once it is kept, the clock looks for it.)
+        let changed = was != at.map(|a| a as i64);
+        self.plugins.perms_told(changed, changed);
         Ok(())
     }
 

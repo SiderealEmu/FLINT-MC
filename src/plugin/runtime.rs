@@ -41,7 +41,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.115.0";
+pub const API_VERSION: &str = "0.116.0";
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -97,8 +97,6 @@ pub struct State {
     host: HostPtr,
     /// Which changes of blocks it hears of (`hear-changes`; None: of all).
     changes: Option<Arc<changes::Rules>>,
-    /// It has just asked for some: it wants the event again, whatever it answered before.
-    hears_again: bool,
     /// The command being handled.
     used: Option<Used>,
     wasi: WasiCtx,
@@ -114,6 +112,8 @@ pub struct State {
     commands_dirty: bool,
     timers: Vec<Timer>,
     next_task: u32,
+    /// Events it wants to hear of again, and no more, said since the last call began.
+    hears: [u128; 2],
     /// The plugin's key-value store (`storage.json` in its data folder).
     storage: BTreeMap<String, String>,
     storage_bytes: usize,
@@ -236,7 +236,6 @@ impl State {
             misnamed: false,
             host: HostPtr::default(),
             changes: None,
-            hears_again: false,
             used: None,
             wasi,
             table: ResourceTable::new(),
@@ -247,6 +246,7 @@ impl State {
             words: BTreeMap::new(),
             commands_dirty: false,
             timers: Vec::new(),
+            hears: [0; 2],
             next_task: 1,
             storage: BTreeMap::new(),
             storage_bytes: 0,
@@ -2628,6 +2628,29 @@ impl Runtime {
         self.ask(host, Ev::Note, |b, s| b.flint_plugin_events().call_on_note(s, block, instrument, note, player))
     }
 
+    /// What plugins say to something the anti-cheat finds wrong.
+    pub fn on_suspicion(&mut self, host: &mut (dyn Host + 'static), player: &Player, what: Suspicion, details: &str, times: u32, prevents: bool) -> SuspicionOutcome {
+        let mut said = SuspicionOutcome::Allow;
+        self.each(
+            host,
+            Ev::Suspicion,
+            |b, s| b.flint_plugin_events().call_on_suspicion(s, player, what, details, times, prevents),
+            |o| match *o {
+                SuspicionOutcome::Unhandled => Answer::Unhandled,
+                SuspicionOutcome::Allow => Answer::Go,
+                SuspicionOutcome::Cancel => {
+                    said = SuspicionOutcome::Cancel;
+                    Answer::Go
+                }
+                SuspicionOutcome::LetThrough => {
+                    said = SuspicionOutcome::LetThrough;
+                    Answer::Stop
+                }
+            },
+        );
+        said
+    }
+
     /// (Only that it starts can be cancelled.)
     pub fn on_raid(&mut self, host: &mut (dyn Host + 'static), raid: &Raid, step: RaidStep, player: Option<&Player>) -> bool {
         self.ask(host, Ev::Raid, |b, s| b.flint_plugin_events().call_on_raid(s, raid, step, player))
@@ -2821,9 +2844,8 @@ fn call<R>(
     st.host.get().has_looked();
     st.host.clear();
     st.used = None;
-    if std::mem::take(&mut st.hears_again) {
-        p.wanted |= Ev::BlockChange.bit();
-    }
+    let [again, no_more] = std::mem::take(&mut st.hears);
+    p.wanted = p.wanted & !no_more | again;
     if let Some(db) = &mut st.db
         && db.end_call()
     {
@@ -3464,7 +3486,9 @@ impl server::Host for State {
     fn hear_changes(&mut self, rules: Vec<ChangeRule>) -> Result<(), String> {
         self.not_in_a_job()?;
         self.changes = Some(Arc::new(changes::Rules::read(rules)?));
-        self.hears_again = true;
+        // (It wants the event again, whatever it answered before.)
+        self.hears[0] |= Ev::BlockChange.bit();
+        self.hears[1] &= !Ev::BlockChange.bit();
         Ok(())
     }
 
@@ -4002,6 +4026,10 @@ impl server::Host for State {
 
     fn touch_button(&mut self, id: i32) -> Option<String> {
         self.touching(id).touch_button(id)
+    }
+
+    fn suspicions(&mut self, player: i32) -> Vec<(Suspicion, u32)> {
+        self.meeting(player).suspicions(player)
     }
 
     fn raids(&mut self, dimension: Dimension) -> Vec<Raid> {
@@ -5019,6 +5047,15 @@ impl server::Host for State {
         self.host().set_member(member)
     }
 
+    fn endings(&mut self, uuid: String) -> Vec<(Grant, u64)> {
+        self.lightly().endings(&uuid)
+    }
+
+    fn set_ending(&mut self, uuid: String, what: Grant, at: Option<u64>) -> Result<(), String> {
+        self.may(Power::Operators)?;
+        self.host().set_ending(&uuid, what, at)
+    }
+
     fn get_value(&mut self, uuid: String, name: String) -> Option<String> {
         self.host().value_of(&uuid, &name)
     }
@@ -5264,6 +5301,21 @@ impl server::Host for State {
             return Err(format!("that is more than {} MiB", jobs::DATA_MAX >> 20));
         }
         if line.say(News::Progress(data), Some(self.call_started + self.timeout)) { Ok(()) } else { Err("nobody listens any more".into()) }
+    }
+
+    fn hear(&mut self, event: String, hears: bool) -> Result<(), String> {
+        self.not_in_a_job()?;
+        let Some(ev) = super::times::event(&event) else {
+            return Err(match event.as_str() {
+                e if e.starts_with("on") => format!("there is no event {e} that a plugin can stop hearing of"),
+                e => format!("there is no event {e}: their names begin with on, as on-block-hit does"),
+            });
+        };
+        let [again, no_more] = &mut self.hears;
+        let (to, from) = if hears { (again, no_more) } else { (no_more, again) };
+        *to |= ev.bit();
+        *from &= !ev.bit();
+        Ok(())
     }
 
     fn schedule(&mut self, delay: u32, period: u32) -> u32 {

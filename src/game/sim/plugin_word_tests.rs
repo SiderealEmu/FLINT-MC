@@ -95,6 +95,66 @@ fn owners_say_things_about_groups_and_players() {
     assert_eq!(fill(&mut s, "{player.prefix}{player.group}", Some(anna)), "§7default");
 }
 
+/// Ranks and permissions for a while, from an owner and from a plugin.
+#[test]
+fn what_is_given_for_a_while_ends() {
+    let (mut s, [(anna, mut ra), (bodo, _rb)]) = world("words_for_a_while", &[]).unwrap();
+    s.plugins.enabled = true;
+    s.plugins.perms = Permissions::load(s.cmd.admin.dir());
+    let perm = |s: &mut Sim, line: &str| s.console_command(&format!("perm {line}"), false).join("\n");
+    let time = |s: &Sim, id: i32| s.has_permission(id, "minecraft.command.time");
+    perm(&mut s, "group vip add minecraft.command.time");
+    let said = perm(&mut s, "player Anna group add vip for 30d");
+    assert!(said.contains("Anna has group vip for 30 days (until 20") && time(&s, anna), "{said}");
+    let said = perm(&mut s, "player Bodo add minecraft.command.time for 1h30m");
+    assert!(said.contains("for 90 minutes") && time(&s, bodo), "{said}");
+    // So much longer, or anew.
+    assert!(perm(&mut s, "player Anna group add vip for +1w").contains("now has group vip for 37 days"));
+    assert!(perm(&mut s, "player Anna group add vip for 2d").contains("now has group vip for 2 days"));
+    let told = perm(&mut s, "player Anna");
+    assert!(told.contains("groups vip (for ") && told.contains(" more), default"), "{told}");
+    for (line, why) in [
+        ("player Anna group add vip for ever", "no time"),
+        ("player Anna group add vip for 0d", "no time"),
+        ("player Anna group add vip for 40000d", "no time"),
+        ("player Anna group add default for 2d", "Every player"),
+        ("player Anna add Not!one for 2d", "not a permission"),
+    ] {
+        assert!(perm(&mut s, line).contains(why), "{line}: {}", perm(&mut s, line));
+    }
+    // It is all there after a restart.
+    let kept = Permissions::load(s.cmd.admin.dir());
+    assert_eq!(&kept.players, &s.plugins.perms.players);
+    // A plugin sees it, and may have it end now. What else it changes leaves the time alone.
+    let uuid = s.players[&anna].snap.uuid.to_string();
+    let vip = pl::Grant::Group("vip".into());
+    let list = s.endings(&uuid);
+    let left = list[0].1 as i64 - now_secs();
+    assert!(list.len() == 1 && matches!(&list[0].0, pl::Grant::Group(g) if g == "vip") && (172_790..=172_800).contains(&left), "{list:?}");
+    let me = s.member(&uuid).unwrap();
+    s.set_member(pl::GroupMember { groups: vec!["friends".into(), "vip".into()], ..me }).unwrap();
+    assert_eq!(s.endings(&uuid).len(), 1);
+    let ticks = |s: &mut Sim| {
+        for _ in 0..20 {
+            s.tick += 1;
+            s.plugin_tick();
+            s.perms_settle();
+        }
+    };
+    ticks(&mut s);
+    heard(&mut ra);
+    assert!(time(&s, anna));
+    s.set_ending(&uuid, vip.clone(), Some(now_secs() as u64)).unwrap();
+    ticks(&mut s);
+    assert!(!time(&s, anna) && time(&s, bodo) && s.member(&uuid).unwrap().groups == ["friends"]);
+    assert!(heard(&mut ra).iter().any(|e| matches!(**e, Event::Commands { .. })), "their list of commands follows");
+    assert!(s.endings(&uuid).is_empty() && s.set_ending(&uuid, vip, None).is_err_and(|e| e.contains("does not have group vip")));
+    // Given again without a time it is theirs for good, and nothing for a while comes over that.
+    perm(&mut s, "player Bodo add minecraft.command.time");
+    assert!(perm(&mut s, "player Bodo add minecraft.command.time for 1h").contains("for good"));
+    assert!(s.plugins.perms.end(i64::MAX).is_empty() && time(&s, bodo));
+}
+
 #[test]
 fn plugins_see_and_change_groups() {
     let (mut s, [(anna, mut ra), (bodo, _rb)]) = world("words_group_calls", &[]).unwrap();

@@ -70,6 +70,12 @@ impl Herald {
         }
     }
 
+    /// What is shot hits something all the time: the herald only hears of it, and tells of it, as
+    /// long as it is forbidden.
+    fn hear_of_hits(&self) -> Result<(), String> {
+        server::hear("on_projectile_hit", self.forbidden.iter().any(|f| f == "hitting"))
+    }
+
     /// Lets it happen and tells of it, or stops it if it is forbidden.
     fn judge(&self, rule: &str, line: &str) -> Outcome {
         if self.forbidden.iter().any(|f| f == rule) {
@@ -86,7 +92,9 @@ impl Plugin for Herald {
     fn enable() -> Result<Self, String> {
         Command::new("herald").description("What may not happen here").usage("/herald [forbid <what>|allow <what>|listen [player]]").op_level(2).register()?;
         let forbidden = storage::get("forbidden").map(|f| f.split_whitespace().map(String::from).collect()).unwrap_or_default();
-        Ok(Herald { forbidden, listeners: Vec::new() })
+        let herald = Herald { forbidden, listeners: Vec::new() };
+        herald.hear_of_hits()?;
+        Ok(herald)
     }
 
     fn on_command(&mut self, sender: CommandSender, _command: String, args: Vec<String>) -> Outcome {
@@ -98,6 +106,9 @@ impl Plugin for Herald {
                 self.forbidden.retain(|f| f != rule);
                 if word == "forbid" {
                     self.forbidden.push(rule.into());
+                }
+                if let Err(e) = self.hear_of_hits() {
+                    flint_plugin::warn!("{e}");
                 }
                 if let Err(e) = storage::set("forbidden", self.forbidden.join(" ")) {
                     server::reply(&format!("§cThat is forgotten when the server stops: {e}"));
@@ -235,15 +246,11 @@ impl Plugin for Herald {
     }
 
     fn on_projectile_hit(&mut self, projectile: Entity, _shooter: Option<i32>, hit: ProjectileHit) -> Outcome {
-        // (Told of only when it is stopped: there are many.)
-        if self.forbidden.iter().any(|f| f == "hitting") {
-            let what = match &hit {
-                ProjectileHit::Block(b) => format!("the block at {}", at(b)),
-                ProjectileHit::Entity(e) => who(e),
-            };
-            return self.judge("hitting", &format!("{} hits {what}", who(&projectile)));
-        }
-        Outcome::Allow
+        let what = match &hit {
+            ProjectileHit::Block(b) => format!("the block at {}", at(b)),
+            ProjectileHit::Entity(e) => who(e),
+        };
+        self.judge("hitting", &format!("{} hits {what}", who(&projectile)))
     }
 
     fn on_blow(&mut self, player: Player, swing: Blow) -> Outcome {

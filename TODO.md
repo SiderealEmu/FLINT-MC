@@ -933,6 +933,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.
+- [x] Ranks and permissions for a while (`/perm player Steve group add vip for 30d`), which plugins
+  such as shops can give too (API 0.116). Tested with scripted clients of both editions.
 - [x] Permission nodes for vanilla commands (`minecraft.command.*`)
 - [x] Entity selectors for players below level 2 (`minecraft.command.selector`)
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
@@ -1012,6 +1014,9 @@ side ([guide](plugin-sdk/README.md)).
   scripted clients of both editions.
 - [x] A whole sea with waves for one player, out to where they see no farther (`show-sea`, API 0.114).
   Tried in the official Java game and with scripted clients of both editions, on slow lines too.
+- [x] Plugins hear what the anti-cheat finds wrong with a player, and may let it through or undo it
+  (`on_suspicion`, API 0.116).
+- [x] A plugin stops hearing of an event for a while, and hears of it again (`hear`, API 0.116).
 - [x] Plugins are tested without a game: `flint --test-plugin` plays tests written in plain words
   ("Alex joins", "Alex runs /shop", "Alex sees ...") on a server of their own, for Java and for
   Bedrock. The example plugins' tests run with Flint's own.

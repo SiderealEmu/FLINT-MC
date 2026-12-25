@@ -179,13 +179,18 @@ fn plugins_say_what_shots_hit() {
         }
         (told(s, &mut rx), s.mobs.list.get(&shot).is_some_and(|m| !m.removed), s.prop([20, -60, 8], "power"))
     };
+    // The herald does not listen to that as long as nobody forbids it.
+    let hears = |s: &Sim| s.plugins.wants(crate::plugin::Ev::ProjectileHit);
+    assert!(!hears(&s));
     console(&mut s, "herald forbid hitting");
+    assert!(hears(&s));
     let passes = |what: &str| ["a pig", "a pig", "the block at 20 -60 8"].map(|hit| format!("{what} hits {hit}, but that is forbidden")).to_vec();
     // An arrow sticks in the block, a snowball breaks at it.
     assert_eq!(shoot(&mut s, ty::ARROW), (passes("an arrow"), true, "0"));
     assert_eq!(shoot(&mut s, ty::SNOWBALL), (passes("a snowball"), false, "0"));
     assert_eq!(health(&s), [10.0; 2]);
     console(&mut s, "herald allow hitting");
+    assert!(!hears(&s) && s.plugins.wants(crate::plugin::Ev::Heal));
     assert_eq!(shoot(&mut s, ty::ARROW), (vec![], false, "0"));
     assert!(health(&s)[0] < 10.0 && health(&s)[1] == 10.0, "{:?}", health(&s));
     for p in pigs {
