@@ -1682,11 +1682,13 @@ impl Conn {
         let flags = body_flags(&self.look, false, self.sneaking, self.air);
         let (id, air) = (self.id, self.air.clamp(i16::MIN as i32, MAX_AIR) as i16);
         let freezing = (self.look.frozen as f32 / 140.0).clamp(0.0, 1.0);
+        // (No swirls are told only when there were some.)
         let swirls = self.look.bedrock;
+        let tell_swirls = std::mem::replace(&mut self.own_swirls, swirls) != 0 || swirls != 0;
         let (crawling, asleep) = (self.look.stance.crawling() as i64, lies(&self.look) as i64);
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
-            b.uvar(5);
+            b.uvar(4 + tell_swirls as u32);
             meta(b, META_FLAGS, META_T_I64);
             b.zz64(flags);
             meta(b, KEY_FLAGS_TWO, META_T_I64);
@@ -1696,8 +1698,10 @@ impl Conn {
             meta(b, KEY_FREEZING_EFFECT_STRENGTH, META_T_F32);
             b.f32_le(freezing);
             // (The swirls around its own body, which it sees from behind.)
-            meta(b, META_VISIBLE_EFFECTS, META_T_I64);
-            b.zz64(swirls);
+            if tell_swirls {
+                meta(b, META_VISIBLE_EFFECTS, META_T_I64);
+                b.zz64(swirls);
+            }
             b.uvar(0);
             b.uvar(0);
             b.uvar64(0);
@@ -2539,16 +2543,20 @@ fn read_drop(r: &mut Reader) -> DResult<Option<(u8, u8)>> {
     })
 }
 
+/// The first of the ids for markers on maps that stand for no entity.
+const NO_ENTITY: i64 = 1 << 40;
+
 impl Conn {
     /// A map's picture and markers (`ClientboundMapItemData`, 1.26.70 layout: optional
     /// fields instead of update flags). Pixels are ABGR, as Geyser sends them; every marker
-    /// needs a tracked object for the client to draw it.
+    /// needs a tracked object for the client to draw it: a player's is that player, the others
+    /// get ids no entity has.
     pub(super) fn map_event(&mut self, u: &crate::game::map::Update) {
         self.send(CLIENTBOUND_MAP_ITEM_DATA, |b| {
             b.zz64(u.id as i64);
-            b.u8(0); // overworld
+            b.u8(u.dimension.bedrock_id() as u8);
             b.bool(u.locked);
-            b.block_pos(0, 0, 0);
+            b.block_pos(u.center[0], 0, u.center[1]);
             b.bool(true); // the maps this one is part of: itself
             b.uvar(1);
             b.zz64(u.id as i64);
@@ -2556,18 +2564,18 @@ impl Conn {
             b.u8(u.scale);
             match &u.decorations {
                 Some(list) => {
-                    let shown: Vec<_> = list.iter().filter_map(|d| Some((d, bedrock_decoration(d.ty)?))).collect();
+                    let shown: Vec<_> = list.iter().zip(&u.marked).filter_map(|(d, who)| Some((d, *who, bedrock_decoration(d.ty)?))).collect();
                     b.bool(true);
                     b.uvar(shown.len() as u32);
-                    for i in 0..shown.len() {
+                    for (i, (_, who, _)) in shown.iter().enumerate() {
                         b.i32_le(0); // an entity
                         b.bool(true);
-                        b.zz64(i as i64);
+                        b.zz64(if *who != 0 { *who as i64 } else { NO_ENTITY + i as i64 });
                         b.bool(false);
                     }
                     b.bool(true);
                     b.uvar(shown.len() as u32);
-                    for (d, (ty, color)) in shown {
+                    for (d, _, (ty, color)) in shown {
                         b.u8(ty);
                         b.u8(d.rot & 15);
                         b.u8(d.x as u8);
@@ -2589,8 +2597,8 @@ impl Conn {
                     }
                     b.bool(true);
                     b.uvar(p.colors.len() as u32);
-                    for &c in &p.colors {
-                        let abgr = match crate::game::map::rgb(c) {
+                    for (i, &c) in p.colors.iter().enumerate() {
+                        let abgr = match crate::game::map::tints::rgb(c, p.tints.get(i).copied().unwrap_or(0)) {
                             Some([r, g, bl]) => 0xff00_0000u32 | (bl as u32) << 16 | (g as u32) << 8 | r as u32,
                             None => 0,
                         };

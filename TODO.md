@@ -389,6 +389,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   and nobody with Fire Resistance stands in flames (script `effects`)
 - [x] Fishing on Bedrock: the game is told where the fish swims and when it bites, and draws the wake,
   the dip and plays the splashes itself, as on Mojang's server (script `fishing`)
+- [x] Maps in Bedrock's own colours for Bedrock players: grass, leaves and water in each biome's,
+  water in one shade at every depth, lighter purple, bluer sculk, the map's own middle and
+  dimension, a player's marker bound to that player (scripts `maps`, `mapcolours`)
 
 ## Players
 
