@@ -189,6 +189,12 @@ players get real blocks, however many there are. (Only [liquids](#liquids-of-you
 past the last one they look like water to Java players. And Java players older than 1.21.4 see
 stairs, fences, walls and panes past the last one as vanilla's of about the same material.)
 
+Which of the game's blocks a plugin's is shown as also decides what players on older Java versions
+see. Full cubes, see-through ones, plants, slabs, stairs, doors, trapdoors, gates, fences and walls
+look the same for them, back to 1.20 (copper doors to 1.20.3), but for the last of a server with
+very many. Rods, panes, chains, lanterns and boards on walls look like one of vanilla's to players
+older than 1.21.9, because the blocks that carry them came with that version.
+
 A server holds up to 27,695 ways that blocks can be, of all its plugins together: a full cube has one,
 a slab 6, a door or trapdoor 64, stairs 80 and a wall 324. It holds up to 16,384 items, blocks'
 among them. `/plugins` says so when that is nearly full.

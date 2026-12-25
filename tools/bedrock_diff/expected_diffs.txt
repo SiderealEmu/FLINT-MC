@@ -213,6 +213,8 @@ summon/*/AddActor[mob villager]:EntityMetadata.TradeTarget (extra)  # as above
 summon/*/AddActor[mob slime]:EntityMetadata.* (value)  # slimes come in three sizes by chance
 summon/*/AddActor[mob*]:EntityMetadata.Flag.Baby (*)  # one in ten or so comes as a baby, with a baby's scale (the bodies of all kinds, grown and young, are compared by Flint's own tests with src/bedrock/mob_table.txt)
 summon/*/AddActor[mob*]:EntityMetadata.Scale (value)  # as above
+summon/*/AddActor[mob*]:EntityMetadata.Height (value)  # as above: a young one's body
+summon/*/AddActor[mob*]:EntityMetadata.Width (value)  # as above
 summon/*/AddActor[mob*]:Attributes.* (*)  # Flint sends health and the attributes a client shows
 summon/*/AddActor[mob*]:EntityProperties.* (value)  # an animal's voice (sound variant) is picked at random
 summon/*/AddActor[mob*]:*Yaw (value)  # a summoned mob faces a random way

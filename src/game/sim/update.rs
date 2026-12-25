@@ -279,6 +279,18 @@ pub(super) fn hears(state: u16) -> bool {
     })[kind::block(state) as usize]
 }
 
+/// Whether nothing happens to a block when one beside it changes its shape (`Block.updateShape`
+/// as it is): air, stone and their like, slime, honey, pistons. Most blocks beside a change are.
+#[inline]
+fn stays_as_it_is(state: u16) -> bool {
+    static T: std::sync::OnceLock<Vec<bool>> = std::sync::OnceLock::new();
+    let of = |b: &crate::data::blocks::BlockDef| {
+        let class = crate::data::items::block_extra(kind::block(b.default)).class;
+        matches!(class, "Block" | "AirBlock" | "SlimeBlock" | "HoneyBlock" | "PistonBaseBlock" | "MovingPistonBlock") && !b.name.contains(':')
+    };
+    T.get_or_init(|| registry().blocks.iter().map(of).collect())[kind::block(state) as usize]
+}
+
 impl Sim {
     // ---------- reading ----------
 
@@ -816,6 +828,9 @@ impl Sim {
 
     /// `Block.updateFromNeighbourShapes`.
     pub(super) fn update_from_neighbour_shapes(&mut self, state: u16, p: P) -> u16 {
+        if stays_as_it_is(state) {
+            return state;
+        }
         let mut s = state;
         for d in SHAPE_ORDER {
             let np = rel(p, d);
@@ -997,6 +1012,9 @@ impl Sim {
 
     /// Vanilla `updateShape`: the block's new state after its neighbour in `dir` changed.
     pub(super) fn update_shape(&mut self, state: u16, p: P, dir: u8, npos: P, nstate: u16) -> u16 {
+        if stays_as_it_is(state) {
+            return state;
+        }
         if self.helper.is_some() && super::interact::ib(state) != super::interact::Ib::None && self.beyond_thought() {
             return state;
         }
@@ -1140,4 +1158,28 @@ pub fn conductor(state: u16) -> bool {
 #[inline]
 pub fn sturdy(state: u16, face: u8) -> bool {
     behavior::sturdy(state, face, Support::Full)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What `update_shape` leaves out for these blocks would not have done anything to them.
+    #[test]
+    fn blocks_that_stay_as_they_are_ask_for_nothing() {
+        use super::super::{falling, hives, interact, plants, scaffolding, sculk, speleothem};
+        let mut known = 0;
+        for s in (0..registry().state_count() as u16).filter(|&s| stays_as_it_is(s)) {
+            let name = registry().block_of(s).name;
+            known += 1;
+            assert!(matches!(kind::of(s), Kind::Air | Kind::Other | Kind::Piston | Kind::MovingPiston), "{name}");
+            assert!(matches!(plants::plant(s), plants::Plant::None), "{name}");
+            // (A moving piston only hears clicks.)
+            assert!(matches!(interact::ib(s), interact::Ib::None | interact::Ib::MovingPiston) && sculk::role(s) == sculk::Role::None, "{name}");
+            assert!(falling::fallable(s).is_none() && speleothem::kind_of(s).is_none(), "{name}");
+            assert!(!hives::is_hive(s) && !scaffolding::is_scaffolding(s) && !registry().info(s).has(flag::WHOLE), "{name}");
+            assert_eq!(behavior::fluid(s).0, 0, "{name}");
+        }
+        assert!(known > 100, "{known}");
+    }
 }
