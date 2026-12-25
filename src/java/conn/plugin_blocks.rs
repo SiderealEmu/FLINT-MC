@@ -32,12 +32,13 @@ const COMPANION_HELLO: &str = "flint:hello";
 /// plugin block, 2 when leaves carry some, 3 when blocks of smaller shapes do too, 4 when
 /// plants do, 5 when copper stairs and slabs do, 6 when doors, trapdoors and fence gates do, 7 when
 /// walls and copper bars do, 8 when pressure plates, tied tripwires and kelp do, 9 when vines, chains,
-/// lanterns and shelves do (a mod that only
-/// knows an earlier one would skip those and dig them as what carries them). The mod answers with it
-/// only when it can read it.
+/// lanterns and shelves do, 10 when buttons and tripwire hooks do (a mod that only knows an earlier
+/// one would skip those and dig them as what carries them). The mod answers with it only when it can
+/// read it.
 pub(super) fn companion_version() -> i32 {
     static V: std::sync::OnceLock<i32> = std::sync::OnceLock::new();
     let version = |c: &crate::data::blocks::Custom| match c.body() {
+        b if b.shape.is_fixed() => 10,
         b if b.climbs || b.shape.is_hung() || b.shape == crate::data::blocks::Shape::Panel => 9,
         b if b.shape.is_plant() => 4,
         b if b.shape.is_flat() || b.shape == crate::data::blocks::Shape::Fluid => 8,
@@ -362,8 +363,8 @@ mod tests {
         assert_eq!(rd.str(64).unwrap(), "flint:blocks");
         assert_eq!(
             rd.var().unwrap(),
-            9,
-            "vines, shelves, a lightning rod, a sculk sensor, a sugar cane, waxed copper, doors, walls and pressure plates carry some of them"
+            10,
+            "buttons, vines, shelves, a lightning rod, a sculk sensor, a sugar cane, waxed copper, doors, walls and pressure plates carry some of them"
         );
         let count = rd.var().unwrap() as usize;
         let mut states: Vec<u16> = (r.vanilla_states as u16..r.state_count() as u16).collect();
@@ -378,8 +379,11 @@ mod tests {
         let hung = 6 + 8 + 4 + 16 + 1;
         // Of the bench the first of three places: that turned, in water and with its property.
         let bench = 4 * 2 * 2;
+        // Entities show buttons, levers and torches on walls: the button on floors and ceilings, along
+        // or across, in or out, the lever there four ways, and the torch on the ground.
+        let fixed = 2 * 2 * 2 + 2 * 4 + 2;
         // (And two liquids of ten looks.)
-        let all = 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green + hung + 2 * 10 + bench;
+        let all = 32 + 6 + 80 + 80 + 32 + 32 + 146 + flat + green + hung + fixed + 2 * 10 + bench;
         assert_eq!((count, states.len()), (all, all));
         let mut seen = Vec::new();
         for state in states {
@@ -407,6 +411,9 @@ mod tests {
                 (crate::data::blocks::TEST_CHAIN, _) => "waxed_copper_chain",
                 (crate::data::blocks::TEST_LANTERN, _) => "waxed_copper_lantern",
                 (crate::data::blocks::TEST_PANEL, _) => "crimson_shelf",
+                (crate::data::blocks::TEST_BUTTON, _) => "acacia_button",
+                (crate::data::blocks::TEST_LEVER, _) if r.prop(state, "face") == Some("ceiling") => "weeping_vines",
+                (crate::data::blocks::TEST_LEVER | crate::data::blocks::TEST_TORCH, _) => "sugar_cane",
                 (crate::data::blocks::TEST_LADDER, _) if r.prop(state, "waterlogged") == Some("true") => "kelp",
                 (crate::data::blocks::TEST_LADDER | crate::data::blocks::TEST_VINE, _) => "cave_vines",
                 (crate::data::blocks::TEST_FENCE | crate::data::blocks::TEST_WALL, _) => {

@@ -38,6 +38,7 @@ use crate::plugin::content::{self, Block, Drawn, FIRST_BLOCK_ID, FULL_CUBE};
 use crate::plugin::cuts::{self, Fills};
 use crate::plugin::doors;
 use crate::plugin::fences;
+use crate::plugin::fixed;
 use crate::plugin::flats;
 use crate::plugin::hung;
 use crate::plugin::liquids;
@@ -132,7 +133,8 @@ fn other_picture(b: &Block) -> Tag {
 
 /// How much darker its corners get where blocks meet: nothing for what has no thickness.
 fn occlusion(b: &Block) -> f32 {
-    if b.shape.is_plant() || matches!(b.shape, Shape::Rail(_) | Shape::Fluid | Shape::Ladder | Shape::Chain) { 0.0 } else { 1.0 }
+    let thin = matches!(b.shape, Shape::Rail(_) | Shape::Fluid | Shape::Ladder | Shape::Chain | Shape::Lever | Shape::Torch);
+    if b.shape.is_plant() || thin { 0.0 } else { 1.0 }
 }
 
 /// A rule for water at a block: whether it can stand in it, and what becomes of the block when
@@ -161,7 +163,7 @@ fn boxes(b: &Block) -> [Tag; 2] {
             }
             [walked, pointed]
         }
-        shape if shape.is_plant() || shape.is_flat() => boxes_of(&[], whole),
+        shape if shape.is_plant() || shape.is_flat() || shape.is_fixed() => boxes_of(&[], whole),
         Shape::Stairs | Shape::Halves => cut_boxes(cuts::fills(b.shape, cuts::dry_states(b.shape)[0])),
         shape if fences::is_joined(shape) => joined_boxes(shape, fences::ways(shape)[0].0),
         // (A Java client bumps into the ledges of the shelf it is shown.)
@@ -259,6 +261,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
         Shape::Fence if b.material == BlockMaterial::Wood => Some("only_fences"),
         Shape::Plant | Shape::TallPlant | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Fence | Shape::Thin | Shape::Plate(_) | Shape::Rail(_) => Some("none"),
         Shape::Ladder | Shape::Chain | Shape::Lantern | Shape::Panel => Some("none"),
+        Shape::Button(_) | Shape::Lever | Shape::Torch => Some("none"),
         _ => None,
     };
     if let Some(from) = from {
@@ -271,8 +274,9 @@ pub fn definition(b: &Block, k: usize) -> Compound {
         ("minecraft:destruction_particles", bits(b, first)),
         ("minecraft:geometry", if fences::is_joined(b.shape) { joined_geometry(b.shape) } else { geometry(if unseen { FULL_CUBE } else { &first.geometry }) }),
     ]);
-    if fences::item(b.shape).is_some() {
-        let item = geometry(&format!("geometry.{}", fences::item_geometry(b.shape)));
+    let of_item = if fixed::item(b.shape).is_some() { Some(fixed::ITEM_GEOMETRY.to_string()) } else { fences::item(b.shape).map(|_| fences::item_geometry(b.shape)) };
+    if let Some(name) = of_item {
+        let item = geometry(&format!("geometry.{name}"));
         components.push(("minecraft:item_visual", compound(vec![("geometryDescription", item), ("materialInstancesDescription", pictures(b, first))])));
     }
     if unseen {
@@ -288,7 +292,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     if b.waterlogs || b.shape == Shape::Fluid {
         // The water is a second block in its place (`world::encode::bedrock_water_layer`).
         components.push(("minecraft:liquid_detection", water(true, "blocking")));
-    } else if plant {
+    } else if plant || b.shape.is_fixed() {
         components.push(("minecraft:liquid_detection", water(false, "popped")));
     }
     components.push(("minecraft:material_instances", faces));
@@ -340,6 +344,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
         _ if joined => fences::ways(b.shape).into_iter().map(|(state, _)| state).collect(),
         shape if flats::is_laid(shape) => flats::dry_states(shape),
         shape if shape.is_hung() => hung::dry_states(shape),
+        Shape::Button(_) | Shape::Lever => fixed::states(b.shape),
         // (The lower half first.)
         Shape::TallPlant => vec![b.shape.with(0, "half", "lower"), b.shape.with(0, "half", "upper")],
         Shape::Fluid => liquids::states().collect(),
@@ -423,6 +428,11 @@ pub fn definition(b: &Block, k: usize) -> Compound {
             };
             permutation(components, &|| states_say(state, &names));
         }
+    } else if b.shape.is_fixed() && !vanillas.is_empty() {
+        let names: Vec<&str> = vanillas.iter().map(|(name, _)| *name).collect();
+        for (state, pose) in states[1..].iter().filter_map(|&s| Some((s, fixed::pose(b.shape, s)?))) {
+            permutation(fixed_so(pose), &|| states_say(state, &names));
+        }
     } else if b.shape == Shape::Fluid {
         for &state in &states[1..] {
             let height = liquids::height(state);
@@ -451,7 +461,13 @@ pub fn definition(b: &Block, k: usize) -> Compound {
         }
     }
     if let Some((name, values, _)) = b.turn.property() {
-        for way in values {
+        for (i, way) in values.iter().enumerate() {
+            if let Some(pose) = fixed::pose(b.shape, i).filter(|_| b.shape == Shape::Torch) {
+                if i > 0 {
+                    permutation(fixed_so(pose), &|| is(name, way));
+                }
+                continue;
+            }
             let turned = turn(way);
             if turned != [0, 0, 0] {
                 permutation(vec![("minecraft:transformation", transformation(turned))], &|| is(name, way));
@@ -462,11 +478,12 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     for (i, d) in b.drawn.iter().enumerate() {
         let mut components = Vec::new();
         if !unseen && !d.looks_like_on_bedrock(first) {
-            components.extend([
-                ("minecraft:destruction_particles", bits(b, d)),
-                ("minecraft:geometry", geometry(&d.geometry)),
-                ("minecraft:material_instances", pictures(b, d)),
-            ]);
+            components.push(("minecraft:destruction_particles", bits(b, d)));
+            // (That of a torch says how it stands.)
+            if b.shape != Shape::Torch {
+                components.push(("minecraft:geometry", geometry(&d.geometry)));
+            }
+            components.push(("minecraft:material_instances", pictures(b, d)));
         }
         if d.light != first.light {
             components.push(("minecraft:light_emission", emission(d)));
@@ -480,6 +497,18 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     }
     root.insert("vanilla_block_data", compound(vanilla));
     root
+}
+
+/// What is different in a state of a button, a lever or a torch from the one its item looks like.
+fn fixed_so(pose: fixed::Pose) -> Vec<(&'static str, Tag)> {
+    let mut components = vec![
+        ("minecraft:geometry", geometry(&format!("geometry.{}", pose.geometry()))),
+        ("minecraft:selection_box", boxes_of(&[], pose.pointed())[1].clone()),
+    ];
+    if pose.turns > 0 {
+        components.push(("minecraft:transformation", transformation([0, 4 - pose.turns as i32, 0])));
+    }
+    components
 }
 
 /// A condition: a property of the block has a value.
@@ -778,7 +807,7 @@ pub(crate) mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 35);
+        assert_eq!(list.len(), 125 + 38);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let of = |name: &str| &list.iter().find(|(n, _)| n.strip_prefix("flint_test:") == Some(name)).unwrap().1;
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
@@ -884,7 +913,7 @@ pub(crate) mod tests {
         assert!(!window.iter().any(|l| l.contains("waterlogged") || l.contains("/properties/")), "{window:?}");
         let wet = ["window", "axle", "herb", "yard_fence", "yard_hatch", "yard_pane", "yard_slab", "yard_stairs", "yard_wall"].into_iter();
         let wet: Vec<String> = wet
-            .chain(["yard_chain", "yard_ladder", "yard_lantern", "yard_panel"])
+            .chain(["yard_button", "yard_chain", "yard_ladder", "yard_lantern", "yard_lever", "yard_panel", "yard_torch"])
             .chain(["yard_rail", "yard_rail_booster", "yard_rail_detector", "yew_sapling", "yew_shrub", "yew_sprout", "yew_vine", "yolk", "zest", "zinc_bench"])
             .map(|n| format!("flint_test:{n}"))
             .collect();
@@ -1074,6 +1103,73 @@ pub(crate) mod tests {
         ] {
             has(hatch, want);
         }
+
+        // Buttons and levers: a permutation for each state but the first. Nobody bumps into them.
+        let button = of("yard_button");
+        for want in [
+            "/properties=[3 of 10]",
+            "/properties/0/name=flint:face",
+            "/properties/0/enum/0=floor",
+            "/properties/1/name=flint:facing",
+            "/properties/1/enum/0=north",
+            "/properties/2/name=flint:powered",
+            "/properties/2/enum/0=false",
+            "/permutations=[23 of 10]",
+            "/components/minecraft:collision_box/enabled=0",
+            "/components/minecraft:connection_rule/accepts_connections_from=none",
+            "/components/minecraft:geometry/identifier=geometry.flint_button",
+            "/components/minecraft:item_visual/geometryDescription/identifier=geometry.flint_buttonitem",
+            "/components/minecraft:liquid_detection/detectionRules/0/onLiquidTouches=popped",
+            "/components/minecraft:selection_box/origin/0=-3",
+            "/components/minecraft:selection_box/size/0=6",
+            "/components/minecraft:selection_box/size/1=2",
+        ] {
+            has(button, want);
+        }
+        let on_wall = |lines: &Vec<String>, facing: &str, powered: &str| {
+            let when = format!("query.block_state('flint:face') == 'wall' && query.block_state('flint:facing') == '{facing}' && query.block_state('flint:powered') == '{powered}'");
+            let at = lines.iter().find_map(|l| l.strip_suffix(&when)?.strip_suffix("/condition=")).expect("a permutation for each state");
+            format!("{at}/components")
+        };
+        let at = on_wall(button, "east", "true");
+        has(button, &format!("{at}/minecraft:geometry/identifier=geometry.flint_buttonpressedwall"));
+        has(button, &format!("{at}/minecraft:selection_box/size/2=1"));
+        has(button, &format!("{at}/minecraft:selection_box/origin/2=7"));
+        has(button, &format!("{at}/minecraft:transformation/RY=3"));
+        let lever = of("yard_lever");
+        for want in [
+            "/permutations=[23 of 10]",
+            "/components/minecraft:geometry/identifier=geometry.flint_lever",
+            "/components/minecraft:light_dampening/lightLevel=0",
+            "/components/minecraft:material_instances/materials/*/texture=flint_flint_test_yard_lever",
+            "/components/minecraft:material_instances/materials/foot/texture=flint_flint_test_yard_lever_top",
+        ] {
+            has(lever, want);
+        }
+        let at = on_wall(lever, "south", "false");
+        has(lever, &format!("{at}/minecraft:geometry/identifier=geometry.flint_leverwall"));
+        has(lever, &format!("{at}/minecraft:transformation/RY=2"));
+        // A torch stands or leans four ways, and its other picture and light come beside that.
+        let torch = of("yard_torch");
+        for want in [
+            "/properties=[2 of 10]",
+            "/properties/0/name=flint:facing",
+            "/properties/0/enum/0=up",
+            "/properties/1/name=flint:lit",
+            "/permutations=[5 of 10]",
+            "/components/minecraft:geometry/identifier=geometry.flint_torch",
+            "/components/minecraft:light_emission/emission=12",
+            "/permutations/0/condition=query.block_state('flint:facing') == 'north'",
+            "/permutations/0/components/minecraft:geometry/identifier=geometry.flint_torchleaning",
+            "/permutations/3/condition=query.block_state('flint:facing') == 'east'",
+            "/permutations/3/components/minecraft:transformation/RY=3",
+            "/permutations/4/condition=query.block_state('flint:lit') == 'false'",
+            "/permutations/4/components/minecraft:light_emission/emission=0",
+            "/permutations/4/components/minecraft:material_instances/materials/*/texture=flint_flint_test_yard_torch-1",
+        ] {
+            has(torch, want);
+        }
+        assert!(!torch.iter().any(|l| l.contains("/permutations/4/components/minecraft:geometry")), "it leans when it is out too");
 
         // Fences, walls and panes: one geometry, whose bones say when they are seen, and a
         // permutation with other boxes for each way to go on to their sides but none.
