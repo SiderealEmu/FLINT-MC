@@ -80,6 +80,18 @@ def info_of(project: dict, folder: Path, entry: str) -> dict:
     }
 
 
+def impact_of(project: dict) -> bytes:
+    """`[tool.flint] impact = 4`, how heavy the plugin is, as the part of its file that says it."""
+    impact = project.get("tool", {}).get("flint", {}).get("impact")
+    if impact is None:
+        return b""
+    if type(impact) is not int or not 1 <= impact <= 10:
+        raise Problem(f"pyproject.toml: impact is {impact!r}, not a whole number from 1 to 10")
+    name, text = b"flint:impact", str(impact).encode()
+    # (All of it is shorter than 128 bytes, so each length is one byte.)
+    return bytes([0, 1 + len(name) + len(text), len(name)]) + name + text
+
+
 @dataclass
 class Built:
     wasm: bytes
@@ -115,7 +127,7 @@ def build(where: str | Path) -> Built:
     folder = where if where.is_dir() else where.parent
     project = project_of(folder) if where.is_dir() else {}
     entry = entry_of(folder, project) if where.is_dir() else where.stem
-    info = info_of(project, folder, entry)
+    info, impact = info_of(project, folder, entry), impact_of(project)
     read = api()
     with tempfile.TemporaryDirectory(prefix="flint-plugin-") as made:
         lay_out(Path(made), read, entry, info)
@@ -123,7 +135,7 @@ def build(where: str | Path) -> Built:
         run = componentize(read, "componentize", "flint_plugin._run", "-p", made, "-p", folder, "-o", out)
         if run.returncode or not out.exists():
             raise Problem(told(run.stderr + run.stdout))
-        return Built(out.read_bytes(), info["id"], folder, read.version)
+        return Built(out.read_bytes() + impact, info["id"], folder, read.version)
 
 
 def told(output: str) -> str:

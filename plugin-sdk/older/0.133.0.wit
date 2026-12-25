@@ -412,10 +412,6 @@ interface types {
         y: s32,
         heights: list<s8>,
     }
-    record covered-sea {
-        sea: shown-sea,
-        cover: list<u8>,
-    }
     record shown-light {
         pos: block-pos,
         level: u8,
@@ -883,6 +879,7 @@ interface types {
         button,
         lever,
         torch,
+        bed,
     }
     enum block-look {
         solid,
@@ -2129,7 +2126,7 @@ interface types {
     }
 }
 interface server {
-    use types.{biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, covered-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
     log: func(level: log-level, message: string);
     get-server-info: func() -> server-info;
     plugins: func() -> list<plugin-info>;
@@ -2274,7 +2271,6 @@ interface server {
     skin-textures: func(player: s32) -> option<tuple<string, option<string>>>;
     show-blocks: func(player: s32, blocks: list<shown-block>) -> result<_, string>;
     show-sea: func(player: s32, chunks: list<shown-sea>) -> result<_, string>;
-    show-covered-sea: func(player: s32, covers: list<string>, chunks: list<covered-sea>) -> result<_, string>;
     show-real-blocks: func(player: s32);
     show-lights: func(player: s32, lights: list<shown-light>) -> result<_, string>;
     draw: func(player: s32, drawings: list<drawing>) -> result<_, string>;
@@ -2521,6 +2517,7 @@ interface server {
     shape-sounds: func(player: s32, on: bool) -> result<_, string>;
     stop-sound: func(player: s32, sound: option<string>);
     spawn-particle: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;
+    spawn-particle-far: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;
     set-block-effects: func(blocks: string, effects: list<block-effect>) -> result<_, string>;
     register-command: func(spec: command-spec) -> result<_, string>;
     command-values: func() -> list<command-given>;

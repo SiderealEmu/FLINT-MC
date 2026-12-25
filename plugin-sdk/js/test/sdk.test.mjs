@@ -487,4 +487,9 @@ test('a plugin becomes a component, and its mistakes name its own lines', { time
     return true
   })
   await assert.rejects(build(join(root, 'test', 'throws.js')), error => /^no luck\n.*\(throws\.js:3\)/.test(error.message))
+  assert.equal(Buffer.from(wasm.subarray(-16)).toString('latin1'), '\0\x0e\x0cflint:impact' + '1', 'how heavy it says it is')
+})
+
+test('a plugin that exports nothing is told so', async () => {
+  await assert.rejects(run(`import { plugin } from 'flint-plugin'\nplugin({ onJoin() {} })`), /the plugin exports nothing: it has to `export default plugin/)
 })

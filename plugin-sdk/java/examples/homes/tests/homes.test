@@ -48,3 +48,7 @@ test The owner says how long it takes, and how many there may be
   Alex runs /home
   Alex sees "Stand still for 1 seconds."
   Alex sees "Welcome back."
+
+test Owners are told how heavy it is
+  console runs /plugins homes
+  console sees "Impact on the server: 1 of 10"

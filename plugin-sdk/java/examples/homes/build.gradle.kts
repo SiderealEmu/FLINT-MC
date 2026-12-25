@@ -11,4 +11,5 @@ repositories { mavenCentral() }
 flint {
     main = "homes.HomesPlugin"
     name = "Homes"
+    impact = 1
 }

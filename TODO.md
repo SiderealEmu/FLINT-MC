@@ -810,7 +810,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   0.76). Tested with scripted clients.
 - [x] Buttons, levers and torches of a plugin's own, which work as vanilla's do, on both editions (API
   0.112).
-- [ ] Beds of a plugin's own
+- [x] Beds of a plugin's own, from two pictures or with a model, in which players and villagers sleep, on
+  both editions (API 0.133). Tested with scripted clients; not seen on a Bedrock device yet.
 - [x] More blocks of plugins, of every shape but liquids, than Java's game has states to spare for:
   entities show Java players the ones beyond, and `/plugins room` says how much room is taken. Tried
   in the official Java game.
@@ -880,7 +881,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
   game; Bedrock only tested with a scripted client
 - [x] Plugins have a say in every sound the server sends, for each player: softer, from elsewhere, another
   one or none (API 0.130)
-- [x] What lies on a shown sea, such as foam on its waves, goes with it (`show-covered-sea`, API 0.133).
+- [x] What lies on a shown sea, such as foam on its waves, goes with it (`show-covered-sea`, API 0.134).
 - [x] Plugins bring what a player sees nearer, and say how strong their spyglass is (`set-zoom`, `set-spyglass`, API 0.132).
   Tested with scripted clients and seen in the real Java game.
   - [ ] See on a real Bedrock game how the zoom looks, and whether its spyglass can be made weaker too

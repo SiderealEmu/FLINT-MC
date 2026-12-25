@@ -116,7 +116,8 @@ fn block_actor(state: u16, be: Option<&Compound>, at: [i32; 3]) -> Option<Compou
     if let (true, Some(be)) = (name.ends_with("command_block"), be) {
         return Some(super::conn::cmd::command_block_actor(at, state, be));
     }
-    let shown = bedrock_block_actor(at[0], at[1], at[2], state, be);
+    // (A plugin's bed is itself in a file, whoever is in it.)
+    let shown = if registry().for_bedrock(state).is_some() { None } else { bedrock_block_actor(at[0], at[1], at[2], state, be) };
     let id = match name {
         "hopper" => "Hopper",
         "dispenser" => "Dispenser",

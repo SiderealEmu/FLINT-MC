@@ -261,7 +261,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
         Shape::Fence if b.material == BlockMaterial::Wood => Some("only_fences"),
         Shape::Plant | Shape::TallPlant | Shape::Door(_) | Shape::Trapdoor(_) | Shape::Fence | Shape::Thin | Shape::Plate(_) | Shape::Rail(_) => Some("none"),
         Shape::Ladder | Shape::Chain | Shape::Lantern | Shape::Panel => Some("none"),
-        Shape::Button(_) | Shape::Lever | Shape::Torch => Some("none"),
+        Shape::Button(_) | Shape::Lever | Shape::Torch | Shape::Bed(_) => Some("none"),
         _ => None,
     };
     if let Some(from) = from {
@@ -336,8 +336,7 @@ pub fn definition(b: &Block, k: usize) -> Compound {
     // Vanilla's properties, for a block that has those, each with the value of the first state
     // first. (See `Registry::bedrock_props` for those that are left out.)
     let door = b.shape.has_power();
-    let told = |name: &str| name != "waterlogged" && !(door && name == "powered");
-    let vanillas: Vec<_> = b.shape.properties().unwrap_or_default().iter().filter(|(name, _)| told(name)).collect();
+    let vanillas: Vec<_> = b.shape.properties().unwrap_or_default().iter().filter(|(name, _)| b.shape.told_to_bedrock(name)).collect();
     let joined = fences::is_joined(b.shape);
     let states = match b.shape {
         _ if door => doors::looks(b.shape),
@@ -348,6 +347,8 @@ pub fn definition(b: &Block, k: usize) -> Compound {
         // (The lower half first.)
         Shape::TallPlant => vec![b.shape.with(0, "half", "lower"), b.shape.with(0, "half", "upper")],
         Shape::Fluid => liquids::states().collect(),
+        // (The foot half first, facing north.)
+        Shape::Bed(_) => vec![b.shape.with(b.shape.with(0, "facing", "north"), "part", "foot")],
         shape => cuts::dry_states(shape),
     };
     let says = |state: usize, name: &str| b.shape.says(state, name);
@@ -439,6 +440,11 @@ pub fn definition(b: &Block, k: usize) -> Compound {
             let full = || format!("{} || {}", is("level", "8"), is("level", crate::data::blocks::COVERED));
             let when = || if height == 8 { full() } else { is("level", says(state, "level")) };
             permutation(vec![("minecraft:geometry", geometry(&format!("geometry.{}", liquids::geometry(height))))], &when);
+        }
+    } else if let Shape::Bed(_) = b.shape {
+        permutation(vec![("minecraft:geometry", geometry(&first.head))], &|| is("part", "head"));
+        for way in ["east", "south", "west"] {
+            permutation(vec![("minecraft:transformation", transformation(turn(way)))], &|| is("facing", way));
         }
     } else if b.shape == Shape::TallPlant {
         permutation(vec![("minecraft:material_instances", other_picture(b))], &|| is("half", "upper"));
@@ -807,7 +813,7 @@ pub(crate) mod tests {
         let mut b = Vec::new();
         write_definitions(&mut b, VANILLA);
         let list = read_list(&b);
-        assert_eq!(list.len(), 125 + 38);
+        assert_eq!(list.len(), 125 + 39);
         assert_eq!(list[124].0, "minecraft:green_concrete_stairs", "vanilla's come first, untouched");
         let of = |name: &str| &list.iter().find(|(n, _)| n.strip_prefix("flint_test:") == Some(name)).unwrap().1;
         let has = |lines: &[String], l: &str| assert!(lines.iter().any(|x| x == l), "no {l} in {lines:#?}");
@@ -1170,6 +1176,28 @@ pub(crate) mod tests {
             has(torch, want);
         }
         assert!(!torch.iter().any(|l| l.contains("/permutations/4/components/minecraft:geometry")), "it leans when it is out too");
+
+        // A bed: its head half has a geometry of its own, and it lies four ways. It does not say
+        // whether somebody is in it, as another block stands there then.
+        let bed = of("yard_bed");
+        for want in [
+            "/properties=[2 of 10]",
+            "/properties/0/name=flint:facing",
+            "/properties/0/enum/0=north",
+            "/properties/1/name=flint:part",
+            "/properties/1/enum/0=foot",
+            "/permutations=[4 of 10]",
+            "/components/minecraft:collision_box/boxes/0/maxY=9",
+            "/components/minecraft:connection_rule/accepts_connections_from=none",
+            "/components/minecraft:geometry/identifier=geometry.flint_flint_test_yard_bed_bed.flint_flint_test_yard_bed.foot",
+            "/components/minecraft:selection_box/size/1=9",
+            "/permutations/0/condition=query.block_state('flint:part') == 'head'",
+            "/permutations/0/components/minecraft:geometry/identifier=geometry.flint_flint_test_yard_bed_bed.flint_flint_test_yard_bed.head",
+            "/permutations/1/condition=query.block_state('flint:facing') == 'east'",
+            "/permutations/1/components/minecraft:transformation/RY=3",
+        ] {
+            has(bed, want);
+        }
 
         // Fences, walls and panes: one geometry, whose bones say when they are seen, and a
         // permutation with other boxes for each way to go on to their sides but none.

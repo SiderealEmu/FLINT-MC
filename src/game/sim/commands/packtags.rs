@@ -6,9 +6,11 @@
 //! the function library's own (functions.rs).
 
 use crate::data::items::{self, Overlay};
+use crate::game::codec::{self, C, D, F, Read};
+use crate::game::predicate;
 use serde_json::Value;
 use super::packcheck;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// A tag file's path below `tags/` as (registry, path): `worldgen/biome/is_ocean` is
@@ -53,7 +55,7 @@ fn checked_element(reg: &str, id: &str, _required: bool) -> Option<bool> {
 }
 
 /// A file of the vanilla data pack itself (not what the installed packs made of it).
-fn vanilla_json(path: &str) -> Option<Value> {
+pub(super) fn vanilla_json(path: &str) -> Option<Value> {
     serde_json::from_slice(&crate::vanilla::datapack().get(path)?).ok()
 }
 
@@ -102,24 +104,22 @@ pub(super) fn read_file(raw: &super::packs::Raw) -> Result<Value, (String, bool)
 
 /// `TagFile.CODEC`: what is wrong with the file.
 fn misread(v: &Value) -> Option<String> {
-    let Value::Object(o) = v else { return Some(format!("Not a JSON object: {v}")) };
-    let bool = |o: &serde_json::Map<String, Value>, k: &str| o.get(k).filter(|b| !b.is_boolean()).map(|b| format!("Not a boolean: {b}"));
-    let id = |v: &Value| match v.as_str() {
-        None => Some(format!("Not a string: {v}")),
-        Some(s) => crate::game::codec::identifier(s.strip_prefix('#').unwrap_or(s)).err(),
-    };
-    let one = |e: &Value| match e {
-        Value::Object(o) => match o.get("id") {
-            None => Some(format!("No key id in {e}")),
-            Some(v) => id(v).or_else(|| bool(o, "required")),
-        },
-        e => id(e),
-    };
-    match o.get("values") {
-        None => Some(format!("No key values in {v}")),
-        Some(Value::Array(l)) => l.iter().find_map(one).or_else(|| bool(o, "replace")),
-        Some(v) => Some(format!("Not a json array: {v}")),
+    // (Nearly all are in order, which is quickly seen.)
+    let id = |v: Option<&Value>| v.and_then(Value::as_str).is_some_and(|s| codec::identifier(s.strip_prefix('#').unwrap_or(s)).is_ok());
+    let bool = |v: Option<&Value>| v.is_none_or(Value::is_boolean);
+    let one = |e: &Value| if e.is_object() { id(e.get("id")) && bool(e.get("required")) } else { id(Some(e)) };
+    if bool(v.get("replace")) && v.get("values").and_then(Value::as_array).is_some_and(|l| l.iter().all(one)) {
+        return None;
     }
+    const TAG_OR_ID: C = C::Own(|t| {
+        codec::string(t).then(|s| {
+            let (sign, id) = s.strip_prefix('#').map_or(("", &*s), |id| ("#", id));
+            codec::identifier(id).map_or_else(Read::fail, |id| Read::ok(crate::nbt::Tag::String(format!("{sign}{id}"))))
+        })
+    });
+    const VALUE: C = C::Either(&TAG_OR_ID, &C::Rec(&[F::Must("id", TAG_OR_ID), F::Or("required", C::Bool, D::Bool(true))]));
+    const FILE: C = C::Rec(&[F::Must("values", C::List(&VALUE)), F::Or("replace", C::Bool, D::Bool(false))]);
+    codec::of_json(|| codec::read(&FILE, &predicate::json_tag(v))).err
 }
 
 /// `merge` for tags whose registries cannot be asked yet: what is wrong with them is told later.
@@ -303,11 +303,13 @@ fn lost(overlay: &Overlay) -> BTreeSet<(&'static str, &'static str)> {
 /// What of vanilla's no longer reads without the tags it has lost and the files `gone` that
 /// packs took away: its files that `/reload` reads again (as errors; `replaced` says which
 /// ones a pack has a file for), then the items' own components. For the tags in place now.
-/// `names` takes what they name.
-pub(super) fn missed(replaced: impl Fn(&str, &str) -> bool, gone: &BTreeSet<&'static str>, names: &mut crate::game::codec::Named) -> Vec<String> {
+/// `names` takes what they name, also of what a pack has a `broken` file for ("minecraft:recipe minecraft:tnt").
+pub(super) fn missed(replaced: impl Fn(&str, &str) -> bool, gone: &BTreeSet<&'static str>, broken: &HashSet<String>, names: &mut crate::game::codec::Named) -> Vec<String> {
     let lost = lost(&items::datapack_overlay());
     let of_kind = |p: &'static str| KINDS.iter().find_map(|kind| p.strip_prefix(kind)?.strip_prefix('/').filter(|name| !replaced(kind, name)));
-    let away: std::collections::HashSet<&str> = gone.iter().copied().filter_map(of_kind).collect();
+    let broken = broken.iter().filter_map(|b| b.split_once(" minecraft:")).map(|(_, name)| name);
+    let at_start = crate::data::start_files::taken_away().map(|(_, name)| name);
+    let away: HashSet<&str> = gone.iter().copied().filter_map(of_kind).chain(at_start).chain(broken).collect();
     let mut errors = Vec::new();
     if lost.is_empty() && away.is_empty() {
         return errors;
@@ -591,6 +593,23 @@ mod tests {
         assert_eq!(values("tags/block/t:mix"), Some(2), "an optional entry that is no block is left out");
         assert_eq!(values("tags/block/t:bad"), None);
         assert_eq!(values("tags/block/t:uses_bad"), None);
+    }
+
+    #[test]
+    fn wrong_tag_files_are_told_in_vanillas_words() {
+        for good in [json!({"values": []}), json!({"values": ["a", "#b:c", {"id": "#d"}, {"id": "e", "required": false}], "replace": true, "more": 1})] {
+            assert_eq!(misread(&good), None, "{good}");
+        }
+        for (bad, words) in [
+            (json!([]), "Not a JSON object: []"),
+            (json!({}), "No key values in MapLike[{}]"),
+            (json!({"values": 3}), "Not a json array: 3"),
+            (json!({"values": ["a", "A B"]}), "Failed to parse either. First: Not a valid resource location: A B Non [a-z0-9/._-] character in path of location: minecraft:A B; Second: Not a JSON object: \"A B\""),
+            (json!({"values": [{"id": "a", "required": 1}]}), "Not a boolean: 1"),
+            (json!({"values": [], "replace": "no"}), "Not a boolean: \"no\""),
+        ] {
+            assert_eq!(misread(&bad).as_deref(), Some(words), "{bad}");
+        }
     }
 
     /// A tag can name the blocks and items of plugins, and only those there are.

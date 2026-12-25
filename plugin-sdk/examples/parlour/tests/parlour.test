@@ -81,3 +81,25 @@ test A wardrobe opens at both its places, and a clock tells the time
   wait 5 ticks
   Alex uses 7 -59 4
   Alex sees "It is 00:0" in the action bar
+
+test A quilted bed is made, slept in and taken along
+  Alex joins as an operator in survival at 5 -60 2
+  console runs /give Alex parlour:bed
+  wait 5 ticks
+  Alex uses 5 -61 4
+  wait 5 ticks
+  check block 5 -60 4 parlour:bed[part=foot,facing=south]
+  check block 5 -60 5 parlour:bed[part=head,facing=south]
+  Alex uses 5 -60 4
+  Alex sees "You can sleep only at night" in the action bar
+  console runs /time set midnight
+  wait 5 ticks
+  Alex uses 5 -60 4
+  wait 5 ticks
+  check block 5 -60 5 parlour:bed[occupied=true]
+  wait 6 seconds
+  check block 5 -60 5 parlour:bed[occupied=false]
+  Alex breaks 5 -60 4
+  wait 5 ticks
+  check block 5 -60 5 minecraft:air
+  check entity @e[type=item,x=5.5,y=-60,z=5.5,distance=..3]

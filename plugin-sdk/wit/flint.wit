@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.133.0;
+package flint:plugin@0.134.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2144,6 +2144,23 @@ interface types {
         /// `server.set-block-effects`.
         /// No water stands in it, and it washes it away.
         torch,
+        /// A bed, as vanilla's: players and villagers sleep in it, the night passes, and it is where
+        /// one comes back to. Its states are vanilla's (`facing`, `part` is `head` or `foot`,
+        /// `occupied`), so it has no properties of its own and no `turns`, and as one lies down in it with
+        /// a click, it holds no items and has no seats. `texture` is its foot half
+        /// from above, with the foot of the bed at the bottom, and `top` its head half, with the
+        /// pillow at the top (`texture` too without one). From those Flint makes a bed of the form of
+        /// vanilla's, whose cover hangs down at the sides over a frame of wood. It may have a `model`
+        /// instead: that stands with the foot half in its own block (0 to 16) and the head half in the
+        /// one to the north (-16 to 0), and has to be in both. Whatever it looks like, one lies nine
+        /// sixteenths of a block high. Its item is a flat picture: `item-texture`, or else one that
+        /// Flint draws of the bed. No water stands in it.
+        ///
+        /// While somebody is in it, Bedrock players see a vanilla bed in its place, of the colour that
+        /// is nearest to `texture`: their game lays nobody down in any other block. Java players older
+        /// than 26.2 always do. Java players can see 16 beds, all plugins of a server together;
+        /// entities show them any more.
+        bed,
     }
 
     /// How a block of a plugin's own is drawn, and with that whether light goes through
@@ -6370,6 +6387,10 @@ interface server {
     /// `gems:spark{color:[1.0,0.3,0.3],scale:2.0}`. A player is shown at most 64 of a
     /// plugin's own at once from one call.
     spawn-particle: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;
+    /// The same for players up to 512 blocks away, where `spawn-particle` ends at 32: the smoke of
+    /// a volcano, a signal. Those who play with fewer particles see all of them, too, as with
+    /// `/particle ... force`. Let there be few and large ones: each player far around is told of each.
+    spawn-particle-far: func(particle: string, at: location, count: u32, spread: vec3, speed: f32, only: option<s32>) -> result<_, string>;
     /// From now on these blocks give this off by themselves, wherever they stand and whoever put
     /// them there: the flame of a torch, the smoke of a chimney, the hum of a machine. Players
     /// near them see and hear it, on both editions, each at other moments.

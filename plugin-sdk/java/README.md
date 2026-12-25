@@ -87,10 +87,12 @@ flint {
     main = "rubies.RubiesPlugin"
     name = "Rubies"                    // what players see it called; its id if this is not said
     authors = listOf("Alex")
+    impact = 1                         // how heavy it is on a server, from 1 to 10
 }
 ```
 
-The plugin's id is the project's name in `settings.gradle.kts`. What else there is to say about it, such as `needs`,
+The plugin's id is the project's name in `settings.gradle.kts`. Which number to take for `impact` stands in
+[How heavy your plugin is](../README.md#how-heavy-your-plugin-is). What else there is to say about it, such as `needs`,
 `clashes` and `offers` ([Plugins that go together](../README.md#plugins-that-go-together)) or where
 [newer versions](../README.md#newer-versions-of-your-plugin) are, is said in its class:
 

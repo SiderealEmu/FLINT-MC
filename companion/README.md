@@ -73,7 +73,7 @@ for each block:
 | field | type | meaning |
 | --- | --- | --- |
 | id | string | the plugin block's id, such as `gems:ruby_ore` |
-| carrier | VarInt | the state the player is shown: a note block's, from version 2 on also a leaf block's, from version 3 on also a lightning rod's or a sculk sensor's, from version 4 on also a sugar cane's, a sapling's or a tripwire's, from version 5 on also waxed cut copper stairs' or a waxed cut copper slab's, from version 6 on also a door's, a trapdoor's or a fence gate's, from version 7 on also a wall's or waxed copper bars', from version 8 on also a weighted pressure plate's or a kelp's, from version 9 on also a vine's tip's, a waxed copper chain's or lantern's, or a shelf's, from version 10 on also a button's or a tripwire hook's |
+| carrier | VarInt | the state the player is shown: a note block's, from version 2 on also a leaf block's, from version 3 on also a lightning rod's or a sculk sensor's, from version 4 on also a sugar cane's, a sapling's or a tripwire's, from version 5 on also waxed cut copper stairs' or a waxed cut copper slab's, from version 6 on also a door's, a trapdoor's or a fence gate's, from version 7 on also a wall's or waxed copper bars', from version 8 on also a weighted pressure plate's or a kelp's, from version 9 on also a vine's tip's, a waxed copper chain's or lantern's, or a shelf's, from version 10 on also a button's or a tripwire hook's, from version 11 on also a bed's |
 | template | VarInt | the vanilla state the block is made from (its sounds) |
 | hardness | float | how long it takes to dig (below 0: unbreakable) |
 | light | byte | the light it gives off, 0 to 15 |
@@ -89,8 +89,8 @@ are see-through, version 3 only when some are not full cubes, version 4 only whe
 plants, version 5 only when some are stairs or slabs, version 6 only when some are doors,
 trapdoors or gates, version 7 only when some are fences, walls or panes, version 8 only when
 some are sheets on the ground, pressure plates or rails, version 9 only when some are ladders,
-chains, lanterns, boards on a wall or plants one climbs in, and version 10 only when some are buttons,
-levers or torches; all ten are laid out the same.
+chains, lanterns, boards on a wall or plants one climbs in, version 10 only when some are buttons,
+levers or torches, and version 11 only when some are beds; all eleven are laid out the same.
 Those of them past what Java has room for look like vanilla's and are not
 in the table: the server does the digging of those for every player. A table of a newer version than the mod
 knows is skipped and not answered, so an old mod on a newer server just leaves the player

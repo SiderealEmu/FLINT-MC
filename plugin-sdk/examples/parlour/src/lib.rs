@@ -1,7 +1,7 @@
 //! A parlour: furniture larger than a block, and seats.
 //!
 //! - A table, a sofa for two, an armchair, a wardrobe that holds items, a clock that tells the
-//!   time when it is clicked, and a statue three blocks high.
+//!   time when it is clicked, a statue three blocks high, and a bed under a quilt.
 //! - `/invite`: whoever sits on a sofa asks the nearest creature to sit down beside them.
 //!
 //! A block takes more places than its own with `CustomBlock::takes`: how far each is from it, as
@@ -78,6 +78,9 @@ impl Plugin for Parlour {
             .block(furniture("clock", "Clock", walnut, 2.0).takes(&[(0, 1, 0)]))
             // Its own place is the middle one: it reaches one down from there, and one up.
             .block(furniture("statue", "Statue", marble, 3.0).material(BlockMaterial::Stone).takes(&[(0, -1, 0), (0, 1, 0)]))
+            // Its foot half and its head half from above: the server makes the rest of them. One sleeps in it
+            // as in the game's beds.
+            .block(CustomBlock::bed("bed", "Quilted Bed", include_bytes!("../assets/quilt.png"), include_bytes!("../assets/pillow.png")))
     }
 
     fn enable() -> Result<Self, String> {

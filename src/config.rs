@@ -45,6 +45,7 @@ pub struct Config {
     /// The world preset of new worlds: "normal", "flat", "amplified"... or a data pack's.
     pub level_type: String,
     /// Seed of new worlds; empty = random.
+    #[serde(deserialize_with = "text_or_number")]
     pub seed: String,
     /// Layers, biome and structures of a new superflat world: vanilla's generator-settings,
     /// a JSON object (empty = "{}").
@@ -244,6 +245,21 @@ fn view_or_auto<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u32, D::Error>
         Ok(Set::Number(n)) => Ok(n),
         Ok(Set::Word(w)) if w.eq_ignore_ascii_case(AUTO) => Ok(USUAL_VIEW),
         _ => Err(serde::de::Error::custom(format!("expected a number or \"{AUTO}\""))),
+    }
+}
+
+/// A text, or a number written without quotation marks.
+fn text_or_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Set {
+        Number(i64),
+        Text(String),
+    }
+    match Set::deserialize(d) {
+        Ok(Set::Number(n)) => Ok(n.to_string()),
+        Ok(Set::Text(text)) => Ok(text),
+        Err(_) => Err(serde::de::Error::custom("expected a number or a text")),
     }
 }
 
@@ -1332,6 +1348,15 @@ mod tests {
         assert_eq!(parsed.management_server_tls_enabled, d.management_server_tls_enabled);
         assert_eq!(parsed.generator_settings, d.generator_settings);
         assert_eq!(parsed.java.lan_visibility, d.java.lan_visibility);
+    }
+
+    #[test]
+    fn a_seed_may_be_a_number() {
+        let read = |text: &str| toml::from_str::<Config>(text).map(|cfg| cfg.seed);
+        for (text, seed) in [("seed = -4242", "-4242"), ("seed = \"4242\"", "4242"), ("seed = \"glacier\"", "glacier"), ("", "")] {
+            assert_eq!(read(text).unwrap(), seed);
+        }
+        assert!(read("seed = true").is_err());
     }
 
     #[test]

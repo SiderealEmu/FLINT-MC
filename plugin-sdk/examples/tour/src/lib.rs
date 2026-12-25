@@ -586,6 +586,11 @@ impl Plugin for Guide {
         Outcome::Cancel
     }
 
+    /// (The land of a tour goes with it: nobody comes back to a bed there.)
+    fn on_set_spawn(&mut self, p: Player, _at: BlockPos) -> Outcome {
+        if self.tourists.contains_key(&p.id) { Outcome::Cancel } else { Outcome::Allow }
+    }
+
     fn on_drop_item(&mut self, p: Player, item: ItemStack) -> Outcome {
         if self.tourists.contains_key(&p.id) && is_clock(&item) { Outcome::Cancel } else { Outcome::Allow }
     }

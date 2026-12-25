@@ -361,6 +361,16 @@ impl Model {
         format!("{ns}:model/{name}")
     }
 
+    /// What a Java model of it says its pictures are, by their keys, and that of the bits that fly when
+    /// it breaks. (They are under textures/block, which the client's block atlas takes pictures from.)
+    pub fn java_textures(&self) -> Json {
+        let (ns, name) = self.parts();
+        let picture = |key: &String| json!(format!("{ns}:block/model/{name}/{key}"));
+        let mut textures: serde_json::Map<_, _> = self.keys.iter().map(|key| (key.clone(), picture(key))).collect();
+        textures.entry("particle").or_insert_with(|| picture(&self.keys[0]));
+        textures.into()
+    }
+
     /// The stack a display holds to show this model, standing and spinning as given.
     pub fn stack(&self, carrier: u16, look: &Look) -> ItemStack {
         let mut s = ItemStack::new(carrier, 1);
@@ -514,15 +524,8 @@ pub fn java_files(m: &Model, zip: &mut Zip) {
     let (ns, name) = m.parts();
     let at = format!("{ns}:model/{name}");
     zip.file(&format!("assets/{ns}/items/model/{name}.json"), &to_bytes(&json!({ "model": { "type": "minecraft:model", "model": at } })));
-    // Under textures/block, which the client's block atlas takes pictures from.
-    let pictures = format!("{ns}:block/model/{name}");
-    let mut textures = serde_json::Map::new();
-    for key in &m.keys {
-        textures.insert(key.clone(), json!(format!("{pictures}/{key}")));
-    }
-    textures.entry("particle").or_insert_with(|| json!(format!("{pictures}/{}", m.keys[0])));
     // (`block/block` holds how a block's item lies in the hand and in a slot.)
-    let model = json!({ "parent": "minecraft:block/block", "textures": textures, "elements": java_elements(&m.elements, &m.keys) });
+    let model = json!({ "parent": "minecraft:block/block", "textures": m.java_textures(), "elements": java_elements(&m.elements, &m.keys) });
     zip.file(&format!("assets/{ns}/models/model/{name}.json"), &to_bytes(&model));
     for (key, png) in m.keys.iter().zip(&m.textures) {
         zip.picture(&format!("assets/{ns}/textures/block/model/{name}/{key}.png"), png);

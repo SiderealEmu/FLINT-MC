@@ -292,6 +292,15 @@ fn only_what_changed_is_read_again() {
     write_pack(&s, "p", &[("a/loot_table/l.json", &table("stone"))]);
     run(&mut s, "reload");
     assert_eq!(answer(&mut s, "other").as_deref(), Some("5"));
+    // A tag that needs a table nobody has, or one that is wrong; it can do without it if it says so.
+    let tables = |s: &TestSim, member: &str| write_pack(s, "p", &[("a/tags/loot_table/t.json", &format!(r#"{{"values": ["a:l", {member}]}}"#))]);
+    tables(&s, r#""a:m""#);
+    assert!(run(&mut s, "reload").ends_with("Reload failed; keeping old data"));
+    write_pack(&s, "p", &[("a/loot_table/m.json", r#"{"pools": 1}"#)]);
+    assert!(run(&mut s, "reload").ends_with("Reload failed; keeping old data"));
+    std::fs::remove_file(s.dir.join("datapacks/p/data/a/loot_table/m.json")).unwrap();
+    tables(&s, r#"{"id": "a:m", "required": false}"#);
+    assert_eq!(run(&mut s, "reload"), "Reloading!");
     // Another member of the tag.
     write_pack(&s, "p", &[("a/tags/block/soil.json", r#"{"values": ["sand"]}"#)]);
     run(&mut s, "reload");

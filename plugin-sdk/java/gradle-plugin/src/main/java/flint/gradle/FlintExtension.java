@@ -15,4 +15,7 @@ public interface FlintExtension {
     Property<String> getName();
 
     ListProperty<String> getAuthors();
+
+    /** How heavy the plugin is on a server, from 1 to 10, for owners to go by. */
+    Property<Integer> getImpact();
 }

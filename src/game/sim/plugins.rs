@@ -4762,7 +4762,8 @@ impl pl::Host for Sim {
         self.plug_shape_sounds(player)
     }
 
-    fn spawn_particle(&mut self, particle: &str, at: pl::Location, count: u32, spread: pl::Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
+    fn spawn_particle(&mut self, shown: pl::Particles, only: Option<i32>) -> Result<(), String> {
+        let pl::Particles { particle, at, count, spread, speed, far: force } = shown;
         use crate::game::particle;
         // Options follow the name as SNBT: `minecraft:dust{color:[1.0,0.0,0.0],scale:1.0}`.
         let (name, options) = match particle.find('{') {
@@ -4772,18 +4773,20 @@ impl pl::Host for Sim {
         let wrong = |e: String| format!("bad options for {name}: {e}");
         let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
         let (id, delta, count) = (namespaced(name.trim()), [spread.x as f32, spread.y as f32, spread.z as f32], count as i32);
-        let own = sparks::burst(&id, options.as_ref(), false, pos, delta, speed, count).transpose().map_err(wrong)?;
+        let own = sparks::burst(&id, options.as_ref(), force, pos, delta, speed, count).transpose().map_err(wrong)?;
         let ev = Arc::new(match own {
             Some(burst) => CmdEvent::Burst(burst),
             None => {
                 let ty = particle::by_name(&id).ok_or_else(|| format!("unknown particle {name}"))?;
                 let shown = particle::parse(ty, options.as_ref()).map_err(wrong)?.asked_for();
-                CmdEvent::Particle { particle: shown, force: false, pos, delta, speed, count }
+                CmdEvent::Particle { particle: shown, force, pos, delta, speed, count }
             }
         });
+        // As far as `/particle` shows them.
+        let range: f64 = if force { 512.0 } else { 32.0 };
         for p in self.players.all() {
             let d: f64 = [p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]].iter().map(|v| v * v).sum();
-            if p.snap.dim == dim && only.is_none_or(|o| o == p.snap.id) && d <= 32.0 * 32.0 {
+            if p.snap.dim == dim && only.is_none_or(|o| o == p.snap.id) && d <= range * range {
                 p.send(Event::Cmd(ev.clone()));
             }
         }

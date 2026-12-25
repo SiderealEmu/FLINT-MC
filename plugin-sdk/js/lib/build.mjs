@@ -42,6 +42,16 @@ function projectInfo(project, entry) {
   return { id, version: project.version ?? '0.1.0', description: project.description ?? '', authors }
 }
 
+/** `"flint": { "impact": 4 }` in package.json, how heavy the plugin is, as the part of its file that says it. */
+function impactOf(project) {
+  const impact = project.flint?.impact
+  if (impact === undefined) return []
+  if (!Number.isInteger(impact) || impact < 1 || impact > 10) throw new Error(`package.json: flint.impact is ${JSON.stringify(impact)}, not a whole number from 1 to 10`)
+  const [name, text] = ['flint:impact', String(impact)].map(part => Buffer.from(part))
+  // (All of it is shorter than 128 bytes, so each length is one byte.)
+  return [0, 1 + name.length + text.length, name.length, ...name, ...text]
+}
+
 /** For every line of the built file the file and line it is from, as `[line, file, line]` where that jumps. */
 function origins(map, folder) {
   const digits = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -94,6 +104,7 @@ export async function build(folder) {
   }
   const read = api()
   const info = projectInfo(project, entry)
+  const impact = impactOf(project)
   const made = {
     'flint:tables': { contents: tables(read), loader: 'js' },
     'flint:project': { contents: `export default ${JSON.stringify(info)}\n`, loader: 'js' },
@@ -136,5 +147,5 @@ export async function build(folder) {
   const { component } = await componentize({ witPath, jsSource, world: 'plugin', sync: true }).catch(error => {
     throw new Error(readable(error.message.replace(/^[^]*Failed to finish JavaScript module evaluation: (Error: )?/, ''), lines).join('\n'))
   })
-  return { wasm: component, id: info.id, folder, version: read.version }
+  return { wasm: Buffer.concat([component, Buffer.from(impact)]), id: info.id, folder, version: read.version }
 }
