@@ -24,6 +24,7 @@ use crate::data::blocks::registry;
 use crate::game::ItemStack;
 use crate::game::menu::MenuKind;
 use crate::nbt::{Compound, Tag};
+use crate::plugin::menu_pictures;
 
 /// How long the screen waits for the client's answer before it opens anyway.
 const PATIENCE: Duration = Duration::from_millis(1000);
@@ -95,7 +96,7 @@ pub(super) struct SentForm {
 
 impl Conn {
     /// Open a screen that has no block behind it.
-    pub(super) fn fake_chest_open(&mut self, window: u8, kind: MenuKind, title: Option<&Tag>) {
+    pub(super) fn fake_chest_open(&mut self, window: u8, kind: MenuKind, title: Option<&Tag>, pictures: Option<menu_pictures::Shown>) {
         self.fake_chest_restore();
         let Some(block) = fake_block(kind) else { return };
         let rows = if let MenuKind::Chest(rows) = kind { rows } else { 0 };
@@ -109,6 +110,7 @@ impl Conn {
             Some(Tag::String(s)) => s.clone(),
             _ => String::new(),
         };
+        let name = pictures.map_or_else(|| name.clone(), |shown| menu_pictures::bedrock_title(&name, rows, &shown));
         for (i, &[bx, by, bz]) in blocks.iter().enumerate() {
             // Both layers: a chest put where water was would look flooded.
             self.update_block(bx, by, bz, state, true);

@@ -74,7 +74,7 @@ fn a_form_closes_the_menu_before_it_on_bedrock() {
     for edition in [Edition::Java, Edition::Bedrock] {
         let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
         s.players.get_mut(&id).unwrap().snap.edition = edition;
-        let shop = pl::ItemMenu { title: "Shop".into(), rows: 3, items: vec![], open: vec![], keeping: pl::MenuKeeping::GiveBack };
+        let shop = pl::ItemMenu { title: "Shop".into(), rows: 3, items: vec![], open: vec![], keeping: pl::MenuKeeping::GiveBack, pictures: vec![] };
         let number = s.show_menu("menus", id, shop).unwrap();
         assert_eq!(s.plugin_menu(id), Some((number, "menus")));
         drain(&mut rx);
@@ -262,6 +262,7 @@ fn an_item_menu_shows_items_that_nobody_can_take() {
         ],
         open: Vec::new(),
         keeping: pl::MenuKeeping::GiveBack,
+        pictures: vec![],
     };
 
     // It opens as a chest of its rows with no block behind it, and its items follow.
@@ -304,8 +305,8 @@ fn an_item_menu_shows_items_that_nobody_can_take() {
     assert!(s.players[&id].inv.slots.iter().all(|i| i.is_empty()));
     assert!(screens(&drain(&mut rx), 18).is_empty());
 
-    // A second menu takes the place of the first; only the plugin that shows a menu
-    // closes it.
+    // A second menu takes the place of the first (on Java without a word, so that the mouse stays
+    // where it is); only the plugin that shows a menu closes it.
     assert_eq!(s.show_menu("menus", id, shop("One")), Ok(2));
     assert_eq!(s.show_menu("other", id, shop("Two")), Ok(3));
     assert_eq!(
@@ -313,7 +314,6 @@ fn an_item_menu_shows_items_that_nobody_can_take() {
         [
             "open Chest(2) None None One",
             "content 54 slots [4:breadx5 17:barrierx1] cursor -",
-            "closed",
             "open Chest(2) None None Two",
             "content 54 slots [4:breadx5 17:barrierx1] cursor -"
         ]
@@ -332,6 +332,7 @@ fn an_item_menu_shows_items_that_nobody_can_take() {
         items: vec![pl::MenuItem { slot, item: stack(item) }],
         open: Vec::new(),
         keeping: pl::MenuKeeping::GiveBack,
+        pictures: vec![],
     };
     assert_eq!(s.show_menu("menus", id, with(0, 0, "minecraft:bread")), Err("an item menu has 1 to 6 rows, not 0".into()));
     assert_eq!(s.show_menu("menus", id, with(7, 0, "minecraft:bread")), Err("an item menu has 1 to 6 rows, not 7".into()));
@@ -460,6 +461,7 @@ fn toasts_and_books_reach_each_edition_its_own_way() {
         items: vec![pl::MenuItem { slot: 0, item: stack("minecraft:bread") }],
         open: Vec::new(),
         keeping: pl::MenuKeeping::GiveBack,
+        pictures: vec![],
     };
     assert_eq!(s.show_menu("menus", bedrock, shop), Ok(2));
     assert!(s.plugin_menu(bedrock).is_some());
