@@ -758,17 +758,8 @@ impl Template {
             if tag.get("block_pos").is_some() {
                 tag.insert("block_pos", Tag::IntArray(vec![bp.x, bp.y, bp.z]));
             }
-            // Entity.rotate / mirror on the saved yaw.
             let rot: Vec<f32> = tag.list("Rotation").unwrap_or(&[]).iter().map(|t| t.as_f64().unwrap_or(0.0) as f32).collect();
-            let (yaw, pitch) = (rot.first().copied().unwrap_or(0.0), rot.get(1).copied().unwrap_or(0.0));
-            let a = wrap_degrees(yaw);
-            let rotated = a + [0.0, 90.0, 180.0, 270.0][s.rotation as usize];
-            let mirrored = match s.mirror {
-                Mirror::FrontBack => -a,
-                Mirror::LeftRight => 180.0 - a,
-                Mirror::None => a,
-            };
-            let y = (rotated + mirrored - yaw) % 360.0;
+            let (y, pitch) = (turned(rot.first().copied().unwrap_or(0.0), s), rot.get(1).copied().unwrap_or(0.0));
             tag.insert("Rotation", Tag::List(5, vec![Tag::Float(y), Tag::Float(pitch)]));
             if s.finalize_entities {
                 tag.insert(super::FINALIZE, Tag::Byte(1));
@@ -776,6 +767,20 @@ impl Template {
             l.add_entity(tag);
         }
     }
+}
+
+/// The yaw of an entity of a template once it is placed. (`Entity.rotate` and `mirror` bring the saved one
+/// into -180 to 180, but what is taken off again is the saved one: 194 becomes -526, the same way only
+/// further round.)
+fn turned(yaw: f32, s: &Settings) -> f32 {
+    let a = wrap_degrees(yaw);
+    let rotated = a + [0.0, 90.0, 180.0, 270.0][s.rotation as usize];
+    let mirrored = match s.mirror {
+        Mirror::FrontBack => -a,
+        Mirror::LeftRight => 180.0 - a,
+        Mirror::None => a,
+    };
+    rotated + (mirrored - yaw)
 }
 
 fn wrap_degrees(a: f32) -> f32 {
@@ -1486,6 +1491,15 @@ mod tests {
         // Cut short, it is no template (and no panic).
         let raw = crate::vanilla::structures().get("igloo/top").unwrap();
         assert!((0..raw.len()).step_by(7).all(|n| parse(&raw[..n]).is_none()));
+    }
+
+    /// Vanilla's answers to `/place template` for things that look these ways.
+    #[test]
+    fn entities_of_templates_are_turned_as_vanillas() {
+        let as_saved = |yaw: f32| turned(yaw, &Settings::default());
+        assert_eq!([194.0, 540.0, -200.0, 10.0, 270.0, -90.0].map(as_saved), [-526.0, -540.0, 520.0, 10.0, -450.0, -90.0]);
+        let half = Settings { rotation: Rotation::Cw180, mirror: Mirror::FrontBack, ..Default::default() };
+        assert_eq!([10.0, 194.0].map(|yaw| turned(yaw, &half)), [170.0, -14.0]);
     }
 
     #[test]
