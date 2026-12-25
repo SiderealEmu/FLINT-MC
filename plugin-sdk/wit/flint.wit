@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.124.0;
+package flint:plugin@0.125.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -6326,6 +6326,17 @@ interface server {
     /// For events with an `outcome` or the like as their answer. The rest is told because the
     /// plugin asked for it (`on-timer`, `on-form-response`, `on-command`): those can't be stopped here.
     hear: func(event: string, hears: bool) -> result<_, string>;
+    /// Hear of an event only when a player has one of these items in their hand: a plugin with a wand
+    /// of its own needs to know of clicks with that wand, and the hundreds of others cost it nothing
+    /// then. For `on-interact`, `on-item-release` and `on-consume` it is the item that is used; for
+    /// `on-block-break`, `on-block-hit` and `on-swing` the one in the main hand.
+    ///
+    /// `items`: ids (`minecraft:stick`, `gems:wand`) and all items of a plugin's (`gems:*`). Each call
+    /// takes the place of the one before for that event, best in `enable`; an empty list brings all of
+    /// them back, those with empty hands too. A plugin that stopped hearing of the event (`hear`, or
+    /// `unhandled` as an answer) hears of it again with this. An error says what is wrong, such as an
+    /// item the game does not have, and leaves all as it was.
+    hear-with: func(event: string, items: list<string>) -> result<_, string>;
 
     // ----- time -----
 

@@ -150,3 +150,25 @@ fn what_comes_in_a_tick_waits_for_its_end() {
     s.track_mobs();
     assert_eq!(shown(&mut s), [item, other, cow]);
 }
+
+#[test]
+fn a_plugin_hears_of_clicks_with_its_items() {
+    let Some(mut s) = world("hear_with", "misbehave") else { return };
+    let (id, _rx) = join(&mut s, [2.5, -60.0, 2.5]);
+    let clicks = |s: &mut Sim, item: &str| {
+        let calls = |s: &Sim| s.plugins.runtime().unwrap().loads().0[0].game.iter().find(|(what, _)| what.name() == "on_interact").map_or(0, |c| c.1.calls as u32);
+        let inv = &mut s.players.get_mut(&id).unwrap().inv;
+        inv.slots[inv.selected] = if item.is_empty() { ItemStack::EMPTY } else { ItemStack::new(crate::data::items::item_id(item).unwrap(), 1) };
+        let was = calls(s);
+        assert!(s.plugin_interact(id, 0, None));
+        calls(s) - was
+    };
+    assert_eq!([clicks(&mut s, ""), clicks(&mut s, "stick"), clicks(&mut s, "stone")], [1, 1, 1], "all of them unless it says so");
+    assert_eq!(console(&mut s, "holding stick gems:*"), "Ok(())");
+    assert_eq!([clicks(&mut s, ""), clicks(&mut s, "stick"), clicks(&mut s, "stone")], [0, 1, 0]);
+    // A wrong item changes nothing, and no item brings all of them back.
+    assert_eq!(console(&mut s, "holding minecraft:stonk"), "Err(\"there is no item minecraft:stonk\")");
+    assert_eq!([clicks(&mut s, "stick"), clicks(&mut s, "stone")], [1, 0]);
+    assert_eq!(console(&mut s, "holding"), "Ok(())");
+    assert_eq!([clicks(&mut s, ""), clicks(&mut s, "stone")], [1, 1]);
+}

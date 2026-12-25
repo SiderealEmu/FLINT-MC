@@ -193,6 +193,19 @@ pub mod server {
         crate::bindings::flint::plugin::server::follow_blocks(&kinds, turns)
     }
 
+    /// Hear of an event only when a player has one of these items in their hand, from now on:
+    /// ids (`"minecraft:stick"`) and all items of a plugin's (`"gems:*"`). For `on_interact`, `on_item_release`
+    /// and `on_consume` it is the item that is used, for `on_block_break`, `on_block_hit` and `on_swing`
+    /// the one in the main hand. An empty list brings all of them back.
+    ///
+    /// ```ignore
+    /// server::hear_with("on_interact", &["gems:*"])?;
+    /// ```
+    pub fn hear_with(event: &str, items: &[&str]) -> Result<(), String> {
+        let items: Vec<String> = items.iter().map(|i| i.to_string()).collect();
+        crate::bindings::flint::plugin::server::hear_with(event, &items)
+    }
+
     /// Say which changes of blocks [`Plugin::on_block_change`](crate::Plugin::on_block_change) is to come for,
     /// from now on and instead of all of them. Whoever uses that event should do so in
     /// `on_enable`: a plugin that hears of every block holds the game up dozens of times a tick.
