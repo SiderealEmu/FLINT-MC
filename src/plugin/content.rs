@@ -41,6 +41,7 @@ use super::hung;
 use super::in_hand;
 use super::liquids;
 use super::mobs::{self, OwnMob};
+use super::menu_pictures;
 use super::models::{self, Model};
 use super::pieces;
 use super::languages::{Line, Names};
@@ -522,6 +523,8 @@ pub struct Registry {
     pub categories: Vec<Category>,
     /// By id: the `k`th has the `k`th icon character.
     pub icons: Vec<Icon>,
+    /// For item menus, by id.
+    menu_pictures: Vec<menu_pictures::Own>,
     /// By id.
     pub models: Vec<Model>,
     /// Whether the Java pack draws pictures on the screen (`plugin::pictures`).
@@ -1090,6 +1093,8 @@ pub struct Declared {
     pub items: Vec<(String, CustomItem)>,
     pub blocks: Vec<(String, CustomBlock)>,
     pub icons: Vec<(String, CustomIcon)>,
+    /// Checked on their own (`plugin::menu_pictures`).
+    pub menu_pictures: Vec<(String, super::MenuPicture)>,
     /// Checked on their own (`plugin::recipes`), once the items are known.
     pub recipes: Vec<(String, CustomRecipe)>,
     /// Checked on their own (`plugin::loot`), once the items are known.
@@ -1138,6 +1143,7 @@ pub struct Checked {
     items: Vec<(String, CustomItem)>,
     blocks: Vec<(String, CustomBlock)>,
     icons: Vec<(String, CustomIcon)>,
+    menu_pictures: Vec<menu_pictures::Own>,
     models: Vec<Model>,
     pictures: bool,
     own_body: bool,
@@ -1423,7 +1429,8 @@ pub fn check(mut declared: Declared) -> Checked {
     let actors: std::collections::HashSet<&str> = models.iter().map(|m| m.id.as_str()).chain(mobs::shapes_of(&mobs).map(|s| s.actor.as_str())).collect();
     let paintings = arts::settle(declared.paintings, |name| actors.contains(name));
     let particles = sparks::check(declared.particles, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, looks_of_players, sounds, mobs, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
+    let menu_pictures = menu_pictures::check(declared.menu_pictures, &mut left_out);
+    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, looks_of_players, sounds, mobs, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1492,6 +1499,7 @@ impl Checked {
         self.items.is_empty()
             && self.blocks.is_empty()
             && self.icons.is_empty()
+            && self.menu_pictures.is_empty()
             && self.models.is_empty()
             && self.sounds.is_empty()
             && self.mobs.is_empty()
@@ -1644,7 +1652,7 @@ impl Registry {
             return None;
         }
         let only_biomes = checked.adds_nothing();
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut models, pictures: on_screen, own_body, toasts, looks_of_players, mut sounds, mut mobs, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, mut models, pictures: on_screen, own_body, toasts, looks_of_players, mut sounds, mut mobs, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1887,8 +1895,8 @@ impl Registry {
             .filter_map(|b| Some((b.id.as_str(), whole::icon(&models[b.drawn[0].model?]))))
             .collect();
         let looks = looks_apart(&blocks);
-        let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, on_screen, toasts, &translated, &extra.java);
-        let bedrock = bedrock_pack(&items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);
+        let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, &translated, &extra.java);
+        let bedrock = bedrock_pack(&items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);
         // The pictures and sounds are in the packs now, and nobody needs them a second time.
         models.iter_mut().for_each(|m| m.textures = Vec::new());
         sounds.iter_mut().for_each(Sound::packed);
@@ -1896,6 +1904,7 @@ impl Registry {
         skins.iter_mut().for_each(|s| s.skin.png = Vec::new());
         paintings.iter_mut().for_each(Painting::packed);
         particles.iter_mut().filter_map(Arc::get_mut).for_each(Kind::packed);
+        menu_pictures.iter_mut().for_each(menu_pictures::Own::packed);
         let mut reg = Registry {
             java,
             bedrock,
@@ -1905,6 +1914,7 @@ impl Registry {
             blocks,
             looks,
             icons,
+            menu_pictures,
             models,
             pictures: on_screen,
             own_body,
@@ -1963,7 +1973,7 @@ impl Registry {
     /// The pack Bedrock clients get: none when all that plugins add is for Java (pictures,
     /// skins).
     pub fn bedrock_pack(&self) -> Option<&BedrockPack> {
-        (!(self.items.is_empty() && self.icons.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && self.moves.is_empty() && mobs::shapes_of(&self.mobs).next().is_none() && self.paintings.is_empty() && self.particles.is_empty() && !self.own_body_on_bedrock) || super::biome_looks::any()).then_some(&self.bedrock)
+        (!(self.items.is_empty() && self.icons.is_empty() && self.menu_pictures.is_empty() && self.models.is_empty() && self.sounds.is_empty() && self.extra.bedrock.is_empty() && self.moves.is_empty() && mobs::shapes_of(&self.mobs).next().is_none() && self.paintings.is_empty() && self.particles.is_empty() && !self.own_body_on_bedrock) || super::biome_looks::any()).then_some(&self.bedrock)
     }
 
     /// What the companion mod is told of how the world looks (`plugin::pack_files`).
@@ -2075,6 +2085,11 @@ impl Registry {
     /// A plugin block by its id (`gems:ruby_block`).
     pub fn block(&self, id: &str) -> Option<&Block> {
         self.block_by_id.get(id).map(|&i| &self.blocks[i])
+    }
+
+    /// The pictures for item menus, by id.
+    pub fn menu_pictures(&self) -> &[menu_pictures::Own] {
+        &self.menu_pictures
     }
 
     /// The character that shows a plugin icon (`gems:coin`) in text.
@@ -2714,6 +2729,7 @@ fn java_pack(
     own_skins: &[OwnSkin],
     paintings: &[Painting],
     particles: &[Arc<Kind>],
+    behind_menus: &[menu_pictures::Own],
     on_screen: bool,
     toasts: bool,
     names: &Names,
@@ -3046,6 +3062,7 @@ fn java_pack(
     skins::java_files(own_skins, &mut zip);
     arts::java_files(paintings, &mut zip);
     sparks::java_files(particles, &mut zip);
+    menu_pictures::java_files(behind_menus, &mut zip);
     if !icons.is_empty() {
         // One picture to a provider, as tall as a capital letter and on the same line.
         // Fonts add up across packs, so these lines join the game's own.
@@ -3136,6 +3153,7 @@ fn bedrock_pack(
     own_mobs: &[OwnMob],
     paintings: &[Painting],
     particles: &[Arc<Kind>],
+    behind_menus: &[menu_pictures::Own],
     categories: &[Category],
     moves: &[Move],
     biomes: &[super::biome_looks::OwnBiome],
@@ -3362,6 +3380,7 @@ fn bedrock_pack(
     files.extend(crate::bedrock::hand::files().iter().cloned());
     arts::bedrock_files(paintings, &mut files);
     sparks::bedrock_files(particles, &mut files);
+    menu_pictures::bedrock_files(behind_menus, &mut files);
     for shape in mobs::shapes_of(own_mobs) {
         shape.bedrock_files(&mut files);
     }

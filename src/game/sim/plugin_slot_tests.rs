@@ -5,6 +5,7 @@ use super::environment_tests::join;
 use super::redstone_tests::{TestSim, sim};
 use super::*;
 use crate::game::inventory::{ReqSlot, StackAction, mode};
+use crate::nbt::Tag;
 use crate::plugin::{self as pl, Host};
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
@@ -179,10 +180,22 @@ fn a_stash_is_the_same_for_all_who_look() {
     assert_eq!(carried(&s, b), ["bread 3"]);
 }
 
+/// Pictures for menus, of a plugin each and with a layer.
+fn pictures(of: &[(&str, &str, u8)]) -> impl Drop + use<> {
+    use crate::plugin::content::{Declared, Registry, check, tests::with_content};
+    let picture = |&(plugin, name, layer): &(&str, &str, u8)| {
+        let mut image = crate::skin::image::Image::new(4, 4);
+        image.set(3, 0, [9, 9, 9, 255]);
+        (plugin.to_string(), pl::MenuPicture { name: name.into(), texture: image.encode_png(), left: 0, top: 0, layer })
+    };
+    with_content(Registry::build(check(Declared { menu_pictures: of.iter().map(picture).collect(), ..Default::default() }), 900).unwrap())
+}
+
 /// A workbench of a plugin's own: what goes in, what comes out and what it costs.
 #[test]
 fn a_workbench_of_a_plugins_own() {
     let Some((mut s, id, mut rx)) = shown("slots-gild") else { return };
+    let _pictures = pictures(&[("menus", "bench", 0)]);
     put(&mut s, id, 0, "iron_sword", 1);
     put(&mut s, id, 1, "gold_ingot", 5);
     put(&mut s, id, 2, "stone", 8);
@@ -190,7 +203,7 @@ fn a_workbench_of_a_plugins_own() {
     put(&mut s, id, 4, "gray_stained_glass_pane", 2);
     s.player_command(id, "gild");
     let bar = hotbar(3);
-    // Each slot takes what it is for; the panes are buttons and take nothing.
+    // Each slot takes what it is for; the others take nothing.
     for (slot, item) in [(bar + 2, "stone 8"), (bar + 4, "gray_stained_glass_pane 2")] {
         click(&mut s, id, slot, 0, mode::PICKUP);
         for i in [0, 11, 13, 15] {
@@ -202,7 +215,6 @@ fn a_workbench_of_a_plugins_own() {
     // (A shift-click moves it about in the inventory at most.)
     click(&mut s, id, bar + 4, 0, mode::QUICK_MOVE);
     assert!(open(&s, id).is_empty());
-    assert_eq!(s.players[&id].menu.own[0].count, 1, "a pane of the frame");
     click(&mut s, id, bar, 0, mode::QUICK_MOVE);
     s.plugin_tick();
     assert_eq!(open(&s, id), ["11: iron_sword 1"], "without gold there is nothing to take");
@@ -220,7 +232,7 @@ fn a_workbench_of_a_plugins_own() {
     assert_eq!(open(&s, id), ["11: diamond_sword 1", "13: gold_ingot 5", "15: iron_sword 1"]);
     s.plugin_tick();
     assert_eq!(open(&s, id), ["11: diamond_sword 1", "13: gold_ingot 5", "15: diamond_sword 1"]);
-    assert!(!ask(&mut s, id, &mut rx, StackAction::Move { count: 1, from: ReqSlot::Menu(0), to: ReqSlot::Cursor }), "a button");
+    assert!(!ask(&mut s, id, &mut rx, StackAction::Move { count: 1, from: ReqSlot::Menu(0), to: ReqSlot::Cursor }), "nothing lies there");
     assert!(!ask(&mut s, id, &mut rx, StackAction::Move { count: 1, from: ReqSlot::Slot(0), to: ReqSlot::Menu(15) }), "nothing goes in there");
 
     // Taken, it costs the sword and four ingots.
@@ -231,11 +243,40 @@ fn a_workbench_of_a_plugins_own() {
     assert_eq!(open(&s, id), ["13: gold_ingot 1"]);
     click(&mut s, id, bar + 3, 0, mode::PICKUP);
 
-    // Closed, what lies on the bench goes back; the frame goes nowhere.
+    // Closed, what lies on the bench goes back.
     s.handle(ToGame::CloseScreen { id });
     let mut all = carried(&s, id);
     all.sort();
     assert_eq!(all, ["diamond_sword 1", "gold_ingot 1", "gray_stained_glass_pane 2", "iron_sword 1", "stone 8"]);
+}
+
+/// A Bedrock game picks the place for a quick move itself: the first free one, or one with room.
+/// What that does not take goes where it belongs, and the game is told that its guess was wrong.
+#[test]
+fn what_a_quick_move_on_bedrock_gets_wrong_goes_where_it_belongs() {
+    let Some((mut s, id, mut rx)) = shown("slots-quick") else { return };
+    let _pictures = pictures(&[("menus", "bench", 0)]);
+    for (slot, item, n) in [(6, "gold_ingot", 5), (7, "diamond_sword", 1), (8, "stone", 8)] {
+        put(&mut s, id, slot, item, n);
+    }
+    s.player_command(id, "gild");
+    let quick = |count: u8, from: u8, to: u8| StackAction::Move { count, from: ReqSlot::Slot(from), to: ReqSlot::Menu(to) };
+    assert!(!ask(&mut s, id, &mut rx, quick(2, 6, 0)), "a part of the stack: this is no quick move");
+    assert!(open(&s, id).is_empty());
+    assert!(!ask(&mut s, id, &mut rx, quick(5, 6, 11)), "gold is no sword");
+    assert_eq!(open(&s, id), ["13: gold_ingot 5"]);
+    assert!(!ask(&mut s, id, &mut rx, quick(1, 7, 0)));
+    assert_eq!(open(&s, id), ["11: diamond_sword 1", "13: gold_ingot 5"]);
+    assert!(!ask(&mut s, id, &mut rx, quick(8, 8, 0)));
+    s.plugin_tick();
+    assert_eq!(open(&s, id), ["11: diamond_sword 1", "13: gold_ingot 5", "15: diamond_sword 1"], "stone goes nowhere");
+    assert_eq!(carried(&s, id), ["stone 8"]);
+    // Right from the start it is a move like any other.
+    s.handle(ToGame::CloseScreen { id });
+    let gold = s.players[&id].inv.slots.iter().position(|i| i.info().name == "gold_ingot").unwrap();
+    s.player_command(id, "gild");
+    assert!(ask(&mut s, id, &mut rx, quick(5, gold as u8, 13)));
+    assert_eq!(open(&s, id), ["13: gold_ingot 5"]);
 }
 
 /// What a menu says of its slots is looked at before anything is shown.
@@ -244,7 +285,7 @@ fn a_menu_with_slots_that_cannot_be_is_refused() {
     let mut s = sim("slots-refused");
     let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
     let slot = |slot: u32, only: &[&str]| pl::OpenSlot { slot, what: pl::SlotUse::PutAndTake, only: only.iter().map(|o| o.to_string()).collect(), most: 0 };
-    let menu = |open: Vec<pl::OpenSlot>, keeping: pl::MenuKeeping| pl::ItemMenu { title: "t".into(), rows: 1, items: vec![], open, keeping };
+    let menu = |open: Vec<pl::OpenSlot>, keeping: pl::MenuKeeping| pl::ItemMenu { title: "t".into(), rows: 1, items: vec![], open, keeping, pictures: vec![] };
     let mut show = |m| s.show_menu("menus", id, m).map(|_| ());
     use pl::MenuKeeping::*;
     assert_eq!(show(menu(vec![slot(9, &[])], GiveBack)), Err("slot 9 is outside a menu of 1 rows (slots 0 to 8)".into()));
@@ -253,4 +294,61 @@ fn a_menu_with_slots_that_cannot_be_is_refused() {
     assert_eq!(show(menu(vec![slot(1, &["#no_such_tag"])], GiveBack)), Err("there is no item tag #minecraft:no_such_tag".into()));
     assert!(show(menu(vec![slot(1, &[])], Stash("Not A Name".into()))).is_err());
     assert_eq!(show(menu(vec![slot(1, &["emerald", "#minecraft:swords"])], Stash("a_name-1".into()))), Ok(()));
+}
+
+/// Another title and other pictures leave everything else of a menu as it is. A Bedrock game has to
+/// open its screen anew for them, with nothing on the cursor.
+#[test]
+fn a_menu_gets_another_title_and_other_pictures() {
+    let _pictures = pictures(&[("gems", "wood", 0), ("gems", "frame", 3), ("gems", "lamp", 1)]);
+    for bedrock in [false, true] {
+        let mut s = sim("slots-title");
+        let (id, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        if bedrock {
+            s.players.get_mut(&id).unwrap().snap.edition = Edition::Bedrock;
+        }
+        put(&mut s, id, 0, "diamond", 5);
+        let menu = |pictures: &[&str]| pl::ItemMenu {
+            title: "One".into(),
+            rows: 1,
+            items: vec![],
+            open: vec![pl::OpenSlot { slot: 0, what: pl::SlotUse::PutAndTake, only: vec![], most: 0 }],
+            keeping: pl::MenuKeeping::GiveBack,
+            pictures: pictures.iter().map(|p| p.to_string()).collect(),
+        };
+        assert_eq!(s.show_menu("menus", id, menu(&["gems:brick"])), Err("there is no menu picture gems:brick".into()));
+        assert_eq!(s.show_menu("menus", id, menu(&["gems:wood"; 9])), Err("a menu has 8 pictures at most, not 9".into()));
+        assert!(s.set_menu_title("menus", id, "Two".into(), &[]).is_err(), "there is no menu");
+        let number = s.show_menu("menus", id, menu(&["gems:frame", "gems:wood"])).unwrap();
+        let told = |rx: &mut Rx| -> Vec<String> {
+            let say = |e: &Event| match e {
+                Event::MenuPictures(p) => Some(crate::plugin::menu_pictures::names(p).join(" ")),
+                Event::OpenScreen { title: Some(Tag::String(t)), window, .. } => Some(format!("{t} in {window}")),
+                Event::ScreenClosed { window } => Some(format!("closed {window}")),
+                Event::ScreenContent { slots, cursor, .. } => Some(format!("{}, {}", short(&slots[0]), short(cursor))),
+                _ => None,
+            };
+            std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| say(&e)).collect()
+        };
+        // Those at the bottom come first.
+        assert_eq!(told(&mut rx), ["gems:wood gems:frame", "One in 1", "-, -"]);
+        s.players.get_mut(&id).unwrap().menu.own[0] = ItemStack::new(items::item_id("emerald").unwrap(), 2);
+        let on_cursor = ItemStack::new(items::item_id("stick").unwrap(), 3);
+        s.players.get_mut(&id).unwrap().inv.cursor = on_cursor;
+        assert!(s.set_menu_title("other", id, "Two".into(), &[]).is_err(), "it is not theirs");
+        s.set_menu_title("menus", id, "Two".into(), &["gems:lamp".into()]).unwrap();
+        s.set_menu_title("menus", id, "Three".into(), &[]).unwrap();
+        let expected: &[&str] = match bedrock {
+            false => &["gems:lamp", "Two in 1", "emerald 2, stick 3", "Three in 1", "emerald 2, stick 3"],
+            true => &["closed 1", "gems:lamp", "Two in 2", "emerald 2, -", "closed 2", "Three in 3", "emerald 2, -"],
+        };
+        assert_eq!(told(&mut rx), expected);
+        assert_eq!(carried(&s, id), ["diamond 5", "stick 3"]);
+        // It is the same menu still, and what lies in it is the player's when it closes.
+        assert_eq!(s.plugin_menu(id), Some((number, "menus")));
+        assert_eq!(open(&s, id), ["0: emerald 2"]);
+        s.close_menu("menus", id);
+        assert_eq!(s.plugin_menu(id), None);
+        assert_eq!(carried(&s, id), ["diamond 5", "stick 3", "emerald 2"]);
+    }
 }

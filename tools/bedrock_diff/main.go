@@ -43,6 +43,8 @@ func main() {
 		os.Exit(listen(os.Args[2:]))
 	case "watch":
 		os.Exit(watch(os.Args[2:]))
+	case "rejoin":
+		os.Exit(rejoin(os.Args[2:]))
 	case "hands":
 		os.Exit(hands(os.Args[2:]))
 	case "report":

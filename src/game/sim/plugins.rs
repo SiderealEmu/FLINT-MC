@@ -1004,6 +1004,11 @@ impl Sim {
             _ => None,
         });
         if self.plugin_menu_open(id) {
+            // What does not go where the game sent it goes where a shift-click on Java puts it.
+            if let Some(from) = self.on_view(id, |v| v.quick_move_astray(actions)).flatten() {
+                self.plugin_menu_use(id, |v| v.click(from as i16, 0, inventory::mode::QUICK_MOVE));
+                return true;
+            }
             // (A Bedrock chest can have more rows than the menu: nothing goes there.)
             let outside = |s: &ReqSlot| matches!(s, ReqSlot::Menu(i) if *i as usize >= own || !self.open_slot(id, *i as usize));
             let shut = actions.iter().any(|a| match a {
@@ -4525,12 +4530,15 @@ impl pl::Host for Sim {
 
     fn show_menu(&mut self, plugin: &str, id: i32, menu: pl::ItemMenu) -> Result<u32, String> {
         let mut screen = self.plan_menu(plugin, &menu)?;
+        let pictures = pl::menu_pictures::find(&menu.pictures)?;
         let Some(p) = self.players.get(&id) else { return Err("that player is not online".into()) };
         if p.dead {
             return Err("that player is dead".into());
         }
-        // One screen at a time: what was open closes (another menu's plugin hears).
-        self.close_screen(id, true);
+        // One screen at a time: what was open closes (another menu's plugin hears). Java's game puts
+        // the new one in its place by itself, and leaves the mouse where it is if it is not told.
+        let java = p.snap.edition == Edition::Java;
+        self.close_screen(id, !java);
         self.plugins.screens.next += 1;
         let number = self.plugins.screens.next;
         let Some(p) = self.players.get_mut(&id) else { return Err("that player is not online".into()) };
@@ -4540,6 +4548,9 @@ impl pl::Host for Sim {
         p.using = None;
         let kind = p.menu.kind;
         let title = Tag::String(menu.title);
+        if !pictures.is_empty() {
+            p.send(Event::MenuPictures(pictures));
+        }
         p.send(Event::OpenScreen { window, kind, block: None, title: Some(title.clone()), entity: None });
         let hand_over = matches!(menu.keeping, pl::MenuKeeping::HandOver);
         self.plugins.screens.menus.insert(id, pl::OpenMenu { number, plugin: plugin.to_string(), window, hand_over, title });
@@ -4633,6 +4644,10 @@ impl pl::Host for Sim {
         if let Some(own) = self.players.get_mut(&id).and_then(|p| p.menu.own.get_mut(slot as usize)) {
             *own = stack;
         }
+    }
+
+    fn set_menu_title(&mut self, plugin: &str, id: i32, title: String, pictures: &[String]) -> Result<(), String> {
+        self.plug_set_menu_title(plugin, id, title, pictures)
     }
 
     fn close_menu(&mut self, plugin: &str, id: i32) {

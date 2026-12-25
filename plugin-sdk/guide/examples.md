@@ -42,7 +42,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   rotten flesh.
 - [`menus`](../examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a
   yes-or-no question, a profile form that remembers what was filled in, a shop made of
-  items to click, a backpack, a gilding bench and a donation box to put things into, a
+  items to click, a backpack, a gilding bench and a donation box to put things into, a market
+  stall with an awning and two shelves (pictures of its own behind the items), a
   toast, a book of rules, and a boss bar, a sidebar and player list text that a timer
   keeps moving.
 - [`bank`](../examples/bank/src/lib.rs) keeps coins in its database (accounts, payments

@@ -361,6 +361,8 @@ struct Conn {
     shopkeeper: bool,
     /// The chest this client was shown so that a plugin's item menu can open on it.
     fake_chest: Option<plugin_menu::FakeChest>,
+    /// For the screen that opens next.
+    menu_pictures: Option<crate::plugin::menu_pictures::Shown>,
     /// The screen the server closed last, until the client has answered.
     closing: Option<(u8, Instant)>,
     /// The window of the lectern the player reads at.
@@ -473,6 +475,8 @@ struct Conn {
     jump_more: i32,
     /// The swirls (`Look::bedrock`) the client was last told of around its own body.
     own_swirls: i64,
+    /// Whether the client was told last that its own player crawls.
+    own_crawl: bool,
     jump_effect: Option<(u8, i32, u8, std::time::Instant)>,
     /// The player's own breath and look (burning, freezing) as the client last heard them.
     air: i32,
@@ -715,6 +719,7 @@ impl Conn {
             jump_more: 0,
             jump_effect: None,
             own_swirls: 0,
+            own_crawl: false,
             air: MAX_AIR,
             look: Default::default(),
             inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
@@ -728,6 +733,7 @@ impl Conn {
             screen_block: [0; 3],
             shopkeeper: false,
             fake_chest: None,
+            menu_pictures: None,
             closing: None,
             lectern: None,
             input_tick: 0,
@@ -2450,28 +2456,32 @@ impl Conn {
             _ if self.vehicle.is_some_and(|(v, _)| v == vehicle) => self.set_vehicle(None),
             _ => {}
         }
+        let actor = self.mobs.get(&vehicle).map_or(vehicle, |m| super::mobs::actor(vehicle, m));
         // (Type 0 is a boat: a vehicle that is not shown has none.)
         let vehicle_ty = self.mobs.get(&vehicle).map_or(u16::MAX, |m| m.ty);
         for &p in &have {
             if (!want.contains(&p) || !shown_vehicle) && self.shows(p) {
-                self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, 0)));
+                self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(actor, p, 0)));
                 self.got_off(p);
             }
         }
         if !shown_vehicle {
             return;
         }
-        // Whoever stays is linked again when someone gets on or off (BDS 1.26.71).
-        let relink = have.iter().ne(want.iter().filter(|&&p| self.shows(p)));
+        // Whoever stays is linked again when someone gets on or off (BDS 1.26.71). (Displays are
+        // told of where they are instead.)
+        let sits = |c: &Conn, p: i32| c.shows(p) && !c.mobs.get(&p).is_some_and(|m| crate::game::mob::far::goes_alone(m.ty));
+        let relink = have.iter().ne(want.iter().filter(|&&p| sits(self, p)));
         let mut now = Vec::new();
         for (i, &p) in want.iter().enumerate() {
-            if !self.shows(p) {
+            if !sits(self, p) {
                 continue;
             }
             let rider = self.mobs.get(&p).map(|m| m.ty);
             let seat = super::mobs::seat(vehicle_ty, i, want.len(), rider).unwrap_or_else(|| {
                 // Java's place, a player standing at eye height.
-                let mut seat = seats.get(i).copied().unwrap_or_default();
+                let seat = seats.get(i).copied().unwrap_or_default();
+                let mut seat = self.mobs.get(&vehicle).map_or(seat, |m| m.seat(seat));
                 seat[1] += match rider {
                     None => EYE as f32 + super::mobs::player_seat_lift(vehicle_ty),
                     // A minecart riding something has its own origin that much higher.
@@ -2484,7 +2494,7 @@ impl Conn {
             }
             if relink {
                 let kind = if i == 0 { 1 } else { 2 };
-                self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(vehicle, p, kind)));
+                self.send(SET_ACTOR_LINK, |b| b.extend_from_slice(&super::mobs::link(actor, p, kind)));
             }
             now.push(p);
             if self.seated.insert(p) {
@@ -2787,7 +2797,11 @@ impl Conn {
         use crate::game::mob::track::MobUpdate;
         let id = u.id();
         let Some(shown) = self.mobs.get_mut(&id) else { return };
+        let shift = shown.shift;
         super::mobs::update(u, shown, out);
+        if shown.shift != shift && self.linked.contains_key(&id) {
+            reseat.push(id);
+        }
         self.note_step(id);
         let Some(shown) = self.mobs.get_mut(&id) else { return };
         if std::mem::take(&mut shown.anew) {
@@ -3955,6 +3969,7 @@ impl Conn {
             Event::Moves { moved, bedrock, .. } => self.player_moves(moved, bedrock),
             Event::Inventory { slots, cursor, .. } => self.inventory_event(slots, cursor.as_ref()),
             Event::StackResponse { req, ok, slots } => self.stack_response(*req, *ok, slots),
+            Event::MenuPictures(shown) => self.menu_pictures = Some(shown.clone()),
             Event::OpenScreen { window, kind, block, entity, title } => self.open_screen_event(*window, *kind, *block, *entity, title.as_ref()),
             Event::MerchantOffers { window, merchant, title, offers, level, show_progress, .. } => {
                 self.merchant_offers_event(*window, *merchant, title, offers, *level, *show_progress)
