@@ -736,7 +736,7 @@ impl Sim {
 
     /// `ExperienceOrb.tryMergeToExisting`: new experience joins an orb of the same value
     /// near where it appears, one of a random fortieth of the orbs (by id). Whether it did.
-    pub(super) fn xp_merge_to_existing(&mut self, pos: [f64; 3], value: u16) -> bool {
+    pub(super) fn xp_merge_to_existing(&mut self, pos: [f64; 3], value: i16) -> bool {
         let area = Aabb { min: [pos[0] - 0.5, pos[1] - 0.5, pos[2] - 0.5], max: [pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5] };
         let class = fastrand::i32(0..40);
         let found = self

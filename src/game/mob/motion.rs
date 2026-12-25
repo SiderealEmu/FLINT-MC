@@ -364,7 +364,7 @@ pub fn collide_stepping(bb: &Aabb, mv: [f64; 3], step: f32, on_ground: bool, col
                 }
             }
         }
-        cands.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        cands.sort_by(f32::total_cmp);
         for c in cands {
             let s = collide_with([mv[0], c as f64, mv[2]], &grounded, &boxes);
             if hlen2(s) > hlen2(ms) {

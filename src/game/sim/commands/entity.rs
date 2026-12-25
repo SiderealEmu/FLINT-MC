@@ -40,7 +40,7 @@ impl Tracker {
 
 /// Vanilla `String.format("%f")`.
 pub(in crate::game::sim) fn fmt_f(v: f64) -> String {
-    format!("{v:.6}")
+    crate::command::snbt::java_fixed(v, 6)
 }
 
 impl Sim {

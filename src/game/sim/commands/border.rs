@@ -3,6 +3,7 @@
 //! edges stop is in world/border.rs.
 
 use super::*;
+use crate::command::snbt::java_fixed;
 use crate::game::command_out::BorderOp;
 use crate::nbt::{Compound, Tag};
 use crate::world::border::Edges;
@@ -186,21 +187,6 @@ pub(in crate::game::sim) struct Shape {
     pub warning_time: i32,
     pub safe_zone: f64,
     pub damage_per_block: f64,
-}
-
-/// Java's `String.format("%.Nf", v)`, which rounds a half up (Rust: to the even digit).
-fn java_fixed(v: f64, places: usize) -> String {
-    let shown = format!("{:?}", v.abs());
-    let Some((whole, part)) = shown.split_once('.').filter(|(_, p)| p.len() > places && p.bytes().all(|b| b.is_ascii_digit())) else {
-        return format!("{v:.places$}");
-    };
-    let up = part.as_bytes()[places] >= b'5';
-    let Ok(digits) = format!("{whole}{}", &part[..places]).parse::<u128>() else { return format!("{v:.places$}") };
-    let mut out = format!("{:0>1$}", digits + up as u128, places + 1);
-    if places > 0 {
-        out.insert(out.len() - places, '.');
-    }
-    if v.is_sign_negative() { format!("-{out}") } else { out }
 }
 
 /// The border of every dimension, and those that plugins gave single players for themselves:
@@ -488,13 +474,6 @@ impl Sim {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn numbers_look_like_vanillas() {
-        let of = |v: f64, places| java_fixed(v, places);
-        assert_eq!((of(60.5, 0), of(50.5, 0), of(50.4, 0), of(59999968.0, 0)), ("61".into(), "51".into(), "50".into(), "59999968".into()));
-        assert_eq!((of(0.125, 2), of(-0.125, 2), of(9.995, 2), of(2.0, 2), of(0.05, 1)), ("0.13".into(), "-0.13".into(), "10.00".into(), "2.00".into(), "0.1".into()));
-    }
 
     #[test]
     fn moves_like_vanilla() {

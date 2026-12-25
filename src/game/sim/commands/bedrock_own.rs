@@ -416,10 +416,9 @@ impl Sim {
             }
             "testforblocks" => {
                 let how = a.str("mode").unwrap_or("all");
-                let n = self.condition(a, &["blocks", how], src)?;
-                if n == 0 {
+                let Some(n) = self.condition(a, &["blocks", how], src)? else {
                     return fail("The blocks there are not the same");
-                }
+                };
                 ok!(self, src, Text::plain(format!("The same: {n} blocks")), false);
                 Ok(n)
             }

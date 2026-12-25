@@ -52,7 +52,7 @@ fn click(t: &mut Sim, p: i32, slot: i16, mode: u8) {
     t.handle(ToGame::Click { id: p, window, state_id, slot, button: 0, mode });
 }
 
-fn orbs(t: &Sim) -> Vec<u16> {
+fn orbs(t: &Sim) -> Vec<i16> {
     t.entities.values().filter_map(|e| if let Body::Xp { value, .. } = e.body { Some(value) } else { None }).collect()
 }
 

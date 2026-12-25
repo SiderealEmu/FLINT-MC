@@ -755,7 +755,7 @@ const STORE_ALL: u64 = 10;
 #[derive(Clone)]
 enum Body {
     Item { stack: ItemStack, pickup_delay: i16 },
-    Xp { value: u16, count: u16 },
+    Xp { value: i16, count: i32 },
     /// A block falling as an entity (sand, anvils...).
     Falling(Box<falling::Falling>),
     /// Lit TNT counting down.

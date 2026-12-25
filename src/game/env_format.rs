@@ -188,7 +188,8 @@ fn particle_fields(kind: &str) -> &'static [F] {
         }
         "geyser" | "geyser_plume" => &[Must("water_blocks", Positive)],
         "geyser_base" | "geyser_poof" => &[Must("water_blocks", Positive), Must("burst_impulse_base", Float)],
-        "dragon_breath" => &[Or("power", Float, D::Float(1.0))],
+        // (Two `PowerParticleOption`s are never equal, so the usual power is written too.)
+        "dragon_breath" => &[Always("power", Float, D::Float(1.0))],
         "dust" => &[Must("color", RGB), Must("scale", SCALE)],
         "dust_color_transition" => &[Must("from_color", RGB), Must("to_color", RGB), Must("scale", SCALE)],
         "effect" | "instant_effect" => &[Or("color", RGB, D::Int(-1)), Or("power", Float, D::Float(1.0))],
