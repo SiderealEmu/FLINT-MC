@@ -62,7 +62,7 @@ back), illager patrols (spawning near players after day five, a leader with the 
 banner leading the rest, holding their ground until a player comes close), evokers (rows
 and rings of fangs, summoning vexes onto their team, turning blue sheep red), vexes
 (flying through walls, copying their evoker's target, charging, wasting away), illusioners
-(turning invisible, blinding new targets on hard days, bows), raids (Bad Omen turning into
+(turning invisible among four copies of themselves, blinding new targets on hard days, bows), raids (Bad Omen turning into
 Raid Omen in a village, waves announced by the horn under a red boss bar, captains and the
 banners they drop, raiders riding ravagers, witches healing raiders, villagers ringing the
 bell before a raid, hiding from it and celebrating a won one with fireworks, bells that
@@ -445,8 +445,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] `/particle` with crumbs of a block or an item, for Bedrock players too
 - [x] Bedrock's settings screen: an operator changes game rules, the difficulty, game modes and who
   is an operator there, as on Mojang's server
-- [ ] The rest of Java's look on Bedrock: particles Bedrock lacks (`/particle`), an illusioner's
-  copies
+- [ ] The rest of Java's look on Bedrock: particles Bedrock lacks (`/particle`)
 - [x] Bedrock's look for Java players under Bedrock's rules: tooltips, water, buttons, sliders, text
   fields, the experience bar
 - [ ] Tooltips with Java's numbers for Bedrock players under Java's rules

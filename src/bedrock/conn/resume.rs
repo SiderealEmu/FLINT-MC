@@ -411,6 +411,7 @@ impl Conn {
             }
         }
         actors.extend(self.steps.left().map(|i| i as i64));
+        actors.extend(self.mirror_actors().map(|i| i as i64));
         if playing {
             actors.extend(self.others.keys().map(|&id| id as i64));
         }

@@ -225,6 +225,69 @@ func init() {
 			}
 			e.Check("the illusioner, the killer rabbit and the spectral arrow are marked", marked["minecraft:evocation_illager"] == 1 && marked["minecraft:rabbit"] == 1 && marked["minecraft:arrow"] == 1 && len(marked) == 3, "%v", marked)
 
+			// An unseen illusioner's four copies (bedrock/conn/mirrors.rs), which Java's game draws.
+			e.Phase("copies")
+			illagers := func() (all []*Ent) {
+				a.State(func() {
+					for _, en := range a.Ents {
+						if en.Type == "minecraft:evocation_illager" {
+							c := *en
+							all = append(all, &c)
+						}
+					}
+				})
+				return
+			}
+			bows := func(all []*Ent) (n int) {
+				for _, en := range all {
+					if en.Gear[0].NetworkID != 0 {
+						n++
+					}
+				}
+				return
+			}
+			alone := illagers()
+			e.Console("item replace entity @e[type=illusioner] weapon.mainhand with bow")
+			a.Ticks(5)
+			e.Check("an illusioner that is seen is alone", len(alone) == 1 && bows(illagers()) == 1, "%d", len(alone))
+			// spread is how many copies there are, and how far the farthest is from the real one.
+			spread := func() (copies int, far float64) {
+				for _, en := range illagers() {
+					if en.RuntimeID == alone[0].RuntimeID {
+						continue
+					}
+					copies++
+					far = max(far, float64(en.Pos.Sub(alone[0].Pos).Len()))
+				}
+				return
+			}
+			if len(alone) == 1 {
+				e.Console("effect give @e[type=illusioner] invisibility 100")
+				a.Ticks(10)
+				n, far := spread()
+				all := illagers()
+				open := 0
+				for _, en := range all {
+					if w, _ := en.Meta[protocol.EntityDataKeyWidth].(float32); en.RuntimeID != alone[0].RuntimeID && w != 0 {
+						open++
+					}
+				}
+				e.Check("unseen, it has four copies where it is, which nobody can hit", n == 4 && far < 0.1 && open == 0 && bows(all) == 4, "%d copies up to %.2f away, %d with a box, %d bows", n, far, open, bows(all))
+				e.Console("damage @e[type=illusioner,limit=1] 1")
+				a.Ticks(20)
+				n, far = spread()
+				e.Check("after a blow they are apart", n == 4 && far > 0.4 && far < 4.5, "%d copies up to %.2f away", n, far)
+				e.Console("effect clear @e[type=illusioner]")
+				a.Ticks(10)
+				n, _ = spread()
+				e.Check("seen again, it is alone", n == 0 && bows(illagers()) == 1, "%d copies, %d bows", n, bows(illagers()))
+				e.Console("effect give @e[type=illusioner] invisibility 100")
+				a.Ticks(10)
+				e.Console("kill @e[type=illusioner]")
+				a.Ticks(40)
+				e.Check("they go with it", len(illagers()) == 0, "%d left", len(illagers()))
+			}
+
 			e.Phase("border")
 			e.Console("worldborder center %.1f %.1f", X, Z)
 			from = a.seq()
