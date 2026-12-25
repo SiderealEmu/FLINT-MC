@@ -744,6 +744,43 @@ pub fn java_float(v: f64, single: bool) -> String {
     if s.contains('.') { s } else { format!("{s}.0") }
 }
 
+/// Java's `String.format("%.Nf", v)`. It rounds the fewest digits that tell the number (those
+/// Java writes), a half always up, and fills with zeros what comes before the point; Rust
+/// rounds the number itself: 0.125 is 0.13 and not 0.12, 1.005 is 1.01, 2^63 is
+/// 9223372036854776000.00.
+pub fn java_fixed(v: f64, places: usize) -> String {
+    if !v.is_finite() {
+        return java_float(v, false);
+    }
+    let shown = shortest(v.abs(), false);
+    let (m, x) = shown.split_once('e').unwrap_or((&shown, "0"));
+    let mut digits: Vec<u8> = m.bytes().filter(u8::is_ascii_digit).collect();
+    // How many digits stand before the point, and how many are kept.
+    let whole = x.parse::<i32>().unwrap_or(0) + 1;
+    let keep = whole + places as i32;
+    let up = keep >= 0 && digits.get(keep as usize).is_some_and(|&d| d >= b'5');
+    digits.resize(keep.max(0) as usize, b'0');
+    // (At least one digit before the point.)
+    digits.splice(0..0, std::iter::repeat_n(b'0', (places as i32 + 1 - digits.len() as i32).max(0) as usize));
+    if up {
+        match digits.iter().rposition(|&d| d != b'9') {
+            Some(i) => {
+                digits[i] += 1;
+                digits[i + 1..].fill(b'0');
+            }
+            None => {
+                digits.fill(b'0');
+                digits.insert(0, b'1');
+            }
+        }
+    }
+    let mut out: String = digits.into_iter().map(char::from).collect();
+    if places > 0 {
+        out.insert(out.len() - places, '.');
+    }
+    if v.is_sign_negative() { format!("-{out}") } else { out }
+}
+
 /// The fewest digits that tell a number from its neighbours, as `1.25e3`. Rust has the same
 /// ones but for two cases: halfway between two such numbers Java takes the even one
 /// (292808.125 as a float is 292808.12), Rust the higher; and Java looks for two digits
@@ -785,6 +822,24 @@ fn plain_digits(m: &str, x: i32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn numbers_with_so_many_places_are_javas() {
+        for (v, places, says) in [
+            (60.5, 0, "61"), (50.5, 0, "51"), (50.4, 0, "50"), (59999968.0, 0, "59999968"), (0.5, 0, "1"), (0.4, 0, "0"), (9.5, 0, "10"),
+            (0.125, 2, "0.13"), (-0.125, 2, "-0.13"), (9.995, 2, "10.00"), (2.0, 2, "2.00"), (0.05, 1, "0.1"), (1.005, 2, "1.01"),
+            (0.0, 2, "0.00"), (-0.0, 2, "-0.00"), (0.004, 2, "0.00"), (0.005, 2, "0.01"), (0.0004, 2, "0.00"), (-1.0e-9, 2, "-0.00"),
+            (20.25, 1, "20.3"), (3.1234565, 6, "3.123457"), (1.0e7, 1, "10000000.0"), (123.456, 6, "123.456000"),
+            (9223372036854775808.0, 2, "9223372036854776000.00"), (4.0e38, 2, "400000000000000000000000000000000000000.00"),
+            (f64::INFINITY, 2, "Infinity"), (f64::NEG_INFINITY, 2, "-Infinity"), (f64::NAN, 2, "NaN"),
+        ] {
+            assert_eq!(java_fixed(v, places), says, "{v:?} with {places}");
+        }
+        // For most numbers it is what Rust says.
+        for i in 0..2000 {
+            let v = i as f64 * 1.0123 + 0.001;
+            assert_eq!(java_fixed(v, 2), format!("{v:.2}"));
+        }
+    }
     #[test]
     fn parses() {
         let t = parse_str("{a:1b,b:'x\\'y',c:[1,2],d:[I;1,2],e:1.5f,f:true,g:0x10,h:1_000L,i:-2.5e1,j:[1,\"a\"],k:uuid(\"dd12be42-52a9-4a91-a8a1-11c01849e498\")}").unwrap();

@@ -203,7 +203,7 @@ impl Molang<'_> {
             "math.min" => a[0].min(a[1]),
             "math.mod" => a[0] % a[1],
             "math.floor" => a[0].floor(),
-            "math.clamp" => a[0].clamp(a[1], a[2]),
+            "math.clamp" => a[0].max(a[1]).min(a[2]),
             "math.lerp" => a[0] + (a[1] - a[0]) * a[2],
             "math.lerprotate" => a[0] + ((a[1] - a[0] + 180.0).rem_euclid(360.0) - 180.0) * a[2],
             "q.rotation_to_camera" => self.of.eye[a[0] as usize],

@@ -318,7 +318,7 @@ pub struct MoveUpdate {
 pub enum EntityKind {
     Item(ItemStack),
     /// An experience orb worth this many points.
-    Xp(u16),
+    Xp(i16),
     /// A falling block showing this block state, and where it began to fall (`getStartPos`; how
     /// Java turns blocks such as sand hangs on their place). Zeros: nobody knows.
     FallingBlock(u16, [i32; 3]),

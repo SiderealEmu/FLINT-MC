@@ -250,7 +250,7 @@ impl Sim {
         let Some(src) = run.src.clone() else { return };
         let secs = run.start.elapsed().as_secs_f64();
         let ticks = run.ticks.len();
-        ok!(self, &src, Text::tr("commands.perf.stopped", vec![t(format!("{secs:.2}")), t(ticks), t(format!("{:.2}", ticks as f64 / secs))]), false);
+        ok!(self, &src, Text::tr("commands.perf.stopped", vec![t(crate::command::snbt::java_fixed(secs, 2)), t(ticks), t(crate::command::snbt::java_fixed(ticks as f64 / secs, 2))]), false);
         let level = self.world.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "world".into());
         let system = self.system_report();
         let later = self.cmd.prof.later.clone();
@@ -341,8 +341,8 @@ impl Sim {
                     None => (0.0, 0),
                 };
                 let tps = ticks as f64 / secs;
-                let tps_text = if tps.is_nan() { "NaN".to_string() } else { format!("{tps:.2}") };
-                ok!(self, src, Text::tr("commands.debug.stopped", vec![t(format!("{secs:.2}")), t(ticks), t(tps_text)]), true);
+                let tps_text = crate::command::snbt::java_fixed(tps, 2);
+                ok!(self, src, Text::tr("commands.debug.stopped", vec![t(crate::command::snbt::java_fixed(secs, 2)), t(ticks), t(tps_text)]), true);
                 Ok(if tps.is_finite() { tps as i32 } else { 0 })
             }
             // (`/debug function` runs in chain.rs.)

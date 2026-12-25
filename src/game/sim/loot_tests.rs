@@ -150,6 +150,6 @@ fn only_horses_and_wolves_wear_their_armour_out() {
 fn a_piglin_gives_five_experience_and_a_witch_no_banner() {
     let (mut t, _p) = world("loot-xp");
     kill(&mut t, "piglin", ",IsImmuneToZombification:1b", "minecraft:player_attack by @p");
-    let xp: u16 = t.entities.values().map(|e| if let Body::Xp { value, count } = &e.body { value * count } else { 0 }).sum();
+    let xp: i32 = t.entities.values().map(|e| if let Body::Xp { value, count } = &e.body { *value as i32 * count } else { 0 }).sum();
     assert_eq!(xp, 5);
 }

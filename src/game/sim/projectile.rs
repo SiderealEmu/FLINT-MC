@@ -1133,7 +1133,7 @@ impl Sim {
             let start = m.pos;
             // `ThrownTrident.findHitEntities`: only the nearest, on its grown box.
             let mut hits = if m.ty == ty::TRIDENT { self.nearest_entity_hit(m, owner, start, end).into_iter().collect() } else { self.many_entity_hits(m, owner, start, end) };
-            hits.sort_by(|a, b| dist2(start, a.0.pos).partial_cmp(&dist2(start, b.0.pos)).unwrap_or(std::cmp::Ordering::Equal));
+            hits.sort_by(|a, b| dist2(start, a.0.pos).total_cmp(&dist2(start, b.0.pos)));
             let next = hits.first().map_or(end, |h| h.1);
             m.pos = next;
             self.projectile_block_effects(m, Move::straight(start, next));
@@ -2715,7 +2715,7 @@ impl Sim {
         while amount > 0 {
             let v = *SIZES.iter().find(|&&s| amount >= s).unwrap_or(&1);
             amount -= v;
-            if self.xp_merge_to_existing(pos, v as u16) {
+            if self.xp_merge_to_existing(pos, v as i16) {
                 continue;
             }
             let mut vel = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
@@ -2724,7 +2724,7 @@ impl Sim {
             }
             let off = if l > 0.0 { [dir[0] / l * 0.25, dir[1] / l * 0.25, dir[2] / l * 0.25] } else { [0.0; 3] };
             let at = self.orb_spot(add(pos, off));
-            self.spawn_entity(at, vel, Body::Xp { value: v as u16, count: 1 });
+            self.spawn_entity(at, vel, Body::Xp { value: v as i16, count: 1 });
         }
     }
 

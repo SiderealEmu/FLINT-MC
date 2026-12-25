@@ -542,7 +542,7 @@ impl Sim {
                 item.fished = true;
                 self.add_entity(item);
                 let v = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
-                let value = m.rng.int(6) as u16 + 1;
+                let value = m.rng.int(6) as i16 + 1;
                 self.spawn_entity([op[0], op[1] + 0.5, op[2] + 0.5], v, Body::Xp { value, count: 1 });
             }
             if fish > 0 {

@@ -380,13 +380,14 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         Parser::Float(lo, hi) => {
             let start = r.pos;
             let v = r.read_float()?;
-            bound_check(r, start, v, *lo, *hi, "float")?;
+            // (Where nothing else is said, brigadier's bounds: digits without an end read as infinity.)
+            bound_check(r, start, v, lo.or(Some(f32::MIN)), hi.or(Some(f32::MAX)), "float")?;
             Arg::Float(v)
         }
         Parser::Double(lo, hi) => {
             let start = r.pos;
             let v = r.read_double()?;
-            bound_check(r, start, v, *lo, *hi, "double")?;
+            bound_check(r, start, v, lo.or(Some(f64::MIN)), hi.or(Some(f64::MAX)), "double")?;
             Arg::Double(v)
         }
         Parser::Word => Arg::Str(r.read_unquoted()),
@@ -1416,7 +1417,7 @@ fn message(r: &mut Reader, ctx: &ParseCtx) -> CResult<Vec<MessagePart>> {
     let mut lit = String::new();
     while i < chars.len() {
         if chars[i] == '@' && i + 1 < chars.len() && "parsen".contains(chars[i + 1]) {
-            let mut sub = Reader { s: r.s.clone(), pos: base + i, hint: None };
+            let mut sub = Reader { s: r.s.clone(), pos: base + i, hint: None, parts: r.parts };
             match selector::parse(&mut sub, true) {
                 Ok(sel) => {
                     if !lit.is_empty() {
@@ -1528,6 +1529,11 @@ mod tests {
     fn parses_args() {
         assert_eq!(p(Parser::Integer(Some(1), None), "5").unwrap(), Arg::Int(5));
         assert!(p(Parser::Integer(Some(1), None), "0").is_err());
+        // Digits without an end are more than the most there is, also where no bound is given.
+        let (many, says) = ("9".repeat(400), |r: CResult<Arg>| r.err().unwrap().msg().to_plain());
+        assert_eq!(says(p(Parser::Double(None, None), &many)), "Double must not be more than 1.7976931348623157E308: found Infinity");
+        assert_eq!(says(p(Parser::Double(None, None), &format!("-{many}"))), "Double must not be less than -1.7976931348623157E308: found -Infinity");
+        assert_eq!(says(p(Parser::Float(Some(0.0), None), &many)), "Float must not be more than 3.4028235E38: found Infinity");
         assert_eq!(p(Parser::BlockPos, "~ ~1 5").unwrap(), Arg::Pos(Coords::World([Coord::Rel(0.0), Coord::Rel(1.0), Coord::Abs(5.0)])));
         assert_eq!(p(Parser::Vec3 { center: true }, "1 2 3").unwrap(), Arg::Pos(Coords::World([Coord::Abs(1.5), Coord::Abs(2.0), Coord::Abs(3.5)])));
         assert_eq!(p(Parser::Vec3 { center: true }, "^ ^ ^2").unwrap(), Arg::Pos(Coords::Local([0.0, 0.0, 2.0])));
