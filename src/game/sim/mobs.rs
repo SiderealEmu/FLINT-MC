@@ -312,6 +312,9 @@ pub(super) struct Env {
     ask_dying: bool,
     /// A plugin listens for whom mobs go after (`Cx::ask_targets`).
     ask_targets: bool,
+    /// For mobs that teleport and villagers' jobs.
+    ask_teleports: bool,
+    ask_jobs: bool,
     /// An operator's client asked for mobs' paths (`Cx::tell_paths`)...
     tell_paths: bool,
     /// ...or for the blocks things go through (`Cx::tell_blocks`).
@@ -348,6 +351,8 @@ impl Env {
             ask_damage: self.ask_damage,
             ask_dying: self.ask_dying,
             ask_targets: self.ask_targets,
+            ask_teleports: self.ask_teleports,
+            ask_jobs: self.ask_jobs,
             tell_paths: self.tell_paths,
             tell_blocks: self.tell_blocks,
             guard: None,
@@ -636,7 +641,9 @@ impl Sim {
             // (What throws or kills it is no less for the simulation to ask about.)
             ask_damage: [Ev::EntityDamage, Ev::Dying, Ev::Knockback].iter().any(|e| self.plugins.wants(*e)),
             ask_dying: self.plugins.wants(Ev::Dying),
-            ask_targets: self.plugins.wants(crate::plugin::Ev::Target),
+            ask_targets: self.plugins.wants(Ev::Target),
+            ask_teleports: self.plugins.wants(Ev::MobTeleport),
+            ask_jobs: self.plugins.wants(Ev::VillagerJob),
             tell_paths: self.paths_are_watched(),
             tell_blocks: self.passes_are_watched(),
             now,
@@ -1683,6 +1690,8 @@ impl Sim {
                 }
                 Action::LastBreath { id, damage, full } => self.mob_is_dying(id, damage, full),
                 Action::Arrived { id, place, there } => self.plugin_arrived(id, place, there),
+                Action::Teleported(gone) => self.mob_teleported(*gone, &mut more),
+                Action::TakesJob { id, job } => self.villager_job(id, job),
                 Action::SpearCharge { id } => self.mob_spear_charge(id),
                 Action::RamKnockback { id, target, amount, power, direction } => {
                     let blow = self.scene_now().get(id).map(|e| combat::Blow::by(e, amount, false));
@@ -1690,7 +1699,7 @@ impl Sim {
                 }
                 Action::AddEffect { target, effect, source } => {
                     if self.mobs.list.contains_key(&target) {
-                        self.mob_takes_effect(target, effect);
+                        self.mob_takes_effect(target, effect, source);
                     } else if self.players.contains_key(&target) {
                         self.add_effect_from(target, effect, source);
                     }

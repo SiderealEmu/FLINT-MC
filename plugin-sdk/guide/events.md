@@ -45,6 +45,8 @@ hears of what shots hit only as long as that is forbidden.
 | `on_wear` | a player's armour or off hand is another item than before (`was`), whichever way it came to be | |
 | `on_item_break` | something a player held or wore is worn out and gone | |
 | `on_effect`, `on_effect_end` | a player is about to get an effect, or a stronger one than they have (`source` is the entity that gives it, if one does); one ran out or was taken away | getting one: yes |
+| `on_splash` | a thrown potion broke, or a cloud of one does its work (`reached`: which players and mobs, and how strongly from 0 to 1; see [potions](players.md#potions-and-beacons)) | `SplashOutcome::Cancel` (it does nothing to anybody), or only to some (`Change`, `Splash::sparing`) |
+| `on_beacon` | a beacon is about to give a player its effect, as it does every four seconds | yes |
 | `on_heal` | a player who is hurt is about to get health back (`HealCause`: food, a peaceful world, regeneration or a potion) | `HealOutcome::Cancel`, or another amount (`Change`) |
 | `on_experience` | a player is about to get the experience of an orb they picked up | `ExperienceOutcome::Cancel`, or another number (`Change`) |
 | `on_swap_hands` | a player presses the swap-hands key (handy for opening a menu) | yes |
@@ -71,7 +73,11 @@ hears of what shots hit only as long as that is forbidden.
 | `on_prepare_enchant` | an enchanting table is about to offer a player something for the item in it (see [what the game does by itself](game.md#what-the-game-does-by-itself)) | `EnchantOutcome::Cancel` (it offers nothing), or other offers (`Change`) |
 | `on_item_wear` | something a player holds or wears is about to wear down by `amount`, with `left` until it breaks | `AmountOutcome::Cancel` (it does not), or another amount (`Change`) |
 | `on_trade` | a player bought something from a villager or a wandering trader | |
+| `on_offers` | a villager has these new offers besides those it had, or a wandering trader comes to know what they sell | `OffersOutcome::Cancel` (nothing new), or other offers (`Change`) |
+| `on_villager_job` | a villager is about to take up a job (`farmer`), or to lose the one it had, as its block is gone and it never sold anything | yes (it stays what it was; its block is free for another) |
 | `on_advancement` | a player finished an advancement (its id, and its title when it has a place on the screen) | |
+| `on_statistics` | something was counted of a player: blocks mined, mobs killed, items made (after the tick, all at once; ways and times once a second). Say which with `hear_statistics` ([records](players.md#as-it-is-counted)) | |
+| `on_inventory_change` | there is something else in a player's slots than before, whatever the reason (after the tick, with what `was` there; 0 to 8 the hotbar, 9 to 35 the rest, 36 to 39 armour from the feet up, 40 the off hand) | |
 | `on_open_container`, `on_close_container` | a player looks into a block or an entity: a chest, a furnace, a cart, a villager's trades (`screen` is the game's name for it, `minecraft:generic_9x3`); or closed that screen | opening: yes (it stays shut) |
 | `on_loot` | a chest, a barrel or a cart that came with a loot table is looked into for the first time, or broken, or reached into by a hopper (`items` are what the table gives) | `LootOutcome::Cancel` (it is empty), or other items (`Change`) |
 | `on_move_items` | a player is about to move items on a screen of the game's, their own inventory too (`changes` are the slots that will hold something else; see [the game's own screens](game.md#the-games-own-screens)) | yes (nothing moves) |
@@ -90,6 +96,8 @@ hears of what shots hit only as long as that is forbidden.
 | `on_arrive` | a mob or a person is where `walk_to` sent it, or at a place of its rounds (`there` is false when it gave up on the way): see [guards and companions](mobs.md#guards-and-companions) | |
 | `on_transform` | a mob is about to turn into another: a villager into a zombie villager, a pig struck by lightning, a zombie under water, a tadpole that grows up (`into` is the kind) | yes (it stays what it is, and asks again after five seconds at the earliest) |
 | `on_mob_pickup` | a mob is about to pick up an item from the ground | yes (it leaves it, and asks about the same one again after five seconds at the soonest) |
+| `on_mob_effect` | a mob is about to get an effect it does not have, or a stronger one (`source` is the entity that gives it, if one does) | yes |
+| `on_mob_teleport` | a mob is about to be somewhere else at once: an enderman, a shulker, a dog that follows its owner, somebody who ate a chorus fruit | yes (it stays, and tries again after a second at the soonest) |
 | `on_item_despawn` | an item has lain on the ground for five minutes and is about to vanish | yes (it lies there for another five) |
 | `on_mount`, `on_dismount` | a player or a mob is about to get on something, or got off | getting on: yes |
 | `on_plate_press` | somebody or something is about to press a pressure plate, vanilla's or a plugin's (a player comes as an entity of the kind `minecraft:player` with their player id) | yes (it stays up, and asks about the same one again after a second) |

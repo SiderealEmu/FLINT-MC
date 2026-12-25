@@ -4,3 +4,13 @@ test A keeper sells things
   Alex walks to 0 -60 2
   Alex uses @e[type=mannequin]
   Alex sees "Market" in the menu
+
+test Villagers trade in the market's coins
+  Alex joins as an operator
+  console runs /plugins settings market coins on
+  console runs /setblock 2 -60 0 minecraft:composter
+  console runs /summon minecraft:villager 1 -60 0
+  wait 30 seconds
+  Alex uses @e[type=villager]
+  Alex sees "1 Market Coin" in the menu
+  Alex does not see "Emerald" in the menu

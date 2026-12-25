@@ -235,6 +235,13 @@ pub fn release_poi(m: &Mob, cx: &mut Cx, mem: Mem) {
     }
 }
 
+/// It has a job block and no job: a plugin would not have that. Somebody else may have the block.
+pub fn release_job(m: &Mob, cx: &mut Cx) {
+    if let Some(Val::Global(dim, pos)) = m.ai.mind.get(Mem::JobSite) {
+        cx.push(Action::ReleasePoi { dim: dim.clone(), pos: *pos, test: |_, _| true, arg: 0 });
+    }
+}
+
 /// `releaseAllPois`.
 fn release_all_pois(m: &Mob, cx: &mut Cx) {
     for mem in [Mem::Home, Mem::JobSite, Mem::PotentialJobSite, Mem::MeetingPoint] {

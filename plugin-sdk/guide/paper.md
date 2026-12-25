@@ -81,13 +81,19 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | `PlayerSetSpawnEvent` | `on_set_spawn` |
 | `PlayerChangedWorldEvent`, `PlayerPortalEvent` | `on_change_dimension` after it, `on_portal` before it |
 | `PlayerBedEnterEvent`, `PlayerBedLeaveEvent`, `TimeSkipEvent` | `on_sleep`, `on_wake`, `on_night_skip` |
-| `FoodLevelChangeEvent`, `EntityRegainHealthEvent`, `EntityPotionEffectEvent` | `on_hunger`, `on_heal`, `on_effect` and `on_effect_end` |
+| `FoodLevelChangeEvent`, `EntityRegainHealthEvent`, `EntityPotionEffectEvent` | `on_hunger`, `on_heal`, `on_effect` and `on_effect_end` for players, `on_mob_effect` for mobs |
+| `PlayerStatisticIncrementEvent` | `on_statistics`, after `hear_statistics` |
+| `PlayerInventorySlotChangeEvent` | `on_inventory_change` |
 | `PlayerItemHeldEvent`, `PlayerArmorChangeEvent` | `on_hold_slot`, `on_wear` |
 | `PlayerItemDamageEvent`, `PlayerItemBreakEvent` | `on_item_wear`, `on_item_break` |
 | `CreatureSpawnEvent` with its reason, `ItemSpawnEvent`, `EntityPlaceEvent` | `on_entity_spawn`, and `server::spawn_reason` |
 | `EntityTargetEvent`, `EntityTransformEvent` | `on_target`, `on_transform` |
 | `EntityPickupItemEvent` | `on_pickup_item` for players, `on_mob_pickup` for mobs |
-| `EntityShootBowEvent`, `ProjectileLaunchEvent`, `ProjectileHitEvent`, `PotionSplashEvent` | `on_launch`, `on_projectile_hit` |
+| `EntityTeleportEvent`, `EndermanEscapeEvent` | `on_mob_teleport` |
+| `VillagerCareerChangeEvent`, `VillagerAcquireTradeEvent` | `on_villager_job`, `on_offers` |
+| `EntityShootBowEvent`, `ProjectileLaunchEvent`, `ProjectileHitEvent` | `on_launch`, `on_projectile_hit` |
+| `PotionSplashEvent`, `LingeringPotionSplashEvent`, `AreaEffectCloudApplyEvent`, `WaterBottleSplashEvent` | `on_splash` |
+| `BeaconEffectEvent` | `on_beacon` |
 | `ExplosionPrimeEvent`, `EntityExplodeEvent`, `BlockExplodeEvent` | `on_explode`, and `on_block_change` for single blocks |
 | `EntityMountEvent`, `VehicleEnterEvent`, `VehicleExitEvent` | `on_mount`, `on_dismount` |
 | `LootGenerateEvent` | `on_loot` |

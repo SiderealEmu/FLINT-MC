@@ -866,6 +866,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
   players; noises for sculk (API 0.121). Tested with scripted clients.
 - [x] Drawings in the world that one player sees, on both editions: lines, arrows, boxes, circles, balls and
   words, for borders, marked boxes and ways to go (API 0.122). Bedrock only tested with a scripted client.
+- [x] Plugins hear of splashed potions and clouds (and say whom they spare), effects on mobs, beacons, mobs
+  that teleport, villagers' jobs and new offers, of what the game counts of a player, and of whatever
+  changes among their items (API 0.123).
 - [x] Pictures on a Bedrock player's screen (tested with scripted clients)
 - [ ] A true book screen on Bedrock (today a book's pages come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and

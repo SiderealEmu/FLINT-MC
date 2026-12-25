@@ -116,6 +116,7 @@ pub fn run_effects(m: &mut Mob, cx: &mut Cx, list: Vec<Consume>) {
 
 /// `TeleportRandomlyConsumeEffect` (chorus fruit): up to 16 tries somewhere around.
 fn teleport_randomly(m: &mut Mob, cx: &mut Cx, diameter: f64, directional: bool) {
+    let mark = cx.out.len();
     for _ in 0..16 {
         let x = m.pos[0] + (m.rng.double() - 0.5) * diameter;
         let (lo, hi) = (cx.dim.min_y as f64, (cx.dim.min_y + cx.dim.height) as f64 - 1.0);
@@ -135,6 +136,7 @@ fn teleport_randomly(m: &mut Mob, cx: &mut Cx, diameter: f64, directional: bool)
                 cx.push(Action::LevelEvent { pos: origin, java: 2017, bedrock: 0, data: crate::game::effect::pack_difference(origin, block(m.pos)) });
             }
             m.fall_distance = 0.0;
+            super::teleport::ask(m, cx, from, None, mark);
             return;
         }
     }

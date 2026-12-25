@@ -31,7 +31,7 @@ use crate::game::crew::crew;
 use crate::game::mob::projectile as pj;
 use crate::game::mob::types_gen::id as ty;
 use crate::plugin::changes::Heard;
-use crate::plugin::{BlockCause, Ev, Plugins};
+use crate::plugin::{BlockCause, Ev, Evs, Plugins};
 use parking_lot::{Condvar, Mutex, MutexGuard};
 use std::cell::{OnceCell, RefCell};
 use std::ops::{Deref, DerefMut};
@@ -130,9 +130,9 @@ impl<T: Shared> DerefMut for Baton<T> {
 pub(super) struct PluginsHere {
     /// All levels share them.
     all: Baton<Plugins>,
-    /// Events some plugin wants (bits of `Ev`), and whether there are plugins at all: known without
+    /// Events some plugin wants, and whether there are plugins at all: known without
     /// having them.
-    wanted: u128,
+    wanted: Evs,
     running: bool,
     /// Which changes of blocks they hear of.
     heard: Arc<Heard>,
@@ -168,7 +168,7 @@ pub(super) struct PluginsHere {
 impl PluginsHere {
     #[inline]
     pub fn wants(&self, ev: Ev) -> bool {
-        self.all.here.get().map_or(self.wanted & ev.bit() != 0, |p| p.wants(ev))
+        self.all.here.get().map_or(self.wanted.has(ev), |p| p.wants(ev))
     }
     /// Which changes of blocks somebody hears of, if anybody does and can right now.
     #[inline]
@@ -187,7 +187,7 @@ impl PluginsHere {
     }
     #[inline]
     pub fn subscribed(&self, ev: Ev) -> bool {
-        self.all.here.get().map_or(self.wanted & ev.bit() != 0, |p| p.subscribed(ev))
+        self.all.here.get().map_or(self.wanted.has(ev), |p| p.subscribed(ev))
     }
     #[inline]
     pub fn running(&self) -> bool {

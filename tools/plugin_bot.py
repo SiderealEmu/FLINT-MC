@@ -66,6 +66,7 @@
 # With the hub plugin (plugin-sdk/examples/hub) it is sent to other servers, but does not go.
 # With the afk plugin (plugin-sdk/examples/afk) there is something in the server's menu, on Java's pause screen too.
 # With the quarry plugin (plugin-sdk/examples/quarry) land is put back as it was generated, and the view shakes.
+# With the quests plugin (plugin-sdk/examples/quests) it walks, strikes down a zombie and brings iron.
 # With the wagon plugin (plugin-sdk/examples/wagon) it loads a freight wagon with hoppers, shoots at it and pulls
 # the arrow out.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
@@ -6729,6 +6730,44 @@ def away(op, user, staff):
         r = list(op.run('count @a')) + list(op.run('count @a[name=PlugOp]'))
         expect(r and r[0].startswith('2') and r[1].startswith('1'), f'a plugin uses selectors ({r})')
 
+def quests(op, user):
+    """The quests plugin (API 0.123): what the game counts of a player and what they carry, on a bar at the top."""
+    x, y, z = 540, -60, 500
+    plain = lambda lines: [re.sub('§.', '', l) for l in lines]
+    def titles():
+        op.pump(0.2); out = [b[1] for b in boss(op) if b[0] in (0, 3)]
+        return out, sum(b[0] == 1 for b in boss(op))
+    def pick(title):
+        op.pk.clear(); op.run('quests'); d = dialog(op) or {}
+        took = [a['action']['payload'] for a in d.get('actions', []) if title in json.dumps(a['label'])]
+        said = plain(press(op, took[0])) if took else None
+        return json.dumps(d.get('body')), said, titles()[0]
+    op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 0', 1.0); op.run('clear', 0.3); op.run('gamemode survival')
+    body, said, bar = pick('The smith waits')
+    expect('What will it be?' in body and said == [] and bar == ['The smith waits: 0/8'], f'a quest from a list, and a bar for it ({body}, {said}, {bar})')
+    op.pk.clear(); op.run('give PlugOp minecraft:iron_ingot 5'); more = titles()
+    op.pk.clear(); op.run('clear PlugOp minecraft:iron_ingot 2'); less = titles()
+    expect((more, less) == ((['The smith waits: 5/8'], 0), (['The smith waits: 3/8'], 0)), f'it goes by what they have with them ({more}, {less})')
+    op.pk.clear(); user.chat.clear(); op.run('give PlugOp minecraft:iron_ingot 6'); done = titles(); user.pump(0.3)
+    left = [passed(op, f'if items entity PlugOp hotbar.* minecraft:{i}') for i in ('iron_ingot[count=1]', 'iron_pickaxe')]
+    expect(done == ([], 1) and left == [True, True] and 'PlugOp is through with "The smith waits"' in plain(user.chat), f'enough of it is taken, and there is something for it ({done}, {left}, {user.chat})')
+
+    pick('Long legs'); op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 0', 1.2); op.pk.clear()
+    for i in range(1, 101):
+        op.move(x + 0.5, y, z + 0.5 + 0.2 * i); op.pump(0.05)
+    op.pump(1.1); bar, _ = titles()
+    way = [int(re.search(r'Long legs: (\d+)/500', t)[1]) for t in bar if 'Long legs' in t]
+    # (Once a second, however many steps they take.)
+    expect(way and way == sorted(way) and 18 <= way[-1] <= 21 and 3 <= len(way) <= 8, f'the way they walk is counted ({way})')
+
+    pick('The night watch'); op.run(f'tp PlugOp {x}.5 {y} {z}.5 0 20', 0.6)
+    before = titles(); op.pk.clear(); op.events.clear()
+    op.run(f'summon zombie {x}.5 {y} {z + 2}.5 {{NoAI:1b,Health:0.5f,Tags:["quest"]}}')
+    zombie = next((e[1] for e in op.events if e[0] == 'add_entity'), 0)
+    op.pk.clear(); op.send(1, vi(zombie)); op.send(46, b''); op.pump(0.5); bar = titles()
+    expect(bar[0] == ['The night watch: 1/5'], f'and so is whom they strike down ({before}, {zombie}, {bar})')
+    op.pk.clear(); pick('Something else'); op.run('clear'); op.run('gamemode creative')
+
 def compass(bot):
     """Where its compass was told to point since the last look."""
     out = []
@@ -8275,8 +8314,9 @@ def main():
     has_sheriff = any('sheriff' in x for x in r)
     has_wagon = any('wagon' in x for x in r)
     has_quarry = any('quarry' in x for x in r)
+    has_quests = any('quests' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_quarry + has_parlour + has_board + has_garrison + has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_afk + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_quests + has_quarry + has_parlour + has_board + has_garrison + has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_afk + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     if has_board: no_board(op, folder)
 
@@ -8286,7 +8326,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'away', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'parlour', 'claims', 'kennel', 'brawl', 'garrison', 'board', 'votes', 'quarry', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'away', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'parlour', 'claims', 'kennel', 'brawl', 'garrison', 'board', 'votes', 'quarry', 'quests', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -8439,6 +8479,8 @@ def main():
         hub(op, user, folder)
     if has_quarry and 'quarry' in parts:
         quarry(op, user, has_staff)
+    if has_quests and 'quests' in parts:
+        quests(op, user)
     if has_cinema and 'cinema' in parts:
         cinema(op, user)
     if has_masks and 'masks' in parts:

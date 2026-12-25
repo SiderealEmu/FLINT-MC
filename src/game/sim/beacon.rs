@@ -163,11 +163,17 @@ impl Sim {
             .collect();
         let effect = |id: u8, amplifier: u8| Effect { ambient: true, ..Effect::new(id, duration, amplifier) };
         for &id in &ids {
-            self.add_effect(id, effect(primary, amp));
+            let e = effect(primary, amp);
+            if self.plugin_beacon(pos, id, &e) {
+                self.add_effect(id, e);
+            }
         }
         if let Some(s) = secondary.filter(|&s| levels >= 4 && s != primary) {
             for &id in &ids {
-                self.add_effect(id, effect(s, 0));
+                let e = effect(s, 0);
+                if self.plugin_beacon(pos, id, &e) {
+                    self.add_effect(id, e);
+                }
             }
         }
     }

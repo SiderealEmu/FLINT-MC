@@ -15,3 +15,25 @@ test What is forbidden does not happen
   console runs /setblock 2 -60 0 minecraft:barrel
   Alex uses 2 -60 0 on the west
   Alex sees "but that is forbidden"
+
+test Potions, and mobs that blink
+  console runs /summon minecraft:cow 3 -60 0 {NoAI:1b}
+  console runs /summon minecraft:splash_potion 2 -58.5 0 {Item:{id:"minecraft:splash_potion",components:{"minecraft:potion_contents":{potion:"minecraft:poison"}}}}
+  Alex sees "a cow (*%)" in chat
+  Alex sees "a cow gets poison 1 from a splash potion" in chat
+  Alex runs /herald forbid blinking
+  console runs /summon minecraft:enderman 6 -60 0
+  console runs /damage @e[type=enderman,limit=1] 1 minecraft:arrow
+  console sees "Target is invulnerable"
+  Alex sees "but that is forbidden" in chat
+  check entity @e[type=enderman,x=6,y=-60,z=0,distance=..1]
+
+test A villager finds work
+  Alex runs /herald forbid jobs
+  console runs /setblock 2 -60 0 minecraft:lectern
+  console runs /summon minecraft:villager 1 -60 0
+  wait 30 seconds
+  Alex sees "a villager becomes librarian, and was nothing, but that is forbidden" in chat
+  Alex runs /herald allow jobs
+  wait 30 seconds
+  check entity @e[type=villager,nbt={VillagerData:{profession:"minecraft:librarian"}}]

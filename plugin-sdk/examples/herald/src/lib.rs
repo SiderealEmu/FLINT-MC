@@ -8,7 +8,9 @@
 //!   gliding, effects, healing, experience, shooting, hitting (shots fly through whoever is in
 //!   their way, and blocks do not mind them), emotes, mornings (a night goes on, however many
 //!   sleep), homes (beds and respawn anchors), picking (the middle mouse button), scavenging (mobs
-//!   picking things up) and treasure (chests that came with loot are empty).
+//!   picking things up), treasure (chests that came with loot are empty), splashing (potions reach
+//!   nobody), beacons, blinking (mobs that are somewhere else at once), jobs and trades (villagers
+//!   take up no work, and come to sell nothing).
 //!
 //! Each event is one method: this is what a plugin that counts, rewards or forbids any of
 //! them starts from.
@@ -16,7 +18,7 @@
 use flint_plugin::prelude::*;
 use flint_plugin::storage;
 
-const RULES: [&str; 21] = [
+const RULES: [&str; 26] = [
     "sleeping",
     "teleporting",
     "hunger",
@@ -38,6 +40,11 @@ const RULES: [&str; 21] = [
     "picking",
     "scavenging",
     "treasure",
+    "splashing",
+    "beacons",
+    "blinking",
+    "jobs",
+    "trades",
 ];
 
 struct Herald {
@@ -184,6 +191,41 @@ impl Plugin for Herald {
         match self.judge("treasure", &format!("{finder} finds {} things of {table}", items.len())) {
             Outcome::Cancel => LootOutcome::Cancel,
             _ => LootOutcome::Allow,
+        }
+    }
+
+    fn on_splash(&mut self, splash: Splash) -> SplashOutcome {
+        let whom = splash.reached.iter().filter_map(|r| Some(format!("{} ({:.0}%)", who(&server::get_entity(r.target)?), r.strength * 100.0)));
+        let what = if splash.cloud.is_some() { "a cloud" } else { "a potion" };
+        match self.judge("splashing", &format!("{what} reaches {}", whom.collect::<Vec<_>>().join(" and "))) {
+            Outcome::Cancel => SplashOutcome::Cancel,
+            _ => SplashOutcome::Allow,
+        }
+    }
+
+    fn on_mob_effect(&mut self, mob: Entity, effect: Effect, source: Option<i32>) -> Outcome {
+        let by = source.filter(|&s| s != mob.id).and_then(server::get_entity).map(|e| format!(" from {}", who(&e))).unwrap_or_default();
+        self.judge("effects", &format!("{} gets {} {}{by}", who(&mob), plain(&effect.id), effect.amplifier as u32 + 1))
+    }
+
+    fn on_beacon(&mut self, beacon: BlockPos, player: Player, effect: Effect) -> Outcome {
+        self.judge("beacons", &format!("the beacon at {} gives {} {} {}", at(&beacon), player.name, plain(&effect.id), effect.amplifier as u32 + 1))
+    }
+
+    fn on_mob_teleport(&mut self, mob: Entity, to: Location) -> Outcome {
+        self.judge("blinking", &format!("{} is at {:.0} {:.0} {:.0} at once", who(&mob), to.x, to.y, to.z))
+    }
+
+    fn on_villager_job(&mut self, villager: Entity, job: Option<String>, was: Option<String>) -> Outcome {
+        let is = |job: Option<String>| job.map_or("nothing".to_string(), |j| plain(&j));
+        self.judge("jobs", &format!("{} becomes {}, and was {}", who(&villager), is(job), is(was)))
+    }
+
+    fn on_offers(&mut self, villager: Entity, offers: Vec<TradeOffer>) -> OffersOutcome {
+        let sells: Vec<ItemStack> = offers.into_iter().map(|o| o.gives).collect();
+        match self.judge("trades", &format!("{} has {} to give", who(&villager), list(&sells))) {
+            Outcome::Cancel => OffersOutcome::Cancel,
+            _ => OffersOutcome::Allow,
         }
     }
 

@@ -8,7 +8,7 @@ use crate::game::mob::kinds::villager;
 use crate::game::mob::types_gen::id as ty;
 use crate::game::trade::{self, Cost, Offer};
 use crate::nbt::Tag;
-use crate::plugin::{self as pl, News};
+use crate::plugin::{self as pl, Ev, News};
 
 /// The most offers one merchant has.
 const OFFERS_MAX: usize = 128;
@@ -162,6 +162,17 @@ impl Sim {
             Some(m) if matches!(m.ty, ty::VILLAGER | ty::WANDERING_TRADER) && m.alive() => Ok(m),
             _ => Err("that is no villager or wandering trader".into()),
         }
+    }
+
+    /// What a merchant has to sell from now on, after plugins had their say.
+    pub(super) fn plugin_offers(&mut self, id: i32, offers: Vec<Offer>) -> Vec<Offer> {
+        if offers.is_empty() || !self.plugins.wants(Ev::Offers) {
+            return offers;
+        }
+        let Some(v) = self.api_entity(id) else { return offers };
+        let told: Vec<_> = offers.iter().filter_map(api_offer).collect();
+        let Some(now) = self.with_plugins(|rt, h| rt.on_offers(h, &v, told)).flatten() else { return offers };
+        now.iter().take(OFFERS_MAX).map(game_offer).filter_map(|o| o.inspect_err(|e| log::warn!("a plugin has {} sell something it cannot: {e}", v.kind)).ok()).collect()
     }
 
     pub(super) fn plug_villager_trades(&mut self, id: i32) -> Result<Vec<pl::TradeOffer>, String> {

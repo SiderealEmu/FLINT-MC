@@ -1,0 +1,14 @@
+[package]
+name = "quests"
+version = "0.1.0"
+edition = "2024"
+description = "Things to do, one at a time: mine, hunt, jump, bake, with the progress on the screen and a reward"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

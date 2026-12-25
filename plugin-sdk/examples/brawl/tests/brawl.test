@@ -54,3 +54,13 @@ test On a phone the button says what it does
   Steve uses Alex
   Steve sees "Alex is on their feet again" in the action bar
   Steve does not see "Help up" on the button
+
+test Potions do nothing to who is knocked out
+  Alex joins in survival at 0 -60 0
+  Steve joins in survival at 2 -60 0
+  console runs /damage Alex 100 minecraft:generic
+  Alex sees "Knocked out" as a title
+  console runs /summon minecraft:splash_potion 1 -58.5 0 {Item:{id:"minecraft:splash_potion",components:{"minecraft:potion_contents":{potion:"minecraft:strength"}}}}
+  wait 1 seconds
+  check entity @a[name=Steve,nbt={active_effects:[{id:"minecraft:strength"}]}]
+  check not entity @a[name=Alex,nbt={active_effects:[{id:"minecraft:strength"}]}]

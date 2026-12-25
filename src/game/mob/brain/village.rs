@@ -394,21 +394,29 @@ fn assign_profession_from_job_site() -> Box<dyn Task> {
         }
         // The kind is read in the block's own dimension; one in another is not known here.
         if let Some(prof) = here(cx, &dim).then(|| cx.poi.kind_at(p)).flatten().and_then(villager::profession_for) {
-            villager::set_profession(m, prof);
-            villager::refresh_brain_later(m);
+            takes_job(m, cx, prof);
         }
         true
     })
 }
 
+/// Another profession, once plugins that listen for that were asked.
+fn takes_job(m: &mut Mob, cx: &mut Cx, job: i32) {
+    if cx.ask_jobs {
+        cx.push(Action::TakesJob { id: m.id, job });
+        return;
+    }
+    villager::set_profession(m, job);
+    villager::refresh_brain_later(m);
+}
+
 /// `ResetProfession`: without a job site, one that never traded loses its profession.
 fn reset_profession() -> Box<dyn Task> {
-    one_shot(&[(Mem::JobSite, Absent)], |m, _cx| {
+    one_shot(&[(Mem::JobSite, Absent)], |m, cx| {
         let d = villager::get(m);
         let can_be_fired = d.profession != villager::NONE && d.profession != villager::NITWIT;
-        if can_be_fired && villager::xp(m) == 0 && d.level <= 1 {
-            villager::set_profession(m, villager::NONE);
-            villager::refresh_brain_later(m);
+        if can_be_fired && villager::xp(m) == 0 && d.level <= 1 && !(cx.ask_jobs && cx.tick < m.keeps_job_until) {
+            takes_job(m, cx, villager::NONE);
             return true;
         }
         false
