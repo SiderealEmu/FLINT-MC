@@ -51,6 +51,11 @@ const NEAR: f64 = 0.1;
 const SUNK: f64 = 0.9;
 /// What of a player stays when they are (`Relative`): all but how fast they fall.
 const STAYS: u16 = 0x1ff & !0x40;
+/// How fast somebody falls who is to come down on a structure, and how many ticks before that,
+/// besides those the news takes, they go along with it.
+const FALLING: f64 = 0.2;
+const SOON: u64 = 4;
+const FAR_DOWN: f64 = 24.0;
 /// How far above a structure a player in the air still goes along with it.
 const ABOVE: f64 = 6.0;
 /// The same as `NEAR` for what the server moves itself.
@@ -560,6 +565,23 @@ impl Sim {
         self.mobs.solids.feet.get(&id).is_some_and(|f| f.on.is_some())
     }
 
+    /// Whether their feet are on the floor of a structure.
+    pub(super) fn has_landed(&self, id: i32) -> bool {
+        self.mobs.solids.feet.get(&id).is_some_and(|f| f.on.is_some_and(|o| o.air == 0))
+    }
+
+    /// Whether a block of a solid structure reaches into `area`, where the player's client has it.
+    pub(super) fn structure_near(&self, id: i32, area: &Aabb) -> bool {
+        let solids = &self.mobs.solids;
+        let seen = solids.feet.get(&id).map_or(self.tick, |f| f.known(self.tick));
+        solids.trail.keys().any(|&s| {
+            let Some((shape, then, _)) = self.stood_lately(s, seen) else { return false };
+            let mut any = false;
+            Stands { shape: &shape, pos: then.pos, turn: then.turn }.each_in(area, |_| any = true);
+            any
+        })
+    }
+
     /// Who stands on a structure of this level, lowest id first.
     pub(super) fn standing_on(&self, structure: i32) -> Vec<i32> {
         let feet = &self.mobs.solids.feet;
@@ -609,17 +631,36 @@ impl Sim {
         let (was, above) = (f.on, f.aboves.iter().rev().find(|a| a.0 <= seen).map_or(0.0, |a| a.1));
         let (mut on, mut sunk) = (None, 0.0);
         let ids: Vec<i32> = self.mobs.solids.trail.keys().copied().collect();
+        let sinks = -self.players[&id].melee.known[1];
         for s in ids {
             let mine = was.filter(|w| w.structure == s);
-            if !pos.on_ground && mine.is_none() {
+            if !pos.on_ground && mine.is_none() && sinks < FALLING {
                 continue;
             }
             let Some((shape, then, before)) = self.stood_lately(s, seen) else { continue };
+            let rose = (then.pos[1] - before.pos[1]).max(0.0);
+            if !pos.on_ground && mine.is_none() {
+                // Who is about to fall onto it goes along from here on, like one who jumped: a
+                // floor on its way up would be past the feet before there is word that they came
+                // down on it.
+                let far = (sinks + rose) * (now.saturating_sub(seen).min(10) + SOON) as f64;
+                let below = Aabb::at(feet, width, 0.0).inflate(-0.01, 0.0, -0.01);
+                let below = Aabb { min: [below.min[0], feet[1] - far, below.min[2]], ..below };
+                let mut over = false;
+                Stands { shape: &shape, pos: then.pos, turn: then.turn }.each_in(&below, |b| over |= b.bb.max[1] <= feet[1]);
+                if over {
+                    on = Some(On { structure: s, at: then.inside(feet), walk: [0.0; 3], air: 1 });
+                    break;
+                }
+                continue;
+            }
             // How far the feet are above the floor: a hair, or as far as that went down in
             // this tick, for clients let their player follow in the next.
             let up = if mine.is_some() { above } else { 0.0 };
             let fell = (before.pos[1] - then.pos[1]).max(0.0) + NEAR;
-            let deep = if mine.is_some_and(|w| w.air == 0) { SUNK } else { NEAR };
+            // (Its crates go after what they ride only when the player has taken its step.)
+            let lands = sinks >= FALLING && mine.is_none_or(|w| w.air > 0);
+            let deep = if mine.is_some_and(|w| w.air == 0) { SUNK } else { NEAR + if lands { rose } else { 0.0 } };
             let mut gap: Option<f64> = None;
             let under = Aabb::at(feet, width, 0.0).inflate(-0.01, 0.0, -0.01);
             let under = Aabb { min: [under.min[0], feet[1] - fell, under.min[2]], max: [under.max[0], feet[1] + deep, under.max[2]] };
@@ -630,7 +671,9 @@ impl Sim {
                 }
             });
             if let Some(g) = gap {
-                sunk = if g < -0.001 { -g } else { 0.0 };
+                // (Who comes down with the jacks round their legs is lifted by those in a moment.)
+                let lifts = if lands && mine.is_some() { rose } else { 0.0 };
+                sunk = if g < -0.001 - lifts { -g } else { 0.0 };
                 on = Some(On { structure: s, at: then.inside([feet[0], feet[1] - up - g, feet[2]]), walk: [0.0; 3], air: 0 });
                 break;
             }
@@ -801,6 +844,23 @@ impl Sim {
         f.took.truncate(LAG as usize);
     }
 
+    /// The floor of a structure that a player over it falls to, if they fall.
+    fn falls_to(&self, id: i32, on: On, feet: P3) -> Option<f64> {
+        let p = &self.players[&id];
+        if on.air == 0 || p.melee.known[1] > -FALLING {
+            return None;
+        }
+        let (shape, at, _) = self.stood_lately(on.structure, self.tick)?;
+        let under = Aabb::at(feet, p.width(), 0.0).inflate(-0.01, 0.0, -0.01);
+        let mut top: Option<f64> = None;
+        Stands { shape: &shape, pos: at.pos, turn: at.turn }.each_in(&Aabb { min: [under.min[0], feet[1] - FAR_DOWN, under.min[2]], ..under }, |b| {
+            if b.bb.max[1] <= feet[1] {
+                top = Some(top.map_or(b.bb.max[1], |t| t.max(b.bb.max[1])));
+            }
+        });
+        top
+    }
+
     /// How far a structure that comes from the side pushes a player who is in its way.
     fn pushed_by(&self, id: i32, near: &[(i32, Arc<Shape>)]) -> Option<P3> {
         let p = &self.players[&id];
@@ -843,7 +903,7 @@ impl Sim {
         let speed = self.players[&id].melee.known;
         let mut round = Aabb::at(feet, 0.6, 1.8).inflate(ROUND[0], 0.0, ROUND[0]);
         (round.min[1], round.max[1]) = (round.min[1] - ROUND[1], round.max[1] + ROUND[2]);
-        if f.on.is_none() {
+        if f.on.is_none_or(|o| o.air > 0) {
             // On the way to it: what it gets to while the news is under way.
             for i in 0..3 {
                 let v = (speed[i] * 8.0).clamp(-24.0, 24.0);
@@ -992,7 +1052,7 @@ impl Sim {
         let mut feet = self.players[&id].feet();
         // How far it goes in this tick, and most likely in the next: up as far as it can.
         let mut goes = [0.0; 3];
-        if f.on.is_none_or(|o| o.air > 0)
+        if f.on.is_none_or(|o| o.air > 0 && self.players[&id].melee.known[1] > -FALLING)
             && let Some((s, above)) = self.lifted_by(id, &near)
         {
             // It comes from below: they stand on it from now on, with the floor held back until
@@ -1025,6 +1085,8 @@ impl Sim {
             // Where the client has the feet by the time it hears of this.
             let late = (now - f.known(now).min(now)).min(10) as f64;
             feet = at.outside([0, 1, 2].map(|i| on.at[i] + if i == 1 { 0.0 } else { on.walk[i] * late }));
+            // (For who falls to it the jacks are to be there before they are.)
+            feet[1] = self.falls_to(id, on, feet).unwrap_or(feet[1]);
             // Up: as far as the jacks go, and the floor with it. (It never goes up without
             // them, not by a hair.)
             let up = if d[1] > 0.0 || f.above < -0.008 { d[1].max(0.0) - f.above } else { 0.0 };
