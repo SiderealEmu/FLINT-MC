@@ -51,6 +51,7 @@ mod replay;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", not(target_feature = "sse4.1")))]
 mod rounding;
 mod skin;
+mod start;
 mod terminal;
 mod text;
 mod textfilter;
@@ -65,29 +66,6 @@ use std::sync::Arc;
 /// The land is saved at least this often while there is something to save, whether the game asks
 /// for it or not.
 const AUTOSAVE_AT_LAST: std::time::Duration = std::time::Duration::from_secs(360);
-/// Vanilla's option to start with its own data pack only.
-const SAFE_MODE_ARG: &str = "--safeMode";
-/// Say whether this Flint runs the server's plugins, and end: 0 if it does, 1 if one cannot run.
-const CHECK_PLUGINS_ARG: &str = "--check-plugins";
-/// Make a folder to write a plugin in, and end.
-const NEW_PLUGIN_ARG: &str = "--new-plugin";
-
-/// What `flint --help` says.
-const HELP: &str = "\
-flint [flint.toml]                     runs the server (the file is made if there is none)
-flint [flint.toml] --safeMode          with vanilla's data pack alone
-flint [flint.toml] --check-plugins     says whether this Flint runs the server's plugins, and ends
-flint [flint.toml] --measure           measures this machine again, to choose settings that fit it, and ends
-flint [flint.toml] --backups           lists the world's backups, and ends
-flint [flint.toml] --backup [name]     takes a backup of a world no server has open, and ends
-flint [flint.toml] --restore <number>  takes the world back to a backup, and ends; with --to <folder>
-                                       it makes a new world of it there and leaves this one alone
-flint --new-plugin <folder> [language] makes a folder to write a plugin in, in rust (if no language is named), java
-                                       or kotlin; once more: renews the SDK in it
-flint --test-plugin                    plays the tests of the plugin in this folder, on both editions
-flint --test-plugin <what> ...         the same with these plugins and tests (files, folders), or tests with this name
-flint --version, flint --help";
-
 /// The `[plugins]` section of the settings.
 fn plugin_settings(cfg: &config::Config) -> plugin::Settings {
     plugin::Settings {
@@ -136,11 +114,11 @@ fn main() {
         std::process::exit(upgrade::sockets::wait_for(pid));
     }
     match first {
-        Some("--help" | "-h") => return println!("{HELP}"),
+        Some("-h") => return println!("{}", start::HELP),
         Some("--version" | "-V") => return println!("{}", version()),
         Some(machine::NUMBERS_ARG) => std::process::exit(machine::print_numbers()),
-        Some(NEW_PLUGIN_ARG) => {
-            let made = args.get(2).ok_or(format!("flint {NEW_PLUGIN_ARG} <folder>: which folder?")).and_then(|f| plugin::starter::make(f.as_ref(), args.get(3).map(String::as_str)));
+        Some(start::NEW_PLUGIN) => {
+            let made = args.get(2).ok_or(format!("flint {} <folder>: which folder?", start::NEW_PLUGIN)).and_then(|f| plugin::starter::make(f.as_ref(), args.get(3).map(String::as_str)));
             return match made {
                 Ok(said) => println!("{said}"),
                 Err(e) => {
@@ -177,7 +155,15 @@ fn main() {
     // flint [flint.toml] [--safeMode | --check-plugins | --measure | --backup...]
     let mut args = args;
     let backups = if test.is_none() { backup::shell::take_args(&mut args) } else { None };
-    let path = args.iter().skip(1).find(|a| ![SAFE_MODE_ARG, CHECK_PLUGINS_ARG, machine::MEASURE_ARG, playtest::PLAY_ARG].contains(&a.as_str())).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("flint.toml"));
+    args.retain(|a| a != playtest::PLAY_ARG);
+    let start = start::read(&args[1..]).unwrap_or_else(|e| {
+        eprintln!("{e}\n`flint --help` lists what there is.");
+        std::process::exit(1)
+    });
+    if start.help {
+        return println!("{}", start::HELP);
+    }
+    let path = start.config.clone().unwrap_or_else(|| "flint.toml".into());
     let mut cfg = match config::Config::load(&path) {
         Ok(c) => c,
         Err(e) => {
@@ -190,7 +176,11 @@ fn main() {
         terminal::colour();
     }
     cfg.news.iter().for_each(|n| log::info!("{n}"));
-    cfg.remarks.iter().for_each(|r| log::warn!("{r}"));
+    cfg.remarks.iter().chain(&start.remarks).for_each(|r| log::warn!("{r}"));
+    if start.init_settings {
+        return log::info!("Initialized '{}'", std::path::absolute(&path).unwrap_or(path).display());
+    }
+    start.settle(&mut cfg);
     if let Some(wanted) = backups {
         std::process::exit(match wanted.and_then(|w| backup::shell::run(w, &cfg.backup, std::path::Path::new(&cfg.world))) {
             Ok(said) => {
@@ -206,7 +196,7 @@ fn main() {
     if let Some((part, _)) = &mut test {
         playtest::settle(&mut cfg, part);
     }
-    if args.iter().any(|a| a == CHECK_PLUGINS_ARG) {
+    if start.check_plugins {
         let (lines, good) = if cfg.plugins.enabled { plugin::check_folder(&plugin_settings(&cfg)) } else { (Vec::new(), true) };
         lines.iter().for_each(|l| println!("{l}"));
         std::process::exit(!good as i32);
@@ -219,7 +209,7 @@ fn main() {
         log::error!("{e}");
         std::process::exit(1);
     }
-    if args.iter().any(|a| a == machine::MEASURE_ARG) {
+    if start.measure {
         std::process::exit(machine::measure_again(&cfg));
     }
     // (Players wait during a live update, and a server for a test lives for a moment.)
@@ -235,7 +225,7 @@ fn main() {
     let collected = plugin::collect(&plugins);
     // The data packs' files (the plugins' among them) that are read once, before anything
     // else looks at the game's data: world generation, dimensions, enchantments...
-    if args.iter().any(|a| a == SAFE_MODE_ARG) {
+    if start.safe_mode {
         log::warn!("Safe mode active, only vanilla datapack will be loaded");
         game::start_packs::set_safe_mode();
     }
@@ -261,18 +251,28 @@ fn main() {
         if e.contains(game::plugin_packs::PREFIX) {
             log::error!("A plugin's files are among them: to start without that plugin, write its id into off.txt in the plugins folder");
         }
-        log::error!("Failed to load datapacks, can't proceed with server load. You can either fix your datapacks or reset to vanilla with {SAFE_MODE_ARG}");
+        log::error!("Failed to load datapacks, can't proceed with server load. You can either fix your datapacks or reset to vanilla with {}", start::SAFE_MODE);
         std::process::exit(1);
     };
     let notes = game::start_packs::read(world_dir, initial.as_ref().map(|(e, d)| (&e[..], &d[..]))).unwrap_or_else(|e| broken_packs(e));
     collected.install(&plugins, notes);
     game::start_packs::check().unwrap_or_else(|e| broken_packs(e));
+    // Vanilla region-file-compression and sync-chunk-writes, before any chunk is saved.
+    world::region::configure(&cfg.region_file_compression, cfg.sync_chunk_writes);
+    // (Not again in a live update.)
+    if !upgrade::taking_over() && (start.force_upgrade || start.recreate_region_files) {
+        let want = world::optimize::Wanted { erase_cache: start.erase_cache, recreate: start.recreate_region_files };
+        if let Err(e) = world::optimize::force_upgrade(world_dir, &want) {
+            log::error!("cannot upgrade world \"{}\": {e}", cfg.world);
+            std::process::exit(1);
+        }
+    }
     let mut rt = tokio::runtime::Builder::new_multi_thread();
     if cfg.worker_threads > 0 {
         rt.worker_threads(cfg.worker_threads);
     }
     let rt = rt.enable_all().thread_name("flint-worker").on_thread_park(memory::rest).build().expect("tokio runtime");
-    let code = rt.block_on(run(cfg, plugins, test.map(|(part, _)| Arc::new(part))));
+    let code = rt.block_on(run(cfg, start, plugins, test.map(|(part, _)| Arc::new(part))));
     logger::finish();
     if code != 0 {
         std::process::exit(code);
@@ -281,13 +281,11 @@ fn main() {
     rt.shutdown_background();
 }
 
-async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Arc<playtest::Part>>) -> i32 {
+async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Settings, test: Option<Arc<playtest::Part>>) -> i32 {
     let started = std::time::Instant::now();
     // What can be built without touching the saved game is built first: the terrain
     // generator and the packets every Bedrock player gets. In a live update the old server
     // is still running the game meanwhile, and nobody waits for this.
-    // Vanilla region-file-compression and sync-chunk-writes, before any chunk is saved.
-    world::region::configure(&cfg.region_file_compression, cfg.sync_chunk_writes);
     // Vanilla reads generator-settings at startup whatever the level type, and will not
     // start when it is not a JSON object.
     let generator_settings = {
@@ -304,7 +302,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
             }
         }
     };
-    let gen_opts = world::GenOptions {
+    let mut gen_opts = world::GenOptions {
         structures: cfg.generate_structures,
         level_type: cfg.level_type.clone(),
         seed: cfg.seed.clone(),
@@ -312,6 +310,9 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         far: cfg.far_terrain.options(),
         generator_settings: Some(generator_settings),
     };
+    if start.demo {
+        gen_opts.of_the_demo();
+    }
     let prepared = world::World::prepare(std::path::Path::new(&cfg.world), &gen_opts);
     // Otherwise nobody waits for the last bits but the first player: what takes a moment is
     // made on threads of its own while the rest starts.
@@ -335,6 +336,13 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
     if takeover.is_some() && std::env::var_os("FLINT_TEST_UPGRADE_FAIL").is_some() {
         log::error!("FLINT_TEST_UPGRADE_FAIL is set: giving up the takeover");
         return 3;
+    }
+    // (In a live update it is the old process's until it has let go.)
+    if takeover.is_none()
+        && let Err(e) = start.write_pid()
+    {
+        log::error!("{e}");
+        return 1;
     }
     // From here players are waiting, if this is a takeover.
     let taking = std::time::Instant::now();
@@ -364,12 +372,20 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
         let world = world.clone();
         std::thread::Builder::new().name("spawn-search".into()).spawn(move || world.search_spawn()).expect("a thread for the spawn search");
     }
-    cfg.hardcore = world::level_hardcore(std::path::Path::new(&cfg.world), fresh.then_some(cfg.hardcore));
+    cfg.hardcore = world::level_hardcore(std::path::Path::new(&cfg.world), fresh.then_some(cfg.hardcore && !start.demo));
     // The experiments: a world made now takes them from its initial packs, and keeps them.
     let features = game::features::level_features(std::path::Path::new(&cfg.world), fresh.then(|| config::pack_list(&cfg.initial_enabled_packs)).as_deref());
     game::features::set_world(features);
+    if start.demo && fresh {
+        cfg.difficulty = "normal".into();
+    }
     if cfg.hardcore {
         cfg.difficulty = "hard".into();
+    }
+    // (The demo's world has one, too.)
+    let bonus_chest = fresh && (start.bonus_chest || start.demo);
+    if bonus_chest && let Err(e) = world::note_bonus_chest(std::path::Path::new(&cfg.world)) {
+        log::warn!("could not save that the world has a bonus chest: {e}");
     }
     // Vanilla goes on without a filter when its settings are wrong.
     let text_filter = textfilter::TextFilter::from_config(&cfg.text_filtering_config, cfg.text_filtering_version).unwrap_or_else(|e| {
@@ -410,6 +426,8 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
             initial_packs: fresh.then(|| (config::pack_list(&cfg.initial_enabled_packs), config::pack_list(&cfg.initial_disabled_packs))),
             max_chained_neighbor_updates: cfg.max_chained_neighbor_updates,
             entity_broadcast_range_percentage: cfg.entity_broadcast_range_percentage.clamp(10, 1000),
+            demo: start.demo,
+            bonus_chest,
             ..Default::default()
         },
         plugins,
@@ -602,6 +620,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
                 log::error!("could not take over from the running server: {e}");
                 return 1;
             }
+            start.write_pid().unwrap_or_else(|e| log::error!("{e}"));
             let ms = |d: std::time::Duration| d.as_secs_f64() * 1000.0;
             log::info!(
                 "Flint took over in {:.1} ms (world {:.0} ms, game {:.0} ms, Java listener {:.0} ms, Bedrock listener {:.0} ms)",

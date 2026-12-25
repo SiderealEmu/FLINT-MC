@@ -27,6 +27,17 @@ fn client_only(key: &str) -> Option<&'static str> {
         "advMode.notEnabled.spawner" => "Spawner blocks are not enabled",
         "entity.not_summonable" => "Can't summon entity of type %s",
         "sign.click_actions_disabled" => "Click actions are disabled for this sign",
+        "demo.day.1" => "This demo will last five game days. Do your best!",
+        "demo.day.2" => "Day Two",
+        "demo.day.3" => "Day Three",
+        "demo.day.4" => "Day Four",
+        "demo.day.5" => "This is your last day!",
+        "demo.day.warning" => "Your time is almost up!",
+        "demo.reminder" => "The demo time has expired. Buy the game to continue or start a new world!",
+        "demo.demoExpired" => "Demo time's up!",
+        "demo.help.fullWrapped" => {
+            "This demo will last 5 in-game days (about 1 hour and 40 minutes of real time). Check the advancements for hints! Have fun!"
+        }
         _ => return None,
     })
 }

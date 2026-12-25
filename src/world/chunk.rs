@@ -750,6 +750,8 @@ pub struct Chunk {
     /// Blocks of plugins that are not here: a stand-in is in their places, and they are
     /// saved as what they were.
     pub missing: Option<Box<Missing>>,
+    /// It was read from a file that has no light of it (relit.rs).
+    pub unlit: bool,
     /// The dimension the chunk belongs to (its build range inside the storage, sky light).
     pub dim: super::dim::Dim,
 }
@@ -883,6 +885,7 @@ impl Chunk {
             extra: Extra::default(),
             fresh: None,
             missing: None,
+            unlit: false,
             dim: super::dim::Dim::Overworld,
         }
     }
@@ -1217,6 +1220,7 @@ impl Chunk {
         // Light written by vanilla (isLightOn) or by Flint itself is trusted.
         if !lit || (dim.has_skylight() && !sky_known) {
             super::light::relight_chunk_standalone(&mut ch);
+            ch.unlit = true;
         }
         Ok(ch)
     }
