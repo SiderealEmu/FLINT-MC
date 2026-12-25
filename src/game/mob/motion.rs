@@ -1345,7 +1345,8 @@ fn apply_effects(m: &mut Mob, cx: &mut Cx, effects: Effects) {
     }
 }
 
-/// How often a mob anywhere caught fire so that plugins may be asked (it only ever grows).
+/// How often a mob anywhere, or one that is only thought of ahead, caught fire so that plugins may be
+/// asked (it only ever grows).
 static LIT: AtomicU64 = AtomicU64::new(0);
 
 pub fn lit_so_far() -> u64 {

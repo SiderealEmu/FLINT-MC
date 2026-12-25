@@ -388,6 +388,24 @@ fn plugins_say_whether_fire_takes() {
     }
 }
 
+/// Mobs are thought ahead while blocks have their turns, and catch fire in a thought: plugins are
+/// asked as soon as it is so.
+#[test]
+fn plugins_are_asked_of_mobs_that_caught_fire_in_a_thought() {
+    let Some(mut r) = ring("fight_fire_thought", Edition::Java, Rules::java(), true) else { return };
+    r.s.mobs.luck.patient = true;
+    r.rules("sumo");
+    let cow = new(&mut r.s, "minecraft:cow", 4.5, 4.5, None);
+    r.s.run_tick();
+    let used = r.s.mobs.luck.used;
+    r.s.set_and_update([4, -60, 4], st("lava", &[]));
+    for tick in 0..6 {
+        r.s.run_tick();
+        assert!(r.s.mobs.list[&cow].fire_ticks <= 0, "tick {tick}: it burns, and no plugin was asked");
+    }
+    assert!(r.s.mobs.luck.used > used, "none of it was thought ahead");
+}
+
 /// Zombies in the sun, a burning arrow, lava: what set them alight is told, once.
 #[test]
 fn what_set_somebody_alight_is_told_once() {
