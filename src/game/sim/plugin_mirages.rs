@@ -1,7 +1,7 @@
 //! What only one player sees, or only a few: blocks a plugin shows in place of the real ones
 //! (`show-blocks`), and entities that only some players are sent (`set-seen-by`).
 
-use super::plugins::{api_pos, block_input, game_dim, state_string};
+use super::plugins::{api_pos, block_state, game_dim, state_string};
 use super::*;
 use crate::game::mirage::Sea;
 use crate::plugin::{self as pl, Ev};
@@ -46,7 +46,7 @@ impl Sim {
                 (None, _) => None,
                 (Some(b), Some((name, state))) if b == name => Some(state),
                 (Some(b), _) => {
-                    let state = block_input(b)?.state;
+                    let state = block_state(b)?;
                     last = Some((b, state));
                     Some(state)
                 }
@@ -75,16 +75,41 @@ impl Sim {
 
     /// Show a player the sea of some chunks higher or lower than it is.
     pub(super) fn plug_show_sea(&mut self, id: i32, chunks: &[pl::ShownSea]) -> Result<(), String> {
+        self.show_seas(id, chunks.iter().map(|c| (c, None)))
+    }
+
+    /// The same with something on top of it here and there.
+    pub(super) fn plug_show_covered_sea(&mut self, id: i32, covers: &[String], chunks: &[pl::CoveredSea]) -> Result<(), String> {
+        let covers = covers.iter().map(|b| block_state(b)).collect::<Result<Vec<u16>, String>>()?;
         let mut list = Vec::with_capacity(chunks.len());
         for c in chunks {
+            let cover = match c.cover.len() {
+                0 => None,
+                256 => {
+                    let mut states = Box::new([crate::data::generated::AIR; 256]);
+                    for (state, n) in states.iter_mut().zip(&c.cover).filter(|(_, n)| **n > 0) {
+                        *state = *covers.get(*n as usize - 1).ok_or_else(|| format!("there is no cover {n}, only {}", covers.len()))?;
+                    }
+                    states.iter().any(|s| *s != crate::data::generated::AIR).then_some(states)
+                }
+                n => return Err(format!("the cover of a chunk has 256 places, not {n}")),
+            };
+            list.push((&c.sea, cover));
+        }
+        self.show_seas(id, list.into_iter())
+    }
+
+    fn show_seas<'a>(&mut self, id: i32, chunks: impl Iterator<Item = (&'a pl::ShownSea, Option<Box<[u16; 256]>>)>) -> Result<(), String> {
+        let mut list = Vec::with_capacity(chunks.size_hint().0);
+        for (c, cover) in chunks {
             let (dim, x, z) = (game_dim(c.chunk.dimension), c.chunk.x, c.chunk.z);
             let (low, high) = c.heights.iter().fold((0, 0), |(l, h), v| (v.div_euclid(8).min(l), v.div_euclid(8).max(h)));
             let inside = |y: i64| (dim.min_y() as i64..dim.max_y() as i64).contains(&y);
-            if x.unsigned_abs() >= 1_875_000 || z.unsigned_abs() >= 1_875_000 || !inside(c.y as i64 + low as i64) || !inside(c.y as i64 + high as i64 + 1) {
+            if x.unsigned_abs() >= 1_875_000 || z.unsigned_abs() >= 1_875_000 || !inside(c.y as i64 + low as i64) || !inside(c.y as i64 + high as i64 + 2) {
                 return Err(format!("the sea at {} of chunk {x} {z} is outside the world", c.y));
             }
             let sea = match <[i8; 256]>::try_from(&c.heights[..]) {
-                Ok(high) => high.iter().any(|h| *h != 0).then(|| Arc::new(Sea { y: c.y, high })),
+                Ok(high) => (cover.is_some() || high.iter().any(|h| *h != 0)).then(|| Arc::new(Sea { y: c.y, high, cover })),
                 Err(_) if c.heights.is_empty() => None,
                 Err(_) => return Err(format!("the sea of a chunk has 256 heights, not {}", c.heights.len())),
             };
