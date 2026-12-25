@@ -90,34 +90,56 @@ fn a_boat_rocks_on_and_an_eye_of_ender_flies_on_when_their_data_is_merged() {
     }
 }
 
-/// Bedrock players hear of every move in the tick it is made, and of nothing that lies still; Java
-/// players never do in that way.
+/// Bedrock players hear of every move in the tick it is made, and of what came to rest until a
+/// round is over, then no more; Java players never do in that way.
 #[test]
 fn bedrock_players_hear_of_every_move() {
+    use super::light_tracker::ROUND;
     let mut s = sim("light-tracker-bedrock");
     let (_, mut java) = join(&mut s, [8.5, -60.0, 0.5]);
     let (p, mut rx) = join(&mut s, [8.5, -60.0, 2.5]);
     s.players.get_mut(&p).unwrap().snap.edition = crate::game::Edition::Bedrock;
     let id = s.spawn_entity([0.5, -50.0, 0.5], [0.0; 3], Body::Item { stack: stack("stone", 1), pickup_delay: 32767 });
-    let (mut falling, mut lying) = (0, 0);
+    let (mut falling, mut lying, mut round) = (0, 0, None);
     for t in 0..80 {
         while rx.try_recv().is_ok() || java.try_recv().is_ok() {}
         let was = s.entities[&id].pos;
         s.run_tick();
         let now = s.entities[&id].pos;
-        let told: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok())
-            .filter_map(|e| if let Event::EntitiesMoved(l) = &*e { Some(l.clone()) } else { None })
-            .flatten()
-            .map(|(i, pos, _)| (i, pos))
-            .collect();
-        if now == was {
-            lying += 1;
-            assert!(told.is_empty(), "tick {t}: {told:?}");
+        let told: Vec<_> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::ThingsGo { list, at } = &*e { Some((list.clone(), *at)) } else { None }).collect();
+        lying = if now == was { lying + 1 } else { 0 };
+        falling += (now != was) as i32;
+        if lying < ROUND && falling > 0 {
+            let [(list, at)] = &told[..] else { panic!("tick {t}: {told:?}") };
+            assert_eq!(list.iter().map(|m| (m.0, m.1)).collect::<Vec<_>>(), [(id, now)], "tick {t}");
+            assert!(round.is_none_or(|r: u8| (r + 1) % ROUND == *at), "tick {t}: {round:?} {at}");
+            round = Some(*at);
         } else {
-            falling += 1;
-            assert_eq!(told, [(id, now)], "tick {t}");
+            assert!(told.is_empty(), "tick {t}: {told:?}");
         }
-        assert!(!std::iter::from_fn(|| java.try_recv().ok()).any(|e| matches!(&*e, Event::EntitiesMoved(_))));
+        assert!(!std::iter::from_fn(|| java.try_recv().ok()).any(|e| matches!(&*e, Event::ThingsGo { .. })));
     }
     assert!(falling > 15 && lying > 20, "{falling} {lying}");
+}
+
+/// Whoever is told only when a round comes to their turn, near, far or on the way from the one to the
+/// other, has everything where it is within a round of its coming to rest.
+#[test]
+fn far_players_miss_no_last_place() {
+    use super::light_tracker::{ROUND, pace};
+    let mut rng = fastrand::Rng::with_seed(12);
+    for _ in 0..2000 {
+        let rest = rng.u32(1..40);
+        let start = rng.u32(1..100);
+        let (mut blocks, mut has) = (rng.f64() * 100.0, 0);
+        for tick in start..start + rest + ROUND as u32 {
+            // (What it did: a new place each tick until it rests.)
+            let is = (tick - start + 1).min(rest);
+            blocks = (blocks + rng.f64() * 30.0 - 15.0).abs();
+            if tick as u8 % ROUND % pace(blocks * blocks) == 0 {
+                has = is;
+            }
+        }
+        assert_eq!(has, rest);
+    }
 }
