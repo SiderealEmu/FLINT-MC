@@ -469,6 +469,11 @@ events! {
     WeatherChange,
     PluginStop,
     Suspicion,
+    Loot,
+    NightSkip,
+    SetSpawn,
+    PickItem,
+    MobPickup,
 }
 
 /// Every event there is.
@@ -982,6 +987,9 @@ pub trait Host {
     fn suspicions(&mut self, player: i32) -> Vec<(Suspicion, u32)> {
         Vec::new()
     }
+    fn kicked(&self, player: i32) -> Option<String> {
+        None
+    }
     fn raids(&mut self, dimension: Dimension) -> Vec<Raid> {
         Vec::new()
     }
@@ -1454,6 +1462,9 @@ pub trait Host {
     fn run_command_as(&mut self, id: i32, line: &str);
     /// Whether player `id` has a permission (`perms`); false for nobody online.
     fn has_permission(&self, id: i32, node: &str) -> bool {
+        false
+    }
+    fn member_has_permission(&self, uuid: &str, node: &str) -> bool {
         false
     }
     fn groups(&self) -> Vec<PlayerGroup> {
@@ -2039,6 +2050,10 @@ pub struct Plugins {
     /// Pressure plates that plugins kept up, and under whom, with the world's time until which
     /// they are not asked about the same one again.
     pub kept_up: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3], i32), u64>,
+    /// The same for mobs that plugins kept from picking up an item (the mob, the item).
+    pub left_lying: std::collections::BTreeMap<(i32, i32), u64>,
+    /// And for nights that go on because a plugin said so.
+    pub long_nights: std::collections::BTreeMap<crate::world::dim::Dim, u64>,
 }
 
 /// Chunks a plugin waits for, each with its dimension.
@@ -2610,6 +2625,11 @@ impl Ev {
             Ev::Note => "a note block",
             Ev::Raid => "a raid",
             Ev::Suspicion => "something the anti-cheat had against a player",
+            Ev::Loot => "what is in a chest",
+            Ev::NightSkip => "the end of a night",
+            Ev::SetSpawn => "where a player comes back",
+            Ev::PickItem => "picking a block's item",
+            Ev::MobPickup => "a mob picking up an item",
             Ev::PortalOpen => "a new portal",
             Ev::Push => "a blast's push",
             Ev::Lead => "a lead",

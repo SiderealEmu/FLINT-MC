@@ -1,0 +1,38 @@
+before every test
+  Alex joins
+  console runs /setblock 2 -60 0 minecraft:chest{LootTable:"minecraft:chests/village/village_toolsmith"}
+
+test Everybody finds something of their own
+  Sam joins
+  Alex uses 2 -60 0
+  Alex sees "Treasure" in the menu
+  Alex closes
+  Sam uses 2 -60 0
+  Sam sees "Treasure" in the menu
+  Sam closes
+  check block 2 -60 0 minecraft:chest{LootTable:"minecraft:chests/village/village_toolsmith"}
+
+test What is left there is there again
+  console runs /give Alex minecraft:dirt 5
+  Alex uses 2 -60 0
+  Alex clicks minecraft:dirt in the inventory with shift
+  Alex has no minecraft:dirt
+  Alex closes
+  the server restarts
+  Alex joins
+  Alex uses 2 -60 0
+  Alex sees "Treasure" in the menu
+  Alex sees "Dirt" in the menu
+
+test A broken chest has no loot in it
+  console runs /setblock 2 -60 0 minecraft:air destroy
+  wait 1 second
+  check not entity @e[type=item,nbt={Item:{id:"minecraft:iron_ingot"}}]
+  check not entity @e[type=item,nbt={Item:{id:"minecraft:bread"}}]
+  check not entity @e[type=item,nbt={Item:{id:"minecraft:stick"}}]
+
+test A chest of one's own is as ever
+  console runs /setblock 2 -60 0 minecraft:air
+  console runs /setblock 2 -60 0 minecraft:chest
+  Alex uses 2 -60 0
+  Alex does not see "Treasure"

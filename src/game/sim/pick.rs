@@ -9,6 +9,7 @@ use super::*;
 use crate::game::block_data;
 use crate::game::inventory::Inventory;
 use crate::nbt::{Compound, Tag};
+use crate::plugin::Picked;
 
 /// A block's item when it is not the item that places it.
 fn other_item(state: u16) -> Option<&'static str> {
@@ -90,6 +91,11 @@ impl Sim {
         if p.dead || p.gamemode == 3 || !in_reach(p, pos[0], pos[1], pos[2], self.s.combat.block_reach_buffer) {
             return;
         }
+        let at = super::plugins::api_pos(pos, self.dim());
+        if !self.plugin_pick(id, data, |_| Some(Picked::Block(at))) {
+            return;
+        }
+        let Some(p) = self.players.get(&id) else { return };
         let (data, bedrock) = (data && p.gamemode == 1, p.snap.edition == Edition::Bedrock);
         let mut stack = self.clone_item(pos, data);
         if stack.is_empty() {
@@ -119,7 +125,7 @@ impl Sim {
         };
         // (Bedrock clients pick from further away in creative mode.)
         let more = if p.snap.edition == Edition::Bedrock && p.gamemode == 1 { (12.0 - p.entity_reach()).max(0.0) } else { 0.0 };
-        if !p.reaches_entity(&bb, 3.0 + more) {
+        if !p.reaches_entity(&bb, 3.0 + more) || !self.plugin_pick(id, data, |s| s.api_entity(target).map(Picked::Entity)) {
             return;
         }
         if let Some(m) = self.mobs.list.get(&target) {
