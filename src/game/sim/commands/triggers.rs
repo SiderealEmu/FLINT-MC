@@ -516,11 +516,12 @@ impl Sim {
         self.fire(id, t, None, |_, _| true);
     }
 
-    /// Every tick (`ServerPlayer.tick` and `doTick`): tick, levitation, location every 20
+    /// Every tick (`ServerPlayer.tick` and `doTick`): inventory_changed, tick, levitation, location every 20
     /// ticks of the player's life, the blocks the player is inside, and what changed since
     /// the last tick (dimension, effects, falls, lava rides, recipes learned).
     pub(super) fn adv_player_tick(&mut self, id: i32) {
         self.adv_worn(id);
+        self.tell_inventory(id);
         self.adv_player(id, kind::TICK);
         self.adv_watch(id);
         let Some(age) = self.players.get(&id).map(|p| p.age) else { return };
@@ -1259,7 +1260,7 @@ mod tests {
         // Stone Age: cobblestone in the inventory (inventory_changed with an item tag).
         assert!(!done(&s, p, "minecraft:story/mine_stone"));
         s.players.get_mut(&p).unwrap().inv.add(stack("cobblestone"));
-        s.flush();
+        s.tell_inventory(p);
         assert!(done(&s, p, "minecraft:story/mine_stone"));
         // The recipe advancement for stone bricks wants stone, not cobblestone.
         assert!(!done(&s, p, "minecraft:recipes/building_blocks/stone_bricks"));

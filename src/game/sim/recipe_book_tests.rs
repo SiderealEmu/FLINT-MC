@@ -149,7 +149,7 @@ fn recipes_taken_away_stay_away() {
     let knows = |s: &Sim| s.players[&id].book.known.contains(&recipes().by_key["minecraft:stick"]);
     let mut planks = |s: &mut Sim, slot| {
         put(s, id, slot, "oak_planks", 1);
-        s.flush();
+        s.tell_inventory(id);
         knows(s)
     };
     assert!(planks(&mut s, 1), "learned with the first planks");

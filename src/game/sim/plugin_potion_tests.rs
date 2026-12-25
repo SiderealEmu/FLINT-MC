@@ -186,7 +186,10 @@ fn a_shulker_and_a_dog_stay_where_they_are() {
 
 #[test]
 fn villagers_work_as_plugins_let_them() {
-    let Some((mut s, _, mut rx)) = heralded("potion-jobs") else { return };
+    let Some((mut s, id, mut rx)) = heralded("potion-jobs") else { return };
+    // (Out of the way: one in it who does not budge can hold a villager back for good.)
+    let at = &mut s.players.get_mut(&id).unwrap().snap.pos;
+    (at.x, at.z) = (-2.5, 3.5);
     s.set_clock(OVERWORLD, 1000);
     wait_for_poi(&mut s);
     pen(&mut s, [-4, -4], [8, 5]);
@@ -202,10 +205,7 @@ fn villagers_work_as_plugins_let_them() {
             told(s, &mut rx).iter().any(|l| l == line)
         })
     };
-    let first = wait(&mut s, "a villager becomes librarian, and was nothing, but that is forbidden");
-    let m = &s.mobs.list[&v];
-    let doing = m.ai.brain.as_ref().map(|b| b.running());
-    assert!(first, "at {:?}, on the ground {}, tickets {:?}, {:?}, does {doing:?}", m.pos, m.on_ground, s.mobs.poi.get(lectern).map(|r| r.free_tickets()), m.ai.mind.describe());
+    assert!(wait(&mut s, "a villager becomes librarian, and was nothing, but that is forbidden"));
     assert_eq!(job(&s), villager::NONE);
     assert!(!s.mobs.list[&v].ai.mind.has(Mem::JobSite), "somebody else may have the lectern");
     assert_eq!(s.mobs.poi.get(lectern).map(|r| r.free_tickets()), Some(1));
