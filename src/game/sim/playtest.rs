@@ -779,7 +779,7 @@ impl Play<'_> {
                 }
                 self.send(ToGame::Respawn { id });
                 self.until(|s| Ok((!s.player(i)?.dead).then_some(())))?.ok_or("nothing came of it")?;
-                self.send(ToGame::Loaded { id });
+                self.loaded(id);
             }
             Act::BeAt(place) => {
                 let goal = place.block(feet);
@@ -906,8 +906,17 @@ impl Play<'_> {
         self.send(ToGame::HasPack { id });
         self.sim.keep_land();
         self.tick();
-        self.send(ToGame::Loaded { id });
+        self.loaded(id);
         Ok(())
+    }
+
+    /// Their game shows the world. A test does not wait the three seconds until a Bedrock player can be
+    /// hurt either.
+    fn loaded(&mut self, id: i32) {
+        self.send(ToGame::Loaded { id });
+        if let Some(p) = self.sim.players.get_mut(&id) {
+            p.spawn_protection = 0;
+        }
     }
 
     fn is(&mut self, name: &str, state: State) -> Done {
