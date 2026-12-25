@@ -2131,7 +2131,7 @@ impl pl::Host for Sim {
     }
 
     fn find_player(&self, name: &str) -> Option<pl::Player> {
-        self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| self.to_api(p))
+        self.players.named(name).map(|p| self.to_api(p))
     }
 
     fn known_player(&self, who: &str) -> Option<pl::KnownPlayer> {

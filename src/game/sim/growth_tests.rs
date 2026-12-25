@@ -3,6 +3,7 @@
 
 use super::redstone_tests::{TestSim, sim};
 use super::update::*;
+use crate::game::command_out::CmdEvent;
 use super::*;
 
 impl TestSim {
@@ -326,16 +327,42 @@ fn eyeblossoms_open_at_night_and_tell_their_neighbours() {
     s.command_setblock([0, -60, 0], "closed_eyeblossom");
     s.command_setblock([2, -60, 0], "closed_eyeblossom");
     s.command_setblock([0, -60, 3], "potted_closed_eyeblossom");
+    let (_, mut rx) = super::environment_tests::join(&mut s, [1.5, -60.0, 1.5]);
+    // The colours of the bits that rose, and what was heard.
+    let mut told = move || {
+        let (mut bits, mut heard) = (Vec::new(), Vec::new());
+        while let Ok(e) = rx.try_recv() {
+            match &*e {
+                Event::Cmd(c) => {
+                    if let CmdEvent::Particle { particle, pos, .. } = &**c {
+                        // (Three doubles of the place it flies to come after the kind, then the colour.)
+                        assert_eq!(crate::game::particle::name(particle.ty), "trail");
+                        let c = particle.java.len() - 1 - 4;
+                        bits.push((pos.map(|v| v.floor() as i32), i32::from_be_bytes(particle.java[c..c + 4].try_into().unwrap())));
+                    }
+                }
+                Event::Sound { java, .. } if java.contains("eyeblossom") => heard.push(java.to_string()),
+                Event::LevelSound { name, .. } if name.starts_with("open") => heard.push(name.to_string()),
+                _ => {}
+            }
+        }
+        (bits, heard)
+    };
     s.tick_at_random([0, -60, 0], 1);
     assert_eq!(s.nm([0, -60, 0]), "closed_eyeblossom", "closed by day");
     s.set_clock(0, 18000);
     s.tick_at_random([0, -60, 0], 1);
     assert_eq!(s.nm([0, -60, 0]), "open_eyeblossom");
     assert_eq!(s.nm([2, -60, 0]), "closed_eyeblossom");
+    let orange = 16545810;
+    let owned = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+    assert_eq!(told(), (vec![([0, -60, 0], orange)], owned(&["block.eyeblossom.open_long", "open_long"])));
     s.run(25);
     assert_eq!(s.nm([2, -60, 0]), "open_eyeblossom", "the neighbour follows a few ticks later");
+    assert_eq!(told(), (vec![([2, -60, 0], orange)], owned(&["block.eyeblossom.open", "open"])));
     s.tick_at_random([0, -60, 3], 1);
     assert_eq!(s.nm([0, -60, 3]), "potted_open_eyeblossom");
+    assert_eq!(told(), (vec![([0, -60, 3], orange)], owned(&["block.eyeblossom.open_long", "open_long"])));
 }
 
 #[test]

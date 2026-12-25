@@ -1,6 +1,7 @@
 //! Tables worked out from the data packs' tags: made when first asked for, and again after a
 //! `/reload` that changed the tags.
 
+use super::blocks::{flag, registry};
 use super::items::{self, Bits};
 use parking_lot::Mutex;
 use std::borrow::Cow;
@@ -82,7 +83,11 @@ impl BlockTag {
     /// Whether a block, by its index, is in it.
     #[inline]
     pub fn has(&self, block: u16) -> bool {
-        self.bits.get_or_init(|| items::tags().block(&self.name).unwrap_or(&NOTHING)).contains(block)
+        self.bits().contains(block)
+    }
+    #[inline]
+    pub fn bits(&self) -> &'static Bits {
+        self.bits.get_or_init(|| items::tags().block(&self.name).unwrap_or(&NOTHING))
     }
 }
 
@@ -124,8 +129,56 @@ impl FluidTag {
     }
 }
 
+/// Whether a block takes the breath of whoever is in it (`isSuffocating`): one that fills its block
+/// and is in the tag `causes_suffocation`, but for those that have a rule of their own.
+#[inline]
+pub fn suffocates(state: u16) -> bool {
+    // (Nothing while the tag says what vanilla's does, which is what the flag is made from.)
+    static OTHERS: Reloaded<Option<Box<[bool]>>> = Reloaded::new();
+    match OTHERS.get_or_init(breath_by_tag) {
+        None => registry().info(state).has(flag::SUFFOCATES),
+        Some(all) => all[state as usize],
+    }
+}
+
+fn breath_by_tag() -> Option<Box<[bool]>> {
+    let r = registry();
+    let tag = items::tags().block("causes_suffocation").unwrap_or(&NOTHING);
+    let by_flag = |s: usize| r.info(s as u16).has(flag::SUFFOCATES);
+    let by_tag = |s: usize| {
+        // (Blocks that plugins add are as their templates are.)
+        let block = r.block_of(s as u16);
+        if s >= r.vanilla_states || own_breath(block.name) {
+            return by_flag(s);
+        }
+        tag.contains(r.block_index(s as u16)) && *r.shapes[r.info(s as u16).shape as usize] == [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]]
+    };
+    let all: Box<[bool]> = (0..r.info.len()).map(by_tag).collect();
+    all.iter().enumerate().any(|(s, &b)| b != by_flag(s)).then_some(all)
+}
+
+/// Blocks with an `isSuffocating` of their own in `Blocks`.
+fn own_breath(name: &str) -> bool {
+    matches!(name, "mangrove_roots" | "glass" | "tinted_glass" | "moving_piston" | "piston" | "sticky_piston" | "farmland" | "dirt_path" | "soul_sand" | "mud")
+        || ["_leaves", "_stained_glass", "copper_grate", "shulker_box"].iter().any(|end| name.ends_with(end))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn what_suffocates_follows_from_the_tag() {
+        let r = super::registry();
+        let tag = super::items::tags().block("causes_suffocation").unwrap();
+        let wrong: Vec<_> = (0..r.vanilla_states as u16)
+            .filter(|&s| {
+                let full = *r.shapes[r.info(s).shape as usize] == [[0.0, 0.0, 0.0, 1.0, 1.0, 1.0]];
+                !super::own_breath(r.block_of(s).name) && r.info(s).has(super::flag::SUFFOCATES) != (full && tag.contains(r.block_index(s)))
+            })
+            .map(|s| r.block_of(s).name)
+            .collect();
+        assert_eq!(wrong, [""; 0]);
+    }
+
     use super::*;
 
     #[test]

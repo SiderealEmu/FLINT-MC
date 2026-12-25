@@ -17,7 +17,8 @@ use super::super::types_gen::meta;
 use super::super::view::BlockView;
 use super::super::{Action, Cx, Damage, Mob, fluid, motion};
 use super::{Hang, Note, attached_hurt, hang, hang_mut};
-use crate::data::blocks::{flag, registry};
+use crate::data::blocks::registry;
+use crate::data::reloaded::suffocates;
 use crate::game::banner::{DYES, dye_id};
 use crate::game::physics::Aabb;
 use crate::game::{DamageKind, ItemStack};
@@ -165,11 +166,6 @@ fn covers(boxes: &[Aabb], area: &Aabb) -> bool {
         }
     }
     true
-}
-
-/// `BlockState.isSuffocating`.
-fn suffocates(state: u16) -> bool {
-    registry().info(state).has(flag::SUFFOCATES)
 }
 
 /// `isCoveredBySuffocatingBlocks`: every block the box reaches into suffocates.

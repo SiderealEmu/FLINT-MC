@@ -144,7 +144,7 @@ impl Skins {
 impl Sim {
     /// The skin that a player with this name brought, if they are here, and how to get the rest of it.
     fn skin_of_player(&self, name: &str) -> Option<(Parts, Option<Errand>)> {
-        let p = self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(name))?;
+        let p = self.players.named(name)?;
         let (java, mut bedrock) = match self.plugins.skins.worn.get(&p.snap.id) {
             Some(w) => w.own.clone(),
             None => (p.snap.properties.clone(), p.snap.skin.clone()),

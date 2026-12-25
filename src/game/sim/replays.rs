@@ -1041,7 +1041,7 @@ impl Sim {
             },
             (["join", name @ ..], Some(id)) => {
                 let name = name.join(" ");
-                let with = self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(&name)).and_then(|p| p.watching.as_ref()).map(|w| w.what);
+                let with = self.players.named(&name).and_then(|p| p.watching.as_ref()).map(|w| w.what);
                 match with {
                     Some(What::Show(n)) => {
                         if let Some(s) = self.show(n) {
@@ -1070,7 +1070,7 @@ impl Sim {
         let mut of = Vec::new();
         for n in args.iter().skip(1) {
             let n = n.trim_end_matches(',');
-            match self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(n)) {
+            match self.players.named(n) {
                 Some(p) => of.push((p.snap.uuid, p.snap.name.to_string())),
                 None => return vec![red(format!("{n} is not here."))],
             }

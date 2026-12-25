@@ -332,7 +332,8 @@ what it sends.
   instead of 1.3; the vanilla server takes 26.3, 6.1, 6.2, 7.5 and 2.6. Test builds work
   the looks out the long way as well and compare. A selector starts from the shortest list there
   is: those with the tag, of the kind, near the place or with the score it asks for, and it passes
-  over dimensions where nobody is. Advancements that only ask for the player's other advancements
+  over dimensions where nobody is. A score's made-up holder (`#timer`) could be a player's name
+  too, so names are found by an index: with 200 players online that takes 0.05 µs, not 0.75. Advancements that only ask for the player's other advancements
   are looked at when one of those changed, not every tick. The words of an answer or an error are
   put together only if there is somebody to hear them.
 - **Data is shared until somebody changes it.** Items, command storage, texts and saved entities

@@ -215,7 +215,7 @@ impl Sim {
 
     /// The player with this name (any case), if online.
     pub(in crate::game::sim) fn player_by_name(&self, name: &str) -> Option<i32> {
-        self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| p.snap.id)
+        self.players.named(name).map(|p| p.snap.id)
     }
 
     /// An entity's plain name (vanilla `getName().getString()`).

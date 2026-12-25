@@ -32,8 +32,8 @@ const TRAIL_TICKS: i32 = 50;
 /// A creaking that is gone (not loaded yet) is waited for this long.
 const GRACE_TICKS: u32 = 30;
 /// The trail towards the creaking, and towards the heart.
-const ORANGE: i32 = 16545810;
-const GRAY: i32 = 6250335;
+pub(super) const ORANGE: i32 = 16545810;
+pub(super) const GRAY: i32 = 6250335;
 
 /// Bedrock level events: the smoke a heart's creaking comes out of (its size in the data),
 /// the bits it falls into, and the trail.
@@ -319,6 +319,16 @@ impl Sim {
         self.broadcast_near(pos, range, Event::Cmd(Arc::new(CmdEvent::Particle { particle: p, force: far, pos, delta, speed: 0.0, count })));
     }
 
+    /// A bit of a colour that flies from one place to another (`TrailParticleOption`), for Java
+    /// players.
+    pub(super) fn trail(&self, from: [f64; 3], to: [f64; 3], color: i32, ticks: i32, far: bool) {
+        let mut o = Compound::new();
+        o.insert("target", Tag::List(6, to.map(Tag::Double).to_vec()));
+        o.insert("color", Tag::Int(color));
+        o.insert("duration", Tag::Int(ticks));
+        self.java_particle("trail", &o, far, from, [0.0; 3], 1);
+    }
+
     /// `isProtector`. A heart that isn't loaded is taken at the creaking's word.
     fn heart_protects(&mut self, home: P, id: i32) -> bool {
         if !self.world.is_loaded(ChunkPos::of_block(home[0], home[2])) {
@@ -385,11 +395,7 @@ impl Sim {
                 let there: [f64; 3] = std::array::from_fn(|a| bb.min[a] + fastrand::f64() * (bb.max[a] - bb.min[a]));
                 let here: [f64; 3] = std::array::from_fn(|a| pos[a] as f64 + fastrand::f64());
                 let (from, to) = if out { (here, there) } else { (there, here) };
-                let mut o = Compound::new();
-                o.insert("target", Tag::List(6, to.map(Tag::Double).to_vec()));
-                o.insert("color", Tag::Int(color));
-                o.insert("duration", Tag::Int(fastrand::i32(0..40) + 10));
-                self.java_particle("trail", &o, true, from, [0.0; 3], 1);
+                self.trail(from, to, color, fastrand::i32(0..40) + 10, true);
             }
         }
         let mut tag = Compound::new();
