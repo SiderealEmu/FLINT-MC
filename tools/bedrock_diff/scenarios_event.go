@@ -74,7 +74,7 @@ var eventCases = []eventCase{
 	{name: "slime dies", java: []string{"summon slime X -60 Z {Size:1}"}, bedrock: []string{"summon slime X -60 Z 0 0 minecraft:spawn_medium"}, then: []string{"kill @e[type=slime]"}, ticks: 40},
 	{name: "pig hurt", java: []string{"summon pig X -60 Z {NoAI:1b}"}, bedrock: []string{"summon pig X -60 Z"}, then: []string{"damage @e[type=pig,limit=1] 2"}, bthen: []string{"damage @e[type=pig,c=1] 2"}, ticks: 14},
 	{name: "pig struck by lightning", java: []string{"summon pig X -60 Z"}, then: []string{"summon lightning_bolt X -60 Z"}, ticks: 20},
-	{name: "villager struck by lightning", java: []string{"summon villager X -60 Z"}, bedrock: []string{"summon villager_v2 X -60 Z"}, then: []string{"summon lightning_bolt X -60 Z"}, ticks: 20},
+	{name: "villager struck by lightning", java: []string{"summon villager X -60 Z"}, then: []string{"summon lightning_bolt X -60 Z"}, ticks: 20},
 	{name: "wither", then: []string{"summon wither X -60 Z"}, ticks: 10},
 	{name: "warden", then: []string{"summon warden X -60 Z"}, ticks: 10},
 	{name: "evoker fangs", then: []string{"summon evoker_fangs X -60 Z"}, bthen: []string{"summon evocation_fang X -60 Z"}, ticks: 30},

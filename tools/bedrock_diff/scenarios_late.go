@@ -10,7 +10,7 @@ func init() {
 	late("a redstone torch burns out", 120, []string{"setblock X -60 Z stone", "setblock X -59 Z+1 stone", "setblock X -59 Z redstone_wire"}, nil,
 		[]string{"setblock X -60 Z+1 redstone_wall_torch[facing=south]"}, []string{`setblock X -60 Z+1 redstone_torch ["torch_facing_direction"="north"]`})
 	late("a zombie makes a villager one of its own", 40, []string{"difficulty hard", "summon zombie X -60 Z {NoAI:1b}", "summon villager X+2 -60 Z {NoAI:1b}"},
-		[]string{"difficulty hard", "summon zombie X -60 Z", "summon villager_v2 X+2 -60 Z"},
+		[]string{"difficulty hard", "summon zombie X -60 Z", "summon villager X+2 -60 Z"},
 		[]string{"damage @e[type=villager,limit=1] 100 minecraft:mob_attack by @e[type=zombie,limit=1]"}, []string{"damage @e[type=villager_v2] 100 entity_attack entity @e[type=zombie,c=1]"})
 	power := []string{"setblock X -60 Z+1 redstone_block"}
 	for _, b := range [][3]string{{"an iron trapdoor", "iron_trapdoor", "iron_trapdoor"}, {"a fence gate", "oak_fence_gate", "fence_gate"}, {"a copper bulb", "copper_bulb", "copper_bulb"},
@@ -40,7 +40,11 @@ func init() {
 		return []string{"fill X-1 -61 Z-1 X+1 -57 Z+1 glass", "fill X -60 Z X -57 Z water", "summon " + mob + " X -60 Z"}
 	}
 	late("a cow in deep water", 420, column("cow"), nil, []string{"time set 1000"}, nil)
-	late("a snow golem in deep water", 60, column("snow_golem"), nil, []string{"time set 1000"}, nil)
+	for _, mob := range []string{"snow_golem", "pig", "horse", "villager", "witch", "pillager", "vindicator", "ravager", "piglin", "hoglin", "panda", "polar_bear", "fox", "cat", "ocelot", "rabbit",
+		"llama", "camel", "strider", "sniffer", "parrot", "bee", "allay", "mooshroom", "wandering_trader", "slime", "ghast", "blaze", "breeze", "silverfish", "cave_spider", "shulker",
+		"copper_golem", "vex", "phantom", "warden", "creaking", "turtle", "frog", "axolotl", "sulfur_cube", "happy_ghast", "magma_cube", "endermite"} {
+		late("deep water: "+mob, 4, column(mob), nil, []string{"time set 1000"}, nil)
+	}
 	late("a piglin in deep water", 420, column("piglin"), nil, []string{"time set 1000"}, nil)
 	late("an item on a cactus", 40, []string{"setblock X -61 Z sand", "setblock X -60 Z cactus"}, nil, []string{`summon item X -58 Z {Item:{id:"minecraft:stick",count:1}}`}, []string{"setblock X -57 Z torch", "setblock X -57 Z air destroy"})
 	late("an orb in lava", 40, []string{"setblock X -60 Z lava"}, nil, []string{"summon experience_orb X -58 Z {Value:3s}"}, []string{"summon xp_orb X -58 Z"})

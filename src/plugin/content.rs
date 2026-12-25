@@ -600,6 +600,12 @@ pub fn cooldown_id(group: &str) -> String {
     if group.contains(':') { group.to_string() } else { format!("minecraft:{group}") }
 }
 
+/// The same for Bedrock's clients: Mojang's server says `minecraft:wind_charge` though its item list
+/// says `wind_charge`, and the fruit's group has a name of its own.
+pub fn bedrock_cooldown_id(group: &str) -> String {
+    if group == "chorus_fruit" { "minecraft:chorusfruit".into() } else { cooldown_id(group) }
+}
+
 /// The vanilla item every plugin item is made of.
 pub fn carrier() -> Option<u16> {
     items::item_id(CARRIER)
@@ -4214,6 +4220,7 @@ pub mod tests {
         let compass = ItemStack::new(bow.id, 1);
         let keys = [bow.cooldown_group(), horn.cooldown_group(), compass.cooldown_group()];
         assert_eq!(keys.clone().map(|k| cooldown_id(&k)), ["gems:bow", "gems:horn", "minecraft:recovery_compass"]);
+        assert_eq!(["gems:bow", "shield", "chorus_fruit"].map(bedrock_cooldown_id), ["gems:bow", "minecraft:shield", "minecraft:chorusfruit"]);
         assert_eq!(["gems:bow", "gems:horn", "minecraft:recovery_compass"].map(|id| cooldown_named(id).unwrap()), keys);
         assert!(cooldown_named("gems:none").is_none() && cooldown_named("minecraft:air").is_none());
     }

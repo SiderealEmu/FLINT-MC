@@ -1977,6 +1977,7 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
                 if !(bonus > 0.0 && m.rng.double() >= 1.0 / (bonus + 1.0)) {
                     set_air(m, m.air - 1);
                 }
+                cx.push(super::Action::BedrockEvent { pos: mouth(m), id: BEDROCK_BUBBLES.0, data: BEDROCK_BUBBLES.1 });
                 if m.air <= -20 {
                     set_air(m, 0);
                     cx.push(super::Action::EntityEvent { id: m.id, event: 67 });
@@ -2005,6 +2006,17 @@ pub fn base_tick(m: &mut Mob, cx: &mut Cx) {
             on_hit.late = true;
         }
     }
+}
+
+/// The level event with which Mojang's Bedrock server shows the breath of a mob under water, in
+/// every tick, and how many bubbles that is. (Java's players see bubbles when it hurts.)
+const BEDROCK_BUBBLES: (i32, i32) = (2015, 8);
+
+/// Where those bubbles rise: at the height of the head, for an animal before its body.
+fn mouth(m: &Mob) -> [f64; 3] {
+    let animal = super::ride::is_animal(m.ty) && m.ty != super::types_gen::id::HOGLIN;
+    let (before, yaw) = (if animal { m.width() * 0.85 } else { 0.0 }, (m.body_yaw as f64).to_radians());
+    [m.pos[0] - yaw.sin() * before, m.pos[1] + m.height() * 0.85, m.pos[2] + yaw.cos() * before]
 }
 
 pub fn set_air(m: &mut Mob, air: i32) {

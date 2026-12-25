@@ -167,3 +167,35 @@ fn going_out_is_seen_on_bedrock() {
     }
     assert_eq!((hiss, smoke), (1, 1));
 }
+
+/// Who breathes air shows bubbles under water in every tick on Bedrock: an animal before its body,
+/// others at their head, the undead none (tools/bedrock_diff, `events` with EVENT="deep water").
+#[test]
+fn breath_under_water_is_seen_on_bedrock() {
+    for (kind, before) in [("cow", Some(0.765)), ("pillager", Some(0.0)), ("hoglin", Some(0.0)), ("zombie", None), ("iron_golem", None)] {
+        let mut t = sim(&format!("fall-bubbles-{kind}"));
+        calm(&mut t);
+        let (_, mut rx) = join(&mut t, [6.5, -60.0, 0.5]);
+        for (x, z) in (-1..2).flat_map(|x| (-1..2).map(move |z| (x, z))) {
+            for y in -60..-56 {
+                t.command_setblock([x, y, z], "water");
+            }
+        }
+        let id = t.summon_nbt(kind, [0.5, -60.0, 0.5], &nbt("{NoAI:1b,PersistenceRequired:1b}")).unwrap();
+        run(&mut t, 5);
+        let high = t.mobs.list[&id].height() * 0.85 - 60.0;
+        let mut seen = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            if let Event::BedrockLevelEvent { id: 2015, data: 8, pos } = &*e {
+                seen.push(*pos);
+            }
+        }
+        let Some(before) = before else {
+            assert!(seen.is_empty(), "{kind}: {seen:?}");
+            continue;
+        };
+        assert!(seen.len() >= 4, "{kind}: {seen:?}");
+        let near = |a: f32, b: f64| (a as f64 - b).abs() < 0.02;
+        assert!(seen.iter().all(|p| near(p[0], 0.5) && near(p[1], high) && near(p[2], 0.5 + before)), "{kind}: {seen:?}, {high}");
+    }
+}
