@@ -151,7 +151,7 @@ pub fn parse(ty: u16, opts: Option<&Compound>) -> Result<Particle, String> {
                     let v = ((p[0] as i64 & 0x3FF_FFFF) << 38) | ((p[2] as i64 & 0x3FF_FFFF) << 12) | (p[1] as i64 & 0xFFF);
                     b.i64_be(v);
                 }
-                Some("entity") => return Err("Entity vibration destinations are not supported yet".into()),
+                Some("entity") => return Err("Entity position sources are not allowed".into()),
                 _ => return Err("Unknown registry key in ResourceKey[minecraft:root / minecraft:position_source_type]".into()),
             }
             b.var(int("arrival_in_ticks")?);

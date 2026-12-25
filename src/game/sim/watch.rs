@@ -343,7 +343,7 @@ impl Sim {
             // (Names on Bedrock may have spaces.)
             name => {
                 let name = name.join(" ");
-                let Some(of) = self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(&name)).map(|p| p.snap.id) else {
+                let Some(of) = self.players.named(&name).map(|p| p.snap.id) else {
                     return red(&format!("{name} is not here."));
                 };
                 if of == id {

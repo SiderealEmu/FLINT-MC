@@ -434,8 +434,7 @@ impl Sim {
         match a.get(name)? {
             // (A player's name in whatever case.)
             Arg::ScoreHolder(ScoreHolder::Name(n)) => {
-                let player = if n.starts_with('#') { None } else { self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(n)) };
-                Some(Holder::Name(player.map_or(n, |p| &p.snap.name).clone()))
+                Some(Holder::Name(self.players.named(n).map_or(n, |p| &p.snap.name).clone()))
             }
             Arg::ScoreHolder(ScoreHolder::Selector(s)) if s.is_source() => src.entity.and_then(|id| self.holder_here(id)),
             _ => None,
