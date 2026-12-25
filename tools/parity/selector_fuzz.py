@@ -4,7 +4,7 @@
   selector_fuzz.py WORK_DIR VANILLA_DIR FLINT_BINARY [SEED] [COUNT]
 
 Animals, items, stands, markers, displays and two players stand about, each with a number, tags, scores and a team of its
-own. Told is every command whose answer differs.
+own. Told is every command whose answer differs. Some have everybody ask in turn and change what the next one finds.
 """
 import os
 import random
@@ -79,6 +79,12 @@ def question():
     how = R.choice(('', 'positioned 0 -60 0 ', 'positioned 3.5 -59 -2 ', f'as @e[tag=n{R.randint(0, 39)}] ', f'as @e[tag=n{R.randint(0, 39)}] at @s ', 'as P0 at @s ', 'as P1 ', 'at P1 ', 'as @e[tag=a] ', 'as @e[tag=c] at @s ',
                     'in the_nether ', 'as @e[tag=b] at @s positioned 0.0 ~ 0.0 '))
     s = selector()
+    if R.random() < .3:  # Everybody asks in turn, and what they do changes what the next one finds.
+        does = R.choice(('tag @s add {t}', 'tag @s remove {t}', 'tag {s} add {t}', 'tag {s} remove {t}', 'scoreboard players add @s s1 1', 'tp @s ~{n} ~ ~', 'tp @s ~ ~ ~-{n}', 'team join red', 'team leave {s}', 'rotate @s ~90 ~10'))
+        does = does.format(t=R.choice(TAGS), n=R.choice((1, 3)), s=selector())
+        # (A player's own word on where they are would come in between.)
+        all = '[type=!player]' if does[:2] in ('tp', 'ro') else R.choice(('', '[tag=a]', '[tag=!b]', '[type=!player]'))
+        return f'execute as @e{all} at @s {R.choice(("if", "if", "unless"))} entity {s} run {does}'
     if R.random() < .35: return f'execute {how}{R.choice(("if", "unless"))} entity {s}'
     return f'execute {how}as {s} run scoreboard players get @s nr'
 
@@ -102,8 +108,10 @@ def run(kind, folder, where, scene, asks, out):
             while not (w.pos and w.id): time.sleep(0.02)
     for c in ('gamerule spawn_mobs false', 'forceload add -20 -20 20 20', 'gamemode creative P0', 'gamemode survival P1', 'tp P0 4 -60 4 30 10', 'tp P1 -6 -60 2.5 -100 -20', 'xp set P1 5 levels', 'team add red', 'team add blue',
               'team join red P0', 'scoreboard objectives add nr dummy', 'scoreboard objectives add s1 dummy', 'scoreboard objectives add s2 dummy', 'scoreboard players set P0 nr 100', 'scoreboard players set P1 nr 101',
-              'scoreboard players set P1 s1 4', 'kill @e[type=!player]'): s.cmd(c)
-    time.sleep(3)
+              'scoreboard players set P1 s1 4'): s.cmd(c)
+    # (A slime that spawned before the rule came leaves smaller ones.)
+    while time.sleep(1.5) or 'passed' in s.cmd('execute if entity @e[type=!player]'): s.cmd('kill @e[type=!player]')
+    time.sleep(2)
     s.cmd('tick freeze')
     for c in scene: s.cmd(c)
     out[kind] = [re.sub(r'\S* ?(\S*) has (-?\d+) \[nr\]', r' \2', s.cmd(a)) for a in asks]

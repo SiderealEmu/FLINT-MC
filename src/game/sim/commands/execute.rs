@@ -152,7 +152,11 @@ impl Sim {
         self.enter(src.dim);
         let a = Args { st };
         let p = exec_path(&a);
-        Ok(self.condition(&a, &p[1..], src)?.is_some() == (p[0] == "if"))
+        let is = match p[1] {
+            "entity" => self.selects_any(&a, "entities", src)?,
+            _ => self.condition(&a, &p[1..], src)?.is_some(),
+        };
+        Ok(is == (p[0] == "if"))
     }
 
     /// Where an entity in any level is, and its turn (yaw, pitch).
