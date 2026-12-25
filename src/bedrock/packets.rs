@@ -49,6 +49,7 @@ pub const ACTOR_PICK_REQUEST: u32 = 35;
 pub const PLAYER_ACTION: u32 = 36;
 pub const SET_ACTOR_DATA: u32 = 39;
 pub const SET_ACTOR_MOTION: u32 = 40;
+pub const MOVE_ACTOR_DELTA: u32 = 111;
 pub const RESPAWN: u32 = 45;
 pub const CHANGE_DIMENSION: u32 = 61;
 pub const DIMENSION_DATA: u32 = 180;

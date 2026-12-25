@@ -274,10 +274,19 @@ pub enum MobUpdate {
         at: [f32; 3],
     },
     /// As `Motion`, of a mob whose motion today's Java client does nothing with (`felt.rs`):
-    /// only for Bedrock clients and older Java ones.
+    /// only for older Java ones.
     Unfelt {
         id: i32,
         vel: [f64; 3],
+    },
+    /// What of a mob is new to Bedrock players far from it, who are told of it every sixth tick
+    /// (`far.rs`). `placed`: its place counts too (it rides nothing).
+    Far {
+        id: i32,
+        head_yaw: f32,
+        at: Stance,
+        news: u8,
+        placed: bool,
     },
 }
 
@@ -286,6 +295,7 @@ impl MobUpdate {
         match self {
             MobUpdate::Move { id, .. }
             | MobUpdate::Exact { id, .. }
+            | MobUpdate::Far { id, .. }
             | MobUpdate::Head { id, .. }
             | MobUpdate::Motion { id, .. }
             | MobUpdate::Power { id, .. }
@@ -414,11 +424,13 @@ pub struct Tracker {
     pub owed: Owed,
     /// Whether Java clients need its motion.
     pub felt: super::felt::Felt,
+    /// What Bedrock players far away were told.
+    pub far: super::far::Told,
 }
 
 crate::clone_fields!(Tracker {
     base, yaw, pitch, head, vel, ticks, teleport_delay, was_on_ground, was_riding, precise, passengers, force, sync_velocity, started, early,
-    equipment, worn, leash, steered, last, bounced, steps, owed, felt,
+    equipment, worn, leash, steered, last, bounced, steps, owed, felt, far,
 });
 
 impl Tracker {
@@ -450,6 +462,7 @@ impl Tracker {
             steps: Steps::default(),
             owed: Owed::default(),
             felt: Default::default(),
+            far: Default::default(),
         }
     }
 }

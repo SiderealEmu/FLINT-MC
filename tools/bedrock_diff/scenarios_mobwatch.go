@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"sort"
 	"strconv"
@@ -19,7 +20,8 @@ import (
 // keeps it to one server), "wait N" ticks, "phase name", "hit type" (the player hits the
 // nearest one), "use type" (uses what it holds on it), "hold item" (which it was given),
 // "throw" (uses that in the air), "goto x z" or "list" (what was seen since the last
-// list). X, Y and Z in a command are the player's feet, X+3 and Z-2.5 work too. With
+// list), "motions" (in how many ways each kind was moved since the last time, and each
+// speed that was told) or "paces" (how often, how far away). X, Y and Z in a command are the player's feet, X+3 and Z-2.5 work too. With
 // MOBWATCH_TYPES set, the metadata values show their types.
 func init() {
 	scenarios = append(scenarios, &Scenario{
@@ -31,7 +33,7 @@ func init() {
 			x, z := float64(e.Scn.Spot[0])+0.5, float64(e.Scn.Spot[1])+0.5
 			e.Place(c, x, z)
 			c.Ticks(20)
-			w := &watcher{c: c, mark: c.seq()}
+			w := &watcher{c: c, mark: c.seq(), spot: [2]float32{float32(x), float32(z)}}
 			for _, step := range strings.Split(os.Getenv("MOBWATCH"), ";") {
 				step = strings.TrimSpace(step)
 				if on, rest, ok := strings.Cut(step, ":"); ok && (on == "bds" || on == "flint") {
@@ -72,6 +74,8 @@ func init() {
 					c.Ticks(5)
 				case "throw":
 					c.useInAir()
+				case "motions", "paces":
+					e.Check(step, true, "%s", strings.Join(w.motions(word == "paces"), "\n       "))
 				case "list":
 					e.Check("seen", true, "%s", strings.Join(w.list(), "\n       "))
 				default:
@@ -145,6 +149,8 @@ func (w *watcher) attribute(id uint64, name string, value, max float32) string {
 type watcher struct {
 	c     *Client
 	mark  int
+	moved int
+	spot  [2]float32
 	types map[uint64]string
 	uniq  map[int64]uint64
 	flags map[uint64][2]int64
@@ -163,6 +169,78 @@ func (w *watcher) nearest(name string) (best uint64) {
 		}
 	})
 	return best
+}
+
+// motions sums up how each kind of entity was moved, or how often at which distance from the spot.
+func (w *watcher) motions(paces bool) (out []string) {
+	c, seen := w.c, map[string]map[string]int{}
+	c.State(func() {
+		types, at, last := map[uint64]string{}, map[uint64][3]float32{}, map[uint64]int64{}
+		for i, r := range c.recs {
+			count := func(id uint64, format string, a ...any) {
+				if i < w.moved {
+					return
+				}
+				t := types[id]
+				if seen[t] == nil {
+					seen[t] = map[string]int{}
+				}
+				seen[t][fmt.Sprintf(format, a...)]++
+			}
+			switch pk := r.Pk.(type) {
+			case *packet.StartGame:
+				types[pk.EntityRuntimeID] = "you"
+			case *packet.AddActor:
+				types[pk.EntityRuntimeID] = strings.TrimPrefix(pk.EntityType, "minecraft:")
+			case *packet.AddItemActor:
+				types[pk.EntityRuntimeID] = "item"
+			case *packet.AddPlayer:
+				types[pk.EntityRuntimeID] = "player"
+			case *packet.MoveActorAbsolute:
+				at[pk.EntityRuntimeID] = pk.Position
+				count(pk.EntityRuntimeID, "absolute flags %d", pk.Flags)
+			case *packet.MoveActorDelta:
+				what, p := "", at[pk.EntityRuntimeID]
+				for k, f := range []protocol.Optional[float32]{pk.PositionX, pk.PositionY, pk.PositionZ, pk.RotationX, pk.RotationY, pk.RotationYHead} {
+					v, ok := f.Value()
+					if ok {
+						what += "xyzpwh"[k : k+1]
+						if k < 3 {
+							p[k] = v
+						}
+					}
+				}
+				at[pk.EntityRuntimeID] = p
+				if paces {
+					after := min(9, (r.Ms-last[pk.EntityRuntimeID]+25)/50)
+					far := 5 * math.Round(math.Hypot(float64(p[0]-w.spot[0]), float64(p[2]-w.spot[1]))/5)
+					count(pk.EntityRuntimeID, "in %d ticks after %d at %.0f blocks", pk.Ticks, after, far)
+				} else {
+					count(pk.EntityRuntimeID, "delta %s ground %v force %v %v %v ticks %d", what, pk.OnGround, pk.ForceMove, pk.ForceMoveLocalEntity, pk.ForceCompletion, pk.Ticks)
+				}
+				last[pk.EntityRuntimeID] = r.Ms
+			case *packet.SetActorMotion:
+				count(pk.EntityRuntimeID, "motion")
+				if i >= w.moved {
+					v, p := pk.Velocity, at[pk.EntityRuntimeID]
+					if n := len(seen[types[pk.EntityRuntimeID]]); n < 40 {
+						count(pk.EntityRuntimeID, "at %d: motion %.3f %.3f %.3f, last seen at %.2f %.2f %.2f", (r.Ms-c.recs[0].Ms)/50, v[0], v[1], v[2], p[0], p[1], p[2])
+					}
+				}
+			}
+		}
+		w.moved = len(c.recs)
+	})
+	for t, all := range seen {
+		var said []string
+		for what, n := range all {
+			said = append(said, fmt.Sprintf("%d %s", n, what))
+		}
+		sort.Strings(said)
+		out = append(out, t+": "+strings.Join(said, "; "))
+	}
+	sort.Strings(out)
+	return
 }
 
 func (w *watcher) list() (out []string) {
