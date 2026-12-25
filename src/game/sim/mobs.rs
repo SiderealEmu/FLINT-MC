@@ -367,6 +367,8 @@ pub(super) struct Awake {
     pub rules: AwakeRules,
     /// The chunks asked about so far.
     known: std::cell::RefCell<Known>,
+    /// The one asked about last: whoever is next is mostly there too.
+    last: std::cell::Cell<((i32, i32), bool)>,
 }
 
 /// Chunks, and whether what is in them ticks.
@@ -391,7 +393,13 @@ fn chunk_at(pos: [f64; 3]) -> (i32, i32) {
 
 impl Awake {
     pub fn at(&self, region: &Region, pos: [f64; 3]) -> bool {
-        self.rules.at(&mut self.known.borrow_mut(), region, pos)
+        let (chunk, awake) = self.last.get();
+        if chunk == chunk_at(pos) {
+            return awake;
+        }
+        let awake = self.rules.at(&mut self.known.borrow_mut(), region, pos);
+        self.last.set((chunk_at(pos), awake));
+        awake
     }
 }
 
@@ -1458,7 +1466,7 @@ impl Sim {
             held: self.forced.whose_entities_tick().collect(),
             arena: self.arena_active(),
         };
-        Awake { rules, known: Default::default() }
+        Awake { rules, known: Default::default(), last: std::cell::Cell::new(((i32::MIN, i32::MIN), false)) }
     }
 
     /// `passenger.startRiding(vehicle, force)` for an `Action::Mount`.
@@ -2674,15 +2682,20 @@ impl Sim {
         // One look at them all, on every core: most of them only move.
         let looks = self.mobs.list.of_each(|id, m, out| {
             let odd = m.removed || m.effects_dirty || !m.passengers.is_empty() || m.vehicle.is_some() || m.seen_by.is_some() || m.unheard;
-            out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd));
+            out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd, m.removed, m.effects_dirty));
         });
         let odd: Vec<i32> = looks.iter().filter(|l| l.1).map(|l| l.0.id).collect();
-        let is = |s: &Sim, f: &dyn Fn(&Mob) -> bool| -> Vec<i32> { odd.iter().copied().filter(|id| s.mobs.list.get(id).is_some_and(|m| f(m))).collect() };
-        self.mobs_go(&is(self, &|m| m.removed));
+        let gone: Vec<i32> = looks.iter().filter(|l| l.2).map(|l| l.0.id).collect();
+        let mut dirty: Vec<i32> = looks.iter().filter(|l| l.3).map(|l| l.0.id).collect();
+        self.mobs_go(&gone);
+        if !gone.is_empty() {
+            // (Who rode them may look another way now.)
+            dirty = odd.iter().copied().filter(|id| self.mobs.list.get(id).is_some_and(|m| m.effects_dirty)).collect();
+        }
         self.track_mount_effects();
         // `ServerEntity.sendChanges` calls `updateDataBeforeSync`: only now is a mob seen to be
         // invisible or to glow.
-        for id in is(self, &|m| m.effects_dirty) {
+        for id in dirty {
             if let Some(m) = self.mobs.list.get_mut(&id) {
                 m.effects_dirty = false;
                 m.refresh_look();
@@ -2692,25 +2705,39 @@ impl Sim {
         self.mobs.seen.retain(|id, _| players.iter().any(|p| p.id == *id));
         let still = self.mobs.moving.is_empty();
         self.settle_structures();
+        // One look at the odd ones for all that is asked of them from here on.
+        let (mut here, mut carriers, mut private, mut unheard) = (Vec::with_capacity(odd.len()), Vec::new(), Vec::new(), Vec::new());
+        for (id, m) in odd.iter().filter_map(|id| Some((*id, self.mobs.list.get(id)?))) {
+            here.push(Mark::new(id, m.pos, m.t.tracking as i32));
+            if !m.passengers.is_empty() {
+                carriers.push((id, self.farthest_rider(m)));
+            }
+            // What a plugin lets only some players see.
+            if let Some(by) = &m.seen_by {
+                private.push((id, by.clone()));
+            }
+            if m.unheard {
+                unheard.push(id);
+            }
+        }
         // What the test below needs of each mob, in one flat list (in id order, as the lists of
         // who sees which are, so that one walk through both finds what changed).
         let mut marks: Vec<Mark> = match still {
             // (Some went, and those who rode them were put down somewhere.)
-            true if !odd.is_empty() => looks.into_iter().filter_map(|(k, odd)| if odd { self.mobs.list.get(&k.id).map(|m| Mark::new(k.id, m.pos, k.tracking)) } else { Some(k) }).collect(),
+            true if !odd.is_empty() => {
+                let mut here = here.into_iter().peekable();
+                looks.into_iter().filter_map(|(k, odd, ..)| if odd { here.next_if(|h| h.id == k.id) } else { Some(k) }).collect()
+            }
             true => looks.into_iter().map(|l| l.0).collect(),
             // (Moved with the structure they stand on.)
             false => self.mobs.list.iter().map(|(&id, m)| Mark::new(id, m.pos, m.t.tracking as i32)).collect(),
         };
         // `TrackedEntity.getEffectiveRange`: what carries someone is seen as far as they are.
-        for id in is(self, &|m| !m.passengers.is_empty()) {
-            let far = |p: i32| self.mobs.list.get(&p).map_or(PLAYER_TRACKING, |m| m.t.tracking as i32);
+        for (id, far) in carriers {
             if let Ok(i) = marks.binary_search_by_key(&id, |m| m.id) {
-                marks[i].tracking = self.indirect_passengers(id).into_iter().map(far).fold(marks[i].tracking, i32::max);
+                marks[i].tracking = marks[i].tracking.max(far);
             }
         }
-        // What a plugin lets only some players see.
-        let private: Vec<(i32, Arc<[Uuid]>)> = odd.iter().filter_map(|id| Some((*id, self.mobs.list.get(id)?.seen_by.clone()?))).collect();
-        let unheard = is(self, &|m| m.unheard);
         let mut shown: Vec<(i32, Vec<MobSpawn>)> = Vec::new();
         let mut hidden: Vec<(i32, Vec<i32>)> = Vec::new();
         let mut now = Vec::new();
@@ -2801,6 +2828,23 @@ impl Sim {
 }
 
 impl Sim {
+    /// From how far away the farthest seen of those who ride `v`, and of who rides them, is seen.
+    fn farthest_rider(&self, v: &Mob) -> i32 {
+        let mut far = i32::MIN;
+        for p in &v.passengers {
+            let Some(m) = self.mobs.list.get(p) else {
+                far = far.max(PLAYER_TRACKING);
+                continue;
+            };
+            far = far.max(m.t.tracking as i32);
+            if !m.passengers.is_empty() {
+                let all = self.indirect_passengers(*p).into_iter();
+                far = all.map(|p| self.mobs.list.get(&p).map_or(PLAYER_TRACKING, |m| m.t.tracking as i32)).fold(far, i32::max);
+            }
+        }
+        far
+    }
+
     /// The mobs with a shape of their own that Java players see now: their bones are worked
     /// out, and lit as the mob is where the place clients look at is inside a block.
     fn watch_bodies(&mut self, players: &[Watcher]) {

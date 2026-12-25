@@ -361,6 +361,8 @@ struct Conn {
     shopkeeper: bool,
     /// The chest this client was shown so that a plugin's item menu can open on it.
     fake_chest: Option<plugin_menu::FakeChest>,
+    /// For the screen that opens next.
+    menu_pictures: Option<crate::plugin::menu_pictures::Shown>,
     /// The screen the server closed last, until the client has answered.
     closing: Option<(u8, Instant)>,
     /// The window of the lectern the player reads at.
@@ -728,6 +730,7 @@ impl Conn {
             screen_block: [0; 3],
             shopkeeper: false,
             fake_chest: None,
+            menu_pictures: None,
             closing: None,
             lectern: None,
             input_tick: 0,
@@ -3955,6 +3958,7 @@ impl Conn {
             Event::Moves { moved, bedrock, .. } => self.player_moves(moved, bedrock),
             Event::Inventory { slots, cursor, .. } => self.inventory_event(slots, cursor.as_ref()),
             Event::StackResponse { req, ok, slots } => self.stack_response(*req, *ok, slots),
+            Event::MenuPictures(shown) => self.menu_pictures = Some(shown.clone()),
             Event::OpenScreen { window, kind, block, entity, title } => self.open_screen_event(*window, *kind, *block, *entity, title.as_ref()),
             Event::MerchantOffers { window, merchant, title, offers, level, show_progress, .. } => {
                 self.merchant_offers_event(*window, *merchant, title, offers, *level, *show_progress)

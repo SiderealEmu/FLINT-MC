@@ -10,7 +10,7 @@
 //! what is left of it, the innermost first, and the queue goes on with it.
 
 use super::execute::{Store, StoreTarget};
-use super::functions::{Body, Called, Commands, Line};
+use super::functions::{Body, Called, Commands, Line, Words};
 use super::share::{self, Keeper, Share, Stamps};
 use super::*;
 use rustc_hash::FxHashMap;
@@ -221,7 +221,7 @@ impl Line {
         let of_plugin = stages.last().is_some_and(|s| s.own.is_some());
         let run = if of_plugin { Sim::cmd_of_plugin } else { runner(stages.last().map_or("", |s| s.command())) };
         let changes = stages.last().map_or(share::ALL, |s| share::changes(s));
-        Line { text, stages, run, changes }
+        Line { text: Words::Own(text), stages, run, changes }
     }
 }
 
@@ -462,7 +462,7 @@ impl Sim {
         let mut keeper = Keeper::default();
         while let Some(line) = body.get(at as usize) {
             if let Some(tr) = self.cmd.trace.as_mut() {
-                tr.on_command(frame.depth as i32, &line.text);
+                tr.on_command(frame.depth as i32, &line.text.read());
             }
             self.cmd.chain.ended = false;
             // (`/debug function` writes down each command from its beginning.)
@@ -747,7 +747,7 @@ impl Sim {
             }
         };
         if let Some(tr) = self.cmd.trace.as_mut() {
-            tr.on_return(frame.depth as i32, &line.text, given);
+            tr.on_return(frame.depth as i32, &line.text.read(), given);
         }
     }
 

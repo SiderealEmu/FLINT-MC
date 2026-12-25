@@ -13,6 +13,7 @@ use crate::command::args::NbtPath;
 use crate::game::crew;
 use crate::game::features::Features;
 use crate::game::plugin_packs;
+use crate::memory::Cold;
 use crate::nbt::{Compound, Tag};
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
@@ -22,10 +23,39 @@ use std::path::{Path, PathBuf};
 
 pub(super) type Body = Arc<Commands>;
 
-/// One command of a function: its text (for `/debug function`) and its parse.
+/// What a command was read from, for `/debug function`: nobody else asks.
+#[derive(Clone)]
+pub(in crate::game::sim) enum Words {
+    /// A typed one's, or one's that was made of a macro.
+    Own(Arc<str>),
+    /// Those of a data pack's function are kept as a whole, and long ones on the disk.
+    InFile(Arc<Written>, u32),
+}
+
+pub(in crate::game::sim) struct Written {
+    all: Cold,
+    /// Where each line ends.
+    ends: Box<[u32]>,
+}
+
+impl Words {
+    pub fn read(&self) -> Cow<'_, str> {
+        match self {
+            Words::Own(s) => Cow::Borrowed(s),
+            Words::InFile(w, line) => {
+                let line = *line as usize;
+                let from = if line == 0 { 0 } else { w.ends[line - 1] as usize };
+                let read = w.all.part(from, w.ends[line] as usize - from).unwrap_or_default();
+                Cow::Owned(String::from_utf8_lossy(&read).into_owned())
+            }
+        }
+    }
+}
+
+/// One command of a function: its text and its parse.
 #[derive(Clone)]
 pub(in crate::game::sim) struct Line {
-    pub text: Arc<str>,
+    pub text: Words,
     /// (Lines share those that they have in common.)
     pub stages: Arc<[Arc<Stage>]>,
     /// What runs the last of them.
@@ -77,6 +107,7 @@ pub(in crate::game::sim) struct Function {
     pub id: Arc<str>,
     /// A function without macro lines, parsed once.
     plain: Option<Body>,
+    /// The lines of any other.
     entries: Vec<Entry>,
     params: Vec<String>,
     /// `File::mark` of what it was read from.
@@ -473,6 +504,7 @@ fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx, pool: &Shar
     let lines = lines(text);
     let mut entries = Vec::new();
     let mut params: Vec<String> = Vec::new();
+    let (mut all, mut ends) = (String::new(), Vec::new());
     let mut i = 0;
     while i < lines.len() {
         let number = i + 1;
@@ -515,14 +547,25 @@ fn parse_function(id: &str, text: &str, tree: &Tree, ctx: &ParseCtx, pool: &Shar
             }
             _ => {
                 let parts = dispatch::parse_parts(tree, &line, ctx).map_err(|e| format!("Whilst parsing command on line {number}: {}", e.message()))?;
+                all.push_str(&line);
+                ends.push(all.len() as u32);
                 let line = Arc::from(line);
                 let stages = pool.share(&line, parts);
                 entries.push(Entry::Cmd(Line::of(line, stages)));
             }
         }
     }
-    let lines: Option<Vec<Line>> = entries.iter().map(|e| if let Entry::Cmd(l) = e { Some(l.clone()) } else { None }).collect();
-    let plain = lines.map(|lines| Arc::new(Commands::new(id.into(), lines, None)));
+    let written = Arc::new(Written { all: Cold::new(all.into_bytes()), ends: ends.into() });
+    let lines = entries.iter_mut().filter_map(|e| if let Entry::Cmd(l) = e { Some(l) } else { None });
+    lines.zip(0..).for_each(|(l, n)| l.text = Words::InFile(written.clone(), n));
+    let mut plain = None;
+    if params.is_empty() && entries.iter().all(|e| matches!(e, Entry::Cmd(_))) {
+        // (Not collected in place, which would keep the room that `entries` had left over.)
+        let mut lines = Vec::with_capacity(entries.len());
+        lines.extend(entries.drain(..).filter_map(|e| if let Entry::Cmd(l) = e { Some(l) } else { None }));
+        plain = Some(Arc::new(Commands::new(id.into(), lines, None)));
+    }
+    entries.shrink_to_fit();
     Ok(Function { id: id.into(), plain, entries, params, mark: 0 })
 }
 
@@ -1122,7 +1165,11 @@ mod tests {
         assert!(parse_function("t:c", "notacommand", tree, &ctx, &SharedPool::default()).err().unwrap().contains("line 1"));
         assert!(parse_function("t:d", "say hi", tree, &ctx, &SharedPool::default()).unwrap().plain.is_some());
         // Lines may end as they did on old Macs.
-        assert_eq!(parse_function("t:e", "say hi\rsay \\\r\n\t ho\r\nseed\r", tree, &ctx, &SharedPool::default()).unwrap().entries.len(), 3);
+        assert_eq!(parse_function("t:e", "say hi\rsay \\\r\n\t ho\r\nseed\r", tree, &ctx, &SharedPool::default()).unwrap().plain.unwrap().len(), 3);
+        // Each line knows its text, wherever that lies.
+        let long = format!("data merge storage t:h {{a:\"{}\"}}", "o".repeat(700));
+        let f = parse_function("t:h", &format!("say h\u{e9}\n{long}\nsay \\\n  end"), tree, &ctx, &SharedPool::default()).unwrap().plain.unwrap();
+        assert_eq!(f.iter().map(|l| l.text.read()).collect::<Vec<_>>(), ["say h\u{e9}", &long, "say end"]);
         assert_eq!(lines("a\n\rb\r\n\r"), ["a", "", "b", ""]);
         // What Java does not trim is part of the command.
         assert!(parse_function("t:f", "seed\u{a0}", tree, &ctx, &SharedPool::default()).is_err());

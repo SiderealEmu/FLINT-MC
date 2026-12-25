@@ -100,7 +100,7 @@ fn on_menu_close(&mut self, player: Player, menu: u32, items: Vec<MenuItem>) -> 
   player leaves, before `on_quit`).
 - Java players get a chest screen of exactly the rows asked for. Bedrock chests have
   three or six rows, so a Bedrock player sees a menu of up to three rows as three and a
-  bigger one as six, with the extra slots empty. A Bedrock game opens a chest screen
+  bigger one as six, with the extra slots empty (unless it has [a picture](#menus-with-a-picture-of-your-own)). A Bedrock game opens a chest screen
   only on a chest it can see, so Flint shows that one player a chest above their head
   while the menu is open and the world's real block again afterwards; other players
   never see it.
@@ -124,7 +124,7 @@ let bench = ItemMenu::new("Gilding bench", 3)
     .open_for([11], &["#minecraft:swords"], 1)            // which items, and how many at most
     .open_for([13], &["minecraft:gold_ingot"], 0)         // (0: a whole stack)
     .take_only([15])                                      // to take from, not to put into
-    .fill(ItemStack::new("minecraft:gray_stained_glass_pane", 1).named(" "));
+    .fill(ItemStack::new("minecraft:gray_stained_glass_pane", 1).named(" "));    // or a picture: see below
 player.show_menu(&bench)?;
 
 /// Something was put in or taken out: work out what the bench makes now.
@@ -161,6 +161,48 @@ fn on_menu_take(&mut self, player: Player, menu: u32, slot: u32, item: ItemStack
   `stash::remove(name)` and `stash::names()` reach stashes without a menu: hand out a
   reward to somebody who is not there, empty a vault. Whoever looks at it sees it change.
 - Bedrock's bigger chest screens (see above) take nothing in the rows the menu does not have.
+
+### Menus with a picture of your own
+
+A menu does not have to look like a chest. A picture of the plugin's own can lie behind its
+items, on both editions and with nothing installed: wood with an awning over it for a market, a
+map of the islands to travel to, a frame around the kit that is chosen.
+
+```rust
+fn content() -> Content {
+    Content::new()
+        .menu_picture(MenuPicture::new("bench", include_bytes!("../assets/bench.png")))   // 176 x 168
+        .menu_picture(MenuPicture::new("stall", include_bytes!("../assets/stall.png")).at(-4, -28))
+        .menu_picture(MenuPicture::new("chosen", include_bytes!("../assets/chosen.png")).at_slot(3).layer(1))
+}
+
+player.show_menu(&ItemMenu::new("Gilding bench", 3).picture("menus:bench").open([11, 13]))?;
+let stall = player.show_menu(&ItemMenu::new("Market: Food", 3).picture("menus:stall").picture("menus:chosen"))?;
+
+// Another page of the same menu: its items, its title, its pictures.
+player.set_menu_title("Market: Light", &["menus:stall"])?;
+```
+
+- A picture is a PNG of at most 256x256, drawn pixel for pixel as the game draws its own
+  screens. It starts at the menu's upper left corner, or as far to the right of that and below
+  it as `.at(left, top)` says: a picture may reach out of the menu. What it leaves clear shows the
+  chest below.
+- A menu is 176 wide and `114 + 18 * rows` high, 168 for three rows. A cell is 18 by 18. The
+  menu's own begin at 7, 17, those of the player's inventory at 7, `30 + 18 * rows`, and the
+  hotbar at 7, `88 + 18 * rows`: a picture that covers the menu draws those cells itself. The
+  title is written from 8, 6 on and "Inventory" from 8, `20 + 18 * rows`, both dark grey (a
+  title can have `§` codes, or be empty). `.at_slot(n)` is the corner of a slot's cell.
+- Up to 8 lie in one menu, one over the other by their `.layer(0 to 7)`; items and words are
+  above all of them.
+- `player.set_menu_title(title, pictures)` changes both while the menu is open. Java shows it at
+  once. A Bedrock game has to close the screen and open it again, which takes about a second and
+  puts what is on the cursor back into the inventory. For what changes often, a bar that fills or
+  a lamp that lights up, use an item with a picture of its own and `set_menu_item`.
+- With a picture a Bedrock player sees exactly the rows of the menu, laid out as on Java, on a
+  phone too. Flint makes that screen from the parts of the game's own; it is tested against the
+  files of the game but was not yet seen on a real Bedrock device.
+- They come with the pack the server sends. A Java player who refuses it sees a plain chest with
+  the same title, so do not let a picture say anything the items and the title do not.
 
 ### Trade screens
 
