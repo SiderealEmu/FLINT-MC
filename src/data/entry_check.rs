@@ -216,5 +216,9 @@ mod tests {
         assert_eq!(check("worldgen/biome", &biome(json!([["a:b", "#c:d", 5], 7])), &mut names), Ok(()));
         assert_eq!(names.iter().map(|n| n.2.as_str()).collect::<Vec<_>>(), ["a:b"]);
         assert!(check("worldgen/biome", &biome(json!(7)), &mut names).is_err());
+        // (A step is a list or a tag, not one feature.)
+        assert_eq!(check("worldgen/biome", &biome(json!(["d:e"])), &mut names), Ok(()));
+        assert_eq!(names.len(), 1);
+        codec::left_out();
     }
 }
