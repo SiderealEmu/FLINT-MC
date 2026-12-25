@@ -136,6 +136,7 @@ fn age_beam_flashes_and_saving() {
         t.tick_gateway(at);
     }
     assert_eq!(t.world.block_entity(at[0], at[1], at[2]).unwrap().int("Age"), Some(0), "the chunk keeps the age it had while the gateway is new");
+    assert_eq!(t.block_entity_view(at).unwrap().int("Age"), Some(199), "who asks for its data is told the age it has");
     t.tick_gateway(at);
     assert_eq!(t.world.block_entity(at[0], at[1], at[2]).unwrap().int("Age"), Some(200), "then gets it once the spawning beam is over");
     drain(&mut ra);

@@ -339,7 +339,8 @@ what it sends.
   comes in between (several entities, a tag of functions, an advancement's reward), each function
   puts the rest of itself into the queue. `tools/parity/function_fuzz.py` makes data packs of
   random functions that call each other in every way and compares what is left behind, step by
-  step, with a vanilla server.
+  step, with a vanilla server. `tools/parity/edges.py` asks both servers for the extremes: numbers
+  without an end in every place that takes one, functions of 20,000 parts, data wrapped into itself.
 - **What a data pack asks every tick is asked once, and only for what it needs.** Packs that do
   something every tick mostly find out that there is nothing to do: line after line begins with
   the same `execute as @a at @s if score ...`. When a function is loaded, Flint notes which
