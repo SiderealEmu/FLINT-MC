@@ -1785,6 +1785,14 @@ impl Sim {
                     }
                     // (A data pack's own sound, by its full name.)
                     None if java.contains(':') => self.fx_sound(java, source, pos, volume, pitch),
+                    // (Java players have a volume slider for each source; by its name alone this
+                    // one would be another's, such as a pillager's crossbow a player's.)
+                    None if !java.is_empty() && crate::java::conn::sound_source(java) != source as i32 => {
+                        self.broadcast_only(Some(Edition::Java), Event::MobSound { java, bedrock: "", pos, volume, pitch, source, entity: "", baby: false, block: 0 });
+                        if !bedrock.is_empty() {
+                            self.broadcast_only(Some(Edition::Bedrock), Event::Sound { java, bedrock, pos, volume, pitch });
+                        }
+                    }
                     None => self.broadcast(Event::Sound { java, bedrock, pos, volume, pitch }),
                 },
                 Action::Decor(note) => self.decor_note(note),

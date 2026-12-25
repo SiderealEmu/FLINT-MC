@@ -74,13 +74,18 @@ fn a_pillager_loads_its_crossbow_and_shoots_a_player() {
     let g = spawn(&mut t, "pillager", [0.5, GROUND, 0.5]);
     assert!(crossbow::is_crossbow(&t.mobs.list[&g].equipment[slot::MAINHAND]), "pillagers come with a crossbow");
     events(&mut rx);
-    let (mut charging, mut loaded, mut hit, mut heard) = (false, false, None, Vec::new());
+    let (mut charging, mut loaded, mut hit, mut heard, mut ends) = (false, false, None, Vec::new(), Vec::new());
     for tick in 0..300 {
         run(&mut t, 1);
         let m = &t.mobs.list[&g];
         charging |= m.data.bool(meta::PILLAGER_IS_CHARGING_CROSSBOW);
         loaded |= !crossbow::charged(&m.equipment[slot::MAINHAND]).is_empty();
-        heard.extend(sounds(&events(&mut rx)));
+        let evs = events(&mut rx);
+        heard.extend(sounds(&evs));
+        ends.extend(evs.iter().filter_map(|e| match &**e {
+            Event::MobSound { java: "item.crossbow.loading_end", source, .. } => Some(*source),
+            _ => None,
+        }));
         if heal(&mut t, p) && hit.is_none() {
             hit = Some(tick);
         }
@@ -92,6 +97,8 @@ fn a_pillager_loads_its_crossbow_and_shoots_a_player() {
     assert!(loaded, "the crossbow held an arrow");
     assert!(heard.contains(&"item.crossbow.loading_start"), "loading sounds: {heard:?}");
     assert!(heard.contains(&"item.crossbow.shoot"), "it shot: {heard:?}");
+    // The loaded crossbow is heard as a hostile mob's; the loading, as everybody's, as a player's.
+    assert!(!ends.is_empty() && ends.iter().all(|s| *s == 5), "the slider of the last sound: {ends:?}");
     let first = hit.expect("an arrow hit the player");
     // A second and a quarter of loading and one to two seconds of waiting come first.
     assert!(first >= 25 + 20, "hit at tick {first}: too soon");

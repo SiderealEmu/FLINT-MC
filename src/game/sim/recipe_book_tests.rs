@@ -10,7 +10,7 @@ use crate::game::recipe::recipes;
 fn click(s: &mut Sim, id: i32, recipe: &str, max: bool) {
     let r = recipes().by_key[&format!("minecraft:{recipe}")];
     s.players.get_mut(&id).unwrap().book.known.insert(r);
-    let (window, display) = (s.players[&id].menu.window, recipes().displays_of[&r][0]);
+    let (window, display) = (s.players[&id].menu.window, recipes().displays_of(r)[0]);
     s.handle(ToGame::PlaceRecipe { id, window, display, max });
 }
 
