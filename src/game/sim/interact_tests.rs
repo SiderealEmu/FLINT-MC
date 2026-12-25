@@ -520,3 +520,33 @@ fn no_item_is_spent_for_a_block_that_is_not_there() {
     assert!(odd.is_empty(), "{odd:#?}");
     assert!(placed.len() > 900, "{}", placed.len());
 }
+
+/// Whoever clicks hears of their own things at once. The blocks, and that the clicks were seen, come
+/// when the tick ends, once for all of it and in that order (`ServerGamePacketListenerImpl.tick`).
+#[test]
+fn clicks_are_confirmed_when_the_tick_ends() {
+    let mut s = sim("interact_told");
+    let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (_, mut rb) = join(&mut s, [4.5, -60.0, 0.5]);
+    let p = s.players.get_mut(&a).unwrap();
+    p.inv.set(p.inv.selected, ItemStack::new(crate::data::items::item_id("stone").unwrap(), 5));
+    s.flush();
+    let (_, _) = (drain(&mut ra), drain(&mut rb));
+    let acks = |l: &[Arc<Event>]| l.iter().filter_map(|e| if let Event::BlockAck(n) = &**e { Some(*n) } else { None }).collect::<Vec<_>>();
+    let blocks = |l: &[Arc<Event>]| l.iter().position(|e| matches!(&**e, Event::BlocksChanged(c) if c.blocks.len() == 2));
+    for (seq, z) in [(1, 2), (2, 3)] {
+        s.handle(ToGame::UseItemOn { id: a, hand: 0, x: 0, y: -61, z, face: 1, cursor: [0.5, 1.0, 0.5], sneaking: false, seq });
+        assert!(s.click.placed);
+        let now = drain(&mut ra);
+        assert!(now.iter().any(|e| matches!(&**e, Event::Inventory { slots, .. } if slots.iter().any(|(_, st)| st.count as i32 == 5 - seq))));
+        assert!(acks(&now).is_empty() && blocks(&now).is_none());
+    }
+    assert!(!drain(&mut rb).iter().any(|e| matches!(&**e, Event::BlockChanged { .. } | Event::BlocksChanged(_))));
+    s.flush();
+    let (mine, theirs) = (drain(&mut ra), drain(&mut rb));
+    assert_eq!(acks(&mine), [2]);
+    assert!(blocks(&mine).unwrap() < mine.iter().position(|e| matches!(&**e, Event::BlockAck(_))).unwrap());
+    assert!(blocks(&theirs).is_some() && acks(&theirs).is_empty());
+    s.flush();
+    assert!(acks(&drain(&mut ra)).is_empty(), "once is enough");
+}

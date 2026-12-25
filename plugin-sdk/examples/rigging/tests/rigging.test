@@ -44,3 +44,41 @@ test An ember lantern stands and hangs
   check block 2 -60 1 rigging:ember_lantern[hanging=false]
   Alex uses 2 -58 0 on the bottom
   check block 2 -59 0 rigging:ember_lantern[hanging=true]
+
+test A brass button rings and gives power
+  console runs /setblock 3 -60 0 minecraft:stone
+  console runs /setblock 4 -60 0 minecraft:redstone_lamp
+  console runs /give Alex rigging:brass_button
+  Alex uses 3 -60 0 on the west
+  check block 2 -60 0 rigging:brass_button[face=wall,facing=west,powered=false]
+  Alex uses 2 -60 0 on the west
+  Alex hears minecraft:block.bell.use
+  check block 2 -60 0 rigging:brass_button[powered=true]
+  check block 4 -60 0 minecraft:redstone_lamp[lit=true]
+  wait 1 second
+  check block 2 -60 0 rigging:brass_button[powered=false]
+
+test A belaying pin stays as it is put
+  console runs /give Alex rigging:belaying_pin
+  Alex uses 2 -61 1
+  check block 2 -60 1 rigging:belaying_pin[face=floor,powered=false]
+  Alex uses 2 -60 1
+  wait 3 seconds
+  check block 2 -60 1 rigging:belaying_pin[powered=true]
+  Alex breaks 2 -60 1
+  check entity @e[type=item]
+
+test A signal light is put out and lit again
+  console runs /setblock 3 -60 0 minecraft:stone
+  console runs /give Alex rigging:signal_light 2
+  Alex uses 2 -61 1
+  check block 2 -60 1 rigging:signal_light[facing=up,lit=true]
+  Alex uses 3 -60 0 on the west
+  check block 2 -60 0 rigging:signal_light[facing=west,lit=true]
+  Alex uses 2 -60 0 on the west
+  check block 2 -60 0 rigging:signal_light[facing=west,lit=false]
+  Alex uses 2 -60 0 on the west
+  check block 2 -60 0 rigging:signal_light[facing=west,lit=true]
+  console runs /setblock 3 -60 0 minecraft:air
+  check block 2 -60 0 minecraft:air
+  check entity @e[type=item]

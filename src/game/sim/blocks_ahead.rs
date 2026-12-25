@@ -285,7 +285,7 @@ impl Sim {
     }
 
     fn run_one(&mut self, k: ticks::Kind, t: &Scheduled) {
-        self.world.ticks.lock().running(k, t);
+        self.world.tick_runs(k, t);
         self.tick_there(k, t);
     }
 
@@ -461,10 +461,10 @@ impl Sim {
     /// was spoiled or no longer holds.
     fn do_all(&mut self, k: ticks::Kind, due: &[Scheduled], round: &mut Round) {
         let dim = self.players.dim;
-        self.world.ticks.lock().told = Some(Vec::new());
+        self.world.listen_for_ticks(true);
         self.blocks.due += due.len() as u64;
         for (i, t) in due.iter().enumerate() {
-            self.world.ticks.lock().running(k, t);
+            self.world.tick_runs(k, t);
             let by = round.of[i];
             let g = &mut round.groups[by as usize];
             let at = g.done;
@@ -494,17 +494,15 @@ impl Sim {
                     let p = round.groups[by as usize].out.later[n].1;
                     round.changed(p, by, |c| self.blocks.parties.entry(dim).or_default().join(chunk, c));
                 }
-                if let Some(told) = &mut self.world.ticks.lock().told {
-                    told.clear();
-                }
+                self.world.forget_ticks_told();
                 continue;
             }
             g.broken = true;
-            let before = (self.world.block_changes(), self.world.lids.version.load(Ordering::Relaxed), self.world.movers.version.load(Ordering::Relaxed));
+            let before = (self.world.block_changes(), self.world.lids_version(), self.world.movers_version());
             self.tick_there(k, t);
-            let told = self.world.ticks.lock().told.replace(Vec::new()).unwrap_or_default();
+            let told = self.world.ticks_told();
             told.into_iter().for_each(|p| round.changed(p, by, |_| ()));
-            let same = (self.world.lids.version.load(Ordering::Relaxed), self.world.movers.version.load(Ordering::Relaxed)) == (before.1, before.2);
+            let same = (self.world.lids_version(), self.world.movers_version()) == (before.1, before.2);
             match self.world.blocks_changed_since(before.0).filter(|_| same) {
                 Some(changed) => changed.for_each(|p| round.changed(p, by, |_| ())),
                 None => round.groups.iter_mut().for_each(|g| g.broken = true),
@@ -514,7 +512,7 @@ impl Sim {
                 round.groups.iter_mut().filter(|g| g.asked).for_each(|g| g.broken = true);
             }
         }
-        self.world.ticks.lock().told = None;
+        self.world.listen_for_ticks(false);
     }
 
     /// What a tick came to is done.
@@ -566,9 +564,9 @@ mod tests {
         let (marks, had) = (s.eng.pending.len(), s.eng.block_events.len());
         let before = s.world.block_changes();
         let what = format!("{k:?} tick of {} at {:?}", registry().block_of(s.bs(t.pos)).name, t.pos);
-        s.world.ticks.lock().told = Some(Vec::new());
+        s.world.listen_for_ticks(true);
         s.tick_there(k, t);
-        let told = s.world.ticks.lock().told.replace(Vec::new()).unwrap_or_default();
+        let told = s.world.ticks_told();
         // (Comparators with another output are told of as well.)
         let thought: Vec<P> = out.later[from.later..to.later].iter().map(|l| l.1).collect();
         let signal = |p: &P| out.signals[from.signals..to.signals].iter().any(|s| s.0 == *p);
@@ -661,7 +659,7 @@ mod tests {
             let mut waits = String::new();
             for c in (-3..=3).flat_map(|x| (-3..=3).map(move |z| ChunkPos { x, z })) {
                 let mut saved = crate::nbt::Compound::new();
-                s.world.ticks.lock().save_chunk(c, &mut saved, now);
+                s.world.here().ticks.lock().save_chunk(c, &mut saved, now);
                 waits += &format!("{saved:?}");
             }
             let mut told = Vec::new();

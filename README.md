@@ -179,7 +179,8 @@ On your own network, Flint shows up in both editions' lists by itself. To let Be
 join from the internet, forward port 19132 for both UDP and TCP; for Java players, forward
 port 25565 (TCP).
 
-You can type any vanilla command in the server console, like `op <name>`, `list` or `stop`.
+You can type any vanilla command in the server console, like `op <name>`, `list` or `stop`; Tab
+completes it, and the arrow keys bring back earlier ones.
 Settings are in `flint.toml`, with comments that explain them, and
 [this page](docs/technical.md#configuration-flinttoml) tells you more.
 

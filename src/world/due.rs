@@ -194,58 +194,71 @@ impl World {
     /// Light everything that is due.
     #[inline]
     pub fn light_up(&self) {
-        if self.due.waits.load(Ordering::Acquire) {
-            self.light_what_is_due();
-        }
+        self.each(|t| {
+            if t.due.waits.load(Ordering::Acquire) {
+                self.light_what_is_due(&t.due);
+            }
+        });
     }
 
     /// At the end of a tick: light what has been due for some time, or if it is very much.
     pub fn light_up_in_time(&self) {
-        if self.due.waits.load(Ordering::Acquire) && (self.due.ticks.fetch_add(1, Ordering::Relaxed) + 1 >= PATIENCE || self.due.many.load(Ordering::Relaxed) >= MANY) {
-            self.light_what_is_due();
-        }
+        self.each(|t| {
+            let due = &t.due;
+            if due.waits.load(Ordering::Acquire) && (due.ticks.fetch_add(1, Ordering::Relaxed) + 1 >= PATIENCE || due.many.load(Ordering::Relaxed) >= MANY) {
+                self.light_what_is_due(due);
+            }
+        });
     }
 
     /// Bring the light of a chunk up to date before it is read.
     #[inline]
     pub fn light_up_around(&self, pos: ChunkPos) {
-        if self.due.around(pos) {
-            self.light_what_is_due();
-        }
+        self.each(|t| {
+            if t.due.around(pos) {
+                self.light_what_is_due(&t.due);
+            }
+        });
+    }
+
+    /// Whether light in the chunk may be out of date.
+    #[inline]
+    pub(super) fn light_waits(&self, pos: ChunkPos) -> bool {
+        self.any(|t| t.due.around(pos).then_some(())).is_some()
     }
 
     #[cold]
-    fn light_what_is_due(&self) {
-        let mut q = self.due.working.lock();
+    fn light_what_is_due(&self, due: &Due) {
+        let mut q = due.working.lock();
         loop {
             let mut todo: Vec<ChunkPos> = {
-                let l = self.due.list.lock();
+                let l = due.list.lock();
                 if l.cells.is_empty() {
-                    self.due.waits.store(false, Ordering::Release);
-                    self.due.ticks.store(0, Ordering::Relaxed);
-                    self.due.many.store(0, Ordering::Relaxed);
-                    self.due.marks.clear();
+                    due.waits.store(false, Ordering::Release);
+                    due.ticks.store(0, Ordering::Relaxed);
+                    due.many.store(0, Ordering::Relaxed);
+                    due.marks.clear();
                     return;
                 }
                 l.cells.keys().copied().collect()
             };
-            todo.retain(|p| self.needs_light(*p));
+            todo.retain(|p| self.needs_light(due, *p));
             // Lamps and machines often fill many chunks that lie side by side. Lit together, each
             // place gets its light once, and not once for every chunk near it.
             todo.sort_unstable_by_key(|p| (p.z.div_euclid(TOGETHER), p.x.div_euclid(TOGETHER), p.z, p.x));
             for some in todo.chunk_by(|a, b| (a.x.div_euclid(TOGETHER), a.z.div_euclid(TOGETHER)) == (b.x.div_euclid(TOGETHER), b.z.div_euclid(TOGETHER))) {
-                self.light_chunks(some, &mut q);
+                self.light_chunks(due, some, &mut q);
             }
         }
     }
 
     /// Whether anything in a chunk shines or shades otherwise than when it was last lit. If not,
     /// it is taken off the list (and the chunks around it are left alone).
-    fn needs_light(&self, pos: ChunkPos) -> bool {
+    fn needs_light(&self, due: &Due, pos: ChunkPos) -> bool {
         let live = self.loaded(pos);
         // (Its blocks cannot change while it is held.)
         let c = live.as_ref().map(|l| l.chunk.read());
-        let mut l = self.due.list.lock();
+        let mut l = due.list.lock();
         let Some(cells) = l.cells.get_mut(&pos) else { return false };
         if let Some(c) = c {
             cells.tidy();
@@ -261,21 +274,21 @@ impl World {
     }
 
     /// Light what changed in some chunks, there and in the ones around them.
-    fn light_chunks(&self, due: &[ChunkPos], q: &mut Queues) {
+    fn light_chunks(&self, due: &Due, those: &[ChunkPos], q: &mut Queues) {
         let near = |a: &ChunkPos, b: &ChunkPos| (a.x - b.x).abs() <= 1 && (a.z - b.z).abs() <= 1;
-        let low = ChunkPos { x: due.iter().map(|p| p.x).min().unwrap_or(0) - 1, z: due.iter().map(|p| p.z).min().unwrap_or(0) - 1 };
-        let wide = (due.iter().map(|p| p.x).max().unwrap_or(0) + 2 - low.x) as usize;
-        let deep = (due.iter().map(|p| p.z).max().unwrap_or(0) + 2 - low.z) as usize;
+        let low = ChunkPos { x: those.iter().map(|p| p.x).min().unwrap_or(0) - 1, z: those.iter().map(|p| p.z).min().unwrap_or(0) - 1 };
+        let wide = (those.iter().map(|p| p.x).max().unwrap_or(0) + 2 - low.x) as usize;
+        let deep = (those.iter().map(|p| p.z).max().unwrap_or(0) + 2 - low.z) as usize;
         let at: Vec<ChunkPos> = (0..wide * deep).map(|i| ChunkPos { x: low.x + (i % wide) as i32, z: low.z + (i / wide) as i32 }).collect();
         // (Light goes no further than one chunk from where something changed.)
-        let lives: Vec<Option<Arc<LiveChunk>>> = at.iter().map(|p| if due.iter().any(|d| near(d, p)) { self.loaded(*p) } else { None }).collect();
+        let lives: Vec<Option<Arc<LiveChunk>>> = at.iter().map(|p| if those.iter().any(|d| near(d, p)) { self.loaded(*p) } else { None }).collect();
         let mut guards: Vec<Option<MappedRwLockWriteGuard<'_, Arc<Chunk>>>> = lives.iter().map(|l| l.as_ref().map(|l| l.chunk.write())).collect();
         // (No block here can change now, so the list and the blocks are of the same moment.)
-        let mut changed: Vec<(usize, Cells)> = Vec::with_capacity(due.len());
+        let mut changed: Vec<(usize, Cells)> = Vec::with_capacity(those.len());
         {
-            let mut l = self.due.list.lock();
+            let mut l = due.list.lock();
             for (i, p) in at.iter().enumerate() {
-                if due.contains(p) {
+                if those.contains(p) {
                     if let Some(cells) = l.cells.remove(p) && guards[i].is_some() {
                         changed.push((i, cells));
                         l.now.push(*p);
@@ -294,7 +307,7 @@ impl World {
         });
         if !changed.is_empty() {
             {
-                let mut l = self.due.list.lock();
+                let mut l = due.list.lock();
                 for (g, p) in guards.iter().zip(&at) {
                     if let (Some(g), Some(c)) = (g, l.cells.get_mut(p)) {
                         c.pass(g);
@@ -313,7 +326,7 @@ impl World {
                 live.lit.store(live.edit.load(Ordering::Acquire), Ordering::Release);
             }
         }
-        self.due.list.lock().now.clear();
+        due.list.lock().now.clear();
     }
 }
 
@@ -469,7 +482,7 @@ mod tests {
                 check(&w);
             }
         }
-        assert!(!w.due.around(ChunkPos { x: 0, z: 0 }), "all is lit");
+        assert!(!w.here.due.around(ChunkPos { x: 0, z: 0 }), "all is lit");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -537,8 +550,8 @@ mod tests {
             let was = w.set_block(16, -61, 8, state).unwrap();
             w.set_block(15, -60, 8, lamp);
             w.set_block(15, -61, 8, ids::AIR);
-            w.light_chunks(&[a], &mut w.due.working.lock());
-            assert!(w.due.list.lock().cells.contains_key(&b), "still to be lit");
+            w.light_chunks(&w.here.due, &[a], &mut w.here.due.working.lock());
+            assert!(w.here.due.list.lock().cells.contains_key(&b), "still to be lit");
             w.set_block(16, -61, 8, was);
             check(&w);
             w.set_block(15, -60, 8, ids::AIR);
@@ -553,7 +566,7 @@ mod tests {
     fn light_waits_until_somebody_asks_or_for_some_ticks() {
         let (w, dir) = world("patience");
         let lamp = registry().block("glowstone").unwrap().default;
-        let waits = |w: &World| w.due.waits.load(Ordering::Acquire);
+        let waits = |w: &World| w.here.due.waits.load(Ordering::Acquire);
         w.set_block(8, 100, 8, lamp);
         for _ in 1..PATIENCE {
             w.light_up_in_time();
@@ -565,11 +578,11 @@ mod tests {
         w.light_up_in_time();
         // (Far away nothing is due.)
         assert_eq!(w.block_light(40, 100, 40), 0);
-        assert!(waits(&w) && w.due.around(ChunkPos { x: 1, z: -1 }) && !w.due.around(ChunkPos { x: 2, z: 2 }));
+        assert!(waits(&w) && w.here.due.around(ChunkPos { x: 1, z: -1 }) && !w.here.due.around(ChunkPos { x: 2, z: 2 }));
         let (_, lit) = w.blocks_if_loaded(ChunkPos { x: 0, z: 0 }).unwrap();
         assert!(!lit);
         assert_eq!(w.block_light(17, 100, 8), 0);
-        assert!(!waits(&w) && !w.due.around(ChunkPos { x: 0, z: 0 }));
+        assert!(!waits(&w) && !w.here.due.around(ChunkPos { x: 0, z: 0 }));
         check(&w);
         drop(w);
         let _ = std::fs::remove_dir_all(dir);
@@ -583,7 +596,7 @@ mod tests {
             w.set_block(5, -58, 5, lamp);
             w.set_block(5, -58, 5, ids::AIR);
         }
-        let waiting = w.due.list.lock().cells.values().map(|c| c.list.len()).sum::<usize>();
+        let waiting = w.here.due.list.lock().cells.values().map(|c| c.list.len()).sum::<usize>();
         assert!((1..=4096).contains(&waiting), "{waiting}");
         assert_eq!(w.block_light(5, -57, 5), 0);
         w.set_block(5, -58, 5, lamp);

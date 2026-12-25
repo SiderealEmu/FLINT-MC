@@ -13,6 +13,7 @@
 //! (`mob/raid.rs`) and change them only through actions (joining one, dying in one,
 //! taking up a lost banner).
 
+use crate::game::sim::areas::{Deal, Levels};
 use super::Env;
 use crate::game::envattr::Attr;
 use crate::game::command_out::{BossOp, CmdEvent};
@@ -282,6 +283,8 @@ fn uuid_tag(u: &Uuid) -> Tag {
 pub(in crate::game::sim) struct Raids {
     list: BTreeMap<i32, Raid>,
     next_id: i32,
+    /// How far apart the numbers it gives out are (`beside`).
+    stride: i32,
     tick: i32,
     /// Read from disk yet.
     loaded: bool,
@@ -291,6 +294,32 @@ pub(in crate::game::sim) struct Raids {
 }
 
 impl Raids {
+    /// Raids on land that others have now go on there, and bells that rang there.
+    pub(in crate::game::sim) fn hand_over(&mut self, deal: &Deal, to: &mut Levels) {
+        for (id, r) in self.list.extract_if(.., |_, r| deal.at(r.center).is_some()) {
+            let there = &mut to[deal.at(r.center).expect("it goes")].as_mut().expect("it is here").mobs.raids;
+            there.dirty = true;
+            there.list.insert(id, r);
+        }
+        deal.tree(&mut self.bells, to, |l| &mut l.mobs.raids.bells);
+    }
+
+    /// The raids of an area: it gives new ones numbers of its own.
+    pub(in crate::game::sim) fn goes_beside(&mut self, all: &Raids, area: i32, of: i32) {
+        (self.next_id, self.stride, self.tick, self.loaded) = (all.next_id + area, of, all.tick, all.loaded);
+    }
+
+    /// Numbers go on after all that an area has given.
+    pub(in crate::game::sim) fn counts_on(&mut self, of: &Raids) {
+        self.next_id = self.next_id.max(of.next_id);
+    }
+
+    /// Those of an area have come back: numbers go on after all it has given.
+    pub(in crate::game::sim) fn after(&mut self, of: &mut Raids) {
+        self.next_id = self.next_id.max(of.next_id);
+        self.dirty |= std::mem::take(&mut of.dirty);
+    }
+
     /// The middles of the raids.
     pub(in crate::game::sim) fn centers(&self) -> impl Iterator<Item = [i32; 3]> {
         self.list.values().map(|r| r.center)
@@ -299,7 +328,7 @@ impl Raids {
 
 impl Default for Raids {
     fn default() -> Self {
-        Raids { list: BTreeMap::new(), next_id: 1, tick: 0, loaded: false, dirty: false, bells: BTreeMap::new() }
+        Raids { list: BTreeMap::new(), next_id: 1, stride: 1, tick: 0, loaded: false, dirty: false, bells: BTreeMap::new() }
     }
 }
 
@@ -1126,7 +1155,7 @@ impl Sim {
 
     fn new_raid(&mut self, center: [i32; 3]) -> i32 {
         let d = self.mob_env().difficulty;
-        self.mobs.raids.next_id += 1;
+        self.mobs.raids.next_id += self.mobs.raids.stride;
         let id = self.mobs.raids.next_id;
         self.mobs.raids.list.insert(id, Raid::new(center, d, Rng::seeded(fastrand::u64(..))));
         id

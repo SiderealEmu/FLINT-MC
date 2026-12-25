@@ -235,6 +235,9 @@ pub struct Player {
     pub guess: Option<Box<crate::game::hashed::Guess>>,
     pub health_dirty: bool,
     pub xp_dirty: bool,
+    /// The last thing they did to a block (as a Java client counts them) that is still to be
+    /// confirmed: once a tick, after the block changes (`ackBlockChangesUpTo`).
+    pub ack: i32,
     /// `postEffectsDirty`: `/posteffect` changed them, and the client hears of it with the tick.
     pub post_effects_dirty: bool,
     /// The player's age at the last level-up sound, and that sound's volume until it is heard.
@@ -315,6 +318,8 @@ pub struct Player {
     pub in_scene: bool,
     /// Where it is written down what the player gets to see, while a recording is made.
     pub tape: Option<Arc<crate::replay::record::Tape>>,
+    /// Which part of their level they are in, while it is in areas (`sim/areas.rs`).
+    pub area: u16,
     /// They have left their body behind to watch somebody, or a recording (sim/watch.rs).
     pub(in crate::game) watching: Option<Box<super::sim::watch::Watching>>,
     /// A plugin took them out of the others' sight: of everyone (`Some(None)`), or of
@@ -746,6 +751,7 @@ impl Player {
             xp_delay: 0,
             guess: None,
             health_dirty: true,
+            ack: 0,
             xp_dirty: true,
             post_effects_dirty: false,
             level_up_age: 0,
@@ -771,6 +777,7 @@ impl Player {
             held_still: false,
             in_scene: false,
             tape: None,
+            area: 0,
             watching: None,
             hidden: None,
             unnoticed_by: Onlookers::empty(),
@@ -1173,6 +1180,9 @@ impl Player {
         // (Mostly at the end; a crafter has its result behind them.)
         let shown = screen == 0 || self.menu.slots.iter().rev().any(|s| matches!(s.at, super::menu::At::Inv(_)));
         let news = self.inv.take_changed(screen, shown);
+        if news == 0 {
+            return 0;
+        }
         let changed: Vec<u16> = (0..41).filter(|&i| news & (1u64 << i) != 0 && !self.inv.slots[i].is_empty()).map(|i| self.inv.slots[i].id).collect();
         if !changed.is_empty() {
             let new = self.book.taught(&self.inv, &changed);
@@ -1181,6 +1191,12 @@ impl Player {
             }
         }
         news
+    }
+
+    /// Whether `equipment` is still what others know.
+    pub fn equipment_told(&self) -> bool {
+        let (s, told) = (&self.inv.slots, &self.snap.equipment);
+        *self.inv.held() == told[0] && [inventory::OFFHAND, inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD].iter().zip(&told[1..]).all(|(&i, t)| s[i] == *t)
     }
 
     /// What others see the player holding and wearing: main hand, offhand, feet..head.

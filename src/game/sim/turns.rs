@@ -167,7 +167,7 @@ impl Sim {
                 // Only those.
                 let Some(id) = self.mobs.list.range((Bound::Excluded(last), Bound::Unbounded)).find(|m| pj::sim_ticked(m.1.ty)).map(|m| *m.0) else { break };
                 last = id;
-                if id <= newest && t.awake.at(&self.forced, &t.region, self.mobs.list[&id].pos) {
+                if id <= newest && t.awake.at(&t.region, self.mobs.list[&id].pos) {
                     self.turn_of(id, &mut t);
                 }
                 continue;
@@ -227,7 +227,7 @@ impl Sim {
         let mut next = self.mobs.list.range((Bound::Excluded(*last), Bound::Included(upto)));
         loop {
             let (&id, m) = next.next()?;
-            if m.removed || !t.awake.at(&self.forced, &t.region, m.pos) {
+            if m.removed || !t.awake.at(&t.region, m.pos) {
                 *last = id;
             } else if alone(m, t.fx) {
                 *last = id;
@@ -253,7 +253,7 @@ impl Sim {
                 }
                 *last = id;
                 let start = t.out.len();
-                let awake = |pos| t.awake.at(&self.forced, &t.region, pos);
+                let awake = |pos| t.awake.at(&t.region, pos);
                 let ridden;
                 match t.ahead.turn(id, m, scene, &self.mobs.shoves, &look, &mut self.mobs.luck, &mut t.out, awake) {
                     Taken::Asleep => continue,
@@ -316,8 +316,8 @@ impl Sim {
             if !due {
                 break;
             }
-            let (rules, forced, fx) = (&t.awake.rules, &self.forced, t.fx);
-            let has_turn = |m: &Mob, region: &Region, known: &mut Known| (!m.removed && rules.at(known, forced, region, m.pos)).then(|| !alone(m, fx));
+            let (rules, fx) = (&t.awake.rules, t.fx);
+            let has_turn = |m: &Mob, region: &Region, known: &mut Known| (!m.removed && rules.at(known, region, m.pos)).then(|| !alone(m, fx));
             t.ahead.think(*last, &mut self.mobs.list, scene, &mut self.mobs.luck, &look, has_turn);
         }
         self.keep_picture(kept, carried);

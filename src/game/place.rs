@@ -7,7 +7,7 @@
 
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
-use crate::data::items::{PANEL, block_extra, tags};
+use crate::data::items::{PANEL, TORCH, block_extra, tags};
 use crate::world::World;
 use crate::world::worldgen::feature::{level::P, survive::View};
 
@@ -288,6 +288,7 @@ fn support_dir(state: u16) -> Option<u8> {
         "TorchBlock" | "RedstoneTorchBlock" | "CandleBlock" | "CarpetBlock" | "WoolCarpetBlock" | "PressurePlateBlock" | "WeightedPressurePlateBlock" | "RailBlock" | "PoweredRailBlock" | "DetectorRailBlock" | "RedstoneWireBlock" | "RepeaterBlock" | "ComparatorBlock" | "StandingSignBlock" | "BannerBlock" | "SnowLayerBlock" | "CoralPlantBlock" | "CoralFanBlock" | "BaseCoralPlantBlock" | "BaseCoralFanBlock" => Some(DOWN),
         "DoorBlock" | "WeatheringCopperDoorBlock" => (r.prop(state, "half") == Some("lower")).then_some(DOWN),
         "WallTorchBlock" | "RedstoneWallTorchBlock" | "LadderBlock" | "WallSignBlock" | "WallBannerBlock" | "TripWireHookBlock" | "CocoaBlock" | "BaseCoralWallFanBlock" | "CoralWallFanBlock" | PANEL => facing().map(opposite),
+        TORCH => Some(facing().map_or(DOWN, opposite)),
         "ButtonBlock" | "LeverBlock" => match r.prop(state, "face") {
             Some("floor") => Some(DOWN),
             Some("ceiling") => Some(UP),
@@ -369,6 +370,7 @@ pub fn holds(world: &impl View, at: P, state: u16) -> bool {
         // `Block.canSupportCenter`: a fence post, a wall or a glass pane's middle holds a
         // torch as well; pressure plates also sit on anything rigid.
         "TorchBlock" | "RedstoneTorchBlock" | "CandleBlock" => facts().sturdy_center(holder, Dir::Up),
+        TORCH if d == DOWN => facts().sturdy_center(holder, Dir::Up),
         // `canSupportRigidBlock`: a hopper's rim will do.
         "RailBlock" | "PoweredRailBlock" | "DetectorRailBlock" | "RepeaterBlock" | "ComparatorBlock" => facts().sturdy_rigid(holder, Dir::Up),
         "RedstoneWireBlock" => sturdy(holder, UP) || name(below) == "hopper",
@@ -669,7 +671,7 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
             // A plugin block that turns faces the player: six ways as a dispenser does, or
             // four as a furnace does (`plugin::content`). Its stairs, doors and the like go by
             // vanilla's rules, and what hangs on a wall as those of vanilla's do that hang there.
-            _ if cls != PANEL && r.is_custom(s) && r.prop(s, "facing").is_some() && r.kin_of(r.block_index(s)).is_none() => {
+            _ if !matches!(cls, PANEL | TORCH) && r.is_custom(s) && r.prop(s, "facing").is_some() && r.kin_of(r.block_index(s)).is_none() => {
                 let six = r.block_of(s).props.iter().any(|p| p.values.len() == 6);
                 s = set(s, "facing", DIR_NAMES[opposite(if six { look_any(c) } else { h }) as usize]);
             }
@@ -770,6 +772,13 @@ pub fn place(world: &World, c: &Ctx, block: u16, wall_block: u16, item_name: &st
                     }
                 }
                 s = chosen?;
+            }
+            // As `StandingAndWallBlockItem` has it for the two blocks a torch of vanilla's is: on the
+            // ground, or on the first wall one looks at that holds it.
+            TORCH => {
+                let from = |d: u8| Some(set(s, "facing", DIR_NAMES[opposite(d) as usize])).filter(|&t| can_survive(world, px, py, pz, t));
+                let on_wall = look.iter().filter(|d| **d > UP).find_map(|&d| from(d));
+                s = look.iter().filter(|d| **d != UP).find_map(|&d| if d == DOWN { from(DOWN) } else { on_wall })?;
             }
             "LadderBlock" | "TripWireHookBlock" | "CocoaBlock" | PANEL => {
                 // Not in front of a ladder.
@@ -1226,6 +1235,7 @@ pub fn shape_from(world: &World, [x, y, z]: [i32; 3], state: u16, d: u8, nb: u16
         {
             survives()
         }
+        TORCH if support_dir(state) == Some(d) => survives(),
         // (Vanilla's wall hanging signs have a `canPlace` but always survive.)
         "WallHangingSignBlock" => state,
         "TorchBlock" | "StandingSignBlock" | "BannerBlock" | "CakeBlock" | "CandleCakeBlock" | "CoralPlantBlock" | "CoralFanBlock" | "BaseCoralPlantBlock" | "BaseCoralPlantTypeBlock" | "BaseCoralFanBlock" if d == DOWN => survives(),
@@ -1254,7 +1264,7 @@ fn vegetation(cls: &str) -> bool {
 /// coming back answers as the piston it is.
 fn arm_coming_back(world: &World, [x, y, z]: [i32; 3], d: u8, nb: u16) -> u16 {
     let (ax, ay, az) = step(x, y, z, d);
-    if class(nb) == "MovingPistonBlock" { world.movers.holds([ax, ay, az]).unwrap_or(nb) } else { nb }
+    if class(nb) == "MovingPistonBlock" { world.moved_holds([ax, ay, az]).unwrap_or(nb) } else { nb }
 }
 
 /// `FenceBlock.connectsTo` for the neighbour `o` on side `d`.
@@ -1281,7 +1291,7 @@ fn wall_sides(world: &World, up: (i32, i32, i32), state: u16, conn: [bool; 6], a
     use crate::world::worldgen::feature::shape_blocks::{boxes_cover, wall_shape, wall_shape_under};
     if class(above) == "MovingPistonBlock" {
         // What moves there covers it as far as it has got, and so does a base whose arm comes back.
-        let boxes = world.movers.boxes_at([up.0, up.1, up.2]);
+        let boxes = world.moved_boxes([up.0, up.1, up.2]);
         return wall_shape_under(state, above, |test| boxes_cover(&boxes, test), [conn[2], conn[5], conn[3], conn[4]]);
     }
     wall_shape(state, above, conn[2], conn[5], conn[3], conn[4])

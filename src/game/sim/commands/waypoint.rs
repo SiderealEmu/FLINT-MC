@@ -587,19 +587,21 @@ impl Sim {
             }
         }
         let by_hand = self.knows().map_or_else(|| self.cmd.waypoints.by_hand(), |s| &s.by_hand);
-        // (Hardly any does.)
-        let transmit = self.mobs.list.seen_of_each(|id, m, out| {
-            if !m.removed && m.t.has(MobType::LIVING) {
-                let range = m.attrs.get(mob_attr::WAYPOINT_TRANSMIT_RANGE);
-                if range > 0.0 || by_hand.contains(&id) {
-                    out.push((id, range));
+        for (mobs, _) in self.lists_of(self.dim()) {
+            // (Hardly any does.)
+            let transmit = mobs.seen_of_each(|id, m, out| {
+                if !m.removed && m.t.has(MobType::LIVING) {
+                    let range = m.attrs.get(mob_attr::WAYPOINT_TRANSMIT_RANGE);
+                    if range > 0.0 || by_hand.contains(&id) {
+                        out.push((id, range));
+                    }
                 }
-            }
-        });
-        for (id, range) in transmit {
-            if let Some(m) = self.mobs.list.get(&id) {
-                let icon = m.locator_icon.as_deref().map(Icon::from_nbt).unwrap_or_default();
-                tx.push(Tx { id, uuid: m.uuid, pos: m.pos, spectator: false, range, icon: self.waypoint_icon(id, &icon), walks: false });
+            });
+            for (id, range) in transmit {
+                if let Some(m) = mobs.get(&id) {
+                    let icon = m.locator_icon.as_deref().map(Icon::from_nbt).unwrap_or_default();
+                    tx.push(Tx { id, uuid: m.uuid, pos: m.pos, spectator: false, range, icon: self.waypoint_icon(id, &icon), walks: false });
+                }
             }
         }
         (tx, rx)

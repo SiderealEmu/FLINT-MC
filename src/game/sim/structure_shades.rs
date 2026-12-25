@@ -39,6 +39,18 @@ pub(super) struct Shades {
     dirty: bool,
 }
 
+impl Shades {
+    /// There is no moving structure in the whole level, not even in chunks that are not loaded.
+    pub fn none(&self) -> bool {
+        self.read && self.known.is_empty() && !self.dirty && self.told.values().all(|t| t.is_empty())
+    }
+
+    /// Those of an area of a level that has `none`.
+    pub fn beside(&self) -> Shades {
+        Shades { read: true, ..Default::default() }
+    }
+}
+
 struct Known {
     cells: Cells,
     /// The lowest and highest x and z of those.

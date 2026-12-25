@@ -217,6 +217,10 @@ impl Sim {
     /// `TamableAnimal.die` and `LivingEntity.die`: the owner of a tamed animal hears of its
     /// death (show_death_messages), and a named mob's death goes to the console.
     pub(in crate::game::sim) fn mob_death_message(&mut self, id: i32) {
+        // (As in `record_mob_damage`: there is no log of it either.)
+        if self.mobs.list.get(&id).is_none_or(|m| m.custom_name.is_none() && m.owner.is_none()) {
+            return;
+        }
         let log = self.cmd.mob_combat.remove(&id);
         let show = self.s.show_death_messages;
         let owner = self.mobs.list.get(&id).and_then(|m| m.owner.filter(|_| m.t.is_a(mob::types_gen::base::TAMABLEANIMAL) && show));

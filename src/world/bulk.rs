@@ -92,7 +92,8 @@ impl World {
         let (x0, z0) = (pos.x * 16, pos.z * 16);
         let place = |i: u16| (i as i32 & 15, i as i32 >> 8, i as i32 >> 4 & 15);
         let dark = out.was.iter().filter(|&&(i, old)| light_differs(old, states[i as usize]));
-        self.due.add_many(
+        let tracks = self.at(pos);
+        tracks.due.add_many(
             pos,
             dark.map(|&(i, old)| {
                 let (x, y, z) = place(i);
@@ -100,12 +101,12 @@ impl World {
             }),
         );
         drop(g);
-        self.recent.many(out.was.iter().map(|&(i, _)| {
+        self.have_changed(&tracks, out.was.iter().map(|&(i, _)| {
             let (x, y, z) = place(i);
             [x0 + x, sy * 16 + y, z0 + z]
         }));
         self.changed(&live);
-        self.touch(pos, &live);
+        tracks.touch(pos, &live);
         self.changes.mark(pos);
         if self.follow.any() {
             for &(i, old) in &out.was {
