@@ -225,6 +225,8 @@ impl Sim {
     /// `handleMovePlayer` does after it: a player's client took it from `old` to `pos`.
     pub(super) fn player_falls(&mut self, id: i32, old: Pos, pos: Pos) {
         let dy = pos.y - old.y;
+        // (A floor on its way up may lift them in the tick in which they come down on it.)
+        let lands = pos.on_ground || dy > 0.0 && self.has_landed(id);
         let portals = self.rules.int("players_nether_portal_default_delay") == 0;
         let Some(p) = self.players.get(&id) else { return };
         if p.gamemode == 3 {
@@ -257,7 +259,7 @@ impl Sim {
         } else if p.env.in_lava {
             p.fall_distance *= 0.5;
         }
-        if pos.on_ground {
+        if lands {
             let fell = p.fall_distance;
             if fell > 0.0 {
                 self.player_lands(id, fell, [old.x, old.y, old.z]);
