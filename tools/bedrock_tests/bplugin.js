@@ -1615,15 +1615,14 @@ async function gemTaps(c, run, eye) {
 }
 
 // Blocks that move as one (API 0.23): a Bedrock player gets a falling block that does not fall
-// for each. The game never moves one of those, so each comes anew where it is now, under two
-// numbers in turn, and the old one goes a little later. They cannot be turned, so halfway
-// through a quarter turn each becomes the log that lies the other way.
+// for each. The game never moves one of those, so once they move an unseen fox holds each in its
+// place, under the block's other number: that glides, and is told how to turn the log.
 async function gemStructure(c, run, eye) {
   const fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z), x = fx + 4
   await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5} -90 0`)
   await run(`/fill ${x - 1} ${fy} ${fz} ${x + 1} ${fy + 8} ${fz} minecraft:air`)
   await run(`/fill ${x} ${fy} ${fz} ${x} ${fy + 2} ${fz} minecraft:oak_log`)
-  c.got.add_entity = []; c.got.move_entity = []; c.got.set_entity_data = []; c.got.remove_entity = []
+  c.got.add_entity = []; c.got.move_entity = []; c.got.set_entity_data = []; c.got.remove_entity = []; c.got.animate_entity = []; c.got.mob_equipment = []
   const r = await run('/gems swing', 3000)
   const seen = (c.got.add_entity || []).filter(p => p.entity_type !== 'minecraft:slime') // they come and go here
   const added = seen.filter(p => p.entity_type === 'minecraft:falling_block')
@@ -1631,24 +1630,26 @@ async function gemStructure(c, run, eye) {
   const meta = (list, key) => { const m = (list || []).find(m => m.key === key); return m && m.value }
   const log = axis => blockHashState('minecraft:oak_log', 'pillar_axis', axis) | 0
   const first = added.slice(0, 3).map(p => [meta(p.metadata, 'variant'), p.position.x, p.position.y, p.position.z])
-  check('the logs come as falling blocks in their places, and nothing else does', r.some(t => t.includes('3 blocks are on their way')) && seen.length === added.length &&
+  const own = i => BigInt(i) & ~0x20000000n
+  const foxes = seen.filter(p => p.entity_type === 'minecraft:fox')
+  check('the logs come as falling blocks in their places, and nothing else does', r.some(t => t.includes('3 blocks are on their way')) && added.length === 3 && seen.length === added.length + foxes.length &&
     JSON.stringify(first.map(f => f[0])) === JSON.stringify([0, 1, 2].map(() => log('y'))) && first.every(f => Math.abs(f[1] - (x + 0.5)) < 0.4 && Math.abs(f[3] - (fz + 0.5)) < 1e-3),
     short(r) + ' ' + short(first) + ' want ' + log('y') + ' ' + short(seen.map(p => p.entity_type)))
-  const own = i => BigInt(i) & ~0x20000000n
-  const ways = [...new Set(added.map(p => own(p.runtime_id)))].map(id => added.filter(p => own(p.runtime_id) === id))
-  const spots = ways.map(w => w.map(p => [p.position.x - x, p.position.y - fy, p.position.z - fz].map(v => Math.round(v * 100) / 100)))
-  // (The last step may come with the blocks themselves.)
-  const ends = spots.map(w => w[w.length - 1]).sort((a, b) => a[0] - b[0])
-  const replaced = (c.got.remove_entity || []).filter(p => ids.includes(String(p.entity_id_self)))
-  check('they come anew in short steps, up to where they end up', ways.length === 3 && ways.some(w => w.length >= 5) && ways.every(w => w.length <= 12 && w.every((p, i) => !i || p.runtime_id !== w[i - 1].runtime_id)) &&
-    !(c.got.move_entity || []).some(p => ids.includes(String(p.runtime_entity_id))) && ends.every((e, i) => Math.abs(e[0] - i + 0.5) < 0.3 && Math.abs(e[1] - 1) < 0.3 && e[2] === 0.5), short(ways.map(w => w.length)) + ' ' + short(ends))
-  check('and each goes when the next is there', replaced.length === added.length, short([replaced.length, added.length]))
-  const turned = ways.map(w => w.map(p => meta(p.metadata, 'variant')))
-  check('halfway each becomes the log that lies', turned.every(t => t[0] === log('y') && t[t.length - 1] === log('x')), short(turned) + ' want ' + log('x'))
+  const removed = (c.got.remove_entity || []).map(p => String(p.entity_id_self))
+  check('as they start to move a fox holds each, unseen, and the falling blocks go', foxes.length === 3 && foxes.every(f => { const b = added.find(p => own(p.runtime_id) === own(f.runtime_id)); return b && b.runtime_id !== f.runtime_id && removed.includes(String(b.unique_id)) &&
+    (meta(f.metadata, 'flags') || {}).invisible && (c.got.mob_equipment || []).some(e => String(e.runtime_entity_id) === String(f.runtime_id) && e.item.network_id) }), short(foxes.map(p => [p.runtime_id, p.position])))
+  const ways = foxes.map(f => [f.position, ...(c.got.move_entity || []).filter(m => String(m.runtime_entity_id) === String(f.runtime_id)).map(m => m.position)].map(p => [p.x - x, p.y - fy, p.z - fz].map(v => Math.round(v * 100) / 100)))
+  const ends = ways.map(w => w[w.length - 1]).sort((a, b) => a[0] - b[0])
+  const hop = w => Math.max(...w.slice(1).map((p, i) => Math.hypot(...p.map((v, k) => v - w[i][k]))))
+  check('they glide to where they end up', ways.every(w => w.length > 8 && hop(w) < 0.6) && ends.every((e, i) => Math.abs(e[0] - i + 0.5) < 0.05 && Math.abs(e[1] - 1) < 0.05 && Math.abs(e[2] - 0.5) < 0.05), short(ways.map(w => [w.length, hop(w)])) + ' ' + short(ends))
+  // (How to follow is said once, or again a second later; then come numbers for the angles.)
+  const poses = foxes.map(f => new Set((c.got.animate_entity || []).filter(a => (a.runtime_entity_ids || []).some(i => String(i) === String(f.runtime_id)) && /head_position_x/.test(a.stop_condition || a.stop_expression || '')).map(a => a.stop_condition || a.stop_expression)).size)
+  const angles = foxes.map(f => (c.got.set_entity_data || []).filter(d => String(d.runtime_entity_id) === String(f.runtime_id) && (d.metadata || []).some(m => ['variant', 'mark_variant', 'skin_id'].includes(m.key))).length)
+  check('and turn on the way', poses.every(n => n === 1) && angles.every(n => n > 8), short(poses) + short(angles) + short((c.got.animate_entity || [])[0]))
   const lying = []
   for (const dx of [-1, 0, 1]) lying.push((await run(`/execute if block ${x + dx} ${fy + 1} ${fz} minecraft:oak_log[axis=x]`)).some(t => t.includes('Test passed')))
   const gone = (c.got.remove_entity || []).map(p => String(p.entity_id_self))
-  check('then they are blocks again, and the falling blocks are gone', lying.every(Boolean) && added.every(p => gone.includes(String(p.unique_id))), short(lying) + ' ' + short(gone))
+  check('then they are blocks again, and the falling blocks are gone', lying.every(Boolean) && [...added, ...foxes].every(p => gone.includes(String(p.unique_id))), short(lying) + ' ' + short(gone))
   await run(`/fill ${x - 1} ${fy} ${fz} ${x + 1} ${fy + 2} ${fz} minecraft:air`)
 }
 
@@ -1690,7 +1691,8 @@ async function gemCart(c, run, eye, rid) {
   check('its barrel takes what a Bedrock player holds, says what is in it, and gives it back', took.some(t => t.includes('In goes one minecraft:bread')) && told.some(t => t.includes('In the barrel: 1 minecraft:bread')) &&
     left.some(t => t.includes('count: 1')) && gave.some(t => t.includes('Out comes one')) && back.some(t => t.includes('minecraft:bread')), short([took, told, left, gave, back]))
   c.got.move_entity = []; c.got.set_entity_data = []; c.got.add_entity = []; c.got.remove_entity = []
-  // (A falling block that does not fall is never seen to move: each one comes anew, by two numbers in turn.)
+  // (Something unseen holds each plank from now on, by the block's other number. A lever is a
+  // picture in a hand, so it stays a falling block that comes anew in short steps.)
   const own = i => BigInt(i) & ~0x20000000n
   const isBlock = p => p.entity_type === 'minecraft:falling_block' && added.some(a => a.entity_type === 'minecraft:falling_block' && own(a.runtime_id) === own(p.runtime_id))
   const variants = new Map(added.filter(isBlock).map(p => [own(p.runtime_id), value(p, 'variant')]))
@@ -1706,12 +1708,14 @@ async function gemCart(c, run, eye, rid) {
   check('its lever flips, sets it off and stops it, and the boxes go along', off.some(t => t.includes('Off it goes')) && stops.some(t => t.includes('It stops')) && far(lever) > 0.8 && far(lever) < 3 &&
     flips.length === 2 && flips[0] !== flips[1], short([off, stops, far(lever), far(barrel), flips]))
   const ran = await cartX() - begin
-  const plank = added.find(isBlock), way = came.filter(p => own(p.runtime_id) === own(plank.runtime_id))
-  const last = way[way.length - 1], hops = way.map((p, i) => p.position.x - (i ? way[i - 1] : plank).position.x)
-  const went = (c.got.remove_entity || []).map(p => BigInt(p.entity_id_self)).filter(i => own(i) === own(plank.runtime_id))
-  check('its blocks go along in short steps, each as a new actor, and the old ones go', way.length >= 3 && hops.every(h => h < 0.8) && Math.abs(last.position.x - plank.position.x - ran) < 0.05 &&
-    way.every((p, i) => BigInt(p.runtime_id) !== BigInt((i ? way[i - 1] : plank).runtime_id)) && went.length === way.length && went[went.length - 1] !== BigInt(last.runtime_id) &&
-    !(c.got.move_entity || []).some(p => own(p.runtime_entity_id) === own(plank.runtime_id)), short([hops, ran, went.length]))
+  const holders = (c.got.add_entity || []).filter(p => p.entity_type === 'minecraft:fox')
+  const ways = holders.map(f => [f.position, ...(c.got.move_entity || []).filter(m => String(m.runtime_entity_id) === String(f.runtime_id)).map(m => m.position)].map(p => p.x))
+  const start = f => added.find(p => isBlock(p) && own(p.runtime_id) === own(f.runtime_id))
+  const went = (c.got.remove_entity || []).map(p => String(p.entity_id_self))
+  check('its planks and its barrel glide along, each held by something unseen, and the falling blocks go', holders.length === 4 && holders.every((f, i) => start(f) && went.includes(String(start(f).unique_id)) &&
+    Math.abs(ways[i][ways[i].length - 1] - start(f).position.x - ran) < 0.05 && ways[i].slice(1).every((v, k) => v - ways[i][k] < 0.5)), short([ran, ways.map(w => [w.length, w[w.length - 1] - w[0]]), went.length]))
+  const hung = came.filter(p => !holders.some(f => own(f.runtime_id) === own(p.runtime_id))), hops = hung.map((p, i) => i ? p.position.x - hung[i - 1].position.x : 0)
+  check('its lever goes along in short steps, each as a new actor', hung.length >= 3 && hops.every(h => h < 0.8) && hung.every((p, i) => !i || p.runtime_id !== hung[i - 1].runtime_id), short(hops))
   // One can stand on it (API 0.55): its blocks are as solid as boats and as high as they are,
   // and whoever stands on it is taken along by their speed, which a server sets.
   const blocks = added.filter(p => p.entity_type === 'minecraft:falling_block')
@@ -1719,6 +1723,8 @@ async function gemCart(c, run, eye, rid) {
   const flag = (p, word, bit) => { const m = value(p, word); return !!m && (BigInt(m._value) >> BigInt(bit) & 1n) === 1n }
   check('and none falls on the client: no gravity, and no AI', blocks.every(p => !flag(p, 'flags', 49) && flag(p, 'flags', 16)), short(blocks.map(p => value(p, 'flags'))))
   const [stackable, collidable] = [p => flag(p, 'flags', 37), p => flag(p, 'flags_extended', 121 - 64)]
+  const solidly = holders.filter(p => stackable(p) && collidable(p) && Math.abs(value(p, 'boundingbox_width') - 1) < 0.01 && Math.abs(value(p, 'boundingbox_height') - 1) < 0.01)
+  check('and what holds them is as solid', solidly.length === 4, short(holders.map(p => [value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])))
   const solid = blocks.filter(p => stackable(p) && collidable(p)).map(p => [value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])
   check('its planks and its barrel are solid, a block wide and high, and its lever is not', solid.length === 4 && solid.every(s => Math.abs(s[0] - 1) < 0.01 && Math.abs(s[1] - 1) < 0.01), short(blocks.map(p => [stackable(p), collidable(p), value(p, 'boundingbox_width'), value(p, 'boundingbox_height')])))
   c.got.add_entity = []; c.got.remove_entity = []
@@ -4490,7 +4496,8 @@ async function wagon(c, run) {
   const way = (c.got.move_entity_delta || []).filter(p => String(p.runtime_entity_id) === id).pop()
   const at = last ? last.position : way
   check('an arrow sticks in it and goes along', before && after, short([before, after]))
-  check('and a Bedrock player sees it there', at && Math.abs(at.x - (X + 12.5)) < 0.1 && Math.abs(at.z - (Z + 2.05)) < 0.1, short([id, last, way]))
+  // (A move names only what is new of it, and the arrow goes along x alone.)
+  check('and a Bedrock player sees it there', at && Math.abs(at.x - (X + 12.5)) < 0.1 && (at.z === undefined || Math.abs(at.z - (Z + 2.05)) < 0.1), short([id, last, way]))
   await run(`/tp BedPlug ${X + 12.5} ${Y + 1} ${Z + 0.5} -90 0`, 400)
   const gone = await run('/wagon gone', 500)
   check('and /wagon gone takes it away', gone.some(t => t.includes('It is gone')), short(gone))

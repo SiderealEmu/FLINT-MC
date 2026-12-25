@@ -18,20 +18,26 @@
 //! out here comes out where it should by that chain. One axis of an item can have a size of
 //! its own, or two the same one: a block with three different sizes gets the nearest shape.
 //!
+//! What moves or turns all the time cannot be told a new pose each time: a client leaves out most
+//! expressions that others follow within a few ticks. So its fox gets one expression for good,
+//! which reads the body's angles from numbers of the actor (`Lead`), and then only these are sent.
+//!
 //! Seen on an Xbox (1.26.71): displays that stand, lie or turn in steps are in their place, and
-//! so is one that glided once. One that turns to its viewer (`billboard`) was a little off.
+//! so is one that glided once. Poses sent every tick or two were followed now and then only. One that turns to its viewer (`billboard`) was a little off.
 //! (Another way, not seen on a device yet: `hand.rs`.)
 
 use super::display::{M3, billboard, from_quat, mul, quat, rot_x, rot_y, vec3};
-use super::packets::ANIMATE_ENTITY;
+use super::packets::{ANIMATE_ENTITY, SET_ACTOR_DATA};
 use crate::data::blocks;
 use crate::data::items::{self, ITEMS};
 use crate::game::ItemStack;
 use crate::game::mob::data::{Synced, Value};
 use crate::game::mob::types_gen::{id as ty, meta as m};
-use crate::net::buf::Put;
+use crate::net::buf::{Put, Reader};
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 /// Where the middle of a block and of a flat item is in the fox's mouth, and the point of
 /// its body that stays at the fox's place. In pixels, right-handed (east, up and south of a
@@ -62,6 +68,18 @@ const SETTER: (&str, &str) = ("animation.player.attack.positions", "flint.set");
 /// a block that turned a little every tick, with two ticks to do it in, was not to be seen, and
 /// a sword was beside its place. The same without a glide was right, and so was a single glide.
 const STEP: f64 = 0.2;
+
+/// Poses that follow each other within this are led by numbers.
+const OFTEN: Duration = Duration::from_millis(700);
+
+/// The numbers of an actor that lead its fox: their keys, how an expression reads them, and what
+/// the body's angles are when they are 0, as for a client that has not got them.
+const LED: [(u32, &str, f64); 3] = [(43, "q.mark_variant", 90.0), (104, "q.skin_id", 0.0), (2, "q.variant", -180.0)];
+/// How many of them are a degree.
+const FINE: f64 = 100.0;
+/// How fast a led body gets to a new angle: this share of what is left, in a second. (About as
+/// fast as clients bring an actor to its new place.)
+const FOLLOW: f64 = 15.0;
 
 const ONE: M3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
@@ -94,7 +112,7 @@ pub(super) fn bone(r: [f64; 3]) -> M3 {
 /// Bedrock's angles for a turn, of the two ways to write it the one nearer `last`.
 pub(super) fn angles(a: &M3, last: Option<[f64; 3]>) -> [f64; 3] {
     let y = a[2][0].clamp(-1.0, 1.0);
-    let (x, z) = if y.abs() > 1.0 - 1e-9 {
+    let (x, z) = if y.abs() > 1.0 - 2e-7 {
         // Straight up or down: the other two turn about the same axis.
         (0.0, (-a[0][1]).atan2(a[1][1]))
     } else {
@@ -211,6 +229,7 @@ fn stands_in_hand(item: &ItemStack) -> Option<M3> {
 }
 
 /// What a display shows, before the display itself is turned.
+#[derive(Clone)]
 pub struct Drawn {
     pub item: ItemStack,
     /// A block, not a flat item.
@@ -223,6 +242,7 @@ pub struct Drawn {
 
 /// The same step by step: the item is sized by `form`, put `place` off, turned by `right`,
 /// sized by `size`, turned by `left` and put `at` off.
+#[derive(Clone)]
 pub(super) struct Steps {
     pub at: [f64; 3],
     pub left: M3,
@@ -248,14 +268,7 @@ pub fn drawn(d: &Synced) -> Option<Drawn> {
     match d.ty {
         ty::BLOCK_DISPLAY => {
             let Value::State(state) = d.get(m::BLOCK_DISPLAY_BLOCK_STATE) else { return None };
-            let item = super::mobs::block_item(*state);
-            if *state == 0 || item.is_empty() || !look_of(&item).0.solid {
-                return None;
-            }
-            let held = stands_in_hand(&item)?;
-            let reg = blocks::registry();
-            let turn = mul(&stands(|p| reg.prop(*state, p)), &transpose(&held));
-            Some(Steps { at, left, size, right: mul(&own, &turn), place: apply(&transpose(&turn), [0.5; 3]), form: [1.0; 3] }.drawn(item, true))
+            block(*state, at, left, size, own)
         }
         ty::ITEM_DISPLAY => {
             let Value::Item(item) = d.get(m::ITEM_DISPLAY_ITEM_STACK) else { return None };
@@ -283,6 +296,83 @@ pub fn drawn(d: &Synced) -> Option<Drawn> {
         }
         _ => None,
     }
+}
+
+/// A block that is turned and stretched like this and has its corner at `at`.
+fn block(state: u16, at: [f64; 3], left: M3, size: [f64; 3], own: M3) -> Option<Drawn> {
+    let item = if state == 0 { ItemStack::EMPTY } else { full(state).unwrap_or_else(|| super::mobs::block_item(state)) };
+    if item.is_empty() {
+        return None;
+    }
+    let steps = |turn: M3, middle: [f64; 3]| Steps { at, left, size, right: mul(&own, &turn), place: apply(&transpose(&turn), middle), form: [1.0; 3] };
+    let reg = blocks::registry();
+    match stands_in_hand(&item).filter(|_| look_of(&item).0.solid) {
+        Some(held) => {
+            let turn = mul(&stands_as(state, |p| reg.prop(state, p)), &transpose(&held));
+            Some(steps(turn, [0.5; 3]).drawn(item, true))
+        }
+        None => plate(state).map(|(turn, middle)| steps(turn, middle).drawn(item, false)),
+    }
+}
+
+/// Where the middle of a structure's block is from where that is said to be.
+const CENTRE: [f64; 3] = [0.0, 0.5, 0.0];
+
+/// A block turned round the middle of its bottom, from where that is.
+pub fn standing(state: u16, turn: [f32; 4]) -> Option<Drawn> {
+    let turn = from_quat(turn);
+    block(state, add(CENTRE, apply(&turn, [-0.5; 3])), turn, [1.0; 3], ONE)
+}
+
+/// The item that looks like a slab on top of another.
+fn full(state: u16) -> Option<ItemStack> {
+    let reg = blocks::registry();
+    let name = reg.block_of(state).name.strip_suffix("_slab").filter(|_| reg.prop(state, "type") == Some("double"))?;
+    // (`brick` and `bamboo` are things of their own.)
+    let mut all = ["", "s", "_planks", "_block"].iter().filter_map(|end| items::item_id(&format!("{name}{end}"))).map(|id| ItemStack::new(id, 1));
+    all.find(|item| look_of(item).0.solid)
+}
+
+/// How a block stands, also one whose item says more of it than where it faces.
+fn stands_as(state: u16, prop: impl Fn(&str) -> Option<&'static str> + Copy) -> M3 {
+    let yes = |p: &str| prop(p) == Some("true");
+    let name = blocks::registry().block_of(state).name;
+    if name.ends_with("_trapdoor") && yes("open") {
+        return mul(&stands(|p| if p == "facing" { prop(p) } else { None }), &rot_x(-90.0));
+    }
+    // (In a hand its bars go from north to south.)
+    if name.ends_with("_fence") && (yes("east") || yes("west")) && !(yes("north") || yes("south")) {
+        return rot_y(90.0);
+    }
+    stands(prop)
+}
+
+/// A block that is a picture in a hand and looks like that picture in the world too: how that
+/// is turned, and where its middle is.
+fn plate(state: u16) -> Option<(M3, [f64; 3])> {
+    let reg = blocks::registry();
+    let (name, prop) = (reg.block_of(state).name, |p: &str| reg.prop(state, p));
+    let yes = |p: &str| prop(p) == Some("true");
+    let off = |turn: &M3, by: [f64; 3]| add([0.5; 3], apply(turn, by));
+    if name == "ladder" || name.ends_with("wall_torch") {
+        let turn = stands(prop);
+        let by = if name == "ladder" { [0.0, 0.0, 0.46] } else { [0.0, 0.2, 0.3] };
+        return Some((turn, off(&turn, by)));
+    }
+    let turn = if name.ends_with("_pane") || name.ends_with("_bars") {
+        if (yes("north") || yes("south")) && !(yes("east") || yes("west")) { rot_y(90.0) } else { ONE }
+    } else if name.ends_with("torch") || name.ends_with("lantern") {
+        ONE
+    } else if name.ends_with("chain") {
+        stands(prop)
+    } else if name.ends_with("rail") {
+        let round = if matches!(prop("shape"), Some("east_west" | "ascending_east" | "ascending_west")) { rot_y(90.0) } else { ONE };
+        let turn = mul(&round, &rot_x(-90.0));
+        return Some((turn, [0.5, 1.0 / 32.0, 0.5]));
+    } else {
+        return None;
+    };
+    Some((turn, [0.5; 3]))
 }
 
 fn look_of(item: &ItemStack) -> (&'static Look, Option<&'static str>) {
@@ -361,6 +451,15 @@ fn own_turn(d: &Synced, yaw: f32, pitch: f32) -> ([bool; 2], [f64; 2]) {
     (eye, [if eye[0] { 0.0 } else { pitch as f64 }, if eye[1] { 0.0 } else { yaw as f64 }])
 }
 
+/// The quarter turn that has this axis of an item up, where the head's own size stretches it.
+fn raised(stretched: usize) -> M3 {
+    match stretched {
+        0 => rot_z(90.0),
+        2 => rot_x(-90.0),
+        _ => ONE,
+    }
+}
+
 impl Drawn {
     /// Where the item's middle is from the display's place; for a display that turns to its
     /// viewer the actor stays at the display's own place.
@@ -371,10 +470,19 @@ impl Drawn {
 
     /// The pose of a fox that stands `actor` from the display's place.
     pub fn pose(&self, d: &Synced, yaw: f32, pitch: f32, actor: [f64; 3], last: Option<&Pose>) -> Pose {
-        let (eye, [pitch, yaw]) = own_turn(d, yaw, pitch);
-        let turns = eye != [false; 2];
+        let (eye, turned) = own_turn(d, yaw, pitch);
+        self.pose_as(eye, turned, actor, last)
+    }
+
+    /// How a thing of the item's kind lies in the fox's mouth, and where its middle is.
+    fn mouth(&self) -> (M3, [f64; 3]) {
+        if self.solid { (ONE, HAND_BLOCK) } else { (flat(), HAND_FLAT) }
+    }
+
+    /// The item's turn, its axis that is stretched, and the sizes of the body and the head.
+    fn fit(&self, turns: bool, last: Option<&Pose>) -> (M3, usize, [f64; 2]) {
         let (turn, sizes) = turn_and_sizes(&self.axes);
-        let (held, unit, hand) = if self.solid { (ONE, SIZE_BLOCK, HAND_BLOCK) } else { (flat(), SIZE_FLAT, HAND_FLAT) };
+        let unit = if self.solid { SIZE_BLOCK } else { SIZE_FLAT };
         let ln = sizes.map(f64::ln);
         // A flat item's thickness counts for little.
         let weight = if self.solid { [1.0; 3] } else { [1.0, 1.0, 0.02] };
@@ -407,15 +515,43 @@ impl Drawn {
             (best.1, best.2, best.3)
         };
         let side = (g.exp() / unit).sqrt();
-        let size = [side, side * h.exp()];
+        (turn, stretched, [side, side * h.exp()])
+    }
+
+    /// The pose of a fox that is led. It turns the item round a point `centre` from the display's
+    /// place, which is `up` from the fox. All of it but the body's angles stays as it is while
+    /// only the display turns (`outer`), or its left rotation too (`by_left`): the head has the
+    /// rest of the item's turn. (A stretched item's head cannot, so there the body has it all.)
+    fn lead(&self, outer: &M3, by_left: bool, centre: [f64; 3], up: [f64; 3], last: Option<&Pose>) -> Pose {
+        let (turn, stretched, size) = self.fit(false, last);
+        let (held, hand) = self.mouth();
+        let all = [size[0], size[1], size[0]];
+        let (carried, own) = if (size[1] / size[0] - 1.0).abs() > 1e-3 {
+            let raised = raised(stretched);
+            (mul(&turn, &transpose(&raised)), raised)
+        } else if by_left {
+            (self.steps.left, mul(&transpose(&self.steps.left), &turn))
+        } else {
+            (ONE, turn)
+        };
+        let head = mul(&own, &transpose(&held));
+        let lies = transpose(&root());
+        let body = mul(&lies, &mul(outer, &carried));
+        let hand = apply(&head, std::array::from_fn(|i| hand[i] * all[i]));
+        // (How far the item is from that point turns with the body.)
+        let off = add(apply(outer, self.middle), centre.map(|v| -v));
+        let off = apply(&transpose(&mul(outer, &carried)), off);
+        let hand = std::array::from_fn(|i| hand[i] - 16.0 * off[i] / all[i]);
+        Pose { body: angles(&body, last.map(|l| l.body)), head: angles(&head, last.map(|l| l.head)), size, way: add(ROOT, apply(&lies, up.map(|v| v * 16.0))), hand, eye: [false; 2], stretched }
+    }
+
+    fn pose_as(&self, eye: [bool; 2], [pitch, yaw]: [f64; 2], actor: [f64; 3], last: Option<&Pose>) -> Pose {
+        let turns = eye != [false; 2];
+        let (turn, stretched, size) = self.fit(turns, last);
+        let (held, hand) = self.mouth();
         let all = [size[0], size[1], size[0]];
         // What the head turns the item by, before the body turns it.
-        let raised = match stretched {
-            _ if turns => turn,
-            0 => rot_z(90.0),
-            2 => rot_x(-90.0),
-            _ => ONE,
-        };
+        let raised = if turns { turn } else { raised(stretched) };
         let head = mul(&raised, &transpose(&held));
         let lies = transpose(&root());
         let body = mul(&mul(&mul(&lies, &mul(&rot_y(-yaw), &rot_x(pitch))), &turn), &transpose(&raised));
@@ -424,7 +560,7 @@ impl Drawn {
         if turns {
             hand = std::array::from_fn(|i| hand[i] - 16.0 * self.middle[i] / all[i]);
         } else {
-            let from = add(self.at(d, yaw as f32, pitch as f32), actor.map(|v| -v));
+            let from = add(apply(&mul(&rot_y(-yaw), &rot_x(pitch)), self.middle), actor.map(|v| -v));
             way = add(way, apply(&lies, from.map(|v| v * 16.0)));
         }
         let body = if turns { [90.0 + pitch, 0.0, yaw - 180.0] } else { angles(&body, last.map(|l| l.body)) };
@@ -456,6 +592,18 @@ const MOVE: [&str; 3] = ["v.head_position_x", "v.head_position_y", "v.head_posit
 const WAY: [&str; 3] = ["v.f_wx", "v.f_wy", "v.f_wz"];
 const HAND: [&str; 3] = ["v.f_hx", "v.f_hy", "v.f_hz"];
 
+/// `Pose::moved`, for the client to work out.
+const MOVED: &str = concat!(
+    "v.f_c=math.cos(v.body_z_rot);v.f_i=math.sin(v.body_z_rot);",
+    "v.f_x=v.f_c*v.f_wx-v.f_i*v.f_wy;v.f_y=v.f_i*v.f_wx+v.f_c*v.f_wy;",
+    "v.f_c=math.cos(v.attack_body_rot_y);v.f_i=math.sin(v.attack_body_rot_y);",
+    "v.f_z=v.f_c*v.f_wz-v.f_i*v.f_x;",
+    "v.head_position_x=(v.f_c*v.f_x+v.f_i*v.f_wz)/v.swelling_scale1-v.f_hx;",
+    "v.f_c=math.cos(v.body_x_rot);v.f_i=math.sin(v.body_x_rot);",
+    "v.head_position_y=(v.f_c*v.f_y+v.f_i*v.f_z)/v.swelling_scale2-v.f_hy;",
+    "v.head_position_z=v.f_hz-(v.f_c*v.f_z-v.f_i*v.f_y)/v.swelling_scale1;",
+);
+
 impl Pose {
     /// Whether a client would see no difference.
     pub fn is_like(&self, o: &Pose) -> bool {
@@ -482,6 +630,38 @@ impl Pose {
             }
         }
         s
+    }
+
+    /// The numbers that lead the body to its angles.
+    fn numbers(&self) -> [i32; 3] {
+        std::array::from_fn(|i| {
+            let v = ((self.body[i] - LED[i].2) * FINE).round() as i32;
+            v.rem_euclid((360.0 * FINE) as i32)
+        })
+    }
+
+    /// The expression of a fox that is led: the body goes after its numbers, the rest stays.
+    fn led(&self) -> String {
+        let mut s = String::with_capacity(1000);
+        let _ = write!(s, "v.f_k=(v.f_e??0)==1?math.clamp(q.delta_time*{},0.05,1):1;v.f_e=1;", num(FOLLOW));
+        for ((name, (_, query, zero)), i) in BODY.iter().zip(LED).zip(0..) {
+            let _ = write!(s, "v.f_b{i}=math.lerprotate(v.f_b{i}??0,{query}/{}+({}),v.f_k);{name}=v.f_b{i};", num(FINE), num(zero));
+        }
+        let all = [(&HEAD[..], &self.head[..]), (&SIZE, &self.size), (&WAY, &self.way), (&HAND, &self.hand)];
+        for (names, values) in all {
+            for (name, v) in names.iter().zip(values) {
+                let _ = write!(s, "{name}={};", num(*v));
+            }
+        }
+        s.push_str(MOVED);
+        s
+    }
+
+    /// Whether the expression of a led fox does for another pose too.
+    fn leads(&self, o: &Pose) -> bool {
+        let near = |a: &[f64], b: &[f64], by: f64| a.iter().zip(b).all(|(a, b)| (a - b).abs() < by);
+        let (a, b) = (bone(self.head), bone(o.head));
+        near(&self.size, &o.size, 1e-3) && near(&self.hand, &o.hand, 0.02) && near(&self.way, &o.way, 0.02) && (0..3).all(|r| near(&a[r], &b[r], 1e-3))
     }
 
     /// The expression for a pose the client works out itself on every frame: one that glides
@@ -534,17 +714,7 @@ impl Pose {
                 (None, Some(_)) => write!(s, "{name}=math.{}(v.f_{i},{},v.f_k);", if *angle { "lerprotate" } else { "lerp" }, num(*v)),
             };
         }
-        // `moved`, written out.
-        s.push_str(concat!(
-            "v.f_c=math.cos(v.body_z_rot);v.f_i=math.sin(v.body_z_rot);",
-            "v.f_x=v.f_c*v.f_wx-v.f_i*v.f_wy;v.f_y=v.f_i*v.f_wx+v.f_c*v.f_wy;",
-            "v.f_c=math.cos(v.attack_body_rot_y);v.f_i=math.sin(v.attack_body_rot_y);",
-            "v.f_z=v.f_c*v.f_wz-v.f_i*v.f_x;",
-            "v.head_position_x=(v.f_c*v.f_x+v.f_i*v.f_wz)/v.swelling_scale1-v.f_hx;",
-            "v.f_c=math.cos(v.body_x_rot);v.f_i=math.sin(v.body_x_rot);",
-            "v.head_position_y=(v.f_c*v.f_y+v.f_i*v.f_z)/v.swelling_scale2-v.f_hy;",
-            "v.head_position_z=v.f_hz-(v.f_c*v.f_z-v.f_i*v.f_y)/v.swelling_scale1;",
-        ));
+        s.push_str(MOVED);
         s
     }
 }
@@ -564,6 +734,60 @@ pub(super) fn animate(id: i32, (animation, controller): (&str, &str), until: &st
     (ANIMATE_ENTITY, b)
 }
 
+/// The same animation for several entities goes in one packet: the blocks of a ship that turns
+/// all turn alike, and what turns them is long. (Of two for one entity on one controller the
+/// later counts.)
+pub fn together(list: &mut Vec<(u32, Vec<u8>)>) {
+    if list.iter().filter(|p| p.0 == ANIMATE_ENTITY).count() < 2 {
+        return;
+    }
+    // Where the controller starts and where the entities do.
+    let parts = |b: &[u8]| {
+        let mut r = Reader::new(b);
+        for _ in 0..3 {
+            r.str(usize::MAX).ok()?;
+        }
+        r.i32_le().ok()?;
+        let from = b.len() - r.remaining();
+        r.str(usize::MAX).ok()?;
+        r.f32_le().ok()?;
+        let to = b.len() - r.remaining();
+        let ids = (0..r.uvar().ok()?).map(|_| r.uvar64().ok()).collect::<Option<Vec<u64>>>()?;
+        Some((from, to, ids))
+    };
+    let mut told: HashSet<(u64, Vec<u8>)> = HashSet::new();
+    let mut last: HashMap<Vec<u8>, usize> = HashMap::new();
+    let mut ids: Vec<Vec<u64>> = Vec::new();
+    // (From the end, so that each comes when all the entities are there.)
+    let mut out = Vec::with_capacity(list.len());
+    for (pid, body) in std::mem::take(list).into_iter().rev() {
+        let Some((from, to, all)) = (pid == ANIMATE_ENTITY).then(|| parts(&body)).flatten() else {
+            out.push((pid, body));
+            continue;
+        };
+        let new: Vec<u64> = all.into_iter().rev().filter(|&id| told.insert((id, body[from..to].to_vec()))).collect();
+        if new.is_empty() {
+            continue;
+        }
+        let what = body[..to].to_vec();
+        if let Some(&n) = last.get(&what) {
+            ids[n].extend(new);
+            continue;
+        }
+        last.insert(what.clone(), ids.len());
+        out.push((ANIMATE_ENTITY, what));
+        ids.push(new);
+    }
+    let mut ids = ids.into_iter();
+    for (_, body) in out.iter_mut().filter(|p| p.0 == ANIMATE_ENTITY) {
+        let Some(ids) = ids.next() else { break };
+        body.uvar(ids.len() as u32);
+        ids.iter().rev().for_each(|&id| body.uvar64(id));
+    }
+    out.reverse();
+    *list = out;
+}
+
 /// What a client was told of the fox of one display.
 #[derive(Clone, Debug)]
 pub struct Told {
@@ -575,18 +799,109 @@ pub struct Told {
     nth: u32,
     /// It has glided: the next glide starts from variables that a pose has to set as well.
     glided: bool,
+    /// Its numbers say how the body is turned; whether that is with its left rotation, and
+    /// whether it ever was so.
+    led: Option<bool>,
+    was_led: bool,
+    /// When it last got an expression.
+    at: Instant,
     pub item: ItemStack,
+}
+
+/// Whether a change is one the client is to work out by itself (seconds).
+pub fn glides(wait: f64, time: f64) -> bool {
+    time > if wait > 0.0 { 0.0 } else { STEP }
 }
 
 impl Told {
     pub fn new(drawn: &Drawn, pose: Pose) -> Told {
-        Told { from: pose.clone(), glided: false, nth: 0, pose, glide: None, item: drawn.item.clone() }
+        Told { from: pose.clone(), glided: false, nth: 0, pose, glide: None, led: None, was_led: false, at: Instant::now(), item: drawn.item.clone() }
+    }
+
+    /// A block of a structure, whose fox stands in the middle of it, turned as it is by its left
+    /// rotation (`standing`).
+    pub fn piece(drawn: &Drawn) -> Told {
+        let pose = drawn.lead(&ONE, true, CENTRE, CENTRE, None);
+        Told { led: Some(true), was_led: true, ..Told::new(drawn, pose) }
+    }
+
+    /// Whether it is to be led from now on, if it is told of a pose once more.
+    pub fn is_led(&self) -> bool {
+        self.led.is_some() || self.pose.eye == [false; 2] && self.at.elapsed() < OFTEN
+    }
+
+    /// It was told of its pose long ago.
+    #[cfg(test)]
+    pub fn calm(&mut self) {
+        self.at -= OFTEN;
+    }
+
+    /// Whether the fox has to be told of this pose, for a client to see it.
+    pub fn differs(&self, pose: &Pose) -> bool {
+        self.led.is_some() || !pose.is_like(&self.pose)
+    }
+
+    /// A structure's block is turned like this now.
+    pub fn turn_piece(&mut self, id: i32, drawn: &Drawn, out: &mut Vec<(u32, Vec<u8>)>) {
+        self.led = Some(true);
+        self.follow(id, drawn, &ONE, CENTRE, CENTRE, out);
+    }
+
+    /// Lead a display's fox, which stands at the middle of what it holds.
+    pub fn turn_display(&mut self, id: i32, drawn: &Drawn, yaw: f32, pitch: f32, out: &mut Vec<(u32, Vec<u8>)>) {
+        let outer = mul(&rot_y(-yaw as f64), &rot_x(pitch as f64));
+        self.follow(id, drawn, &outer, apply(&outer, drawn.middle), [0.0; 3], out);
+    }
+
+    fn follow(&mut self, id: i32, drawn: &Drawn, outer: &M3, centre: [f64; 3], up: [f64; 3], out: &mut Vec<(u32, Vec<u8>)>) {
+        let was = self.led;
+        let mut by_left = was.unwrap_or(false);
+        let mut pose = drawn.lead(outer, by_left, centre, up, Some(&self.pose));
+        let mut same = was.is_some() && pose.leads(&self.pose);
+        if was == Some(false) && !same {
+            // Something else than the display's own yaw and pitch turns it.
+            by_left = true;
+            pose = drawn.lead(outer, true, centre, up, Some(&self.pose));
+            same = pose.leads(&self.pose);
+        }
+        let old = (was.is_some()).then(|| self.pose.numbers());
+        if same {
+            // (What the client has: small differences must not add up.)
+            (pose.head, pose.size, pose.way, pose.hand) = (self.pose.head, self.pose.size, self.pose.way, self.pose.hand);
+        }
+        (self.pose, self.led, self.was_led, self.glide) = (pose, Some(by_left), true, None);
+        out.extend(self.numbers(id, old));
+        if !same {
+            self.at = Instant::now();
+            out.push(self.set(id));
+        }
+    }
+
+    /// SetActorData with the numbers that are not as they were (`old`), if there are any.
+    fn numbers(&self, id: i32, old: Option<[i32; 3]>) -> Option<(u32, Vec<u8>)> {
+        let now = self.pose.numbers();
+        // (By their keys.)
+        let new: Vec<usize> = [2, 0, 1].into_iter().filter(|&i| old.is_none_or(|o| o[i] != now[i])).collect();
+        if new.is_empty() {
+            return None;
+        }
+        let mut b = Vec::with_capacity(24);
+        b.uvar64(id as u64);
+        b.uvar(new.len() as u32);
+        for i in new {
+            super::mobs::meta_int(&mut b, LED[i].0, now[i]);
+        }
+        b.uvar(0); // no properties
+        b.uvar(0);
+        b.uvar64(0); // tick
+        Some((SET_ACTOR_DATA, b))
     }
 
     /// A new pose, reached at once or within `time` seconds from `wait` on.
     pub fn go(&mut self, pose: Pose, wait: f64, time: f64) {
         self.from = std::mem::replace(&mut self.pose, pose);
-        self.glide = (time > if wait > 0.0 { 0.0 } else { STEP }).then(|| {
+        (self.led, self.at) = (None, Instant::now());
+        self.glide = glides(wait, time).then(|| {
             self.nth += 1;
             Glide { nth: self.nth, wait, time }
         });
@@ -595,18 +910,25 @@ impl Told {
 
     /// The packet that sets the pose.
     pub fn set(&self, id: i32) -> (u32, Vec<u8>) {
+        if self.led.is_some() {
+            return animate(id, SETTER, &self.pose.led());
+        }
         let mut until = if self.glide.is_some() || self.pose.eye != [false; 2] { self.pose.live(&self.from, self.glide) } else { self.pose.still() };
-        if self.glided && self.glide.is_none() && self.pose.eye == [false; 2] {
+        if (self.glided || self.was_led) && self.glide.is_none() && self.pose.eye == [false; 2] {
             for (name, v) in WAY.iter().zip(self.pose.way).chain(HAND.iter().zip(self.pose.hand)) {
                 let _ = write!(until, "{name}={};", num(v));
             }
+        }
+        if self.was_led {
+            until.push_str("v.f_e=0;");
         }
         animate(id, SETTER, &until)
     }
 
     /// Everything a client needs that has just got the fox.
     pub fn play(&self, id: i32) -> Vec<(u32, Vec<u8>)> {
-        PLAYING.iter().map(|p| animate(id, *p, "")).chain([self.set(id)]).collect()
+        let numbers = self.led.and_then(|_| self.numbers(id, None));
+        PLAYING.iter().map(|p| animate(id, *p, "")).chain(numbers).chain([self.set(id)]).collect()
     }
 }
 
@@ -640,14 +962,25 @@ pub(super) mod tests {
 
     impl Client {
         fn tell(&mut self, (pid, body): (u32, Vec<u8>)) {
-            assert_eq!(pid, 158);
             let mut r = crate::net::buf::Reader::new(&body);
+            if pid == SET_ACTOR_DATA {
+                r.uvar64().unwrap();
+                for _ in 0..r.uvar().unwrap() {
+                    let key = r.uvar().unwrap();
+                    assert_eq!((r.uvar().unwrap(), r.u8().unwrap()), (2, 2), "a whole number");
+                    let name = LED.iter().find(|l| l.0 == key).unwrap().1;
+                    self.fox.properties.insert(name.into(), r.zz32().unwrap() as f64);
+                }
+                return;
+            }
+            assert_eq!(pid, 158);
             let mut word = || r.str(8192).unwrap().to_string();
             let (animation, next, until) = (word(), word(), word());
             assert_eq!((animation.as_str(), next.as_str()), (SETTER.0, "none"));
             self.said = until;
         }
         fn frame(&mut self, life: f64) {
+            self.fox.properties.insert("q.delta_time".into(), life - self.fox.life);
             self.fox.life = life;
             self.fox.run(&self.said);
         }
@@ -892,6 +1225,129 @@ pub(super) mod tests {
         assert!(!said(&told).contains("q.life_time") && said(&told).contains("v.f_wx="));
     }
 
+    /// A structure's block that turns any way: one expression, then numbers, and it is drawn where
+    /// Java draws it, in between too.
+    #[test]
+    fn a_led_block_turns_with_its_structure() {
+        let reg = blocks::registry();
+        let block = |name: &str, props: &[(&str, &'static str)]| reg.block(name).unwrap().state(|p| props.iter().find(|x| x.0 == p).map(|x| x.1));
+        let states = [block("stone", &[]), block("oak_log", &[("axis", "z")]), block("oak_log", &[("axis", "x")]), block("furnace", &[("facing", "east")]), block("ladder", &[("facing", "west")])];
+        for state in states {
+            let turned = |yaw: f64, pitch: f64, roll: f64| {
+                let half = |d: f64| (d / 2.0).to_radians().sin_cos();
+                let ((ys, yc), (ps, pc), (rs, rc)) = (half(yaw), half(pitch), half(roll));
+                // (Round, then over, then to the side.)
+                let (x, y, z, w) = (yc * ps, ys * pc, -ys * ps, yc * pc);
+                [x * rc + y * rs, y * rc - x * rs, z * rc + w * rs, w * rc - z * rs].map(|v| v as f32)
+            };
+            let still = standing(state, turned(0.0, 0.0, 0.0)).unwrap();
+            let mut c = Client::default();
+            Told::piece(&still).play(1).into_iter().skip(PLAYING.len()).for_each(|p| c.tell(p));
+            let mut told = Told::piece(&still);
+            c.frame(0.0);
+            let rest: Vec<_> = points().map(|p| c.point(still.solid, p)).collect();
+            let (mut life, mut said) = (0.0, 0);
+            for step in 0..400 {
+                let t = step as f64;
+                // Round and round, then rolling and pitching as on waves, then over and over.
+                let (yaw, pitch, roll) = match step {
+                    0..150 => (t * 5.0, 0.0, 0.0),
+                    150..280 => (t * 5.0, 12.0 * (t / 9.0).sin(), 9.0 * (t / 7.0).cos()),
+                    _ => (20.0, t * 7.0, 0.0),
+                };
+                let q = turned(yaw, pitch, roll);
+                let mut out = Vec::new();
+                told.turn_piece(1, &standing(state, q).unwrap(), &mut out);
+                said += out.iter().filter(|p| p.0 == ANIMATE_ENTITY).count();
+                assert!(out.iter().map(|p| p.1.len()).sum::<usize>() < 32, "few bytes each time");
+                out.into_iter().for_each(|p| c.tell(p));
+                let before = c.point(still.solid, [0.5; 3]);
+                for _ in 0..6 {
+                    life += 1.0 / 60.0;
+                    c.frame(life);
+                }
+                // (No faster than it is turned, but for the leap in between: never the long way round.)
+                let after = c.point(still.solid, [0.5; 3]);
+                assert!((280..295).contains(&step) || (0..3).all(|i| (before[i] - after[i]).abs() < 0.45), "{step}: {before:?} {after:?}");
+                if step % 10 == 9 {
+                    for _ in 0..60 {
+                        life += 1.0 / 60.0;
+                        c.frame(life);
+                    }
+                    for (p, rest) in points().zip(&rest) {
+                        let want = add(CENTRE, apply(&from_quat(q), add(*rest, CENTRE.map(|v| -v))));
+                        near(c.point(still.solid, p), want, 3e-3);
+                    }
+                }
+            }
+            assert_eq!(said, 0, "only numbers");
+            // Without the numbers for tilts it stands level.
+            c.fox.properties.retain(|k, _| k == "q.variant");
+            let mut out = Vec::new();
+            told.turn_piece(1, &standing(state, turned(70.0, 30.0, 0.0)).unwrap(), &mut out);
+            c.fox.properties.insert("q.variant".into(), told.pose.numbers()[2] as f64);
+            (0..90).for_each(|i| c.frame(life + i as f64 / 60.0));
+            for (p, rest) in points().zip(&rest) {
+                near(c.point(still.solid, p), add(CENTRE, apply(&from_quat(turned(70.0, 0.0, 0.0)), add(*rest, CENTRE.map(|v| -v)))), 3e-3);
+            }
+        }
+    }
+
+    /// Displays that turn all the time, by themselves or by their left rotation, stretched ones too.
+    #[test]
+    fn a_led_display_is_drawn_where_java_draws_it() {
+        for (name, size, by_left) in [("stone", [1.0; 3], false), ("stone", [0.5; 3], true), ("paper", [2.0; 3], false), ("stone", [1.0, 0.25, 1.0], false), ("stone", [1.0, 0.25, 1.0], true)] {
+            let solid = name == "stone";
+            let mut d = display(ty::ITEM_DISPLAY);
+            d.vals[m::ITEM_DISPLAY_ITEM_STACK as usize] = item(name);
+            d.vals[m::DISPLAY_SCALE as usize] = Value::Vec3(size);
+            d.vals[m::DISPLAY_TRANSLATION as usize] = Value::Vec3([0.5, 1.0, -2.0]);
+            d.vals[m::DISPLAY_RIGHT_ROTATION as usize] = Value::Quat(turn(1, 30.0));
+            d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat(turn(2, 20.0));
+            let shown = drawn(&d).unwrap();
+            let mut told = Told::new(&shown, shown.pose(&d, 0.0, 0.0, shown.at(&d, 0.0, 0.0), None));
+            assert!(told.is_led(), "it was told of a pose just now");
+            let mut c = Client::default();
+            c.tell(told.set(1));
+            c.frame(0.0);
+            let (mut said, mut life) = (0, 0.0);
+            for step in 1..100 {
+                let turned = step as f32 * 6.0;
+                if by_left {
+                    d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat(turn(1, turned));
+                }
+                let yaw = if by_left { 15.0 } else { turned };
+                let shown = drawn(&d).unwrap();
+                let mut out = Vec::new();
+                told.turn_display(1, &shown, yaw, 10.0, &mut out);
+                said += out.iter().filter(|p| p.0 == ANIMATE_ENTITY).count();
+                out.into_iter().for_each(|p| c.tell(p));
+                for _ in 0..60 {
+                    life += 1.0 / 60.0;
+                    c.frame(life);
+                }
+                let at = shown.at(&d, yaw, 10.0);
+                for p in points().filter(|p| solid || p[2] == 0.0) {
+                    near(add(at, c.point(solid, p)), java(&d, yaw, 10.0, &rot_y(180.0), p), 5e-3);
+                }
+            }
+            assert!(said <= 2, "{said} expressions");
+            // A long glide the client works out from there, and back.
+            told.go(shown.pose(&d, 40.0, 0.0, [0.0; 3], Some(&told.pose)), 0.0, 1.0);
+            c.tell(told.set(1));
+            c.frame(life);
+            c.frame(life + 1.0);
+            let mut out = Vec::new();
+            told.turn_display(1, &shown, 90.0, 0.0, &mut out);
+            out.into_iter().for_each(|p| c.tell(p));
+            c.frame(life + 1.1);
+            d.vals[m::DISPLAY_LEFT_ROTATION as usize] = Value::Quat(turn(2, 20.0));
+            for p in points().filter(|p| solid || p[2] == 0.0) {
+                near(add(shown.at(&d, 90.0, 0.0), c.point(solid, p)), java(&d, 90.0, 0.0, &rot_y(180.0), p), 5e-3);
+            }
+        }
+    }
+
     #[test]
     fn a_billboard_turns_to_its_viewer() {
         for (billboard, by_eye) in [(1, [false, true]), (2, [true, false]), (3, [true, true])] {
@@ -953,10 +1409,67 @@ pub(super) mod tests {
         near(c.point(true, [0.0, 0.0, 0.5]), [0.0, 0.0, 0.5], 2e-3);
         // Doors and flowers are pictures in a hand: no block looks like them.
         d = display(ty::BLOCK_DISPLAY);
-        for name in ["oak_door", "poppy", "fire"] {
+        for name in ["oak_door", "poppy", "fire", "oak_sign"] {
             d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(reg.block(name).unwrap().default);
             assert!(drawn(&d).is_none(), "{name}");
         }
+    }
+
+    /// Blocks that turn alike are told in one packet, after they came, and each only what it is
+    /// told last.
+    #[test]
+    fn those_that_turn_alike_are_told_together() {
+        let set = |id: i32, what: &str| animate(id, SETTER, what);
+        let mut list = vec![(1, vec![7]), set(8, "a"), set(9, "a"), animate(9, PLAYING[0], ""), (1, vec![8]), set(10, "a"), set(8, "b")];
+        together(&mut list);
+        let many = |ids: &[u64], (_, body): (u32, Vec<u8>)| {
+            let mut b = body[..body.len() - 2].to_vec();
+            b.uvar(ids.len() as u32);
+            ids.iter().for_each(|&id| b.uvar64(id));
+            (ANIMATE_ENTITY, b)
+        };
+        assert_eq!(list, [(1, vec![7]), animate(9, PLAYING[0], ""), (1, vec![8]), many(&[9, 10], set(1, "a")), set(8, "b")]);
+        let same = list.clone();
+        together(&mut list);
+        assert_eq!(list, same);
+    }
+
+    /// A block of a structure is drawn round the middle of its bottom, however it is turned.
+    #[test]
+    fn a_structures_block_is_drawn_where_it_stands() {
+        let reg = blocks::registry();
+        let state = |name: &str, props: &[(&str, &'static str)]| reg.block(name).unwrap().state(|p| props.iter().find(|x| x.0 == p).map(|x| x.1));
+        let drawn_at = |state: u16, turn: [f32; 4], p: [f64; 3]| {
+            let shown = standing(state, turn).unwrap();
+            let mut c = Client::default();
+            Told::piece(&shown).play(1).into_iter().skip(PLAYING.len()).for_each(|p| c.tell(p));
+            c.frame(0.0);
+            c.point(shown.solid, p)
+        };
+        for q in [turn(1, 0.0), turn(1, 37.0), turn(0, 90.0), turn(2, -20.0)] {
+            let m = from_quat(q);
+            for p in points() {
+                near(drawn_at(state("stone", &[]), q, p), add([0.0, 0.5, 0.0], apply(&m, p)), 2e-3);
+            }
+            // A ladder hangs on the block behind it, and a rail lies on the one below.
+            near(drawn_at(state("ladder", &[("facing", "north")]), q, [0.0; 3]), add([0.0, 0.5, 0.0], apply(&m, [0.0, 0.0, 0.46])), 2e-3);
+            near(drawn_at(state("ladder", &[("facing", "east")]), q, [0.0, 0.5, 0.0]), add([0.0, 0.5, 0.0], apply(&m, [-0.46, 0.5, 0.0])), 2e-3);
+            near(drawn_at(state("rail", &[("shape", "north_south")]), q, [0.0; 3]), add([0.0, 0.5, 0.0], apply(&m, [0.0, -0.46875, 0.0])), 2e-3);
+        }
+        // An open trap door stands on the side it hangs from: its lower side goes there.
+        let hinge = drawn_at(state("oak_trapdoor", &[("facing", "north"), ("half", "bottom"), ("open", "true")]), turn(1, 0.0), [0.0, -0.5, 0.0]);
+        near(hinge, [0.0, 0.5, 0.5], 2e-3);
+        // A slab on a slab is a whole block; torches on a wall have an item too.
+        let item = |name: &str, props: &[(&str, &'static str)]| ITEMS[standing(state(name, props), turn(1, 0.0)).unwrap().item.id as usize].name;
+        assert_eq!(item("oak_slab", &[("type", "double")]), "oak_planks");
+        assert_eq!(item("stone_brick_slab", &[("type", "double")]), "stone_bricks");
+        for (slab, whole) in [("brick", "bricks"), ("nether_brick", "nether_bricks"), ("resin_brick", "resin_bricks"), ("quartz", "quartz_block"), ("bamboo", "bamboo_planks")] {
+            assert_eq!(item(&format!("{slab}_slab"), &[("type", "double")]), whole);
+        }
+        assert_eq!(item("oak_slab", &[("type", "top")]), "oak_slab");
+        assert_eq!(item("wall_torch", &[("facing", "east")]), "torch");
+        assert_eq!(item("glass_pane", &[("north", "true")]), "glass_pane");
+        assert!(standing(state("oak_door", &[]), turn(1, 0.0)).is_none() && standing(0, turn(1, 0.0)).is_none());
     }
 
     #[test]
