@@ -190,7 +190,7 @@ impl Sim {
             match deed {
                 "omen" => {
                     self.remove_effect(id, effect::BAD_OMEN);
-                    self.add_effect(id, Effect::new(effect::RAID_OMEN, 600, 0));
+                    self.raid_omen(id, 0);
                 }
                 "raid" => _ = self.create_or_extend_raid(id, at, 0),
                 _ => {}
@@ -298,10 +298,7 @@ mod tests {
     fn bedrock_sees_what_was_stirred() {
         use crate::game::mob::data::stance;
         let mut s = sim("event-seen");
-        let tick = |s: &mut Sim| {
-            s.tick += 1;
-            s.tick_entities();
-        };
+        let tick = |s: &mut Sim| crate::game::sim::brain_tests::run(s, 1);
         s.console_command("difficulty normal", false);
         s.console_command("time set midnight", false);
         let (_, mut p) = crate::game::sim::environment_tests::join(&mut s, [8.5, -60.0, 14.5]);

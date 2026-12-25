@@ -1,7 +1,7 @@
 //! What the commands do that only Bedrock has (`game::sim::commands::bedrock_own`): its packets,
 //! laid out as Mojang's server (1.26.71) sends them.
 
-use super::super::packets::{ANIMATE_ENTITY, BedrockPut, CAMERA_AIM_ASSIST, CAMERA_INSTRUCTION, CAMERA_SHAKE, CONTROL_SCHEME_SET, LEVEL_EVENT_GENERIC, LOCK_JUMP, LOCK_WALK, SET_HUD, UPDATE_CLIENT_INPUT_LOCKS};
+use super::super::packets::{ANIMATE_ENTITY, BedrockPut, CAMERA_AIM_ASSIST, CAMERA_INSTRUCTION, CAMERA_SHAKE, CONTROL_SCHEME_SET, LEVEL_EVENT_GENERIC, LOCK_JUMP, LOCK_WALK, ON_SCREEN_TEXTURE_ANIMATION, SET_HUD, UPDATE_CLIENT_INPUT_LOCKS};
 use super::Conn;
 use crate::game::command_out::{CameraWord, ForBedrock, TitleKind};
 use crate::net::buf::Put;
@@ -150,6 +150,7 @@ impl Conn {
                 self.locks = *bits;
                 self.tell_locks();
             }
+            ForBedrock::OnScreen(effect) => self.send(ON_SCREEN_TEXTURE_ANIMATION, |b| b.i32_le(*effect)),
             ForBedrock::Scheme(n) => self.send(CONTROL_SCHEME_SET, |b| b.u8(*n)),
             ForBedrock::NoAimAssist => self.send(CAMERA_AIM_ASSIST, |b| {
                 b.str("");

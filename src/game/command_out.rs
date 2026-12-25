@@ -237,6 +237,8 @@ pub enum ForBedrock {
     Locks(u32),
     /// `/controlscheme`: how the keys move the player, by number.
     Scheme(u8),
+    /// An effect's picture fills the screen for a moment (Bedrock's number of the effect).
+    OnScreen(i32),
     /// `/aimassist clear`: how it is without one.
     NoAimAssist,
     /// `/music`: a level event and its body.
