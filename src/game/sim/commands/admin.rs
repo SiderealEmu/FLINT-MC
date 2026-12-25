@@ -119,7 +119,7 @@ pub(in crate::game::sim) fn now_date() -> String {
 
 /// Seconds since 1970 (wall clock: ban dates, not game logic).
 pub(crate) fn now_secs() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    crate::wall::secs()
 }
 
 /// (year, month, day, hour, minute, second) of a UTC time.

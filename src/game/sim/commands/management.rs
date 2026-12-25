@@ -606,7 +606,9 @@ impl Sim {
                     return Err(RpcError::Internal(Some(format!("Tried to access invalid game rule {id}"))));
                 }
                 let old = self.rules.get(name);
-                self.set_rule(name, v);
+                if !self.set_rule(name, v) {
+                    return Err(RpcError::Internal(Some(format!("A plugin keeps game rule {id} as it is"))));
+                }
                 let show = |v: i32| if is_bool { (v != 0).to_string() } else { v.to_string() };
                 log(format!("Game rule '{id}' updated from '{}' to '{}'", show(old), show(v)));
                 Ok(rule_json(name, is_bool, v))
@@ -854,8 +856,11 @@ impl Sim {
     }
 
     /// A game rule changed (by /gamerule, the management server or a test): store it, pass
-    /// it on to the simulation and clients, and notify.
-    pub(in crate::game::sim) fn set_rule(&mut self, name: &str, v: i32) {
+    /// it on to the simulation and clients, and notify. False when a plugin will not have it.
+    pub(in crate::game::sim) fn set_rule(&mut self, name: &str, v: i32) -> bool {
+        if !self.plugin_game_rule(name, v) {
+            return false;
+        }
         self.rules.set(name, v);
         self.apply_rules();
         self.rule_changed(name, v);
@@ -863,6 +868,7 @@ impl Sim {
             let is_bool = RULES[i].1;
             self.cmd.control.notify().send("gamerules/updated", || rule_json(name, is_bool, v));
         }
+        true
     }
 
     /// `saveEverything`, as the management server and autosave run it: players, data, then

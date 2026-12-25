@@ -67,7 +67,7 @@ pub use bindings::flint::plugin::types::{
     ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
-pub use bindings::flint::plugin::types::{Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
+pub use bindings::flint::plugin::types::{ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
 pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, Grant, GroupMember, PlayerGroup, WordSpec};
 pub use bindings::flint::plugin::types::{ChoiceSetting, NumberSetting, Setting, SettingTakes, SettingValue, WholeSetting};
 
@@ -193,6 +193,19 @@ pub mod server {
         crate::bindings::flint::plugin::server::follow_blocks(&kinds, turns)
     }
 
+    /// Hear of an event only when a player has one of these items in their hand, from now on:
+    /// ids (`"minecraft:stick"`) and all items of a plugin's (`"gems:*"`). For `on_interact`, `on_item_release`
+    /// and `on_consume` it is the item that is used, for `on_block_break`, `on_block_hit` and `on_swing`
+    /// the one in the main hand. An empty list brings all of them back.
+    ///
+    /// ```ignore
+    /// server::hear_with("on_interact", &["gems:*"])?;
+    /// ```
+    pub fn hear_with(event: &str, items: &[&str]) -> Result<(), String> {
+        let items: Vec<String> = items.iter().map(|i| i.to_string()).collect();
+        crate::bindings::flint::plugin::server::hear_with(event, &items)
+    }
+
     /// Say which changes of blocks [`Plugin::on_block_change`](crate::Plugin::on_block_change) is to come for,
     /// from now on and instead of all of them. Whoever uses that event should do so in
     /// `on_enable`: a plugin that hears of every block holds the game up dozens of times a tick.
@@ -216,6 +229,26 @@ pub mod server {
     pub fn hear_statistics(names: &[&str]) -> Result<(), String> {
         let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
         crate::bindings::flint::plugin::server::hear_statistics(&names)
+    }
+
+    /// Have [`Plugin::on_timer`](crate::Plugin::on_timer) come whenever the clock on the wall shows one of
+    /// these times: `"20:00"`, `"8 pm"`, `"sat 20:00"`, `"mon-fri 17:00"`, `"*:30"` (every hour) or
+    /// `"2027-01-01 00:00"` (once). Give it what the server's owner wrote into a setting: the error says
+    /// which of them is no time. Returns the task's number, for [`cancel_task`].
+    ///
+    /// ```ignore
+    /// self.party = server::schedule_at(&["fri 20:00", "sat 20:00"])?;
+    /// ```
+    pub fn schedule_at<T: AsRef<str>>(times: &[T]) -> Result<u32, String> {
+        let times: Vec<String> = times.iter().map(|t| t.as_ref().to_string()).collect();
+        crate::bindings::flint::plugin::server::schedule_at(&times)
+    }
+
+    /// When one of these times comes next, written as for [`schedule_at`], in seconds since 1970
+    /// ([`ClockTime::at`](crate::ClockTime::at) makes a date of that). None: they are all over.
+    pub fn next_time<T: AsRef<str>>(times: &[T]) -> Result<Option<u64>, String> {
+        let times: Vec<String> = times.iter().map(|t| t.as_ref().to_string()).collect();
+        crate::bindings::flint::plugin::server::next_time(&times)
     }
 }
 
@@ -290,7 +323,7 @@ pub mod prelude {
         Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{BlockEffect, BlockNews, Controls, Dice, Drawing, DrawingShape, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PlayerGroup, ScreenEffect, Setting, SettingValue, StructureHere};
-    pub use crate::{Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
+    pub use crate::{ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
 }
 
@@ -562,6 +595,49 @@ pub trait Plugin: 'static {
     }
     /// A beacon is about to give a player its effect, as it does every four seconds (cancellable).
     fn on_beacon(&mut self, beacon: BlockPos, player: Player, effect: Effect) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Something is about to use a piece of its fuel: a furnace, a smoker, a blast furnace, a brewing
+    /// stand. `lasts`: how many ticks it burns, or how many times the stand brews with it. Answer
+    /// [`AmountOutcome::Change`] to have it last longer, or cancel to keep the machine cold.
+    fn on_fuel(&mut self, pos: BlockPos, block: String, fuel: ItemStack, lasts: u32) -> AmountOutcome {
+        AmountOutcome::Unhandled
+    }
+    /// A piglin is about to throw `items` for the gold it was given, to `player`. Answer
+    /// [`LootOutcome::Change`] to have it throw something else, or cancel: it keeps the gold for nothing.
+    fn on_barter(&mut self, piglin: Entity, player: Option<Player>, paid: ItemStack, items: Vec<ItemStack>) -> LootOutcome {
+        LootOutcome::Unhandled
+    }
+    /// A player is about to learn a recipe (cancellable; [`Player::learn_recipe`] gives it to them another
+    /// time).
+    fn on_recipe_unlock(&mut self, player: Player, recipe: String) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Experience is about to repair something a player wears or holds (Mending), by so many points.
+    fn on_mend(&mut self, player: Player, item: ItemStack, points: u32) -> AmountOutcome {
+        AmountOutcome::Unhandled
+    }
+    /// A slime, a magma cube or a sulfur cube is about to leave so many smaller ones.
+    fn on_split(&mut self, mob: Entity, young: u32) -> AmountOutcome {
+        AmountOutcome::Unhandled
+    }
+    /// A thrown egg broke, and so many chicks are about to come out of it (mostly none). `thrower` is the
+    /// id of who threw it.
+    fn on_hatch(&mut self, egg: ItemStack, at: Location, thrower: Option<i32>, chicks: u32) -> AmountOutcome {
+        AmountOutcome::Unhandled
+    }
+    /// The game of a player who joined shows the world now: the moment for a title, a scene or a sound that
+    /// is to be seen from its beginning. Once for each time they join.
+    fn on_ready(&mut self, player: Player) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// The server's console, or somebody by RCON (`remote`), is about to run a command (cancellable). `line`
+    /// has no `/`.
+    fn on_console_command(&mut self, line: String, remote: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A game rule is about to be another, by a command or in an operator's settings (cancellable).
+    fn on_game_rule(&mut self, rule: String, value: String, was: String) -> Outcome {
         Outcome::Unhandled
     }
     /// What a player did was counted: blocks they mined, mobs they killed, items they made. Told after
@@ -2384,6 +2460,34 @@ impl Border {
     /// Whether a place is inside it.
     pub fn holds(&self, x: f64, z: f64) -> bool {
         (x - self.center_x).abs() < self.size / 2.0 && (z - self.center_z).abs() < self.size / 2.0
+    }
+}
+
+/// What the clocks show where the server stands. As text: `2026-12-24 18:00`.
+impl ClockTime {
+    pub fn now() -> ClockTime {
+        server::local_time(None)
+    }
+
+    /// So many seconds after 1970, as [`Ban::until`] and [`server::next_time`] have it.
+    pub fn at(seconds: u64) -> ClockTime {
+        server::local_time(Some(seconds))
+    }
+
+    /// Hours and minutes: `18:00`.
+    pub fn time(&self) -> String {
+        format!("{:02}:{:02}", self.hour, self.minute)
+    }
+
+    /// `Monday` to `Sunday`.
+    pub fn day_name(&self) -> &'static str {
+        ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][(self.weekday as usize + 6) % 7]
+    }
+}
+
+impl std::fmt::Display for ClockTime {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        write!(f, "{:04}-{:02}-{:02} {:02}:{:02}", self.year, self.month, self.day, self.hour, self.minute)
     }
 }
 
@@ -6726,6 +6830,33 @@ pub mod rt {
         }
         fn on_beacon(beacon: BlockPos, player: Player, effect: Effect) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_beacon(beacon, player, effect))
+        }
+        fn on_fuel(pos: BlockPos, block: String, fuel: ItemStack, lasts: u32) -> AmountOutcome {
+            with(AmountOutcome::Unhandled, |p| p.on_fuel(pos, block, fuel, lasts))
+        }
+        fn on_barter(piglin: Entity, player: Option<Player>, paid: ItemStack, items: Vec<ItemStack>) -> LootOutcome {
+            with(LootOutcome::Unhandled, |p| p.on_barter(piglin, player, paid, items))
+        }
+        fn on_recipe_unlock(player: Player, recipe: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_recipe_unlock(player, recipe))
+        }
+        fn on_mend(player: Player, item: ItemStack, points: u32) -> AmountOutcome {
+            with(AmountOutcome::Unhandled, |p| p.on_mend(player, item, points))
+        }
+        fn on_split(mob: Entity, young: u32) -> AmountOutcome {
+            with(AmountOutcome::Unhandled, |p| p.on_split(mob, young))
+        }
+        fn on_hatch(egg: ItemStack, at: Location, thrower: Option<i32>, chicks: u32) -> AmountOutcome {
+            with(AmountOutcome::Unhandled, |p| p.on_hatch(egg, at, thrower, chicks))
+        }
+        fn on_ready(player: Player) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_ready(player))
+        }
+        fn on_console_command(line: String, remote: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_console_command(line, remote))
+        }
+        fn on_game_rule(rule: String, value: String, was: String) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_game_rule(rule, value, was))
         }
         fn on_statistics(player: Player, counted: Vec<Counted>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_statistics(player, counted))

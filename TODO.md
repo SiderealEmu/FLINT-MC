@@ -868,6 +868,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins hear of splashed potions and clouds (and say whom they spare), effects on mobs, beacons, mobs
   that teleport, villagers' jobs and new offers, of what the game counts of a player, and of whatever
   changes among their items (API 0.123).
+- [x] Plugins do things at times of the day and days of the week (`fri 20:00`), hear when a player's game shows
+  the world, have a say in the console's commands, game rules, recipes learned, fuel, what piglins give,
+  what Mending repairs, how many slimes a slime leaves and what comes out of eggs (API 0.124).
 - [x] Pictures on a Bedrock player's screen (tested with scripted clients)
 - [ ] A true book screen on Bedrock (today a book's pages come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and
@@ -1036,6 +1039,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins hear what the anti-cheat finds wrong with a player, and may let it through or undo it
   (`on_suspicion`, API 0.116).
 - [x] A plugin stops hearing of an event for a while, and hears of it again (`hear`, API 0.116).
+- [x] A plugin hears of clicks, blows and dug blocks only with items it names, such as its own, in the hand
+  (`hear-with`, API 0.125).
 - [x] Blocks give off particles and sounds by themselves where a plugin says so: the flame of its torches,
   the smoke of a chimney, the hum of a machine (`set-block-effects`, API 0.117). Tried in the official Java game
   and with scripted clients of both editions.

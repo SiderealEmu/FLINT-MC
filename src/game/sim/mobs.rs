@@ -314,6 +314,8 @@ pub(super) struct Env {
     ask_targets: bool,
     /// For mobs that teleport and villagers' jobs.
     ask_teleports: bool,
+    ask_barters: bool,
+    ask_splits: bool,
     ask_jobs: bool,
     /// An operator's client asked for mobs' paths (`Cx::tell_paths`)...
     tell_paths: bool,
@@ -352,6 +354,8 @@ impl Env {
             ask_dying: self.ask_dying,
             ask_targets: self.ask_targets,
             ask_teleports: self.ask_teleports,
+            ask_barters: self.ask_barters,
+            ask_splits: self.ask_splits,
             ask_jobs: self.ask_jobs,
             tell_paths: self.tell_paths,
             tell_blocks: self.tell_blocks,
@@ -643,6 +647,8 @@ impl Sim {
             ask_dying: self.plugins.wants(Ev::Dying),
             ask_targets: self.plugins.wants(Ev::Target),
             ask_teleports: self.plugins.wants(Ev::MobTeleport),
+            ask_barters: self.plugins.wants(Ev::Barter),
+            ask_splits: self.plugins.wants(Ev::Split),
             ask_jobs: self.plugins.wants(Ev::VillagerJob),
             tell_paths: self.paths_are_watched(),
             tell_blocks: self.passes_are_watched(),
@@ -1692,6 +1698,8 @@ impl Sim {
                 Action::Arrived { id, place, there } => self.plugin_arrived(id, place, there),
                 Action::Teleported(gone) => self.mob_teleported(*gone, &mut more),
                 Action::TakesJob { id, job } => self.villager_job(id, job),
+                Action::Barters { id, paid, items } => self.plugin_barter(id, &paid, items),
+                Action::Splits { from, count, team, young } => self.plugin_split(from, count, team, young),
                 Action::SpearCharge { id } => self.mob_spear_charge(id),
                 Action::RamKnockback { id, target, amount, power, direction } => {
                     let blow = self.scene_now().get(id).map(|e| combat::Blow::by(e, amount, false));

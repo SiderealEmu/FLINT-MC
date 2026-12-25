@@ -37,3 +37,39 @@ test A villager finds work
   Alex runs /herald allow jobs
   wait 30 seconds
   check entity @e[type=villager,nbt={VillagerData:{profession:"minecraft:librarian"}}]
+
+test What machines burn, and what comes of slimes
+  console runs /setblock 2 -60 0 minecraft:furnace{lit_time_remaining:0s,Items:[{Slot:0b,id:"minecraft:beef",count:2},{Slot:1b,id:"minecraft:coal",count:2}]}
+  Alex sees "the furnace at 2 -60 0 burns coal for 1600" in chat
+  check block 2 -60 0 minecraft:furnace[lit=true]
+  Alex runs /herald forbid fuel
+  console runs /setblock 2 -60 2 minecraft:smoker{Items:[{Slot:0b,id:"minecraft:beef",count:2},{Slot:1b,id:"minecraft:coal",count:2}]}
+  Alex sees "the smoker at 2 -60 2 burns coal for 800, but that is forbidden" in chat
+  check block 2 -60 2 minecraft:smoker[lit=false]
+  Alex runs /herald allow fuel
+  wait 6 seconds
+  check block 2 -60 2 minecraft:smoker[lit=true]
+  console runs /summon minecraft:slime 6 -60 0 {Size:3,NoAI:1b}
+  Alex runs /herald forbid splitting
+  console runs /kill @e[type=slime]
+  Alex sees "a slime leaves * smaller ones, but that is forbidden" in chat
+  wait 2 seconds
+  check not entity @e[type=slime]
+
+test The console, game rules and recipes
+  Steve joins
+  Alex sees "Steve sees the world" in chat
+  Alex runs /herald forbid rules
+  console runs /gamerule keep_inventory true
+  console sees "A plugin keeps keep_inventory as it is"
+  Alex sees "keep_inventory is true from now on, and was false, but that is forbidden" in chat
+  Alex runs /herald forbid learning
+  console runs /recipe give Alex minecraft:torch
+  console sees "No new recipes were learned"
+  Alex sees "Alex learns to make torch, but that is forbidden" in chat
+  Alex runs /herald forbid console
+  console runs /say Hello
+  Alex sees "the console runs /say Hello, but that is forbidden" in chat
+  console runs /herald allow console
+  console runs /say Hello again
+  Alex sees "Hello again" in chat

@@ -60,7 +60,7 @@ impl Plugin for Misbehave {
     fn enable() -> Result<Self, String> {
         for name in [
             "spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit", "ruin", "tune", "pardon", "circle", "litter",
-            "pingpong", "unban", "as", "sums", "queue", "listen", "heard", "deaf",
+            "pingpong", "unban", "as", "sums", "queue", "listen", "heard", "deaf", "holding",
         ] {
             Command::new(name).register()?;
         }
@@ -174,10 +174,16 @@ impl Plugin for Misbehave {
                 self.listens |= done.is_ok();
                 server::reply(&format!("{done:?}"));
             }
+            // (`/holding <items>`: it hears of clicks with these alone.)
+            "holding" => server::reply(&format!("{:?}", server::hear_with("on_interact", &args.iter().map(String::as_str).collect::<Vec<_>>()))),
             "heard" => server::reply(&std::mem::take(&mut self.heard).join(", ")),
             "deaf" => self.listens = false,
             _ => return Outcome::Cancel,
         }
+        Outcome::Allow
+    }
+
+    fn on_interact(&mut self, _player: Player, _hand: Hand, _item: Option<ItemStack>, _block: Option<BlockPos>) -> Outcome {
         Outcome::Allow
     }
 

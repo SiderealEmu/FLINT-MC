@@ -614,6 +614,9 @@ impl Sim {
         let src = self.server_source(if rcon { Origin::Rcon } else { Origin::Console });
         self.cmd.out.clear();
         self.cmd.failed = false;
+        if !self.plugin_console_command(line, rcon) {
+            return Vec::new();
+        }
         if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) || self.try_backup(src.origin, line) || self.try_history(src.origin, line) || self.try_source(src.origin, line) || self.try_replays(src.origin, line) || self.try_own_of_bedrock(src.origin, line) {
             return std::mem::take(&mut self.cmd.out);
         }

@@ -28,8 +28,14 @@ pub(super) fn heralded(name: &str) -> Option<(TestSim, i32, Rx)> {
     Some((s, id, rx))
 }
 
-/// What the herald has said since the last time, after a turn of the plugins.
+/// What the herald has said since the last time, after a turn of the plugins (but what a test typed
+/// itself).
 pub(super) fn told(s: &mut Sim, rx: &mut Rx) -> Vec<String> {
+    heard(s, rx).into_iter().filter(|l| !l.starts_with("the console runs /")).collect()
+}
+
+/// All of it.
+pub(super) fn heard(s: &mut Sim, rx: &mut Rx) -> Vec<String> {
     s.plugin_tick();
     let said =
         |e: Arc<Event>| if let Event::Message { text, .. } = &*e { plugins::strip_codes(&text.to_plain()).strip_prefix("* ").map(String::from) } else { None };

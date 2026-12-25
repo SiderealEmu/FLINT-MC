@@ -8,6 +8,8 @@ use super::powers::{self, Power, Powers, Rules};
 use super::times::{For, Load, Ticks, Times};
 use super::fill::Said;
 use super::deeds::Deed;
+use super::alarms::Alarms;
+use super::holding::Holding;
 use super::{counts, fill, ground, java, memories, *};
 use crate::game::stats::Stat;
 use crate::game::plugin_packs::PluginPack;
@@ -42,7 +44,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.123.0";
+pub const API_VERSION: &str = "0.125.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -103,6 +105,8 @@ pub struct State {
     changes: Option<Arc<changes::Rules>>,
     /// Which statistics (`hear-statistics`; None: all).
     counts: Option<counts::Rules>,
+    /// With which items it hears of clicks and the like (`hear-with`).
+    holding: Holding,
     /// The command being handled.
     used: Option<Used>,
     wasi: WasiCtx,
@@ -117,6 +121,8 @@ pub struct State {
     words: BTreeMap<String, String>,
     commands_dirty: bool,
     timers: Vec<Timer>,
+    /// What it does at times of the day.
+    alarms: Alarms,
     next_task: u32,
     /// Events it wants to hear of again, and no more, said since the last call began.
     hears: [Evs; 2],
@@ -201,6 +207,9 @@ const MAX_CHUNK: i32 = 30_000_000 / 16;
 /// The longest line `raycast` follows, in blocks.
 const RAY_MAX: f64 = 128.0;
 
+/// The last moment there is a date for: the end of the year 9999.
+const LAST_MOMENT: u64 = 253_402_300_799;
+
 struct Timer {
     id: u32,
     due: u64,
@@ -243,6 +252,7 @@ impl State {
             host: HostPtr::default(),
             changes: None,
             counts: None,
+            holding: Holding::default(),
             used: None,
             wasi,
             table: ResourceTable::new(),
@@ -253,6 +263,7 @@ impl State {
             words: BTreeMap::new(),
             commands_dirty: false,
             timers: Vec::new(),
+            alarms: Alarms::default(),
             hears: [Evs::NONE; 2],
             next_task: 1,
             storage: BTreeMap::new(),
@@ -608,6 +619,8 @@ pub struct Runtime {
     /// The plugin that has just asked for what the others are being asked about: it is not
     /// asked itself.
     asking: Option<String>,
+    /// The item in the event that is told just now, for `hear-with`: outside of those that have one nobody asks.
+    item: Option<String>,
     commands_dirty: bool,
 }
 
@@ -674,6 +687,19 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<State>> {
     no_sleep(&mut linker)?;
     no_links(&mut linker)?;
     Ok(linker)
+}
+
+/// What time it is for plugins: what the server's own clock says, also where a test counts it.
+struct OnTheWall;
+
+impl wasmtime_wasi::HostWallClock for OnTheWall {
+    fn resolution(&self) -> Duration {
+        Duration::from_nanos(1)
+    }
+
+    fn now(&self) -> Duration {
+        crate::wall::now()
+    }
 }
 
 /// Plugins run on the game thread, so they must never wait: `wasi:clocks` timers are
@@ -1013,7 +1039,7 @@ impl Runtime {
             p.store.data_mut().shelf = Arc::downgrade(&plugins);
         }
         let mut rt =
-            Runtime { pool, plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), ticks: Ticks::default(), ticked: 0, asking: None, commands_dirty: true };
+            Runtime { pool, plugins, one_thread: PhantomData, start, unused, notes, content_notes: Vec::new(), command_clashes: Vec::new(), stopped: Vec::new(), ticks: Ticks::default(), ticked: 0, asking: None, item: None, commands_dirty: true };
         rt.tell_peers();
         rt
     }
@@ -1323,6 +1349,16 @@ impl Runtime {
         })
     }
 
+    pub fn has_alarms(&self) -> bool {
+        self.plugins.iter().any(|p| p.enabled && !p.failed && !p.store.data().alarms.is_empty())
+    }
+
+    /// The clock on the wall shows a time that some plugin does something at: `tick` has work to do.
+    pub fn alarm_rings(&self) -> bool {
+        let now = crate::wall::secs();
+        self.plugins.iter().any(|p| p.enabled && !p.failed && p.store.data().alarms.ring(now))
+    }
+
     /// Some plugin waits for what does not come with the game's ticks: a web answer, a job, a line
     /// to somewhere else.
     pub fn waits(&self) -> bool {
@@ -1629,7 +1665,7 @@ impl Runtime {
         let mut stopped_by = None;
         for (i, mut p) in self.plugins.iter_mut().enumerate() {
             let p = &mut *p;
-            if !p.enabled || p.failed || !p.wanted.has(ev) || self.asking.as_deref() == Some(p.info.id.as_str()) {
+            if !p.enabled || p.failed || !p.wanted.has(ev) || self.asking.as_deref() == Some(p.info.id.as_str()) || !p.store.data().holding.hears(ev, self.item.as_deref()) {
                 continue;
             }
             let Some(r) = call(p, host, deadline, For::Event(ev), None, &mut f) else { continue };
@@ -1803,6 +1839,7 @@ impl Runtime {
     pub fn on_block_break(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, asked_by: Option<&str>) -> bool {
         let mut ok = true;
         self.asking = asked_by.map(String::from);
+        self.with(player.held_item.as_ref());
         self.each(host, Ev::BlockBreak, |b, s| b.flint_plugin_events().call_on_block_break(s, player, pos, block), |o| cancel(*o, &mut ok));
         self.asking = None;
         ok
@@ -1817,6 +1854,7 @@ impl Runtime {
 
     /// `face`: the side of the block the player hit.
     pub fn on_block_hit(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos, block: &str, face: Direction) -> bool {
+        self.with(player.held_item.as_ref());
         self.ask(host, Ev::BlockHit, |b, s| b.flint_plugin_events().call_on_block_hit(s, player, pos, block, face))
     }
 
@@ -1826,11 +1864,13 @@ impl Runtime {
 
     /// A player let go of an item they held in use (`finished`: it ended by itself).
     pub fn on_item_release(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack, hand: Hand, ticks: u32, finished: bool) {
+        self.with(Some(item));
         self.tell(host, Ev::ItemRelease, |b, s| b.flint_plugin_events().call_on_item_release(s, player, item, hand, ticks, finished));
     }
 
     pub fn on_interact(&mut self, host: &mut (dyn Host + 'static), player: &Player, hand: Hand, item: Option<&ItemStack>, block: Option<BlockPos>) -> bool {
         let mut ok = true;
+        self.with(item);
         let item = item.cloned();
         self.each(host, Ev::Interact, |b, s| b.flint_plugin_events().call_on_interact(s, player, hand, item.as_ref(), block), |o| cancel(*o, &mut ok));
         ok
@@ -2119,6 +2159,11 @@ impl Runtime {
         ok
     }
 
+    /// The event that comes next is about this item.
+    fn with(&mut self, item: Option<&ItemStack>) {
+        self.item = item.map(|i| i.id.clone());
+    }
+
     /// An event plugins only hear about.
     fn tell(&mut self, host: &mut (dyn Host + 'static), ev: Ev, f: impl FnMut(&Bindings, &mut Store<State>) -> wasmtime::Result<Outcome>) {
         self.each(host, ev, f, |o| answer(*o));
@@ -2290,6 +2335,7 @@ impl Runtime {
     }
 
     pub fn on_consume(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack) -> bool {
+        self.with(Some(item));
         self.ask(host, Ev::Consume, |b, s| b.flint_plugin_events().call_on_consume(s, player, item))
     }
 
@@ -2470,6 +2516,7 @@ impl Runtime {
     }
 
     pub fn on_swing(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: Option<&ItemStack>) {
+        self.with(item);
         self.tell(host, Ev::Swing, |b, s| b.flint_plugin_events().call_on_swing(s, player, item));
     }
 
@@ -2700,6 +2747,55 @@ impl Runtime {
 
     pub fn on_villager_job(&mut self, host: &mut (dyn Host + 'static), villager: &Entity, job: Option<&str>, was: Option<&str>) -> bool {
         self.ask(host, Ev::VillagerJob, |b, s| b.flint_plugin_events().call_on_villager_job(s, villager, job, was))
+    }
+
+    /// What a machine makes of its fuel: how long it burns.
+    pub fn on_fuel(&mut self, host: &mut (dyn Host + 'static), pos: BlockPos, block: &str, fuel: &ItemStack, lasts: u32) -> Say<u32> {
+        self.say(host, Ev::Fuel, lasts, |b, s, n| b.flint_plugin_events().call_on_fuel(s, pos, block, fuel, *n), amount_said)
+    }
+
+    /// What a piglin gives for its gold, if plugins say it is something else.
+    pub fn on_barter(&mut self, host: &mut (dyn Host + 'static), piglin: &Entity, player: Option<&Player>, paid: &ItemStack, items: Vec<ItemStack>) -> Say<Vec<ItemStack>> {
+        self.say(
+            host,
+            Ev::Barter,
+            items,
+            |b, s, items| b.flint_plugin_events().call_on_barter(s, piglin, player, paid, items),
+            |o| match o {
+                LootOutcome::Unhandled => Heard::Unhandled,
+                LootOutcome::Allow => Heard::Allow,
+                LootOutcome::Cancel => Heard::Cancel,
+                LootOutcome::Change(items) => Heard::Change(items.clone()),
+            },
+        )
+    }
+
+    pub fn on_recipe_unlock(&mut self, host: &mut (dyn Host + 'static), player: &Player, recipe: &str) -> bool {
+        self.ask(host, Ev::RecipeUnlock, |b, s| b.flint_plugin_events().call_on_recipe_unlock(s, player, recipe))
+    }
+
+    pub fn on_mend(&mut self, host: &mut (dyn Host + 'static), player: &Player, item: &ItemStack, points: u32) -> Say<u32> {
+        self.say(host, Ev::Mend, points, |b, s, n| b.flint_plugin_events().call_on_mend(s, player, item, *n), amount_said)
+    }
+
+    pub fn on_split(&mut self, host: &mut (dyn Host + 'static), mob: &Entity, young: u32) -> Say<u32> {
+        self.say(host, Ev::Split, young, |b, s, n| b.flint_plugin_events().call_on_split(s, mob, *n), amount_said)
+    }
+
+    pub fn on_hatch(&mut self, host: &mut (dyn Host + 'static), egg: &ItemStack, at: Location, thrower: Option<i32>, chicks: u32) -> Say<u32> {
+        self.say(host, Ev::Hatch, chicks, |b, s, n| b.flint_plugin_events().call_on_hatch(s, egg, at, thrower, *n), amount_said)
+    }
+
+    pub fn on_ready(&mut self, host: &mut (dyn Host + 'static), player: &Player) {
+        self.tell(host, Ev::Ready, |b, s| b.flint_plugin_events().call_on_ready(s, player));
+    }
+
+    pub fn on_console_command(&mut self, host: &mut (dyn Host + 'static), line: &str, remote: bool) -> bool {
+        self.ask(host, Ev::ConsoleCommand, |b, s| b.flint_plugin_events().call_on_console_command(s, line, remote))
+    }
+
+    pub fn on_game_rule(&mut self, host: &mut (dyn Host + 'static), rule: &str, value: &str, was: &str) -> bool {
+        self.ask(host, Ev::GameRule, |b, s| b.flint_plugin_events().call_on_game_rule(s, rule, value, was))
     }
 
     pub fn on_beacon(&mut self, host: &mut (dyn Host + 'static), beacon: BlockPos, player: &Player, effect: &Effect) -> bool {
@@ -2948,6 +3044,7 @@ impl Runtime {
                     t.due = now + t.period as u64;
                     t.period > 0
                 });
+                due.extend(st.alarms.due(crate::wall::secs()));
                 due
             };
             for task in due {
@@ -3174,7 +3271,7 @@ impl Maker {
         let data = self.folder.join(&self.info.id);
         std::fs::create_dir_all(&data).map_err(|e| format!("cannot make its folder {}: {e}", data.display()))?;
         let mut wasi = WasiCtx::builder();
-        wasi.stdout(Prints).stderr(Prints).allow_blocking_current_thread(true);
+        wasi.stdout(Prints).stderr(Prints).allow_blocking_current_thread(true).wall_clock(OnTheWall);
         wasi.preopened_dir(&data, "/", FsPerms::ReadWrite).map_err(|e| format!("cannot open its folder {}: {e}", data.display()))?;
         let mut state = State::new(&self.info.id, wasi.build(), self.max_memory);
         // Outside the plugin's own folder: the plugin can put any bytes into that one.
@@ -3443,6 +3540,14 @@ fn tag_folder(kind: TagKind) -> &'static str {
         TagKind::Biome => "worldgen/biome",
         TagKind::DamageType => "damage_type",
     }
+}
+
+/// The event a plugin means by `on-block-hit` or `on_block_hit`.
+fn event_named(event: &str) -> Result<Ev, String> {
+    super::times::event(event).ok_or_else(|| match event {
+        e if e.starts_with("on") => format!("there is no event {e} that a plugin can stop hearing of"),
+        e => format!("there is no event {e}: their names begin with on, as on-block-hit does"),
+    })
 }
 
 impl server::Host for State {
@@ -5604,13 +5709,15 @@ impl server::Host for State {
 
     fn hear(&mut self, event: String, hears: bool) -> Result<(), String> {
         self.not_in_a_job()?;
-        let Some(ev) = super::times::event(&event) else {
-            return Err(match event.as_str() {
-                e if e.starts_with("on") => format!("there is no event {e} that a plugin can stop hearing of"),
-                e => format!("there is no event {e}: their names begin with on, as on-block-hit does"),
-            });
-        };
-        self.hears_again(ev, hears);
+        self.hears_again(event_named(&event)?, hears);
+        Ok(())
+    }
+
+    fn hear_with(&mut self, event: String, items: Vec<String>) -> Result<(), String> {
+        self.not_in_a_job()?;
+        let ev = event_named(&event)?;
+        self.holding.set(ev, &items)?;
+        self.hears_again(ev, true);
         Ok(())
     }
 
@@ -5623,6 +5730,38 @@ impl server::Host for State {
 
     fn cancel_task(&mut self, task: u32) {
         self.timers.retain(|t| t.id != task);
+        self.alarms.cancel(task);
+    }
+
+    fn local_time(&mut self, moment: Option<u64>) -> ClockTime {
+        let unix = moment.map_or_else(crate::wall::secs, |m| m.min(LAST_MOMENT) as i64);
+        let ahead = crate::wall::ahead(unix);
+        let shown = unix + ahead;
+        let (days, rest) = (shown.div_euclid(86_400), shown.rem_euclid(86_400));
+        let (year, month, day) = crate::wall::civil_from_days(days);
+        ClockTime {
+            year: year as i32,
+            month: month as u8,
+            day: day as u8,
+            weekday: crate::wall::weekday_of(days) + 1,
+            hour: (rest / 3600) as u8,
+            minute: (rest / 60 % 60) as u8,
+            second: (rest % 60) as u8,
+            ahead: (ahead / 60) as i32,
+        }
+    }
+
+    fn schedule_at(&mut self, times: Vec<String>) -> Result<u32, String> {
+        self.not_in_a_job()?;
+        let times = crate::wall::read(&times)?;
+        let id = self.next_task;
+        self.alarms.add(id, times, crate::wall::secs())?;
+        self.next_task = self.next_task.wrapping_add(1).max(1);
+        Ok(id)
+    }
+
+    fn next_time(&mut self, times: Vec<String>) -> Result<Option<u64>, String> {
+        Ok(crate::wall::next(&crate::wall::read(&times)?, crate::wall::secs()).map(|at| at.max(0) as u64))
     }
 
     fn current_tick(&mut self) -> u64 {

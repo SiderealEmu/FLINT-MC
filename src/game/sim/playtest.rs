@@ -134,7 +134,7 @@ pub(super) fn play(sim: &mut Sim, part: &Part) {
         failed = play.mishap(&part.steps);
     }
     let ticks = play.ticks;
-    crate::playtest::write_report(&part.report, &Report { failed, ticks });
+    crate::playtest::write_report(&part.report, &Report { failed, ticks, clock: crate::wall::now().as_millis() as i64 });
     if !goes_on {
         std::process::exit(0);
     }
@@ -173,7 +173,7 @@ impl What {
             What::Player(_, act) => {
                 !matches!(act, Act::See(..) | Act::Hear(..) | Act::Particles(..) | Act::Drawing(..) | Act::Have(..) | Act::Hold(_) | Act::BeAt(_) | Act::Be(_))
             }
-            What::Console(_) | What::Restart | What::Update => true,
+            What::Console(_) | What::Restart | What::Update | What::Clock(_) | What::Later(_) => true,
             What::Logged(..) | What::Wait(_) | What::Check(..) => false,
         }
     }
@@ -514,6 +514,7 @@ impl Play<'_> {
     fn pass(&mut self, started: Instant, paced: bool) {
         self.ticks += 1;
         crate::plugin::next_tick();
+        crate::wall::pass(50);
         self.sim.let_through();
         let there = self.sim.dim();
         self.sim.run_tick();
@@ -577,6 +578,15 @@ impl Play<'_> {
                 .never(|s| s.console.iter().find(|(step, text, _)| *step >= s.since && words.within(text)).map(|(_, t, _)| format!("the console has \"{t}\""))),
             What::Wait(n) => {
                 (0..*n).for_each(|_| self.tick());
+                Ok(())
+            }
+            What::Clock(when) => {
+                let at = when.next(crate::wall::secs(), &crate::wall::ahead).ok_or("that is over already: a test goes on from what time it is")?;
+                crate::wall::count(Some(at * 1000));
+                Ok(())
+            }
+            What::Later(seconds) => {
+                crate::wall::pass(seconds * 1000);
                 Ok(())
             }
             What::Check(condition, holds) => {
@@ -769,7 +779,7 @@ impl Play<'_> {
                 }
                 self.send(ToGame::Respawn { id });
                 self.until(|s| Ok((!s.player(i)?.dead).then_some(())))?.ok_or("nothing came of it")?;
-                self.send(ToGame::Loaded { id });
+                self.loaded(id);
             }
             Act::BeAt(place) => {
                 let goal = place.block(feet);
@@ -896,8 +906,17 @@ impl Play<'_> {
         self.send(ToGame::HasPack { id });
         self.sim.keep_land();
         self.tick();
-        self.send(ToGame::Loaded { id });
+        self.loaded(id);
         Ok(())
+    }
+
+    /// Their game shows the world. A test does not wait the three seconds until a Bedrock player can be
+    /// hurt either.
+    fn loaded(&mut self, id: i32) {
+        self.send(ToGame::Loaded { id });
+        if let Some(p) = self.sim.players.get_mut(&id) {
+            p.spawn_protection = 0;
+        }
     }
 
     fn is(&mut self, name: &str, state: State) -> Done {

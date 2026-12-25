@@ -2,6 +2,7 @@
 //! plain words. This part only reads them; `game::sim::playtest` plays them.
 
 use crate::game::Edition;
+use crate::wall::When;
 
 /// A file of tests.
 #[derive(Debug, Default, PartialEq)]
@@ -36,6 +37,10 @@ pub enum What {
     Logged(Words, bool),
     /// Nothing happens for so many ticks.
     Wait(u32),
+    /// The clock on the wall shows another time, the next time it is that.
+    Clock(When),
+    /// It is so many seconds later by that clock.
+    Later(i64),
     /// A condition of `/execute if` holds (or, with false, does not).
     Check(String, bool),
     /// The server stops and starts again.
@@ -498,6 +503,7 @@ fn step(text: &str) -> Result<What, String> {
             "does" if r.takes("not see") => What::Logged(r.words()?, false),
             _ => return Err("the console runs a command, or sees (or does not see) something".into()),
         },
+        "it" if r.takes("is") => clock(r.all())?,
         "the" if r.takes("server restarts") => What::Restart,
         "server" if r.takes("restarts") => What::Restart,
         "the" if r.takes("server is updated") => What::Update,
@@ -510,6 +516,32 @@ fn step(text: &str) -> Result<What, String> {
         }
     };
     if r.done() { Ok(what) } else { Err(format!("\"{}\" is too much on this line", r.0)) }
+}
+
+/// `it is 17:59`, `it is 17:59 on a friday`, `it is 2027-01-01 00:00`, `it is 3 days later`.
+fn clock(said: &str) -> Result<What, String> {
+    let words: Vec<&str> = said.split_whitespace().collect();
+    if let [n, unit, "later"] = words[..] {
+        let seconds = match unit.trim_end_matches('s') {
+            "minute" => 60,
+            "hour" => 3600,
+            "day" => 86_400,
+            "week" => 604_800,
+            _ => return Err("it is how many minutes, hours, days or weeks later?".into()),
+        };
+        return match n.parse::<u32>().ok().map(|n| n as i64 * seconds) {
+            Some(n @ 1..=315_360_000) => Ok(What::Later(n)),
+            _ => Err("it can be up to ten years later".into()),
+        };
+    }
+    let when = match words[..] {
+        [ref time @ .., "on", "a", day] | [ref time @ .., "on", day] if !time.is_empty() => When::read(&format!("{day} {}", time.concat())),
+        _ => When::read(said),
+    };
+    match when? {
+        When::Weekly { hour: None, .. } => Err("at which hour is it?".into()),
+        when => Ok(What::Clock(when)),
+    }
 }
 
 fn command(r: &mut Rest) -> Result<String, String> {
@@ -702,6 +734,10 @@ mod tests {
         assert_eq!(does("Alex clicks slot 3"), Act::Click(Pick::Slot(3), Button::Left, false));
         assert_eq!(does("Alex fills \"Name\" with \"\""), Act::Fill("Name".into(), String::new()));
         assert_eq!(one("wait 2.5 seconds"), What::Wait(50));
+        let friday = What::Clock(When::Weekly { days: 1 << 4, hour: Some(17), minute: 59 });
+        assert_eq!([one("it is 17:59 on a friday"), one("it is Fri 5:59 pm")], [friday.clone(), friday]);
+        assert_eq!(one("it is 2027-01-01 00:00"), What::Clock(When::read("2027-01-01 00:00").unwrap()));
+        assert_eq!(one("it is 3 days later"), What::Later(3 * 86_400));
         assert_eq!(one("check not entity @e[type=cow]"), What::Check("entity @e[type=cow]".into(), false));
         assert_eq!(one("console does not see \"error\""), What::Logged(Words("error".into()), false));
     }
@@ -752,6 +788,12 @@ mod tests {
         wrong("test a\nwait 1 hour", "how many ticks, seconds or minutes");
         wrong("test a\nwait 5000 seconds", "between 1 tick and 10 minutes");
         wrong("test a\n@a joins", "cannot be a player's name");
+        wrong("test a\nit is late", "\"late\" is no time: write \"20:00\"");
+        wrong("test a\nit is *:30", "at which hour is it?");
+        wrong("test a\nit is 25:00", "is no time");
+        wrong("test a\nit is 2027-02-30 00:00", "there is no such day");
+        wrong("test a\nit is 3 moons later", "how many minutes, hours, days or weeks later?");
+        wrong("test a\nit is 0 days later", "up to ten years");
         wrong("test a\nconsole stop", "the console runs a command");
     }
 }

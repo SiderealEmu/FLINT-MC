@@ -296,7 +296,7 @@ impl Sim {
     pub(in crate::game::sim) fn idle_tick(&mut self) {
         let started = Instant::now();
         self.prof_tick_start();
-        if self.plugins.timers {
+        if self.plugins.has_work() {
             self.plugin_tick();
         }
         self.prof_tick_end(started);

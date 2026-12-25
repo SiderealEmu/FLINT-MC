@@ -513,8 +513,7 @@ pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, heap: fn(&mut T) -> &mu
     })?;
     i.func_wrap("random", |_, (): ()| Ok((fastrand::f64(),)))?;
     i.func_wrap("current-time-millis", |_, (): ()| {
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
-        Ok((now.map_or(0.0, |d| d.as_millis() as f64),))
+        Ok((crate::wall::now().as_millis() as f64,))
     })
 }
 

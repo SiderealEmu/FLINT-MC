@@ -81,6 +81,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`masks`](../examples/masks/src/lib.rs) makes a fox or a stranger of whoever puts on one of its masks.
 - [`wardrobe`](../examples/wardrobe/src/lib.rs) gives players another skin: one of its own from a menu, or
   anybody's with `/skin of <player>`.
+- [`agenda`](../examples/agenda/src/lib.rs) does at set times what its owner wrote down, a line for each: a party on
+  Friday evening, a reward at noon. It can stop the server every morning, and tells everybody ahead.
 - [`sheriff`](../examples/sheriff/src/lib.rs) keeps order: warnings, timeouts, a list of bans, a server closed
   to guests, and word to the staff of every ban and new operator.
 - [`gallery`](../examples/gallery/src/lib.rs) has a music disc with a waltz of its own, a goat horn that
@@ -101,8 +103,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`locks`](../examples/locks/src/lib.rs) has chests that only give to their owner (`/lock`), hoppers
   that take one thing only (`/filter`), tools that say who made them, and anvils at half price.
 - [`smithy`](../examples/smithy/src/lib.rs) has blast furnaces that give two ingots of one, an enchanting
-  table that takes sticks, tools that stop before they break, villagers who never turn, and
-  diamonds that do not vanish; `/beyond` tells where a portal leads.
+  table that takes sticks, tools that stop before they break, villagers who never turn,
+  diamonds that do not vanish, and fuel and experience that go twice as far; `/beyond` tells where a portal leads.
 - [`runes`](../examples/runes/src/lib.rs) has enchantments of its own: tools that smelt what they dig,
   boots that leap, blades that heal who swings them, a curse, and one for its own wand.
 - [`vats`](../examples/vats/src/lib.rs) has two liquids: honey that holds on to who is in it, and acid that

@@ -22,11 +22,11 @@ impl Sim {
     // ---------- machines ----------
 
     /// What comes out of a furnace or a brewing stand in this tick, if one is done.
-    pub(super) fn machine_says(&mut self, pos: [i32; 3]) -> Say<Vec<ItemStack>> {
+    pub(super) fn machine_says(&mut self, pos: [i32; 3], fuel: Option<i32>) -> Say<Vec<ItemStack>> {
         if !self.plugins.wants(Ev::PrepareMake) {
             return Say::Usual;
         }
-        match self.containers.get(&pos).and_then(|c| c.machine.as_ref()?.makes_next(&c.items)) {
+        match self.containers.get(&pos).and_then(|c| c.machine.as_ref()?.makes_next(&c.items, fuel)) {
             Some((used, made)) => self.plugins_make(pos, &used, &made),
             None => Say::Usual,
         }

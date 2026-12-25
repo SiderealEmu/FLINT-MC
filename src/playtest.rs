@@ -61,6 +61,8 @@ pub struct Part {
     pub goes_on: bool,
     /// The world is the flat one tests get unless they bring settings of their own.
     pub flat: bool,
+    /// What time it is, in milliseconds since 1970. None: the time it really is.
+    pub clock: Option<i64>,
     pub report: PathBuf,
 }
 
@@ -73,6 +75,8 @@ struct Order {
     bedrock: Option<bool>,
     /// The folder for the plugins' machine code, which all tests share.
     code: PathBuf,
+    /// What time it was when the server stopped the last time.
+    clock: Option<i64>,
 }
 
 /// How it went.
@@ -80,6 +84,7 @@ struct Order {
 pub struct Report {
     pub failed: Option<Failed>,
     pub ticks: u32,
+    pub clock: i64,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -115,7 +120,7 @@ pub fn ordered() -> Result<(Part, PathBuf), String> {
     }
     let goes_on = order.part + 1 < parts.len();
     let edition = order.bedrock.map(|b| if b { Edition::Bedrock } else { Edition::Java });
-    let part = Part { steps: parts.swap_remove(order.part), edition, first: order.part == 0, goes_on, flat: false, report: REPORT.into() };
+    let part = Part { steps: parts.swap_remove(order.part), edition, first: order.part == 0, goes_on, flat: false, clock: order.clock, report: REPORT.into() };
     Ok((part, order.code))
 }
 
@@ -445,9 +450,9 @@ fn flint() -> std::io::Result<Command> {
 fn play(job: &Job, f: &File, server: &Path, folder: &Path, code: &Path, vanilla: &Path) -> Result<(Option<Failed>, u32), String> {
     let wrong = |e: std::io::Error| format!("cannot start a server in {}: {e}", folder.display());
     copy_all(server, folder).map_err(wrong)?;
-    let mut ticks = 0;
+    let (mut ticks, mut clock) = (0, None);
     for part in 0..parts(&f.script.steps(job.test)).len() {
-        let order = Order { file: f.path.clone(), test: job.test, part, bedrock: job.edition.map(|e| e == Edition::Bedrock), code: code.to_path_buf() };
+        let order = Order { file: f.path.clone(), test: job.test, part, bedrock: job.edition.map(|e| e == Edition::Bedrock), code: code.to_path_buf(), clock };
         fs::write(folder.join(PART), serde_json::to_string(&order).map_err(|e| e.to_string())?).map_err(wrong)?;
         let _ = fs::remove_file(folder.join(REPORT));
         let log = fs::File::create(folder.join(LOG)).map_err(wrong)?;
@@ -467,6 +472,7 @@ fn play(job: &Job, f: &File, server: &Path, folder: &Path, code: &Path, vanilla:
             return Err(std::iter::once(what.as_str()).chain(last.into_iter().rev()).collect::<Vec<_>>().join("\n"));
         };
         ticks += report.ticks;
+        clock = Some(report.clock);
         if report.failed.is_some() {
             return Ok((report.failed, ticks));
         }

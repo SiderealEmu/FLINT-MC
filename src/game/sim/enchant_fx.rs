@@ -122,40 +122,61 @@ pub(crate) fn wear(s: &ItemStack, n: i32, rng: &mut dyn FnMut() -> f32) -> i32 {
 /// `ExperienceOrb.repairPlayerItems`: experience mends what is worn or held, one piece at a
 /// time by chance; what is left goes to the player.
 pub(super) fn mend(p: &mut Player, mut amount: i32) -> i32 {
-    loop {
-        let places = [p.inv.selected, inventory::OFFHAND, inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD];
-        let mut worn = Vec::new();
-        for (slot, i) in places.into_iter().enumerate() {
-            let s = &p.inv.slots[i];
-            if s.is_empty() || !s.is_damageable() || s.damage() == 0 {
-                continue;
-            }
-            let list = ef::on(s);
-            let n = if list.is_empty() {
-                (s.enchantment("mending") > 0) as usize
-            } else {
-                list.iter().filter(|(fx, _)| fx.works_in(slot) && !fx.values(What::RepairWithXp).is_empty()).count()
-            };
-            worn.extend(std::iter::repeat_n(i, n));
-        }
-        if worn.is_empty() {
-            return amount;
-        }
-        let i = worn[fastrand::usize(..worn.len())];
-        let mut s = p.inv.slots[i].clone();
-        // Two points of wear for one of experience (Mending).
-        let most = of_item(What::RepairWithXp, &s, &s, amount as f32, &mut fastrand::f32).map_or(amount * 2, |v| v as i32).max(0);
-        let fix = most.min(s.damage() as i32);
-        if fix <= 0 {
+    while amount > 0 {
+        let Some(w) = mends(p, amount, &[]) else { return amount };
+        if w.points == 0 {
             return 0;
         }
-        s.set_damage((s.damage() as i32 - fix) as u16);
-        p.inv.set(i, s);
-        amount -= (fix as i64 * amount as i64 / most as i64) as i32;
-        if amount <= 0 {
-            return 0;
-        }
+        mended(p, w.slot, w.points);
+        amount -= w.costs;
     }
+    0
+}
+
+/// What a bit of experience is about to repair, and how much of it that takes. (No points: all of it
+/// is gone for nothing.)
+pub(super) struct Mending {
+    pub slot: usize,
+    pub points: i32,
+    pub costs: i32,
+}
+
+/// So many points of wear are gone from what is in a slot.
+pub(super) fn mended(p: &mut Player, slot: usize, points: i32) {
+    let mut s = p.inv.slots[slot].clone();
+    s.set_damage((s.damage() as i32 - points).max(0) as u16);
+    p.inv.set(slot, s);
+}
+
+/// Which piece so much experience mends, by chance, but none of those `spared`.
+pub(super) fn mends(p: &Player, amount: i32, spared: &[usize]) -> Option<Mending> {
+    let places = [p.inv.selected, inventory::OFFHAND, inventory::FEET, inventory::LEGS, inventory::CHEST, inventory::HEAD];
+    let mut worn = Vec::new();
+    for (slot, i) in places.into_iter().enumerate() {
+        let s = &p.inv.slots[i];
+        if s.is_empty() || !s.is_damageable() || s.damage() == 0 || spared.contains(&i) {
+            continue;
+        }
+        let list = ef::on(s);
+        let n = if list.is_empty() {
+            (s.enchantment("mending") > 0) as usize
+        } else {
+            list.iter().filter(|(fx, _)| fx.works_in(slot) && !fx.values(What::RepairWithXp).is_empty()).count()
+        };
+        worn.extend(std::iter::repeat_n(i, n));
+    }
+    if worn.is_empty() {
+        return None;
+    }
+    let i = worn[fastrand::usize(..worn.len())];
+    let s = &p.inv.slots[i];
+    // Two points of wear for one of experience (Mending).
+    let most = of_item(What::RepairWithXp, s, s, amount as f32, &mut fastrand::f32).map_or(amount * 2, |v| v as i32).max(0);
+    let fix = most.min(s.damage() as i32);
+    if fix <= 0 {
+        return Some(Mending { slot: i, points: 0, costs: 0 });
+    }
+    Some(Mending { slot: i, points: fix, costs: (fix as i64 * amount as i64 / most as i64) as i32 })
 }
 
 /// The world as block predicates and state providers of effects see it.

@@ -23,6 +23,7 @@ impl Sim {
         };
         let mut tr = Tracker::new();
         for &id in &targets {
+            let list = if give { self.may_learn(id, &list) } else { list.clone() };
             let Some(p) = self.players.get_mut(&id) else { continue };
             let changed = if give { p.book.add(&list) } else { p.book.remove(&list) };
             // Vanilla counts recipe book entries (a recipe may have several, or none).

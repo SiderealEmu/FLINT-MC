@@ -637,12 +637,7 @@ impl Sim {
         if !r.recipes.is_empty() {
             let book = crate::game::recipe::recipes();
             let list: Vec<u16> = r.recipes.iter().filter_map(|k| book.by_key.get(k.as_str()).or_else(|| book.by_key.get(k.trim_start_matches("minecraft:"))).copied()).collect();
-            if let Some(p) = self.players.get_mut(&id) {
-                let changed = p.book.add(&list);
-                if !changed.is_empty() {
-                    p.send(Event::RecipesUnlocked(changed));
-                }
-            }
+            self.learn_recipes(id, &list);
         }
         if let Some(f) = &r.function {
             if let Some(mut src) = self.player_source(id) {

@@ -14,7 +14,7 @@ impl Plugin for Homes {
         info.settings([
             Setting::toggle("welcome", true, "Greet players who join."),
             Setting::whole("homes.most", 3, 1..=20, "How many homes a player may have."),
-            Setting::time("homes.wait", "3s", "How long to stand still before going home."),
+            Setting::time("homes.wait", 60, "How long to stand still before going home."),
         ])
     }
 

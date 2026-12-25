@@ -67,6 +67,7 @@
 # With the afk plugin (plugin-sdk/examples/afk) there is something in the server's menu, on Java's pause screen too.
 # With the quarry plugin (plugin-sdk/examples/quarry) land is put back as it was generated, and the view shakes.
 # With the quests plugin (plugin-sdk/examples/quests) it walks, strikes down a zombie and brings iron.
+# With the agenda plugin (plugin-sdk/examples/agenda) something happens at the next full minute, by the clock on the wall.
 # With the wagon plugin (plugin-sdk/examples/wagon) it loads a freight wagon with hoppers, shoots at it and pulls
 # the arrow out.
 # The optional companion mod (companion/) is played by a bot too: every client is sent the
@@ -6768,6 +6769,36 @@ def quests(op, user):
     expect(bar[0] == ['The night watch: 1/5'], f'and so is whom they strike down ({before}, {zombie}, {bar})')
     op.pk.clear(); pick('Something else'); op.run('clear'); op.run('gamemode creative')
 
+def agenda(op, user, out):
+    """The agenda plugin (API 0.124): what is to happen at a time of the day, and a title once a game shows the world."""
+    global EXTRA_JOINS
+    TITLE, SUBTITLE, PLACED, LOADED = 117, 115, 74, 44
+    plain = lambda t: re.sub('§.', '', t)
+    # (Not at a minute that is about to begin.)
+    if time.time() % 60 > 45: op.pump(60.5 - time.time() % 60)
+    due = (int(time.time()) // 60 + 1) * 60
+    at = time.strftime('%H:%M', time.localtime(due))
+    r = [plain(l) for l in op.run(f'plugins settings agenda agenda.tasks ["The party > {at} > say The party begins", "Lunch > on friday > say Hello"]')]
+    r = [plain(l) for l in op.run('agenda')]
+    expect(any(re.fullmatch(rf'\w{{3}} [\d-]+ {at}: The party \(in .*\)', l) for l in r) and any('is no time: write' in l for l in r), f'what comes next, and what is no time ({r})')
+    late = Bot('PlugLate', f'{out}/PlugLate'); EXTRA_JOINS += 1
+    # (The bot says that it shows the world as soon as it is told where it stands. The showcase has a title, too.)
+    ours = lambda pk: [t for t in (plain(text(d, 0)[0]) for p, d in pk if p in (TITLE, SUBTITLE)) if t == 'The party' or t.endswith(f'at {at}')]
+    late.pump(1.5); here = next((i for i, (p, _) in enumerate(late.pk) if p == PLACED), 0)
+    before, after = ours(late.pk[:here]), ours(late.pk[here:])
+    late.pk.clear(); late.send(LOADED, b''); late.pump(0.4); again = ours(late.pk)
+    expect(here and before == again == [] and len(after) == 2, f'who comes in reads it once their game shows the world ({here}, {before}, {after}, {again})')
+    late.sock.close(); Bot.online.remove(late)
+    op.chat.clear(); user.chat.clear()
+    while time.time() < due + 4 and not any('The party begins' in l for l in op.chat):
+        user.pump(0.02); op.pump(0.05)
+    came, off = any('The party begins' in l for l in op.chat), time.time() - due
+    user.pump(0.5)
+    expect(came and -0.1 <= off <= 1.6 and any('The party begins' in l for l in user.chat), f'it begins when the clock on the wall says so ({off:.2f} s after it)')
+    op.pump(1.5); times = sum('The party begins' in l for l in op.chat); r = [plain(l) for l in op.run('agenda')]
+    expect(times == 1 and any(f'{at}: The party (in 23 h 59 min)' in l for l in r), f'once, and again tomorrow ({times}, {r})')
+    op.run('plugins settings agenda agenda.tasks []')
+
 def compass(bot):
     """Where its compass was told to point since the last look."""
     out = []
@@ -8315,8 +8346,9 @@ def main():
     has_wagon = any('wagon' in x for x in r)
     has_quarry = any('quarry' in x for x in r)
     has_quests = any('quests' in x for x in r)
+    has_agenda = any('agenda' in x for x in r)
     has_rigging = any('rigging' in x for x in r)
-    count = has_quests + has_quarry + has_parlour + has_board + has_garrison + has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_afk + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
+    count = has_agenda + has_quests + has_quarry + has_parlour + has_board + has_garrison + has_brawl + has_kennel + has_claims + has_watchman + has_sheriff + has_gallery + has_wardrobe + has_masks + has_cinema + has_hub + has_afk + has_warps + has_quiz + has_wagon + has_votes + has_mason + has_realms + has_outlook + has_survey + has_almanac + has_tongues + has_rigging + has_vats + has_runes + has_smithy + has_locks + has_graves + 1 + has_warden + has_gems + has_menus + has_bank + has_atlas + has_staff + has_bakery + has_herald + has_arena + has_bridge + has_hunt + has_scout + has_duel + has_market + has_fortune
 
     if has_board: no_board(op, folder)
 
@@ -8326,7 +8358,7 @@ def main():
 
     # Every part, or those named after the server's folder: with a server each, two halves
     # run at the same time (`gems`, and `warden permissions items menus bank staff`).
-    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'away', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'parlour', 'claims', 'kennel', 'brawl', 'garrison', 'board', 'votes', 'quarry', 'quests', 'wagon', 'care']
+    parts = sys.argv[5:] or ['warden', 'gems', 'permissions', 'items', 'menus', 'bank', 'bridge', 'staff', 'names', 'news', 'hunt', 'scout', 'duel', 'market', 'worlds', 'fortune', 'quiz', 'graves', 'locks', 'smithy', 'runes', 'vats', 'rigging', 'tongues', 'almanac', 'survey', 'outlook', 'realms', 'mason', 'warps', 'hub', 'away', 'cinema', 'masks', 'wardrobe', 'gallery', 'sheriff', 'watchman', 'parlour', 'claims', 'kennel', 'brawl', 'garrison', 'board', 'votes', 'quarry', 'quests', 'agenda', 'wagon', 'care']
     if has_warden and 'warden' in parts:
         warden(op, user, out, folder)
         warden_events(op, folder)
@@ -8481,6 +8513,8 @@ def main():
         quarry(op, user, has_staff)
     if has_quests and 'quests' in parts:
         quests(op, user)
+    if has_agenda and 'agenda' in parts:
+        agenda(op, user, out)
     if has_cinema and 'cinema' in parts:
         cinema(op, user)
     if has_masks and 'masks' in parts:

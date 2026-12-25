@@ -4011,6 +4011,37 @@ async function quests(c, run, eye) {
   await run(`/tp BedPlug ${eye.x} ${eye.y - 1.62} ${eye.z}`, 800)
 }
 
+// The agenda plugin (API 0.124): what is to happen at a time of the day, and a title once a game shows the world.
+async function agenda(c, run) {
+  const plain = t => (t || '').replace(/§./g, '')
+  // (Not at a minute that is about to begin.)
+  if (Date.now() % 60000 > 45000) await sleep(60500 - Date.now() % 60000)
+  const due = (Math.floor(Date.now() / 60000) + 1) * 60000
+  const at = [new Date(due).getHours(), new Date(due).getMinutes()].map(n => String(n).padStart(2, '0')).join(':')
+  await run(`/plugins settings agenda agenda.tasks ["The party > ${at} > say The party begins"]`)
+  const r = (await run('/agenda')).map(plain)
+  check('what comes next, with its day and time', r.some(t => new RegExp(`\\w{3} [\\d-]+ ${at}: The party \\(in .*\\)`).test(t)), short(r))
+  const d = bedrock.createClient({ host: '127.0.0.1', port, offline: true, username: 'BedLater', raknetBackend: 'jsp-raknet', version: '1.26.70' })
+  const order = []
+  d.on('error', e => console.log('ERR', e && e.message))
+  d.on('packet', des => { if (des.data.name === 'set_title' && des.data.params.text) order.push(plain(des.data.params.text)) })
+  // (The client says that it shows the world with this event. The showcase has a title, too.)
+  const ours = () => order.filter(t => t === 'The party' || t.endsWith(`at ${at}`))
+  let early = null
+  d.on('play_status', p => { if (p.status === 'player_spawn') early = ours().length })
+  await new Promise(ok => d.once('spawn', ok))
+  await sleep(1500)
+  check('who comes in reads it once their game shows the world', early === 0 && ours().length === 2, short([early, order]))
+  d.disconnect()
+  c.got.text = []
+  const begun = () => c.got.text.filter(t => plain(t.message + (t.parameters || '')).includes('The party begins')).length
+  while (!begun() && Date.now() < due + 4000) await sleep(50)
+  const off = Date.now() - due
+  await sleep(1500)
+  check('it begins when the clock on the wall says so, once', off >= -100 && off <= 1600 && begun() === 1, short([off, begun()]))
+  await run('/plugins settings agenda agenda.tasks []')
+}
+
 // The afk plugin (API 0.119): the server's menu as a page of the game's settings and as /menu.
 async function away(c, run) {
   const answer = (id, data) => c.queue('modal_form_response', { form_id: id, has_response_data: true, data, has_cancel_reason: false })
@@ -5075,6 +5106,7 @@ async function main() {
   if (has('afk')) await away(c, run)
   if (has('quarry')) await quarry(c, run, eye, has('staff'))
   if (has('quests')) await quests(c, run, eye)
+  if (has('agenda')) await agenda(c, run)
   if (has('cinema')) await cinema(c, run, eye)
   if (has('masks')) await masks(c, run, eye)
   if (has('wardrobe')) await wardrobe(c, run)

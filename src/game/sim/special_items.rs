@@ -216,10 +216,7 @@ impl Sim {
         if list.is_empty() {
             return true;
         }
-        let new = p.book.add(&list);
-        if !new.is_empty() {
-            p.send(Event::RecipesUnlocked(new));
-        }
+        self.learn_recipes(id, &list);
         self.award_item_stat(id, stats::USED, stack.id, 1);
         self.swing(id);
         true

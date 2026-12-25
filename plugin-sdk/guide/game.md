@@ -211,7 +211,16 @@ fn on_item_wear(&mut self, _player: Player, _item: ItemStack, amount: u32, left:
   rules: see [enchanting and repairing](items.md#enchanting-and-repairing).)
 - **`on_item_wear`** comes after Unbreaking had its say, at the player's next tick: what wore down
   several times since the last one comes once, with the sum. `server::wear_item` does not ask.
-- **`on_transform`** does not come for slimes that split, nor for mobs a command changes. A
+- **`on_fuel`** comes when a machine takes the next piece of its fuel. `lasts` is in ticks, and an item takes
+  200 in a furnace; in a brewing stand it is the number of potions it brews with that powder, 20.
+  A machine that may not burn it asks again after five seconds.
+- **`on_mend`**: the piece takes as many points as you say for the same experience. One that must not be
+  mended leaves the experience to the player's other things with Mending, and then to the player.
+- **`on_barter`** comes when a piglin has looked at the gold for its six seconds. Change the list and it throws
+  that. `player` is who it throws to, if it sees somebody.
+- **`on_split`** and **`on_hatch`** say how many slimes a slime leaves and how many chicks an egg. `on_hatch` comes
+  for every egg that breaks, so `chicks` is mostly 0, and up to 16 can come out of any of them.
+- **`on_transform`** does not come for slimes that split (`on_split`), nor for mobs a command changes. A
   villager who stays a villager was still killed by that zombie, and dies.
 - **`BlockPos::portal_exit`** tells where a nether portal at that place would lead: the portal on
   the other side, or none if one would have to be built. (It loads land that exists there to look.)

@@ -602,8 +602,8 @@ impl Sim {
             let total = self.clock_ticks(wt::OVERWORLD);
             self.set_clock(wt::OVERWORLD, total + (NOON - total.rem_euclid(DAY)).rem_euclid(DAY));
         }
-        if self.rules.bool("advance_time") == lock {
-            self.set_rule("advance_time", !lock as i32);
+        if self.rules.bool("advance_time") == lock && !self.set_rule("advance_time", !lock as i32) {
+            return Err(CmdError::new(Text::plain("A plugin keeps advance_time as it is")));
         }
         ok!(self, src, Text::plain(if lock { "It stays day now" } else { "Days and nights go on" }), true);
         Ok(1)
@@ -717,7 +717,9 @@ impl Sim {
             return Ok(on as i32);
         };
         for r in rules.iter().filter(|r| self.rules.bool(r) != on).collect::<Vec<_>>() {
-            self.set_rule(r, on as i32);
+            if !self.set_rule(r, on as i32) {
+                return Err(CmdError::new(Text::plain(format!("A plugin keeps {r} as it is"))));
+            }
         }
         ok!(self, src, Text::plain(format!("{event} is {} now", if on { "on" } else { "off" })), true);
         Ok(1)

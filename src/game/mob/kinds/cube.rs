@@ -501,12 +501,18 @@ pub(super) fn load(m: &mut Mob, c: &Compound) {
     state(m).was_on_ground = c.flag("wasOnGround");
 }
 
+/// The most of them that plugins get out of one.
+pub const MOST: i32 = 16;
+
 /// `AbstractCubeMob.remove`: a dead cube bigger than 1 splits into `count` half-size cubes
 /// around where it was; `set_up` makes each what its type needs.
 pub(super) fn split(m: &mut Mob, cx: &mut Cx, count: i32, set_up: fn(&mut Mob)) {
     let size = size(m);
     let offset = m.width() as f32 / 2.0;
-    for i in 0..count {
+    // (Plugins may want more of them: those stand where the others do.)
+    let mut young = Vec::new();
+    for i in 0..if cx.ask_splits { MOST.max(count) } else { count } {
+        let i = i % 4;
         let xd = ((i % 2) as f32 - 0.5) * offset;
         let zd = ((i / 2) as f32 - 0.5) * offset;
         let mut to = Mob::new(m.ty, 0, m.pos, SpawnReason::Triggered);
@@ -521,6 +527,13 @@ pub(super) fn split(m: &mut Mob, cx: &mut Cx, count: i32, set_up: fn(&mut Mob)) 
         to.body_yaw = to.yaw;
         to.pitch = 0.0;
         set_up(&mut to);
-        cx.push(Action::Converted { from: m.id, team: m.team.clone(), mob: Spawned(Box::new(to)) });
+        if cx.ask_splits {
+            young.push(Spawned(Box::new(to)));
+        } else {
+            cx.push(Action::Converted { from: m.id, team: m.team.clone(), mob: Spawned(Box::new(to)) });
+        }
+    }
+    if cx.ask_splits {
+        cx.push(Action::Splits { from: m.id, count: count as usize, team: m.team.clone(), young });
     }
 }
