@@ -1825,7 +1825,10 @@ impl Sim {
                         self.broadcast(Event::MobSound { java, bedrock, pos, volume, pitch, source, entity: mob::types::get(ty).bedrock, baby, block })
                     }
                     // (A data pack's own sound, by its full name.)
-                    None if java.contains(':') => self.fx_sound(java, source, pos, volume, pitch),
+                    None if java.contains(':') => {
+                        let sound = crate::game::enchant_fx::Heard { id: java.to_string(), range: crate::game::enchant_fx::sound_range(java) };
+                        self.fx_sound(&sound, source, pos, volume, pitch)
+                    }
                     // (Java players have a volume slider for each source; by its name alone this
                     // one would be another's, such as a pillager's crossbow a player's.)
                     None if !java.is_empty() && crate::java::conn::sound_source(java) != source as i32 => {
