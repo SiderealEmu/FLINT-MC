@@ -1,5 +1,7 @@
 """The session java_diff.py plays: what the acting player does and what the console orders."""
+import hashlib
 import struct
+import uuid
 
 from javabot import pos_long, st, vi
 
@@ -799,6 +801,318 @@ def fill(step, commands, chapter):
             s.cmd('kill @e[type=!player]', 'fill 0 -60 1 4 -57 4 air', 'fill 0 -61 0 4 -61 4 grass_block', 'clear Actor', 'kill @e[type=item]')
         step(f'{name} put down')(put)
 
+    chapter('rides')
+    # Whatever carries a player.
+    STILL = 'NoAI:1b,Silent:1b'
+
+    def rides(name, summon, act, before=(), hold=None, wait=0.8, sneaking=False):
+        """The actor gets on something, does something there and gets off."""
+        kind = summon.split()[0]
+
+        def go(s):
+            s.cmd('kill @e[type=!player]', 'clear Actor', 'tp Actor 0.5 -60 0.5 0 0', *before, f'summon {summon}')
+            if hold:
+                s.give(hold)
+            s.wait(0.4)
+            s.use_mob(s.nearest(kind))
+            s.wait(0.5)
+            act(s, s.nearest(kind))
+            s.wait(0.4)
+            s.a.sneak(True)
+            s.wait(0.3)
+            s.a.sneak(False)
+            s.wait(0.3)
+            s.cmd('kill @e[type=!player]', 'fill 0 -60 1 4 -58 6 air', 'clear Actor', 'effect clear @a', 'tp Actor 0.5 -60 0.5 0 0')
+            s.wait(0.2)
+            s.cmd('kill @e[type=item]')
+        step(name, wait)(go)
+
+    def rowed(s, _):
+        s.a.send(35, b'\1\1')
+        s.wait(0.5)
+        for i in range(5):
+            s.a.send(34, struct.pack('>dddff', 0.5, -60.0, 2.5 + 0.1 * i, 0.0, 0.0) + b'\1')
+            s.a.send(13)
+            s.wait(0.1)
+        s.a.send(35, b'\1\0')
+        s.wait(0.4)
+        s.a.send(35, b'\0\0')
+        s.wait(0.3)
+
+    def nothing(s, _):
+        s.wait(0.3)
+
+    def key(power):
+        """The jump key let go at some strength, then the ride's own screen."""
+        def act(s, _):
+            s.a.send(42, vi(s.a.id) + vi(3) + vi(power))
+            s.wait(0.6)
+            s.a.send(42, vi(s.a.id) + vi(5) + vi(0))
+            s.wait(0.4)
+            s.a.close()
+        return act
+
+    def boosted(s, _):
+        s.a.use_item(0.0, 0.0)
+        s.wait(0.5)
+
+    rides('a boat rowed', 'oak_boat 0.5 -60 2.5', rowed)
+    rides('a chest boat looked into', 'oak_chest_boat 0.5 -60 2.5 {Items:[{Slot:1b,id:"dirt",count:3}]}', key(0))
+    rides('a cart sat in', 'minecart 0.5 -60 2.5', nothing, before=('setblock 0 -60 2 rail',))
+    rides('a pig steered', 'pig 0.5 -60 2.5 {Silent:1b,Age:0,variant:"temperate",equipment:{saddle:{id:"saddle"}},attributes:[{id:"movement_speed",base:0}]}', boosted, hold='carrot_on_a_stick')
+    rides('a strider steered', 'strider 0.5 -60 2.5 {Silent:1b,Age:0,equipment:{saddle:{id:"saddle"}},attributes:[{id:"movement_speed",base:0}]}', boosted, hold='warped_fungus_on_a_stick')
+    for name, mob, data in (
+        ('horse', 'horse', ',Variant:0'), ('camel', 'camel', ''), ('mule', 'mule', ',ChestedHorse:1b'), ('skeleton horse', 'skeleton_horse', ''), ('nautilus', 'nautilus', ''), ('camel husk', 'camel_husk', ''),
+    ):
+        rides(f'a {name} jumped with', f'{mob} 0.5 -60 2.5 {{{STILL},Tame:1b,Age:0{data},equipment:{{saddle:{{id:"saddle"}}}},attributes:[{{id:"max_health",base:20}},{{id:"movement_speed",base:0.2}}]}}', key(80))
+    rides('a happy ghast flown', f'happy_ghast 0.5 -60 5.5 {{{STILL},Age:0,equipment:{{body:{{id:"white_harness"}}}}}}', nothing)
+    rides('a llama sat on', f'llama 0.5 -60 2.5 {{{STILL},Tame:1b,Age:0,Variant:0,Strength:3,ChestedHorse:1b,attributes:[{{id:"max_health",base:20}}]}}', key(0))
+    rides('a wild horse thrown off', 'horse 0.5 -60 2.5 {Silent:1b,Age:0,Variant:0,Temper:0,attributes:[{id:"max_health",base:20},{id:"movement_speed",base:0}]}', lambda s, _: s.wait(0.2))
+
+    @step('two in a boat', wait=0.6)
+    def _(s):
+        s.cmd('summon oak_boat 0.5 -60 2.5', 'summon pig 4.5 -60 4.5 {NoAI:1b,Silent:1b,Age:0,variant:"temperate"}')
+        s.wait(0.4)
+        s.use_mob(s.nearest('oak_boat'))
+        s.wait(0.4)
+        s.cmd('ride Watcher mount @e[type=oak_boat,limit=1]')
+        s.wait(0.4)
+        s.cmd('ride Watcher dismount', 'ride @e[type=pig,limit=1] mount @e[type=oak_boat,limit=1]')
+        s.wait(0.4)
+        s.cmd('kill @e[type=oak_boat]')
+        s.wait(0.4)
+        s.cmd('kill @e[type=!player]', 'tp Actor 0.5 -60 0.5 0 0', 'tp Watcher 3.5 -60 0.5 90 0')
+
+    for name, mob, data in (('a boat', 'oak_boat', ''), ('a cart', 'minecart', ''), ('a chest cart', 'chest_minecart', ',Items:[{Slot:0b,id:"dirt",count:3}]'), ('a tnt cart', 'tnt_minecart', ''), ('a painting', 'painting', ''), ('a knot', 'leash_knot', '')):
+        def broken(s, mob=mob, data=data):
+            if mob == 'leash_knot':
+                s.cmd('setblock 0 -60 2 oak_fence', 'summon cow 2.5 -60 3.5 {NoAI:1b,Silent:1b,Age:0,variant:"temperate",leash:[I;0,-60,2]}')
+            elif mob == 'painting':
+                s.cmd('setblock 0 -59 3 stone', 'summon painting 0 -59 2 {facing:2b,variant:"kebab",block_pos:[I;0,-59,2]}')
+            else:
+                s.cmd(f'summon {mob} 0.5 -60 2.5 {{{data.lstrip(",")}}}')
+            s.give('stick')
+            s.wait(0.5)
+            for _ in range(6):
+                s.a.send(1, vi(s.nearest(mob)))
+                s.a.send(46)
+                # (A client hits one thing a tick: the anti-cheat guard counts.)
+                s.a.send(13)
+                s.wait(0.35)
+                if s.nearest(mob) not in s.a.ents:
+                    break
+            s.cmd('kill @e[type=!player]', 'fill 0 -60 1 4 -58 6 air', 'clear Actor')
+        step(f'{name} beaten to bits', 0.8)(broken)
+
+    for name, mob, item in (('coal for a cart', 'furnace_minecart', 'coal 2'), ('a hopper cart looked into', 'hopper_minecart', None)):
+        def fed(s, mob=mob, item=item):
+            s.cmd('setblock 0 -60 2 rail', f'summon {mob} 0.5 -60 2.5')
+            if item:
+                s.give(item)
+            s.wait(0.4)
+            s.use_mob(s.nearest(mob))
+            s.wait(0.5)
+            s.a.close()
+            s.cmd('kill @e[type=!player]', 'setblock 0 -60 2 air', 'clear Actor')
+        step(name, 0.6)(fed)
+
+    @step('a tnt cart lit', wait=0.8)
+    def _(s):
+        s.cmd('setblock 0 -60 2 activator_rail', 'summon tnt_minecart 0.5 -60 2.5')
+        s.wait(0.4)
+        s.cmd('setblock 1 -60 2 redstone_block')
+        s.wait(0.6)
+        s.cmd('kill @e[type=!player]', 'fill 0 -60 2 1 -60 2 air')
+
+    @step('through the eyes of a cow', wait=0.8)
+    def _(s):
+        s.cmd('gamemode spectator Actor', 'summon cow 0.5 -60 2.5 {NoAI:1b,Silent:1b,Age:0,variant:"temperate"}')
+        s.wait(0.5)
+        s.a.send(63, vi(s.nearest('cow') + 1))
+        s.wait(0.5)
+        s.cmd('tp @e[type=cow] 0.5 -60 3.5')
+        s.wait(0.4)
+        s.a.sneak(True)
+        s.wait(0.4)
+        s.a.sneak(False)
+        s.a.send(63, vi(s.nearest('cow') + 1))
+        s.wait(0.4)
+        s.cmd('kill @e[type=cow]')
+        s.wait(1.4)
+        s.cmd('gamemode creative Actor', 'gamemode survival Actor', 'tp Actor 0.5 -60 0.5 0 0')
+
+    @step('a spectator visits', wait=0.8)
+    def _(s):
+        s.cmd('gamemode spectator Actor')
+        s.wait(0.3)
+        s.a.send(64, uuid.UUID(bytes=hashlib.md5(b'OfflinePlayer:Watcher').digest(), version=3).bytes)
+        s.wait(0.6)
+        s.cmd('gamemode survival Actor', 'tp Actor 0.5 -60 0.5 0 0')
+
+    chapter('tended')
+    # Animals and others that want something of a player.
+    def tended(name, summon, *items, wait=0.8, secs=0.6, before=()):
+        kind = summon.split()[0]
+
+        def go(s):
+            s.cmd('kill @e[type=!player]', 'clear Actor', 'tp Actor 0.5 -60 0.5 0 0', *before, f'summon {summon}')
+            s.wait(0.4)
+            for item in items:
+                if item:
+                    s.give(item)
+                else:
+                    s.cmd('clear Actor')
+                    s.wait(0.2)
+                s.use_mob(s.nearest(kind))
+                s.wait(secs)
+            s.cmd('kill @e[type=!player]', 'clear Actor')
+            s.wait(0.3)
+            s.cmd('kill @e[type=item]', 'kill @e[type=experience_orb]')
+        step(name, wait)(go)
+
+    AT = '0.5 -60 2.5'
+    MINE = 'Owner:[I;%d,%d,%d,%d]' % struct.unpack('>iiii', uuid.UUID(bytes=hashlib.md5(b'OfflinePlayer:Actor').digest(), version=3).bytes)
+    B0 = f'{STILL},Age:0'
+    tended('a dog sits, stands', f'wolf {AT} {{{B0},{MINE},variant:"pale",sound_variant:"classic"}}', None, None)
+    tended('a dog dressed', f'wolf {AT} {{{B0},{MINE},variant:"pale",sound_variant:"classic"}}', 'wolf_armor[damage=20]', 'armadillo_scute', 'blue_dye', 'shears')
+    tended('a dog healed', f'wolf {AT} {{{B0},{MINE},Health:10f,variant:"pale",sound_variant:"classic"}}', 'cooked_beef')
+    tended('a cat fed', f'cat {AT} {{{B0},{MINE},variant:"tabby",sound_variant:"classic"}}', 'cod', 'cod', 'red_dye', None)
+    tended('a parrot tended', f'parrot {AT} {{{STILL},{MINE},Variant:0}}', None, 'cookie')
+    tended('a sheep dyed', f'sheep {AT} {{{B0},Color:0b}}', 'red_dye', 'wheat', 'shears')
+    tended('a mooshroom milked', f'mooshroom {AT} {{{B0},Type:"red"}}', 'bowl', 'shears')
+    tended('a brown mooshroom', f'mooshroom {AT} {{{B0},Type:"brown"}}', 'allium', 'bowl')
+    tended('a goat milked', f'goat {AT} {{{B0}}}', 'bucket', 'wheat')
+    tended('a fish caught', f'cod {AT} {{{STILL}}}', 'water_bucket')
+    tended('an axolotl caught', f'axolotl {AT} {{{B0},Variant:0}}', 'water_bucket')
+    tended('a tadpole caught', f'tadpole {AT} {{{STILL}}}', 'water_bucket')
+    tended('a sulfur cube caught', f'sulfur_cube {AT} {{{STILL},Size:0}}', 'bucket')
+    tended('a snow golem shorn', f'snow_golem {AT} {{{STILL}}}', 'shears', before=('gamerule mob_griefing false',))
+    tended('an iron golem mended', f'iron_golem {AT} {{{STILL},Health:50f}}', 'iron_ingot')
+    tended('a copper golem waxed', f'copper_golem {AT} {{{STILL}}}', 'honeycomb', 'iron_axe', 'poppy')
+    tended('a bogged shorn', f'bogged {AT} {{{STILL}}}', 'shears')
+    tended('a creeper lit', f'creeper {AT} {{{STILL},ignited:0b,Fuse:200s}}', 'flint_and_steel')
+    tended('an armadillo brushed', f'armadillo {AT} {{{B0}}}', 'brush', 'spider_eye')
+    tended('an allay handed', f'allay {AT} {{{STILL}}}', 'dirt', None)
+    tended('a piglin handed gold', f'piglin {AT} {{Silent:1b,IsImmuneToZombification:1b,attributes:[{{id:"movement_speed",base:0}}]}}', 'gold_ingot')
+    tended('a zombie villager healed', f'zombie_villager {AT} {{{STILL},active_effects:[{{id:"weakness",duration:600}}],VillagerData:{{type:"plains",profession:"none",level:1}}}}', 'golden_apple', before=('time set midnight',))
+    commands('day again', 'time set 1000', 'gamerule mob_griefing true')
+    tended('a llama carpeted', f'llama {AT} {{{B0},Tame:1b,{MINE},Variant:0,Strength:3,attributes:[{{id:"max_health",base:20}}]}}', 'chest', 'hay_block')
+    tended('a horse fed', f'horse {AT} {{{B0},Tame:1b,{MINE},Variant:0,Health:5f,attributes:[{{id:"max_health",base:20}}]}}', 'golden_apple', 'saddle', 'iron_horse_armor')
+    tended('a wild horse fed', f'horse {AT} {{{B0},Variant:0,Temper:0,attributes:[{{id:"max_health",base:20}}]}}', 'sugar', 'stick')
+    tended('a pig saddled', f'pig {AT} {{{B0},variant:"temperate"}}', 'saddle', 'carrot')
+    tended('a strider saddled', f'strider {AT} {{{B0}}}', 'warped_fungus', 'saddle')
+    tended('a happy ghast harnessed', f'happy_ghast 0.5 -60 5.5 {{{B0}}}', 'red_harness', 'snowball', 'shears')
+    tended('a dried ghast fed', f'happy_ghast 0.5 -60 3.5 {{{STILL},Age:-24000}}', 'snowball')
+    tended('a calf fed', f'cow {AT} {{{STILL},Age:-24000,variant:"temperate"}}', 'wheat', 'golden_dandelion')
+    tended('a frog fed', f'frog {AT} {{{B0},variant:"temperate"}}', 'slime_ball')
+    tended('a turtle fed', f'turtle {AT} {{{B0}}}', 'seagrass')
+    tended('a panda fed', f'panda {AT} {{{B0},MainGene:"normal",HiddenGene:"normal"}}', 'bamboo')
+    tended('a dolphin fed', f'dolphin {AT} {{{B0}}}', 'cod')
+    tended('a fox fed', f'fox {AT} {{{B0},Type:"red"}}', 'sweet_berries')
+    tended('a bee fed', f'bee {AT} {{{B0}}}', 'poppy')
+    tended('a sniffer fed', f'sniffer {AT} {{{B0}}}', 'torchflower_seeds')
+    tended('a mob named', f'zombie {AT} {{{STILL}}}', 'name_tag[custom_name="Bob"]')
+    tended('a villager nods off', f'villager {AT} {{{STILL},VillagerData:{{type:"plains",profession:"nitwit",level:1}}}}', None)
+    tended('a trader looked up', f'wandering_trader {AT} {{{STILL}}}', None)
+
+    chapter('doings')
+    # Things built, called up and set going.
+    def done(name, act, before=(), hold=None, at=30.0, wait=0.8, secs=0.8, after=()):
+        """The actor (looking down at `at` degrees) does something on the ground before them."""
+        def go(s):
+            s.cmd('kill @e[type=!player]', 'clear Actor', f'tp Actor 0.5 -60 0.5 0 {at}', *before)
+            if hold:
+                s.give(hold)
+            s.wait(0.4)
+            act(s)
+            s.wait(secs)
+            s.cmd(*after, 'fill -5 -60 -5 9 -54 11 air', 'fill -5 -63 -5 9 -62 11 dirt', 'fill -5 -61 -5 9 -61 11 grass_block', 'kill @e[type=!player]', 'clear Actor', 'effect clear @a', 'tp Actor 0.5 -60 0.5 0 0')
+            s.wait(0.3)
+            s.cmd('kill @e[type=item]', 'kill @e[type=experience_orb]')
+        step(name, wait)(go)
+
+    def on(x, y, z, face=1):
+        return lambda s: s.use_on(x, y, z, face)
+
+    def air(secs=0.0):
+        """The held item used in the air, and after some time let go of."""
+        def act(s):
+            s.a.use_item(0.0, 30.0)
+            if secs:
+                s.wait(secs)
+                s.a.send(41, vi(6) + pos_long(0, 0, 0) + b'\0' + vi(0))
+        return act
+
+    def order(*lines, wait=0.6):
+        def act(s):
+            for line in lines:
+                s.cmd(line)
+                s.wait(wait)
+        return act
+
+    # (One sees the top of a block from above only.)
+    UP = ('setblock 0 -60 0 stone', 'tp Actor 0.5 -59 0.5 0 30')
+    GOLEM = (*UP, 'setblock 2 -60 3 iron_block', 'setblock 2 -59 3 iron_block', 'setblock 1 -59 3 iron_block', 'setblock 3 -59 3 iron_block')
+    done('an iron golem built', on(2, -59, 3), before=GOLEM, hold='carved_pumpkin')
+    done('a snow golem built', on(2, -59, 3), before=(*UP, 'setblock 2 -60 3 snow_block', 'setblock 2 -59 3 snow_block'), hold='carved_pumpkin')
+    done('a copper golem built', on(2, -60, 3), before=('setblock 2 -60 3 copper_block',), hold='carved_pumpkin')
+    done('a wither built', on(3, -59, 3), before=(*UP, 'setblock 2 -60 3 soul_sand', 'setblock 2 -59 3 soul_sand', 'setblock 1 -59 3 soul_sand', 'setblock 3 -59 3 soul_sand', 'setblock 1 -58 3 wither_skeleton_skull', 'setblock 2 -58 3 wither_skeleton_skull'), hold='wither_skeleton_skull')
+    done('a portal lit', on(1, -60, 3), before=('fill 0 -60 3 3 -56 3 obsidian', 'fill 1 -59 3 2 -57 3 air'), hold='flint_and_steel')
+    done('an eye put in', on(2, -60, 3), before=('setblock 2 -60 3 end_portal_frame',), hold='ender_eye')
+    done('an anchor blown up', on(2, -60, 3), before=('setblock 2 -60 3 respawn_anchor[charges=1]', 'gamemode creative Actor'), after=('gamemode survival Actor',))
+    done('a lodestone', on(2, -60, 3), before=('setblock 2 -60 3 lodestone',), hold='compass')
+    done('a sign waxed', on(2, -60, 3), before=('setblock 2 -60 3 oak_sign',), hold='honeycomb')
+    done('an ender chest', lambda s: (s.use_on(2, -60, 3), s.wait(0.5), s.a.close()), before=('setblock 2 -60 3 ender_chest',))
+    done('a shulker box', lambda s: (s.use_on(2, -60, 3), s.wait(0.5), s.a.close(), s.wait(0.6), s.cmd('setblock 2 -60 3 air destroy')), before=('setblock 2 -60 3 red_shulker_box{Items:[{Slot:0b,id:"dirt",count:3}]}',))
+    done('a chest that is a trap', lambda s: (s.use_on(2, -60, 3), s.wait(0.5), s.a.close()), before=('setblock 2 -60 3 trapped_chest',))
+    done('a disc taken out', on(2, -60, 3), before=('setblock 2 -60 3 jukebox{RecordItem:{id:"music_disc_cat",count:1}}',))
+    done('a lectern given a book', on(2, -60, 3), before=('setblock 2 -60 3 lectern',), hold='written_book[written_book_content={title:"t",author:"a",pages:["x"]}]')
+    done('a shelf filled', on(2, -60, 3, 2), before=('setblock 2 -60 3 oak_shelf[facing=north]',), hold='dirt 3')
+    done('candles', on(2, -60, 3), before=('setblock 2 -60 3 candle',), hold='flint_and_steel')
+    done('a cake with a candle', on(2, -60, 3), before=('setblock 2 -60 3 cake',), hold='candle')
+    done('a cave vine picked', on(2, -59, 3), before=('setblock 2 -58 3 stone', 'setblock 2 -59 3 cave_vines[berries=true]'))
+    done('berries picked', on(2, -60, 3), before=('setblock 2 -60 3 sweet_berry_bush[age=3]',))
+    done('wheat grown', on(2, -60, 3), before=('setblock 2 -61 3 farmland[moisture=7]', 'setblock 2 -60 3 wheat[age=6]'), hold='bone_meal')
+    done('a pumpkin carved', on(2, -60, 3, 2), before=('setblock 2 -60 3 pumpkin',), hold='shears')
+    done('water scooped', air(), before=('fill 0 -61 1 1 -61 3 water',), hold='bucket', at=60.0)
+    done('a bottle filled', air(), before=('fill 0 -61 1 1 -61 3 water',), hold='glass_bottle', at=60.0)
+    for name, item, secs in (
+        ('milk drunk', 'milk_bucket', 1.9), ('honey drunk', 'honey_bottle', 2.3), ('a stew eaten', 'suspicious_stew[suspicious_stew_effects=[{id:"night_vision",duration:100}]]', 1.9), ('an ominous bottle', 'ominous_bottle[ominous_bottle_amplifier=2]', 1.9),
+        ('a golden apple', 'enchanted_golden_apple', 1.9), ('a soup', 'mushroom_stew', 1.9), ('dried kelp', 'dried_kelp', 1.1), ('rotten flesh', 'rotten_flesh[consumable={on_consume_effects:[{type:"apply_effects",effects:[{id:"hunger",duration:600}]}]}]', 1.9),
+        ('a spear charged', 'iron_spear', 1.2), ('a brush in the air', 'brush', 0.8), ('riptide on land', 'trident[enchantments={riptide:1}]', 0.8), ('a shield lowered', 'shield', 0.6), ('a spyglass put down', 'spyglass', 0.6),
+    ):
+        done(name, air(secs), hold=item, before=('effect give Actor hunger 1 200',) if 'eaten' in name or 'soup' in name or 'kelp' in name or 'flesh' in name else ('effect give Actor poison 5',) if 'drunk' in name else ())
+    done('sand brushed', lambda s: (s.use_on(2, -60, 3), s.wait(2.4)), before=('setblock 2 -60 3 suspicious_sand{item:{id:"emerald",count:1}}',), hold='brush')
+    done('a vault opened', lambda s: (s.use_on(2, -60, 3), s.wait(2.5)), before=('setblock 2 -60 3 vault{config:{key_item:{id:"trial_key",count:1},loot_table:"minecraft:chests/simple_dungeon"}}',), hold='trial_key', secs=2)
+    done('sand falls', order('setblock 2 -56 3 sand', wait=1.4))
+    done('an anvil falls', order('setblock 2 -57 3 anvil', wait=1.4))
+    done('a dripstone falls', order('setblock 2 -56 3 stone', 'setblock 2 -57 3 pointed_dripstone[vertical_direction=down]', 'setblock 2 -56 3 air', wait=0.6), secs=1.2)
+    done('a rod struck', order('summon lightning_bolt 2.5 -59 3.5', wait=1.2), before=('setblock 2 -60 3 lightning_rod',))
+    done('a shrieker shrieks', order('tp Actor 2.5 -59 3.5', wait=2.5), before=('gamerule spawn_wardens false', 'setblock 2 -60 3 sculk_shrieker[can_summon=true]'), after=('gamerule spawn_wardens true',))
+    done('a sensor senses', order('setblock 3 -60 4 stone', 'setblock 3 -60 4 air', wait=1.2), before=('setblock 2 -60 3 sculk_sensor',), secs=1.5)
+    done('a catalyst blooms', order('kill @e[type=pig]', wait=1.5), before=('setblock 2 -60 3 sculk_catalyst', 'summon pig 3.5 -60 3.5 {NoAI:1b,Silent:1b,Age:0,variant:"temperate"}'))
+    done('a bell rung by a bow', order('summon arrow 2.5 -58.6 1.5 {Motion:[0.0,0.0,1.0]}', wait=1), before=('setblock 2 -60 3 stone', 'setblock 2 -59 3 bell[attachment=floor]'))
+    done('a target hit', order('summon arrow 2.5 -59.5 1.5 {Motion:[0.0,0.0,1.0]}', wait=1.2), before=('setblock 2 -60 3 target',))
+    done('a pot shot', order('summon arrow 2.5 -59.5 1.5 {Motion:[0.0,0.0,1.0]}', wait=1), before=('setblock 2 -60 3 decorated_pot',))
+    done('a sponge put in', on(2, -61, 3), before=('fill 1 -60 2 3 -60 4 water', 'setblock 2 -60 3 air'), hold='sponge')
+    done('lava meets water', order('setblock 2 -60 3 lava', 'setblock 3 -60 3 water', wait=1))
+    done('ice melts to water', order('setblock 2 -60 3 ice', 'setblock 2 -60 3 air destroy', 'setblock 2 -60 3 frosted_ice[age=3]', wait=0.6), secs=1.6)
+    done('a bee nest smoked', order('setblock 2 -60 3 campfire', 'setblock 2 -59 3 bee_nest[honey_level=5]', wait=0.4))
+    done('the tnt goes off', order('summon tnt 2.5 -60 5.5 {fuse:10}', wait=1.5), before=('gamemode creative Actor',), after=('gamemode survival Actor',))
+    done('a creeper goes off', order('summon creeper 2.5 -60 5.5 {ignited:1b,Fuse:5s,NoAI:1b}', wait=1.5), before=('gamemode creative Actor',), after=('gamemode survival Actor',))
+    done('a wind charge bursts', order('summon wind_charge 2.5 -58 3.5 {Motion:[0.0,-0.5,0.0]}', wait=1.2))
+    done('a cloud lingers', order('summon area_effect_cloud 0.5 -60 0.5 {Radius:2f,Duration:20,potion_contents:{potion:"swiftness"}}', wait=1.6))
+    done('fangs bite', order('summon evoker_fangs 0.5 -60 0.5', wait=1.6))
+    done('a firework bursts', order('summon firework_rocket 2.5 -58 5.5 {LifeTime:2,FireworksItem:{id:"firework_rocket",count:1,components:{fireworks:{explosions:[{shape:"star",colors:[I;255]}]}}}}', wait=1))
+    done('an orb comes', order('summon experience_orb 1.5 -60 1.5 {Value:20s}', wait=1.2), after=('xp set Actor 0 levels', 'xp set Actor 0 points'))
+    done('rain and thunder', order('weather rain', 'weather thunder', 'weather clear', wait=1.2))
+    done('harder, softer', order('difficulty hard', 'difficulty peaceful', 'difficulty easy', wait=0.4))
+    done('modes', order('gamemode creative Actor', 'gamemode adventure Actor', 'gamemode spectator Actor', 'gamemode survival Actor', wait=0.4))
+    done('shrunk and grown', order('attribute Actor scale base set 0.5', 'attribute Actor scale base set 3', 'attribute Actor scale base set 1', wait=0.4))
+    done('unseen and aglow', order('effect give Actor invisibility 5', 'effect give Actor glowing 5', 'effect clear Actor', wait=0.4))
+    done('a trap of cobweb', order('tp Actor 2.5 -60 3.5', 'tp Actor 0.5 -60 0.5', wait=0.5), before=('setblock 2 -60 3 cobweb',))
+    done('a skeleton shoots', order('summon skeleton 0.5 -60 6.5 {equipment:{mainhand:{id:"bow"},head:{id:"stone"}},attributes:[{id:"movement_speed",base:0}]}', wait=3.5), after=('effect give Actor instant_health 1 5',))
+
     chapter('worlds')
     # Screens.
     @step('the inventory clicked')
@@ -912,6 +1226,40 @@ def fill(step, commands, chapter):
         s.cmd('execute in overworld run tp Actor 0.5 -60 0.5')
         s.wait(1)
         s.a.send(44)
+
+    @step('both to the End', wait=2.5)
+    def _(s):
+        s.cmd('execute in the_end run forceload add 3000 0')
+        s.wait(1.5)
+        s.cmd('execute in the_end run fill 2990 99 -8 3008 99 8 stone', 'effect give Actor speed 60 1', 'effect give Watcher night_vision 60',
+              'execute in the_end positioned 3003 100 3 run summon cow ~ ~ ~ {NoAI:1b,Silent:1b}',
+              'execute in the_end run tp Actor 3000.5 100 0.5 0 0', 'execute in the_end run tp Watcher 3003.5 100 0.5 90 0')
+        s.wait(1)
+        s.a.send(44)
+        s.b.send(44)
+
+    @step('the poem begins', wait=1.5)
+    def _(s):
+        s.cmd('execute in the_end run setblock 3000 100 0 end_portal')
+
+    @step('what happens to the reader', wait=1.5)
+    def _(s):
+        s.cmd('damage Actor 4', 'damage Actor 4 player_attack by Watcher', 'kill Actor', 'effect give Actor jump_boost 30', 'give Actor stone 2',
+              'execute in the_end run summon experience_orb 3000.5 100 0.5 {Value:5s}', 'execute in the_end run tp Actor 3002 100 2',
+              'execute in the_end positioned 3000 100 0 run tellraw @a {"selector":"@e[type=player,distance=..20]"}',
+              'execute in the_end positioned 3000 100 0 run tellraw @a {"selector":"@p"}', 'execute as Actor at @s run playsound block.bell.use master @a ~ ~ ~')
+
+    @step('the poem is over', wait=2.5)
+    def _(s):
+        s.a.send(12, vi(0))
+        s.wait(1)
+        s.a.send(44)
+
+    @step('the watcher comes home', wait=2)
+    def _(s):
+        s.cmd('execute in overworld run tp Watcher 3.5 -60 0.5 90 0')
+        s.wait(1)
+        s.b.send(44)
 
     @step('the watcher leaves', wait=1)
     def _(s):

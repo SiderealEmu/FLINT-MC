@@ -16,7 +16,7 @@ use super::super::{Action, Cx, Mob, Spawned, combat, slot};
 use super::pillager::raider_type;
 use super::raider;
 use super::spellcaster::{self, CastingSpell, Spell, UseSpell};
-use super::{Behavior, own_sound};
+use super::Behavior;
 use crate::data::items::item_id;
 use crate::game::ItemStack;
 use crate::game::effect::{self, Effect};
@@ -129,7 +129,7 @@ impl Behavior for Illusioner {
         pj::shoot(&mut arrow, [xd, yd + dist * 0.2, zd], 1.6, uncertainty);
         cx.push(Action::Spawn(Spawned(Box::new(arrow))));
         let pitch = 1.0 / (m.rng.float() * 0.4 + 0.8);
-        cx.push(own_sound(m, "entity.skeleton.shoot", "bow", 1.0, pitch));
+        combat::mob_sound(m, cx, "entity.skeleton.shoot", "bow", 1.0, pitch);
     }
     fn save(&self, m: &Mob, c: &mut Compound) {
         spellcaster::save(m, c);

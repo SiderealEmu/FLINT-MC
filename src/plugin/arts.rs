@@ -45,6 +45,13 @@ pub struct Painting {
     picture: Vec<u8>,
 }
 
+impl Painting {
+    /// Once its picture is in the packs.
+    pub fn packed(&mut self) {
+        self.picture = Vec::new();
+    }
+}
+
 /// What one plugin declares of all three.
 #[derive(Default)]
 pub struct Arts {

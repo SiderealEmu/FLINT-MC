@@ -33,7 +33,7 @@ pub(crate) fn generator_asked_for() -> Generator {
         start_packs::read(world.as_ref(), None).unwrap();
         start_packs::check().unwrap();
         if let Some(Some(stem)) = crate::data::start_files::get(&format!("dimension/{id}")) {
-            let Ok(crate::world::dimgen::Terrain::Noise(n)) = crate::world::dimgen::parse_stem(stem) else { panic!("{id}: no land of noise") };
+            let Ok(crate::world::dimgen::Terrain::Noise(n)) = crate::world::dimgen::parse_stem(&stem) else { panic!("{id}: no land of noise") };
             return Generator::with_settings(&n.settings, n.source, seed, min_y, height).unwrap();
         }
     }

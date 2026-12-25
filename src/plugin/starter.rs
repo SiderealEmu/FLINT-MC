@@ -19,6 +19,24 @@ const SDK_SETTINGS: &str = include_str!("../../plugin-sdk/src/settings.rs");
 const SDK_WORDS: &str = include_str!("../../plugin-sdk/src/words.rs");
 const SDK_LAND: &str = include_str!("../../plugin-sdk/src/land.rs");
 const GUIDE: &str = include_str!("../../plugin-sdk/README.md");
+/// The chapters of the guide, which its first page has a table of.
+const CHAPTERS: &[(&str, &str)] = &[
+    ("events.md", include_str!("../../plugin-sdk/guide/events.md")),
+    ("texts.md", include_str!("../../plugin-sdk/guide/texts.md")),
+    ("screens.md", include_str!("../../plugin-sdk/guide/screens.md")),
+    ("players.md", include_str!("../../plugin-sdk/guide/players.md")),
+    ("items.md", include_str!("../../plugin-sdk/guide/items.md")),
+    ("blocks.md", include_str!("../../plugin-sdk/guide/blocks.md")),
+    ("machines.md", include_str!("../../plugin-sdk/guide/machines.md")),
+    ("mobs.md", include_str!("../../plugin-sdk/guide/mobs.md")),
+    ("land.md", include_str!("../../plugin-sdk/guide/land.md")),
+    ("game.md", include_str!("../../plugin-sdk/guide/game.md")),
+    ("sounds.md", include_str!("../../plugin-sdk/guide/sounds.md")),
+    ("server.md", include_str!("../../plugin-sdk/guide/server.md")),
+    ("data.md", include_str!("../../plugin-sdk/guide/data.md")),
+    ("examples.md", include_str!("../../plugin-sdk/guide/examples.md")),
+    ("paper.md", include_str!("../../plugin-sdk/guide/paper.md")),
+];
 const SDK_MIT: &str = include_str!("../../plugin-sdk/LICENSE-MIT");
 const SDK_APACHE: &str = include_str!("../../plugin-sdk/LICENSE-APACHE");
 /// The example the first code is taken from (the examples are built with every change of
@@ -39,7 +57,19 @@ fn text(s: &str) -> String {
 /// The guide, with links that lead to Flint's pages where the copy does not have what they are about.
 fn guide() -> String {
     let guide = text(GUIDE).replace("](../", &format!("]({PAGES}/"));
-    ["examples/", "js/", "python/", "java/", "defaults.json"].iter().fold(guide, |g, d| g.replace(&format!("]({d}"), &format!("]({PAGES}/plugin-sdk/{d}")))
+    ELSEWHERE.iter().fold(guide, |g, d| g.replace(&format!("]({d}"), &format!("]({PAGES}/plugin-sdk/{d}")))
+}
+
+/// What of the SDK is not in a plugin's folder.
+const ELSEWHERE: [&str; 5] = ["examples", "js/", "python/", "java/", "defaults.json"];
+
+/// The chapters, by their names in the copy, with links as in [`guide`].
+fn chapters() -> impl Iterator<Item = (String, String)> {
+    CHAPTERS.iter().map(|(name, chapter)| {
+        let chapter = text(chapter).replace("](../../", &format!("]({PAGES}/"));
+        let chapter = ELSEWHERE.iter().fold(chapter, |c, d| c.replace(&format!("](../{d}"), &format!("]({PAGES}/plugin-sdk/{d}")));
+        (format!("guide/{name}"), chapter)
+    })
 }
 
 /// The files of the SDK's copy.
@@ -63,6 +93,8 @@ fn sdk() -> Vec<(String, String)> {
         ("LICENSE-APACHE", text(SDK_APACHE)),
     ]
     .into_iter()
+    .map(|(name, text)| (name.to_string(), text))
+    .chain(chapters())
     .map(|(name, text)| (format!("{SDK}/{name}"), text))
     .collect()
 }
@@ -210,7 +242,7 @@ mod tests {
     #[test]
     fn the_copy_has_the_whole_sdk() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk");
-        for d in ["src", "wit"] {
+        for d in ["src", "wit", "guide"] {
             let mut have: Vec<String> =
                 std::fs::read_dir(root.join(d)).unwrap().map(|f| format!("{SDK}/{d}/{}", f.unwrap().file_name().to_string_lossy())).collect();
             let mut copied: Vec<String> = sdk().into_iter().map(|(n, _)| n).filter(|n| n.starts_with(&format!("{SDK}/{d}/"))).collect();
@@ -222,41 +254,81 @@ mod tests {
         let cargo: toml::Table = files["flint-plugin/Cargo.toml"].parse().unwrap();
         assert_eq!(cargo["package"]["version"].as_str(), Some(API_VERSION));
         assert!(cargo.contains_key("dependencies") && !cargo.contains_key("workspace") && !cargo.contains_key("profile"));
-        links_lead_somewhere(&files, "flint-plugin/README.md");
+        links_lead_somewhere(&files, "README.md");
     }
 
-    /// The links of a page in a copy lead to files that are in it, or to Flint's own pages.
-    fn links_lead_somewhere(files: &std::collections::HashMap<String, String>, page: &str) {
-        let text = &files[page];
-        assert!(text.contains("](https://github.com/SiderealEmu/FLINT-MC/blob/main/plugin-sdk/"));
-        for link in text.split("](").skip(1).filter_map(|l| l.split([')', '#']).next()) {
-            let there = link.is_empty() || link.starts_with("http") || files.contains_key(&format!("{SDK}/{link}")) || !link.contains(['.', '/']);
-            assert!(there, "{page} has a link to {link}");
-            if let Some(ours) = link.strip_prefix(PAGES) {
-                assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join(&ours[1..]).exists(), "{page} has a link to {link}");
+    /// Where a link of a page leads to, both seen from the same folder.
+    fn from(page: &str, link: &str) -> String {
+        let mut way: Vec<&str> = page.split('/').collect();
+        way.pop();
+        for part in link.split('/') {
+            match part {
+                ".." => drop(way.pop()),
+                part => way.push(part),
+            }
+        }
+        way.join("/")
+    }
+
+    /// The links of the pages in a copy lead to files that are in it, or to Flint's own pages.
+    fn links_lead_somewhere(files: &std::collections::HashMap<String, String>, first: &str) {
+        assert!(files[&format!("{SDK}/{first}")].contains("](https://github.com/SiderealEmu/FLINT-MC/blob/main/plugin-sdk/"));
+        let pages = files.iter().filter(|(name, _)| **name == format!("{SDK}/{first}") || name.contains("/guide/"));
+        for (page, text) in pages {
+            for link in text.split("](").skip(1).filter_map(|l| l.split([')', '#']).next()) {
+                let there = from(page, link);
+                let there = link.is_empty() || link.starts_with("http") || files.contains_key(&there) || !link.contains(['.', '/']);
+                assert!(there || files.keys().any(|f| f.starts_with(&(from(page, link) + "/"))), "{page} has a link to {link}");
+                if let Some(ours) = link.strip_prefix(PAGES) {
+                    assert!(Path::new(env!("CARGO_MANIFEST_DIR")).join(&ours[1..]).exists(), "{page} has a link to {link}");
+                }
             }
         }
     }
 
-    /// The table under "What a plugin can do" names every part of the guide that follows it, and
-    /// links inside the guide lead to a part that is there.
+    /// The part of a page's address that leads to a heading, as GitHub makes it.
+    fn anchor(heading: &str) -> String {
+        let kept = heading.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'));
+        kept.map(|c| if c == ' ' { '-' } else { c.to_ascii_lowercase() }).collect()
+    }
+
+    /// The table under "What a plugin can do" names every part of every chapter once, and links to
+    /// a part of the guide lead to one that is there, whatever page of ours they are on.
     #[test]
     fn the_guide_lists_what_is_in_it() {
-        let link = |name: &str| {
-            let kept = name.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_'));
-            kept.map(|c| if c == ' ' { '-' } else { c.to_ascii_lowercase() }).collect::<String>()
-        };
-        let text = text(GUIDE);
-        let parts: std::collections::HashSet<String> = text.lines().filter(|l| l.starts_with("##")).map(|l| link(l.trim_start_matches('#').trim())).collect();
-        for to in text.split("](#").skip(1).filter_map(|l| l.split(')').next()) {
-            assert!(parts.contains(to), "no part of the guide is #{to}");
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let read = |page: &str| text(&std::fs::read_to_string(root.join(page)).unwrap());
+        let mut guide = vec!["plugin-sdk/README.md".to_string()];
+        guide.extend(CHAPTERS.iter().map(|(name, _)| format!("plugin-sdk/guide/{name}")));
+        let mut parts = std::collections::HashSet::new();
+        for page in &guide {
+            for heading in read(page).lines().filter(|l| l.starts_with("##")) {
+                assert!(parts.insert((page.clone(), anchor(heading.trim_start_matches('#').trim()))), "{page} has two parts called \"{heading}\"");
+            }
         }
-        let (_, what) = text.split_once("\n## What a plugin can do\n").unwrap();
-        let (table, rest) = what.split_once("\n### ").unwrap();
-        let (rest, _) = rest.split_once("\n## ").unwrap();
-        for part in rest.split("\n### ").filter_map(|p| p.lines().next()).filter(|p| *p != "Not in the API yet") {
-            assert_eq!(table.matches(&format!("[{part}](#{})", link(part))).count(), 1, "the table does not name \"{part}\" once");
+
+        let mut pages = guide.clone();
+        pages.extend(["README.md", "TODO.md", "companion/README.md"].map(String::from));
+        pages.extend(["java", "js", "python"].map(|l| format!("plugin-sdk/{l}/README.md")));
+        let docs = std::fs::read_dir(root.join("docs")).unwrap().map(|f| format!("docs/{}", f.unwrap().file_name().to_string_lossy()));
+        pages.extend(docs.filter(|f| f.ends_with(".md")));
+        for page in &pages {
+            for link in read(page).split("](").skip(1).filter_map(|l| l.split(')').next()) {
+                let Some((there, part)) = link.split_once('#') else { continue };
+                let there = if there.is_empty() { page.clone() } else { from(page, there) };
+                assert!(!guide.contains(&there) || parts.contains(&(there.clone(), part.to_string())), "{page}: {there} has no part #{part}");
+            }
         }
+
+        let first = read(&guide[0]);
+        let (_, table) = first.split_once("\n## What a plugin can do\n").unwrap();
+        let (table, _) = table.split_once("\n## ").unwrap();
+        for (name, chapter) in CHAPTERS.iter().filter(|c| c.0 != "examples.md") {
+            for part in text(chapter).lines().filter_map(|l| l.strip_prefix("## ")) {
+                assert_eq!(table.matches(&format!("[{part}](guide/{name}#{})", anchor(part))).count(), 1, "the table does not name \"{part}\" once");
+            }
+        }
+        assert!(table.contains("](guide/examples.md)"));
     }
 
     /// All there is of the SDK for Java and Kotlin is in its copy, too.
@@ -277,13 +349,14 @@ mod tests {
         let mut have = Vec::new();
         walk(&Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/java"), "", &mut have);
         have.extend(["GUIDE.md", "LICENSE-APACHE", "LICENSE-MIT", "defaults.json", "wit/flint.wit"].map(String::from));
+        have.extend(CHAPTERS.iter().map(|(name, _)| format!("guide/{name}")));
         have.sort();
         let files: std::collections::HashMap<_, _> = java::sdk().into_iter().collect();
         let mut copied: Vec<String> = files.keys().map(|n| n[SDK.len() + 1..].to_string()).collect();
         copied.sort();
         assert_eq!(have, copied);
-        links_lead_somewhere(&files, "flint-plugin/README.md");
-        links_lead_somewhere(&files, "flint-plugin/GUIDE.md");
+        links_lead_somewhere(&files, "README.md");
+        links_lead_somewhere(&files, "GUIDE.md");
     }
 
     #[test]

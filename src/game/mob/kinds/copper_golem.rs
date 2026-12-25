@@ -12,7 +12,7 @@ use super::super::scene::Ent;
 use super::super::types_gen::{id as ty, meta};
 use super::super::{Action, Cx, Damage, Mob, combat, slot, view};
 use super::animal::{BlockTag, ItemRef, ItemTag, is_shears};
-use super::{Behavior, Interact, Kind, own_sound};
+use super::{Behavior, Interact, Kind};
 use crate::data::blocks::{flag, registry};
 use crate::game::ItemStack;
 use crate::game::collide::{self, Who};
@@ -497,7 +497,7 @@ impl Behavior for CopperGolem {
         rust(m, cx);
     }
     fn finalize_spawn(&self, m: &mut Mob, cx: &mut Cx, group: &mut super::super::spawn::Group) {
-        cx.push(own_sound(m, "entity.copper_golem.spawn", "spawn", 1.0, 1.0));
+        combat::mob_sound(m, cx, "entity.copper_golem.spawn", "spawn", 1.0, 1.0);
         super::super::spawn::finalize_base(m, cx, group);
     }
     fn took_damage(&self, m: &mut Mob, _cx: &mut Cx, _d: &Damage) {

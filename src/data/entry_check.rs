@@ -28,7 +28,7 @@ pub fn check_packs() -> Found {
     for reg in REGISTRIES {
         for (id, v) in start_files::entries(reg) {
             let plugin = start_files::by_plugin(reg, id);
-            let read = check(reg, v, if plugin { &mut theirs } else { &mut names });
+            let read = check(reg, &v, if plugin { &mut theirs } else { &mut names });
             for e in codec::left_out() {
                 if plugin {
                     passed.push((reg, id.to_string(), e));
@@ -37,7 +37,7 @@ pub fn check_packs() -> Found {
                 }
             }
             if let Err(e) = read {
-                if plugin && plugin_entries::usable(reg, v) { &mut passed } else { &mut wrong }.push((reg, id.to_string(), e));
+                if plugin && plugin_entries::usable(reg, &v) { &mut passed } else { &mut wrong }.push((reg, id.to_string(), e));
             }
         }
     }

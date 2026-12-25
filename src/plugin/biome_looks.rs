@@ -78,7 +78,7 @@ pub fn own() -> Vec<OwnBiome> {
             Home::Overworld
         };
         let file = start_files::get(&format!("worldgen/biome/{id}"))??;
-        Some(OwnBiome { id: start_files::full(id), home, file: file.as_ref().clone() })
+        Some(OwnBiome { id: start_files::full(id), home, file })
     };
     ids.into_iter().filter_map(of).collect()
 }

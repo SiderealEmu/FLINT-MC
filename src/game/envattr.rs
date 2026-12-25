@@ -615,7 +615,7 @@ impl Track {
 pub fn clocks() -> &'static [String] {
     static ALL: OnceLock<Vec<String>> = OnceLock::new();
     ALL.get_or_init(|| {
-        let mut own: Vec<String> = start_files::entries("world_clock").map(|(id, _)| start_files::full(id)).collect();
+        let mut own: Vec<String> = start_files::ids("world_clock").map(start_files::full).collect();
         own.retain(|id| !super::time::CLOCKS.contains(&id.as_str()));
         own.sort_by(|a, b| start_files::id_order(a, b));
         super::time::CLOCKS.iter().map(|c| c.to_string()).chain(own).collect()

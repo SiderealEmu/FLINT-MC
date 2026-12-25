@@ -31,6 +31,7 @@ pub mod cuts;
 pub mod db;
 mod db_log;
 pub mod doors;
+pub mod effects;
 pub mod enchants;
 pub mod fences;
 pub mod flats;
@@ -277,8 +278,8 @@ fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
         // (`java_pack_url`). The folder's name is not one a plugin's data folder can have.
         let dir = s.folder.join("resource.packs");
         let saved = std::fs::create_dir_all(&dir)
-            .and_then(|_| std::fs::write(dir.join("java.zip"), &reg.java.zip))
-            .and_then(|_| std::fs::write(dir.join("bedrock.mcpack"), &reg.bedrock.zip));
+            .and_then(|_| std::fs::write(dir.join("java.zip"), reg.java.zip.read()?))
+            .and_then(|_| std::fs::write(dir.join("bedrock.mcpack"), reg.bedrock.zip.read()?));
         if let Err(e) = saved {
             log::warn!("cannot save the resource packs in {}: {e}", dir.display());
         }
@@ -303,7 +304,24 @@ fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
     if !land.is_empty() {
         log::info!("Plugins add {} thing(s) to newly made land", land::install(land));
     }
+    // Most of the plugins' code and of what lies ready for them was only needed for this. (Until
+    // the game has them no plugin runs, so nothing is written there.)
+    let _ = CODE.set(s.code_folder.clone());
+    let_go_of_code(true);
     *s.preloaded.0.lock() = Some(Box::new(rt));
+}
+
+/// Where the plugins' code lies that this server runs.
+static CODE: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
+
+/// The parts of the plugins' code that nobody runs need no memory. `data`: nor does what lies
+/// ready for them to start with, which only goes while none of them runs.
+pub fn let_go_of_code(data: bool) {
+    let Some(folder) = CODE.get() else { return };
+    match crate::memory::let_go(folder, data) {
+        Ok(gone) => log::debug!("{} KiB of the plugins' code let go of", gone >> 10),
+        Err(e) => log::debug!("the plugins' code stays in memory: {e}"),
+    }
 }
 
 /// Whether freshly loaded plugins (a reload) declare other content than the server
@@ -468,6 +486,11 @@ events! {
     WeatherChange,
     PluginStop,
     Suspicion,
+    Loot,
+    NightSkip,
+    SetSpawn,
+    PickItem,
+    MobPickup,
 }
 
 /// Every event there is.
@@ -981,6 +1004,9 @@ pub trait Host {
     fn suspicions(&mut self, player: i32) -> Vec<(Suspicion, u32)> {
         Vec::new()
     }
+    fn kicked(&self, player: i32) -> Option<String> {
+        None
+    }
     fn raids(&mut self, dimension: Dimension) -> Vec<Raid> {
         Vec::new()
     }
@@ -1445,10 +1471,17 @@ pub trait Host {
     fn spawn_particle(&mut self, particle: &str, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
         Ok(())
     }
+    /// These blocks give this off by themselves from now on (`effects`).
+    fn set_block_effects(&mut self, plugin: &str, blocks: &str, effects: Vec<BlockEffect>) -> Result<(), String> {
+        Ok(())
+    }
     fn run_command(&mut self, line: &str) -> Vec<String>;
     fn run_command_as(&mut self, id: i32, line: &str);
     /// Whether player `id` has a permission (`perms`); false for nobody online.
     fn has_permission(&self, id: i32, node: &str) -> bool {
+        false
+    }
+    fn member_has_permission(&self, uuid: &str, node: &str) -> bool {
         false
     }
     fn groups(&self) -> Vec<PlayerGroup> {
@@ -2025,6 +2058,8 @@ pub struct Plugins {
     pub awaited: Vec<Awaited>,
     /// The blocks plugins follow (`follow-blocks`).
     pub follows: follow::Follows,
+    /// What blocks give off by themselves (`set-block-effects`).
+    pub effects: effects::Effects,
     /// Worlds plugins want gone: they go with this tick.
     pub doomed: Vec<crate::world::dim::Dim>,
     /// Worlds that are being made as copies of others.
@@ -2032,6 +2067,10 @@ pub struct Plugins {
     /// Pressure plates that plugins kept up, and under whom, with the world's time until which
     /// they are not asked about the same one again.
     pub kept_up: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3], i32), u64>,
+    /// The same for mobs that plugins kept from picking up an item (the mob, the item).
+    pub left_lying: std::collections::BTreeMap<(i32, i32), u64>,
+    /// And for nights that go on because a plugin said so.
+    pub long_nights: std::collections::BTreeMap<crate::world::dim::Dim, u64>,
 }
 
 /// Chunks a plugin waits for, each with its dimension.
@@ -2276,6 +2315,7 @@ impl Plugins {
         self.busy = false;
         self.names = Default::default();
         self.follows.clear();
+        self.effects.clear();
         self.watch_configs();
         self.set_commands(Vec::new());
         self.refresh();
@@ -2300,6 +2340,9 @@ impl Plugins {
         }
         if self.follows.any() {
             self.follows.follow(plugin, Default::default(), false);
+        }
+        if self.effects.any() {
+            self.effects.forget(plugin);
         }
         self.awaited.retain(|a| a.plugin != plugin);
     }
@@ -2599,6 +2642,11 @@ impl Ev {
             Ev::Note => "a note block",
             Ev::Raid => "a raid",
             Ev::Suspicion => "something the anti-cheat had against a player",
+            Ev::Loot => "what is in a chest",
+            Ev::NightSkip => "the end of a night",
+            Ev::SetSpawn => "where a player comes back",
+            Ev::PickItem => "picking a block's item",
+            Ev::MobPickup => "a mob picking up an item",
             Ev::PortalOpen => "a new portal",
             Ev::Push => "a blast's push",
             Ev::Lead => "a lead",

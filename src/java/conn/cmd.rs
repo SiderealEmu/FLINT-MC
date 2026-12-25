@@ -654,8 +654,8 @@ impl Play {
                 })
             }
             CmdEvent::Burst(burst) => self.burst(burst),
-            CmdEvent::Drifting { particle, pos, spread, speed, random } => {
-                let Some(count) = self.particle_count(1, false) else { return };
+            CmdEvent::Drifting { particle, pos, spread, speed, random, count } => {
+                let Some(count) = self.particle_count(*count, false) else { return };
                 self.c.send(cb::LEVEL_PARTICLES, |b| {
                     b.bytes(&particle.java);
                     b.bool(false);

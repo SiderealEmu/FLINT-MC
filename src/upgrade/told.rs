@@ -60,14 +60,14 @@ impl Told {
         add("block", (r.vanilla_states..r.state_count()).map(|s| format!("{}#{:x}", r.block_of(s as u16).name, hashes[s])).collect());
         // Which type each is of; Bedrock's numbers for them go by their order. (Vanilla's three
         // stand in the world's settings, where packs can patch them.)
-        let patched = ["overworld", "the_nether", "the_end"].into_iter().flat_map(|d| start_files::patches(&format!("dimension/{d}")).iter().map(move |v| (d, v)));
-        let dimensions = patched.filter(|(_, v)| v.get("type").is_some()).chain(start_files::entries("dimension").map(|(id, v)| (id, &**v)));
+        let patched = ["overworld", "the_nether", "the_end"].into_iter().flat_map(|d| start_files::patches(&format!("dimension/{d}")).into_iter().map(move |v| (d, v)));
+        let dimensions = patched.filter(|(_, v)| v.get("type").is_some()).chain(start_files::entries("dimension"));
         let dimensions: Vec<String> = dimensions.enumerate().map(|(i, (id, v))| format!("{id}#{i} {}", v["type"].as_str().unwrap_or_default())).collect();
         let heights = java.get("dimension_type").and_then(|t| t.last()).cloned();
         java.insert("dimension".into(), dimensions.clone());
         add("dimension", dimensions);
         // (Said once, and only where it is not Mojang's.)
-        add("dimension_type", heights.filter(|_| start_files::entries("dimension_type").next().is_some()).into_iter().collect());
+        add("dimension_type", heights.filter(|_| start_files::ids("dimension_type").next().is_some()).into_iter().collect());
         if let Some(c) = content::get() {
             add("item", c.items.iter().map(|it| format!("{}#{}", it.id, it.bedrock_id)).collect());
             let shapes = crate::plugin::mobs::shapes_of(c.mobs()).map(|s| (&s.actor, s.rid));

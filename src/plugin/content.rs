@@ -58,10 +58,12 @@ use super::{
     CustomRecipe, ToolLevel,
 };
 use crate::data::blocks::{self, Custom};
+use crate::data::packed::Packed;
 use crate::data::sounds::Said;
 use crate::data::{items, java_blocks, places};
 use crate::game::ItemStack;
 use crate::game::mob::spawn::{self, Biomes, Settings};
+use crate::memory::Cold;
 use crate::nbt::{Compound, Tag};
 use crate::skin::image::Image;
 use sha1::{Digest, Sha1};
@@ -398,7 +400,7 @@ pub struct Icon {
 
 /// The resource pack Java clients are offered.
 pub struct JavaPack {
-    pub zip: Vec<u8>,
+    pub zip: Cold,
     /// SHA-1 of the zip, as 40 hex digits: how the client knows a copy it already has.
     pub sha1: String,
     pub id: Uuid,
@@ -419,7 +421,7 @@ impl JavaPack {
     fn of(zip: Zip) -> JavaPack {
         let zip = zip.finish();
         let hash = Sha1::digest(&zip);
-        JavaPack { sha1: crate::skin::hex(&hash), id: uuid_of(&hash), zip }
+        JavaPack { sha1: crate::skin::hex(&hash), id: uuid_of(&hash), zip: zip.into() }
     }
 }
 
@@ -466,7 +468,7 @@ const LOOKS_FROM: i32 = 460_000;
 
 /// The resource pack Bedrock clients download.
 pub struct BedrockPack {
-    pub zip: Vec<u8>,
+    pub zip: Cold,
     pub sha256: [u8; 32],
     pub id: Uuid,
     pub version: &'static str,
@@ -504,7 +506,7 @@ impl BedrockPack {
             zip.file(name, data);
         }
         let zip = zip.finish();
-        BedrockPack { sha256: Sha256::digest(&zip).into(), id, version: "1.0.0", zip }
+        BedrockPack { sha256: Sha256::digest(&zip).into(), id, version: "1.0.0", zip: zip.into() }
     }
 }
 
@@ -551,7 +553,7 @@ pub struct Registry {
     icon_by_id: HashMap<String, usize>,
     /// The blocks' and mobs' loot tables in the data pack's form, by name
     /// (`gems:blocks/ruby_block`, `gems:entities/ruby_knight`).
-    loot: HashMap<String, Arc<serde_json::Value>>,
+    loot: HashMap<String, Packed>,
     pub carrier: u16,
     first_bedrock_id: i16,
     /// There are only biomes, which Java players need no pack for.
@@ -1642,7 +1644,7 @@ impl Registry {
             return None;
         }
         let only_biomes = checked.adds_nothing();
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, models, pictures: on_screen, own_body, toasts, looks_of_players, sounds, mut mobs, extra, moves, skins, paintings, particles, translated, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut models, pictures: on_screen, own_body, toasts, looks_of_players, mut sounds, mut mobs, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1885,9 +1887,18 @@ impl Registry {
             .filter_map(|b| Some((b.id.as_str(), whole::icon(&models[b.drawn[0].model?]))))
             .collect();
         let looks = looks_apart(&blocks);
+        let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, on_screen, toasts, &translated, &extra.java);
+        let bedrock = bedrock_pack(&items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);
+        // The pictures and sounds are in the packs now, and nobody needs them a second time.
+        models.iter_mut().for_each(|m| m.textures = Vec::new());
+        sounds.iter_mut().for_each(Sound::packed);
+        mobs.iter_mut().for_each(OwnMob::packed);
+        skins.iter_mut().for_each(|s| s.skin.png = Vec::new());
+        paintings.iter_mut().for_each(Painting::packed);
+        particles.iter_mut().filter_map(Arc::get_mut).for_each(Kind::packed);
         let mut reg = Registry {
-            java: java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, on_screen, toasts, &translated, &extra.java),
-            bedrock: bedrock_pack(&items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock),
+            java,
+            bedrock,
             carrier,
             items,
             categories,
@@ -1916,8 +1927,8 @@ impl Registry {
             first_bedrock_id,
             only_biomes,
         };
-        let of_blocks = reg.blocks.iter().filter_map(|b| Some((loot_name(&b.id), Arc::new(reg.loot_of(b)?))));
-        let of_mobs = reg.mobs.iter().filter_map(|m| Some((m.loot.clone(), Arc::new(reg.loot_of_mob(m)?))));
+        let of_blocks = reg.blocks.iter().filter_map(|b| Some((loot_name(&b.id), Packed::new(&reg.loot_of(b)?))));
+        let of_mobs = reg.mobs.iter().filter_map(|m| Some((m.loot.clone(), Packed::new(&reg.loot_of_mob(m)?))));
         reg.loot = of_blocks.chain(of_mobs).collect();
         Some(reg)
     }
@@ -2168,7 +2179,7 @@ impl Registry {
 
     /// A plugin block's loot table by the table's name (`gems:blocks/ruby_block`).
     pub fn loot_table(&self, name: &str) -> Option<Arc<serde_json::Value>> {
-        self.loot.get(name).cloned()
+        self.loot.get(name).map(|t| Arc::new(t.open()))
     }
 
     /// The names of the plugin blocks' loot tables, in no order.
@@ -4011,7 +4022,7 @@ pub mod tests {
         assert_eq!(file(&java, "assets/gems/textures/item/ruby.png"), png(16, [200, 30, 60, 255]));
         assert!(java.iter().any(|(n, _)| n == "assets/alpha/items/coin.json"));
         assert_eq!(reg.java.sha1.len(), 40);
-        assert_eq!(reg.java.sha1, Sha1::digest(&reg.java.zip).iter().map(|b| format!("{b:02x}")).collect::<String>());
+        assert_eq!(reg.java.sha1, Sha1::digest(reg.java.zip.read().unwrap()).iter().map(|b| format!("{b:02x}")).collect::<String>());
 
         // Bedrock: a manifest with the pack's ids, the icon atlas, the textures, the names.
         let bedrock = super::super::zip::read(&reg.bedrock.zip);
@@ -4028,7 +4039,7 @@ pub mod tests {
         assert_eq!(file(&bedrock, "textures/items/gems/ruby.png"), png(16, [200, 30, 60, 255]));
         let lang = String::from_utf8(file(&bedrock, "texts/en_US.lang").to_vec()).unwrap();
         assert!(lang.contains("item.gems:ruby.name=Ruby\n") && lang.contains("item.gems:wand.name=Magic Wand\n"), "{lang}");
-        assert_eq!(reg.bedrock.sha256, <[u8; 32]>::from(Sha256::digest(&reg.bedrock.zip)));
+        assert_eq!(reg.bedrock.sha256, <[u8; 32]>::from(Sha256::digest(reg.bedrock.zip.read().unwrap())));
 
         // The same content gives the same packs (clients keep their copies); different
         // content gives new ones.

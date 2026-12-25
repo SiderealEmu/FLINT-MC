@@ -328,7 +328,7 @@ mod tests {
             ..Default::default()
         };
         let reg = Registry::build(check(declared), 900).unwrap();
-        let file = |zip: &[u8], name: &str| super::super::zip::read(zip).into_iter().find(|f| f.0 == name).map(|f| String::from_utf8(f.1).unwrap());
+        let file = |zip: &crate::memory::Cold, name: &str| super::super::zip::read(zip).into_iter().find(|f| f.0 == name).map(|f| String::from_utf8(f.1).unwrap());
         for language in ["de_de", "de_at", "de_ch"] {
             assert_eq!(file(&reg.java.zip, &format!("assets/gems/lang/{language}.json")).as_deref(), Some(r#"{"item.gems.ruby":"Rubin"}"#), "{language}");
         }

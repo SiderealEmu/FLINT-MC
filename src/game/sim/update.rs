@@ -211,7 +211,7 @@ pub struct Engine {
     pub pending: Vec<P>,
     /// What changed lately, for the anti-cheat.
     pub recent: crate::game::guard::Recent,
-    pub pending_set: rustc_hash::FxHashSet<P>,
+    pub pending_set: super::marked::Marked,
     /// Positions of block entities whose data changed and is not sent yet.
     pub pending_data: Vec<P>,
     /// Falling blocks that became blocks: the clients hear of it with the blocks.
@@ -228,6 +228,13 @@ pub struct Engine {
     pub arrived_water: rustc_hash::FxHashMap<P, u8>,
     /// Queued block events (vanilla `blockEvent`): position, block, two parameters.
     pub block_events: VecDeque<(P, u16, i32, i32)>,
+    /// The last place of the `/fill` that is putting blocks down. Vanilla walks through the box with one
+    /// `MutableBlockPos` and hands that to the pistons it puts down: by the time they get their turn
+    /// it says this place, so whatever stands there takes all those turns, before anybody else.
+    /// (Told of their neighbours afterwards, the pistons get turns of their own.)
+    pub fill_ends: Option<P>,
+    /// The block ticks of this tick, while they run: a command block's `/clone` copies them too.
+    pub due: std::sync::Arc<Vec<ticks::Scheduled>>,
     /// Shulker boxes that are open or moving: how many tenths open, and whether opening.
     pub box_lids: std::collections::BTreeMap<P, (u8, bool)>,
     /// Redstone torches toggled in the last 60 ticks (burnout).
@@ -596,7 +603,7 @@ impl Sim {
         } else {
             // (The world is another from here on, also for those who have yet to hear of it.)
             if self.s.guard.any() {
-                self.eng.recent.note(self.tick, self.eng.pending.iter().copied());
+                self.eng.recent.note(self.tick, &self.eng.pending);
             }
             self.eng.pending.clear();
             self.eng.pending_set.clear();
@@ -631,15 +638,13 @@ impl Sim {
         let list = std::mem::take(&mut self.eng.pending);
         self.eng.pending_set.clear();
         if self.s.guard.any() {
-            self.eng.recent.note(self.tick, list.iter().copied());
+            self.eng.recent.note(self.tick, &list);
         }
         let water = std::mem::take(&mut self.eng.pending_water);
         // By chunk section, in the order they changed (`ChunkHolder.broadcastChanges`).
         let mut sections: Vec<SectionChange> = Vec::new();
         let mut index: HashMap<P, usize> = HashMap::new();
         for &p in &list {
-            let state = self.world.get_block(p[0], p[1], p[2]);
-            let layer = water_layer_changes(water.get(&p).copied().unwrap_or(0), state);
             let section = SectionChange::section_of(p);
             // (Mostly the section of the block before.)
             let i = match sections.last() {
@@ -649,7 +654,18 @@ impl Sim {
                     sections.len() - 1
                 }),
             };
-            sections[i].blocks.push((SectionChange::pack(p), state, layer));
+            sections[i].blocks.push((SectionChange::pack(p), 0, false));
+        }
+        // Whether more is to be told of one of them than what it is.
+        let mut more = false;
+        for s in &mut sections {
+            self.world.read_places(s.section, s.blocks.iter_mut().map(|b| (b.0, &mut b.1)));
+            let of = s.section;
+            for (at, state, layer) in &mut s.blocks {
+                let was = if water.is_empty() { 0 } else { water.get(&SectionChange::place(of, *at)).copied().unwrap_or(0) };
+                *layer = water_layer_changes(was, *state);
+                more |= super::interact::ib(*state) != super::interact::Ib::None;
+            }
         }
         let together = list.len() >= ManyBlocks::FROM;
         if together {
@@ -664,8 +680,10 @@ impl Sim {
                 _ => self.broadcast_only(only, Event::BlocksChanged(s)),
             }
         }
-        for &p in &list {
-            self.block_sent(p, self.world.get_block(p[0], p[1], p[2]));
+        if more {
+            for &p in &list {
+                self.block_sent(p, self.world.get_block(p[0], p[1], p[2]));
+            }
         }
         if !self.eng.pending_data.is_empty() {
             self.send_data(&list, only);
@@ -996,7 +1014,12 @@ impl Sim {
                 let ticking: HashSet<ChunkPos> = candidates.into_iter().filter(|&cp| me.chunk_ticks(cp)).collect();
                 me.world.here().ticks.lock().collect(k, now, 65536, &mut |cp| ticking.contains(&cp))
             };
+            let due = std::sync::Arc::new(due);
+            if k == ticks::Kind::Block {
+                self.eng.due = due.clone();
+            }
             self.plugins_may_look(|s| s.run_due(k, &due));
+            self.eng.due = Default::default();
             self.world.here().ticks.lock().end_tick();
             self.think_on();
         }

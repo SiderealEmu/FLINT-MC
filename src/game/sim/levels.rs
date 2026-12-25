@@ -593,12 +593,12 @@ impl Sim {
     /// the player, and the client loads the new dimension. `respawn`: the player died and
     /// comes back to life there (the caller has reset their health and the like).
     pub(super) fn change_dimension(&mut self, id: i32, to: Dim, pos: Pos, respawn: bool) {
-        self.change_dimension_by(id, to, pos, (pos, 0), respawn);
+        self.change_dimension_by(id, to, pos, (pos, 0), if respawn { Crossing::Rebirth } else { Crossing::Journey });
     }
 
     /// `change_dimension` with what the client is told: a position of which the parts in the
     /// bits (`Relative`) add to its own, so that it keeps its speed and angle.
-    pub(super) fn change_dimension_by(&mut self, id: i32, to: Dim, pos: Pos, told: (Pos, u16), respawn: bool) {
+    pub(super) fn change_dimension_by(&mut self, id: i32, to: Dim, pos: Pos, told: (Pos, u16), why: Crossing) {
         self.enter_player(id);
         let Some(from) = self.players.get(&id).map(|p| p.snap.dim) else { return };
         if from == to {
@@ -627,7 +627,7 @@ impl Sim {
         p.area = 0;
         p.snap.pos = pos;
         p.moved = false;
-        if respawn {
+        if why == Crossing::Rebirth {
             p.end_fall();
         }
         p.new_body();
@@ -642,8 +642,12 @@ impl Sim {
         let (time, weather) = (Self::time_for(p, self.full_time_sync()), self.weather_for(p));
         let border = self.border_event(id, to);
         let Some(p) = self.players.get_mut(&id) else { return };
-        let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, own: p.spawn_info(), respawn, time, weather };
+        let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, own: p.spawn_info(), why, time, weather };
         p.send(Event::ChangeDimension(Box::new(change)));
+        if why != Crossing::Journey {
+            // The new body's data for the player itself, as vanilla's new player sends it.
+            p.send(Event::Look { id, look: p.snap.look.clone() });
+        }
         // `PlayerList.sendLevelInfo`: every level has a border of its own.
         p.send(border);
         if let Some(p) = self.players.get(&id) {
@@ -655,7 +659,7 @@ impl Sim {
         self.tick_rate_sync(id);
         self.track_players();
         self.send_post_effects(id);
-        if !respawn {
+        if why != Crossing::Rebirth {
             self.adv_changed_dimension(id, from, to, was);
         }
         self.flush();

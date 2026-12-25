@@ -9,7 +9,7 @@ use super::super::scene::Ent;
 use super::super::types_gen::{id as ty, meta};
 use super::super::{Action, Cx, Damage, Mob, combat, types};
 use super::animal::{ItemRef, ItemTag, animal_interact, baby_dims, drop_gift};
-use super::{Behavior, Interact, Kind, own_sound};
+use super::{Behavior, Interact, Kind};
 use crate::game::ItemStack;
 use crate::game::gameevent::GameEvent;
 use crate::nbt::{Compound, Tag};
@@ -185,7 +185,7 @@ impl Run for BallUp {
         if now(m) == state::ROLLING && st(m).in_state > ROLL_TICKS {
             switch(m, state::SCARED);
             if m.on_ground {
-                cx.push(own_sound(m, "entity.armadillo.land", "", 1.0, 1.0));
+                combat::mob_sound(m, cx, "entity.armadillo.land", "", 1.0, 1.0);
             }
             return;
         }
@@ -204,7 +204,7 @@ impl Run for BallUp {
                     self.next_peek = BallUp::pick(m);
                 }
                 if left < UNROLL_TICKS {
-                    cx.push(own_sound(m, "entity.armadillo.unroll_start", "", 1.0, 1.0));
+                    combat::mob_sound(m, cx, "entity.armadillo.unroll_start", "", 1.0, 1.0);
                     switch(m, state::UNROLLING);
                 }
             }
@@ -278,7 +278,7 @@ pub fn brush(m: &mut Mob, cx: &mut Cx, tool: &ItemStack, by: Option<i32>) -> boo
         return false;
     }
     drops::drop(m, cx, "brush/armadillo", About::Interact { tool: tool.clone(), by });
-    cx.push(own_sound(m, "entity.armadillo.brush", "mob.armadillo.brush", 1.0, 1.0));
+    combat::mob_sound(m, cx, "entity.armadillo.brush", "mob.armadillo.brush", 1.0, 1.0);
     stirs(m, cx, GameEvent::EntityInteract);
     true
 }
@@ -306,7 +306,7 @@ impl Behavior for Armadillo {
         if left <= 0 && cx.mob_drops {
             drop_gift(m, cx, "gameplay/armadillo_shed");
             let pitch = (m.rng.float() - m.rng.float()) * 0.2 + 1.0;
-            cx.push(own_sound(m, "entity.armadillo.scute_drop", "mob.armadillo.scute_drop", 1.0, pitch));
+            combat::mob_sound(m, cx, "entity.armadillo.scute_drop", "mob.armadillo.scute_drop", 1.0, pitch);
             stirs(m, cx, GameEvent::EntityPlace);
             st(m).scute_time = Some(next_scute(m));
         }

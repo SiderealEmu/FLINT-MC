@@ -7841,9 +7841,10 @@ def fixings(op, user):
     op.run(f'tp PlugOp {x}.5 {fy} {z + 3}.5 180 0', 0.5); op.run(f'tp PlugUser {x + 2}.5 {fy} {z + 3}.5', 0.5)
     hold('rigging:brass_button'); op.use_on(*wall, 3); op.pump(0.2)
     placed = is_(button, 'rigging:brass_button[face=wall,facing=south,powered=false]')
-    op.run('clear'); user.catch_up(); op.sounds.clear(); user.sounds.clear(); op.use_on(*button, 3); op.pump(0.3); user.pump(0.3)
-    clicks = [sorted({n for n, *_ in bot.sounds if 'bell' in n or 'button' in n}) for bot in (op, user)]
-    pressed = [is_(button, 'rigging:brass_button[powered=true]'), is_(lamp, 'redstone_lamp[lit=true]')]
+    op.run('clear'); user.catch_up(); op.sounds.clear(); user.sounds.clear(); op.use_on(*button, 3); op.pump(0.1)
+    # (It comes out again after a second: that first, however slow the machine is.)
+    pressed = [is_(button, 'rigging:brass_button[powered=true]'), is_(lamp, 'redstone_lamp[lit=true]')]; user.pump(0.3)
+    clicks = [sorted({n for n, *_ in bot.sounds if 'bell' in n or 'button' in n and 'click_off' not in n}) for bot in (op, user)]
     op.pump(1.2); out = [is_(button, 'rigging:brass_button[powered=false]'), is_(lamp, 'redstone_lamp[lit=false]')]
     expect(placed and all(pressed) and all(out) and clicks == [['minecraft:block.bell.use', 'minecraft:block.stone_button.click_on']] * 2,
            f'a button on a wall is pressed, heard, lights the lamp and comes out again ({placed}, {pressed}, {clicks}, {out})')
@@ -7855,13 +7856,23 @@ def fixings(op, user):
     op.run('setblock %d %d %d air' % button); hold('rigging:signal_light', 4)
     op.use_on(*wall, 3); op.pump(0.2); op.use_on(x + 1, fy - 1, z + 1, 1); op.pump(0.2); op.run('clear')
     lit = [is_(button, 'rigging:signal_light[facing=south,lit=true]'), is_((x + 1, fy, z + 1), 'rigging:signal_light[facing=up,lit=true]')]
-    op.use_on(*button, 3); op.pump(0.3); lit.append(is_(button, 'rigging:signal_light[facing=south,lit=false]'))
+    # Both flicker and smoke, each where its flame is, and nothing comes from one that is out.
+    def given_off(secs):
+        op.pk.clear(); op.pump(secs); at = {}
+        for d in op.got(LEVEL_PARTICLES):
+            kind, i = rvi(d, 0); at.setdefault(tuple(round(v, 2) for v in struct.unpack_from('>ddd', d, i + 2)), set()).add(kind)
+        return at
+    leans, stands = (button[0] + 0.5, button[1] + 0.92, button[2] + 0.23), (x + 1.5, fy + 0.7, z + 1.5)
+    both = given_off(5.0)
+    op.use_on(*button, 3); op.pump(0.3); lit.append(is_(button, 'rigging:signal_light[facing=south,lit=false]')); one = given_off(4.0)
+    expect(set(both) == {leans, stands} and all(len(k) == 2 for k in both.values()) and set(one) == {stands}, f'torches flicker by themselves while they burn ({both}, {one})')
     op.use_on(*button, 3); op.pump(0.3); lit.append(is_(button, 'rigging:signal_light[facing=south,lit=true]'))
     op.run('setblock %d %d %d air' % wall, 0.4); lit.append(is_(button, 'air'))
     expect(all(lit), f'a torch stands and leans, is put out and lit again with a click, and drops with its wall ({lit})')
     area(); op.run('clear'); op.run('gamerule spawn_mobs true')
 
 INTERACTION = 72
+LEVEL_PARTICLES = 49
 
 def parlour(op, user):
     """Furniture of a plugin (API 0.105): a sofa that takes two places is drawn in the first and is nothing in the

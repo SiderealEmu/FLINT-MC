@@ -317,8 +317,8 @@ impl Functions {
         use crate::world::worldgen::structure::template;
         let mark = marks(&structures, (vanilla_at, gone_templates.iter().collect::<std::collections::BTreeSet<_>>()));
         let templates = (self.templates != Some(mark)).then(|| {
-            let read = crew::map(&structures, 8, |f| f.stack.first().and_then(|(_, raw)| Some(raw.read().ok()?.into_owned())));
-            template::PackTemplates { files: structures.iter().zip(read).filter_map(|(f, bytes)| Some((f.id.clone(), Arc::new(bytes?)))).collect(), vanilla_off: vanilla_at.is_none(), gone: gone_templates }
+            let read = crew::map(&structures, 8, |f| f.stack.first().and_then(|(_, raw)| raw.keep()));
+            template::PackTemplates { files: structures.iter().zip(read).filter_map(|(f, bytes)| Some((f.id.clone(), bytes?))).collect(), vanilla_off: vanilla_at.is_none(), gone: gone_templates }
         });
         self.templates = Some(mark);
         template::set_sources(self.dir.join("generated"), templates);

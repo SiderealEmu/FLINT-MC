@@ -34,6 +34,13 @@ pub struct Sound {
     long: bool,
 }
 
+impl Sound {
+    /// Once its recordings are in the packs.
+    pub fn packed(&mut self) {
+        self.files = Vec::new();
+    }
+}
+
 /// What Bedrock calls a sound that is heard further than usual: the distance is a part of the
 /// sound there.
 pub fn far_name(bedrock: &str) -> String {

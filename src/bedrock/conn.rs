@@ -9,7 +9,7 @@ use super::recipes::Unlock;
 use super::skin::SkinData;
 use crate::config::Config;
 use crate::data;
-use crate::game::{BedrockProfile, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
+use crate::game::{BedrockProfile, Crossing, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
 use crate::net::pace::Pace;
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, stored_block, with_deflater};
@@ -1387,13 +1387,13 @@ impl Conn {
         if start >= p.zip.len() {
             return Err(err("bad resource pack chunk request"));
         }
-        let data = &p.zip[start..p.zip.len().min(start + PACK_CHUNK)];
+        let data = p.zip.part(start, PACK_CHUNK)?;
         self.send(RESOURCE_PACK_CHUNK_DATA, |b| {
             b.str(pack_id);
             b.u32_le(index);
             b.u64_le(start as u64);
             b.uvar(data.len() as u32);
-            b.bytes(data);
+            b.bytes(&data);
         });
         // One piece per batch: a batch may not grow past what one packet can hold.
         self.flush_batch();
@@ -3189,13 +3189,14 @@ impl Conn {
         self.radius_for_world();
         self.center = None;
         self.pos = c.pos;
-        if c.respawn {
+        let respawn = c.why == Crossing::Rebirth;
+        if respawn {
             self.dead = false;
         }
         if self.gamemode != c.gamemode {
             self.game_mode_event(c.gamemode);
         }
-        let (p, respawn, id) = (c.pos, c.respawn, self.id);
+        let (p, id) = (c.pos, self.id);
         self.show_dimension(to, p, respawn);
         if respawn {
             self.send(RESPAWN, |b| {
