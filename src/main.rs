@@ -42,6 +42,7 @@ mod memory;
 mod nbt;
 mod net;
 mod open_files;
+mod own_code;
 mod playtest;
 mod plugin;
 mod query;
@@ -159,6 +160,7 @@ fn main() {
         terminal::shared(upgrade::shares_terminal());
     }
     open_files::allow_many();
+    own_code::read_ahead();
     // A request to update that comes while the server still starts waits until it runs.
     #[cfg(unix)]
     upgrade::sockets::note_early(false);
