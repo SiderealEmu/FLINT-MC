@@ -16,7 +16,11 @@ use std::sync::OnceLock;
 use crate::data::blocks::{flag, registry};
 use crate::data::generated as ids;
 use crate::nbt::{Compound, Tag};
+use crate::world::chunk::Chunk;
+use crate::world::dim::Dim;
 use crate::world::{ChunkPos, World};
+
+pub mod tints;
 
 pub const SIZE: usize = 128;
 
@@ -114,6 +118,9 @@ fn template_color(state: u16, which: usize) -> u8 {
 fn fluid_color_of(state: u16) -> u8 {
     colors().states.get(state as usize * 2 + 1).copied().unwrap_or_else(|| template_color(state, 1))
 }
+
+/// Where a map's file keeps Bedrock's own colours (vanilla passes over it).
+const TINTS_KEY: &str = "flint:bedrock_tints";
 
 const WATER: u8 = 12;
 const BRIGHTNESS: [u32; 4] = [180, 220, 255, 135];
@@ -236,6 +243,8 @@ pub struct Patch {
     pub w: u8,
     pub h: u8,
     pub colors: Vec<u8>,
+    /// What Bedrock draws instead, pixel by pixel (see [`tints`]); empty: nothing.
+    pub tints: Vec<u8>,
 }
 
 /// One `map_item_data` packet's worth of changes.
@@ -244,7 +253,11 @@ pub struct Update {
     pub id: i32,
     pub scale: u8,
     pub locked: bool,
+    pub center: [i32; 2],
+    pub dimension: Dim,
     pub decorations: Option<Vec<Deco>>,
+    /// The player each marker stands for (their entity id), 0 for other markers.
+    pub marked: Vec<i32>,
     pub patch: Option<Patch>,
 }
 
@@ -253,6 +266,8 @@ pub struct MapData {
     pub dimension: String,
     pub scale: u8,
     pub colors: Vec<u8>,
+    /// Bedrock's own colours of the pixels (see [`tints`]); empty while it has none.
+    tints: Vec<u8>,
     pub tracking: bool,
     pub unlimited: bool,
     pub locked: bool,
@@ -280,6 +295,7 @@ impl MapData {
             dimension: dimension.to_string(),
             scale,
             colors: vec![0; SIZE * SIZE],
+            tints: Vec::new(),
             tracking,
             unlimited,
             locked: false,
@@ -302,6 +318,7 @@ impl MapData {
         m.decorations = self.decorations.clone();
         m.tracked = self.tracked;
         m.colors.copy_from_slice(&self.colors);
+        m.tints = self.tints.clone();
         m
     }
 
@@ -316,6 +333,9 @@ impl MapData {
         m.center = [c.int("xCenter")? as i32, c.int("zCenter")? as i32];
         if let Some(colors) = c.byte_array("colors").filter(|b| b.len() == SIZE * SIZE) {
             m.colors.copy_from_slice(colors);
+        }
+        if let Some(tints) = c.byte_array(TINTS_KEY).filter(|b| b.len() == SIZE * SIZE) {
+            m.tints = tints.to_vec();
         }
         let flag = |k: &str, d: bool| c.bool(k).unwrap_or(d);
         m.tracking = flag("trackingPosition", true);
@@ -361,6 +381,9 @@ impl MapData {
         c.insert("trackingPosition", Tag::Byte(self.tracking as i8));
         c.insert("unlimitedTracking", Tag::Byte(self.unlimited as i8));
         c.insert("locked", Tag::Byte(self.locked as i8));
+        if !self.tints.is_empty() {
+            c.insert(TINTS_KEY, Tag::ByteArray(self.tints.clone()));
+        }
         if let Some(p) = &self.plugin {
             c.insert("flint:plugin", Tag::String(p.clone()));
         }
@@ -447,8 +470,44 @@ impl MapData {
         true
     }
 
+    /// Bedrock's own colour of a pixel (0: the same as Java's).
+    fn update_tint(&mut self, x: usize, y: usize, tint: u8) {
+        let i = x + y * SIZE;
+        if self.tints.get(i).copied().unwrap_or(0) == tint {
+            return;
+        }
+        if self.tints.is_empty() {
+            self.tints = vec![0; SIZE * SIZE];
+        }
+        self.tints[i] = tint;
+        self.dirty = true;
+        for h in &mut self.holders {
+            h.mark(x, y);
+        }
+    }
+
+    /// The part of the picture from (x, y), `w` by `h` pixels.
+    fn patch(&self, x: usize, y: usize, w: usize, h: usize) -> Patch {
+        let cut = |of: &[u8]| (y..y + h).flat_map(|row| &of[x + row * SIZE..x + w + row * SIZE]).copied().collect();
+        let tints = if self.tints.is_empty() { Vec::new() } else { cut(&self.tints) };
+        Patch { x: x as u8, y: y as u8, w: w as u8, h: h as u8, colors: cut(&self.colors), tints }
+    }
+
+    /// The markers, and which player each stands for: players are marked under their names,
+    /// and everybody marked carries the map.
+    fn marks(&self) -> (Vec<Deco>, Vec<i32>) {
+        let player = |key: &str, d: &Deco| match d.ty {
+            PLAYER | PLAYER_OFF_MAP | PLAYER_OFF_LIMITS => self.holders.iter().find(|h| &*h.name == key).map_or(0, |h| h.player),
+            _ => 0,
+        };
+        self.decorations.iter().map(|(k, d)| (d.clone(), player(k, d))).unzip()
+    }
+
     pub fn set_color(&mut self, x: usize, y: usize, c: u8) {
         self.colors[x + y * SIZE] = c;
+        if let Some(tint) = self.tints.get_mut(x + y * SIZE) {
+            *tint = 0;
+        }
         self.dirty = true;
         for h in &mut self.holders {
             h.mark(x, y);
@@ -602,43 +661,31 @@ impl MapData {
     pub fn next_update(&mut self, id: i32, player: i32) -> Option<Update> {
         let i = self.holders.iter().position(|h| h.player == player)?;
         let h = &mut self.holders[i];
-        let patch = if h.dirty_data {
-            h.dirty_data = false;
-            let (x0, y0) = h.min;
-            let (w, hh) = (h.max.0 + 1 - x0, h.max.1 + 1 - y0);
-            let mut colors = vec![0u8; w * hh];
-            for y in 0..hh {
-                colors[y * w..(y + 1) * w].copy_from_slice(&self.colors[x0 + (y0 + y) * SIZE..x0 + w + (y0 + y) * SIZE]);
-            }
-            Some(Patch { x: x0 as u8, y: y0 as u8, w: w as u8, h: hh as u8, colors })
-        } else {
-            None
-        };
-        let decorations = if h.dirty_decos && {
+        let area = std::mem::take(&mut h.dirty_data).then_some((h.min, h.max));
+        let marks = h.dirty_decos && {
             let t = h.tick;
             h.tick = h.tick.wrapping_add(1);
             t % 5 == 0
-        } {
-            h.dirty_decos = false;
-            Some(self.decorations.iter().map(|(_, d)| d.clone()).collect())
-        } else {
-            None
         };
-        if patch.is_none() && decorations.is_none() {
+        if marks {
+            h.dirty_decos = false;
+        }
+        if area.is_none() && !marks {
             return None;
         }
-        Some(Update { id, scale: self.scale, locked: self.locked, decorations, patch })
+        let patch = area.map(|((x0, y0), (x1, y1))| self.patch(x0, y0, x1 + 1 - x0, y1 + 1 - y0));
+        Some(self.update(id, marks, patch))
+    }
+
+    fn update(&self, id: i32, marks: bool, patch: Option<Patch>) -> Update {
+        let (decorations, marked) = if marks { self.marks() } else { Default::default() };
+        let dimension = Dim::from_key(&self.dimension).unwrap_or(Dim::Overworld);
+        Update { id, scale: self.scale, locked: self.locked, center: self.center, dimension, decorations: marks.then_some(decorations), marked, patch }
     }
 
     /// Everything, for a client that asks for the whole map (Bedrock `MapInfoRequest`).
     pub fn full(&self, id: i32) -> Update {
-        Update {
-            id,
-            scale: self.scale,
-            locked: self.locked,
-            decorations: Some(self.decorations.iter().map(|(_, d)| d.clone()).collect()),
-            patch: Some(Patch { x: 0, y: 0, w: 128, h: 128, colors: self.colors.clone() }),
-        }
+        self.update(id, true, Some(self.patch(0, 0, SIZE, SIZE)))
     }
 
     /// Vanilla `MapItem.update`: draw the terrain around a player holding the map, one
@@ -674,13 +721,14 @@ impl MapData {
                 let dither = dist > (radius - 2) * (radius - 2);
                 let ax = (cx / scale + ix - 64) * scale;
                 let az = (cz / scale + iy - 64) * scale;
-                let mut counts: [(u8, u32); 8] = [(0, 0); 8];
+                // Colours, how often, and Bedrock's own of the first such block.
+                let mut counts: [(u8, u32, u8); 8] = [(0, 0, 0); 8];
                 let mut kinds = 0usize;
-                let mut add = |c: u8, n: u32| {
+                let mut add = |c: u8, n: u32, tint: u8| {
                     if let Some(e) = counts[..kinds].iter_mut().find(|e| e.0 == c) {
                         e.1 += n;
                     } else if kinds < counts.len() {
-                        counts[kinds] = (c, n);
+                        counts[kinds] = (c, n, tint);
                         kinds += 1;
                     }
                 };
@@ -690,13 +738,14 @@ impl MapData {
                     let mut noise = ax.wrapping_add(az.wrapping_mul(231871));
                     noise = noise.wrapping_mul(noise).wrapping_mul(31287121).wrapping_add(noise.wrapping_mul(11));
                     if (noise >> 20 & 1) == 0 {
-                        add(color_of(ids::DIRT), 10);
+                        add(color_of(ids::DIRT), 10, 0);
                     } else {
-                        add(color_of(ids::STONE), 100);
+                        add(color_of(ids::STONE), 100, 0);
                     }
                     height = 100.0;
                 } else {
                     let (mut cols, mut depth) = ([0u8; 256], [0i32; 256]);
+                    let mut tints = [0u8; 256];
                     let mut heights = [0i32; 256];
                     let n = (scale * scale) as usize;
                     world.read_chunk(ChunkPos::of_block(ax, az), |ch| {
@@ -730,11 +779,13 @@ impl MapData {
                                     }
                                     cols[k] = fluid_color_of(state);
                                     heights[k] = y;
+                                    tints[k] = tint_from(k, &cols, tints::of_fluid(cols[k]), ch, [bx, y, bz]);
                                     continue;
                                 }
                             }
                             cols[k] = color_of(state);
                             heights[k] = y;
+                            tints[k] = tint_from(k, &cols, tints::of(state), ch, [bx, y, bz]);
                         }
                     });
                     for k in 0..n {
@@ -743,17 +794,17 @@ impl MapData {
                         }
                         water_depth += depth[k];
                         height += (heights[k] + crate::world::min_y()) as f64 / (scale * scale) as f64;
-                        add(cols[k], 1);
+                        add(cols[k], 1, tints[k]);
                     }
                 }
                 water_depth /= scale * scale;
                 // The most common colour; ties go to the first seen.
-                let mut color = 0u8;
+                let (mut color, mut tint) = (0u8, 0u8);
                 let mut best = 0u32;
-                for &(c, n) in &counts[..kinds] {
+                for &(c, n, t) in &counts[..kinds] {
                     if n > best {
                         best = n;
-                        color = c;
+                        (color, tint) = (c, t);
                     }
                 }
                 let checker = ((ix + iy) & 1) as f64;
@@ -779,10 +830,21 @@ impl MapData {
                 prev_height = height;
                 if iy >= 0 && dist < radius * radius && (!dither || (ix + iy) & 1 != 0) {
                     consecutive |= self.update_color(ix as usize, iy as usize, color << 2 | brightness);
+                    self.update_tint(ix as usize, iy as usize, tint);
                 }
             }
         }
     }
+}
+
+/// Bedrock's own colour of the block a column of a map shows: asked for the first of a run
+/// of columns in one colour, for only the first of a pixel's columns in its colour counts.
+#[inline]
+fn tint_from(k: usize, cols: &[u8; 256], kind: tints::Kind, ch: &Chunk, at: [i32; 3]) -> u8 {
+    if kind == tints::Kind::None || k > 0 && cols[k] == cols[k - 1] {
+        return 0;
+    }
+    tints::tint(kind, || ch.biome(at[0], at[1] + crate::world::min_y(), at[2]))
 }
 
 fn clamp_coord(d: f32) -> i8 {
@@ -970,5 +1032,45 @@ mod tests {
         m.set_color(2, 11, 7);
         let p = m.next_update(3, 7).unwrap().patch.unwrap();
         assert_eq!((p.x, p.y, p.w, p.h), (2, 9, 4, 3));
+    }
+
+    /// Pixels keep Bedrock's own colours beside Java's: in the file, on copies, in the parts
+    /// sent; whatever else is drawn there takes them off.
+    #[test]
+    fn bedrocks_colours_lie_beside_javas() {
+        let r = registry();
+        let biome = |name: &str| r.biomes.iter().position(|(n, _)| *n == name).unwrap() as u8;
+        let kind = |block: &str| tints::of(r.block(block).unwrap().default);
+        let shown = |packed: u8, tint: u8| tints::rgb(packed, tint).map(|[r, g, b]| (r as u32) << 16 | (g as u32) << 8 | b as u32);
+        let grass = |b: &str| tints::tint(kind("grass_block"), || biome(b));
+        // Read off BDS 1.26.71's own maps.
+        assert_eq!(shown(1 << 2 | NORMAL, grass("plains")), Some(0x7da24b));
+        assert_eq!(shown(1 << 2 | NORMAL, grass("badlands")), Some(0x968d24));
+        assert_eq!(shown(7 << 2 | NORMAL, tints::tint(kind("oak_leaves"), || biome("jungle"))), Some(0x165605));
+        assert_eq!(shown(7 << 2 | NORMAL, tints::tint(kind("birch_leaves"), || biome("jungle"))), Some(0x3b4d27));
+        assert_eq!(shown(24 << 2 | NORMAL, tints::tint(kind("mycelium"), || 0)), Some(0x844db0));
+        let water = tints::tint(tints::of_fluid(WATER), || biome("plains"));
+        assert_eq!([LOW, NORMAL, HIGH].map(|b| shown(WATER << 2 | b, water)), [Some(0x1e5af5); 3], "one shade at every depth");
+        assert_eq!(tints::tint(kind("stone"), || biome("plains")), 0);
+        assert_eq!(tints::rgb(11 << 2 | NORMAL, 0), rgb(11 << 2 | NORMAL));
+        assert_eq!(tints::rgb(0, 0), None);
+
+        let mut m = MapData::fresh(0.0, 0.0, 0, true, false, "minecraft:the_nether");
+        m.holder(7, &"Steve".into());
+        m.add_decoration(PLAYER, "Steve", 20.0, -10.0, 90.0, None, None);
+        m.add_decoration(BANNER, "banner-1,2,3", 1.0, 3.0, 180.0, None, None);
+        assert!(m.save().compound("data").unwrap().get(TINTS_KEY).is_none() && m.patch(0, 0, 4, 4).tints.is_empty());
+        m.next_update(3, 7);
+        m.set_color(2, 9, 1 << 2 | NORMAL);
+        m.update_tint(2, 9, grass("plains"));
+        m.set_color(3, 10, 11 << 2);
+        let u = m.next_update(3, 7).unwrap();
+        assert_eq!((u.dimension, u.center), (Dim::Nether, m.center));
+        assert_eq!(u.patch.unwrap().tints, [grass("plains"), 0, 0, 0]);
+        assert_eq!(m.full(3).marked, [7, 0], "a player's marker stands for the player");
+        assert_eq!(MapData::load(&m.save()).unwrap().tints, m.tints);
+        assert_eq!(m.locked_copy().tints, m.tints);
+        m.set_color(2, 9, 11 << 2);
+        assert_eq!(m.tints[2 + 9 * SIZE], 0);
     }
 }

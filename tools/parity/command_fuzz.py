@@ -251,7 +251,9 @@ class Values:
             inner = ",".join(f"{p('o1', 'o2', 'nothing')}={self.range(False)}" for _ in range(r.choice([0, 1, 1, 2])))
             return "scores={" + inner + "}"
         if k == "nbt":
-            return "nbt=" + no + self.of(["{Silent:1b}", "{NoGravity:1b}", '{Tags:["pig"]}', "{Item:{id:'minecraft:emerald'}}", "{}"], ["{Tags:[]}", "{data:{a:1}}", "{Health:10.0f}"], ["{", "x", "[]", "{a}"])
+            some = ["{Silent:1b}", "{NoGravity:1b}", '{Tags:["pig"]}', "{Item:{id:'minecraft:emerald'}}", "{}", "{OnGround:0b}", "{OnGround:1b}", "{HurtTime:0s}", "{Age:0}", "{Age:-32768s}", "{Small:0b}", "{Invisible:0b}",
+                    "{UUID:" + ints(p(*UUIDS.values())) + "}", "{Fixed:0b,OnGround:0b}"]
+            return "nbt=" + no + self.of(some, ["{Tags:[]}", "{data:{a:1}}", "{data:{}}", "{Health:10.0f}", "{OnGround:0}", "{Small:1b}", "{Age:0s}", "{UUID:[1,2]}", "{PickupDelay:1s}"], ["{", "x", "[]", "{a}"])
         if k == "gamemode":
             return "gamemode=" + no + self.of(["creative", "survival"], ["spectator"], ["x", "1", ""])
         if k == "level":

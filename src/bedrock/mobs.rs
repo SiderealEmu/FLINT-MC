@@ -97,9 +97,15 @@ mod key {
     pub const PLAYER_FLAGS: u32 = 26;
     /// The line under a player's name.
     pub const SCORE: u32 = 84;
+    /// Where the fish is that comes for a bobber (`MobUpdate::Fish`).
+    pub const FISH_X: u32 = 33;
+    pub const FISH_Z: u32 = 34;
+    pub const FISH_ANGLE: u32 = 35;
     pub const CLOUD_RADIUS: u32 = 61;
     pub const CLOUD_PARTICLE: u32 = 63;
     pub const ALWAYS_SHOW_NAME: u32 = 81;
+    /// The effects that swirl around it (`effect::Look::bedrock`).
+    pub const VISIBLE_EFFECTS: u32 = 131;
     pub const FLAGS_TWO: u32 = 92;
     pub const TARGET: u32 = 6;
     /// How many horns a goat has (varint).
@@ -1087,7 +1093,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         }
     };
     let shared = d.get(m::ENTITY_SHARED_FLAGS).as_byte();
-    set(bf::ON_FIRE, shared & flag::ON_FIRE != 0);
+    set(bf::ON_FIRE, shared & flag::ON_FIRE != 0 && !d.fireproof);
     set(bf::SNEAKING, shared & flag::CROUCHING != 0);
     set(bf::SPRINTING, shared & flag::SPRINTING != 0);
     set(bf::SWIMMING, shared & flag::SWIMMING != 0);
@@ -1109,7 +1115,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     // clients play what goes with an animation, and a warden's voice, steps and heartbeat).
     let boat = t.is_a(base::ABSTRACTBOAT);
     let cart = t.is_a(base::ABSTRACTMINECART);
-    set(bf::SILENT, !boat && !cart && !matches!(d.ty, ty::CUSHION | ty::LEASH_KNOT | ty::WARDEN | ty::BREEZE) || d.get(m::ENTITY_SILENT).as_bool());
+    set(bf::SILENT, !boat && !cart && !matches!(d.ty, ty::CUSHION | ty::LEASH_KNOT | ty::WARDEN | ty::BREEZE | ty::FISHING_BOBBER) || d.get(m::ENTITY_SILENT).as_bool());
     // A block of a structure to stand on is as solid as a boat.
     let solid = matches!(d.piece, Some(crate::game::mob::decor::moving::Piece::Block { tall, .. }) if tall > 0.0);
     set(bf::STACKABLE, boat || cart || solid);
@@ -1117,7 +1123,7 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         set(bf::COLLIDABLE, true);
     }
     set(bf::MOVING, d.moving);
-    set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE));
+    set(bf::FIRE_IMMUNE, t.has(types::MobType::FIRE_IMMUNE) || d.fireproof);
     let air = d.get(m::ENTITY_AIR_SUPPLY).as_int();
     if living {
         let guardian = t.is_a(base::GUARDIAN);
@@ -1492,6 +1498,9 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     // is what many of its movements go by. (These say more, or another one, with it.)
     if t.is_a(base::MOB) && !matches!(d.ty, ty::FROSTBITE | ty::ILLUSIONER | ty::GUARDIAN | ty::ELDER_GUARDIAN | ty::FROG | ty::WITHER) {
         out.put(key::TARGET, META_T_I64, |b| b.zz64(d.target as i64));
+    }
+    if living {
+        out.put(key::VISIBLE_EFFECTS, META_T_I64, |b| b.zz64(d.swirls));
     }
     // Some are angry meanwhile, and those that shoot face their target.
     let hunts = d.target != 0;
@@ -1993,6 +2002,9 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
     if let Some(shape) = &d.shape {
         // A plugin's own shape is as large as its file says, with the box it is hit in.
         (s, width, height) = (shape.size, t.width, t.height);
+    }
+    if d.ty == ty::FISHING_BOBBER {
+        (width, height) = (0.15, 0.15);
     }
     out.put(key::SCALE, META_T_F32, |b| b.f32_le(s));
     out.put(key::WIDTH, META_T_F32, |b| b.f32_le(width));
@@ -3112,6 +3124,21 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
         }
         MobUpdate::Hearts { id } => out.push(actor_event_packet(*id, ev::LOVE_HEARTS)),
         MobUpdate::BedrockEvent { id, event, data } => out.push(actor_event_data(*id, *event, *data, None)),
+        // (Mojang's server says where after the event; before it, the client has it in time.)
+        MobUpdate::Fish { id, event, at } => {
+            let mut b = Vec::new();
+            b.uvar64(*id as u64);
+            let mut meta = Meta::default();
+            for (k, v) in [(key::FISH_X, at[0]), (key::FISH_Z, at[1]), (key::FISH_ANGLE, at[2])] {
+                meta.put(k, META_T_F32, |b| b.f32_le(v));
+            }
+            meta.write(&mut b);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+            out.push((SET_ACTOR_DATA, b));
+            out.push(actor_event_packet(*id, *event));
+        }
         MobUpdate::LandingDust { id } => out.push(actor_event_packet(*id, ev::GROUND_DUST)),
         // /kill has no hurt animation on Bedrock, only the death.
         MobUpdate::Damage { kind: DamageKind::Kill, .. } => {}

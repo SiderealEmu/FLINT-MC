@@ -952,7 +952,9 @@ impl Sim {
         let v = m.vel;
         let speed = (((v[0] * v[0] * 0.2_f32 as f64 + v[1] * v[1] + v[2] * v[2] * 0.2_f32 as f64).sqrt() as f32) * 0.2).min(1.0);
         let pitch = 1.0 + (m.rng.float() - m.rng.float()) * 0.4;
-        self.broadcast(Event::MobSound { java: "entity.generic.splash", bedrock: "splash", pos: m.pos, volume: speed, pitch, source: 6, entity: m.t.bedrock, baby: false, block: 0 });
+        // (A Bedrock bobber splashes when a fish makes it, which the client is told: fishing.rs.)
+        let bedrock = if m.ty == ty::FISHING_BOBBER { "" } else { "splash" };
+        self.broadcast(Event::MobSound { java: "entity.generic.splash", bedrock, pos: m.pos, volume: speed, pitch, source: 6, entity: m.t.bedrock, baby: false, block: 0 });
         self.game_event(GameEvent::Splash, m.pos, GameCtx::by(m.id));
     }
 
@@ -1771,7 +1773,7 @@ impl Sim {
                 self.add_effect_from(t.id, e, source);
             }
         } else {
-            self.with_mob(t.id, |mm, _| combat::add_effect(mm, e));
+            self.mob_takes_effect(t.id, e);
         }
     }
 

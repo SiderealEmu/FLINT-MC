@@ -9,7 +9,7 @@ use super::own::OwnMob;
 use super::types_gen::base;
 use super::view::{BlockView, HM_WORLD_SURFACE};
 use super::{Cx, Difficulty, Mob, SpawnReason, attr, fluid};
-use crate::data::reloaded::Reloaded;
+use crate::data::reloaded::{BlockTag, Reloaded};
 use crate::game::envattr::{self, Attr, Now, Val};
 use crate::data::behavior;
 use crate::data::blocks::{flag, registry};
@@ -436,16 +436,17 @@ fn spawn_class(t: &MobType) -> SpawnClass {
 
 /// `EntityType.isBlockDangerous`.
 pub fn dangerous(t: &MobType, state: u16) -> bool {
+    static DEFAULT: BlockTag = BlockTag::new("default_immune_to");
     let immune = match t.name {
-        "fox" => Some("fox_immune_to"),
-        "polar_bear" => Some("polar_bear_immune_to"),
-        "snow_golem" => Some("snow_golem_immune_to"),
-        "stray" => Some("stray_immune_to"),
-        "wither" => Some("wither_immune_to"),
-        "wither_skeleton" => Some("wither_skeleton_immune_to"),
-        _ => None,
+        "fox" => tag("fox_immune_to"),
+        "polar_bear" => tag("polar_bear_immune_to"),
+        "snow_golem" => tag("snow_golem_immune_to"),
+        "stray" => tag("stray_immune_to"),
+        "wither" => tag("wither_immune_to"),
+        "wither_skeleton" => tag("wither_skeleton_immune_to"),
+        _ => DEFAULT.bits(),
     };
-    if immune.is_some_and(|n| is(tag(n), state)) {
+    if is(immune, state) {
         return false;
     }
     let n = name(state);

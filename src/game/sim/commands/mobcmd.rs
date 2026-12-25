@@ -130,7 +130,7 @@ impl Sim {
     /// `LivingEntity.addEffect` from a command. Instant effects need the mob code's
     /// context, so they count as not applied until it offers one.
     pub(in crate::game::sim) fn mob_add_effect(&mut self, id: i32, e: effect::Effect) -> bool {
-        self.mob_mut(id).is_some_and(|m| m.t.has(MobType::LIVING) && mob::combat::add_effect(m, e))
+        self.mob_mut(id).is_some_and(|m| m.t.has(MobType::LIVING)) && self.mob_takes_effect(id, e)
     }
 
     pub(in crate::game::sim) fn mob_remove_effect(&mut self, id: i32, which: u8) -> bool {

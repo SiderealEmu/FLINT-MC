@@ -170,13 +170,20 @@ struct Outcome {
 }
 
 /// The children worth trying: a literal matching the next word, else every argument child.
-fn relevant(tree: &Tree, node: u32, r: &Reader) -> SmallVec<[u32; 4]> {
+fn relevant(tree: &Tree, node: u32, r: &mut Reader, pctx: &ParseCtx) -> SmallVec<[u32; 4]> {
     if tree.has_literals(node) {
         // (No literal has a letter beyond ASCII.)
         let word: Option<SmallVec<[u8; 32]>> = r.s[r.pos..].iter().take_while(|&&c| c != ' ').map(|&c| c.is_ascii().then_some(c as u8)).collect();
         let word = word.as_deref().and_then(|w| std::str::from_utf8(w).ok());
         if let Some(l) = word.and_then(|w| tree.literal_child(node, w)) {
             return smallvec![l];
+        }
+        if node == ROOT && pctx.games_own() {
+            let game = "minecraft:";
+            if let Some(l) = word.and_then(|w| tree.games_own(w.strip_prefix(game)?)) {
+                r.pos += game.len();
+                return smallvec![l];
+            }
         }
     }
     tree.arg_children(node).into()
@@ -250,7 +257,7 @@ fn parse_redirect(tree: &Tree, target: u32, r: &mut Reader, mut ctx: Ctx, pctx: 
 fn parse_nodes(tree: &Tree, mut node: u32, r: &mut Reader, mut so_far: Ctx, pctx: &ParseCtx) -> Outcome {
     // Nearly everywhere only one node can follow: no way back is kept, and nothing copied.
     let children = loop {
-        let children = relevant(tree, node, r);
+        let children = relevant(tree, node, r, pctx);
         let [child] = children[..] else { break children };
         let (cn, start) = (tree.node(child), r.pos);
         if cn.level > pctx.level {

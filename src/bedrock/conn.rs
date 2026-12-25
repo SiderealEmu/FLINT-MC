@@ -499,6 +499,8 @@ struct Conn {
     /// By how many levels of Jump Boost their jumps are higher than usual without the effect, and
     /// the effect they have (amplifier, duration, flags, since when).
     jump_more: i32,
+    /// The swirls (`Look::bedrock`) the client was last told of around its own body.
+    own_swirls: i64,
     jump_effect: Option<(u8, i32, u8, std::time::Instant)>,
     /// The player's own breath and look (burning, freezing) as the client last heard them.
     air: i32,
@@ -730,6 +732,7 @@ impl Conn {
             sprint_boost: false,
             jump_more: 0,
             jump_effect: None,
+            own_swirls: 0,
             air: MAX_AIR,
             look: Default::default(),
             inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],

@@ -389,6 +389,9 @@ pub struct Look {
     pub particles: Vec<(u16, u32)>,
     /// Bedrock's visible effects, packed 7 bits each (id << 1 | ambient).
     pub bedrock: i64,
+    /// Fire does it no harm (Fire Resistance): on Bedrock it is not in flames either.
+    #[serde(default)]
+    pub fireproof: bool,
     /// Burning (shared flag 0) and ticks frozen (the shivering in powder snow), from the
     /// player's environment rather than its effects.
     pub on_fire: bool,
@@ -417,7 +420,7 @@ pub struct Look {
 impl Look {
     /// Whether a Java client shows both alike (some of it is for Bedrock alone).
     pub fn same_for_java(&self, other: &Look) -> bool {
-        let plain = |l: &Look| Look { bedrock: 0, stance: super::stance::Stance { moving: false, ..l.stance }, ..l.clone() };
+        let plain = |l: &Look| Look { bedrock: 0, fireproof: false, stance: super::stance::Stance { moving: false, ..l.stance }, ..l.clone() };
         plain(self) == plain(other)
     }
 }
@@ -470,6 +473,7 @@ pub fn look(effects: &[Effect]) -> Look {
         match e.id {
             INVISIBILITY => l.invisible = true,
             GLOWING => l.glowing = true,
+            FIRE_RESISTANCE => l.fireproof = true,
             _ => {}
         }
         if !e.particles {
@@ -490,12 +494,23 @@ pub fn look(effects: &[Effect]) -> Look {
         };
         let alpha: u32 = if e.ambient { 38 } else { 255 };
         l.particles.push((ty, alpha << 24 | color(e.id)));
-        let b = bedrock_id(e.id);
-        if b > 0 {
-            l.bedrock = (l.bedrock << 7) | ((b as i64) << 1) | e.ambient as i64;
-        }
     }
+    l.bedrock = bedrock_swirls(effects);
     l
+}
+
+/// Whether Bedrock has particles for an effect: bad omen and darkness are not seen there.
+pub fn swirls_on_bedrock(id: u8) -> bool {
+    !matches!(id, BAD_OMEN | DARKNESS)
+}
+
+/// The effects a Bedrock client draws around a body (actor data 131): the eight with the
+/// lowest ids, as Mojang's server packs them, the lowest first and so in the highest bits.
+fn bedrock_swirls(effects: &[Effect]) -> i64 {
+    let mut shown: Vec<i64> =
+        effects.iter().filter(|e| e.particles && swirls_on_bedrock(e.id) && bedrock_id(e.id) > 0).map(|e| (bedrock_id(e.id) as i64) << 1 | e.ambient as i64).collect();
+    shown.sort_unstable();
+    shown.iter().take(8).fold(0, |all, one| all << 7 | one)
 }
 
 /// An `on_consume_effects` entry (vanilla `ConsumeEffect`), from the item data (JSON) or
@@ -709,6 +724,25 @@ pub fn pack_difference(from: [i32; 3], to: [i32; 3]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Measured on Mojang's server (script `effects` of tools/bedrock_diff): the lowest id comes
+    /// first, eight are shown, and neither hidden ones nor bad omen and darkness.
+    #[test]
+    fn bedrock_draws_eight_effects() {
+        let ids = |l: Look| {
+            let bits = l.bedrock;
+            (0..9).rev().map(|i| bits >> (7 * i) & 127).filter(|&b| b != 0).map(|b| b >> 1).collect::<Vec<_>>()
+        };
+        let given = |list: &[&str]| list.iter().map(|n| Effect::new(by_name(n).unwrap(), 600, 0)).collect::<Vec<_>>();
+        assert_eq!(ids(look(&given(&["strength", "speed", "haste"]))), [1, 3, 5]);
+        let ten = ["haste", "night_vision", "water_breathing", "slow_falling", "jump_boost", "weakness", "slowness", "speed", "regeneration", "health_boost"];
+        assert_eq!(ids(look(&given(&ten))), [1, 2, 3, 8, 10, 13, 16, 18]);
+        let mut some = given(&["speed", "bad_omen", "darkness", "raid_omen", "strength", "fire_resistance"]);
+        some[0].particles = false;
+        let l = look(&some);
+        assert!(l.fireproof);
+        assert_eq!(ids(l), [5, 12, 36]);
+    }
 
     /// The saved form as vanilla writes it: what is as usual is left out, and strong effects
     /// come back as strong as they were.

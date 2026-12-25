@@ -310,6 +310,8 @@ mod plugin_config;
 mod plugin_menu;
 #[cfg(test)]
 mod plugin_menu_tests;
+#[cfg(test)]
+mod plugin_loop_tests;
 mod plugin_commands;
 mod plugin_duties;
 pub mod plugin_fights;
@@ -769,6 +771,8 @@ struct Entity {
     portal: crate::game::mob::portal::Portal,
     /// Vanilla `Entity.isNoGravity` (NoGravity): `applyGravity` adds nothing.
     no_gravity: bool,
+    /// Just pulled out of the water by a rod (Bedrock clients are told).
+    fished: bool,
     /// Health of an item or orb (vanilla 5): fire, lava and cactus take it (sim/entity_fire.rs).
     health: i16,
     /// Vanilla `remainingFireTicks`.
@@ -829,6 +833,7 @@ impl Entity {
             told: Default::default(),
             portal: Default::default(),
             no_gravity: false,
+            fished: false,
             health: 5,
             fire: 0,
             on_fire: false,
@@ -886,7 +891,7 @@ impl Entity {
         let t = &self.told;
         let turn = |a: u8| a as i8 as f32 * 360.0 / 256.0;
         let java = EntityToldAt { pos: t.base, vel: t.vel, yaw: turn(t.yaw), pitch: turn(t.pitch), head: 0.0 };
-        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, java, no_gravity: self.no_gravity, held: self.rides(), on_fire: self.on_fire, look, kind }
+        EntitySnapshot { id, uuid: self.uuid, pos: self.pos, vel: self.vel, java, no_gravity: self.no_gravity, held: self.rides(), on_fire: self.on_fire, look, kind, fished: self.fished }
     }
     /// Its box, if players can point at it (`isPickable`): falling blocks and lit TNT.
     fn pickable_box(&self) -> Option<super::physics::Aabb> {

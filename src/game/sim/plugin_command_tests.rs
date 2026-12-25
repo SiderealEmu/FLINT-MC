@@ -45,6 +45,40 @@ fn typed(s: &mut Sim, id: i32, rx: &mut Rx, line: &str) -> String {
     std::iter::from_fn(|| rx.try_recv().ok()).filter_map(said).collect::<Vec<_>>().join("\n")
 }
 
+/// `minecraft:pardon` is the game's own `/pardon` where a plugin has one of that name.
+#[test]
+fn the_games_own_command_beside_a_plugins() {
+    let Some((mut s, id, mut rx)) = world("games-own", &["misbehave"]) else { return };
+    let name = s.players[&id].snap.name.to_string();
+    let vanilla = "Nothing changed. The player isn't banned";
+    let unknown = "Unknown or incomplete command. See below for error";
+    assert!(console(&mut s, &format!("pardon {name}")).starts_with("pardon said: "));
+    assert_eq!(console(&mut s, &format!("minecraft:pardon {name}")), vanilla);
+    assert_eq!(console(&mut s, &format!("execute run minecraft:pardon {name}")), vanilla);
+    assert_eq!(console(&mut s, &format!("unban {name}")), vanilla);
+    // Names that lead to another, and what neither has.
+    assert_eq!(console(&mut s, "minecraft:whitelist list"), "There are no whitelisted players");
+    assert!(console(&mut s, "minecraft:circle 1").starts_with(unknown), "a plugin's");
+    assert!(console(&mut s, "minecraft:plugins").starts_with(unknown), "the server's");
+    assert!(console(&mut s, &format!("minecraft:minecraft:pardon {name}")).starts_with(unknown));
+    // An operator may type it. (No list of commands has the game's own a second time.)
+    assert_eq!(typed(&mut s, id, &mut rx, &format!("minecraft:pardon {name}")), vanilla);
+    let tree = s.command_tree_for(id).unwrap();
+    assert!(tree.node(ROOT).children.iter().all(|&c| !tree.node(c).name.starts_with("minecraft:")));
+    // Other players would get round a plugin's command with it, but a plugin may run it as them.
+    s.cmd.admin.ops.clear();
+    assert!(typed(&mut s, id, &mut rx, "minecraft:list").starts_with(unknown));
+    assert!(typed(&mut s, id, &mut rx, "as minecraft:list").starts_with("There are 1 of a max of "));
+    assert!(typed(&mut s, id, &mut rx, &format!("as minecraft:pardon {name}")).starts_with(unknown), "it is no way to more rights");
+    // Command blocks and functions have the game's own under its own name.
+    let src = s.server_source(commands::Origin::Block);
+    assert!(!s.may_ask_the_game(&src));
+    // Without plugins there is no such name, as in vanilla.
+    s.plugins.replace(None);
+    assert!(console(&mut s, &format!("minecraft:pardon {name}")).starts_with(unknown));
+    assert_eq!(console(&mut s, &format!("pardon {name}")), vanilla);
+}
+
 fn place(s: &Sim, id: i32) -> [i32; 3] {
     let at = s.players[&id].snap.pos;
     [at.x, at.y, at.z].map(|c| c.floor() as i32)

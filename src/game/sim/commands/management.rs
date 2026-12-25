@@ -914,7 +914,7 @@ impl Sim {
             return self.players.all().find(|p| p.snap.uuid == id).map(|p| (id, p.snap.name.to_string()));
         }
         let name = d.name.as_deref()?;
-        if let Some(p) = self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(name)) {
+        if let Some(p) = self.players.named(name) {
             return Some((p.snap.uuid, p.snap.name.to_string()));
         }
         // (Mojang has been asked by now: whois.rs.)

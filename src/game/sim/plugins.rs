@@ -530,7 +530,25 @@ impl Sim {
             self.plugin_commands_changed();
         }
         self.perms_settle();
-        for q in std::mem::take(&mut self.plugins.queue) {
+        // What came of something in the queue goes to its end: it would fill the stack otherwise,
+        // if it went on and on.
+        if !std::mem::replace(&mut self.plugins.queue.under_way, true) {
+            self.plugin_queue(level);
+        }
+        Some(r)
+    }
+
+    /// Tell the log that plugins do something without an end (every ten seconds, if they go on).
+    pub(super) fn plugins_go_on(&mut self, what: &str) {
+        if self.tick >= self.plugins.endless_told {
+            self.plugins.endless_told = self.tick + 200;
+            log::warn!("{what}");
+        }
+    }
+
+    /// Do what waited for the plugins to return, and all that comes of it.
+    fn plugin_queue(&mut self, level: Dim) {
+        while let Some(q) = self.plugins.queue.next() {
             match q {
                 Queued::Join(id) => self.plugin_join(id),
                 Queued::Death(id, msg) => self.plugin_death(id, &msg),
@@ -548,12 +566,17 @@ impl Sim {
                     }
                     self.cmd.out = saved;
                 }
+                Queued::ReadCommand => self.plugin_command_waiting(),
             }
+            self.enter(level);
         }
-        if !self.cmd.for_plugins.is_empty() {
-            self.plugin_commands_waiting();
+        let (waiting, lost) = self.plugins.queue.done();
+        if waiting > 0 {
+            self.plugins_go_on(&format!("{waiting} events (deaths, journeys, closed menus and the like) came of what plugins did when they heard of others: they wait for the next tick"));
         }
-        Some(r)
+        if lost > 0 {
+            log::warn!("{lost} more were too many: plugins do not hear of them");
+        }
     }
 
     pub(super) fn api_player(&self, id: i32) -> Option<pl::Player> {
@@ -1717,6 +1740,9 @@ impl Sim {
     /// Run plugin timers that are due (every tick, also while nobody is online).
     pub(super) fn plugin_tick(&mut self) {
         self.plugins.count_tick();
+        if self.plugins.queue.go_on() {
+            self.with_plugins(|_, _| ());
+        }
         if !self.plugins.copies.is_empty() {
             self.plugin_copies_tick();
         }
@@ -1929,7 +1955,9 @@ impl Sim {
                     log::warn!("a plugin wanted to run \"/{line}\": plugins may not install or update plugins, or say what they may do");
                     return true;
                 }
-                self.plugins.queue.push(Queued::Command(who, line.to_string()));
+                if self.plugins.queue.takes_command() {
+                    self.plugins.queue.push(Queued::Command(who, line.to_string()));
+                }
                 return true;
             }
             self.cmd_plugins(who, origin, &args);
@@ -1949,7 +1977,13 @@ impl Sim {
         }
         if self.plugins.busy() {
             // Run from inside a plugin call: it runs once that call returns.
-            self.plugins.queue.push(Queued::Command(who, line.to_string()));
+            match self.one_more_command(&cmd) {
+                Ok(()) => self.plugins.queue.push(Queued::Command(who, line.to_string())),
+                Err(why) => {
+                    let src = who.map_or_else(|| Some(self.server_source(origin)), |id| self.player_source(id));
+                    src.into_iter().for_each(|src| self.fail(&src, Text::plain(&why)));
+                }
+            }
             return true;
         }
         let src = who.map_or_else(|| Some(self.server_source(origin)), |id| self.player_source(id));
@@ -2097,7 +2131,7 @@ impl pl::Host for Sim {
     }
 
     fn find_player(&self, name: &str) -> Option<pl::Player> {
-        self.players.all().find(|p| p.snap.name.eq_ignore_ascii_case(name)).map(|p| self.to_api(p))
+        self.players.named(name).map(|p| self.to_api(p))
     }
 
     fn known_player(&self, who: &str) -> Option<pl::KnownPlayer> {
