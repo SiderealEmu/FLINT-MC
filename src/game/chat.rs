@@ -5,9 +5,10 @@
 //! done here.
 
 use crate::java::signed::{EXPIRES_AFTER_MS, Signature, now_ms};
+use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use crate::textfilter::Mask;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
 /// Vanilla's chat types (`ChatType`), by registry name.
@@ -41,19 +42,61 @@ impl Kind {
         crate::data::java_registry("minecraft:chat_type").iter().position(|n| *n == name).map(|i| i as i32)
     }
 
-    /// `ChatType.chat` decoration: the translation and its arguments (`sender`, `target`,
-    /// `content`), and the style.
+    /// How its lines look (`ChatType.chat`): a registry of the data packs, so read once.
+    fn decoration(self) -> &'static Decoration {
+        static ALL: [OnceLock<Decoration>; 7] = [const { OnceLock::new() }; 7];
+        ALL[self as usize].get_or_init(|| {
+            let id = self.name();
+            let file = crate::data::items::datapack_json(&format!("chat_type/{}", id.strip_prefix("minecraft:").unwrap_or(id)));
+            Decoration::read(file.as_ref().map_or(&serde_json::Value::Null, |f| &f["chat"]))
+        })
+    }
+
     pub fn decorate(self, name: &Text, target: Option<&Text>, content: &Text) -> Text {
-        let target = || target.cloned().unwrap_or_default();
-        match self {
-            Kind::Chat => Text::tr("chat.type.text", vec![name.clone(), content.clone()]),
-            Kind::Say => Text::tr("chat.type.announcement", vec![name.clone(), content.clone()]),
-            Kind::Emote => Text::tr("chat.type.emote", vec![name.clone(), content.clone()]),
-            Kind::MsgIncoming => Text::tr("commands.message.display.incoming", vec![name.clone(), content.clone()]).color("gray").italic(),
-            Kind::MsgOutgoing => Text::tr("commands.message.display.outgoing", vec![target(), content.clone()]).color("gray").italic(),
-            Kind::TeamIncoming => Text::tr("chat.type.team.text", vec![target(), name.clone(), content.clone()]),
-            Kind::TeamOutgoing => Text::tr("chat.type.team.sent", vec![target(), name.clone(), content.clone()]),
+        self.decoration().decorate(name, target, content)
+    }
+}
+
+/// `ChatTypeDecoration`: a translation, what its arguments are, and how the line is written.
+struct Decoration {
+    key: String,
+    parameters: Vec<Parameter>,
+    style: Compound,
+}
+
+enum Parameter {
+    Sender,
+    Target,
+    Content,
+}
+
+impl Decoration {
+    /// From a file that was found right when the packs were read.
+    fn read(v: &serde_json::Value) -> Decoration {
+        let parameter = |p: &serde_json::Value| match p.as_str() {
+            Some("sender") => Parameter::Sender,
+            Some("target") => Parameter::Target,
+            _ => Parameter::Content,
+        };
+        let style = super::codec::of_json(|| super::component_format::style(&super::predicate::json_tag(&v["style"]))).result();
+        Decoration {
+            key: v["translation_key"].as_str().unwrap_or_default().to_string(),
+            parameters: v["parameters"].as_array().into_iter().flatten().map(parameter).collect(),
+            style: if let Ok(Tag::Compound(c)) = style { c } else { Compound::new() },
         }
+    }
+
+    fn decorate(&self, name: &Text, target: Option<&Text>, content: &Text) -> Text {
+        let argument = |p: &Parameter| match p {
+            Parameter::Sender => name.clone(),
+            Parameter::Target => target.cloned().unwrap_or_default(),
+            Parameter::Content => content.clone(),
+        };
+        let mut line = Text::tr(&self.key, self.parameters.iter().map(argument).collect()).into_compound();
+        for (k, v) in self.style.0.iter() {
+            line.insert(k, v.clone());
+        }
+        Text(Tag::Compound(line))
     }
 }
 
@@ -168,6 +211,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn packs_decide_how_a_line_looks() {
+        let look = |v| Decoration::read(&v).decorate(&Text::plain("Alex"), None, &Text::plain("hi"));
+        let line = look(serde_json::json!({"translation_key": "%2$s, says %s%s", "parameters": ["sender", "content", "target"], "style": {"color": "#ff0000", "bold": false}}));
+        assert_eq!(line.to_plain(), "hi, says Alexhi");
+        let line = line.into_compound();
+        assert_eq!((line.get("color"), line.get("bold")), (Some(&Tag::String("#FF0000".into())), Some(&Tag::Byte(0))));
+        assert_eq!(look(serde_json::json!({"translation_key": "chat.type.text", "parameters": ["content", "content"]})).to_plain(), "<hi> hi");
+    }
+
+    #[test]
     fn decorations_follow_the_chat_types() {
         let (name, msg) = (Text::plain("Alex"), Text::plain("hi"));
         assert_eq!(Line::new(Kind::Chat, name.clone(), None, msg.clone()).text().to_plain(), "<Alex> hi");
@@ -179,6 +232,9 @@ mod tests {
         let team = Some(Text::plain("[Red]"));
         assert_eq!(Line::new(Kind::TeamOutgoing, name.clone(), team.clone(), msg.clone()).text().to_plain(), "-> [Red] <Alex> hi");
         assert_eq!(Line::new(Kind::TeamIncoming, name, team, msg).text().to_plain(), "[Red] <Alex> hi");
+        assert_eq!(Kind::MsgIncoming.decorate(&Text::plain("Alex"), None, &Text::plain("hi")), {
+            Text::tr("commands.message.display.incoming", vec![Text::plain("Alex"), Text::plain("hi")]).color("gray").italic()
+        });
         // Vanilla's registry order, as the probe of a vanilla server showed.
         let ids: Vec<_> = [Kind::Chat, Kind::Emote, Kind::MsgIncoming, Kind::MsgOutgoing, Kind::Say, Kind::TeamIncoming, Kind::TeamOutgoing].iter().map(|k| k.java_id()).collect();
         assert_eq!(ids, (0..7).map(Some).collect::<Vec<_>>());

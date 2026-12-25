@@ -400,6 +400,14 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Shots on Bedrock are moved step by step and by nothing else, as on Mojang's server; skulls,
   fireballs and wind charges look where they fly, and rockets know which way they were shot and
   whom they push (scripts `flights`, `fireworks`)
+- [x] Bedrock players are lifted by geysers, sped up by dolphins and pushed by rockets while they
+  glide as on Mojang's server: their clients have to be told of each (script `boosts`)
+- [x] The recipe book on Bedrock holds what its player has learned, with a note for each new recipe,
+  and `limited_crafting` counts there too (script `learn`)
+- [x] Vaults and trial spawners show on Bedrock what they show on Mojang's server: flames at the feet
+  of who appears, the omen at the spawner alone, rising notes as prizes come out (script `trials`)
+- [x] Note blocks on copper and under mob heads, and the bloom of a sculk catalyst, sound and look on
+  Bedrock as on Mojang's server (script `events`, `EVENT=machine`)
 
 ## Players
 
@@ -801,9 +809,9 @@ side ([guide](plugin-sdk/README.md)).
   text goes (chat, titles, boss bars, the sidebar, forms, item names). Tested with
   scripted clients; the official games still to be tried.
 - [x] What a map plugin needs: whole chunks read at once and lists of the ones that changed,
-  pictures on a Java player's screen (with the server's pack), maps drawn by plugins for
-  both editions, and a web site of the plugin's own. Tested with scripted clients;
-  pictures on the screen still to be seen in the official game.
+  pictures on a player's screen (with the server's pack), in a corner or over all of it (API
+  0.111), maps drawn by plugins for both editions, and a web site of the plugin's own. Seen in the
+  Java game and tested with scripted clients; still to be seen on a phone, a controller and a console.
 - [x] Item menus players can put items into: backpacks, workbenches of a plugin's own, trade
   and donation boxes, and stashes that keep the items with the world. Tested with scripted
   clients.

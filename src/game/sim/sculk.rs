@@ -550,8 +550,16 @@ impl Sim {
         // `bloom`.
         self.set_and_update(p, kind::set_bool(state, "bloom", true));
         self.schedule_block(p, kind::block(state), 8, 0);
-        self.send_particles("minecraft:sculk_soul", [p[0] as f64 + 0.5, p[1] as f64 + 1.15, p[2] as f64 + 0.5], 2, [0.2, 0.0, 0.2], 0.0);
-        self.sound_at(pos_f(p), "block.sculk_catalyst.bloom", "block.sculk_catalyst.bloom", 2.0, 0.6 + fastrand::f32() * 0.4);
+        self.java_specks("minecraft:sculk_soul", [p[0] as f64 + 0.5, p[1] as f64 + 1.15, p[2] as f64 + 0.5], 2, [0.2, 0.0, 0.2], 0.0);
+        self.sound_at(pos_f(p), "block.sculk_catalyst.bloom", "", 2.0, 0.6 + fastrand::f32() * 0.4);
+        // A Bedrock client makes both of one event.
+        self.bedrock_event_nbt(pos_f(p), 64.0, BEDROCK_SCULK_BLOOM, || {
+            let mut c = Compound::new();
+            for (k, v) in ["originX", "originY", "originZ"].into_iter().zip(p) {
+                c.insert(k, Tag::Int(v));
+            }
+            c
+        });
     }
 
     /// `SculkCatalystBlock.tick`: the bloom ends.
@@ -617,9 +625,13 @@ impl Sim {
         }
         for (pos, charge) in charges {
             let faces = mergeable.get(&pos).and_then(|&i| processed[i].facings);
-            if let (true, Some(faces)) = (charge > 0, faces) {
+            if charge > 0 {
                 let particles = ((charge as f64).ln_1p() / 2.3f32 as f64) as i32 + 1;
-                self.sculk_charge_event(pos, (particles << 6) + faces as i32);
+                match faces {
+                    Some(faces) => self.sculk_charge_event(pos, (particles << 6) + faces as i32),
+                    // It has not been in sculk yet: Java shows nothing, Bedrock does.
+                    None => self.bedrock_charge(pos, particles, -1),
+                }
             }
         }
         if let Some(l) = self.eng.listeners.blocks.get_mut(&origin) {
@@ -632,19 +644,22 @@ impl Sim {
     /// Level event 3006: the charge particles on sculk, or its pop when `data` is 0.
     fn sculk_charge_event(&self, p: P, data: i32) {
         self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 3006, bedrock: 0, data });
-        // Bedrock: a generic level event with the block, the particle count and the faces
-        // (down, up, south, west, north, east bits; Geyser's mapping).
-        let id = if data == 0 { BEDROCK_SCULK_CHARGE_POP } else { BEDROCK_SCULK_CHARGE };
+        let java = data & 63;
+        let bit = |from: i32, to: i32| ((java >> from) & 1) << to;
+        self.bedrock_charge(p, data >> 6, bit(0, 0) | bit(1, 1) | bit(3, 2) | bit(4, 3) | bit(2, 4) | bit(5, 5));
+    }
+
+    /// The same for Bedrock: a generic level event with the block, the particle count and the
+    /// faces (down, up, south, west, north, east bits; Geyser's mapping; -1 for none).
+    fn bedrock_charge(&self, p: P, particles: i32, facing: i32) {
+        let id = if particles == 0 { BEDROCK_SCULK_CHARGE_POP } else { BEDROCK_SCULK_CHARGE };
         self.bedrock_event_nbt(pos_f(p), 64.0, id, || {
             let mut c = Compound::new();
             for (k, v) in ["x", "y", "z"].into_iter().zip(p) {
                 c.insert(k, Tag::Int(v));
             }
-            if data != 0 {
-                let java = data & 63;
-                let bit = |from: i32, to: i32| ((java >> from) & 1) << to;
-                let facing = bit(0, 0) | bit(1, 1) | bit(3, 2) | bit(4, 3) | bit(2, 4) | bit(5, 5);
-                c.insert("charge", Tag::Short((data >> 6) as i16));
+            if particles != 0 {
+                c.insert("charge", Tag::Short(particles as i16));
                 c.insert("facing", Tag::Short(facing as i16));
             }
             c
@@ -1041,6 +1056,7 @@ impl Sim {
 
 // Bedrock level events (gophertunnel `packet.LevelEvent*`).
 const BEDROCK_SCULK_SHRIEK: i32 = 2035;
+const BEDROCK_SCULK_BLOOM: i32 = 2036;
 const BEDROCK_SCULK_CHARGE: i32 = 2037;
 const BEDROCK_SCULK_CHARGE_POP: i32 = 2038;
 

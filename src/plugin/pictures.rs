@@ -199,32 +199,38 @@ pub fn check(p: &ScreenPicture) -> Result<(), String> {
     Ok(())
 }
 
-/// The same for one that fills the screen.
-pub fn check_full(p: &FullPicture) -> Result<(), String> {
+/// The same for one that fills the screen of a Java player, or of a Bedrock player.
+pub fn check_full(p: &FullPicture, bedrock: bool) -> Result<(), String> {
     let (w, h, scale) = (p.width as usize, p.height as usize, p.scale as usize);
-    if ![1, 2, 4].contains(&scale) {
+    if bedrock {
+        let [most_w, most_h] = FULL_BEDROCK;
+        if scale != 2 || w > most_w || h > most_h {
+            return Err(format!("for Bedrock a full picture has a scale of 2 and up to {most_w}x{most_h} pixels, not {w}x{h} at {scale}"));
+        }
+    } else if ![1, 2, 4].contains(&scale) {
         return Err(format!("a pixel is 1, 2 or 4 pixels of the interface wide, not {scale}"));
-    }
-    if w == 0 || h == 0 || w * scale > FULL[0] || h * scale > FULL[1] {
+    } else if w * scale > FULL[0] || h * scale > FULL[1] {
         return Err(format!("a full picture covers up to {}x{} pixels of the interface, not {}x{}", FULL[0], FULL[1], w * scale, h * scale));
+    }
+    if w == 0 || h == 0 {
+        return Err("a picture has at least one pixel".into());
     }
     if p.pixels.len() != w * h {
         return Err(format!("{w}x{h} is {} pixels, not {}", w * h, p.pixels.len()));
     }
-    let mut colors: Vec<u32> = p.pixels.iter().map(|c| c & 0xff_ffff).collect();
-    colors.sort_unstable();
-    colors.dedup();
-    if colors.len() > COLORS {
-        return Err(format!("a picture has at most {COLORS} colours, not {}", colors.len()));
-    }
-    Ok(())
-}
-
-/// What more there is to it for a Bedrock player.
-pub fn check_full_on_bedrock(p: &FullPicture) -> Result<(), String> {
-    let [w, h] = FULL_BEDROCK;
-    if p.scale != 2 || p.width as usize > w || p.height as usize > h {
-        return Err(format!("for Bedrock a full picture has a scale of 2 and up to {w}x{h} pixels, not {}x{} at {}", p.width, p.height, p.scale));
+    // (There are a hundred thousand pixels, ten times a second, and next to most is another like it.)
+    let (mut colors, mut last) = (Vec::with_capacity(COLORS + 1), None);
+    for c in p.pixels.iter().map(|c| c & 0xff_ffff) {
+        if last == Some(c) {
+            continue;
+        }
+        last = Some(c);
+        if let Err(at) = colors.binary_search(&c) {
+            colors.insert(at, c);
+            if colors.len() > COLORS {
+                return Err(format!("a picture has at most {COLORS} colours"));
+            }
+        }
     }
     Ok(())
 }
@@ -449,7 +455,7 @@ pub(crate) mod tests {
             let mut pixels: Vec<u32> = (0..n).map(|i| (i as u32 / 5 % 40) * 0x05_0301).collect();
             (0..n / 9).for_each(|_| pixels[rng.usize(..n)] = 0x33_4455);
             let p = FullPicture { width, height, scale, pixels };
-            check_full(&p).unwrap();
+            check_full(&p, false).unwrap();
             let (seen, squares) = draw_full(&full_text(&p));
             let (w, h, s) = (width as i32, height as i32, scale as i32);
             let left = -(w * s) / 2;
@@ -467,12 +473,16 @@ pub(crate) mod tests {
     #[test]
     fn wrong_full_pictures_are_refused() {
         let ok = FullPicture { width: 240, height: 120, scale: 2, pixels: vec![0; 240 * 120] };
-        assert!(check_full(&ok).is_ok() && check_full_on_bedrock(&ok).is_ok());
-        assert!(check_full(&FullPicture { scale: 3, ..ok.clone() }).is_err());
-        assert!(check_full(&FullPicture { scale: 4, ..ok.clone() }).is_err());
-        assert!(check_full(&FullPicture { pixels: vec![0; 9], ..ok.clone() }).is_err());
-        assert!(check_full(&FullPicture { pixels: (0..240 * 120).collect(), ..ok.clone() }).is_err());
-        assert!(check_full_on_bedrock(&FullPicture { scale: 1, ..ok }).is_err());
+        assert!(check_full(&ok, false).is_ok() && check_full(&ok, true).is_ok());
+        // (What the guide says: Bedrock's screens are higher.)
+        let high = FullPicture { height: 135, pixels: vec![0; 240 * 135], ..ok.clone() };
+        assert!(check_full(&high, false).is_err() && check_full(&high, true).is_ok());
+        assert!(check_full(&FullPicture { width: 0, pixels: vec![], ..ok.clone() }, true).is_err());
+        assert!(check_full(&FullPicture { scale: 3, ..ok.clone() }, false).is_err());
+        assert!(check_full(&FullPicture { scale: 4, ..ok.clone() }, false).is_err());
+        assert!(check_full(&FullPicture { pixels: vec![0; 9], ..ok.clone() }, false).is_err());
+        assert!(check_full(&FullPicture { pixels: (0..240 * 120).collect(), ..ok.clone() }, false).is_err());
+        assert!(check_full(&FullPicture { scale: 1, ..ok }, true).is_err());
     }
 
     /// Draw the line as the client does: pixels by their place on the screen, from the

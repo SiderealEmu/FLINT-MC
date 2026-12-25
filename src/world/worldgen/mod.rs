@@ -28,7 +28,8 @@ pub mod upscale;
 pub mod volume;
 
 /// Whether Flint can use every world generation file the data packs brought: (registry, id,
-/// what is wrong) for each it cannot. Reads each file the way the generator does.
+/// what is wrong) for each it cannot. Reads each file the way the generator does. Their format is
+/// known to be right (`data::entry_check`).
 pub fn check_packs() -> Vec<(&'static str, String, String)> {
     use crate::data::blocks::{MAX_BIOMES, registry};
     use crate::data::start_files::entries;
@@ -53,17 +54,7 @@ pub fn check_packs() -> Vec<(&'static str, String, String)> {
     check("worldgen/density_function", &mut |id, _| loader.named(id).map(|_| ()));
     // A generator compiles its noise settings, the material rules among them.
     let fixed = || biome::Source::Fixed(0);
-    check("worldgen/noise_settings", &mut |id, v| {
-        let int = |k: &str| v.get("noise").and_then(|n| n.get(k)).and_then(|x| x.as_i64()).ok_or_else(|| format!("No key {k}"));
-        let (min_y, height) = (int("min_y")?, int("height")?);
-        if height < 0 || height % 16 != 0 {
-            return Err("height has to be a multiple of 16".into());
-        }
-        if min_y % 16 != 0 {
-            return Err("min_y has to be a multiple of 16".into());
-        }
-        terrain::Generator::new(id, fixed(), 0, super::min_y(), super::height()).map(|_| ())
-    });
+    check("worldgen/noise_settings", &mut |id, _| terrain::Generator::new(id, fixed(), 0, super::min_y(), super::height()).map(|_| ()));
     if entries("worldgen/material_rule").next().is_some() || entries("worldgen/material_condition").next().is_some() {
         match terrain::Generator::new("overworld", fixed(), 0, super::min_y(), super::height()) {
             Ok(g) => {
@@ -81,14 +72,7 @@ pub fn check_packs() -> Vec<(&'static str, String, String)> {
     }
     check("worldgen/carver", &mut |_, v| carver::Carver::parse(v).map(|_| ()));
     check("worldgen/block_state_provider", &mut |id, _| feature::state::provider_ref(id).map(|_| ()));
-    let known_types = feature::unported_types();
-    check("worldgen/feature", &mut |id, _| {
-        feature::configured_ref(id)?;
-        match feature::unported_types().iter().find(|t| !known_types.contains(t)) {
-            Some(t) => Err(format!("unknown feature type {t}")),
-            None => Ok(()),
-        }
-    });
+    check("worldgen/feature", &mut |id, _| feature::configured_ref(id).map(|_| ()));
     check("worldgen/placed_feature", &mut |id, _| feature::placed_ref(id).map(|_| ()));
     check("worldgen/processor_list", &mut |id, _| structure::template::processor_list(&Value::from(id)).map(|_| ()));
     check("worldgen/template_pool", &mut |id, _| structure::jigsaw::check_pool(id));

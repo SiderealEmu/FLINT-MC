@@ -69,6 +69,9 @@ func (c *Client) rockets(mark int) string {
 				if mine[p.EntityRuntimeID] {
 					say("moves")
 				}
+			case *packet.MovementEffect:
+				// (How long one flies is chance.)
+				say("effect %d, lasts %v", p.Type, p.Duration > 15 && p.Duration < 35)
 			case *packet.LevelSoundEvent:
 				if r.FromServer && p.SoundType != "step" {
 					say("sound %s/%d", p.SoundType, p.ExtraData)

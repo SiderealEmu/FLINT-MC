@@ -125,6 +125,8 @@ class Bot(CommandBot):
         self.tags = None
         # How often it was told of the team of what shoves nobody (`aboard`): once is enough.
         self.still = 0
+        # Whether it answers pings while it plays, as the vanilla client does.
+        self.pongs = False
         super().__init__(name, out)
         Bot.online.append(self)
 
@@ -164,6 +166,7 @@ class Bot(CommandBot):
 
     def on_packet(self, pid, data):
         if self.state == 'play' and pid == SET_TEAM and b'flint.still' in data: self.still += 1
+        if self.state == 'play' and pid == 63 and self.pongs: self.send(45, data[:4])
         if self.state == 'config' and data[1:].startswith(b'minecraft:'): self.registries.append(data)
         if self.state == 'config' and pid == 14: self.tags = data
         if self.state == 'config' and pid == 1:
@@ -3726,8 +3729,9 @@ def boss(bot):
             out.append((op,))
     return out
 
-# The boss bar that carries plugins' pictures.
+# The boss bars that carry plugins' pictures: the small ones, and the one over the whole screen.
 PICTURES = bytes.fromhex('f117b1c7ba2500000000000000000000')
+FULL_PICTURE = bytes.fromhex('f117b1c7ba2700000000000000000000')
 
 def picture(bot):
     """The picture the last title of the pictures' boss bar draws, as the client draws it:
@@ -3776,6 +3780,27 @@ def atlas(op, out):
     op.run('atlas off')
     ops = [(d[:16] == PICTURES, rvi(d, 16)[0]) for d in op.got(10)]
     expect(ops == [(True, 1)], f'/atlas off takes the picture away ({ops})')
+
+    # Over the whole screen: the other bars go meanwhile, the movement keys move the map, and
+    # each picture waits until the client has the one before. Sneaking closes it.
+    def ops():
+        names = {FULL_PICTURE: 'full', PICTURES: 'small'}
+        return [(names.get(d[:16], 'other'), rvi(d, 16)[0]) for d in op.got(10)]
+    r = list(op.run('atlas full', 1.0))
+    colors = {part['color'] for d in op.got(10) if d[:16] == FULL_PICTURE for part in nbt(d, rvi(d, 16)[1] + 1, d[rvi(d, 16)[1]])[0]['extra'] if 'color' in part}
+    seen = ops()
+    expect(seen == [('other', 1), ('other', 1), ('full', 0)] and {'#ffffff', '#faee4d', '#7fb238'} <= colors and any('sneak or jump' in t for t in r),
+           f'/atlas full covers the screen with the land, and the other bars with it ({seen}, {len(colors)}, {r})')
+    op.pk.clear(); op.send(43, bytes([8])); op.pump(1)
+    waited = ops()
+    op.pongs = True; op.send(45, struct.pack('>i', -1 << 31)); op.pump(1.5)
+    seen = ops()
+    expect(waited == [('full', 3)][:len(waited)] and len(seen) - len(waited) >= 5 and set(seen) == {('full', 3)},
+           f'the keys move it, as fast as the client confirms the pictures ({waited}, {len(seen)})')
+    op.send(43, b'\0'); op.pump(0.3); op.pk.clear(); op.sneak(True); op.pump(0.5); op.sneak(False); op.pump(0.2)
+    seen = ops()
+    expect(seen == [('full', 1), ('other', 0), ('other', 0)], f'sneaking takes it away, and the other bars are back ({seen})')
+    op.pongs = False
     op.run('bossbar remove atlas:other'); op.run('bossbar remove atlas:third')
 
     op.run('atlas item', 1.5)

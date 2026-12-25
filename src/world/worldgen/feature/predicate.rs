@@ -3,6 +3,7 @@
 
 use super::super::biome::BiomeId;
 use super::super::df::Coord;
+use super::super::providers::Whole;
 use super::super::rand::Random;
 use super::super::structure::Biomes;
 use super::level::*;
@@ -22,10 +23,10 @@ pub fn field<'a>(v: &'a Value, k: &str) -> R<&'a Value> {
     v.get(k).ok_or_else(|| format!("missing field {k}"))
 }
 pub fn int(v: &Value, k: &str) -> R<i32> {
-    field(v, k)?.as_i64().map(|n| n as i32).ok_or_else(|| format!("{k} is not an int"))
+    field(v, k)?.whole().map(|n| n as i32).ok_or_else(|| format!("{k} is not an int"))
 }
 pub fn int_or(v: &Value, k: &str, d: i32) -> i32 {
-    v.get(k).and_then(|x| x.as_i64()).map(|n| n as i32).unwrap_or(d)
+    v.get(k).and_then(|x| x.whole()).map(|n| n as i32).unwrap_or(d)
 }
 pub fn float(v: &Value, k: &str) -> R<f32> {
     field(v, k)?.as_f64().map(|n| n as f32).ok_or_else(|| format!("{k} is not a number"))
@@ -46,7 +47,7 @@ pub fn ty(v: &Value) -> &str {
 pub fn vec3(v: Option<&Value>) -> R<P> {
     let Some(v) = v else { return Ok(P::default()) };
     let a = v.as_array().ok_or("position is not a list")?;
-    let n = |i: usize| a.get(i).and_then(|x| x.as_i64()).map(|n| n as i32).ok_or("bad position");
+    let n = |i: usize| a.get(i).and_then(|x| x.whole()).map(|n| n as i32).ok_or("bad position");
     Ok(P::new(n(0)?, n(1)?, n(2)?))
 }
 pub fn dir(v: &Value, k: &str) -> R<Dir> {

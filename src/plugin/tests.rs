@@ -322,7 +322,7 @@ impl Host for Mock {
     fn flight(&self, id: i32) -> Option<Flight> {
         self.flight.get(&id).copied()
     }
-    fn hold_still(&mut self, id: i32, still: bool) {
+    fn hold_still(&mut self, _: &str, id: i32, still: bool) {
         self.log.push(format!("still {id} {still}"));
     }
     fn hide_player(&mut self, id: i32, seen_by: Option<String>) {

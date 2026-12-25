@@ -4,7 +4,7 @@
 //!
 //! A value comes out as `envattr::Val::read` takes it: colours as lists of floats.
 
-use super::codec::{C, C::*, D, F, F::*, Read, elements, floats, id, not, read, read_fields, string};
+use super::codec::{C, C::*, D, F, F::*, Read, elements, floats, id, not, partly, read, read_fields, string};
 use super::component_format::{POS, RGB, SOUND, TEMPLATE, TEXT, WHOLE_ARGB};
 use super::ease;
 use super::envattr::{Attr, Given, Kind, OPS, Op};
@@ -107,6 +107,9 @@ fn tri_state(t: &Tag) -> Read {
 }
 
 // ---------- colours ----------
+
+/// `ExtraCodecs.STRING_RGB_COLOR`.
+pub(super) const HEX_OR_RGB: C = C::Own(|t| super::codec::either(hex(t, 6).map(Tag::Int), || read(&RGB, t)));
 
 /// `ExtraCodecs.hexColor`.
 fn hex(t: &Tag, digits: usize) -> Read<i32> {
@@ -220,29 +223,31 @@ fn three(t: &Tag) -> Read {
     })
 }
 
+/// `MobCategory.CODEC`.
+pub(super) const CATEGORIES: [&str; 8] = ["monster", "creature", "ambient", "axolotls", "underground_water_creature", "water_creature", "water_ambient", "misc"];
+/// `MobSpawnSettings.SpawnerData`, with its weight.
+pub(super) const SPAWNER: C = Rec(&[Must("type", Named("entity_type")), Must("count", COUNT), Must("weight", NotNegative)]);
+
 /// `MobSpawnSettings.CODEC`.
 const SPAWNS: C = Rec(&[
     Must(
         "spawns_by_category",
         Map(
-            &Enum(&["monster", "creature", "ambient", "axolotls", "underground_water_creature", "water_creature", "water_ambient", "misc"]),
-            &List(&Rec(&[Must("type", Named("entity_type")), Must("count", COUNT), Must("weight", NotNegative)])),
+            &Enum(&CATEGORIES),
+            &C::Own(|t| partly("Spawn data: ", read(&List(&SPAWNER), t))),
         ),
     ),
     Must("spawn_costs", Map(&Named("entity_type"), &Rec(&[Must("energy_budget", Double), Must("charge", Double)]))),
 ]);
 
 /// `IntProviders.CODEC`.
-const COUNT: C = C::Own(|t| read(&Either(&Int, &COUNTS), t));
+pub(super) const COUNT: C = C::Own(|t| read(&Either(&Int, &COUNTS), t));
 const COUNTS: C = By("type", &Named("int_provider_type"), |kind| match kind {
     "constant" => &[Must("value", Int)],
     "clamped" => &[F::Own(|c| from_to(&[Must("source", COUNT), Must("min_inclusive", Int), Must("max_inclusive", Int)], c))],
     "weighted_list" => &[Must(
         "distribution",
-        Then(&List(&Rec(&[Must("data", COUNT), Must("weight", NotNegative)])), |t| {
-            let any = t.as_list().unwrap_or_default().iter().any(|e| e.as_compound().and_then(|c| c.int("weight")).is_some_and(|w| w > 0));
-            if any { Read::ok(t) } else { Read::fail("Weighted list must contain at least one entry with non-zero weight") }
-        }),
+        Then(&List(&Rec(&[Must("data", COUNT), Must("weight", NotNegative)])), some_weight),
     )],
     "clamped_normal" => &[F::Own(|c| {
         read_fields(&[Must("mean", Float), Must("deviation", Float), Must("min_inclusive", Int), Must("max_inclusive", Int)], c).then(|c| larger(c, "min_inclusive", "max_inclusive"))
@@ -259,6 +264,12 @@ const COUNTS: C = By("type", &Named("int_provider_type"), |kind| match kind {
     // uniform, biased_to_bottom, very_biased_to_bottom
     _ => &[F::Own(|c| from_to(&[Must("min_inclusive", Int), Must("max_inclusive", Int)], c))],
 });
+
+/// `WeightedList.nonEmptyCodec`.
+pub(super) fn some_weight(t: Tag) -> Read {
+    let any = t.as_list().unwrap_or_default().iter().any(|e| e.as_compound().and_then(|c| c.int("weight")).is_some_and(|w| w > 0));
+    if any { Read::ok(t) } else { Read::fail("Weighted list must contain at least one entry with non-zero weight") }
+}
 
 fn from_to(fields: &[F], c: &Compound) -> Read<Compound> {
     read_fields(fields, c).then(|c| match (c.int("min_inclusive"), c.int("max_inclusive")) {
@@ -355,7 +366,7 @@ fn by_attribute(t: &Tag, each: impl Fn(Attr, &Tag) -> Read) -> Read {
 pub fn timeline(t: &Tag) -> Read {
     const MARKERS: C = Map(&Id, &Either(&NotNegative, &Rec(&[Must("ticks", NotNegative), Or("show_in_commands", Bool, D::Bool(false))])));
     const TIMELINE: C =
-        Rec(&[Must("clock", Id), May("period_ticks", Positive), Or("tracks", C::Own(|t| by_attribute(t, track)), D::Empty), Or("time_markers", MARKERS, D::Empty)]);
+        Rec(&[Must("clock", Reg("world_clock")), May("period_ticks", Positive), Or("tracks", C::Own(|t| by_attribute(t, track)), D::Empty), Or("time_markers", MARKERS, D::Empty)]);
     read(&TIMELINE, t).then(|t| {
         let Some((c, period)) = t.as_compound().and_then(|c| Some((c, c.int("period_ticks")?))) else { return Read::ok(t) };
         for (name, m) in c.compound("time_markers").into_iter().flat_map(|c| &c.0) {
@@ -389,19 +400,19 @@ pub fn dimension_type(t: &Tag) -> Read {
         Must("has_skylight", Bool),
         Must("has_ceiling", Bool),
         Must("has_ender_dragon_fight", Bool),
-        Must("coordinate_scale", C::Own(scale)),
+        Must("coordinate_scale", C::Own(|t| doubles_within(t, 1.0e-5f32 as f64, 3.0e7))),
         Must("min_y", IntOf(-2032, 2031)),
         Must("height", IntOf(16, 4064)),
         Must("logical_height", IntOf(0, 4064)),
         Must("infiniburn", C::Set("block")),
         Must("ambient_light", Float),
-        Must("monster_spawn_light_level", Then(&COUNT, light_level)),
+        Must("monster_spawn_light_level", Then(&COUNT, |t| within(t, 0, 15))),
         Must("monster_spawn_block_light_limit", IntOf(0, 15)),
         Or("skybox", Enum(&["none", "overworld", "end"]), D::Str("overworld")),
         Or("cardinal_light", Enum(&["default", "nether"]), D::Str("default")),
         Or("attributes", C::Own(map), D::Empty),
-        Or("timelines", C::Own(some_timelines), D::Nothing),
-        May("default_clock", Id),
+        Or("timelines", Set("timeline"), D::Nothing),
+        May("default_clock", Reg("world_clock")),
     ]);
     read(&TYPE, t).then(|ty| {
         let get = |k: &str| ty.as_compound().and_then(|c| c.int(k)).unwrap_or(0);
@@ -420,31 +431,21 @@ pub fn dimension_type(t: &Tag) -> Read {
     })
 }
 
-/// `Codec.doubleRange(1.0E-5F, 3.0E7)`.
-fn scale(t: &Tag) -> Read {
-    let (lo, hi) = (1.0e-5f32 as f64, 3.0e7);
+/// `Codec.doubleRange(lo, hi)`.
+pub(super) fn doubles_within(t: &Tag, lo: f64, hi: f64) -> Read {
     read(&Double, t).then(|t| match t {
         Tag::Double(v) if !(lo..=hi).contains(&v) => Read::fail(format!("Value {} outside of range [{}:{}]", java_float(v, false), java_float(lo, false), java_float(hi, false))),
         t => Read::ok(t),
     })
 }
 
-/// Some timelines, there or not.
-fn some_timelines(t: &Tag) -> Read {
-    let tag = string(t).then(|s| match s.strip_prefix('#') {
-        Some(name) => id(&Tag::String(name.into())).map(|id| Tag::String(format!("#{id}"))),
-        None => Read::fail("Not a tag id"),
-    });
-    super::codec::either(tag, || super::codec::either(read(&List(&Id), t), || read(&Id, t)))
-}
-
-/// `IntProviders.codec(0, 15)`.
-fn light_level(t: Tag) -> Read {
+/// `IntProviders.codec(least, most)`.
+pub(super) fn within(t: Tag, least: i64, most: i64) -> Read {
     let (lo, hi) = range(&t);
-    if lo < 0 {
-        Read::fail(format!("Value provider too low: 0 [{lo}-{hi}]"))
-    } else if hi > 15 {
-        Read::fail(format!("Value provider too high: 15 [{lo}-{hi}]"))
+    if lo < least {
+        Read::fail(format!("Value provider too low: {least} [{lo}-{hi}]"))
+    } else if hi > most {
+        Read::fail(format!("Value provider too high: {most} [{lo}-{hi}]"))
     } else {
         Read::ok(t)
     }

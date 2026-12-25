@@ -336,6 +336,43 @@ fn note_block_plays_on_rising_edge() {
     assert!(s.eng.block_events.is_empty());
 }
 
+/// Every instrument on Bedrock, as Mojang's server tells it (tools/bedrock_diff, `events` with
+/// EVENT=notes).
+#[test]
+fn note_blocks_play_on_bedrock() {
+    let mut s = sim("note-bedrock");
+    let (_, mut rx) = super::environment_tests::join(&mut s, [5.5, -60.0, 0.5]);
+    let p = [0, -59, 0];
+    for (below, above, note, extra, shown) in [
+        ("stone", "air", 3, 1 << 8 | 3, (1, 3)),
+        ("glowstone", "air", 0, 15 << 8, (15, 0)),
+        ("copper_block", "air", 24, 16 << 8 | 24, (16, 24)),
+        ("exposed_copper", "air", 0, 17 << 8, (17, 0)),
+        ("weathered_copper", "air", 0, 18 << 8, (18, 0)),
+        ("oxidized_copper", "air", 0, 19 << 8, (19, 0)),
+        ("stone", "zombie_head", 5, 20 << 8 | 9, (20, 0)),
+        ("stone", "piglin_head", 0, 25 << 8 | 9, (25, 0)),
+    ] {
+        s.command_setblock([0, -60, 0], below);
+        s.command_setblock([0, -58, 0], above);
+        s.command_setblock(p, &format!("note_block[note={note}]"));
+        s.run(1);
+        while rx.try_recv().is_ok() {}
+        let state = s.bs(p);
+        s.note_attack(state, p);
+        s.run(1);
+        let (mut sounds, mut notes) = (Vec::new(), Vec::new());
+        while let Ok(e) = rx.try_recv() {
+            match &*e {
+                Event::LevelSound { name: "note", extra, .. } => sounds.push(*extra),
+                Event::BedrockBlockEvent { kind, data, .. } => notes.push((*kind, *data)),
+                _ => {}
+            }
+        }
+        assert_eq!((sounds, notes), (vec![extra], vec![shown]), "on {below} under {above}");
+    }
+}
+
 #[test]
 fn powered_door_opens_both_halves() {
     let mut s = sim("door");

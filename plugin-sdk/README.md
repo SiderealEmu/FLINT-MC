@@ -4967,8 +4967,16 @@ p.hold_still(false);
   of them wide, most of them, so what matters should stay 30 away from the sides. A full
   picture in much detail is 100 KB and more before packing: show a coarser one (`scale` 2) while
   it moves.
+- Changes are not queued up: a player on a slow line is sent the newest picture whenever there is room
+  for one, and never sees what is in between. So how often you change it is for the eye alone.
 - Bedrock: a `scale` of 2 and up to 240x135 pixels, in the middle; phones have room for some 160x90.
   It changes six times a second at most.
+- **Give everyone a way out.** The picture covers the hotbar, and nobody has tried yet how well the
+  buttons on a phone's screen can be seen above it. So let anything close it that a player may press:
+  sneaking (`on_toggle_sneak`), jumping (`held_keys`), another slot (`on_hold_slot`); say so in
+  the picture itself or in chat; and close it when they die or go to another dimension. The example `atlas`
+  (`/atlas full`) does all this. If your plugin crashes, the server takes its pictures away and
+  lets go of those it held still.
 - Checked as the small pictures are.
 
 ### Marks on the locator bar
@@ -5542,7 +5550,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`bakery`](examples/bakery/src/lib.rs) sells bread for those coins: a plugin that needs
   another one, and asks it for the coins.
 - [`atlas`](examples/atlas/src/lib.rs) draws the land around a player from whole chunks:
-  on a Java player's screen, on a map in anyone's hand and on a web page.
+  in a corner of the screen or over all of it, where the movement keys move the map (`/atlas full`),
+  on a map in anyone's hand and on a web page.
 - [`staff`](examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying
   so after coming back), other players' inventories, workstations and a trash chest
   anywhere, what players who are away carry and where they are (`/peek`, `/seen`, `/bring`), a

@@ -599,14 +599,14 @@ async function care(c, run, cmds) {
 
 // The atlas plugin: a map of the land drawn by a plugin, on a Bedrock player's screen and as an
 // item.
-async function atlas(c, run, pack) {
+async function atlas(c, run, pack, eye) {
   await run('/clear')
   // Gold on the grass five blocks east and three south of the player.
   await run('/setblock ~5 ~-1 ~3 minecraft:gold_block')
   // On the screen it is a title with a mark, whose characters are pixels: the pack that came
   // with it has a picture for each. A real title keeps its time, and the picture waits.
   const sheets = {}
-  for (const p of pack.all.slice(1)) for (const [n, f] of Object.entries(unzip(Buffer.concat(p.chunks.map(x => Buffer.from(x.payload)))))) sheets[n] = f
+  for (const p of pack.all) for (const [n, f] of Object.entries(unzip(Buffer.concat(p.chunks.map(x => Buffer.from(x.payload)))))) sheets[n] = f
   const pictures = () => (c.got.set_title || []).filter(t => t.text.startsWith('flint_pic_r_')).map(t => t.text.slice(12).split('\n').map(l => [...l].map(x => x.codePointAt(0))))
   const pixel = (rows, x, y) => {
     const n = (rows[y] || [])[x], img = n && pngPixels(sheets[`font/glyph_${(n >> 8).toString(16).toUpperCase()}.png`])
@@ -627,6 +627,25 @@ async function atlas(c, run, pack) {
   await sleep(1200)
   shown = pictures()
   check('a picture waits for a real title, and goes away when it is hidden', c.got.set_title.some(t => t.text.includes('Look here')) && !early && shown.length === 1 && short(shown[0]) === '[[]]', early + ' ' + short(shown))
+
+  // Over the whole screen. The movement keys (or the stick) move the map, and sneaking closes it.
+  const full = () => (c.got.set_title || []).filter(t => t.text.startsWith('flint_pic_f_')).map(t => t.text.slice(12).split('\n').map(l => [...l].map(x => x.codePointAt(0))))
+  c.got.set_title = []
+  r = await run('/atlas full', 700)
+  shown = full()
+  const wide = shown.length && shown[0].length === 120 && shown[0].every(l => l.length === 240)
+  const spot = wide ? [pixel(shown[0], 120, 60), pixel(shown[0], 120 + 5, 60 + 3), pixel(shown[0], 120 + 5, 60 + 5)] : []
+  check('/atlas full covers the screen of a Bedrock player with the land', wide && near(spot[0], [0xff, 0xff, 0xff]) && near(spot[1], [0xfa, 0xee, 0x4d]) && near(spot[2], [0x7f, 0xb2, 0x38]) && r.some(t => t.includes('sneak or jump')),
+    short(r) + ' ' + shown.map(s => s.length + 'x' + (s[10] || []).length) + ' ' + short(spot))
+  c.got.set_title = []
+  for (let i = 0; i < 20; i++) { input(c, eye, { move_vector: { x: -1, z: 0 }, analogue_move_vector: { x: -1, z: 0 }, raw_move_vector: { x: -1, z: 0 }, input_data: ['vertical_collision', 'right'] }); await sleep(50) }
+  const moved = full()
+  c.got.set_title = []
+  for (let i = 0; i < 4; i++) { input(c, eye, { input_data: ['vertical_collision', 'sneaking', 'sneak_down'] }); await sleep(50) }
+  for (let i = 0; i < 6; i++) { input(c, eye); await sleep(50) }
+  const gone = full()
+  check('the stick moves it, at most seven times a second, and sneaking closes it', moved.length >= 3 && moved.length <= 8 && JSON.stringify(moved[0]) !== JSON.stringify(moved[moved.length - 1]) && gone.length && short(gone[gone.length - 1]) === short([[]]),
+    moved.length + ' ' + short(gone.map(s => s.length)))
 
   c.got.clientbound_map_item_data = []; c.got.inventory_slot = []; c.got.boss_event = []
   r = await run('/atlas item', 1500)
@@ -4739,7 +4758,7 @@ async function main() {
   if (has('gems')) await gems(c, run, pack, eye, start)
   if (has('menus')) { await menus(c, run); await shop(c, run); await openMenus(c, run); await notices(c, run) }
   if (has('bank')) await bank(c, run)
-  if (has('atlas')) await atlas(c, run, pack)
+  if (has('atlas')) await atlas(c, run, pack, eye)
   if (has('staff')) await staff(c, run)
   if (has('herald')) await news(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('hunt')) await hunt(c, run, eye, BigInt(start.runtime_entity_id))

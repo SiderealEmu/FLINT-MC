@@ -511,11 +511,10 @@ impl Behavior for Enderman {
         if held == 0 {
             return;
         }
-        // Mined with a diamond axe enchanted by `enderman_loot_drop` (Silk Touch I).
+        // Mined with an enchanted diamond axe (Silk Touch I).
         let mut axe = ItemStack::new(crate::data::items::item_id("diamond_axe").unwrap_or(0), 1);
-        let mut e = Compound::new();
-        e.insert("minecraft:silk_touch", Tag::Int(1));
-        axe.set_component("enchantments", Tag::Compound(e));
+        let local = crate::game::mob::difficulty::at(cx, m.block_pos());
+        crate::game::enchant_provider::enchant(&mut axe, "enderman_loot_drop", local.special(), &mut m.rng);
         let block = crate::data::blocks::registry().block_index(held);
         drops::drop(m, cx, crate::data::items::block_extra(block).loot, About::Held(held, axe));
     }

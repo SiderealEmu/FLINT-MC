@@ -94,6 +94,17 @@ fn level_events(events: &[Arc<Event>], id: i32) -> Vec<([i32; 3], i32)> {
         .collect()
 }
 
+/// The effects a Bedrock client is told to show, from the corner of the block at P.
+fn shown_on_bedrock(events: &[Arc<Event>]) -> Vec<(i32, i32, [f32; 3])> {
+    events
+        .iter()
+        .filter_map(|e| match &**e {
+            Event::BedrockLevelEvent { pos, id, data } => Some((*id, *data, [0, 1, 2].map(|i| pos[i] - P[i] as f32))),
+            _ => None,
+        })
+        .collect()
+}
+
 fn heard(events: &[Arc<Event>], name: &str) -> usize {
     events.iter().filter(|e| matches!(&***e, Event::Sound { java, .. } if *java == name)).count()
 }
@@ -148,6 +159,10 @@ fn a_trial_runs_from_first_player_to_cooldown() {
         let events = drain(&mut rx);
         assert_eq!(level_events(&events, 3011), vec![(P, 0)], "flames at the spawner");
         assert_eq!(level_events(&events, 3012), vec![(m.block_pos(), 0)], "and where the mob appears");
+        let feet = [0, 1, 2].map(|i| (m.pos[i] - P[i] as f64) as f32);
+        let mut flames = shown_on_bedrock(&events);
+        flames.retain(|e| e.0 == 3612);
+        assert_eq!(flames, vec![(3612, 0, [0.0; 3]), (3612, 0, feet)], "Bedrock: at the block's corner and at the mob's feet");
     }
     assert_eq!(working(&s).mobs, vec![s.mobs.list[&first].uuid]);
     step(&mut s, 100);
@@ -175,7 +190,9 @@ fn a_trial_runs_from_first_player_to_cooldown() {
     assert_eq!(s.world.game_time() - won_at, 60);
     assert!(working(&s).players.is_empty(), "the player has had the reward");
     assert!(working(&s).ejecting.is_some());
-    assert_eq!(level_events(&drain(&mut rx), 3014), vec![(P, 0)]);
+    let events = drain(&mut rx);
+    assert_eq!(level_events(&events, 3014), vec![(P, 0)]);
+    assert_eq!(shown_on_bedrock(&events), vec![(3613, 0, [0.0; 3])]);
     until(&mut s, 35, |s| state(s) == "cooldown");
     assert_eq!(s.world.game_time() - won_at, 90);
     assert_eq!(heard(&drain(&mut rx), "block.trial_spawner.close_shutter"), 1);
@@ -234,6 +251,9 @@ fn bad_omen_makes_the_trial_ominous() {
     let events = drain(&mut rx);
     let eye = [5, -59, 0];
     assert_eq!(level_events(&events, 3020), vec![(eye, 0), (P, 1)], "at the player and at the spawner");
+    let mut omens = shown_on_bedrock(&events);
+    omens.retain(|e| e.0 != 3612);
+    assert_eq!(omens, vec![(3616, 0, [0.0; 3]), (3615, 1, [0.0; 3])], "Bedrock: at the spawner alone");
     assert!(s.mobs.list[&zombie].removed, "the mobs of the ordinary trial go");
     assert!(level_events(&events, 3012).contains(&(at, 0)));
     let t = working(&s);
@@ -261,6 +281,7 @@ fn bad_omen_makes_the_trial_ominous() {
     let events = drain(&mut rx);
     assert_eq!(heard(&events, "block.trial_spawner.about_to_spawn_item"), 1);
     assert_eq!(level_events(&events, 3021), vec![(pos.map(|v| v.floor() as i32), 1)]);
+    assert!(shown_on_bedrock(&events).iter().all(|e| e.0 != 3613), "Bedrock only hears it");
     assert!((s.mobs.list.len(), s.entities.len()) != before, "a projectile or an item came out");
     // The block entity saves what vanilla saves.
     s.store_spawners();
@@ -423,6 +444,15 @@ fn a_vault_wakes_for_a_player_and_pays_out_for_a_key() {
     let events = drain(&mut rx);
     assert_eq!(level_events(&events, 3017).len(), prizes);
     assert_eq!(heard(&events, "block.vault.eject_item"), prizes);
+    let far: Vec<i32> = events
+        .iter()
+        .filter_map(|e| match &**e {
+            Event::LevelSound { name: "vault.eject_item", extra, .. } => Some(*extra),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(far.len(), prizes);
+    assert!(far.is_sorted() && far.last() == Some(&1000), "Bedrock hears how far it is in thousandths: {far:?}");
     assert_eq!(heard(&events, "block.vault.close_shutter"), 1);
     assert_eq!(level_events(&events, 3016), vec![(P, 0)]);
     assert!(vault(&s).display_item.is_empty());
