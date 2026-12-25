@@ -177,9 +177,9 @@ mod tests {
         assert_ne!(corners("all", 9), "");
         assert_ne!(corners("top", 5), "");
         // Of a pair the second is looked at only if the first is of any use.
-        let pool = |e: Value| told("template_pool", json!({"fallback": "empty", "elements": [e]}));
-        assert_eq!(pool(json!({"element": 3})).matches("No key weight").count(), 0);
-        assert_eq!(pool(json!({"element": {"element_type": "empty_pool_element"}})).matches("No key weight").count(), 1);
+        let one = |e: Value| told("template_pool", json!({"fallback": "empty", "elements": [e]}));
+        assert_eq!(one(json!({"element": 3})).matches("No key weight").count(), 0);
+        assert_eq!(one(json!({"element": {"element_type": "empty_pool_element"}})).matches("No key weight").count(), 1);
         let noise = |v: Value| told("noise", v);
         assert_eq!(noise(json!({"base_octave": -3, "octave_count": 2, "amplitude_modifiers": [1, 0.5]})), "");
         assert_ne!(noise(json!({"base_octave": -3, "octave_count": 3, "amplitude_modifiers": [1, 0.5]})), "");
