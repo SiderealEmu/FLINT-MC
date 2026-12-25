@@ -678,7 +678,8 @@ pub enum Event {
     Equipment { id: i32, equipment: Arc<[ItemStack; 6]>, changed: u8, swapped: bool },
     /// Player `id`, now at `pos`, was hurt.
     /// `direct` is what hit (the arrow of who is behind it), `from` a place that did (`DamageSource.sourcePositionRaw`).
-    Hurt { id: i32, kind: DamageKind, attacker: Option<i32>, direct: Option<i32>, from: Option<[f64; 3]>, pos: Pos },
+    /// `deadly`: it is the end of them, of which Bedrock shows the death alone.
+    Hurt { id: i32, kind: DamageKind, attacker: Option<i32>, direct: Option<i32>, from: Option<[f64; 3]>, pos: Pos, #[serde(default)] deadly: bool },
     /// A critical hit landed on `id` (sparkles); `magic`: the blue ones of a damage
     /// enchantment (Sharpness...) instead.
     Crit { id: i32, magic: bool },

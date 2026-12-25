@@ -312,12 +312,14 @@ impl Sim {
             self.plugins_mind_fire(id);
         }
         let Some(p) = self.players.get_mut(&id) else { return };
+        let dead = p.health <= 0.0;
         if extinguished && p.env.extinguish_cooldown <= 0 {
             // `playEntityOnFireExtinguishedSound`.
             p.env.extinguish_cooldown = 20;
             let pitch = 1.6 + (fastrand::f32() - fastrand::f32()) * 0.4;
             self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.generic.extinguish_fire", bedrock: "", pos, volume: 0.7, pitch });
-            if burned {
+            // (Not what dies of the lava.)
+            if burned && !dead {
                 self.goes_out(pos, size[0], size[1]);
             }
         }
@@ -405,7 +407,7 @@ impl Sim {
             Deed::LavaHurt => {
                 if self.hurt(id, 4.0, DamageKind::Lava, None, 0.0) {
                     let pitch = 2.0 + fastrand::f32() * 0.4;
-                    self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.generic.burn", bedrock: "fizz", pos, volume: 0.4, pitch });
+                    self.broadcast_near(pos, 16.0, Event::Sound { java: "entity.generic.burn", bedrock: "", pos, volume: 0.4, pitch });
                 }
             }
             Deed::MeltPowderSnow(b) => {

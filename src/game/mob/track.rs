@@ -216,6 +216,9 @@ pub enum MobUpdate {
         pos: Option<[f64; 3]>,
         /// Where the mob is now (its move is sent later).
         at: Option<[f64; 3]>,
+        /// It is the end of the mob, of which Bedrock shows the death alone.
+        #[serde(default)]
+        deadly: bool,
     },
     /// Swung an arm.
     Swing {

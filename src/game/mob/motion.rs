@@ -1326,7 +1326,7 @@ fn apply_effects(m: &mut Mob, cx: &mut Cx, effects: Effects) {
             Deed::LavaHurt => {
                 if !m.fire_immune() && combat::hurt(m, cx, Damage::of(DamageKind::Lava), 4.0) && !m.silent {
                     let p = 2.0 + m.rng.float() * 0.4;
-                    combat::mob_sound(m, cx, "entity.generic.burn", "fizz", 0.4, p);
+                    combat::mob_sound(m, cx, "entity.generic.burn", "", 0.4, p);
                 }
             }
             Deed::MeltPowderSnow(p) => {
@@ -1905,7 +1905,7 @@ pub fn lava_ignite_and_hurt(m: &mut Mob, cx: &mut Cx) {
     ignite_for_ticks(m, 300, None);
     if combat::hurt(m, cx, Damage::of(DamageKind::Lava), 4.0) && !m.silent {
         let p = 2.0 + m.rng.float() * 0.4;
-        combat::mob_sound(m, cx, "entity.generic.burn", "fizz", 0.4, p);
+        combat::mob_sound(m, cx, "entity.generic.burn", "", 0.4, p);
     }
 }
 

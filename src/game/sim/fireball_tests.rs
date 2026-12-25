@@ -333,3 +333,16 @@ fn a_rocket_along_a_wall_is_heard_walking_and_told_of_each_tick() {
     }
     assert!(steps.len() >= 2 && steps.iter().all(|s| s.0.ends_with(".step") && s.1.is_empty() && s.2 == 6), "{steps:?}");
 }
+
+/// Java shows the flames alone; Mojang's Bedrock server also lets one hear it.
+#[test]
+fn a_campfire_lit_by_a_shot_is_heard_on_bedrock() {
+    let mut s = sim("fb_campfire");
+    let (_id, mut rx) = join(&mut s, [0.5, -60.0, -3.5]);
+    s.command_setblock([0, -60, 4], "campfire[lit=false]");
+    summoned(&mut s, "small_fireball", [0.5, -59.8, 2.5], [0.0, 0.0, 1.0], "");
+    fly(&mut s, 5);
+    assert_eq!(registry().prop(s.bs([0, -60, 4]), "lit"), Some("true"));
+    let heard = std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(&**e, Event::LevelSound { name: "ignite", pos: [0.0, -60.0, 4.0], .. })).count();
+    assert_eq!(heard, 1);
+}

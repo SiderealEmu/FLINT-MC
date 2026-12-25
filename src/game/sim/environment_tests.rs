@@ -302,13 +302,51 @@ fn burning_to_death_says_so() {
     p.env.fire = 40;
     tick(&mut t, id, 1);
     assert!(t.players[&id].dead);
-    let mut msg = None;
+    let (mut msg, mut blows, mut died) = (None, Vec::new(), 0);
     while let Ok(e) = rx.try_recv() {
-        if let Event::YouDied { message, .. } = &*e {
-            msg = Some(message.to_plain());
+        match &*e {
+            Event::YouDied { message, .. } => msg = Some(message.to_plain()),
+            Event::Hurt { deadly, .. } => blows.push(*deadly),
+            Event::Died { .. } => died += 1,
+            _ => {}
         }
     }
     assert_eq!(msg.as_deref(), Some("p1000 burned to death"));
+    assert_eq!((blows, died), (vec![true], 1), "Bedrock shows the death alone, to the dead player too");
+}
+
+/// What Bedrock is not told as a blow (tools/bedrock_diff, `harm`): only what truly kills.
+#[test]
+fn a_totem_makes_a_deadly_blow_a_blow() {
+    let mut t = sim("env-totem");
+    let (id, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    let deadly = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>| {
+        let mut out = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            match &*e {
+                Event::Hurt { deadly, .. } => out.push(*deadly),
+                Event::MobUpdates(l) => out.extend(l.iter().filter_map(|u| if let crate::game::mob::track::MobUpdate::Damage { deadly, .. } = u { Some(*deadly) } else { None })),
+                _ => {}
+            }
+        }
+        out
+    };
+    t.players.get_mut(&id).unwrap().inv.slots[crate::game::inventory::OFFHAND] = ItemStack::new(items::item_id("totem_of_undying").unwrap(), 1);
+    t.hurt(id, 50.0, DamageKind::Magic, None, 0.0);
+    assert_eq!(deadly(&mut rx), [false], "saved");
+    t.players.get_mut(&id).unwrap().invulnerable = 0;
+    t.hurt(id, 50.0, DamageKind::Magic, None, 0.0);
+    assert_eq!(deadly(&mut rx), [true]);
+    let cow = t.summon_nbt("cow", [2.5, -60.0, 0.5], &super::brain_tests::nbt("{NoAI:1b}")).unwrap();
+    super::decor_tests::step(&mut t, 2); // (The player sees the cow.)
+    for (harm, last) in [(3.0, false), (50.0, true)] {
+        if let Some(m) = t.mobs.list.get_mut(&cow) {
+            m.invulnerable_time = 0;
+        }
+        t.hurt_mob_with(cow, harm, crate::game::mob::Damage::of(DamageKind::Magic));
+        super::decor_tests::step(&mut t, 1);
+        assert_eq!(deadly(&mut rx), [last]);
+    }
 }
 
 #[test]

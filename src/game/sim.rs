@@ -3189,6 +3189,8 @@ impl Sim {
         self.send_post_effects(id);
         self.border_sync(id);
         self.tick_rate_sync(id);
+        // (`ServerLevel.onTrackingStart`.)
+        self.in_ent_level(id, |s| s.update_sleeping_list());
         self.plugin_join(id);
     }
 
@@ -5850,7 +5852,7 @@ impl Sim {
         if let Some(b) = blocked.filter(|_| amount <= 0.0) {
             if full {
                 match b.broke {
-                    true => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos)),
+                    true => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos, false)),
                     false => self.on_blocked(id, b),
                 }
                 self.player_hurt_sound(id, kind, false);
@@ -5908,12 +5910,13 @@ impl Sim {
             p.add_exhaustion(kind.exhaustion());
         }
         let dead = p.health <= 0.0;
+        let deadly = dead && (kind.bypasses_invulnerability() || super::sim::effects::totem(p).is_none());
         p.last_damage = Some((kind, now));
         let pos = p.snap.pos;
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
             Some(b) if full && !b.broke => self.on_blocked(id, b),
-            _ if full => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos)),
+            _ if full => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos, deadly)),
             _ => {}
         }
         if full {
@@ -5999,7 +6002,7 @@ impl Sim {
         self.entity_died(id, pos, xp, true);
         let ev = Arc::new(Event::Died { id });
         self.players.overhear(&ev);
-        for o in self.players.values().filter(|o| o.snap.id != id || o.snap.edition == super::Edition::Java) {
+        for o in self.players.values() {
             let _ = o.tx.send(ev.clone());
         }
         self.plugin_death(id, &message.to_plain());

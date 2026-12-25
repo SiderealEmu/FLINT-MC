@@ -4109,18 +4109,14 @@ impl Conn {
                 }
                 self.equipment(*id, equipment);
             }
-            // /kill has no hurt animation on Bedrock, only the death.
-            Event::Hurt { kind: crate::game::DamageKind::Kill, .. } => {}
+            // What kills has no hurt animation on Bedrock, only the death.
+            Event::Hurt { kind: crate::game::DamageKind::Kill, .. } | Event::Hurt { deadly: true, .. } => {}
             Event::Hurt { id, kind, pos, .. } => self.hurt_event(*id, super::mobs::hurt_cause(*kind), pos),
             Event::Crit { id, magic } => self.crit(*id, *magic),
             Event::AttackMeter(meter) => self.attack_meter(*meter),
             Event::BedrockPlayerEvent { id, event, data } => self.actor_event(*id, *event, *data),
             Event::KineticHit { id } => self.actor_event(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 2),
-            Event::Died { id } => {
-                if *id != self.id {
-                    self.actor_event(*id, ACTOR_EVENT_DEATH, 0);
-                }
-            }
+            Event::Died { id } => self.actor_event(*id, ACTOR_EVENT_DEATH, 0),
             Event::Using { id, hand } => self.using(*id, *hand),
             Event::Bite { id, stack } => {
                 // The crumbs and the crunch of eating: the item's id. (There is room for its data

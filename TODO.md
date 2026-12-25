@@ -414,6 +414,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   Bedrock (script `events`, `EVENT=grow`: 26 blocks that change with time)
 - [x] What burned hisses and smokes on Bedrock when it goes out in water or rain (scripts `harm`: 23 ways
   in which a player comes to harm, and `events` with `EVENT=burn`)
+- [x] Who is frozen through shivers on Bedrock, a deadly blow shows the death alone (to the dead player too), lava hisses no
+  more at each hurt, a campfire or candle lit by a fire charge is heard (scripts `harm`, `events`)
 - [x] Bedrock's bed screen counts who sleeps and how many have to (script `sleepers`)
 
 ## Players

@@ -776,6 +776,8 @@ impl Sim {
     /// tell its players when that changed.
     pub(super) fn update_sleeping_list(&mut self) {
         if self.players.is_empty() {
+            let d = self.dim().index();
+            self.players.sleep[d] = SleepCount::default();
             return;
         }
         let mut now = SleepCount::default();

@@ -1451,7 +1451,7 @@ impl Sim {
             // A shield in the way: the block sound, and no push.
             self.on_blocked(id, b);
         } else {
-            self.tell_hurt(super::shield::told(id, kind, attacker, from, pos));
+            self.tell_hurt(super::shield::told(id, kind, attacker, from, pos, false));
             self.jolt(id, kind, attacker, from, false);
         }
         self.adv_player_hurt(id, &Damage { direct, attacker, ..Damage::of(kind) }, 0.0, 0.0, is_blocked);
@@ -1916,6 +1916,9 @@ impl Sim {
                     let campfire = super::campfire::is_campfire(registry().block_of(state).name);
                     if burning && super::campfire::can_light(state) && (!campfire || self.projectile_may_interact(owner, p)) {
                         self.set_block_flags(p, kind::set_bool(state, "lit", true), fl::ALL | fl::IMMEDIATE);
+                        // (Java says nothing here, Mojang's Bedrock server does.)
+                        let at = p.map(|c| c as f64 + 0.5);
+                        self.broadcast_near(at, 16.0, Event::LevelSound { pos: p.map(f64::from), name: "ignite", extra: -1, state: 0, entity: "" });
                     }
                 }
                 "ChorusFlowerBlock" if self.projectile_may_interact(owner, p) && self.projectile_may_break(m, owner, p) => {

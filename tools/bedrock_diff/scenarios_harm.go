@@ -183,6 +183,7 @@ func init() {
 	eventCases = append(eventCases,
 		eventCase{name: "burn: a cow is put into water", java: burning, then: []string{"setblock X -60 Z air", "tp @e[type=cow] X+0.5 -61 Z+3"}, ticks: 20},
 		eventCase{name: "burn: it rains on a cow", java: burning, then: []string{"setblock X -60 Z air", "weather rain"}, ticks: 20},
-		eventCase{name: "burn: a cow in snow", java: burning, then: []string{"weather clear", "setblock X -60 Z powder_snow"}, ticks: 40},
+		eventCase{name: "burn: a cow in snow", java: []string{"weather clear", "setblock X -62 Z powder_snow", "setblock X -61 Z powder_snow"}, then: []string{"summon cow X -61 Z"}, ticks: 200},
+		eventCase{name: "burn: a cow in lava", java: []string{"setblock X -62 Z lava", "setblock X -61 Z lava"}, then: []string{"summon cow X -61 Z"}, ticks: 60},
 	)
 }
