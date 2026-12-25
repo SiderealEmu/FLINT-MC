@@ -152,7 +152,7 @@ the other edition download a small resource pack when they join (`src/looks`).
   has thirteen poses, and always arms.) The server works out each limb's turn, since Bedrock's hang
   on the body and Java's do not (`src/bedrock/stand.rs`).
 - **Illusioners, killer rabbits and spectral arrows** in their own colours; Bedrock has none of them.
-  The copies an illusioner makes of itself are missing.
+  An illusioner's four copies of itself are there under every look.
 - **The world border** as Java's wall of light, blue, green or red.
 
 The pictures and the sounds are Mojang's: the first start downloads those few from Mojang's own

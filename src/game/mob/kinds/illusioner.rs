@@ -1,7 +1,7 @@
 //! Illusioners (vanilla `Illusioner`): bow-wielding spellcasters. They turn invisible for a
 //! minute (Java clients then draw mirror images around them), blind each new target on Hard
 //! days, and shoot arrows like a skeleton. Bedrock has no illusioner: it is shown as an
-//! evoker.
+//! evoker, and its images as bodies of their own (`bedrock/conn/mirrors.rs`).
 
 use crate::game::mob::scene::Kinds;
 use super::super::goals::basic::{Float, LookAtPlayer, LookTarget, RandomStroll};
