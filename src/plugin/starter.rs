@@ -35,6 +35,7 @@ const CHAPTERS: &[(&str, &str)] = &[
     ("server.md", include_str!("../../plugin-sdk/guide/server.md")),
     ("data.md", include_str!("../../plugin-sdk/guide/data.md")),
     ("examples.md", include_str!("../../plugin-sdk/guide/examples.md")),
+    ("paper.md", include_str!("../../plugin-sdk/guide/paper.md")),
 ];
 const SDK_MIT: &str = include_str!("../../plugin-sdk/LICENSE-MIT");
 const SDK_APACHE: &str = include_str!("../../plugin-sdk/LICENSE-APACHE");

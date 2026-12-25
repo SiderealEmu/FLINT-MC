@@ -23,6 +23,7 @@
 //! - staff read what the server's anti-cheat finds wrong with a player, with a word to click on that
 //!   takes them there. `/suspects [player]` says what there was so far, and `/trust <player>` has
 //!   everything of theirs go through (`/trust <player> off`: no more);
+//! - whoever has the permission `staff.slot` comes in even if the server is full;
 //! - `/listing <text>` has the server list say something else (`|` starts a second line),
 //!   `/listing reset` what it said before;
 //! - `/lineup` says how every plugin in the folder is doing, and `/lineup <on|off> <plugin>`
@@ -269,6 +270,7 @@ impl Staff {
 
 impl Plugin for Staff {
     fn enable() -> Result<Self, String> {
+        permission::declare("staff.slot", "Join when the server is full", 2)?;
         permission::declare("staff.suspects", "Read what the anti-cheat finds wrong", 2)?;
         permission::declare("staff.vanish", "Vanish, and see who has vanished", 2)?;
         for (name, usage, what) in [
@@ -299,6 +301,10 @@ impl Plugin for Staff {
             p.vanish(Some("staff.vanish"));
         }
         Ok(Staff { told: Vec::new(), scouted: Vec::new() })
+    }
+
+    fn on_login(&mut self, _name: String, uuid: String, _edition: Edition, _address: Option<String>) -> LoginOutcome {
+        if permission::of(&uuid, "staff.slot") { LoginOutcome::Admit } else { LoginOutcome::Allow }
     }
 
     fn on_suspicion(&mut self, player: Player, what: Suspicion, details: String, times: u32, prevents: bool) -> SuspicionOutcome {

@@ -13,7 +13,7 @@ use super::*;
 use crate::game::menu::{MenuKind, Store};
 use crate::game::mob::errand::{self, Hunt};
 use crate::game::mob::motion::view_vector;
-use crate::plugin::{self as pl, Ev, News, Weather, mods};
+use crate::plugin::{self as pl, Ev, News, Picked, Weather, mods};
 use crate::world::dim::Dim;
 
 /// How long a mob that was told to leave someone alone does not ask about them again.
@@ -89,6 +89,49 @@ impl Sim {
             let at = api_pos(bed, self.dim());
             self.plugins.news.push(News::Wake(p, at));
         }
+    }
+
+    /// The bed or the anchor at `at` is about to be where a player comes back: false when a plugin
+    /// will not have that.
+    pub(super) fn plugin_set_spawn(&mut self, id: i32, at: [i32; 3]) -> bool {
+        if !self.plugins.wants(Ev::SetSpawn) {
+            return true;
+        }
+        let Some(p) = self.api_player(id) else { return true };
+        let at = api_pos(at, self.dim());
+        self.with_plugins(|rt, h| rt.on_set_spawn(h, &p, at)).unwrap_or(true) && self.players.contains_key(&id)
+    }
+
+    /// This level's morning is about to come because enough of its players slept: false when a
+    /// plugin has the night go on, or did a moment ago.
+    pub(super) fn plugin_night_skip(&mut self) -> bool {
+        if !self.plugins.wants(Ev::NightSkip) {
+            return true;
+        }
+        let (now, d) = (self.worlds.overworld.game_time(), self.dim());
+        if self.plugins.long_nights.get(&d).is_some_and(|&until| now < until) {
+            return false;
+        }
+        let mut sleepers: Vec<i32> = self.players.values().filter(|p| p.sleep.bed.is_some()).map(|p| p.snap.id).collect();
+        sleepers.sort_unstable();
+        let sleepers: Vec<_> = sleepers.into_iter().filter_map(|id| self.api_player(id)).collect();
+        let over = self.with_plugins(|rt, h| rt.on_night_skip(h, api_dim(d), &sleepers)).unwrap_or(true);
+        match over {
+            true => drop(self.plugins.long_nights.remove(&d)),
+            false => drop(self.plugins.long_nights.insert(d, now + LEFT_ALONE)),
+        }
+        over
+    }
+
+    // ---------- the item of what one points at ----------
+
+    /// A player wants the item of something: false when a plugin says no, or when they are gone.
+    pub(super) fn plugin_pick(&mut self, id: i32, data: bool, what: impl FnOnce(&Sim) -> Option<Picked>) -> bool {
+        if !self.plugins.wants(Ev::PickItem) {
+            return true;
+        }
+        let (Some(p), Some(what)) = (self.api_player(id), what(self)) else { return true };
+        self.with_plugins(|rt, h| rt.on_pick_item(h, &p, &what, data)).unwrap_or(true) && self.players.contains_key(&id)
     }
 
     // ---------- swings at nothing ----------

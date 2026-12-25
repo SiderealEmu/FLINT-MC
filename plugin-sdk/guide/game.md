@@ -40,6 +40,27 @@ Content::new()
 - Checked with scripted clients of both editions (`/loot` from a chest table and from a
   zombie on Java, `/loot` on Bedrock); not yet in a real game.
 
+### What is in a chest this time
+
+A chest that came with a loot table is empty until somebody looks into it: then the game rolls the
+table, once. `on_loot` hears of that moment, with who opened it (nobody, if it is broken or a
+hopper reaches in), and may put something else there:
+
+```rust
+fn on_loot(&mut self, table: String, at: Location, player: Option<Player>, mut items: Vec<ItemStack>) -> LootOutcome {
+    let Some(player) = player else { return LootOutcome::Allow };
+    if table.starts_with("minecraft:chests/") && self.birthdays.contains(&player.uuid) {
+        items.push(ItemStack::new("minecraft:cake", 1));
+        return LootOutcome::Change(items);
+    }
+    LootOutcome::Allow
+}
+```
+
+It is there for carts, barrels, pots and whatever else holds loot too, in the land and in what a
+plugin builds. The example [`treasure`](../examples/treasure/src/lib.rs) goes further: everybody finds
+loot of their own in such a chest, however many were there before.
+
 ## What is left behind
 
 A loot table says what drops everywhere and always. A plugin that has to know who dug, or

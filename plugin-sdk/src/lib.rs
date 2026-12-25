@@ -59,8 +59,8 @@ pub use bindings::flint::plugin::types::{
     CustomPainting, CustomParticle, CustomRecipe, CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField,
     Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, FullPicture,
     GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
-    LoginOutcome, LootChange, LootEdit, LootEntry, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
-    OreSpread, OreTarget, Outcome, PermissionSpec, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginEnd, PluginInfo,
+    LoginOutcome, LootChange, LootEdit, LootEntry, LootOutcome, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
+    OreSpread, OreTarget, Outcome, PermissionSpec, Picked, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginEnd, PluginInfo,
     PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
     ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
     ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
@@ -263,7 +263,7 @@ pub mod prelude {
         EnchantOutcome, EnchantmentFound, ExperienceOutcome, FightWay, Fighter, FireCause, FishOutcome, FishWaitOutcome, FollowTask, FoundPlace, HealCause,
         HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnockbackCause, KnockbackOutcome, KnownTrade, LeadEnd, Leftover, LootCondition, LootLine,
         MachineOutcome, Made, MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective,
-        Onlookers, OreBed, Origin, PatrolTask, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, Raid, RaidState, RaidStep, Rarity,
+        Onlookers, OreBed, Origin, PatrolTask, Picked, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, Raid, RaidState, RaidStep, Rarity,
         RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StayTask, StructureClick, StructureClicks,
         StructureHit, StructurePos, Suspicion, SuspicionOutcome, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
@@ -273,7 +273,7 @@ pub mod prelude {
         CommandGiven, CommandPart, CommandSender, CommandTakes, CommandValue, Content, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem,
         CustomMob, CustomModel, CustomPainting, CustomParticle, CustomRecipe, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction,
         Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, FullPicture, GameMode, Given, Hand,
-        HttpRequest, HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootPool, MapMarker, MenuClick,
+        HttpRequest, HttpResponse, ItemMenu, ItemStack, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootOutcome, LootPool, MapMarker, MenuClick,
         MobShape, MobState, ModelAxis, ModelPose, Operator, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginEnd, PluginInfo, PluginStanding,
         PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, ShownLight, ShownSea, SignOutcome, SocketEnd, SocketEvent,
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
@@ -513,6 +513,23 @@ pub trait Plugin: 'static {
     fn on_pickup_item(&mut self, player: Player, item: ItemStack, entity: i32) -> Outcome {
         Outcome::Unhandled
     }
+    /// A player wants the item of the block or the entity they point at in their hand, with the middle
+    /// mouse button or the key for it (cancellable: they go on holding what they hold). `data`: they
+    /// held the control key too, which copies a chest with what is in it.
+    fn on_pick_item(&mut self, player: Player, what: Picked, data: bool) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A mob is about to pick up the dropped item `entity` (cancellable: it leaves it, and asks again
+    /// after five seconds at the soonest).
+    fn on_mob_pickup(&mut self, mob: Entity, item: ItemStack, entity: i32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A chest, a barrel, a cart or another container that came with a loot table is looked into for the
+    /// first time, or broken, or reached into by a hopper: `items` are what the table gives this time,
+    /// and `player` is who opened it. Answer [`LootOutcome::Change`] to have something else in it.
+    fn on_loot(&mut self, table: String, at: Location, player: Option<Player>, items: Vec<ItemStack>) -> LootOutcome {
+        LootOutcome::Unhandled
+    }
     /// A player finished eating or drinking (cancellable: no effect, they keep it).
     fn on_consume(&mut self, player: Player, item: ItemStack) -> Outcome {
         Outcome::Unhandled
@@ -533,6 +550,17 @@ pub trait Plugin: 'static {
     }
     /// A player is lying down in a bed (cancellable: they stay up).
     fn on_sleep(&mut self, player: Player, bed: BlockPos) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// Enough players have slept long enough in this dimension, and its morning is about to come
+    /// (cancellable: the night goes on, they sleep on, and it asks again after five seconds at the
+    /// soonest).
+    fn on_night_skip(&mut self, dimension: Dimension, sleepers: Vec<Player>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A bed or a respawn anchor is about to be the place where a player comes back when they die
+    /// (cancellable: that place stays where it was).
+    fn on_set_spawn(&mut self, player: Player, pos: BlockPos) -> Outcome {
         Outcome::Unhandled
     }
     /// A player got up from a bed.
@@ -1944,6 +1972,11 @@ impl Player {
     }
     pub fn kick(&self, reason: &str) {
         server::kick(self.id, reason)
+    }
+    /// Why the server sent them away, in `on_quit`: `/kick`, a ban, a plugin, too long without a move.
+    /// None: they left by themselves, or their connection broke.
+    pub fn kicked(&self) -> Option<String> {
+        server::kicked(self.id)
     }
     /// Ban them, for so many seconds or for good, and disconnect them. `by` is who does it, as
     /// `/banlist` shows it.
@@ -6035,6 +6068,13 @@ pub mod permission {
     pub fn declare(node: &str, description: &str, default_level: u8) -> Result<(), String> {
         crate::server::register_permission(&crate::PermissionSpec { node: node.to_string(), description: description.to_string(), default_level })
     }
+
+    /// Whether somebody has a permission who need not be here, by their UUID: who is logging in
+    /// ([`Plugin::on_login`](crate::Plugin::on_login)), the owner of a plot. ([`Player::has_permission`](crate::Player::has_permission)
+    /// is for those who are.)
+    pub fn of(uuid: &str, node: &str) -> bool {
+        crate::server::member_has_permission(uuid, node)
+    }
 }
 
 /// A web socket: a line to a service that stays open and carries messages both ways, such as
@@ -6399,6 +6439,15 @@ pub mod rt {
         fn on_pickup_item(player: Player, item: ItemStack, entity: i32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_pickup_item(player, item, entity))
         }
+        fn on_pick_item(player: Player, what: Picked, data: bool) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_pick_item(player, what, data))
+        }
+        fn on_mob_pickup(mob: Entity, item: ItemStack, entity: i32) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_mob_pickup(mob, item, entity))
+        }
+        fn on_loot(table: String, at: Location, player: Option<Player>, items: Vec<ItemStack>) -> LootOutcome {
+            with(LootOutcome::Unhandled, |p| p.on_loot(table, at, player, items))
+        }
         fn on_consume(player: Player, item: ItemStack) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_consume(player, item))
         }
@@ -6491,6 +6540,12 @@ pub mod rt {
         }
         fn on_sleep(player: Player, bed: BlockPos) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_sleep(player, bed))
+        }
+        fn on_night_skip(dimension: Dimension, sleepers: Vec<Player>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_night_skip(dimension, sleepers))
+        }
+        fn on_set_spawn(player: Player, pos: BlockPos) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_set_spawn(player, pos))
         }
         fn on_wake(player: Player, bed: BlockPos) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_wake(player, bed))

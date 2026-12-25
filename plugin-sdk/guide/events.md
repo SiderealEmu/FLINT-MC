@@ -25,8 +25,8 @@ hears of what shots hit only as long as that is forbidden.
 
 | Method | When | Can cancel |
 | --- | --- | --- |
-| `on_login` | someone is about to join (name, UUID, edition, address) | `LoginOutcome::Deny(reason)` |
-| `on_join`, `on_quit` | a player joined or is leaving | |
+| `on_login` | someone is about to join (name, UUID, edition, address) | `LoginOutcome::Deny(reason)`, or `Admit`: they come in even if the server is full |
+| `on_join`, `on_quit` | a player joined or is leaving (`Player::kicked` tells why the server sent them away, if it did) | |
 | `on_announce` | the server is about to tell everyone that a player joined, left or died (`Announcement`) | yes (nothing is said), or other words (`ChatOutcome::Rewrite`) |
 | `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`), or say how the whole line looks (`ChatOutcome::Format("§6[VIP] Alex§7: §f{message}")`) |
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
@@ -56,7 +56,10 @@ hears of what shots hit only as long as that is forbidden.
 | `on_change_dimension` | a player arrived in another dimension | |
 | `on_teleport` | a command, an ender pearl or a chorus fruit is about to put a player somewhere else (`TeleportCause`; portals: `on_portal`) | yes (they stay) |
 | `on_sleep`, `on_wake` | a player lies down in a bed, or got up from it | sleeping: yes (they stay up) |
+| `on_night_skip` | enough players have slept long enough, and the morning is about to come | yes (the night goes on, they sleep on, and it asks again after five seconds at the soonest) |
+| `on_set_spawn` | a bed or a respawn anchor is about to be the place where a player comes back | yes (that place stays where it was) |
 | `on_hold_slot` | a player turned to another slot of the hotbar | |
+| `on_pick_item` | a player wants the item of what they point at in their hand, with the middle mouse button (`Picked`: a block or an entity) | yes (they go on holding what they hold) |
 | `on_hunger` | a player is about to lose a point of food | yes |
 | `on_swing` | a player swung their arm at nothing: a click of the attack button with no block or entity in reach (`item` is what they hold; `Player::looking_at` finds what is further away) | |
 | `on_blow` | a player swung their arm at somebody or at nothing: whom it struck and how far the weapon had recharged | |
@@ -70,6 +73,7 @@ hears of what shots hit only as long as that is forbidden.
 | `on_trade` | a player bought something from a villager or a wandering trader | |
 | `on_advancement` | a player finished an advancement (its id, and its title when it has a place on the screen) | |
 | `on_open_container`, `on_close_container` | a player looks into a block or an entity: a chest, a furnace, a cart, a villager's trades (`screen` is the game's name for it, `minecraft:generic_9x3`); or closed that screen | opening: yes (it stays shut) |
+| `on_loot` | a chest, a barrel or a cart that came with a loot table is looked into for the first time, or broken, or reached into by a hopper (`items` are what the table gives) | `LootOutcome::Cancel` (it is empty), or other items (`Change`) |
 | `on_move_items` | a player is about to move items on a screen of the game's, their own inventory too (`changes` are the slots that will hold something else; see [the game's own screens](game.md#the-games-own-screens)) | yes (nothing moves) |
 | `on_prepare_result` | something is about to come out of a crafting grid, an anvil or another work block (see [the game's own screens](game.md#the-games-own-screens)) | `MadeOutcome::Cancel` (nothing does), or something else (`Change`) |
 | `on_hopper_move` | a hopper, a cart with a hopper or a dropper is about to move an item from one block or entity into another | yes (it stays, and a hopper asks again after its usual pause) |
@@ -85,6 +89,7 @@ hears of what shots hit only as long as that is forbidden.
 | `on_target` | a mob goes after someone now | yes (it leaves them alone, and asks again after five seconds at the earliest) |
 | `on_arrive` | a mob or a person is where `walk_to` sent it, or at a place of its rounds (`there` is false when it gave up on the way): see [guards and companions](mobs.md#guards-and-companions) | |
 | `on_transform` | a mob is about to turn into another: a villager into a zombie villager, a pig struck by lightning, a zombie under water, a tadpole that grows up (`into` is the kind) | yes (it stays what it is, and asks again after five seconds at the earliest) |
+| `on_mob_pickup` | a mob is about to pick up an item from the ground | yes (it leaves it, and asks about the same one again after five seconds at the soonest) |
 | `on_item_despawn` | an item has lain on the ground for five minutes and is about to vanish | yes (it lies there for another five) |
 | `on_mount`, `on_dismount` | a player or a mob is about to get on something, or got off | getting on: yes |
 | `on_plate_press` | somebody or something is about to press a pressure plate, vanilla's or a plugin's (a player comes as an entity of the kind `minecraft:player` with their player id) | yes (it stays up, and asks about the same one again after a second) |
@@ -138,8 +143,8 @@ hears of what shots hit only as long as that is forbidden.
 | `on_place_found` | the nearest structure or biome a plugin looked for (see [records, borders and finding places](players.md#records-borders-and-finding-places)) | |
 
 Return `Outcome::Allow` to let it happen or `Outcome::Cancel` to stop it. When several
-plugins handle the same event, they are asked in file-name order and the first `Cancel`
-wins.
+plugins handle the same event, the first `Cancel` wins. Whom of them it asks first is told in
+[plugins that go together](../README.md#plugins-that-go-together).
 
 What cannot be cancelled is told a moment later, when the plugins have their turn in the
 same tick or the next: the player or the entity is as it was when it happened, and the

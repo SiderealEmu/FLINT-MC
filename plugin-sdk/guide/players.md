@@ -60,6 +60,16 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   changed is in the player's file within a second, and is what they find when they come
   back, even in the next moment. Each player who is asked for is read from the disk: go
   through hundreds of them over several ticks, not in one call.
+- **Room on a full server** for some: their permission is asked for by UUID, as they are not here yet.
+  Bans and the allow list come first, and another plugin may still refuse them.
+
+  ```rust
+  fn on_login(&mut self, _name: String, uuid: String, _edition: Edition, _address: Option<String>) -> LoginOutcome {
+      if permission::of(&uuid, "club.slot") { LoginOutcome::Admit } else { LoginOutcome::Allow }
+  }
+  ```
+- **Why somebody left:** in `on_quit`, `player.kicked()` is the reason the server sent them away with
+  (`/kick`, a ban, a plugin, too long without a move). None: they went by themselves, or their line broke.
 - **Workstations:** crafting table, anvil, grindstone, cartography table, loom, smithing
   table and stonecutter. What is left in them goes back to the player, and an anvil opened
   this way never wears down.

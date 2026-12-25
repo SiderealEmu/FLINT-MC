@@ -60,6 +60,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   sky of one's own, fire and frost, names in the player list, ranks above heads,
   a call for help with words to click on, another text in the server list, its own lines for
   joining, leaving and dying, and switching plugins on and off.
+- [`treasure`](../examples/treasure/src/lib.rs) has every player find loot of their own in the
+  chests of the world, and keeps what they leave there.
 - [`herald`](../examples/herald/src/lib.rs) tells whoever listens (`/herald listen`) what
   players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
   `pressing`, `hunting`...) keeps it from happening: a short example of each of those events.
