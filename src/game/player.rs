@@ -323,9 +323,9 @@ pub struct Player {
     /// (sim/plugin_counts.rs).
     pub counted: std::collections::BTreeMap<super::stats::Stat, i32>,
     pub carried: Option<Box<[super::item::ItemStack]>>,
-    /// Items worn down since the last tick: the stack before and its new damage (for the
-    /// item_durability_changed advancement trigger; sim/commands/triggers.rs).
-    pub wear_later: Vec<(super::item::ItemStack, u16)>,
+    /// Items worn down since the last look: the slot, the stack before and its new damage (for
+    /// the item_durability_changed advancement trigger; sim/commands/triggers.rs).
+    pub wear_later: Vec<(usize, super::item::ItemStack, u16)>,
     /// Whether plugins have a say in how things wear, and what waits for them: the slot, what was
     /// in it and by how much (sim/plugin_makes.rs).
     pub wear_asks: bool,
@@ -1473,6 +1473,7 @@ impl Player {
         c.put("XpLevel", || Tag::Int(self.xp_level));
         c.put("XpP", || Tag::Float(self.xp_progress));
         c.put("XpTotal", || Tag::Int(self.xp_total));
+        c.put("XpSeed", || Tag::Int(self.extra.int("XpSeed").unwrap_or(0) as i32));
         c.put("Score", || Tag::Int(self.score));
         c.put("playerGameType", || Tag::Int(gamemode as i32));
         c.put_or_remove("previousPlayerGameType", || before.map(|g| Tag::Int(g as i32)));

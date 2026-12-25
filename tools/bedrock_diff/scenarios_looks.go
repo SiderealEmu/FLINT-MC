@@ -2,9 +2,11 @@ package main
 
 import (
 	"archive/zip"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -69,14 +71,26 @@ func init() {
 				return
 			}
 			a := e.Join("Looker")
-			files := a.packFiles()
 			want := []string{"manifest.json", "ui/_ui_defs.json", "ui/hud_screen.json", "ui/flint_sword.json", "particles/flint_sweep_attack.json", "textures/flint/ui/crosshair_attack_indicator_progress.png",
 				"sounds/flint/player/attack/sweep1.ogg", "entity/evocation_illager.entity.json", "entity/rabbit.entity.json", "entity/arrow.entity.json", "models/entity/armor_stand.geo.json", "particles/flint_border_still_x0.json"}
-			missing := []string{}
-			for _, f := range want {
-				if !files[f] {
-					missing = append(missing, f)
+			look := func() (files map[string]bool, missing []string) {
+				files = a.packFiles()
+				for _, f := range want {
+					if !files[f] {
+						missing = append(missing, f)
+					}
 				}
+				return
+			}
+			files, missing := look()
+			if len(missing) > 0 {
+				// A file of Mojang's did not arrive. The server asks again after a minute, and who
+				// joins then gets the whole pack.
+				fmt.Printf("  the pack lacks %v: joining again in 80 seconds\n", missing)
+				a.Close()
+				time.Sleep(80 * time.Second)
+				a = e.Join("Looker")
+				files, missing = look()
 			}
 			e.Check("the pack arrives whole", len(missing) == 0, "%d files, missing %v", len(files), missing)
 
