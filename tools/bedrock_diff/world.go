@@ -23,6 +23,9 @@ type World struct {
 	// the like); no entry = nothing in it.
 	extra  map[[3]int32]*[4096]uint32
 	chunks map[[2]int32]bool
+	// The middle of what the client is shown and how far that goes, in chunks.
+	middle [2]int32
+	around int32
 	// What the server told of blocks with data of their own, by position. What was told of a
 	// block that is gone stays.
 	Actors  map[[3]int32]map[string]any

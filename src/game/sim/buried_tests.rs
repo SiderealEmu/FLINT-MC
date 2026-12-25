@@ -3,7 +3,7 @@
 use super::redstone_tests::{TestSim, sim, st};
 use super::update::*;
 use super::*;
-use crate::world::buried::{Bared, rock};
+use crate::world::buried::{Bared, Hiding, rock};
 use crate::world::chunk::Chunk;
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
@@ -29,8 +29,12 @@ impl Client {
     /// It gets a chunk, as it is packed for everybody.
     fn sent(&mut self, w: &World, pos: ChunkPos) {
         let real = w.real_chunk(pos).unwrap();
-        let (chunk, hiding) = w.buried(pos, &real);
-        let chunk = chunk.unwrap_or_else(|| Chunk::clone(&real));
+        let out = w.buried(pos, &real);
+        self.gets(w, pos, &real, out);
+    }
+
+    fn gets(&mut self, w: &World, pos: ChunkPos, real: &Chunk, (chunk, hiding): (Option<Chunk>, Hiding)) {
+        let chunk = chunk.unwrap_or_else(|| Chunk::clone(real));
         self.wrong.retain(|p| ChunkPos::of_block(p[0], p[2]) != pos);
         for y in 0..crate::world::chunk::sections() as i32 * 16 {
             for (x, z) in (0..256).map(|i| (i & 15, i >> 4)) {
@@ -44,6 +48,13 @@ impl Client {
         let (open, again) = self.bared.meet(w, pos, |p| self.chunks.contains_key(p));
         assert!(again.is_empty());
         open.iter().for_each(|s| self.set_all(s));
+    }
+
+    /// The same if it was packed before there were any chunks beside it.
+    fn sent_alone(&mut self, w: &World, pos: ChunkPos) {
+        let real = w.real_chunk(pos).unwrap();
+        let out = crate::world::buried::leave_out(&real, |_, _| None);
+        self.gets(w, pos, &real, out.map_or_else(|| (None, Default::default()), |(c, plain)| (Some(c), Hiding { plain: Some(plain), guess: 0b111_101_111 })));
     }
 
     fn set(&mut self, p @ [x, y, z]: [i32; 3], state: u16) {
@@ -364,6 +375,25 @@ fn chunks_meet_as_they_are() {
             assert_eq!(hid, None, "around {at:?}");
         }
         client.is_right(&w, "after looking around");
+        // Chunks one by one while somebody digs where they meet, in land the client has not all got.
+        let mut dice = fastrand::Rng::with_seed(far as u64 + 1);
+        let mut digger = Client::default();
+        for (i, &p) in list.iter().enumerate() {
+            // (As it goes out if none of the chunks beside it is there yet.)
+            digger.sent_alone(&w, p);
+            for _ in 0..40 {
+                let at = list[dice.usize(..=(i + 3).min(35))];
+                let edge = [dice.i32(-2..3), dice.i32(0..16)];
+                let [x, z] = if dice.bool() { edge } else { [edge[1], edge[0]] };
+                let hole = [at.x * 16 + x, dice.i32(-55..60), at.z * 16 + z];
+                let holes: Vec<_> = (0..8).map(|b| [hole[0] + (b & 1), hole[1] + (b >> 1 & 1), hole[2] + (b >> 2)]).filter(|h| w.is_loaded(ChunkPos::of_block(h[0], h[2]))).collect();
+                holes.iter().for_each(|h| _ = w.set_block(h[0], h[1], h[2], 0));
+                w.bared().iter().for_each(|s| digger.set_all(s));
+                holes.iter().for_each(|h| digger.set(*h, 0));
+            }
+            digger.looks_everywhere("digging where chunks meet");
+        }
+        digger.is_right(&w, "digging where chunks meet");
         drop(w);
         let _ = std::fs::remove_dir_all(&dir);
     }
