@@ -59,7 +59,9 @@ func runDisplay(e *Env) {
 	} else {
 		set(displayTurned)
 	}
-	c.Ticks(5)
+	// Within 0.7 s of the last pose Flint takes it for one that changes all the time, and leads
+	// the fox by numbers of its own instead (`bedrock/held.rs`).
+	c.Ticks(25)
 	e.Phase("item")
 	if flint {
 		e.Console("item replace entity @e[type=item_display] contents with diamond")
