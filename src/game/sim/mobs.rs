@@ -2471,6 +2471,7 @@ impl Sim {
         } else if self.mobs.list.get(&target).is_none_or(|m| !matches!(m.ty, mob::types_gen::id::ITEM_FRAME | mob::types_gen::id::GLOW_ITEM_FRAME)) {
             // (Frames are blocks to a Bedrock client, which swings at blocks by itself.)
             self.broadcast(Event::SwingFor { id, source: "interact", own: true });
+            self.swing_lowers_shield(id);
             self.disguise_swings(id, false, None);
         }
     }

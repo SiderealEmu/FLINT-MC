@@ -2509,20 +2509,37 @@ impl Conn {
         if self.stage != Stage::Playing || id != self.id && !self.others.contains_key(&id) {
             return;
         }
-        let now = Instant::now();
         self.bodies.entry(id).or_default().guarded = true;
         self.shield_data(id);
-        let shown = self.bodies.entry(id).or_default();
         self.shield_turns.retain(|t| t.1 != id || !matches!(t.2, ShieldTurn::Unstruck));
-        self.shield_turns.push((now + Duration::from_millis(50), id, ShieldTurn::Unstruck));
+        self.shield_turns.push((Instant::now() + Duration::from_millis(50), id, ShieldTurn::Unstruck));
         if rests > 0 {
-            shown.rests = true;
-            self.shield_turns.retain(|t| t.1 != id || !matches!(t.2, ShieldTurn::Rested));
-            self.shield_turns.push((now + Duration::from_millis(rests as u64 * 50), id, ShieldTurn::Rested));
+            self.shield_rests(id, rests);
         }
     }
 
-    fn shield_data(&mut self, id: i32) {
+    /// A Bedrock player's arm swings (`Event::ShieldDown`): no shield is up meanwhile.
+    pub(super) fn shield_down(&mut self, id: i32, ticks: u16) {
+        if self.stage != Stage::Playing || id != self.id && !self.others.contains_key(&id) {
+            return;
+        }
+        self.shield_rests(id, ticks);
+        self.shield_data(id);
+    }
+
+    /// Nothing blocks for so many ticks, or for as long as it was told before if that is longer.
+    fn shield_rests(&mut self, id: i32, ticks: u16) {
+        let until = Instant::now() + Duration::from_millis(ticks as u64 * 50);
+        self.bodies.entry(id).or_default().rests = true;
+        if self.shield_turns.iter().any(|t| t.1 == id && matches!(t.2, ShieldTurn::Rested) && t.0 >= until) {
+            return;
+        }
+        self.shield_turns.retain(|t| t.1 != id || !matches!(t.2, ShieldTurn::Rested));
+        self.shield_turns.push((until, id, ShieldTurn::Rested));
+    }
+
+    /// What a player, itself or another, is seen doing with its shield.
+    pub(super) fn shield_data(&mut self, id: i32) {
         if id == self.id { self.own_shield() } else { self.other_data(id) }
     }
 

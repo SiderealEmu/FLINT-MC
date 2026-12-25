@@ -722,6 +722,8 @@ pub enum Event {
     /// A player's shield stopped a blow, and rests for so many ticks if that put it down. Bedrock
     /// clients show it from flags; Java clients hear the sound alone.
     Guarded { id: i32, rests: u16 },
+    /// A Bedrock player swings an arm: its shield is down for so many ticks, though it sneaks on.
+    ShieldDown { id: i32, ticks: u16 },
     /// A player took a bite or a sip of what it is eating or drinking (every fourth tick,
     /// vanilla `Consumable.shouldEmitParticlesAndSounds`). A Bedrock client shows the crumbs
     /// and plays the crunch from it, for its own player too (Mojang's server sends the

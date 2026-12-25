@@ -365,7 +365,7 @@ impl Sim {
             return;
         }
         if sneaking || p.vehicle.is_some() {
-            if p.using.is_some() {
+            if p.using.is_some() || p.swinging.is_some_and(|(since, ticks)| self.tick < since + ticks.max(0) as u64) {
                 return;
             }
             let main = p.inv.held();
@@ -382,11 +382,36 @@ impl Sim {
             let p = self.players.get_mut(&id).unwrap();
             p.using = Some(Using { hand, start: tick, item });
             self.broadcast(Event::Using { id, hand: Some(hand) });
-        } else if self.players.get(&id).and_then(|p| p.using.as_ref()).is_some_and(|u| {
-            let s = if u.hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
-            s.id == u.item && BlocksAttacks::of(s).is_some()
-        }) {
+        } else if self.shield_by_sneaking(id) {
             self.stop_using(id);
         }
+    }
+
+    /// Whether a Bedrock player holds a shield up.
+    pub(super) fn shield_by_sneaking(&self, id: i32) -> bool {
+        self.players.get(&id).filter(|p| p.snap.edition == Edition::Bedrock).is_some_and(|p| {
+            p.using.as_ref().is_some_and(|u| {
+                let s = if u.hand == 0 { p.inv.held() } else { &p.inv.slots[inventory::OFFHAND] };
+                s.id == u.item && BlocksAttacks::of(s).is_some()
+            })
+        })
+    }
+
+    /// A Bedrock player's shield is down while an arm swings, and has to be raised anew (BDS
+    /// 1.26.71, bedrock_diff script `lowered`): whoever hits or digs is open to blows.
+    pub(super) fn swing_lowers_shield(&mut self, id: i32) {
+        let now = self.tick;
+        let Some(p) = self.players.get_mut(&id).filter(|p| p.snap.edition == Edition::Bedrock && !p.dead) else { return };
+        // (A swing goes on through its first half, whatever comes.)
+        if p.swinging.is_some_and(|(since, ticks)| (now - since) as i64 <= ticks as i64 / 2) {
+            return;
+        }
+        let dig = p.effect_level(effect::HASTE).max(p.effect_level(effect::CONDUIT_POWER)) as i32;
+        let ticks = super::arm::Motion::default().lasting(dig, p.effect_level(effect::MINING_FATIGUE) as i32).max(1);
+        p.swinging = Some((now, ticks));
+        if self.shield_by_sneaking(id) {
+            self.stop_using(id);
+        }
+        self.broadcast(Event::ShieldDown { id, ticks: ticks as u16 });
     }
 }

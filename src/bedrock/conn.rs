@@ -2494,7 +2494,7 @@ impl Conn {
             }
             now.push(p);
             if self.seated.insert(p) {
-                self.other_data(p);
+                self.shield_data(p);
             }
         }
         if !now.is_empty() {
@@ -2692,13 +2692,13 @@ impl Conn {
 
     /// A rider's vehicle no longer carries it: another player stands where they are now.
     fn got_off(&mut self, id: i32) {
-        if self.seated.remove(&id)
-            && self.stage == Stage::Playing
-            && let Some(o) = self.others.get(&id)
-        {
-            self.move_player(id, o.pos);
-            self.other_data(id);
+        if !self.seated.remove(&id) || self.stage != Stage::Playing {
+            return;
         }
+        if let Some(o) = self.others.get(&id) {
+            self.move_player(id, o.pos);
+        }
+        self.shield_data(id);
     }
 
     /// A player became visible: seat them if they ride something shown.
@@ -4197,6 +4197,7 @@ impl Conn {
             Event::Died { id } => self.actor_event(*id, ACTOR_EVENT_DEATH, 0),
             Event::Using { id, hand } => self.using(*id, *hand),
             Event::Guarded { id, rests } => self.guarded(*id, *rests),
+            Event::ShieldDown { id, ticks } => self.shield_down(*id, *ticks),
             Event::Bite { id, stack } => {
                 // The crumbs and the crunch of eating: the item's id. (There is room for its data
                 // value, but Mojang's server leaves out even which potion is drunk.)

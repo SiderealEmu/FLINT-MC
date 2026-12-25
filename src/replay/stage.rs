@@ -265,6 +265,7 @@ pub fn about(ev: &Event) -> About {
         | Event::Poof { id }
         | Event::Using { id, .. }
         | Event::Guarded { id, .. }
+        | Event::ShieldDown { id, .. }
         | Event::Bite { id, .. }
         | Event::SpinAttack { id, .. }
         | Event::ItemBroke { id, .. }
@@ -479,6 +480,7 @@ pub fn set_apart(ev: &mut Event) {
         | Event::Poof { id: n }
         | Event::Using { id: n, .. }
         | Event::Guarded { id: n, .. }
+        | Event::ShieldDown { id: n, .. }
         | Event::Bite { id: n, .. }
         | Event::SpinAttack { id: n, .. }
         | Event::ItemBroke { id: n, .. }
