@@ -285,11 +285,16 @@ impl Sim {
         }
     }
 
+    /// Whether a vehicle's chest still is to be filled from a loot table.
+    pub(super) fn vehicle_loot_waits(&self, vehicle: i32) -> bool {
+        self.mobs.list.get(&vehicle).is_some_and(|m| mob::vehicle::chest(m).is_some_and(|c| c.loot_table.is_some()))
+    }
+
     /// `unpackChestVehicleLootTable`: a vehicle chest with a loot table fills when first
     /// opened (or broken).
     pub(super) fn unpack_vehicle_loot(&mut self, vehicle: i32, by: Option<i32>) {
         // (Looked at first: players come by here too, and must not get into the mobs' log.)
-        if !self.mobs.list.get(&vehicle).is_some_and(|m| mob::vehicle::chest(m).is_some_and(|c| c.loot_table.is_some())) {
+        if !self.vehicle_loot_waits(vehicle) {
             return;
         }
         let Some(m) = self.mobs.list.get_mut(&vehicle) else { return };

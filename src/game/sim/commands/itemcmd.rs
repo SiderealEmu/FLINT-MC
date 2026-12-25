@@ -345,9 +345,27 @@ impl Sim {
     /// there are (vanilla `countItems` / `countSlots`).
     pub(in crate::game::sim) fn exec_slots(&mut self, a: &Args, kind: &str, src: &Source) -> CResult<(Vec<ItemStack>, i32)> {
         let holders = self.item_holders(a, kind, "source", src)?;
-        let slots = self.slot_arg(a, "slots")?;
         let mut items = Vec::new();
         let mut size = 0;
+        // Slots by their names on entities, which packs ask for all the time.
+        if let (Some(Arg::NamedSlots(_, slots)), false) = (a.get("slots"), kind == "block") {
+            for h in holders {
+                let Holder::Ent(id) = h else { continue };
+                self.in_ent_level(id, |s| {
+                    for &n in slots.iter() {
+                        let Some(mut stack) = s.entity_slot(id, n) else { continue };
+                        if s.vehicle_loot_waits(id) {
+                            s.unpack_vehicle_loot(id, None);
+                            stack = s.entity_slot(id, n).unwrap_or_default();
+                        }
+                        items.push(stack);
+                    }
+                });
+            }
+            let size = items.len() as i32;
+            return Ok((items, size));
+        }
+        let slots = self.slot_arg(a, "slots")?;
         let mut blocks = Vec::new();
         for &h in &holders {
             if let Holder::Block(pos) = h {

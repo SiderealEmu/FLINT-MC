@@ -1561,7 +1561,11 @@ fn item_test(t: &Tag) -> DR<ItemPred> {
 
 /// The tests of a `predicates` object that `component_format` has read.
 fn comp_preds(t: &Tag) -> DR<Vec<CompPred>> {
-    Ok(map(t)?.0.iter().map(|(k, v)| CompPred { ty: k.strip_prefix("minecraft:").unwrap_or(k).to_string(), value: v.clone() }).collect())
+    let test = |(k, v): &(String, Tag)| {
+        let ty = k.strip_prefix("minecraft:").unwrap_or(k);
+        CompPred { ty: ty.to_string(), value: super::component_tests::ready(ty, v.clone()) }
+    };
+    Ok(map(t)?.0.iter().map(test).collect())
 }
 
 #[cfg(test)]

@@ -121,13 +121,12 @@ impl ItemStack {
         if self.is_empty() {
             return None;
         }
-        if let Some(c) = &self.components {
-            if let Some(v) = c.get(&format!("minecraft:{name}")) {
-                return Some(Cow::Borrowed(v));
-            }
-            if c.get(&format!("!minecraft:{name}")).is_some() {
-                return None;
-            }
+        if let Some(v) = self.component(name) {
+            return Some(Cow::Borrowed(v));
+        }
+        let gone = |(k, _): &(String, Tag)| k.strip_prefix("!minecraft:") == Some(name);
+        if self.components.as_ref().is_some_and(|c| c.0.iter().any(gone)) {
+            return None;
         }
         get(self.id, name)
     }
