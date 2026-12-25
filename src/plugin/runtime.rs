@@ -44,10 +44,13 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.126.0";
+pub const API_VERSION: &str = "0.127.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
+
+/// As many sounds as somebody can hear in place of one (`on-sounds`).
+const MOST_INSTEAD: usize = 8;
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -105,6 +108,8 @@ pub struct State {
     changes: Option<Arc<changes::Rules>>,
     /// Which statistics (`hear-statistics`; None: all).
     counts: Option<counts::Rules>,
+    /// Whose sounds it has a say in (`shape-sounds`).
+    shapes: BTreeSet<i32>,
     /// With which items it hears of clicks and the like (`hear-with`).
     holding: Holding,
     /// The command being handled.
@@ -252,6 +257,7 @@ impl State {
             host: HostPtr::default(),
             changes: None,
             counts: None,
+            shapes: BTreeSet::new(),
             holding: Holding::default(),
             used: None,
             wasi,
@@ -2847,6 +2853,62 @@ impl Runtime {
         self.tell(host, Ev::InventoryChange, |b, s| b.flint_plugin_events().call_on_inventory_change(s, player, changes));
     }
 
+    /// Whose sounds some plugin has a say in, of those who are `here`.
+    pub fn shaped(&mut self, here: impl Fn(i32) -> bool) -> BTreeSet<i32> {
+        let mut all = BTreeSet::new();
+        for mut p in self.plugins.iter_mut() {
+            let p = &mut *p;
+            p.store.data_mut().shapes.retain(|&id| here(id));
+            if p.enabled && !p.failed && p.wanted.has(Ev::Sounds) {
+                all.extend(&p.store.data().shapes);
+            }
+        }
+        all
+    }
+
+    /// What players hear in place of some of these sounds, by the sound's place in the list and the
+    /// player. Each plugin is asked about its own players, and about nothing that one before it changed.
+    pub fn on_sounds(&mut self, host: &mut (dyn Host + 'static), sounds: &[HeardSound], hearers: &[Hearer]) -> BTreeMap<(u32, i32), Vec<PlayedSound>> {
+        let deadline = self.plugins.deadline;
+        let mut changed = BTreeMap::new();
+        for mut p in self.plugins.iter_mut() {
+            let p = &mut *p;
+            if !p.enabled || p.failed || !p.wanted.has(Ev::Sounds) {
+                continue;
+            }
+            // (Which of all the sounds each of those it is told is.)
+            let mut which = Vec::new();
+            let mut mine: Vec<HeardSound> = Vec::new();
+            let shapes = &p.store.data().shapes;
+            for (i, s) in (0u32..).zip(sounds) {
+                let by: Vec<i32> = s.hearers.iter().copied().filter(|&h| shapes.contains(&h) && !changed.contains_key(&(i, h))).collect();
+                if !by.is_empty() {
+                    which.push(i);
+                    mine.push(HeardSound { sound: s.sound.clone(), hearers: by, ..*s });
+                }
+            }
+            if mine.is_empty() {
+                continue;
+            }
+            let who: Vec<Hearer> = hearers.iter().copied().filter(|h| shapes.contains(&h.player)).collect();
+            match call(p, host, deadline, For::Event(Ev::Sounds), None, |b, s| b.flint_plugin_events().call_on_sounds(s, &mine, &who)) {
+                Some(SoundsOutcome::Unhandled) => p.wanted.set(Ev::Sounds, false),
+                Some(SoundsOutcome::Allow) | None => {}
+                Some(SoundsOutcome::Change(answers)) => {
+                    for a in answers {
+                        if mine.get(a.sound as usize).is_none_or(|s| !s.hearers.contains(&a.player)) {
+                            continue;
+                        }
+                        let st = p.store.data_mut();
+                        let instead = a.instead.into_iter().take(MOST_INSTEAD).filter_map(|s| st.playable(s)).collect();
+                        changed.entry((which[a.sound as usize], a.player)).or_insert(instead);
+                    }
+                }
+            }
+        }
+        changed
+    }
+
     /// What is in a chest that had a loot table, if a plugin says it is something else.
     pub fn on_loot(&mut self, host: &mut (dyn Host + 'static), table: &str, at: Location, player: Option<&Player>, items: Vec<ItemStack>) -> Option<Vec<ItemStack>> {
         let (now, touched) = (RefCell::new(items), Cell::new(false));
@@ -3458,6 +3520,15 @@ impl State {
             log::warn!("plugin {}: {sound:?} is not the name of a sound (small letters, digits and _ - . / only; said once)", self.id);
         }
         name
+    }
+
+    /// A sound to play as one can be played, if it can.
+    fn playable(&mut self, s: PlayedSound) -> Option<PlayedSound> {
+        let there = Location { dimension: Dimension::Overworld, x: s.at.x, y: s.at.y, z: s.at.z, yaw: 0.0, pitch: 0.0 };
+        if !sane(there) || !s.volume.is_finite() || !s.pitch.is_finite() {
+            return None;
+        }
+        Some(PlayedSound { sound: self.sound_name(&s.sound)?, volume: s.volume.clamp(0.0, 64.0), pitch: s.pitch.clamp(0.0, 2.0), ..s })
     }
 
     /// What a job may read, when this is one.
@@ -5292,6 +5363,18 @@ impl server::Host for State {
         {
             self.telling(at, 64.0 * 16.0, only).play_sound(&sound, at, volume.clamp(0.0, 64.0), pitch.clamp(0.0, 2.0), only)
         }
+    }
+
+    fn shape_sounds(&mut self, player: i32, on: bool) -> Result<(), String> {
+        self.not_in_a_job()?;
+        if on {
+            self.meeting(player).shape_sounds(player)?;
+            self.shapes.insert(player);
+            self.hears_again(Ev::Sounds, true);
+        } else {
+            self.shapes.remove(&player);
+        }
+        Ok(())
     }
 
     fn stop_sound(&mut self, player: i32, sound: Option<String>) {

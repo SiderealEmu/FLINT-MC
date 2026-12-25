@@ -4651,9 +4651,16 @@ impl pl::Host for Sim {
         for p in self.players.all() {
             let d: f64 = [p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]].iter().map(|v| v * v).sum();
             if p.snap.dim == dim && only.is_none_or(|o| o == p.snap.id) && (only.is_some() || d <= range * range) {
-                p.send(Event::Cmd(ev.clone()));
+                match only {
+                    None => p.send(Event::Cmd(ev.clone())),
+                    Some(_) => p.send_unshaped(Event::Cmd(ev.clone())),
+                }
             }
         }
+    }
+
+    fn shape_sounds(&mut self, player: i32) -> Result<(), String> {
+        self.plug_shape_sounds(player)
     }
 
     fn spawn_particle(&mut self, particle: &str, at: pl::Location, count: u32, spread: pl::Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {

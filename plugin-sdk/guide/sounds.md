@@ -32,6 +32,57 @@ travel in the pack Flint sends to players of both editions.
   takes longer than a few seconds, and `subtitle` is what Java players with subtitles on
   read.
 
+## Changing what players hear
+
+A plugin can have a say in every sound of the game before a player hears it: softer behind a wall, with
+an echo in a cave, another one altogether, or none.
+
+```rust
+fn on_join(&mut self, player: Player) -> Outcome {
+    let _ = player.shape_sounds(true);
+    Outcome::Allow
+}
+
+fn on_sounds(&mut self, sounds: Vec<HeardSound>, hearers: Vec<Hearer>) -> SoundsOutcome {
+    let mut change = Vec::new();
+    for (i, s) in sounds.iter().enumerate() {
+        // Creepers are heard twice as well.
+        if s.sound == "minecraft:entity.creeper.primed" {
+            let louder = PlayedSound { sound: s.sound.clone(), at: s.at, volume: s.volume * 2.0, pitch: s.pitch };
+            change.extend(s.hearers.iter().map(|&player| HeardAs { sound: i as u32, player, instead: vec![louder.clone()] }));
+        }
+    }
+    SoundsOutcome::Change(change)
+}
+```
+
+- You are asked **once a tick**, at its very end, about all that the players you named are about to hear,
+  and not at all in a tick without a sound. Each sound is in the list once, with the players who hear it
+  (`hearers`), so what is the same for all of them needs to be worked out only once. The second list has
+  where their ears are.
+- Sounds have their names on Java, for Bedrock's players too, and so do yours. Whatever you say nothing
+  about is heard as ever, also when your plugin fails.
+- An answer is a list of up to eight sounds, and an empty one for silence. They go by the same volume
+  slider as the sound they stand for. `play_sound` for one player is never asked about.
+- For a player whose sounds are shaped, what happens between two ticks (a block they place) is heard at
+  the end of the next one: up to a twentieth of a second later. Nothing changes for anybody else.
+- Where two plugins shape the sounds of one player, the second is asked about what the first left alone.
+
+Some sounds never pass through the server, as players' games make them by themselves. They **can't be
+changed**, and you are not told of them:
+
+| | Java | Bedrock |
+| --- | --- | --- |
+| a player's own steps, landings and swings | made by their game | made by their game |
+| the blocks they place and use themselves | made by their game | yours to change |
+| blocks that are broken | made by the game that is told of it | made by the game that is told of it |
+| rain, wind, caves, portals, music, what blocks hum | made by their game | made by their game |
+| what only Bedrock has a sound for | | heard as it is |
+
+Music and records from `/playsound` (the categories `master`, `music`, `record` and `ui`) are left alone
+as well. At most 512 sounds and 8192 pairs of a sound and a player are told in a tick; the rest is
+heard as it is.
+
 ## Music discs, goat horns and paintings
 
 ```rust

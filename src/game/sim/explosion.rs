@@ -275,12 +275,18 @@ impl Sim {
         // (To the level's players: whose body is gone is none of them.)
         let ev = Arc::new(ev);
         self.players.overhear(&ev);
+        // (Who has their sounds shaped is told of the bang by itself, for plugins to hear of it.)
+        let bang = (!silent && self.players.values().any(|p| p.tx.is_sifted())).then(|| plugin_sounds::bang(center, blast)).flatten();
+        let apart = bang.map(|sound| (Arc::new(Event::Explosion { center, radius: power, blocks: blocks.len() as i32, small, blast, silent: true }), Arc::new(sound)));
         for p in self.players.values().filter(|p| !p.body_gone()) {
             let d = [p.snap.pos.x - center[0], p.snap.pos.y - center[1], p.snap.pos.z - center[2]];
             // (Mojang's server tells everybody who has the land: pillars of the End from 72 blocks.)
             let far = if p.snap.edition == Edition::Bedrock { 256.0 * 256.0 } else { 4096.0 };
             if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < far {
-                let _ = p.tx.send(ev.clone());
+                let _ = match apart.as_ref().filter(|_| p.tx.is_sifted()) {
+                    None => p.tx.send(ev.clone()),
+                    Some((blast, sound)) => p.tx.send(blast.clone()).and_then(|()| p.tx.send(sound.clone())),
+                };
             }
         }
         self.noted_back(noted);

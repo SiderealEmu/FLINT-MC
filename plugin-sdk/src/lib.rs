@@ -68,6 +68,7 @@ pub use bindings::flint::plugin::types::{
 };
 
 pub use bindings::flint::plugin::types::{ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
+pub use bindings::flint::plugin::types::{HeardAs, HeardSound, Hearer, PlayedSound, SoundsOutcome};
 pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, Grant, GroupMember, PlayerGroup, WordSpec};
 pub use bindings::flint::plugin::types::{ChoiceSetting, NumberSetting, Setting, SettingTakes, SettingValue, WholeSetting};
 
@@ -324,6 +325,7 @@ pub mod prelude {
     };
     pub use crate::{BlockEffect, BlockNews, Controls, Dice, Drawing, DrawingShape, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PlayerGroup, ScreenEffect, Setting, SettingValue, StructureHere};
     pub use crate::{ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
+    pub use crate::{HeardAs, HeardSound, Hearer, PlayedSound, SoundsOutcome};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
 }
 
@@ -650,6 +652,12 @@ pub trait Plugin: 'static {
     /// the tick, for all of the tick.
     fn on_inventory_change(&mut self, player: Player, changes: Vec<InventoryChange>) -> Outcome {
         Outcome::Unhandled
+    }
+    /// What the players named with [`Player::shape_sounds`] are about to hear of this tick: once a tick,
+    /// for all of them. Answer [`SoundsOutcome::Change`] with what somebody hears in place of a sound
+    /// (`sound` is its place in `sounds`); all others are heard as they are.
+    fn on_sounds(&mut self, sounds: Vec<HeardSound>, hearers: Vec<Hearer>) -> SoundsOutcome {
+        SoundsOutcome::Unhandled
     }
     /// A chest, a barrel, a cart or another container that came with a loot table is looked into for the
     /// first time, or broken, or reached into by a hopper: `items` are what the table gives this time,
@@ -2266,6 +2274,11 @@ impl Player {
     /// Play a sound only this player hears, where they stand.
     pub fn play_sound(&self, sound: &str) {
         server::play_sound(sound, self.location, 1.0, 1.0, Some(self.id))
+    }
+    /// Have a say in what they hear from now on, or no more: [`Plugin::on_sounds`](crate::Plugin::on_sounds)
+    /// comes for it. Call it when they join; it ends when they leave.
+    pub fn shape_sounds(&self, on: bool) -> Result<(), String> {
+        server::shape_sounds(self.id, on)
     }
     /// Stop a sound for this player, wherever it came from.
     pub fn stop_sound(&self, sound: &str) {
@@ -6868,6 +6881,9 @@ pub mod rt {
         }
         fn on_inventory_change(player: Player, changes: Vec<InventoryChange>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_inventory_change(player, changes))
+        }
+        fn on_sounds(sounds: Vec<HeardSound>, hearers: Vec<Hearer>) -> SoundsOutcome {
+            with(SoundsOutcome::Unhandled, |p| p.on_sounds(sounds, hearers))
         }
         fn on_loot(table: String, at: Location, player: Option<Player>, items: Vec<ItemStack>) -> LootOutcome {
             with(LootOutcome::Unhandled, |p| p.on_loot(table, at, player, items))
