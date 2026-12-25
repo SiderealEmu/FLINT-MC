@@ -33,6 +33,7 @@ pub mod ease;
 pub mod effect;
 pub mod enchant;
 pub mod enchant_fx;
+mod enchant_format;
 pub mod enchant_provider;
 pub mod entry_format;
 pub mod land_format;

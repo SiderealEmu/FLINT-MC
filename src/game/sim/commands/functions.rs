@@ -234,7 +234,8 @@ impl Functions {
     /// which packs are enabled. At startup Flint then goes on with the vanilla pack alone
     /// (vanilla refuses to start; its `--safeMode` does the same).
     pub fn reload(&mut self, selection: Option<Vec<String>>) -> bool {
-        let found = packs::discover(&self.dir);
+        // (At the start `start_packs` has told of them.)
+        let found = packs::discover(&self.dir, self.generation != 0);
         let (enabled, disabled) = packs::read_selection(&self.dir);
         let sel: Vec<String> = match selection {
             Some(s) => s.into_iter().filter(|id| found.iter().any(|p| &p.id == id)).collect(),
@@ -1006,7 +1007,7 @@ impl Sim {
             Some("list") => {
                 // `PackRepository.reload`: the list finds new packs (enable and disable only
                 // know the packs found by the last list or reload).
-                self.cmd.fns.packs = packs::discover(&self.cmd.fns.dir);
+                self.cmd.fns.packs = packs::discover(&self.cmd.fns.dir, true);
                 let fresh = &self.cmd.fns.packs;
                 let enabled: Vec<&Pack> = self.cmd.fns.selected.iter().filter_map(|id| fresh.iter().find(|p| &p.id == id)).collect();
                 // Packs that need experiments this world lacks are not listed.

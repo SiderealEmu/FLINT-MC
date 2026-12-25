@@ -258,7 +258,7 @@ fn main() {
         log::error!("Failed to load datapacks, can't proceed with server load. You can either fix your datapacks or reset to vanilla with {}", start::SAFE_MODE);
         std::process::exit(1);
     };
-    let notes = game::start_packs::read(world_dir, initial.as_ref().map(|(e, d)| (&e[..], &d[..]))).unwrap_or_else(|e| broken_packs(e));
+    let notes = game::start_packs::read(world_dir, initial.as_ref().map(|(e, d)| (&e[..], &d[..])));
     collected.install(&plugins, notes);
     game::start_packs::check().unwrap_or_else(|e| broken_packs(e));
     // Vanilla region-file-compression and sync-chunk-writes, before any chunk is saved.

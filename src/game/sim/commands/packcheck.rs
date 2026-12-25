@@ -4,7 +4,8 @@
 //! vanilla does not know are ignored: the older names that the loot code also reads
 //! (`functions`, `conditions`, which plugin tables still use) are not there afterwards.
 
-use crate::game::{advancement_format, codec, loot_format, recipe_format};
+use crate::game::codec::{self, C};
+use crate::game::{advancement_format, loot_format, recipe_format};
 use crate::game::predicate::{self, json_tag, tag_json};
 use crate::nbt::Tag;
 use serde_json::Value;
@@ -37,17 +38,18 @@ pub(super) fn file(dir: &str, v: &Value, names: &mut codec::Named) -> Result<Val
 }
 
 fn read(dir: &str, t: &Tag, own: &mut codec::Named) -> codec::Read {
-    codec::loading(own, || codec::of_json(|| match dir {
-        "advancement" => advancement_format::advancement(t),
-        "recipe" => recipe_format::recipe(t),
-        "loot_table" => loot_format::table(t),
-        "item_modifier" => loot_format::function(t),
-        "slot_source" => loot_format::slot_source(t),
-        "predicate" => loot_format::condition(t),
-        "context_int_provider" => loot_format::int_provider(t),
-        "context_float_provider" => loot_format::float_provider(t),
-        _ => codec::Read::ok(t.clone()),
-    }))
+    let format = C::Own(match dir {
+        "advancement" => advancement_format::advancement,
+        "recipe" => recipe_format::recipe,
+        "loot_table" => loot_format::table,
+        "item_modifier" => loot_format::function,
+        "slot_source" => loot_format::slot_source,
+        "predicate" => loot_format::condition,
+        "context_int_provider" => loot_format::int_provider,
+        "context_float_provider" => loot_format::float_provider,
+        _ => |t| codec::Read::ok(t.clone()),
+    });
+    codec::loading(own, || codec::of_json(|| codec::read(&format, t)))
 }
 
 #[cfg(test)]
@@ -75,6 +77,20 @@ mod tests {
         let recipe = json_tag(&file("recipe", &recipe).unwrap());
         let made = recipe.as_compound().unwrap().compound("result").unwrap().compound("components").unwrap();
         assert_eq!(shown(made.get("minecraft:custom_data")), small);
+    }
+
+    /// Real packs have them: a field that is `null` is not there, anything else is a mistake.
+    #[test]
+    fn nulls_in_files() {
+        let told = |dir: &str, v: Value| file(dir, &v).err().unwrap_or_default();
+        let read = file("advancement", &json!({"parent": null, "display": null, "criteria": {"a": {"trigger": "tick", "conditions": {"player": null}}}})).unwrap();
+        assert_eq!(read.to_string().matches("null").count(), 0, "{read}");
+        assert_eq!(told("recipe", Value::Null), "Not a JSON object: null");
+        assert_eq!(told("advancement", json!({"criteria": {"a": null}})), "Not a JSON object: null missed input: {\"a\":null}; Advancement criteria cannot be empty");
+        let unmet = "Advancement completion requirements did not exactly match specified criteria. Missing: [a]. Unknown: []";
+        assert_eq!(told("advancement", json!({"criteria": {"a": {"trigger": "tick"}}, "requirements": [null]})), format!("Not a json array: null; {unmet}"));
+        assert_eq!(told("advancement", json!({"criteria": {"a": {"trigger": "tick"}}, "requirements": [[null]]})), format!("Not a string: null; {unmet}"));
+        assert!(told("loot_table", json!({"pools": [{"rolls": null, "entries": []}]})).starts_with("No key rolls in MapLike[{\"entries\":[],\"rolls\":null}]"));
     }
 
     #[test]
