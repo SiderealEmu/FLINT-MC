@@ -588,8 +588,10 @@ def collect(work, servers, rounds, where):
                 for name, got in json.load(f).items():
                     if name == 'about':
                         continue
-                    if 'error' in got or 'wrong' in got:
-                        doc['failed'].append(f"{compare.NAMES[s]}, round {r}, {name}: {got.get('error') or got['wrong']}")
+                    # (A server that cannot reach some web service of its maker says so whenever it likes.)
+                    wrong = got.get('error') or [l for l in got.get('wrong', []) if 'UnknownHostException' not in l]
+                    if wrong:
+                        doc['failed'].append(f"{compare.NAMES[s]}, round {r}, {name}: {wrong}")
                     if 'error' not in got and name in SCENES:
                         for m, v in got.items():
                             if m != 'wrong':

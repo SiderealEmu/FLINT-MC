@@ -80,14 +80,12 @@ use std::sync::OnceLock;
 pub const CARRIER: &str = "note_block";
 
 /// The ones whose spare states carry plugin blocks that light goes through. Spruce drops
-/// no leaves; cherry drops ten times as many as the rest.
+/// no leaves; cherry drops ten times as many as the rest. (In this list and the others below what
+/// came to the game late is late too: players on older versions are shown something else for it.)
 const OPEN_CARRIERS: [&str; 14] = [
     "spruce_leaves",
     "azalea_leaves",
     "flowering_azalea_leaves",
-    "red_poplar_leaves",
-    "orange_poplar_leaves",
-    "yellow_poplar_leaves",
     "birch_leaves",
     "oak_leaves",
     "jungle_leaves",
@@ -95,6 +93,9 @@ const OPEN_CARRIERS: [&str; 14] = [
     "dark_oak_leaves",
     "mangrove_leaves",
     "pale_oak_leaves",
+    "red_poplar_leaves",
+    "orange_poplar_leaves",
+    "yellow_poplar_leaves",
     "cherry_leaves",
 ];
 
@@ -129,22 +130,10 @@ const GATES: [&str; 8] = [
 /// The ones that carry panes.
 const PANE_CARRIERS: [&str; 4] = ["waxed_copper_bars", "waxed_exposed_copper_bars", "waxed_weathered_copper_bars", "waxed_oxidized_copper_bars"];
 
-/// The walls that carry fences and walls, the ones people build least with first. (Those of
-/// ice and snow are left out: what a client walks over there is not what a wall is.)
+/// The walls that carry fences and walls, the ones people build least with first, but for those
+/// that came late. (Those of ice and snow are left out: what a client walks over there is not what
+/// a wall is.)
 const WALL_CARRIERS: [&str; 35] = [
-    "calcite_wall",
-    "polished_calcite_wall",
-    "polished_calcite_brick_wall",
-    "tuff_wall",
-    "polished_tuff_wall",
-    "tuff_brick_wall",
-    "sulfur_wall",
-    "polished_sulfur_wall",
-    "sulfur_brick_wall",
-    "cinnabar_wall",
-    "polished_cinnabar_wall",
-    "cinnabar_brick_wall",
-    "resin_brick_wall",
     "prismarine_wall",
     "red_sandstone_wall",
     "red_nether_brick_wall",
@@ -167,6 +156,19 @@ const WALL_CARRIERS: [&str; 35] = [
     "brick_wall",
     "stone_brick_wall",
     "cobblestone_wall",
+    "tuff_wall",
+    "polished_tuff_wall",
+    "tuff_brick_wall",
+    "resin_brick_wall",
+    "sulfur_wall",
+    "polished_sulfur_wall",
+    "sulfur_brick_wall",
+    "cinnabar_wall",
+    "polished_cinnabar_wall",
+    "cinnabar_brick_wall",
+    "calcite_wall",
+    "polished_calcite_wall",
+    "polished_calcite_brick_wall",
 ];
 
 /// The wooden trapdoors whose picture lies the same whichever way they face, as that of metal
@@ -228,7 +230,6 @@ const VINE_CARRIERS: [&str; 3] = ["cave_vines", "twisting_vines", "weeping_vines
 const SHELF_CARRIERS: [&str; 13] = [
     "crimson_shelf",
     "warped_shelf",
-    "poplar_shelf",
     "pale_oak_shelf",
     "mangrove_shelf",
     "bamboo_shelf",
@@ -239,6 +240,7 @@ const SHELF_CARRIERS: [&str; 13] = [
     "birch_shelf",
     "spruce_shelf",
     "oak_shelf",
+    "poplar_shelf",
 ];
 
 /// The spare vanilla states that can carry one kind of plugin block state: blocks of a form,
@@ -364,7 +366,11 @@ impl Pool {
     fn states(self, reg: &Registry) -> Box<dyn Iterator<Item = u16> + '_> {
         let wet = self.wet;
         match self.form {
-            Form::Solid => Box::new(spare(reg, CARRIER, wet)),
+            Form::Solid => {
+                // (Trumpets last: older versions do not have them.)
+                let trumpet = move |&s: &u16| reg.prop(s, "instrument").is_some_and(|i| i.starts_with("trumpet"));
+                Box::new(spare(reg, CARRIER, wet).filter(move |s| !trumpet(s)).chain(spare(reg, CARRIER, wet).filter(trumpet)))
+            }
             Form::Open => Box::new(OPEN_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet))),
             Form::Slab => Box::new(spare(reg, SLAB_CARRIER, wet)),
             // (A tripwire that is tied lies too low for a plant, and one that is not hangs too high
@@ -1841,5 +1847,48 @@ mod tests {
             ]
         );
         assert_eq!(variant(reg, carrier), "distance=1,persistent=true,waterlogged=false");
+    }
+}
+
+#[cfg(test)]
+mod older_versions {
+    use super::*;
+    use crate::data::items::item_id;
+    use crate::java::older::{of, protocols};
+
+    /// The first version that has a block, by its protocol.
+    fn since(name: &str) -> i32 {
+        let item = item_id(&format!("minecraft:{name}")).or_else(|| item_id(name)).unwrap_or_else(|| panic!("no item {name}")) as i32;
+        protocols().find(|&p| of(p).unwrap().exact("item", item).is_some()).unwrap_or(i32::MAX)
+    }
+
+    /// Players on older versions see something else for a block their game does not have, and
+    /// what they see for one of a plugin's then is that. So such blocks are used last.
+    #[test]
+    fn what_came_late_is_used_last() {
+        let lists = [
+            &OPEN_CARRIERS[..13],
+            &STAIR_CARRIERS,
+            &HALF_CARRIERS,
+            &WOOD_DOORS,
+            &COPPER_DOORS,
+            &WOOD_TRAPDOORS,
+            &COPPER_TRAPDOORS,
+            &GATES,
+            &PANE_CARRIERS,
+            &WALL_CARRIERS,
+            &PLANT_CARRIERS[..10],
+            &SHELF_CARRIERS,
+        ];
+        for list in lists {
+            assert!(list.is_sorted_by_key(|name| since(name)), "{list:?}");
+        }
+        let reg = registry();
+        let solid: Vec<u16> = Pool { form: Form::Solid, wet: false }.states(reg).collect();
+        assert_eq!(solid.len(), 1325);
+        for t in protocols().filter_map(of) {
+            let theirs = |states: &[u16]| states.iter().map(|&s| t.state(s as i32)).collect::<BTreeSet<_>>().len();
+            assert_eq!(theirs(&solid[..1125]), 1125, "{}: a look for each", t.protocol);
+        }
     }
 }

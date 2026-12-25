@@ -1162,6 +1162,10 @@ what it sends.
   list with the names of items, blocks, mobs, effects, sounds and so on, and of this world's
   teams, objectives, boss bars and functions, which are told again when they change. RCON
   speaks vanilla's protocol.
+- Late ticks are made up for as in vanilla (`game/sim/clock.rs`): what a large `/fill` or a slow
+  plugin held up is run right after each other until the game is on time again. Only a game that is
+  more than two seconds behind lets ticks go, at most every 15 seconds, and the log says so
+  ("Can't keep up!").
 - Data packs and functions: packs in the world's `datapacks` folder (folders or zip files,
   with `pack.mcmeta` overlays, and a `filter` that takes away files of the packs below, vanilla's
   among them) are enabled like vanilla (level.dat `DataPacks`, new packs switched on). Their `.mcfunction` files run with `/function`, macros (`$` lines with
