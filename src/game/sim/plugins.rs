@@ -359,13 +359,8 @@ fn game_form(f: pl::Form) -> form::Form {
     use form::Field;
     match f {
         pl::Form::Buttons(b) => {
-            let picture = |p: Option<pl::ButtonPicture>| {
-                p.map(|p| match p {
-                    pl::ButtonPicture::Item(id) => Picture::Item(id),
-                    pl::ButtonPicture::Icon(id) => Picture::Icon(id),
-                })
-            };
-            form::Form::Buttons { title: b.title, body: b.body, buttons: b.buttons, pictures: b.pictures.into_iter().map(picture).collect() }
+            let pictures = b.pictures.into_iter().map(|p| p.map(Picture::from)).collect();
+            form::Form::Buttons { title: b.title, body: b.body, buttons: b.buttons, pictures }
         }
         pl::Form::Confirm(c) => form::Form::Confirm { title: c.title, body: c.body, yes: c.yes, no: c.no },
         pl::Form::Input(i) => form::Form::Input {
@@ -489,6 +484,7 @@ impl Sim {
 
     /// Plugins have other commands: players and data packs' functions are told.
     pub(super) fn plugin_commands_changed(&mut self) {
+        self.cmd.control.plugins.store(self.plugins.running(), Ordering::Relaxed);
         for id in self.players.all_ids().copied().collect::<Vec<_>>() {
             self.send_commands(id);
         }
@@ -533,13 +529,17 @@ impl Sim {
         if self.place() != place {
             self.go_back(place);
         }
+        let menu = self.plugins.server_menu.changed();
         let more = &self.plugins;
-        if !(more.queue.is_empty() && more.fallen.is_empty()) || more.commands_changed || more.perms_told.rights {
+        if !(more.queue.is_empty() && more.fallen.is_empty()) || more.commands_changed || more.perms_told.rights || menu {
             self.reach(None);
             self.whole_for_plugins();
         }
         if std::mem::take(&mut self.plugins.commands_changed) {
             self.plugin_commands_changed();
+        }
+        if menu {
+            self.server_menu_changed();
         }
         if !self.plugins.fallen.is_empty() {
             self.plugins_fell();
@@ -870,6 +870,9 @@ impl Sim {
     /// A player's game answered form `number`. The answer is read against the form they
     /// have open; anything else (an old form, a button the form does not have) is dropped.
     pub(super) fn plugin_form_answer(&mut self, id: i32, number: u32, raw: form::Raw) {
+        if self.server_menu_paged(id, number, &raw) {
+            return;
+        }
         let Some(open) = self.plugins.screens.forms.get(&id) else { return };
         if open.number != number {
             return;
@@ -889,6 +892,9 @@ impl Sim {
         }
         if plugin == plugin_menu::MENU {
             return self.menu_answered(id, answer);
+        }
+        if plugin == plugin_server_menu::MENU {
+            return self.server_menu_answered(id, &answer);
         }
         if self.plugins.busy() {
             return self.plugins.queue.push(Queued::FormAnswer(id, plugin.to_string(), number, answer));
@@ -925,7 +931,7 @@ impl Sim {
         if let Some(p) = self.players.get(&id) {
             p.send(Event::CloseForm);
         }
-        if [plugin_config::MENU, plugin_menu::MENU].contains(&&*open.plugin) {
+        if [plugin_config::MENU, plugin_menu::MENU, plugin_server_menu::MENU].contains(&&*open.plugin) {
             // (Nobody closed it: they are not to be led back to the page before.)
             return self.plugins.screens.no_pages(id);
         }
@@ -1092,10 +1098,7 @@ impl Sim {
         }
         for id in sc.pictures.keys() {
             if let Some(p) = self.players.get(id) {
-                p.send(Event::Cmd(Arc::new(match p.snap.edition {
-                    Edition::Bedrock => CmdEvent::Pictures(Vec::new()),
-                    Edition::Java => CmdEvent::BossBar { uuid: pictures::BAR, op: BossOp::Remove },
-                })));
+                p.send(Event::Cmd(Arc::new(CmdEvent::Pictures(Vec::new()))));
             }
         }
         for id in sc.sidebars.keys() {
@@ -1909,6 +1912,10 @@ impl Sim {
             self.plugins_folder_changed();
         }
         self.config_changes();
+        // (What a plugin had there goes with it.)
+        if self.plugins.server_menu.changed() {
+            self.server_menu_changed();
+        }
         if self.tick % 20 == 0 {
             self.perms_end();
         }
@@ -2129,6 +2136,14 @@ impl Sim {
                 return false;
             }
             self.cmd_perm(origin, &args);
+            return true;
+        }
+        if name == "menu" && self.plugins.server_menu.any() && self.plugins.command(name).is_none() {
+            if !self.plugins.busy() {
+                self.cmd_server_menu(who, origin);
+            } else if self.plugins.queue.takes_command() {
+                self.plugins.queue.push(Queued::Command(who, line.to_string()));
+            }
             return true;
         }
         let Some(cmd) = self.plugins.command(name) else { return false };
@@ -2514,6 +2529,23 @@ impl pl::Host for Sim {
 
     fn player_language(&self, id: i32) -> String {
         self.players.get(&id).map_or("en_us", |p| &p.language).to_string()
+    }
+
+    fn client(&self, id: i32) -> Option<pl::PlayerClient> {
+        let p = self.players.get(&id)?;
+        let on = &p.played_on;
+        Some(pl::PlayerClient {
+            version: on.version.clone(),
+            brand: on.brand.clone(),
+            device: on.device.clone(),
+            controls: on.controls,
+            view_distance: p.view.max(0) as u32,
+            left_handed: p.left_handed,
+        })
+    }
+
+    fn idle_time(&self, id: i32) -> u32 {
+        (self.idle_ticks(id) / 20) as u32
     }
 
     fn name_of(&self, what: pl::Named, id: &str, language: &str) -> String {
@@ -3059,6 +3091,14 @@ impl pl::Host for Sim {
             return Vec::new();
         }
         self.ids_near([center.x, center.y, center.z], radius).into_iter().filter_map(|id| self.api_entity(id)).collect()
+    }
+
+    fn select(&mut self, selector: &str, at: pl::Location, by: Option<i32>) -> Result<Vec<pl::Entity>, String> {
+        if !self.plug_peek(at.dimension) {
+            return Ok(Vec::new());
+        }
+        let ids = self.selected(selector, [at.x, at.y, at.z], [at.yaw, at.pitch], by).map_err(|e| e.msg().to_plain())?;
+        Ok(ids.into_iter().filter_map(|id| self.in_ent_level(id, |s| s.api_entity(id))).collect())
     }
 
     fn spawn_entity(&mut self, kind: &str, at: pl::Location, data: Option<&str>) -> Result<i32, String> {
@@ -4177,7 +4217,7 @@ impl pl::Host for Sim {
         }
         let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
         let shown = self.plugins.screens.pictures.entry(id).or_default();
-        let (first, full) = (shown.is_empty(), shown.len() >= 4);
+        let full = shown.len() >= 4;
         let key = (plugin.to_string(), name.to_string());
         match shown.get(&key) {
             Some(old) if same_picture(old, picture) => return Ok(()),
@@ -4185,13 +4225,7 @@ impl pl::Host for Sim {
             _ => {}
         }
         shown.insert(key, picture.clone());
-        if p.snap.edition == Edition::Bedrock {
-            p.send(Event::Cmd(Arc::new(CmdEvent::Pictures(shown.values().cloned().collect()))));
-            return Ok(());
-        }
-        let name = pictures::text(shown.values());
-        let op = if first { BossOp::Add { name, progress: 0.0, color: pictures::BLANK_BAR, style: 0, flags: 0 } } else { BossOp::Name(name) };
-        p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: pictures::BAR, op })));
+        p.send(Event::Cmd(Arc::new(CmdEvent::Pictures(shown.values().cloned().collect()))));
         Ok(())
     }
 
@@ -4201,12 +4235,7 @@ impl pl::Host for Sim {
             return;
         }
         if let Some(p) = self.players.get(&id) {
-            p.send(Event::Cmd(Arc::new(if p.snap.edition == Edition::Bedrock {
-                CmdEvent::Pictures(shown.values().cloned().collect())
-            } else {
-                let op = if shown.is_empty() { BossOp::Remove } else { BossOp::Name(pictures::text(shown.values())) };
-                CmdEvent::BossBar { uuid: pictures::BAR, op }
-            })));
+            p.send(Event::Cmd(Arc::new(CmdEvent::Pictures(shown.values().cloned().collect()))));
         }
         if shown.is_empty() {
             self.plugins.screens.pictures.remove(&id);
@@ -4482,6 +4511,18 @@ impl pl::Host for Sim {
         self.plugin_form_close(id, Some(plugin));
     }
 
+    fn set_menu_entry(&mut self, plugin: &str, entry: pl::MenuEntry, texts: Arc<pl::languages::Texts>) -> Result<(), String> {
+        self.plugins.server_menu.set(plugin, entry, texts)
+    }
+
+    fn remove_menu_entry(&mut self, plugin: &str, id: &str) -> bool {
+        self.plugins.server_menu.remove(plugin, id)
+    }
+
+    fn show_server_menu(&mut self, id: i32) -> bool {
+        self.open_server_menu(id)
+    }
+
     fn show_menu(&mut self, plugin: &str, id: i32, menu: pl::ItemMenu) -> Result<u32, String> {
         let mut screen = self.plan_menu(plugin, &menu)?;
         let Some(p) = self.players.get(&id) else { return Err("that player is not online".into()) };
@@ -4568,6 +4609,10 @@ impl pl::Host for Sim {
 
     fn bone_meal(&mut self, at: pl::BlockPos) -> bool {
         self.plug_bone_meal(at)
+    }
+
+    fn random_tick(&mut self, at: pl::BlockPos) -> bool {
+        self.plug_random_tick(at)
     }
 
     fn set_menu_item(&mut self, plugin: &str, id: i32, slot: u32, item: Option<pl::ItemStack>) {

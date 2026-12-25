@@ -85,7 +85,7 @@ impl Conn {
         if !self.tune.logged {
             self.tune.logged = true;
             let t = &self.tune.tuner;
-            log::info!("{} plays on {} ({} device): view distance {radius}, asked for {want}", self.name, t.device.describe(), t.class().name());
+            log::info!("{} plays on {} ({} device): view distance {radius}, asked for {want}{}", self.name, t.device.describe(), t.class().name(), if self.keep.offered { ", keeps land" } else { "" });
         }
         self.set_radius(radius, true);
     }
@@ -126,7 +126,7 @@ impl Conn {
     /// has it only as seen from afar and the player is near it now.
     pub(super) fn wants_chunk(&self, c: ChunkPos, p: ChunkPos) -> bool {
         if !self.loaded.contains(&p) {
-            return true;
+            return !self.keep.is_coming(&p);
         }
         let r = self.real_radius();
         self.unveil.shown.contains_key(&p) && (p.x - c.x).abs() <= r && (p.z - c.z).abs() <= r

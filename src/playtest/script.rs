@@ -467,11 +467,12 @@ fn step(text: &str) -> Result<What, String> {
     let mut r = Rest::new(text);
     let what = match r.word() {
         "wait" => {
-            let n: f64 = r.number("a number of ticks or seconds")?;
+            let n: f64 = r.number("a number of ticks, seconds or minutes")?;
             let ticks = match r.word() {
                 "tick" | "ticks" => n,
                 "second" | "seconds" => n * 20.0,
-                _ => return Err("wait how many ticks or seconds?".into()),
+                "minute" | "minutes" => n * 1200.0,
+                _ => return Err("wait how many ticks, seconds or minutes?".into()),
             };
             if !(1.0..=LONGEST_WAIT).contains(&ticks) {
                 return Err("a test waits between 1 tick and 10 minutes".into());
@@ -740,8 +741,8 @@ mod tests {
         wrong("test a\nAlex leaves now", "\"now\" is too much");
         wrong("test a\nAlex joins on xbox", "on java or on bedrock?");
         wrong("test a\nAlex clicks slot one", "\"one\" is not a slot's number");
-        wrong("test a\nwait 5", "how many ticks or seconds");
-        wrong("test a\nwait 1 hour", "how many ticks or seconds");
+        wrong("test a\nwait 5", "how many ticks, seconds or minutes");
+        wrong("test a\nwait 1 hour", "how many ticks, seconds or minutes");
         wrong("test a\nwait 5000 seconds", "between 1 tick and 10 minutes");
         wrong("test a\n@a joins", "cannot be a player's name");
         wrong("test a\nconsole stop", "the console runs a command");

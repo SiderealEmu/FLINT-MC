@@ -2165,6 +2165,11 @@ impl Conn {
         for &(id, p, v) in moves {
             if let Some(e) = self.pending_entities.get_mut(&id) {
                 (e.pos, e.vel) = (p, v);
+                // (It may have come from a chunk that is not there to one that is.)
+                if self.stage == Stage::Playing && self.loaded.contains(&ChunkPos::of_block(p[0].floor() as i32, p[2].floor() as i32)) {
+                    let e = self.pending_entities.remove(&id).expect("it is there");
+                    self.spawn_entity(&e);
+                }
                 continue;
             }
             if !self.entities.contains_key(&id) {

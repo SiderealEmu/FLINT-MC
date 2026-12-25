@@ -41,7 +41,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.118.0";
+pub const API_VERSION: &str = "0.119.0";
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -1667,6 +1667,13 @@ impl Runtime {
         let deadline = self.plugins.deadline;
         let Some(mut p) = self.running(plugin) else { return };
         call(&mut p, host, deadline, For::Other("on_form_response"), None, |b, s| b.flint_plugin_events().call_on_form_response(s, player, form, response));
+    }
+
+    /// A player picked something in the server's menu: only the plugin that put it there hears.
+    pub fn on_menu_entry(&mut self, host: &mut (dyn Host + 'static), plugin: &str, player: &Player, entry: &str) {
+        let deadline = self.plugins.deadline;
+        let Some(mut p) = self.running(plugin) else { return };
+        call(&mut p, host, deadline, For::Other("on_menu_entry"), None, |b, s| b.flint_plugin_events().call_on_menu_entry(s, player, entry));
     }
 
     /// Chunks a plugin asked for are there: only that plugin hears.
@@ -3328,6 +3335,14 @@ impl server::Host for State {
         self.host().player_language(player)
     }
 
+    fn get_client(&mut self, player: i32) -> Option<PlayerClient> {
+        self.meeting(player).client(player)
+    }
+
+    fn idle_time(&mut self, player: i32) -> u32 {
+        self.meeting(player).idle_time(player)
+    }
+
     fn translate(&mut self, key: String, args: Vec<String>, language: String) -> Option<String> {
         let language = crate::vanilla::languages::named(&language);
         self.await_words(&language);
@@ -4096,6 +4111,13 @@ impl server::Host for State {
         self.host().stop_raid(dimension, id)
     }
 
+    fn select(&mut self, selector: String, at: Location, by: Option<i32>) -> Result<Vec<Entity>, String> {
+        if !sane(at) {
+            return Err("that is no place in a world".into());
+        }
+        self.host().select(&selector, at, by)
+    }
+
     fn spawn_reason(&mut self, id: i32) -> Option<String> {
         self.touching(id).spawn_reason(id).map(str::to_string)
     }
@@ -4646,6 +4668,10 @@ impl server::Host for State {
         self.host().bone_meal(at)
     }
 
+    fn random_tick(&mut self, at: BlockPos) -> bool {
+        self.host().random_tick(at)
+    }
+
     fn find_place(&mut self, near: BlockPos, kind: PlaceKind, what: String) -> Result<u32, String> {
         if self.finding >= FINDS_MAX {
             return Err(format!("{FINDS_MAX} places are looked for already: wait for an answer"));
@@ -5175,6 +5201,23 @@ impl server::Host for State {
     fn close_form(&mut self, player: i32) {
         let plugin = self.id.clone();
         self.host().close_form(&plugin, player)
+    }
+
+    fn set_menu_entry(&mut self, entry: MenuEntry) -> Result<(), String> {
+        if let Some(node) = &entry.permission {
+            self.own_node(node)?;
+        }
+        let (plugin, texts) = (self.id.clone(), self.texts.clone());
+        self.lightly().set_menu_entry(&plugin, entry, texts)
+    }
+
+    fn remove_menu_entry(&mut self, id: String) -> bool {
+        let plugin = self.id.clone();
+        self.lightly().remove_menu_entry(&plugin, &id)
+    }
+
+    fn show_server_menu(&mut self, player: i32) -> bool {
+        self.meeting(player).show_server_menu(player)
     }
 
     fn show_menu(&mut self, player: i32, menu: ItemMenu) -> Result<u32, String> {

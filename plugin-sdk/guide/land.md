@@ -258,7 +258,8 @@ template::show(&player, "market:stall", at, TemplatePlacing::default())?; // onl
   ones too.
 - `pos.place_feature("minecraft:cherry")` lets a tree, a flower patch or a lump of ore grow at a
   block, `pos.place_structure("minecraft:igloo")` builds a whole structure in its chunk, and
-  `pos.bone_meal()` helps what grows there.
+  `pos.bone_meal()` helps what grows there. `server::random_tick(pos)` gives a block one of the turns by
+  which crops grow, leaves fall and ice melts, which come by themselves about once in 68 seconds.
 - All of it needs loaded chunks, and happens at once: a large structure takes the server a
   moment, in which nothing else happens.
 

@@ -599,6 +599,12 @@ pub enum Event {
     /// A form for this player to answer (`ToGame::FormAnswer` with the same number).
     #[serde(skip)]
     Form { id: u32, form: Arc<form::Form> },
+    /// What a Java player finds in the server's menu.
+    #[serde(skip)]
+    ServerMenu(crate::plugin::server_menu::Menu),
+    /// The server's page in a Bedrock game's settings.
+    #[serde(skip)]
+    SettingsPage { id: u32, form: Arc<form::Form> },
     /// Close the form the player has open.
     #[serde(skip)]
     CloseForm,
@@ -1303,6 +1309,14 @@ pub enum ToGame {
     SkinLayers { id: i32, parts: u8, left_handed: bool },
     /// The language of a player's game (`de_de`): of one who is about to join, or a new one.
     Speaks { uuid: Uuid, language: String },
+    /// What a player plays with: of one who is about to join, or something about it changed.
+    PlaysOn { uuid: Uuid, game: Arc<player::PlayedOn> },
+    /// What somebody who is about to join on Java finds in the server's menu.
+    MenuFor { uuid: Uuid, name: String, language: String, reply: oneshot::Sender<crate::plugin::server_menu::Menu> },
+    /// A Java player picked something in the server's menu, or wants to see what is in it now.
+    MenuPick { id: i32, entry: Option<String> },
+    /// A Bedrock player opened the game's settings, where the server can have a page.
+    MenuPage { id: i32 },
     /// Whether a Java player has text filtering on.
     TextFiltering { id: i32, on: bool },
     /// The chat filter service answered a request: what of each text to hide.
@@ -1584,8 +1598,8 @@ impl ToGame {
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::Ask { id, .. } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
-            ToGame::Join { .. } | ToGame::Admit { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Hold { .. } | ToGame::KeepHistory(_) | ToGame::Tell { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Complete { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } => None,
-            ToGame::HasPack { id } | ToGame::HasLook { id } | ToGame::TextFiltering { id, .. } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
+            ToGame::Join { .. } | ToGame::Admit { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Hold { .. } | ToGame::KeepHistory(_) | ToGame::Tell { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Complete { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } | ToGame::PlaysOn { .. } | ToGame::MenuFor { .. } => None,
+            ToGame::HasPack { id } | ToGame::HasLook { id } | ToGame::MenuPick { id, .. } | ToGame::MenuPage { id } | ToGame::TextFiltering { id, .. } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
         }
     }
 }
@@ -1696,6 +1710,10 @@ pub struct Control {
     pub accepts_transfers: std::sync::atomic::AtomicBool,
     /// Whose Java and Bedrock accounts are one player.
     pub links: links::Links,
+    /// There are plugins,
+    pub plugins: std::sync::atomic::AtomicBool,
+    /// and they have something in the server's menu.
+    pub menu: std::sync::atomic::AtomicBool,
     /// The management server's notifications, once it runs.
     pub notify: std::sync::OnceLock<crate::management::Notifier>,
 }
@@ -1717,6 +1735,8 @@ impl Default for Control {
             hide_online_players: Default::default(),
             accepts_transfers: Default::default(),
             links: Default::default(),
+            plugins: Default::default(),
+            menu: Default::default(),
             notify: Default::default(),
         }
     }

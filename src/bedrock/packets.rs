@@ -102,6 +102,9 @@ pub const SET_PLAYER_GAME_TYPE: u32 = 62;
 /// what a player is allowed.
 pub const SET_DEFAULT_GAME_TYPE: u32 = 105;
 pub const SETTINGS_COMMAND: u32 = 140;
+/// The player looks at the game's settings, where the server can have a page: a form.
+pub const SERVER_SETTINGS_REQUEST: u32 = 102;
+pub const SERVER_SETTINGS_RESPONSE: u32 = 103;
 pub const REQUEST_PERMISSIONS: u32 = 185;
 /// A client asks to use an ability; only flying is asked for.
 pub const REQUEST_ABILITY: u32 = 184;
@@ -119,6 +122,10 @@ pub const NETWORK_STACK_LATENCY: u32 = 115;
 pub const SPAWN_PARTICLE_EFFECT: u32 = 118;
 pub const NETWORK_CHUNK_PUBLISHER_UPDATE: u32 = 121;
 pub const BIOME_DEFINITION_LIST: u32 = 122;
+/// The land clients keep (`parts.rs`): that they do, what they lack of it, and that.
+pub const CLIENT_CACHE_STATUS: u32 = 129;
+pub const CLIENT_CACHE_BLOB_STATUS: u32 = 135;
+pub const CLIENT_CACHE_MISS_RESPONSE: u32 = 136;
 pub const COMPLETED_USING_ITEM: u32 = 142;
 pub const UNLOCKED_RECIPES: u32 = 199;
 pub const NETWORK_SETTINGS: u32 = 143;

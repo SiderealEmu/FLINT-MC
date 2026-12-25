@@ -110,6 +110,8 @@ pub struct Record {
     held_still: bool,
     /// A plugin had the camera.
     in_scene: bool,
+    /// The client keeps land (`keep.rs`).
+    keeps_land: bool,
     /// The jukeboxes that play for it: where, the song, the number of the sound.
     records: Vec<([i32; 3], u16, u64)>,
 }
@@ -460,6 +462,7 @@ impl Conn {
             view_asked: self.tune.tuner.asked().0,
             view_max: self.tune.tuner.asked().1,
             java_look: self.java_look,
+            keeps_land: self.keep.on,
             own_hand: if self.own_hand { super::super::hand::mark() } else { 0 },
             pictures: if self.titles.on { pictures::pack().id.to_string() } else { String::new() },
             held_still: self.flight.still,
@@ -548,6 +551,11 @@ impl Conn {
 
         // The world again (the same blocks, from this game's chunks).
         self.loaded.clear();
+        self.keep.on = rec.keeps_land;
+        if rec.chunks_asked {
+            // (It has them, and stands on them: they come as a whole.)
+            self.keep.all_again(ChunkPos::of_block(self.pos.x.floor() as i32, self.pos.z.floor() as i32), self.radius);
+        }
         self.border_resume();
         self.unveil.clear();
         self.far_asked.clear();

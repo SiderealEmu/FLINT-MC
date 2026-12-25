@@ -3,6 +3,7 @@
 
 use super::plugins::state_string;
 use super::*;
+use crate::data::blocks::flag;
 use crate::data::start_files::full;
 use crate::plugin as pl;
 use crate::world::worldgen::feature::{
@@ -138,6 +139,17 @@ impl Sim {
         let d = structure::registry().def(id).ok_or_else(|| format!("there is no structure {}", full(id)))?;
         let pos = self.plug_block(at)?;
         self.build_structure(d, pos).map_err(why)
+    }
+
+    /// One of the turns that blocks get by lot (`BlockState.randomTick`).
+    pub(super) fn plug_random_tick(&mut self, at: pl::BlockPos) -> bool {
+        let Ok(p) = self.plug_block(at) else { return false };
+        let state = self.world.get_block(p[0], p[1], p[2]);
+        let turns = registry().info(state).has(flag::RANDOM_TICKS);
+        if turns {
+            self.random_tick(state, p);
+        }
+        turns
     }
 
     pub(super) fn plug_bone_meal(&mut self, at: pl::BlockPos) -> bool {

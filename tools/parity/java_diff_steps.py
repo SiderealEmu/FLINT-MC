@@ -1113,6 +1113,177 @@ def fill(step, commands, chapter):
     done('a trap of cobweb', order('tp Actor 2.5 -60 3.5', 'tp Actor 0.5 -60 0.5', wait=0.5), before=('setblock 2 -60 3 cobweb',))
     done('a skeleton shoots', order('summon skeleton 0.5 -60 6.5 {equipment:{mainhand:{id:"bow"},head:{id:"stone"}},attributes:[{id:"movement_speed",base:0}]}', wait=3.5), after=('effect give Actor instant_health 1 5',))
 
+    chapter('foes')
+    # What mobs do to the players of their own accord.
+    commands('a night of foes', 'time set midnight', 'difficulty normal', 'gamerule advance_time false', 'gamerule spawn_mobs false')
+
+    def foe(name, summon, wait=3.0, before=(), then=()):
+        """A mob is let loose on the actor, who stands and bears it."""
+        def go(s):
+            s.cmd('kill @e[type=!player]', 'clear Actor', 'effect clear @a', 'tp Actor 0.5 -60 0.5 0 0', 'tp Watcher 3.5 -60 0.5 90 0', 'gamemode creative Watcher',
+                  'effect give Actor resistance infinite 3', 'effect give Actor instant_health 1 5', *before)
+            s.wait(0.4)
+            s.cmd(*(f'summon {line}' for line in ([summon] if isinstance(summon, str) else summon)))
+            s.wait(wait)
+            for line in then:
+                s.cmd(line)
+                s.wait(1)
+            s.cmd('kill @e[type=!player]', 'kill @e[type=!player]', 'fill -5 -60 -5 9 -54 11 air', 'fill -5 -63 -5 9 -62 11 dirt', 'fill -5 -61 -5 9 -61 11 grass_block', 'effect clear @a')
+            s.wait(0.4)
+        step(name, 0.5)(go)
+
+    AHEAD, FAR = '0.5 -60 3.5', '0.5 -60 7.5'
+    foe('a zombie strikes', f'zombie {AHEAD}')
+    foe('a husk strikes', f'husk {AHEAD}')
+    foe('a drowned throws', f'drowned {FAR} {{equipment:{{mainhand:{{id:trident}}}}}}', wait=4)
+    foe('a stray shoots', f'stray {FAR} {{equipment:{{mainhand:{{id:bow}}}}}}')
+    foe('a bogged shoots', f'bogged {FAR} {{equipment:{{mainhand:{{id:bow}}}}}}', wait=4)
+    foe('a parched shoots', f'parched {FAR} {{equipment:{{mainhand:{{id:bow}}}}}}', wait=4)
+    foe('a wither skeleton strikes', f'wither_skeleton {AHEAD} {{equipment:{{mainhand:{{id:stone_sword}}}}}}')
+    foe('a pillager shoots', f'pillager {FAR} {{equipment:{{mainhand:{{id:crossbow}}}}}}', wait=5)
+    foe('a vindicator strikes', f'vindicator {AHEAD} {{equipment:{{mainhand:{{id:iron_axe}}}}}}')
+    foe('an evoker casts', f'evoker {FAR}', wait=8)
+    foe('an illusioner casts', f'illusioner {FAR} {{equipment:{{mainhand:{{id:bow}}}}}}', wait=5)
+    foe('a vex strikes', f'vex {AHEAD} {{equipment:{{mainhand:{{id:iron_sword}}}}}}', wait=4)
+    foe('a ravager strikes', f'ravager {AHEAD}')
+    foe('a witch throws', f'witch {FAR}', wait=5)
+    foe('a spider leaps', f'spider {FAR}')
+    foe('a cave spider bites', f'cave_spider {AHEAD}')
+    foe('an enderman strikes', f'enderman {AHEAD}', then=('damage @e[type=enderman,limit=1] 1 player_attack by Actor', 'damage @e[type=enderman,limit=1] 1 arrow'))
+    foe('an endermite bites', f'endermite {AHEAD}')
+    foe('a silverfish bites', f'silverfish {AHEAD}')
+    foe('a slime jumps', f'slime {AHEAD} {{Size:1}}', wait=4)
+    foe('a magma cube jumps', f'magma_cube {AHEAD} {{Size:1}}', wait=4)
+    foe('a phantom swoops', 'phantom 0.5 -50 7.5', wait=8)
+    foe('a blaze shoots', f'blaze {FAR}', wait=6)
+    foe('a ghast shoots', 'ghast 0.5 -52 22.5', wait=6)
+    foe('a shulker shoots', f'shulker {FAR}', wait=6)
+    foe('a guardian beams', 'guardian 0.5 -59 7.5', wait=6, before=('fill -2 -60 5 3 -58 10 glass', 'fill -1 -60 6 2 -58 9 water', 'fill -1 -59 5 2 -58 5 air'))
+    foe('an elder guardian haunts', f'elder_guardian {FAR}', wait=4)
+    foe('a hoglin tosses', f'hoglin {AHEAD} {{IsImmuneToZombification:1b}}')
+    foe('a zoglin tosses', f'zoglin {AHEAD}')
+    foe('a piglin strikes', f'piglin {AHEAD} {{IsImmuneToZombification:1b,equipment:{{mainhand:{{id:golden_sword}}}}}}', wait=4)
+    foe('a brute strikes', f'piglin_brute {AHEAD} {{IsImmuneToZombification:1b,equipment:{{mainhand:{{id:golden_axe}}}}}}')
+    foe('a breeze shoots', f'breeze {FAR}', wait=6)
+    foe('a creaking strikes', f'creaking {AHEAD}')
+    foe('a warden comes', f'warden {FAR}', wait=8, then=('damage @e[type=warden,limit=1] 1 player_attack by Actor', 'effect give Actor instant_health 1 5') * 3)
+    foe('a bee stings', f'bee {AHEAD}', then=('damage @e[type=bee,limit=1] 1 player_attack by Actor',) * 3)
+    foe('a wolf bites', f'wolf {AHEAD}', wait=1, then=('damage @e[type=wolf,limit=1] 1 player_attack by Actor',) * 2)
+    foe('a llama spits', f'llama {FAR}', wait=1, then=('damage @e[type=llama,limit=1] 1 player_attack by Actor',) * 3)
+    foe('a polar bear strikes', f'polar_bear {AHEAD}', wait=1, then=('damage @e[type=polar_bear,limit=1] 1 player_attack by Actor',) * 3)
+    foe('a panda strikes', f'panda {AHEAD}', wait=1, then=('damage @e[type=panda,limit=1] 1 player_attack by Actor',) * 3)
+    foe('a golem strikes', f'iron_golem {AHEAD}', wait=1, then=('damage @e[type=iron_golem,limit=1] 1 player_attack by Actor',) * 3)
+    foe('a pufferfish swells', f'pufferfish {AHEAD}', before=('gamemode survival Watcher', 'fill -2 -60 2 3 -60 5 water'), wait=4)
+    foe('zombies and a villager', (f'zombie {FAR}', f'villager {AHEAD}'), wait=5, before=('difficulty hard',), then=('difficulty normal',))
+    foe('a fox and a hen', (f'fox {FAR}', f'chicken {AHEAD}'), wait=6)
+    foe('a frog and a slime', (f'frog {FAR}', f'slime {AHEAD} {{Size:0}}'), wait=6)
+    foe('a turned pig', f'pig {AHEAD}', wait=0.5, then=('summon lightning_bolt 0.5 -60 3.5',))
+    commands('no more foes', 'time set 1000', 'difficulty easy', 'gamerule advance_time true', 'gamerule spawn_mobs true', 'gamemode survival Watcher')
+
+    chapter('beasts')
+    # What mobs do for themselves, and what becomes of them.
+    commands('a quiet field', 'time set 1000', 'gamerule advance_time false', 'gamerule spawn_mobs false', 'gamemode creative Watcher')
+
+    def beast(name, summon, wait=3.0, before=(), then=(), gap=1.0):
+        """Mobs are set down and watched; both players only look on."""
+        def go(s):
+            s.cmd('kill @e[type=!player]', 'clear Actor', 'effect clear @a', 'gamemode creative Actor', 'tp Actor 0.5 -60 0.5 0 0', 'tp Watcher 3.5 -60 0.5 90 0', *before)
+            s.wait(0.4)
+            s.cmd(*(f'summon {line}' for line in ([summon] if isinstance(summon, str) else summon)))
+            s.wait(wait)
+            for line in then:
+                s.cmd(line)
+                s.wait(gap)
+            s.cmd('kill @e[type=!player]', 'kill @e[type=!player]', 'fill -5 -60 -5 9 -54 11 air', 'fill -5 -63 -5 9 -62 11 dirt', 'fill -5 -61 -5 9 -61 11 grass_block', 'effect clear @a')
+            s.wait(0.4)
+        step(name, 0.5)(go)
+
+    HERE, THERE = '0.5 -60 3.5', '1.5 -60 4.5'
+    for kind in ('cow', 'pig', 'rabbit', 'wolf', 'cat', 'frog', 'turtle', 'bee', 'hoglin', 'strider', 'horse', 'llama', 'fox', 'goat', 'panda', 'axolotl', 'camel', 'armadillo', 'sniffer'):
+        more = ',Tame:1b,Owner:[I;1,2,3,4]' if kind in ('wolf', 'cat', 'horse', 'llama') else ',IsImmuneToZombification:1b' if kind == 'hoglin' else ''
+        beast(f'{kind}s in love', (f'{kind} {HERE} {{InLove:600{more}}}', f'{kind} {THERE} {{InLove:600{more}}}'), wait=4.5)
+    chapter('changes')
+    commands('a quiet field again', 'time set 1000', 'gamerule advance_time false', 'gamerule spawn_mobs false', 'gamemode creative Watcher')
+    beast('a hen lays', f'chicken {HERE} {{EggLayTime:10}}', wait=1.5)
+    beast('a calf grows up', f'cow {HERE} {{Age:-10}}', wait=1.5)
+    beast('a tadpole grows up', f'tadpole {HERE} {{Age:23990}}', wait=1.5)
+    beast('a zombie drowns', f'zombie {HERE} {{InWaterTime:595,NoAI:1b,IsBaby:0b}}', before=('fill -1 -60 2 2 -58 5 water',), wait=1.5)
+    beast('a zombie turns', f'zombie {HERE} {{DrownedConversionTime:10,IsBaby:0b}}', wait=1.5)
+    beast('a husk turns', f'husk {HERE} {{DrownedConversionTime:10,IsBaby:0b}}', wait=1.5)
+    beast('a skeleton freezes', f'skeleton {HERE} {{StrayConversionTime:10}}', before=('fill 0 -60 3 0 -59 3 powder_snow', 'time set midnight'), wait=1.5, then=('time set 1000',))
+    beast('a piglin turns', f'piglin {HERE} {{TimeInOverworld:290}}', wait=1.5)
+    beast('a hoglin turns', f'hoglin {HERE} {{TimeInOverworld:290}}', wait=1.5)
+    beast('a villager is healed', f'zombie_villager {HERE} {{ConversionTime:10}}', wait=1.5)
+    for kind in ('villager', 'mooshroom', 'creeper'):
+        beast(f'a {kind} struck', f'{kind} {HERE}', wait=0.5, then=('summon lightning_bolt 0.5 -60 3.5',))
+    beast('a slime splits', f'slime {HERE} {{Size:3}}', wait=0.5, then=('damage @e[type=slime,limit=1,sort=nearest] 100 player_attack by Actor',), gap=2)
+    beast('a zombie takes a sword', f'zombie {HERE} {{CanPickUpLoot:1b,IsBaby:0b}}', wait=1.5, before=('time set midnight',), then=(f'summon item {HERE} {{Item:{{id:diamond_sword}}}}', f'summon item {HERE} {{Item:{{id:iron_helmet}}}}', 'time set 1000'), gap=2)
+    beast('an allay fetches', f'allay {HERE} {{equipment:{{mainhand:{{id:stone}}}}}}', wait=0.5, then=('summon item 0.5 -60 6.5 {Item:{id:stone,count:3},PickupDelay:0}',), gap=4)
+    beast('a fox fetches', f'fox {HERE}', wait=0.5, then=(f'summon item {THERE} {{Item:{{id:sweet_berries,count:2}},PickupDelay:0}}',), gap=5)
+    beast('an armadillo rolls up', f'armadillo {HERE}', wait=1, then=('damage @e[type=armadillo,limit=1] 1 player_attack by Actor',), gap=5)
+    beast('an axolotl plays dead', f'axolotl {HERE}', wait=1, before=('fill -1 -60 2 2 -58 5 water',), then=('damage @e[type=axolotl,limit=1] 4 player_attack by Actor',) * 4)
+    beast('a parrot dances', f'parrot {HERE}', wait=0.5, then=('setblock 2 -60 3 jukebox{RecordItem:{id:"minecraft:music_disc_cat"}}', 'setblock 2 -60 3 air'), gap=2)
+    beast('a camel sits', f'camel {HERE} {{LastPoseTick:-1L}}')
+    beast('a golem offers a poppy', (f'iron_golem {HERE}', f'villager {THERE} {{Age:-24000}}'), wait=6)
+    beast('villagers meet', (f'villager {HERE} {{Inventory:[{{id:bread,count:12}}]}}', f'villager {THERE} {{Inventory:[{{id:bread,count:12}}]}}'), wait=6,
+          before=('setblock 3 -60 6 bell', 'setblock -2 -60 6 white_bed[part=head,facing=north]', 'setblock -2 -60 7 white_bed[part=foot,facing=north]'))
+    beast('a villager takes up work', f'villager {HERE}', wait=6, before=('setblock 2 -60 5 composter',))
+    beast('a copper golem at work', f'copper_golem {HERE}', wait=8, before=('setblock 2 -60 5 copper_chest{Items:[{Slot:0b,id:stone,count:20}]}', 'setblock -1 -60 5 chest'))
+    beast('a sniffer digs', f'sniffer {HERE}', wait=8)
+    beast('a panda sneezes', f'panda {HERE} {{Age:-24000,MainGene:"weak",HiddenGene:"weak"}}', wait=8)
+    beast('a goat rams', (f'goat {HERE} {{IsScreamingGoat:1b}}', 'zombie 0.5 -60 9.5 {NoAI:1b,IsBaby:0b,Silent:1b}'), wait=8)
+    beast('a sulfur cube swallows', f'sulfur_cube {HERE} {{Size:1}}', wait=0.5, then=(f'summon item {THERE} {{Item:{{id:stone,count:1}},PickupDelay:0}}',), gap=5)
+    beast('a wither awakes', f'wither {HERE} {{Invul:20}}', wait=2.5)
+    commands('the field is left', 'gamerule advance_time true', 'gamerule spawn_mobs true', 'gamemode survival Watcher', 'gamemode survival Actor')
+
+    chapter('harms')
+    # All that hurts, and what is broken.
+    commands('a field of pain', 'gamerule natural_health_regeneration false', 'gamerule spawn_mobs false', 'gamerule random_tick_speed 0')
+
+    def harm(name, *lines, wait=1.2, secs=0.2, end=()):
+        """Something befalls the actor, who has all their hearts before."""
+        def go(s):
+            s.a.send(12, vi(0))  # (alive again, if the last one was the end of them)
+            s.wait(0.2)
+            s.a.send(44)
+            s.cmd('kill @e[type=!player]', 'clear Actor', 'effect clear @a', 'gamemode survival Actor', 'tp Actor 0.5 -60 0.5 0 30', 'tp Watcher 3.5 -60 0.5 90 0', 'effect give Actor instant_health 1 5', 'effect give Actor saturation 1 20')
+            s.wait(0.6)
+            for line in lines:
+                if isinstance(line, str):
+                    s.cmd(line)
+                else:
+                    line(s)
+                s.wait(secs)
+            s.wait(wait)
+            s.cmd(*end, 'kill @e[type=!player]', 'fill -5 -60 -5 9 -54 11 air', 'fill -5 -63 -5 9 -62 11 dirt', 'fill -5 -61 -5 9 -61 11 grass_block', 'effect clear @a', 'tp Actor 0.5 -60 0.5 0 30')
+            s.wait(0.4)
+        step(name, 0.5)(go)
+
+    for kind in ('in_fire', 'on_fire', 'lava', 'hot_floor', 'in_wall', 'cramming', 'drown', 'starve', 'cactus', 'fall', 'ender_pearl', 'fly_into_wall', 'out_of_world', 'generic', 'magic', 'wither', 'dragon_breath', 'dry_out',
+                 'sweet_berry_bush', 'freeze', 'stalagmite', 'falling_block', 'falling_anvil', 'falling_stalactite', 'sting', 'mob_attack', 'player_attack', 'arrow', 'trident', 'fireworks', 'thrown', 'thorns', 'explosion',
+                 'sonic_boom', 'bad_respawn_point', 'outside_border', 'generic_kill', 'wind_charge', 'mace_smash', 'campfire', 'lightning_bolt', 'spit', 'spear'):
+        harm(f'harm by {kind}', f'damage Actor 3 {kind}', wait=0.6)
+    harm('fire underfoot', 'setblock 0 -60 0 fire', wait=2)
+    harm('soul fire underfoot', 'setblock 0 -61 0 soul_sand', 'setblock 0 -60 0 soul_fire', wait=2)
+    harm('lava underfoot', 'setblock 0 -60 0 lava', wait=1, end=('setblock 0 -60 0 air',))
+    harm('magma underfoot', 'setblock 0 -61 0 magma_block', wait=1.5)
+    harm('a campfire underfoot', 'tp Actor 0.5 -59 0.5', 'setblock 0 -60 0 campfire', wait=1.5)
+    harm('sand overhead', 'fill 0 -60 0 0 -58 0 sand', wait=1.5)
+    harm('powder snow around', 'fill 0 -60 0 0 -58 0 powder_snow', wait=9)
+    harm('a cactus beside', 'setblock 1 -61 0 sand', 'setblock 1 -60 0 cactus', 'tp Actor 0.75 -60 0.5', wait=1.5)
+    harm('an anvil on the head', 'setblock 0 -55 0 anvil', wait=2)
+    harm('a dripstone on the head', 'setblock 0 -54 0 stone', 'setblock 0 -55 0 pointed_dripstone[vertical_direction=down]', 'setblock 0 -54 0 air', wait=2)
+    harm('lightning', 'summon lightning_bolt 0.5 -60 0.5', wait=2)
+    for effect in ('instant_damage', 'poison', 'wither', 'levitation', 'infested', 'oozing', 'weaving', 'wind_charged', 'hunger', 'nausea', 'conduit_power', 'dolphins_grace', 'slow_falling', 'invisibility', 'glowing', 'raid_omen'):
+        harm(f'{effect} upon them', f'effect give Actor {effect} {1 if effect == "instant_damage" else 5} 1', 'damage Actor 1', 'effect clear Actor', secs=0.7)
+    for thing in ('oak_boat', 'bamboo_chest_raft', 'minecart', 'chest_minecart', 'hopper_minecart', 'furnace_minecart', 'tnt_minecart', 'spawner_minecart', 'command_block_minecart', 'armor_stand', 'end_crystal', 'item', 'experience_orb', 'mannequin'):
+        extra = {'item': ' {Item:{id:stone},PickupDelay:100}', 'experience_orb': ' {Value:3}'}.get(thing, '')
+        harm(f'{thing} struck and broken', f'summon {thing} 2.5 -60 5.5{extra}', f'damage @e[type={thing},limit=1] 1 player_attack by Actor', f'damage @e[type={thing},limit=1] 1 arrow', f'damage @e[type={thing},limit=1] 100 in_fire',
+             f'damage @e[type={thing},limit=1] 100 player_attack by Actor', f'damage @e[type={thing},limit=1] 100 generic_kill', secs=0.4)
+    for thing in ('item_frame', 'glow_item_frame', 'painting', 'leash_knot'):
+        harm(f'{thing} left without a wall', 'setblock 2 -60 5 oak_fence' if thing == 'leash_knot' else 'setblock 2 -60 6 stone', f'summon {thing} 2 -60 5 {{Facing:2b,facing:2b,Item:{{id:stone}}}}', 'setblock 2 -60 6 air', 'setblock 2 -60 5 air', secs=0.6, wait=5.5)
+    commands('no more harm', 'gamerule natural_health_regeneration true', 'gamerule spawn_mobs true', 'gamerule random_tick_speed 3')
+
     chapter('worlds')
     # Screens.
     @step('the inventory clicked')

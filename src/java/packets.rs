@@ -24,6 +24,7 @@ pub mod cb {
     pub const CFG_UPDATE_TAGS: i32 = 14;
     pub const CFG_SELECT_KNOWN_PACKS: i32 = 15;
     pub const CFG_RESOURCE_PACK_PUSH: i32 = 9;
+    pub const CFG_REGISTRY_DATA: i32 = 7;
     pub const CFG_SERVER_LINKS: i32 = 17;
     pub const CFG_CODE_OF_CONDUCT: i32 = 20;
     // play

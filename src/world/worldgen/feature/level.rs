@@ -263,6 +263,10 @@ impl Fluid {
 }
 
 impl Facts {
+    /// How many block states there are.
+    pub fn states(&self) -> usize {
+        self.faces.len()
+    }
     /// `isFaceSturdy(.., FULL)`.
     #[inline]
     pub fn sturdy(&self, s: u16, d: Dir) -> bool {

@@ -9,12 +9,14 @@ use super::recipes::Unlock;
 use super::skin::SkinData;
 use crate::config::Config;
 use crate::data;
+use crate::game::player::PlayedOn;
 use crate::game::{BedrockProfile, Crossing, Dig, Edition, EntitySnapshot, Event, GameHandle, ItemStack, PlayerSnapshot, Pos, ToGame};
 use crate::net::pace::Pace;
 use crate::net::buf::{DResult, DecodeError, Put, Reader};
 use crate::net::deflate::{Deflater, FINAL_BLOCK, inflate, raw_splice, stored_block, with_deflater};
 use crate::net::pieces::Pieces;
 use crate::looks::SwordPlace;
+use crate::plugin::Controls;
 use crate::plugin::content::{self, BedrockPack};
 use crate::plugin::pictures::bedrock as pictures;
 use crate::text::Text;
@@ -36,6 +38,7 @@ pub(in crate::bedrock) mod cmd;
 mod cmdlist;
 mod cracks;
 mod decor;
+mod keep;
 mod locator;
 mod mob_list;
 mod own_body;
@@ -54,6 +57,10 @@ pub use resume::{Parked, resume_relayed};
 use survival::{MAX_AIR, TRACKED, meta};
 
 const MAX_DECOMPRESSED: usize = 8 * 1024 * 1024;
+
+/// How a player plays (`InputMode`).
+const INPUT_MODE_TOUCH: u32 = 2;
+const INPUT_MODE_GAMEPAD: u32 = 3;
 /// The size of the pieces a resource pack is sent in (the client asks for them one by one).
 const PACK_CHUNK: usize = 128 * 1024;
 /// So much of the packs is on its way at once, and so many pieces may be asked for ahead.
@@ -268,6 +275,8 @@ struct Conn {
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// client is told of what is different in the real ones when the player comes near.
     unveil: unveil::Unveil,
+    /// The land the client keeps from earlier, and what is on its way because of it.
+    keep: keep::Keep,
     /// Chunks as they look from afar that were asked for and are not there yet.
     far_asked: FxHashSet<ChunkPos>,
     /// There are more of them to ask for once some of these are there.
@@ -543,7 +552,7 @@ async fn drive(mut c: Conn, mut rx: mpsc::Receiver<Datagram>) -> io::Result<()> 
 fn work(id: u32) -> f32 {
     match id {
         PLAYER_AUTH_INPUT => 1.0,
-        COMMAND_REQUEST | MODAL_FORM_RESPONSE | PLAYER_SKIN | EMOTE_LIST | SETTINGS_COMMAND => 20.0,
+        COMMAND_REQUEST | MODAL_FORM_RESPONSE | SERVER_SETTINGS_REQUEST | PLAYER_SKIN | EMOTE_LIST | SETTINGS_COMMAND => 20.0,
         SUB_CLIENT_LOGIN => 500.0,
         _ => 4.0,
     }
@@ -666,6 +675,7 @@ impl Conn {
             center: None,
             loaded: Default::default(),
             unveil: Default::default(),
+            keep: Default::default(),
             far_asked: FxHashSet::default(),
             far_more: false,
             mirages: Default::default(),
@@ -795,7 +805,7 @@ impl Conn {
             // A client that said more than anybody has to say is listened to more slowly.
             let rest = self.pace.wait();
             let (hear, more) = (rest.is_none() && self.inbox.is_empty(), rest.is_none() && !self.inbox.is_empty());
-            let deadline = [rest.map(|d| Instant::now() + d), self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.screens_deadline(), self.steps_deadline()];
+            let deadline = [rest.map(|d| Instant::now() + d), self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.keep_deadline(), self.screens_deadline(), self.steps_deadline()];
             let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().flat_map(|s| [s.screens_deadline(), s.unveil_deadline(), s.steps_deadline()])).flatten().min();
             let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
@@ -856,6 +866,7 @@ impl Conn {
                 return Ok(());
             }
             self.tune_turn();
+            self.keep_turn();
             self.unveil_turn();
             self.screens_turn();
             self.steps_turn();
@@ -1514,6 +1525,8 @@ impl Conn {
                 self.retie(&mobs);
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
+            (Stage::Packs | Stage::Spawning | Stage::Playing, CLIENT_CACHE_STATUS) => self.keeps_land(r)?,
+            (Stage::Spawning | Stage::Playing, CLIENT_CACHE_BLOB_STATUS) => self.land_known(r)?,
             (Stage::Playing, NETWORK_STACK_LATENCY) => {
                 // (Answers come in the order of the questions.)
                 match self.pings.pop_front() {
@@ -1567,6 +1580,7 @@ impl Conn {
                 }
                 self.game.send(ToGame::FormAnswer { id: self.id, form, answer: crate::game::form::Raw::Bedrock(data) });
             }
+            (Stage::Playing, SERVER_SETTINGS_REQUEST) => self.game.send(ToGame::MenuPage { id: self.id }),
             (Stage::Spawning | Stage::Playing, COMMAND_BLOCK_UPDATE) => {
                 if let Some(msg) = cmd::command_block_update(self.id, r).map_err(derr)? {
                     self.game.send(msg);
@@ -1987,6 +2001,19 @@ impl Conn {
         let language = self.language();
         self.reads = Some(language.as_str().into()).filter(|_| language != "en_us");
         self.game.send(ToGame::Speaks { uuid: self.uuid, language });
+        self.say_game();
+    }
+
+    /// The same for what this player plays with.
+    fn say_game(&mut self) {
+        let device = &self.tune.tuner.device;
+        let controls = match device.input_mode as u32 {
+            INPUT_MODE_TOUCH => Controls::Touch,
+            INPUT_MODE_GAMEPAD => Controls::Controller,
+            _ => Controls::Keyboard,
+        };
+        let game = PlayedOn { version: device.game_version.clone(), brand: String::new(), device: device.os_name().into(), controls };
+        self.game.send(ToGame::PlaysOn { uuid: self.uuid, game: Arc::new(game) });
     }
 
     /// The profile properties this player joins with: its skin as Java clients take it,
@@ -2988,6 +3015,11 @@ impl Conn {
             }
         }
         let input_mode = r.uvar()?;
+        if input_mode as i32 != self.tune.tuner.device.input_mode {
+            // (They took the controller, or put it down.)
+            self.tune.tuner.device.input_mode = input_mode as i32;
+            self.say_game();
+        }
         r.uvar()?; // play mode
         let interaction_model = r.zz32()?;
         r.skip(8)?; // interact pitch/yaw
@@ -3039,7 +3071,6 @@ impl Conn {
         if self.stage == Stage::Playing {
             // Touch screens: tap to interact (0), a joystick and a crosshair (1), or the classic
             // controls (2), which row with two paddle buttons.
-            const INPUT_MODE_TOUCH: u32 = 2;
             const INTERACTION_CROSSHAIR: i32 = 1;
             const INTERACTION_CLASSIC: i32 = 2;
             self.no_crosshair = input_mode == INPUT_MODE_TOUCH && interaction_model != INTERACTION_CROSSHAIR;
@@ -3182,6 +3213,7 @@ impl Conn {
         self.world = c.world.clone();
         self.chunks_rx = Some(c.world.chunks_ready());
         self.loaded.clear();
+        self.keep.clear();
         self.unveil.clear();
         self.far_asked.clear();
         self.mirages.clear();
@@ -3306,6 +3338,7 @@ impl Conn {
         });
         // Forget chunks outside the circle (the client drops them on its own).
         self.loaded.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
+        self.keep.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
         self.unveil.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
         self.records_out_of_view(c, r);
         self.far_asked.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r);
@@ -3359,7 +3392,7 @@ impl Conn {
             let mut group = Vec::with_capacity(CHUNKS_PER_BATCH);
             for p in list.by_ref() {
                 let near = near(p);
-                if near && self.loaded.contains(p) && self.unveil(*p) {
+                if self.keep.is_coming(p) || near && self.loaded.contains(p) && self.unveil(*p) {
                     continue;
                 }
                 let ready = if near {
@@ -3372,8 +3405,10 @@ impl Conn {
                     break;
                 };
                 if let Some((e, shown)) = ready {
+                    // Only named, if the client may have it from earlier.
+                    let Some(named) = self.keep.may_name(p, group.len()) else { break };
                     self.far_asked.remove(p);
-                    group.push((*p, e, shown));
+                    group.push((*p, e, shown, named && !self.loaded.contains(p)));
                     if group.len() == CHUNKS_PER_BATCH {
                         break;
                     }
@@ -3403,14 +3438,15 @@ impl Conn {
                 }
                 break;
             }
-            self.chunks_sent(group.len());
+            // (Those that are only named count when they are there.)
+            self.chunks_sent(group.iter().filter(|g| !g.3).count());
             // One batch: stored(head_i) + precompressed tail_i ... + final block.
             let mut out = Vec::with_capacity(group.len() * 600);
             out.push(ID_GAME);
             out.push(0x00);
             let mut head = Vec::with_capacity(32);
-            for (p, enc, shown) in &group {
-                let payload_len = enc.raw_len - 1; // last byte is client_biome_update
+            for (p, enc, shown, named) in &group {
+                let names = named.then(|| enc.names());
                 let mut pk = Vec::with_capacity(24);
                 pk.uvar(LEVEL_CHUNK | split::addressee(self.split.sub));
                 pk.zz32(p.x);
@@ -3418,31 +3454,50 @@ impl Conn {
                 pk.zz32(dim);
                 pk.uvar(enc.sub_chunk_count);
                 pk.bool(false); // no sub-chunk limit
-                pk.bool(false); // no blob cache
-                pk.uvar(0); // blob hashes
-                pk.uvar(payload_len as u32);
+                pk.bool(names.is_some()); // blob cache
+                pk.uvar(names.map_or(0, |n| n.hashes.len() as u32));
+                names.iter().flat_map(|n| &n.hashes).for_each(|h| pk.u64_le(*h));
+                let raw_len = names.map_or(enc.raw_len, |n| n.rest_len());
+                pk.uvar(raw_len as u32 - 1); // (the last byte is client_biome_update)
                 head.clear();
-                head.uvar((pk.len() + enc.raw_len) as u32);
+                head.uvar((pk.len() + raw_len) as u32);
                 head.extend_from_slice(&pk);
-                raw_splice(&head, &enc.spliced, &mut out);
-                self.loaded.insert(*p);
-                self.unveil.sent(*p, shown.clone());
+                match names {
+                    Some(n) => {
+                        head.extend_from_slice(&n.short);
+                        raw_splice(&head, &n.rest, &mut out);
+                        self.keep.named(*p, enc, shown.clone());
+                    }
+                    None => {
+                        raw_splice(&head, &enc.spliced, &mut out);
+                        self.keep.whole(p);
+                        self.loaded.insert(*p);
+                        self.unveil.sent(*p, shown.clone());
+                    }
+                }
             }
             out.extend_from_slice(&FINAL_BLOCK);
             self.send_sealed(out);
-            let sent: Vec<ChunkPos> = group.iter().map(|(p, _, _)| *p).collect();
-            self.border_chunks_sent(&sent);
-            for p in &sent {
-                let list = self.mirages.of_chunk(*p, &self.world);
-                self.mirages.tells(list.iter().map(|b| b.0));
-                self.show_all(list);
-                let mut sea = self.mirages.sea_of(*p, &self.world);
-                self.mirages.tells(sea.iter().map(|b| b.0));
-                self.show_mirages(&mut sea);
+            let there: Vec<ChunkPos> = group.iter().filter(|g| !g.3).map(|g| g.0).collect();
+            if !there.is_empty() {
+                self.chunks_there(&there);
             }
-            self.decor_in_chunks(&sent);
-            self.entities_in_chunks(&sent);
         }
+    }
+
+    /// The client has these chunks now: what is in them and does not come with them.
+    fn chunks_there(&mut self, list: &[ChunkPos]) {
+        self.border_chunks_sent(list);
+        for p in list {
+            let list = self.mirages.of_chunk(*p, &self.world);
+            self.mirages.tells(list.iter().map(|b| b.0));
+            self.show_all(list);
+            let mut sea = self.mirages.sea_of(*p, &self.world);
+            self.mirages.tells(sea.iter().map(|b| b.0));
+            self.show_mirages(&mut sea);
+        }
+        self.decor_in_chunks(list);
+        self.entities_in_chunks(list);
     }
 
     /// Show what became of the structures the client sees from afar.
@@ -3541,6 +3596,13 @@ impl Conn {
             Event::Form { id, form } => {
                 self.form_open(*id, form.bedrock());
             }
+            Event::SettingsPage { id, form } => {
+                let page = form.bedrock();
+                self.send(SERVER_SETTINGS_RESPONSE, |b| {
+                    b.uvar(*id);
+                    b.str(&page);
+                });
+            }
             Event::CloseForm => {
                 self.sent_form = None;
                 self.send(CLIENTBOUND_CLOSE_FORM, |_| {});
@@ -3578,7 +3640,7 @@ impl Conn {
                 self.shades_changed(changes);
             }
             Event::ChunksAgain(list) => {
-                if list.iter().filter(|p| self.loaded.remove(p)).count() > 0 {
+                if list.iter().filter(|p| self.chunk_again(p)).count() > 0 {
                     self.center = None;
                     self.update_chunks();
                 }
@@ -3586,7 +3648,7 @@ impl Conn {
             // (Told of in `mirages_turn`. When the last ones go out it is now: a live update may be next.)
             Event::Lights(lights) => {
                 let again = self.mirages.set_lights(lights, &self.world);
-                if again.iter().filter(|p| self.loaded.remove(p)).count() > 0 {
+                if again.iter().filter(|p| self.chunk_again(p)).count() > 0 {
                     self.center = None;
                     self.update_chunks();
                 }
@@ -3611,7 +3673,7 @@ impl Conn {
                         if wet && self.loaded.contains(&chunk) {
                             self.update_block(pos[0], pos[1], pos[2], self.world.get_block(pos[0], pos[1], pos[2]), true);
                         }
-                    } else if self.loaded.remove(&chunk) {
+                    } else if self.chunk_again(&chunk) {
                         // The game does not have the real one at hand: the client gets the whole
                         // chunk again when it is there.
                         self.center = None;

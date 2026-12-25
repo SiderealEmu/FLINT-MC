@@ -147,8 +147,16 @@ impl Older {
         };
         p.some(|p| {
             let entry = p.str()?;
+            // (What Flint has added itself no version has in its own pack.)
+            let own = short == "dialog" && entry.starts_with("flint:");
             if p.r.bool()? {
-                crate::game::item::read_nbt(&mut p.r)?;
+                let mut v = crate::game::item::read_nbt(&mut p.r)?;
+                if own {
+                    super::text::dialog(p.t, &mut v);
+                    p.w.bool(true);
+                    crate::nbt::write_network(&v, &mut p.w);
+                    return Ok(true);
+                }
             }
             p.w.bool(false);
             Ok(f.entries.contains(&entry.strip_prefix("minecraft:").unwrap_or(entry)))
@@ -170,6 +178,14 @@ impl Older {
     }
 }
 
+/// The number of a dialog of Flint's own, which come after all others (conn/server_menu.rs).
+fn own_dialog(t: &'static Tables, n: i32) -> Option<i32> {
+    let ours = crate::data::java_registry("dialog");
+    let own = n.checked_sub(ours.len() as i32).filter(|&i| i >= 0)?;
+    let theirs = &t.filled.get("dialog")?.entries;
+    Some(ours.iter().filter(|&name| theirs.contains(name)).count() as i32 + own)
+}
+
 /// Which entries are in which tags: of what the version has, and what it had besides.
 pub(super) fn tags(p: &mut Turn) -> DResult<()> {
     let mut out = Vec::new();
@@ -183,7 +199,8 @@ pub(super) fn tags(p: &mut Turn) -> DResult<()> {
             let tag = p.r.str(32767)?;
             let mut l = Vec::new();
             for _ in 0..p.r.var()? {
-                l.extend(p.t.exact(short, p.r.var()?));
+                let n = p.r.var()?;
+                l.extend(if short == "dialog" { own_dialog(p.t, n) } else { None }.or_else(|| p.t.exact(short, n)));
             }
             if known {
                 put(&mut body, tag, &l);
