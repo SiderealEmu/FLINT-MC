@@ -111,6 +111,52 @@ func init() {
 			bedrock: []string{"setblock X -61 Z sculk_catalyst", "summon cow X -60 Z"},
 			then:    []string{"kill @e[type=cow]"}, ticks: 50,
 		},
+		eventCase{
+			name: "machine: amethyst resonates", java: []string{"setblock X -60 Z amethyst_block", "setblock X -60 Z-1 sculk_sensor"},
+			then: []string{"setblock X -60 Z-3 stone", "setblock X -60 Z-3 air destroy"}, ticks: 50,
+		},
+		eventCase{
+			name:    "machine: a minecart with tnt on an activator rail",
+			java:    []string{"setblock X -60 Z activator_rail", "summon tnt_minecart X -60 Z"},
+			bedrock: []string{"setblock X -60 Z activator_rail", "summon tnt_minecart X -60 Z"},
+			then:    []string{"setblock X -60 Z+1 redstone_block"}, ticks: 100,
+		},
+		eventCase{
+			name: "machine: a pig slides down honey", java: []string{"setblock X -60 Z honey_block", "setblock X -59 Z honey_block", "setblock X -58 Z honey_block"},
+			then: []string{"summon pig X+1.38 -57.5 Z"}, bthen: []string{"summon pig X+1.38 -57.5 Z"}, ticks: 50,
+		},
+		eventCase{
+			name: "machine: a pig bounces on slime", java: []string{"setblock X -60 Z slime_block"}, bedrock: []string{"setblock X -60 Z slime"},
+			then: []string{"summon pig X -55 Z"}, ticks: 50,
+		},
+		eventCase{
+			name: "machine: a pig bounces on a shelf mushroom", java: []string{"setblock X -60 Z stone", "setblock X -59 Z shelf_mushroom"},
+			then: []string{"summon pig X -55 Z"}, ticks: 50,
+		},
+		eventCase{
+			name: "machine: a pig bounces on a bed", java: []string{"setblock X -60 Z red_bed"}, bedrock: []string{"setblock X -60 Z bed"},
+			then: []string{"summon pig X -55 Z"}, ticks: 50,
+		},
+		eventCase{
+			name: "machine: an armour stand bounces on slime", java: []string{"setblock X -60 Z slime_block"}, bedrock: []string{"setblock X -60 Z slime"},
+			then: []string{"summon armor_stand X -55 Z"}, ticks: 40,
+		},
+		eventCase{
+			name: "machine: a boat bounces on slime", java: []string{"setblock X -60 Z slime_block"}, bedrock: []string{"setblock X -60 Z slime"},
+			then: []string{"summon oak_boat X -55 Z"}, bthen: []string{"summon boat X -55 Z"}, ticks: 40,
+		},
+		eventCase{
+			name:    "machine: a spawner starts",
+			java:    []string{`setblock X -60 Z spawner{SpawnData:{entity:{id:"minecraft:pig"}},Delay:20,MinSpawnDelay:200,MaxSpawnDelay:300}`},
+			bedrock: []string{"setblock X -60 Z mob_spawner"},
+			ticks:   60,
+		},
+		eventCase{
+			name:    "machine: frogspawn is taken away",
+			java:    []string{"setblock X -61 Z water", "setblock X -60 Z frogspawn"},
+			bedrock: []string{"setblock X -61 Z water", "setblock X -60 Z frog_spawn"},
+			then:    []string{"setblock X -61 Z stone"}, ticks: 20,
+		},
 	)
 	// Every instrument: what a note block stands on, or the head on it.
 	for _, b := range []string{

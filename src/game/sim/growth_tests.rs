@@ -343,6 +343,7 @@ fn eyeblossoms_open_at_night_and_tell_their_neighbours() {
                 }
                 Event::Sound { java, .. } if java.contains("eyeblossom") => heard.push(java.to_string()),
                 Event::LevelSound { name, .. } if name.starts_with("open") => heard.push(name.to_string()),
+                Event::BedrockLevelEvent { id: 2009, data, .. } => heard.push(format!("bedrock {data}")),
                 _ => {}
             }
         }
@@ -356,13 +357,45 @@ fn eyeblossoms_open_at_night_and_tell_their_neighbours() {
     assert_eq!(s.nm([2, -60, 0]), "closed_eyeblossom");
     let orange = 16545810;
     let owned = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
-    assert_eq!(told(), (vec![([0, -60, 0], orange)], owned(&["block.eyeblossom.open_long", "open_long"])));
+    assert_eq!(told(), (vec![([0, -60, 0], orange)], owned(&["bedrock 96", "block.eyeblossom.open_long", "open"])));
     s.run(25);
     assert_eq!(s.nm([2, -60, 0]), "open_eyeblossom", "the neighbour follows a few ticks later");
-    assert_eq!(told(), (vec![([2, -60, 0], orange)], owned(&["block.eyeblossom.open", "open"])));
+    assert_eq!(told(), (vec![([2, -60, 0], orange)], owned(&["bedrock 96", "block.eyeblossom.open", "open"])));
     s.tick_at_random([0, -60, 3], 1);
     assert_eq!(s.nm([0, -60, 3]), "potted_open_eyeblossom");
-    assert_eq!(told(), (vec![([0, -60, 3], orange)], owned(&["block.eyeblossom.open_long", "open_long"])));
+    assert_eq!(told(), (vec![([0, -60, 3], orange)], owned(&["bedrock 96", "block.eyeblossom.open_long", "open"])));
+}
+
+/// What Bedrock shows of a dripstone over a cauldron (tools/bedrock_diff, `events` with
+/// EVENT=dripstone): the drop by its kind of particle, the splash at the new level.
+#[test]
+fn dripstones_fill_cauldrons() {
+    fastrand::seed(46);
+    for (fluid, drop, splash) in [("water", 28, (3506, -59.375)), ("lava", 29, (3512, -58.875))] {
+        let mut s = sim(&format!("drip-{fluid}"));
+        s.command_setblock([0, -56, 0], "stone");
+        s.command_setblock([0, -55, 0], fluid);
+        s.command_setblock([0, -57, 0], "pointed_dripstone[vertical_direction=down]");
+        s.command_setblock([0, -60, 0], "cauldron");
+        let (_, mut rx) = super::environment_tests::join(&mut s, [3.5, -60.0, 0.5]);
+        let mut told = Vec::new();
+        for _ in 0..1000 {
+            s.tick_at_random([0, -57, 0], 1);
+            s.run(1);
+            while let Ok(e) = rx.try_recv() {
+                if let Event::BedrockLevelEvent { pos, id, data } = &*e {
+                    told.push((*id, *data, *pos));
+                }
+            }
+            if s.nm([0, -60, 0]) != "cauldron" {
+                break;
+            }
+        }
+        assert_eq!(s.nm([0, -60, 0]), format!("{fluid}_cauldron"));
+        assert_eq!(told.first(), Some(&(2028, drop, [0.0, -57.0, 0.0])), "{fluid}");
+        let last = told.last().unwrap();
+        assert_eq!((last.0, last.2), (splash.0, [0.5, splash.1, 0.5]), "{fluid}");
+    }
 }
 
 #[test]
