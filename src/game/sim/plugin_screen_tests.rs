@@ -478,7 +478,7 @@ fn toasts_and_books_reach_each_edition_its_own_way() {
     assert_eq!(s.show_book(java, &book(&["x"])), Err("that player is dead".into()));
 }
 
-/// A Bedrock player is told of all pictures at once, each time one changes.
+/// A player's connection is told of all pictures at once, each time one changes.
 #[test]
 fn a_bedrock_player_is_told_of_the_pictures_themselves() {
     use crate::plugin::content;
@@ -524,20 +524,24 @@ fn pictures_need_the_pack_and_change_in_place() {
     s.players.get_mut(&id).unwrap().has_pack = true;
     assert!(s.can_show_pictures(id));
 
-    let bars = |rx: &mut Rx| -> Vec<(Uuid, String)> {
+    // What the connection makes of them.
+    let mut there = false;
+    let mut bars = |rx: &mut Rx| -> Vec<(Uuid, String)> {
         drain(rx)
             .iter()
             .filter_map(|e| match &**e {
                 Event::Cmd(c) => match &**c {
-                    CmdEvent::BossBar { uuid, op } => Some((
-                        *uuid,
-                        match op {
+                    CmdEvent::Pictures(list) => {
+                        let op = pictures::change(list, there)?;
+                        there = !list.is_empty();
+                        let told = match &op {
                             BossOp::Add { name, color, .. } => format!("add {color} {:?}", pictures::tests::draw(name).0),
                             BossOp::Name(name) => format!("name {:?}", pictures::tests::draw(name).0),
                             BossOp::Remove => "remove".into(),
                             _ => "other".into(),
-                        },
-                    )),
+                        };
+                        Some((pictures::BAR, told))
+                    }
                     _ => None,
                 },
                 _ => None,

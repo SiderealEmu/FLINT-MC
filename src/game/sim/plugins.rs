@@ -1098,10 +1098,7 @@ impl Sim {
         }
         for id in sc.pictures.keys() {
             if let Some(p) = self.players.get(id) {
-                p.send(Event::Cmd(Arc::new(match p.snap.edition {
-                    Edition::Bedrock => CmdEvent::Pictures(Vec::new()),
-                    Edition::Java => CmdEvent::BossBar { uuid: pictures::BAR, op: BossOp::Remove },
-                })));
+                p.send(Event::Cmd(Arc::new(CmdEvent::Pictures(Vec::new()))));
             }
         }
         for id in sc.sidebars.keys() {
@@ -4220,7 +4217,7 @@ impl pl::Host for Sim {
         }
         let Some(p) = self.players.get(&id) else { return Err("no such player".into()) };
         let shown = self.plugins.screens.pictures.entry(id).or_default();
-        let (first, full) = (shown.is_empty(), shown.len() >= 4);
+        let full = shown.len() >= 4;
         let key = (plugin.to_string(), name.to_string());
         match shown.get(&key) {
             Some(old) if same_picture(old, picture) => return Ok(()),
@@ -4228,13 +4225,7 @@ impl pl::Host for Sim {
             _ => {}
         }
         shown.insert(key, picture.clone());
-        if p.snap.edition == Edition::Bedrock {
-            p.send(Event::Cmd(Arc::new(CmdEvent::Pictures(shown.values().cloned().collect()))));
-            return Ok(());
-        }
-        let name = pictures::text(shown.values());
-        let op = if first { BossOp::Add { name, progress: 0.0, color: pictures::BLANK_BAR, style: 0, flags: 0 } } else { BossOp::Name(name) };
-        p.send(Event::Cmd(Arc::new(CmdEvent::BossBar { uuid: pictures::BAR, op })));
+        p.send(Event::Cmd(Arc::new(CmdEvent::Pictures(shown.values().cloned().collect()))));
         Ok(())
     }
 
@@ -4244,12 +4235,7 @@ impl pl::Host for Sim {
             return;
         }
         if let Some(p) = self.players.get(&id) {
-            p.send(Event::Cmd(Arc::new(if p.snap.edition == Edition::Bedrock {
-                CmdEvent::Pictures(shown.values().cloned().collect())
-            } else {
-                let op = if shown.is_empty() { BossOp::Remove } else { BossOp::Name(pictures::text(shown.values())) };
-                CmdEvent::BossBar { uuid: pictures::BAR, op }
-            })));
+            p.send(Event::Cmd(Arc::new(CmdEvent::Pictures(shown.values().cloned().collect()))));
         }
         if shown.is_empty() {
             self.plugins.screens.pictures.remove(&id);

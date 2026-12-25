@@ -30,10 +30,10 @@ pub mod bedrock;
 
 use super::content::JavaFiles;
 use super::{FullPicture, ScreenCorner, ScreenPicture};
+use crate::game::command_out::BossOp;
 use crate::nbt::{Compound, Tag};
 use crate::skin::image::Image;
 use crate::text::Text;
-use std::collections::BTreeMap;
 use uuid::Uuid;
 
 const FONT: &str = "flint:picture";
@@ -82,6 +82,17 @@ pub const BAR: Uuid = Uuid::from_u128(0xF117_B1C7_BA25_0000_0000_0000_0000_0000)
 
 pub fn is_picture(bar: &Uuid) -> bool {
     *bar == BAR
+}
+
+/// What becomes of that bar when these (checked) pictures are what a player is shown, `there`:
+/// whether the client has it. The text takes a while to make, so the connection does it and not
+/// the simulation.
+pub fn change(pictures: &[ScreenPicture], there: bool) -> Option<BossOp> {
+    match (pictures, there) {
+        ([], _) => there.then_some(BossOp::Remove),
+        (_, true) => Some(BossOp::Name(text(pictures.iter()))),
+        (_, false) => Some(BossOp::Add { name: text(pictures.iter()), progress: 0.0, color: BLANK_BAR, style: 0, flags: 0 }),
+    }
 }
 
 /// The boss bar that carries a picture over the whole screen.
@@ -355,27 +366,29 @@ fn draw(p: &Grid, left: i32, top: usize, at: &mut i32, parts: &mut Vec<Tag>) {
     // The blocks a whole number of these pixels wide and high, by how many.
     let widths: Vec<usize> = WIDTHS.iter().filter(|b| **b >= scale).map(|b| b / scale).collect();
     let heights: Vec<usize> = HEIGHTS.iter().filter(|b| **b >= scale).map(|b| b / scale).collect();
-    let mut done = vec![false; w * h];
-    // By colour, so each is named once.
-    let mut lines: BTreeMap<u32, Vec<(usize, usize, usize, usize)>> = BTreeMap::new();
+    // What is still to be drawn: the colours, 0 where nothing is or it is done.
+    let mut rest: Vec<u32> = p.pixels.iter().map(|c| if solid(*c) { c | 0xff00_0000 } else { 0 }).collect();
+    // The blocks, each a number that sorts them by colour, so each colour is named once, and
+    // then from the top left.
+    let mut blocks: Vec<u64> = Vec::with_capacity(w * h / 2);
     for y in 0..h {
-        for x in 0..w {
-            let c = p.pixels[y * w + x];
-            if done[y * w + x] || !solid(c) {
+        let mut x = 0;
+        while x < w {
+            let c = rest[y * w + x];
+            if c == 0 {
+                x += 1;
                 continue;
             }
-            let c = c & 0xff_ffff;
-            let same = |done: &[bool], x: usize, y: usize| !done[y * w + x] && solid(p.pixels[y * w + x]) && p.pixels[y * w + x] & 0xff_ffff == c;
             // How far the colour runs in each row from here, never further than above.
-            let mut run = w - x;
+            let mut run = widths[0].min(w - x);
             let mut best = (0, 0, 0);
             let mut deep = 0;
             for (hi, bh) in heights.iter().enumerate().rev() {
                 if y + bh > h {
                     break;
                 }
-                while deep < *bh {
-                    run = (0..run).take_while(|i| same(&done, x + i, y + deep)).count();
+                while deep < *bh && run > 0 {
+                    run = rest[(y + deep) * w + x..][..run].iter().take_while(|o| **o == c).count();
                     deep += 1;
                 }
                 let Some(wi) = widths.iter().position(|bw| *bw <= run) else { break };
@@ -384,15 +397,20 @@ fn draw(p: &Grid, left: i32, top: usize, at: &mut i32, parts: &mut Vec<Tag>) {
                 }
             }
             let (_, wi, hi) = best;
-            for j in y..y + heights[hi] {
-                done[j * w + x..j * w + x + widths[wi]].fill(true);
+            for row in rest[y * w..].chunks_exact_mut(w).take(heights[hi]) {
+                row[x..x + widths[wi]].fill(0);
             }
-            lines.entry(c).or_default().push((x, y, wi, hi));
+            blocks.push(((c & 0xff_ffff) as u64) << 40 | (y as u64) << 24 | (x as u64) << 8 | (wi as u64) << 4 | hi as u64);
+            x += widths[wi];
         }
     }
-    for (color, list) in lines {
+    blocks.sort_unstable();
+    for list in blocks.chunk_by(|a, b| a >> 40 == b >> 40) {
+        let color = (list[0] >> 40) as u32;
+        // (Two characters for most, of two and three bytes.)
         let mut s = String::with_capacity(list.len() * 5);
-        for (x, y, wi, hi) in list {
+        for b in list {
+            let (x, y, wi, hi) = ((b >> 8 & 0xffff) as usize, (b >> 24 & 0xffff) as usize, (b >> 4 & 15) as usize, (b & 15) as usize);
             if s.len() > MOST {
                 parts.push(part(std::mem::take(&mut s), Some(color)));
             }
@@ -407,6 +425,7 @@ fn draw(p: &Grid, left: i32, top: usize, at: &mut i32, parts: &mut Vec<Tag>) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     /// How far a character that draws nothing moves the pen.
     fn pen_move(n: usize) -> i32 {
