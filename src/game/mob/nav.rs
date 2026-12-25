@@ -192,11 +192,11 @@ impl Navigation {
         self.waded |= self.kind == NavKind::Amphibious;
         let ways = cx.ways();
         let p = match ship {
-            None => Finder::new(ways.view(), &pm, self.eval(m)).of(m).telling(cx.tell_paths).find(targets, max_len, reach, visited),
+            None => Finder::new(ways.view(), &pm, self.eval(m)).of(m).telling(cx.tell_paths).sent(self.sent).find(targets, max_len, reach, visited),
             Some(ship) => {
                 let aboard = Aboard::new(ship, &ways);
                 aboard.takes(&mut pm);
-                Finder::new(&aboard, &pm, self.eval(m)).of(m).find(targets, max_len, reach, visited).map(|p| p.over(ship, pm.width))
+                Finder::new(&aboard, &pm, self.eval(m)).of(m).sent(self.sent).find(targets, max_len, reach, visited).map(|p| p.over(ship, pm.width))
             }
         };
         if let Some(p) = &p {
@@ -245,13 +245,13 @@ impl Navigation {
     }
 
     /// The way to where a plugin sends the mob: looked for as `create_path` does, but
-    /// also while the mob is still falling, and as far as that is (at most
-    /// `FAR` blocks), not only as far as the mob would look by itself.
+    /// also while the mob is still falling, and as far as that is, with a long way round a wall
+    /// (at most `FAR` blocks), not only as far as the mob would look by itself.
     pub fn way_to(&mut self, m: &Mob, cx: &Cx, to: [f64; 3]) -> Option<Path> {
         const FAR: f64 = 96.0;
         let away = (0..3).map(|i| (to[i].floor() + 0.5 - m.pos[i]).powi(2)).sum::<f64>().sqrt();
         let usual = self.required_len;
-        self.required_len = usual.max((away * 1.5 + 16.0).min(FAR) as f32);
+        self.required_len = usual.max((away * 2.0 + 32.0).min(FAR) as f32);
         self.sent = true;
         let way = self.create_path_to_entity(m, cx, to, 0);
         (self.required_len, self.sent) = (usual, false);

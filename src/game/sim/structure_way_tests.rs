@@ -152,6 +152,24 @@ fn they_make_their_rounds_on_a_ship_that_lies_askew() {
     }
 }
 
+/// The way round a wall may be three times as far as straight through it.
+#[test]
+fn they_go_a_long_way_round() {
+    let (mut s, _rx) = world("ways-long");
+    let on = deck(&mut s, [0.5, -50.3, 0.5], 8, 24.0);
+    let start = ship(&s, on).outside([-1.5, 1.0, -7.0]);
+    let id = put(&mut s, "minecraft:cow", start);
+    (0..5).for_each(|_| tick(&mut s));
+    let to = ship(&s, on).outside([6.5, 1.0, -7.0]);
+    assert!(Host::walk_to(&mut *s, id, vec3(to), 1.0).unwrap(), "a way all the way");
+    let took = (0..700).find(|_| {
+        tick(&mut s);
+        !Host::is_walking(&mut *s, id)
+    });
+    let at = s.mobs.list[&id].pos;
+    assert!(took.is_some() && apart(at, to) < 1.2, "at {at:?}, not {to:?}, after {took:?}");
+}
+
 /// Left alone they stroll about on it, and nobody walks off into the air.
 #[test]
 fn they_stroll_about_on_board() {
