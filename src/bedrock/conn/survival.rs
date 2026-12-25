@@ -1690,7 +1690,7 @@ impl Conn {
         let was = std::mem::replace(&mut self.flight, f);
         self.send_abilities();
         if was.still != f.still {
-            self.send(UPDATE_CLIENT_INPUT_LOCKS, |b| b.uvar(if f.still { LOCK_WALK | LOCK_JUMP } else { 0 }));
+            self.tell_locks();
         }
     }
 

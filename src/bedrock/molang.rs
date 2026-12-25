@@ -173,6 +173,10 @@ impl Molang<'_> {
         if w == "q.life_time" {
             return Some(self.of.life);
         }
+        // Numbers of the actor, by the name of their query, and the time since the last frame.
+        if ["q.variant", "q.mark_variant", "q.skin_id", "q.delta_time"].contains(&w.as_str()) {
+            return Some(*self.of.properties.get(&w).unwrap_or(&0.0));
+        }
         if w == "q.property" {
             self.need("('");
             let end = self.s[self.at..].iter().position(|c| *c == b'\'').expect("the end of a property's name");

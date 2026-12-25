@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.113.0;
+package flint:plugin@0.114.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -809,6 +809,16 @@ interface types {
         /// The block, as `set-block` takes it (`minecraft:glass`, `gems:ruby_ore`). None: the
         /// real one again.
         block: option<string>,
+    }
+
+    /// The sea of one chunk as a player is shown it (`show-sea`).
+    record shown-sea {
+        chunk: chunk-pos,
+        /// The y of the still sea's highest blocks of water.
+        y: s32,
+        /// How much higher the sea stands than the still one in each column, in eighths of a
+        /// block, by `x + z * 16`. Below zero it is lower. Empty: the sea as it is again.
+        heights: list<s8>,
     }
 
     /// A light one player is shown (`show-lights`).
@@ -2444,8 +2454,8 @@ interface types {
         /// last word of its name in the file: `walk` for `animation.beetle.walk`. Five play
         /// by themselves: `idle` and `walk` as it stands or walks, `attack` as it strikes,
         /// `hurt` and `death` (the game takes a dead mob away after one second). The others
-        /// play when the plugin says so (`server.play-animation`). Only numbers are read, no
-        /// Molang formulas.
+        /// play when the plugin says so (`server.play-animation`). Numbers may be formulas
+        /// (Molang): the guide has what they can ask for.
         animations: option<string>,
         /// The bone that turns to where the mob looks.
         head: option<string>,
@@ -2699,8 +2709,8 @@ interface types {
         /// `rightLeg`, `leftLeg`, and `view`: the right hand and its item as the player sees
         /// them through their own eyes. A bone stands as the animation says, whatever the
         /// player does meanwhile; only the head goes on looking where the player looks, turned
-        /// by that much more. Bones an animation does not name are left alone. Only numbers are
-        /// read, no formulas, and of a bone its `rotation` and `position`.
+        /// by that much more. Bones an animation does not name are left alone. Read are a bone's
+        /// `rotation` and `position`; formulas may ask for the time only (`query.anim_time`).
         file: string,
         /// What a Java player without the companion mod sees in place of an animation, by its
         /// name. Of those not named they see nothing.
@@ -4311,7 +4321,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{setting-value, player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{setting-value, player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -4849,7 +4859,16 @@ interface server {
     /// `on-shown-block-click`. (A place shown as air is not there to click on.) At most
     /// 65536 places for one player at a time.
     show-blocks: func(player: s32, blocks: list<shown-block>) -> result<_, string>;
-    /// Show a player the real blocks again, everywhere.
+    /// Show a player the sea higher and lower than it is, for waves and tides: water over the still
+    /// sea, air where it stands lower, and water that fills a part of its block for the eighths.
+    /// Everything said of `show-blocks` holds here too, whose blocks go before these at the same
+    /// place. But a whole sea costs little this way, out to where the player sees no farther: a
+    /// chunk is one entry, and only what is different from the last time is sent, less often to
+    /// who can't keep up. The chunks need not be loaded: those that a player sees from afar
+    /// have waves too. Give 0 for each column that is not open water, or the sea stands in what is
+    /// there. At most 16384 chunks for one player at a time.
+    show-sea: func(player: s32, chunks: list<shown-sea>) -> result<_, string>;
+    /// Show a player the real blocks again, everywhere, and the sea as it is.
     show-real-blocks: func(player: s32);
     /// The lights this plugin shows one player from now on, in place of those it showed them
     /// before: around the torch in somebody's hand, a burning mob, a lantern on a ship. Their game

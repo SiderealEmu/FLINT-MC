@@ -2042,9 +2042,9 @@ impl Sim {
 
     /// The command tree a player gets (None: vanilla's): plugin commands they may use.
     pub(super) fn command_tree_for(&mut self, id: i32) -> Option<std::sync::Arc<crate::command::tree::Tree>> {
-        let (uuid, level) = self.players.get(&id).map(|p| (p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name)))?;
+        let (uuid, level, edition) = self.players.get(&id).map(|p| (p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name), p.snap.edition))?;
         let tree = self.plugins.tree_for(uuid, level);
-        self.with_cross_save(tree)
+        self.with_cross_save(tree, edition)
     }
 
     /// Java tab completion inside `/plugins`: where the last word starts (chars) and the
@@ -2345,6 +2345,10 @@ impl pl::Host for Sim {
 
     fn show_blocks(&mut self, id: i32, blocks: &[pl::ShownBlock]) -> Result<(), String> {
         self.plug_show_blocks(id, blocks)
+    }
+
+    fn show_sea(&mut self, id: i32, chunks: &[pl::ShownSea]) -> Result<(), String> {
+        self.plug_show_sea(id, chunks)
     }
 
     fn show_lights(&mut self, plugin: &str, id: i32, lights: Vec<pl::ShownLight>) -> Result<(), String> {

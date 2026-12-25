@@ -12,6 +12,9 @@
 //! the real movement (`GLIDES`), so a slow movement costs few packets and a fast one looks
 //! right. Nothing is worked out for a mob no Java player sees, and nothing is sent of a bone
 //! that stands still.
+//!
+//! What it holds is in its bones `rightItem` and `leftItem`, where Bedrock clients draw it by
+//! themselves. Java clients have one more display for each of the two (`in_hand`).
 
 use super::attrs::Modifier;
 use super::data::{Data, Synced, Value, flag};
@@ -21,9 +24,10 @@ use super::{Mob, ride, slot, types};
 use crate::game::{ItemStack, turn};
 use crate::nbt::{Compound, Tag};
 use crate::plugin::content;
+use crate::plugin::formula::{Facts, STEP};
 use crate::plugin::mobs::OwnMob;
 use crate::plugin::models::RIGHT_ROTATION;
-use crate::plugin::shapes::{self, Doing, End, Placed, Shape};
+use crate::plugin::shapes::{self, Animation, Doing, End, Placed, Shape};
 use std::ops::Range;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -43,6 +47,10 @@ const LOOK: f32 = 1.5;
 const VIEW_RANGE: f32 = 2.0;
 /// A mob stands once it has gone nowhere for this many ticks.
 const STANDS: u8 = 3;
+/// The slots of what is drawn in the hands.
+pub const HANDS: [usize; 2] = [slot::MAINHAND, slot::OFFHAND];
+/// How long the things in its hands are, about (sixteenths of a block).
+const LONG: f32 = 16.0;
 /// What Java clients dye a hurt mob with.
 const HURT: i32 = 0xff7070;
 
@@ -106,6 +114,8 @@ struct Dress {
     name: Option<Arc<Tag>>,
     /// The light it is shown in, -1 for the client's own.
     light: i32,
+    /// What is in each hand its shape has.
+    held: Vec<ItemStack>,
 }
 
 #[derive(Clone, Debug)]
@@ -122,6 +132,12 @@ pub struct Body {
     /// When it began to walk or stand.
     since: u32,
     act: Option<Act>,
+    /// What the formulas of its movements can ask for, and what it was when the bones last went by it.
+    facts: Facts,
+    went_by: Facts,
+    /// The time in the movement it goes by (walking or standing) and in that on top of it, where that is not
+    /// simply how long it has played (`shapes::Animation::clock`).
+    clocks: [f32; 2],
     /// Which of an animation's two numbers was the last one (`shapes::playing`).
     odd: bool,
     swung: bool,
@@ -152,6 +168,9 @@ impl Body {
             walks: false,
             since: 0,
             act: None,
+            facts: Facts::default(),
+            went_by: Facts::default(),
+            clocks: [0.0; 2],
             odd: false,
             swung: false,
             hurt: 0,
@@ -161,7 +180,7 @@ impl Body {
             bones: Vec::new(),
             yaw: 0,
             look: [0.0; 2],
-            dress: Dress { hurt: false, glows: false, unseen: false, name: None, light: -1 },
+            dress: Dress { hurt: false, glows: false, unseen: false, name: None, light: -1, held: Vec::new() },
             lit: ([i32::MIN; 3], 0),
             light: -1,
             size: 1.0,
@@ -182,14 +201,44 @@ impl Body {
         };
         let ends = once.then(|| self.age + ((a.length * 20.0).ceil() as u32).max(1));
         self.act = Some(Act { animation, rank, began: self.age, ends });
+        self.clocks[1] = 0.0;
         self.odd = !self.odd;
         self.changed = true;
     }
 
+    /// The movements that play now: walking or standing, and what is on top of that.
+    fn playing(&self) -> [Option<&'static Animation>; 2] {
+        let go = self.shape.animation(if self.walks { shapes::WALK } else { shapes::IDLE });
+        [go, self.act.map(|a| a.animation)].map(|a| a.map(|a| &self.shape.animations[a as usize]))
+    }
+
     /// Whether anything about it changes with time alone.
     fn moves(&self) -> bool {
-        let go = self.shape.animation(if self.walks { shapes::WALK } else { shapes::IDLE });
-        self.falls() || go.into_iter().chain(self.act.map(|a| a.animation)).any(|a| self.shape.animations[a as usize].moves())
+        self.falls() || self.playing().into_iter().flatten().any(|a| a.moves())
+    }
+
+    /// What formulas are told `on` ticks from now, if it goes on as it does.
+    fn facts(&self, on: u32) -> Facts {
+        let f = &self.facts;
+        Facts { life_time: (self.age + on) as f32 * STEP, distance: f.distance + f.stride * on as f32, look: self.look, ..*f }
+    }
+
+    /// Whether the bones have to go another way because of something formulas ask for.
+    fn asks_anew(&mut self) -> bool {
+        if !self.playing().into_iter().flatten().any(|a| a.asks) {
+            return false;
+        }
+        // (The time and the way it walks go on by themselves. The look is told of anyway.)
+        let (now, was) = (self.facts, &self.went_by);
+        let same = Facts { life_time: 0.0, distance: 0.0, stride: 0.0, speed: 0.0, rises: 0.0, health: 0.0, ..now }
+            == Facts { life_time: 0.0, distance: 0.0, stride: 0.0, speed: 0.0, rises: 0.0, health: 0.0, ..*was };
+        let near = |a: f32, b: f32, by: f32| (a - b).abs() < by;
+        if same && near(now.stride, was.stride, 0.02) && near(now.speed, was.speed, 0.1) && near(now.rises, was.rises, 0.2) && near(now.health, was.health, 0.5)
+        {
+            return false;
+        }
+        self.went_by = now;
+        true
     }
 
     /// Dies with no movement of its own for it: it falls over, as the game's mobs do.
@@ -256,13 +305,15 @@ pub fn attributes(m: &Mob, mut list: Vec<(u8, f64, Vec<Modifier>)>) -> Vec<(u8, 
     list
 }
 
-/// What clients are told a mob wears and holds. Of one with a shape they are told nothing
-/// they would draw, but that it has a saddle or a harness: Java clients steer nothing without.
+/// What clients are told a mob wears and holds. Of one with a shape they are told what it holds in
+/// the hands it has (Bedrock's alone, see `MobUpdate::InHands`), nothing else they would draw, and
+/// that it has a saddle or a harness: Java clients steer nothing without.
 pub fn gear(m: &Mob) -> [ItemStack; slot::COUNT] {
-    if m.body.is_none() {
-        return m.equipment.clone();
-    }
+    let Some(b) = &m.body else { return m.equipment.clone() };
     let mut out = [const { ItemStack::EMPTY }; slot::COUNT];
+    for &(_, left) in &b.shape.hands {
+        out[slot_of(left)] = m.equipment[slot_of(left)].clone();
+    }
     for (s, name) in [(slot::SADDLE, "saddle"), (slot::BODY, "body")] {
         if m.equipment[s].is_empty() {
             continue;
@@ -282,33 +333,56 @@ fn look(m: &Mob) -> [f32; 2] {
 /// How every bone with boxes stands `on` ticks from now, as its display is to be.
 fn stand(m: &Mob, b: &Body, on: u32) -> Vec<Placed> {
     let at = b.age + on;
-    let seconds = |since: u32| at.saturating_sub(since) as f32 / 20.0;
+    // How long it has played by then, or what its own clock says.
+    let time = |a: u16, since: u32, clock: f32| {
+        let a = &b.shape.animations[a as usize];
+        if a.clock.is_none() { at.saturating_sub(since) as f32 * STEP } else { (1..=on).fold(clock, |t, n| a.next(t, &b.facts(n))) }
+    };
     let mut plays = [(0, 0.0); 2];
     let mut n = 0;
     if let Some(go) = b.shape.animation(if b.walks { shapes::WALK } else { shapes::IDLE }) {
-        plays[0] = (go, seconds(b.since));
+        plays[0] = (go, time(go, b.since, b.clocks[0]));
         n = 1;
     }
     if let Some(a) = b.act.filter(|a| a.ends.is_none_or(|e| at < e)) {
-        plays[n] = (a.animation, seconds(a.began));
+        plays[n] = (a.animation, time(a.animation, a.began, b.clocks[1]));
         n += 1;
     }
     // `LivingEntityRenderer.setupRotations`.
     let fallen = if b.falls() { 90.0 * ((m.death_time as f32 + on as f32 - 1.0).max(0.0) / 20.0 * 1.6).sqrt().min(1.0) } else { 0.0 };
     let mut all = Vec::with_capacity(b.shape.bones.len());
-    b.shape.stand(&Doing { plays: &plays[..n], look: b.look, fallen }, &mut all);
+    b.shape.stand(&Doing { plays: &plays[..n], facts: b.facts(on), fallen }, &mut all);
     let size = size(m);
     let riders = m.passengers.len();
-    b.shape
-        .drawn
-        .iter()
+    let bones = b.shape.drawn.iter().map(|&bone| Placed { size: all[bone as usize].size.map(|v| v * b.shape.grow(bone)), ..all[bone as usize] });
+    let hands = b.shape.hands.iter().map(|&(bone, _)| in_hand(&all[bone as usize]));
+    bones
+        .chain(hands)
         .enumerate()
-        .map(|(k, &bone)| {
-            let p = all[bone as usize];
+        .map(|(k, p)| {
             let seat = seat(m, riders + k);
-            Placed { at: [0, 1, 2].map(|i| p.at[i] / 16.0 * size - seat[i]), turn: p.turn, size: p.size.map(|v| v * size * b.shape.grow(bone)) }
+            Placed { at: [0, 1, 2].map(|i| p.at[i] / 16.0 * size - seat[i]), turn: p.turn, size: p.size.map(|v| v * size) }
         })
         .collect()
+}
+
+/// How the display of what is held stands, whose bone stands like this. Bedrock's bodies have the bone at
+/// (-6, 15, 1), and Java's game holds things at (-6, 12, -2) of the same body, turned by a quarter so that
+/// they point ahead (`ItemInHandLayer`).
+fn in_hand(bone: &Placed) -> Placed {
+    let there = shapes::turned(bone.turn, [0.0, -3.0 * bone.size[1], 3.0 * bone.size[2]]);
+    let half = std::f32::consts::FRAC_1_SQRT_2;
+    Placed { at: [0, 1, 2].map(|i| bone.at[i] + there[i]), turn: shapes::qmul(bone.turn, [half, 0.0, 0.0, half]), size: bone.size }
+}
+
+/// Which slot is drawn in a hand. (Bedrock knows no left-handed mobs, so none of these is.)
+fn slot_of(left: bool) -> usize {
+    if left { slot::OFFHAND } else { slot::MAINHAND }
+}
+
+/// What is in each hand its shape has.
+fn held(m: &Mob, shape: &Shape) -> Vec<ItemStack> {
+    shape.hands.iter().map(|&(_, left)| m.equipment[slot_of(left)].clone()).collect()
 }
 
 /// How they stand now, whatever players were told.
@@ -396,16 +470,50 @@ impl Mob {
 
 /// One tick of a mob's movements, before its viewers are told anything.
 pub fn tick(m: &mut Mob) {
+    let Some(shape) = m.body.as_deref().map(|b| b.shape) else { return };
     let (at, rides, dead, hurt) = (m.pos, m.vehicle.is_some(), m.dead, m.hurt_time as i32);
+    let asked = shape.animations.iter().any(|a| a.asks).then(|| Facts {
+        health: m.health,
+        max_health: m.attrs.get(attr::MAX_HEALTH) as f32,
+        on_ground: m.on_ground,
+        in_water: m.water.height > 0.0,
+        burns: m.on_fire(),
+        baby: m.baby_age < 0,
+        ridden: !m.passengers.is_empty(),
+        rides,
+        alive: !dead,
+        ..Facts::default()
+    });
     let Some(b) = m.rare_mut().and_then(|r| r.body.as_deref_mut()) else { return };
     b.age += 1;
     let went = (at[0] - b.at[0]).powi(2) + (at[2] - b.at[2]).powi(2);
+    let rose = at[1] - b.at[1];
     b.at = at;
     // (Not when it was carried off or put somewhere else, as a new one is.)
-    b.still = if went > 1e-4 && went < 4.0 && b.age > 1 && !rides { 0 } else { b.still.saturating_add(1) };
+    let by_itself = went < 4.0 && b.age > 1 && !rides;
+    b.still = if went > 1e-4 && by_itself { 0 } else { b.still.saturating_add(1) };
     let walks = b.still < STANDS && !dead;
     if walks != b.walks {
         (b.walks, b.since, b.changed) = (walks, b.age, true);
+        b.clocks[0] = 0.0;
+    }
+    if let Some(now) = asked {
+        let went = if by_itself { went.sqrt() as f32 } else { 0.0 };
+        // `WalkAnimationState.update`.
+        let stride = b.facts.stride + ((went * 4.0).min(1.0) - b.facts.stride) * 0.4;
+        b.facts = Facts {
+            distance: b.facts.distance + stride,
+            stride,
+            speed: went * 20.0,
+            rises: if by_itself { rose as f32 * 20.0 } else { 0.0 },
+            moves: walks,
+            ..now
+        };
+    }
+    for (i, a) in b.playing().into_iter().enumerate() {
+        if let Some(a) = a.filter(|a| a.clock.is_some()) {
+            b.clocks[i] = a.next(b.clocks[i], &b.facts(0));
+        }
     }
     if b.act.is_some_and(|a| a.ends.is_some_and(|e| b.age >= e)) {
         (b.act, b.changed) = (None, true);
@@ -435,7 +543,7 @@ pub fn revive(m: &mut Mob) {
 
 /// How many entities Java clients have for it beside its own.
 pub fn parts(m: &Mob) -> i32 {
-    m.body.as_ref().map_or(0, |b| b.shape.drawn.len() as i32)
+    m.body.as_ref().map_or(0, |b| b.shape.parts() as i32)
 }
 
 /// Their ids.
@@ -505,7 +613,14 @@ impl Dress {
             Value::Text(t) if m.data.bool(meta::ENTITY_CUSTOM_NAME_VISIBLE) => t.clone(),
             _ => None,
         };
-        Dress { hurt: m.hurt_time > 0 || m.dead, glows: flags & flag::GLOWING != 0, unseen: flags & flag::INVISIBLE != 0, name, light: b.light }
+        Dress {
+            hurt: m.hurt_time > 0 || m.dead,
+            glows: flags & flag::GLOWING != 0,
+            unseen: flags & flag::INVISIBLE != 0,
+            name,
+            light: b.light,
+            held: held(m, b.shape),
+        }
     }
 }
 
@@ -519,7 +634,8 @@ const DRESS: u64 = 1 << meta::ENTITY_SHARED_FLAGS
     | 1 << meta::ENTITY_CUSTOM_NAME_VISIBLE
     | 1 << meta::DISPLAY_BRIGHTNESS_OVERRIDE
     | 1 << meta::DISPLAY_VIEW_RANGE
-    | 1 << meta::ITEM_DISPLAY_ITEM_STACK;
+    | 1 << meta::ITEM_DISPLAY_ITEM_STACK
+    | 1 << meta::ITEM_DISPLAY_ITEM_DISPLAY;
 
 impl Body {
     /// The entity data of the `k`th display, gliding there in `ticks`. Without `all` only
@@ -535,7 +651,6 @@ impl Body {
         d.force(meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS, Value::Int(0));
         if all {
             let look = &self.dress;
-            d.set(meta::DISPLAY_RIGHT_ROTATION, Value::Quat(RIGHT_ROTATION));
             d.set_int(meta::DISPLAY_POS_ROT_INTERPOLATION_DURATION, CHANGE as i32);
             d.set_float(meta::DISPLAY_VIEW_RANGE, if look.unseen { 0.0 } else { VIEW_RANGE });
             d.set_int(meta::DISPLAY_BRIGHTNESS_OVERRIDE, look.light);
@@ -544,8 +659,16 @@ impl Body {
                 d.set(meta::ENTITY_CUSTOM_NAME, Value::Text(Some(name.clone())));
                 d.set_bool(meta::ENTITY_CUSTOM_NAME_VISIBLE, true);
             }
+            let Some(&bone) = self.shape.drawn.get(k) else {
+                let hand = k - self.shape.drawn.len();
+                // (`ItemDisplayContext`: as people hold it, 1 in the left hand and 2 in the right one.)
+                d.set_byte(meta::ITEM_DISPLAY_ITEM_DISPLAY, if self.shape.hands[hand].1 { 1 } else { 2 });
+                d.set(meta::ITEM_DISPLAY_ITEM_STACK, Value::Item(look.held.get(hand).cloned().unwrap_or(ItemStack::EMPTY)));
+                return d.snapshot();
+            };
+            d.set(meta::DISPLAY_RIGHT_ROTATION, Value::Quat(RIGHT_ROTATION));
             let mut item = ItemStack::new(content::get().map_or(0, |c| c.carrier), 1);
-            item.set_component("item_model", Tag::String(self.shape.java_item_model(self.shape.drawn[k])));
+            item.set_component("item_model", Tag::String(self.shape.java_item_model(bone)));
             if look.hurt {
                 let mut c = Compound::new();
                 c.insert("colors", Tag::IntArray(vec![HURT]));
@@ -632,6 +755,7 @@ impl Body {
             if (0..2).any(|i| (look[i] - self.look[i]).abs() > LOOK) {
                 (self.look, self.changed) = (look, true);
             }
+            self.changed |= self.asks_anew();
         }
         if m.passengers != m.tracker.passengers || size(m) != self.size {
             self.size = size(m);
@@ -647,7 +771,7 @@ impl Body {
         for k in 0..self.bones.len() {
             let mut on = |n: u32| ahead[n as usize].get_or_insert_with(|| stand(m, self, n))[k];
             let told = self.bones[k];
-            let reach = self.shape.reach(self.shape.drawn[k]) / 16.0;
+            let reach = self.shape.drawn.get(k).map_or(LONG, |&bone| self.shape.reach(bone)) / 16.0;
             let from = told.now(now);
             let glide = if told.until > now {
                 // On its way: is it still where it is to go?

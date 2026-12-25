@@ -228,7 +228,7 @@ fn a_blocked_blow_is_heard_and_remembered() {
     let hurt = |evs: Vec<Arc<Event>>| evs.iter().any(|e| matches!(&**e, Event::MobSound { java: "entity.player.hurt", .. }));
     assert_eq!((hurt(drain(&mut own)), hurt(drain(&mut other))), (false, true));
     let p = &s.players[&id];
-    assert_eq!((p.health, p.hurt_by.map(|h| h.0)), (20.0, Some(zombie)));
+    assert_eq!((p.health, p.hurt_by.map(|h| h.id)), (20.0, Some(zombie)));
 }
 
 /// Clients are told an arrow or a fireball that nobody shot as its own cause.

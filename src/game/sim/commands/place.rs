@@ -7,7 +7,7 @@ use super::*;
 use crate::command::args::IdOrInline;
 use crate::game::kind;
 use crate::nbt::Compound;
-use crate::world::pipeline::from_chunk;
+use crate::world::pipeline::from_chunk_between;
 use crate::world::worldgen::df::Anchors;
 use crate::world::worldgen::feature::{self, level::{FrozenWg, P, Region}};
 use crate::world::worldgen::rand::Random;
@@ -15,12 +15,18 @@ use crate::world::worldgen::structure::{self, piece::{Mirror, Rotation}, templat
 use crate::world::worldgen::layers::Layers;
 use crate::world::worldgen::terrain::Proto;
 
-/// Proto copies of the 3x3 chunks around a chunk, with their blocks as they were. Chunks
-/// that are not loaded are empty stand-ins whose changes are dropped.
+/// Proto copies of the 3x3 chunks around a chunk. Chunks that are not loaded are empty
+/// stand-ins whose changes are dropped.
 struct Area {
     protos: Vec<Proto>,
-    before: Vec<Option<Layers<u16>>>,
+    loaded: Vec<bool>,
+    /// Their blocks as they were, for `strict`.
+    before: Vec<Layers<u16>>,
 }
+
+/// How far from a template a block may be that its blocks look at as they are placed (next to
+/// it, and next to that).
+const LOOKS: i32 = 4;
 
 fn strip(s: &str) -> &str {
     s.strip_prefix("minecraft:").unwrap_or(s)
@@ -183,11 +189,12 @@ impl Sim {
         let (min, max) = ((bb.min_x >> 4, bb.min_z >> 4), (bb.max_x >> 4, bb.max_z >> 4));
         // Vanilla places into the live world; here one region covers the template's chunks
         // and one more on every side (shape updates read and fix the neighbours).
+        let near = bb.inflated(LOOKS, LOOKS, LOOKS);
         let flags = 2 | if strict { 816 } else { 0 };
         let (cx, cz) = ((min.0 + max.0).div_euclid(2), (min.1 + max.1).div_euclid(2));
         let r = (cx - min.0).max(max.0 - cx).max(cz - min.1).max(max.1 - cz) + 1;
         let mut rand = Random::legacy(seed);
-        self.with_gen_area(cx, cz, r, strict, |l| tpl.place_in_world(l, p, p, &settings, &mut rand, flags)) == Some(true)
+        self.with_gen_area(cx, cz, r, strict, Some(near), |l| tpl.place_in_world(l, p, p, &settings, &mut rand, flags)) == Some(true)
     }
 
     fn place_jigsaw(&mut self, a: &Args, src: &Source) -> CResult<i32> {
@@ -257,42 +264,44 @@ impl Sim {
         }
     }
 
-    fn gen_area(&self, cx: i32, cz: i32, r: i32) -> Area {
+    fn gen_area(&self, cx: i32, cz: i32, r: i32, strict: bool, only: Option<BoundingBox>) -> Area {
         let w = 2 * r + 1;
         let mut protos = Vec::with_capacity((w * w) as usize);
-        let mut before = Vec::with_capacity((w * w) as usize);
+        let mut loaded = Vec::with_capacity((w * w) as usize);
+        let ys = only.map_or(i32::MIN..=i32::MAX, |b| b.min_y..=b.max_y);
         for i in 0..w * w {
             let (x, z) = (cx + i % w - r, cz + i / w - r);
-            match self.world.with_loaded_chunk(ChunkPos { x, z }, |c| from_chunk(c, x, z)) {
-                Some(p) => {
-                    before.push(Some(p.blocks.clone()));
-                    protos.push(p);
-                }
+            let wanted = only.is_none_or(|b| b.max_x >> 4 >= x && b.min_x >> 4 <= x && b.max_z >> 4 >= z && b.min_z >> 4 <= z);
+            let there = if wanted { self.world.with_loaded_chunk(ChunkPos { x, z }, |c| from_chunk_between(c, x, z, ys.clone())) } else { None };
+            loaded.push(there.is_some());
+            match there {
+                Some(p) => protos.push(p),
                 None => {
                     let d = self.world.dim();
                     let mut p = Proto::new(x, z, d.min_y(), d.height());
                     p.prime();
-                    before.push(None);
                     protos.push(p);
                 }
             }
         }
-        Area { protos, before }
+        let before = if strict { protos.iter().map(|p| p.blocks.clone()).collect() } else { Vec::new() };
+        Area { protos, loaded, before }
     }
 
     /// Run generator code on the 3x3 chunks around a chunk and put what it changed into the
     /// world. `strict` keeps neighbours' shapes as they are.
     pub(in crate::game::sim) fn with_gen_region<R>(&mut self, cx: i32, cz: i32, strict: bool, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
-        self.with_gen_area(cx, cz, 1, strict, f)
+        self.with_gen_area(cx, cz, 1, strict, None, f)
     }
 
-    /// `with_gen_region` over the (2r + 1)² chunks around a chunk.
-    pub(super) fn with_gen_area<R>(&mut self, cx: i32, cz: i32, r: i32, strict: bool, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
+    /// `with_gen_region` over the (2r + 1)² chunks around a chunk. With `only`, the generator
+    /// needs nothing outside of that box: what is there may be air to it, and is left alone.
+    pub(super) fn with_gen_area<R>(&mut self, cx: i32, cz: i32, r: i32, strict: bool, only: Option<BoundingBox>, f: impl FnOnce(&mut Region) -> R) -> Option<R> {
         let w = 2 * r + 1;
         if !self.world.is_loaded(ChunkPos { x: cx, z: cz }) && !(0..w * w).any(|i| self.world.is_loaded(ChunkPos { x: cx + i % w - r, z: cz + i / w - r })) {
             return None;
         }
-        let mut area = self.gen_area(cx, cz, r);
+        let mut area = self.gen_area(cx, cz, r, strict, only);
         let (seed, sea_level, anchors) = self.gen_params();
         // The worldgen heightmaps these chunks have been asked for since they loaded.
         let mut frozen = FrozenWg::new();
@@ -344,8 +353,7 @@ impl Sim {
             }
         } else {
             let flags = fl::CLIENTS | fl::KNOWN_SHAPE | 816;
-            for (p, before) in area.protos.iter().zip(&area.before) {
-                let Some(before) = before else { continue };
+            for ((p, before), _) in area.protos.iter().zip(&area.before).zip(&area.loaded).filter(|(_, l)| **l) {
                 let (bx, bz) = (p.cx * 16, p.cz * 16);
                 for (i, (&now, &was)) in p.blocks.iter().zip(before.iter()).enumerate() {
                     if now != was {
@@ -355,10 +363,7 @@ impl Sim {
                 }
             }
         }
-        for (p, before) in area.protos.iter().zip(&area.before) {
-            if before.is_none() {
-                continue;
-            }
+        for (p, _) in area.protos.iter().zip(&area.loaded).filter(|(_, l)| **l) {
             let (bx, bz) = (p.cx * 16, p.cz * 16);
             let min_y = p.min_y;
             let at = |i: u32| [bx + (i & 15) as i32, min_y + (i >> 8) as i32, bz + ((i >> 4) & 15) as i32];
@@ -459,6 +464,61 @@ mod tests {
         let barrel = run(&mut s, "data get block 5 -60 4 Items");
         assert!(barrel.contains("count: 1") && barrel.contains("minecraft:stone"), "{barrel}");
         template::forget("flint:odd_data");
+    }
+
+    /// The generator is only shown what is near a template. With all of the land before it, it
+    /// would do the same: here among odd blocks of all kinds.
+    #[test]
+    fn templates_look_at_no_more_than_what_is_near() {
+        let mut s = sim("place-near");
+        run(&mut s, "forceload add -16 -16 111 111");
+        run(&mut s, "forceload add 144 -16 271 111");
+        let states = crate::data::blocks::registry().state_count() as u16;
+        let mut rng = fastrand::Rng::with_seed(16);
+        let names: Vec<String> = template::ids().into_iter().filter(|id| id.starts_with("minecraft:")).step_by(41).collect();
+        assert!(names.len() > 20, "{} templates", names.len());
+        let mut placed = 0;
+        for name in names {
+            let t = template::find(&name).unwrap();
+            // (Which one of several palettes is a matter of the place.)
+            if t.palettes.len() != 1 {
+                continue;
+            }
+            let settings = template::Settings {
+                mirror: [Mirror::None, Mirror::LeftRight, Mirror::FrontBack][rng.usize(..3)],
+                rotation: [Rotation::None, Rotation::Cw90, Rotation::Cw180, Rotation::Ccw90][rng.usize(..4)],
+                ignore_entities: true,
+                ..Default::default()
+            };
+            let (at, strict, seed) = (P::new(rng.i32(44..52), rng.i32(-60..0), rng.i32(44..52)), rng.bool(), rng.i64(1..));
+            let bb = t.bounding_box_for(&settings, at);
+            let around = || {
+                let (b, y) = (bb.inflated(2, 2, 2), bb.min_y.max(-58) - 2);
+                (b.min_x..=b.max_x).flat_map(move |x| (y..=b.max_y).flat_map(move |y| (b.min_z..=b.max_z).map(move |z| [x, y, z])))
+            };
+            let odd: Vec<([i32; 3], u16)> = around().filter_map(|p| (rng.u8(..) < 60).then(|| (p, rng.u16(..states)))).collect();
+            for &([x, y, z], b) in &odd {
+                s.world.set_block(x, y, z, b);
+                s.world.set_block(x + 160, y, z, b);
+            }
+            let far = P::new(at.x + 160, at.y, at.z);
+            let some = s.place_template_at(&t, [at.x, at.y, at.z], settings.mirror, settings.rotation, 1.0, seed, strict, true);
+            let mut rand = Random::legacy(seed);
+            let flags = 2 | if strict { 816 } else { 0 };
+            let settings = template::Settings { known_shape: strict, ..settings };
+            let all = s.with_gen_area((bb.min_x + bb.max_x + 320) >> 5, (bb.min_z + bb.max_z) >> 5, 3, strict, None, |l| t.place_in_world(l, far, far, &settings, &mut rand, flags));
+            assert_eq!(Some(some), all, "{name}");
+            placed += some as usize;
+            for [x, y, z] in around() {
+                let (near, whole) = (s.bs([x, y, z]), s.bs([x + 160, y, z]));
+                assert_eq!(near, whole, "{name} at {at:?}, {strict}: {} at {:?}", crate::game::sim::plugins::state_string(whole), [x, y, z]);
+            }
+            for [x, y, z] in around() {
+                s.world.set_block(x, y, z, 0);
+                s.world.set_block(x + 160, y, z, 0);
+            }
+        }
+        assert!(placed > 20, "{placed} placed");
     }
 
     /// A live chunk makes its worldgen heightmaps when they are first read and never

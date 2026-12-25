@@ -43,6 +43,8 @@ pub enum CmdEvent {
     DefaultGameMode(u8),
     /// A player became an operator (level 2 and up) or is none any more.
     Rank { id: i32, op: bool },
+    /// What a command does that only Bedrock has (commands/bedrock_own.rs).
+    ForBedrock(ForBedrock),
     /// The disk with the world is nearly full (for operators).
     LowDiskSpace,
     /// Every game rule and its value, for the world options of an operator who asked.
@@ -218,4 +220,44 @@ pub enum WaypointKind {
     Block([i32; 3]),
     Chunk(i32, i32),
     Azimuth(f32),
+}
+
+/// What the commands that only Bedrock has do to its clients.
+#[derive(Debug)]
+pub enum ForBedrock {
+    /// `/camerashake`; `turning`: it turns the camera rather than moving it.
+    Shake { stop: bool, intensity: f32, seconds: f32, turning: bool },
+    Camera(CameraWord),
+    /// All that `/fog` laid over the player's fog, the lowest first.
+    Fogs(Vec<String>),
+    /// Parts of the screen, by number, are hidden or shown again.
+    Hud { parts: Vec<u8>, shown: bool },
+    /// All that the player's keys can't do now, a bit for each.
+    Locks(u32),
+    /// `/controlscheme`: how the keys move the player, by number.
+    Scheme(u8),
+    /// `/aimassist clear`: how it is without one.
+    NoAimAssist,
+    /// `/music`: a level event and its body.
+    Music { event: i32, body: Arc<[u8]> },
+    /// `/playanimation`: entities play an animation, then go on to `next`.
+    Animation { ids: Vec<i32>, name: String, next: String, until: String, controller: String, blend: f32 },
+    /// A raw text, over the screen or (None) in the chat.
+    Raw { kind: Option<TitleKind>, json: String },
+}
+
+/// `/camera`: numbers of presets and eases are the client's.
+#[derive(Debug)]
+pub enum CameraWord {
+    Clear,
+    /// It goes along with an entity (None: no longer).
+    Tie(Option<i32>),
+    /// It looks at an entity, so far from its middle (None: no longer).
+    Target(Option<(i32, Option<[f32; 3]>)>),
+    /// Seconds to fade in, stay and fade out; the colour.
+    Fade { times: Option<[f32; 3]>, color: Option<[u8; 3]> },
+    /// The angle of view (None: as usual again).
+    Angle { degrees: Option<f32>, seconds: f32, ease: u8 },
+    /// `rot`: pitch and yaw.
+    Set { preset: u8, ease: Option<(u8, f32)>, pos: Option<[f64; 3]>, rot: Option<[f32; 2]>, facing: Option<[f64; 3]>, view: Option<[f32; 2]>, entity: Option<[f32; 3]>, default: bool },
 }

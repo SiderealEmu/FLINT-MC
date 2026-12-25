@@ -161,7 +161,6 @@ sounds@*/summon/LevelSoundEvent[*] (*)  # mob sounds: Flint plays them itself an
 sounds@*/attack/LevelSoundEvent[hurt] (only-flint)  # as above
 sounds@*/*/LevelSoundEvent[step] (only-flint)  # as above
 sounds@*/tidy/LevelSoundEvent[*] (*)  # as above
-sounds@*/pour/LevelSoundEvent[bucket.empty.water]:Position[*] (value)  # Mojang plays it at the player, Flint at the water (Java's rule); both are well within earshot
 
 # ---------------------------------------------------------------- water plants and waterlogged blocks
 */UpdateBlock[* layer 1] (only-flint)  # Flint says what a spot's second layer holds whenever water was or is in it; Mojang's server sends the first layer and leaves the second to the game, whose rules for which blocks hold water are not Java's
@@ -521,3 +520,16 @@ settings@Boss/*/UpdateAbilities[self] (only-flint)  # Flint tells the abilities 
 settings@*/*/UpdateAbilities[*]:AbilityData.PlayerPermissions (value)  # Java knows no visitors and no ranks of one's own: they stay members
 settings@*/*/UpdateAbilities[*]:AbilityData.Layers.@*.Values (value)  # as above
 settings@Guest/*/UpdateAbilities[self] (never-sent)  # as above: who stays a member is told nothing
+
+# nether: water, sponges, beds and anchors in the Nether
+nether@*/*/Text[type 10] (never-sent)  # Mojang tells whoever a console command is about in a raw text; Java's feedback goes to operators
+nether@*/fish*/AddActor[mob 1 cod_bucket]* (*)  # which attributes, data and looks go along, as in the summon script
+nether@*/*/LevelSoundEvent[mob 1 cod_bucket *]* (*)  # where the fish was at that tick, and mob sounds that Flint plays itself without naming the mob (see sounds)
+nether@*/*/LevelSoundEvent[flop] (only-flint)  # as above
+nether@*/*/LevelSoundEvent[death] (only-flint)  # as above
+nether@*/*/LevelSoundEvent[fizz] (only-flint)  # the land is Java's: lava that flows there washes plants away, which burn up
+nether@*/bed*/LevelSoundEvent[place]:Position[*] (value)  # Mojang sounds a bed from a corner of its head
+nether@*/sleep*/LevelEvent[event 2021] (never-sent)  # crumbs of the bed that blows up: Flint sends them as of any broken block
+nether@*/sleep*/LevelEvent[event 2001] (only-flint)  # as above
+nether@*/sleep*/LevelEventGeneric:SerialisedEventData (value)  # the list of blocks an explosion took, as in the explosion scripts
+nether@*/*/LevelSoundEvent[player:* land]:Position[*] (value)  # where they were thrown to

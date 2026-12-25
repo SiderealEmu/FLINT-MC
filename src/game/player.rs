@@ -1,6 +1,7 @@
 //! A player as the simulation sees it, and its vanilla save file
 //! (`<world>/players/data/<uuid>.dat`).
 
+use super::mob::save::{uuid_of, uuid_tag};
 use super::inventory::{self, Inventory};
 use super::item::ItemStack;
 use super::{Busy, DigOn, Edition, EventTx, PlayerSnapshot, Pos};
@@ -81,6 +82,17 @@ pub struct Doing {
 pub struct Place {
     pub online: Option<(i32, u32)>,
     pub level: Option<(i32, u32)>,
+}
+
+/// Who hurt a player last (`lastHurtByMob`, which may be a player too).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HurtBy {
+    /// (0 as long as nobody with that UUID was found: after the player joined.)
+    pub id: i32,
+    pub uuid: uuid::Uuid,
+    /// The game time of the blow, and the player's own ticks since then.
+    pub at: u64,
+    pub ticks: i32,
 }
 
 pub struct Player {
@@ -164,9 +176,9 @@ pub struct Player {
     pub root_vehicle: Option<Compound>,
     /// The ender pearls this player had in the air when leaving (vanilla `ender_pearls`).
     pub pearls: Vec<Tag>,
-    /// `currentImpulseImpactPos` (its height): a wind charge's push spares falls ending above
-    /// it. Cleared by `impulse_grace` running out on a landing.
-    pub impulse_y: Option<f64>,
+    /// `currentImpulseImpactPos`: a wind charge's push spares falls ending above it. Cleared by
+    /// `impulse_grace` running out on a landing.
+    pub impulse_at: Option<[f64; 3]>,
     /// `currentImpulseContextResetGraceTime`.
     pub impulse_grace: u32,
     pub dead: bool,
@@ -181,9 +193,10 @@ pub struct Player {
     /// Mob memories (game time): the last damage, who last hurt the player and whom the
     /// player last hurt (tamed animals avenge and help their owner with these).
     pub last_damage: Option<(super::damage::DamageKind, u64)>,
-    pub hurt_by: Option<(i32, u64)>,
-    /// The player who hurt them last, or whose wolf did (`lastHurtByPlayer`).
-    pub hurt_by_player: Option<(i32, u64)>,
+    pub hurt_by: Option<HurtBy>,
+    /// The player who hurt them last, or whose wolf did (`lastHurtByPlayer`), and for how many
+    /// ticks more that counts.
+    pub hurt_by_player: Option<(uuid::Uuid, i32)>,
     pub hurt_mob: Option<(i32, u64)>,
     /// The damage behind the death message (`CombatTracker`; sim/commands/deaths.rs).
     pub combat: super::combat_log::CombatLog,
@@ -336,6 +349,8 @@ pub struct Player {
     /// The blocks plugins show this player in place of the real ones, and since when it digs at
     /// one of them, and whether that takes it any time (sim/plugin_mirages.rs).
     pub mirages: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u16>,
+    /// The sea as plugins show it to them, by chunk.
+    pub seas: std::collections::HashMap<(crate::world::dim::Dim, crate::world::ChunkPos), std::sync::Arc<super::mirage::Sea>>,
     pub at_mirage: Option<(u64, bool)>,
     /// The lights each plugin shows this player.
     pub lights: std::collections::BTreeMap<String, Vec<crate::plugin::ShownLight>>,
@@ -710,7 +725,7 @@ impl Player {
             server_steers: false,
             root_vehicle: None,
             pearls: Vec::new(),
-            impulse_y: None,
+            impulse_at: None,
             impulse_grace: 0,
             dead: false,
             death_ticks: 0,
@@ -787,6 +802,7 @@ impl Player {
             cannot_see: Vec::new(),
             carried_over: false,
             mirages: Default::default(),
+            seas: Default::default(),
             at_mirage: None,
             lights: Default::default(),
             mod_channels: Vec::new(),
@@ -842,6 +858,7 @@ impl Player {
         // It knows nothing of what the old one was at.
         self.swinging = None;
         (self.fall_flying, self.fall_fly_ticks) = (false, 0);
+        (self.impulse_at, self.smash_landing) = (None, false);
         (self.impulse_grace, self.boarding_cooldown, self.portal.cooldown) = (0, 0, 0);
         // Its screens are counted anew.
         if java {
@@ -1279,6 +1296,12 @@ impl Player {
         self.env.frozen = c.int("TicksFrozen").unwrap_or(0).clamp(0, 140) as i32;
         self.portal.cooldown = c.int("PortalCooldown").unwrap_or(0).max(0) as i32;
         self.sleep.counter = c.int("SleepTimer").unwrap_or(0).clamp(0, 110) as i32;
+        self.impulse_grace = c.int("current_impulse_context_reset_grace_time").unwrap_or(0).max(0) as u32;
+        self.impulse_at = c.numbers::<3>("current_explosion_impact_pos");
+        self.smash_landing = c.flag("spawn_extra_particles_on_fall");
+        self.hurt_by_player = c.get("last_hurt_by_player").and_then(uuid_of).map(|u| (u, c.int("last_hurt_by_player_memory_time").unwrap_or(0) as i32));
+        let ticks = c.int("ticks_since_last_hurt_by_mob").unwrap_or(0) as i32;
+        self.hurt_by = c.get("last_hurt_by_mob").and_then(uuid_of).map(|uuid| HurtBy { id: 0, uuid, at: 1, ticks });
         self.xp_level = c.int("XpLevel").unwrap_or(0).max(0) as i32;
         self.xp_progress = c.float("XpP").unwrap_or(0.0).clamp(0.0, 1.0) as f32;
         self.xp_total = c.int("XpTotal").unwrap_or(0).max(0) as i32;
@@ -1394,6 +1417,13 @@ impl Player {
         c.put("Fire", || Tag::Short(self.env.fire.clamp(-32768, 32767) as i16));
         c.put("Air", || Tag::Short(self.env.air as i16));
         c.put("HurtTime", || Tag::Short(self.hurt_time as i16));
+        c.put("current_impulse_context_reset_grace_time", || Tag::Int(self.impulse_grace as i32));
+        c.put_or_remove("current_explosion_impact_pos", || self.impulse_at.map(|p| Tag::List(6, p.map(Tag::Double).into())));
+        c.put("spawn_extra_particles_on_fall", || Tag::Byte(self.smash_landing as i8));
+        c.put_or_remove("last_hurt_by_player", || self.hurt_by_player.map(|b| uuid_tag(b.0)));
+        c.put_or_remove("last_hurt_by_player_memory_time", || self.hurt_by_player.map(|b| Tag::Int(b.1)));
+        c.put_or_remove("last_hurt_by_mob", || self.hurt_by.map(|b| uuid_tag(b.uuid)));
+        c.put_or_remove("ticks_since_last_hurt_by_mob", || self.hurt_by.map(|b| Tag::Int(b.ticks)));
         c.put("DeathTime", || Tag::Short(self.death_ticks.min(20) as i16));
         c.put("FallFlying", || Tag::Byte(self.fall_flying as i8));
         c.put_or_remove("TicksFrozen", || (self.env.frozen > 0).then_some(Tag::Int(self.env.frozen)));
@@ -1434,8 +1464,6 @@ impl Player {
         let usual = [
             ("Invulnerable", Tag::Byte(0)),
             ("seenCredits", Tag::Byte(0)),
-            ("spawn_extra_particles_on_fall", Tag::Byte(0)),
-            ("current_impulse_context_reset_grace_time", Tag::Int(0)),
             ("post_effects", Tag::List(0, Vec::new())),
         ];
         for (k, v) in usual {

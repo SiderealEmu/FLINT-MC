@@ -157,6 +157,9 @@ fn its_blocks_chunks_and_entities_go_with_it() {
     let dim = s.dim();
     s.plugin_did("showcase", Deed::Block(id, dim, hers), true);
     s.plugin_did("bank", Deed::Block(id, dim, his), true);
+    let sea = pl::ShownSea { chunk: pl::ChunkPos { dimension: pl::Dimension::Overworld, x: 0, z: 0 }, y: -58, heights: vec![8; 256] };
+    s.plug_show_sea(id, &[sea]).unwrap();
+    s.plugin_did("showcase", Deed::Sea(id), true);
     for by in ["showcase", "bank"] {
         pl::Host::hold_chunks(&mut *s, by, &[pl::ChunkPos { dimension: pl::Dimension::Overworld, x: 9, z: 9 }]).unwrap();
     }
@@ -175,6 +178,7 @@ fn its_blocks_chunks_and_entities_go_with_it() {
     let (hers_e, his_e) = (stand(&mut s, "showcase"), stand(&mut s, "bank"));
     asked(&mut s, &mut rx, id, "plugins reload showcase");
     assert_eq!(s.players[&id].mirages.keys().map(|k| k.1).collect::<Vec<_>>(), [his]);
+    assert!(s.players[&id].seas.is_empty());
     let there = |s: &Sim, e: i32| s.mobs.list.get(&e).is_some_and(|m| !m.removed);
     assert_eq!((there(&s, hers_e), there(&s, his_e)), (false, true));
     let held = |by: &str| s.forced.by_dim.iter().map(|f| f.held_by(by)).sum::<usize>();

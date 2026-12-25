@@ -19,17 +19,19 @@ use std::collections::BTreeMap;
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
-const BONES: i32 = 13;
+/// Of the beetle: thirteen with boxes, and the one it holds things in.
+const BONES: i32 = 14;
 
 /// A world that knows a beetle (a spider underneath) and a crab (a zombie) of the same
-/// shape, and a cow that has none.
+/// shape, a strider (a husk) that holds things and moves by formulas, and a cow with no shape.
 fn zoo(name: &str) -> (TestSim, impl Drop) {
     let mut s = sim(name);
     calm(&mut s);
     let look = || pl::MobLook::Shape(shapes::beetle());
     let beetle = pl::CustomMob { look: look(), ..mob_like("beetle", "Beetle", "minecraft:spider") };
     let crab = pl::CustomMob { look: look(), ..mob_like("crab", "Crab", "minecraft:zombie") };
-    let mobs = [beetle, crab, mob_like("doe", "Doe", "cow")].map(|m| ("zoo".to_string(), m)).into();
+    let strider = pl::CustomMob { look: pl::MobLook::Shape(shapes::strider()), ..mob_like("strider", "Strider", "minecraft:husk") };
+    let mobs = [beetle, crab, strider, mob_like("doe", "Doe", "cow")].map(|m| ("zoo".to_string(), m)).into();
     let registry = content::Registry::build(content::check(content::Declared { mobs, ..Default::default() }), 900).unwrap();
     (s, content::tests::with_content(registry))
 }
@@ -112,7 +114,8 @@ impl Client {
 
     /// The farthest a bone of this mob is from where it should be (blocks).
     fn off(&self, m: &mob::Mob) -> f32 {
-        let reach = |k: usize| m.own.unwrap().shape.as_ref().unwrap().reach(k as u16) / 16.0;
+        let shape = m.own.unwrap().shape.as_ref().unwrap();
+        let reach = |k: usize| shape.drawn.get(k).map_or(16.0, |&b| shape.reach(b)) / 16.0;
         body::stands(m).iter().enumerate().map(|(k, p)| body::apart(p, &self.bone(m.id + 1 + k as i32), reach(k))).fold(0.0, f32::max)
     }
 }
@@ -241,6 +244,102 @@ fn bones_follow_the_movement() {
     s.mobs.list.get_mut(&id).unwrap().pos[2] = 0.5;
     step(&mut s, &mut c, 1);
     assert!(!shape(&s, id).walks);
+}
+
+/// One whose movements are formulas moves as clients of Bedrock work them out: by how far it went and
+/// how fast, and by how it is.
+#[test]
+fn formulas_are_followed() {
+    let (mut s, _content) = zoo("shape_formulas");
+    let (_, rx) = join(&mut s, [0.5, -60.0, 8.5]);
+    let mut c = Client::new(rx);
+    let id = new(&mut s, "zoo:strider", 0.5, 0.5, Some("{NoAI:1b}"));
+    // (How far a bone's lower end is swung, in degrees.)
+    let swing = |p: Placed| shapes::ahead(p.turn).to_degrees();
+    let go = |s: &mut Sim, c: &mut Client, ticks: u32, by: f64| {
+        let (mut worst, sent, mut widest) = (0.0f32, c.sent, 0.0f32);
+        for k in 0..ticks {
+            s.mobs.list.get_mut(&id).unwrap().pos[2] += by;
+            step(s, c, 1);
+            if k >= 20 {
+                worst = worst.max(c.off(&s.mobs.list[&id]));
+                widest = widest.max(swing(c.bone(id + 2)).abs());
+            }
+        }
+        (worst, (c.sent - sent) as f32 / ticks as f32, widest)
+    };
+    let (off, a_tick, widest) = go(&mut s, &mut c, 60, 0.0);
+    assert!(off < 0.001 && a_tick < 0.1 && widest < 0.1, "standing: {off} blocks off, {a_tick} bones a tick, {widest} degrees");
+    // Vanilla's own rule: 0.05 blocks a tick are a fifth of the widest swing, a quarter of a block all of it.
+    let (off, a_tick, widest) = go(&mut s, &mut c, 120, 0.05);
+    assert!(off < 0.05 && a_tick < 3.0 && (13.0..17.0).contains(&widest), "slowly: {off} blocks off, {a_tick} bones a tick, {widest} degrees");
+    let (off, a_tick, widest) = go(&mut s, &mut c, 120, 0.15);
+    // (That is the tip of what it could hold, at a stride and a half a second, told of every other tick.)
+    assert!(off < 0.12 && a_tick < 4.0 && (43.0..49.0).contains(&widest), "faster: {off} blocks off, {a_tick} bones a tick, {widest} degrees");
+    go(&mut s, &mut c, 20, 0.0);
+    assert!(swing(c.bone(id + 3)).abs() < 0.5);
+    // It burns, and up goes its arm.
+    s.mobs.list.get_mut(&id).unwrap().fire_ticks = 200;
+    step(&mut s, &mut c, 6);
+    assert!((swing(c.bone(id + 3)) - 90.0).abs() < 0.5, "{}", swing(c.bone(id + 3)));
+}
+
+/// What it holds is in the hands its shape has: of displays for Java clients, which are told
+/// nothing they would draw twice, and Bedrock clients do that by themselves.
+#[test]
+fn it_holds_things() {
+    let (mut s, _content) = zoo("shape_holds");
+    let (_, rx) = join(&mut s, [0.5, -60.0, 3.5]);
+    let (_, rx_b) = join_bedrock(&mut s, [1.5, -60.0, 3.5]);
+    let (mut java, mut bedrock) = (Client::new(rx), Client::new(rx_b));
+    let id = new(&mut s, "zoo:strider", 0.5, 0.5, Some(r#"{NoAI:1b,LeftHanded:1b,equipment:{mainhand:{id:"iron_sword"},head:{id:"iron_helmet"}}}"#));
+    let beetle = new(&mut s, "zoo:beetle", 4.5, 0.5, Some(r#"{NoAI:1b,equipment:{offhand:{id:"torch"}}}"#));
+    step(&mut s, &mut java, 1);
+    bedrock.tick();
+    let holds = |d: &mob::data::Synced| match d.get(meta::ITEM_DISPLAY_ITEM_STACK) {
+        Value::Item(i) => (d.get(meta::ITEM_DISPLAY_ITEM_DISPLAY).as_byte(), (!i.is_empty()).then(|| i.info().name)),
+        _ => panic!("no item"),
+    };
+    let hand = |c: &Client, id: i32| holds(&c.shown.iter().find(|m| m.id == id).unwrap().data);
+    // (Three bones have boxes. `ItemDisplayContext`: 2 is a right hand seen from outside, 1 a left one.)
+    assert_eq!([4, 5].map(|k| hand(&java, id + k)), [(2, Some("iron_sword")), (1, None)]);
+    assert_eq!(hand(&java, beetle + BONES), (2, None));
+    // As a zombie holds it whose arm hangs down: three quarters of a block up, before its right side, and
+    // pointing ahead. (It looks south, so its right is the west.)
+    let sword = body::stands(&s.mobs.list[&id])[3];
+    let seat = body::stands(&s.mobs.list[&id])[0].at[1] - 12.0 / 16.0;
+    let at = [sword.at[0] * 16.0, (sword.at[1] - seat) * 16.0, sword.at[2] * 16.0];
+    assert!((0..3).all(|i| (at[i] - [-6.0, 12.0, 2.0][i]).abs() < 0.01), "{at:?}");
+    assert!((shapes::ahead(sword.turn).to_degrees() + 90.0).abs() < 0.1);
+    // Bedrock's are told what is in hands there are, and nobody of the helmet.
+    let gear = |id: i32| bedrock.shown.iter().find(|m| m.id == id).unwrap().equipment.clone().map(|i| (!i.is_empty()).then(|| i.info().name));
+    assert_eq!((gear(id)[..2].to_vec(), gear(id)[2..].iter().flatten().count()), (vec![Some("iron_sword"), None], 0));
+    assert!(gear(beetle).iter().flatten().next().is_none());
+
+    // It takes something else into its hand.
+    let torch = pl::ItemStack { id: "minecraft:torch".into(), count: 1, name: None, lore: vec![], enchantments: vec![], damage: 0, components: None };
+    Host::set_equipment(&mut *s, id, pl::EquipmentSlot::OffHand, Some(&torch), None).unwrap();
+    let mut takes = Vec::new();
+    for _ in 0..2 {
+        step(&mut s, &mut java, 1);
+        for u in java.updates() {
+            match u {
+                MobUpdate::Data { id: i, data, dirty, .. } if dirty & 1 << meta::ITEM_DISPLAY_ITEM_STACK != 0 && *i == id + 5 => takes.push(holds(data)),
+                _ => {}
+            }
+        }
+    }
+    bedrock.tick();
+    let mut seen = Vec::new();
+    for u in bedrock.updates() {
+        match u {
+            MobUpdate::InHands { id: i, slots } => seen.push((*i, slots.iter().map(|(at, i)| (*at, i.info().name)).collect::<Vec<_>>())),
+            MobUpdate::Equipment { .. } => panic!("Java clients would draw it in the air"),
+            _ => {}
+        }
+    }
+    assert_eq!(seen, [(id, vec![(1, "torch")])]);
+    assert_eq!(takes, [(1, Some("torch"))]);
 }
 
 /// What it does is played over standing and walking, the more important first, and Bedrock

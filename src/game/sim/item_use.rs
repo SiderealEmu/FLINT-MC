@@ -60,6 +60,9 @@ fn transformer_of(s: &ItemStack) -> Option<&str> {
     }
 }
 
+/// Bedrock's level event of a block that steams as it dries (`LevelEvent` 3501).
+const BEDROCK_STEAM: i32 = 3501;
+
 /// What a transform costs the item (`BlockTransformData`).
 pub(super) struct Cost {
     pub consume: bool,
@@ -455,7 +458,7 @@ impl Sim {
     pub(super) fn boil_smoke(&self, p: P) {
         if let Some(smoke) = particle::by_name("minecraft:large_smoke").and_then(|ty| particle::parse(ty, None).ok()) {
             let ev = crate::game::command_out::CmdEvent::Particle { particle: smoke, force: false, pos: pos_f(p), delta: [1.0; 3], speed: 0.0, count: 8 };
-            self.broadcast_near(pos_f(p), 32.0, Event::Cmd(Arc::new(ev)));
+            self.broadcast_near_java(pos_f(p), 32.0, Event::Cmd(Arc::new(ev)));
         }
     }
 
@@ -519,7 +522,9 @@ impl Sim {
         }
         self.set_block_flags(p, kind::default_state("sponge"), fl::ALL);
         let [x, y, z] = p;
-        self.broadcast_near(center(p), 64.0, Event::LevelEvent { x, y, z, java: 2009, bedrock: 2020, data: 0 });
+        self.broadcast_near(center(p), 64.0, Event::LevelEvent { x, y, z, java: 2009, bedrock: 0, data: 0 });
+        let steam = [x as f32 + 0.5, y as f32 + 0.875, z as f32 + 0.5];
+        self.broadcast_near(center(p), 64.0, Event::BedrockLevelEvent { pos: steam, id: BEDROCK_STEAM, data: 0 });
         self.broadcast_near(center(p), 16.0, Event::Sound { java: "block.wet_sponge.dries", bedrock: "", pos: center(p), volume: 1.0, pitch: (1.0 + fastrand::f32() * 0.2) * 0.7 });
     }
 

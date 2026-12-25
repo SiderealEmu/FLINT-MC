@@ -471,7 +471,8 @@ pub struct State<'r> {
     /// answers, a noise's values and what the blocks become.
     asked: Vec<Asked<'r>>,
     cases: Vec<Case>,
-    noise_run: Vec<f32>,
+    /// (Each noise's own; empty until a block of the stretch asks for it.)
+    noise_runs: Vec<Vec<f32>>,
     holds: Vec<bool>,
     each: Vec<Option<u16>>,
     update_xz: i64,
@@ -540,7 +541,7 @@ impl<'r> State<'r> {
             noise3d_columns: vec![ColumnNoise::default(); rules.noises.len()],
             asked: Vec::new(),
             cases: Vec::new(),
-            noise_run: Vec::new(),
+            noise_runs: vec![Vec::new(); rules.noises.len()],
             holds: Vec::new(),
             each: Vec::new(),
             update_xz: start,
@@ -897,16 +898,24 @@ impl<'r> State<'r> {
         let many = (s.high - s.low + 1) as usize;
         self.each.clear();
         self.each.resize(many, None);
+        self.noise_runs.iter_mut().for_each(Vec::clear);
         // The last case first: those before it go over what it gave.
         for case in self.cases.iter().rev() {
             self.holds.clear();
             self.holds.resize(many, true);
             for a in &self.asked[case.from..case.to] {
+                if !self.holds.contains(&true) {
+                    break;
+                }
                 match a.cond {
                     Cond::Noise { slot, min, max, .. } => {
-                        self.noise_run.resize(many, 0.0);
-                        self.noise3d_columns[*slot].run(&self.rules.noises[*slot].1, x, s.low, z, &mut self.noise_run);
-                        for (h, v) in self.holds.iter_mut().zip(&self.noise_run) {
+                        // Cases often ask the same noise: for other values, or for one inside another.
+                        let run = &mut self.noise_runs[*slot];
+                        if run.is_empty() {
+                            run.resize(many, 0.0);
+                            self.noise3d_columns[*slot].run(&self.rules.noises[*slot].1, x, s.low, z, run);
+                        }
+                        for (h, v) in self.holds.iter_mut().zip(&*run) {
                             let v = *v as f64;
                             *h &= (v >= *min && v <= *max) == a.want;
                         }

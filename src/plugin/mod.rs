@@ -35,6 +35,7 @@ pub mod fences;
 pub mod flats;
 pub mod follow;
 pub mod fixed;
+pub mod formula;
 pub mod hung;
 pub mod in_hand;
 pub mod item_uses;
@@ -701,6 +702,9 @@ pub trait Host {
         Onlookers::empty()
     }
     fn show_blocks(&mut self, id: i32, blocks: &[ShownBlock]) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    fn show_sea(&mut self, id: i32, chunks: &[ShownSea]) -> Result<(), String> {
         Err("not supported".into())
     }
     fn show_real_blocks(&mut self, id: i32) {}

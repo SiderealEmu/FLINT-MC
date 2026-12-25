@@ -98,7 +98,7 @@ impl Palette {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct EntityInfo {
     pub pos: [f64; 3],
     pub block_pos: P,

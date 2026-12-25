@@ -89,6 +89,16 @@ pub fn check(declared: Vec<(String, PlayerAnimations)>) -> Vec<Move> {
         }
         for a in list {
             let id = format!("{plugin}:{}", a.name);
+            // (The companion mod wants numbers, and so does the way there from where the bones are.)
+            let name = a.name.clone();
+            let numbers = if a.length > MAX_LENGTH { Ok(a) } else { a.plain() };
+            let a = match numbers {
+                Ok(a) => a,
+                Err(why) => {
+                    log::error!("plugin {plugin}: the animation \"{name}\" for players is left out: it {why}");
+                    continue;
+                }
+            };
             let why = if !a.name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
                 Some("its name must be of small letters, digits and _".to_string())
             } else if out.contains_key(&id) {
@@ -129,14 +139,10 @@ fn bedrock_channel(name: &str, keys: &[Key], over: bool) -> Option<String> {
     let mut out = format!("\"{name}\":{{");
     for (i, k) in keys.iter().enumerate() {
         let comma = if i == 0 { "" } else { "," };
+        let [before, after] = k.plain();
         let curve = if k.smooth { ",\"lerp_mode\":\"catmullrom\"" } else { "" };
-        let _ = write!(
-            out,
-            "{comma}\"{}\":{{\"pre\":{},\"post\":{}{curve}}}",
-            num(k.at) + if k.at.fract() == 0.0 { ".0" } else { "" },
-            list(k.before),
-            list(k.after)
-        );
+        let _ =
+            write!(out, "{comma}\"{}\":{{\"pre\":{},\"post\":{}{curve}}}", num(k.at) + if k.at.fract() == 0.0 { ".0" } else { "" }, list(before), list(after));
     }
     out.push('}');
     Some(out)
@@ -187,7 +193,7 @@ fn put_keys(b: &mut Vec<u8>, keys: &[Key]) {
     b.var(keys.len() as i32);
     for k in keys {
         b.f32_be(k.at);
-        for v in k.before.into_iter().chain(k.after) {
+        for v in k.plain().into_iter().flatten() {
             b.f32_be(v);
         }
         b.bool(k.smooth);
@@ -295,7 +301,8 @@ mod tests {
         let of = |file: &str| check(vec![("blades".into(), PlayerAnimations { file: file.into(), instead: vec![] })]).len();
         assert_eq!(of("no"), 0);
         assert_eq!(of(r#"{"animations":{"a":{"bones":{"tail":{"rotation":[0,0,0]}}}}}"#), 0, "a player has no such bone");
-        assert_eq!(of(r#"{"animations":{"a":{"bones":{"head":{"rotation":["q.anim_time",0,0]}}}}}"#), 0, "formulas are not read");
+        let nods = |formula: &str| of(&format!(r#"{{"animations":{{"a":{{"animation_length":1,"bones":{{"head":{{"rotation":["{formula}",0,0]}}}}}}}}}}"#));
+        assert_eq!(["q.anim_time * 20", "q.health", "q.no_such"].map(nods), [1, 0, 0], "formulas can go by the time alone");
         assert_eq!(of(r#"{"animations":{"a":{"bones":{"head":{"rotation":[0,0,0]}}}}}"#), 1);
     }
 

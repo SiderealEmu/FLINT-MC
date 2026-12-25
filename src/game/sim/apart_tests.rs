@@ -331,9 +331,8 @@ fn places(places: &[Place], name: &str, seed: u64, way: Way, plugins: &[&str]) -
                 16 => {
                     // Somebody who is far away by now has hit them.
                     let (by, uuid) = players[rng.int(who) as usize];
-                    let now = s.world.game_time();
                     if let Some(id) = s.players.within_reach().filter(|p| p.snap.dim == d).map(|p| p.snap.id).min() {
-                        s.players.get_mut(&id).unwrap().hurt_by_player = Some((by, now));
+                        s.players.get_mut(&id).unwrap().hurt_by_player = Some((uuid, 100));
                     }
                     for m in s.mobs.list.values_mut().filter(|m| (m.t.name == "pig" || m.t.name == "zombie") && (m.pos[0] - mx as f64).abs().max((m.pos[2] - mz as f64).abs()) < 30.0) {
                         (m.last_hurt_by_player, m.last_hurt_by_player_time, m.health) = (Some((by, uuid)), 100, m.health.min(1.0));

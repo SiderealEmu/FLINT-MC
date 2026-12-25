@@ -156,7 +156,7 @@ impl Stage {
                             }
                         }
                     }
-                    MobUpdate::Equipment { slots, .. } => {
+                    MobUpdate::Equipment { slots, .. } | MobUpdate::InHands { slots, .. } => {
                         for (slot, stack) in slots {
                             if let Some(s) = m.equipment.get_mut(*slot as usize) {
                                 *s = stack.clone();
@@ -257,6 +257,7 @@ pub fn about(ev: &Event) -> About {
         | Event::Swing { id, .. }
         | Event::SwingFor { id, .. }
         | Event::Emote { id, .. }
+        | Event::Emotes { id, .. }
         | Event::Equipment { id, .. }
         | Event::Hurt { id, .. }
         | Event::Crit { id, .. }
@@ -382,6 +383,7 @@ fn update(u: &mut MobUpdate) {
         | MobUpdate::Power { id: n, .. }
         | MobUpdate::Attributes { id: n, .. }
         | MobUpdate::Equipment { id: n, .. }
+        | MobUpdate::InHands { id: n, .. }
         | MobUpdate::Event { id: n, .. }
         | MobUpdate::JavaEvent { id: n, .. }
         | MobUpdate::Drank { id: n, .. }
@@ -394,6 +396,7 @@ fn update(u: &mut MobUpdate) {
         | MobUpdate::Shrugged { id: n, .. }
         | MobUpdate::Swing { id: n, .. }
         | MobUpdate::Flight { id: n, .. }
+        | MobUpdate::Piece { id: n, .. }
         | MobUpdate::CartSteps { id: n, .. } => id(n),
         MobUpdate::Data { id: n, data: d, .. } => {
             id(n);
@@ -468,6 +471,7 @@ pub fn set_apart(ev: &mut Event) {
         | Event::Swing { id: n, .. }
         | Event::SwingFor { id: n, .. }
         | Event::Emote { id: n, .. }
+        | Event::Emotes { id: n, .. }
         | Event::Equipment { id: n, .. }
         | Event::Crit { id: n, .. }
         | Event::Died { id: n }
@@ -521,6 +525,7 @@ pub fn sound(ev: &Event) -> bool {
         MobUpdate::Exact { at: s, .. } | MobUpdate::Head { at: s, .. } | MobUpdate::Far { at: s, .. } => kind(s.ty) && at(&s.pos),
         MobUpdate::Data { data, .. } => fits(data),
         MobUpdate::Flight { pos, .. } => at(pos),
+        MobUpdate::Piece { pos, turn, .. } => at(pos) && turn.iter().all(|c| c.is_finite()),
         _ => true,
     };
     let state = |s: u16| (s as usize) < crate::data::blocks::registry().state_count();

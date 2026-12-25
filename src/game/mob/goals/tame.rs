@@ -28,7 +28,7 @@ impl Goal for SitWhenOrderedTo {
         match tame::owner(m, cx) {
             None => true,
             Some(o) => {
-                let attacked = o.hurt_by.is_some_and(|(id, t)| cx.tick.saturating_sub(t) <= 100 && cx.scene.get(id).is_some_and(|e| e.alive()));
+                let attacked = o.hurt_by.is_some_and(|(id, _)| cx.scene.get(id).is_some_and(|e| e.alive()));
                 if m.dist_sqr(o.pos) < 144.0 && attacked { false } else { ordered }
             }
         }

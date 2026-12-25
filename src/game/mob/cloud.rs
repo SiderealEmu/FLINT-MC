@@ -122,6 +122,10 @@ fn read_particle(t: &Tag) -> Option<(Tag, Value)> {
         [a, b, c, d] if ty as i32 == ENTITY_EFFECT || effect::particle_has_power(ty) => Value::Particle(Particle { ty: ty as i32, color: i32::from_be_bytes([a, b, c, d]) }),
         _ => Value::ParticleWith(java.into()),
     };
+    // (`BlockState.CODEC`: one as the block usually is, is written as the block's name.)
+    if let Some(state) = options.get("block_state").and_then(crate::world::chunk::state_of) {
+        options.insert("block_state", crate::world::chunk::state_tag(state));
+    }
     options.insert("type", Tag::String(id));
     Some((Tag::Compound(options), value))
 }
@@ -303,6 +307,10 @@ mod tests {
         assert_eq!(saved.as_deref(), Some(r#"{block_state:"minecraft:air",type:"minecraft:block"}"#));
         let (Value::ParticleWith(p), _) = load(r#"{custom_particle:{type:"block",block_state:"stone"}}"#) else { panic!() };
         assert!(!crate::game::particle::shows_nothing(&p));
+        let saved = |typed: &str| load(&format!(r#"{{custom_particle:{{type:"block",block_state:{typed}}}}}"#)).1.unwrap();
+        assert_eq!(saved(r#"{id:"air"}"#), r#"{block_state:"minecraft:air",type:"minecraft:block"}"#);
+        assert_eq!(saved(r#"{id:"oak_log",properties:{axis:"y"}}"#), r#"{block_state:"minecraft:oak_log",type:"minecraft:block"}"#);
+        assert_eq!(saved(r#"{id:"oak_log",properties:{axis:"x"}}"#), r#"{block_state:{id:"minecraft:oak_log",properties:{axis:"x"}},type:"minecraft:block"}"#);
         assert!(matches!(load(r#"{custom_particle:{type:"flame"}}"#).0, Value::Particle(Particle { color: 0, .. })));
         assert!(matches!(load(r#"{custom_particle:{type:"nothing"}}"#), (Value::Particle(Particle { ty: ENTITY_EFFECT, .. }), None)));
     }

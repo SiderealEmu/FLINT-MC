@@ -39,6 +39,7 @@ mod decor;
 mod locator;
 mod mob_list;
 mod own_body;
+mod own_commands;
 mod plugin_menu;
 mod resume;
 mod scene;
@@ -290,6 +291,10 @@ struct Conn {
     own_hand: bool,
     /// A plugin has the camera (`scene`).
     in_scene: bool,
+    /// The parts of the screen `/hud` hid, a bit for each, and what `/inputpermission` keeps the
+    /// player's keys from.
+    hidden_hud: u32,
+    locks: u32,
     /// The pictures plugins show, which go as titles, and whether it has their pack.
     titles: pictures::Titles,
     /// It took the pictures' pack over this connection.
@@ -538,7 +543,7 @@ async fn drive(mut c: Conn, mut rx: mpsc::Receiver<Datagram>) -> io::Result<()> 
 fn work(id: u32) -> f32 {
     match id {
         PLAYER_AUTH_INPUT => 1.0,
-        COMMAND_REQUEST | MODAL_FORM_RESPONSE | PLAYER_SKIN => 20.0,
+        COMMAND_REQUEST | MODAL_FORM_RESPONSE | PLAYER_SKIN | EMOTE_LIST | SETTINGS_COMMAND => 20.0,
         SUB_CLIENT_LOGIN => 500.0,
         _ => 4.0,
     }
@@ -571,6 +576,11 @@ fn keep_current(p: &mut crate::game::mob::track::MobSpawn, u: &crate::game::mob:
             p.yaw = *yaw;
             p.pitch = *pitch;
         }
+        MobUpdate::Piece { pos, .. } => {
+            if let Some(crate::game::mob::decor::moving::Piece::Block { at, .. }) = p.data.piece {
+                p.pos = [pos[0] - at[0] as f64, pos[1] - at[1] as f64, pos[2] - at[2] as f64];
+            }
+        }
         MobUpdate::Data { data, health, max_health, .. } => {
             p.data = data.clone();
             p.health = *health;
@@ -580,7 +590,7 @@ fn keep_current(p: &mut crate::game::mob::track::MobSpawn, u: &crate::game::mob:
             p.passengers = list.clone();
             p.seats = seats.clone();
         }
-        MobUpdate::Equipment { slots, .. } => {
+        MobUpdate::Equipment { slots, .. } | MobUpdate::InHands { slots, .. } => {
             for (i, stack) in slots {
                 if let Some(e) = p.equipment.get_mut(*i as usize) {
                     *e = stack.clone();
@@ -670,6 +680,8 @@ impl Conn {
             own_hand: false,
             plugins_sent: false,
             in_scene: false,
+            hidden_hud: 0,
+            locks: 0,
             titles: pictures::Titles::default(),
             pictures_sent: false,
             packs_asked: Default::default(),
@@ -1676,6 +1688,29 @@ impl Conn {
                     self.game.send(ToGame::Emote { id: self.id, emote: crate::game::Emote { id: id.into(), ticks, quiet } });
                 }
             }
+            (Stage::Playing, EMOTE_LIST) => {
+                r.uvar64().map_err(derr)?;
+                let n = r.uvar().map_err(derr)?;
+                // (There is room for six on the wheel.)
+                if n <= 32 {
+                    let list = (0..n).map(|_| r.take(16).map(|b| <[u8; 16]>::try_from(b).unwrap_or_default())).collect::<DResult<Vec<_>>>().map_err(derr)?;
+                    self.game.send(ToGame::Emotes { id: self.id, list: list.into() });
+                }
+            }
+            // (Most clients say it in their input: `INPUT_START_FLYING`.)
+            (Stage::Playing, REQUEST_ABILITY) => {
+                if r.zz32().map_err(derr)? == ASKED_FLYING && r.u8().map_err(derr)? == 1 {
+                    let on = r.bool().map_err(derr)?;
+                    if on != self.flight.flying {
+                        if with_flight(ability_values(self.gamemode), &self.flight) & ABILITY_MAY_FLY != 0 {
+                            self.flight.flying = on;
+                            self.game.send(ToGame::Flying { id: self.id, on });
+                        }
+                        // The answer: it flies, or it may not.
+                        self.send_abilities();
+                    }
+                }
+            }
             (Stage::Playing, BLOCK_ACTOR_DATA | BOOK_EDIT | LECTERN_UPDATE) => {
                 if let Err(e) = self.fx_packet(id, r) {
                     log::trace!("block interaction packet {id}: {}", e.0);
@@ -2298,12 +2333,10 @@ impl Conn {
         let now = Instant::now();
         let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.replays).into_iter().partition(|d| d.0 <= now);
         self.replays = wait;
-        for (_, id) in due {
-            let list = self.mobs.get(&id).and_then(|m| m.held.as_ref()).map_or(Vec::new(), |h| h.play(id));
-            for (pid, body) in list {
-                self.send(pid, |b| b.extend_from_slice(&body));
-            }
-        }
+        let play = |id: i32| self.mobs.get(&id).and_then(|m| Some(m.held.as_ref()?.play(super::mobs::actor(id, m)))).unwrap_or_default();
+        let mut list = due.into_iter().flat_map(|d| play(d.1)).collect();
+        super::held::together(&mut list);
+        self.send_all(list);
     }
 
     /// Spawn a mob on this client (types Bedrock cannot show are skipped).
@@ -2334,6 +2367,12 @@ impl Conn {
         self.mobs.insert(m.id, shown);
         for (pid, body) in body {
             self.send(pid, |b| b.extend_from_slice(&body));
+        }
+        // (A structure's block that stands askew.)
+        if let Some(turned) = self.mobs.get(&m.id).and_then(|shown| super::mobs::askew(m.id, shown)) {
+            let mut out = Vec::new();
+            self.apply_mob_update(&turned, &mut out, &mut Vec::new());
+            self.send_all(out);
         }
         if mannequin {
             self.mannequins.remove(&m.id);
@@ -2707,6 +2746,7 @@ impl Conn {
             }
         }
         self.send_pieces(&shared.packets, &picks);
+        super::held::together(&mut out);
         for (pid, body) in out {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
@@ -3395,6 +3435,9 @@ impl Conn {
                 let list = self.mirages.of_chunk(*p, &self.world);
                 self.mirages.tells(list.iter().map(|b| b.0));
                 self.show_all(list);
+                let mut sea = self.mirages.sea_of(*p, &self.world);
+                self.mirages.tells(sea.iter().map(|b| b.0));
+                self.show_mirages(&mut sea);
             }
             self.decor_in_chunks(&sent);
             self.entities_in_chunks(&sent);
@@ -3555,8 +3598,8 @@ impl Conn {
                 for &(pos, state, layer) in list.iter() {
                     self.mirages.set(pos, state);
                     let chunk = ChunkPos::of_block(pos[0], pos[2]);
-                    if state.is_some() {
-                        // (Told of in `mirages_turn`.)
+                    if self.mirages.at(pos).is_some() {
+                        // (Told of in `mirages_turn`. It may be a shown sea that is there now.)
                         self.mirages.late.add(pos, layer);
                         continue;
                     }
@@ -3573,6 +3616,16 @@ impl Conn {
                         self.center = None;
                         self.update_chunks();
                     }
+                }
+            }
+            Event::Seas(list) => {
+                for (chunk, sea) in list.iter() {
+                    self.mirages.set_sea(*chunk, sea.clone(), self.loaded.contains(chunk));
+                }
+                // (As with lights.)
+                if self.mirages.sea_is_still() {
+                    let late = self.mirages.late.all();
+                    self.tell_late(late);
                 }
             }
             Event::BlockEntityData { x, y, z, state, data, .. } if self.mirages.at([*x, *y, *z]).is_none() => {
@@ -3888,19 +3941,8 @@ impl Conn {
             Event::YouRespawned { pos, .. } => self.respawned_event(*pos),
             Event::Sleeping { id, bed } => self.sleeping(*id, *bed),
             Event::SpawnPoint { dim, pos } => self.spawn_point(*dim, *pos),
-            Event::PortalTravel => {
-                let p = self.pos;
-                self.send(LEVEL_SOUND_EVENT, |b| {
-                    b.str("portal.travel");
-                    b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
-                    b.zz32(-1);
-                    b.str(""); // no entity (as Mojang's server sends it)
-                    b.bool(false); // baby
-                    b.bool(true); // global
-                    b.i64_le(-1);
-                    b.bool(false); // no separate firing position
-                });
-            }
+            // (Mojang's server sends nothing: tools/bedrock_diff script `portals`.)
+            Event::PortalTravel => {}
             Event::ShowCredits => {
                 let id = self.id;
                 self.send(SHOW_CREDITS, |b| {
@@ -4123,6 +4165,15 @@ impl Conn {
             Event::Swing { id, offhand, .. } => self.swing_event(*id, "", false, *offhand),
             Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own, false),
             Event::Emote { id, emote } => self.emote_event(*id, emote),
+            Event::Emotes { id, list } => {
+                if *id != self.id && self.others.contains_key(id) && self.stage == Stage::Playing {
+                    self.send(EMOTE_LIST, |b| {
+                        b.uvar64(*id as u64);
+                        b.uvar(list.len() as u32);
+                        list.iter().for_each(|e| b.bytes(e));
+                    });
+                }
+            }
             _ => {}
         }
     }
