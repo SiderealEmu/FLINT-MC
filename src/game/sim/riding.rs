@@ -28,7 +28,7 @@ static FISHING_ROD: ItemRef = ItemRef::new("fishing_rod");
 impl Sim {
     /// What an entity rides.
     pub(crate) fn vehicle_of(&self, id: i32) -> Option<i32> {
-        if let Some(p) = self.players.get(&id) {
+        if let Some(p) = self.players.get_near(&id) {
             return p.vehicle;
         }
         if let Some(m) = self.mobs.list.get(&id) {
@@ -617,7 +617,7 @@ impl Sim {
         } else if self.mobs.list.get(&passenger).is_some_and(|m| m.removed) {
             self.stop_riding(passenger);
             return false;
-        } else if self.entity_position(passenger).is_some_and(|at| t.awake.at(&self.forced, &t.region, at)) {
+        } else if self.entity_position(passenger).is_some_and(|at| t.awake.at(&t.region, at)) {
             // Entity.rideTick: no motion of its own, a normal tick, then the seat.
             let dry_below = self.dry_below(vehicle);
             if let Some(m) = self.mobs.list.get_mut(&passenger) {

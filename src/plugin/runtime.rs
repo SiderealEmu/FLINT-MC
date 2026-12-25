@@ -157,8 +157,8 @@ pub struct State {
     shelf: Weak<Shelf>,
     /// How many plugins wait for the answer of this one, each for the next.
     depth: u32,
-    /// The time it waited in this call for others' answers, for commands and for what the server
-    /// builds, which is not its own: no more than `PATIENCE` allows.
+    /// The time it waited in this call for others' answers, for commands, for the disk under its
+    /// database and for what the server builds, which is not its own: no more than `PATIENCE` allows.
     let_off: Duration,
     /// The time other plugins worked on their answers for it in this call.
     others: Duration,
@@ -267,7 +267,9 @@ impl State {
     fn db(&mut self) -> Result<&mut db::Database, String> {
         if self.db.is_none() {
             let file = self.db_file.clone().ok_or("the database is not available here")?;
-            let db = db::Database::open(&file, self.db_max_mb, self.timeout)?;
+            let (max_mb, budget) = (self.db_max_mb, self.timeout);
+            // (A new one is flushed to the disk several times.)
+            let db = self.away_from_the_world(|| db::Database::open(&file, max_mb, budget))?;
             if self.job.is_some() || self.land {
                 db.wait_longer();
             }
@@ -277,6 +279,18 @@ impl State {
         let db = self.db.as_mut().unwrap();
         db.set_call_end(until);
         Ok(db)
+    }
+
+    /// Statements in the database. The time they wait for the disk, or for whoever else has the
+    /// database, is not the plugin's: only what they compute counts.
+    fn in_db<R>(&mut self, work: impl FnOnce(&mut db::Database) -> Result<R, String>) -> Result<R, String> {
+        let db = self.db()?;
+        let (began, busy) = (Instant::now(), busy());
+        let r = work(db);
+        if let (Some(before), Some(after)) = (busy, self::busy()) {
+            self.let_off(began.elapsed().saturating_sub(after.saturating_sub(before)));
+        }
+        r
     }
 
     /// Write the store if it changed (`force`: now; otherwise only every so often).
@@ -2773,6 +2787,18 @@ fn call<R>(
 /// read and a database to make, on a slow disk.
 const START: u32 = 5;
 
+/// The processor time this thread has used so far, where the system tells it.
+fn busy() -> Option<Duration> {
+    #[cfg(unix)]
+    {
+        let mut t: libc::timespec = unsafe { std::mem::zeroed() };
+        // SAFETY: it only fills in `t`.
+        (unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut t) } == 0).then(|| Duration::new(t.tv_sec as u64, t.tv_nsec as u32))
+    }
+    #[cfg(not(unix))]
+    None
+}
+
 /// How many times as long as a plugin itself the server and other plugins may work for it in one
 /// call.
 const PATIENCE: u32 = 20;
@@ -2944,6 +2970,14 @@ fn trapped(e: &wasmtime::Error) -> String {
 
 impl State {
     fn host(&mut self) -> &mut dyn Host {
+        let h = self.host.get();
+        h.about_to_look();
+        h
+    }
+
+    /// The same for what has to do with players, the server and blocks only, not with what else is in
+    /// a world.
+    fn lightly(&mut self) -> &mut dyn Host {
         self.host.get()
     }
 
@@ -3011,7 +3045,11 @@ impl State {
     /// The time since `began` does not count towards how long this call may take, within reason:
     /// a plugin that has the server work without end is stopped too.
     fn not_mine(&mut self, began: Instant) {
-        let took = began.elapsed().min((self.timeout * PATIENCE).saturating_sub(self.let_off));
+        self.let_off(began.elapsed());
+    }
+
+    fn let_off(&mut self, took: Duration) {
+        let took = took.min((self.timeout * PATIENCE).saturating_sub(self.let_off));
         self.let_off += took;
         self.call_started += took;
     }
@@ -3060,11 +3098,11 @@ impl server::Host for State {
     }
 
     fn online_players(&mut self) -> Vec<Player> {
-        self.host().players()
+        self.lightly().players()
     }
 
     fn get_player(&mut self, id: i32) -> Option<Player> {
-        self.host().player(id)
+        self.lightly().player(id)
     }
 
     fn find_player(&mut self, name: String) -> Option<Player> {
@@ -3191,30 +3229,30 @@ impl server::Host for State {
     }
 
     fn broadcast(&mut self, message: String) {
-        self.host().broadcast(&message)
+        self.lightly().broadcast(&message)
     }
 
     fn send_message(&mut self, player: i32, message: String) {
-        self.host().send_message(player, &message)
+        self.lightly().send_message(player, &message)
     }
 
     fn send_parts(&mut self, player: i32, parts: Vec<MessagePart>) -> Result<(), String> {
         super::words::check(&parts)?;
-        self.host().send_parts(player, &parts)
+        self.lightly().send_parts(player, &parts)
     }
 
     fn broadcast_parts(&mut self, parts: Vec<MessagePart>) -> Result<(), String> {
         super::words::check(&parts)?;
-        self.host().broadcast_parts(&parts);
+        self.lightly().broadcast_parts(&parts);
         Ok(())
     }
 
     fn send_action_bar(&mut self, player: i32, message: String) {
-        self.host().send_action_bar(player, &message)
+        self.lightly().send_action_bar(player, &message)
     }
 
     fn send_title(&mut self, player: i32, title: String, subtitle: String, fade_in: u32, stay: u32, fade_out: u32) {
-        self.host().send_title(player, &title, &subtitle, [fade_in, stay, fade_out])
+        self.lightly().send_title(player, &title, &subtitle, [fade_in, stay, fade_out])
     }
 
     fn reply(&mut self, message: String) {
@@ -3237,14 +3275,14 @@ impl server::Host for State {
     fn get_server_info(&mut self) -> ServerInfo {
         match &self.job {
             Some((_, seen)) => seen.info.clone(),
-            None => self.host().server_info(),
+            None => self.lightly().server_info(),
         }
     }
 
     fn dimensions(&mut self) -> Vec<DimensionInfo> {
         match &self.job {
             Some((_, seen)) => seen.dimensions.clone(),
-            None => self.host().dimensions(),
+            None => self.lightly().dimensions(),
         }
     }
 
@@ -3288,7 +3326,7 @@ impl server::Host for State {
     }
 
     fn player_by_uuid(&mut self, uuid: String) -> Option<Player> {
-        self.host().player_by_uuid(&uuid)
+        self.lightly().player_by_uuid(&uuid)
     }
 
     fn teleport(&mut self, entity: i32, to: Location) {
@@ -3385,7 +3423,7 @@ impl server::Host for State {
     }
 
     fn ping(&mut self, player: i32) -> Option<u32> {
-        self.host().ping(player)
+        self.lightly().ping(player)
     }
 
     fn set_player_time(&mut self, player: i32, time: Option<PlayerTime>) {
@@ -3443,7 +3481,7 @@ impl server::Host for State {
     }
 
     fn score(&mut self, holder: String, objective: String) -> Option<i32> {
-        self.host().score(&holder, &objective)
+        self.lightly().score(&holder, &objective)
     }
 
     fn set_score(&mut self, holder: String, objective: String, value: i32) -> Result<(), String> {
@@ -3461,7 +3499,7 @@ impl server::Host for State {
     }
 
     fn scores(&mut self, objective: String) -> Vec<(String, i32)> {
-        self.host().scores(&objective)
+        self.lightly().scores(&objective)
     }
 
     fn teams(&mut self) -> Vec<Team> {
@@ -3993,7 +4031,7 @@ impl server::Host for State {
     }
 
     fn get_block(&mut self, pos: BlockPos) -> String {
-        self.host().get_block(pos)
+        self.lightly().get_block(pos)
     }
 
     fn set_block(&mut self, pos: BlockPos, block: String) -> Result<(), String> {
@@ -4204,7 +4242,7 @@ impl server::Host for State {
     }
 
     fn highest_block(&mut self, dimension: Dimension, x: i32, z: i32) -> Option<i32> {
-        self.host().highest_block(dimension, x, z)
+        self.lightly().highest_block(dimension, x, z)
     }
 
     fn redstone_power(&mut self, pos: BlockPos) -> u8 {
@@ -4216,7 +4254,7 @@ impl server::Host for State {
             return Err(format!("redstone power is 0 to 15, not {power}"));
         }
         // Only a block of the plugin's own: another plugin's machine is that plugin's to run.
-        let block = self.host().get_block(pos);
+        let block = self.lightly().get_block(pos);
         if !block.split('[').next().is_some_and(|id| id.split_once(':').is_some_and(|(ns, _)| ns == self.id)) {
             return Err(format!("{block} is not a block of this plugin's own"));
         }
@@ -4227,7 +4265,7 @@ impl server::Host for State {
         if power > 15 {
             return Err(format!("redstone power is 0 to 15, not {power}"));
         }
-        let block = self.host().get_block(pos);
+        let block = self.lightly().get_block(pos);
         if !block.split('[').next().is_some_and(|id| id.split_once(':').is_some_and(|(ns, _)| ns == self.id)) {
             return Err(format!("{block} is not a block of this plugin's own"));
         }
@@ -4239,7 +4277,7 @@ impl server::Host for State {
     }
 
     fn biome(&mut self, pos: BlockPos) -> String {
-        self.host().biome(pos)
+        self.lightly().biome(pos)
     }
 
     fn set_biome(&mut self, from: BlockPos, to: BlockPos, biome: String) -> Result<u32, String> {
@@ -4331,11 +4369,11 @@ impl server::Host for State {
     }
 
     fn is_loaded(&mut self, pos: BlockPos) -> bool {
-        self.host().is_loaded(pos)
+        self.lightly().is_loaded(pos)
     }
 
     fn block_hardness(&mut self, block: String) -> Option<f32> {
-        self.host().block_hardness(&block)
+        self.lightly().block_hardness(&block)
     }
 
     fn read_chunk(&mut self, chunk: ChunkPos) -> Option<ChunkBlocks> {
@@ -4553,7 +4591,7 @@ impl server::Host for State {
     }
 
     fn get_block_info(&mut self, block: String) -> Option<BlockInfo> {
-        self.host().block_info(&block)
+        self.lightly().block_info(&block)
     }
 
     fn block_boxes(&mut self, block: String, kind: BlockBoxesKind) -> Option<Vec<BlockBox>> {
@@ -4604,7 +4642,7 @@ impl server::Host for State {
     }
 
     fn time_of_day(&mut self) -> u32 {
-        self.host().time_of_day()
+        self.lightly().time_of_day()
     }
 
     fn set_time_of_day(&mut self, ticks: u32) {
@@ -4612,11 +4650,11 @@ impl server::Host for State {
     }
 
     fn game_time(&mut self) -> u64 {
-        self.host().game_time()
+        self.lightly().game_time()
     }
 
     fn get_weather(&mut self) -> Weather {
-        self.host().weather()
+        self.lightly().weather()
     }
 
     fn set_weather(&mut self, weather: Weather, duration: Option<u32>) {
@@ -4624,7 +4662,7 @@ impl server::Host for State {
     }
 
     fn game_rule(&mut self, name: String) -> Option<String> {
-        self.host().game_rule(&name)
+        self.lightly().game_rule(&name)
     }
 
     fn set_game_rule(&mut self, name: String, value: String) -> Result<(), String> {
@@ -4738,7 +4776,7 @@ impl server::Host for State {
     }
 
     fn has_permission(&mut self, player: i32, node: String) -> bool {
-        self.host().has_permission(player, &node)
+        self.lightly().has_permission(player, &node)
     }
 
     fn groups(&mut self) -> Vec<PlayerGroup> {
@@ -4890,12 +4928,12 @@ impl server::Host for State {
 
     fn set_boss_bar(&mut self, player: i32, id: String, bar: BossBar) {
         let plugin = self.id.clone();
-        self.host().set_boss_bar(&plugin, player, &id, &bar)
+        self.lightly().set_boss_bar(&plugin, player, &id, &bar)
     }
 
     fn remove_boss_bar(&mut self, player: i32, id: String) {
         let plugin = self.id.clone();
-        self.host().remove_boss_bar(&plugin, player, &id)
+        self.lightly().remove_boss_bar(&plugin, player, &id)
     }
 
     fn set_mark(&mut self, player: i32, name: String, mark: Mark) -> Result<(), String> {
@@ -4950,20 +4988,20 @@ impl server::Host for State {
 
     fn set_sidebar(&mut self, player: i32, title: String, lines: Vec<String>) {
         let plugin = self.id.clone();
-        self.host().set_sidebar(&plugin, player, &title, &lines)
+        self.lightly().set_sidebar(&plugin, player, &title, &lines)
     }
 
     fn clear_sidebar(&mut self, player: i32) {
         let plugin = self.id.clone();
-        self.host().clear_sidebar(&plugin, player)
+        self.lightly().clear_sidebar(&plugin, player)
     }
 
     fn set_tab_list(&mut self, player: i32, header: String, footer: String) {
-        self.host().set_tab_list(player, &header, &footer)
+        self.lightly().set_tab_list(player, &header, &footer)
     }
 
     fn show_toast(&mut self, player: i32, toast: Toast) -> Result<(), String> {
-        self.host().show_toast(player, &toast)
+        self.lightly().show_toast(player, &toast)
     }
 
     fn show_book(&mut self, player: i32, book: Book) -> Result<(), String> {
@@ -4981,7 +5019,7 @@ impl server::Host for State {
         if input.len() > jobs::DATA_MAX {
             return Err(format!("what it is to know is bigger than {} MiB", jobs::DATA_MAX >> 20));
         }
-        let (info, dimensions) = (self.host().server_info(), self.host().dimensions());
+        let (info, dimensions) = (self.lightly().server_info(), self.lightly().dimensions());
         let seen = Seen { reads, info, dimensions };
         let (texts, peers, folder) = (self.texts.clone(), self.peers.clone(), self.folder.clone());
         let work = {
@@ -5051,17 +5089,17 @@ impl server::Host for State {
 
     fn db_execute(&mut self, sql: String, params: Vec<DbValue>) -> Result<u64, String> {
         let params: Vec<db::Value> = params.into_iter().map(db_in).collect();
-        self.db()?.execute(&sql, &params)
+        self.in_db(|db| db.execute(&sql, &params))
     }
 
     fn db_query(&mut self, sql: String, params: Vec<DbValue>) -> Result<DbRows, String> {
         let params: Vec<db::Value> = params.into_iter().map(db_in).collect();
-        let rows = self.db()?.query(&sql, &params)?;
+        let rows = self.in_db(|db| db.query(&sql, &params))?;
         Ok(DbRows { columns: rows.columns, rows: rows.rows.into_iter().map(|r| r.into_iter().map(db_out).collect()).collect() })
     }
 
     fn db_batch(&mut self, sql: String) -> Result<(), String> {
-        self.db()?.batch(&sql)
+        self.in_db(|db| db.batch(&sql))
     }
 
     fn db_last_insert_id(&mut self) -> i64 {

@@ -55,6 +55,10 @@ pub(super) struct Waiting {
     /// Tests that are not about this: the whole game waits for land, as in vanilla.
     #[cfg(test)]
     pub all_wait: bool,
+    /// What ticks is looked up in every tick, not every second: putting a level together does that
+    /// too, and is not to make a difference.
+    #[cfg(test)]
+    pub looks_up_at_once: bool,
 }
 
 impl Waiting {

@@ -216,6 +216,9 @@ jobs:
       - name: Restore test (3 bots stay connected while the world goes back to a backup)
         shell: bash
         run: .github/scripts/restore.sh flint
+      - name: Published plugins (the server starts with all of them, and 3 bots join)
+        shell: bash
+        run: .github/scripts/published_plugins.sh flint
 
   # Bedrock differential test (tools/bedrock_diff): the same scripted sessions against
   # Mojang's Bedrock Dedicated Server and against Flint, every packet compared, in six parts

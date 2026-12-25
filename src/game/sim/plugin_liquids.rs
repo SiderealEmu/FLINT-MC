@@ -23,21 +23,20 @@ impl Sim {
             return;
         }
         let turn = self.worlds.overworld.game_time() % EVERY;
-        let back = self.dim();
+        let back = self.place();
         let mut found: Vec<Bather> = Vec::new();
         for d in self.open_levels() {
-            if self.dim() != d {
-                self.enter(d);
-            }
-            let players = self.players.values().filter(|p| p.gamemode != 3).map(|p| p.snap.id);
-            let mobs = self.mobs.list.iter().filter(|(_, m)| !m.removed).map(|(&id, _)| id);
-            let mut ids: Vec<i32> = players.chain(mobs).chain(self.entities.keys().copied()).filter(|id| id.rem_euclid(EVERY as i32) as u64 == turn).collect();
-            ids.sort_unstable();
-            found.extend(ids.into_iter().filter_map(|id| self.bather(id)));
+            let mut here: Vec<(i32, Bather)> = Vec::new();
+            self.in_each_area(d, |s| {
+                let players = s.players.values().filter(|p| p.gamemode != 3).map(|p| p.snap.id);
+                let mobs = s.mobs.list.iter().filter(|(_, m)| !m.removed).map(|(&id, _)| id);
+                let ids = players.chain(mobs).chain(s.entities.keys().copied()).filter(|id| id.rem_euclid(EVERY as i32) as u64 == turn);
+                here.extend(ids.filter_map(|id| Some((id, s.bather(id)?))));
+            });
+            here.sort_unstable_by_key(|b| b.0);
+            found.extend(here.into_iter().map(|b| b.1));
         }
-        if self.dim() != back {
-            self.enter(back);
-        }
+        self.go_back(back);
         for (entity, at, liquid, under) in &found {
             self.with_plugins(|rt, h| rt.on_fluid_touch(h, entity, *at, liquid, *under));
         }

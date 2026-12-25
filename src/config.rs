@@ -822,9 +822,9 @@ generate_structures = true
 # Threads that generate terrain; 0 = as many as fit the machine, at most one fewer than the
 # CPU cores.
 generation_threads = 0
-# Use several CPU cores for each tick of a world: for mobs, redstone, water and lava, and for
-# the overworld, the Nether and the End side by side. The world does exactly the same with it on
-# or off. false = one core does it all.
+# Use several CPU cores for each tick of a world: for mobs, redstone, water and lava, for the
+# overworld, the Nether and the End side by side, and for parts of one world where players are far
+# apart. The world does exactly the same with it on or off. false = one core does it all.
 multi_core_ticking = true
 # How many threads a tick may use then; 0 = as many as fit the machine, at most one for each
 # core and 12.

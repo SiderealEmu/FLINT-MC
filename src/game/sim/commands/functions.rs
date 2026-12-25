@@ -828,7 +828,7 @@ impl Sim {
     pub(in crate::game::sim) fn run_function_as(&mut self, id: &str, src: &Source) {
         let Some(f) = self.cmd.fns.fns.get(id).cloned() else { return };
         let Ok(body) = self.instantiate(&f, None) else { return };
-        self.chain_function(body, src);
+        self.with_whole_level(|s| s.chain_function(body, src));
     }
 
     /// `RunFunction` of an enchantment: by an entity, where the effect takes place.

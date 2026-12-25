@@ -104,7 +104,7 @@ pub(super) struct Ground {
 
 impl Ground {
     pub fn of(world: &World, list: &MobList) -> Ground {
-        Ground { lids: world.lids.version.load(Ordering::Relaxed), movers: world.movers.version.load(Ordering::Relaxed), border: world.border(), swept: list.swept, tags: crate::data::items::overlay_load() }
+        Ground { lids: world.lids_version(), movers: world.movers_version(), border: world.border(), swept: list.swept, tags: crate::data::items::overlay_load() }
     }
 }
 

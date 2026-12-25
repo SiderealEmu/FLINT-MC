@@ -17,6 +17,7 @@ use crate::game::mob::types_gen::id as ty;
 use crate::game::mob::view::{BlockView, HM_WORLD_SURFACE, Region};
 use crate::game::mob::{self, Cx, Difficulty, Jockey, Mob, Rng, SpawnReason, difficulty};
 use crate::game::physics::Aabb;
+use super::Mobs;
 use crate::game::sim::Sim;
 use crate::game::stats::{Stat, custom};
 use crate::world::dim::Dim;
@@ -30,6 +31,32 @@ pub(in crate::game::sim) struct Customs {
     /// `CatSpawner.nextTick`.
     cats: i32,
     pub(in crate::game::sim) siege: Siege,
+}
+
+impl Customs {
+    pub(in crate::game::sim) fn goes_beside(&mut self, of: &Customs) {
+        self.phantoms = of.phantoms;
+    }
+}
+
+impl Mobs {
+    /// Whatever comes to a level's players from time to time comes to those of an area next
+    /// (areas.rs): traders, patrols, cats, zombies to a village. (Phantoms come to each player by
+    /// themselves.)
+    pub(in crate::game::sim) fn lend_visitors(&mut self, to: &mut Mobs) {
+        use std::mem::swap;
+        swap(&mut self.traders, &mut to.traders);
+        swap(&mut self.patrols, &mut to.patrols);
+        swap(&mut self.customs.cats, &mut to.customs.cats);
+        swap(&mut self.customs.siege, &mut to.customs.siege);
+        (self.no_visitors, to.no_visitors) = (true, false);
+    }
+
+    /// Where a siege goes on.
+    pub(in crate::game::sim) fn besieged(&self) -> Option<(i32, i32)> {
+        let s = &self.customs.siege;
+        s.set_up.then_some((s.around[0] >> 4, s.around[2] >> 4))
+    }
 }
 
 /// `VillageSiege`.
