@@ -8,7 +8,9 @@ use super::{codec, component_format, enchant, loot};
 use crate::data::items;
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::Put;
+use parking_lot::Mutex;
 use serde_json::Value;
+use std::collections::HashMap;
 
 /// The merchant of a trade screen with nobody behind it (a plugin's).
 pub const NOBODY: i32 = -1;
@@ -373,6 +375,7 @@ pub fn roll_set(set: &str, ctx: &loot::Ctx, offers: &mut Vec<Offer>) {
 }
 
 /// A trade that villagers of a profession or wandering traders may make, for those who show it.
+#[derive(Clone)]
 pub struct Known {
     /// `minecraft:farmer/1/wheat_emerald`
     pub id: String,
@@ -393,22 +396,45 @@ pub struct Known {
     pub asks: Vec<loot::told::Asks>,
 }
 
-/// The trades of one trader, or all there are: by trader, level and id.
+/// The trades of one trader, or all there are: by trader, level and id. Each set is worked out once,
+/// and again when a data pack has changed any.
 pub fn known(trader: Option<&str>) -> Vec<Known> {
+    static KEPT: Mutex<Option<(loot::Age, HashMap<String, Vec<Known>>)>> = Mutex::new(None);
+    let now = loot::Age::now();
+    let mut kept = KEPT.lock();
+    if kept.as_ref().is_some_and(|(made, _)| *made != now) {
+        *kept = None;
+    }
+    let (_, sets) = kept.get_or_insert_with(|| (now, HashMap::new()));
     let mut all = Vec::new();
     for set in loot::ids("trade_set") {
         let (of, part) = set.rsplit_once('/').unwrap_or((&set, ""));
         if trader.is_some_and(|t| t != of) {
             continue;
         }
-        let Some(ts) = loot::json("trade_set", &set) else { continue };
-        let pool = drawn_from(&ts);
-        let ctx = loot::Ctx { random: loot::Rand::seeded(1), ..Default::default() };
-        let chance = (loot::int_value(&ts["amount"], &ctx).max(0) as f64 / pool.len().max(1) as f64).min(1.0);
-        let level = part.strip_prefix("level_").and_then(|n| n.parse().ok()).unwrap_or(0);
-        all.extend(pool.iter().filter_map(|id| told(id, of, level, chance)));
+        if !sets.contains_key(&set) {
+            sets.insert(set.clone(), told_set(&set, of, part));
+        }
+        all.extend_from_slice(&sets[&set]);
     }
     all
+}
+
+/// The trades of one set: whose it is and which part of theirs.
+fn told_set(set: &str, of: &str, part: &str) -> Vec<Known> {
+    let Some(ts) = loot::json("trade_set", set) else { return Vec::new() };
+    let pool = drawn_from(&ts);
+    let ctx = loot::Ctx { random: loot::Rand::seeded(1), ..Default::default() };
+    let chance = (loot::int_value(&ts["amount"], &ctx).max(0) as f64 / pool.len().max(1) as f64).min(1.0);
+    let level = part.strip_prefix("level_").and_then(|n| n.parse().ok()).unwrap_or(0);
+    pool.iter().filter_map(|id| told(id, of, level, chance)).collect()
+}
+
+/// Whether a trade is the same each time: nothing is done to its goods, and none of its numbers is
+/// drawn (those are objects).
+fn is_fixed(t: &Value) -> bool {
+    let count = |k: &str| &t[k]["count"];
+    t["given_item_modifier"].is_null() && [count("wants"), count("additional_wants"), &t["max_uses"], &t["xp"]].iter().all(|v| !v.is_object())
 }
 
 /// One trade as it is told: what its price and its goods are in a number of tries.
@@ -422,7 +448,7 @@ fn told(id: &str, trader: &str, level: u8, chance: f64) -> Option<Known> {
     let offers = |t: &Value, tries: i64| -> Vec<Offer> {
         (1..=tries).filter_map(|seed| roll_trade(t, &loot::Ctx { additional_cost: true, random: loot::Rand::seeded(seed), ..Default::default() })).collect()
     };
-    let mut made = offers(&any, TRIES);
+    let mut made = offers(&any, if is_fixed(&t) { 1 } else { TRIES });
     if made.is_empty() {
         // One that has to look around in the world first, as the maps do.
         any["given_item_modifier"] = Value::Null;
@@ -459,6 +485,26 @@ mod tests {
 
     fn item(name: &str) -> u16 {
         items::item_id(name).unwrap()
+    }
+
+    /// Those that are told after one try are the same in every other.
+    #[test]
+    fn fixed_trades_are_the_same_each_time() {
+        let mut fixed = 0;
+        for id in loot::ids("villager_trade") {
+            let mut t = (*loot::json("villager_trade", &id).unwrap()).clone();
+            t["merchant_predicate"] = Value::Null;
+            if !is_fixed(&t) {
+                continue;
+            }
+            fixed += 1;
+            let made = |seed| roll_trade(&t, &loot::Ctx { additional_cost: true, random: loot::Rand::seeded(seed), ..Default::default() }).unwrap();
+            let first = made(1);
+            for o in (2..12).map(made) {
+                assert!(o.sell == first.sell && (o.cost_a().count, o.max_uses, o.xp) == (first.cost_a().count, first.max_uses, first.xp), "{id}");
+            }
+        }
+        assert!(fixed > 150, "{fixed}");
     }
 
     #[test]
