@@ -313,6 +313,7 @@ impl Sim {
                 anchors: crate::world::worldgen::df::Anchors { min_y: dim.min_y(), height: dim.height(), sea_level },
                 random: Random::legacy(fastrand::i64(..)),
                 frozen_wg: None,
+                floors: Default::default(),
                 log: None,
                 shift: 0,
             };

@@ -326,6 +326,16 @@ impl RuleTest {
         })
     }
 
+    /// Whether it asks only what block there is: not where, and not chance.
+    pub fn is_of_state(&self) -> bool {
+        match self {
+            RuleTest::Always | RuleTest::Tag(_) | RuleTest::Block(_) | RuleTest::State(_) => true,
+            RuleTest::RandomBlock(..) | RuleTest::RandomState(..) | RuleTest::Height(..) => false,
+            RuleTest::AllOf(v) | RuleTest::AnyOf(v) => v.iter().all(RuleTest::is_of_state),
+            RuleTest::Not(t) => t.is_of_state(),
+        }
+    }
+
     pub fn test(&self, s: u16, p: P, r: &mut Random) -> bool {
         match self {
             RuleTest::Always => true,

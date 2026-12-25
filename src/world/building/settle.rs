@@ -143,6 +143,7 @@ pub fn settle(b: &mut Building, walls: bool) {
                 anchors: Anchors { min_y: 0, height, sea_level: 0 },
                 random: Random::legacy(0),
                 frozen_wg: None,
+                floors: Default::default(),
                 log: None,
                 shift: 0,
             };
