@@ -10,6 +10,7 @@ use super::gameevent::GameCtx;
 use super::update::*;
 use super::*;
 use crate::data::behavior::WATER;
+use crate::game::blockfx::{Drive, Fx};
 use crate::game::collide::{self, Who};
 use crate::game::effect::{self, Effect};
 use crate::game::fluid;
@@ -261,8 +262,11 @@ impl Sim {
         for p in self.players.values_mut() {
             if !p.dead && p.gamemode != 3 && player_box(p).intersects(&area) {
                 p.fall_distance = p.fall_distance.min(1.0);
-                // (Its client pushes it up.)
+                // (Its client pushes it up: Java's by itself, Bedrock's when told, each tick anew.)
                 p.guard.geyser = now + 40;
+                if p.snap.edition == Edition::Bedrock && !p.is_flying() && p.vehicle.is_none() {
+                    p.send(Event::Fx(Fx::Driven { by: Drive::Geyser, ticks: 100 }));
+                }
             }
         }
     }

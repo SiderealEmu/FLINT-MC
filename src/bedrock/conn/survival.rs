@@ -1447,6 +1447,10 @@ impl Conn {
             self.jump_effect = Some((amplifier as u8, duration, flags, std::time::Instant::now()));
             amplifier += self.jump_more;
         }
+        if effect == crate::game::effect::DOLPHINS_GRACE {
+            // (Endless is less than nothing.)
+            self.driven(crate::game::blockfx::Drive::Dolphin, if duration < 0 { i32::MAX } else { duration });
+        }
         self.tell_effect(effect, amplifier, duration, flags, new);
     }
 
@@ -1474,6 +1478,9 @@ impl Conn {
             if self.jump_more > 0 {
                 return self.tell_effect(effect, self.jump_more - 1, -1, 0, false);
             }
+        }
+        if effect == crate::game::effect::DOLPHINS_GRACE {
+            self.driven(crate::game::blockfx::Drive::Dolphin, 0);
         }
         self.tell_effect_gone(effect);
     }

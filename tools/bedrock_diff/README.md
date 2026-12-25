@@ -174,6 +174,8 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `digways` | a measurement: the same pace with enchantments, effects, under water and in the air |
 | `digmove` | a measurement: digging that moves from one log to the next in 14 ways (given up before, after, or without a word): which cracks begin and end for the digger and a bystander. Mojang's server ends the new dig as well when the old block is given up late; Flint goes on with it, as Java does |
 | `deeds` | a measurement: 80 scenes of mobs that do something (shoot, warn, pounce, roll, dig): what is seen and heard of it; `DEED=ghast` picks one, `PART=0/4` does a quarter |
+| `boosts` | a measurement (half a minute for each server): a player over a geyser and one who swims beside dolphins: what the client is told that moves it |
+| `learn` | a measurement (15 seconds for each server): a newcomer is given one thing after another: which recipes come into the recipe book |
 | `bosses` | a measurement (2 minutes for each server): a wither comes, fights and is killed, a dragon comes and is killed, a crystal: bars, sounds, events, flags and data. `DEED=wither` picks some |
 | `flights` | a measurement (1 minute for each server): everything that is thrown or shot, at a wall and over a field: where it comes from, how it turns, each move, where it ends (`WIELD="bow egg"` picks some) |
 | `fireworks` | a measurement (1 minute for each server): rockets with and without stars set off on the ground, shot by a crossbow and by dispensers, and behind a player who glides: what they carry, which way they face, how they are moved, sound and burst |

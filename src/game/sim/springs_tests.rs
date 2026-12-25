@@ -157,3 +157,21 @@ fn springs_over_lava_throw_things() {
     assert!((-55.0..-49.0).contains(&top), "{top}");
     assert!((-55.0..-49.0).contains(&item), "{item}");
 }
+
+/// A Bedrock client has to be told that a geyser lifts its player, Java's sees it.
+#[test]
+fn a_geyser_lifts_bedrock_players() {
+    use crate::game::blockfx::{Drive, Fx};
+    let mut s = sim("spring_lift");
+    let (id, mut rx) = join(&mut s, [0.5, -58.0, 0.5]);
+    spring(&mut s, "lava");
+    let mut lifted = |s: &mut TestSim, set: fn(&mut Player)| {
+        set(s.players.get_mut(&id).unwrap());
+        while rx.try_recv().is_ok() {}
+        go(s, 3);
+        std::iter::from_fn(|| rx.try_recv().ok()).filter(|e| matches!(**e, Event::Fx(Fx::Driven { by: Drive::Geyser, ticks: 100 }))).count()
+    };
+    assert_eq!(lifted(&mut s, |_| {}), 0);
+    assert_eq!(lifted(&mut s, |p| p.snap.edition = crate::game::Edition::Bedrock), 3);
+    assert_eq!(lifted(&mut s, |p| p.snap.pos.x += 3.0), 0);
+}

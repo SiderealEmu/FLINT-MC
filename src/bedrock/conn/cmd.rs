@@ -642,6 +642,7 @@ impl Conn {
                 let (name, v) = match rule.as_str() {
                     "immediate_respawn" => ("doimmediaterespawn", *value != 0),
                     "reduced_debug_info" => ("showcoordinates", *value == 0),
+                    "limited_crafting" => ("dolimitedcrafting", *value != 0),
                     _ => return,
                 };
                 self.send(GAME_RULES_CHANGED, |b| {
