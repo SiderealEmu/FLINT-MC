@@ -201,7 +201,8 @@ The big plans, in roughly this order:
 - [Benchmarks](docs/benchmarks.md): all the numbers, measured again every week, and the
   [stress scenes](docs/stress.md): big redstone machines, blasts, floods and crowds of mobs.
 - [To-do list](TODO.md): what's done and what's left.
-- Guides: [setting up a server](docs/getting-started.md), [skins](docs/skins.md), [cross-save](docs/cross-save.md), [combat](docs/combat.md),
+- Guides: [setting up a server](docs/getting-started.md),
+  [differences between Java and Bedrock](docs/java-and-bedrock.md), [skins](docs/skins.md), [cross-save](docs/cross-save.md), [combat](docs/combat.md),
   [anti-cheat](docs/anti-cheat.md), [replays](docs/replays.md), [consoles](docs/consoles.md),
   [live updates](docs/live-updates.md), [backups](docs/backups.md),
   [history and rollbacks](docs/rollbacks.md) and
