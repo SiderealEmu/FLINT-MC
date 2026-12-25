@@ -57,7 +57,7 @@ join/join/CurrentStructureFeature (never-sent)  # only used for a debug overlay
 join/join/InventoryContent[window 124] (never-sent)  # Flint sends the cursor and crafting slots one by one (below)
 */InventorySlot[window 124 slot *] (only-flint)  # as above
 join/join/PlayerFog (never-sent)  # an empty fog list
-*/UnlockedRecipes (never-sent)  # Flint leaves every recipe unlocked (recipesUnlock is false)
+*/UnlockedRecipes* (*)  # recipes have Flint's own names here, and come as Java's advancements have it
 */CreativeContent (only-flint)  # Flint sends the creative list to every player; Mojang only when it changes
 */CraftingData (only-flint)  # as above for recipes
 join/join/CraftingData:* (*)  # Flint's recipe list is built from Java's recipes: other names, ids and entries; what it lets a player make is compared as Recipes[made]

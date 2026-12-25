@@ -20,12 +20,17 @@ use super::animal::{self, ItemTag};
 use super::bucket;
 use super::cube::{self, CubeFloat, KeepOnJumping, RandomDirection};
 use super::{Behavior, Interact, Kind, own_sound, steps};
-use crate::data::items::{self, Bits};
+use crate::data::items;
+use crate::data::reloaded::Reloaded;
+use crate::game::enchant_fx::{self, Act, OF_A_CUBE, When};
 use crate::game::gameevent::GameEvent;
 use crate::game::loot::This;
 use crate::game::stats::{self, Stat};
 use crate::game::{DamageKind, ItemStack, attribute};
 use crate::nbt::{Compound, Tag};
+use crate::world::worldgen::providers::FloatP;
+use crate::world::worldgen::rand::Random;
+use rustc_hash::FxHashMap;
 use std::sync::OnceLock;
 
 pub struct SulfurCube;
@@ -58,27 +63,36 @@ pub struct Explosion {
 }
 
 /// `SulfurCubeArchetype.ContactDamage`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 struct Contact {
     kind: DamageKind,
-    amount: f32,
+    amount: FloatP,
     attributed: bool,
 }
 
 /// `SulfurCubeArchetype`: how a cube with a certain kind of block inside behaves.
+#[derive(Clone)]
 pub struct Archetype {
     pub name: &'static str,
-    /// The blocks it is about.
-    items: Option<&'static Bits>,
+    /// The blocks it is about: a tag, a list or one, as in the file.
+    items: serde_json::Value,
     modifiers: Vec<(u8, String, f64, u8)>,
     /// `buoyant`: it bobs up in water and lava.
     pub buoyant: bool,
-    /// `location_based_effects`: it freezes the water around it (`replace_disk`, the one
-    /// such effect there is), this many blocks wide each way.
+    /// Of vanilla's `location_based_effects`: it freezes the water around it, this many blocks
+    /// wide each way.
     freezes: Option<i32>,
+    /// Those of data packs, by their places in `Archetypes::effects`.
+    effects: Vec<usize>,
     explosion: Option<Explosion>,
-    contact: Option<Contact>,
+    contacts: Vec<Contact>,
     look: Feel,
+}
+
+/// The registry, with all effects its entries have on the places cubes come to.
+struct Archetypes {
+    all: Vec<Archetype>,
+    effects: Vec<When<Act>>,
 }
 
 /// How a cube flies when hit and what that sounds like (`KnockbackModifiers` and
@@ -105,7 +119,7 @@ const PLAIN: Feel = Feel {
 };
 
 impl Archetype {
-    fn parse(name: &'static str) -> Option<Archetype> {
+    fn parse(name: &'static str, all_effects: &mut Vec<When<Act>>) -> Option<Archetype> {
         let j = items::datapack_json(&format!("sulfur_cube_archetype/{name}"))?;
         let plain = |s: &str| s.strip_prefix("minecraft:").unwrap_or(s).to_string();
         let mut modifiers = Vec::new();
@@ -124,14 +138,14 @@ impl Archetype {
         });
         let c = &j["contact_damage"];
         let kind = c["damage_type"].as_str().and_then(DamageKind::by_name);
-        let contact = kind.map(|kind| Contact {
+        let contacts = kind.map(|kind| Contact {
             kind,
-            amount: c["amount"].as_f64().unwrap_or(0.0) as f32,
+            amount: FloatP::parse(&c["amount"]).unwrap_or(FloatP::Const(0.0)),
             attributed: c["attribute_to_source"].as_bool().unwrap_or(false),
         });
         let (k, s) = (&j["knockback_modifiers"], &j["sound_settings"]);
         // The names live as long as the archetypes, which are read once.
-        let sound = |s: &serde_json::Value| s.as_str().map(|s| &*Box::leak(plain(s).into_boxed_str()));
+        let sound = |s: &serde_json::Value| (!s.is_null()).then(|| enchant_fx::sound(s).ok()).flatten().map(|s| &*Box::leak(plain(&s.id).into_boxed_str()));
         let num = |v: &serde_json::Value, or: f32| v.as_f64().map_or(or, |v| v as f32);
         let look = Feel {
             horizontal: num(&k["horizontal_power"], PLAIN.horizontal),
@@ -141,21 +155,77 @@ impl Archetype {
             push_threshold: num(&s["push_sound_impulse_threshold"], PLAIN.push_threshold),
             push_cooldown: (num(&s["push_sound_cooldown"], 0.5) * 20.0) as i32,
         };
-        let items = items::tags().item(&format!("sulfur_cube_archetype/{name}"));
-        let disk = |e: &serde_json::Value| (e["effect"]["type"] == "minecraft:replace_disk").then(|| e["effect"]["radius"].as_f64()).flatten();
-        let freezes = j["location_based_effects"].as_array().into_iter().flatten().find_map(disk).map(|r| r as i32);
-        Some(Archetype { name, items, modifiers, buoyant: j["buoyant"].as_bool().unwrap_or(false), freezes, explosion, contact, look })
+        // What vanilla's blue ice does has code of its own (`Sim::freeze_disk`).
+        let places = &j["location_based_effects"];
+        let ice = crate::vanilla::datapack().get("sulfur_cube_archetype/cold").and_then(|f| serde_json::from_slice::<serde_json::Value>(&f).ok());
+        let freezes = ice.filter(|ice| ice["location_based_effects"] == *places).and_then(|ice| ice["location_based_effects"][0]["effect"]["radius"].as_f64()).map(|r| r as i32);
+        let first = all_effects.len();
+        if freezes.is_none() && !places.is_null() {
+            all_effects.extend(enchant_fx::of_places(places).unwrap_or_default());
+        }
+        Some(Archetype {
+            name,
+            items: j["items"].clone(),
+            modifiers,
+            buoyant: j["buoyant"].as_bool().unwrap_or(false),
+            freezes,
+            effects: (first..all_effects.len()).collect(),
+            explosion,
+            contacts: contacts.into_iter().collect(),
+            look,
+        })
+    }
+
+    /// Two of them for one block (`collectEquipmentChanges`): what the later one says of looks and
+    /// blasts counts, all else adds up.
+    fn and(mut self, more: &Archetype) -> Archetype {
+        self.modifiers.extend(more.modifiers.iter().cloned());
+        self.contacts.extend(more.contacts.iter().cloned());
+        self.effects.extend(&more.effects);
+        Archetype {
+            name: more.name,
+            buoyant: self.buoyant || more.buoyant,
+            freezes: self.freezes.or(more.freezes),
+            explosion: more.explosion.or(self.explosion),
+            look: more.look,
+            ..self
+        }
     }
 }
 
-/// `matchingArchetypes`: what this item makes of the cube that swallows it (no block of
-/// vanilla's is in two archetypes' tags).
+fn archetypes() -> &'static Archetypes {
+    static ALL: OnceLock<Archetypes> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut effects = Vec::new();
+        let names = crate::data::java_registry("sulfur_cube_archetype").iter();
+        let all = names.filter_map(|n| Archetype::parse(n.strip_prefix("minecraft:").unwrap_or(n), &mut effects)).collect();
+        Archetypes { all, effects }
+    })
+}
+
+/// `matchingArchetypes`: what this item makes of the cube that swallows it. (No block of vanilla's
+/// is in two archetypes' tags; in a data pack one may be.)
 pub fn archetype(item: u16) -> Option<&'static Archetype> {
-    static ALL: OnceLock<Vec<Archetype>> = OnceLock::new();
-    let all = ALL.get_or_init(|| {
-        crate::data::java_registry("sulfur_cube_archetype").iter().filter_map(|n| Archetype::parse(n.strip_prefix("minecraft:").unwrap_or(n))).collect()
+    static OF: Reloaded<FxHashMap<u16, Archetype>> = Reloaded::new();
+    let of = OF.get_or_init(|| {
+        let mut of: FxHashMap<u16, Archetype> = FxHashMap::default();
+        for a in &archetypes().all {
+            for i in enchant_fx::set(&a.items, "item").unwrap_or_default().iter().filter_map(|n| items::item_id(n)) {
+                let both = match of.remove(&i) {
+                    Some(b) => b.and(a),
+                    None => a.clone(),
+                };
+                of.insert(i, both);
+            }
+        }
+        of
     });
-    all.iter().find(|a| a.items.is_some_and(|t| t.contains(item)))
+    of.get(&item)
+}
+
+/// One of the data packs' effects on the places cubes come to (`by_place`).
+pub fn effect(i: usize) -> Option<&'static When<Act>> {
+    archetypes().effects.get(i)
 }
 
 impl std::fmt::Debug for Archetype {
@@ -212,6 +282,16 @@ pub fn has_block(m: &Mob) -> bool {
 /// How far around it the cube turns water to frosted ice as it goes (blue ice inside).
 pub fn freezes_water(m: &Mob) -> Option<i32> {
     get(m)?.archetype?.freezes
+}
+
+/// What its block does to the places it comes to, by the rules of a data pack (`effect`).
+pub fn effects(m: &Mob) -> &'static [usize] {
+    get(m).and_then(|s| s.archetype).map_or(&[], |a| &a.effects)
+}
+
+/// Whether it matters where the cube is.
+pub fn minds_place(m: &Mob) -> bool {
+    get(m).is_some() && (freezes_water(m).is_some() || !effects(m).is_empty() || m.fx.as_ref().is_some_and(|w| w.active.iter().any(|a| a.id == OF_A_CUBE)))
 }
 
 /// `isPrimed`.
@@ -364,17 +444,22 @@ fn tick_fuse(m: &mut Mob, cx: &mut Cx) -> bool {
 }
 
 /// `applyContactDamage`: a hot block burns whoever touches the cube.
-fn touch(m: &Mob, cx: &mut Cx, other: &Ent) {
-    let Some(c) = get(m).and_then(|s| s.archetype).and_then(|a| a.contact) else { return };
-    let by = (c.attributed || other.player).then_some(m.id);
-    cx.push(Action::Hurt {
-        target: other.id,
-        amount: c.amount,
-        damage: Damage { kind: c.kind, attacker: by, direct: by, pos: by.map(|_| m.pos), breach: 0 },
-        knockback: None,
-        event_only: false,
-        on_hit: OnHit::default(),
-    });
+fn touch(m: &mut Mob, cx: &mut Cx, other: &Ent) {
+    for c in get(m).and_then(|s| s.archetype).map_or(&[][..], |a| &a.contacts) {
+        let by = (c.attributed || other.player).then_some(m.id);
+        let amount = match &c.amount {
+            FloatP::Const(v) => *v,
+            by => by.sample(&mut Random::xoroshiro(m.rng.u64() as i64)),
+        };
+        cx.push(Action::Hurt {
+            target: other.id,
+            amount,
+            damage: Damage { kind: c.kind, attacker: by, direct: by, pos: by.map(|_| m.pos), breach: 0 },
+            knockback: None,
+            event_only: false,
+            on_hit: OnHit::default(),
+        });
+    }
 }
 
 /// The blows that sent it flying are heard. Bedrock plays its own sound for them.

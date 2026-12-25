@@ -2319,8 +2319,8 @@ pub fn add_mannequin(s: &MobSpawn) -> Vec<(u32, Vec<u8>)> {
     out
 }
 
-/// A parrot on a player's shoulder as Bedrock draws it (Bedrock has no shoulder parrots;
-/// Geyser does the same): a parrot actor sitting left or right on the player. Returns the
+/// A parrot on a player's shoulder as Mojang's server shows it: a parrot actor sitting left or
+/// right on the player. Returns the
 /// AddActor and the SetEntityLink that seats it; clients need a moment between the two when
 /// the player is new to them.
 pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f32; 3]) -> (Vec<u8>, Vec<u8>) {
@@ -2328,7 +2328,7 @@ pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f
     data.set_int(m::PARROT_VARIANT, variant as i32);
     let mut meta = metadata(&data.snapshot(), actor, [0.0; 2]);
     let side = if left { 0.4 } else { -0.4 };
-    meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(side, -0.22, -0.1));
+    meta.put(key::SEAT_OFFSET, META_T_VEC3, |b| b.vec3(side, -0.2, -0.1));
     meta.put(key::SEAT_LOCK_RIDER_ROTATION, META_T_BYTE, |b| b.u8(1));
     let mut b = Vec::with_capacity(160);
     b.zz64(actor as i64);
@@ -2354,7 +2354,7 @@ pub fn shoulder_parrot(actor: i32, player: i32, variant: u8, left: bool, pos: [f
     link.zz64(actor as i64);
     link.u8(if left { 1 } else { 2 }); // rider / passenger
     link.bool(false); // immediate
-    link.bool(false); // rider initiated
+    link.bool(true); // rider initiated
     link.f32_le(0.0); // vehicle angular velocity
     (b, link)
 }

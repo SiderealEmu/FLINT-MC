@@ -17,6 +17,8 @@ const FIRST_BACKLOG: usize = 128 * 1024;
 const WITH_CHUNKS: u8 = 10;
 /// RakNet's window grows by what is confirmed while it is full, so it is kept full.
 const RAKNET_BACKLOG: usize = 256 * 1024;
+/// As much may still wait on the connection when a picture for the screen is sent.
+const PICTURE_BACKLOG: usize = 16 * 1024;
 /// How often the client is asked to answer a latency probe, and how long an answer may take.
 const PROBE_EVERY: Duration = Duration::from_secs(5);
 /// The same while chunks are on their way, whose pace goes by the answers.
@@ -153,6 +155,13 @@ impl Conn {
     /// transport: what the primary last saw, plus what this player has queued since.
     fn backlog(&mut self) -> usize {
         self.link.backlog() + self.split.out.iter().map(split::Seg::len).sum::<usize>()
+    }
+
+    /// Whether a picture for the screen may be queued: most of the one before is on its way then.
+    /// While chunks wait for the line, it takes its place among them.
+    pub(super) fn room_for_picture(&mut self) -> bool {
+        let most = if self.tune.blocked { 2 * self.tune.tuner.chunk_bytes(self.tune.room) } else { PICTURE_BACKLOG };
+        self.backlog() < most
     }
 
     /// Chunks were held back because the transport was full.

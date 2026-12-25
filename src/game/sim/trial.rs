@@ -540,7 +540,7 @@ impl Sim {
                 }
             }
             m.removed = true;
-            self.trial_event(at, 3012, 0);
+            self.trial_event_at(at, 3012, 0, pos);
             for stack in drops {
                 let vel = [fastrand::f64() * 0.2 - 0.1, 0.2, fastrand::f64() * 0.2 - 0.1];
                 self.spawn_entity(pos, vel, Body::Item { stack, pickup_delay: 10 });
@@ -647,7 +647,8 @@ impl Sim {
         self.run_mob_actions(&env, &region, out);
         // `FlameParticle.encode`: ordinary flames or soul fire.
         self.trial_event(p, 3011, ominous as i32);
-        self.trial_event(bp, 3012, ominous as i32);
+        self.trial_event_at(bp, 3012, ominous as i32, pos);
+        self.broadcast_near(pos, 16.0, Event::LevelSound { pos, name: "trial_spawner.spawn_mob", extra: -1, state: 0, entity: "" });
         self.game_event_at(GameEvent::EntityPlace, bp, GameCtx::by(id));
         Some((uuid, id))
     }
@@ -675,28 +676,33 @@ impl Sim {
     }
 
     /// A level event of the trial blocks for both editions (Java ids; Bedrock has its own
-    /// particle events, some at the block's corner as BDS sends them, and plays two of the
-    /// sounds apart).
+    /// particle events at the block's corner, and plays two of the sounds apart).
     pub(super) fn trial_event(&self, at: P, java: i32, data: i32) {
+        self.trial_event_at(at, java, data, at.map(f64::from));
+    }
+
+    /// The same where a Bedrock client is to show it elsewhere than at the block's corner: the
+    /// flames around a mob are at its feet.
+    fn trial_event_at(&self, at: P, java: i32, data: i32, shown: [f64; 3]) {
         let [x, y, z] = at;
         let c = mid(at);
         self.broadcast_near(c, 64.0, Event::LevelEvent { x, y, z, java, bedrock: 0, data });
-        let (bedrock, corner, sound) = match java {
-            3011 => (3612, false, "trial_spawner.spawn_mob"),
-            3012 => (3612, false, ""),
-            3013 => (3611, true, ""),
-            3014 => (0, false, "trial_spawner.eject_item"),
-            3015 => (9811, false, ""),
-            3016 => (9812, false, ""),
-            3017 => (9813, false, ""),
-            3019 => (3615, true, ""),
-            3020 => (3616, true, ""),
-            3021 => (3613, false, "ominous_item_spawner.spawn_item"),
-            _ => (0, false, ""),
+        let (bedrock, sound): (&[(i32, i32)], _) = match java {
+            3011 | 3012 => (&[(3612, data)], ""),
+            3013 => (&[(3611, data)], ""),
+            3014 => (&[(3613, 0)], "trial_spawner.eject_item"),
+            3015 => (&[(9811, data)], ""),
+            3016 => (&[(9812, data)], ""),
+            3017 => (&[(9813, data)], ""),
+            3019 => (&[(3615, data)], ""),
+            // Java shows it at the eyes of who brought the omen too (data 0), Bedrock only at
+            // the spawner, together with the player it found.
+            3020 if data != 0 => (&[(3616, 0), (3615, 1)], ""),
+            3021 => (&[], "ominous_item_spawner.spawn_item"),
+            _ => (&[], ""),
         };
-        if bedrock != 0 {
-            let pos = if corner { [x as f32, y as f32, z as f32] } else { [c[0] as f32, c[1] as f32, c[2] as f32] };
-            self.broadcast_near(c, 64.0, Event::BedrockLevelEvent { pos, id: bedrock, data });
+        for &(id, data) in bedrock {
+            self.broadcast_near(c, 64.0, Event::BedrockLevelEvent { pos: shown.map(|v| v as f32), id, data });
         }
         if !sound.is_empty() {
             self.broadcast_near(c, 16.0, Event::LevelSound { pos: c, name: sound, extra: -1, state: 0, entity: "" });
@@ -736,6 +742,7 @@ impl Sim {
         self.add_mob(ominous::create(pos, item, after));
         let pitch = (fastrand::f32() - fastrand::f32()) * 0.2 + 1.0;
         self.sound_at(mid(floor(pos)), "block.trial_spawner.spawn_item_begin", "ominous_item_spawner.spawn_item_begin", 1.0, pitch);
+        self.broadcast_near(mid(p), 64.0, Event::BedrockLevelEvent { pos: p.map(|v| v as f32), id: 3612, data: 1 });
         l.now.cooldown_ends_at = now + Config::TICKS_BETWEEN_ITEM_SPAWNERS;
     }
 

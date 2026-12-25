@@ -6,6 +6,7 @@
 
 use super::decor::stand;
 use super::kinds::animal::entity_in;
+use super::kinds::sulfur_cube;
 
 use super::types_gen::id as ty;
 use super::{Action, Cx, Mob, combat, slot};
@@ -44,8 +45,12 @@ pub fn is_armor(s: usize) -> bool {
     (slot::FEET..=slot::BODY).contains(&s)
 }
 
-/// `LivingEntity.getEquipmentSlotForItem`: the slot an item is made for, else the main hand.
+/// `getEquipmentSlotForItem`: the slot an item is made for, else the main hand. A sulfur cube
+/// swallows blocks.
 pub fn slot_for_item(m: &Mob, item: &ItemStack) -> usize {
+    if m.ty == ty::SULFUR_CUBE && sulfur_cube::swallowable(item.id) {
+        return slot::BODY;
+    }
     match stand::made_for(item) {
         Some(s) if m.b.can_use_slot(m, s) => s,
         _ => slot::MAINHAND,
@@ -90,8 +95,11 @@ pub fn fits_player(item: &ItemStack, kind: u8) -> bool {
     worn_by(ty::PLAYER, item, kind as usize - 1)
 }
 
-/// `LivingEntity.isEquippableInSlot`.
+/// `isEquippableInSlot`.
 pub fn equippable_in_slot(m: &Mob, item: &ItemStack, s: usize) -> bool {
+    if m.ty == ty::SULFUR_CUBE && s == slot::BODY {
+        return sulfur_cube::swallowable(item.id);
+    }
     match stand::made_for(item) {
         None => s == slot::MAINHAND && m.b.can_use_slot(m, slot::MAINHAND),
         Some(made) => s == made && m.b.can_use_slot(m, made) && allowed(m.ty, item, made),

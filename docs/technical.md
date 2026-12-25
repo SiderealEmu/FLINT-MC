@@ -117,7 +117,7 @@ what it sends.
   chunks far (3,725 chunks): 830 MB at first, then 415 MB, 325 MB now at the peak in a new world;
   343 MB before and 207 MB now in a saved one ([`src/world/stow.rs`](../src/world/stow.rs)).
 - **Blocks of middle size lie on one shelf.** An allocator such as mimalloc has pages for each
-  size of block, in each thread. That suits small blocks, but a page holds only a handful of
+  size of block, in each thread. A page holds only a handful of
   packed chunks or packets, there are two dozen sizes from 4 to 64 KB, and most pages were nearly
   empty: with 100 players a third of the memory was room between blocks. On Linux Flint keeps
   these sizes itself. They lie in one row cut into steps of 1 KB, each in the first gap that is
@@ -125,6 +125,18 @@ what it sends.
   nothing is left go back to it within a second or two. 100 players in a normal world: 150 MB of
   data before, 123 MB now, and 91 MB in place of 115 after they left, with the same CPU time
   ([`src/memory/shelf.rs`](../src/memory/shelf.rs)).
+- **Small blocks lie on trays of 4 KB that all threads share.** mimalloc's pages are 64 KB, and
+  a single small thing left on one keeps all of it: a loot table read while the first players
+  joined, or the biomes of a chunk. With 30 players far apart such pages were half empty, some 80 MB. On
+  Linux Flint keeps blocks below 2 KB itself. A thread gets them by the handful, so most of the
+  time one costs a few instructions and no lock, and it keeps what it frees for its next, whoever
+  made it. What is free is written down beside the trays, new blocks come from the
+  fullest ones, and an empty one serves another size or goes back to the system within two
+  seconds. By itself it is about as fast as mimalloc, and up to three times as fast where one
+  thread frees what another made. Together with the next point: 30 players far apart 344 MB of
+  data before and 305 MB now, and 47 MB in place of 96 a minute after they left; 100 walking 105 and
+  88 MB, with the same CPU time or a little less ([`src/memory/trays.rs`](../src/memory/trays.rs)).
+  `FLINT_PLAIN_MEMORY=1` in the environment leaves all of this to mimalloc.
 - **New land's to-do list is numbers.** Water that will run and leaves that will look for their
   tree are hundreds of scheduled ticks in each new chunk, and out of players' reach they wait for
   ever. In the form they are saved in they weigh more than the chunk. The generator hands them
@@ -353,8 +365,12 @@ what it sends.
   over, and a macro that is asked for the same values again and again gets room for up
   to 256 of them, where vanilla keeps 8
   ([`made.rs`](../src/game/sim/commands/made.rs)).
-- **Compression state lives per thread, not per player.** zlib state takes hundreds of KB.
-  Each worker thread keeps one copy that every connection borrows.
+- **Compression state belongs to the server, not to a player or a thread.** zlib state takes
+  hundreds of KB, and so do the buffers for a chunk's light and biomes and for a path search. Who
+  needs one borrows it for a single call, so there are only as many as are in use at the same
+  time, and one that nobody has needed for ten seconds goes
+  ([`src/memory/kept.rs`](../src/memory/kept.rs)). Tables that grew with a crowd shrink again when it
+  has left, and region files nobody reads are closed after a minute.
 - **The game loop sleeps when nothing happens.** It wakes on events, and runs at 20 Hz only
   while someone is moving. Movement is batched into one shared message per tick, and each
   connection sends everything queued in a single system call.
@@ -1200,6 +1216,10 @@ what it sends.
   never change while the server runs: `/reload` leaves them alone, and a live update is
   refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
+  What each of these files may hold is written down as tables, with every limit vanilla has
+  (`game/entry_format.rs`, `game/land_format.rs`, `game/env_format.rs`), and is checked before
+  anything is made of them. `tools/parity/broken_entries.py` spoils one thing in each of
+  thousands of files and compares which ones both servers refuse.
   What a pack's own enchantments do is read from their files too
   (`game/enchant_fx.rs`, `game/sim/enchant_effects.rs`, `game/sim/enchant_fx.rs`): every
   effect vanilla knows, with its conditions and level formulas. An item that carries one goes
@@ -1542,6 +1562,11 @@ what it sends.
   player's body does in a scene is dropped as it comes in (`only_watches`). A colour over the screen is
   Bedrock's own camera fade, and on Java one enormous character of a font in the pack, as the title of
   a blank boss bar, sent again for each of its 32 strengths (`plugin/pictures.rs`).
+  A picture that fills the screen may be a hundred kilobytes and change ten times a second, so none of
+  them waits in line behind another. A Java client is asked for a word (a ping) after each and gets the
+  newest when it has answered; on a long line as many are on their way as fit on it
+  (`java/conn/full_picture.rs`). For Bedrock the connection knows what still waits in it
+  (`room_for_picture`). When a plugin crashes, what it had on screens goes (`game/sim/plugin_fallen.rs`).
   A disguised player (`game/disguise.rs`, `game/sim/plugin_disguises.rs`) is a mob to every other
   client: one that is in no world, copied from the player once a tick and told by the same code as real
   mobs (`game/mob/track.rs`), under the player's own entity id. So clicks and blows on it reach the

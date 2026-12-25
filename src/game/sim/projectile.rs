@@ -497,6 +497,9 @@ fn bedrock_sound(java: &str) -> &'static str {
         "item.trident.hit_ground" => "item.trident.hit_ground",
         "item.trident.return" => "item.trident.return",
         "item.trident.throw" => "item.trident.throw",
+        "item.trident.riptide_1" => "item.trident.riptide_1",
+        "item.trident.riptide_2" => "item.trident.riptide_2",
+        "item.trident.riptide_3" => "item.trident.riptide_3",
         "entity.snowball.throw"
         | "entity.ice_ball.throw"
         | "entity.egg.throw"
