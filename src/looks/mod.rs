@@ -6,7 +6,8 @@
 //!
 //! Mojang's pictures are not in this repository. The first start takes the few it needs from
 //! Mojang (`vanilla::client`), and the packs are put together from the copies in the cache.
-//! Without them the server runs all the same, and players see what they saw before.
+//! Without them the server runs all the same, and players see what they saw before. What did not
+//! arrive is asked for again while the server runs, and who joins after that gets it.
 //!
 //! The packs are separate from the one plugins fill (`plugin::content`): this one is the same
 //! on every Flint server of a version, so a player's game downloads it once.
@@ -20,7 +21,8 @@ use crate::plugin::content::{BedrockPack, JavaPack};
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::{LazyLock, OnceLock};
+use std::sync::{LazyLock, OnceLock, RwLock};
+use std::time::Duration;
 use tokio::sync::watch;
 use uuid::Uuid;
 
@@ -41,7 +43,9 @@ pub enum SwordPlace {
     Hotbar,
 }
 
-static BEDROCK: OnceLock<(BedrockPack, bedrock::Parts)> = OnceLock::new();
+/// (Never freed: connections hold on to the pack they told their client of. There is another only
+/// when something that was missing has arrived.)
+static BEDROCK: RwLock<Option<&'static bedrock::Made>> = RwLock::new(None);
 static JAVA: OnceLock<JavaPack> = OnceLock::new();
 /// The look of this server, and whose numbers its weapons go by.
 static STYLE: OnceLock<(Style, Flavor)> = OnceLock::new();
@@ -56,21 +60,41 @@ pub fn prepare(cfg: &Config, aside: bool) {
     let Ok((Some(style), _)) = cfg.looks.read(&cfg.combat) else { return };
     let _ = STYLE.set((style, cfg.combat.rules().map_or(Flavor::Java, |r| r.damage)));
     let build = match style {
-        Style::Java if cfg.bedrock.enabled => prepare_bedrock,
+        Style::Java if cfg.bedrock.enabled => prepare_bedrock as fn(bool) -> bool,
         Style::Java => return,
         Style::Bedrock => prepare_java,
     };
     if !aside {
-        return build();
+        if !build(true) {
+            on_a_thread(move || keep_trying(build));
+        }
+        return;
     }
     SETTLED.send_replace(false);
-    std::thread::Builder::new()
-        .name("looks".into())
-        .spawn(move || {
-            build();
-            SETTLED.send_replace(true);
-        })
-        .expect("a thread for the looks");
+    on_a_thread(move || {
+        let whole = build(true);
+        SETTLED.send_replace(true);
+        if !whole {
+            keep_trying(build);
+        }
+    });
+}
+
+fn on_a_thread(work: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new().name("looks".into()).spawn(work).expect("a thread for the looks");
+}
+
+/// Minutes until a pack that lacks something is tried again; the last goes on.
+const AGAIN: [u64; 4] = [1, 5, 15, 60];
+
+/// Mojang's or GitHub's servers may be out of reach for a while, and this one run for weeks.
+fn keep_trying(build: fn(bool) -> bool) {
+    for i in 0.. {
+        std::thread::sleep(Duration::from_secs(60 * AGAIN[i.min(AGAIN.len() - 1)]));
+        if build(false) {
+            return;
+        }
+    }
 }
 
 /// Waits until it is known which packs there are. Every player who logs in comes by here
@@ -89,14 +113,21 @@ pub fn tooltips() -> Option<Flavor> {
     STYLE.get().filter(|s| s.0 == Style::Bedrock).map(|s| s.1)
 }
 
-fn prepare_java() {
+/// Whether nothing is missing. Only the `first` time says in the log what is.
+fn prepare_java(first: bool) -> bool {
     match java::build(&crate::vanilla::bedrock::picture) {
         Ok(pack) => {
             log::info!("Java players get Bedrock's look: a resource pack of {} KiB", pack.zip.len().div_ceil(1024));
             save("bedrock_on_java.zip", &pack.zip);
             let _ = JAVA.set(pack);
+            true
         }
-        Err(e) => log::warn!("Java players do not get Bedrock's buttons and tooltips until the next start: {e}"),
+        Err(e) => {
+            if first {
+                log::warn!("Java players do not get Bedrock's buttons and tooltips yet ({e}). Trying again in a minute");
+            }
+            false
+        }
     }
 }
 
@@ -108,35 +139,52 @@ fn save(name: &str, zip: &crate::memory::Cold) {
     }
 }
 
-fn prepare_bedrock() {
+/// Whether nothing is missing. Only the `first` time says in the log what is.
+fn prepare_bedrock(first: bool) -> bool {
     let from = bedrock::Sources { texture: &crate::vanilla::client::texture, sample: &crate::vanilla::bedrock::sample, sound: &crate::vanilla::bedrock::sound };
     match bedrock::build(&from) {
-        Ok((pack, parts)) => {
-            log::info!("Bedrock players get Java's look: a resource pack of {} KiB", pack.zip.len().div_ceil(1024));
-            save("java_on_bedrock.mcpack", &pack.zip);
-            let _ = BEDROCK.set((pack, parts));
+        Ok(made) => {
+            let whole = made.missing.is_empty();
+            for (what, e) in made.missing.iter().filter(|_| first) {
+                log::warn!("Bedrock players do not get Java's {what} yet ({e}). Trying again in a minute");
+            }
+            let before = made_for_bedrock();
+            if before.is_none_or(|b| made.missing.len() < b.missing.len()) {
+                log::info!("Bedrock players{} get Java's look: a resource pack of {} KiB", if first { "" } else { " who join from now on" }, made.pack.zip.len().div_ceil(1024));
+                for (what, _) in before.iter().flat_map(|b| &b.missing).filter(|(w, _)| made.missing.iter().all(|m| m.0 != *w)) {
+                    log::info!("It has Java's {what} now");
+                }
+                save("java_on_bedrock.mcpack", &made.pack.zip);
+                *BEDROCK.write().unwrap() = Some(Box::leak(Box::new(made)));
+            }
+            whole
         }
-        Err(e) => log::warn!("Bedrock players do not get Java's look until the next start: {e}"),
+        Err(e) => {
+            if first {
+                log::warn!("Bedrock players do not get Java's look yet ({e}). Trying again in a minute");
+            }
+            false
+        }
     }
+}
+
+fn made_for_bedrock() -> Option<&'static bedrock::Made> {
+    *BEDROCK.read().unwrap()
 }
 
 fn folder() -> PathBuf {
     crate::vanilla::dir().join("looks")
 }
 
-/// The pack that gives Bedrock clients Java's look, if this server sends one.
-pub fn bedrock_pack() -> Option<&'static BedrockPack> {
-    BEDROCK.get().map(|b| &b.0)
+/// The pack that gives Bedrock clients Java's look, if this server sends one, and what is in it.
+/// Another may come while the server runs: a connection asks once.
+pub fn for_bedrock() -> Option<(&'static BedrockPack, bedrock::Parts)> {
+    made_for_bedrock().map(|b| (&b.pack, b.parts))
 }
 
 /// The pack that gives Java clients Bedrock's look, if this server sends one.
 pub fn java_pack() -> Option<&'static JavaPack> {
     JAVA.get()
-}
-
-/// What is in Bedrock's pack.
-pub fn parts() -> bedrock::Parts {
-    BEDROCK.get().map(|b| b.1).unwrap_or_default()
 }
 
 /// The players who have downloaded a pack (the look's, or the one that draws pictures), in a

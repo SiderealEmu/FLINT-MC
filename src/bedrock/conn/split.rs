@@ -329,6 +329,8 @@ impl Conn {
         sub.tune.tuner.set_device(self.tune.tuner.device.clone());
         sub.level = sub.tune.tuner.profile().compression;
         sub.java_look = self.java_look;
+        sub.look_pack = self.look_pack;
+        sub.look_parts = self.look_parts;
         sub.own_hand = self.own_hand;
         sub.titles.on = self.titles.on;
         // No key exchange and no resource packs for a sub-client: login success, then the game.

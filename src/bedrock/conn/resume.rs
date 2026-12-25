@@ -101,6 +101,8 @@ pub struct Record {
     view_max: i32,
     /// The client has the pack that gives it Java's look.
     java_look: bool,
+    /// What is in that pack (versions before 0.9 did not say).
+    look_parts: Option<crate::looks::bedrock::Parts>,
     /// Which hand for displays the client has in its packs (`hand::mark`), 0 for none.
     own_hand: u64,
     /// The pack that draws pictures, if the client has it: its id (another server may have
@@ -463,6 +465,7 @@ impl Conn {
             view_asked: self.tune.tuner.asked().0,
             view_max: self.tune.tuner.asked().1,
             java_look: self.java_look,
+            look_parts: Some(self.look_parts),
             keeps_land: self.keep.on,
             own_hand: if self.own_hand { super::super::hand::mark() } else { 0 },
             pictures: if self.titles.on { pictures::pack().id.to_string() } else { String::new() },
@@ -490,6 +493,9 @@ impl Conn {
         self.world = join.world.clone();
         self.events = Some(events);
         self.java_look = rec.java_look;
+        let (look, parts) = crate::looks::for_bedrock().unzip();
+        self.look_pack = look;
+        self.look_parts = rec.look_parts.or(parts).unwrap_or_default();
         self.own_hand = rec.own_hand == super::super::hand::mark();
         self.tell_look();
         self.titles.on = !rec.pictures.is_empty() && rec.pictures == pictures::pack().id.to_string();
