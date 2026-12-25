@@ -35,6 +35,7 @@ impl Watched {
     /// The names of those that were met since the last look.
     fn told(&mut self) -> Vec<&str> {
         self.s.flush();
+        self.s.tell_inventory(self.p);
         let mut out = Vec::new();
         for n in &self.names {
             let i = self.s.cmd.adv.tree.get(&format!("test:{n}")).unwrap();
@@ -220,6 +221,11 @@ fn what_screens_tell_of() {
     assert_eq!(w.told(), ["stick", "helmet"]);
     put(&mut w, 3, "stick");
     assert!(w.told().is_empty(), "it was there already");
+    // (`AbstractContainerMenu.broadcastChanges` looks once a tick.)
+    put(&mut w, 3, "egg");
+    w.s.flush();
+    put(&mut w, 3, "stick");
+    assert!(w.told().is_empty(), "it is there again");
     w.s.set_block(2, -60, 0, st("chest", &[]), false);
     w.click([2, -60, 0], 1);
     assert_eq!(w.told(), ["stick"]);
