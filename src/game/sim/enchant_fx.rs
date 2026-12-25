@@ -487,7 +487,7 @@ impl Sim {
         }
         let Some(pos) = self.ent_pos(id) else { return };
         let (alive, spectator) = match self.players.get(&id) {
-            Some(p) => (!p.dead && p.health > 0.0, p.gamemode == 3),
+            Some(p) => (p.alive() && p.health > 0.0, p.gamemode == 3),
             None => (self.mobs.list.get(&id).is_some_and(|m| m.alive() && !m.removed), false),
         };
         let here = block_of(pos);

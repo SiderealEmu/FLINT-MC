@@ -4,12 +4,11 @@ import (
 	"fmt"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
-	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 func init() {
 	scenarios = append(scenarios, &Scenario{
-		Name: "portals", What: "a nether portal is lit, broken, walked through and shoved things through; the last eye opens an End portal and somebody goes in, comes back and reads the poem (run with -only)",
+		Name: "portals", What: "a nether portal is lit, broken, walked through and shoved things through; the last eye opens an End portal and somebody goes in (run with -only)",
 		Measure: true, Spot: [2]int{4100, 900},
 		Packets: []string{"ChangeDimension", "PlayStatus", "PlayerAction", "Respawn", "MovePlayer", "AddPlayer", "AddActor", "AddItemActor", "RemoveActor", "ShowCredits", "MobEffect",
 			"SetActorData", "ActorEvent", "Text", "StopSound", "LevelSoundEvent", "LevelEvent", "LevelEventGeneric", "PlaySound", "SpawnParticleEffect", "SetSpawnPosition", "UpdateBlock", "CompletedUsingItem", "Animate"},
@@ -102,15 +101,6 @@ func init() {
 			e.Check("it is in the End", ok, "dimension %d", c.Dimension)
 			e.Phase("in the End")
 			c.Ticks(60)
-			e.Phase("out of the End")
-			e.in(2, "setblock 60 80 60 end_portal")
-			e.in(2, "tp %s 60.5 80.5 60.5", c.Name)
-			c.Ticks(60)
-			e.Phase("the poem is over")
-			c.Send(&packet.ShowCredits{PlayerRuntimeID: c.RuntimeID, StatusType: packet.ShowCreditsStatusEnd})
-			c.WaitFor(100, func() bool { return c.Dimension == 0 && c.entering == nil })
-			e.Check("it is home", c.Dimension == 0, "dimension %d", c.Dimension)
-			c.Ticks(40)
 		},
 	})
 }

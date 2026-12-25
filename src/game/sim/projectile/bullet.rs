@@ -112,7 +112,7 @@ impl Sim {
         let player = |p: &Player| Aim {
             pos: [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z],
             height: p.height(),
-            homing: !p.dead && p.gamemode != 3,
+            homing: p.alive() && p.gamemode != 3,
         };
         let found = match self.players.get(&b.target_id).filter(|p| p.snap.uuid == uuid && p.snap.dim == here) {
             Some(p) => Some((p.snap.id, player(p))),

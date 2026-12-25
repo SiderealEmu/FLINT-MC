@@ -312,7 +312,7 @@ impl Sim {
             let (id, silent) = (m.id, m.silent);
             let Some(d) = dragon::dragon_mut(m) else { continue };
             let tau = std::f32::consts::TAU;
-            let flap = !silent && (d.o_flap * tau).cos() <= -0.3 && (d.flap * tau).cos() >= -0.3;
+            let flap = !silent && (d.flap[0] * tau).cos() <= -0.3 && (d.flap[1] * tau).cos() >= -0.3;
             let mut growl = false;
             if !silent && !d.phase.sitting() {
                 d.growl_time -= 1;
@@ -412,7 +412,7 @@ impl Sim {
             .players
             .values()
             .filter(|p| {
-                !p.dead && {
+                p.alive() && {
                     let (dx, dy, dz) = (p.snap.pos.x, p.snap.pos.y - DRAGON_Y as f64, p.snap.pos.z);
                     dx * dx + dy * dy + dz * dz < 192.0 * 192.0
                 }
@@ -855,11 +855,9 @@ impl Sim {
     fn respawn_stage_tick(&mut self, stage: Stage, crystals: &[i32], t: i32) {
         const SUMMON_AT: P = [0, DRAGON_Y, 0];
         let roar = |s: &Sim| {
-            s.broadcast_near(
-                [0.5, DRAGON_Y as f64 + 0.5, 0.5],
-                64.0,
-                Event::GlobalLevelEvent { pos: SUMMON_AT, java: 3001, data: 0, bedrock: "mob.enderdragon.growl", global: false },
-            )
+            let at = [0.5, DRAGON_Y as f64 + 0.5, 0.5];
+            s.broadcast_near(at, 64.0, Event::GlobalLevelEvent { pos: SUMMON_AT, java: 3001, data: 0, bedrock: "", global: false });
+            s.broadcast_near(at, 64.0, Event::LevelSound { pos: SUMMON_AT.map(f64::from), name: "mad", extra: -1, state: 0, entity: "minecraft:ender_dragon" });
         };
         match stage {
             Stage::Start => {
@@ -977,7 +975,11 @@ impl Sim {
                 }
             }
             FightEvent::Killed { uuid } => self.set_dragon_killed(uuid),
-            FightEvent::DeathRoar { pos } => self.global_level_event(1028, pos, 0, "mob.enderdragon.death"),
+            FightEvent::DeathRoar { pos } => {
+                self.global_level_event(1028, pos, 0, "");
+                let at = pos.map(|v| v as f64 + 0.5);
+                self.broadcast_near(at, 256.0, Event::LevelSound { pos: at, name: "death", extra: -1, state: 0, entity: "minecraft:ender_dragon" });
+            }
             FightEvent::CrystalDestroyed { crystal, uuid, pos, attacker } => {
                 let f = self.fight.as_ref().unwrap();
                 if f.stage.is_some() && f.respawn_crystals.contains(&uuid) {

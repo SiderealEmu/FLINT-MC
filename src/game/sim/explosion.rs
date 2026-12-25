@@ -277,7 +277,9 @@ impl Sim {
         self.players.overhear(&ev);
         for p in self.players.values().filter(|p| !p.body_gone()) {
             let d = [p.snap.pos.x - center[0], p.snap.pos.y - center[1], p.snap.pos.z - center[2]];
-            if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 4096.0 {
+            // (Mojang's server tells everybody who has the land: pillars of the End from 72 blocks.)
+            let far = if p.snap.edition == Edition::Bedrock { 256.0 * 256.0 } else { 4096.0 };
+            if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < far {
                 let _ = p.tx.send(ev.clone());
             }
         }

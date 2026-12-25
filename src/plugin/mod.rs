@@ -339,9 +339,21 @@ pub enum ShotOutcome {
     Spent,
 }
 
-/// Kinds of events, as bits of a mask: which ones some plugin wants.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ev {
+macro_rules! events {
+    ($($ev:ident,)*) => {
+        /// Kinds of events, as bits of a mask: which ones some plugin wants.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Ev {
+            $($ev,)*
+        }
+
+        impl Ev {
+            pub const ALL: &[Ev] = &[$(Ev::$ev,)*];
+        }
+    };
+}
+
+events! {
     Join,
     Quit,
     Chat,
@@ -455,10 +467,11 @@ pub enum Ev {
     Arrive,
     WeatherChange,
     PluginStop,
+    Suspicion,
 }
 
-/// Every event there is: up to the last one of the list.
-pub const ALL_EVENTS: u128 = (Ev::PluginStop.bit() << 1) - 1;
+/// Every event there is.
+pub const ALL_EVENTS: u128 = u128::MAX >> (128 - Ev::ALL.len());
 
 impl Ev {
     pub const fn bit(self) -> u128 {
@@ -567,6 +580,8 @@ pub trait Host {
     fn about_to_meet(&mut self, _player: i32) {}
     /// About one entity, or it does something with it that nothing else feels.
     fn about_to_touch(&mut self, _entity: i32) {}
+    /// It puts an entity somewhere else.
+    fn about_to_move(&mut self, _entity: i32, _to: Location) {}
     /// About nothing but the block at a place.
     fn about_to_see(&mut self, _d: Dimension, _x: i32, _z: i32) {}
     /// About what is between two places (x and z), or it does something that nobody farther away
@@ -962,6 +977,9 @@ pub trait Host {
     }
     fn touch_button(&mut self, id: i32) -> Option<String> {
         None
+    }
+    fn suspicions(&mut self, player: i32) -> Vec<(Suspicion, u32)> {
+        Vec::new()
     }
     fn raids(&mut self, dimension: Dimension) -> Vec<Raid> {
         Vec::new()
@@ -1447,6 +1465,13 @@ pub trait Host {
         None
     }
     fn set_member(&mut self, member: GroupMember) -> Result<(), String> {
+        Err("not supported".into())
+    }
+    /// What of that ends by itself, and when, in seconds since 1970.
+    fn endings(&self, uuid: &str) -> Vec<(Grant, u64)> {
+        Vec::new()
+    }
+    fn set_ending(&mut self, uuid: &str, what: Grant, at: Option<u64>) -> Result<(), String> {
         Err("not supported".into())
     }
     /// What is said about a player under a name, by them or their groups.
@@ -2573,6 +2598,7 @@ impl Ev {
             Ev::Bell => "a bell",
             Ev::Note => "a note block",
             Ev::Raid => "a raid",
+            Ev::Suspicion => "something the anti-cheat had against a player",
             Ev::PortalOpen => "a new portal",
             Ev::Push => "a blast's push",
             Ev::Lead => "a lead",

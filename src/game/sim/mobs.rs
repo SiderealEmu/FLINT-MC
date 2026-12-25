@@ -515,7 +515,7 @@ fn summoned(m: &mut Mob, saved: &crate::nbt::Compound, pos: [f64; 3]) {
 pub(super) fn player_ent(p: &Player, now: u64) -> Ent {
     let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
     let mut flags = Ent::LIVING;
-    if !p.dead {
+    if p.alive() {
         flags |= Ent::ALIVE | Ent::PUSHABLE;
     }
     if p.sleep.bed.is_some() {
@@ -3000,7 +3000,7 @@ impl Sim {
             return;
         }
         let player_in = self.players.values().any(|p| {
-            p.gamemode != 3 && !p.dead && p.bb().intersects(&cell)
+            p.gamemode != 3 && p.alive() && p.bb().intersects(&cell)
         });
         if player_in {
             return;

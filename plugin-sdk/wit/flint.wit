@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.115.0;
+package flint:plugin@0.116.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1073,6 +1073,14 @@ interface types {
         permissions: list<string>,
         /// And their own values, which do too.
         values: list<tuple<string, string>>,
+    }
+
+    /// Something a player was given (`endings`).
+    variant grant {
+        /// A group they are in.
+        group(string),
+        /// A permission of their own, as it stands there (`gems.give`, `-gems.give`).
+        permission(string),
     }
 
     /// A word that texts can hold in braces, and that a plugin has something to say for
@@ -3544,6 +3552,44 @@ interface types {
         stopped,
     }
 
+    /// What the server's anti-cheat finds wrong with a player (`on-suspicion`, `suspicions`).
+    enum suspicion {
+        /// Moves faster than the game allows.
+        speed,
+        /// Stays up in the air, or jumps too high.
+        flight,
+        /// Runs the game faster than real time.
+        pace,
+        /// Says it stands on the ground in the middle of a fall.
+        landing,
+        /// Moves through blocks.
+        walls,
+        /// Hits from too far away.
+        reach,
+        /// Hits through walls.
+        through-wall,
+        /// Hits more than one target at once.
+        many-at-once,
+        /// Digs faster than the tool allows.
+        dig-speed,
+        /// Digs or uses blocks behind others.
+        hidden-block,
+        /// Clicks sides of blocks it cannot see.
+        far-side,
+    }
+
+    /// What a plugin has to say to a suspicion.
+    enum suspicion-outcome {
+        unhandled,
+        /// What the server's owner set up for it (`[anticheat]` in flint.toml).
+        allow,
+        /// There is nothing wrong with it: it goes through, and nobody is told. If one plugin says so
+        /// that is how it is.
+        let-through,
+        /// It does not happen: the player is put back, the blow or the block does not count.
+        cancel,
+    }
+
     /// What a player who is away was like when they left (`get-away-player`).
     record away-player {
         uuid: string,
@@ -4348,7 +4394,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{setting-value, player-group, group-member, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -5127,6 +5173,8 @@ interface server {
     set-touch-button: func(id: s32, text: option<string>) -> result<_, string>;
     /// What `set-touch-button` gave them.
     touch-button: func(id: s32) -> option<string>;
+    /// What the server's anti-cheat found wrong with a player since they joined, and how often.
+    suspicions: func(player: s32) -> list<tuple<suspicion, u32>>;
     /// The raids of a dimension.
     raids: func(dimension: dimension) -> list<raid>;
     /// Bring a raid on the village at a place, as a player's omen does. `omen` is 1 to 5: from 2 on
@@ -5852,8 +5900,15 @@ interface server {
     /// Empty for someone nothing was said about.
     get-member: func(uuid: string) -> group-member;
     /// Change that to this. (Groups nobody has said anything about yet are fine.) An empty name
-    /// leaves the name as it is.
+    /// leaves the name as it is. What they had for a while and still have ends when it did.
     set-member: func(member: group-member) -> result<_, string>;
+    /// What a player has only for a while (`set-ending`, `/perm player Steve group add vip for 30d`)
+    /// and when it is taken from them, in seconds since 1970.
+    endings: func(uuid: string) -> list<tuple<grant, u64>>;
+    /// Have a group a player is in, or a permission of their own, be taken from them by itself, at a
+    /// time in seconds since 1970, which also comes while the server is off or they are away. None:
+    /// they keep it. An error: they don't have it, or the owner forbids it.
+    set-ending: func(uuid: string, what: grant, at: option<u64>) -> result<_, string>;
     /// What is said about a player under a name such as `prefix`: about them, or else about the
     /// first of their groups that has something to say (or of those it takes over from), `default`
     /// last. None: nothing.
@@ -5883,6 +5938,19 @@ interface server {
     register-word: func(spec: word-spec) -> result<_, string>;
     /// The words that can be filled in just now, the game's own first.
     known-words: func() -> list<word-spec>;
+
+    // ----- what the plugin hears -----
+
+    /// Stop hearing of an event, or hear of it again. `event` is its name in `events`
+    /// (`on-block-hit`, or `on_block_hit`). A plugin hears of every event that it answers, from its
+    /// start on. One that comes often but matters only at times (blows on blocks while a duel is on,
+    /// say) costs nothing in between if it is not heard. What stops or changes something, as
+    /// `cancel` does, stops working in that time too. It holds from the end of the call this
+    /// is said in, and is forgotten when the plugin starts anew.
+    ///
+    /// For events with an `outcome` or the like as their answer. The rest is told because the
+    /// plugin asked for it (`on-timer`, `on-form-response`, `on-command`): those can't be stopped here.
+    hear: func(event: string, hears: bool) -> result<_, string>;
 
     // ----- time -----
 
@@ -6082,7 +6150,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{plugin-end, followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{plugin-end, followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, suspicion, suspicion-outcome, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -6466,6 +6534,12 @@ interface events {
     /// `player`, and it can be cancelled: then there is no raid, and the omen is used up. There is no
     /// player with all the rest, nor with a raid that a plugin started.
     on-raid: func(raid: raid, step: raid-step, player: option<player>) -> outcome;
+    /// The server's anti-cheat finds something wrong with a player, which can come many times a
+    /// second. `details` says it in English, as the server's log does after the name (`hits from too far
+    /// away: 4.12 blocks at least, and the reach is 3.0`), `times` how often it was the same within a
+    /// minute, and `prevents` whether it is kept from happening, as the owner set it up, or only
+    /// watched. What the owner switched off is not looked for.
+    on-suspicion: func(player: player, what: suspicion, details: string, times: u32, prevents: bool) -> suspicion-outcome;
     /// Somebody was banned, or their ban was lifted (`lifted`): by a command, a plugin (this one
     /// too) or a tool that manages the server. Not when a ban's time is up.
     on-ban: func(ban: ban, lifted: bool) -> outcome;

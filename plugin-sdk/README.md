@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.115.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.116.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -567,7 +567,7 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 | Hear of things and act | [Events](#events), [Only the changes you need](#only-the-changes-you-need), [Calls](#calls), [Many blocks at once](#many-blocks-at-once), [Whole chunks](#whole-chunks), [Breaking blocks for a player](#breaking-blocks-for-a-player), [Work on other cores](#work-on-other-cores) |
 | Commands and texts | [Commands with parts](#commands-with-parts), [Words to click on](#words-to-click-on), [Words that stand for something](#words-that-stand-for-something), [Icons in text](#icons-in-text), [Several languages](#several-languages) |
 | What players see | [Menus and the screen](#menus-and-the-screen), [What only one player sees](#what-only-one-player-sees), [Marks on the locator bar](#marks-on-the-locator-bar), [Scenes: the camera and the dark](#scenes-the-camera-and-the-dark), [Pictures and maps](#pictures-and-maps), [Fog for one Bedrock player](#fog-for-one-bedrock-player), [The server list](#the-server-list) |
-| Players | [Looking after players](#looking-after-players), [Scores and teams](#scores-and-teams), [Records, borders and finding places](#records-borders-and-finding-places), [Fights](#fights), [Protecting land](#protecting-land), [Disguises](#disguises), [Skins for players](#skins-for-players), [Animations for players](#animations-for-players), [Players see their own body](#players-see-their-own-body), [Clicks on a phone](#clicks-on-a-phone) |
+| Players | [Looking after players](#looking-after-players), [What the anti-cheat finds](#what-the-anti-cheat-finds), [Scores and teams](#scores-and-teams), [Records, borders and finding places](#records-borders-and-finding-places), [Fights](#fights), [Protecting land](#protecting-land), [Disguises](#disguises), [Skins for players](#skins-for-players), [Animations for players](#animations-for-players), [Players see their own body](#players-see-their-own-body), [Clicks on a phone](#clicks-on-a-phone) |
 | Items | [Items of your own](#items-of-your-own), [Food, tools, armour and shields](#food-tools-armour-and-shields), [Items held in use](#items-held-in-use), [Larger in the hand](#larger-in-the-hand), [What an item is good for, and what its tooltip says](#what-an-item-is-good-for-and-what-its-tooltip-says), [Enchanting and repairing](#enchanting-and-repairing), [Enchantments of your own](#enchantments-of-your-own), [Recipes](#recipes), [Where things come from](#where-things-come-from) |
 | Blocks | [Blocks of your own](#blocks-of-your-own), [Plants and crops](#plants-and-crops), [Trees](#trees), [Liquids of your own](#liquids-of-your-own), [Models that turn and spin](#models-that-turn-and-spin), [Machines](#machines), [Structures that move](#structures-that-move) |
 | Mobs and people | [Mobs of your own](#mobs-of-your-own), [Guards and companions](#guards-and-companions), [Pets, young ones and leads](#pets-young-ones-and-leads), [People who are no players](#people-who-are-no-players), [Raids](#raids) |
@@ -586,6 +586,18 @@ sending an event that no plugin handles, so unused events cost nothing.
 A method you do write answers `Outcome::Allow` when one event is none of its business.
 `Outcome::Unhandled` is what the methods you leave out answer: Flint takes it as "never tell me
 of these again".
+
+An event that comes often and matters only at times need not be heard in between.
+`server::hear("on_block_hit", false)` stops it from the next one on, whatever its method would say,
+and `true` has it come again:
+
+```rust
+server::hear("on_block_hit", true)?; // the duel begins: blows on blocks matter now
+```
+
+A plugin that starts, or starts anew, hears of everything it has a method for. What was asked for by
+itself (timers, forms, commands, settings, answers from the web) can't be stopped this way. `herald`
+hears of what shots hit only as long as that is forbidden.
 
 | Method | When | Can cancel |
 | --- | --- | --- |
@@ -663,6 +675,7 @@ of these again".
 | `on_ban` | somebody was banned or their ban was lifted, by a command, a plugin or a tool that manages the server | |
 | `on_allow` | somebody was put on the allow list (whitelist), or taken off it | |
 | `on_operator` | somebody became an operator, is one of another level now, or is none any more | |
+| `on_suspicion` | the server's anti-cheat finds something wrong with a player, maybe many times a second (see [What the anti-cheat finds](#what-the-anti-cheat-finds)) | `SuspicionOutcome::Cancel` (it does not happen), or `LetThrough` |
 | `on_weather_change` | the weather is about to turn: by itself, by a command, or after a night's sleep | yes (it stays as it is) |
 | `on_fish` | a player reels in a catch | `FishOutcome::Cancel` (an empty hook), or another item (`Replace`) |
 | `on_fish_wait` | a bobber starts to wait for a fish (`ticks`, with Lure counted) | another wait (`FishWaitOutcome::Change`) |
@@ -1260,6 +1273,8 @@ them in `permissions.json` in the server's folder:
 /perm group builders add gems.*           a group: every gems permission
 /perm player Steve group add builders     put a player in a group
 /perm group builders parent add helpers   a group has what another group has
+/perm player Steve group add vip for 30d  a rank for a while (45m, 12h, 1w3d; +30d: so much longer)
+/perm player Steve add gems.fly for 2h    a permission for a while
 /perm check Steve gems.give               see whether a player has it
 /perm group builders delete               a group is gone, and nobody is in it
 /perm player Steve | group builders | groups | nodes | reload
@@ -1269,6 +1284,10 @@ A player's own entries count first, then their groups in order (each with the gr
 inherits from), then the group `default`, which every player is in, then the declared
 level. Within one of these the most specific entry wins (`gems.give` before `gems.*`
 before `*`), and a refusal (`-gems.give`) beats a grant at the same place.
+
+What is given for a while goes by the clock on the wall, also while the player is away or the server
+is off, and then it is taken from them and their commands go with it. Given again without a time, it
+is theirs for good. `/perm player Steve` says how long they have it still.
 
 Vanilla's commands have permissions too, without any plugin: `minecraft.command.<name>`,
 whose default is the operator level vanilla asks for. An alias shares its command's
@@ -1298,7 +1317,8 @@ else under a name of its own. It gives nobody a right; plugins show it.
 Plugins read them with `player.value("prefix")`, which goes by the same order as permissions, or
 with `{player.prefix}` in a text (below). `set_value` says something about a player, such as a title
 they earned. `player.groups()`, `join_group` and `leave_group` are for shops that sell ranks and
-the like; `server::groups`, `set_group`, `remove_group`, `get_member` and `set_member` are all
+the like, and `join_group_for("vip", true, Duration::from_secs(30 * 86400))` for those that sell them by the
+month: who buys it again has it a month longer (`group_ends` says until when). `server::groups`, `set_group`, `remove_group`, `get_member`, `set_member`, `endings` and `set_ending` are all
 there is, for players who are away as well. An owner can forbid a plugin to change permissions and
 groups (`/plugins forbid shop operators`).
 
@@ -1600,6 +1620,38 @@ p.set_name_tag(Some(&NameTag::new().prefix("[Admin] ").colour(TextColour::Red)))
   (`accepts_transfers = true` in Flint's `flint.toml`). Nothing goes along with them, so servers that
   share anything do it themselves, with web requests or a database. The example
   [`hub`](examples/hub/src/lib.rs) has a menu of servers.
+
+### What the anti-cheat finds
+
+Flint knows how fast players can run, how far their arms reach and how long digging takes, and
+undoes what no honest game does ([docs/anti-cheat.md](../docs/anti-cheat.md)). Plugins hear of
+each such thing, and may see it another way than the server's settings do:
+
+```rust
+fn on_suspicion(&mut self, player: Player, what: Suspicion, details: String, times: u32, prevents: bool) -> SuspicionOutcome {
+    if self.testers.contains(&player.uuid) {
+        return SuspicionOutcome::LetThrough;      // nothing is undone, written down or counted
+    }
+    if what == Suspicion::Reach && times == 10 {
+        flint_plugin::warn!("{} {details}", player.name);   // hits from too far away: 4.12 blocks at least, ...
+    }
+    SuspicionOutcome::Allow                       // as the server's owner set it up
+}
+```
+
+- `times` is how often it was the same thing within a minute. It can come with every tick of a
+  player who flies, so do little, and wait for a few of them before you tell anybody: a bad line
+  alone can look odd now and then.
+- `prevents` says what is going to happen: whether it is undone, or only watched (as with Bedrock
+  players, unless the owner wants it otherwise). `Cancel` undoes it in any case.
+- When several plugins answer, `LetThrough` counts more than `Cancel`.
+- Kinds that the owner switched off are not looked for, and players who may fly or are in creative
+  mode are left alone anyway: a plugin that moves players in its own way needs none of this if it
+  pushes them (`set_velocity`), moves them (`teleport`) or lets them fly.
+- `player.suspicions()` is what there was since they joined, and how often.
+
+The [`staff`](examples/staff/src/lib.rs) example tells whoever has its permission, with a word to
+click on that takes them there, and has `/suspects` and `/trust <player>`.
 
 ### Running the server
 
@@ -5733,7 +5785,8 @@ The [`examples/`](examples) folder shows all of this.
   on a map in anyone's hand and on a web page.
 - [`staff`](examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying
   so after coming back), other players' inventories, workstations and a trash chest
-  anywhere, what players who are away carry and where they are (`/peek`, `/seen`, `/bring`), a
+  anywhere, what players who are away carry and where they are (`/peek`, `/seen`, `/bring`),
+  what the anti-cheat finds wrong with somebody (`/suspects`, `/trust`), a
   sky of one's own, fire and frost, names in the player list, ranks above heads,
   a call for help with words to click on, another text in the server list, its own lines for
   joining, leaving and dying, and switching plugins on and off.

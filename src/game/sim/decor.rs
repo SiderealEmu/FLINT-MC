@@ -223,7 +223,7 @@ impl Sim {
         let at = decor::hang(m).map_or_else(|| m.pos.map(|v| v.floor() as i32), |h| h.pos);
         let (bb, frame) = (m.bb(), decor::is_frame(m.ty));
         // Too far away is for the attack itself to find.
-        if !self.players.get(&player).is_some_and(|p| !p.dead && p.gamemode != 3 && melee::in_entity_reach(p, &bb, &self.s.combat)) {
+        if !self.players.get(&player).is_some_and(|p| p.alive() && p.gamemode != 3 && melee::in_entity_reach(p, &bb, &self.s.combat)) {
             return false;
         }
         if !self.may_interact(player, at) {

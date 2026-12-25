@@ -65,7 +65,7 @@ pub use bindings::flint::plugin::types::{
     ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
-pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, GroupMember, PlayerGroup, WordSpec};
+pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, Grant, GroupMember, PlayerGroup, WordSpec};
 pub use bindings::flint::plugin::types::{ChoiceSetting, NumberSetting, Setting, SettingTakes, SettingValue, WholeSetting};
 
 pub use bindings::flint::plugin::types::{
@@ -78,7 +78,7 @@ pub use bindings::flint::plugin::types::{
     MarkPlace, MenuKeeping, MessagePart, MobState, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed,
     Origin, OwnLand, PackEdition, PackFile, PatrolTask, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay, Product, Raid,
     RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, ShownLight, ShownSea, SkinParts, SlotChange,
-    SlotUse, SocketEnd, SocketEvent, SocketMessage, StayTask, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent, Team,
+    SlotUse, SocketEnd, SocketEvent, SocketMessage, StayTask, StructureClick, StructureClicks, StructureHit, StructurePos, Suspicion, SuspicionOutcome, TagKind, TcpCaller, TcpEvent, Team,
     TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
 
@@ -264,7 +264,7 @@ pub mod prelude {
         MachineOutcome, Made, MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective,
         Onlookers, OreBed, Origin, PatrolTask, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, Raid, RaidState, RaidStep, Rarity,
         RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StayTask, StructureClick, StructureClicks,
-        StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        StructureHit, StructurePos, Suspicion, SuspicionOutcome, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, Ban, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
@@ -278,7 +278,7 @@ pub mod prelude {
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
         Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
-    pub use crate::{BlockNews, Dice, FollowedBlock, GroupMember, LandChunk, Noise, PlayerGroup, Setting, SettingValue};
+    pub use crate::{BlockNews, Dice, FollowedBlock, Grant, GroupMember, LandChunk, Noise, PlayerGroup, Setting, SettingValue};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
 }
 
@@ -867,6 +867,12 @@ pub trait Plugin: 'static {
     /// brings it.
     fn on_raid(&mut self, raid: Raid, step: RaidStep, player: Option<Player>) -> Outcome {
         Outcome::Unhandled
+    }
+    /// The server's anti-cheat finds something wrong with a player, maybe many times a second: `times`
+    /// is how often within a minute, `prevents` whether it is kept from happening. The answer may be
+    /// another than the owner's rules have it (`Allow`): `LetThrough` or `Cancel`.
+    fn on_suspicion(&mut self, player: Player, what: Suspicion, details: String, times: u32, prevents: bool) -> SuspicionOutcome {
+        SuspicionOutcome::Unhandled
     }
     /// The weather is about to turn (cancellable).
     fn on_weather_change(&mut self, weather: Weather) -> Outcome {
@@ -1627,6 +1633,25 @@ impl Player {
         member.groups.insert(if first { 0 } else { member.groups.len() }, group.into());
         server::set_member(&member)
     }
+    /// Put them into a group for a while, a rank for 30 days say. If they are in it for a while
+    /// already, this is added to it; one who is in it for good stays so.
+    pub fn join_group_for(&self, group: &str, first: bool, time: std::time::Duration) -> Result<(), String> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let from = match self.group_ends(group) {
+            Some(end) => end.max(now),
+            None if server::get_member(&self.uuid).groups.iter().any(|g| g == group) => return Ok(()),
+            None => {
+                self.join_group(group, first)?;
+                now
+            }
+        };
+        server::set_ending(&self.uuid, &Grant::Group(group.into()), Some(from + time.as_secs()))
+    }
+    /// When they leave a group by themselves, in seconds since 1970. None: they are not in it, or
+    /// for good.
+    pub fn group_ends(&self, group: &str) -> Option<u64> {
+        server::endings(&self.uuid).into_iter().find(|(what, _)| matches!(what, Grant::Group(g) if g == group)).map(|(_, at)| at)
+    }
     /// Take them out of a group: whether they were in it.
     pub fn leave_group(&self, group: &str) -> Result<bool, String> {
         let mut member = server::get_member(&self.uuid);
@@ -1862,6 +1887,10 @@ impl Player {
     /// They see every block as it is again.
     pub fn show_real_blocks(&self) {
         server::show_real_blocks(self.id)
+    }
+    /// What the server's anti-cheat found wrong with them since they joined, and how often.
+    pub fn suspicions(&self) -> Vec<(Suspicion, u32)> {
+        server::suspicions(self.id)
     }
     /// Milliseconds a message takes to them and back.
     pub fn ping(&self) -> Option<u32> {
@@ -6494,6 +6523,9 @@ pub mod rt {
         }
         fn on_note(block: BlockPos, instrument: String, note: u32, player: Option<Player>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_note(block, instrument, note, player))
+        }
+        fn on_suspicion(player: Player, what: Suspicion, details: String, times: u32, prevents: bool) -> SuspicionOutcome {
+            with(SuspicionOutcome::Unhandled, |p| p.on_suspicion(player, what, details, times, prevents))
         }
         fn on_raid(raid: Raid, step: RaidStep, player: Option<Player>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_raid(raid, step, player))

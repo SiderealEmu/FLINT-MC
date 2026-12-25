@@ -143,6 +143,9 @@ impl Sim {
         // (The dead are still thrown about by what killed them, and heard.)
         self.player_server_motion(id);
         self.player_block_effects(id);
+        if self.players.get(&id).is_some_and(|p| p.portal.won_game) {
+            return;
+        }
         if dead {
             // (Who has just died in this tick still shows whether it burns.)
             if just {

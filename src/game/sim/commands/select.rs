@@ -111,7 +111,7 @@ impl Sim {
                 width: p.width(),
                 height: p.height(),
                 eye: p.eye_height(),
-                alive: !p.dead,
+                alive: p.alive(),
             });
         }
         // Mobs killed this tick stay visible to the command that killed them (vanilla
@@ -976,7 +976,7 @@ impl Seen<'_> {
     }
     fn alive(&self) -> bool {
         match self {
-            Seen::Player(p) => !p.dead,
+            Seen::Player(p) => p.alive(),
             Seen::Light(_) => true,
             Seen::Mob(m) => m.alive(),
         }

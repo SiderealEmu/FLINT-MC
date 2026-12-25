@@ -83,7 +83,7 @@ impl Sim {
         let mut ids: Vec<i32> = self
             .players
             .values()
-            .filter(|p| matches!(p.gamemode, 0 | 2) && !p.dead)
+            .filter(|p| matches!(p.gamemode, 0 | 2) && p.alive())
             .filter(|p| {
                 let (dx, dy, dz) = (p.snap.pos.x - at[0], p.snap.pos.y - at[1], p.snap.pos.z - at[2]);
                 dx * dx + dy * dy + dz * dz < 50.0 * 50.0

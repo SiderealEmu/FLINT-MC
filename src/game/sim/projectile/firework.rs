@@ -130,7 +130,7 @@ impl Sim {
     /// is pushed the way it looks. None when the entity is gone.
     fn follow_glider(&mut self, id: i32) -> Option<([f64; 3], [f64; 3])> {
         if let Some(p) = self.players.get(&id) {
-            if p.dead || p.snap.dim != self.players.dim {
+            if !p.alive() || p.snap.dim != self.players.dim {
                 return None;
             }
             let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
