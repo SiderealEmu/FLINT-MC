@@ -23,3 +23,16 @@ test What the anti-cheat found can be read
   Alex sees "Whatever Steve does goes through."
   Alex runs /trust Steve off
   Alex sees "Steve is looked at like everybody else."
+
+test What somebody plays with, and whom a selector finds
+  Alex joins on java as an operator
+  Steve joins on bedrock
+  Alex runs /plays Steve
+  Alex sees "Steve plays Bedrock * (Android) with a touch screen"
+  Alex runs /plays Alex
+  Alex sees "Alex plays Java * (vanilla) with a keyboard"
+  console runs /summon minecraft:pig 5 -60 5
+  Alex runs /count @e[type=pig,distance=..20]
+  Alex sees "1 found: minecraft:pig"
+  Alex runs /count @e[type=nothing]
+  Alex sees "nothing"

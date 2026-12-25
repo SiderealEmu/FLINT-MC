@@ -425,6 +425,17 @@ impl Sim {
         self.select_with(sel, src, None)
     }
 
+    /// Whom a selector that is written out means in this level, read at a place and by nobody or somebody.
+    pub(in crate::game::sim) fn selected(&mut self, text: &str, pos: [f64; 3], rot: [f32; 2], by: Option<i32>) -> CResult<Vec<i32>> {
+        let mut r = crate::command::reader::Reader::new(text);
+        let sel = crate::command::selector::parse(&mut r, true)?;
+        if r.can_read() {
+            return Err(CmdError::key("argument.entity.invalid").at(&r));
+        }
+        let src = Source { entity: by, pos, rot, dim: self.dim(), ..self.server_source(super::Origin::Quiet) };
+        self.select(&sel, &src)
+    }
+
     /// `select`, but of those a search finds only the ones with this scoreboard tag, if one is given.
     fn select_with(&mut self, sel: &Selector, src: &Source, tag: Option<&str>) -> CResult<Vec<i32>> {
         if sel.is_source()

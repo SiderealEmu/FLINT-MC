@@ -51,6 +51,8 @@ fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse
   larger, on the left. The game's own blocks show one side, as neither game can draw them turned
   there; a plugin's block with a model is seen as in a slot. An item nobody has is an error. Players on
   Java versions before 1.21.9 see the words alone.
+- A second line in a button's words says what it is for (`.button("Miner\nA pickaxe and torches")`): Java
+  shows it when the button is pointed at, Bedrock below the first.
 - A player has one form at a time. A new one closes the one before, whose plugin hears
   `Closed`. Closing a question counts as "no", and closing a menu with a single button
   counts as that button. A player who leaves the server answers nothing.
@@ -256,6 +258,45 @@ player.set_tab_list("§6My server", "§7Have fun");   // "" and "" takes it away
   reads both), the chest a Bedrock item menu opens on (the method Geyser uses for
   Java's chest menus), and that a Java game shows a toast for an advancement that is
   taken away again in the next packet (the method plugins for other servers use).
+
+## The server's menu
+
+Players do not know what your plugins can do, and typing commands is slow on a phone. So there is one
+place where they find it all, whichever plugin it is from: the server's menu. A plugin puts something
+into it once, and hears who picks it:
+
+```rust
+fn enable() -> Result<Self, String> {
+    server::set_menu_entry(&MenuEntry::new("shop", "Shop").about("Buy and sell").with_item("minecraft:emerald"))?;
+    server::set_menu_entry(&MenuEntry::new("prices", "Change the prices").permission("shop.edit"))?;
+    Ok(Shop)
+}
+
+fn on_menu_entry(&mut self, player: Player, entry: String) -> Outcome {
+    match entry.as_str() {
+        "shop" => _ = player.show_menu(&shop()),
+        _ => _ = player.show_form(&prices()),
+    }
+    Outcome::Allow
+}
+```
+
+- **On Java** the pause screen has a button for it, and the key for quick actions (`G`, unless they chose
+  another) opens it, from 1.21.6 on. **On Bedrock** the game's settings have a page for it, with a list to pick
+  from. `/menu` opens it for everybody, and `player.show_server_menu()` from wherever you like: a compass in the
+  hand, a person at the spawn.
+- Without anything in it none of this is there. A plugin with a command `/menu` of its own keeps it.
+- **Title and line** can be keys of the plugin's texts ([Several languages](texts.md#several-languages)); each
+  player reads them in their language. Java shows the line when the button is pointed at, Bedrock below the title.
+- **With a permission** only those who have it find the entry, from the moment they have it.
+- The same id again changes an entry, `server::remove_menu_entry("shop")` takes it out. A plugin has up to
+  16, and they go with it.
+- A Java game is told what its pause screen has when the player joins. When something changes later, the button
+  there leads to one that opens the menu as it is by then.
+- Not tried on a real Bedrock game yet: the page in the settings.
+
+The example [`afk`](../examples/afk/src/lib.rs) has "Take a break" in it, [`hub`](../examples/hub/src/lib.rs) the
+other servers of a network.
 
 ## What only one player sees
 

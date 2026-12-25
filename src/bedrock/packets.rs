@@ -102,6 +102,9 @@ pub const SET_PLAYER_GAME_TYPE: u32 = 62;
 /// what a player is allowed.
 pub const SET_DEFAULT_GAME_TYPE: u32 = 105;
 pub const SETTINGS_COMMAND: u32 = 140;
+/// The player looks at the game's settings, where the server can have a page: a form.
+pub const SERVER_SETTINGS_REQUEST: u32 = 102;
+pub const SERVER_SETTINGS_RESPONSE: u32 = 103;
 pub const REQUEST_PERMISSIONS: u32 = 185;
 /// A client asks to use an ability; only flying is asked for.
 pub const REQUEST_ABILITY: u32 = 184;

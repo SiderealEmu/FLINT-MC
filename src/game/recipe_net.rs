@@ -633,7 +633,7 @@ mod tests {
         let cut = r.by_key["rp:dirt_cutting"];
         assert!(r.stonecutting(&dirt).contains(&cut));
         // The book: rp:dirt_cutting sorts by its path, among vanilla's "d..." recipes.
-        let first = r.displays_of[&cut][0] as usize;
+        let first = r.displays_of(cut)[0] as usize;
         let before = r.get(r.displays[first - 1].recipe).key.clone();
         assert!(before.starts_with("minecraft:d") && before.as_str() < "minecraft:dirt_cutting", "{before}");
         install(None);

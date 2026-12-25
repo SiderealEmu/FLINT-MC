@@ -305,7 +305,7 @@ fn recipes_by_name() {
                 b.str(&key);
                 b.bool(true);
             };
-            if all.displays_of[&d.recipe][0] == i as u32 {
+            if all.displays_of(d.recipe)[0] == i as u32 {
                 let want = bytes(|b| {
                     b.var(7);
                     b.var(i as i32);

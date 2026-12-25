@@ -705,7 +705,7 @@ pub mod tests {
         crate::game::recipe::install(Some(std::collections::BTreeMap::new()));
         let packed = recipes();
         let kept = ["flint_test:glow", "flint_test:shards", "flint_test:baked", "flint_test:baked_campfire_cooking", "flint_test:cut"];
-        assert!(kept.iter().all(|k| packed.by_key.contains_key(*k)), "{:?}", packed.by_key.keys().filter(|k| k.starts_with("flint_test")).collect::<Vec<_>>());
+        assert!(kept.iter().all(|k| packed.by_key.contains_key(*k)), "{:?}", packed.list.iter().map(|r| &r.key).filter(|k| k.starts_with("flint_test")).collect::<Vec<_>>());
         assert!(packed.stonecutting(&stack("minecraft:stone", 1)).iter().any(|&i| packed.get(i).key == "flint_test:cut"));
         assert!(packed.update_recipes.ends_with(&tail));
         crate::game::recipe::install(None);
@@ -861,7 +861,7 @@ pub mod tests {
         crate::game::recipe::install(Some(std::collections::BTreeMap::new()));
         let r = recipes();
         let id = |k: &str| r.by_key[&format!("flint_test:{k}")];
-        let entries = |k: &str| r.displays_of.get(&id(k)).map_or(0, Vec::len);
+        let entries = |k: &str| r.displays_of(id(k)).len();
         assert_eq!(["glow", "shards", "baked", "baked_campfire_cooking", "cut", "shard_pick"].map(entries), [1; 6]);
         assert_eq!(entries("tonic"), 0, "no book lists brewing");
         assert_eq!(r.displays.len(), vanilla + 6);
@@ -871,7 +871,7 @@ pub mod tests {
 
         // An entry shows the plugin's items as themselves, and says what it takes by the
         // vanilla items the client counts.
-        let glow = &r.displays[r.displays_of[&id("glow")][0] as usize];
+        let glow = &r.displays[r.displays_of(id("glow"))[0] as usize];
         let mut shard = Vec::new();
         shard.var(SLOT_DISPLAY_ITEM_STACK);
         stack("flint_test:shard", 1).write_java_template(&mut shard);
