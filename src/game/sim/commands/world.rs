@@ -1,8 +1,9 @@
 //! Commands that change blocks: setblock, fill, clone, setworldspawn.
 
+use super::super::many::Many;
 use super::*;
 use crate::command::args::{BlockInput, BlockPredicate};
-use crate::nbt::{Compound, Tag};
+use crate::nbt::Compound;
 use crate::world::ChunkPos;
 use crate::world::dim::Dim;
 
@@ -54,11 +55,7 @@ impl Sim {
     /// Whether the block at a position matches a block predicate (block or tag, states, data).
     pub(in crate::game::sim) fn block_matches(&mut self, p: &BlockPredicate, pos: [i32; 3]) -> bool {
         let state = self.bs(pos);
-        let hit = p.fits(state).unwrap_or_else(|| {
-            let r = registry();
-            tags().block(&p.id).is_some_and(|b| b.contains(r.block_index(state))) && p.props.iter().all(|(k, v)| r.prop(state, k) == Some(v.as_str()))
-        });
-        if !hit {
+        if !p.matches(state) {
             return false;
         }
         if let Some(nbt) = &p.nbt {
@@ -202,51 +199,49 @@ impl Sim {
         };
         let path = a.path();
         let mode = path.last().copied().unwrap_or("replace");
-        let keep = mode == "keep";
-        let strict = mode == "strict";
+        let (keep, destroy, outline, hollow) = (mode == "keep", mode == "destroy", mode == "outline", mode == "hollow");
         let air = BlockInput { state: ids::AIR, props: Vec::new(), nbt: None };
         let mut count = 0;
-        let mut updates = Vec::new();
+        // (Who breaks blocks or looks at what they hold needs them all in the world.)
+        let together = !destroy && filter.as_ref().is_none_or(|f| f.nbt.is_none());
+        let mut blocks = Many::new(self, lo, hi, mode == "strict", together);
+        self.eng.fill_ends = Some(hi);
+        // What the filter said of the last block: mostly there are few kinds.
+        let mut said = None;
         // (`BlockPos.betweenClosed`: x runs fastest, then y, then z. It shows in what needs support.)
         for z in lo[2]..=hi[2] {
             for y in lo[1]..=hi[1] {
                 for x in lo[0]..=hi[0] {
                     let pos = [x, y, z];
                     if let Some(f) = &filter {
-                        if !self.block_matches(f, pos) {
+                        let state = blocks.block(self, pos);
+                        let fits = match said {
+                            Some((s, fits)) if s == state => fits,
+                            _ => f.matches(state),
+                        };
+                        said = Some((state, fits));
+                        if !fits || f.nbt.as_ref().is_some_and(|nbt| !self.block_entity_has(pos, nbt)) {
                             continue;
                         }
                     }
-                    if keep && !registry().info(self.world.get_block(x, y, z)).has(flag::AIR) {
+                    if keep && !registry().info(blocks.block(self, pos)).has(flag::AIR) {
                         continue;
                     }
-                    let old = self.world.get_block(x, y, z);
                     let edge = x == lo[0] || x == hi[0] || y == lo[1] || y == hi[1] || z == lo[2] || z == hi[2];
-                    let affected = mode == "destroy" && self.destroy_for_command(pos);
-                    let input = match mode {
-                        "outline" if !edge => None,
-                        "hollow" if !edge => Some(&air),
+                    let affected = destroy && self.destroy_for_command(pos);
+                    let input = match edge {
+                        false if outline => None,
+                        false if hollow => Some(&air),
                         _ => Some(&b),
                     };
-                    match input {
-                        Some(i) if self.place_input(i, pos, strict) => {
-                            if !strict {
-                                updates.push((pos, old));
-                            }
-                            count += 1;
-                        }
-                        _ => {
-                            if affected {
-                                count += 1;
-                            }
-                        }
+                    if input.is_some_and(|i| blocks.place(self, i, pos)) || affected {
+                        count += 1;
                     }
                 }
             }
         }
-        for (p, old) in updates {
-            self.update_neighbours_on_block_set(p, old);
-        }
+        self.eng.fill_ends = None;
+        blocks.finish(self);
         if count == 0 {
             return Err(CmdError::key("commands.fill.failed"));
         }
@@ -326,6 +321,14 @@ impl Sim {
         }
         self.enter(into);
         let count = self.lay_blocks(lay, flags, strict);
+        // What waits for its tick there waits here too, also where nothing was laid.
+        let ticks = self.in_dim(from, |s| {
+            let inside = |p: [i32; 3]| (0..3).all(|i| (lo[i]..=hi[i]).contains(&p[i]));
+            let mut ticks: Vec<_> = s.eng.due.iter().filter(|t| inside(t.pos)).copied().collect();
+            ticks.append(&mut s.world.block_ticks_inside(lo, hi));
+            ticks
+        });
+        self.world.copy_block_ticks(&ticks, [0, 1, 2].map(|i| dlo[i] - lo[i]));
         self.enter(src.dim);
         if count == 0 {
             return Err(CmdError::key("commands.clone.failed"));
@@ -353,6 +356,12 @@ impl Sim {
     pub(in crate::game::sim) fn lay_blocks(&mut self, lay: Laying, flags: u32, strict: bool) -> i32 {
         let barrier = registry().block("barrier").map_or(ids::AIR, |b| b.default);
         let Laying { solid, mut with_be, mut other, .. } = lay;
+        if with_be.is_empty() && flags & !816 == super::update::fl::CLIENTS {
+            let cells: Vec<_> = solid.iter().chain(&other).map(|i| (i.pos, i.state)).collect();
+            if self.lay_silently(&cells, strict) {
+                return cells.len() as i32;
+            }
+        }
         let n_solid = solid.len();
         let n_be = with_be.len();
         let mut list = solid;

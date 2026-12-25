@@ -84,6 +84,10 @@ mod land_tests;
 mod interact;
 pub(super) mod equip;
 mod mace;
+mod many;
+mod marked;
+#[cfg(test)]
+mod many_tests;
 mod mob_loot;
 mod near;
 pub(super) mod spear;

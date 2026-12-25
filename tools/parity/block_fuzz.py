@@ -8,6 +8,7 @@ blocks of every pile are compared after 1, 2, 4, 7, 12, 25 and 50 ticks.
   THINGS=1 block_fuzz.py ...              (what lies and flies in the piles, instead of the blocks)
   ALSO='worldborder center 0 0;worldborder set 9' ...  (commands before the first round, for all that builds on this one)
   BLASTS=1 block_fuzz.py ...              (what a blast in the pile does to them)
+  FILLS=1 block_fuzz.py ...               (larger boxes with /fill and /clone among what is placed)
   FAMILY=dust,pistons block_fuzz.py ...   (piles of these families alone; `dust` is mostly redstone dust,
                                            `diodes` repeaters, comparators and observers)
 
@@ -43,7 +44,9 @@ from vanilla_run import Chunk, Rcon, nbt
 N, SIDE = 32, 8
 # (Water and lava put down at these times never move in a tick that is 3 more than a multiple of 5.)
 STEPS = [1, 1, 2, 3, 5, 13, 25]
-SIZE, HIGH, FLOOR = 6, 6, 100
+FILLS = os.environ.get('FILLS')
+# (With /fill they reach over the edge of a chunk section, at 112.)
+SIZE, HIGH, FLOOR = (10, 14, 102) if FILLS else (6, 6, 100)
 RATE = os.environ.get('RATE', 2000)
 BLASTS = os.environ.get('BLASTS')
 THINGS = BLASTS or os.environ.get('THINGS')
@@ -84,7 +87,7 @@ FAMILIES = {
     'strings': 'tripwire_hook tripwire tripwire',
     'machines': 'dispenser dropper hopper crafter note_block jukebox composter barrel chest trapped_chest furnace',
     'plants': 'grass_block dirt farmland oak_leaves wheat tall_grass sunflower sugar_cane cactus bamboo vine big_dripleaf big_dripleaf_stem small_dripleaf chorus_plant chorus_flower sweet_berry_bush cave_vines hanging_roots mangrove_propagule',
-    'shapes': 'oak_fence cobblestone_wall glass_pane iron_bars oak_stairs stone_slab chain ladder lantern torch wall_torch oak_sign candle',
+    'shapes': 'oak_fence cobblestone_wall glass_pane iron_bars oak_stairs stone_slab iron_chain ladder lantern torch wall_torch oak_sign candle',
     'solid': 'stone dirt glass oak_log obsidian',
 }
 if os.environ.get('FAMILY'):
@@ -113,12 +116,25 @@ class Blocks:
         return name + '[' + ','.join(f'{k}={v}' for k, v in sorted(some.items())) + ']'
 
 
+def many(r, one, name):
+    """A /fill or /clone somewhere in the box, its places counted from the box's corner."""
+    def span(size): return sorted((r.randrange(size), r.randrange(size)))
+
+    (x, a), (y, b), (z, c) = span(SIZE), span(HIGH), span(SIZE)
+    if r.random() < 0.3:
+        at = [r.randint(0, size - 1 - (q - p)) for size, p, q in ((SIZE, x, a), (HIGH, y, b), (SIZE, z, c))]
+        text = f'clone {x} {y} {z} {a} {b} {c} {at[0]} {at[1]} {at[2]}' + r.choice(['', '', ' strict'])
+        return (x, y, z, text + r.choice([' replace', ' masked', f' filtered {name()}']) + r.choice([' force', ' force', ' move']), False)
+    how = r.choice(['', '', '', ' replace', f' replace {name()}', ' replace air', ' keep', ' hollow', ' outline', ' destroy', ' strict', ' strict'])
+    return (x, y, z, f'fill {x} {y} {z} {a} {b} {c} {one((0, 0, 0))[3]}{how}', False)
+
+
 def pile(blocks, r):
     """What is placed, in order: a list for each step (the first one builds the pile)."""
     families = r.sample(sorted(FAMILIES), min(len(FAMILIES), r.choice([1, 2, 2, 3, 4])))
     names = [n for f in families for n in FAMILIES[f].split()] + ['stone'] * r.choice([0, 2, 6])
     odd = 0 if 'dust' in FAMILIES else r.choice([0, 0.05, 0.3, 1])
-    full = r.choice([0.4, 0.7, 0.9] if 'dust' in FAMILIES else [0.2, 0.4, 0.7])
+    full = r.choice([0.02, 0.1, 0.3] if FILLS else [0.4, 0.7, 0.9] if 'dust' in FAMILIES else [0.2, 0.4, 0.7])
     strict = r.choice([0, 0, 0.1, 1])
 
     def one(at):
@@ -136,6 +152,10 @@ def pile(blocks, r):
             c = r.choice(cells)
             now.append(c + (r.choice(['air', 'air', 'redstone_block', 'water', 'stone']), False) if r.random() < 0.6 else one(c))
         out.append(now)
+    if FILLS:
+        for now in out:
+            for _ in range(r.choice([0, 1, 1, 2, 4])):
+                now.insert(r.randint(0, len(now)), many(r, one, lambda: r.choice(names)))
     if THINGS:
         # Flint has the turns of these one group after the other, vanilla by their numbers: what
         # they do to each other can be a tick apart.
@@ -206,6 +226,12 @@ class Side:
                         _, kind, data = what.split(' ', 2)
                         first.append(f'summon {kind} {x0 + x:.3f} {y0 + y:.3f} {z0 + z:.3f} {data.replace("[bf,", f"[bf,p{k},")}')
                         thrown += 1
+                        continue
+                    if what.startswith(('fill ', 'clone ')):
+                        words = what.split(' ')
+                        n = 10 if words[0] == 'clone' else 7
+                        words[1:n] = [str(int(w) + (x0, y0, z0)[i % 3]) for i, w in enumerate(words[1:n])]
+                        lines.append(' '.join(words))
                         continue
                     lines.append(f'setblock {x0 + x} {y0 + y} {z0 + z} {what}' + (' strict' if strict else ''))
                 # (Four numbers for every pile, see `pair_up`.)

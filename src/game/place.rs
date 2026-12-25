@@ -123,7 +123,7 @@ fn name(state: u16) -> &'static str {
     registry().block_of(state).name
 }
 
-fn in_tag(tag: &str, state: u16) -> bool {
+pub fn in_tag(tag: &str, state: u16) -> bool {
     tags().block(tag).is_some_and(|t| t.contains(registry().block_index(state)))
 }
 
