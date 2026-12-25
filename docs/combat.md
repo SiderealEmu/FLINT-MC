@@ -256,6 +256,8 @@ BEDROCK_DIFF_FLINT_CONFIG=$'[combat]\nrules = "bedrock"' \
 
 ## What still differs
 
+(This is about fighting. [Java and Bedrock](java-and-bedrock.md) lists every difference players notice.)
+
 Things only the client decides, which a server cannot change without a mod:
 
 - **Tooltips.** A Bedrock player's iron sword says 7 also under Java rules, where it does 6.
