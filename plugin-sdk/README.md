@@ -753,7 +753,7 @@ public Outcome onJoin(Player player) {
 ```
 
 **JavaScript and TypeScript** have one too, with `async` and `await`, types for editors and an
-example: see [its page](js/README.md). It makes files of about 3 MB.
+example: `flint --new-plugin my-plugin js` (or `ts`), and see [its page](js/README.md). It makes files of about 3 MB.
 
 ```js
 export default plugin({
@@ -763,8 +763,8 @@ export default plugin({
 })
 ```
 
-**Python** has one as well, with all that and most of Python's standard library: see [its page](python/README.md). It makes
-files of about 25 MB.
+**Python** has one as well, with all that and most of Python's standard library: `flint --new-plugin my-plugin python`, and
+see [its page](python/README.md). It makes files of about 25 MB.
 
 ```python
 @on.join

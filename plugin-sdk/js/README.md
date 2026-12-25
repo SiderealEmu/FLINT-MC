@@ -10,18 +10,18 @@ This page says how the same things look in JavaScript.
 
 ## A first plugin
 
-You need [Node.js](https://nodejs.org) 20 or newer and Flint's repository.
+You need [Node.js](https://nodejs.org) 20 or newer and the server's program, which makes a folder to
+write a plugin in:
 
 ```sh
-git clone https://github.com/SiderealEmu/FLINT-MC
-cd FLINT-MC/plugin-sdk/js
-npm install
-node flint-plugin.mjs new ~/my-plugin
-
-cd ~/my-plugin
+flint --new-plugin my-plugin js      # or ts, for TypeScript
+cd my-plugin
 npm install
 npm run build
 ```
+
+The folder has a copy of this SDK in `flint-plugin`. `flint --new-plugin my-plugin` with a newer Flint renews it, for what
+the new version can do, and touches nothing else. A plugin that is built goes on running on newer servers without that.
 
 That makes `my-plugin.wasm`. Put it into the server's `plugins/` folder and type
 `/plugins reload changed`. While you work on it, let every change go straight there:

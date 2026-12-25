@@ -10,23 +10,27 @@ This page says how the same things look in Python.
 
 ## A first plugin
 
-You need [Python](https://www.python.org) 3.11 or newer and Flint's repository.
+You need [Python](https://www.python.org) 3.11 or newer and the server's program, which makes a folder to
+write a plugin in:
 
 ```sh
-git clone https://github.com/SiderealEmu/FLINT-MC
-python3 -m venv flint-python
-. flint-python/bin/activate            # Windows: flint-python\Scripts\activate
-pip install ./FLINT-MC/plugin-sdk/python
-
-flint-plugin new my-plugin
-flint-plugin build my-plugin
+flint --new-plugin my-plugin python
+cd my-plugin
+python3 -m venv .venv
+. .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install ./flint-plugin
+flint-plugin build
 ```
 
-That makes `my-plugin/my-plugin.wasm`. Put it into the server's `plugins/` folder and type
+The folder has a copy of this SDK in `flint-plugin`. `flint --new-plugin my-plugin` with a newer Flint renews it, for what
+the new version can do, and touches nothing else (then `pip install ./flint-plugin` again). A plugin that is built goes on
+running on newer servers without that.
+
+That makes `my-plugin.wasm`. Put it into the server's `plugins/` folder and type
 `/plugins reload changed`. While you work on it, let every change go straight there:
 
 ```sh
-flint-plugin build my-plugin --watch --out /path/to/server/plugins/my-plugin.wasm
+flint-plugin build --watch --out /path/to/server/plugins/my-plugin.wasm
 ```
 
 (`/plugins reload changed` puts the new file to use, and leaves the server's other plugins alone.)
