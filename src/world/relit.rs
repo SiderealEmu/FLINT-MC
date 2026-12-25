@@ -5,19 +5,30 @@
 
 use super::chunk::Chunk;
 use super::light::{LightView, relight_borders};
+use super::region::Raw;
 use super::{ChunkPos, World, old};
 use parking_lot::Mutex;
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-/// Of chunks read for their neighbours' light, so many are kept: the next ones need the same.
+/// Of chunks read for their neighbours' light, so many are kept: the next ones need the same, and mostly they are
+/// loaded soon themselves.
 const KEPT: usize = 256;
 /// Seconds after the last of them was asked for.
 const FOR: u32 = 10;
 
-/// Only looked at for light. (A chunk that is loaded is always read from its file: that may have changed.)
+/// When something was last asked for, and those that are kept.
 #[derive(Default)]
-pub struct Beside(Mutex<(u32, VecDeque<(ChunkPos, Arc<Chunk>)>)>);
+pub struct Beside(Mutex<(u32, VecDeque<Kept>)>);
+
+struct Kept {
+    pos: ChunkPos,
+    /// What was in the file then. (That may have changed when the chunk itself is loaded.)
+    raw: Raw,
+    /// It is through with its making.
+    whole: bool,
+    chunk: Arc<Chunk>,
+}
 
 struct Nine<'a> {
     low: ChunkPos,
@@ -65,25 +76,32 @@ impl World {
         {
             let mut kept = self.beside.0.lock();
             kept.0 = now;
-            if let Some((_, c)) = kept.1.iter().find(|(p, _)| *p == pos) {
-                return Some(c.clone());
+            if let Some(k) = kept.1.iter().find(|k| k.pos == pos) {
+                return Some(k.chunk.clone());
             }
         }
-        match self.load_part(pos, false) {
-            Some((mut c, old::Done::Full | old::Done::Features, _)) => {
-                c.extra = Default::default();
-                c.block_entities = Default::default();
-                let c = Arc::new(c);
-                let mut kept = self.beside.0.lock();
-                if kept.1.len() == KEPT {
-                    kept.1.pop_front();
-                }
-                kept.1.push_back((pos, c.clone()));
-                Some(c)
-            }
-            Some(_) => None,
-            None => self.pipeline.is_none().then(|| self.template.clone()),
+        let Some(raw) = self.load_raw(pos) else {
+            return self.pipeline.is_none().then(|| self.template.clone());
+        };
+        let (chunk, done, _) = self.read_raw(pos, raw.clone(), false)?;
+        if !matches!(done, old::Done::Full | old::Done::Features) {
+            return None;
         }
+        let chunk = Arc::new(chunk);
+        let mut kept = self.beside.0.lock();
+        if kept.1.len() == KEPT {
+            kept.1.pop_front();
+        }
+        kept.1.push_back(Kept { pos, raw, whole: done == old::Done::Full, chunk: chunk.clone() });
+        Some(chunk)
+    }
+
+    /// The chunk that is to be loaded, if it was read for a neighbour a moment ago.
+    pub(super) fn read_beside(&self, pos: ChunkPos, raw: &Raw) -> Option<Chunk> {
+        let kept = self.beside.0.lock();
+        let c = kept.1.iter().find(|k| k.pos == pos && k.whole && k.raw == *raw)?.chunk.clone();
+        drop(kept);
+        Some(Arc::unwrap_or_clone(c))
     }
 
     /// Now and then: what has not been asked for lately goes.
