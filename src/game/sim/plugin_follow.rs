@@ -2,7 +2,6 @@
 
 use super::plugins::{api_pos, state_string};
 use super::*;
-use crate::data::blocks::flag;
 use crate::plugin::follow::{MOST, Told};
 use crate::plugin::{self as pl, BlockNews};
 use crate::world::follow::{States, find};
@@ -11,35 +10,9 @@ use std::collections::BTreeSet;
 /// So many blocks are told of in one call.
 const AT_ONCE: usize = 4096;
 
-/// All states of these kinds of blocks, given by id or by tag.
-fn states_of(kinds: &[String]) -> Result<States, String> {
-    let r = registry();
-    let mut states = States::default();
-    let mut add = |id: &str| {
-        let block = r.block(id.strip_prefix("minecraft:").unwrap_or(id)).ok_or_else(|| format!("there is no block {id}"))?;
-        if r.info(block.default).has(flag::AIR) {
-            return Err(format!("{id} is nothing to follow"));
-        }
-        // (Of one that takes several places, the first.)
-        (block.base..block.base + block.state_count()).filter(|&s| !crate::data::places::is_other(s)).for_each(|s| states.add(s));
-        Ok(())
-    };
-    for kind in kinds {
-        match kind.strip_prefix('#') {
-            None => add(kind)?,
-            Some(tag) => {
-                let tag = if tag.contains(':') { tag.to_string() } else { format!("minecraft:{tag}") };
-                let members = crate::game::predicate::tag_members("block", &tag).ok_or_else(|| format!("there is no block tag #{tag}"))?;
-                members.iter().try_for_each(|id| add(id))?;
-            }
-        }
-    }
-    Ok(states)
-}
-
 impl Sim {
     pub(super) fn plug_follow_blocks(&mut self, plugin: &str, kinds: &[String], turns: bool) -> Result<(), String> {
-        let states = states_of(kinds)?;
+        let states = crate::plugin::changes::states_to_follow(kinds)?;
         self.plugins.follows.follow(plugin, states, turns);
         Ok(())
     }
