@@ -233,14 +233,7 @@ impl Generator {
             let mut list = Vec::new();
             for (id, range) in point.as_object().into_iter().flatten() {
                 let f = loader.parse(&serde_json::Value::String(id.clone()))?;
-                let (lo, hi) = match range {
-                    serde_json::Value::Array(a) if a.len() == 2 => (a[0].as_f64().unwrap_or(0.0) as f32, a[1].as_f64().unwrap_or(0.0) as f32),
-                    v => {
-                        let x = v.as_f64().unwrap_or(0.0) as f32;
-                        (x, x)
-                    }
-                };
-                list.push((rs.sampler(&f), biome::Param { min: biome::quantize(lo), max: biome::quantize(hi) }));
+                list.push((rs.sampler(&f), biome::parameter(range)?));
             }
             spawn_target.push(list);
         }
