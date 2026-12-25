@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.126.0;
+package flint:plugin@0.127.0;
 
 /// Shapes the server and plugins share.
 interface types {

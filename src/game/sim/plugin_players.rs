@@ -407,9 +407,6 @@ impl Sim {
             self.plug_hide(id, None);
             self.plug_unnoticed(id, pl::Onlookers::empty());
             self.plug_list_name(id, None);
-            if self.plugins.screens.fogs.remove(&id).is_some() {
-                self.players[&id].send(Event::Fogs([].into()));
-            }
         }
         for deed in self.plugins.deeds.take_all() {
             if let Deed::OwnBody(id) = deed {

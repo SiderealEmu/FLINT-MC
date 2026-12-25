@@ -1161,6 +1161,11 @@ impl Sim {
         for id in sc.sidebars.keys() {
             self.sidebar_gone(*id);
         }
+        for id in sc.fogs.keys() {
+            if let Some(p) = self.players.get(id) {
+                p.send(Event::Fogs([].into()));
+            }
+        }
         self.plugin_marks_gone(&sc.marks);
         self.plugins.screens.next = sc.next;
         self.plugin_players_clear();
