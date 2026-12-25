@@ -540,6 +540,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Signed chat (enforce-secure-profile): players' chat keys, message signatures and the
   messages each player had seen are checked and passed on as vanilla does, for chat and for
   /msg, /me, /say and /teammsg. Compared with vanilla in about 65 situations
+- [x] A console with a line of its own in a terminal: Tab completes, the arrow keys bring back earlier
+  lines, warnings have a colour, live updates take along what is typed (`tools/console_bot.py`)
 - [x] server.properties settings: text-filtering-config (the chat filter service, both
   versions: chat, messages in commands, signs and books, compared with vanilla in about 50
   situations against a stand-in for the service),

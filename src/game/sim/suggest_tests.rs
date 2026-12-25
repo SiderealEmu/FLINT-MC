@@ -136,3 +136,25 @@ fn one_question_is_answered_each_tick() {
     s.run_tick();
     assert_eq!(told(&mut rx), None);
 }
+
+/// On the console nobody's game completes what every world has: the server does it all.
+#[test]
+fn the_console_is_completed_too() {
+    let mut s = sim("suggest-console");
+    let (_, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let mut check = |line: &str, start: usize, words: &[&str]| assert_eq!(s.complete(line), (start, words.iter().map(|w| w.to_string()).collect()), "{line}");
+    check("gamem", 0, &["gamemode"]);
+    check(" /gamem", 2, &["gamemode"]);
+    check("give @a diamond_sw", 8, &["minecraft:diamond_sword"]);
+    check("setblock ~ ~ ~ minecraft:sandstone_w", 15, &["minecraft:sandstone_wall"]);
+    check("clear @a #minecraft:bed", 9, &["#minecraft:beds"]);
+    check("particle happy_v", 9, &["minecraft:happy_villager"]);
+    check("playsound entity.cow.mi", 10, &["minecraft:entity.cow.milk"]);
+    // Flint's own, and what is not in the game's tree.
+    check("upg", 0, &["upgrade"]);
+    check("upgrade ", 8, &[]);
+    check("crosssave li", 10, &["link", "list"]);
+    check("replay sp", 7, &["speed"]);
+    check("nothing ", 8, &[]);
+    assert!(s.complete("").1.is_sorted());
+}

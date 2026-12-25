@@ -51,6 +51,7 @@ mod replay;
 #[cfg(all(target_arch = "x86_64", target_os = "linux", not(target_feature = "sse4.1")))]
 mod rounding;
 mod skin;
+mod terminal;
 mod text;
 mod textfilter;
 mod upgrade;
@@ -155,6 +156,7 @@ fn main() {
     if upgrade::taking_over() {
         // Until it has taken over, the running server wants to know what goes wrong here.
         upgrade::journal::listen();
+        terminal::shared(upgrade::shares_terminal());
     }
     open_files::allow_many();
     // A request to update that comes while the server still starts waits until it runs.
@@ -184,6 +186,9 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if cfg.console_editing {
+        terminal::colour();
+    }
     cfg.remarks.iter().for_each(|r| log::warn!("{r}"));
     if let Some(wanted) = backups {
         std::process::exit(match wanted.and_then(|w| backup::shell::run(w, &cfg.backup, std::path::Path::new(&cfg.world))) {
@@ -271,8 +276,7 @@ fn main() {
     if code != 0 {
         std::process::exit(code);
     }
-    // The console reads stdin on a blocking thread that only returns with the next line.
-    // Don't wait for it, or the process stays up after /stop until someone presses Enter.
+    // Don't wait for what still runs on a blocking thread.
     rt.shutdown_background();
 }
 
@@ -318,7 +322,7 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
     // Started by a running server to replace it (a live update)? Then that server holds the
     // ports and the players, and hands both over now that this process is ready: it pauses
     // its game, saves, and says who is online.
-    let takeover = match upgrade::takeover().await {
+    let takeover = match upgrade::takeover(cfg.console_editing).await {
         Some(Ok(t)) => Some(t),
         Some(Err(e)) => {
             log::error!("cannot take over from the running server: {e}");
@@ -623,12 +627,14 @@ async fn run(mut cfg: config::Config, plugins: plugin::Settings, test: Option<Ar
     // terminal is shared with the new process, so lines read here are passed on to it.
     {
         let game = game.clone();
+        let begun = upgrade::typed();
+        // (An older process that keeps the terminal reads whole lines there.)
+        let edit = cfg.console_editing && (begun.is_some() || !upgrade::taking_over());
+        let asked = game.clone();
+        let mut lines = terminal::start(edit, begun, move |line| asked.complete(line));
         tokio::spawn(async move {
-            use tokio::io::AsyncBufReadExt;
-            let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
             let console = upgrade::Console::new(game);
-            while let Ok(Some(line)) = lines.next_line().await {
-                let line = line.trim().to_string();
+            while let Some(line) = lines.recv().await {
                 if line.is_empty() || upgrade::console_line(&line) {
                     continue;
                 }

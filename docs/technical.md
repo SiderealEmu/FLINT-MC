@@ -1688,6 +1688,22 @@ the log then shows the line that lets them in. Names with a blank stand in quote
 (`whitelist add "Two Words"`). When a Java and a Bedrock player have the same name, the command
 asks which one is meant: `java:Name` or `bedrock:Name` (a UUID works, too).
 
+In a terminal the line you type stays at the bottom while the log runs above it:
+
+- Tab completes commands, players, items and the rest of what a line can go on with. Where there
+  is more than one way it lists them; more of Tab (or Shift+Tab) goes through the list.
+- The arrow keys bring back earlier lines, also those from before the last start. They are in
+  `.console_history`, which only the server's own user can read. A line that begins with a blank
+  is not kept, and neither is what `plugins settings` sets, since that may be a password.
+- The keys of other command lines work: Home and End (or Ctrl+A and Ctrl+E), Ctrl and the arrow
+  keys for whole words, Ctrl+W, Ctrl+U and Ctrl+K to cut, Ctrl+Y to put it back, Ctrl+L for an
+  empty screen.
+- Warnings are yellow and errors red, unless the environment has `NO_COLOR`.
+
+A live update takes along what you have typed so far. Where there is no real terminal (a service,
+a pipe, most hosting panels), lines are read as they come and the log is nothing but lines;
+`console_editing = false` makes it so everywhere.
+
 ### Logs
 
 Whatever Flint says in the terminal it also writes to `logs/latest.log`, in the folder it runs
@@ -1742,6 +1758,7 @@ worker_threads = 0        # threads for the network; 0 = as many as fit the mach
 op_permission_level = 4   # level /op gives (1-4)
 white_list = false        # only whitelisted players may join
 enforce_whitelist = false # kick the rest when the whitelist changes
+console_editing = true    # a line to type in at the bottom of a terminal, with Tab and the arrow keys
 broadcast_console_to_ops = true
 broadcast_rcon_to_ops = true
 
