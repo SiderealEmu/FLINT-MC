@@ -205,6 +205,11 @@ fn indices() -> &'static [u16; 3] {
     })
 }
 
+/// The block that stands for places where nothing is to change.
+pub(super) fn void() -> u16 {
+    indices()[2]
+}
+
 pub(in crate::game::sim) fn is_structure_block(state: u16) -> bool {
     kind::block(state) == indices()[0]
 }

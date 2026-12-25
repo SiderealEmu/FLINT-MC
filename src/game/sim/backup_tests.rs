@@ -127,6 +127,6 @@ fn who_may() {
     assert!(cmd(&mut s, "backup now").contains("starting"));
     assert!(cmd(&mut s, "backup sideways").contains("restore <number>"));
     assert!(cmd(&mut s, "backup restore x").contains("Say which one"));
-    assert!(s.with_cross_save(None).unwrap().command("backup").is_some());
+    assert!(s.with_cross_save(None, crate::game::Edition::Java).unwrap().command("backup").is_some());
     let _ = std::fs::remove_dir_all(&root);
 }

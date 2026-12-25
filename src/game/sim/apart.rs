@@ -1076,7 +1076,7 @@ impl Sim {
     /// Whether the levels that tick may do so side by side: nothing is on that is likely to have
     /// them meet.
     pub(super) fn keeps_apart(&self, dims: &[Dim]) -> bool {
-        if self.sides.never || self.tick < self.sides.rest_until || self.debug.watched() || !self.cmd.cameras.is_empty() || self.cmd.gametest.active() || crate::game::enchant_fx::any() {
+        if self.sides.never || self.tick < self.sides.rest_until || self.debug.watched() || !self.cmd.cameras.is_empty() || !self.cmd.rising.is_empty() || self.cmd.gametest.active() || crate::game::enchant_fx::any() {
             return false;
         }
         // Whole nights are slept through at once, and scheduled functions are about to run.

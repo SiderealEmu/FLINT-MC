@@ -272,6 +272,6 @@ fn everybody_can_ask_for_the_source_code() {
         let told = say(&mut s, p, "source");
         assert!(told.contains("GNU AGPL") && told.ends_with(env!("CARGO_PKG_REPOSITORY")), "{told}");
     }
-    let tree = s.with_cross_save(None).unwrap();
+    let tree = s.with_cross_save(None, Edition::Java).unwrap();
     assert!(tree.command("source").is_some());
 }

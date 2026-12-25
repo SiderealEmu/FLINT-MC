@@ -306,3 +306,42 @@ fn an_ender_chest_clicked_twice_shuts_its_lid() {
     t.take(ToGame::CloseScreen { id: a });
     assert!(lids(&drain(&mut ra)).is_empty());
 }
+
+/// Bedrock hears lids as they move, measured on BDS 1.26.71 (tools/bedrock_diff script `lids`):
+/// ticks between opening and closing, and the ticks until it is heard closing.
+#[test]
+fn bedrock_hears_a_lid_when_it_is_down() {
+    let slow = [(7, None), (11, Some(3)), (14, Some(6)), (19, Some(11))];
+    let quick = [(1, None), (3, None), (5, Some(2)), (7, Some(4)), (11, Some(6)), (19, Some(6))];
+    for (block, sounds, cases) in [("chest", ["chest.open", "chest.closed"], &quick[..]), ("barrel", ["block.barrel.open", "block.barrel.close"], &quick), ("shulker_box", ["shulkerbox.open", "shulkerbox.closed"], &slow)] {
+        for &(ticks, closing) in cases {
+            let mut t = sim("lids-heard");
+            let (_a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+            t.set_block(AT[0], AT[1], AT[2], st(block, &[]), true);
+            drain(&mut ra);
+            let mut heard = Vec::new();
+            t.lid(AT, 1, None);
+            for tick in 1..=ticks + 25 {
+                t.tick_heard_lids();
+                heard.extend(drain(&mut ra).iter().filter_map(|e| if let Event::LevelSound { name, .. } = &**e { Some((tick, *name)) } else { None }));
+                if tick == ticks {
+                    t.lid(AT, -1, None);
+                }
+            }
+            let want: Vec<_> = [Some((2, sounds[0])), closing.map(|c| (ticks + c, sounds[1]))].into_iter().flatten().collect();
+            assert_eq!(heard, want, "{block} open for {ticks} ticks");
+            assert!(t.bx.heard_lids.is_empty());
+        }
+    }
+    // Taken away while it closes: nothing more is heard.
+    let mut t = sim("lids-gone");
+    let (_a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    t.set_block(AT[0], AT[1], AT[2], st("chest", &[]), true);
+    t.lid(AT, 1, None);
+    (0..15).for_each(|_| t.tick_heard_lids());
+    t.lid(AT, -1, None);
+    t.set_block(AT[0], AT[1], AT[2], 0, true);
+    drain(&mut ra);
+    (0..10).for_each(|_| t.tick_heard_lids());
+    assert!(!drain(&mut ra).iter().any(|e| matches!(&**e, Event::LevelSound { .. })) && t.bx.heard_lids.is_empty());
+}

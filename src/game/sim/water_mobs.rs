@@ -157,6 +157,12 @@ impl Sim {
         b.finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
         bucket::pour_out(&mut m, bucket);
         mob::tick::play_ambient_sound(&mut m, &mut cx);
+        // (Bedrock's says no more than "spawn".)
+        for a in &mut out {
+            if let mob::Action::Sound { bedrock: b @ "ambient", .. } = a {
+                *b = "";
+            }
+        }
         self.add_mob(m);
         drop(scene);
         self.run_mob_actions(&env, &region, out);

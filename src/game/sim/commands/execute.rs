@@ -236,7 +236,7 @@ impl Sim {
     }
 
     /// Evaluate an `if` condition: how many things matched, if it holds.
-    fn condition(&mut self, a: &Args, p: &[&str], src: &Source) -> CResult<Option<i32>> {
+    pub(super) fn condition(&mut self, a: &Args, p: &[&str], src: &Source) -> CResult<Option<i32>> {
         if p.first() == Some(&"blocks") {
             return self.same_blocks(a, p.contains(&"masked"), src);
         }

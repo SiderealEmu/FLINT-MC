@@ -39,6 +39,7 @@ mod decor;
 mod locator;
 mod mob_list;
 mod own_body;
+mod own_commands;
 mod plugin_menu;
 mod resume;
 mod scene;
@@ -290,6 +291,10 @@ struct Conn {
     own_hand: bool,
     /// A plugin has the camera (`scene`).
     in_scene: bool,
+    /// The parts of the screen `/hud` hid, a bit for each, and what `/inputpermission` keeps the
+    /// player's keys from.
+    hidden_hud: u32,
+    locks: u32,
     /// The pictures plugins show, which go as titles, and whether it has their pack.
     titles: pictures::Titles,
     /// It took the pictures' pack over this connection.
@@ -538,7 +543,7 @@ async fn drive(mut c: Conn, mut rx: mpsc::Receiver<Datagram>) -> io::Result<()> 
 fn work(id: u32) -> f32 {
     match id {
         PLAYER_AUTH_INPUT => 1.0,
-        COMMAND_REQUEST | MODAL_FORM_RESPONSE | PLAYER_SKIN => 20.0,
+        COMMAND_REQUEST | MODAL_FORM_RESPONSE | PLAYER_SKIN | EMOTE_LIST | SETTINGS_COMMAND => 20.0,
         SUB_CLIENT_LOGIN => 500.0,
         _ => 4.0,
     }
@@ -675,6 +680,8 @@ impl Conn {
             own_hand: false,
             plugins_sent: false,
             in_scene: false,
+            hidden_hud: 0,
+            locks: 0,
             titles: pictures::Titles::default(),
             pictures_sent: false,
             packs_asked: Default::default(),
@@ -1679,6 +1686,29 @@ impl Conn {
                 if uuid::Uuid::try_parse(&id).is_ok() && self.last_emote.is_none_or(|t| t.elapsed() >= EMOTE_EVERY) {
                     self.last_emote = Some(std::time::Instant::now());
                     self.game.send(ToGame::Emote { id: self.id, emote: crate::game::Emote { id: id.into(), ticks, quiet } });
+                }
+            }
+            (Stage::Playing, EMOTE_LIST) => {
+                r.uvar64().map_err(derr)?;
+                let n = r.uvar().map_err(derr)?;
+                // (There is room for six on the wheel.)
+                if n <= 32 {
+                    let list = (0..n).map(|_| r.take(16).map(|b| <[u8; 16]>::try_from(b).unwrap_or_default())).collect::<DResult<Vec<_>>>().map_err(derr)?;
+                    self.game.send(ToGame::Emotes { id: self.id, list: list.into() });
+                }
+            }
+            // (Most clients say it in their input: `INPUT_START_FLYING`.)
+            (Stage::Playing, REQUEST_ABILITY) => {
+                if r.zz32().map_err(derr)? == ASKED_FLYING && r.u8().map_err(derr)? == 1 {
+                    let on = r.bool().map_err(derr)?;
+                    if on != self.flight.flying {
+                        if with_flight(ability_values(self.gamemode), &self.flight) & ABILITY_MAY_FLY != 0 {
+                            self.flight.flying = on;
+                            self.game.send(ToGame::Flying { id: self.id, on });
+                        }
+                        // The answer: it flies, or it may not.
+                        self.send_abilities();
+                    }
                 }
             }
             (Stage::Playing, BLOCK_ACTOR_DATA | BOOK_EDIT | LECTERN_UPDATE) => {
@@ -3911,19 +3941,8 @@ impl Conn {
             Event::YouRespawned { pos, .. } => self.respawned_event(*pos),
             Event::Sleeping { id, bed } => self.sleeping(*id, *bed),
             Event::SpawnPoint { dim, pos } => self.spawn_point(*dim, *pos),
-            Event::PortalTravel => {
-                let p = self.pos;
-                self.send(LEVEL_SOUND_EVENT, |b| {
-                    b.str("portal.travel");
-                    b.vec3(p.x as f32, (p.y + EYE) as f32, p.z as f32);
-                    b.zz32(-1);
-                    b.str(""); // no entity (as Mojang's server sends it)
-                    b.bool(false); // baby
-                    b.bool(true); // global
-                    b.i64_le(-1);
-                    b.bool(false); // no separate firing position
-                });
-            }
+            // (Mojang's server sends nothing: tools/bedrock_diff script `portals`.)
+            Event::PortalTravel => {}
             Event::ShowCredits => {
                 let id = self.id;
                 self.send(SHOW_CREDITS, |b| {
@@ -4146,6 +4165,15 @@ impl Conn {
             Event::Swing { id, offhand, .. } => self.swing_event(*id, "", false, *offhand),
             Event::SwingFor { id, source, own } => self.swing_event(*id, source, *own, false),
             Event::Emote { id, emote } => self.emote_event(*id, emote),
+            Event::Emotes { id, list } => {
+                if *id != self.id && self.others.contains_key(id) && self.stage == Stage::Playing {
+                    self.send(EMOTE_LIST, |b| {
+                        b.uvar64(*id as u64);
+                        b.uvar(list.len() as u32);
+                        list.iter().for_each(|e| b.bytes(e));
+                    });
+                }
+            }
             _ => {}
         }
     }
