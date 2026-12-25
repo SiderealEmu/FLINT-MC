@@ -132,13 +132,16 @@ impl Sim {
         let Some(p) = self.players.get(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
         let stack = p.inv.at(slot);
-        if stack.is_empty() || stand::made_for(stack).and_then(inventory_slot) != Some(slot) {
+        let place = |s| if s == slot::MAINHAND { Some(p.inv.selected) } else { inventory_slot(s) };
+        if stack.is_empty() || stand::made_for(stack).and_then(place) != Some(slot) {
             return;
         }
         let Some((java, bedrock)) = stand::equip_sound(stack) else { return };
-        self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
+        // (A player's sound, also when the item makes the noise of something else.)
+        self.broadcast_near(pos, 16.0, Event::MobSound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0, source: 7, entity: "minecraft:player", baby: false, block: 0 });
         let height = match slot {
             inventory::OFFHAND => return,
+            _ if slot == p.inv.selected => return,
             inventory::HEAD => 1.52,
             inventory::FEET => 0.0,
             _ => 0.9,
@@ -150,7 +153,7 @@ impl Sim {
     /// `old`: that is heard at once and each time, also when it is the same piece with something
     /// about it changed. (What players do themselves is heard at the end of their turn.)
     pub(super) fn worn_by_command(&mut self, id: i32, slot: usize, old: &ItemStack) {
-        let (Some(i), Some(p)) = (WORN.iter().position(|s| *s == slot), self.players.get_mut(&id)) else { return };
+        let Some(p) = self.players.get_mut(&id) else { return };
         // (Not in the first tick of a body.)
         if p.emit.armor.is_none() || p.inv.at(slot).stacks_with(old) {
             return;
@@ -161,8 +164,8 @@ impl Sim {
         }
         let fits = stand::made_for(p.inv.at(slot)).is_some();
         self.worn_sound(id, slot);
-        // What the other hand holds is not worn (`Player.doesEmitEquipEvent`).
-        if i < 4 {
+        // What a hand holds is not worn (`Player.doesEmitEquipEvent`).
+        if WORN[..4].contains(&slot) {
             self.entity_game_event(if fits { GameEvent::Equip } else { GameEvent::Unequip }, id);
         }
     }

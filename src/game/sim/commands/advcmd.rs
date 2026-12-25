@@ -475,7 +475,9 @@ impl Sim {
         let before = std::mem::replace(&mut self.cmd.adv.generation, now);
         // (Often a reload brings other functions only.)
         if !had_tree || before < self.cmd.fns.data_since {
-            let (tree, trig) = load_tree(&self.cmd.fns.adv_files);
+            // (Nobody else asks for the files, and as JSON they take ten times what they are.)
+            let files = std::mem::take(&mut self.cmd.fns.adv_files);
+            let (tree, trig) = load_tree(&files);
             self.cmd.adv.tree = Arc::new(tree);
             self.cmd.adv.trig = Arc::new(trig);
         }

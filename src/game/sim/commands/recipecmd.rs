@@ -26,7 +26,7 @@ impl Sim {
             let Some(p) = self.players.get_mut(&id) else { continue };
             let changed = if give { p.book.add(&list) } else { p.book.remove(&list) };
             // Vanilla counts recipe book entries (a recipe may have several, or none).
-            let n = changed.iter().map(|i| r.displays_of.get(i).map_or(0, Vec::len)).sum::<usize>() as i32;
+            let n = changed.iter().map(|i| r.displays_of(*i).len()).sum::<usize>() as i32;
             self.recipe_book_changed(id, changed, give);
             tr.track(id, n);
         }
