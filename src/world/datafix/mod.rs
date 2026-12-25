@@ -119,7 +119,7 @@ fn elements(t: Tag) -> Vec<Tag> {
 }
 
 /// What the steps do to compounds, in the words of vanilla's `Dynamic`.
-trait Fields {
+pub(super) trait Fields {
     fn as_mut(&mut self) -> &mut Compound;
 
     /// Another name for a field.
