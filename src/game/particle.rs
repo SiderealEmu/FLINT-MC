@@ -18,6 +18,41 @@ pub struct Particle {
     pub always: bool,
 }
 
+/// The Bedrock "name" of crumbs that a command or a plugin asks for: Bedrock has no particle of
+/// that kind to name, its server shows them as level events (`Particle::crumbs_of`).
+pub const CRUMBS: &str = "crumbs";
+
+/// What crumbs are of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Of {
+    Block(u16),
+    Item(u16),
+}
+
+impl Particle {
+    /// The same for a command: blocks' and items' crumbs are for Bedrock too. (Where the game
+    /// itself makes some, Bedrock is told in its own way.)
+    pub fn asked_for(mut self) -> Particle {
+        if self.bedrock.is_empty() && self.crumbs_of().is_some() {
+            self.bedrock = CRUMBS;
+        }
+        self
+    }
+
+    pub fn crumbs_of(&self) -> Option<Of> {
+        let item = |n: &str| crate::data::items::item_id(n).map(Of::Item);
+        let mut r = crate::net::buf::Reader::new(&self.java);
+        let _ = r.var();
+        match name(self.ty) {
+            "block" | "falling_dust" => r.var().ok().map(|s| Of::Block(s as u16)),
+            "item" => r.var().ok().map(|i| Of::Item(i as u16)),
+            "item_slime" => item("slime_ball"),
+            "item_cobweb" => item("cobweb"),
+            _ => None,
+        }
+    }
+}
+
 /// Whether what Java clients are told is crumbs of air, which they draw as nothing
 /// (`TerrainParticle.createTerrainParticle`).
 pub fn shows_nothing(java: &[u8]) -> bool {
@@ -419,3 +454,23 @@ pub static BEDROCK: [&str; 128] = [
     "minecraft:firefly_particle",
     "minecraft:sulfur_cube_goo",
 ];
+
+#[cfg(test)]
+mod crumb_tests {
+    use super::*;
+
+    #[test]
+    fn commands_crumbs_are_for_bedrock_too() {
+        let asked = |n: &str, opts: &str| {
+            let opts = crate::command::snbt::parse_str(opts).ok().unwrap();
+            parse(by_name(&format!("minecraft:{n}")).unwrap(), opts.as_compound()).unwrap().asked_for()
+        };
+        let id = |n| crate::data::items::item_id(n).unwrap();
+        let stone = asked("block", "{block_state:\"minecraft:stone\"}");
+        assert_eq!((stone.bedrock, stone.crumbs_of()), (CRUMBS, Some(Of::Block(1))));
+        assert_eq!(asked("item", "{item:{id:\"minecraft:apple\"}}").crumbs_of(), Some(Of::Item(id("apple"))));
+        assert_eq!(asked("item_slime", "{}").crumbs_of(), Some(Of::Item(id("slime_ball"))));
+        assert_eq!(asked("flame", "{}").bedrock, "minecraft:basic_flame_particle");
+        assert_eq!(of_block(1).bedrock, "", "the game tells Bedrock itself");
+    }
+}
