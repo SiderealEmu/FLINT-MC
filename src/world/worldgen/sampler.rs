@@ -16,6 +16,8 @@ pub trait FieldSampler: Send + Sync {
     fn sample_value(&self, x: i32, y: i32, z: i32) -> f32;
     /// It is 0 everywhere above this.
     fn max_y(&self) -> i32;
+    /// Whether it is surely 0 in all of a box (its lowest block, its highest).
+    fn is_zero_in(&self, low: [i32; 3], high: [i32; 3]) -> bool;
     /// Of a `Beardifier`: ground that is made as high as a structure wants it.
     fn even_ground(&self) -> Option<&super::structure::even::Ground> {
         None
@@ -61,10 +63,10 @@ pub struct Ctx<'a> {
     cells: Option<Vec<CacheCell>>,
     pool: Vec<Vec<f32>>,
     large: Vec<Vec<f32>>,
-    /// While a volume is sampled in parts: where the whole of it starts along x, its size,
-    /// and the grids sampled for the whole of it (whose sampler, where, the values).
-    whole: Option<(i32, i32)>,
-    grids: Vec<(*const Sampler, Volume, Vec<f32>)>,
+    /// While a volume is sampled in parts: the whole of it, and the grids sampled for the
+    /// whole of it (whose sampler, where, the values).
+    pub(super) whole: Option<Volume>,
+    pub(super) grids: Vec<(*const Sampler, Volume, Vec<f32>)>,
     pub beardifier: Option<&'a dyn FieldSampler>,
     /// The land, if a plugin made it and there are to be caves in it.
     pub land: Option<&'a dyn KnowsLand>,
@@ -108,6 +110,14 @@ impl<'a> Ctx<'a> {
         let pool = if v.capacity() > LARGE { &mut self.large } else { &mut self.pool };
         if pool.len() < 64 {
             pool.push(v);
+        }
+    }
+
+    /// Lets go of all grids of whole volumes but the first `keep`.
+    pub(super) fn release_grids(&mut self, keep: usize) {
+        while self.grids.len() > keep {
+            let (_, _, b) = self.grids.pop().unwrap();
+            self.release(b);
         }
     }
 
@@ -396,16 +406,15 @@ impl Sampler {
         if vol.size_x <= PART || vol.size_y == 1 || vol.step_x != 1 || ctx.whole.is_some() || matches!(self, Sampler::Undivided(_)) {
             return self.sample_volume(ctx, out, vol);
         }
-        ctx.whole = Some((vol.min_x, vol.size_x));
+        let kept = ctx.grids.len();
+        ctx.whole = Some(*vol);
         for (i, out) in out.chunks_mut(PART as usize * vol.stride_x()).enumerate() {
             let x = i as i32 * PART;
             let part = Volume { min_x: vol.min_x + x, size_x: PART.min(vol.size_x - x), ..*vol };
             self.sample_volume(ctx, out, &part);
         }
         ctx.whole = None;
-        while let Some((_, _, b)) = ctx.grids.pop() {
-            ctx.release(b);
-        }
+        ctx.release_grids(kept);
     }
 
     pub fn sample_volume(&self, ctx: &mut Ctx, out: &mut [f32], vol: &Volume) {
@@ -1196,32 +1205,59 @@ fn upscale_planned(
             upscale::get([px.mode, py.mode, pz.mode], [px.cell_size, py.cell_size, pz.cell_size]).upscale(px, py, pz, out, vol, cells, &cv);
         }
     };
-    // One part of a larger volume: its corners are a stretch of the whole volume's.
-    if let Some((min_x, size_x)) = ctx.whole
-        && let Some(wx) = upscale::plan(mode[0], cell[0], min_x, size_x, 1)
-        && !wx.exact
-        && wx.sample_step == px.sample_step
-        && px.sample_min >= wx.sample_min
-        && (px.sample_min - wx.sample_min) % wx.sample_step == 0
-        && (px.sample_min - wx.sample_min) / wx.sample_step + px.sample_count <= wx.sample_count
+    // One part of a larger volume: its corners are some of the whole volume's.
+    if let Some(at) = corners_of_whole(ctx, input, mode, cell)
+        && let Some([x, y, z]) = place_in(&cv, &ctx.grids[at].1)
     {
-        let grid = Volume { size_x: wx.sample_count, min_x: wx.sample_min, ..cv };
-        let at = match ctx.grids.iter().position(|g| std::ptr::eq(g.0, input) && g.1 == grid) {
-            Some(at) => at,
-            None => {
-                let mut b = ctx.acquire(grid.size());
-                let whole = ctx.whole.take();
-                input.sample_volume(ctx, &mut b, &grid);
-                ctx.whole = whole;
-                ctx.grids.push((input, grid, b));
-                ctx.grids.len() - 1
-            }
-        };
-        let from = ((px.sample_min - wx.sample_min) / wx.sample_step) as usize * grid.stride_x();
-        return upscale(&ctx.grids[at].2[from..from + cv.size()]);
+        let grid = ctx.grids[at].1;
+        if cv.size_y == grid.size_y && cv.size_z == grid.size_z {
+            let from = grid.index(x, 0, 0);
+            return upscale(&ctx.grids[at].2[from..from + cv.size()]);
+        }
+        let mut cb = ctx.acquire(cv.size());
+        let rows = cv.size_y as usize;
+        for (i, to) in cb.chunks_exact_mut(rows).enumerate() {
+            let i = i as i32;
+            let from = grid.index(x + i / cv.size_z, y, z + i % cv.size_z);
+            to.copy_from_slice(&ctx.grids[at].2[from..from + rows]);
+        }
+        upscale(&cb);
+        return ctx.release(cb);
     }
     let mut cb = ctx.acquire(cv.size());
     input.sample_volume(ctx, &mut cb, &cv);
     upscale(&cb);
     ctx.release(cb);
+}
+
+/// The samples of an `Upscale`'s input for all of the volume that is sampled in parts: their
+/// place in `Ctx::grids`. None if there is no such volume, or its blocks are the samples.
+pub(super) fn corners_of_whole(ctx: &mut Ctx, input: &Sampler, mode: [Mode; 3], cell: [i32; 3]) -> Option<usize> {
+    let whole = ctx.whole?;
+    let x = upscale::plan(mode[0], cell[0], whole.min_x, whole.size_x, whole.step_x).filter(|x| !x.exact)?;
+    let y = upscale::plan(mode[1], cell[1], whole.min_y, whole.size_y, whole.step_y)?;
+    let z = upscale::plan(mode[2], cell[2], whole.min_z, whole.size_z, whole.step_z)?;
+    let grid = Volume::stepped(x.sample_count, y.sample_count, z.sample_count, x.sample_min, y.sample_min, z.sample_min, x.sample_step, y.sample_step, z.sample_step);
+    if let Some(at) = ctx.grids.iter().position(|g| std::ptr::eq(g.0, input) && g.1 == grid) {
+        return Some(at);
+    }
+    let mut b = ctx.acquire(grid.size());
+    ctx.whole = None;
+    input.sample_volume(ctx, &mut b, &grid);
+    ctx.whole = Some(whole);
+    ctx.grids.push((input, grid, b));
+    Some(ctx.grids.len() - 1)
+}
+
+/// Where in `grid` the points of `part` start, if all of them are points of `grid`.
+fn place_in(part: &Volume, grid: &Volume) -> Option<[i32; 3]> {
+    let along = |min: i32, step: i32, n: i32, of_min: i32, of_step: i32, of_n: i32| {
+        let from = (min - of_min) / step;
+        (step == of_step && min >= of_min && (min - of_min) % step == 0 && from + n <= of_n).then_some(from)
+    };
+    Some([
+        along(part.min_x, part.step_x, part.size_x, grid.min_x, grid.step_x, grid.size_x)?,
+        along(part.min_y, part.step_y, part.size_y, grid.min_y, grid.step_y, grid.size_y)?,
+        along(part.min_z, part.step_z, part.size_z, grid.min_z, grid.step_z, grid.size_z)?,
+    ])
 }

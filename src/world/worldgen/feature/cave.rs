@@ -205,8 +205,15 @@ impl Place for VegetationPatch {
 // ---------------------------------------------------------------- multiface growth
 
 /// `MultifaceBlock.hasFace`.
+#[inline]
 pub fn has_face(s: u16, d: Dir) -> bool {
-    prop_value(s, d.name()) == Some("true")
+    /// One bit for each direction whose property is true, by state.
+    static FACES: OnceLock<Vec<u8>> = OnceLock::new();
+    let faces = FACES.get_or_init(|| {
+        let states = facts().states() as u16;
+        (0..states).map(|s| Dir::ALL.iter().fold(0, |all, d| all | (prop_bool(s, d.name()) as u8) << *d as u8)).collect()
+    });
+    faces[s as usize] >> d as u8 & 1 != 0
 }
 
 /// `MultifaceBlock` placement and `MultifaceSpreader` for glow lichen and sculk veins.
@@ -243,10 +250,21 @@ impl Multiface {
         Some(with_prop(s, d.name(), "true"))
     }
 
+    /// Whether what is at a place could make room, whichever face is to grow there. (Half of
+    /// `stateCanBeReplaced`; asked first, since most places are rock.)
+    fn makes_room(&self, existing: u16) -> bool {
+        is_air(existing)
+            || block_of(existing) == self.block
+            || (block_of(existing) == blocks().water && facts().fluid(existing).source)
+            || (self.sculk && replaceable(existing))
+    }
+
     fn can_be_replaced(&self, l: &Region, source: P, at: P, face: Dir, existing: u16) -> bool {
-        let default = |e: u16| is_air(e) || block_of(e) == self.block || (block_of(e) == blocks().water && facts().fluid(e).source);
+        if !self.makes_room(existing) {
+            return false;
+        }
         if !self.sculk {
-            return default(existing);
+            return true;
         }
         static B: OnceLock<[u16; 3]> = OnceLock::new();
         let b = B.get_or_init(|| [block_index("sculk"), block_index("sculk_catalyst"), block_index("moving_piston")]);
@@ -264,10 +282,7 @@ impl Multiface {
         if !f.is_empty() && !f.is_source_of(FLUID_WATER) {
             return false;
         }
-        if in_tag(existing, tag("fire")) {
-            return false;
-        }
-        replaceable(existing) || default(existing)
+        !in_tag(existing, tag("fire"))
     }
 
     pub fn can_spread_into(&self, l: &Region, source: P, at: P, face: Dir) -> bool {
@@ -296,6 +311,18 @@ impl Multiface {
     /// sculk vein's same-space spreader).
     pub fn spread_all(&self, l: &mut Region, s: u16, p: P, post: bool, same_only: bool) -> u32 {
         let mut n = 0;
+        // Which of the places around make room, looked up when first asked for (a bit each: 9 for
+        // a step along X, 3 along Y, 1 along Z). What grows here never changes that: it takes a
+        // place that makes room, and makes room itself.
+        let (mut known, mut open) = (0u32, 0u32);
+        let mut makes_room = |l: &Region, q: P| {
+            let bit = 1 << ((q.x - p.x + 1) * 9 + (q.y - p.y + 1) * 3 + (q.z - p.z + 1));
+            if known & bit == 0 {
+                known |= bit;
+                open |= if self.makes_room(l.get(q)) { bit } else { 0 };
+            }
+            open & bit != 0
+        };
         for from in Dir::ALL {
             if !(self.other_valid_source(s) || has_face(s, from)) {
                 continue;
@@ -305,10 +332,10 @@ impl Multiface {
                     continue;
                 }
                 let target = if same_only {
-                    Some((p, toward)).filter(|&(q, face)| self.can_spread_into(l, p, q, face))
+                    Some((p, toward)).filter(|&(q, face)| makes_room(l, q) && self.can_spread_into(l, p, q, face))
                 } else {
                     let candidates = [(p, toward), (p.rel(toward), from), (p.rel(toward).rel(from), toward.opposite())];
-                    candidates.into_iter().find(|&(q, face)| self.can_spread_into(l, p, q, face))
+                    candidates.into_iter().find(|&(q, face)| makes_room(l, q) && self.can_spread_into(l, p, q, face))
                 };
                 if let Some((q, face)) = target {
                     let old = l.get(q);

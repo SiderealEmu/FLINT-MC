@@ -235,6 +235,21 @@ impl<T: Copy + PartialEq> Layers<T> {
         self.each[at][i % PART] = v;
     }
 
+    /// `set` for `n` values above each other, a layer apart, from the lowest.
+    pub fn set_up(&mut self, from: usize, n: usize, v: T) {
+        let mut done = 0;
+        while done < n {
+            let i = from + done * 256;
+            let here = (n - done).min((PART - i % PART).div_ceil(256));
+            // The first makes a plain array of the section, unless all of it is `v`.
+            self.set(i, v);
+            if let Part::Each(at) = self.parts[i / PART] {
+                self.each[at][i % PART..].iter_mut().step_by(256).take(here).for_each(|to| *to = v);
+            }
+            done += here;
+        }
+    }
+
     /// Take as little room as can still be read, for a chunk that has to wait: a quarter to a
     /// twentieth. What is written to later is laid out plainly again, section by section.
     pub fn slim(&mut self) {
@@ -339,6 +354,10 @@ mod tests {
         }
         a.fill_layer(70, 9);
         plain[70 * 256..71 * 256].fill(9);
+        for (from, n, v) in [(5, 1, 7), (256 * 3 + 255, 40, 8), (256 * 15 + 17, 2, 6), (256 * 16, 16, 5), (256 * 330, 54, 0), (77, 0, 9)] {
+            a.set_up(from, n, v);
+            (0..n).for_each(|k| plain[from + k * 256] = v);
+        }
         assert!(a.iter().eq(plain.iter()) && (0..plain.len()).all(|i| a[i] == plain[i]));
         assert_eq!(a.sections().filter(|s| matches!(s, Values::All(0))).count(), 4);
         let b = Layers::from_slice(&plain);

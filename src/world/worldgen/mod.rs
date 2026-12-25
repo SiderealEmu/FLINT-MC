@@ -7,6 +7,7 @@ pub mod biome;
 pub mod blend;
 mod bound;
 pub mod carver;
+mod cells;
 pub mod df;
 pub mod far;
 pub mod feature;
