@@ -18,6 +18,12 @@ says for each function how often it went well. The same seed makes the same call
 world answers the same; `--from` and `--until` pick a stretch of them, `--only` and `--skip`
 functions. The settings can be changed while the server runs (`plugins/mess/config.toml`).
 
+With `--things 60` the plugin brings 60 random items (`mess:i0` and on), as many blocks (`mess:b0`)
+and some models, mobs, sounds, recipes, enchantments, paintings, particles and so on (`things.js`), other
+ones for each `--seed`. What is not allowed about one is told in the server's log, and it is left
+out. The real Java game says in its log which pictures and models it misses; it takes a look to see
+whether a block looks as it should.
+
 What clients make of it needs a client that is as strict as the real ones. Start the server with
 `--alone --secs 600` and join it:
 

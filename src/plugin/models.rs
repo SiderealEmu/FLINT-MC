@@ -525,7 +525,7 @@ pub fn java_files(m: &Model, zip: &mut Zip) {
     let model = json!({ "parent": "minecraft:block/block", "textures": textures, "elements": java_elements(&m.elements, &m.keys) });
     zip.file(&format!("assets/{ns}/models/model/{name}.json"), &to_bytes(&model));
     for (key, png) in m.keys.iter().zip(&m.textures) {
-        zip.file(&format!("assets/{ns}/textures/block/model/{name}/{key}.png"), png);
+        zip.picture(&format!("assets/{ns}/textures/block/model/{name}/{key}.png"), png);
     }
 }
 
