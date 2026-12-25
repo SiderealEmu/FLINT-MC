@@ -124,6 +124,13 @@ pub(super) fn map(bytes: usize) -> Option<usize> {
     (p != libc::MAP_FAILED).then_some(p as usize)
 }
 
+/// Whether all is left to mimalloc: the way out should there ever be a fault in here. (Asked of the
+/// system itself, for to ask in Rust takes memory.)
+pub(super) fn turned_off() -> bool {
+    // SAFETY: a name that ends in 0. What comes back is only compared.
+    unsafe { !libc::getenv(c"FLINT_PLAIN_MEMORY".as_ptr()).is_null() }
+}
+
 /// The first of `n` set bits beside each other in a word (n from 1 to 64).
 fn run_in(word: u64, n: usize) -> Option<usize> {
     // After each step a bit says that `have` bits from it on are set.
@@ -379,7 +386,7 @@ fn start() -> usize {
     if START.load(Ordering::Acquire) == UNKNOWN {
         // SAFETY: a question with no conditions.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
-        let start = map(ROOM).filter(|&start| {
+        let start = (!turned_off()).then(|| map(ROOM)).flatten().filter(|&start| {
             let mut new = (0..ROWS).map(|i| Row::new(start + i * (ROOM / ROWS), ROOM / ROWS, page));
             rows.iter_mut().all(|row| new.next().flatten().map(|new| **row = new).is_some())
         });

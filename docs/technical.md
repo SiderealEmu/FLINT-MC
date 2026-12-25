@@ -136,6 +136,7 @@ what it sends.
   thread frees what another made. Together with the next point: 30 players far apart 344 MB of
   data before and 305 MB now, and 47 MB in place of 96 a minute after they left; 100 walking 105 and
   88 MB, with the same CPU time or a little less ([`src/memory/trays.rs`](../src/memory/trays.rs)).
+  `FLINT_PLAIN_MEMORY=1` in the environment leaves all of this to mimalloc.
 - **New land's to-do list is numbers.** Water that will run and leaves that will look for their
   tree are hundreds of scheduled ticks in each new chunk, and out of players' reach they wait for
   ever. In the form they are saved in they weigh more than the chunk. The generator hands them

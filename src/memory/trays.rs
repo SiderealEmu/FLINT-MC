@@ -19,7 +19,7 @@
 //! What is free is written down beside the trays, not on them, so nothing has to be read again
 //! that nobody uses.
 
-use super::shelf::map;
+use super::shelf::{map, turned_off};
 use std::alloc::Layout;
 use std::cell::{Cell, UnsafeCell};
 use std::ptr::null_mut;
@@ -325,7 +325,7 @@ fn start() -> usize {
         // SAFETY: a question with no conditions.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
         // (With larger pages a tray would not go back by itself.)
-        let room = if page == TRAY { map(ROOM) } else { None };
+        let room = if page == TRAY && !turned_off() { map(ROOM) } else { None };
         let notes = map(TRAYS * size_of::<Tray>() + 3 * WORDS * 8);
         NOTES.store(notes.unwrap_or(0), Ordering::Release);
         START.store(room.filter(|_| notes.is_some()).unwrap_or(NOWHERE), Ordering::Release);

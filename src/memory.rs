@@ -19,7 +19,8 @@
 //! What is of middle size, from 2 to 64 KiB, does not come from mimalloc at all ([`shelf`]), nor
 //! does what is small ([`trays`]).
 //!
-//! All of it was measured on Linux. Elsewhere mimalloc has it its way.
+//! All of it was measured on Linux. Elsewhere mimalloc has it its way, and also there with
+//! `FLINT_PLAIN_MEMORY=1` in the environment.
 
 #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
 mod shelf;
@@ -304,6 +305,111 @@ mod tests {
                 });
             }
             drop(txs);
+        });
+    }
+
+    /// Everything at once, on more threads than cores: blocks of all sizes and alignments that grow
+    /// and shrink, blocks one thread takes and another frees, threads that end with blocks at
+    /// hand and others that begin, rests and pages given back. What is written in a block stays,
+    /// and one that is to be zero is. `FLINT_HAMMER=60` goes on for so many seconds.
+    #[test]
+    #[cfg(feature = "mimalloc")]
+    fn hammered_from_many_threads() {
+        use super::Alloc;
+        use std::alloc::{GlobalAlloc, Layout};
+        use std::sync::Mutex;
+        use std::time::{Duration, Instant};
+        struct Block(*mut u8, Layout, u64);
+        unsafe impl Send for Block {}
+        impl Block {
+            fn new(rng: &mut fastrand::Rng) -> Block {
+                // Mostly small ones, some of the middle, and a few beyond.
+                let most = [64, 512, 2100, 2100, 70_000, 600_000][rng.usize(..6).min(rng.usize(..6))];
+                let l = Layout::from_size_align(rng.usize(1..most), 1 << [rng.u32(..5), rng.u32(..13)][(rng.u32(..8) == 0) as usize]).unwrap();
+                let zero = rng.u32(..4) == 0;
+                let p = unsafe { if zero { Alloc.alloc_zeroed(l) } else { Alloc.alloc(l) } };
+                assert!(!p.is_null() && p as usize % l.align() == 0, "{l:?}");
+                assert!(!zero || unsafe { std::slice::from_raw_parts(p, l.size()) }.iter().all(|b| *b == 0), "{l:?}");
+                let mut b = Block(p, l, rng.u64(..));
+                b.fill(0);
+                b
+            }
+            fn byte(&self, i: usize) -> u8 {
+                (self.2 >> (i % 8 * 8)) as u8 ^ (i / 8) as u8
+            }
+            fn fill(&mut self, from: usize) {
+                (from..self.1.size()).for_each(|i| unsafe { self.0.add(i).write(self.byte(i)) });
+            }
+            fn check(&self, n: usize) {
+                assert!((0..n).all(|i| unsafe { self.0.add(i).read() } == self.byte(i)), "{:?}", self.1);
+            }
+            fn resize(&mut self, size: usize) {
+                let was = self.1.size();
+                self.0 = unsafe { Alloc.realloc(self.0, self.1, size) };
+                assert!(!self.0.is_null() && self.0 as usize % self.1.align() == 0);
+                self.1 = Layout::from_size_align(size, self.1.align()).unwrap();
+                self.check(was.min(size));
+                self.fill(was.min(size));
+            }
+        }
+        impl Drop for Block {
+            fn drop(&mut self) {
+                self.check(self.1.size());
+                unsafe { Alloc.dealloc(self.0, self.1) };
+            }
+        }
+        let secs = std::env::var("FLINT_HAMMER").ok().and_then(|s| s.parse().ok()).unwrap_or(1.0);
+        let (until, table) = (Instant::now() + Duration::from_secs_f64(secs), Mutex::new(Vec::<Block>::new()));
+        std::thread::scope(|s| {
+            for lane in 0..12 {
+                let table = &table;
+                s.spawn(move || {
+                    let mut lives = 0;
+                    while lives == 0 || Instant::now() < until {
+                        lives += 1;
+                        // One after the other, each with a short life.
+                        std::thread::scope(|s| {
+                            s.spawn(|| {
+                                let mut rng = fastrand::Rng::with_seed(lane * 1_000_000 + lives);
+                                let mut mine: Vec<Block> = Vec::new();
+                                for turn in 0..rng.usize(1..6000) {
+                                    match rng.u32(..100) {
+                                        0..45 => mine.push(Block::new(&mut rng)),
+                                        45..80 if !mine.is_empty() => drop(mine.swap_remove(rng.usize(..mine.len()))),
+                                        80..90 if !mine.is_empty() => {
+                                            let i = rng.usize(..mine.len());
+                                            let size = mine[i].1.size();
+                                            mine[i].resize(rng.usize(1..size * 2 + 40));
+                                        }
+                                        90..95 => {
+                                            let n = rng.usize(..=mine.len().min(40));
+                                            let given = mine.split_off(mine.len() - n);
+                                            table.lock().unwrap().extend(given);
+                                        }
+                                        95..98 => {
+                                            let mut t = table.lock().unwrap();
+                                            let n = rng.usize(..=t.len().min(60));
+                                            let from = t.len() - n;
+                                            mine.extend(t.drain(from..));
+                                        }
+                                        _ if turn % 7 == 0 => super::give_up_pages(),
+                                        _ if turn % 7 == 1 => super::release(),
+                                        _ => {}
+                                    }
+                                }
+                                // Half of what is left is for others to free.
+                                mine.truncate(mine.len() / 2 + 1);
+                                table.lock().unwrap().append(&mut mine);
+                            });
+                        });
+                        let mut t = table.lock().unwrap();
+                        let n = t.len().saturating_sub(3000);
+                        let old: Vec<Block> = t.drain(..n).collect();
+                        drop(t);
+                        drop(old);
+                    }
+                });
+            }
         });
     }
 
