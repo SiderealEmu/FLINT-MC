@@ -85,7 +85,7 @@ impl Sim {
             return false;
         }
         let (id, seq, blocks) = match *msg {
-            ToGame::Dig { id, x, y, z, seq, .. } => (id, seq, vec![[x, y, z]]),
+            ToGame::Dig { id, seq, .. } => (id, seq, Vec::new()),
             ToGame::UseItemOn { id, x, y, z, face, seq, .. } => (id, seq, vec![[x, y, z], commands::face_step([x, y, z], face)]),
             ToGame::UseItem { id, seq, .. } => (id, seq, Vec::new()),
             _ => return false,
@@ -124,5 +124,54 @@ impl Sim {
         if placed != Some(true) {
             log::warn!("There was no place for the bonus chest near the spawn");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game::Dig;
+    use crate::game::sim::environment_tests::join;
+    use crate::game::sim::redstone_tests::sim;
+
+    #[test]
+    fn five_days_to_play() {
+        let mut t = sim("demo");
+        t.cmd.admin.settings.demo = true;
+        let (id, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
+        t.players.get_mut(&id).unwrap().gamemode = 1;
+        let mut told = move || {
+            let mut out = Vec::new();
+            while let Ok(e) = rx.try_recv() {
+                match &*e {
+                    Event::GameEvent { event: DEMO_EVENT, value } => out.push(value.to_string()),
+                    Event::Message { text, .. } if format!("{:?}", text.0).contains("demo.") => out.push(text.to_plain()),
+                    _ => {}
+                }
+            }
+            out
+        };
+        let mut at = |t: &mut Sim, time: u64| {
+            t.world.set_game_time(time);
+            t.tick_demo();
+            told()
+        };
+        (0..20).for_each(|n| assert!(at(&mut t, n).is_empty()));
+        assert_eq!(at(&mut t, 20), ["0"]);
+        assert_eq!(at(&mut t, 100), ["101"]);
+        assert_eq!(at(&mut t, 500), ["This demo will last five game days. Do your best!"]);
+        assert_eq!(at(&mut t, 4 * DAY + 22_000), ["Your time is almost up!"]);
+        assert_eq!(at(&mut t, PLAY_TICKS), ["104"]);
+        let dig = |t: &mut Sim, x: i32| {
+            t.take(ToGame::Dig { id, action: Dig::Start, x, y: -61, z: 0, face: 1, seq: 1 });
+            t.world.get_block(x, -61, 0) == crate::data::generated::AIR
+        };
+        assert!(dig(&mut t, 1), "one may still dig");
+        for n in 1..=101 {
+            assert!(at(&mut t, PLAY_TICKS + n).is_empty());
+        }
+        assert!(!dig(&mut t, 2), "it is over");
+        assert_eq!(at(&mut t, PLAY_TICKS + 102), ["The demo time has expired. Buy the game to continue or start a new world!"]);
+        assert!(!dig(&mut t, 2) && at(&mut t, PLAY_TICKS + 103).is_empty(), "told now and then");
     }
 }

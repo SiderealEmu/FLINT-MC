@@ -72,7 +72,8 @@ class Server:
         shutil.rmtree(self.dir, ignore_errors=True)
         os.makedirs(self.dir)
         if world:
-            shutil.copytree(world, self.dir + '/world')
+            # (Without its forced chunks, or both would load land and save it.)
+            shutil.copytree(world, self.dir + '/world', ignore=shutil.ignore_patterns('chunks.dat', 'chunk_tickets.dat'))
         if side == 'vanilla':
             for part in ('libraries', 'versions'):
                 os.symlink(os.path.join(os.path.dirname(os.path.abspath(jar)), part), f'{self.dir}/{part}')
@@ -168,8 +169,8 @@ def chest():
         x, y, z = map(int, re.findall(r'-?\d+', s.ask('forceload query')[0] and spawn(s))[:3])
         s.ask(f'forceload add {x - 16} {z - 16} {x + 16} {z + 16}')
         time.sleep(3)
-        area = f'{x - 14} {y - 8} {z - 14} {x + 14} {y + 8} {z + 14}'
-        found.append([re.sub(r'\D+', ' ', s.ask(f'fill {area} minecraft:{to} replace minecraft:{what}')[0]).strip() for what, to in (('chest', 'stone'), ('torch', 'air'))])
+        area = f'{x & -16} {y - 60} {z & -16} {x | 15} {y + 60} {z | 15}'
+        found.append([s.ask(f'fill {area} minecraft:{to} replace minecraft:{what}')[0] for what, to in (('chest', 'stone'), ('torch', 'air'))])
         s.stop()
     tell('chests and torches', *found)
 
@@ -186,9 +187,9 @@ def spawn(s):
 
 def demo():
     """--demo: what a player is told in its five days, and what is left to them after."""
-    pair = both('demo', ['--demo'], level='flat')
     told = []
-    for s in pair:
+    for side in SIDES:  # (The first day goes by while one waits for the other.)
+        s = Server(side, 'demo', ['--demo'], level='flat').start()
         s.ask('gamerule spawn_mobs false', 'gamerule respawn_radius 0')
         b = tf.join(s.game, ('Ann',))[0]
         time.sleep(2.5)
@@ -206,7 +207,7 @@ def demo():
         time.sleep(1)
         after = [(k, v) for _, k, v in b.log[n:] if k in ('system_chat', 'block_update', 'block_changed_ack')]
         still = s.ask(f'execute if block {x} {y - 1} {z} grass_block')[0]
-        told.append(([(k, v) for _, k, v in b.log[:n] if k == 'game_event' and str(v).startswith('05') or k == 'system_chat' and 'demo' in str(v)], after, still))
+        told.append(([(k, v) for _, k, v in b.log[:n] if k == 'game_event' and str(v).startswith('\\x05') or k == 'system_chat' and 'demo' in str(v)], after, still))
         b.sock.close()
         s.stop()
     for what, v, f in zip(('events and chat', 'a block dug after the end', 'the block'), *told):
@@ -225,8 +226,10 @@ def upgrade():
             s.stop()
         v, f = (chunks(s.dir + '/world') for s in pair)
         tell(f'{" ".join(args)}: chunks', len(v), len(f))
+        # (Vanilla forgets the last chunk of some folders.)
+        print('  left as they were by vanilla:', [k for k in sorted(v) if v[k].get('DataVersion') != f.get(k, v[k]).get('DataVersion')])
         wrong = {}
-        for k in sorted(set(v) & set(f)):
+        for k in sorted(k for k in set(v) & set(f) if v[k].get('DataVersion') == f[k].get('DataVersion')):
             for path in differ(v[k], f[k]):
                 wrong.setdefault((k[0], path), []).append(k)
         for (folder, path), at in sorted(wrong.items(), key=lambda w: -len(w[1]))[:25]:
@@ -262,7 +265,8 @@ def differ(a, b, path=''):
     if isinstance(a, dict) and isinstance(b, dict):
         for k in sorted(set(a) | set(b)):
             if k not in a or k not in b:
-                yield f'{path}/{k}'
+                if not nothing(a.get(k, b.get(k))):
+                    yield f'{path}/{k}'
             else:
                 yield from differ(a[k], b[k], f'{path}/{k}')
     elif isinstance(a, list) and isinstance(b, list) and len(a) == len(b) and a and isinstance(a[0], dict):
@@ -274,6 +278,11 @@ def differ(a, b, path=''):
                     yield p
     elif a != b:
         yield path
+
+
+def nothing(v):
+    """Whether a field says as much as none (0, an empty list, places without items)."""
+    return not v or isinstance(v, list) and not any(v)
 
 
 def dig(tree, path):
