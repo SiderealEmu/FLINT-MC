@@ -9,7 +9,7 @@ that each packet belongs to one command. Told is what only one server said, but 
 differ (chance). ONLY=title,bossbar: only these commands. LENGTH=40: commands in a batch. FAST=3: ticks to wait. BATCH=3,5: only these
 (SHOW=1 prints its commands). TELL=item: all that is said with this in it. NEAR=1: what comes one command sooner or later is the same
 (for what happens every so many ticks), and commands with chance in them are looked at too: told is what both vanillas say or neither.
-SKIP=slime|silverfish: nothing with this in it is told.
+SKIP=slime|silverfish: nothing with this in it is told. PACKS=FOLDER,...: these data packs are in the worlds too (such as deeds.py's).
 """
 import collections
 import json
@@ -262,6 +262,7 @@ class Side(cz.Side):
         shutil.rmtree(folder, ignore_errors=True)
         os.makedirs(f'{folder}/world')
         cz.write_pack(f'{folder}/world')
+        for p in filter(None, os.environ.get('PACKS', '').split(',')): shutil.copytree(p, f'{folder}/world/datapacks/{os.path.basename(p)}')
         self.server = s = ws.Server(kind, folder, where, 'flat', 'false')
         self.name, self.bots, self.batch, self.answers = kind, [], 0, []
         self.rcon = s
