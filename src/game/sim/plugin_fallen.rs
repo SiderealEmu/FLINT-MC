@@ -64,6 +64,7 @@ impl Sim {
             Deed::Fade(id) => self.end_fade(id),
             Deed::Screen(id) => self.end_opened_screen(id),
             Deed::Sea(id) => self.plug_still_sea(id),
+            Deed::StormLeaves(id) => self.plug_calm_leaves(id),
             Deed::Compass(id) => self.plug_compass(id, None),
             Deed::View(id) => self.plug_view_distance(id, None),
             Deed::Shaking(id) => self.plug_shake(id, 0.0, 0),

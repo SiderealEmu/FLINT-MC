@@ -45,6 +45,7 @@ use super::menu_pictures;
 use super::models::{self, Model};
 use super::pieces;
 use super::languages::{Line, Names};
+use super::leaves::Leaves;
 use super::pack_files::{self, Extra};
 use super::player_moves::{self, Move};
 use super::arts::{self, Painting};
@@ -62,6 +63,7 @@ use super::{
 use crate::data::blocks::{self, Custom};
 use crate::data::packed::Packed;
 use crate::data::sounds::Said;
+use crate::data::leaves::stands_for;
 use crate::data::{items, java_blocks, places};
 use crate::game::ItemStack;
 use crate::game::mob::spawn::{self, Biomes, Settings};
@@ -680,6 +682,7 @@ fn problem(it: &CustomItem) -> Option<String> {
 /// What is wrong with a block a plugin declared, if anything.
 fn block_problem(b: &CustomBlock) -> Option<String> {
     name_problem(&b.name)
+        .or_else(|| stands_for(&b.name).map(|_| "Flint has blocks of that name".into()))
         .or_else(|| display_problem(&b.display_name))
         .or_else(|| texture_problem("texture", &b.texture))
         .or_else(|| sides_problem(b.turns, &sides_of(b)))
@@ -1072,6 +1075,7 @@ fn any_clear(pictures: impl Iterator<Item = (bool, bool)>) -> (bool, bool) {
 /// tinted (like stained glass).
 fn render_method(b: &CustomBlock, clear: (bool, bool), model: bool) -> &'static str {
     match (b.look, clear) {
+        _ if stands_for(&b.name).is_some() => super::leaves::RENDER,
         (BlockLook::Solid, _) | (BlockLook::Unseen, (false, _)) => "opaque",
         (_, (_, true)) => "blend",
         _ if b.plant.is_some() && !model => "alpha_test_single_sided",
@@ -1127,6 +1131,8 @@ pub struct Declared {
     pub own_body: bool,
     /// Some plugin shows toasts (`plugin::toasts`).
     pub toasts: bool,
+    /// How leaves move in the wind (`plugin::leaves`), by the first plugin that says so.
+    pub leaves: Option<(String, super::LeavesInWind)>,
     pub sounds: Vec<(String, super::CustomSound)>,
     pub mobs: Vec<(String, super::CustomMob)>,
     /// Files of their own for the packs, and what the companion mod is told (`plugin::pack_files`).
@@ -1160,6 +1166,7 @@ pub struct Checked {
     pictures: bool,
     own_body: bool,
     toasts: bool,
+    leaves: Option<Arc<Leaves>>,
     /// What Mojang's file says of how players look on Bedrock, to add their own body to.
     looks_of_players: Option<serde_json::Value>,
     sounds: Vec<Sound>,
@@ -1394,6 +1401,17 @@ pub fn check(mut declared: Declared) -> Checked {
     let extra = pack_files::check(declared.pack_files, declared.look);
     let moves = player_moves::check(declared.player_animations);
     let order = blocks.iter().map(|(id, _)| id.clone()).chain(items.iter().map(|(id, _)| id.clone())).collect();
+    // (Nobody is offered the blocks that stand in for leaves in a storm: they are not in `order`.)
+    let leaves = declared.leaves.and_then(|(plugin, said)| super::leaves::make(&plugin, said));
+    let leaves = leaves.filter(|l| {
+        let more: usize = l.blocks().map(|(_, b)| body_of(&b).states()).sum();
+        let fits = states + more <= blocks::MAX_CUSTOM;
+        if !fits {
+            left_out.push("leaves do not move in the wind: the server holds no more blocks".into());
+        }
+        fits
+    });
+    blocks.extend(leaves.iter().flat_map(|l| l.blocks()));
     // By id, so that ids on the wire, in the block tables and in text do not depend on
     // the order plugins load in.
     items.sort_by(|a, b| a.0.cmp(&b.0));
@@ -1460,7 +1478,7 @@ pub fn check(mut declared: Declared) -> Checked {
     let paintings = arts::settle(declared.paintings, |name| actors.contains(name));
     let particles = sparks::check(declared.particles, &mut left_out);
     let menu_pictures = menu_pictures::check(declared.menu_pictures, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, looks_of_players, sounds, mobs, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
+    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, looks_of_players, sounds, mobs, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1575,7 +1593,7 @@ impl Checked {
                     loot: if drops_of(b).is_empty() && drops_when(b).is_empty() && !b.decays { "" } else { keep(loot_name(id)) },
                     turn: turn_of(b),
                     fireproof: b.fireproof,
-                    look: look_of(b.look),
+                    look: look_of(b),
                     shape: shape_of(b),
                     plant: b.plant.as_ref().map(|p| blocks::Plant {
                         grows_on: Box::leak(p.grows_on.iter().map(|on| keep(on.clone())).collect()),
@@ -1682,7 +1700,7 @@ impl Registry {
             return None;
         }
         let only_biomes = checked.adds_nothing();
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, mut models, pictures: on_screen, own_body, toasts, looks_of_players, mut sounds, mut mobs, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, mut models, pictures: on_screen, own_body, toasts, leaves, looks_of_players, mut sounds, mut mobs, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -1814,7 +1832,7 @@ impl Registry {
                     turn,
                     emits_redstone: b.emits_redstone,
                     fireproof: b.fireproof,
-                    look: look_of(b.look),
+                    look: look_of(b),
                     shape,
                     holds: b.holds.as_ref().map(holds_of),
                     keeps_data: b.keeps_data,
@@ -1930,9 +1948,9 @@ impl Registry {
             .filter_map(|b| Some((b.id.as_str(), whole::icon(&models[b.drawn[0].model?]))))
             .collect();
         let looks = looks_apart(&blocks);
-        let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, &translated, &extra.java);
+        let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), &translated, &extra.java);
         let views_on_bedrock = looks_of_players.is_some() && super::helmet_view::any(&items);
-        let bedrock = bedrock_pack(own_body, &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);
+        let bedrock = bedrock_pack(own_body, leaves.as_deref(), &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);
         // The pictures and sounds are in the packs now, and nobody needs them a second time.
         models.iter_mut().for_each(|m| m.textures = Vec::new());
         sounds.iter_mut().for_each(Sound::packed);
@@ -2496,8 +2514,11 @@ fn turn_of(b: &CustomBlock) -> blocks::Turn {
 }
 
 /// The API's word for how a block is drawn, as the block tables say it.
-fn look_of(l: BlockLook) -> blocks::Look {
-    match l {
+fn look_of(b: &CustomBlock) -> blocks::Look {
+    if let Some(kind) = stands_for(&b.name) {
+        return blocks::Look::Leaves(kind);
+    }
+    match b.look {
         BlockLook::Solid => blocks::Look::Solid,
         BlockLook::SeeThrough => blocks::Look::SeeThrough,
         BlockLook::Unseen => blocks::Look::Unseen,
@@ -2601,7 +2622,7 @@ fn drops_when(b: &CustomBlock) -> Vec<DropsWhen> {
 fn body_of(b: &CustomBlock) -> blocks::Body {
     let shape = shape_of(b);
     blocks::Body {
-        look: look_of(b.look),
+        look: look_of(b),
         shape,
         turn: turn_of(b),
         values: ways(b) as u16,
@@ -2793,6 +2814,7 @@ fn java_pack(
     behind_menus: &[menu_pictures::Own],
     on_screen: bool,
     toasts: bool,
+    leaves: Option<&Leaves>,
     names: &Names,
     own_files: &BTreeMap<String, Vec<u8>>,
 ) -> JavaPack {
@@ -2930,6 +2952,8 @@ fn java_pack(
                     v["textures"] = serde_json::json!({ "particle": side });
                 }
                 v
+            } else if let blocks::Look::Leaves(_) = b.look {
+                serde_json::json!({ "parent": "minecraft:block/leaves", "textures": { "all": side } })
             } else if b.shape == blocks::Shape::Plant {
                 serde_json::json!({ "parent": "minecraft:block/cross", "textures": { "cross": side } })
             } else if b.shape == blocks::Shape::TallPlant {
@@ -3028,7 +3052,8 @@ fn java_pack(
             let bits = serde_json::json!({ "textures": { "particle": format!("{ns}:block/{name}{}", b.drawn[0].parts[0]) } });
             zip.file(&format!("assets/{ns}/models/block/unseen/{name}.json"), &json(bits));
         }
-        for (part, png) in pictures {
+        // (Those that move: `leaves`.)
+        for (part, png) in pictures.iter().filter(|_| !matches!(b.look, blocks::Look::Leaves(_))) {
             zip.picture(&format!("assets/{ns}/textures/block/{name}{part}.png"), png);
         }
     }
@@ -3123,6 +3148,9 @@ fn java_pack(
             false => serde_json::json!({ "variants": variants }),
         };
         zip.file(&format!("assets/minecraft/blockstates/{}.json", carrier.name), &json(file));
+    }
+    if let Some(leaves) = leaves {
+        leaves.java_files(&mut zip);
     }
     for m in models {
         models::java_files(m, &mut zip);
@@ -3219,6 +3247,7 @@ fn glyph_sheet(pictures: &[&[u8]]) -> Vec<u8> {
 /// glyph sheets.
 fn bedrock_pack(
     own_body: bool,
+    leaves: Option<&Leaves>,
     items: &[Item],
     item_art: &[Option<ItemArt>],
     blocks: &[Block],
@@ -3319,7 +3348,7 @@ fn bedrock_pack(
         for (b, pngs) in blocks.iter().zip(block_textures) {
             let (ns, name) = split(&b.id);
             let atlas = b.drawn[0].textures[0].strip_suffix(b.drawn[0].parts[0].as_str()).unwrap_or_default();
-            for (part, png) in pngs {
+            for (part, png) in pngs.iter().filter(|_| !matches!(b.look, blocks::Look::Leaves(_))) {
                 terrain.insert(format!("{atlas}{part}"), serde_json::json!({ "textures": format!("textures/blocks/{ns}/{name}{part}") }));
                 files.push((format!("textures/blocks/{ns}/{name}{part}.png"), png.to_vec()));
             }
@@ -3431,6 +3460,10 @@ fn bedrock_pack(
             if !files.iter().any(|(other, _)| *other == path) {
                 files.push((path, geo));
             }
+        }
+        if let Some(leaves) = leaves {
+            let tile = |id: &str| blocks.iter().find(|b| b.id == id).map(|b| b.drawn[0].textures[0].clone());
+            leaves.bedrock_files(tile, &mut terrain, &mut files);
         }
         let nothing = |d: &Drawn| d.pictures.iter().any(|(_, picture)| picture == UNSEEN);
         if blocks.iter().any(|b| b.look == blocks::Look::Unseen || b.drawn.iter().any(nothing)) {
@@ -3586,6 +3619,36 @@ pub mod tests {
 
     fn drop_of(item: &str, min: u8, max: u8) -> BlockDrops {
         BlockDrops::Items(crate::plugin::BlockDrop { item: item.into(), min, max, chance: None })
+    }
+
+    /// The blocks that stand in for leaves in a storm are in both packs, coloured as the real ones, and
+    /// are offered to nobody.
+    #[test]
+    fn leaves_of_a_storm_are_blocks_nobody_has() {
+        let stone = Declared { blocks: vec![("a".into(), block("rock", "Rock")), ("a".into(), block("storm_in_oak_leaves", "Mine"))], ..Default::default() };
+        let mut checked = check(stone);
+        assert_eq!(checked.blocks.len(), 1, "that name is Flint's");
+        let leaves = Arc::new(crate::plugin::leaves::tests::made(true));
+        checked.blocks.extend(leaves.blocks());
+        checked.leaves = Some(leaves);
+        let customs = checked.customs();
+        let reg = Registry::build(checked, 1000).unwrap();
+        assert_eq!((reg.blocks.len(), customs.len()), (15, 15));
+        assert_eq!(reg.categories.iter().map(|c| c.items.len()).sum::<usize>(), 1);
+        let own = |name: &str| reg.blocks.iter().position(|b| b.id == format!("flint:storm_in_{name}")).unwrap();
+        for (name, tint) in [("birch_leaves", "birch_foliage"), ("oak_leaves", "default_foliage"), ("cherry_leaves", "none")] {
+            let b = &reg.blocks[own(name)];
+            assert!(b.drops.is_empty() && b.drawn[0].render == "alpha_test_to_opaque");
+            let told = format!("{:?}", crate::bedrock::custom_blocks::definition(b, own(name)));
+            assert!(told.contains(&format!("\"{tint}\"")), "{told}");
+        }
+        let java = super::super::zip::read(&reg.java.zip);
+        let model = parsed(&java, "assets/flint/models/block/storm_in_birch_leaves.json");
+        assert_eq!((&model["parent"], &model["textures"]["all"]), (&"minecraft:block/leaves".into(), &"flint:block/storm_in_birch_leaves".into()));
+        // One state dry and one in water carry it, and all others look as ever (but their picture moves).
+        let states = parsed(&java, "assets/minecraft/blockstates/birch_leaves.json");
+        let of = |model: &str| states["variants"].as_object().unwrap().values().filter(|v| v["model"] == model).count();
+        assert_eq!((of("flint:block/storm_in_birch_leaves"), of("minecraft:block/birch_leaves")), (2, 26));
     }
 
     /// For a test in a process of its own: more blocks than Java has spare states for, and nothing

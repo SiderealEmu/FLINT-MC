@@ -693,7 +693,7 @@ What follows from that on Java, for a game with nothing installed:
 
 - There are 1,325 spare note block states for solid blocks. A block that turns uses one for each
   way (three for an axis, four or six for a front), times the values of each property of its own.
-  Blocks light goes through have 182 states of their own, spare states of leaves; an unseen block
+  Blocks light goes through have 168 states of their own, spare states of leaves; an unseen block
   needs only one of them for each value, whatever ways it turns (an unseen rod one for each axis it
   can lie along). There are as many again of each kind, solid cubes aside, for blocks that
   [stand in water](#blocks-of-your-own). Past those, an entity is a block's look

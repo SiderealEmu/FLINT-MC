@@ -9,6 +9,7 @@ pub mod blocks;
 pub mod outlines;
 pub mod places;
 pub mod java_blocks;
+pub mod leaves;
 pub mod items;
 pub mod block_entities;
 pub mod sounds;

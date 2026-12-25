@@ -426,6 +426,7 @@ impl Sim {
             self.end_own_flight(id);
             self.plug_hold_still(id, false);
             self.plug_show_real(id);
+            self.plug_calm_leaves(id);
             self.end_opened_screen(id);
             self.plug_lights_out(id);
             self.plug_drawings_gone(id);

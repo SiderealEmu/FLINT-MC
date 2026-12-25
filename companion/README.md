@@ -139,6 +139,7 @@ there are, and each one's name and value as two strings. The mod has shaders of 
   [labPBR](https://shaderlabs.org/wiki/LabPBR_Material_Standard) 1.3 format, for relief and shine.
 - Water has the colour of its biome, and under water it is as murky as the biome's `water_fog_start_distance` says: the
   game's -8 is the usual, -4 twice as murky. (The game itself moves the fog's end for eyes new to the water.)
+- Leaves and their shadows sway (`lib/wind.glsl`): gently all the time, more in rain and thunder.
 - With [Distant Horizons](https://modrinth.com/mod/distanthorizons) the land it shows far away gets the
   same light, water and mist (`program/far.glsl`, `lib/depth.glsl`). It has a depth of its own, so whatever
   asks how far away something is has to ask `inFront` or `behindClear`.
