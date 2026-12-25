@@ -169,6 +169,7 @@ fn the_world_stands_still_behind_the_death_screen() {
     let turn = |t: &mut TestSim, y: i32| {
         t.set_block(1, y, 1, stone, true);
         t.ack(b, 1);
+        t.flush();
         t.tick_waypoints();
     };
     turn(&mut t, -59);

@@ -392,12 +392,11 @@ fn catalyst_turns_a_death_into_sculk() {
     }
     assert_eq!(souls, 2, "two souls rise from it");
     assert!(s.entities.values().all(|e| !matches!(e.body, Body::Xp { .. })), "the catalyst took the experience");
-    let l = s.eng.listeners.blocks.get_mut(&p).unwrap();
+    let l = &s.eng.listeners.blocks[&p];
     assert_eq!(l.cursors.len(), 1);
     assert_eq!(l.cursors[0].pos, [3, -60, 0]);
     assert!((1..=3).contains(&l.cursors[0].charge), "a pig's experience");
-    // (A charge of 1 may end in the first block it comes to, and then never is on its way.)
-    l.cursors[0].charge = 3;
+    let charge = l.cursors[0].charge;
     step(&mut s, 8);
     assert_eq!(s.prop(p, "bloom"), "false");
     step(&mut s, 200);
@@ -415,7 +414,8 @@ fn catalyst_turns_a_death_into_sculk() {
         }
     }
     assert_eq!((events.first(), events.last()), (Some(&2036), Some(&2038)), "{events:?}");
-    assert!(events.contains(&2037), "{events:?}");
+    // (A charge of one may be used up before it has gone anywhere.)
+    assert!(charge == 1 || events.contains(&2037), "{charge}: {events:?}");
 }
 
 #[test]
