@@ -97,33 +97,48 @@ pub fn lie_in(folder: &Path) {
 
 fn store() -> Option<&'static Store> {
     static STORE: OnceLock<Option<Store>> = OnceLock::new();
-    // (The tests use it as a server does.)
-    #[cfg(test)]
-    lie_in(&std::env::temp_dir().join("flint-cold"));
-    let folder = FOLDER.get()?;
+    let folder = folder()?;
     let open = || Store::open(folder).inspect_err(|e| log::debug!("what is rarely needed stays in memory: no file for it in {}: {e}", folder.display())).ok();
     STORE.get_or_init(open).as_ref()
 }
 
+/// A new file in that folder, of which nothing is left when the server ends.
+fn made_in(folder: &Path) -> io::Result<File> {
+    std::fs::create_dir_all(folder)?;
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let path = folder.join(format!("rarely-used-{}-{n}.tmp", std::process::id()));
+    let mut how = File::options();
+    how.read(true).write(true).create(true).truncate(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const DELETE_ON_CLOSE: u32 = 0x0400_0000;
+        how.custom_flags(DELETE_ON_CLOSE);
+    }
+    let file = how.open(&path)?;
+    #[cfg(not(windows))]
+    std::fs::remove_file(&path)?;
+    Ok(file)
+}
+
+/// The folder for such files, once there is one.
+fn folder() -> Option<&'static Path> {
+    // (The tests use it as a server does.)
+    #[cfg(test)]
+    lie_in(&std::env::temp_dir().join("flint-cold"));
+    FOLDER.get().map(PathBuf::as_path)
+}
+
+/// Another file of that kind.
+#[cfg(target_os = "linux")]
+pub(super) fn nameless() -> io::Result<File> {
+    made_in(folder().ok_or(io::ErrorKind::NotFound)?)
+}
+
 impl Store {
     fn open(folder: &Path) -> io::Result<Store> {
-        std::fs::create_dir_all(folder)?;
-        // (Tests open several.)
-        static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-        let n = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = folder.join(format!("rarely-used-{}-{n}.tmp", std::process::id()));
-        let mut how = File::options();
-        how.read(true).write(true).create(true).truncate(true);
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::OpenOptionsExt;
-            const DELETE_ON_CLOSE: u32 = 0x0400_0000;
-            how.custom_flags(DELETE_ON_CLOSE);
-        }
-        let file = how.open(&path)?;
-        #[cfg(not(windows))]
-        std::fs::remove_file(&path)?;
-        Ok(Store { file, room: Mutex::default() })
+        Ok(Store { file: made_in(folder)?, room: Mutex::default() })
     }
 
     /// Err: it does not fit on the disk, or whatever else is wrong with it.
