@@ -205,8 +205,10 @@ fn one_breathes_where_one_is_shown_air() {
     }
     let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
     assert!(s.player_eye_in_water(&s.players[&a]));
-    s.plug_show_blocks(a, &[shown(at(0, -59, 0), Some("air"))]).unwrap();
-    assert!(!s.player_eye_in_water(&s.players[&a]));
+    for (what, wet) in [("air", false), ("water", true), ("white_carpet", false), ("oak_slab[waterlogged=true]", true)] {
+        s.plug_show_blocks(a, &[shown(at(0, -59, 0), Some(what))]).unwrap();
+        assert_eq!(s.player_eye_in_water(&s.players[&a]), wet, "{what}");
+    }
     s.plug_show_real(a);
     s.plug_show_sea(a, &[pl::ShownSea { y: -57, ..sea(0, 0, -24) }]).unwrap();
     assert!(!s.player_eye_in_water(&s.players[&a]));
