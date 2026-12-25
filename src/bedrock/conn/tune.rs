@@ -12,6 +12,9 @@ const BACKLOG_FOR: Duration = Duration::from_millis(100);
 /// The bounds of that in bytes, and what it is before the speed is known.
 const BACKLOG: std::ops::RangeInclusive<usize> = 32 * 1024..=256 * 1024;
 const FIRST_BACKLOG: usize = 128 * 1024;
+/// While chunks wait for the line, changes of the blocks that plugins show go out once in this many
+/// ticks.
+const WITH_CHUNKS: u8 = 10;
 /// RakNet's window grows by what is confirmed while it is full, so it is kept full.
 const RAKNET_BACKLOG: usize = 256 * 1024;
 /// How often the client is asked to answer a latency probe, and how long an answer may take.
@@ -183,6 +186,7 @@ impl Conn {
             }
         }
         self.flush_throttle(now);
+        self.mirages_turn(now);
         if self.stage != Stage::Playing {
             return;
         }
@@ -286,8 +290,23 @@ impl Conn {
 
     /// When the loop must wake for held-back movement.
     pub(super) fn tune_deadline(&self) -> Option<Instant> {
-        let subs = self.split.subs.iter().flatten().filter_map(|s| s.tune.throttle.next_due());
-        self.tune.throttle.next_due().into_iter().chain(subs).min()
+        let due = |c: &Conn| c.tune.throttle.next_due().into_iter().chain(c.mirages.late.next_due()).min();
+        due(self).into_iter().chain(self.split.subs.iter().flatten().filter_map(|s| due(s))).min()
+    }
+
+    /// Tell of the blocks plugins show the client, as many steps of them as it can take (a sea
+    /// with waves is some thousand blocks a tick).
+    fn mirages_turn(&mut self, now: Instant) {
+        if self.mirages.late.is_empty() {
+            return;
+        }
+        // While chunks wait for the line, most of it is theirs.
+        let (share, rest) = if self.tune.blocked { (2, WITH_CHUNKS) } else { (1, 1) };
+        let room = self.backlog() < share * self.tune.tuner.chunk_bytes(self.tune.room);
+        let every = self.tune.tuner.profile().entity_every.max(rest);
+        let late = self.mirages.late.take(now, every, room);
+        let mut list: Vec<_> = late.into_iter().filter_map(|(at, layer)| Some((at, self.mirages.at(at)?, layer))).collect();
+        self.show_mirages(&mut list);
     }
 
     fn flush_throttle(&mut self, now: Instant) {

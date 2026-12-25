@@ -2,8 +2,10 @@
 
 `plugin.js` is a plugin that calls every function the plugin API has (it reads them from
 `flint:tables`, so new ones are in by themselves) with random values: names that exist and names
-that do not, places near a player, numbers at their limits, NaN, texts of 70,000 letters. Each
-call is written to the log before it is made.
+that do not, places near a player, numbers at their limits, NaN, texts of 70,000 letters. It hears of every
+event too, and answers some of them (`--answers`, in a hundred) with a random one of the answers
+there are. For that `run.py` lets things happen around the player: mobs, fires, blows, weather; and
+the player acts too. Each call and answer is written to the log before it is made.
 
 ```sh
 (cd plugin-sdk/js && npm install)

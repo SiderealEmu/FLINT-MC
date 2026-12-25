@@ -16,6 +16,10 @@ pub trait FieldSampler: Send + Sync {
     fn sample_value(&self, x: i32, y: i32, z: i32) -> f32;
     /// It is 0 everywhere above this.
     fn max_y(&self) -> i32;
+    /// Of a `Beardifier`: ground that is made as high as a structure wants it.
+    fn even_ground(&self) -> Option<&super::structure::even::Ground> {
+        None
+    }
 }
 
 /// The land round a chunk that a plugin made (`own::Around`).

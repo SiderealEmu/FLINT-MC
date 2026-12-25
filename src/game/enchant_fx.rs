@@ -658,11 +658,14 @@ pub fn on(s: &ItemStack) -> Vec<(&'static Fx, i32)> {
     if list.iter().any(|(fx, _)| t.packs[fx.id as usize]) { list } else { Vec::new() }
 }
 
-/// Whether an item carries any of the packs' enchantments.
+/// Whether an item carries any of the packs' enchantments. (Asked of every slot of every mob in
+/// every tick, and most are empty.)
+#[inline]
 pub fn has_any(s: &ItemStack) -> bool {
-    if !any() || s.is_empty() {
-        return false;
-    }
+    !s.is_empty() && any() && carries(s)
+}
+
+fn carries(s: &ItemStack) -> bool {
     let Some(Tag::Compound(c)) = s.component("enchantments") else { return false };
     let t = table();
     c.compound("levels").unwrap_or(c).0.iter().any(|(k, _)| t.by_id.get(k).or_else(|| t.by_id.get(&start_files::full(k))).is_some_and(|id| t.packs[*id as usize]))

@@ -4,6 +4,7 @@
 pub mod bb;
 pub mod beard;
 pub mod end_city;
+pub mod even;
 pub mod fortress;
 pub mod igloo;
 pub mod jigsaw;
@@ -882,7 +883,7 @@ impl Start {
         let ty = registry().defs[structure].ty.as_str();
         // (Of a monument the first piece is enough.)
         let saved = &saved[..if ty == "ocean_monument" { saved.len().min(1) } else { saved.len() }];
-        let pieces: Vec<Box<dyn Piece>> = saved.iter().filter_map(|t| if let Tag::Compound(p) = t { read_piece(seed, cx, cz, p) } else { None }).collect();
+        let pieces: Vec<Box<dyn Piece>> = saved.iter().filter_map(|t| if let Tag::Compound(p) = t { read_piece(structure, seed, cx, cz, p) } else { None }).collect();
         (!pieces.is_empty()).then_some(Start { structure, cx, cz, references: at("references"), pieces, begun: false })
     }
 
@@ -898,11 +899,11 @@ impl Start {
 }
 
 /// A saved piece of a structure (`StructurePieceType.load`; ids have been written in either case).
-fn read_piece(seed: i64, cx: i32, cz: i32, c: &Compound) -> Option<Box<dyn Piece>> {
+fn read_piece(structure: usize, seed: i64, cx: i32, cz: i32, c: &Compound) -> Option<Box<dyn Piece>> {
     let id = c.str("id")?.to_ascii_lowercase();
     let id = id.strip_prefix("minecraft:").unwrap_or(&id);
     let piece = match id {
-        "jigsaw" => jigsaw::read(id, c),
+        "jigsaw" => jigsaw::read(&registry().defs[structure].json, c),
         "orp" => ocean_ruin::read(id, c),
         "iglu" => igloo::read(id, c),
         "rupo" => ruined_portal::read(id, c),

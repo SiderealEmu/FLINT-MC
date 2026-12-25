@@ -9,7 +9,7 @@ use super::update::fl;
 use super::*;
 use crate::game::DamageKind;
 use crate::game::mob::types_gen::{TYPES, base};
-use crate::game::mob::{duty, errand, save};
+use crate::game::mob::{duty, errand, nav, save};
 use crate::plugin::{self as pl, Host};
 
 const KINDS: [&str; 4] = ["minecraft:zombie", "minecraft:cow", "minecraft:villager", "minecraft:mannequin"];
@@ -30,6 +30,9 @@ fn put(s: &mut Sim, kind: &str, x: f64, z: f64) -> i32 {
     // (It may not wander into the dark part of the world, nor burn.)
     let data = match kind {
         "minecraft:zombie" => Some(r#"{IsBaby:0b,equipment:{head:{id:"minecraft:iron_helmet"}}}"#),
+        // (As fast as the persons plugins make. By itself it has the speed of whatever has none
+        // of its own, a block a tick, and is with whom it follows before it can leap there.)
+        "minecraft:mannequin" => Some(r#"{attributes:[{id:"minecraft:movement_speed",base:0.31}]}"#),
         _ => None,
     };
     new(s, kind, x, z, data)
@@ -443,7 +446,7 @@ fn who_fights_by_nature() {
         let foe = new(&mut s, if t.name == "breeze" { "iron_golem" } else { "villager" }, 5.5, 0.5, Some("{NoAI:1b}"));
         let mut did = false;
         // (Whoever fights does it soon, as a rule.)
-        for _ in 0..if says { 400 } else { 60 } {
+        for n in 1..=if says { 400 } else { 60 } {
             if Host::attack_target(&mut *s, id) != Some(foe) {
                 let _ = Host::set_attack_target(&mut *s, id, Some(foe));
             }
@@ -451,6 +454,10 @@ fn who_fights_by_nature() {
             if s.mobs.list.get(&foe).is_none_or(|m| m.health < m.max_health()) || !s.mobs.list.contains_key(&id) {
                 did = true;
                 break;
+            }
+            // A vex that wants to get to where its foe stands still is pushed back for ever.
+            if n % 40 == 0 {
+                s.mobs.list.get_mut(&id).unwrap().ai.mover.op = nav::Op::Wait;
             }
         }
         if did != says {

@@ -322,7 +322,7 @@ impl Sim {
             if !d.there() || self.plugins.doomed.contains(&d) {
                 return Err("there is no such world".into());
             }
-            if x.abs() >= 1_875_000 || z.abs() >= 1_875_000 {
+            if x.unsigned_abs() >= 1_875_000 || z.unsigned_abs() >= 1_875_000 {
                 return Err(format!("chunk {x} {z} is outside the world"));
             }
         }

@@ -831,6 +831,23 @@ impl Generator {
                 max_ys[(x + z * 16) as usize] = found;
             }
         }
+        // The ground that structures want otherwise.
+        let noise_tops = max_ys;
+        let mut changes = [None; 256];
+        if let Some(even) = beardifier.and_then(|b| b.even_ground()) {
+            for (i, top) in max_ys.iter_mut().enumerate() {
+                let (x, z) = (i as i32 & 15, i as i32 >> 4);
+                let (bx, bz) = (vol.block_x(x), vol.block_z(z));
+                let from = dvol.index(x, 0, z);
+                let solid = |y: &i32| aquifer.compute(&mut ctx, bx, vol.block_y(*y), bz, density[from + *y as usize] as f64) == SOLID;
+                let water = *top + 1;
+                let Some(ground) = (0..water).rev().find(solid).map(|y| y + 1) else { continue };
+                changes[i] = even.change(bx, bz, ground, water, s.sea_level - s.min_y, s.min_y).filter(|c| c.becomes < sy);
+                if let Some(c) = changes[i] {
+                    *top = if water > ground { *top } else { 0 }.max(c.becomes - 1);
+                }
+            }
+        }
         let max_y_of = |x: i32, z: i32| max_ys[(x + z * 16) as usize];
         // Carvers.
         let mask = match blender {
@@ -867,7 +884,7 @@ impl Generator {
                 let grad_x = (max_y_of((x + 1).min(15), z) - max_y_of((x - 1).max(0), z)) / step;
                 let grad_z = (max_y_of(x, (z + 1).min(15)) - max_y_of(x, (z - 1).max(0))) / step;
                 let mut di = dvol.index(x, 0, z);
-                for y in 0..=max_y {
+                for y in 0..=noise_tops[(x + z * 16) as usize] {
                     let b = aquifer.compute(&mut ctx, bx, vol.block_y(y), bz, density[di] as f64);
                     di += 1;
                     if b != AIR {
@@ -877,15 +894,32 @@ impl Generator {
                         }
                     }
                 }
+                let change: Option<super::structure::even::Change> = changes[(x + z * 16) as usize];
+                if let Some(c) = change {
+                    let (was, becomes) = (c.was as usize, c.becomes as usize);
+                    if c.bridge {
+                        column[becomes - 1] = SOLID;
+                    } else if becomes > was {
+                        column[was..becomes].fill(SOLID);
+                        fluid_updates[was..becomes].fill(false);
+                    } else {
+                        column[becomes..was].fill(AIR);
+                    }
+                    if c.firm {
+                        column[becomes.saturating_sub(4)..becomes].fill(SOLID);
+                    }
+                }
+                st.dug_to(change.filter(|c| c.becomes < c.was).map_or(i32::MAX, |c| s.min_y + c.becomes - 8));
+                let mask = mask.as_ref().filter(|_| !change.is_some_and(|c| c.firm || c.bridge));
                 let initial_height = s.min_y + top_index + 1;
                 let surface_biome = p.biome(x, initial_height, z);
                 if Some(surface_biome) == eroded {
                     self.rules.ext.eroded_badlands(&mut column, &mut top_index, s.min_y, bx, bz);
                 }
-                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, &column, &fluid_updates, top_index, x, z, grad_x, grad_z, mask.as_ref(), uncarvable, 0);
+                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, &column, &fluid_updates, top_index, x, z, grad_x, grad_z, mask, uncarvable, 0);
                 if Some(surface_biome) == frozen || Some(surface_biome) == deep_frozen {
                     let min_surface = st.min_surface_level(&mut ctx);
-                    let carved = |y: i32| mask.as_ref().is_some_and(|m| m.is_carved(x, y, z));
+                    let carved = |y: i32| mask.is_some_and(|m| m.is_carved(x, y, z));
                     let (min_y, max_y) = (p.min_y, p.min_y + p.height - 1);
                     let cell = std::cell::RefCell::new(&mut *p);
                     self.rules.ext.frozen_ocean(
