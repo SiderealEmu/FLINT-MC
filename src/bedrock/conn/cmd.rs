@@ -204,7 +204,7 @@ impl Conn {
         }
     }
 
-    fn typed_text(&mut self, kind: u8, msg: &str) {
+    pub(super) fn typed_text(&mut self, kind: u8, msg: &str) {
         self.send(TEXT, |b| {
             b.bool(false);
             b.u8(0); // category: message only
@@ -384,7 +384,7 @@ impl Conn {
     }
 
     /// `times`: fade in, stay and fade out in ticks (-1: left as they are).
-    fn title(&mut self, action: i32, text: &str, times: [i32; 3]) {
+    pub(super) fn title(&mut self, action: i32, text: &str, times: [i32; 3]) {
         self.send(SET_TITLE, |b| {
             b.zz32(action);
             b.str(text);
@@ -702,6 +702,7 @@ impl Conn {
                 self.titles.clear(*reset, Instant::now());
                 self.title(if *reset { 1 } else { 0 }, "", [-1; 3]);
             }
+            CmdEvent::ForBedrock(what) => self.own_command(what),
             CmdEvent::Pictures(list) => self.titles.show(list, Instant::now()),
             CmdEvent::FullPicture(p) => self.titles.show_full(p.as_deref(), Instant::now()),
             CmdEvent::Scene(told) => self.scene(told),

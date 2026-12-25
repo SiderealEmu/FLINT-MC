@@ -581,6 +581,13 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs,
   enable-legacy-status (pings from clients older than 1.7), simulation-distance,
   allowed-connection-ids (only clients whose address carries one of the ids get an answer).
+- [x] The commands only Bedrock has, for operators on Bedrock and the console: `/camera`, `/camerashake`,
+  `/clearspawnpoint`, `/daylock` (`/alwaysday`), `/fog`, `/hud`, `/inputpermission`, `/mobevent`, `/music`,
+  `/playanimation`, `/replaceitem`, `/testfor`, `/testforblock`, `/testforblocks`, `/titleraw`,
+  `/toggledownfall`, and `/tellraw` with a raw text of Bedrock's. Java players, functions, command blocks
+  and RCON are refused them as vanilla does.
+- [ ] Of those: `/tickingarea`, `/structure`, `/event`, `/dialogue`, `/aimassist`, `/controlscheme`, and what
+  `/camera` ties to an entity or flies along a curve.
 
 ## Networking and testing
 

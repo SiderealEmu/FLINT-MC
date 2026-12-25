@@ -5,7 +5,7 @@
 //! which save to keep. The one that is not kept lies under the Bedrock account's own UUID, and
 //! that is what it finds there after `/unlink`: nothing is ever thrown away or there twice.
 
-use super::commands::Origin;
+use super::commands::{CONSOLE, Origin};
 use super::*;
 use crate::command::tree::{Extra, Tree, tree};
 use crate::game::links::{Account, Link};
@@ -33,8 +33,9 @@ pub(super) struct CrossSave {
     wrong: HashMap<Uuid, (u8, Instant)>,
     /// To be done once no command runs: it sends players away.
     due: Vec<Due>,
-    /// Command trees with these commands: what each was made of, and whether cross-save was on.
-    trees: Vec<(Option<Arc<Tree>>, bool, Arc<Tree>)>,
+    /// Command trees with these commands: what each was made of, whether cross-save was on, and the
+    /// edition it is for.
+    trees: Vec<(Option<Arc<Tree>>, bool, Edition, Arc<Tree>)>,
 }
 
 struct Code {
@@ -383,15 +384,16 @@ impl Sim {
         }
     }
 
-    /// The command tree a player gets, with the commands of cross-save and `/source`.
-    pub(super) fn with_cross_save(&mut self, base: Option<Arc<Tree>>) -> Option<Arc<Tree>> {
+    /// The command tree a player gets, with the commands of cross-save and `/source`, and those only
+    /// Bedrock has.
+    pub(super) fn with_cross_save(&mut self, base: Option<Arc<Tree>>, edition: Edition) -> Option<Arc<Tree>> {
         let on = self.cmd.control.links.on();
         let same = |t: &Option<Arc<Tree>>| match (t, &base) {
             (Some(a), Some(b)) => Arc::ptr_eq(a, b),
             (None, None) => true,
             _ => false,
         };
-        if let Some((_, _, t)) = self.cross_save.trees.iter().find(|(of, was_on, _)| *was_on == on && same(of)) {
+        if let Some((.., t)) = self.cross_save.trees.iter().find(|(of, was_on, whose, _)| *was_on == on && *whose == edition && same(of)) {
             return Some(t.clone());
         }
         let from = base.as_deref().unwrap_or_else(|| tree());
@@ -420,11 +422,14 @@ impl Sim {
         if self.log.is_some() {
             all.extend(super::history::commands().into_iter().filter(|e| from.command(&e.name).is_none()));
         }
+        if edition == Edition::Bedrock {
+            all.extend(super::commands::bedrock_own::told(from));
+        }
         let t = Arc::new(from.with_extra(&all));
         if self.cross_save.trees.len() >= 16 {
             self.cross_save.trees.clear();
         }
-        self.cross_save.trees.push((base, on, t.clone()));
+        self.cross_save.trees.push((base, on, edition, t.clone()));
         Some(t)
     }
 
@@ -441,6 +446,7 @@ impl Sim {
             ("crosssave", []) => vec!["link".into(), "unlink".into()],
             ("crosssave", ["unlink"]) if runs_it => self.cmd.control.links.all().iter().map(|l| l.java.name.to_string()).collect(),
             ("link" | "unlink" | "crosssave", _) => Vec::new(),
+            _ if id == CONSOLE && name != "replay" && name != "watch" => return self.own_of_bedrock_suggestions(line),
             _ => self.replay_suggestions(id, line)?,
         };
         let typed = last.to_lowercase();

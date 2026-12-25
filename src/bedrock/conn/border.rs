@@ -41,6 +41,8 @@ pub(super) struct View {
     /// What plugins laid over the biome's fog (`set-fogs`). It is kept here because a client is
     /// told all its fogs at once.
     laid: Arc<[String]>,
+    /// What `/fog` laid there.
+    typed: Vec<String>,
     /// `warningBlocks`, `warningTime`, and while the border moves: where to and how fast.
     warning: (i32, i32),
     /// The edges of a border this player has for themself, in place of the dimension's.
@@ -52,7 +54,7 @@ pub(super) struct View {
 
 impl Default for View {
     fn default() -> View {
-        View { barriers: HashMap::new(), ticks: 0, fog: false, laid: Arc::new([]), warning: (5, 300), own: None, moving: None, wall: None }
+        View { barriers: HashMap::new(), ticks: 0, fog: false, laid: Arc::new([]), typed: Vec::new(), warning: (5, 300), own: None, moving: None, wall: None }
     }
 }
 
@@ -64,8 +66,8 @@ impl View {
 }
 
 /// What a client is told of its fogs, the lowest first.
-fn fogs(laid: &[String], border: bool) -> Vec<&str> {
-    laid.iter().map(String::as_str).chain(border.then_some(FOG)).collect()
+fn fogs<'a>(laid: &'a [String], typed: &'a [String], border: bool) -> Vec<&'a str> {
+    laid.iter().chain(typed).map(String::as_str).chain(border.then_some(FOG)).collect()
 }
 
 /// The edges as walls: the axis across them (0: x, 2: z), the plane, the row of blocks just
@@ -230,10 +232,16 @@ impl Conn {
         }
     }
 
+    /// `/fog` has other fogs for this player.
+    pub(super) fn typed_fogs(&mut self, fogs: Vec<String>) {
+        self.border.typed = fogs;
+        self.tell_fogs();
+    }
+
     /// All fogs that lie over the biome's, the border's on top.
     fn tell_fogs(&mut self) {
-        let laid = self.border.laid.clone();
-        let all = fogs(&laid, self.border.fog);
+        let (laid, typed) = (self.border.laid.clone(), self.border.typed.clone());
+        let all = fogs(&laid, &typed, self.border.fog);
         self.send(PLAYER_FOG, |b| {
             b.uvar(all.len() as u32);
             for f in &all {
@@ -346,8 +354,8 @@ mod tests {
     #[test]
     fn plugins_fogs_lie_under_the_border_s() {
         let laid = ["a:deep".to_string(), "a:clear".to_string()];
-        assert_eq!(fogs(&laid, true), ["a:deep", "a:clear", FOG]);
-        assert_eq!((fogs(&laid, false).len(), fogs(&[], true).len(), fogs(&[], false).len()), (2, 1, 0));
+        assert_eq!(fogs(&laid, &["a:typed".into()], true), ["a:deep", "a:clear", "a:typed", FOG]);
+        assert_eq!((fogs(&laid, &[], false).len(), fogs(&[], &[], true).len(), fogs(&[], &[], false).len()), (2, 1, 0));
     }
 
     #[test]

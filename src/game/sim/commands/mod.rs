@@ -14,7 +14,7 @@ macro_rules! ok {
 }
 
 /// Whoever types on the console, where a player's id is asked for.
-const CONSOLE: i32 = i32::MIN;
+pub(super) const CONSOLE: i32 = i32::MIN;
 
 pub(super) mod admin;
 pub(super) mod advcmd;
@@ -22,6 +22,7 @@ mod stopwatch;
 pub(in crate::game::sim) mod waypoint;
 mod attrcmd;
 mod basic;
+pub(in crate::game::sim) mod bedrock_own;
 pub(super) mod border;
 mod bossbar;
 mod chain;
@@ -590,7 +591,7 @@ impl Sim {
         if !self.plugin_player_command(id, line) {
             return;
         }
-        if self.try_plugin_command(Some(id), line) || self.try_cross_save(Origin::Player(id), line) || self.try_backup(Origin::Player(id), line) || self.try_history(Origin::Player(id), line) || self.try_source(Origin::Player(id), line) || self.try_replays(Origin::Player(id), line) {
+        if self.try_plugin_command(Some(id), line) || self.try_cross_save(Origin::Player(id), line) || self.try_backup(Origin::Player(id), line) || self.try_history(Origin::Player(id), line) || self.try_source(Origin::Player(id), line) || self.try_replays(Origin::Player(id), line) || self.try_own_of_bedrock(Origin::Player(id), line) {
             return;
         }
         self.settle_tickets();
@@ -604,7 +605,7 @@ impl Sim {
         let src = self.server_source(if rcon { Origin::Rcon } else { Origin::Console });
         self.cmd.out.clear();
         self.cmd.failed = false;
-        if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) || self.try_backup(src.origin, line) || self.try_history(src.origin, line) || self.try_source(src.origin, line) || self.try_replays(src.origin, line) {
+        if self.try_plugin_command(None, line) || self.try_cross_save(src.origin, line) || self.try_backup(src.origin, line) || self.try_history(src.origin, line) || self.try_source(src.origin, line) || self.try_replays(src.origin, line) || self.try_own_of_bedrock(src.origin, line) {
             return std::mem::take(&mut self.cmd.out);
         }
         self.settle_tickets();

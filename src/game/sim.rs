@@ -3191,7 +3191,7 @@ impl Sim {
         let level = self.cmd.admin.level(uuid, &name);
         if edition == Edition::Java {
             let tree = self.plugins.tree_for(uuid, level);
-            p.send(Event::Commands { level, tree: self.with_cross_save(tree), lists: None });
+            p.send(Event::Commands { level, tree: self.with_cross_save(tree, edition), lists: None });
         }
         if self.cmd.distances.is_some() {
             p.send(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
@@ -3247,6 +3247,7 @@ impl Sim {
         self.adv_join(id);
         self.stats_join(id);
         self.send_post_effects(id);
+        self.tell_own_of_bedrock(id);
         self.border_sync(id);
         self.tick_rate_sync(id);
         // (`ServerLevel.onTrackingStart`.)

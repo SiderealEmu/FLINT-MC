@@ -39,6 +39,7 @@ mod decor;
 mod locator;
 mod mob_list;
 mod own_body;
+mod own_commands;
 mod plugin_menu;
 mod resume;
 mod scene;
@@ -290,6 +291,10 @@ struct Conn {
     own_hand: bool,
     /// A plugin has the camera (`scene`).
     in_scene: bool,
+    /// The parts of the screen `/hud` hid, a bit for each, and what `/inputpermission` keeps the
+    /// player's keys from.
+    hidden_hud: u32,
+    locks: u32,
     /// The pictures plugins show, which go as titles, and whether it has their pack.
     titles: pictures::Titles,
     /// It took the pictures' pack over this connection.
@@ -670,6 +675,8 @@ impl Conn {
             own_hand: false,
             plugins_sent: false,
             in_scene: false,
+            hidden_hud: 0,
+            locks: 0,
             titles: pictures::Titles::default(),
             pictures_sent: false,
             packs_asked: Default::default(),
