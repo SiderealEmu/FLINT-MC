@@ -444,8 +444,10 @@ impl Sim {
             pl::Host::set_fogs(self, id, Vec::new());
         }
         for deed in self.plugins.deeds.take_all() {
-            if let Deed::OwnBody(id) = deed {
-                pl::Host::show_own_body(self, id, false);
+            match deed {
+                Deed::OwnBody(id) => pl::Host::show_own_body(self, id, false),
+                Deed::BiomeLook(_) => self.undo_look(deed),
+                _ => {}
             }
         }
     }

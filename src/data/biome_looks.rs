@@ -118,6 +118,11 @@ pub fn worn(biome: u8) -> Option<&'static Look> {
     looks().get(worn_at(biome)?)?.as_ref()
 }
 
+/// The look that `find` gave this number (0: none).
+pub fn dressed_in(look: u16) -> Option<&'static Look> {
+    looks().get((look as usize).checked_sub(1)?)?.as_ref()
+}
+
 /// The climate the look brings, while the biome wears one.
 pub fn climate(biome: u8) -> Option<&'static BiomeData> {
     worn(biome).map(|l| &l.climate)
@@ -154,7 +159,8 @@ pub fn find(wanted: &[(String, Option<String>)]) -> Result<Vec<(u8, u16)>, Strin
     wanted.iter().map(find).collect()
 }
 
-/// Let biomes wear what `find` gave. Which of them look different now.
+/// Let biomes wear what `find` gave, between two ticks (`Sim::tick_repaint`). Which of them look
+/// different now.
 pub fn wear(what: &[(u8, u16)]) -> Vec<u8> {
     let changed: Vec<u8> = what.iter().filter(|(b, look)| WORN[*b as usize].swap(*look, Ordering::AcqRel) != *look).map(|(b, _)| *b).collect();
     if !changed.is_empty() {

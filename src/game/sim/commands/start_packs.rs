@@ -472,8 +472,12 @@ mod tests {
             let what = looks::find(&[("minecraft:plains".into(), look.map(String::from))]).unwrap();
             t.plug_wear_looks(&what);
         };
-        assert!(!cold());
+        let worn = |t: &crate::game::sim::redstone_tests::TestSim| t.plug_biome_looks().iter().filter(|l| l.worn).map(|l| l.name.clone()).collect::<Vec<_>>();
+        assert!(!cold() && worn(&t).is_empty());
         wear(&mut t, Some("fl:winter/plains"));
+        // (All levels go by the same climate until the tick is over.)
+        assert!(!cold() && worn(&t) == ["fl:winter/plains"]);
+        t.tick_repaint();
         let after = shown(&t);
         assert!(before.0 != after.0 && before.1 != after.1 && before.2 != after.2);
         assert!(after.0.windows(2).any(|w| w == [((real + 1) as u8 & 0x7f) | 0x80, ((real + 1) >> 7) as u8]) || real + 1 < 128 && after.0.contains(&((real + 1) as u8)));
@@ -485,7 +489,24 @@ mod tests {
             assert!(looks::find(&[(wrong.0.into(), Some(wrong.1.into()))]).is_err(), "{wrong:?}");
         }
         wear(&mut t, None);
+        t.tick_repaint();
         assert!(shown(&t) == before && !cold());
+
+        // A plugin that starts anew and puts it on again: nobody sees it go. When it does not, it goes.
+        wear(&mut t, Some("fl:winter/plains"));
+        t.tick_repaint();
+        let (gone, times) = (crate::plugin::deeds::Deed::BiomeLook(plains), looks::changes());
+        t.undo_look(gone);
+        t.tick_repaint();
+        assert!(cold() && worn(&t).is_empty());
+        wear(&mut t, Some("fl:winter/plains"));
+        (0..200).for_each(|_| t.run_tick());
+        assert!(cold() && looks::changes() == times);
+        t.undo_look(gone);
+        (0..200).for_each(|_| t.run_tick());
+        assert!(!cold() && shown(&t) == before);
+        // Players who stay through a live update must have been told the same.
+        assert!(format!("{:?}", crate::upgrade::told::Told::here()).contains("fl:winter/plains#"));
     }
 
     /// What a pack takes away of vanilla's (`filter`) is not there when the world is made.
