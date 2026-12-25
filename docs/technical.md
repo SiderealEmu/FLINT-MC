@@ -460,6 +460,11 @@ what it sends.
   code on more than 20,000 records, and with whole worlds made by nine old servers
   (`tools/parity/old_worlds.py`). Structure files of data packs may be older, from 1.14 on
   (`src/world/datafix/early.rs`).
+- Worlds of Paper and Spigot (`src/world/datafix/elsewhere.rs`): Paper since 26.1 keeps the seed, the game rules,
+  the weather and the time with the files of the overworld, and older ones and Spigot make worlds of their own of the
+  Nether and the End (`world_nether`, `world_the_end`). At the first start all of it goes where vanilla has it.
+  What the world already has of its own is never replaced, and a warning says what was left where it is. Tried with
+  worlds made by Paper 26.4.1, 26.1.2 and 1.21.11, the first of them back to Paper and here again.
   New land next to old land rises and falls to meet it, takes over its biomes at the rim, has no
   cave openings cut right into it, and structures that began in old land go on as they were begun
   (vanilla's terrain blending, `src/world/worldgen/blend.rs` and `src/world/past.rs`), checked with
@@ -1751,6 +1756,10 @@ misspelled `white_list = true` or `enforce_whitelist = true` the server does not
 everybody could join. `/whitelist on` and `off`, `/setidletimeout`, `/difficulty` and
 `/defaultgamemode` (these two when somebody types them, not when a function does) change their
 line in the file, and leave the rest as it is.
+
+A start without a `flint.toml` in a folder with a `server.properties` takes its settings over
+(`src/config/vanilla.rs`): the lines that differ from Flint's usual ones go into the new `flint.toml`, the console names
+them, and what can't be taken over is told as a warning. Later starts don't look at `server.properties` any more.
 
 These are Flint's own settings and the most used of vanilla's. The other ones of vanilla's
 `server.properties` (`spawn_protection`, `resource_pack`, `hardcore`, `enable_query` and so on) are

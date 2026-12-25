@@ -50,7 +50,8 @@ to install.
 - **Light and fast.** Flint needs a fraction of the memory and CPU that vanilla and Paper use
   for the same players, and it starts in under a second.<!-- benchmark-claim:start --> It is the fastest full Minecraft server in [our benchmark](#how-it-compares).<!-- benchmark-claim:end -->
 - **Your worlds just work.** Bring a vanilla world (1.18 or later) and take it back to vanilla
-  26.4.1 any time. Older worlds are upgraded the way vanilla does it.
+  26.4.1 any time. Older worlds are upgraded the way vanilla does it. In the folder of a vanilla, Paper or
+  Spigot server, Flint also [takes over its settings](docs/getting-started.md#move-here-from-another-server).
 - **Careful with your world.** Saving is built so that a crash, a power cut or a full disk doesn't
   leave you with a broken one. We test that by killing the server at random moments.
 - **Update without kicking anyone.** Put the new Flint in place and type `upgrade`. Players stay
