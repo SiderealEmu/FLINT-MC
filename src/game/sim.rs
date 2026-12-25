@@ -7000,7 +7000,7 @@ fn wear_item(p: &mut Player, slot: usize, amount: i32) {
 fn wear_by(p: &mut Player, slot: usize, n: i32) {
     let mut s = p.inv.slots[slot].clone();
     let d = (s.damage() as i32 + n).clamp(0, u16::MAX as i32) as u16;
-    p.wear_later.push((s.clone(), d));
+    p.wear_later.push((slot, s.clone(), d));
     if d >= s.max_damage() {
         p.inv.set(slot, ItemStack::EMPTY);
         p.forget_worn(slot);
