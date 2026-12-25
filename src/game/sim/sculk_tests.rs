@@ -384,10 +384,12 @@ fn catalyst_turns_a_death_into_sculk() {
     }
     assert_eq!(souls, 2, "two souls rise from it");
     assert!(s.entities.values().all(|e| !matches!(e.body, Body::Xp { .. })), "the catalyst took the experience");
-    let l = &s.eng.listeners.blocks[&p];
+    let l = s.eng.listeners.blocks.get_mut(&p).unwrap();
     assert_eq!(l.cursors.len(), 1);
     assert_eq!(l.cursors[0].pos, [3, -60, 0]);
     assert!((1..=3).contains(&l.cursors[0].charge), "a pig's experience");
+    // (A charge of 1 may end in the first block it comes to, and then never is on its way.)
+    l.cursors[0].charge = 3;
     step(&mut s, 8);
     assert_eq!(s.prop(p, "bloom"), "false");
     step(&mut s, 200);
