@@ -1036,6 +1036,13 @@ fn object(c: &Compound) -> Read<Compound> {
     )
 }
 
+/// The text of a file as the game writes it once it has read it: `{"text":"a"}` is only `"a"`, an item to be hovered over has
+/// its components' ids in full. (Not while the registries are being read: such an item may ask for them.)
+pub fn file_text(v: &serde_json::Value) -> crate::text::Text {
+    let as_file = super::predicate::json_tag(v);
+    crate::text::Text(super::codec::of_json(|| text(&as_file)).val.unwrap_or(as_file))
+}
+
 /// `ComponentSerialization.CODEC`: a string, a list of texts (the first with the others after
 /// it), or an object. A string with nothing else to it is stored as one.
 pub fn text(t: &Tag) -> Read {
