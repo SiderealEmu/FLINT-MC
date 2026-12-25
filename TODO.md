@@ -871,6 +871,10 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins do things at times of the day and days of the week (`fri 20:00`), hear when a player's game shows
   the world, have a say in the console's commands, game rules, recipes learned, fuel, what piglins give,
   what Mending repairs, how many slimes a slime leaves and what comes out of eggs (API 0.124).
+- [x] Plugins run commands that operators do not read of, and know whether they worked (API 0.126)
+- [x] A tour for players with real devices, who are shown one thing after the other and say how it looks
+  (the example plugin `tour`)
+  - [ ] Go on it with a phone, a console and Java's game, and repair what looks wrong there
 - [x] Pictures on a Bedrock player's screen (tested with scripted clients)
 - [ ] A true book screen on Bedrock (today a book's pages come in a window)
 - [x] A SQL database of each plugin's own (SQLite built in, with size and time limits) and

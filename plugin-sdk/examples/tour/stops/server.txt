@@ -1,0 +1,213 @@
+# What the server itself shows, where one of the two games needs a helping hand or only a real one can tell.
+tour The game itself
+
+stop A herd
+/summon minecraft:cow ~4 ~ ~6
+/summon minecraft:cow ~6 ~ ~8
+/summon minecraft:cow ~2 ~ ~9
+/summon minecraft:sheep ~-2 ~ ~7
+/summon minecraft:sheep ~-4 ~ ~9
+/summon minecraft:pig ~-6 ~ ~6
+/summon minecraft:pig ~0 ~ ~10
+/summon minecraft:chicken ~-1 ~ ~5
+/summon minecraft:chicken ~3 ~ ~5
+/summon minecraft:horse ~-7 ~ ~11
+/give @s minecraft:wheat 16
+see Ten animals walk about, each when it wants to.
+see They walk smoothly: they don't jump from place to place, and don't all move in the same beat.
+see Hold the wheat: cows and sheep come to you, and their feet move as fast as they walk.
+
+stop Creatures of both games
+/summon minecraft:illusioner ~6 ~ ~7 {NoAI:1b,Rotation:[180f,0f]}
+/summon minecraft:rabbit ~3 ~ ~5 {NoAI:1b,RabbitType:99,Rotation:[180f,0f]}
+/summon minecraft:zombie_villager ~0 ~ ~7 {NoAI:1b,Rotation:[180f,0f],equipment:{head:{id:"minecraft:stone_button",count:1}}}
+/summon minecraft:wolf ~-3 ~ ~5 {NoAI:1b,Rotation:[180f,0f],variant:"minecraft:snowy"}
+/summon minecraft:creeper ~-6 ~ ~7 {NoAI:1b,powered:1b,Rotation:[180f,0f]}
+see From the left: a mage in blue clothes, a white rabbit with red eyes, a green villager, a white wolf, and a creeper with a blue glow around it.
+see All of them look at you and stand on the floor.
+
+stop Blows and their sounds
+/summon minecraft:iron_golem ~3 ~ ~5 {NoAI:1b,Rotation:[180f,0f]}
+/summon minecraft:pig ~-3 ~ ~5 {NoAI:1b,Rotation:[180f,0f]}
+/give @s minecraft:wooden_sword
+see Hit both a few times. Each blow has one sound, not none and not two, and they turn red for a moment.
+
+stop Figures of players
+/summon minecraft:mannequin ~4 ~ ~5 {Rotation:[180f,0f],CustomName:"Stands",CustomNameVisible:1b,hide_description:1b,main_hand:"left",equipment:{mainhand:{id:"minecraft:diamond_sword",count:1}}}
+/summon minecraft:mannequin ~0 ~ ~6 {Rotation:[180f,0f],CustomName:"Sleeps",CustomNameVisible:1b,hide_description:1b,pose:"sleeping"}
+/summon minecraft:mannequin ~-4 ~ ~5 {Rotation:[180f,0f],CustomName:"Sneaks",CustomNameVisible:1b,hide_description:1b,pose:"crouching"}
+see Three figures that look like players. Over each stands what it does: Stands, Sleeps, Sneaks.
+see The left one holds a sword in its left hand: that is on your right side as it looks at you.
+see The middle one lies on its back, and the right one ducks.
+
+stop Things on stands
+/summon minecraft:armor_stand ~4 ~ ~5 {Rotation:[180f,0f],ShowArms:1b,Pose:{LeftArm:[-90f,0f,0f],RightArm:[-90f,0f,0f],Head:[0f,30f,0f]},equipment:{chest:{id:"minecraft:iron_chestplate",count:1},mainhand:{id:"minecraft:torch",count:1}}}
+/summon minecraft:armor_stand ~0 ~ ~5 {Rotation:[180f,0f],Small:1b,NoBasePlate:1b,equipment:{head:{id:"minecraft:carved_pumpkin",count:1}}}
+/summon minecraft:armor_stand ~-4 ~1 ~5 {Rotation:[180f,0f],Invisible:1b,NoGravity:1b,CustomNameVisible:1b,CustomName:"Only a name"}
+see On the left an armour stand holds both arms out to you, and a torch.
+see In the middle there is a small one with a pumpkin on its head.
+see On the right only the words "Only a name" stand in the air.
+
+stop Things that glide
+/summon minecraft:block_display ~3 ~1 ~6 {Tags:["tour"],block_state:{id:"minecraft:furnace",properties:{facing:"north"}},transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],translation:[-0.5f,0f,-0.5f],scale:[1f,1f,1f]}}
+/summon minecraft:item_display ~-3 ~1.5 ~6 {Tags:["tour"],item:{id:"minecraft:diamond_sword",count:1}}
+repeats
+/execute as @e[tag=tour,distance=..12] run data merge entity @s {start_interpolation:0,interpolation_duration:40,transformation:{left_rotation:{axis:[0f,1f,0f],angle:3.0f},right_rotation:[0f,0f,0f,1f],translation:[0f,1.5f,0f],scale:[1.5f,1.5f,1.5f]}}
+waits 3 seconds
+/execute as @e[tag=tour,distance=..12] run data merge entity @s {start_interpolation:0,interpolation_duration:40,transformation:{left_rotation:[0f,0f,0f,1f],right_rotation:[0f,0f,0f,1f],translation:[0f,0f,0f],scale:[1f,1f,1f]}}
+waits 3 seconds
+see A furnace on the left and a diamond sword on the right rise, turn and grow for two seconds, rest, and come down again.
+see They do so smoothly, and are there all the time.
+see When the furnace is down, its front looks at you.
+
+stop Words in lines
+/summon minecraft:text_display ~3 ~1 ~5 {billboard:"center",text:"First line\nSecond line\nThird line"}
+/summon minecraft:text_display ~-3 ~1 ~5 {billboard:"center",text:{text:"Red words",color:"red"},background:-16777216}
+see On the left there are three lines of words, close to each other and in the right order.
+see On the right there are red words.
+see They turn to you wherever you stand.
+
+stop Bows and tridents in the air
+/summon minecraft:item_display ~4 ~1 ~5 {item:{id:"minecraft:bow",count:1}}
+/summon minecraft:item_display ~2 ~1 ~5 {item:{id:"minecraft:crossbow",count:1}}
+/summon minecraft:item_display ~0 ~1 ~5 {item:{id:"minecraft:trident",count:1}}
+/summon minecraft:item_display ~-2 ~1 ~5 {item:{id:"minecraft:shield",count:1}}
+/summon minecraft:item_display ~-4 ~1 ~5 {item:{id:"minecraft:apple",count:1}}
+see A bow, a crossbow, a trident, a shield and an apple hang in the air. (On Bedrock all but the apple may stand askew: we know of that.)
+
+stop Frames and pictures
+/fill ~-6 ~ ~6 ~6 ~4 ~6 minecraft:oak_planks
+/summon minecraft:item_frame ~4 ~1 ~5 {Facing:2b,Item:{id:"minecraft:clock",count:1}}
+/summon minecraft:glow_item_frame ~2 ~1 ~5 {Facing:2b,ItemRotation:1b,Item:{id:"minecraft:diamond_sword",count:1}}
+/summon minecraft:painting ~-3 ~2 ~5 {facing:2,variant:"minecraft:pool"}
+see On a wall there are a frame with a clock, a frame that glows with a sword that is turned, and a painting.
+
+stop Signs
+/setblock ~2 ~ ~3 minecraft:oak_sign[rotation=8]{front_text:{messages:["Black words","on four lines","",{text:"red",color:"red"}]}}
+/setblock ~0 ~ ~3 minecraft:oak_sign[rotation=8]{front_text:{has_glowing_text:1b,color:"yellow",messages:["","They glow","yellow",""]}}
+/setblock ~-2 ~2 ~3 minecraft:oak_planks
+/setblock ~-2 ~1 ~3 minecraft:oak_hanging_sign[rotation=8,attached=false]{front_text:{messages:["","It hangs","",""]}}
+see Three signs with their words to you: black ones and a red one, yellow ones that glow, and a sign that hangs.
+see You can write on them: use one.
+
+stop Wet blocks
+/fill ~-7 ~ ~5 ~7 ~2 ~9 minecraft:glass
+/fill ~-6 ~ ~6 ~6 ~2 ~8 minecraft:water
+/setblock ~5 ~ ~6 minecraft:oak_stairs[facing=south,waterlogged=true]
+/setblock ~3 ~ ~6 minecraft:oak_fence[waterlogged=true]
+/fill ~1 ~ ~6 ~1 ~1 ~6 minecraft:kelp_plant
+/setblock ~1 ~2 ~6 minecraft:kelp
+/setblock ~-1 ~ ~6 minecraft:seagrass
+/setblock ~-3 ~ ~6 minecraft:sea_pickle[pickles=4,waterlogged=true]
+/setblock ~-5 ~ ~6 minecraft:oak_slab[type=bottom,waterlogged=true]
+see Behind the glass there is water with stairs, a fence post, kelp, grass, four sea pickles that glow, and a slab.
+see There is water around all of them, without holes of air.
+
+stop Blocks that go together
+/setblock ~7 ~ ~7 minecraft:chest[facing=north,type=left]
+/setblock ~6 ~ ~7 minecraft:chest[facing=north,type=right]
+/setblock ~4 ~ ~8 minecraft:red_bed[facing=south,part=head]
+/setblock ~4 ~ ~7 minecraft:red_bed[facing=south,part=foot]
+/fill ~2 ~ ~7 ~0 ~ ~7 minecraft:cobblestone_wall
+/setblock ~-2 ~ ~7 minecraft:creeper_head[rotation=8]
+/setblock ~-4 ~ ~7 minecraft:white_banner[rotation=8]{patterns:[{pattern:"minecraft:creeper",color:"green"}]}
+/setblock ~-6 ~ ~7 minecraft:potted_cactus
+see From the left: one large chest, a bed, a wall of three pieces, the head of a creeper that looks at you, a white banner with a green face, a cactus in a pot.
+
+stop Redstone at work
+/setblock ~3 ~ ~6 minecraft:sticky_piston[facing=up]
+/setblock ~3 ~1 ~6 minecraft:slime_block
+/setblock ~3 ~2 ~6 minecraft:gold_block
+/setblock ~-3 ~ ~6 minecraft:redstone_lamp
+/setblock ~1 ~ ~7 minecraft:note_block
+repeats
+/setblock ~3 ~ ~7 minecraft:redstone_block
+/setblock ~-3 ~ ~7 minecraft:redstone_block
+/setblock ~1 ~ ~8 minecraft:redstone_block
+waits 2 seconds
+/setblock ~3 ~ ~7 minecraft:air
+/setblock ~-3 ~ ~7 minecraft:air
+/setblock ~1 ~ ~8 minecraft:air
+waits 2 seconds
+see On the left a piston lifts two blocks and lets them down again, smoothly. Nothing flickers, and no block is there twice.
+see On the right a lamp goes on and off in the same moment.
+see You hear a note each time the lamp goes on.
+
+stop A ride on rails
+/fill ~-8 ~ ~4 ~8 ~ ~4 minecraft:rail[shape=east_west]
+/fill ~-8 ~ ~12 ~8 ~ ~12 minecraft:rail[shape=east_west]
+/fill ~-8 ~ ~4 ~-8 ~ ~12 minecraft:rail[shape=north_south]
+/fill ~8 ~ ~4 ~8 ~ ~12 minecraft:rail[shape=north_south]
+/setblock ~-8 ~ ~4 minecraft:rail[shape=south_east]
+/setblock ~8 ~ ~4 minecraft:rail[shape=south_west]
+/setblock ~8 ~ ~12 minecraft:rail[shape=north_west]
+/setblock ~-8 ~ ~12 minecraft:rail[shape=north_east]
+/fill ~-3 ~-1 ~4 ~3 ~-1 ~4 minecraft:redstone_block
+/fill ~-3 ~ ~4 ~3 ~ ~4 minecraft:powered_rail[shape=east_west,powered=true]
+/fill ~-3 ~-1 ~12 ~3 ~-1 ~12 minecraft:redstone_block
+/fill ~-3 ~ ~12 ~3 ~ ~12 minecraft:powered_rail[shape=east_west,powered=true]
+/summon minecraft:minecart ~2 ~ ~4 {Motion:[0.4d,0d,0d]}
+/summon minecraft:minecart ~-6 ~ ~12 {Motion:[0.4d,0d,0d]}
+see Two carts go round on a ring of rails, evenly.
+see Sit down in one: you go along smoothly, and the view does not shake.
+
+stop A horse to ride
+/summon minecraft:horse ~2 ~ ~4 {Tame:1b,equipment:{saddle:{id:"minecraft:saddle",count:1}}}
+/fill ~-10 ~ ~14 ~10 ~ ~14 minecraft:oak_fence
+see Get on the horse: it goes where you steer it, without being pulled back.
+see It jumps over the fence, and the bar for its jump fills up while you hold the key.
+
+stop Wings and rockets
+/give @s minecraft:elytra
+/give @s minecraft:firework_rocket[fireworks={flight_duration:2b}] 16
+/give @s minecraft:firework_rocket[fireworks={flight_duration:1b,explosions:[{shape:"star",colors:[I;16711680,65280]}]}] 4
+see Put the wings on, jump, jump again in the air, and use a rocket: you fly, smoothly, and see your wings when you look at yourself from outside.
+see The other rockets burst into a star, red and green, when you use them on the floor.
+
+stop A bang
+/fill ~2 ~ ~12 ~-2 ~2 ~14 minecraft:sand
+/summon minecraft:tnt ~ ~ ~11 {fuse:60s}
+see The block blinked white, and burst with a cloud and one bang.
+see Sand flew or fell, and nothing of it hangs in the air.
+
+stop Lightning
+shows rain
+shows night
+waits 2 seconds
+/summon minecraft:lightning_bolt ~4 ~ ~14
+waits 3 seconds
+/summon minecraft:lightning_bolt ~-4 ~ ~14
+see It is night, and it rains. Twice there was a bolt of lightning with its thunder, and the sky was bright for a moment.
+
+stop Arrows that show who was hit
+/summon minecraft:zombie ~2 ~ ~10 {NoAI:1b,Rotation:[180f,0f],equipment:{head:{id:"minecraft:stone_button",count:1}}}
+/give @s minecraft:bow
+/give @s minecraft:spectral_arrow 16
+/fill ~-4 ~ ~13 ~4 ~3 ~13 minecraft:target
+see Shoot at the wall: the arrows fly smoothly, and stick in it.
+see Shoot the zombie: it has a white outline for ten seconds. (Bedrock's game has no such outline.)
+
+stop A window to work in
+/setblock ~3 ~ ~6 minecraft:enchanting_table
+/setblock ~1 ~ ~6 minecraft:anvil
+/setblock ~-1 ~ ~6 minecraft:stonecutter
+/setblock ~-3 ~ ~6 minecraft:loom
+/setblock ~-5 ~ ~6 minecraft:smithing_table
+/give @s minecraft:lapis_lazuli 16
+/give @s minecraft:iron_sword
+/give @s minecraft:stone 16
+/give @s minecraft:white_banner 4
+/give @s minecraft:red_dye 4
+see Use each of the five: its window opens, takes your things, and shows what comes out of them.
+see Nothing jumps back, and nothing is there twice.
+
+stop A villager
+/summon minecraft:villager ~ ~ ~4 {NoAI:1b,Rotation:[180f,0f],VillagerData:{profession:"minecraft:librarian",level:3,type:"minecraft:plains"}}
+/give @s minecraft:emerald 32
+see The villager wears glasses and a book on its head. Use it: its window has offers with their prices, and you can buy.
+
+stop The land, far away
+place land
+see You are high over the land that you came from. (Fly on, and look around.)
+see The land reaches out to the horizon, without holes and without steps between near and far.
+see While you fly nothing flashes, vanishes or comes up all at once near you.

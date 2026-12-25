@@ -1,0 +1,14 @@
+[package]
+name = "tour"
+version = "0.1.0"
+edition = "2024"
+description = "Leads players with real phones, consoles and computers from one thing to look at to the next, and writes down what they saw"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

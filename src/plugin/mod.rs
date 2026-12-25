@@ -1527,6 +1527,10 @@ pub trait Host {
         Ok(())
     }
     fn run_command(&mut self, line: &str) -> Vec<String>;
+    /// The same without a word to operators, and it says whether it worked.
+    fn run_quietly(&mut self, line: &str) -> Result<Vec<String>, String> {
+        Ok(self.run_command(line))
+    }
     fn run_command_as(&mut self, id: i32, line: &str);
     /// Whether player `id` has a permission (`perms`); false for nobody online.
     fn has_permission(&self, id: i32, node: &str) -> bool {

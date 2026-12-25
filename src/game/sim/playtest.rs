@@ -1542,8 +1542,11 @@ mod tests {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/examples").join(name)
     }
 
-    /// Example plugins that do nothing without another one.
-    const NEEDS: [(&str, &str); 1] = [("bakery", "bank")];
+    /// Example plugins that do nothing without others, or that have more to show with them.
+    const BESIDE: [(&str, &[&str]); 2] = [
+        ("bakery", &["bank"]),
+        ("tour", &["afk", "claims", "duel", "gallery", "gems", "market", "masks", "menus", "parlour", "rigging", "runes", "vats", "wagon", "wardrobe"]),
+    ];
 
     /// Test a plugin as its author does: whether all went well, and what was said.
     fn tested(plugin: &str, tests: &Path) -> Option<(bool, Vec<String>)> {
@@ -1559,7 +1562,7 @@ mod tests {
             eprintln!("{plugin} is not built, so it is not tested");
             return None;
         }
-        let beside = NEEDS.iter().filter(|n| n.0 == plugin).filter_map(|n| crate::plugin::runtime_tests::built(n.1));
+        let beside = BESIDE.iter().filter(|b| b.0 == plugin).flat_map(|b| b.1).filter_map(|b| crate::plugin::runtime_tests::built(b));
         let args = [wasm, tests.to_path_buf()].into_iter().chain(beside).map(|p| p.to_string_lossy().into_owned()).collect();
         let mut said = Vec::new();
         let good = crate::playtest::test(args, |line| said.push(line)).unwrap_or_else(|e| panic!("{plugin}: {e}"));

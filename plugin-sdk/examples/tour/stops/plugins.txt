@@ -1,0 +1,311 @@
+# What plugins add to the game. Most of it comes from the other example plugins: put them into the
+# plugins folder beside this one. How these files are written stands in src/stops.rs.
+tour What plugins add
+
+stop Lines and words in the air
+shows lines
+see On the left there is a red line that stands upright, and a yellow arrow that points to the right.
+see A green box shines through the grey wall before you: you see the whole box.
+see Words stand in the air over the wall.
+see On the right there is a blue ring on the ground, and a pink ball made of lines.
+
+stop A picture in the corner
+shows picture
+see In the corner of the screen at the top right there is a small picture: eight bars in a white frame, with a white cross from corner to corner.
+see The bars are white, yellow, light blue, green, pink, red, blue and black.
+see Nothing of the frame is cut off.
+
+stop A picture that fills the screen
+shows full-picture
+waits 8 seconds
+types /tour
+see For eight seconds the same bars stood large in the middle of the screen (in Java's game at its upper edge), and all the rest was dark.
+see Nothing of their white frame was cut off.
+
+stop A fog
+only bedrock
+shows fog
+see All around you there is a red fog. You see no farther than some 24 blocks.
+
+stop Marks that show the way
+shows mark
+shows compass
+/give @s minecraft:compass
+/setblock ~12 ~2 ~20 minecraft:orange_concrete
+see An orange block floats ahead of you on the left.
+see An orange dot in the bar over your hotbar moves as you turn, and is in the middle when you look at that block.
+see The compass in your hand points there too.
+
+stop Waves
+/fill ~-16 ~-1 ~16 ~15 ~-1 ~31 minecraft:water
+shows waves
+see Ahead of you there is a pool whose water stands higher and lower, in long waves that do not move.
+see Nothing in it flickers, and it has no holes.
+
+stop Lights that only you see
+shows night
+shows lights
+see It is night. Three places ahead of you are lit though nothing shines there: brightly on the right, less in the middle, and a little on the left.
+
+stop A flight of the camera
+/setblock ~ ~ ~8 minecraft:gold_block
+/setblock ~ ~1 ~8 minecraft:lantern
+shows flight
+waits 11 seconds
+types /tour
+see The screen went dark for a moment. Then you flew around a block of gold with a lantern on it, smoothly, and looked at it all the while.
+see Then you were back in your own eyes.
+
+stop The view shakes
+waits 1 second
+shows shake
+see For three seconds the view shook a little. (In Java's game it jerks, as when you are hit.)
+
+stop A totem and a ghost
+waits 1 second
+shows totem
+waits 5 seconds
+shows guardian
+see A golden totem sprang up before your eyes, with its sound.
+see Then the ghost of a large grey fish with one eye looked at you, with its howl.
+
+stop Around the screen
+shows list
+shows bar
+shows title
+shows toast
+see Large words came and went: "A title", and smaller ones under it.
+see A note slid in at the top: "The tour", with a cake beside it. (On Bedrock without the cake.)
+see At the top there is a green bar in ten parts, half full.
+see At the right there is a list with green, red and bold words.
+
+stop A book
+shows book
+see A book is open, with two pages. The words "Red words" are red.
+
+stop Rain for one
+shows rain
+see It rains, though it does not anywhere else on the server.
+
+stop A border around you
+shows border
+see A blue wall that moves stands around you, eight blocks away at the sides.
+see You can't walk through it, and the nearer you are to it, the redder is the rim of your screen.
+
+stop Blocks
+needs gems
+/setblock ~7 ~ ~7 gems:ruby_block
+/setblock ~5 ~ ~7 gems:ruby_bricks
+/setblock ~3 ~ ~7 gems:ruby_ore
+/setblock ~1 ~ ~7 gems:ruby_pillar[axis=y]
+/setblock ~-1 ~ ~7 gems:ruby_log[axis=x]
+/setblock ~-3 ~ ~7 gems:gem_cutter[facing=north]
+/setblock ~-5 ~ ~7 gems:ruby_leaves[persistent=true]
+/setblock ~-7 ~ ~7 gems:ruby_grate
+see Eight blocks in a row, from the left: a red one that glows a little, bricks, ore in stone, a pillar, a log that lies, a machine with its front to you, leaves, a grate.
+see One can see through the leaves and through the grate, and nothing about them is black.
+see None of them is purple and black, or an ordinary block of the game.
+
+stop Blocks that are no cubes
+needs gems
+/setblock ~7 ~ ~7 gems:ruby_rod[axis=y]
+/setblock ~5 ~ ~7 gems:pedestal[facing=north]
+/setblock ~3 ~ ~7 gems:ruby_brick_slab[type=bottom]
+/setblock ~1 ~ ~7 gems:ruby_brick_stairs[facing=south]
+/setblock ~-1 ~ ~7 gems:ruby_rug
+/setblock ~-3 ~ ~7 gems:ruby_plate
+/fill ~-7 ~ ~7 ~-5 ~ ~7 gems:ruby_rail
+see From the left: a thin rod that stands and glows, a pedestal half a block high, a slab, stairs that rise away from you, a rug, a pressure plate, three rails.
+see You can walk over all of them, and up the stairs, and nothing holds you or throws you back.
+
+stop The other way to draw
+only bedrock
+needs gems
+/setblock ~4 ~ ~5 gems:ruby_block
+/setblock ~2 ~ ~5 gems:pedestal[facing=north]
+/setblock ~0 ~ ~5 gems:ruby_leaves[persistent=true]
+/setblock ~-2 ~ ~5 gems:ruby_grate
+/setblock ~-4 ~ ~5 minecraft:iron_block
+see In the game's video settings there may be a graphics mode called Vibrant Visuals. If you have it, choose it for now. (If not, look at the blocks as they are.)
+see The four red blocks are lit as the iron block beside them is: none is black, and none shines like a lamp.
+
+stop Doors and fences
+needs gems
+/setblock ~6 ~ ~6 gems:ruby_door[facing=south,half=lower]
+/setblock ~6 ~1 ~6 gems:ruby_door[facing=south,half=upper]
+/setblock ~3 ~ ~6 gems:ruby_trapdoor[facing=north,half=bottom]
+/setblock ~0 ~ ~6 gems:ruby_gate[facing=north]
+/fill ~-6 ~ ~6 ~-1 ~ ~6 gems:ruby_fence
+/setblock ~1 ~ ~6 gems:ruby_fence
+/fill ~-6 ~ ~9 ~-3 ~1 ~9 gems:ruby_pane
+/fill ~2 ~ ~9 ~5 ~ ~9 gems:ruby_brick_wall
+see A door, a trapdoor on the ground, and a fence with a gate in it. Behind the fence there is a window of red panes, and on the left a wall.
+see Door, trapdoor and gate open and close when you use them, with their sounds, and you can walk through when they are open.
+see The pieces of the fence, the window and the wall are joined to each other.
+
+stop Plants
+needs gems
+/fill ~-6 ~-1 ~4 ~7 ~-1 ~8 minecraft:grass_block
+/setblock ~6 ~ ~6 gems:ruby_rose
+/setblock ~4 ~ ~6 gems:ruby_rose_bush[half=lower]
+/setblock ~4 ~1 ~6 gems:ruby_rose_bush[half=upper]
+/setblock ~2 ~ ~6 gems:ruby_sapling
+/setblock ~0 ~-1 ~6 minecraft:farmland[moisture=7]
+/setblock ~0 ~ ~6 gems:ruby_wheat[age=0]
+/setblock ~-2 ~-1 ~6 minecraft:farmland[moisture=7]
+/setblock ~-2 ~ ~6 gems:ruby_wheat[age=2]
+see From the left: a rose, a bush two blocks high, a sapling, wheat that has just been sown and wheat that is ripe.
+see All of them are thin crossed pictures, as the game's flowers are, with nothing black around them.
+
+stop Things that turn
+needs gems
+/give @s gems:drive_shaft 8
+/setblock ~-3 ~ ~5 gems:gem_cutter[facing=north]
+/setblock ~-3 ~ ~6 minecraft:redstone_block
+see Put a few of the shafts on each other, or in a row: each is a thin rod that turns, evenly and without jumps.
+see On the right a red cog turned for a second at the front of a machine.
+
+stop Creatures
+needs gems
+/summon gems:ruby_beetle ~3 ~ ~6 {Rotation:[180f,0f]}
+/summon gems:ruby_knight ~-3 ~ ~7 {Rotation:[180f,0f]}
+see A red beetle on the left moves its legs when it walks, and a knight on the right walks like a player.
+see Nothing of them is black, missing or stands apart.
+
+stop Armour and tools
+needs gems
+/give @s gems:ruby_helmet
+/give @s gems:ruby_sword
+/give @s gems:ruby_shield
+/give @s gems:ruby_bow
+/give @s gems:wand
+/give @s gems:candied_ruby
+/summon minecraft:armor_stand ~ ~ ~4 {Rotation:[180f,0f],equipment:{head:{id:"gems:ruby_crown",count:1}}}
+see Your hotbar shows a helmet, a sword, a shield, a bow, a wand and a sweet, each with a picture of its own.
+see In your hand each of them is held as the game's own are, and the shield is raised when you use it.
+see The armour stand wears a crown of gold with red stones.
+
+stop A greatsword
+needs duel
+types /duel sword
+see The sword in your hand is almost twice as large as the game's.
+see Hit the air a few times: the blows come from the right, from the left, then all the way round. (Bedrock's players see that when they look at themself from outside.)
+
+stop Furniture
+needs parlour
+/setblock ~6 ~ ~8 parlour:table
+/setblock ~2 ~ ~8 parlour:sofa[facing=north]
+/setblock ~-2 ~ ~8 parlour:wardrobe[facing=north]
+/setblock ~-5 ~ ~8 parlour:clock[facing=north]
+/setblock ~-8 ~ ~8 parlour:statue[facing=north]
+see A table, a sofa, a wardrobe, a clock and a statue three blocks high, all with their front to you.
+see You can sit on the sofa (use it), and get up again (sneak).
+see The wardrobe opens like a chest.
+
+stop Ropes, lanterns and lights
+needs rigging
+/fill ~-6 ~4 ~6 ~6 ~4 ~6 minecraft:oak_planks
+/fill ~5 ~1 ~6 ~5 ~3 ~6 rigging:rope[axis=y]
+/setblock ~3 ~3 ~6 rigging:ember_lantern[hanging=true]
+/setblock ~1 ~ ~6 rigging:ember_lantern[hanging=false]
+/setblock ~-1 ~ ~6 rigging:signal_light[facing=up,lit=true]
+/setblock ~-4 ~ ~6 minecraft:barrel
+/setblock ~-4 ~ ~5 rigging:gauge[facing=north]
+/fill ~-6 ~ ~6 ~-6 ~3 ~6 minecraft:stone
+/fill ~-6 ~ ~5 ~-6 ~3 ~5 rigging:iron_ladder[facing=north]
+see Under a beam, from the left: a rope, a lantern that hangs, one that stands, a light on a stick, a barrel with a gauge at its front, an iron ladder.
+see You can climb the rope and the ladder.
+see The light gives off a small flame, and goes out when you use it.
+
+stop Honey and acid
+needs vats
+/fill ~2 ~-1 ~6 ~6 ~-1 ~10 vats:honey[level=0]
+/fill ~-6 ~-1 ~6 ~-2 ~-1 ~10 vats:acid[level=0]
+/give @s vats:honey
+/give @s vats:acid
+see On the left there is a pool of yellow honey, on the right one of green acid that glows. Both lie flat in the floor.
+see The two buckets in your hotbar have pictures of their own.
+
+stop Menus made of items
+needs menus
+types /shop
+see A chest-like window is open whose items are for sale. Each click takes one item, and nothing jumps back or stays on the pointer.
+
+stop A workbench with a picture
+needs menus
+types /gild
+see A window is open that looks like a workbench: a picture lies behind the slots, and each slot is exactly in its frame.
+
+stop A stall with an awning
+needs menus
+types /menus:market
+see A window is open that looks like a stall, with an awning that reaches out over its upper edge.
+see The other shelf can be looked at, and the picture changes with it.
+
+stop A form
+needs menus
+types /profile
+see A form is open with a line to write in, a switch, a choice and a slider, and all of it can be read and used.
+
+stop Buttons with pictures
+needs menus
+types /kits
+see A form is open whose buttons have pictures beside or above their words.
+
+stop A person who is none
+needs market
+types /market:market keeper
+waits 1 second
+/tp @s ~ ~ ~-4 0 0
+see Somebody stands ahead of you, with a face and clothes. They look at you, and open a window to trade when you use them.
+after types /market:market close
+
+stop A fox instead of you
+needs masks
+/give @s masks:fox_mask
+see Put the mask on, and look at yourself from outside. (Java: F5. Bedrock: the camera in the settings.) A fox is there, or you wear a fox's mask.
+see Take it off, and you are yourself again.
+
+stop Skins
+needs wardrobe
+types /skin
+see A menu of skins is open. Choose one: look at yourself from outside to see it on you. (Java's players do so only if the server's owner has set up a key for it.)
+after types /skin off
+
+stop Paintings, a disc and a horn
+needs gallery
+types /gallery
+/fill ~-4 ~ ~6 ~4 ~4 ~6 minecraft:white_concrete
+/setblock ~4 ~ ~4 minecraft:jukebox
+see Hang the two paintings on the wall: they show pictures that the game does not have.
+see The disc plays a waltz in the jukebox, and the horn a call.
+
+stop A wagon
+needs wagon
+types /wagon 10
+see A wagon made of blocks drives away from you and comes back, smoothly.
+see You can stand on it and go along without falling through or being thrown back.
+after types /wagon gone
+
+stop Runes on things
+needs runes
+/setblock ~2 ~ ~4 minecraft:enchanting_table
+/setblock ~-2 ~ ~4 minecraft:anvil
+/give @s minecraft:enchanted_book[stored_enchantments={"runes:ember":1}]
+/give @s minecraft:iron_pickaxe
+/give @s minecraft:diamond_sword[enchantments={"runes:thirst":3}]
+/give @s minecraft:lapis_lazuli 16
+see The book says Ember Touch, and the sword Thirst III.
+see On the anvil the pickaxe and the book make a pickaxe with Ember Touch.
+
+stop Land that is yours
+needs claims
+types /claim 6
+types /claim show
+see Lines around you show where your land ends, from low to high.
+after types /claim remove
+
+stop The menu of the server
+needs afk
+only bedrock
+see Open the settings from the pause screen. Below the game's own there is a page of the server's, with buttons of its plugins.

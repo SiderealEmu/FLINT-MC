@@ -233,7 +233,7 @@ editions and is none.
 Content::new().skin("keeper", include_bytes!("../assets/keeper.png"), false) // a player's skin
 
 let otto = Npc::new("§6Otto")
-    .described("§7Click to trade")             // a line under the name
+    .described("§fClick to trade")             // a line under the name
     .skin(NpcSkin::Custom("keeper".into()))    // or Player("Notch"), Textures(..), Default
     .watching(8.0)                             // looks at the nearest player in 8 blocks
     .movable()                                 // can walk, fall and be pushed

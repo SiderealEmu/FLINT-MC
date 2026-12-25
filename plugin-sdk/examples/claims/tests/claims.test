@@ -57,6 +57,10 @@ test Whoever asks sees the border
   wait 10 seconds
   Alex does not see the drawing "border"
   Steve does not see the drawing "border"
+  Alex runs /claim show
+  Alex sees the drawing "border"
+  Alex runs /claim remove
+  Alex does not see the drawing "border"
 
 test Water stays on its side of the border
   Alex joins at 0 -60 0
