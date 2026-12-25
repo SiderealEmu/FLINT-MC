@@ -1,0 +1,275 @@
+# Mobs and people
+
+*A chapter of the [guide to Flint's plugins](../README.md).*
+
+## Mobs of your own
+
+```rust
+fn content() -> Content {
+    Content::new().mob(
+        CustomMob::new("ruby_knight", "Ruby Knight", "minecraft:zombie")
+            .person(include_bytes!("../assets/ruby_knight.png"))
+            .health(40.0)
+            .damage(4.0)
+            .burns_in_daylight(false)
+            .data(r#"{IsBaby:0b,equipment:{mainhand:{id:"gems:ruby_sword"}},drop_chances:{mainhand:0.0f}}"#)
+            .drops("gems:ruby", 1, 3)
+            .experience(12)
+            .sounds("gems:chime", "minecraft:entity.iron_golem.hurt", "minecraft:entity.iron_golem.death")
+            .spawns(&["#minecraft:is_forest"], 15, 1, 2)
+            .egg(include_bytes!("../assets/ruby_knight_egg.png")),
+    )
+}
+```
+
+A mob of your own is one of the game's mobs underneath: it moves, thinks, fights, breeds and
+is hit as the one it is made like, until you say otherwise. `server::spawn_entity`,
+`/summon`, `/kill @e[type=gems:ruby_knight]`, spawners and trial spawners know it by its id,
+events give that id as the entity's `kind`, and the world keeps it.
+
+- **Its look** is that of the mob it is made like, or with `person` (`slim_person` for thin
+  arms) a player's shape with a skin you draw, 64x64 pixels like any player's skin, or with
+  `shape` one you make (below). A person holds and wears what it is given. Some zombies are young, which shows as a small person: say
+  `{IsBaby:0b}` in its `data` to have grown ones only.
+- **Its strengths** are attributes: `health`, `speed`, `damage`, `size`, or `attribute` with
+  any the game's mob has (`"minecraft:follow_range"`, `"minecraft:armor"`).
+- `data` is what every new one gets, written as for `/summon`: what it holds, a name over its
+  head, `{PersistenceRequired:1b}`. What `/summon` or a plugin gives a single one goes first.
+- `drops` replaces what the game's mob drops; say it once for each item. What it holds and
+  wears still drops by the game's chances (`drop_chances`).
+- `spawns` lets it turn up by itself in some biomes, in the light and on the ground the game's
+  mob needs, counted against the same limit. Mobs that never do so in the game (golems,
+  villagers) don't here either.
+- It does not turn into another mob: no drowned zombie, no zombified piglin. Its young, and
+  the zombies that come to help one, are of its own kind. It never turns up on another mob's back
+  or with one on its own, as young zombies on chickens do.
+- `egg` makes `gems:ruby_knight_spawn_egg`, an item for hands, dispensers and spawners.
+- Without the plugin its mobs stay in the world as plain ones, and are themselves again when
+  it is back.
+
+**A shape of its own** is made in [Blockbench](https://www.blockbench.net), as a *Bedrock
+Entity*. Export the geometry and the animations, and save the picture:
+
+```rust
+CustomMob::new("ruby_beetle", "Ruby Beetle", "minecraft:spider").shape(
+    MobShape::new(include_str!("../assets/ruby_beetle.geo.json"), include_bytes!("../assets/ruby_beetle.png"))
+        .animations(include_str!("../assets/ruby_beetle.animation.json"))
+        .head("head"),
+)
+```
+
+Players of both editions see it with nothing installed. It plays its animations by their
+names (`walk` is what Blockbench writes as `animation.beetle.walk`):
+
+| Name | When |
+| --- | --- |
+| `idle`, `walk` | all the time, one or the other |
+| `attack` | it strikes a blow |
+| `hurt` | something hurts it |
+| `death` | it dies; without one it falls over, as the game's mobs do |
+
+`entity.play("flutter")` plays any of them on top of `idle` or `walk`, before `attack` and
+`hurt`, until it ends (one that loops, or stays as it ended, plays until
+`entity.stop_playing()`). Whatever has no animation of that name is just not moved.
+The bone named with `head` turns to where the mob looks.
+
+- The mob underneath gives it its box (what one hits and bumps into) and its seats, so pick
+  one of about the same size. `size` makes both larger, and its young are small.
+- It is made of boxes: at most 64 bones and 512 boxes, within 32 blocks of its feet. Java
+  players have an entity for every bone with boxes, so a mob that turns up in dozens should
+  have few.
+- Smooth and straight keyframes both work, up to 64 animations of at most ten minutes. When a
+  bone is larger one way than another, bones on it that are turned look a little different on
+  Java.
+- The picture is a PNG, 16 to 512 pixels a side. Pixels that are half see-through work.
+- What it wears is not drawn, though it counts. On Java it casts no shadow, players in
+  spectator mode see the mob underneath as a ghost, and a name is over its head only when it is
+  always to be seen (`CustomNameVisible`).
+- The dead are gone after a second, so a `death` may take that long.
+
+*What it holds* is in a bone called `rightItem` (its main hand) or `leftItem` (its off hand),
+on the arm that is to move it. Such a bone needs no boxes. The game's own people have them at
+`[-6, 15, 1]` and `[6, 15, 1]`, on arms that hang down from `[-5, 22, 0]` and `[5, 22, 0]`: an item is
+three pixels below its bone and three before it, and points ahead. A shape without these bones
+shows nothing in its hands. The ruby beetle carries the ruby you give it below its horn:
+
+```rust
+entity.set_equipment(EquipmentSlot::MainHand, Some(&ItemStack::new("gems:ruby", 1)))?;
+```
+
+*Formulas* (Molang) can stand for any number of an animation, as you type them into Blockbench:
+`math.sin(query.anim_time * 180) * 20` swings a tail once every two seconds. Angles are in
+degrees. An animation that is all formulas and has no length goes on for ever. The legs of the
+game's own mobs go by how far they went, so that they keep step at any speed, and yours can too:
+
+```json
+"leg_left": { "rotation": ["math.cos(query.modified_distance_moved * 38.17) * 80 * query.modified_move_speed", 0, 0] }
+```
+
+| After `query.` or `q.` | What it is |
+| --- | --- |
+| `anim_time`, `life_time`, `delta_time` | seconds since the animation began, since the mob is there, since the last look |
+| `modified_distance_moved`, `modified_move_speed` | how far it has walked, and how long its strides are (0 to 1) |
+| `ground_speed`, `vertical_speed` | blocks a second |
+| `target_x_rotation`, `target_y_rotation` | where its head looks, in degrees |
+| `health`, `max_health` | half hearts |
+| `is_on_ground`, `is_moving`, `is_in_water`, `is_on_fire`, `is_baby`, `is_alive`, `is_riding`, `has_rider` | 1 or 0, as in `query.is_on_fire ? 30 : 0` |
+
+All of `math.` is there but what is random (`random`, `die_roll`): the players around it are to see the
+same. There are no variables. `anim_time_update` can make an animation's time go by
+something else than time, such as `"query.modified_distance_moved * 0.1"`. The plugin's log says
+which formula cannot be read, and why.
+
+**Telling mobs what to do** works for every mob, the game's too:
+
+```rust
+let id = server::spawn_entity("gems:ruby_knight", at, None)?;
+let there_is_a_way = server::walk_to(id, player.location.point(), 1.2)?;
+server::set_attack_target(id, Some(intruder.id))?;
+```
+
+- `walk_to` sends it somewhere, 1.2 times as fast as it usually walks. It finds the way
+  itself and forgets about wandering until it is there or gets no closer (`is_walking` says
+  whether it is still on its way). `stop_walking` calls it off. A mob with somebody to fight
+  does that first and goes on afterwards. Slimes, squid, bats, shulkers, phantoms, ghasts and
+  vexes find no ways, so it fails for them. The order does not outlast a restart; a
+  [task](#guards-and-companions) does.
+- `set_attack_target` sets it on a player or mob, or has it let go (`None`), and
+  `attack_target` says whom it is after. What cannot fight only looks.
+- `look_at` turns its head; call it each tick to keep it there.
+- `attribute` and `set_attribute` read and change strengths of players and mobs
+  (`"minecraft:scale"`, `"minecraft:attack_damage"`). The world keeps them.
+
+## Guards and companions
+
+`walk_to` sends a mob somewhere once. A **task** is what it does until it is told something else, and a
+**fighter** is whom it fights meanwhile, and how. Both work for the game's mobs, for a plugin's own and
+for [people who are no players](#people-who-are-no-players), on both editions:
+
+```rust
+let guard = Npc::new("Guard").movable().vulnerable().spawn(gate)?;
+guard.set_equipment(EquipmentSlot::MainHand, Some(&ItemStack::new("minecraft:iron_sword", 1)))?;
+guard.set_task(PatrolTask::back_and_forth([gate, tower]).resting(100))?;
+guard.set_fighter(Some(&Fighter::against(["#flint:monsters"]).striking_back().blows(6.0)))?;
+```
+
+| Task | |
+|---|---|
+| `FollowTask::after(&player.uuid)` | after a player, a mob or a person. They set out when it is 6 blocks and stand when it is 3 (`between(3.0, 6.0)`). With `jumping(12.0)` they appear next to whom they lost, as pets do |
+| `StayTask::near(at, 8.0)` | they do as they like within so many blocks of a place. With less than 1.0 they stand there, and come back when they are pushed off |
+| `PatrolTask::round(places)` | from place to place and from the last to the first; with `back_and_forth` the way they came. `resting(100)` is how many ticks they stand at each. `on_arrive` tells of each place |
+| `AvoidTask::from(["#flint:monsters"], 10.0)` | they do as they like, and run when one of these comes nearer than so many blocks |
+
+- A fight comes first, then `walk_to`, then the task, which goes on where it was. It takes the place of
+  their wandering and of nothing else: a sheep that follows still eats.
+- `at_speed(1.3)` makes them hurry. Pets that sit, mobs on a lead and those who ride something wait.
+- Whom they follow may be away for a while, or in another dimension: they do as they like until they meet
+  again.
+
+A `Fighter` goes after whom you say, and after nobody else: `Fighter::default()` is a zombie that leaves
+everybody alone.
+
+- `Fighter::against` takes kinds of creatures (`minecraft:creeper`, `minecraft:player`, `gems:ruby_knight`,
+  `minecraft:mannequin` for persons), tags (`#minecraft:raiders`), and `#flint:monsters` and
+  `#flint:animals` for all that the game counts as such. They have to see them, within 16 blocks or what
+  `seeing` says.
+- `striking_back`: also whoever hurts them. `guarding(&player.uuid)`: also those who hurt that player, and
+  those that player hurts, as a wolf does. `and_natural_foes`: also those their kind goes after.
+- They fight as their kind does: a skeleton with its bow, a creeper with a bang. With `blows(6.0)` they
+  walk up to them and hit for so much damage (2.0 is a heart), with `arrows(4.0)` they shoot from up to 15
+  blocks away, `every(20)` ticks. So pigs, villagers and persons can fight, who by nature do not. A bow in
+  the hand is drawn; without one the arrows come all the same.
+- They spare whom they guard and follow, and everybody on their own team: put guards into one
+  ([teams](players.md#scores-and-teams)), and none is hit back for an arrow that went astray. Players in creative and
+  spectator mode, and all players on peaceful, are safe from them.
+- One with a task does not leave it far behind: after as many blocks as they see they give up, and go back.
+- `on_target` tells of each fight, and can call it off. `set_attack_target` sets a fighter on somebody of
+  whatever kind.
+
+Tasks and fighters are saved with the mob. They go on after a restart, and without your plugin, until
+`end_task` and `set_fighter(None)`. Monsters vanish as ever when nobody is near (`set_stays`).
+
+The example [`garrison`](../examples/garrison/src/lib.rs) has guards with swords and bows who stand, walk their
+rounds or come with you, and a baker who runs from monsters: `/guard`.
+
+## Pets, young ones and leads
+
+`entity.mob()` tells what a mob is like: whose it is, whether it sits, how old it is, whether it looks for a
+mate, what its lead is tied to, whom it is angry at, its saddle and what it wears. All of that can be
+changed too:
+
+```rust
+let wolf = Entity { .. };                               // of an event, `entities_near` or `target_entity`
+if wolf.belongs_to(&player) {
+    wolf.set_sitting(true)?;
+}
+wolf.set_owner(Some(&friend.uuid))?;                    // the friend need not be here; None: wild again
+foal.set_baby(Some(24_000))?;                           // grown up in 20 minutes; None: now
+cow.set_in_love(600, Some(&player))?;                   // as if the player had fed it
+horse.set_saddle(Some(&ItemStack::new("minecraft:saddle", 1)))?;
+horse.set_body_gear(Some(&ItemStack::new("minecraft:diamond_horse_armor", 1)))?;
+horse.set_lead(Some(LeadEnd::Fence(post)))?;            // or LeadEnd::Entity(player.id); None: off it
+statue.set_thinks(false)?;                              // stands still, looks at nobody
+boss.set_stays(true)?;                                  // does not vanish when nobody is near
+```
+
+- A pet that gets an owner is tamed as with bones or fish, with the health that comes with it. From one
+  owner to the next it stays as it is, sitting or hurt.
+- The game's own rules hold, and an error says which one is in the way: a horse does not sit, a
+  villager goes on no lead, a cow that had a calf rests, a lead reaches no further than twelve blocks.
+- Zombies and piglins stay babies, whatever the number.
+- `on_lead` asks before a player puts something on a lead, ties it or takes it off, `on_lightning`
+  before a bolt strikes. What plugins do themselves is not asked.
+
+The example [`kennel`](../examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their
+owner, and lightning away from them; `/pets` calls them, has them stay and gives them away.
+
+## People who are no players
+
+A shopkeeper, a guide, a guard at the gate: `Npc` is a person who looks like a player on both
+editions and is none.
+
+```rust
+Content::new().skin("keeper", include_bytes!("../assets/keeper.png"), false) // a player's skin
+
+let otto = Npc::new("§6Otto")
+    .described("§7Click to trade")             // a line under the name
+    .skin(NpcSkin::Custom("keeper".into()))    // or Player("Notch"), Textures(..), Default
+    .watching(8.0)                             // looks at the nearest player in 8 blocks
+    .movable()                                 // can walk, fall and be pushed
+    .spawn(at)?;                               // `at` says where they look as well
+server::set_equipment(otto.id, EquipmentSlot::MainHand, Some(&coin), None)?;
+otto.walk_to(player.location, 1.0)?;           // at 1.0 as fast as a player walks
+otto.swing_arm(Hand::MainHand)?;
+```
+
+- Without `movable` and `vulnerable` nothing moves them and nobody hurts them but players in
+  creative mode. `posed` has them crouch, sleep, swim or glide; for one who sits, `mount` them
+  on something, such as a display.
+- A click on them is `on_interact_entity` and a blow `on_blow`, for both hands and also when
+  nothing can hurt them. On phones there is a [button](players.md#clicks-on-a-phone) for the click. To know them again, look at what they are like (`entity.npc()`), or
+  keep their UUID.
+- `NpcSkin::Player` is the skin that player wears now. The games ask Mojang for it, so it can
+  take a moment to appear, and a player who is not found leaves one of the game's own skins.
+  Your own skins come with the resource pack on Java; Bedrock players are sent them.
+- In the game they are mannequins (`minecraft:mannequin`): `/kill` and `/data` know them, and
+  the world keeps them, also when your plugin is gone. With `server::set_saved(id, false)`
+  they go when the server stops, for plugins that put them back themselves.
+- `entity.set_npc(&npc)` changes them where they stand. Start from `entity.npc()`.
+
+The [`market`](../examples/market/src/lib.rs) example has somebody who sells its things.
+
+## Raids
+
+```rust
+let raid = Raid::start(player.block_pos(), 2)?; // as an omen of level 2 does; it needs a village
+for raid in Raid::all(Dimension::Overworld) {
+    server::broadcast(&format!("Wave {} of {}: {} raiders", raid.wave, raid.waves, raid.raiders.len()));
+}
+raid.stop();
+```
+
+`on_raid` tells of each step. A raid that a player's omen is about to bring (`RaidStep::Starts`) can be
+cancelled there. `raid.raiders` are entities of the wave that are still in it, to make them glow or to give
+them something; `raid.heroes` are the UUIDs of the players who killed one. The example
+[`watchman`](../examples/watchman/src/lib.rs) announces the waves and rewards the heroes.

@@ -10,7 +10,8 @@
 //! - A **brass button** rings a bell when somebody presses it (`CustomBlock::button`), and a **belaying
 //!   pin** is a lever (`CustomBlock::lever`). Both give redstone power as the game's do.
 //! - A **signal light** is a torch (`CustomBlock::torch`) that one puts out and lights again with a
-//!   click: a property of its own says which it is.
+//!   click: a property of its own says which it is. It flickers while it burns, and ropes creak now
+//!   and then: `server::set_block_effects`.
 
 use flint_plugin::prelude::*;
 use flint_plugin::storage;
@@ -165,6 +166,9 @@ impl Plugin for Rigging {
 
     fn enable() -> Result<Self, String> {
         server::schedule(READ_EVERY, READ_EVERY);
+        let flame = |particle| BlockEffect::particles(particle).at(0.5, 0.7, 0.5).every(12);
+        server::set_block_effects("rigging:signal_light[lit=true]", &[flame("minecraft:soul_fire_flame"), flame("minecraft:smoke")])?;
+        server::set_block_effects(ROPE, &[BlockEffect::sound("rigging:creak").volume(0.4).every(6000)])?;
         Ok(Rigging { gauges: storage::keys("gauge/").iter().filter_map(|key| at(key)).collect(), cut: Vec::new() })
     }
 
