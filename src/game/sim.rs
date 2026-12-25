@@ -310,6 +310,8 @@ mod plugin_config;
 mod plugin_menu;
 #[cfg(test)]
 mod plugin_menu_tests;
+#[cfg(test)]
+mod plugin_loop_tests;
 mod plugin_commands;
 mod plugin_duties;
 pub mod plugin_fights;
@@ -584,6 +586,7 @@ mod goat_tests;
 mod water_mob_tests;
 mod redstone;
 mod dust;
+mod ties;
 #[cfg(test)]
 mod dust_tests;
 #[cfg(test)]

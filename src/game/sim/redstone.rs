@@ -4,6 +4,7 @@
 //! doors and the other blocks redstone powers). Each function names the vanilla method it
 //! follows; the order of reads, writes and updates is kept, because contraptions depend on it.
 
+use super::ties::{ALONE, FIRST};
 use super::update::*;
 use super::*;
 use crate::data::behavior::{self, Support};
@@ -102,7 +103,7 @@ fn attached_dir(state: u16) -> u8 {
     }
 }
 
-fn is_diode(state: u16) -> bool {
+pub(super) fn is_diode(state: u16) -> bool {
     matches!(kind::of(state), Kind::Repeater | Kind::Comparator)
 }
 
@@ -828,7 +829,7 @@ impl Sim {
             Kind::RedTorch | Kind::RedWallTorch => self.torch_tick(state, p),
             Kind::TrappedChest => self.lid_tick(p, state),
             Kind::Repeater => {
-                if self.repeater_locked(state, p) {
+                if self.tie(state, p).is_none_or(|t| t & ALONE == 0) && self.repeater_locked(state, p) {
                     return;
                 }
                 let on = powered(state);
@@ -1246,7 +1247,7 @@ impl Sim {
     }
 
     /// `checkTickOnNeighbor`.
-    fn diode_check_tick(&mut self, state: u16, p: P) {
+    pub(super) fn diode_check_tick(&mut self, state: u16, p: P) {
         let block = kind::block(state);
         if kind::of(state) == Kind::Comparator {
             if self.will_tick_this_tick(p, block) {
@@ -1260,13 +1261,14 @@ impl Sim {
             }
             return;
         }
-        if self.repeater_locked(state, p) {
+        let tie = self.tie(state, p);
+        if tie.is_none_or(|t| t & ALONE == 0) && self.repeater_locked(state, p) {
             return;
         }
         let on = powered(state);
         let should = self.diode_should_turn_on(state, p);
         if on != should && !self.will_tick_this_tick(p, block) {
-            let pr = if self.diode_prioritize(state, p) {
+            let pr = if tie.map_or_else(|| self.diode_prioritize(state, p), |t| t & FIRST != 0) {
                 prio::EXTREMELY_HIGH
             } else if on {
                 prio::VERY_HIGH
@@ -1280,6 +1282,9 @@ impl Sim {
     /// `updateNeighborsInFront` (diodes and observers): the block in front, then its other
     /// neighbours.
     fn diode_update_front(&mut self, state: u16, p: P) {
+        if self.tied_front(state, p) {
+            return;
+        }
         let d = facing(state);
         let op = rel(p, opposite(d));
         let block = kind::block(state);

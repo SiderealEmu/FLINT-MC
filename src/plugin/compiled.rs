@@ -85,8 +85,8 @@ fn kept_files(folder: &Path) -> Vec<(PathBuf, String)> {
 }
 
 /// A plugin file as code this machine runs: what `folder` has of it, or newly made and kept
-/// there for the next time.
-pub fn component(engine: &Engine, file: &Path, folder: &Path) -> Result<Component, String> {
+/// there for the next time. `making` is called before it is made, which can take long.
+pub fn component(engine: &Engine, file: &Path, folder: &Path, making: impl FnOnce()) -> Result<Component, String> {
     let wasm = std::fs::read(file).map_err(|e| format!("cannot be read: {e}"))?;
     let (plugin, from) = (plugin_of(file), made_from(engine, &wasm));
     let kept = || {
@@ -98,6 +98,7 @@ pub fn component(engine: &Engine, file: &Path, folder: &Path) -> Result<Componen
     if let Some(c) = kept() {
         return Ok(c);
     }
+    making();
     let wasm = super::java::component(wasm)?;
     let wasm = match older::carry(&wasm, API)? {
         Carried::AsItIs => wasm,
@@ -199,7 +200,7 @@ mod tests {
             v
         };
         std::fs::write(&file, &empty).unwrap();
-        component(&engine, &file, &folder).unwrap();
+        component(&engine, &file, &folder, || ()).unwrap();
         let first = names();
         assert_eq!(first.len(), 1);
         let k = Kept::read(&first[0]).unwrap();
@@ -207,19 +208,21 @@ mod tests {
         // The second time it is only read.
         let time = || std::fs::metadata(folder.join(&first[0])).unwrap().modified().unwrap();
         let before = time();
-        component(&engine, &file, &folder).unwrap();
+        component(&engine, &file, &folder, || panic!("it is made again")).unwrap();
         assert_eq!((names(), time()), (first.clone(), before));
 
         // A damaged one is not used, but made again.
         std::fs::write(folder.join(&first[0]), b"something else").unwrap();
-        component(&engine, &file, &folder).unwrap();
+        let mut told = 0;
+        component(&engine, &file, &folder, || told += 1).unwrap();
+        assert_eq!(told, 1);
         assert_eq!(names(), first);
         assert!(std::fs::metadata(folder.join(&first[0])).unwrap().len() > 100);
 
         // Another version of the plugin takes the place of the one before, and engines with
         // other settings do not share code.
         std::fs::write(&file, &other).unwrap();
-        component(&engine, &file, &folder).unwrap();
+        component(&engine, &file, &folder, || ()).unwrap();
         let second = names();
         assert!(second.len() == 1 && second != first);
         let mut config = wasmtime::Config::new();
@@ -229,7 +232,7 @@ mod tests {
         // Other plugins' code stays, until they are gone.
         let more = dir.join("more.wasm");
         std::fs::write(&more, &empty).unwrap();
-        component(&engine, &more, &folder).unwrap();
+        component(&engine, &more, &folder, || ()).unwrap();
         assert_eq!(names().len(), 2);
         tidy(&folder, std::slice::from_ref(&more));
         assert!(names().len() == 1 && names()[0].starts_with("more."));
@@ -237,9 +240,9 @@ mod tests {
         // What is no plugin is refused and leaves nothing, and a folder that cannot be made
         // only costs time.
         std::fs::write(&file, b"hello").unwrap();
-        assert!(component(&engine, &file, &folder).is_err());
+        assert!(component(&engine, &file, &folder, || ()).is_err());
         assert_eq!(names().len(), 1);
-        assert!(component(&engine, &more, &more.join("no folder")).is_ok());
+        assert!(component(&engine, &more, &more.join("no folder"), || ()).is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
