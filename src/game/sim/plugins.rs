@@ -2105,6 +2105,7 @@ impl Sim {
         if !self.plugins.awaited.is_empty() {
             self.plugin_chunks_tick();
         }
+        self.plugin_zoom_tick();
         if !self.plugins.shaking.is_empty() {
             self.plugin_shaking_tick();
         }
@@ -2683,6 +2684,14 @@ impl pl::Host for Sim {
 
     fn set_view_distance(&mut self, id: i32, chunks: Option<u32>) {
         self.plug_view_distance(id, chunks)
+    }
+
+    fn set_zoom(&mut self, id: i32, times: f32, ticks: u32) {
+        self.plug_zoom(id, times, ticks)
+    }
+
+    fn set_spyglass(&mut self, id: i32, times: Option<f32>) {
+        self.plug_spyglass(id, times)
     }
 
     fn shake_camera(&mut self, id: i32, strength: f32, ticks: u32) {

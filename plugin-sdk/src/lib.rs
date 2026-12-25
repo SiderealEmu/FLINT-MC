@@ -1929,6 +1929,16 @@ impl Player {
     pub fn shake_camera(&self, strength: f32, ticks: u32) {
         server::shake_camera(self.id, strength, ticks)
     }
+    /// Bring what they see nearer: 2.0 twice as near, up to 10.0 (on Bedrock about 2.0 is the most);
+    /// 1.0 as ever. `ticks`: how long the view takes to get there on Bedrock.
+    pub fn set_zoom(&self, times: f32, ticks: u32) {
+        server::set_zoom(self.id, times, ticks)
+    }
+    /// How much nearer a spyglass brings things for them, 1.0 to 10.0; none: as the game has it (10.0).
+    /// Java only.
+    pub fn set_spyglass(&self, times: Option<f32>) {
+        server::set_spyglass(self.id, times)
+    }
     /// Show them something of the game's own over everything else, for a moment: the ghost of an
     /// elder guardian, a totem of undying. It does nothing to them.
     pub fn show_screen_effect(&self, what: ScreenEffect) {

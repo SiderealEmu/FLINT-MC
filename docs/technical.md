@@ -1619,6 +1619,13 @@ what it sends.
   player's body does in a scene is dropped as it comes in (`only_watches`). A colour over the screen is
   Bedrock's own camera fade, and on Java one enormous character of a font in the pack, as the title of
   a blank boss bar, sent again for each of its 32 strengths (`plugin/pictures.rs`).
+  What a player sees brought nearer (`game/zoom.rs`, `game/sim/plugin_zoom.rs`) is a `CameraInstruction`
+  with an angle on Bedrock. A Java client works its angle of view out from how fast the player is beside a
+  usual speed that the server sends with the abilities, and uses that number for nothing else: with the
+  right one the view is as narrow as wanted. Who looks through a spyglass sees ten times as near whatever
+  the server says, so a weaker one is another item in that player's game, with the same look, name and pose,
+  and a rim that shows while it is in use. The connection puts it in and takes it out again
+  (`Play::spyglass_view`, `zoom::undisguised`); the game itself only ever has the spyglass.
   Pictures behind the items of a plugin's menu (`plugin/menu_pictures.rs`) are, on Java, characters
   of a font at the start of the title, and on Bedrock marks nobody sees there, which a
   `ui/chest_screen.json` of ours looks for: it lays the screen out as Java's, so that one picture

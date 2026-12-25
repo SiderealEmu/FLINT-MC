@@ -537,6 +537,8 @@ impl Conn {
         self.game_mode_event(join.gamemode);
         self.in_scene = rec.in_scene;
         self.scene_over();
+        // (What a plugin brought nearer it would never see as ever again: the plugin has forgotten.)
+        self.own_command(&ForBedrock::Camera(CameraWord::Angle { degrees: None, seconds: 0.0, ease: 0 }));
         if rec.held_still {
             // (The plugins start anew, and hold whom they want to hold.)
             self.flight.still = true;

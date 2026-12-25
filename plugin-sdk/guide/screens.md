@@ -528,6 +528,27 @@ player.fade_screen(0x000000, 10, 20, 10);   // black in half a second, for a sec
   Checked with scripted clients of both editions and in the real Java game,
   not yet in a real Bedrock game.
 
+### A view that comes nearer
+
+```rust
+player.set_zoom(4.0, 6);          // four times as near; six ticks to get there on Bedrock
+player.set_zoom(1.0, 6);          // as ever again
+player.set_spyglass(Some(4.0));   // Java: their spyglass brings things 4 times as near, not 10
+```
+
+`set_zoom` is for binoculars, the sight of a rifle, a look at something far away. It ends when the player
+leaves or the plugin stops.
+
+- **Java** gets there in a quarter of a second, up to ten times as near. It starts from the player's own
+  angle of view, and does nothing for those who turned "FOV Effects" down in their settings. The mouse
+  turns them as fast as ever, so from 5 or so on it is hard to aim.
+- **Bedrock** draws no angle of view below 30 degrees: about 2.0 is the most.
+
+`set_spyglass` says what a spyglass does while a player looks through it, also in the middle of that. The
+spyglass stays one for everybody and everything: recipes, advancements, other plugins and the world.
+Only the player's own game takes it for something else that looks the same (from Java 1.21.5 on). `None`
+gives them the game's own back. Bedrock's spyglass is always the game's.
+
 ### A view that shakes
 
 ```rust

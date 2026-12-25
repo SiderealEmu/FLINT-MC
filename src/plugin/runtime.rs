@@ -5656,6 +5656,19 @@ impl server::Host for State {
         self.did(Deed::Shaking(player), strength > 0.0 && ticks > 0);
     }
 
+    fn set_zoom(&mut self, player: i32, times: f32, ticks: u32) {
+        let times = if times.is_finite() { times.clamp(1.0, 10.0) } else { 1.0 };
+        self.meeting(player).set_zoom(player, times, ticks.min(200));
+        self.did(Deed::Zoom(player), times > 1.0);
+    }
+
+    fn set_spyglass(&mut self, player: i32, times: Option<f32>) {
+        // (The game's own is one of 10.)
+        let times = times.filter(|t| t.is_finite() && *t < 10.0).map(|t| t.max(1.0));
+        self.meeting(player).set_spyglass(player, times);
+        self.did(Deed::Spyglass(player), times.is_some());
+    }
+
     fn show_screen_effect(&mut self, player: i32, what: ScreenEffect) {
         self.meeting(player).show_screen_effect(player, what)
     }

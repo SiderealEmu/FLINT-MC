@@ -48,6 +48,7 @@ pub mod ids;
 pub mod links;
 pub mod inventory;
 pub mod hashed;
+pub mod zoom;
 pub mod item;
 pub mod item_defaults;
 pub mod item_ways;
@@ -744,6 +745,10 @@ pub enum Event {
     /// Whether this player sees their own body when they look down (`plugin::own_body`).
     #[serde(skip)]
     OwnBody { shown: bool },
+    /// Whether this player's spyglasses are to look like themselves only, and which slot has the one
+    /// they look through (`zoom`). Java only.
+    #[serde(skip)]
+    Spyglass { other: bool, raised: Option<u8> },
     /// The fogs a plugin lays over the biome's for this player (`set-fogs`). Bedrock only.
     #[serde(skip)]
     Fogs(Arc<[String]>),
