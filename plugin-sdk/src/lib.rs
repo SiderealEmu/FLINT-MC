@@ -60,7 +60,7 @@ pub use bindings::flint::plugin::types::{
     CustomPainting, CustomParticle, CustomRecipe, CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField,
     Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, FullPicture,
     GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
-    LoginOutcome, LootChange, LootEdit, LootEntry, LootOutcome, LootPool, MapMarker, MenuClick, MenuItem, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
+    LoginOutcome, LootChange, LootEdit, LootEntry, LootOutcome, LootPool, MapMarker, MenuClick, MenuItem, MenuPicture, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
     OreSpread, OreTarget, Outcome, PermissionSpec, Picked, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginEnd, PluginInfo,
     PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
     ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
@@ -280,7 +280,7 @@ pub mod prelude {
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
         Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
-    pub use crate::{BlockEffect, BlockNews, Controls, Dice, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, Noise, PlayerClient, PlayerGroup, Setting, SettingValue};
+    pub use crate::{BlockEffect, BlockNews, Controls, Dice, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PlayerGroup, Setting, SettingValue};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
 }
 
@@ -1231,7 +1231,7 @@ impl ItemMenu {
     /// what it shows; their clicks come to [`Plugin::on_menu_click`]. Slots they can put
     /// things into are made with [`ItemMenu::open`].
     pub fn new(title: &str, rows: u8) -> ItemMenu {
-        ItemMenu { title: title.to_string(), rows, items: Vec::new(), open: Vec::new(), keeping: MenuKeeping::GiveBack }
+        ItemMenu { title: title.to_string(), rows, items: Vec::new(), open: Vec::new(), keeping: MenuKeeping::GiveBack, pictures: Vec::new() }
     }
     /// Put an item in a slot, counted from 0 at the top left, nine to a row.
     pub fn item(mut self, slot: u32, item: ItemStack) -> ItemMenu {
@@ -1267,6 +1267,12 @@ impl ItemMenu {
     /// there stays there, and everybody who looks at it sees the same.
     pub fn stash(mut self, name: &str) -> ItemMenu {
         self.keeping = MenuKeeping::Stash(name.to_string());
+        self
+    }
+    /// Show a picture behind its items, by id: one of the plugin's own ([`MenuPicture`],
+    /// `gems:shop`). At most 8, one over the other in the order of their layers.
+    pub fn picture(mut self, id: &str) -> ItemMenu {
+        self.pictures.push(id.to_string());
         self
     }
     /// Put the same item in every slot that is still empty (a frame of glass panes, say),
@@ -1655,6 +1661,13 @@ impl Player {
     /// it). The menu stays open.
     pub fn set_menu_item(&self, slot: u32, item: Option<&ItemStack>) {
         server::set_menu_item(self.id, slot, item)
+    }
+    /// Change the title of the menu this plugin is showing the player, and the pictures behind it
+    /// (all of them: none for an empty list). It stays the same menu. Java shows it at once, a
+    /// Bedrock game closes the screen and opens it anew, which takes about a second.
+    pub fn set_menu_title(&self, title: &str, pictures: &[&str]) -> Result<(), String> {
+        let pictures: Vec<String> = pictures.iter().map(|p| p.to_string()).collect();
+        server::set_menu_title(self.id, title, &pictures)
     }
     /// What is in the open slots of the menu this plugin is showing the player.
     pub fn menu_items(&self) -> Vec<MenuItem> {
@@ -2591,7 +2604,7 @@ impl Entity {
 }
 
 impl Content {
-    /// Nothing yet: add to it with `item`, `block`, `icon`, `recipe`, `loot`, `model`, `land`,
+    /// Nothing yet: add to it with `item`, `block`, `icon`, `menu_picture`, `recipe`, `loot`, `model`, `land`,
     /// `world_file`, `tag`, `sound`, `mob`, `enchantment`, `java_file`, `bedrock_file`, `look`,
     /// `player_animations`, `skin`, `song`, `horn`, `painting`, `particle` and `language`.
     pub fn new() -> Content {
@@ -2599,6 +2612,7 @@ impl Content {
             items: Vec::new(),
             blocks: Vec::new(),
             icons: Vec::new(),
+            menu_pictures: Vec::new(),
             recipes: Vec::new(),
             loot: Vec::new(),
             models: Vec::new(),
@@ -2767,6 +2781,11 @@ impl Content {
         self.icons.push(icon);
         self
     }
+    /// A picture to show behind the items of menus ([`ItemMenu::picture`]).
+    pub fn menu_picture(mut self, picture: MenuPicture) -> Content {
+        self.menu_pictures.push(picture);
+        self
+    }
     pub fn item(mut self, item: CustomItem) -> Content {
         self.items.push(item);
         self
@@ -2815,6 +2834,30 @@ impl CustomIcon {
     /// [`icon`] gives the text that shows it.
     pub fn new(name: &str, texture: &[u8]) -> CustomIcon {
         CustomIcon { name: name.to_string(), texture: texture.to_vec() }
+    }
+}
+
+impl MenuPicture {
+    /// A picture to show behind the items of menus. `texture` is a PNG file (`include_bytes!`), at
+    /// most 256x256, drawn as large as the game draws its own screens; it begins where the menu
+    /// does, unless said otherwise ([`MenuPicture::at`]). One of 176 by `114 + 18 * rows` covers
+    /// the whole menu.
+    pub fn new(name: &str, texture: &[u8]) -> MenuPicture {
+        MenuPicture { name: name.to_string(), texture: texture.to_vec(), left: 0, top: 0, layer: 0 }
+    }
+    /// How far its upper left corner lies to the right of the menu's and below it, -128 to 255.
+    pub fn at(mut self, left: i32, top: i32) -> MenuPicture {
+        (self.left, self.top) = (left, top);
+        self
+    }
+    /// Where the cell of a slot begins, for a picture that marks one: slot 0 is at 7, 17.
+    pub fn at_slot(self, slot: u32) -> MenuPicture {
+        self.at(7 + slot as i32 % 9 * 18, 17 + slot as i32 / 9 * 18)
+    }
+    /// Which of a menu's pictures lies over which: 0 (at the bottom) to 7.
+    pub fn layer(mut self, layer: u8) -> MenuPicture {
+        self.layer = layer;
+        self
     }
 }
 

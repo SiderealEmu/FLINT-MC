@@ -4179,9 +4179,9 @@ def shop(op):
     r = list(op.run('shop 6', 0.6))
     order = [(p, rvi(d, 0)[0] if p == 18 else rvi(d, rvi(d, 0)[1])[0]) for p, d in op.pk if p in (18, 61)]
     win6, stacks, _ = screen(op)
-    expect(left == ['§7Come again (0 clicks)'] and len(order) == 2 and order[0][0] == 18 and order[1] == (61, 5) and '§7Come again (0 clicks)' in r
+    expect(left == ['§7Come again (0 clicks)'] and order == [(61, 5)] and '§7Come again (0 clicks)' in r
            and len(stacks) == 90 and stacks[53][0] == barrier,
-           f'closing it tells the plugin, and a new menu (six rows this time) closes the one before ({left}, {order}, {r}, {len(stacks)})')
+           f'closing it tells the plugin, and a new menu (six rows this time) takes the place of the one before, which the game is not told to close first ({left}, {order}, {r}, {len(stacks)})')
     r = list(op.run('shop 9', 0.5))
     r2 = list(op.run('shop 1', 0.5))
     op.chat.clear(); op.pk.clear()
@@ -4220,7 +4220,9 @@ def open_menus(op):
 
     # The gilding bench. (The shift-clicks put the diamonds somewhere else: look for the items.)
     op.run('gild', 0.6)
+    behind = [d for d in op.got(61) if b'flint:menus' in d and '\u4e00\u5e00\u6e00'.encode() in d]
     _, stacks, _ = screen(op)
+    expect(len(behind) == 1 and text(behind[0], 2)[0].endswith('Gilding bench'), f'the gilding bench has a picture of its own: characters of the pack\'s font before its title ({op.got(61)})')
     where = {s[0]: i for i, s in enumerate(stacks) if i >= 27 and s[1]}
     _, stacks, cur = click(where[stone]); _, stacks, cur = click(11)
     kept = cur[:2]; click(where[stone])
@@ -4236,6 +4238,16 @@ def open_menus(op):
     op.close(); op.pump(0.4)
     have = list(op.run('clear PlugOp minecraft:gold_ingot 0')); have += list(op.run('clear PlugOp minecraft:iron_sword 0'))
     expect(any('Found 5 matching' in x for x in have) and any('Found 1 matching' in x for x in have), f'what is left on the bench goes back to the player, and the sword is theirs ({have})')
+
+    # A stall with an awning and two shelves: the other one is the same menu with another title.
+    op.run('market', 0.6)
+    first = [text(d, 2)[0] for d in op.got(61)]; win, stacks, _ = screen(op); food = [s[0] for s in stacks[9:18] if s[1]]
+    op.pk.clear(); op.click(5); op.pump(0.5)
+    second = [(d[0], text(d, 2)[0]) for d in op.got(61)]; again, stacks, _ = screen(op); light = [s[0] for s in stacks[9:18] if s[1]]
+    expect(len(first) == 1 and first[0].endswith('Market: Food') and [(w, t.endswith('Market: Light')) for w, t in second] == [(win, True)] and first[0][:3] == second[0][1][:3]
+           and first[0][3:6] != second[0][1][3:6] and not op.got(18) and again == win and food[0] == item_id('bread') and light[0] == item_id('torch') and len(light) == 4,
+           f'another shelf of the stall is the same menu with another title and another picture ({first}, {second}, {food}, {light})')
+    op.close(); op.pump(0.3)
 
     # What is in the box when it closes is the plugin's; everybody may take it.
     op.run('donate', 0.6)

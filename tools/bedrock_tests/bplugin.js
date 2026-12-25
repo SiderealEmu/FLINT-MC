@@ -544,7 +544,7 @@ async function menus(c, run) {
   await sleep(1300)
   const moved = (c.got.boss_event || []).map(b => [b.type, b.title, Math.round(b.progress * 10)])
   const now = lines()
-  check('the plugin\'s timer moves them, and only the line that changed is sent again', moved.some(b => b[0] === 'show_bar' && b[1] === '§bCharging: 10%' && b[2] === 1)
+  check('the plugin\'s timer moves them, and only the line that changed is sent again', moved.some(b => b[0] === 'set_bar_title' && b[1] === '§bCharging: 10%') && moved.some(b => b[0] === 'set_bar_progress' && b[2] === 1)
     && now.some(l => short(l) === short(['Charge: 10%', 'flint.sidebar', 3])) && now.some(l => short(l) === short(['remove', was])) && !now.some(l => String(l[0]).startsWith('Player'))
     && !(c.got.set_display_objective || []).length, short(moved) + ' ' + short(now) + ' was ' + was)
   c.got.boss_event = []; c.got.remove_objective = []
@@ -2366,8 +2366,10 @@ async function openMenus(c, run) {
     }
     c.got.inventory_slot = []
   }
+  // The names of the chests a menu opens on: with pictures behind it they begin with marks.
+  const names = () => (c.got.block_entity_data || []).map(p => (((p.nbt || {}).value || {}).CustomName || {}).value).filter(n => n)
   const show = async cmd => {
-    c.got.container_open = []; c.got.inventory_content = []; c.got.inventory_slot = []
+    c.got.container_open = []; c.got.inventory_content = []; c.got.block_entity_data = []; c.got.inventory_slot = []
     await run(cmd, 700)
     win = ((c.got.container_open || [])[0] || {}).window_id
     box = ((c.got.inventory_content || []).find(p => p.window_id === win) || { input: [] }).input.slice()
@@ -2407,17 +2409,37 @@ async function openMenus(c, run) {
   check('and takes them out again', r.status === 'ok' && have.some(t => t.includes('5')), short(r) + ' ' + short(have))
 
   await show('/gild')
+  const bench = names()
   const no = await move('place', 8, slot('hotbar', 1, held(1)), slot('container', 11, 0))
   const pane = await move('take', 1, slot('container', 0, (box[0] || {}).stack_id || 0), slot('cursor', 0, 0))
-  const a = await move('place', 1, slot('hotbar', 2, held(2)), slot('container', 11, 0))
+  // (A quick move, as the game sends it: into the first free slot. It is told no, and the sword goes where it belongs.)
+  const a = await move('place', 1, slot('hotbar', 2, held(2)), slot('container', 0, 0))
   const b = await move('place', 9, slot('hotbar', 3, held(3)), slot('container', 13, 0))
   await sleep(300); learn()
   const made = look(15)
   r = await move('take', 1, slot('container', 15, (box[15] || {}).stack_id || 0), slot('cursor', 0, 0))
   await sleep(200); learn()
-  check('the gilding bench refuses stone and gives none of its frame, and makes a gilded sword for four ingots', short([no.status, pane.status, a.status, b.status, r.status]) === short(['error', 'error', 'ok', 'ok', 'ok'])
+  check('the gilding bench refuses stone and gives nothing that is not there, and makes a gilded sword for four ingots', short([no.status, pane.status, a.status, b.status, r.status]) === short(['error', 'error', 'error', 'ok', 'ok'])
     && short(made) === short([sword, 1, '§6Gilded iron sword']) && !look(11)[0] && short(look(13).slice(0, 2)) === short([gold, 5]),
     short([no.status, pane.status, a.status, b.status, r.status]) + ' ' + short(made) + ' ' + short(look(11)) + ' ' + short(look(13)))
+  await close()
+  check('the gilding bench has marks in its title for three rows and the picture behind them', short(bench) === short(['§k§r§k§r§l§3§k§r§k§r§0§0§rGilding bench']), short(bench))
+
+  // Another shelf of the stall: the screen closes, and the same menu opens anew.
+  await show('/market')
+  const food = names(), foods = box.slice(9, 18).filter(i => i.network_id).length
+  c.got.container_open = []; c.got.container_close = []; c.got.inventory_content = []; c.got.block_entity_data = []
+  const old = win
+  await move('take', 1, slot('container', 5, (box[5] || {}).stack_id || 0), slot('cursor', 0, 0))
+  const shut = (c.got.container_close || []).map(p => p.window_id)
+  c.queue('container_close', { window_id: old, window_type: 'container', server: false })
+  await sleep(900)
+  win = ((c.got.container_open || [])[0] || {}).window_id
+  box = ((c.got.inventory_content || []).find(p => p.window_id === win) || { input: [] }).input.slice()
+  const light = names(), lights = box.slice(9, 18).filter(i => i.network_id).length
+  check('another shelf of the market is the same menu, opened anew with another title and picture', short(shut) === short([old]) && win !== old && win !== undefined && foods === 5 && lights === 4
+    && short(food) === short(['§k§r§k§r§l§3§k§r§k§r§0§3§k§r§k§r§0§1§rMarket: Food']) && short(light) === short(['§k§r§k§r§l§3§k§r§k§r§0§3§k§r§k§r§0§2§rMarket: Light']),
+    [short(shut), old, win, foods, lights, short(food), short(light)].join(' '))
   await close()
 
   await show('/donate')

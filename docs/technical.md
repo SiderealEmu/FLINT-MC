@@ -1607,6 +1607,10 @@ what it sends.
   player's body does in a scene is dropped as it comes in (`only_watches`). A colour over the screen is
   Bedrock's own camera fade, and on Java one enormous character of a font in the pack, as the title of
   a blank boss bar, sent again for each of its 32 strengths (`plugin/pictures.rs`).
+  Pictures behind the items of a plugin's menu (`plugin/menu_pictures.rs`) are, on Java, characters
+  of a font at the start of the title, and on Bedrock marks nobody sees there, which a
+  `ui/chest_screen.json` of ours looks for: it lays the screen out as Java's, so that one picture
+  fits both.
   A picture that fills the screen may be a hundred kilobytes and change ten times a second, so none of
   them waits in line behind another. A Java client is asked for a word (a ping) after each and gets the
   newest when it has answered; on a long line as many are on their way as fit on it

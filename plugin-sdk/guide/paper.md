@@ -44,7 +44,7 @@ With `flint --new-plugin my-plugin java` (or `kotlin`) you stay in the language 
 | CoreProtect | built into the server: `/history` and what goes with it |
 | Citizens | [people who are no players](mobs.md#people-who-are-no-players) |
 | MythicMobs, ModelEngine | [mobs of your own](mobs.md#mobs-of-your-own), with shapes and movements from Blockbench |
-| ItemsAdder, Oraxen, Nexo | [items](items.md), [blocks](blocks.md), armour, icons and sounds of your own, for Bedrock as well |
+| ItemsAdder, Oraxen, Nexo | [items](items.md), [blocks](blocks.md), armour, icons, sounds and [menus with pictures](screens.md#menus-with-a-picture-of-your-own) of your own, for Bedrock as well |
 | EssentialsX's `/afk`, a menu plugin such as DeluxeMenus | [the server's menu](screens.md#the-servers-menu) and [forms](screens.md#menus-and-the-screen); `afk` is an example |
 | HolographicDisplays | text in the air is an entity: `minecraft:text_display`; [some players only](screens.md#what-only-one-player-sees), if you like |
 | ProtocolLib | what it is used for: [what only one player sees](screens.md#what-only-one-player-sees), [scenes](screens.md#scenes-the-camera-and-the-dark), [disguises](players.md#disguises), [skins](players.md#skins-for-players) |
@@ -118,6 +118,7 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | `Block.randomTick` | `server::random_tick` |
 | `Dialog` in the pause screen, `ServerLinks` | [the server's menu](screens.md#the-servers-menu), for Bedrock too |
 | `Bukkit.createInventory` | `ItemMenu`, and `open(slots)` for slots that keep what is put there |
+| `InventoryView.setTitle` | `Player::set_menu_title` |
 | `BossBar`, `Scoreboard`, `sendTitle`, `sendActionBar` | [the same](screens.md#menus-and-the-screen), and [scores and teams](players.md#scores-and-teams) |
 | `MapRenderer` | [pictures and maps](screens.md#pictures-and-maps) |
 | `Bukkit.addRecipe`, `ShapedRecipe` | `CustomRecipe` in `content` ([Items of your own](items.md#items-of-your-own)) |

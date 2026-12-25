@@ -4080,7 +4080,8 @@ mod tests {
         }
         for (d, form) in [(d, Form::Held), (b, Form::Own)] {
             let mut s = spawn(d);
-            (s.vehicle, s.yaw) = (Some(8), 90.0);
+            let yaw = if form == Form::Held { 90.0 } else { 0.0 };
+            (s.vehicle, s.yaw) = (Some(8), yaw);
             let mut shown = Shown::of(&s, false);
             assert!(shown.form == form && shown.shift != [0.0; 3], "{:?} at {:?}", shown.form, shown.shift);
             let told = tell(&mut shown, fly(9.5));
@@ -4090,10 +4091,10 @@ mod tests {
             } else {
                 assert!(told.is_empty() && lags(&shown) == Some((9, Lag::Far)));
             }
-            // Its actor, turned as it is, and the seat on it: together where Java has the seat.
-            let turned = if form == Form::Held { 0.0 } else { 90.0 };
-            let seat = rotate(shown.seat([0.25, 0.5, 0.0]).map(|v| v as f64), turned);
-            let want = rotate([0.25, 0.5, 0.0], 90.0);
+            // Its actor (which looks one way for good) and the seat on it: together where Java has
+            // the seat.
+            let seat = shown.seat([0.25, 0.5, 0.0]).map(|v| v as f64);
+            let want = rotate([0.25, 0.5, 0.0], yaw);
             assert!((0..3).all(|i| (seat[i] + shown.shift[i] - want[i]).abs() < 1e-3), "{seat:?} from {:?} for {want:?}", shown.shift);
         }
     }

@@ -1175,6 +1175,7 @@ impl Conn {
     pub(super) fn open_screen_event(&mut self, window: u8, kind: MenuKind, block: Option<[i32; 3]>, entity: Option<i32>, title: Option<&crate::nbt::Tag>) {
         // Bedrock has no playlist screen: a chest on a jukebox opens as a chest.
         let kind = if kind == MenuKind::Playlist { MenuKind::Chest(3) } else { kind };
+        let pictures = self.menu_pictures.take();
         for t in &mut self.inv[TRACKED..] {
             *t = (ItemStack::EMPTY, 0);
         }
@@ -1184,7 +1185,7 @@ impl Conn {
         // A screen with nothing behind it (a plugin's item menu, a workstation a plugin
         // opened) gets a block of its own to open on.
         if block.is_none() && entity.is_none() && plugin_menu::fake_block(kind).is_some() {
-            return self.fake_chest_open(window, kind, title);
+            return self.fake_chest_open(window, kind, title, pictures);
         }
         self.fake_chest_restore();
         self.shopkeeper_gone();

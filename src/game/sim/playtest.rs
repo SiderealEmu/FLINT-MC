@@ -67,6 +67,8 @@ struct Guest {
     list: Vec<String>,
     form: Option<(u32, Arc<Form>, Vec<Value>)>,
     menu: String,
+    /// For the menu that opens next.
+    menu_pictures: Vec<String>,
     /// The pages of a book in the player's hand.
     book: Vec<String>,
 }
@@ -196,6 +198,7 @@ impl Guest {
             list: Vec::new(),
             form: None,
             menu: String::new(),
+            menu_pictures: Vec::new(),
             book: Vec::new(),
         }
     }
@@ -229,9 +232,13 @@ impl Guest {
             Event::TabList { header, footer } => self.list = vec![told(header), told(footer)],
             Event::Form { id, form } => self.form = Some((*id, form.clone(), form.untouched())),
             Event::CloseForm => self.form = None,
+            Event::MenuPictures(shown) => self.menu_pictures = crate::plugin::menu_pictures::names(shown),
             Event::OpenScreen { title, .. } => {
                 self.form = None;
                 self.menu = title.as_ref().map_or(String::new(), |t| told(&Text(t.clone())));
+                // (Its pictures by name.)
+                let pictures = std::mem::take(&mut self.menu_pictures);
+                pictures.into_iter().for_each(|p| self.menu.extend(["\n", &p]));
             }
             Event::Sound { java, .. } | Event::MobSound { java, .. } | Event::SoundFrom { java, .. } => self.heard.push((step, short(java).to_string())),
             Event::Kick(why) => {
