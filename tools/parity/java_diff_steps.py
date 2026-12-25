@@ -913,6 +913,40 @@ def fill(step, commands, chapter):
         s.wait(1)
         s.a.send(44)
 
+    @step('both to the End', wait=2.5)
+    def _(s):
+        s.cmd('execute in the_end run forceload add 3000 0')
+        s.wait(1.5)
+        s.cmd('execute in the_end run fill 2990 99 -8 3008 99 8 stone', 'effect give Actor speed 60 1', 'effect give Watcher night_vision 60',
+              'execute in the_end positioned 3003 100 3 run summon cow ~ ~ ~ {NoAI:1b,Silent:1b}',
+              'execute in the_end run tp Actor 3000.5 100 0.5 0 0', 'execute in the_end run tp Watcher 3003.5 100 0.5 90 0')
+        s.wait(1)
+        s.a.send(44)
+        s.b.send(44)
+
+    @step('the poem begins', wait=1.5)
+    def _(s):
+        s.cmd('execute in the_end run setblock 3000 100 0 end_portal')
+
+    @step('what happens to the reader', wait=1.5)
+    def _(s):
+        s.cmd('damage Actor 4', 'damage Actor 4 player_attack by Watcher', 'kill Actor', 'effect give Actor jump_boost 30', 'give Actor stone 2',
+              'execute in the_end run summon experience_orb 3000.5 100 0.5 {Value:5s}', 'execute in the_end run tp Actor 3002 100 2',
+              'execute in the_end positioned 3000 100 0 run tellraw @a {"selector":"@e[type=player,distance=..20]"}',
+              'execute in the_end positioned 3000 100 0 run tellraw @a {"selector":"@p"}', 'execute as Actor at @s run playsound block.bell.use master @a ~ ~ ~')
+
+    @step('the poem is over', wait=2.5)
+    def _(s):
+        s.a.send(12, vi(0))
+        s.wait(1)
+        s.a.send(44)
+
+    @step('the watcher comes home', wait=2)
+    def _(s):
+        s.cmd('execute in overworld run tp Watcher 3.5 -60 0.5 90 0')
+        s.wait(1)
+        s.b.send(44)
+
     @step('the watcher leaves', wait=1)
     def _(s):
         s.b.sock.close()
