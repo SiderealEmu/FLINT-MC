@@ -2,7 +2,7 @@
 name = "rigging"
 version = "0.1.0"
 edition = "2024"
-description = "Things that hang and climb: ropes, an iron ladder, a dim lantern and gauges that show how full a chest is"
+description = "Things that hang and climb: ropes, an iron ladder, a dim lantern, gauges that show how full a chest is, a button that rings, a lever and a torch one puts out"
 authors = ["SiderealEmu"]
 license = "MIT OR Apache-2.0"
 publish = false

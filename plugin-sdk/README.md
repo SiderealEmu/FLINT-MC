@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.111.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.112.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -187,13 +187,15 @@ drawn for Java players by an entity each, which they cannot tell from a block bu
 them in sight are fine, a mountain range of them is not. `/plugins room` names these blocks. Bedrock
 players get real blocks, however many there are. (Only [liquids](#liquids-of-your-own) have an end:
 past the last one they look like water to Java players. And Java players older than 1.21.4 see
-stairs, fences, walls and panes past the last one as vanilla's of about the same material.)
+stairs, fences, walls, panes, buttons, levers and torches past the last one as vanilla's of about the
+same material.)
 
 Which of the game's blocks a plugin's is shown as also decides what players on older Java versions
 see. Full cubes, see-through ones, plants, slabs, stairs, doors, trapdoors, gates, fences and walls
 look the same for them, back to 1.20 (copper doors to 1.20.3), but for the last of a server with
-very many. Rods, panes, chains, lanterns and boards on walls look like one of vanilla's to players
-older than 1.21.9, because the blocks that carry them came with that version.
+very many. So do buttons, levers and torches. Rods, panes, chains, lanterns and boards on walls look
+like one of vanilla's to players older than 1.21.9, because the blocks that carry them came with that
+version.
 
 A server holds up to 27,695 ways that blocks can be, of all its plugins together: a full cube has one,
 a slab 6, a door or trapdoor 64, stairs 80 and a wall 324. It holds up to 16,384 items, blocks'
@@ -2421,7 +2423,7 @@ one of each ([`rigging`](examples/rigging/src/lib.rs)):
 - A board (`panel`) hangs on the side of a solid block, shows its front to who placed it and drops
   when what it hangs on goes. It may have properties, a front, a model and light like any other
   block, and water stands in it if it says `waterlogs()`. It is three sixteenths of a block deep.
-- Java has few places for these, all plugins of a server together: 4 chains, 4 lanterns, 75 looks of
+- Java has few places for these, all plugins of a server together: 4 chains, 4 lanterns, 67 looks of
   what one climbs in (a ladder takes 4, a plant one for each of its states) and 39 looks of boards
   for each way they face. In water, ladders share the 25 places of rails. An entity shows any more
   ([room for more blocks](#room-for-more-blocks)). Only chains and ropes that an entity shows are
@@ -2432,6 +2434,49 @@ one of each ([`rigging`](examples/rigging/src/lib.rs)):
 - On Bedrock a plugin's ladders, ropes and vines are climbed by a part of blocks that Mojang still
   calls experimental, so a server that has any of them turns on the experiment "Upcoming Creator
   Features" for its Bedrock players. This has been tried with scripted clients only.
+
+**Buttons, levers and torches.** From the same example:
+
+```rust
+.block(CustomBlock::button("brass_button", "Brass Button", include_bytes!("../assets/brass_button.png")).material(BlockMaterial::Metal))
+// The picture of the stick, and that of what its foot is cut from.
+.block(CustomBlock::lever(
+    "belaying_pin",
+    "Belaying Pin",
+    include_bytes!("../assets/belaying_pin.png"),
+    include_bytes!("../assets/belaying_pin_rail.png"),
+))
+// A torch that is burning or out.
+.block(CustomBlock::torch("signal_light", "Signal Light", include_bytes!("../assets/signal_light.png")).property(
+    "lit",
+    [BlockValue::new("true"), BlockValue::new("false").texture(include_bytes!("../assets/signal_light_out.png")).light(0)],
+))
+```
+
+- Buttons and levers are vanilla's in all but their look: they go on floors, walls and ceilings, give
+  power through what they are on, and drop when that goes or water comes. A button of stone or metal
+  works and sounds like vanilla's of stone (for a second, by hand alone), any other like one of oak
+  (for a second and a half, and arrows press it too). `on_interact` comes first: cancel it and nothing
+  is pressed, or do more than the game does. Their states are vanilla's:
+  `rigging:brass_button[face=wall,facing=west,powered=true]`. They are in the block tags vanilla's are
+  in, such as `minecraft:buttons`, and have no model and no properties of their own.
+- A torch is one block, where vanilla has two: `facing` is `up` for one that stands on the ground, and
+  for one on a wall the way it leans, `rigging:signal_light[facing=east,lit=true]`. It breaks at a touch
+  and drops when what it is on goes. It has vanilla's light unless you say another, may have properties,
+  and shows no flame that flickers and no smoke by itself: `server::spawn_particle` can.
+- A button shows the middle of a picture of what it is made of, as vanilla's do of planks. The
+  pictures of a lever's stick and of a torch are laid out as vanilla's: the two columns of pixels in the
+  middle, from the seventh row down. The items of levers and torches are flat pictures made of those;
+  `item_texture(png)` gives another one.
+- There is no end to those Java players can see. On floors and ceilings nine kinds of wooden buttons
+  and two of stone are blocks to them, and on ceilings two kinds of levers; on the ground levers and
+  torches share the places of [plants](#plants-and-crops); and on walls there is one place for all of
+  them. Entities show the others ([room for more blocks](#room-for-more-blocks)), so on a server with
+  several kinds those on walls are entities.
+- To a Java player's game those on walls are hooks for strings, those on the ground sugar cane or
+  saplings, and buttons on floors other buttons: the line around the one they point at is that of
+  those. Real buttons of these kinds on floors and ceilings are shown turned half round on a server
+  with such a plugin, which only their grain tells.
 
 **What a block sounds like.** As what it is made of (`material`), or as you say:
 
@@ -2661,7 +2706,7 @@ Good to know:
   also with an error. Vanilla items are named in full: `minecraft:diamond`.
 - A solid block whose picture has clear places gets a warning in the log: it probably
   wants `see_through()`.
-- Not yet: buttons, levers and torches, shapes of your own to walk against, and a block's own behaviour
+- Not yet: beds, shapes of your own to walk against, and a block's own behaviour
   beyond the events.
 - Checked so far with scripted clients of both editions: they place the blocks (a block
   that turns facing them), read the states and ids the server sends, dig them and
@@ -5597,7 +5642,8 @@ The [`examples/`](examples) folder shows all of this.
 - [`vats`](examples/vats/src/lib.rs) has two liquids: honey that holds on to who is in it, and acid that
   hurts, eats what is thrown in and makes two ingots of a piece of raw ore.
 - [`rigging`](examples/rigging/src/lib.rs) has ropes to climb that are let down block by block and come
-  down when they are cut, an iron ladder, a dim lantern, and gauges that show how full a chest is.
+  down when they are cut, an iron ladder, a dim lantern, gauges that show how full a chest is, a brass
+  button that rings, a belaying pin that is a lever, and a signal light that a click puts out.
 - [`tongues`](examples/tongues/src/lib.rs) speaks to everybody in the language of their game, and
   `/what` tells what that calls the thing in front of you.
 - [`almanac`](examples/almanac/src/lib.rs) knows where things come from: `/from` tells what makes,
