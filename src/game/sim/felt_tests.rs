@@ -142,8 +142,9 @@ fn a_game_that_is_told_less_of_motions_does_the_same_with_them() {
 fn everybody_speaks_up_in_the_same_ticks() {
     const AIR: usize = crate::game::mob::types_gen::meta::ENTITY_AIR_SUPPLY as usize;
     let mut t = sim("in-step");
-    let (_, mut rx) = join(&mut t, [8.5, -60.0, 8.5]);
-    let (other, _bedrock) = join(&mut t, [6.5, -60.0, 8.5]);
+    // (Out of the mobs' way: who is pushed says so at once.)
+    let (_, mut rx) = join(&mut t, [8.5, -60.0, 20.5]);
+    let (other, _bedrock) = join(&mut t, [6.5, -60.0, 20.5]);
     t.players.get_mut(&other).unwrap().snap.edition = Edition::Bedrock;
     let mut mobs = Vec::new();
     let (mut moves, mut far, mut dues, mut airs) = (0, 0, 0, 0);
