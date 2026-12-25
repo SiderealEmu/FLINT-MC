@@ -63,7 +63,9 @@ fn on_sounds(&mut self, sounds: Vec<HeardSound>, hearers: Vec<Hearer>) -> Sounds
 - Sounds have their names on Java, for Bedrock's players too, and so do yours. Whatever you say nothing
   about is heard as ever, also when your plugin fails.
 - An answer is a list of up to eight sounds, and an empty one for silence. They go by the same volume
-  slider as the sound they stand for. `play_sound` for one player is never asked about.
+  slider as the sound they stand for. What comes later, such as an echo, is yours to play a few ticks
+  on: `server::play_sound_as(s.category, ...)` goes by that slider, too. What you play for one player is
+  never asked about.
 - For a player whose sounds are shaped, what happens between two ticks (a block they place) is heard at
   the end of the next one: up to a twentieth of a second later. Nothing changes for anybody else.
 - Where two plugins shape the sounds of one player, the second is asked about what the first left alone.

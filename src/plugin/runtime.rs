@@ -3535,6 +3535,17 @@ impl State {
         name
     }
 
+    /// `play-sound`, by this slider if one is said.
+    fn sound_by(&mut self, category: Option<SoundCategory>, sound: String, at: Location, volume: f32, pitch: f32, only: Option<i32>) {
+        if sane(at)
+            && volume.is_finite()
+            && pitch.is_finite()
+            && let Some(sound) = self.sound_name(&sound)
+        {
+            self.telling(at, 64.0 * 16.0, only).play_sound(category, &sound, at, volume.clamp(0.0, 64.0), pitch.clamp(0.0, 2.0), only)
+        }
+    }
+
     /// A sound to play as one can be played, if it can.
     fn playable(&mut self, s: PlayedSound) -> Option<PlayedSound> {
         let there = Location { dimension: Dimension::Overworld, x: s.at.x, y: s.at.y, z: s.at.z, yaw: 0.0, pitch: 0.0 };
@@ -5369,13 +5380,11 @@ impl server::Host for State {
     }
 
     fn play_sound(&mut self, sound: String, at: Location, volume: f32, pitch: f32, only: Option<i32>) {
-        if sane(at)
-            && volume.is_finite()
-            && pitch.is_finite()
-            && let Some(sound) = self.sound_name(&sound)
-        {
-            self.telling(at, 64.0 * 16.0, only).play_sound(&sound, at, volume.clamp(0.0, 64.0), pitch.clamp(0.0, 2.0), only)
-        }
+        self.sound_by(None, sound, at, volume, pitch, only)
+    }
+
+    fn play_sound_as(&mut self, category: SoundCategory, sound: String, at: Location, volume: f32, pitch: f32, only: Option<i32>) {
+        self.sound_by(Some(category), sound, at, volume, pitch, only)
     }
 
     fn shape_sounds(&mut self, player: i32, on: bool) -> Result<(), String> {

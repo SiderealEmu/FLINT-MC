@@ -1518,7 +1518,7 @@ pub trait Host {
         Err("not supported".into())
     }
     fn strike_lightning(&mut self, at: Location, effect_only: bool) {}
-    fn play_sound(&mut self, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<i32>) {}
+    fn play_sound(&mut self, category: Option<SoundCategory>, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<i32>) {}
     /// Lay aside what a player is about to hear, for `on-sounds` to be asked about it.
     fn shape_sounds(&mut self, player: i32) -> Result<(), String> {
         Err("not supported".into())

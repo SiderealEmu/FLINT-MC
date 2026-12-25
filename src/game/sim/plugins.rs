@@ -4643,11 +4643,11 @@ impl pl::Host for Sim {
             p.send(Event::Cmd(Arc::new(CmdEvent::StopSound { category: None, id: sound.map(namespaced) })));
         }
     }
-    fn play_sound(&mut self, sound: &str, at: pl::Location, volume: f32, pitch: f32, only: Option<i32>) {
+    fn play_sound(&mut self, category: Option<pl::SoundCategory>, sound: &str, at: pl::Location, volume: f32, pitch: f32, only: Option<i32>) {
         let (dim, pos) = (game_dim(at.dimension), [at.x, at.y, at.z]);
         let id = namespaced(sound);
         let own = pl::content::get().and_then(|c| c.sound(&id));
-        let category = own.map_or(0, |s| pl::sounds::category(s.category));
+        let category = category.or(own.map(|s| s.category)).map_or(0, pl::sounds::category);
         // Louder sounds carry further, as vanilla's do.
         let range = own.map_or(16.0, |s| s.range as f64) * (volume as f64).max(1.0);
         let ev = Arc::new(CmdEvent::Sound { id, range: None, category, pos, volume, pitch, seed: fastrand::i64(..) });
