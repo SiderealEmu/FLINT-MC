@@ -279,6 +279,8 @@ struct Conn {
     /// The chunks of `loaded` that were sent as seen from afar (surface chunks, mostly): the
     /// client is told of what is different in the real ones when the player comes near.
     unveil: unveil::Unveil,
+    /// What it was told of that its chunks leave out.
+    bared: crate::world::buried::Bared,
     /// The land the client keeps from earlier, and what is on its way because of it.
     keep: keep::Keep,
     /// Chunks as they look from afar that were asked for and are not there yet.
@@ -692,6 +694,7 @@ impl Conn {
             center: None,
             loaded: Default::default(),
             unveil: Default::default(),
+            bared: Default::default(),
             keep: Default::default(),
             far_asked: FxHashSet::default(),
             far_more: false,
@@ -3165,6 +3168,28 @@ impl Conn {
         }
     }
 
+    fn blocks_changed(&mut self, s: &crate::game::SectionChange) {
+        for &(at, state, layer) in &s.blocks {
+            self.block_changed(s.pos(at), state, layer);
+        }
+    }
+
+    /// Tell of what the client's chunks leave out.
+    fn tell_bared(&mut self, mut list: Vec<crate::game::SectionChange>) {
+        let hashes = data::java_to_bedrock();
+        for s in &mut list {
+            s.blocks.sort_by_key(|b| (hashes[b.1 as usize], b.0));
+            self.blocks_changed(s);
+        }
+    }
+
+    /// Runs after every turn of the connection's loop: near its player's eyes the client knows all
+    /// blocks as they are.
+    fn bared_turn(&mut self) {
+        let list = self.bared.around(&self.world, [self.pos.x, self.pos.y + EYE, self.pos.z]);
+        self.tell_bared(list);
+    }
+
     /// What the client is shown for the block at `pos`, which really is `state`. (An item frame is a
     /// block to it, so there can be no light where one hangs.)
     fn shown_at(&self, pos: [i32; 3], state: u16) -> u16 {
@@ -3278,6 +3303,7 @@ impl Conn {
         self.loaded.clear();
         self.keep.clear();
         self.unveil.clear();
+        self.bared.clear();
         self.far_asked.clear();
         self.mirages.clear();
         self.border_forget();
@@ -3403,6 +3429,7 @@ impl Conn {
         self.loaded.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
         self.keep.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
         self.unveil.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
+        self.bared.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= (r + 1).pow(2));
         self.records_out_of_view(c, r);
         self.far_asked.retain(|p| (p.x - c.x).pow(2) + (p.z - c.z).pow(2) <= r * r);
         let real = self.real_radius();
@@ -3536,6 +3563,7 @@ impl Conn {
                         self.keep.whole(p);
                         self.loaded.insert(*p);
                         self.unveil.sent(*p, shown.clone());
+                        self.bared.sent(*p, &enc.hiding);
                     }
                 }
             }
@@ -3552,12 +3580,24 @@ impl Conn {
     fn chunks_there(&mut self, list: &[ChunkPos]) {
         self.border_chunks_sent(list);
         for p in list {
+            let (open, again) = self.bared.meet(&self.world, *p, |p| self.loaded.contains(p));
+            self.tell_bared(open);
+            for p in again {
+                // (With the next chunks that are sent.)
+                self.chunk_again(&p);
+                self.center = None;
+            }
             let list = self.mirages.of_chunk(*p, &self.world);
             self.mirages.tells(list.iter().map(|b| b.0));
             self.show_all(list);
             let mut sea = self.mirages.sea_of(*p, &self.world);
             self.mirages.tells(sea.iter().map(|b| b.0));
             self.show_mirages(&mut sea);
+            if !self.mirages.is_empty() {
+                let near: Vec<_> = self.mirages.beside_chunk(*p).collect();
+                let bare = self.bared.beside(&self.world, near);
+                self.tell_bared(bare);
+            }
         }
         self.decor_in_chunks(list);
         self.entities_in_chunks(list);
@@ -3576,6 +3616,9 @@ impl Conn {
     /// Show the client blocks that are not there, in the chunks it has as they really are.
     /// (With `Event::BlockChanged::layer`.)
     fn show_mirages(&mut self, list: &mut [([i32; 3], u16, bool)]) {
+        // (What can be seen beside them is to be there.)
+        let bare = self.bared.beside(&self.world, list.iter().map(|b| (b.0, b.1)));
+        self.tell_bared(bare);
         // (In the order that packs best, as with real ones: `blocks::Shared`.)
         let hashes = data::java_to_bedrock();
         list.sort_by_key(|([x, y, z], state, _)| (hashes[*state as usize], *y, *z, *x));
@@ -3692,11 +3735,7 @@ impl Conn {
                 self.falls = list.iter().map(|f| (f.at, (f.id, f.landed))).collect();
                 self.settling.extend(list.iter().filter(|f| f.landed && self.entities.contains_key(&f.id)).map(|f| (f.id, SETTLES)));
             }
-            Event::BlocksChanged(s) => {
-                for &(at, state, layer) in &s.blocks {
-                    self.block_changed(s.pos(at), state, layer);
-                }
-            }
+            Event::BlocksChanged(s) => self.blocks_changed(s),
             Event::ManyBlocks(m) => self.many_blocks_changed(m),
             Event::Shade(s) => {
                 let changes = self.mirages.shades.set(s);

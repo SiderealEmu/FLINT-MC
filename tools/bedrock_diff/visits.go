@@ -241,6 +241,10 @@ func roams(s *Server, log *slog.Logger, places, view int, late time.Duration, ke
 							for y := -64; y < 160; y++ {
 								px, pz := int(at[0])*16+bx, int(at[1])*16+bz
 								if p, q := a.World.Block(px, y, pz), b.World.Block(px, y, pz); p != q || a.World.Extra(px, y, pz) != b.World.Extra(px, y, pz) {
+									// (Rock that nobody sees may be left out for one of them.)
+									if a.World.Hidden(px, y, pz) && b.World.Hidden(px, y, pz) {
+										continue
+									}
 									differ("block %d %d %d: %x and %x", px, y, pz, p, q)
 								}
 							}

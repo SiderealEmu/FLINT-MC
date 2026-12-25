@@ -406,6 +406,14 @@ impl Mirages {
         }
     }
 
+    /// Those in the chunks around one, right at its edge.
+    pub fn beside_chunk(&self, chunk: ChunkPos) -> impl Iterator<Item = ([i32; 3], u16)> + '_ {
+        let ChunkPos { x, z } = chunk;
+        [(x - 1, z), (x + 1, z), (x, z - 1), (x, z + 1)].into_iter().flat_map(move |(cx, cz)| {
+            self.in_chunk(ChunkPos { x: cx, z: cz }).filter(move |(p, _)| (x * 16 - 1..=x * 16 + 16).contains(&p[0]) && (z * 16 - 1..=z * 16 + 16).contains(&p[2]))
+        })
+    }
+
     /// What to show in one chunk, which the client just got as it really is. (The lights in what is
     /// listed are not in it yet, as in `after`: see `lit`.)
     pub fn of_chunk(&self, chunk: ChunkPos, world: &World) -> Vec<([i32; 3], u16)> {

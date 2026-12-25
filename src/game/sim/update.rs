@@ -645,8 +645,32 @@ impl Sim {
         self.tell_blocks(Some(Edition::Java));
     }
 
+    /// Tell everybody what is really in rock that was left out of their chunks and does not lie
+    /// hidden any more, before they hear of what laid it open.
+    pub(super) fn tell_bared(&mut self) {
+        let bared = self.world.bared();
+        self.tell_these(None, bared);
+    }
+
+    /// Tell of these blocks as they are given.
+    pub(super) fn tell_these(&mut self, only: Option<Edition>, sections: Vec<SectionChange>) {
+        if sections.iter().map(|s| s.blocks.len()).sum::<usize>() >= ManyBlocks::FROM {
+            return self.broadcast_only(only, Event::ManyBlocks(ManyBlocks { sections, bedrock: Default::default() }));
+        }
+        for s in sections {
+            match s.blocks[..] {
+                [(at, state, layer)] => {
+                    let [x, y, z] = s.pos(at);
+                    self.broadcast_only(only, Event::BlockChanged { x, y, z, state, layer });
+                }
+                _ => self.broadcast_only(only, Event::BlocksChanged(s)),
+            }
+        }
+    }
+
     /// Tell everybody of the queued changes, or only the players of one edition.
     fn tell_blocks(&mut self, only: Option<Edition>) {
+        self.tell_bared();
         if self.eng.pending.is_empty() {
             if !self.eng.pending_data.is_empty() {
                 self.send_data(&[], only);
@@ -685,19 +709,7 @@ impl Sim {
                 more |= super::interact::ib(*state) != super::interact::Ib::None;
             }
         }
-        let together = list.len() >= ManyBlocks::FROM;
-        if together {
-            self.broadcast_only(only, Event::ManyBlocks(ManyBlocks { sections: std::mem::take(&mut sections), bedrock: Default::default() }));
-        }
-        for s in sections {
-            match s.blocks[..] {
-                [(at, state, layer)] => {
-                    let [x, y, z] = s.pos(at);
-                    self.broadcast_only(only, Event::BlockChanged { x, y, z, state, layer });
-                }
-                _ => self.broadcast_only(only, Event::BlocksChanged(s)),
-            }
-        }
+        self.tell_these(only, sections);
         if more {
             for &p in &list {
                 self.block_sent(p, self.world.get_block(p[0], p[1], p[2]));

@@ -152,6 +152,20 @@ what it sends.
   view meanwhile is called off. A client that sees 32 chunks far has its whole view of a saved
   world after 1.6 seconds on 4 cores, and the game answers it within 8 ms all the while
   (measured without whole-program optimisation; [`src/world/packing.rs`](../src/world/packing.rs)).
+- **Rock nobody can see goes out as plain rock** (`plain_buried_rock = true`; `world/buried.rs`). Neither game draws the side
+  of a block that touches a solid one, so what has nothing but rock around it is on nobody's screen, yet ores, tuff,
+  gravel and the ragged border of deepslate are most of what a chunk packs into. Each section goes out with the commonest of
+  its hidden blocks in place of all of them. @@NUMBERS@@
+  Players see the same as without it: hidden is only what has two blocks of rock on every side, so that what a dug block lays
+  open is there before the server has heard of the digging; when rock goes in any way (dug, blown up, pushed, replaced),
+  what loses its cover is told just before that; and within 12 blocks of a player's eyes nothing is hidden, for those who
+  dig faster than their line answers and for spectators inside the rock. A chunk that is made before its neighbours are takes
+  them to be rock, and what was wrong is told when the neighbour reaches the player. The world itself, saves, plugins and
+  commands know nothing of it. Cheats that look through the ground find plain rock as well. (Paper's `anti-xray` works alike.)
+  `bedrock_diff seen` and [`tools/parity/buried_watch.py`](../tools/parity/buried_watch.py) have a spectator go to the same
+  places, in the air and in the rock, on a server with it and one without, while holes are made around them, and
+  compare every block; random tunnels, blasts, pistons and slow lines are in `game/sim/buried_tests.rs`. Whoever compares
+  what a client was sent with the world itself (`chunk_compare.py`) turns it off first.
 - **Land a Bedrock player already has is only named** (`client_cache = true` under `[bedrock]`, off by
   default until somebody has seen it on a real device; `bedrock/parts.rs`, `bedrock/conn/keep.rs`). Bedrock
   games, but for the Switch's, keep the sub-chunks and biomes they were sent on the device, each under the hash
@@ -1887,6 +1901,7 @@ online_mode = true        # verify Mojang / Xbox Live accounts and encrypt; fals
 cross_save = true         # players may link their Java and Bedrock accounts to have one save (/link)
 enforce_secure_profile = true   # Java players' chat must be signed with their account's key
 compression_level = 4     # 1-9; chunks are precompressed once, harder than this, so it mainly affects other packets
+plain_buried_rock = true  # rock with nothing but rock around it is sent as plain rock: chunks get a third smaller, and nobody sees a difference
 worker_threads = 0        # threads for the network; 0 = as many as fit the machine
 op_permission_level = 4   # level /op gives (1-4)
 white_list = false        # only whitelisted players may join
