@@ -255,6 +255,38 @@ fn summon_with_passengers() {
     assert!(mpos(&t, chicken)[1] > mpos(&t, pig)[1] && mpos(&t, pig)[1] > mpos(&t, cow)[1]);
 }
 
+/// The parts of a model grow older with what carries them and are on their seats, whether it stands
+/// or was moved; so are those behind one that carries somebody itself.
+#[test]
+fn the_parts_of_a_model_go_with_it() {
+    let mut t = sim("riding-model");
+    join(&mut t, [8.5, -60.0, 0.5]);
+    let part = r#"{id:"minecraft:item_display"},{id:"minecraft:text_display"},{id:"minecraft:interaction"}"#;
+    let all = format!(r#"{{NoAI:1b,Passengers:[{part},{{id:"minecraft:block_display",Passengers:[{{id:"minecraft:marker"}},{{id:"minecraft:pig"}}]}},{part}]}}"#);
+    for base in ["block_display", "cow"] {
+        let base = t.summon_nbt(base, [0.5, -60.0, 0.5], &nbt(&all)).unwrap();
+        let parts = t.indirect_passengers(base);
+        assert_eq!(parts.len(), 9);
+        for at in [[0.5, -60.0, 0.5], [3.5, -60.0, 2.5]] {
+            t.mobs.list.get_mut(&base).unwrap().pos = at;
+            for _ in 0..3 {
+                t.tick_mobs();
+            }
+            let age = t.mobs.list[&base].age;
+            for p in &parts {
+                let m = &t.mobs.list[p];
+                let v = &t.mobs.list[&m.vehicle.unwrap()];
+                let seat = v.passengers.iter().position(|q| q == p).unwrap();
+                let place = ride::riding_position_of(v, seat, m.b.vehicle_point(m, v.width()), m.ty);
+                assert!(near(m.pos, place) && m.tracker.base == m.pos && m.age == age, "{}: {:?} for {place:?}, {} ticks for {age}", m.t.name, m.pos, m.age);
+                assert!(near([place[0], at[1], place[2]], at));
+                assert!(t.mobs.list.near(&m.bb().inflate(0.1, 0.1, 0.1)).iter().any(|n| n.id == *p), "{} is not found where it is", m.t.name);
+            }
+        }
+        t.remove_with_passengers(base);
+    }
+}
+
 /// Nothing rides a marker: what is saved on one does not come into the world.
 #[test]
 fn a_marker_comes_without_its_passengers() {
