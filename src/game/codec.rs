@@ -253,6 +253,8 @@ pub enum C {
     /// `HolderSet`: a tag, an entry or a list of them.
     Set(&'static str),
     SetOf(&'static str, &'static C),
+    /// The same where one entry alone will not do: a tag or a list.
+    ListedSet(&'static str, &'static C),
     List(&'static C),
     ListOf(&'static C, usize, usize),
     /// `compactListCodec`: a list, or what it would hold one of.
@@ -694,8 +696,8 @@ pub fn map(t: &Tag, key: impl Fn(&str) -> Read<String>, value: impl Fn(&str, &Ta
     Read { val: Some(Tag::Compound(out)), err: err.map(|e| format!("{e} missed input: {}", show(&Tag::Compound(failed)))) }
 }
 
-/// `HolderSetCodec`.
-fn set(reg: &str, t: &Tag, of: &C) -> Read {
+/// `HolderSetCodec`; `alone`: one entry stands for a list of one.
+fn set(reg: &str, t: &Tag, of: &C, alone: bool) -> Read {
     let tag = string(t).then(|s| match s.strip_prefix('#') {
         Some(name) => identifier(name).map_or_else(Read::fail, Read::ok),
         None => Read::fail("Not a tag id"),
@@ -716,7 +718,7 @@ fn set(reg: &str, t: &Tag, of: &C) -> Read {
             Read { val: Some(list_of(out)), err }
         }
     };
-    either(tag.map(Tag::String), || either(many, || one(t)).map(compact))
+    either(tag.map(Tag::String), || if alone { either(many, || one(t)).map(compact) } else { many })
 }
 
 /// A list of one is stored as the one.
@@ -784,8 +786,9 @@ pub fn read(c: &C, t: &Tag) -> Read {
             Read { val: Some(_), err: None } => read(&C::Reg(reg), t),
             _ => read(direct, t),
         },
-        C::Set(reg) => set(reg, t, &C::Reg(reg)),
-        C::SetOf(reg, of) => set(reg, t, of),
+        C::Set(reg) => set(reg, t, &C::Reg(reg), true),
+        C::SetOf(reg, of) => set(reg, t, of, true),
+        C::ListedSet(reg, of) => set(reg, t, of, false),
         C::List(of) => list(of, t, 0, i32::MAX as usize),
         C::ListOf(of, min, max) => list(of, t, *min, *max),
         C::Compact(l, one) => either(read(l, t), || read(one, t)).map(compact),

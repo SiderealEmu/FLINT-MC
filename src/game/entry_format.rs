@@ -140,7 +140,7 @@ pub fn of(registry: &str) -> Option<&'static C> {
                 ]),
             ),
             Must("carvers", C::Own(|t| partly("Carver: ", read(&SetOf("worldgen/carver", &Holder("worldgen/carver", &A_CARVER)), t)))),
-            Must("features", C::Own(|t| partly("Features: ", read(&List(&SetOf("worldgen/placed_feature", &Holder("worldgen/placed_feature", &A_PLACED))), t)))),
+            Must("features", C::Own(|t| partly("Features: ", read(&List(&ListedSet("worldgen/placed_feature", &Holder("worldgen/placed_feature", &A_PLACED))), t)))),
         ]),
         "zombie_nautilus_variant" => &Rec(&[May("model", Enum(&["normal", "warm"])), ASSET, SPAWN]),
         _ => return super::land_format::of(registry),

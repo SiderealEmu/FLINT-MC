@@ -245,6 +245,41 @@ fn a_packs_files_know_each_other_at_once() {
     assert_eq!(ran(&mut s, "f"), (false, [false, false]));
 }
 
+/// What an advancement does "every tick" comes at the player's own turn, not before the levels
+/// tick: a player who just joined is a tick old by then, not none (0 is every so many ticks), and hears
+/// of the place where they are after 19 more.
+#[test]
+fn a_players_first_ticks_are_as_vanillas() {
+    let Some(_) = own_process(module_path!(), "a_players_first_ticks_are_as_vanillas") else { return };
+    let mut s = sim("first-ticks");
+    s.run_tick();
+    let every = |n: i32| format!(r#", "conditions": {{"player": {{"type": "entity_properties", "entity": "this", "predicate": {{"periodic_tick": {n}}}}}}}"#);
+    let mut files = Vec::new();
+    for (name, trigger, conditions) in [("first", "tick", String::new()), ("three", "tick", every(3)), ("ages", "tick", every(6000)), ("place", "location", String::new())] {
+        files.push((format!("a/advancement/{name}.json"), format!(r#"{{"criteria": {{"x": {{"trigger": "{trigger}"{conditions}}}}}, "rewards": {{"function": "a:{name}"}}}}"#)));
+        let again = if name == "first" { String::new() } else { format!("advancement revoke @s only a:{name}\n") };
+        files.push((format!("a/function/{name}.mcfunction"), format!("{again}execute store result storage a:t now int 1 run time query gametime\ndata modify storage a:t {name} append from storage a:t now\n")));
+    }
+    write_pack(&s, "p", &files.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect::<Vec<_>>());
+    run(&mut s, "datapack list");
+    run(&mut s, "datapack enable \"file/p\"");
+    let before = s.world.game_time();
+    let (p, _rx) = join(&mut s, [8.5, -60.0, 0.5]);
+    s.adv_join(p);
+    for _ in 0..25 {
+        s.run_tick();
+    }
+    // (How many ticks after the join, the first tick being 1.)
+    let mut at = |name: &str| -> Vec<i64> {
+        let said = run(&mut s, &format!("data get storage a:t {name}"));
+        said.split(['[', ']', ',', ' ']).filter_map(|n| n.parse::<i64>().ok()).map(|n| n - before as i64).collect()
+    };
+    assert_eq!(at("first"), [1]);
+    assert_eq!(at("three"), [3, 6, 9, 12, 15, 18, 21, 24]);
+    assert_eq!(at("place"), [20]);
+    assert_eq!(at("ages"), [0; 0]);
+}
+
 /// A function whose text is the same stays as it is, unless something else in the packs is new:
 /// its lines may name that.
 #[test]
