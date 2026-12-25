@@ -313,6 +313,17 @@ fn random_ticks_reach_every_section_with_ticking_blocks() {
     let _ = st("wheat", &[]);
 }
 
+/// The rule takes any number, and a tick comes to its end with all of them.
+#[test]
+fn the_fastest_random_ticks_have_an_end() {
+    let mut s = sim("randomtickmost");
+    s.command_setblock([0, -61, 0], "farmland[moisture=7]");
+    s.command_setblock([0, -60, 0], "wheat");
+    s.rules.set("random_tick_speed", i32::MAX);
+    s.run(20);
+    assert_eq!(s.prop([0, -60, 0], "age"), "7");
+}
+
 #[test]
 fn bone_meal_grows_crops_grass_and_berries() {
     fastrand::seed(12);

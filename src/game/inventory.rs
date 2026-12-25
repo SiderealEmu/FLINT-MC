@@ -51,6 +51,9 @@ pub struct Inventory {
     /// Slots the client has to be told of (bit per internal slot), and the cursor.
     pub dirty: u64,
     pub cursor_dirty: bool,
+    /// Slots where a click has put another piece of the same kind (an old helmet for a new one):
+    /// that is heard too, if it is worn there.
+    pub replaced: u64,
     /// Slots with something else in them since advancements and recipes last looked; the same
     /// since a screen other than the inventory came up; and which that is (its window).
     pub changed: u64,
@@ -101,7 +104,7 @@ pub type Drops = Vec<ItemStack>;
 
 impl Default for Inventory {
     fn default() -> Self {
-        Inventory { slots: vec![ItemStack::EMPTY; SIZE], tack: [ItemStack::EMPTY; 2], cursor: ItemStack::EMPTY, aside: Default::default(), selected: 0, state_id: 0, counted: 0, own_state: 0, dirty: 0, cursor_dirty: false, changed: 0, behind: 0, screen: 0 }
+        Inventory { slots: vec![ItemStack::EMPTY; SIZE], tack: [ItemStack::EMPTY; 2], cursor: ItemStack::EMPTY, aside: Default::default(), selected: 0, state_id: 0, counted: 0, own_state: 0, dirty: 0, cursor_dirty: false, replaced: 0, changed: 0, behind: 0, screen: 0 }
     }
 }
 

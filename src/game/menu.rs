@@ -851,7 +851,13 @@ impl View<'_> {
 
     fn put(&mut self, at: At, s: ItemStack) {
         match at {
-            At::Inv(i) => self.inv.set(i, s),
+            At::Inv(i) => {
+                let was = &self.inv.slots[i];
+                if was.id == s.id && !s.is_empty() && !was.stacks_with(&s) {
+                    self.inv.replaced |= 1 << i;
+                }
+                self.inv.set(i, s)
+            }
             At::Cont(c) => self.cont[c] = s,
             At::Own(o) => self.menu.own[o] = s,
         }
