@@ -397,6 +397,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Signs on Bedrock: players there can write in colours (`§` codes), an edit that is refused is
   taken back on their screen, and dye, ink and wax sound as on Mojang's server; books and
   lecterns compared too (scripts `signs`, `books`)
+- [x] Shots on Bedrock are moved step by step and by nothing else, as on Mojang's server; skulls,
+  fireballs and wind charges look where they fly, and rockets know which way they were shot and
+  whom they push (scripts `flights`, `fireworks`)
 
 ## Players
 

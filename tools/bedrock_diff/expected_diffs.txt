@@ -225,7 +225,6 @@ summon/*/AddActor[mob*] (*)  # a mob that wanders out of sight and back is shown
 summon/*/SetActorData[mob*]* (*)  # mobs' data changes as they look around; not compared tick by tick
 summon/*/UpdateAttributes[*]* (*)  # as above
 summon/*/MoveActor*[mob*]* (*)  # mobs wander on their own
-summon/*/SetActorMotion[*]* (*)  # as above
 summon/*/ActorEvent[*]* (*)  # as above (and creepers, endermen and the like act on their own)
 summon/*/LevelSoundEvent[*]* (*)  # Flint plays mob sounds itself and tells the client not to (Silent flag)
 summon/*/MobEquipment[mob*] (*)  # Mojang sends empty hands for every mob; Flint only what a mob holds
