@@ -339,6 +339,9 @@ pub struct EntitySnapshot {
     /// Its name, outline and silence, if it has any of them.
     pub look: Option<Box<EntityLook>>,
     pub kind: EntityKind,
+    /// An item a rod pulled out of the water (Bedrock's FromFishing).
+    #[serde(default)]
+    pub fished: bool,
 }
 
 /// Where Java viewers of an item, orb, falling block or lit TNT (sim/light_tracker.rs) or of a

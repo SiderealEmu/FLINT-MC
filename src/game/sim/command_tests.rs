@@ -376,3 +376,25 @@ fn a_forced_chunk_is_there_at_once() {
     cmd(&mut s, "function a:third");
     assert_eq!(scores(&mut s, "a b c d"), "1010");
 }
+
+#[tokio::test]
+async fn a_name_means_the_player_who_has_it() {
+    let mut s = sim("command-names");
+    let ids = [0.5, 2.5, 4.5].map(|x| join(&mut s, [x, -60.0, 0.5]).0);
+    for (id, name) in ids.iter().zip(["Ann", "Bob", "ANN"]) {
+        s.players.get_mut(id).unwrap().snap.name = name.into();
+    }
+    let named = |s: &Sim, name: &str| s.players.named(name).map(|p| p.snap.id);
+    assert_eq!(["ann", "bOB", "Ann", "#ann", "an", ""].map(|n| named(&s, n)), [Some(ids[0]), Some(ids[1]), Some(ids[0]), None, None, None]);
+    cmd(&mut s, "scoreboard objectives add o dummy");
+    cmd(&mut s, "scoreboard players set bob o 3");
+    cmd(&mut s, "scoreboard players set bobby o 4");
+    assert_eq!(cmd(&mut s, "scoreboard players get Bob o"), "Bob has 3 [o]");
+    assert_eq!(cmd(&mut s, "scoreboard players get @a[name=Bob,limit=1] o"), "Bob has 3 [o]");
+    // Who left has no name any more, but keeps the score of the name as it was.
+    s.leave(ids[0]);
+    s.leave(ids[1]);
+    assert_eq!(["ann", "bob"].map(|n| named(&s, n)), [Some(ids[2]), None]);
+    assert_eq!(cmd(&mut s, "scoreboard players get Bob o"), "Bob has 3 [o]");
+    assert!(cmd(&mut s, "scoreboard players get bob o").contains("none is set"));
+}

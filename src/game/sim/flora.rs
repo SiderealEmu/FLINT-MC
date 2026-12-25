@@ -118,6 +118,7 @@ impl Sim {
         }
         self.set_and_update(p, def(if open { "closed_eyeblossom" } else { "open_eyeblossom" }));
         self.game_event_at(GameEvent::BlockChange, p, GameCtx::block(state));
+        self.eyeblossom_trail(p, !open);
         for x in -3..=3 {
             for y in -2..=2 {
                 for z in -3..=3 {
@@ -140,6 +141,7 @@ impl Sim {
         let open = name_of(state) == "potted_open_eyeblossom";
         if self.eyeblossom_opens(p, open) != open {
             self.set_and_update(p, def(if open { "potted_closed_eyeblossom" } else { "potted_open_eyeblossom" }));
+            self.eyeblossom_trail(p, !open);
             self.eyeblossom_sound(p, !open, true);
         }
     }
@@ -153,14 +155,23 @@ impl Sim {
     }
 
     fn eyeblossom_sound(&self, p: P, opening: bool, long: bool) {
-        let java = match (opening, long) {
-            (true, true) => "block.eyeblossom.open_long",
-            (true, false) => "block.eyeblossom.open",
-            (false, true) => "block.eyeblossom.close_long",
-            (false, false) => "block.eyeblossom.close",
+        let (java, bedrock) = match (opening, long) {
+            (true, true) => ("block.eyeblossom.open_long", "open_long"),
+            (true, false) => ("block.eyeblossom.open", "open"),
+            (false, true) => ("block.eyeblossom.close_long", "close_long"),
+            (false, false) => ("block.eyeblossom.close", "close"),
         };
-        // Bedrock plays these with PlaySound, which Flint does not send yet.
-        self.sound_at(pos_f(p), java, "", 1.0, 1.0);
+        self.play_block(p, java, bedrock, self.bs(p), 1.0, 1.0);
+    }
+
+    /// `Type.spawnTransformParticle`: a bit of the flower's new colour rises from it. (For Java's
+    /// players only: it is not known that Bedrock has anything like it here.)
+    fn eyeblossom_trail(&self, p: P, open: bool) {
+        let seconds = 0.5 + fastrand::f64();
+        let speed = [fastrand::f64() - 0.5, fastrand::f64() + 1.0, fastrand::f64() - 0.5];
+        let from = pos_f(p);
+        let to: [f64; 3] = std::array::from_fn(|a| from[a] + speed[a] * seconds);
+        self.trail(from, to, if open { creaking_heart::ORANGE } else { creaking_heart::GRAY }, (20.0 * seconds) as i32, false);
     }
 
     // ---------- chorus ----------
