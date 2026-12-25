@@ -156,6 +156,16 @@ pub fn is_frame(ty: u16) -> bool {
     ty == id::ITEM_FRAME || ty == id::GLOW_ITEM_FRAME
 }
 
+/// A field of an armour stand or a frame that is saved as yes or no (data packs keep asking for these).
+pub fn saved_flag(m: &Mob, name: &str) -> Option<bool> {
+    match (&m.kind, name) {
+        (Kind::ArmorStand(s), "Invisible") => Some(s.invisible),
+        (Kind::ArmorStand(_), "Small") => Some(stand::is_small(m)),
+        (_, "Invisible") if is_frame(m.ty) => Some(m.data.flag(meta::ENTITY_SHARED_FLAGS, super::data::flag::INVISIBLE)),
+        _ => None,
+    }
+}
+
 /// Item frames and paintings (not leash knots, which are block-attached but have a
 /// plain box).
 pub fn is_hanging(m: &Mob) -> bool {

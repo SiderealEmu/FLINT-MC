@@ -51,6 +51,7 @@ bedrock_diff report [-out dir] [-expected file]     # report an earlier run agai
 bedrock_diff list                                   # the scripts
 bedrock_diff load -flint <binary> -players 30 -mobs 200   # Flint alone: the processor time that many Bedrock players among mobs cost
 bedrock_diff load -flint <binary> -players 10 -mobs 0 -do machine.txt   # the same around whatever these console commands build
+bedrock_diff load -flint <binary> -players 10 -land world -top 14   # the same on natural land with its own mobs (a copy of a saved world), and the 14 kinds of packets that weigh most
 ```
 
 - `LAG=75` (environment) puts the players on a line that takes 75 ms each way.
@@ -237,6 +238,9 @@ variable (console commands and a few words, listed in `scenarios_mobwatch.go`) a
 everything a client is told about the mobs meanwhile, on both servers. It is for finding out
 what Mojang's server sends for a mob before writing it, and for comparing afterwards:
 `MOBWATCH="summon frostbite X Y Z+8;wait 200" ./bedrock_diff run -bds bds -only mobwatch`.
+The word `motions` sums up how each kind of mob was moved (which fields its moves named) and which
+speeds were told, `paces` how far away it was, how many ticks lay between two moves and how many
+the client was to take for one.
 
 `trader` also runs only with `-only`: a wandering trader at night next to a zombie that
 cannot move (Mojang's trader drinks only while it flees something; Flint's follows Java and

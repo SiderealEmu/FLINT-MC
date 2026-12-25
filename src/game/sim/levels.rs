@@ -391,7 +391,7 @@ impl Sim {
 
     /// Every level that is open (active or stored).
     pub(super) fn open_levels(&self) -> Vec<Dim> {
-        Dim::all().filter(|&d| d == self.dim() || self.levels[d.index()].is_some()).collect()
+        Dim::every().filter(|&d| (d == self.dim() || self.levels[d.index()].is_some()) && d.there()).collect()
     }
 
     /// Whether a level that is not the active one is known to have neither players nor entities.

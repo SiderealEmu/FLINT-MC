@@ -1372,6 +1372,7 @@ impl Grammar<'_> {
         if let Some(name) = self.attempt(|g| g.looked_up(predicate).filter(|_| g.one("~").is_some())) {
             let tag = self.filter_value()?;
             let value = self.checked(&name, "arguments.item.predicate.malformed", component_format::test(short_id(&name), &tag))?;
+            let value = crate::game::component_tests::ready(short_id(&name), value);
             return Some(ItemTest::Predicate { name, value, negate });
         }
         Some(ItemTest::Component { name: self.looked_up(component)?, value: None, negate })

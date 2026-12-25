@@ -405,6 +405,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
                 }
             }
         }
+        MobUpdate::Far { .. } => return None, // for Bedrock
         MobUpdate::Exact { id, head_yaw, at } => {
             b.var(*id);
             b.var(0); // a plain way
