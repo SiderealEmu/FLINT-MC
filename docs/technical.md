@@ -186,7 +186,10 @@ what it sends.
   it there. And the farther away a mob is, the less often its place is told. Mojang's server does so every
   (blocks away / 11) ticks, up to 6. Flint does so every 3 ticks as vanilla has it, and every 6 from
   66 blocks on. What those far away are told is the same for all of them, so it is still encoded and
-  compressed once (`src/game/mob/far.rs`), and whoever comes closer is told what they lack.
+  compressed once (`src/game/mob/far.rs`), and whoever comes closer is told what they lack. Standing on
+  natural land, a Bedrock player gets 3.9 KB a second instead of 6.5; in a crowd of 200 mobs, 22 instead
+  of 36. The processor has as much to do as before. The script `herd` checks that a player among a
+  herd and one 80 blocks away have every cow in the same place.
 - **Leaving and touching the ground costs a third.** Vanilla sends Java players an absolute position
   (44 bytes) of whoever does. The game does the same with a relative move (14 bytes), so it gets that,
   and the last bits of the place (1/8192 block, half a degree) once they have stood still for 1.5
@@ -210,7 +213,7 @@ what it sends.
   motion that vanilla would have told. Half of these packets are left:
   everything but chunks went from 31.7 to 28.2 MB with 50 players walking over flat land for 25 seconds,
   and from 16.9 to 15.7 MB with 20 around one place in natural land for 90. Older versions of the Java
-  game and Bedrock are told every motion.
+  game are told every motion, Bedrock none.
 - **Path finding remembers the ground.** What a spot is to a walking mob follows from up to 26
   blocks (its own, the one below, and whatever burns, hurts or is wet around it). Each chunk
   keeps the answers, a byte a spot, in slabs of 16 x 8 x 16 blocks made where some mob first

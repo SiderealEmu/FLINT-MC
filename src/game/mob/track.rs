@@ -267,7 +267,7 @@ pub enum MobUpdate {
         data: i32,
     },
     /// As `Motion`, of a mob whose motion today's Java client does nothing with (`felt.rs`):
-    /// only for Bedrock clients and older Java ones.
+    /// only for older Java ones.
     Unfelt {
         id: i32,
         vel: [f64; 3],
