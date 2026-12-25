@@ -424,6 +424,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   more at each hurt, a campfire or candle lit by a fire charge is heard (scripts `harm`, `events`)
 - [x] What water or lava washes away, and a portal that breaks, go without a word on Bedrock; a mob that turns into another
   makes the sound of what it was; a spawner's smoke has the size of the mob (`events` with `EVENT=change`, `tinker`)
+- [x] Bedrock hears lids as they move (a glance into a chest doesn't sound closed), the End's dragon as on Mojang's server
+  (wing beats, roars, its last warning and its death once), the End portal opening, and explosions as far as its land goes;
+  water, wet sponges, buckets, beds and anchors in the Nether sound and steam as there.
 - [x] Bedrock's bed screen counts who sleeps and how many have to (script `sleepers`)
 
 ## Players

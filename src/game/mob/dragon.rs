@@ -5,6 +5,7 @@
 //! crystals, its damage rules and the death sequence. The fight around it (boss bar, exit
 //! portal, gateways, respawning) is `sim::dragon_fight`.
 
+use super::decor::Note;
 use super::kinds::{Behavior, Kind};
 use super::scene::Ent;
 use super::types_gen::{id, meta};
@@ -138,8 +139,10 @@ pub struct Dragon {
     head: i32,
     /// Part positions (bottom centre).
     pub parts: [[f64; 3]; part::COUNT],
-    pub flap: f32,
-    pub o_flap: f32,
+    /// How often it has beaten its wings, a tick ago and now, for the sounds of Bedrock: more
+    /// often than Java's, whose clients work it out themselves. (Found by fitting the beats of
+    /// BDS 1.26.71 to its moves, right to a fifth of a beat.)
+    pub flap: [f32; 2],
     /// Ticks to the next growl Bedrock clients hear (Java clients time their own).
     pub growl_time: i32,
     pub in_wall: bool,
@@ -184,8 +187,7 @@ impl Default for Dragon {
             history: [(0.0, 0.0); 64],
             head: -1,
             parts: [[0.0; 3]; part::COUNT],
-            flap: 0.0,
-            o_flap: 0.0,
+            flap: [0.0; 2],
             growl_time: 100,
             in_wall: false,
             death_time: 0,
@@ -1042,25 +1044,23 @@ fn heap_down(heap: &mut [usize], at: &mut [i32; 24], f: &[f32; 24], mut i: usize
 /// `EnderDragon.aiStep` (it replaces `LivingEntity.aiStep` entirely).
 fn dragon_ai_step(m: &mut Mob, cx: &mut Cx) {
     let dd = d(m);
-    dd.o_flap = dd.flap;
+    dd.flap[0] = dd.flap[1];
     if m.health <= 0.0 || m.dead {
         return;
     }
     check_crystals(m, cx);
     let v = m.vel;
-    let mut flap_speed = 0.2 / ((v[0] * v[0] + v[2] * v[2]).sqrt() as f32 * 10.0 + 1.0);
-    flap_speed *= 2f64.powf(v[1]) as f32;
+    let over_land = (v[0] * v[0] + v[2] * v[2]).sqrt() as f32;
+    let flap_speed = 0.2 / (over_land * 6.0 + 1.0) * 2f32.powf(-0.5 * v[1] as f32);
     let dd = d(m);
-    if dd.phase.sitting() {
-        dd.flap += 0.1;
-    } else if dd.in_wall {
-        dd.flap += flap_speed * 0.5;
-    } else {
-        dd.flap += flap_speed;
-    }
+    dd.flap[1] += match (dd.phase.sitting(), dd.in_wall) {
+        (true, _) => 0.1,
+        (_, true) => flap_speed * 0.5,
+        _ => flap_speed,
+    };
     m.yaw = wrap_degrees(m.yaw);
     if m.no_ai {
-        d(m).flap = 0.5;
+        d(m).flap[1] = 0.5;
         return;
     }
     let (y, yaw) = (m.pos[1], m.yaw);
@@ -1240,8 +1240,9 @@ fn check_walls(m: &mut Mob, cx: &mut Cx, b: &Aabb) -> bool {
     }
     if broke {
         let p = [x0 + m.rng.int(x1 - x0 + 1), y0 + m.rng.int(y1 - y0 + 1), z0 + m.rng.int(z1 - z0 + 1)];
-        // Bedrock: the dragon_destroy_block particle (legacy particle event 0x4000 | 63).
-        cx.push(Action::LevelEvent { pos: p, java: 2008, bedrock: 0x4000 | 63, data: 0 });
+        cx.push(Action::LevelEvent { pos: p, java: 2008, bedrock: 0, data: 0 });
+        // (Bedrock's particle 65, as Mojang's server sends it.)
+        cx.push(Action::Decor(Note::BedrockEvent { pos: p.map(|v| v as f64 + 0.5), id: 2009, data: 65 }));
     }
     wall
 }
@@ -1380,8 +1381,9 @@ impl Behavior for DragonBehavior {
         5
     }
     fn death_sound(&self, _m: &Mob) -> (&'static str, &'static str) {
-        // EnderDragon keeps LivingEntity's death sound; the roar is level event 1028.
-        ("entity.generic.death", "death")
+        // EnderDragon keeps LivingEntity's death sound; the roar is level event 1028. Bedrock hears
+        // a warning at the deadly blow and "death" when it is over the portal.
+        ("entity.generic.death", "mob.warning")
     }
     fn living_ai_step(&self, m: &mut Mob, cx: &mut Cx) -> bool {
         dragon_ai_step(m, cx);

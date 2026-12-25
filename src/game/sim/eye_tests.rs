@@ -211,6 +211,7 @@ fn the_twelfth_eye_opens_the_end_portal() {
     let evs = drain(&mut rx);
     assert!(evs.iter().any(|e| matches!(&**e, Event::LevelEvent { java: 1503, .. })), "the fill event");
     assert!(evs.iter().any(|e| matches!(&**e, Event::GlobalLevelEvent { java: 1038, pos: [1, -60, 1], .. })), "the portal's sound from its middle");
+    assert!(evs.iter().any(|e| matches!(&**e, Event::LevelSound { name: "block.end_portal.spawn", pos: [1.5, -59.0, 1.5], .. })), "and Bedrock's");
 }
 
 #[test]

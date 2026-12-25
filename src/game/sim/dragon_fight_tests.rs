@@ -216,6 +216,7 @@ fn killing_the_dragon_lights_the_portal_and_opens_a_gateway() {
     assert_eq!(xp, 12000, "the first dragon is worth 12000 experience");
     let evs = drain(&mut ra);
     assert!(evs.iter().any(|e| matches!(**e, Event::GlobalLevelEvent { java: 1028, global: true, .. })), "the death roar carries");
+    assert_eq!(evs.iter().filter(|e| matches!(***e, Event::LevelSound { name: "death", entity: "minecraft:ender_dragon", .. })).count(), 1, "Bedrock hears it once");
     let f = t.fight.as_ref().unwrap();
     assert!(f.killed && f.previously_killed);
     assert!(matches!(bar_ops(&evs).last(), Some(BossOp::Remove)), "the bar goes");
@@ -285,6 +286,7 @@ fn four_crystals_on_the_portal_bring_the_dragon_back() {
     assert!(t.mobs.list.values().any(|m| m.uuid == u && !m.removed && m.ty == mob_id::ENDER_DRAGON));
     let evs = drain(&mut ra);
     assert!(evs.iter().any(|e| matches!(**e, Event::GlobalLevelEvent { java: 3001, global: false, .. })), "the summoning roar");
+    assert!(evs.iter().any(|e| matches!(**e, Event::LevelSound { name: "mad", pos: [0.0, 128.0, 0.0], .. })), "and Bedrock's");
     // The summoning crystals blew up; the pillars have their crystals back, which can be
     // broken now.
     let f = t.fight.as_ref().unwrap();
