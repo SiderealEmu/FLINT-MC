@@ -32,6 +32,41 @@ pub struct Table {
     pub batch: Vec<u8>,
     /// Network id - 1 -> Java recipe index.
     net: Vec<u16>,
+    /// What the entries of the recipes a player has to learn are called, by Java recipe index.
+    locked: Vec<(u16, Box<str>)>,
+}
+
+impl Table {
+    /// The entries of this Java recipe that the client's recipe book hides until it is told of them.
+    fn entries(&self, recipe: u16) -> impl Iterator<Item = &str> {
+        let from = self.locked.partition_point(|(r, _)| *r < recipe);
+        self.locked[from..].iter().take_while(move |(r, _)| *r == recipe).map(|(_, id)| &**id)
+    }
+}
+
+/// How UnlockedRecipes changes a client's recipe book.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unlock {
+    /// These are all it has.
+    All = 1,
+    /// These come to it, with a note on the screen.
+    New = 2,
+    Gone = 3,
+}
+
+/// Whether the client's book hides any of these Java recipes.
+pub fn any_locked(list: &[u16]) -> bool {
+    let t = table();
+    list.iter().any(|&r| t.entries(r).next().is_some())
+}
+
+/// UnlockedRecipes: these Java recipes are learned or forgotten.
+pub fn put_unlocked(b: &mut Vec<u8>, how: Unlock, list: &[u16]) {
+    let t = table();
+    b.i32_le(how as i32);
+    let ids: Vec<&str> = list.iter().flat_map(|&r| t.entries(r)).collect();
+    b.uvar(ids.len() as u32);
+    ids.iter().for_each(|id| b.str(id));
 }
 
 /// The Java recipe a Bedrock recipe network id stands for.
@@ -239,6 +274,7 @@ struct Builder {
     /// Bedrock items that stand for several Java items, told apart by meta.
     shared: HashSet<i16>,
     net: Vec<u16>,
+    locked: Vec<(u16, Box<str>)>,
     dropped: usize,
 }
 
@@ -312,11 +348,27 @@ impl Builder {
         self.net.push(recipe);
         self.net.len() as u32
     }
+
+    /// An entry of a recipe of this kind: it is in the recipe book from the start, or once it is
+    /// learned. (Who cuts stone sees all there is, on Java too.)
+    fn entry(&mut self, recipe: u16, kind: &Kind, id: String) -> Entry {
+        let locked = !kind.is_special() && !matches!(kind, Kind::Stonecutting { .. });
+        if locked {
+            self.locked.push((recipe, id.as_str().into()));
+        }
+        Entry { net: self.net_id(recipe), id, locked }
+    }
+}
+
+struct Entry {
+    net: u32,
+    id: String,
+    locked: bool,
 }
 
 /// One shaped or shapeless recipe entry. `shape` is (width, height) for shaped ones.
-fn write_recipe(b: &mut Vec<u8>, id: &str, shape: Option<(u8, u8)>, input: &[Desc], output: &ItemStack, block: &str, net: u32) {
-    b.str(id);
+fn write_recipe(b: &mut Vec<u8>, e: &Entry, shape: Option<(u8, u8)>, input: &[Desc], output: &ItemStack, block: &str) {
+    b.str(&e.id);
     if let Some((w, h)) = shape {
         b.zz32(w as i32);
         b.zz32(h as i32);
@@ -334,9 +386,12 @@ fn write_recipe(b: &mut Vec<u8>, id: &str, shape: Option<(u8, u8)>, input: &[Des
         b.bool(true); // mirrored patterns match too, as in Java
     }
     b.bool(true); // unlock requirement:
-    b.zz32(1); //   always unlocked
-    b.bool(false);
-    b.uvar(net);
+    b.zz32(!e.locked as i32); //   always unlocked
+    b.bool(e.locked);
+    if e.locked {
+        b.uvar(0); // the items that would teach it: the server says so itself
+    }
+    b.uvar(e.net);
 }
 
 fn build() -> Table {
@@ -355,7 +410,7 @@ fn build() -> Table {
             shared.insert(it.bedrock_id);
         }
     }
-    let mut bld = Builder { names: bedrock_names(), tags, shared, net: Vec::new(), dropped: 0 };
+    let mut bld = Builder { names: bedrock_names(), tags, shared, net: Vec::new(), locked: Vec::new(), dropped: 0 };
     let (mut shaped, mut shapeless, mut kept, mut transform, mut trim, mut potions, mut containers) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::<[i32; 3]>::new());
     let (mut n_shaped, mut n_shapeless, mut n_kept, mut n_transform, mut n_trim, mut n_potion) = (0u32, 0u32, 0u32, 0u32, 0u32, 0u32);
     for (idx, rec) in r.list.iter().enumerate().filter(|(_, r)| !r.kind.makes_nothing()) {
@@ -365,16 +420,16 @@ fn build() -> Table {
             Kind::Shaped { w, h, cells, result, .. } => {
                 let slots: Vec<Option<&Ing>> = cells.iter().map(|c| c.as_ref()).collect();
                 for (v, input) in bld.combos(&slots).into_iter().enumerate() {
-                    let net = bld.net_id(idx);
-                    write_recipe(&mut shaped, &format!("{key}_{v}"), Some((*w, *h)), &input, result, "crafting_table", net);
+                    let e = bld.entry(idx, &rec.kind, format!("{key}_{v}"));
+                    write_recipe(&mut shaped, &e, Some((*w, *h)), &input, result, "crafting_table");
                     n_shaped += 1;
                 }
             }
             Kind::Shapeless { ings, result } => {
                 let slots: Vec<Option<&Ing>> = ings.iter().map(Some).collect();
                 for (v, input) in bld.combos(&slots).into_iter().enumerate() {
-                    let net = bld.net_id(idx);
-                    write_recipe(&mut shapeless, &format!("{key}_{v}"), None, &input, result, "crafting_table", net);
+                    let e = bld.entry(idx, &rec.kind, format!("{key}_{v}"));
+                    write_recipe(&mut shapeless, &e, None, &input, result, "crafting_table");
                     n_shapeless += 1;
                 }
             }
@@ -388,12 +443,12 @@ fn build() -> Table {
                     let mut slots = vec![Some(&one)];
                     slots.extend(std::iter::repeat_n(Some(material), (*min).max(1) as usize));
                     if let Some(inputs) = bld.combos(&slots).into_iter().next() {
-                        let net = bld.net_id(idx);
+                        let e = bld.entry(idx, &rec.kind, format!("{key}_{v}"));
                         // What is in a shulker box or a bundle stays in it: a list of its own.
                         let name = out.info().name;
                         let holds = name.ends_with("bundle") || name.ends_with("shulker_box") || name.ends_with("_harness") || name.ends_with("_cushion");
                         let (list, n) = if holds { (&mut kept, &mut n_kept) } else { (&mut shapeless, &mut n_shapeless) };
-                        write_recipe(list, &format!("{key}_{v}"), None, &inputs, &out, "crafting_table", net);
+                        write_recipe(list, &e, None, &inputs, &out, "crafting_table");
                         *n += 1;
                     }
                 }
@@ -407,8 +462,8 @@ fn build() -> Table {
                 };
                 for (v, input) in bld.combos(&[Some(ing)]).into_iter().enumerate() {
                     for block in blocks {
-                        let net = bld.net_id(idx);
-                        write_recipe(&mut shapeless, &format!("{key}_{block}_{v}"), None, &input, result, block, net);
+                        let e = bld.entry(idx, &rec.kind, format!("{key}_{block}_{v}"));
+                        write_recipe(&mut shapeless, &e, None, &input, result, block);
                         n_shapeless += 1;
                     }
                 }
@@ -426,8 +481,8 @@ fn build() -> Table {
                         let Some(&name) = bld.names.get(&id) else { continue };
                         let mut input = [arrow; 9];
                         input[4] = Desc::Name(name, meta);
-                        let net = bld.net_id(idx);
-                        write_recipe(&mut shaped, &format!("{key}_{potion}"), Some((3, 3)), &input, &out, "crafting_table", net);
+                        let e = bld.entry(idx, &rec.kind, format!("{key}_{potion}"));
+                        write_recipe(&mut shaped, &e, Some((3, 3)), &input, &out, "crafting_table");
                         n_shaped += 1;
                     }
                 }
@@ -442,8 +497,8 @@ fn build() -> Table {
                     out.set_component("firework_explosion", star);
                     let one = Ing::new(vec![d], Vec::new());
                     if let Some(input) = bld.combos(&[Some(fuel), Some(&one)]).into_iter().next() {
-                        let net = bld.net_id(idx);
-                        write_recipe(&mut shapeless, &format!("{key}_{color}"), None, &input, &out, "crafting_table", net);
+                        let e = bld.entry(idx, &rec.kind, format!("{key}_{color}"));
+                        write_recipe(&mut shapeless, &e, None, &input, &out, "crafting_table");
                         n_shapeless += 1;
                     }
                 }
@@ -463,15 +518,15 @@ fn build() -> Table {
                     let Some(&name) = bld.names.get(&id) else { continue };
                     let mut input = simple.clone();
                     input.push(Desc::Name(name, meta));
-                    let net = bld.net_id(idx);
-                    write_recipe(&mut shapeless, &format!("{key}_{color}"), None, &input, &out, "crafting_table", net);
+                    let e = bld.entry(idx, &rec.kind, format!("{key}_{color}"));
+                    write_recipe(&mut shapeless, &e, None, &input, &out, "crafting_table");
                     n_shapeless += 1;
                 }
             }
             Kind::Stonecutting { ing, result } => {
                 for (v, input) in bld.combos(&[Some(ing)]).into_iter().enumerate() {
-                    let net = bld.net_id(idx);
-                    write_recipe(&mut shapeless, &format!("{key}_{v}"), None, &input, result, "stonecutter", net);
+                    let e = bld.entry(idx, &rec.kind, format!("{key}_{v}"));
+                    write_recipe(&mut shapeless, &e, None, &input, result, "stonecutter");
                     n_shapeless += 1;
                 }
             }
@@ -571,7 +626,8 @@ fn build() -> Table {
         p.len()
     );
     bld.net.shrink_to_fit();
-    Table { batch: super::conn::compress_one(&mut Deflater::new(9), &p), net: bld.net }
+    bld.locked.shrink_to_fit();
+    Table { batch: super::conn::compress_one(&mut Deflater::new(9), &p), net: bld.net, locked: bld.locked }
 }
 
 #[cfg(test)]
@@ -589,6 +645,19 @@ mod tests {
         // The crafting table uses the planks tag rather than one entry per wood.
         assert_eq!(t.net.iter().filter(|&&x| x == planks).count(), 1);
         assert!(t.batch.len() > 20_000);
+    }
+
+    /// The book hides what is to be learned, and is told of it by the names the entries came with.
+    #[test]
+    fn recipes_are_learned() {
+        let r = recipes();
+        let names = |key: &str| table().entries(r.by_key[key]).map(str::to_string).collect::<Vec<_>>();
+        assert_eq!(names("minecraft:crafting_table"), ["crafting_table_0"]);
+        assert_eq!(names("minecraft:cooked_beef_from_campfire_cooking"), ["cooked_beef_from_campfire_cooking_campfire_0", "cooked_beef_from_campfire_cooking_soul_campfire_0"]);
+        assert!(names("minecraft:firework_rocket").is_empty() && names("minecraft:stone_slab_from_stone_stonecutting").is_empty());
+        let mut b = Vec::new();
+        put_unlocked(&mut b, Unlock::New, &[r.by_key["minecraft:crafting_table"], r.by_key["minecraft:firework_rocket"]]);
+        assert_eq!(b, [&[2, 0, 0, 0, 1, 16][..], b"crafting_table_0"].concat());
     }
 
     #[test]

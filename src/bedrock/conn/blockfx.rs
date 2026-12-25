@@ -3,7 +3,7 @@
 //! written (BookEdit) and pages turned on a lectern (LecternUpdate).
 
 use super::*;
-use crate::game::blockfx::{Act, Fx};
+use crate::game::blockfx::{Act, Drive, Fx};
 use crate::nbt::{Compound, Tag};
 use crate::net::buf::{DResult, DecodeError};
 
@@ -246,10 +246,22 @@ impl Conn {
                     b.zz64(-1);
                 });
             }
+            Fx::Driven { by, ticks } => self.driven(*by, *ticks),
             // Bedrock clients open books on their own, and read a lectern's page from its
             // block actor.
             Fx::OpenBook { .. } | Fx::LecternPage { .. } => {}
         }
+    }
+
+    /// MovementEffect: its own player is moved by this from now on, for so many ticks.
+    pub(super) fn driven(&mut self, by: Drive, ticks: i32) {
+        let (id, now) = (self.id, self.input_tick);
+        self.send(MOVEMENT_EFFECT, |b| {
+            b.uvar64(id as u64);
+            b.zz32(by as i32);
+            b.zz32(ticks);
+            b.uvar64(now);
+        });
     }
 
     /// Where a lodestone compass with this tracking handle points: the client asks before it
