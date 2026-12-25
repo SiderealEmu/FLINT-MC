@@ -114,6 +114,12 @@ pub struct Updater {
 }
 
 impl Updater {
+    /// No chain of updates is under way.
+    #[inline]
+    pub(super) fn idle(&self) -> bool {
+        self.count == 0
+    }
+
     pub(super) fn nothing_added(&self) -> bool {
         self.added.is_empty()
     }
@@ -194,6 +200,8 @@ pub struct Engine {
     pub upd: Updater,
     /// What wires know of their neighbours.
     pub dust: super::dust::Dust,
+    /// What diodes know of theirs.
+    pub ties: super::ties::Ties,
     /// Positions whose blocks changed and are not sent yet (vanilla sends each changed block
     /// once, with its state at that moment, after the tick's block work).
     pub pending: Vec<P>,
@@ -331,6 +339,7 @@ impl Sim {
         let noted = self.before_change(p, state);
         // LevelChunk.setBlockState.
         let Some(prev) = self.world.set_block(x, y, z, state) else { return false };
+        self.world.wrote_near(&self.near, p, state);
         if self.replaces_beyond_thought(prev, state) {
             return false;
         }
@@ -411,6 +420,9 @@ impl Sim {
                     self.whole_changed(p, prev, state, flags, limit - 1);
                 }
                 let nf = flags & !(fl::NEIGHBORS | fl::SUPPRESS_DROPS);
+                if matches!(kind::of(state), Kind::Repeater | Kind::Comparator | Kind::Observer) && kind::only_power(prev, state) && self.tied_shapes(state, p, nf, limit - 1) {
+                    return true;
+                }
                 self.update_indirect_neighbour_shapes(prev, p, nf, limit - 1);
                 self.update_neighbour_shapes(state, p, nf, limit - 1);
                 self.update_indirect_neighbour_shapes(state, p, nf, limit - 1);
@@ -935,6 +947,7 @@ impl Sim {
         }
         self.post_process_chunks();
         self.dust_rests();
+        self.ties_rest();
         self.think_meanwhile();
         self.eng.pistons.handling_tick = true;
         let near = ChunkSet::around(self.kept_going(), self.s.simulation_distance + 1);

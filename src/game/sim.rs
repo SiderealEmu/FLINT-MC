@@ -584,6 +584,7 @@ mod goat_tests;
 mod water_mob_tests;
 mod redstone;
 mod dust;
+mod ties;
 #[cfg(test)]
 mod dust_tests;
 #[cfg(test)]

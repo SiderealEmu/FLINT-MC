@@ -280,6 +280,13 @@ what it sends.
   is worked out in one go, from the strongest wire down. Fields of dust take about a sixtieth of
   vanilla's time, lines a thirtieth, dust with lamps and repeaters all along it an eighth. Tests
   hold it to the plain way in random piles, and `FAMILY=dust tools/parity/block_fuzz.py` to vanilla.
+- **Repeaters that know who listens.** In vanilla a repeater that goes on or off asks twelve blocks
+  whether that means anything to them, and the next one in the row looks at the ground and to both
+  sides. Flint keeps the answers as sixteen bits for each repeater, comparator and observer
+  (`src/game/sim/ties.rs`) until something is built within two blocks, and only tells those who
+  do anything. Blocks that wait for their turn (`src/world/ticks.rs`) stand in rows, one for each
+  tick and priority, to which new ones only join at the end; vanilla sorts each into a tree. Rows
+  of repeaters take 0.6 times what they did. Checked like dust, with `FAMILY=diodes`.
 - **Blasts, flowing water and stuck arrows.** A blast sends 1,352 rays through the blocks around it.
   Flint keeps what each block does to a ray in one small cube around the blast, so a block is looked
   up once and a step of a ray costs a few additions (`src/game/sim/explosion.rs`). Flowing water looks

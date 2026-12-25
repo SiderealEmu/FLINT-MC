@@ -196,6 +196,20 @@ impl Read {
         Some(state)
     }
 
+    /// The reader itself has just made this change (the last one there was): it need not look.
+    #[inline]
+    pub fn wrote(&self, changes: &Changes, x: i32, y: i32, z: i32, state: u16) {
+        let count = changes.count.load(Ordering::Acquire);
+        if self.seen.get().is_none_or(|s| s + 1 != count) {
+            return;
+        }
+        self.seen.set(Some(count));
+        let key = key(x, y, z);
+        let at = place(key);
+        self.keys[at].set(key);
+        self.states[at].set(state);
+    }
+
     #[inline(never)]
     fn catch_up(&self, changes: &Changes, count: u64) {
         let seen = self.seen.replace(Some(count));
