@@ -32,9 +32,13 @@ fn join(s: &mut Sim, uuid: Uuid, saved: Option<Compound>, resume: Option<crate::
 }
 
 fn join_from(s: &mut Sim, edition: Edition, uuid: Uuid, saved: Option<Compound>, resume: Option<crate::game::Resume>) -> (i32, EventRx) {
+    join_as(s, "Ada", edition, uuid, saved, resume)
+}
+
+fn join_as(s: &mut Sim, name: &str, edition: Edition, uuid: Uuid, saved: Option<Compound>, resume: Option<crate::game::Resume>) -> (i32, EventRx) {
     let ((tx, rx), (reply, mut told)) = (super::super::post::post(), tokio::sync::oneshot::channel());
     let saved = saved.or_else(|| player::read_file(&player::data_path(&s.world.dir, &uuid)));
-    s.handle(ToGame::Join { uuid, name: "Ada".into(), edition, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved, resume, tx, reply });
+    s.handle(ToGame::Join { uuid, name: name.into(), edition, properties: Arc::new([]), bedrock: None, skin: None, ip: None, saved, resume, tx, reply });
     (told.try_recv().unwrap().expect("in").id, rx)
 }
 
@@ -184,6 +188,42 @@ fn the_dead_come_back_without_a_word() {
     let (_, mut rx) = join(&mut s, Uuid::from_u128(9), saved.as_compound().cloned(), None);
     let said = told(&mut rx).iter().find_map(|e| if let Event::YouDied { message, .. } = &**e { Some(message.to_plain()) } else { None });
     assert_eq!(said.as_deref(), Some(""));
+    drop(s);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Nobody leaves in a live update: it is not among the games they quit, nobody hears of it, and
+/// plugins can tell.
+#[test]
+fn nobody_leaves() {
+    use crate::plugin::Host;
+    let threads = tokio::runtime::Builder::new_current_thread().build().unwrap();
+    let _here = threads.enter();
+    let dir = folder("stay");
+    let mut s = open(&dir, 0);
+    let uuids = [Uuid::from_u128(11), Uuid::from_u128(12)];
+    let (id, _rx) = join(&mut s, uuids[0], None, None);
+    let (other, mut rx) = join_as(&mut s, "Bob", Edition::Java, uuids[1], None, None);
+    s.run_tick();
+    assert!(!s.carried_over(id) && !s.carried_over(other));
+    told(&mut rx);
+    let busy = s.freeze().players[&id].busy;
+    let lines = |rx: &mut EventRx| told(rx).iter().filter_map(|e| if let Event::Message { text, .. } = &**e { Some(text.to_plain()) } else { None }).collect::<Vec<_>>();
+    assert_eq!(lines(&mut rx), Vec::<String>::new());
+    drop(s);
+
+    let mut s = open(&dir, 1200);
+    let quit = |s: &Sim, id: i32| s.players[&id].stats.get(crate::game::stats::Stat::custom(crate::game::stats::custom::LEAVE_GAME));
+    let resume = crate::game::Resume { id, sprinting: false, sneaking: false, from: None, busy };
+    let (id, _rx) = join(&mut s, uuids[0], None, Some(resume));
+    s.run_tick();
+    assert!(s.carried_over(id) && quit(&s, id) == 0);
+    // Really leaving is another matter.
+    let (other, mut rx) = join_as(&mut s, "Bob", Edition::Java, uuids[1], None, None);
+    s.handle(ToGame::Leave { id });
+    assert!(lines(&mut rx).iter().any(|l| l.contains("left the game")));
+    let (id, _rx) = join(&mut s, uuids[0], None, None);
+    assert!(!s.carried_over(id) && !s.carried_over(other) && quit(&s, id) == 1);
     drop(s);
     let _ = std::fs::remove_dir_all(&dir);
 }

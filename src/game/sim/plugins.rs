@@ -2358,6 +2358,10 @@ impl pl::Host for Sim {
         self.players.get(&viewer).is_none_or(|p| !p.cannot_see.contains(&id))
     }
 
+    fn carried_over(&self, id: i32) -> bool {
+        self.players.get(&id).is_some_and(|p| p.carried_over || self.parking)
+    }
+
     fn ping(&self, id: i32) -> Option<u32> {
         self.players.get(&id)?.ping
     }
