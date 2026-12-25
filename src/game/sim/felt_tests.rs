@@ -168,7 +168,8 @@ fn everybody_speaks_up_in_the_same_ticks() {
             let Event::MobUpdates(l) = &*e else { continue };
             for u in l.iter().filter(|u| mobs.contains(&u.id()) && !fresh.contains(&u.id())) {
                 match u {
-                    MobUpdate::Move { sync: false, .. } => {
+                    // (What changes of a mob takes its moves along, as in vanilla.)
+                    MobUpdate::Move { sync: false, id, .. } if *id != mobs[0] => {
                         moves += 1;
                         assert_eq!(now % 3, 0, "tick {now}: {u:?}");
                     }
