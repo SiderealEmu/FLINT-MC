@@ -27,7 +27,7 @@ use super::super::view::HM_MOTION_BLOCKING_NO_LEAVES;
 use super::super::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, combat, cos, sin, slot, types};
 use crate::data::items::item_id;
 use crate::game::ItemStack;
-use crate::game::banner;
+use crate::game::{banner, enchant_provider};
 use crate::goal_any;
 use crate::nbt::{Compound, Tag};
 
@@ -576,47 +576,30 @@ pub fn take_banner(m: &mut Mob, cx: &mut Cx, banner: ItemStack) {
     set_leader(m, true);
 }
 
-fn enchanted(name: &str, enchantment: &str, level: i32) -> ItemStack {
-    let mut s = ItemStack::new(item_id(name).unwrap_or(0), 1);
-    if let Some(e) = crate::game::enchant::by_key(&format!("minecraft:{enchantment}")) {
-        let comp = crate::game::enchant::component_of(&s);
-        let mut list = crate::game::enchant::read(&s, comp);
-        crate::game::enchant::upgrade(&mut list, e.id, level);
-        crate::game::enchant::write(&mut s, comp, &list);
-    }
-    s
-}
-
 /// `applyRaidBuffs` for a raider coming with wave `wave` of a raid whose weapons come
 /// enchanted with the chance `odds`: a vindicator gets an iron axe (Sharpness I, or II after
 /// the fifth wave); a pillager may get a crossbow with Quick Charge (I after the third
-/// wave, II after the fifth). The other raiders get nothing.
-pub fn apply_raid_buffs(m: &mut Mob, wave: i32, odds: f32) {
-    match m.ty {
-        ty::VINDICATOR => {
-            let axe = if m.rng.float() <= odds {
-                enchanted("iron_axe", "sharpness", if wave > num_groups(Difficulty::Normal) { 2 } else { 1 })
-            } else {
-                ItemStack::new(item_id("iron_axe").unwrap_or(0), 1)
-            };
-            m.set_item(slot::MAINHAND, axe);
-        }
-        ty::PILLAGER => {
-            if m.rng.float() <= odds {
-                let level = if wave > num_groups(Difficulty::Normal) {
-                    2
-                } else if wave > num_groups(Difficulty::Easy) {
-                    1
-                } else {
-                    0
-                };
-                if level > 0 {
-                    m.set_item(slot::MAINHAND, enchanted("crossbow", "quick_charge", level));
-                }
-            }
-        }
-        _ => {}
+/// wave, II after the fifth). The other raiders get nothing. `special`: the local difficulty's
+/// special multiplier.
+pub fn apply_raid_buffs(m: &mut Mob, wave: i32, odds: f32, special: f32) {
+    let after = |d: Difficulty| wave > num_groups(d);
+    let (weapon, provider) = match m.ty {
+        ty::VINDICATOR => ("iron_axe", Some(if after(Difficulty::Normal) { "raid/vindicator_post_wave_5" } else { "raid/vindicator" })),
+        ty::PILLAGER if after(Difficulty::Normal) => ("crossbow", Some("raid/pillager_post_wave_5")),
+        ty::PILLAGER if after(Difficulty::Easy) => ("crossbow", Some("raid/pillager_post_wave_3")),
+        ty::PILLAGER => ("crossbow", None),
+        _ => return,
+    };
+    let lucky = m.rng.float() <= odds;
+    // (A pillager keeps the crossbow it came with otherwise.)
+    if m.ty == ty::PILLAGER && !(lucky && provider.is_some()) {
+        return;
     }
+    let mut item = ItemStack::new(item_id(weapon).unwrap_or(0), 1);
+    if let Some(provider) = provider.filter(|_| lucky) {
+        enchant_provider::enchant(&mut item, provider, special, &mut m.rng);
+    }
+    m.set_item(slot::MAINHAND, item);
 }
 
 /// `Vec3i.closerToCenterThan`.

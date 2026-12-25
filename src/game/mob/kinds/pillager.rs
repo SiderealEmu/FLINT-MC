@@ -19,7 +19,7 @@ use super::raider::{self, HoldGroundAttack};
 use super::{Behavior, Kind};
 use crate::data::items::item_id;
 use crate::game::ItemStack;
-use crate::game::enchant;
+use crate::game::enchant_provider;
 use crate::nbt::{Compound, Tag};
 
 pub struct Pillager;
@@ -119,16 +119,10 @@ impl Behavior for Pillager {
         m.set_item(slot::MAINHAND, ItemStack::new(item_id("crossbow").unwrap_or(0), 1));
         let local = difficulty::at(cx, m.block_pos());
         difficulty::populate_enchantments(m, &local);
-        // `enchantSpawnedWeapon`: `PILLAGER_SPAWN_CROSSBOW` (Piercing I).
+        // `enchantSpawnedWeapon` (Piercing I).
         if m.rng.int(300) == 0 && crossbow::is_crossbow(&m.equipment[slot::MAINHAND]) {
-            if let Some(e) = enchant::by_key("piercing") {
-                let item = &mut m.equipment[slot::MAINHAND];
-                let comp = enchant::component_of(item);
-                let mut list = enchant::read(item, comp);
-                enchant::upgrade(&mut list, e.id, 1);
-                enchant::write(item, comp, &list);
-                m.equipment_dirty = true;
-            }
+            enchant_provider::enchant(&mut m.equipment[slot::MAINHAND], "pillager_spawn_crossbow", local.special(), &mut m.rng);
+            m.equipment_dirty = true;
         }
         raider::finalize(m, m.spawn_reason);
         finalize_base(m, cx, group);

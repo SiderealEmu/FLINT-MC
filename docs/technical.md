@@ -1197,6 +1197,10 @@ what it sends.
   never change while the server runs: `/reload` leaves them alone, and a live update is
   refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
+  What each of these files may hold is written down as tables, with every limit vanilla has
+  (`game/entry_format.rs`, `game/land_format.rs`, `game/env_format.rs`), and is checked before
+  anything is made of them. `tools/parity/broken_entries.py` spoils one thing in each of
+  thousands of files and compares which ones both servers refuse.
   What a pack's own enchantments do is read from their files too
   (`game/enchant_fx.rs`, `game/sim/enchant_effects.rs`, `game/sim/enchant_fx.rs`): every
   effect vanilla knows, with its conditions and level formulas. An item that carries one goes

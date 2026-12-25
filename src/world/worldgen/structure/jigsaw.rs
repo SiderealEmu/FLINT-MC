@@ -16,8 +16,9 @@ use crate::nbt::{Compound, Tag};
 use crate::world::worldgen::feature::level::*;
 use crate::world::worldgen::feature::placement::Placed;
 use crate::world::worldgen::feature::{Features, placed_ref};
-use crate::world::worldgen::providers::HeightP;
+use crate::world::worldgen::providers::{HeightP, Whole};
 use crate::world::worldgen::rand::{Random, pos_seed};
+use crate::world::worldgen::sampler::Ctx;
 use crate::world::worldgen::terrain::Generator;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -63,18 +64,89 @@ pub enum Element {
         legacy: bool,
         processors: Vec<Arc<Processor>>,
         projection: Projection,
+        /// `override_liquid_settings`: whether it takes the water that is there, whatever the
+        /// structure says of its pieces.
+        waterlogging: Option<bool>,
+        corners: Corners,
         tag: Tag,
     },
     Feature {
         feature: Arc<Placed>,
         projection: Projection,
+        corners: Corners,
         tag: Tag,
     },
     List {
         elements: Vec<Arc<Element>>,
         projection: Projection,
+        corners: Corners,
         tag: Tag,
     },
+}
+
+/// `CornerConstraint`: an element only goes where the land is so at the corners of its box.
+type Corners = Vec<CornerTest>;
+
+/// `CornerConstraint.DensityPredicate`.
+#[derive(Debug)]
+pub struct CornerTest {
+    /// A density function of the data packs, and what it may be.
+    density: String,
+    least: f64,
+    most: f64,
+    padding: i32,
+    /// The corners asked about: those at the top, those at the bottom.
+    top: bool,
+    bottom: bool,
+    /// At how many of them it has to be so.
+    from: usize,
+    to: usize,
+}
+
+impl CornerTest {
+    /// `CornerConstraint.CODEC` (what it may look like: `land_format`).
+    fn parse(v: Option<&Value>) -> Result<Corners, String> {
+        let Some(v) = v else { return Ok(Vec::new()) };
+        let ends = |v: Option<&Value>| -> Option<(f64, f64)> {
+            match v? {
+                Value::Array(a) => Some((a.first()?.as_f64()?, a.get(1)?.as_f64()?)),
+                v @ Value::Object(_) => Some((v.get("min_inclusive")?.as_f64()?, v.get("max_inclusive")?.as_f64()?)),
+                v => Some((v.as_f64()?, v.as_f64()?)),
+            }
+        };
+        let one = |v: &Value| {
+            let (least, most) = ends(v.get("acceptable_density"))?;
+            let (from, to) = ends(v.get("required_corners"))?;
+            let which = v.get("corners").and_then(|c| c.as_str()).unwrap_or("all");
+            Some(CornerTest {
+                density: v.get("density_function")?.as_str()?.to_string(),
+                least,
+                most,
+                padding: v.get("padding").and_then(|p| p.whole()).unwrap_or(0) as i32,
+                top: which != "bottom",
+                bottom: which != "top",
+                from: from as usize,
+                to: to as usize,
+            })
+        };
+        v.as_array().and_then(|l| l.iter().map(one).collect()).ok_or_else(|| "bad corner_constraint".into())
+    }
+
+    /// `test`: whether the land is so around a box.
+    fn holds(&self, g: &Generator, bb: &BoundingBox) -> bool {
+        let Some(density) = g.rs.sampler_named(&self.density) else { return false };
+        let bb = bb.inflated(self.padding, self.padding, self.padding);
+        let mut ctx = Ctx::uncached();
+        let mut so = |x: i32, y: i32, z: i32| (self.least..=self.most).contains(&(density.sample_value(&mut ctx, x, y, z) as f64));
+        let ways = [(bb.max_y, self.top), (bb.min_y, self.bottom)];
+        let mut n = 0;
+        for (y, _) in ways.into_iter().filter(|w| w.1) {
+            for (x, z) in [(bb.max_x, bb.max_z), (bb.min_x, bb.max_z), (bb.max_x, bb.min_z), (bb.min_x, bb.min_z)] {
+                n += so(x, y, z) as usize;
+            }
+        }
+        (self.from..=self.to).contains(&n)
+    }
 }
 
 /// A jigsaw block of a template (`StructureTemplate.JigsawBlockInfo`).
@@ -156,6 +228,7 @@ impl Element {
     fn parse(v: &Value, forced: Option<Projection>) -> Result<Element, String> {
         let ty = v.get("element_type").and_then(|t| t.as_str()).ok_or("element_type")?;
         let projection = forced.unwrap_or_else(|| Projection::parse(v.get("projection")));
+        let corners = CornerTest::parse(v.get("corner_constraint"))?;
         let mut tag = json_to_nbt(v);
         if let (Some(p), Tag::Compound(c)) = (forced, &mut tag) {
             c.insert("projection", Tag::String(p.name().to_string()));
@@ -167,6 +240,8 @@ impl Element {
                 legacy: t.starts_with("legacy"),
                 processors: template::processor_list(v.get("processors").ok_or("processors")?)?,
                 projection,
+                waterlogging: v.get("override_liquid_settings").and_then(|l| l.as_str()).map(|l| l != "ignore_waterlogging"),
+                corners,
                 tag,
             },
             "feature_pool_element" => {
@@ -175,7 +250,7 @@ impl Element {
                     Value::String(id) => placed_ref(id)?,
                     _ => crate::world::worldgen::feature::placed(f)?,
                 };
-                Element::Feature { feature, projection, tag }
+                Element::Feature { feature, projection, corners, tag }
             }
             "list_pool_element" => {
                 let list = v.get("elements").and_then(|e| e.as_array()).ok_or("elements")?;
@@ -187,7 +262,7 @@ impl Element {
                     let tags: Vec<Tag> = elements.iter().map(|e| e.tag()).collect();
                     c.insert("elements", Tag::List(10, tags));
                 }
-                Element::List { elements, projection, tag }
+                Element::List { elements, projection, corners, tag }
             }
             other => return Err(format!("unknown pool element {other}")),
         })
@@ -201,6 +276,14 @@ impl Element {
         match self {
             Element::Empty => Projection::TerrainMatching,
             Element::Single { projection, .. } | Element::Feature { projection, .. } | Element::List { projection, .. } => *projection,
+        }
+    }
+
+    /// Whether it may stand with this box (`getCornerConstraint`).
+    fn fits_land(&self, g: &Generator, bb: &BoundingBox) -> bool {
+        match self {
+            Element::Empty => true,
+            Element::Single { corners, .. } | Element::Feature { corners, .. } | Element::List { corners, .. } => corners.iter().all(|c| c.holds(g, bb)),
         }
     }
 
@@ -272,7 +355,7 @@ impl Element {
     pub fn place(&self, w: &mut Region, pos: P, reference: P, rot: Rotation, cbb: &BoundingBox, r: &mut Random, waterlogging: bool, keep_jigsaws: bool) -> bool {
         match self {
             Element::Empty => true,
-            Element::Single { location, legacy, processors, projection, .. } => {
+            Element::Single { location, legacy, processors, projection, waterlogging: own, .. } => {
                 let t = template::get(location);
                 // SinglePoolElement.getSettings (LegacySinglePoolElement ignores air too, last)
                 let mut list: Vec<Arc<Processor>> = Vec::with_capacity(processors.len() + 3);
@@ -295,7 +378,7 @@ impl Element {
                     known_shape: true,
                     ignore_entities: false,
                     finalize_entities: true,
-                    waterlogging,
+                    waterlogging: own.unwrap_or(waterlogging),
                     processors: list,
                     ..Default::default()
                 };
@@ -389,7 +472,10 @@ fn load_pool(id: &str) -> Result<Option<Pool>, String> {
     let mut templates = Vec::new();
     for e in j.get("elements").and_then(|e| e.as_array()).into_iter().flatten() {
         let el = Arc::new(Element::parse(e.get("element").ok_or("element")?, None)?);
-        let weight = e.get("weight").and_then(|w| w.as_i64()).unwrap_or(1);
+        let weight = e.get("weight").and_then(|w| w.whole()).ok_or("No key weight")?;
+        if !(1..=150).contains(&weight) {
+            return Err(format!("Value {weight} outside of range [1:150]"));
+        }
         for _ in 0..weight {
             templates.push(el.clone());
         }
@@ -417,7 +503,7 @@ pub fn check_structure(j: &Value) -> Result<(), String> {
     if !pool_exists(&ns(start)) {
         return Err(format!("unknown template pool {}", ns(start)));
     }
-    let size = j.get("size").and_then(|s| s.as_i64()).ok_or("No key size")?;
+    let size = j.get("size").and_then(|s| s.whole()).ok_or("No key size")?;
     if !(0..=20).contains(&size) {
         return Err(format!("Value {size} outside of range [0:20]"));
     }
@@ -426,7 +512,7 @@ pub fn check_structure(j: &Value) -> Result<(), String> {
         h.as_str().and_then(Hm::from_name).ok_or("unknown heightmap in project_start_to_heightmap")?;
     }
     let max = j.get("max_distance_from_center").ok_or("No key max_distance_from_center")?;
-    let max = max.as_i64().or_else(|| max.get("horizontal")?.as_i64()).ok_or("bad max_distance_from_center")?;
+    let max = max.whole().or_else(|| max.get("horizontal")?.whole()).ok_or("bad max_distance_from_center")?;
     let edge = if matches!(j.get("terrain_adaptation").and_then(|t| t.as_str()), None | Some("none")) { 0 } else { 12 };
     if max + edge > 128 {
         return Err("Horizontal structure size including terrain adaptation must not exceed 128".into());
@@ -459,13 +545,13 @@ fn resolve_aliases(list: Option<&Value>, start: P, seed: i64) -> HashMap<String,
 
 /// `WeightedList.getRandomOrThrow` over `[{data, weight}]`.
 fn pick<'a>(list: &'a [Value], r: &mut Random) -> Option<&'a Value> {
-    let total: i64 = list.iter().map(|e| e.get("weight").and_then(|w| w.as_i64()).unwrap_or(1)).sum();
+    let total: i64 = list.iter().map(|e| e.get("weight").and_then(|w| w.whole()).unwrap_or(1)).sum();
     if total <= 0 {
         return None;
     }
     let mut n = r.next_int_bound(total as i32) as i64;
     for e in list {
-        n -= e.get("weight").and_then(|w| w.as_i64()).unwrap_or(1);
+        n -= e.get("weight").and_then(|w| w.whole()).unwrap_or(1);
         if n < 0 {
             return e.get("data");
         }
@@ -816,7 +902,7 @@ impl Placer<'_, '_> {
                             let size = (expand_to + 1).max(tbb.max_y - tbb.min_y);
                             tbb.encapsulate_pos(P::new(tbb.min_x, tbb.min_y + size, tbb.min_z));
                         }
-                        if !self.free[children_free].fits(&tbb) {
+                        if !self.free[children_free].fits(&tbb) || !te.fits_land(self.gc.g, &tbb) {
                             continue;
                         }
                         let mut street = None;
@@ -905,7 +991,7 @@ impl LevelGround {
     fn parse(v: &Value) -> Result<LevelGround, String> {
         let int = |k: &str, lo: i64, hi: i64| match v.get(k) {
             None => Err(format!("flint:level_ground without {k}")),
-            Some(n) => n.as_i64().filter(|n| (lo..=hi).contains(n)).map(|n| n as i32).ok_or_else(|| format!("{k} of flint:level_ground is not a number from {lo} to {hi}")),
+            Some(n) => n.whole().filter(|n| (lo..=hi).contains(n)).map(|n| n as i32).ok_or_else(|| format!("{k} of flint:level_ground is not a number from {lo} to {hi}")),
         };
         let max_difference = int("max_difference", 0, 4096)?;
         let or = |k: &str, without: i32| if v.get(k).is_some() { int(k, 0, 4096) } else { Ok(without) };
@@ -949,17 +1035,17 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
     let height = HeightP::parse(j.get("start_height")?).ok()?;
     let start_pool = ns(j.get("start_pool")?.as_str()?);
     let start_jigsaw = j.get("start_jigsaw_name").and_then(|s| s.as_str()).map(ns);
-    let max_depth = j.get("size").and_then(|s| s.as_i64()).unwrap_or(0) as i32;
+    let max_depth = j.get("size").and_then(|s| s.whole()).unwrap_or(0) as i32;
     let expansion_hack = j.get("use_expansion_hack").and_then(|b| b.as_bool()).unwrap_or(false);
     let project = j.get("project_start_to_heightmap").and_then(|h| h.as_str()).and_then(Hm::from_name);
     let (max_h, max_v) = match j.get("max_distance_from_center") {
-        Some(Value::Number(n)) => (n.as_i64().unwrap_or(80) as i32, n.as_i64().unwrap_or(80) as i32),
-        Some(o) => (o.get("horizontal").and_then(|h| h.as_i64()).unwrap_or(80) as i32, o.get("vertical").and_then(|h| h.as_i64()).unwrap_or(4064) as i32),
+        Some(n @ Value::Number(_)) => (n.whole().unwrap_or(80) as i32, n.whole().unwrap_or(80) as i32),
+        Some(o) => (o.get("horizontal").and_then(|h| h.whole()).unwrap_or(80) as i32, o.get("vertical").and_then(|h| h.whole()).unwrap_or(4064) as i32),
         None => (80, 80),
     };
     let (pad_bottom, pad_top) = match j.get("dimension_padding") {
-        Some(Value::Number(n)) => (n.as_i64().unwrap_or(0) as i32, n.as_i64().unwrap_or(0) as i32),
-        Some(o) => (o.get("bottom").and_then(|h| h.as_i64()).unwrap_or(0) as i32, o.get("top").and_then(|h| h.as_i64()).unwrap_or(0) as i32),
+        Some(n @ Value::Number(_)) => (n.whole().unwrap_or(0) as i32, n.whole().unwrap_or(0) as i32),
+        Some(o) => (o.get("bottom").and_then(|h| h.whole()).unwrap_or(0) as i32, o.get("top").and_then(|h| h.whole()).unwrap_or(0) as i32),
         None => (0, 0),
     };
     let waterlogging = j.get("liquid_settings").and_then(|l| l.as_str()) != Some("ignore_waterlogging");
@@ -1010,6 +1096,9 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
     piece.move_by(0, bottom_y - old_ground, 0);
     let bb = piece.b.bb;
     if (pad_bottom, pad_top) != (0, 0) && (bb.min_y < gc.min_y + pad_bottom || bb.max_y > gc.max_y() - pad_top) {
+        return None;
+    }
+    if !center.fits_land(gc.g, &bb) {
         return None;
     }
     let center_y = bottom_y + local_anchor.y;
@@ -1158,6 +1247,37 @@ mod tests {
         assert!(read(serde_json::json!({ "radius": 20 })).is_err());
         assert!(read(serde_json::json!({ "radius": 20, "max_difference": 5, "max_step": -1 })).is_err());
         assert_eq!(LevelGround::of(&serde_json::json!({})), None);
+    }
+
+    /// `corner_constraint` and `override_liquid_settings`, which vanilla's own pools never use.
+    #[test]
+    fn an_element_is_particular_about_its_land() {
+        use serde_json::json;
+        let g = Generator::new("overworld", crate::world::worldgen::biome::Source::MultiNoise(crate::world::worldgen::biome::preset("overworld").unwrap()), 1, -64, 384).unwrap();
+        let of = |more: Value| {
+            let mut v = json!({"element_type": "single_pool_element", "location": "minecraft:igloo/top", "processors": {"processors": []}, "projection": "rigid"});
+            v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            Element::parse(&v, None).unwrap()
+        };
+        // `minecraft:y` is as dense as it is high; the box reaches from 10 to 20.
+        let bb = BoundingBox { min_x: 0, min_y: 10, min_z: 0, max_x: 5, max_y: 20, max_z: 5 };
+        let test = |density: Value, more: Value| {
+            let mut t = json!({"density_function": "minecraft:y", "acceptable_density": density, "required_corners": [1, 8]});
+            t.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            of(json!({"corner_constraint": [t]})).fits_land(&g, &bb)
+        };
+        assert!(of(json!({})).fits_land(&g, &bb));
+        assert!(test(json!([10, 12]), json!({"required_corners": 4})));
+        assert!(!test(json!([10, 12]), json!({"required_corners": [5, 8]})));
+        assert!(!test(json!([10, 20]), json!({"required_corners": {"min_inclusive": 1, "max_inclusive": 7}})));
+        assert!(test(json!({"min_inclusive": 10, "max_inclusive": 20}), json!({"required_corners": 8})));
+        assert!(!test(json!(10), json!({"corners": "top"})) && test(json!(20), json!({"corners": "top"})) && test(json!(10), json!({"corners": "bottom"})));
+        assert!(!test(json!(10), json!({"padding": 2})) && test(json!(8), json!({"padding": 2})));
+        let own = |v: Value| match of(v) {
+            Element::Single { waterlogging, .. } => waterlogging,
+            _ => unreachable!(),
+        };
+        assert_eq!((own(json!({})), own(json!({"override_liquid_settings": "ignore_waterlogging"})), own(json!({"override_liquid_settings": "apply_waterlogging"}))), (None, Some(false), Some(true)));
     }
 
     #[test]

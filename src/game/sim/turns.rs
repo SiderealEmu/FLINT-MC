@@ -480,5 +480,5 @@ fn fx_gear_on(m: &Mob) -> bool {
 /// Whether its boots are on another block than last tick.
 #[inline]
 fn boots_step(m: &Mob) -> bool {
-    (!m.equipment[slot::FEET].is_empty() || mob::kinds::sulfur_cube::freezes_water(m).is_some()) && m.boots_at != Some(m.pos.map(|v| v.floor() as i32))
+    (!m.equipment[slot::FEET].is_empty() || mob::kinds::sulfur_cube::minds_place(m)) && m.boots_at != Some(m.pos.map(|v| v.floor() as i32))
 }

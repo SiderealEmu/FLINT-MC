@@ -26,6 +26,7 @@ pub use piece::PieceBase;
 
 use super::biome::{BiomeId, Source};
 use super::feature::level::{Hm, P, Region};
+use super::providers::Whole;
 use super::rand::Random;
 use super::sampler;
 use super::terrain::Generator;
@@ -261,12 +262,12 @@ pub fn check_set(j: &Value) -> Result<(), String> {
         if !known("structure", id) {
             return Err(format!("unknown structure {id}"));
         }
-        if e.get("weight").and_then(|w| w.as_i64()).is_none_or(|w| w < 1) {
+        if e.get("weight").and_then(|w| w.whole()).is_none_or(|w| w < 1) {
             return Err(format!("structure {id} has no weight"));
         }
     }
     let p = j.get("placement").ok_or("No key placement")?;
-    let int = |k: &str| p.get(k).and_then(|v| v.as_i64()).ok_or_else(|| format!("No key {k}"));
+    let int = |k: &str| p.get(k).and_then(|v| v.whole()).ok_or_else(|| format!("No key {k}"));
     if int("salt").is_ok_and(|s| s < 0) {
         return Err("Value must be non-negative: salt".into());
     }
@@ -333,11 +334,11 @@ fn load() -> Registry {
         for e in j.get("structures").and_then(|s| s.as_array()).into_iter().flatten() {
             let name = e.get("structure").and_then(|s| s.as_str()).unwrap_or("");
             if let Some(i) = defs.iter().position(|d| d.id == strip(name)) {
-                entries.push((i, e.get("weight").and_then(|w| w.as_i64()).unwrap_or(1) as i32));
+                entries.push((i, e.get("weight").and_then(|w| w.whole()).unwrap_or(1) as i32));
             }
         }
         let p = j.get("placement").cloned().unwrap_or(Value::Null);
-        let int = |k: &str, d: i64| p.get(k).and_then(|v| v.as_i64()).unwrap_or(d) as i32;
+        let int = |k: &str, d: i64| p.get(k).and_then(|v| v.whole()).unwrap_or(d) as i32;
         let placement = match strip(p.get("type").and_then(|t| t.as_str()).unwrap_or("")) {
             "concentric_rings" => Placement::Rings {
                 distance: int("distance", 0),
@@ -353,7 +354,7 @@ fn load() -> Registry {
             },
         };
         let lo =
-            p.get("locate_offset").and_then(|v| v.as_array()).map(|a| a.iter().map(|x| x.as_i64().unwrap_or(0) as i32).collect::<Vec<_>>()).unwrap_or_default();
+            p.get("locate_offset").and_then(|v| v.as_array()).map(|a| a.iter().map(|x| x.whole().unwrap_or(0) as i32).collect::<Vec<_>>()).unwrap_or_default();
         let reducer = match p.get("frequency_reduction_method").and_then(|s| s.as_str()).unwrap_or("default") {
             "legacy_type_1" => Reducer::Legacy1,
             "legacy_type_2" => Reducer::Legacy2,
@@ -361,7 +362,7 @@ fn load() -> Registry {
             _ => Reducer::Default,
         };
         let zone = |e: &Value| {
-            (e.get("other_set").and_then(|s| s.as_str()).unwrap_or("").to_string(), e.get("chunk_count").and_then(|c| c.as_i64()).unwrap_or(1) as i32)
+            (e.get("other_set").and_then(|s| s.as_str()).unwrap_or("").to_string(), e.get("chunk_count").and_then(|c| c.whole()).unwrap_or(1) as i32)
         };
         exclusions.push(zones(&p).unwrap_or_default().into_iter().map(zone).collect::<Vec<_>>());
         sets.push(SetDef {

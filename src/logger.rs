@@ -86,7 +86,8 @@ impl Lines {
         if l.off {
             return 0;
         }
-        if l.bytes + line.len() > Self::ROOM {
+        // (One line may be longer than that: all that is wrong with a world's data packs.)
+        if l.bytes > 0 && l.bytes + line.len() > Self::ROOM {
             l.lost += 1;
             return 0;
         }

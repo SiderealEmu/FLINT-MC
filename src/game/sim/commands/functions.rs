@@ -254,9 +254,13 @@ impl Functions {
                 Kind::Function => fns.push(f),
                 Kind::FunctionTag => {
                     for (at, raw) in &f.stack {
-                        match raw.json() {
-                            Ok(v) => tag_files.entry(f.id.clone()).or_insert_with(Vec::new).push(v),
-                            Err(e) => log::error!("Couldn't read function tag {} from data pack {}: {e}", f.id, selected[*at]),
+                        let read = super::packtags::read_file(raw);
+                        if let Err((e, _)) = &read {
+                            let (ns, name) = f.id.split_once(':').unwrap_or(("minecraft", &f.id));
+                            log::error!("Couldn't read tag list {} from {ns}:tags/function/{name}.json in data pack {}: {e}", f.id, selected[*at]);
+                        }
+                        if !matches!(read, Err((_, false))) {
+                            tag_files.entry(f.id.clone()).or_insert_with(Vec::new).extend(read.ok());
                         }
                     }
                 }
@@ -274,7 +278,7 @@ impl Functions {
             self.told.iter().for_each(|e| log::error!("{e}"));
         } else {
             let mut told = Vec::new();
-            let read = load_data(data, selected, vanilla_at, &gone, &mut told);
+            let read = load_data(data, selected, vanilla_at, &gone, &mut told, self.data.is_none());
             // The tags its conditions name may be others now.
             crate::game::enchant_fx::reload();
             self.adv_files = read?;
