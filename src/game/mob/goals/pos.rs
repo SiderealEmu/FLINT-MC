@@ -138,24 +138,24 @@ pub fn not_stable(m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
     if n.b.stands_on_lava(n) && registry().block_of(cx.view.block(p[0], p[1], p[2])).name == "lava" {
         return false;
     }
-    !n.ai.nav.stable_destination(cx.view, p)
+    !n.ai.nav.stable_destination(cx.ways().view(), p)
 }
 
 /// `GoalUtils.hasMalus` with `Mob.getPathfindingMalus`: the mob's own path costs, or its
 /// mount's when the mount says so (striders).
 pub fn has_malus(m: &Mob, cx: &Cx, p: [i32; 3]) -> bool {
-    let t = cx.view.walk_type(p[0], p[1], p[2], cx.dim.min_y);
+    let t = cx.ways().view().walk_type(p[0], p[1], p[2], cx.dim.min_y);
     let of = m.controlled.as_deref().filter(|v| v.b.passengers_inherit_malus(v)).unwrap_or(m);
     of.ai.malus(t) != 0.0
 }
 
 /// `BlockState.isSolid` (the legacy "solid" flag).
 pub fn is_solid(cx: &Cx, p: [i32; 3]) -> bool {
-    registry().info(cx.view.block(p[0], p[1], p[2])).has(flag::SOLID)
+    registry().info(cx.ways().view().block(p[0], p[1], p[2])).has(flag::SOLID)
 }
 
 pub fn is_water(cx: &Cx, p: [i32; 3]) -> bool {
-    fluid::of(cx.view.block(p[0], p[1], p[2])).is_water()
+    fluid::of(cx.ways().view().block(p[0], p[1], p[2])).is_water()
 }
 
 fn max_y(cx: &Cx) -> i32 {
