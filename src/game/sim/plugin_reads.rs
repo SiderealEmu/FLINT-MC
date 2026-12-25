@@ -48,7 +48,7 @@ impl Reads for Worlds {
 
 /// A chunk as plugins get it whole (`read-chunk`).
 fn chunk_blocks(c: &crate::world::chunk::Chunk) -> pl::ChunkBlocks {
-    use crate::world::chunk::HM_WORLD_SURFACE;
+    use crate::world::chunk::{HM_WORLD_SURFACE, Inside};
     let first = c.dim.first_section();
     let end = c.highest_non_empty_section().map_or(first, |s| s + 1).max(first);
     let count = (end - first) * 4096;
@@ -60,14 +60,23 @@ fn chunk_blocks(c: &crate::world::chunk::Chunk) -> pl::ChunkBlocks {
             (states.len() - 1) as u16
         })
     };
-    let mut blocks: Vec<u16> = Vec::with_capacity(count);
+    let mut blocks: Vec<u16> = vec![0; count];
     let mut light: Vec<u8> = Vec::with_capacity(count);
-    for s in first..end {
-        let (pal, idx) = c.sections[s].blocks.compact();
-        let pal: Vec<u16> = pal.into_iter().map(&mut number).collect();
-        match idx {
-            None => blocks.resize(blocks.len() + 4096, pal[0]),
-            Some(idx) => blocks.extend(idx.into_iter().map(|i| pal[i as usize])),
+    for (s, out) in (first..end).zip(blocks.as_chunks_mut::<4096>().0) {
+        match c.sections[s].blocks.look() {
+            Inside::One(v) => out.fill(number(v)),
+            Inside::Many(palette, idx) => {
+                // (A section may name states that are in none of its places any more.)
+                let mut numbers = vec![u16::MAX; palette.len()];
+                idx.unpack(out);
+                for b in out {
+                    let (state, n) = (palette[*b as usize], &mut numbers[*b as usize]);
+                    if *n == u16::MAX {
+                        *n = number(state);
+                    }
+                    *b = *n;
+                }
+            }
         }
         // Light sections start one below the world's.
         let (sky, glow) = (&c.sky[s + 1], &c.block_light[s + 1]);

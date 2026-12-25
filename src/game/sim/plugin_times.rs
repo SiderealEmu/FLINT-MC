@@ -1,13 +1,19 @@
 //! `/plugins times`: how much of the game's time the plugins take.
 
+use super::commands::Origin;
 use super::*;
 use crate::plugin::times::{For, HEAVY, Load, Spent, ms};
+use crate::plugin::{AskedBy, Sight};
 use std::time::Duration;
 
 /// A plugin that takes less of a tick than this is only named.
 const LITTLE: Duration = Duration::from_micros(5);
 /// So many lines about what one plugin does.
 const LINES: usize = 10;
+/// How long one may look at a plugin closely, in seconds.
+const LOOK_MAX: u64 = 60;
+/// What takes less than this part of a plugin's time is not spoken of.
+const SMALL: f64 = 0.02;
 
 /// `minute`, `12 s`: the time that `ticks` take.
 fn stretch(ticks: u32) -> String {
@@ -32,6 +38,41 @@ fn away(l: &Load) -> String {
         (w, n) => format!("{} {n} times", w.name()),
     };
     l.away.iter().map(|&(w, s)| format!("{} in {} ms", what(w, s.calls), ms(s.time))).collect::<Vec<_>>().join(", ")
+}
+
+fn percent(part: f64) -> String {
+    format!("{:.0}%", part * 100.0)
+}
+
+/// What came of a close look at a plugin.
+pub(super) fn found_told(id: &str, f: &Sight) -> Vec<String> {
+    let sum = Spent::sum(&f.times);
+    if f.beats == 0 {
+        return vec![format!("{id} did next to nothing meanwhile: {} ms", ms(sum.time))];
+    }
+    let each = sum.time / f.ticks.max(1);
+    let mut times = f.times.clone();
+    times.sort_by_key(|(_, s)| std::cmp::Reverse(s.time));
+    let part = |t: Duration| t.as_secs_f64() / sum.time.as_secs_f64().max(1e-9);
+    let calls: Vec<String> =
+        times.iter().take(5).filter(|(_, s)| part(s.time) >= SMALL).map(|(w, s)| format!("{} {}", w.name(), percent(part(s.time)))).collect();
+    let mut out = vec![format!("{}{id}§r took {} ms of each tick: {}", color(each), ms(each), calls.join(", "))];
+    let of = |all: &std::collections::HashMap<String, u64>| f.most(all).into_iter().filter(|(_, part)| *part >= SMALL).take(LINES).collect::<Vec<_>>();
+
+    let asked: Vec<String> = of(&f.server).iter().map(|(n, p)| format!("{} {}", if n.is_empty() { "small ones" } else { n }, percent(*p))).collect();
+    let server = f.server_part();
+    let colon = if asked.is_empty() { "" } else { ": " };
+    out.push(format!("§e{}§r of that was the server at work for it{colon}{}", percent(server), asked.join(", ")));
+    out.push(format!("§e{}§r was its own code", percent(1.0 - server)));
+    if !f.named {
+        out.push("§7(Its functions have no names in the file. Built with strip = \"debuginfo\", it shows here which of them take the time)".into());
+        return out;
+    }
+    let line = |(n, p): &(String, f64)| format!("  §e{}§r {}", percent(*p), if n.is_empty() { "functions without a name" } else { n });
+    out.extend(of(&f.own).iter().map(line));
+    out.push("With all that they call:".into());
+    out.extend(of(&f.within).iter().map(line));
+    out
 }
 
 impl Sim {
@@ -99,5 +140,28 @@ impl Sim {
         let each = |l: &Load| Spent::sum(&l.game).time / ticks.max(1);
         let line = |l: &Load| format!("{} takes {} of every tick: /plugins times {} says what for", l.id, self.part_of_tick(each(l)), l.id);
         loads.iter().filter(|l| each(l) >= HEAVY).map(line).collect()
+    }
+
+    /// Look at what a plugin does for some seconds; what comes of it is told then.
+    pub(super) fn look_at_plugin(&mut self, origin: Origin, id: &str, long: &str) -> Vec<String> {
+        let Some(long) = long.trim_end_matches('s').parse().ok().filter(|n| (1..=LOOK_MAX).contains(n)) else {
+            return vec![format!("§cHow many seconds? From 1 to {LOOK_MAX}, such as /plugins times {id} 10")];
+        };
+        let by = if let Origin::Player(id) = origin { AskedBy::Player(id) } else { AskedBy::Console };
+        let what = match self.plugins.look_closely(id, by, Duration::from_secs(long)) {
+            Err(why) => format!("§c{why}"),
+            // (RCON gets what is said by now, and nothing later.)
+            Ok(()) if by == AskedBy::Console => format!("§7Looking at {id} for {long} s: the log says what it does"),
+            Ok(()) => format!("§7Looking at {id} for {long} s"),
+        };
+        vec![what]
+    }
+
+    /// Tell those who asked what came of looks that are over.
+    pub(super) fn plugins_looked_at(&mut self) {
+        for (by, id, found) in self.plugins.looked() {
+            let lines = found.map_or_else(|| vec![format!("§c{id} was loaded again meanwhile, or is gone")], |f| found_told(&id, &f));
+            lines.into_iter().for_each(|l| self.tell_who_asked(by, l));
+        }
     }
 }

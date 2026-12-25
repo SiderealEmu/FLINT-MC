@@ -132,7 +132,8 @@ flint-plugin = {{ path = "{SDK}" }}
 [profile.release]
 opt-level = "s"
 lto = true
-strip = true
+# (The names of functions stay in, for what `/plugins times <plugin> 10` and the log say about it.)
+strip = "debuginfo"
 "#
     );
     let file = id.replace('-', "_");
