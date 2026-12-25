@@ -42,10 +42,12 @@ mod unix {
         !kind.is_empty() && kind != "dumb" && unsafe { libc::isatty(0) == 1 && libc::isatty(2) == 1 } && width().is_some()
     }
 
-    /// Whether this process is the one the terminal's keys are for (not `flint &`).
+    /// Whether this process is the one the terminal's keys are for (not `flint &`). A terminal
+    /// that no shell shares out (`setsid flint`, some containers) says nobody is.
     pub fn in_front() -> bool {
         // SAFETY: no pointers.
-        unsafe { libc::tcgetpgrp(0) == libc::getpgrp() }
+        let front = unsafe { libc::tcgetpgrp(0) };
+        front <= 0 || front == unsafe { libc::getpgrp() }
     }
 
     /// Reading from a terminal that is another program's is an error from now on. Otherwise the

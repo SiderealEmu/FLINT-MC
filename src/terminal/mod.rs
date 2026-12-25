@@ -137,7 +137,7 @@ fn edit_lines(to: &mpsc::UnboundedSender<String>, ask: impl Fn(String) -> Option
             tty::wait(false, wait);
             continue;
         }
-        let mut asked = None;
+        let (mut asked, mut ran) = (None, false);
         if keys.len() == 0 {
             match tty::read() {
                 Came::Keys(bytes) => keys = d.keys.read(&bytes).into_iter(),
@@ -159,14 +159,17 @@ fn edit_lines(to: &mpsc::UnboundedSender<String>, ask: impl Fn(String) -> Option
                 Then::Run(line) => {
                     if !line.is_empty() {
                         d.write(&format!("> {line}\n"));
-                        remember(d.editor.earlier());
                         let _ = to.send(line);
+                        ran = true;
                     }
                 }
                 Then::Ask(line) => asked = Some(line),
                 Then::Show(words) => d.list(&words),
                 Then::Clear => d.write("\x1b[2J\x1b[H"),
             }
+        }
+        if ran {
+            remember(d.editor.earlier());
         }
         if let Some(line) = asked {
             // (The log goes on while the game thinks.)
@@ -187,7 +190,7 @@ fn edit_lines(to: &mpsc::UnboundedSender<String>, ask: impl Fn(String) -> Option
             d.write("");
         }
         // (The Esc key sends what other keys begin with.)
-        let wait = if d.keys.begun() { 50 } else if shared { 500 } else { -1 };
+        let wait = if d.keys.begun() { 200 } else if shared { 500 } else { -1 };
         drop(desk);
         tty::wait(true, wait);
     }

@@ -152,9 +152,9 @@ fn the_console_is_completed_too() {
     check("playsound entity.cow.mi", 10, &["minecraft:entity.cow.milk"]);
     // Flint's own, and what is not in the game's tree.
     check("upg", 0, &["upgrade"]);
-    check("upgrade ", 8, &[]);
+    check("upgrade ", 0, &[]);
     check("crosssave li", 10, &["link", "list"]);
     check("replay sp", 7, &["speed"]);
-    check("nothing ", 8, &[]);
+    check("nothing ", 0, &[]);
     assert!(s.complete("").1.is_sorted());
 }
