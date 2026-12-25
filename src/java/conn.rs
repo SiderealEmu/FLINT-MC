@@ -4751,7 +4751,7 @@ mod tests {
     /// Only what is unlike the defaults at first, and what is another later (as vanilla 26.4.1).
     #[test]
     fn an_entitys_values_are_told_once() {
-        let mut e = EntitySnapshot { id: 7, uuid: Uuid::nil(), pos: [0.0; 3], vel: [0.0; 3], no_gravity: false, held: false, on_fire: false, look: None, java: Default::default(), kind: EntityKind::Xp(0) };
+        let mut e = EntitySnapshot { id: 7, uuid: Uuid::nil(), pos: [0.0; 3], vel: [0.0; 3], no_gravity: false, held: false, on_fire: false, look: None, java: Default::default(), kind: EntityKind::Xp(0), fished: false };
         assert!(entity_values(&e, Since::Nothing).is_empty(), "an orb worth nothing");
         e.kind = EntityKind::Xp(3);
         assert_eq!(entity_values(&e, Since::Nothing), [8, 1, 3]);

@@ -387,6 +387,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   Mojang's server in 19 scenes (`peace`)
 - [x] On Bedrock effects swirl around mobs and your own body, an invisible player's name is hidden,
   and nobody with Fire Resistance stands in flames (script `effects`)
+- [x] Fishing on Bedrock: the game is told where the fish swims and when it bites, and draws the wake,
+  the dip and plays the splashes itself, as on Mojang's server (script `fishing`)
 
 ## Players
 

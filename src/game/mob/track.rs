@@ -266,6 +266,13 @@ pub enum MobUpdate {
         event: u8,
         data: i32,
     },
+    /// Where a fish is that comes for a bobber (x, z and the angle it swims at) and what it
+    /// does, as an actor event (Bedrock only).
+    Fish {
+        id: i32,
+        event: u8,
+        at: [f32; 3],
+    },
     /// As `Motion`, of a mob whose motion today's Java client does nothing with (`felt.rs`):
     /// only for Bedrock clients and older Java ones.
     Unfelt {
@@ -299,6 +306,7 @@ impl MobUpdate {
             | MobUpdate::Fed { id, .. }
             | MobUpdate::Hearts { id }
             | MobUpdate::BedrockEvent { id, .. }
+            | MobUpdate::Fish { id, .. }
             | MobUpdate::CartSteps { id, .. }
             | MobUpdate::Unfelt { id, .. } => *id,
         }

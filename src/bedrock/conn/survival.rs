@@ -1992,7 +1992,7 @@ impl Conn {
                     meta(b, META_FLAGS, META_T_I64);
                     b.zz64(gravity);
                     name_meta(b, &name);
-                    b.bool(false); // from fishing
+                    b.bool(e.fished);
                 });
             }
             EntityKind::Xp(value) => {
