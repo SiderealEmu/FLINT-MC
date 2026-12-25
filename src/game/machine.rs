@@ -149,6 +149,19 @@ pub struct Furnace {
     /// Recipes cooked since a player last took the output (experience to hand out), in
     /// vanilla's `RecipesUsed` form: recipe key and count.
     pub recipes_used: Vec<(String, i32)>,
+    /// It sleeps (`sim::tickers`), and its numbers are as of a turn long past.
+    pub asleep: Option<Asleep>,
+}
+
+/// A furnace that burns and has nothing to do for a while but to count.
+#[derive(Clone, Copy, Debug)]
+pub struct Asleep {
+    /// The round of turns up to which it has counted.
+    pub round: u64,
+    /// Its place in the order of turns.
+    pub at: u32,
+    /// Whether it cooks meanwhile, or only burns.
+    pub cooks: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -210,6 +223,7 @@ impl Machine {
                 speed: float(be, "speed_multiplier", 1.0),
                 crackle: 0,
                 recipes_used,
+                asleep: None,
             }));
         }
         if ty == "campfire" {
@@ -439,6 +453,39 @@ pub fn campfire_recipe(input: &ItemStack) -> Option<(ItemStack, i32)> {
 
 
 impl Furnace {
+    /// It had a turn in which it only counted, from these numbers (`Machine::data`) on: how many more
+    /// of that kind follow as long as nobody touches it, and whether it cooks in them.
+    pub fn only_counts(&self, before: &[i32; 10]) -> Option<(i32, bool)> {
+        let cooks = self.cook_timer != before[2];
+        if self.lit_remaining != before[0] - 1 || self.lit_total != before[1] || self.cook_total != before[3] || cooks && self.cook_timer != before[2] + 1 {
+            return None;
+        }
+        // (Its fire goes out, something is done, or it is heard.)
+        let mut turns = (self.lit_remaining - 1).min(self.crackle as i32);
+        if cooks {
+            turns = turns.min(self.cook_total.saturating_sub(self.cook_timer).saturating_sub(1));
+        }
+        (turns > 0).then_some((turns, cooks))
+    }
+
+    fn counts(&mut self, turns: i32, cooks: bool) {
+        self.lit_remaining -= turns;
+        self.crackle = self.crackle.saturating_sub(turns as u8);
+        if cooks {
+            self.cook_timer += turns;
+        }
+    }
+
+    /// Count the turns it has slept through, up to that of this round. Says whether there were any.
+    pub fn count_up_to(&mut self, round: u64) -> bool {
+        let Some(a) = &mut self.asleep else { return false };
+        let turns = round.saturating_sub(a.round) as i32;
+        a.round += turns as u64;
+        let cooks = a.cooks;
+        self.counts(turns, cooks);
+        turns > 0
+    }
+
     fn fast(&self) -> usize {
         // The `block/fast_cooking` predicate: smokers and blast furnaces.
         (self.station != Station::Furnace) as usize
@@ -715,7 +762,7 @@ mod tests {
 
     #[test]
     fn furnace_cooks_with_coal() {
-        let mut m = Machine::Furnace(Furnace { station: Station::Furnace, lit_remaining: 0, lit_total: 0, cook_timer: 0, cook_total: 0, speed: 1.0, crackle: 0, recipes_used: Vec::new() });
+        let mut m = Machine::Furnace(Furnace { station: Station::Furnace, lit_remaining: 0, lit_total: 0, cook_timer: 0, cook_total: 0, speed: 1.0, crackle: 0, recipes_used: Vec::new(), asleep: None });
         let mut items = vec![stack("raw_iron", 2), stack("coal", 1), ItemStack::EMPTY];
         m.slot_set(0, &ItemStack::EMPTY, &items[0].clone());
         assert_eq!(m.data()[3], 200);
@@ -731,7 +778,7 @@ mod tests {
         let Machine::Furnace(f) = &mut m else { unreachable!() };
         assert_eq!(f.recipes_used, vec![("minecraft:iron_ingot_from_smelting_raw_iron".to_string(), 1)]);
         // Blast furnaces burn fuel twice as fast and cook twice as fast.
-        let mut b = Machine::Furnace(Furnace { station: Station::Blast, lit_remaining: 0, lit_total: 0, cook_timer: 0, cook_total: 0, speed: 1.0, crackle: 0, recipes_used: Vec::new() });
+        let mut b = Machine::Furnace(Furnace { station: Station::Blast, lit_remaining: 0, lit_total: 0, cook_timer: 0, cook_total: 0, speed: 1.0, crackle: 0, recipes_used: Vec::new(), asleep: None });
         let mut items = vec![stack("raw_iron", 1), stack("coal", 1), ItemStack::EMPTY];
         b.slot_set(0, &ItemStack::EMPTY, &items[0].clone());
         b.tick(&mut items, Say::Usual, None);
@@ -742,7 +789,7 @@ mod tests {
         assert_eq!(items[2].info().name, "iron_ingot");
         // A lava bucket leaves its bucket behind.
         let mut items = vec![stack("raw_iron", 1), stack("lava_bucket", 1), ItemStack::EMPTY];
-        let mut f = Machine::Furnace(Furnace { station: Station::Furnace, lit_remaining: 0, lit_total: 0, cook_timer: 0, cook_total: 200, speed: 1.0, crackle: 0, recipes_used: Vec::new() });
+        let mut f = Machine::Furnace(Furnace { station: Station::Furnace, lit_remaining: 0, lit_total: 0, cook_timer: 0, cook_total: 200, speed: 1.0, crackle: 0, recipes_used: Vec::new(), asleep: None });
         f.tick(&mut items, Say::Usual, None);
         assert_eq!(items[1].info().name, "bucket");
     }

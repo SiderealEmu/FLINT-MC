@@ -7,6 +7,7 @@
 //! Waking one for nothing does no harm (its turn finds nothing to do, as vanilla's does).
 
 use super::areas::{Deal, Levels};
+use crate::world::ChunkPos;
 use crate::world::border::Edges;
 use rustc_hash::FxHashMap;
 use std::ops::Deref;
@@ -18,7 +19,7 @@ pub(super) const WATCHED: usize = 5;
 /// Nobody (a link's end, a head without a list).
 const NONE: u32 = u32::MAX;
 /// How far ahead turns are planned.
-const AHEAD: u64 = 16;
+const AHEAD: u64 = 64;
 /// Every so many rounds the next 64 machines have a turn whether woken or not: whatever changed
 /// without anybody saying so does not stay unseen for good.
 const SWEEP: u64 = 4;
@@ -86,11 +87,19 @@ pub(super) struct Tickers {
     awake: Vec<u64>,
     /// The first link of the list of those that watch a place (slot * 8 + which of its places).
     watchers: FxHashMap<P, u32>,
-    due: [Vec<u32>; AHEAD as usize],
+    /// Who has a turn in one of the next rounds.
+    due: Vec<Vec<u32>>,
     round: u64,
     /// Whose turn it is in this round.
     turn: Turn,
     border: Option<Edges>,
+    /// What the list was made of (`Sim::refresh_tickers`): the chunks, and how many listeners there were.
+    pub made_of: (Vec<ChunkPos>, usize),
+    /// The recipes there were in the last round.
+    recipes: usize,
+    /// Everyone has a turn in every round, as in vanilla: to compare with.
+    #[cfg(test)]
+    pub nobody_sleeps: bool,
     /// How many rest that an item, or a vehicle, would wake.
     bowls: u32,
     berths: u32,
@@ -172,6 +181,7 @@ impl Tickers {
     /// One more, last in line (the world of a test has nobody for them to be near).
     #[cfg(test)]
     pub fn push(&mut self, pos: P) {
+        self.made_of = (Vec::new(), usize::MAX);
         let mut list = self.list.clone();
         list.push(pos);
         self.set(list);
@@ -204,10 +214,26 @@ impl Tickers {
         self.ids.contains_key(pos)
     }
 
+    /// Whether there are other recipes than when this was asked last: nobody can know then what
+    /// there is to do.
+    pub fn other_recipes(&mut self) -> bool {
+        let now = std::ptr::from_ref(crate::game::recipe::recipes()).addr();
+        let others = std::mem::replace(&mut self.recipes, now) != now;
+        #[cfg(test)]
+        let others = others || self.nobody_sleeps;
+        others
+    }
+
+    /// The rounds have the same numbers as those of another level.
+    pub fn same_rounds(&mut self, other: &Tickers) {
+        self.round = other.round;
+    }
+
     /// A round begins. Returns whether the border is another one than in the last round.
     pub fn begin(&mut self, border: Edges) -> bool {
         self.round += 1;
         self.turn = Turn(-1);
+        self.due.resize_with(AHEAD as usize, Vec::new);
         let mut due = std::mem::take(&mut self.due[(self.round % AHEAD) as usize]);
         for id in due.drain(..) {
             // (Somebody may have woken it since, or its slot is another's now.)
@@ -467,7 +493,7 @@ mod tests {
                     match r.int(5) {
                         0 => {}
                         1 => {
-                            let n = 1 + r.int(12);
+                            let n = 1 + r.int(AHEAD as i32 - 1);
                             t.wait(n);
                             plain.insert(p, Does::Waits(round + n as u64));
                         }

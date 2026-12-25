@@ -19,6 +19,7 @@
 //! together. One that finds it busy goes on to the next and stays there for a while: nobody waits.
 //! What is given back while its row is busy is left on a pile for whoever comes next.
 
+use super::lasting::{self, Ground};
 use std::alloc::Layout;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
@@ -34,9 +35,12 @@ const WORDS: usize = STRETCH / 64;
 const SIZES: std::ops::RangeInclusive<usize> = 2 * STEP..=LONGEST * STEP;
 
 const ROWS: usize = 8;
+/// And so many more for what the start of the server makes, which lie in a file (see [`lasting`]).
+const LASTING: usize = 2 * lasting::PARTS;
 /// How much address space is asked for, for all rows. Only what is written to takes memory. (A
 /// system that counts it all the same says no, and mimalloc has everything.)
-const ROOM: usize = 64 << 30;
+const ROOM: usize = (ROWS + LASTING) * LENGTH;
+const LENGTH: usize = 8 << 30;
 
 /// Where the rows begin, one after the other: `UNKNOWN` before the first block, `NOWHERE` if
 /// the system gives no room.
@@ -44,7 +48,7 @@ static START: AtomicUsize = AtomicUsize::new(UNKNOWN);
 const UNKNOWN: usize = 0;
 const NOWHERE: usize = 1;
 
-static SHELVES: [Shelf; ROWS] = [const { Shelf { row: Mutex::new(Row::NONE), pile: AtomicPtr::new(std::ptr::null_mut()) } }; ROWS];
+static SHELVES: [Shelf; ROWS + LASTING] = [const { Shelf { row: Mutex::new(Row::NONE), pile: AtomicPtr::new(std::ptr::null_mut()) } }; ROWS + LASTING];
 
 // (Apart from each other, so that threads at two of them do not get in each other's way.)
 #[repr(align(128))]
@@ -85,6 +89,8 @@ struct Row {
     tight: *mut u8,
     /// So many words of `taken` were ever used.
     used: usize,
+    /// The part of the file it lies in, if it does.
+    ground: Option<Ground>,
 }
 
 #[derive(Clone, Copy)]
@@ -153,6 +159,7 @@ impl Row {
         idle: Bits(std::ptr::null_mut()),
         tight: std::ptr::null_mut(),
         used: 0,
+        ground: None,
     };
 
     /// A row of so many bytes from `start` on, on a system with pages of `page` bytes.
@@ -164,7 +171,7 @@ impl Row {
         let (a, b) = (steps / 64 * 8, steps.div_ceil(per_page * 64) * 8);
         let bits = map(a + b + b + steps / STRETCH)?;
         let at = |i: usize| Bits((bits + i) as *mut u64);
-        Some(Row { start, steps, per_page, taken: at(0), there: at(a), idle: at(a + b), tight: (bits + a + b + b) as *mut u8, used: 0 })
+        Some(Row { start, steps, per_page, taken: at(0), there: at(a), idle: at(a + b), tight: (bits + a + b + b) as *mut u8, used: 0, ground: None })
     }
 
     fn tight(&mut self) -> &mut [u8] {
@@ -208,7 +215,13 @@ impl Row {
     /// Take `n` steps: where they are, and whether they are all zero.
     fn take(&mut self, n: usize) -> Option<(usize, bool)> {
         let at = self.find(n)?;
-        Some((at, self.mark(at, n)))
+        let Some(g) = &mut self.ground else { return Some((at, self.mark(at, n))) };
+        if !g.reach((at + n) * STEP) {
+            return None;
+        }
+        self.mark(at, n);
+        // (What went back to the system says there what the file says.)
+        Some((at, false))
     }
 
     /// These steps are taken now. Whether they are all zero.
@@ -266,7 +279,7 @@ impl Row {
 
     /// Take `n` steps from `at` on too, right behind a block, if they are free.
     fn lengthen(&mut self, at: usize, n: usize) -> bool {
-        if at % STRETCH == 0 || self.free_after(at) < n {
+        if at % STRETCH == 0 || self.free_after(at) < n || self.ground.as_mut().is_some_and(|g| !g.reach((at + n) * STEP)) {
             return false;
         }
         self.mark(at, n);
@@ -387,8 +400,13 @@ fn start() -> usize {
         // SAFETY: a question with no conditions.
         let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) } as usize;
         let start = (!turned_off()).then(|| map(ROOM)).flatten().filter(|&start| {
-            let mut new = (0..ROWS).map(|i| Row::new(start + i * (ROOM / ROWS), ROOM / ROWS, page));
-            rows.iter_mut().all(|row| new.next().flatten().map(|new| **row = new).is_some())
+            rows.iter_mut().enumerate().all(|(i, row)| {
+                let Some(new) = Row::new(start + i * LENGTH, LENGTH, page) else { return false };
+                **row = new;
+                // (The trays have the first part of the file.)
+                row.ground = (i >= ROWS).then(|| Ground::new(start + i * LENGTH, LENGTH, (i - ROWS + 1) * LENGTH));
+                true
+            })
         });
         START.store(start.unwrap_or(NOWHERE), Ordering::Release);
     }
@@ -404,6 +422,12 @@ pub fn take(size: usize) -> Option<(*mut u8, bool)> {
         let (at, zero) = row.take(size.div_ceil(STEP))?;
         Some(((row.start + at * STEP) as *mut u8, zero))
     };
+    // (There are two rows for each part.)
+    if let Some(part) = lasting::part().checked_sub(1)
+        && let Some(block) = SHELVES[ROWS + part * 2..][..2].iter().find_map(|s| s.try_row().and_then(take))
+    {
+        return Some(block);
+    }
     let mine = MINE.get();
     for i in (0..ROWS).map(|i| (mine + i) % ROWS) {
         if let Some(block) = SHELVES[i].try_row().and_then(take) {
@@ -414,7 +438,7 @@ pub fn take(size: usize) -> Option<(*mut u8, bool)> {
         }
     }
     // All are busy, or full.
-    SHELVES.iter().find_map(|s| take(s.row()))
+    SHELVES[..ROWS].iter().find_map(|s| take(s.row()))
 }
 
 /// Which row a block is from, if any.
@@ -425,7 +449,7 @@ fn row_of(p: *mut u8) -> Option<&'static Shelf> {
     if start <= NOWHERE {
         return None;
     }
-    SHELVES.get((p as usize).wrapping_sub(start) / (ROOM / ROWS))
+    SHELVES.get((p as usize).wrapping_sub(start) / LENGTH)
 }
 
 /// Whether a block is one of `take`'s.
@@ -472,6 +496,15 @@ pub unsafe fn resize(p: *mut u8, size: usize, new: usize) -> bool {
         return true;
     }
     row.lengthen(at + n, m - n)
+}
+
+/// What lies in the file and was only made by the start stays there from now on.
+pub fn settle() {
+    for shelf in &SHELVES[ROWS..] {
+        if let Some(g) = &mut shelf.row().ground {
+            g.settle();
+        }
+    }
 }
 
 /// Give pages that hold nothing back to the system: those that were empty the last time already,

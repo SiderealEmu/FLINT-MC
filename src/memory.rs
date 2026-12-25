@@ -17,11 +17,14 @@
 //! kept 4 MiB in memory after they were gone.
 //!
 //! What is of middle size, from 2 to 64 KiB, does not come from mimalloc at all ([`shelf`]), nor
-//! does what is small ([`trays`]).
+//! does what is small ([`trays`]). What they give out while the server starts lies in a file, for
+//! most of it is never looked at again ([`lasting`]).
 //!
 //! All of it was measured on Linux. Elsewhere mimalloc has it its way, and also there with
 //! `FLINT_PLAIN_MEMORY=1` in the environment.
 
+#[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
+mod lasting;
 #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
 mod shelf;
 #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
@@ -37,6 +40,24 @@ pub use kept::{Kept, put_away};
 pub use mapped::let_go;
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
 pub use stretch::Stretch;
+
+#[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
+pub use lasting::{aside, begin, hardly_needed, settle};
+
+/// (Elsewhere what the start makes is memory as any other.)
+#[cfg(not(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64")))]
+mod everywhere {
+    pub fn begin() {}
+    pub fn settle() {}
+    pub fn aside<T>(work: impl FnOnce() -> T) -> T {
+        work()
+    }
+    pub fn hardly_needed<T>(work: impl FnOnce() -> T) -> T {
+        work()
+    }
+}
+#[cfg(not(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64")))]
+pub use everywhere::{aside, begin, hardly_needed, settle};
 
 #[cfg(feature = "mimalloc")]
 use std::alloc::{GlobalAlloc, Layout};
@@ -401,6 +422,9 @@ mod tests {
                                             mine.extend(t.drain(from..));
                                         }
                                         _ if turn % 7 == 0 => super::give_up_pages(),
+                                        _ if turn % 7 == 2 => super::begin(),
+                                        _ if turn % 7 == 3 => super::settle(),
+                                        _ if turn % 7 == 4 => super::hardly_needed(|| mine.extend((0..40).map(|_| Block::new(&mut rng)))),
                                         _ if turn % 7 == 1 => super::release(),
                                         _ => {}
                                     }
