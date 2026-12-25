@@ -40,6 +40,8 @@ pub struct Sea {
     pub y: i32,
     /// How much higher it is shown in each column (`x + z * 16`), in eighths of a block.
     pub high: [i8; 256],
+    /// What lies on top of it in each column, foam or ice (air: nothing), if there is anything.
+    pub cover: Option<Box<[u16; 256]>>,
 }
 
 impl Sea {
@@ -67,21 +69,35 @@ impl Sea {
     }
 
     pub fn at(&self, [x, y, z]: [i32; 3]) -> Option<u16> {
-        Sea::look(self.high[((x & 15) | (z & 15) << 4) as usize], y - self.y)
+        self.of(((x & 15) | (z & 15) << 4) as usize, y - self.y)
+    }
+
+    /// The same for a column, with what lies on it.
+    fn of(&self, i: usize, up: i32) -> Option<u16> {
+        let high = self.high[i];
+        // (In a trough it lies where air is shown.)
+        let cover = || self.covers(i).filter(|_| up == (high as i32 + 7).div_euclid(8) + 1);
+        cover().or_else(|| Sea::look(high, up))
+    }
+
+    /// What lies on a column.
+    fn covers(&self, i: usize) -> Option<u16> {
+        self.cover.as_ref().map(|c| c[i]).filter(|s| *s != ids::AIR)
     }
 
     /// Every place of the chunk that is not shown as it is, and what is shown there.
     fn all(&self, chunk: ChunkPos) -> impl Iterator<Item = ([i32; 3], u16)> + '_ {
         self.high.iter().enumerate().flat_map(move |(i, &high)| {
             let (x, z) = (chunk.x * 16 + (i as i32 & 15), chunk.z * 16 + (i as i32 >> 4));
-            (Sea::full(high).min(0) + 1..=Sea::top(high)).filter_map(move |up| Some(([x, self.y + up, z], Sea::look(high, up)?)))
+            (Sea::full(high).min(0) + 1..=Sea::top(high) + 1).filter_map(move |up| Some(([x, self.y + up, z], self.of(i, up)?)))
         })
     }
 
     /// The places that look different when one sea of a chunk takes the place of another.
     fn changes(was: Option<&Sea>, now: Option<&Sea>, chunk: ChunkPos) -> Vec<[i32; 3]> {
         let Some(some) = now.or(was) else { return Vec::new() };
-        let of = |sea: Option<&Sea>, i: usize| sea.map_or((some.y, 0), |s| (s.y, s.high[i]));
+        let of = |sea: Option<&Sea>, i: usize| sea.map_or((some.y, 0, None), |s| (s.y, s.high[i], s.covers(i)));
+        let look = |sea: Option<&Sea>, i: usize, y: i32| sea.and_then(|s| s.of(i, y - s.y));
         let mut out = Vec::new();
         for i in 0..256 {
             let (a, b) = (of(was, i), of(now, i));
@@ -91,8 +107,8 @@ impl Sea {
             let (x, z) = (chunk.x * 16 + (i as i32 & 15), chunk.z * 16 + (i as i32 >> 4));
             // (Under both all is as it is.)
             let low = (a.0 + Sea::full(a.1).min(0)).min(b.0 + Sea::full(b.1).min(0)) + 1;
-            let high = (a.0 + Sea::top(a.1)).max(b.0 + Sea::top(b.1));
-            out.extend((low..=high).filter(|y| Sea::look(a.1, y - a.0) != Sea::look(b.1, y - b.0)).map(|y| [x, y, z]));
+            let high = (a.0 + Sea::top(a.1) + a.2.is_some() as i32).max(b.0 + Sea::top(b.1) + b.2.is_some() as i32);
+            out.extend((low..=high).filter(|y| look(was, i, *y) != look(now, i, *y)).map(|y| [x, y, z]));
         }
         out
     }
@@ -524,7 +540,10 @@ mod tests {
         assert_eq!((look(127).len(), look(-128).len()), (16, 16));
         // What is told of when one follows another is just what is different, for all heights.
         let chunk = ChunkPos { x: -2, z: 3 };
-        let sea = |y, high: i32| Sea { y, high: std::array::from_fn(|i| if i == 18 { high as i8 } else { 0 }) };
+        let one = |at: u16| move |i| if i == 18 { at } else { ids::AIR };
+        // (Some with something on top.)
+        let cover = |high: i32| (high % 5 > 1).then(|| Box::new(std::array::from_fn(one(high as u16 % 5))));
+        let sea = |y, high: i32| Sea { y, high: std::array::from_fn(|i| if i == 18 { high as i8 } else { 0 }), cover: cover(high) };
         let seen = |s: &Sea, y| s.at([-30, y, 49]);
         for a in -128..128 {
             for (b, y) in (-128..128).step_by(3).map(|b| (b, 62)).chain([(a, 60), (0, 65)]) {
@@ -599,7 +618,7 @@ mod tests {
         let everywhere: BTreeMap<_, _> = (0..160 * 160).map(|i| ([i % 160 - 32, 63 + i % 2, i / 160 - 144], false)).collect();
         assert!(m.prompt(&everywhere, 12, near).is_empty(), "blocks where no sea is shown");
         for (x, z) in (-2..8).flat_map(|x| (-9..1).map(move |z| (x, z))) {
-            m.set_sea(ChunkPos { x, z }, Some(Arc::new(Sea { y: 62, high: [9; 256] })), true);
+            m.set_sea(ChunkPos { x, z }, Some(Arc::new(Sea { y: 62, high: [9; 256], cover: None })), true);
         }
         // Two cubes a chunk: those here, and in the five chunks that are nearest.
         let cubes = m.prompt(&everywhere, 12, near);
