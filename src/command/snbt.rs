@@ -834,11 +834,14 @@ mod tests {
         ] {
             assert_eq!(java_fixed(v, places), says, "{v:?} with {places}");
         }
-        // For most numbers it is what Rust says.
-        for i in 0..2000 {
-            let v = i as f64 * 1.0123 + 0.001;
-            assert_eq!(java_fixed(v, 2), format!("{v:.2}"));
-        }
+        // For most numbers it is what Rust says, but not where the digits end in a tie. (What
+        // Java says of these 2000 numbers.)
+        let numbers = (0..2000).map(|i| i as f64 * 1.0123 + 0.001);
+        let others: Vec<String> = numbers.filter(|v| java_fixed(*v, 2) != format!("{v:.2}")).map(|v| format!("{v} {}", java_fixed(v, 2))).collect();
+        assert_eq!(others, [
+            "80.985 80.99", "283.445 283.45", "485.905 485.91", "587.135 587.14", "992.055 992.06", "1295.745 1295.75", "1396.975 1396.98",
+            "1498.205 1498.21", "1599.435 1599.44", "1700.665 1700.67", "1801.895 1801.90", "1903.125 1903.13",
+        ]);
     }
     #[test]
     fn parses() {
