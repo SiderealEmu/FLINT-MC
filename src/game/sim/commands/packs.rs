@@ -328,9 +328,12 @@ pub(in crate::game::sim) fn discover(world: &Path, tell: bool) -> Vec<Pack> {
                 std::fs::read(p.join("pack.mcmeta")).ok().map(|b| (b, Src::Folder(p.clone())))
             } else if name.ends_with(".zip") {
                 let zip = Zip::open(&p);
+                if let Err(e) = &zip {
+                    say(Level::Error, format!("Failed to open pack {}: {e}", p.display()));
+                }
                 let meta = zip.as_ref().ok().and_then(|z| z.read(z.named("pack.mcmeta")?));
                 if meta.is_none() {
-                    say(Level::Warn, format!("Missing metadata in pack {id}{}", zip.map_or_else(|e| format!(": {e}"), |z| hidden_meta(&z))));
+                    say(Level::Warn, format!("Missing metadata in pack {id}{}", zip.map_or_else(|_| String::new(), |z| hidden_meta(&z))));
                     continue;
                 }
                 meta.map(|b| (b, Src::Zip(p.clone())))
@@ -543,8 +546,8 @@ pub(in crate::game::sim) fn select(packs: &[Pack], enabled: &[String], disabled:
 
 /// Just enough of the zip format to read data packs: the central directory, stored and
 /// deflated entries. What Java's `ZipFile` reads is read, for there are packs made so that hardly anything
-/// else can: what the record at the end says of disks and of how many entries there are does not matter, and
-/// the directory lies right before it, whatever it says of that.
+/// else can: what the record at the end says of disks and of how many entries there are does not matter (if
+/// there is room for so many), and the directory lies right before it, whatever it says of that.
 pub(in crate::game::sim) struct Zip {
     data: Vec<u8>,
     /// Name, method, where it begins, its size there, and unpacked.
@@ -558,64 +561,118 @@ fn number<const N: usize>(d: &[u8], at: usize) -> Option<usize> {
     u64::from_le_bytes(b).try_into().ok()
 }
 
-/// Where a zip file's directory begins and ends, and what the entries' places count from.
-fn directory(d: &[u8]) -> Option<(usize, usize, usize)> {
+/// Where a zip file's directory begins and ends, and what the entries' places count from
+/// (`ZipFile.Source.findEND`).
+fn directory(d: &[u8]) -> Result<(usize, usize, usize), &'static str> {
+    if d.is_empty() {
+        return Err("zip file is empty");
+    }
     let signed = |at: usize, by: [u8; 2]| d.get(at..at + 4) == Some(&[b'P', b'K', by[0], by[1]]);
-    let begin = |end: usize, size: usize, offset: usize| {
-        let at = end.checked_sub(size)?;
-        Some((at, at.checked_sub(offset)?))
+    let begin = |end: usize, size: usize, offset: usize| -> Result<(usize, usize), &'static str> {
+        let at = end.checked_sub(size).ok_or("invalid END header (bad central directory size)")?;
+        Ok((at, at.checked_sub(offset).ok_or("invalid END header (bad central directory offset)")?))
     };
     // The record at the end sits in the last 64 KiB + 22 bytes.
     for end in (d.len().saturating_sub(65_557)..d.len().saturating_sub(21)).rev().filter(|&i| signed(i, [5, 6])) {
-        let (size, offset) = (number::<4>(d, end + 12)?, number::<4>(d, end + 16)?);
+        let [many, comment] = [10, 20].map(|i| number::<2>(d, end + i).unwrap_or(0));
+        let [size, offset] = [12, 16].map(|i| number::<4>(d, end + i).unwrap_or(0));
         let place = begin(end, size, offset);
         // (With bytes behind it that it does not know of, it must at least lead to something.)
-        if end + 22 + number::<2>(d, end + 20)? != d.len() && !place.is_some_and(|(at, base)| signed(at, [1, 2]) && signed(base, [3, 4])) {
+        if end + 22 + comment != d.len() && !place.is_ok_and(|(at, base)| signed(at, [1, 2]) && signed(base, [3, 4])) {
             continue;
         }
         // A larger record of the same, if there is one, and no number contradicts it.
         let large = || {
             let at = end.checked_sub(20).filter(|&at| signed(at, [6, 7])).and_then(|at| number::<8>(d, at + 8)).filter(|&at| at < end && signed(at, [6, 6]))?;
-            let (s, o) = (number::<8>(d, at + 40)?, number::<8>(d, at + 48)?);
-            let fits = |small: usize, large: usize| small == large || small == 0xffff_ffff;
-            (fits(size, s) && fits(offset, o)).then(|| begin(at, s, o)).flatten().map(|(from, base)| (from, at, base))
+            let [m, s, o] = [32, 40, 48].map(|i| number::<8>(d, at + i));
+            let fits = |small: usize, large: usize, none: usize| small == large || small == none;
+            (fits(many, m?, 0xffff) && fits(size, s?, 0xffff_ffff) && fits(offset, o?, 0xffff_ffff)).then_some((at, m?, s?, o?))
         };
-        return large().or_else(|| place.map(|(from, base)| (from, end, base)));
+        let (end, many, (at, base)) = match large() {
+            Some((at, m, s, o)) => (at, m, begin(at, s, o)?),
+            None => (end, many, place?),
+        };
+        if many > (end - at) / 46 {
+            return Err("invalid END header (total entries count too large)");
+        }
+        return Ok((at, end, base));
     }
-    None
+    Err("zip END header not found")
+}
+
+/// Whether the extra data of an entry of the directory are fit to be read, and what they say of its size,
+/// its size in the file and its place, if these have no room of their own (`checkExtraFields`).
+fn extras(d: &[u8], entry: usize, begin: usize, end: usize, sizes: &mut [usize; 3], disk: usize) -> Result<(), String> {
+    const NONE: usize = 0xffff_ffff;
+    if begin == end {
+        return if sizes.contains(&NONE) || disk == 0xffff { Err("Invalid CEN header (invalid zip64 extra len size)".into()) } else { Ok(()) };
+    }
+    let given = *sizes;
+    let mut at = begin;
+    while at + 4 <= end {
+        let [kind, len] = [at, at + 2].map(|i| number::<2>(d, i).unwrap_or(0));
+        at += 4;
+        if at + len > end {
+            return Err(format!("Invalid CEN header (invalid extra data field size for tag: 0x{kind:04x} at {entry})"));
+        }
+        if kind == 1 {
+            let needed = given.iter().filter(|n| **n == NONE).count() * 8 + if disk == 0xffff { 4 } else { 0 };
+            if needed != len {
+                return Err("Invalid CEN header (invalid zip64 extra data field size)".into());
+            }
+            let mut from = at;
+            for (i, what) in ["size", "compressed size", "LOC OFFSET"].iter().enumerate().filter(|(i, _)| given[*i] == NONE) {
+                sizes[i] = number::<8>(d, from).filter(|n| *n <= i64::MAX as usize).ok_or_else(|| format!("Invalid zip64 extra block {what} value"))?;
+                from += 8;
+            }
+        }
+        at += len;
+    }
+    Ok(())
 }
 
 impl Zip {
     fn open(path: &Path) -> std::io::Result<Zip> {
         let data = std::fs::read(path)?;
-        let entries = Zip::entries(&data).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidData, "not a zip file"))?;
+        let entries = Zip::entries(&data).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         Ok(Zip { data, entries })
     }
 
-    fn entries(d: &[u8]) -> Option<Vec<(String, u16, usize, usize, usize)>> {
-        let (mut at, end, base) = directory(d)?;
+    /// The directory of a zip file. Java does without the whole file if anything in it is odd, also where it
+    /// is about a single entry nobody asks for (`ZipFile.Source.initCEN`).
+    fn entries(d: &[u8]) -> Result<Vec<(String, u16, usize, usize, usize)>, String> {
+        let (begin, end, base) = directory(d)?;
+        let bad = |what: &str| Err(format!("invalid CEN header ({what})"));
         let mut entries = Vec::new();
+        let mut at = begin;
         while at + 46 <= end {
-            if d.get(at..at + 4)? != b"PK\x01\x02" {
-                return None;
+            if d.get(at..at + 4) != Some(b"PK\x01\x02") {
+                return bad("bad signature");
             }
-            let [name, extra, comment] = [28, 30, 32].map(|i| number::<2>(d, at + i));
-            let (names, extras) = (at + 46, at + 46 + name?);
+            let [flags, method, name, extra, comment, disk] = [8, 10, 28, 30, 32, 34].map(|i| number::<2>(d, at + i).unwrap_or(0));
+            if flags & 1 != 0 {
+                return bad("encrypted entry");
+            }
+            if method != 0 && method != 8 {
+                return bad(&format!("bad compression method: {method}"));
+            }
+            let [names, more, said] = [at + 46, at + 46 + name, at + 46 + name + extra];
+            let next = said + comment;
+            if next - at > 0xffff || next > end {
+                return bad("bad header size");
+            }
             // Its size, its size here, and its place; what is too large for its field stands in the extra ones.
-            let mut sizes = [number::<4>(d, at + 24)?, number::<4>(d, at + 20)?, number::<4>(d, at + 42)?];
-            let mut field = extras;
-            while field + 4 <= extras + extra? && sizes.contains(&0xffff_ffff) {
-                let (kind, len) = (number::<2>(d, field)?, number::<2>(d, field + 2)?);
-                if kind == 1 {
-                    let large = sizes.iter_mut().filter(|n| **n == 0xffff_ffff).enumerate();
-                    large.take(len / 8).for_each(|(i, n)| *n = number::<8>(d, field + 4 + 8 * i).unwrap_or(usize::MAX));
-                    break;
-                }
-                field += 4 + len;
-            }
+            let mut sizes = [24, 20, 42].map(|i| number::<4>(d, at + i).unwrap_or(0));
+            extras(d, at - begin, more, said, &mut sizes, disk)?;
+            let (Ok(name), Ok(_)) = (std::str::from_utf8(&d[names..more]), std::str::from_utf8(&d[said..next])) else {
+                return bad("bad entry name or comment");
+            };
             let [size, packed, local] = sizes;
-            entries.push((String::from_utf8_lossy(d.get(names..extras)?).replace('\\', "/"), number::<2>(d, at + 10)? as u16, base.checked_add(local)?, packed, size));
-            at = extras + extra? + comment?;
+            entries.push((name.to_string(), method as u16, base.saturating_add(local), packed, size));
+            at = next;
+        }
+        if at != end {
+            return bad("bad header size");
         }
         // (Of two with one name the last counts.)
         let last: std::collections::HashMap<&str, usize> = entries.iter().enumerate().map(|(i, e)| (e.0.as_str(), i)).collect();
@@ -625,7 +682,7 @@ impl Zip {
             entries.retain(|_| keep.next() == Some(true));
         }
         entries.shrink_to_fit();
-        Some(entries)
+        Ok(entries)
     }
 
     /// The entry of this name. (Java takes a folder's for it, if there is no other.)
@@ -641,7 +698,8 @@ impl Zip {
             return None;
         }
         let start = local + 30 + number::<2>(d, local + 26)? + number::<2>(d, local + 28)?;
-        d.get(start..start.checked_add(csize)?)
+        // (Java reads on to the end of the file.)
+        d.get(start..start.saturating_add(csize).min(d.len()))
     }
 
     fn read(&self, at: usize) -> Option<Vec<u8>> {
@@ -680,7 +738,7 @@ mod tests {
     #[test]
     fn odd_zip_files_are_read_as_java_does() {
         let files = [("pack.mcmeta", "old"), ("a/b.json", "{}"), ("pack.mcmeta", "new")];
-        let open = |bytes: Vec<u8>| Zip::entries(&bytes).map(|entries| Zip { data: bytes, entries });
+        let open = |bytes: Vec<u8>| Zip::entries(&bytes).map(|entries| Zip { data: bytes, entries }).ok();
         let good = |zip: Vec<u8>| {
             let zip = open(zip).unwrap();
             let all: Vec<(&str, Vec<u8>)> = (0..zip.entries.len()).map(|i| (zip.entries[i].0.as_str(), zip.read(i).unwrap())).collect();
@@ -701,6 +759,49 @@ mod tests {
             let place = [b"PK\x06\x07".as_slice(), &[0; 4], &(at + size).to_le_bytes(), &[0; 4]].concat();
             end.splice(0..0, [large, place].concat());
         }));
+    }
+
+    /// One odd entry, and Java does without the whole zip file. (The words are vanilla's log's.)
+    #[test]
+    fn zip_files_java_refuses() {
+        let zip = zipped(b"", &[("pack.mcmeta", "{}"), ("a/b.json", "{}")], |_| ());
+        // The second entry of the directory.
+        let entry = zip.windows(4).rposition(|w| w == b"PK\x01\x02").unwrap();
+        let begin = zip.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+        let with = |change: &dyn Fn(&mut Vec<u8>)| {
+            let mut dir = zip[entry..zip.len() - 22].to_vec();
+            change(&mut dir);
+            let mut end = zip[zip.len() - 22..].to_vec();
+            end[12..16].copy_from_slice(&((entry - begin + dir.len()) as u32).to_le_bytes());
+            Zip::entries(&[&zip[..entry], &dir, &end].concat())
+        };
+        let refused = |change: &dyn Fn(&mut Vec<u8>)| with(change).unwrap_err();
+        let extra = |data: &'static [u8], size: Option<u32>| {
+            move |dir: &mut Vec<u8>| {
+                dir[30] = data.len() as u8;
+                if let Some(n) = size {
+                    dir[24..28].copy_from_slice(&n.to_le_bytes());
+                }
+                dir.extend(data);
+            }
+        };
+        assert_eq!(with(&|_| ()).unwrap().len(), 2);
+        assert_eq!(refused(&|dir| dir[10] = 12), "invalid CEN header (bad compression method: 12)");
+        assert_eq!(refused(&|dir| dir[8] = 1), "invalid CEN header (encrypted entry)");
+        assert_eq!(refused(&|dir| dir[46] = 0x81), "invalid CEN header (bad entry name or comment)");
+        assert_eq!(refused(&|dir| dir[32] = 5), "invalid CEN header (bad header size)");
+        assert_eq!(refused(&|dir| dir.push(0)), "invalid CEN header (bad header size)");
+        assert_eq!(refused(&|dir| dir[24..28].fill(0xff)), "Invalid CEN header (invalid zip64 extra len size)");
+        assert_eq!(refused(&extra(b"\x75\x70\x28\0ab", None)), format!("Invalid CEN header (invalid extra data field size for tag: 0x7075 at {})", entry - begin));
+        assert_eq!(refused(&extra(b"\x01\0\x05\x0012345", None)), "Invalid CEN header (invalid zip64 extra data field size)");
+        assert_eq!(refused(&extra(b"\x01\0\x08\0\xff\xff\xff\xff\xff\xff\xff\xff", Some(u32::MAX))), "Invalid zip64 extra block size value");
+        // What says nothing is no harm, and a size may stand there.
+        assert_eq!(with(&extra(b"\x01\0", None)).unwrap().len(), 2);
+        assert_eq!(with(&extra(b"\x01\0\x08\0\x02\0\0\0\0\0\0\0", Some(u32::MAX))).unwrap()[1].4, 2);
+        assert_eq!(Zip::entries(b"").unwrap_err(), "zip file is empty");
+        assert_eq!(Zip::entries(&zip[..zip.len() - 1]).unwrap_err(), "zip END header not found");
+        let counted = |many: u8| Zip::entries(&zipped(b"", &[("a", "")], |end| end[10] = many)).map(|e| e.len());
+        assert_eq!((counted(0), counted(2)), (Ok(1), Err("invalid END header (total entries count too large)".into())));
     }
 
     #[test]
