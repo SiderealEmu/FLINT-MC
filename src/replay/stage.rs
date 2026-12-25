@@ -394,6 +394,7 @@ fn update(u: &mut MobUpdate) {
         | MobUpdate::Shrugged { id: n, .. }
         | MobUpdate::Swing { id: n, .. }
         | MobUpdate::Flight { id: n, .. }
+        | MobUpdate::Piece { id: n, .. }
         | MobUpdate::CartSteps { id: n, .. } => id(n),
         MobUpdate::Data { id: n, data: d, .. } => {
             id(n);
@@ -521,6 +522,7 @@ pub fn sound(ev: &Event) -> bool {
         MobUpdate::Exact { at: s, .. } | MobUpdate::Head { at: s, .. } | MobUpdate::Far { at: s, .. } => kind(s.ty) && at(&s.pos),
         MobUpdate::Data { data, .. } => fits(data),
         MobUpdate::Flight { pos, .. } => at(pos),
+        MobUpdate::Piece { pos, turn, .. } => at(pos) && turn.iter().all(|c| c.is_finite()),
         _ => true,
     };
     let state = |s: u16| (s as usize) < crate::data::blocks::registry().state_count();

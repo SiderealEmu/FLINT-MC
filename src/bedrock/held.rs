@@ -29,7 +29,8 @@ use crate::data::items::{self, ITEMS};
 use crate::game::ItemStack;
 use crate::game::mob::data::{Synced, Value};
 use crate::game::mob::types_gen::{id as ty, meta as m};
-use crate::net::buf::Put;
+use crate::net::buf::{Put, Reader};
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 use std::sync::OnceLock;
 
@@ -211,6 +212,7 @@ fn stands_in_hand(item: &ItemStack) -> Option<M3> {
 }
 
 /// What a display shows, before the display itself is turned.
+#[derive(Clone)]
 pub struct Drawn {
     pub item: ItemStack,
     /// A block, not a flat item.
@@ -223,6 +225,7 @@ pub struct Drawn {
 
 /// The same step by step: the item is sized by `form`, put `place` off, turned by `right`,
 /// sized by `size`, turned by `left` and put `at` off.
+#[derive(Clone)]
 pub(super) struct Steps {
     pub at: [f64; 3],
     pub left: M3,
@@ -248,14 +251,7 @@ pub fn drawn(d: &Synced) -> Option<Drawn> {
     match d.ty {
         ty::BLOCK_DISPLAY => {
             let Value::State(state) = d.get(m::BLOCK_DISPLAY_BLOCK_STATE) else { return None };
-            let item = super::mobs::block_item(*state);
-            if *state == 0 || item.is_empty() || !look_of(&item).0.solid {
-                return None;
-            }
-            let held = stands_in_hand(&item)?;
-            let reg = blocks::registry();
-            let turn = mul(&stands(|p| reg.prop(*state, p)), &transpose(&held));
-            Some(Steps { at, left, size, right: mul(&own, &turn), place: apply(&transpose(&turn), [0.5; 3]), form: [1.0; 3] }.drawn(item, true))
+            block(*state, at, left, size, own)
         }
         ty::ITEM_DISPLAY => {
             let Value::Item(item) = d.get(m::ITEM_DISPLAY_ITEM_STACK) else { return None };
@@ -283,6 +279,79 @@ pub fn drawn(d: &Synced) -> Option<Drawn> {
         }
         _ => None,
     }
+}
+
+/// A block that is turned and stretched like this and has its corner at `at`.
+fn block(state: u16, at: [f64; 3], left: M3, size: [f64; 3], own: M3) -> Option<Drawn> {
+    let item = if state == 0 { ItemStack::EMPTY } else { full(state).unwrap_or_else(|| super::mobs::block_item(state)) };
+    if item.is_empty() {
+        return None;
+    }
+    let steps = |turn: M3, middle: [f64; 3]| Steps { at, left, size, right: mul(&own, &turn), place: apply(&transpose(&turn), middle), form: [1.0; 3] };
+    let reg = blocks::registry();
+    match stands_in_hand(&item).filter(|_| look_of(&item).0.solid) {
+        Some(held) => {
+            let turn = mul(&stands_as(state, |p| reg.prop(state, p)), &transpose(&held));
+            Some(steps(turn, [0.5; 3]).drawn(item, true))
+        }
+        None => plate(state).map(|(turn, middle)| steps(turn, middle).drawn(item, false)),
+    }
+}
+
+/// A block turned round the middle of its bottom, from where that is.
+pub fn standing(state: u16, turn: [f32; 4]) -> Option<Drawn> {
+    let turn = from_quat(turn);
+    block(state, add([0.0, 0.5, 0.0], apply(&turn, [-0.5; 3])), turn, [1.0; 3], ONE)
+}
+
+/// The item that looks like a slab on top of another.
+fn full(state: u16) -> Option<ItemStack> {
+    let reg = blocks::registry();
+    let name = reg.block_of(state).name.strip_suffix("_slab").filter(|_| reg.prop(state, "type") == Some("double"))?;
+    let item = ["", "s", "_planks", "_block"].iter().find_map(|end| items::item_id(&format!("{name}{end}")))?;
+    Some(ItemStack::new(item, 1))
+}
+
+/// How a block stands, also one whose item says more of it than where it faces.
+fn stands_as(state: u16, prop: impl Fn(&str) -> Option<&'static str> + Copy) -> M3 {
+    let yes = |p: &str| prop(p) == Some("true");
+    let name = blocks::registry().block_of(state).name;
+    if name.ends_with("_trapdoor") && yes("open") {
+        return mul(&stands(|p| if p == "facing" { prop(p) } else { None }), &rot_x(-90.0));
+    }
+    // (In a hand its bars go from north to south.)
+    if name.ends_with("_fence") && (yes("east") || yes("west")) && !(yes("north") || yes("south")) {
+        return rot_y(90.0);
+    }
+    stands(prop)
+}
+
+/// A block that is a picture in a hand and looks like that picture in the world too: how that
+/// is turned, and where its middle is.
+fn plate(state: u16) -> Option<(M3, [f64; 3])> {
+    let reg = blocks::registry();
+    let (name, prop) = (reg.block_of(state).name, |p: &str| reg.prop(state, p));
+    let yes = |p: &str| prop(p) == Some("true");
+    let off = |turn: &M3, by: [f64; 3]| add([0.5; 3], apply(turn, by));
+    if name == "ladder" || name.ends_with("wall_torch") {
+        let turn = stands(prop);
+        let by = if name == "ladder" { [0.0, 0.0, 0.46] } else { [0.0, 0.2, 0.3] };
+        return Some((turn, off(&turn, by)));
+    }
+    let turn = if name.ends_with("_pane") || name.ends_with("_bars") {
+        if (yes("north") || yes("south")) && !(yes("east") || yes("west")) { rot_y(90.0) } else { ONE }
+    } else if name.ends_with("torch") || name.ends_with("lantern") {
+        ONE
+    } else if name.ends_with("chain") {
+        stands(prop)
+    } else if name.ends_with("rail") {
+        let round = if matches!(prop("shape"), Some("east_west" | "ascending_east" | "ascending_west")) { rot_y(90.0) } else { ONE };
+        let turn = mul(&round, &rot_x(-90.0));
+        return Some((turn, [0.5, 1.0 / 32.0, 0.5]));
+    } else {
+        return None;
+    };
+    Some((turn, [0.5; 3]))
 }
 
 fn look_of(item: &ItemStack) -> (&'static Look, Option<&'static str>) {
@@ -371,7 +440,16 @@ impl Drawn {
 
     /// The pose of a fox that stands `actor` from the display's place.
     pub fn pose(&self, d: &Synced, yaw: f32, pitch: f32, actor: [f64; 3], last: Option<&Pose>) -> Pose {
-        let (eye, [pitch, yaw]) = own_turn(d, yaw, pitch);
+        let (eye, turned) = own_turn(d, yaw, pitch);
+        self.pose_as(eye, turned, actor, last)
+    }
+
+    /// The pose of a fox at the place itself, for what turns by its own steps alone.
+    pub fn plain(&self, last: Option<&Pose>) -> Pose {
+        self.pose_as([false; 2], [0.0; 2], [0.0; 3], last)
+    }
+
+    fn pose_as(&self, eye: [bool; 2], [pitch, yaw]: [f64; 2], actor: [f64; 3], last: Option<&Pose>) -> Pose {
         let turns = eye != [false; 2];
         let (turn, sizes) = turn_and_sizes(&self.axes);
         let (held, unit, hand) = if self.solid { (ONE, SIZE_BLOCK, HAND_BLOCK) } else { (flat(), SIZE_FLAT, HAND_FLAT) };
@@ -424,7 +502,7 @@ impl Drawn {
         if turns {
             hand = std::array::from_fn(|i| hand[i] - 16.0 * self.middle[i] / all[i]);
         } else {
-            let from = add(self.at(d, yaw as f32, pitch as f32), actor.map(|v| -v));
+            let from = add(apply(&mul(&rot_y(-yaw), &rot_x(pitch)), self.middle), actor.map(|v| -v));
             way = add(way, apply(&lies, from.map(|v| v * 16.0)));
         }
         let body = if turns { [90.0 + pitch, 0.0, yaw - 180.0] } else { angles(&body, last.map(|l| l.body)) };
@@ -562,6 +640,60 @@ pub(super) fn animate(id: i32, (animation, controller): (&str, &str), until: &st
     b.uvar(1);
     b.uvar64(id as u64);
     (ANIMATE_ENTITY, b)
+}
+
+/// The same animation for several entities goes in one packet: the blocks of a ship that turns
+/// all turn alike, and what turns them is long. (Of two for one entity on one controller the
+/// later counts.)
+pub fn together(list: &mut Vec<(u32, Vec<u8>)>) {
+    if list.iter().filter(|p| p.0 == ANIMATE_ENTITY).count() < 2 {
+        return;
+    }
+    // Where the controller starts and where the entities do.
+    let parts = |b: &[u8]| {
+        let mut r = Reader::new(b);
+        for _ in 0..3 {
+            r.str(usize::MAX).ok()?;
+        }
+        r.i32_le().ok()?;
+        let from = b.len() - r.remaining();
+        r.str(usize::MAX).ok()?;
+        r.f32_le().ok()?;
+        let to = b.len() - r.remaining();
+        let ids = (0..r.uvar().ok()?).map(|_| r.uvar64().ok()).collect::<Option<Vec<u64>>>()?;
+        Some((from, to, ids))
+    };
+    let mut told: HashSet<(u64, Vec<u8>)> = HashSet::new();
+    let mut last: HashMap<Vec<u8>, usize> = HashMap::new();
+    let mut ids: Vec<Vec<u64>> = Vec::new();
+    // (From the end, so that each comes when all the entities are there.)
+    let mut out = Vec::with_capacity(list.len());
+    for (pid, body) in std::mem::take(list).into_iter().rev() {
+        let Some((from, to, all)) = (pid == ANIMATE_ENTITY).then(|| parts(&body)).flatten() else {
+            out.push((pid, body));
+            continue;
+        };
+        let new: Vec<u64> = all.into_iter().rev().filter(|&id| told.insert((id, body[from..to].to_vec()))).collect();
+        if new.is_empty() {
+            continue;
+        }
+        let what = body[..to].to_vec();
+        if let Some(&n) = last.get(&what) {
+            ids[n].extend(new);
+            continue;
+        }
+        last.insert(what.clone(), ids.len());
+        out.push((ANIMATE_ENTITY, what));
+        ids.push(new);
+    }
+    let mut ids = ids.into_iter();
+    for (_, body) in out.iter_mut().filter(|p| p.0 == ANIMATE_ENTITY) {
+        let Some(ids) = ids.next() else { break };
+        body.uvar(ids.len() as u32);
+        ids.iter().rev().for_each(|&id| body.uvar64(id));
+    }
+    out.reverse();
+    *list = out;
 }
 
 /// What a client was told of the fox of one display.
@@ -953,10 +1085,64 @@ pub(super) mod tests {
         near(c.point(true, [0.0, 0.0, 0.5]), [0.0, 0.0, 0.5], 2e-3);
         // Doors and flowers are pictures in a hand: no block looks like them.
         d = display(ty::BLOCK_DISPLAY);
-        for name in ["oak_door", "poppy", "fire"] {
+        for name in ["oak_door", "poppy", "fire", "oak_sign"] {
             d.vals[m::BLOCK_DISPLAY_BLOCK_STATE as usize] = Value::State(reg.block(name).unwrap().default);
             assert!(drawn(&d).is_none(), "{name}");
         }
+    }
+
+    /// Blocks that turn alike are told in one packet, after they came, and each only what it is
+    /// told last.
+    #[test]
+    fn those_that_turn_alike_are_told_together() {
+        let set = |id: i32, what: &str| animate(id, SETTER, what);
+        let mut list = vec![(1, vec![7]), set(8, "a"), set(9, "a"), animate(9, PLAYING[0], ""), (1, vec![8]), set(10, "a"), set(8, "b")];
+        together(&mut list);
+        let many = |ids: &[u64], (_, body): (u32, Vec<u8>)| {
+            let mut b = body[..body.len() - 2].to_vec();
+            b.uvar(ids.len() as u32);
+            ids.iter().for_each(|&id| b.uvar64(id));
+            (ANIMATE_ENTITY, b)
+        };
+        assert_eq!(list, [(1, vec![7]), animate(9, PLAYING[0], ""), (1, vec![8]), many(&[9, 10], set(1, "a")), set(8, "b")]);
+        let same = list.clone();
+        together(&mut list);
+        assert_eq!(list, same);
+    }
+
+    /// A block of a structure is drawn round the middle of its bottom, however it is turned.
+    #[test]
+    fn a_structures_block_is_drawn_where_it_stands() {
+        let reg = blocks::registry();
+        let state = |name: &str, props: &[(&str, &'static str)]| reg.block(name).unwrap().state(|p| props.iter().find(|x| x.0 == p).map(|x| x.1));
+        let drawn_at = |state: u16, turn: [f32; 4], p: [f64; 3]| {
+            let shown = standing(state, turn).unwrap();
+            let mut c = Client::default();
+            c.tell(Told::new(&shown, shown.plain(None)).set(1));
+            c.frame(0.0);
+            c.point(shown.solid, p)
+        };
+        for q in [turn(1, 0.0), turn(1, 37.0), turn(0, 90.0), turn(2, -20.0)] {
+            let m = from_quat(q);
+            for p in points() {
+                near(drawn_at(state("stone", &[]), q, p), add([0.0, 0.5, 0.0], apply(&m, p)), 2e-3);
+            }
+            // A ladder hangs on the block behind it, and a rail lies on the one below.
+            near(drawn_at(state("ladder", &[("facing", "north")]), q, [0.0; 3]), add([0.0, 0.5, 0.0], apply(&m, [0.0, 0.0, 0.46])), 2e-3);
+            near(drawn_at(state("ladder", &[("facing", "east")]), q, [0.0, 0.5, 0.0]), add([0.0, 0.5, 0.0], apply(&m, [-0.46, 0.5, 0.0])), 2e-3);
+            near(drawn_at(state("rail", &[("shape", "north_south")]), q, [0.0; 3]), add([0.0, 0.5, 0.0], apply(&m, [0.0, -0.46875, 0.0])), 2e-3);
+        }
+        // An open trap door stands on the side it hangs from: its lower side goes there.
+        let hinge = drawn_at(state("oak_trapdoor", &[("facing", "north"), ("half", "bottom"), ("open", "true")]), turn(1, 0.0), [0.0, -0.5, 0.0]);
+        near(hinge, [0.0, 0.5, 0.5], 2e-3);
+        // A slab on a slab is a whole block; torches on a wall have an item too.
+        let item = |name: &str, props: &[(&str, &'static str)]| ITEMS[standing(state(name, props), turn(1, 0.0)).unwrap().item.id as usize].name;
+        assert_eq!(item("oak_slab", &[("type", "double")]), "oak_planks");
+        assert_eq!(item("stone_brick_slab", &[("type", "double")]), "stone_bricks");
+        assert_eq!(item("oak_slab", &[("type", "top")]), "oak_slab");
+        assert_eq!(item("wall_torch", &[("facing", "east")]), "torch");
+        assert_eq!(item("glass_pane", &[("north", "true")]), "glass_pane");
+        assert!(standing(state("oak_door", &[]), turn(1, 0.0)).is_none() && standing(0, turn(1, 0.0)).is_none());
     }
 
     #[test]

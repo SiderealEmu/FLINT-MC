@@ -6,6 +6,9 @@
 //! goes once the client has drawn the new one. The two have numbers of their own
 //! (`mobs::actor`), and what belongs together (the blocks of a structure) goes together: in
 //! steps, at most every few ticks, and once more where it comes to rest.
+//!
+//! The blocks of a structure that moves are held up by something that does glide, if anything
+//! can hold them (`mobs::hold_piece`): these take no steps.
 
 use super::super::mobs::{self, Lag};
 use std::collections::{BTreeMap, BTreeSet};
@@ -123,6 +126,10 @@ impl super::Conn {
         for id in self.steps.due(now) {
             let Some(shown) = self.mobs.get_mut(&id) else { continue };
             let Some((old, body)) = mobs::step(id, shown) else { continue };
+            // (The new actor may have the number of one that is still to go.)
+            for actor in self.steps.forget(id) {
+                self.send_all([mobs::remove(actor)]);
+            }
             self.steps.replaced(old, now);
             self.send_all(body);
         }
@@ -135,6 +142,14 @@ impl super::Conn {
     /// A mob was told of something: if it is a block that is not drawn where it is, it has a
     /// step to take.
     pub(super) fn note_step(&mut self, id: i32) {
+        // Something holds it from now on, and it needs no more steps.
+        if let Some(old) = self.mobs.get_mut(&id).and_then(|shown| shown.replaced.take()) {
+            let now = Instant::now();
+            let left = self.steps.forget(id);
+            self.send_all(left.into_iter().map(mobs::remove));
+            self.steps.replaced(old, now);
+            self.replays.push((now + super::REPLAY, id));
+        }
         if let Some((group, lag)) = self.mobs.get(&id).and_then(mobs::lags) {
             self.steps.moved(group, id, lag, Instant::now());
         }

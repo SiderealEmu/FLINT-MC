@@ -77,6 +77,7 @@ pub fn bedrock_type(java: u16) -> Option<&'static str> {
 pub fn form(d: &Synced, yaw: f32, pitch: f32) -> Form {
     match d.ty {
         _ if d.piece == Some(Piece::Middle) => Form::Hidden,
+        _ if matches!(d.piece, Some(Piece::Held { .. })) => Form::Held,
         ty::MARKER => Form::Hidden,
         ty::ITEM_DISPLAY if model(d).is_some() => Form::Own,
         ty::ITEM_DISPLAY if held::drawn(d).is_some() => Form::Held,
@@ -209,6 +210,9 @@ pub fn shift(d: &Synced, yaw: f32, pitch: f32) -> [f64; 3] {
     if let Some(Piece::Block { at, .. }) = d.piece {
         return at.map(|v| v as f64);
     }
+    if let Some(Piece::Held { .. }) = d.piece {
+        return [0.0; 3];
+    }
     if form(d, yaw, pitch) == Form::Held {
         return held::drawn(d).map_or([0.0; 3], |h| h.at(d, yaw, pitch));
     }
@@ -240,6 +244,9 @@ pub fn look(d: &Synced, yaw: f32, pitch: f32) -> Option<Look> {
     if let Some(Piece::Block { state, tall, .. }) = d.piece {
         let block = crate::data::java_to_bedrock()[state as usize] as i32;
         return Some(Look { held: false, invisible: false, gravity: false, scale: 1.0, width: if tall > 0.0 { 1.0 } else { 0.0 }, height: tall, variant: Some(block), nameless: true });
+    }
+    if let Some(Piece::Held { tall }) = d.piece {
+        return Some(Look { held: true, invisible: true, gravity: false, scale: 1.0, width: if tall > 0.0 { 1.0 } else { 0.0 }, height: tall, variant: None, nameless: true });
     }
     match d.ty {
         // Not to be seen or hit; what it holds is to show all the same.
