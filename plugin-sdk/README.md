@@ -535,7 +535,7 @@ of these again".
 | `on_announce` | the server is about to tell everyone that a player joined, left or died (`Announcement`) | yes (nothing is said), or other words (`ChatOutcome::Rewrite`) |
 | `on_chat` | a chat message | yes, or rewrite it (`ChatOutcome::Rewrite`), or say how the whole line looks (`ChatOutcome::Format("§6[VIP] Alex§7: §f{message}")`) |
 | `on_command`, `on_complete` | one of your commands is used, or tab-completed (Java) | `Cancel` shows the usage |
-| `on_player_command` | a player runs any command, vanilla ones too | yes |
+| `on_player_command` | a player runs any command, vanilla ones too (operators may write those `minecraft:pardon`) | yes |
 | `on_block_break`, `on_block_place` | a player breaks or places a block, or pours out a bucket (`face`: the side of the clicked block a new one goes against) | yes |
 | `on_block_drops`, `on_entity_drops` | a block that goes, or a mob that dies, is about to drop its items and experience (see [what is left behind](#what-is-left-behind)) | `DropsOutcome::Cancel` (nothing drops), or other drops (`Change`) |
 | `on_block_hit` | a player hits a block, which starts to dig it (`face`: the side they hit) | yes (the block stays whole) |
@@ -895,8 +895,10 @@ own](#worlds-of-your-own)), and calls work in any of them.
   `permission("myplugin.node")` lets the server's owner decide who may use it instead
   (see "Permissions" below). `run_command` runs any command as the console and returns
   its output. `run_command_as` runs one as a player. (`/plugins` and plugins' commands run
-  after the call that asked for them. Beware of running your own command: where your plugin
-  has a `/pardon`, `run_command("pardon Alex")` is that one.)
+  after the call that asked for them.) Where a plugin has a command of the same name as one of the
+  game's, that is the one that runs: if your plugin has a `/pardon`, `run_command("pardon Alex")` is
+  your own again. `run_command("minecraft:pardon Alex")` is always the game's, also behind
+  `execute ... run`. (The console and operators can type it so too, others cannot.)
 - **Time:** `schedule(delay, period)` in ticks (20 a second), `cancel_task`,
   `current_tick`. Timers also run while nobody is online.
 - **Saved data:** `flint_plugin::storage` is a key-value store that survives restarts

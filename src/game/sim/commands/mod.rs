@@ -610,7 +610,7 @@ impl Sim {
         let line = line.strip_prefix('/').unwrap_or(line);
         let own = self.reading_tree(&src);
         let tree = own.as_deref().unwrap_or_else(|| tree());
-        let ctx = ParseCtx::new(src.level).with_selectors(self.may_select(&src));
+        let ctx = ParseCtx::new(src.level).with_selectors(self.may_select(&src)).with_games_own(self.may_ask_the_game(&src));
         match dispatch::parse(tree, line, &ctx) {
             Err(e) => {
                 for l in dispatch::error_lines(&e, line) {
