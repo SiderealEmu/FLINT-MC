@@ -1,4 +1,4 @@
-package flint:plugin@0.113.0;
+package flint:plugin@0.115.0;
 interface types {
     enum edition { java, bedrock }
     enum game-mode { survival, creative, adventure, spectator }
