@@ -7,12 +7,18 @@
 //! - An **ember lantern** stands and hangs, and is dimmer than the game's.
 //! - A **gauge** hangs on a chest, a barrel or anything else that holds items, and shows how full it
 //!   is (`CustomBlock::panel`).
+//! - A **brass button** rings a bell when somebody presses it (`CustomBlock::button`), and a **belaying
+//!   pin** is a lever (`CustomBlock::lever`). Both give redstone power as the game's do.
+//! - A **signal light** is a torch (`CustomBlock::torch`) that one puts out and lights again with a
+//!   click: a property of its own says which it is.
 
 use flint_plugin::prelude::*;
 use flint_plugin::storage;
 
 const ROPE: &str = "rigging:rope";
 const GAUGE: &str = "rigging:gauge";
+const BUTTON: &str = "rigging:brass_button";
+const LIGHT: &str = "rigging:signal_light";
 
 /// How far down a rope is let.
 const LONGEST: i32 = 64;
@@ -118,6 +124,17 @@ impl Plugin for Rigging {
                     level("full", include_bytes!("../assets/gauge_full.png")),
                 ],
             ))
+            .block(CustomBlock::button("brass_button", "Brass Button", include_bytes!("../assets/brass_button.png")).material(BlockMaterial::Metal))
+            .block(CustomBlock::lever(
+                "belaying_pin",
+                "Belaying Pin",
+                include_bytes!("../assets/belaying_pin.png"),
+                include_bytes!("../assets/belaying_pin_rail.png"),
+            ))
+            .block(
+                CustomBlock::torch("signal_light", "Signal Light", include_bytes!("../assets/signal_light.png"))
+                    .property("lit", [BlockValue::new("true"), BlockValue::new("false").texture(include_bytes!("../assets/signal_light_out.png")).light(0)]),
+            )
             .recipe(CustomRecipe::shaped("rope", &["S", "S", "S"]).key('S', "minecraft:string").makes(ROPE, 3))
             .recipe(CustomRecipe::shaped("iron_ladder", &["I I", "III", "I I"]).key('I', "minecraft:iron_ingot").makes("rigging:iron_ladder", 16))
             .recipe(
@@ -132,6 +149,17 @@ impl Plugin for Rigging {
                     .key('G', "minecraft:glass_pane")
                     .key('C', "minecraft:comparator")
                     .makes(GAUGE, 1),
+            )
+            .recipe(CustomRecipe::shapeless("brass_button", &["minecraft:copper_ingot", "minecraft:gold_nugget"]).makes(BUTTON, 1))
+            .recipe(
+                CustomRecipe::shaped("belaying_pin", &["S", "P"]).key('S', "minecraft:stick").key('P', "#minecraft:planks").makes("rigging:belaying_pin", 1),
+            )
+            .recipe(
+                CustomRecipe::shaped("signal_light", &["C", "L", "S"])
+                    .key('C', "minecraft:coal")
+                    .key('L', "minecraft:lapis_lazuli")
+                    .key('S', "minecraft:stick")
+                    .makes(LIGHT, 4),
             )
     }
 
@@ -164,6 +192,19 @@ impl Plugin for Rigging {
         if !player.sneaking && hangs(&there) && item.is_some_and(|item| item.id == ROPE) {
             self.let_down(&player, pos);
             return Outcome::Cancel;
+        }
+        if is(&there, LIGHT) && !player.sneaking {
+            if hand == Hand::MainHand {
+                let lit = block_property(&there, "lit") == Some("true");
+                _ = server::set_block_property(pos, "lit", if lit { "false" } else { "true" });
+                let sound = if lit { "minecraft:block.fire.extinguish" } else { "minecraft:item.flintandsteel.use" };
+                server::play_sound(sound, pos.center(), 0.6, 1.4, None);
+            }
+            return Outcome::Cancel;
+        }
+        // (It is a button all the same: it goes in and gives power by itself.)
+        if is(&there, BUTTON) && hand == Hand::MainHand && block_property(&there, "powered") == Some("false") {
+            server::play_sound("minecraft:block.bell.use", pos.center(), 1.0, 1.0, None);
         }
         if hand == Hand::MainHand
             && let Some((used, slots)) = Rigging::behind(pos).and_then(fullness)

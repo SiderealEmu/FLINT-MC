@@ -1113,6 +1113,10 @@ PROPS['kelp'] = [('age', [str(i) for i in range(26)])]
 PROPS['waxed_copper_chain'] = [('axis', ['x', 'y', 'z']), ('waterlogged', FLAG)]
 PROPS['waxed_copper_lantern'] = [('hanging', FLAG), ('waterlogged', FLAG)]
 PROPS['cave_vines'] = [('age', [str(i) for i in range(26)]), ('berries', FLAG)]
+PROPS['polished_blackstone_button'] = [('face', ['floor', 'wall', 'ceiling']), ('facing', ['north', 'south', 'west', 'east']), ('powered', FLAG)]
+PROPS['tripwire_hook'] = [('attached', FLAG), ('facing', ['north', 'south', 'west', 'east']), ('powered', FLAG)]
+PROPS['weeping_vines'] = [('age', [str(i) for i in range(26)])]
+PROPS['sugar_cane'] = [('age', [str(i) for i in range(16)])]
 PROPS['crimson_shelf'] = PROPS['warped_shelf'] = [('facing', ['north', 'south', 'west', 'east']), ('powered', FLAG), ('side_chain', ['unconnected', 'right', 'center', 'left']), ('waterlogged', FLAG)]
 
 def states_of(block):
@@ -7702,6 +7706,95 @@ def rigging(op, user):
     expect(all(gone) and fizz == [('minecraft:block.fire.extinguish', 1.0, 1.12)], f'they drop when what they hang on goes, and a lantern goes out with a hiss ({gone}, {fizz})')
     area(); op.run('clear'); op.run('gamerule spawn_mobs true')
 
+def fixings(op, user):
+    """A button, a lever and a torch of a plugin (API 0.112, also of the rigging example): what the client is
+    shown for them on floors, ceilings and walls, and that they work as the game's do."""
+    fy, x, z = -60, 980, 400
+    op.run('gamerule spawn_mobs false'); op.run('gamemode creative'); op.run('clear')
+    op.run(f'tp PlugOp {x}.5 {fy} {z + 4}.5 180 0', 1.2)
+    def is_(at, block): return passed(op, 'if block %d %d %d %s' % (*at, block))
+    def area():
+        op.run(f'fill {x - 6} {fy} {z - 6} {x + 6} {fy + 6} {z + 3} air'); op.run('kill @e[type=item]')
+    area(); at = (x, fy + 1, z)
+    def put(block):
+        """The state the client is told of a block put there as it is, and the pictures it is told of in its place."""
+        op.run('setblock %d %d %d minecraft:air strict' % at, 0.05); op.events.clear(); op.pk.clear()
+        op.run('setblock %d %d %d %s strict' % (*at, block), 0.15)
+        drawn = [d for p, d in op.pk if p == SET_ENTITY_DATA and b'rigging:' in d]
+        return (updates(op, at) or [-100000])[-1], [re.search(rb'rigging:[a-z_/]+(-\d+)?', d)[0].decode() for d in drawn]
+    pack = zipfile.ZipFile(io.BytesIO(http(op.pack['url'])[1]))
+    real = {'polished_blackstone_button': 'face=floor,facing=north,powered=true', 'tripwire_hook': 'attached=true,facing=north,powered=true',
+            'weeping_vines': 'age=0', 'sugar_cane': 'age=0', 'oak_sapling': 'stage=0'}
+    files = {b: json.loads(pack.read(f'assets/minecraft/blockstates/{b}.json'))['variants'] for b in real if f'assets/minecraft/blockstates/{b}.json' in pack.namelist()}
+    base = {b: put(f'minecraft:{b}[{real[b]}]')[0] for b in files}
+    PROPS.setdefault('oak_sapling', [('stage', ['0', '1'])])
+    def seen(state):
+        for b, first in base.items():
+            if not first <= state < first + len(states_of(b)): continue
+            v = files[b][states_of(b)[state - first]]
+            return b, v['model'], v.get('x', 0), v.get('y', 0)
+        return None, state, 0, 0
+
+    # On floors and ceilings a button is another button, a lever a plant or a vine and a torch a plant.
+    turn = {'north': 0, 'east': 90, 'south': 180, 'west': 270}
+    wrong = []
+    for face, facing, on in [(a, b, c) for a in ('floor', 'ceiling') for b in turn for c in FLAG]:
+        x_, y_ = (0, turn[facing]) if face == 'floor' else (180, (turn[facing] + 180) % 360)
+        got, extra = put(f'rigging:brass_button[face={face},facing={facing},powered={on}]')
+        b, model, rx, ry = seen(got)
+        # (From its other side it looks the same.)
+        if (b, model, rx, ry % 180, extra) != ('polished_blackstone_button', 'rigging:block/button%s/brass_button' % ('_pressed' if on == 'true' else ''), x_, y_ % 180, []): wrong.append((face, facing, on, seen(got), extra))
+        got, extra = put(f'rigging:belaying_pin[face={face},facing={facing},powered={on}]')
+        b, model, rx, ry = seen(got)
+        # (And one that is on as one that is off does from its other side.)
+        if model not in ('rigging:block/lever/belaying_pin', 'rigging:block/lever_on/belaying_pin') or b not in ('sugar_cane', 'oak_sapling', 'weeping_vines') \
+                or (rx, ry) != (x_, y_ if model.startswith('rigging:block/lever_on') == (on == 'true') else (y_ + 180) % 360) or extra: wrong.append((face, facing, on, seen(got), extra))
+    torches = [put(f'rigging:signal_light[facing=up,lit={lit}]') for lit in FLAG]
+    torches = [(seen(s)[0] in ('sugar_cane', 'oak_sapling'), seen(s)[1], extra) for s, extra in torches]
+    expect(not wrong and torches == [(True, 'rigging:block/torch/signal_light', []), (True, 'rigging:block/torch/signal_light-1', [])],
+           f'buttons, levers and torches on floors and ceilings are blocks with their looks ({len(wrong)}, {wrong[:3]}, {torches})')
+    # On walls: the one hook each way is not enough for three, so an entity has their look.
+    wrong = []
+    for facing in turn:
+        for block, model in [('brass_button[face=wall,facing=%s,powered=true]', 'button_pressed/brass_button'), ('belaying_pin[face=wall,facing=%s,powered=false]', 'lever/belaying_pin'),
+                             ('signal_light[facing=%s,lit=true]', 'torch_wall/signal_light'), ('signal_light[facing=%s,lit=false]', 'torch_wall/signal_light-1')]:
+            got, extra = put('rigging:' + block % facing)
+            want = base['tripwire_hook'] + offset('tripwire_hook', f'attached=false,facing={facing},powered=true')
+            if got != want or len(extra) != 1: wrong.append((block % facing, got, want, extra))
+    expect(not wrong, f'on walls the client is told of a hook with an entity for the look ({len(wrong)}, {wrong[:3]})')
+    names = pack.namelist()
+    icons = [n for n in ('belaying_pin', 'signal_light') if f'assets/rigging/textures/item/{n}.png' in names]
+    models = {n: json.loads(pack.read(f'assets/rigging/models/block/{n}.json')) for n in ('button/brass_button', 'lever/belaying_pin', 'lever_on/belaying_pin', 'torch/signal_light', 'torch_wall/signal_light-1')}
+    parents = [m['parent'].split('/')[-1] for m in models.values()]
+    expect(parents == ['button', 'lever_on', 'lever', 'template_torch', 'template_torch_wall'] and len(icons) == 2, f'drawn as the game draws its own, with flat pictures for the items ({parents}, {icons})')
+
+    # A button on a wall with a lamp behind it, by hand.
+    def hold(item, n=1): op.run(f'item replace entity PlugOp hotbar.0 with {item} {n}'); op.send(54, struct.pack('>h', 0)); op.pump(0.1)
+    area(); wall, lamp, button = (x, fy + 1, z), (x, fy + 1, z - 1), (x, fy + 1, z + 1)
+    op.run('setblock %d %d %d stone' % wall); op.run('setblock %d %d %d redstone_lamp' % lamp)
+    op.run(f'tp PlugOp {x}.5 {fy} {z + 3}.5 180 0', 0.5); op.run(f'tp PlugUser {x + 2}.5 {fy} {z + 3}.5', 0.5)
+    hold('rigging:brass_button'); op.use_on(*wall, 3); op.pump(0.2)
+    placed = is_(button, 'rigging:brass_button[face=wall,facing=south,powered=false]')
+    op.run('clear'); user.catch_up(); op.sounds.clear(); user.sounds.clear(); op.use_on(*button, 3); op.pump(0.3); user.pump(0.3)
+    clicks = [sorted({n for n, *_ in bot.sounds if 'bell' in n or 'button' in n}) for bot in (op, user)]
+    pressed = [is_(button, 'rigging:brass_button[powered=true]'), is_(lamp, 'redstone_lamp[lit=true]')]
+    op.pump(1.2); out = [is_(button, 'rigging:brass_button[powered=false]'), is_(lamp, 'redstone_lamp[lit=false]')]
+    expect(placed and all(pressed) and all(out) and clicks == [['minecraft:block.bell.use', 'minecraft:block.stone_button.click_on']] * 2,
+           f'a button on a wall is pressed, heard, lights the lamp and comes out again ({placed}, {pressed}, {clicks}, {out})')
+    op.run('setblock %d %d %d air' % button); hold('rigging:belaying_pin'); op.use_on(*wall, 3); op.pump(0.2); op.run('clear')
+    states = []
+    for _ in range(2): op.use_on(*button, 3); op.pump(1.0); states.append((is_(button, 'rigging:belaying_pin[face=wall,powered=true]'), is_(lamp, 'redstone_lamp[lit=true]')))
+    expect(states == [(True, True), (False, False)], f'a lever stays as it is put ({states})')
+    # A torch: on the ground, on the wall, out and lit again, and gone with its wall.
+    op.run('setblock %d %d %d air' % button); hold('rigging:signal_light', 4)
+    op.use_on(*wall, 3); op.pump(0.2); op.use_on(x + 1, fy - 1, z + 1, 1); op.pump(0.2); op.run('clear')
+    lit = [is_(button, 'rigging:signal_light[facing=south,lit=true]'), is_((x + 1, fy, z + 1), 'rigging:signal_light[facing=up,lit=true]')]
+    op.use_on(*button, 3); op.pump(0.3); lit.append(is_(button, 'rigging:signal_light[facing=south,lit=false]'))
+    op.use_on(*button, 3); op.pump(0.3); lit.append(is_(button, 'rigging:signal_light[facing=south,lit=true]'))
+    op.run('setblock %d %d %d air' % wall, 0.4); lit.append(is_(button, 'air'))
+    expect(all(lit), f'a torch stands and leans, is put out and lit again with a click, and drops with its wall ({lit})')
+    area(); op.run('clear'); op.run('gamerule spawn_mobs true')
+
 INTERACTION = 72
 
 def parlour(op, user):
@@ -8047,6 +8140,7 @@ def main():
     op.run('kill PlugUser', 0.6)
     log = open(os.path.join(folder, 'flint.log')).read() if os.path.exists(os.path.join(folder, 'flint.log')) else ''
     expect('[showcase] PlugUser died: PlugUser was killed' in log, 'the plugin hears about deaths')
+    user.send(12, vi(0)); user.pump(0.6)   # (Back to life: the dead hear nothing.)
 
     joins_now = int(open(joins_file).read().strip()) if os.path.exists(joins_file) else -1
     expect(joins_now == joins_before + 2 + EXTRA_JOINS, f'the plugin saves data in its folder ({joins_before} -> {joins_now})')
@@ -8086,6 +8180,7 @@ def main():
         vats(op, user)
     if has_rigging and 'rigging' in parts:
         rigging(op, user)
+        fixings(op, user)
     if has_tongues and 'tongues' in parts:
         tongues(op, out)
     if has_almanac and 'almanac' in parts:

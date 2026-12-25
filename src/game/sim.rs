@@ -149,6 +149,8 @@ mod plugin_fallen_tests;
 #[cfg(test)]
 mod plugin_fence_tests;
 #[cfg(test)]
+mod plugin_fixed_tests;
+#[cfg(test)]
 mod plugin_flat_tests;
 #[cfg(test)]
 mod plugin_hung_tests;
