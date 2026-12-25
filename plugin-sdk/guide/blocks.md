@@ -495,7 +495,7 @@ the north (-16 to 0), and it has to be in both:
   back to it, Java players bounce on it, and it blows up where vanilla's do. So `on_sleep`, `on_wake` and
   `on_set_spawn` tell of it too, and it is in `minecraft:beds`. Its states are vanilla's,
   `parlour:bed[facing=east,occupied=false,part=head]`, it goes as a whole, and it drops once.
-- It has no properties of its own, and no water stands in it. Whatever it looks like, one points at it
+- It has no properties of its own, holds no items, has no seats, and no water stands in it. Whatever it looks like, one points at it
   and lies on it nine sixteenths of a block high, so a model looks best with its cloth about there.
 - Its item is a flat picture that Flint draws of the bed, or your `item_texture`. One lies in a slot.
 - While somebody is in it, Bedrock players see one of vanilla's beds in its place, of the colour nearest

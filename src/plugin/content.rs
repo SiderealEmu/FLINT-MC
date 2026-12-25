@@ -855,6 +855,8 @@ fn like_problem(b: &CustomBlock) -> Option<String> {
         "have a picture for the lower half and one for the upper (`top`) only"
     } else if b.shape == BlockShape::Bed && has(&[2, 3, 4, 5, 6]) {
         "have a picture for the foot half and one for the head half (`top`) only"
+    } else if b.shape == BlockShape::Bed && (b.holds.is_some() || !b.seats.is_empty()) {
+        "are to lie down in when they are clicked: they hold no items and have no seats"
     } else if b.shape == BlockShape::Lever && has(&[2, 3, 4, 5, 6]) {
         "have a picture for the stick and one for its foot (`top`) only"
     } else if b.shape == BlockShape::Pane && has(&[2, 3, 4, 5, 6]) {
@@ -5150,6 +5152,7 @@ pub mod tests {
             (CustomBlock { turns: BlockTurn::Horizontal, ..of("a") }, "beds turn by themselves"),
             (CustomBlock { bottom: picture(), ..of("a") }, "beds have a picture for the foot half"),
             (CustomBlock { look: BlockLook::Unseen, ..of("a") }, "beds cannot be unseen"),
+            (CustomBlock { seats: vec![BlockSeat { at: Vec3 { x: 0.5, y: 0.5, z: 0.5 }, turned: 0.0 }], ..of("a") }, "beds are to lie down in"),
             (CustomBlock { properties: vec![BlockProperty { name: "lit".into(), values: Vec::new() }], ..of("a") }, "beds cannot have properties"),
         ] {
             assert!(block_problem(&b).is_some_and(|w| w.starts_with(why)), "{why}: {:?}", block_problem(&b));

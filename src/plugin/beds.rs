@@ -74,21 +74,50 @@ const COLORS: [[u8; 3]; 16] = [
     [21, 21, 26],
 ];
 
-/// Which colour of the game's beds is nearest to a picture (red for one that cannot be read).
+/// Which colour of the game's beds a picture looks most like: the one that most of its pixels are
+/// nearest to (red for one that cannot be read).
 pub fn color(png: &[u8]) -> u8 {
-    let Ok(picture) = Image::decode_png(png) else { return 14 };
-    let (mut sum, mut seen) = ([0u32; 3], 0);
-    for [r, g, b, alpha] in picture.rgba.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]) {
-        if alpha > 127 {
-            sum.iter_mut().zip([r, g, b]).for_each(|(sum, v)| *sum += v as u32);
-            seen += 1;
-        }
+    let Ok(picture) = Image::decode_png(png) else { return RED };
+    let mut votes = [0u32; 16];
+    for p in picture.rgba.chunks_exact(4).filter(|p| p[3] > 127) {
+        votes[nearest([p[0], p[1], p[2]]) as usize] += 1;
     }
-    if seen == 0 {
-        return 14;
+    (0..16).filter(|&i| votes[i as usize] > 0).max_by_key(|&i| (votes[i as usize], 16 - i)).unwrap_or(RED)
+}
+
+const RED: u8 = 14;
+/// White, light gray, gray and black, each with how bright the darkest is that looks like it.
+const GRAYS: [(u8, u8); 4] = [(0, 175), (8, 105), (7, 45), (15, 0)];
+
+/// The colour of the game's that is nearest to one. What is hardly coloured goes by how bright it is,
+/// all else by its hue before anything else, as people name colours.
+fn nearest(color: [u8; 3]) -> u8 {
+    let (hue, strong, bright) = hue(color);
+    if strong < 0.35 || bright < 32.0 {
+        return GRAYS.iter().find(|(_, from)| bright >= *from as f32).map_or(15, |(gray, _)| *gray);
     }
-    let away = |of: &[u8; 3]| -> u32 { (0..3).map(|i| (sum[i] / seen).abs_diff(of[i] as u32).pow(2)).sum() };
-    (0..16).min_by_key(|&i| away(&COLORS[i as usize])).unwrap_or(14)
+    let away = |i: &u8| {
+        let (h, s, b) = self::hue(COLORS[*i as usize]);
+        let turn = (h - hue).abs();
+        turn.min(360.0 - turn) * 2.0 + (b - bright).abs() * 0.5 + (s - strong).abs() * 75.0
+    };
+    (0..16).filter(|i| GRAYS.iter().all(|(gray, _)| gray != i)).min_by(|a, b| away(a).total_cmp(&away(b))).unwrap_or(RED)
+}
+
+/// A colour's hue in degrees, how strong it is (0 to 1), and how bright (0 to 255).
+fn hue(color: [u8; 3]) -> (f32, f32, f32) {
+    let [r, g, b] = color.map(f32::from);
+    let (most, least) = (r.max(g).max(b), r.min(g).min(b));
+    let range = most - least;
+    if range == 0.0 {
+        return (0.0, 0.0, most);
+    }
+    let sixth = match most {
+        _ if most == r => (g - b) / range,
+        _ if most == g => (b - r) / range + 2.0,
+        _ => (r - g) / range + 4.0,
+    };
+    ((sixth * 60.0).rem_euclid(360.0), range / most, most)
 }
 
 /// The keys of the pictures of a bed that Flint makes: the foot half and the head half from above, and
@@ -208,10 +237,31 @@ mod tests {
         assert!([0, 1, 4].iter().all(|&row| at(row, 0)[0] > 150 && at(row, 0)[1] < 40), "red at the feet");
         assert!([2, 3].iter().all(|&row| at(row, 0)[1] > 200), "white at the head");
         assert!((0..5).all(|row| at(row, 9)[0] < 130 && at(row, 9)[0] > at(row, 9)[2]), "and wood below");
-        assert_eq!([red, white, plain(16, [25, 25, 25, 255]), vec![1, 2]].map(|png| color(&png)), [14, 0, 15, 14]);
         // Its item shows all of it.
         let icon = Image::decode_png(&whole::icon(&bed)).unwrap();
         assert!(icon.rgba.chunks_exact(4).filter(|p| p[3] > 200).count() > 900);
+    }
+
+    #[test]
+    fn a_picture_looks_like_one_of_the_games_colors() {
+        assert!((0..16).all(|i| nearest(COLORS[i as usize]) == i), "each is its own");
+        // (Red, cyan, white, brown, black, lime, white and pink.)
+        for (seen, like) in [
+            ([170, 30, 30], 14),
+            ([46, 92, 74], 9),
+            ([196, 180, 143], 0),
+            ([120, 85, 50], 12),
+            ([20, 20, 24], 15),
+            ([90, 200, 60], 5),
+            ([240, 160, 185], 0),
+            ([240, 130, 165], 6),
+        ] {
+            assert_eq!(nearest(seen), like, "{seen:?}");
+        }
+        // What most of a picture is counts, not what it is on the average.
+        let mut quilt = Image::new(16, 16);
+        (0..256).for_each(|i| quilt.set(i % 16, i / 16, if i % 3 == 0 { [230, 220, 200, 255] } else { [50, 60, 160, 255] }));
+        assert_eq!([color(&quilt.encode_png()), color(&plain(16, [0; 4])), color(&[1, 2])], [11, RED, RED]);
     }
 
     #[test]

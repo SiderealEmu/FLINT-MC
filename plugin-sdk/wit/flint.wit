@@ -2138,7 +2138,8 @@ interface types {
         torch,
         /// A bed, as vanilla's: players and villagers sleep in it, the night passes, and it is where
         /// one comes back to. Its states are vanilla's (`facing`, `part` is `head` or `foot`,
-        /// `occupied`), so it has no properties of its own and no `turns`. `texture` is its foot half
+        /// `occupied`), so it has no properties of its own and no `turns`, and as one lies down in it with
+        /// a click, it holds no items and has no seats. `texture` is its foot half
         /// from above, with the foot of the bed at the bottom, and `top` its head half, with the
         /// pillow at the top (`texture` too without one). From those Flint makes a bed of the form of
         /// vanilla's, whose cover hangs down at the sides over a frame of wood. It may have a `model`
