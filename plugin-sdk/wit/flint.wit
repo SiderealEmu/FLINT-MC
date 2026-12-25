@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.131.0;
+package flint:plugin@0.132.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -5111,6 +5111,22 @@ interface server {
     /// nothing like it but the jerk of a blow, so that is what they see again and again, the more often
     /// the stronger; players can turn both down in their settings.
     shake-camera: func(player: s32, strength: f32, ticks: u32);
+    /// Bring what a player sees nearer: 2.0 twice as near, up to 10.0. 1.0: as ever again. Whether they
+    /// hold anything or not, and until they leave or the plugin stops. A second call takes the place
+    /// of the first. `ticks`: how long the view takes to get there on Bedrock (at most 200; Java's game
+    /// always takes a quarter of a second).
+    ///
+    /// Java: from the angle of view of the player's own settings; not for those who turned "FOV
+    /// Effects" down there, and the mouse turns them as fast as ever. Bedrock: its games draw no
+    /// angle of view below 30 degrees, so about 2.0 is the most there. Nobody who is held still
+    /// (`hold-still`) on Java sees anything of it.
+    set-zoom: func(player: s32, times: f32, ticks: u32);
+    /// How much nearer a spyglass brings things for a player, 1.0 to 10.0; none, and 10.0: as the game
+    /// has it. It can change while they look through one (`item-in-use` tells whether they do). It
+    /// stays a spyglass for everybody and everything else. Until they leave or the plugin stops.
+    ///
+    /// Java only, from 1.21.5 on. In other games a spyglass is as ever.
+    set-spyglass: func(player: s32, times: option<f32>);
     /// Show a player something of the game's own over everything else, for a moment. It does
     /// nothing to them.
     show-screen-effect: func(player: s32, what: screen-effect);

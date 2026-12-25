@@ -446,6 +446,8 @@ impl Sim {
             match deed {
                 Deed::OwnBody(id) => pl::Host::show_own_body(self, id, false),
                 Deed::BiomeLook(_) => self.undo_look(deed),
+                Deed::Zoom(id) => self.plug_zoom(id, 1.0, 0),
+                Deed::Spyglass(id) => self.plug_spyglass(id, None),
                 _ => {}
             }
         }

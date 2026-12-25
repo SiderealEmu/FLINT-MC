@@ -46,7 +46,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.131.0";
+pub const API_VERSION: &str = "0.132.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -5791,6 +5791,19 @@ impl server::Host for State {
         let strength = if strength.is_finite() { strength.clamp(0.0, 4.0) } else { 0.0 };
         self.meeting(player).shake_camera(player, strength, if strength > 0.0 { ticks.min(MOST_SHAKING) } else { 0 });
         self.did(Deed::Shaking(player), strength > 0.0 && ticks > 0);
+    }
+
+    fn set_zoom(&mut self, player: i32, times: f32, ticks: u32) {
+        let times = if times.is_finite() { times.clamp(1.0, 10.0) } else { 1.0 };
+        self.meeting(player).set_zoom(player, times, ticks.min(200));
+        self.did(Deed::Zoom(player), times > 1.0);
+    }
+
+    fn set_spyglass(&mut self, player: i32, times: Option<f32>) {
+        // (The game's own is one of 10.)
+        let times = times.filter(|t| t.is_finite() && *t < 10.0).map(|t| t.max(1.0));
+        self.meeting(player).set_spyglass(player, times);
+        self.did(Deed::Spyglass(player), times.is_some());
     }
 
     fn show_screen_effect(&mut self, player: i32, what: ScreenEffect) {

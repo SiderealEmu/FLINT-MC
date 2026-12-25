@@ -2713,6 +2713,20 @@ fn set_turn(v: &mut serde_json::Value, (x, y): (u32, u32), locked: bool) {
     }
 }
 
+/// The look of a spyglass that does less than the game's while somebody looks through it: nothing in
+/// their hand, itself in the hotbar; and its rim (`game::zoom`).
+fn raised_spyglass(zip: &mut Zip) {
+    let itself = serde_json::json!({ "type": "minecraft:model", "model": "minecraft:item/spyglass" });
+    let look = serde_json::json!({ "model": {
+        "type": "minecraft:select",
+        "property": "minecraft:display_context",
+        "cases": [{ "when": ["gui", "ground", "fixed"], "model": itself }],
+        "fallback": { "type": "minecraft:empty" },
+    } });
+    zip.file("assets/flint/items/spyglass_raised.json", &json(look));
+    zip.file("assets/flint/textures/misc/spyglass_rim.png", include_bytes!("../../assets/looks/spyglass_rim.png"));
+}
+
 /// The Java resource pack. For each item: an item definition (`assets/<plugin>/items`),
 /// a flat model and the texture (and an equipment asset for armour with a worn look). For
 /// each block: a cube model (or the model or box it is
@@ -2745,6 +2759,7 @@ fn java_pack(
     let mut zip = Zip::new();
     zip.file("pack.mcmeta", &java_meta("What this server's plugins add"));
     java_looks_then(items, item_art, looks, &mut zip);
+    raised_spyglass(&mut zip);
     for (it, art) in items.iter().zip(item_art) {
         let (ns, name) = split(&it.id);
         let Some(art) = art else {

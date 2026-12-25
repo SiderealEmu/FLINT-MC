@@ -440,6 +440,9 @@ mod plugin_renew;
 #[cfg(test)]
 mod plugin_renew_tests;
 mod plugin_sights;
+mod plugin_zoom;
+#[cfg(test)]
+mod plugin_zoom_tests;
 #[cfg(test)]
 mod plugin_sights_tests;
 pub use plugin_sights::Shaking;
@@ -4422,7 +4425,7 @@ impl Sim {
                     self.horn_tick(id, used);
                 } else if spear::charges(stack) {
                     self.spear_charge_tick(id, elapsed);
-                } else if info.name == "spyglass" && used >= 1200 {
+                } else if info.name == "spyglass" && used >= 1200 && !self.looks_nearer(id) {
                     // `SpyglassItem.finishUsingItem`: a minute is all.
                     self.stop_using(id);
                 } else {

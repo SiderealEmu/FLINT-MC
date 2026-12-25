@@ -1693,6 +1693,8 @@ pub trait Host {
         false
     }
     fn shake_camera(&mut self, id: i32, strength: f32, ticks: u32) {}
+    fn set_zoom(&mut self, id: i32, times: f32, ticks: u32) {}
+    fn set_spyglass(&mut self, id: i32, times: Option<f32>) {}
     fn show_screen_effect(&mut self, id: i32, what: ScreenEffect) {}
     fn set_sidebar(&mut self, plugin: &str, id: i32, title: &str, lines: &[String]) {}
     fn clear_sidebar(&mut self, plugin: &str, id: i32) {}
@@ -2164,6 +2166,9 @@ pub struct Plugins {
     pub next_renewal: u32,
     /// Java players whose view shakes (`shake-camera`).
     pub shaking: std::collections::BTreeMap<i32, crate::game::sim::Shaking>,
+    /// Java players who see everything nearer, or whose spyglass does less than others (`game::zoom`):
+    /// their games are told when they begin to run or to look through it.
+    pub nearer: std::collections::BTreeSet<i32>,
     /// The blocks plugins follow (`follow-blocks`).
     pub follows: follow::Follows,
     /// What blocks give off by themselves (`set-block-effects`).

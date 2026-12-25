@@ -41,6 +41,10 @@ pub enum Deed {
     View(i32),
     /// Their view shakes.
     Shaking(i32),
+    /// What they see is nearer.
+    Zoom(i32),
+    /// Their spyglass does not bring things as near as others.
+    Spyglass(i32),
     /// What the server list says.
     ServerList,
     /// The look a biome wears.
@@ -56,7 +60,7 @@ impl Deed {
             Deed::Flight(id) | Deed::Hidden(id) | Deed::Unnoticed(id) | Deed::Time(id) | Deed::Weather(id) | Deed::Clock(id, _) | Deed::Border(id) => Some(id),
             Deed::ListName(id) | Deed::ListOrder(id) | Deed::NameTag(id) | Deed::Disguise(id) | Deed::Skin(id) | Deed::Moves(id) => Some(id),
             Deed::OwnBody(id) | Deed::Fade(id) | Deed::Screen(id) | Deed::Block(id, ..) | Deed::Sea(id) => Some(id),
-            Deed::Compass(id) | Deed::View(id) | Deed::Shaking(id) => Some(id),
+            Deed::Compass(id) | Deed::View(id) | Deed::Shaking(id) | Deed::Zoom(id) | Deed::Spyglass(id) => Some(id),
             Deed::ServerList | Deed::BiomeLook(_) | Deed::Entity(_) => None,
         }
     }

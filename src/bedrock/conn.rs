@@ -310,6 +310,8 @@ struct Conn {
     own_hand: bool,
     /// A plugin has the camera (`scene`).
     in_scene: bool,
+    /// Its angle of view is not its own (`/camera`, or a plugin brought nearer what it sees).
+    other_angle: bool,
     /// The parts of the screen `/hud` hid, a bit for each, and what `/inputpermission` keeps the
     /// player's keys from.
     hidden_hud: u32,
@@ -717,6 +719,7 @@ impl Conn {
             own_hand: false,
             plugins_sent: false,
             in_scene: false,
+            other_angle: false,
             hidden_hud: 0,
             locks: 0,
             titles: pictures::Titles::default(),

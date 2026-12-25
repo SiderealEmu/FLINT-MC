@@ -67,6 +67,8 @@ impl Sim {
             Deed::Compass(id) => self.plug_compass(id, None),
             Deed::View(id) => self.plug_view_distance(id, None),
             Deed::Shaking(id) => self.plug_shake(id, 0.0, 0),
+            Deed::Zoom(id) => self.plug_zoom(id, 1.0, 0),
+            Deed::Spyglass(id) => self.plug_spyglass(id, None),
             Deed::ServerList => self.plug_server_list(None),
             // (Many at a time: `plugin_gone`.)
             Deed::Block(..) | Deed::Entity(_) => {}

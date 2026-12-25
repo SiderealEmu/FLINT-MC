@@ -389,6 +389,8 @@ pub struct Player {
     pub sky: Option<(f32, f32)>,
     /// How many chunks far a plugin lets them see, instead of what the server says.
     pub own_view: Option<i32>,
+    /// How much nearer plugins bring what they see, and what of it their game knows.
+    pub zoom: super::zoom::Zoom,
     /// How a plugin has the name above their head look.
     pub name_tag: Option<crate::plugin::NameTag>,
     /// How long a message takes there and back, as last measured (milliseconds).
@@ -845,6 +847,7 @@ impl Player {
             own_time: None,
             own_view: None,
             own_clocks: Vec::new(),
+            zoom: Default::default(),
             own_weather: None,
             sky: None,
             name_tag: None,
@@ -912,7 +915,7 @@ impl Player {
     }
 
     pub fn flight(&self) -> super::Flight {
-        super::Flight { allowed: self.fly_allowed, flying: self.flying, speed: self.fly_speed, walk: self.saved_speeds().1, still: self.held_still || self.in_scene }
+        super::Flight { allowed: self.fly_allowed, flying: self.flying, speed: self.fly_speed, walk: self.walk_for_view(), still: self.held_still || self.in_scene }
     }
 
     /// Their save's speeds in the air (times the usual one) and on foot, which other servers let
