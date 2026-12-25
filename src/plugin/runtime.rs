@@ -46,7 +46,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.127.0";
+pub const API_VERSION: &str = "0.128.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -5294,6 +5294,19 @@ impl server::Host for State {
 
     fn get_weather(&mut self) -> Weather {
         self.lightly().weather()
+    }
+
+    fn biome_looks(&mut self) -> Vec<BiomeLook> {
+        self.host().biome_looks()
+    }
+
+    fn set_biome_looks(&mut self, looks: Vec<(String, Option<String>)>) -> Result<(), String> {
+        let what = crate::data::biome_looks::find(&looks)?;
+        self.host().wear_looks(&what);
+        for (biome, look) in what {
+            self.did(Deed::BiomeLook(biome), look != 0);
+        }
+        Ok(())
     }
 
     fn set_weather(&mut self, weather: Weather, duration: Option<u32>) {

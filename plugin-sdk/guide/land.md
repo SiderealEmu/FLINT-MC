@@ -435,3 +435,28 @@ Nobody appears on top of a huge tree or a pillar of rock in such land: as soon a
 (with files like these, with something that grows on the surface, or by making the land itself), Flint
 looks for safe ground for new players and for those who come back without a bed. A plugin has nothing
 to do for that. Trees are known by the tags `leaves` and `logs`, so put blocks of your own into them.
+
+## Biomes that look different for a time
+
+A biome can put on a look, and take it off again, while everybody plays on: a wood in autumn,
+plains under snow. A look says what is different about one biome; the rest stays as it is.
+
+```rust
+// in content()
+.biome_look("moods", "winter/plains", "minecraft:plains", r##"{"temperature": 0.0, "effects": {"grass_color": "#8f8a5c"}}"##)
+// whenever you like
+server::set_biome_looks(&[("minecraft:plains".into(), Some("moods:winter/plains".into()))])?;
+server::set_biome_looks(&[("minecraft:plains".into(), None)])?;   // its own again
+```
+
+- Both editions show it: the colours of grass, leaves and water, the sky, fog, sounds and music,
+  and rain or snow. (Leaves of birch and spruce have a colour of their own in the Java game.)
+- The weather goes by the look too. Below 0.15 it snows, snow stays and water freezes. Nothing
+  melts by itself when it gets warm: that is up to you.
+- Everything else stays the biome's: its name in `server::biome`, its mobs, what grows, new land.
+- It holds for all worlds and all players, until you say otherwise or the plugin stops.
+- Players are told of all looks when they join, so new ones come with a restart, as new biomes do.
+  `server::biome_looks()` lists those for the biomes of this world. A look for a biome that is not
+  there (another plugin's) is left out without a word.
+- There can be 2,000. A change is sent chunk by chunk, the nearest first, and each client
+  draws them anew: something for a new season, not for every minute.

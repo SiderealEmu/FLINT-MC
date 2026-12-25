@@ -1511,6 +1511,11 @@ pub trait Host {
     fn weather(&self) -> Weather {
         Weather::Clear
     }
+    fn biome_looks(&mut self) -> Vec<BiomeLook> {
+        Vec::new()
+    }
+    /// Biomes by their numbers and what `data::biome_looks::find` gave for them.
+    fn wear_looks(&mut self, what: &[(u8, u16)]) {}
     fn set_weather(&mut self, weather: Weather, duration: Option<u32>) {}
     fn game_rule(&self, name: &str) -> Option<String> {
         None

@@ -127,6 +127,20 @@ impl Far {
         Far { opts, pipeline, state, viewers: Mutex::new(Vec::new()) }
     }
 
+    /// `World::looks_changed`.
+    pub(super) fn looks_changed(&self) -> Vec<ChunkPos> {
+        let forget = |(p, f): (&ChunkPos, &Arc<FarChunk>)| {
+            (*f.java.write(), *f.bedrock.write()) = (None, None);
+            *p
+        };
+        self.state.chunks.lock().iter().map(forget).collect()
+    }
+
+    pub(super) fn glance(&self, pos: ChunkPos) -> Option<Arc<Chunk>> {
+        let f = self.state.chunks.lock().get(&pos).cloned()?;
+        Some(f.chunk.glance())
+    }
+
     /// Whose players see them: what is nearest to one is made first, and what nobody sees any
     /// more is not made.
     pub fn serve(&self, views: &Arc<Views>) {
@@ -469,11 +483,17 @@ impl World {
             Some(Err(f)) => {
                 f.sent.store(self.now(), Ordering::Relaxed);
                 let chunk = f.chunk.glance();
+                // (Made anew if biomes put on another look meanwhile.)
+                let looks = crate::data::biome_looks::changes();
                 if java && f.java.read().is_none() {
-                    *f.java.write() = Some(Arc::new(JavaChunk::build(&chunk, self.compression_level, true, self.java_raw_below)));
+                    let e = Arc::new(JavaChunk::build(&chunk, self.compression_level, true, self.java_raw_below));
+                    let mut place = f.java.write();
+                    *place = (looks == crate::data::biome_looks::changes()).then_some(e);
                 }
                 if bedrock && f.bedrock.read().is_none() {
-                    *f.bedrock.write() = Some(Arc::new(BedrockChunk::build(&chunk, self.compression_level, true, pos)));
+                    let e = Arc::new(BedrockChunk::build(&chunk, self.compression_level, true, pos));
+                    let mut place = f.bedrock.write();
+                    *place = (looks == crate::data::biome_looks::changes()).then_some(e);
                 }
                 // Nothing else reads it but the makers of the chunks beside it, once.
                 drop(chunk);

@@ -4,6 +4,7 @@
 pub mod bedrock_states;
 pub mod generated;
 pub mod behavior;
+pub mod biome_looks;
 pub mod blocks;
 pub mod outlines;
 pub mod places;
@@ -113,12 +114,22 @@ fn with_pack_entries(reg: &str, mut vanilla: Vec<&str>, water: bool) -> Option<V
     }
     let before = vanilla.len();
     vanilla.retain(|name| !start_files::gone(&format!("{reg}/{}", name.strip_prefix("minecraft:").unwrap_or(name))));
-    if own.is_empty() && vanilla.len() == before {
+    let looks = if reg == "worldgen/biome" { biome_looks::files() } else { &[] };
+    if own.is_empty() && looks.is_empty() && vanilla.len() == before {
         return None;
     }
     let mut names: Vec<String> = vanilla.into_iter().map(start_files::full).collect();
     names.extend(own.keys().filter(|k| !names.contains(k)).cloned().collect::<Vec<_>>());
     names.sort_by(|a, b| start_files::id_order(a, b));
+    // What biomes can look like for a time comes after all that are real.
+    for look in looks {
+        let mut j = look.json.clone();
+        if water {
+            crate::looks::java::bedrock_water(&look.of, &mut j);
+        }
+        names.push(look.id.clone());
+        own.insert(look.id.clone(), j);
+    }
     let mut out = Vec::new();
     out.uvar(7);
     out.str(&start_files::full(reg));

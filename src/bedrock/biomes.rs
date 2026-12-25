@@ -2,7 +2,7 @@
 //! data packs. The game gives a biome it does not know its own colours, climate and rain
 //! from here.
 
-use crate::data::{blocks, start_files};
+use crate::data::{biome_looks, blocks, start_files};
 use crate::net::buf::{Put, Reader};
 use serde_json::Value;
 
@@ -14,7 +14,7 @@ const FIXED: usize = 2 + 2 + 5 * 4 + 4 + 1;
 
 /// The packet's body for this server.
 pub fn body() -> Vec<u8> {
-    if start_files::ids("worldgen/biome").next().is_none() {
+    if start_files::ids("worldgen/biome").next().is_none() && biome_looks::files().is_empty() {
         return VANILLA.to_vec();
     }
     with_own(&own().collect::<Vec<_>>()).expect("the recorded biome list is whole")
@@ -22,17 +22,19 @@ pub fn body() -> Vec<u8> {
 
 struct Own {
     name: String,
+    /// The biome whose tags it has: itself, but for a look of one.
+    of: String,
     id: i16,
     json: Value,
 }
 
-/// The packs' new biomes. (What a pack changes in a vanilla biome is up to the game's own
+/// The packs' new biomes, and the looks biomes can take on. (What a pack changes in a vanilla biome is up to the game's own
 /// definition of it, which goes by the biome's id.)
 fn own() -> impl Iterator<Item = Own> {
     blocks::registry().biomes.iter().filter(|b| b.1 >= blocks::FIRST_BEDROCK_PACK_BIOME).filter_map(|&(name, id)| {
         let json = start_files::get(&format!("worldgen/biome/{name}"))??;
-        Some(Own { name: start_files::full(name), id, json })
-    })
+        Some(Own { name: start_files::full(name), of: start_files::full(name), id, json })
+    }).chain(biome_looks::files().iter().enumerate().map(|(i, l)| Own { name: l.id.clone(), of: start_files::full(&l.of), id: biome_looks::bedrock_id(i), json: l.json.clone() }))
 }
 
 fn with_own(own: &[Own]) -> Option<Vec<u8>> {
@@ -78,7 +80,7 @@ fn with_own(own: &[Own]) -> Option<Vec<u8>> {
         out.f32_le(0.2);
         out.i32_le(water_colour(&b.json));
         out.bool(rain);
-        let tags = tags(&b.name);
+        let tags = tags(&b.of);
         out.bool(true);
         out.uvar(tags.len() as u32);
         for t in tags {
@@ -163,7 +165,7 @@ mod tests {
     fn a_packs_biome_joins_the_list() {
         let json: &'static Value =
             Box::leak(Box::new(serde_json::json!({"temperature": 0.05, "downfall": 0.4, "has_precipitation": true, "effects": {"water_color": "#102030"}})));
-        let list = read(&with_own(&[Own { name: "pack:ice".into(), id: 30000, json: json.clone() }]).unwrap());
+        let list = read(&with_own(&[Own { name: "pack:ice".into(), of: "pack:ice".into(), id: 30000, json: json.clone() }]).unwrap());
         assert_eq!(list.len(), 91);
         assert_eq!(list[..90], read(VANILLA)[..]);
         let tags = ["overworld", "animal", "monster"].map(String::from).to_vec();

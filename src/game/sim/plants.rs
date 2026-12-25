@@ -360,7 +360,7 @@ impl Turn {
         self.raining || {
             let c = chunk.read();
             let top = c.top(HM_MOTION_BLOCKING, x, z);
-            biome::cold_enough_to_snow(c.biome(x, top, z), x, top - 1, z, world.sea_level())
+            biome::cold_enough_now(c.biome(x, top, z), x, top - 1, z, world.sea_level())
         }
     }
 
@@ -867,7 +867,7 @@ impl Sim {
         }) else {
             return false;
         };
-        top <= p[1] && biome::data().get(b as usize).is_some_and(|d| d.precipitation) && !biome::cold_enough_to_snow(b, p[0], p[1], p[2], self.world.sea_level())
+        top <= p[1] && biome::climate_now(b).precipitation && !biome::cold_enough_now(b, p[0], p[1], p[2], self.world.sea_level())
     }
 
     // ---------- crops ----------
