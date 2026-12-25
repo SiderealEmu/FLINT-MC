@@ -275,6 +275,29 @@ Content::new()
 - Checked with unit tests, and the ore in the Nether with a scripted Java client;
   not yet in a real game.
 
+## Weather in one place
+
+`server::set_weather` changes the sky over everybody. With areas it rains in one valley and is fine in the next:
+
+```rust
+server::set_weather_areas(Dimension::Overworld, Some(&[
+    WeatherArea::rain(120.0, -300.0, 200.0),   // x, z, and how far it reaches
+    WeatherArea { thunder: 0.4, ..WeatherArea::storm(900.0, 0.0, 350.0) },
+]))?;
+let sky = server::weather_at(location);         // sky.rain and sky.thunder, 0 to 1
+server::set_weather_areas(Dimension::Overworld, None)?; // the world's own weather again
+```
+
+- All goes by it: fires go out, farmland is wet, cauldrons fill, snow lies and lightning strikes only where the
+  weather is, and each player sees and hears that of the place they are at, on both editions. It
+  fades in and out over up to five seconds.
+- Say the areas anew once or twice a second to let them drift. The new list takes the place of the old one.
+- The biome still decides what falls: rain, snow or, in a desert, nothing at all.
+- While areas are set, `/weather` and the world's own cycle change nothing that anybody notices there.
+  `on_weather_change` still tells of them, if your plugin wants to answer with a storm of its own.
+- Not everything knows of places: bees stay in their hives and predicates in data packs say it rains by the
+  whole dimension.
+
 ## Templates, trees and structures
 
 A template is a piece of land to put down as often as one likes. The server has the game's own

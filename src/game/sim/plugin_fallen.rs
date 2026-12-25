@@ -23,6 +23,7 @@ impl Sim {
         let place = self.place();
         self.off_all_screens(plugin);
         self.plugins.forget(plugin);
+        self.time.skies.forget(plugin);
         for f in &mut self.forced.by_dim {
             f.let_go_of(plugin);
         }
@@ -51,6 +52,7 @@ impl Sim {
             Deed::Fogs(id) => self.set_fogs(id, Vec::new()),
             Deed::Time(id) => self.plug_player_time(id, None),
             Deed::Weather(id) => self.plug_player_weather(id, None),
+            Deed::Clock(id, clock) => self.plug_player_clock(id, clock, None),
             Deed::Border(id) => _ = self.set_player_border(id, None),
             Deed::ListName(id) => self.plug_list_name(id, None),
             Deed::ListOrder(id) => self.plug_list_order(id, 0),

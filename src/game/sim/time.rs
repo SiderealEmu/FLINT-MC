@@ -3,7 +3,8 @@
 
 use super::Sim;
 use crate::game::envattr::{self, Attr, Now, Val};
-use crate::game::time::{Clocks, MoveResult, TimeSync};
+use crate::game::skies;
+use crate::game::time::{Clocks, MoveResult, TimeSync, WeatherUpdate};
 use crate::game::Event;
 use crate::world::dim::Dim;
 use crate::world::ChunkPos;
@@ -24,10 +25,11 @@ impl Sim {
         if let Some(clocks) = changes.sync {
             self.send_time(clocks);
         }
+        self.tick_skies();
         if let Some(w) = changes.weather {
             let ev = Arc::new(Event::Weather(w));
             self.players.overhear_all(&ev);
-            for p in self.players.all().filter(|p| p.own_weather.is_none() && !p.at_a_show()) {
+            for p in self.players.all().filter(|p| p.own_weather.is_none() && p.sky.is_none() && !p.at_a_show()) {
                 let _ = p.tx.send(ev.clone());
             }
         }
@@ -38,7 +40,7 @@ impl Sim {
         let ev = Arc::new(Event::Time(t.clone()));
         self.players.overhear_all(&ev);
         for p in self.players.all().filter(|p| !p.at_a_show()) {
-            if p.own_time.is_some() {
+            if p.own_time.is_some() || !p.own_clocks.is_empty() {
                 p.send(Event::Time(Self::time_for(p, t.clone())));
             } else {
                 let _ = p.tx.send(ev.clone());
@@ -136,13 +138,96 @@ impl Sim {
         self.plugin_weather(was);
     }
 
-    /// `Level.isRaining`: it does only where there is weather at all.
+    /// `Level.isRaining`: it does only where there is weather at all. Where plugins say where it
+    /// rains: whether it does anywhere (`rains_over` knows of a place).
     pub(crate) fn is_raining(&self) -> bool {
-        self.time.is_raining() && self.dim().has_weather()
+        match self.time.skies.of(self.dim()) {
+            None => self.time.is_raining() && self.dim().has_weather(),
+            Some(areas) => areas.iter().any(|a| skies::rains((a.rain, a.thunder))) && self.dim().has_weather(),
+        }
     }
 
     pub(crate) fn is_thundering(&self) -> bool {
-        self.time.is_thundering() && self.dim().has_weather()
+        match self.time.skies.of(self.dim()) {
+            None => self.time.is_thundering() && self.dim().has_weather(),
+            Some(areas) => areas.iter().any(|a| skies::thunders((a.rain, a.thunder))) && self.dim().has_weather(),
+        }
+    }
+
+    /// The same of a column of blocks.
+    pub(crate) fn rains_over(&self, x: i32, z: i32) -> bool {
+        match self.time.skies.of(self.dim()) {
+            None => self.is_raining(),
+            Some(areas) => self.dim().has_weather() && skies::rains(skies::at(areas, x as f64 + 0.5, z as f64 + 0.5)),
+        }
+    }
+
+    pub(crate) fn thunders_over(&self, x: i32, z: i32) -> bool {
+        match self.time.skies.of(self.dim()) {
+            None => self.is_thundering(),
+            Some(areas) => self.dim().has_weather() && skies::thunders(skies::at(areas, x as f64 + 0.5, z as f64 + 0.5)),
+        }
+    }
+
+    /// How strong the rain and the thunder are at a place, as clients are told it.
+    pub(crate) fn sky_over(&self, dim: Dim, x: f64, z: f64) -> (f32, f32) {
+        match self.time.skies.of(dim) {
+            _ if !dim.has_weather() => (0.0, 0.0),
+            None => (self.time.rain_level(), self.time.thunder_strength()),
+            Some(areas) => skies::at(areas, x, z),
+        }
+    }
+
+    /// The same, but of the world's weather clients hear everywhere, whatever their dimension makes
+    /// of it.
+    pub(super) fn sky_told(&self, dim: Dim, x: f64, z: f64) -> (f32, f32) {
+        match self.time.skies.of(dim) {
+            None => (self.time.rain_level(), self.time.thunder_strength()),
+            Some(_) => self.sky_over(dim, x, z),
+        }
+    }
+
+    /// A player comes to where plugins say what weather there is, or from there: what they are
+    /// told now, all at once.
+    pub(super) fn under_new_sky(&mut self, id: i32) -> Option<WeatherUpdate> {
+        let (dim, pos) = self.players.get(&id).map(|p| (p.snap.dim, p.snap.pos))?;
+        let there = self.time.skies.of(dim).is_some();
+        let sky = self.sky_told(dim, pos.x, pos.z);
+        let p = self.players.get_mut(&id).filter(|p| there || p.sky.is_some())?;
+        p.sky = there.then_some(sky);
+        let (rain, thunder) = p.own_weather.unwrap_or(sky);
+        Some(WeatherUpdate { started: Some(skies::rains((rain, thunder))), rain: Some(rain), thunder: Some(thunder) })
+    }
+
+    /// Players see the weather of the place they are at, where plugins say what that is: it comes
+    /// and goes as slowly as the world's does.
+    pub(super) fn tick_skies(&mut self) {
+        let any = self.time.skies != Default::default();
+        let mut out = Vec::new();
+        for p in self.players.all().filter(|p| p.own_weather.is_none() && (any || p.sky.is_some()) && !p.at_a_show()) {
+            let there = self.time.skies.of(p.snap.dim).is_some();
+            if !there && p.sky.is_none() {
+                continue;
+            }
+            let to = self.sky_told(p.snap.dim, p.snap.pos.x, p.snap.pos.z);
+            // (The world's, which they saw until now.)
+            let was = p.sky.unwrap_or((self.time.rain_level(), self.time.thunder_strength()));
+            let step = |from: f32, to: f32| from + (to - from).clamp(-0.01, 0.01);
+            let now = (step(was.0, to.0), step(was.1, to.1));
+            // Back under the world's sky, once they see no other any more.
+            let sky = (there || now != to).then_some(now);
+            if sky != p.sky || now != was {
+                out.push((p.snap.id, sky, was, now));
+            }
+        }
+        for (id, sky, was, now) in out {
+            let Some(p) = self.players.get_mut(&id) else { continue };
+            p.sky = sky;
+            if now != was {
+                let started = (skies::rains(was) != skies::rains(now)).then(|| skies::rains(now));
+                p.send(Event::Weather(WeatherUpdate { started, rain: Some(now.0), thunder: Some(now.1) }));
+            }
+        }
     }
 
     /// What the environment attributes of the active level go by right now.

@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::game::command_out::CmdEvent;
-use crate::game::time::{DAY, OVERWORLD, TimeSync, WeatherUpdate};
+use crate::game::time::{ClockNet, DAY, OVERWORLD, TimeSync, WeatherUpdate};
 use crate::nbt::Tag;
 use crate::plugin::deeds::Deed;
 use crate::plugin::{self as pl, Announce, Ev, Queued};
@@ -20,6 +20,14 @@ pub(in crate::game) enum OwnTime {
 }
 
 impl OwnTime {
+    /// A clock that has no days, such as one of a plugin's.
+    fn turn(self, c: &mut ClockNet) {
+        match self {
+            OwnTime::Fixed(ticks) => (c.total, c.partial, c.rate) = (ticks, 0.0, 0.0),
+            OwnTime::Ahead(ticks) => c.total += ticks,
+        }
+    }
+
     /// The world's clocks as this player is told them.
     fn apply(self, mut t: TimeSync) -> TimeSync {
         for (_, c) in t.clocks.iter_mut().filter(|(i, _)| *i == OVERWORLD) {
@@ -197,7 +205,12 @@ impl Sim {
     // ---------- a time and weather of one's own ----------
 
     /// The clocks as player `p` is told them.
-    pub(super) fn time_for(p: &Player, t: TimeSync) -> TimeSync {
+    pub(super) fn time_for(p: &Player, mut t: TimeSync) -> TimeSync {
+        for (clock, own) in &p.own_clocks {
+            for (_, c) in t.clocks.iter_mut().filter(|(i, _)| i == clock) {
+                own.turn(c);
+            }
+        }
         match p.own_time {
             Some(own) => own.apply(t),
             None => t,
@@ -208,6 +221,7 @@ impl Sim {
     pub(super) fn weather_for(&self, p: &Player) -> Option<(f32, f32)> {
         match p.own_weather {
             Some(w) => Some(w).filter(|w| w.0 > 0.0),
+            None if p.sky.is_some() => p.sky.filter(|w| w.0 > 0.0),
             None => self.join_weather(),
         }
     }
@@ -224,11 +238,29 @@ impl Sim {
     }
 
     pub(super) fn plug_player_weather(&mut self, id: i32, weather: Option<pl::Weather>) {
-        let world = (self.time.rain_level(), self.time.thunder_strength());
+        let Some((dim, pos)) = self.players.get(&id).map(|p| (p.snap.dim, p.snap.pos)) else { return };
+        let world = self.sky_told(dim, pos.x, pos.z);
+        let areas = self.time.skies.of(dim).is_some();
         let Some(p) = self.players.get_mut(&id) else { return };
         p.own_weather = weather.map(strengths);
+        p.sky = areas.then_some(world);
         let (rain, thunder) = p.own_weather.unwrap_or(world);
         p.send(Event::Weather(WeatherUpdate { started: Some(rain > 0.0), rain: Some(rain), thunder: Some(thunder) }));
+    }
+
+    /// One of the world's clocks as only this player sees it.
+    pub(super) fn plug_player_clock(&mut self, id: i32, clock: usize, time: Option<pl::PlayerTime>) {
+        let now = self.clock_ticks(clock);
+        let mut all = self.full_time_sync();
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.own_clocks.retain(|c| c.0 != clock);
+        if let Some(t) = time {
+            let ticks = t.ticks as i64;
+            p.own_clocks.push((clock, if t.moving { OwnTime::Ahead(ticks - now) } else { OwnTime::Fixed(ticks) }));
+        }
+        // (Set many times a second to have something fade: only what changed is told.)
+        all.clocks.retain(|c| c.0 == clock);
+        p.send(Event::Time(Self::time_for(p, all)));
     }
 
     // ---------- frost ----------
@@ -388,6 +420,7 @@ impl Sim {
         self.plugin_disguises_clear();
         self.plugin_chunks_clear();
         self.plugin_entities_clear();
+        self.time.skies.clear();
         let ids: Vec<i32> = self.players.all_ids().copied().collect();
         for id in ids {
             self.end_own_flight(id);
@@ -404,6 +437,7 @@ impl Sim {
             if weather {
                 self.plug_player_weather(id, None);
             }
+            self.end_own_clocks(id);
             self.plug_hide(id, None);
             self.plug_unnoticed(id, pl::Onlookers::empty());
             self.plug_list_name(id, None);
@@ -414,6 +448,11 @@ impl Sim {
                 pl::Host::show_own_body(self, id, false);
             }
         }
+    }
+
+    fn end_own_clocks(&mut self, id: i32) {
+        let clocks: Vec<usize> = self.players.get(&id).iter().flat_map(|p| &p.own_clocks).map(|c| c.0).collect();
+        clocks.into_iter().for_each(|c| self.plug_player_clock(id, c, None));
     }
 
     /// A player flies again as their game mode has it.

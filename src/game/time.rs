@@ -191,6 +191,8 @@ pub struct Time {
     /// In the order of `envattr::clocks`.
     pub clocks: Vec<Clock>,
     pub weather: Weather,
+    /// Where plugins say what weather there is, instead of the above. (Not saved.)
+    pub skies: super::skies::Skies,
     rain: f32,
     o_rain: f32,
     thunder: f32,
@@ -199,7 +201,7 @@ pub struct Time {
 
 impl Default for Time {
     fn default() -> Self {
-        Time { clocks: vec![Clock::default(); envattr::clocks().len()], weather: Weather::default(), rain: 0.0, o_rain: 0.0, thunder: 0.0, o_thunder: 0.0 }
+        Time { clocks: vec![Clock::default(); envattr::clocks().len()], weather: Weather::default(), skies: Default::default(), rain: 0.0, o_rain: 0.0, thunder: 0.0, o_thunder: 0.0 }
     }
 }
 

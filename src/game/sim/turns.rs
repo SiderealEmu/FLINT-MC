@@ -301,7 +301,7 @@ impl Sim {
                             break;
                         }
                         self.mobs.shoves.give(m);
-                        let mut cx = t.env.cx(&t.region, scene, &mut t.out);
+                        let mut cx = t.env.cx_at(&t.region, scene, &mut t.out, [m.pos[0], m.pos[2]]);
                         cx.poi = look.poi;
                         cx.hive_full = &hive_full;
                         mob::tick::tick(m, &mut cx);
@@ -386,7 +386,7 @@ impl Sim {
             }
             let hives = &self.eng.spawners.hive;
             let hive_full = |p: [i32; 3]| hives.get(&p).is_some_and(|h| h.full());
-            let mut cx = t.env.cx(&t.region, &scene, &mut t.out);
+            let mut cx = t.env.cx_at(&t.region, &scene, &mut t.out, [m.pos[0], m.pos[2]]);
             cx.poi = &self.mobs.poi;
             cx.hive_full = &hive_full;
             if !gear {
@@ -403,7 +403,7 @@ impl Sim {
                 if let Some(m) = self.mobs.list.get_mut(&id).filter(|m| !m.removed) {
                     let hives = &self.eng.spawners.hive;
                     let hive_full = |p: [i32; 3]| hives.get(&p).is_some_and(|h| h.full());
-                    let mut cx = t.env.cx(&t.region, &scene, &mut t.out);
+                    let mut cx = t.env.cx_at(&t.region, &scene, &mut t.out, [m.pos[0], m.pos[2]]);
                     cx.poi = &self.mobs.poi;
                     cx.hive_full = &hive_full;
                     mob::tick::lives(m, &mut cx);

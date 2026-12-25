@@ -810,6 +810,12 @@ pub trait Host {
     }
     fn set_player_time(&mut self, id: i32, time: Option<PlayerTime>) {}
     fn set_player_weather(&mut self, id: i32, weather: Option<Weather>) {}
+    /// `clock`: its place in `envattr::clocks`.
+    fn set_player_clock(&mut self, id: i32, clock: usize, time: Option<PlayerTime>) {}
+    fn set_weather_areas(&mut self, plugin: &str, dim: Dimension, areas: Option<Vec<WeatherArea>>) {}
+    fn weather_at(&self, at: Location) -> SkyStrength {
+        SkyStrength { rain: 0.0, thunder: 0.0 }
+    }
     fn set_frozen_ticks(&mut self, id: i32, ticks: u32) {}
     fn set_list_name(&mut self, id: i32, name: Option<&str>) {}
     fn set_list_order(&mut self, id: i32, order: i32) {}

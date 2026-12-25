@@ -1057,6 +1057,10 @@ side ([guide](plugin-sdk/README.md), in chapters).
   screen and the key for quick actions, a page in Bedrock's settings, `/menu`. With it plugins know what somebody plays
   with (version, device, touch or keys) and for how long they have done nothing, and use the game's selectors.
 - [ ] See the server's page in the settings of a real Bedrock game
+- [x] Weather that is in some places and not in others: rain, snow and thunder in areas that a plugin lays out and
+  moves, for the players there and for all that goes by the weather (`set-weather-areas`, `weather-at`, API 0.127).
+- [x] A clock of one's own for each player (`set-player-clock`, API 0.127), so that a plugin's timelines fade fog and the
+  colours of the sky for one Java player.
 - [x] Plugins are tested without a game: `flint --test-plugin` plays tests written in plain words
   ("Alex joins", "Alex runs /shop", "Alex sees ...") on a server of their own, for Java and for
   Bedrock. The example plugins' tests run with Flint's own.

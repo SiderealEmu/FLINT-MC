@@ -77,6 +77,7 @@ pub mod sequences;
 pub(crate) mod player;
 pub(crate) mod sim;
 pub mod command_out;
+pub mod skies;
 pub mod time;
 pub mod trade;
 pub mod transform;
