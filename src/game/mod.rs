@@ -1387,6 +1387,8 @@ pub enum ToGame {
     Command { id: i32, line: String, signed: chat::SignedArgs },
     /// The console or RCON ran a command; the output lines come back.
     ServerCommand { line: String, rcon: bool, reply: oneshot::Sender<Vec<String>> },
+    /// How a line typed on the console can go on: from which character on, and the words.
+    Complete { line: String, reply: std::sync::mpsc::Sender<(usize, Vec<String>)> },
     /// Java tab completion for `text` (the chat box contents, with the `/`).
     Suggest { id: i32, transaction: i32, text: String },
     /// A player answered form `form` (or closed it), as their game sent it.
@@ -1440,6 +1442,59 @@ impl ToGame {
         )
     }
 
+    /// It has to do with the player and what is within their reach, and nothing else in the level.
+    /// (Whatever is not in here finds all of the level. The next tick takes it apart again.)
+    fn stays_near(&self) -> bool {
+        self.waits()
+            || matches!(
+                self,
+                ToGame::Chat { .. }
+                    | ToGame::ChatKey { .. }
+                    | ToGame::Stab { .. }
+                    | ToGame::Dig { .. }
+                    | ToGame::ClickTooSoon { .. }
+                    | ToGame::UseItemOn { .. }
+                    | ToGame::UseItem { .. }
+                    | ToGame::ReleaseUse { .. }
+                    | ToGame::CancelUse { .. }
+                    | ToGame::Flying { .. }
+                    | ToGame::Glide { .. }
+                    | ToGame::RideJump { .. }
+                    | ToGame::Dismount { .. }
+                    | ToGame::SelectSlot { .. }
+                    | ToGame::SwapHands { .. }
+                    | ToGame::DropHeld { .. }
+                    | ToGame::Click { .. }
+                    | ToGame::Guess { .. }
+                    | ToGame::CloseScreen { .. }
+                    | ToGame::VehicleInventory { .. }
+                    | ToGame::Button { .. }
+                    | ToGame::Rename { .. }
+                    | ToGame::SelectTrade { .. }
+                    | ToGame::CrafterSlot { .. }
+                    | ToGame::SetBeacon { .. }
+                    | ToGame::PlaceRecipe { .. }
+                    | ToGame::BookSettings { .. }
+                    | ToGame::RecipeSeen { .. }
+                    | ToGame::CreativeSet { .. }
+                    | ToGame::StackRequest { .. }
+                    | ToGame::MapRequest { .. }
+                    | ToGame::PickBlock { .. }
+                    | ToGame::PickEntity { .. }
+                    | ToGame::PickSlot { .. }
+                    | ToGame::Attack { .. }
+                    | ToGame::InteractEntity { .. }
+                    | ToGame::ViewDistance { .. }
+                    | ToGame::ChunkRadius { .. }
+                    | ToGame::SkinLayers { .. }
+                    | ToGame::SeenAdvancements { .. }
+                    | ToGame::RequestStats { .. }
+                    | ToGame::Loaded { .. }
+                    | ToGame::HasPack { .. }
+                    | ToGame::HasLook { .. }
+            )
+    }
+
     /// Who hears at once of what comes of it, and not only when the tick ends: whoever did it, and
     /// who is hit by a blow. Everybody hears what is said and what the server does.
     pub fn answers(&self) -> Answers {
@@ -1469,7 +1524,7 @@ impl ToGame {
             ToGame::Loaded { id } | ToGame::LeaveBed { id } | ToGame::Dismount { id } | ToGame::VehicleInventory { id } | ToGame::Act { id, .. } | ToGame::RequestStats { id } | ToGame::Ask { id, .. } | ToGame::SetCommandBlock { id, .. } => Some(*id),
             ToGame::SetStructureBlock { id, .. } | ToGame::ExportStructure { id, .. } | ToGame::SetJigsawBlock { id, .. } | ToGame::JigsawGenerate { id, .. } | ToGame::SetTestBlock { id, .. } | ToGame::TestInstanceAction { id, .. } => Some(*id),
             ToGame::MoveVehicle { id, .. } | ToGame::Paddle { id, .. } | ToGame::SteerBoat { id, .. } | ToGame::Input { id, .. } | ToGame::RideJump { id, .. } | ToGame::CartCommand { id, .. } | ToGame::LookAt { id, .. } => Some(*id),
-            ToGame::Join { .. } | ToGame::Admit { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Hold { .. } | ToGame::KeepHistory(_) | ToGame::Tell { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } => None,
+            ToGame::Join { .. } | ToGame::Admit { .. } | ToGame::SetSkin { .. } | ToGame::Save { .. } | ToGame::Hold { .. } | ToGame::KeepHistory(_) | ToGame::Tell { .. } | ToGame::Stop { .. } | ToGame::ServerCommand { .. } | ToGame::Complete { .. } | ToGame::Freeze { .. } | ToGame::Thaw | ToGame::Discard { .. } | ToGame::Management { .. } | ToGame::Filtered { .. } | ToGame::Speaks { .. } => None,
             ToGame::HasPack { id } | ToGame::HasLook { id } | ToGame::TextFiltering { id, .. } | ToGame::DebugSubscriptions { id, .. } => Some(*id),
         }
     }
@@ -1819,6 +1874,13 @@ impl GameHandle {
         let (reply, rx) = oneshot::channel();
         self.send(ToGame::ServerCommand { line, rcon, reply });
         rx
+    }
+    /// How a line typed on the console can go on (`ToGame::Complete`). Waits for the game, but not
+    /// for one that is stuck.
+    pub fn complete(&self, line: String) -> Option<(usize, Vec<String>)> {
+        let (reply, answer) = std::sync::mpsc::channel();
+        self.send(ToGame::Complete { line, reply });
+        answer.recv_timeout(std::time::Duration::from_secs(1)).ok()
     }
     /// Run a management server method on the game thread.
     pub async fn management(&self, method: &'static str, param: Option<serde_json::Value>, conn: u32) -> crate::management::RpcResult {

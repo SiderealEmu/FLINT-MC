@@ -6,7 +6,7 @@
 
 use crate::nbt::{self, Compound, Tag};
 use crate::world::{datafix, region::RegionStore};
-use std::cell::RefCell;
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -48,11 +48,18 @@ pub struct Loaded {
     pub poi: Option<Compound>,
 }
 
-pub struct Store {
-    jobs: mpsc::Sender<Job>,
+/// The way back.
+struct Came {
     done: mpsc::Receiver<Loaded>,
     /// How many reads of a chunk have not been answered yet (looked up only).
-    asked: RefCell<HashMap<(i32, i32), u32>>,
+    asked: HashMap<(i32, i32), u32>,
+    /// What came for another area of the level (`sim/areas.rs`) than the one that looked.
+    waits: Vec<Loaded>,
+}
+
+pub struct Store {
+    jobs: mpsc::Sender<Job>,
+    came: Mutex<Came>,
     thread: std::thread::JoinHandle<()>,
 }
 
@@ -146,11 +153,11 @@ impl Store {
                 }
             })
             .expect("entity io thread");
-        Store { jobs, done, asked: RefCell::default(), thread }
+        Store { jobs, came: Mutex::new(Came { done, asked: HashMap::new(), waits: Vec::new() }), thread }
     }
 
     pub fn read(&self, cx: i32, cz: i32) {
-        *self.asked.borrow_mut().entry((cx, cz)).or_default() += 1;
+        *self.came.lock().asked.entry((cx, cz)).or_default() += 1;
         let _ = self.jobs.send(Job::Read(cx, cz));
     }
 
@@ -176,7 +183,8 @@ impl Store {
 
     /// Wait for the chunks that were asked for, if any: `take_loaded` has them all then.
     pub fn wait_read(&self) {
-        if !self.asked.borrow().is_empty() {
+        let waits = !self.came.lock().asked.is_empty();
+        if waits {
             self.read_pois(Vec::new());
         }
     }
@@ -202,9 +210,11 @@ impl Store {
 
     /// Chunks read since the last call. A chunk that was asked for again before its answer
     /// came is only given as the last read found it: something may have been saved in it
-    /// between the two, which the first one knows nothing of.
-    pub fn take_loaded(&self) -> Vec<Loaded> {
-        let mut asked = self.asked.borrow_mut();
+    /// between the two, which the first one knows nothing of. Only those that are `mine`: the
+    /// others wait for whoever asks for them.
+    pub fn take_loaded(&self, mine: impl Fn((i32, i32)) -> bool) -> Vec<Loaded> {
+        let mut came = self.came.lock();
+        let Came { done, asked, waits } = &mut *came;
         let mut last = |l: &Loaded| {
             let Some(n) = asked.get_mut(&(l.cx, l.cz)) else { return true };
             *n -= 1;
@@ -214,7 +224,8 @@ impl Store {
             }
             last
         };
-        self.done.try_iter().filter(|l| last(l)).collect()
+        waits.extend(done.try_iter().filter(|l| last(l)));
+        waits.extract_if(.., |l| mine((l.cx, l.cz))).collect()
     }
 
     /// The dimension goes: finish what is queued and let go of the files. Nothing is written
@@ -323,7 +334,7 @@ mod tests {
         s.read(3, -2);
         s.read(40, 40);
         s.flush();
-        let got = s.take_loaded();
+        let got = s.take_loaded(|_| true);
         assert_eq!(got.len(), 2);
         assert_eq!((got[0].cx, got[0].cz, got[0].entities.len()), (3, -2, 2));
         assert_eq!(got[0].poi.as_ref().and_then(|c| c.int("DataVersion")), Some(DATA_VERSION as i64));
@@ -335,11 +346,11 @@ mod tests {
         s.append(5, 5, vec![a.clone()]);
         s.read(5, 5);
         s.flush();
-        let got = s.take_loaded();
+        let got = s.take_loaded(|_| true);
         assert_eq!(got.iter().map(|l| (l.cx, l.cz, l.entities.len())).collect::<Vec<_>>(), [(5, 5, 1)]);
         s.read(5, 5);
         s.flush();
-        assert_eq!(s.take_loaded().len(), 1, "and the next read is answered as ever");
+        assert_eq!(s.take_loaded(|_| true).len(), 1, "and the next read is answered as ever");
         // Closed, it has written all it was given, and the files can be moved.
         (0..300).for_each(|x| s.write(x, 7, vec![a.clone()]));
         s.close();
@@ -348,7 +359,7 @@ mod tests {
         let s = Store::open(moved);
         s.read(299, 7);
         s.flush();
-        assert_eq!(s.take_loaded()[0].entities.len(), 1);
+        assert_eq!(s.take_loaded(|_| true)[0].entities.len(), 1);
         assert!(!dir.exists());
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -375,12 +386,12 @@ mod tests {
         s.append(2, 1, vec![one(9)]);
         drop(wait);
         s.flush();
-        let first = s.take_loaded();
+        let first = s.take_loaded(|_| true);
         assert_eq!(first.iter().map(numbers).collect::<Vec<_>>(), [(0..50).collect::<Vec<i64>>()]);
         s.read(1, 1);
         s.read(2, 1);
         s.flush();
-        let after: Vec<_> = s.take_loaded().iter().map(numbers).collect();
+        let after: Vec<_> = s.take_loaded(|_| true).iter().map(numbers).collect();
         assert_eq!(after, [(0..50).chain([50, -50, 52, -52, 54, -54]).collect::<Vec<i64>>(), vec![7, 8, 9]]);
         let _ = std::fs::remove_dir_all(&root);
     }

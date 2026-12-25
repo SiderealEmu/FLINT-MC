@@ -234,7 +234,7 @@ fn places_are_used_again() {
         s.console_command("execute in pit:w5 run worldborder set 50", false);
         s.console_command("execute in pit:w5 run forceload add 0 0", false);
         let five = Dim::from_key("pit:w5").unwrap();
-        assert!(s.cmd.borders.of(five).edges().max[0] == 25.0 && s.forced.any_in(five), "round {round}");
+        assert!(s.cmd.borders.of(five).edges().max[0] == 25.0 && s.any_forced(five), "round {round}");
         for i in 0..dim::SPARE {
             let d = plugins::api_dim(Dim::from_key(&format!("pit:w{i}")).unwrap());
             s.remove_world("pit", d).unwrap();
@@ -245,7 +245,7 @@ fn places_are_used_again() {
         std::thread::sleep(Duration::from_millis(200));
     }
     let d = s.create_world("pit", &name(5)).unwrap();
-    assert!(!s.forced.any_in(known(d)) && s.cmd.borders.of(known(d)).edges().max[0] > 1e6);
+    assert!(!s.any_forced(known(d)) && s.cmd.borders.of(known(d)).edges().max[0] > 1e6);
 }
 
 /// A copy has what the other world had, and then each goes its own way.

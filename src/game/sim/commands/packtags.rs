@@ -81,6 +81,12 @@ fn entry(v: &Value) -> (&str, bool) {
     }
 }
 
+/// The elements a tag's file cannot do without, by their whole ids.
+pub(super) fn needs(file: &Value) -> impl Iterator<Item = String> + '_ {
+    let values = file.get("values").and_then(Value::as_array).into_iter().flatten();
+    values.map(entry).filter(|(id, required)| *required && !id.starts_with('#')).map(|(id, _)| full(id))
+}
+
 /// Whether a registry has an element, which the tag may need (None: not a registry that can be asked).
 type Exists<'a> = &'a dyn Fn(&str, &str, bool) -> Option<bool>;
 

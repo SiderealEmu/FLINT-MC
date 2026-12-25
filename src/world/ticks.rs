@@ -185,10 +185,13 @@ pub struct LevelTicks {
     /// How many were collected this tick and have not run yet.
     to_run: usize,
     spare: Vec<Row>,
+    /// Every type that has ever been scheduled here.
+    types: FxHashSet<TickType>,
 }
 
 impl LevelTicks {
     fn add_chunk(&mut self, pos: ChunkPos, ticks: Vec<Scheduled>) {
+        self.types.extend(ticks.iter().map(|t| t.ty));
         let c = self.chunks.entry(pos).or_default();
         let mut all: Vec<Scheduled> = c.iter(pos).collect();
         c.waiting = None;
@@ -213,6 +216,32 @@ impl LevelTicks {
         }
     }
 
+    /// Take the chunks out for which `to` names somebody else.
+    fn take_chunks(&mut self, to: &impl Fn(ChunkPos) -> Option<usize>, out: &mut BTreeMap<usize, Ticks>, kind: Kind) {
+        let gone: Vec<(ChunkPos, usize)> = self.chunks.keys().filter_map(|&p| Some((p, to(p)?))).collect();
+        for (p, to) in gone {
+            let into = out.entry(to).or_default().level(kind);
+            if into.chunks.is_empty() {
+                into.types.clone_from(&self.types);
+            }
+            let c = self.chunks.remove(&p).expect("it is there");
+            let run = c.keys.values().filter(|&v| v & RUNS != 0).count();
+            self.to_run -= run;
+            into.to_run += run;
+            into.chunks.insert(p, c);
+            if let Some(next) = self.next.remove(&p) {
+                into.next.insert(p, next);
+            }
+        }
+    }
+
+    fn put_chunks(&mut self, from: LevelTicks) {
+        self.types.extend(from.types);
+        self.chunks.extend(from.chunks);
+        self.next.extend(from.next);
+        self.to_run += from.to_run;
+    }
+
     fn remove_chunk(&mut self, pos: ChunkPos) -> Option<Vec<Scheduled>> {
         self.next.remove(&pos);
         slim(&mut self.next);
@@ -228,6 +257,7 @@ impl LevelTicks {
         let cp = ChunkPos::of_block(t.pos[0], t.pos[2]);
         let Some(c) = self.chunks.get_mut(&cp) else { return false };
         c.wake();
+        self.types.insert(t.ty);
         let now = c.keys.entry(key(t.pos, t.ty)).or_default();
         if *now & WAITS == 0 {
             *now |= WAITS;
@@ -286,7 +316,7 @@ impl LevelTicks {
     /// it has the same rank. Then all that is left to do is to sort them by rank.
     fn collect(&mut self, now: u64, max: usize, ticking: &mut dyn FnMut(ChunkPos) -> bool) -> Vec<Scheduled> {
         let mut due: Vec<(u64, Scheduled)> = Vec::new();
-        let LevelTicks { chunks, next, to_run, spare } = self;
+        let LevelTicks { chunks, next, to_run, spare, .. } = self;
         next.retain(|&cp, next| {
             if *next > now || !ticking(cp) {
                 return true;
@@ -314,7 +344,9 @@ impl LevelTicks {
             true
         });
         *to_run += due.len();
-        due.sort_by_key(|t| t.0);
+        // (Two chunks have the same number if they were in different areas when it was given: then
+        // the place decides.)
+        due.sort_by_key(|(rank, t)| (*rank, t.pos[0] >> 4, t.pos[2] >> 4));
         // What is too much waits on. (From the last to the first, as each goes to the front.)
         for (_, t) in due.drain(max.min(due.len())..).rev() {
             let cp = ChunkPos::of_block(t.pos[0], t.pos[2]);
@@ -436,6 +468,28 @@ impl Ticks {
         }
     }
 
+    /// The number the next one gets.
+    pub fn next_sub(&self) -> u64 {
+        self.sub
+    }
+
+    pub fn start_from(&mut self, sub: u64) {
+        self.sub = sub;
+    }
+
+    /// Take the chunks out for which `to` names somebody else, for each of those.
+    pub fn take_chunks(&mut self, to: &impl Fn(ChunkPos) -> Option<usize>) -> BTreeMap<usize, Ticks> {
+        let mut out = Default::default();
+        self.blocks.take_chunks(to, &mut out, Kind::Block);
+        self.fluids.take_chunks(to, &mut out, Kind::Fluid);
+        out
+    }
+
+    pub fn put_chunks(&mut self, from: Ticks) {
+        self.blocks.put_chunks(from.blocks);
+        self.fluids.put_chunks(from.fluids);
+    }
+
     pub fn schedule(&mut self, k: Kind, pos: [i32; 3], ty: TickType, trigger: u64, priority: i8) -> bool {
         let sub = self.sub;
         self.sub += 1;
@@ -481,7 +535,8 @@ impl Ticks {
 
     /// Whether a tick of one of these kinds of blocks is due.
     pub fn block_due(&self, now: u64, kind: impl Fn(u16) -> bool) -> bool {
-        self.blocks.due_chunks(now, &|_| true).iter().filter_map(|&cp| Some((cp, self.blocks.chunks.get(&cp)?))).any(|(cp, c)| c.iter(cp).any(|t| t.trigger <= now && kind(t.ty)))
+        // (Far from all players there may be thousands of chunks with something due.)
+        self.blocks.types.iter().any(|&t| kind(t)) && self.blocks.due_chunks(now, &|_| true).iter().filter_map(|&cp| Some((cp, self.blocks.chunks.get(&cp)?))).any(|(cp, c)| c.iter(cp).any(|t| t.trigger <= now && kind(t.ty)))
     }
 
     pub fn end_tick(&mut self) {
