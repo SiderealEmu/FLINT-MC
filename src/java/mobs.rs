@@ -428,7 +428,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
         }
         // (`Conn` tells older clients.)
         // (Its displays hold them: `body`.)
-        MobUpdate::Unfelt { .. } | MobUpdate::InHands { .. } => return None,
+        MobUpdate::Unfelt { .. } | MobUpdate::OnShape { .. } => return None,
         MobUpdate::Power { id, power } => {
             b.var(*id);
             b.f64_be(*power);
@@ -531,8 +531,8 @@ pub fn pairing(s: &MobSpawn, last: bool) -> Vec<(i32, Vec<u8>)> {
     if attributes(&mut b, s.id, &s.attrs) {
         out.push((id::UPDATE_ATTRIBUTES, std::mem::take(&mut b)));
     }
-    // (What one with a shape holds is in the hands of its displays: `body`.)
-    let drawn = |k: usize| s.data.shape.is_none() || !crate::game::mob::body::HANDS.contains(&k);
+    // (What one with a shape holds and wears is shown by its displays: `body`.)
+    let drawn = |k: usize| s.data.shape.is_none() || !crate::game::mob::body::SHOWN.contains(&k);
     let slots: Vec<(u8, crate::game::ItemStack)> =
         s.equipment.iter().enumerate().filter(|(k, i)| !i.is_empty() && drawn(*k)).map(|(k, i)| (k as u8, i.clone())).collect();
     if equipment(&mut b, s.id, &slots) {

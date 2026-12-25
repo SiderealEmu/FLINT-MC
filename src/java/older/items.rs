@@ -3,7 +3,7 @@
 //! really is travels along in the stack's custom data, for what comes back from a creative
 //! inventory.
 
-use super::{Tables, V1_20_5, V1_21_2, V1_21_5, V26_1, V26_3};
+use super::{Tables, V1_20_5, V1_21_2, V1_21_5, V1_21_9, V26_1, V26_3};
 use crate::data::items::{COMPONENT_TYPES, ITEMS};
 use crate::game::ItemStack;
 use crate::game::item::{component_id, component_name};
@@ -80,6 +80,13 @@ pub(super) fn components(t: &'static Tables, s: &ItemStack, like: Option<u16>) -
         && let Some(n) = c.str(MODEL).and_then(|id| crate::plugin::content::get()?.look_number(id))
     {
         c.insert(LOOK, look(n));
+    }
+    if t.protocol < V1_21_9
+        && let Some(Tag::Compound(look)) = c.get_mut(LOOK)
+        && let Some(Tag::List(_, words)) = look.get_mut("strings")
+    {
+        // (No picture of copper armour is there for a mob of a plugin's to wear: `plugin::worn`.)
+        words.iter_mut().filter(|w| w.as_str() == Some("minecraft:copper")).for_each(|w| *w = Tag::String(String::new()));
     }
     if like != Some(s.id) {
         for (k, v) in told(t, s.id, like) {
