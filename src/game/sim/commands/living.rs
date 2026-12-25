@@ -212,7 +212,7 @@ impl Sim {
         }
         let kind = if teams { "teams" } else { "entities" };
         if iteration >= 10_000 {
-            return Err(CmdError::tr(format!("commands.spreadplayers.failed.{kind}"), vec![t(pos.len()), jf(center[0] as f32), jf(center[1] as f32), t(format!("{min_dist:.2}"))]));
+            return Err(CmdError::tr(format!("commands.spreadplayers.failed.{kind}"), vec![t(pos.len()), jf(center[0] as f32), jf(center[1] as f32), t(crate::command::snbt::java_fixed(min_dist, 2))]));
         }
 
         let mut avg = 0.0;
@@ -242,7 +242,7 @@ impl Sim {
             avg += closest;
         }
         let avg = if targets.len() < 2 { 0.0 } else { avg / targets.len() as f64 };
-        ok!(self, src, Text::tr(&format!("commands.spreadplayers.success.{kind}"), vec![t(pos.len()), jf(center[0] as f32), jf(center[1] as f32), t(format!("{avg:.2}"))]), true);
+        ok!(self, src, Text::tr(&format!("commands.spreadplayers.success.{kind}"), vec![t(pos.len()), jf(center[0] as f32), jf(center[1] as f32), t(crate::command::snbt::java_fixed(avg, 2))]), true);
         Ok(pos.len() as i32)
     }
 

@@ -48,7 +48,7 @@ impl TickRate {
 }
 
 fn ms(nanos: u64) -> String {
-    format!("{:.1}", nanos as f32 / 1_000_000.0)
+    crate::command::snbt::java_fixed((nanos as f32 / 1_000_000.0) as f64, 1)
 }
 
 impl Sim {
@@ -149,7 +149,7 @@ impl Sim {
         let done = tr.sprint_scheduled - tr.sprint_remaining;
         let millis = (tr.sprint_spent as f64).max(1.0) / 1_000_000.0;
         let tps = (1000.0 * done as f64 / millis) as i32;
-        let mspt = format!("{:.2}", if done == 0 { tr.nanos_per_tick() as f64 / 1_000_000.0 } else { millis / done as f64 });
+        let mspt = crate::command::snbt::java_fixed(if done == 0 { tr.nanos_per_tick() as f64 / 1_000_000.0 } else { millis / done as f64 }, 2);
         tr.sprint_scheduled = 0;
         tr.sprint_spent = 0;
         tr.sprint_remaining = 0;
@@ -179,7 +179,7 @@ impl Sim {
             Some("query") => {
                 let tr = &self.cmd.tick;
                 let busy = ms(tr.average());
-                let rate = format!("{:.1}", tr.rate);
+                let rate = crate::command::snbt::java_fixed(tr.rate as f64, 1);
                 let mut lines = Vec::new();
                 if tr.sprinting() {
                     lines.push(Text::key("commands.tick.status.sprinting"));
@@ -208,7 +208,7 @@ impl Sim {
                 let rate = a.float("rate").unwrap_or(20.0).max(1.0);
                 self.cmd.tick.rate = rate;
                 self.tick_state_changed();
-                ok!(self, src, Text::tr("commands.tick.rate.success", vec![t(format!("{rate:.1}"))]), true);
+                ok!(self, src, Text::tr("commands.tick.rate.success", vec![t(crate::command::snbt::java_fixed(rate as f64, 1))]), true);
                 Ok(rate as i32)
             }
             Some("step") => {

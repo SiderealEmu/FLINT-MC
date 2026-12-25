@@ -13,6 +13,7 @@ use crate::game::blockfx::components::filterable_tag;
 use crate::game::command_out::{BossOp, CmdEvent};
 use crate::game::effect;
 use crate::game::form;
+use crate::plugin::changes::Change;
 use crate::plugin::pictured::Picture;
 use crate::game::mob::data::Value as DataValue;
 use crate::game::mob::decor::display as shown;
@@ -515,8 +516,8 @@ impl Sim {
         if !self.plugins.running() {
             return None;
         }
-        // A plugin may ask for anything. (An area is put together with the others when it does.)
-        self.reach(None);
+        // (A plugin may ask for anything. The other levels and areas come when it does, not before:
+        // most of what plugins hear they only take note of.)
         self.plugins_may_look(|s| s.lend_to_plugins(f))
     }
 
@@ -532,7 +533,9 @@ impl Sim {
         if self.place() != place {
             self.go_back(place);
         }
-        if !(self.plugins.queue.is_empty() && self.plugins.fallen.is_empty()) {
+        let more = &self.plugins;
+        if !(more.queue.is_empty() && more.fallen.is_empty()) || more.commands_changed || more.perms_told.rights {
+            self.reach(None);
             self.whole_for_plugins();
         }
         if std::mem::take(&mut self.plugins.commands_changed) {
@@ -656,6 +659,10 @@ impl Sim {
         let here = |s: &Sim| s.entities.contains_key(&id) || s.mobs.list.get(&id).is_some_and(|m| !m.removed);
         if here(self) {
             return true;
+        }
+        if self.apart.is_none() {
+            // (Without putting areas together for it.)
+            return self.goes_to(id);
         }
         let back = self.dim();
         for d in self.open_levels() {
@@ -1542,13 +1549,77 @@ impl Sim {
         if !self.plugins.wants(Ev::EntitySpawn) {
             return;
         }
-        if !self.mobs.list.get(&id).is_some_and(|m| !matches!(m.spawn_reason, SpawnReason::Load | SpawnReason::Dimension)) {
+        if self.asks_of_new_later()
+            && let Some(m) = self.mobs.list.get_mut(&id).filter(|m| comes_by_itself(m))
+        {
+            m.unheard = true;
+            self.mobs.unheard.push(id);
             return;
         }
+        if self.mobs.list.get(&id).is_some_and(|m| !matches!(m.spawn_reason, SpawnReason::Load | SpawnReason::Dimension)) {
+            self.plugin_mob_there(id);
+        }
+    }
+
+    fn plugin_mob_there(&mut self, id: i32) {
         let Some(e) = self.api_entity(id) else { return };
-        if !self.with_plugins(|rt, h| rt.on_entity_spawn(h, &e)).unwrap_or(true) {
+        if !self.with_plugins(|rt, h| rt.on_entity_spawn(h, &e)).unwrap_or(true)
+            && let Some(m) = self.mobs.list.get_mut(&id)
+        {
+            m.removed = true;
+        }
+    }
+
+    /// Whether plugins hear of what is new in the world at the end of the tick, all at once, and not in the
+    /// middle of it: the parts of the world that tick side by side would have to wait for each other for
+    /// every zombie.
+    pub(super) fn asks_of_new_later(&self) -> bool {
+        (self.apart.is_some() || self.looks.in_level) && !self.plugins.busy()
+    }
+
+    /// The levels have had their ticks: plugins hear of the mobs, items and orbs that came in them. What
+    /// they let in is shown from now on, the rest was never there for anybody.
+    pub(super) fn ask_of_new(&mut self) {
+        let nothing = |m: &super::mobs::Mobs| m.unheard.is_empty() && m.changed.is_empty() && m.came_and_went.is_empty();
+        if nothing(&self.mobs) && self.others_stored().all(|(_, l)| nothing(&l.mobs)) {
+            return;
+        }
+        let (mut new, mut changed, mut chunks) = (Vec::new(), Vec::new(), Vec::new());
+        for d in self.open_levels() {
+            self.in_each_area(d, |s| {
+                new.append(&mut s.mobs.unheard);
+                changed.append(&mut s.mobs.changed);
+                chunks.append(&mut s.mobs.came_and_went);
+            });
+        }
+        self.tell_of_chunks(&chunks);
+        if !changed.is_empty() {
+            self.with_plugins(|rt, h| {
+                for c in &changed {
+                    rt.block_changed(h, c, api_pos(c.at, c.dim), &state_string(c.old), &state_string(c.new));
+                }
+            });
+        }
+        for id in new {
+            // (Some are gone again, or are part of another stack.)
+            if !self.goes_to(id) {
+                continue;
+            }
             if let Some(m) = self.mobs.list.get_mut(&id) {
-                m.removed = true;
+                m.unheard = false;
+                self.plugin_mob_there(id);
+                continue;
+            }
+            let Some(e) = self.entities.get_mut(&id) else { continue };
+            e.unheard = false;
+            let stays = self.plugin_entity_spawn(id);
+            if !self.goes_to(id) {
+                continue;
+            }
+            if stays {
+                self.show_entity(id);
+            } else {
+                self.entities.remove(&id);
             }
         }
     }
@@ -1639,18 +1710,32 @@ impl Sim {
             return (Cow::Borrowed(blocks), was);
         }
         let dim = self.dim();
-        let asked: Vec<([i32; 3], String)> =
-            blocks.iter().map(|&p| (p, self.bs(p))).filter(|(_, s)| !registry().info(*s).has(flag::AIR)).map(|(p, s)| (p, state_string(s))).collect();
-        let kept: HashSet<[i32; 3]> = self
-            .with_plugins(|rt, h| {
-                asked.iter().filter(|(p, old)| !rt.on_block_change(h, api_pos(*p, dim), old, "minecraft:air", BlockCause::Explosion)).map(|(p, _)| *p).collect()
-            })
+        let heard: Vec<(Change, bool, bool)> =
+            blocks.iter().map(|&p| (p, self.bs(p))).filter(|(_, s)| !registry().info(*s).has(flag::AIR)).filter_map(|(p, s)| self.heard_change(p, s, 0, BlockCause::Explosion)).collect();
+        let asked: Vec<(Change, String)> = heard.iter().filter(|h| h.1).map(|h| (h.0, state_string(h.0.old))).collect();
+        let kept: HashSet<[i32; 3]> = (!asked.is_empty())
+            .then(|| self.with_plugins(|rt, h| {
+                asked.iter().filter(|(c, old)| !rt.on_block_change(h, Some(c), api_pos(c.at, dim), old, "minecraft:air", BlockCause::Explosion)).map(|(c, _)| c.at).collect()
+            }))
+            .flatten()
             .unwrap_or_default();
+        if !self.plugins.busy() {
+            self.mobs.changed.extend(heard.iter().filter(|(c, _, told)| *told && !kept.contains(&c.at)).map(|h| h.0));
+        }
         self.plugins.cause = Some(BlockCause::Explosion);
         if kept.is_empty() {
             return (Cow::Borrowed(blocks), was);
         }
         (Cow::Owned(blocks.iter().copied().filter(|p| !kept.contains(p)).collect()), was)
+    }
+
+    /// A block that is about to change, if some plugin hears of it.
+    /// (Also whether it is asked, and whether one is told of it afterwards.)
+    #[inline]
+    fn heard_change(&self, at: [i32; 3], old: u16, new: u16, cause: BlockCause) -> Option<(Change, bool, bool)> {
+        let c = Change { dim: self.dim(), at, old, new, cause };
+        let (asks, told) = self.plugins.hear_changes()?.hears(&c);
+        (asks || told).then_some((c, asks, told))
     }
 
     /// The block at `p` is about to become `new` (the one place every block change goes
@@ -1667,8 +1752,32 @@ impl Sim {
         if old == new {
             return true;
         }
-        let (pos, old, new) = (api_pos(p, self.dim()), state_string(old), state_string(new));
-        self.with_plugins(|rt, h| rt.on_block_change(h, pos, &old, &new, cause)).unwrap_or(true) || !cancellable(cause)
+        let Some(heard) = self.heard_change(p, old, new, cause) else { return true };
+        // (Plugins hear of it when it is its turn.)
+        if self.beyond_thought() {
+            return false;
+        }
+        self.ask_of_change(heard)
+    }
+
+    /// Whether a change may happen that plugins hear of. If so, those who only want to know it are told at
+    /// the end of the tick.
+    fn ask_of_change(&mut self, (c, asks, told): (Change, bool, bool)) -> bool {
+        // (What a plugin does itself no plugin hears of.)
+        if self.plugins.busy() {
+            return true;
+        }
+        if asks {
+            let (pos, old, new) = (api_pos(c.at, c.dim), state_string(c.old), state_string(c.new));
+            let ok = self.with_plugins(|rt, h| rt.on_block_change(h, Some(&c), pos, &old, &new, c.cause)).unwrap_or(true);
+            if !ok && cancellable(c.cause) {
+                return false;
+            }
+        }
+        if told {
+            self.mobs.changed.push(c);
+        }
+        true
     }
 
     /// The block at `p` is about to be destroyed by the world (its drops come first):
@@ -1678,8 +1787,9 @@ impl Sim {
         if cause == BlockCause::Explosion {
             return true;
         }
-        let (pos, old, new) = (api_pos(p, self.dim()), state_string(state), state_string(crate::game::fluid::legacy_block(state)));
-        let ok = self.with_plugins(|rt, h| rt.on_block_change(h, pos, &old, &new, cause)).unwrap_or(true) || !cancellable(cause);
+        let new = crate::game::fluid::legacy_block(state);
+        let Some(heard) = self.heard_change(p, state, new, cause) else { return true };
+        let ok = self.ask_of_change(heard);
         if ok {
             self.plugins.approved = Some(p);
         }
@@ -1778,7 +1888,7 @@ impl Sim {
     pub(super) fn plugin_tick(&mut self) {
         self.plugins.count_tick();
         let pl = &self.plugins;
-        if pl.running() && !(pl.copies.is_empty() && pl.doomed.is_empty() && pl.news.is_empty() && pl.breaks.is_empty() && pl.arrived.is_empty() && pl.awaited.is_empty()) {
+        if pl.running() && !(pl.copies.is_empty() && pl.doomed.is_empty() && pl.breaks.is_empty() && pl.arrived.is_empty()) {
             self.whole_for_plugins();
         }
         if self.plugins.queue.go_on() {
@@ -1867,35 +1977,38 @@ impl Sim {
     /// be a few ticks on and glide there (`models::glide_ticks`); Bedrock clients spin it
     /// themselves from its properties.
     fn spin_models(&mut self) {
-        let back = self.dim();
+        let back = self.place();
         let open = self.open_levels();
-        let ids: Vec<i32> = self.plugins.spinning.keys().copied().collect();
-        for id in ids {
-            let Some(mut s) = self.plugins.spinning.get(&id).copied() else { continue };
-            if open.contains(&s.dim) && self.dim() != s.dim {
-                self.enter(s.dim);
-            }
-            let look = if self.dim() == s.dim { self.mobs.list.get(&id).and_then(|e| model_look(e)) } else { None };
-            let Some(look) = look.filter(|l| l.spin != 0.0) else {
-                self.plugins.spinning.remove(&id);
-                continue;
-            };
-            // Every model's angle comes from one clock, the world's age, so models spinning
-            // alike stand alike however long each has spun (Create works out its parts'
-            // angles the same way).
-            s.angle = models::clock_angle(look.spin, self.worlds.overworld.game_time());
-            if s.due == 0 {
-                let n = models::glide_ticks(look.spin);
-                if let Some(e) = self.mobs.list.get_mut(&id) {
-                    turn_model(e, &look, s.angle + look.spin * n as f32, n);
+        let mut dims: Vec<Dim> = self.plugins.spinning.values().map(|s| s.dim).collect();
+        dims.sort_unstable();
+        dims.dedup();
+        // Every model's angle comes from one clock, the world's age, so models spinning
+        // alike stand alike however long each has spun (Create works out its parts'
+        // angles the same way).
+        let now = self.worlds.overworld.game_time();
+        let mut left = std::mem::take(&mut self.plugins.spinning);
+        for d in dims.into_iter().filter(|d| open.contains(d)) {
+            // (A model has nothing to do with what else is there: areas stay as they are.)
+            self.in_each_area(d, |sim| {
+                let here: Vec<i32> = left.iter().filter(|(id, s)| s.dim == d && sim.mobs.list.contains_key(id)).map(|(id, _)| *id).collect();
+                for id in here {
+                    let Some(mut s) = left.remove(&id) else { continue };
+                    let Some(look) = sim.mobs.list.get(&id).and_then(|e| model_look(e)).filter(|l| l.spin != 0.0) else { continue };
+                    s.angle = models::clock_angle(look.spin, now);
+                    if s.due == 0 {
+                        let n = models::glide_ticks(look.spin);
+                        if let Some(e) = sim.mobs.list.get_mut(&id) {
+                            turn_model(e, &look, s.angle + look.spin * n as f32, n);
+                        }
+                        s.due = n;
+                    }
+                    s.due -= 1;
+                    sim.plugins.spinning.insert(id, s);
                 }
-                s.due = n;
-            }
-            s.due -= 1;
-            self.plugins.spinning.insert(id, s);
+            });
         }
-        if self.dim() != back {
-            self.enter(back);
+        if self.place() != back {
+            self.go_back(back);
         }
     }
 
@@ -2042,9 +2155,9 @@ impl Sim {
 
     /// The command tree a player gets (None: vanilla's): plugin commands they may use.
     pub(super) fn command_tree_for(&mut self, id: i32) -> Option<std::sync::Arc<crate::command::tree::Tree>> {
-        let (uuid, level) = self.players.get(&id).map(|p| (p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name)))?;
+        let (uuid, level, edition) = self.players.get(&id).map(|p| (p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name), p.snap.edition))?;
         let tree = self.plugins.tree_for(uuid, level);
-        self.with_cross_save(tree)
+        self.with_cross_save(tree, edition)
     }
 
     /// Java tab completion inside `/plugins`: where the last word starts (chars) and the
@@ -2074,7 +2187,53 @@ impl pl::Host for Sim {
     }
 
     fn about_to_look(&mut self) {
+        self.stay_in(None);
+        self.reach(None);
         self.whole_for_plugins();
+    }
+    fn about_to_ask(&mut self) {
+        self.stay_in(None);
+        self.reach(None);
+    }
+    fn about_to_meet(&mut self, player: i32) {
+        self.stay_in(None);
+        if self.apart.is_some() && self.players.get_near(&player).is_none() {
+            self.reach(None);
+        }
+    }
+    fn about_to_touch(&mut self, entity: i32) {
+        self.stay_in(None);
+        match (self.goes_to(entity), self.apart.is_some()) {
+            // (Between two ticks it is nowhere if it was not found.)
+            (true, false) => self.stay_in(Some(self.dim())),
+            (false, true) => self.about_to_look(),
+            _ => {}
+        }
+    }
+    fn about_to_look_around(&mut self, d: pl::Dimension, from: [f64; 2], to: [f64; 2]) {
+        self.stay_in(None);
+        let d = game_dim(d);
+        if self.goes_between(d, from, to) {
+            self.stay_in(Some(d));
+        } else {
+            self.about_to_look();
+        }
+    }
+    fn about_to_tell(&mut self, d: pl::Dimension, from: [f64; 2], to: [f64; 2]) {
+        self.stay_in(None);
+        // (Between two ticks all players are at hand.)
+        if self.apart.is_some() && !self.goes_between(game_dim(d), from, to) {
+            self.reach(None);
+        }
+    }
+    fn has_looked(&mut self) {
+        self.stay_in(None);
+    }
+    fn about_to_see(&mut self, d: pl::Dimension, x: i32, z: i32) {
+        self.stay_in(None);
+        if self.apart.is_some() && !(game_dim(d) == self.dim() && self.world.is_ours(ChunkPos::of_block(x, z))) {
+            self.reach(None);
+        }
     }
     fn server_info(&self) -> pl::ServerInfo {
         pl::ServerInfo {
@@ -3418,15 +3577,10 @@ impl pl::Host for Sim {
     }
 
     fn structures(&mut self) -> Vec<i32> {
-        let back = self.dim();
-        let mut ids = Vec::new();
-        for d in self.open_levels() {
-            self.enter(d);
-            ids.extend(self.mobs.moving.keys().copied().filter(|id| self.mobs.list.get(id).is_some_and(|m| !m.removed)));
+        if self.apart.is_some() {
+            self.whole_for_plugins();
         }
-        self.enter(back);
-        ids.sort_unstable();
-        ids
+        self.all_structures()
     }
 
     fn set_structure_clicks(&mut self, id: i32, blocks: &pl::StructureClicks) -> Result<(), String> {
@@ -4813,7 +4967,7 @@ impl Sim {
     /// Chunks came into play (`true`: just generated) and left it, in this level; each
     /// list in chunk order.
     pub(super) fn plugin_chunks(&mut self, mut loaded: Vec<(i32, i32, bool)>, mut unloaded: Vec<(i32, i32)>) {
-        let d = api_dim(self.dim());
+        let d = self.dim();
         if self.world.follow.any() {
             loaded.iter().map(|&(x, z, _)| (x, z)).chain(unloaded.iter().copied()).for_each(|(x, z)| self.world.follow.chunk(x, z));
         }
@@ -4829,21 +4983,50 @@ impl Sim {
             }
         }
         self.plugin_contents_found(loaded.iter().map(|&(x, z, _)| (x, z)));
-        if !loaded.is_empty() && self.plugins.wants(Ev::ChunkLoad) {
+        let mut news = Vec::new();
+        if self.plugins.wants(Ev::ChunkLoad) {
             loaded.sort_unstable();
-            self.with_plugins(|rt, h| {
-                for &(x, z, new) in &loaded {
-                    rt.on_chunk_load(h, pl::ChunkPos { dimension: d, x, z }, new);
-                }
-            });
+            news.extend(loaded.iter().map(|&(x, z, new)| (d, (x, z), ChunkNews::Here { new })));
         }
-        if !unloaded.is_empty() && self.plugins.wants(Ev::ChunkUnload) {
+        if self.plugins.wants(Ev::ChunkUnload) {
             unloaded.sort_unstable();
-            self.with_plugins(|rt, h| {
-                for &(x, z) in &unloaded {
-                    rt.on_chunk_unload(h, pl::ChunkPos { dimension: d, x, z });
-                }
-            });
+            news.extend(unloaded.iter().map(|&c| (d, c, ChunkNews::Gone)));
+        }
+        if self.asks_of_new_later() {
+            self.mobs.came_and_went.append(&mut news);
+        } else {
+            self.tell_of_chunks(&news);
         }
     }
+
+    fn tell_of_chunks(&mut self, news: &[(Dim, (i32, i32), ChunkNews)]) {
+        if news.is_empty() {
+            return;
+        }
+        self.with_plugins(|rt, h| {
+            for &(d, (x, z), what) in news {
+                let chunk = pl::ChunkPos { dimension: api_dim(d), x, z };
+                match what {
+                    ChunkNews::Here { new } => rt.on_chunk_load(h, chunk, new),
+                    ChunkNews::Gone => rt.on_chunk_unload(h, chunk),
+                }
+            }
+        });
+    }
+}
+
+/// A chunk came into play (`new`: just generated) or left it.
+#[derive(Clone, Copy)]
+pub(super) enum ChunkNews {
+    Here { new: bool },
+    Gone,
+}
+
+/// Whether nothing waits for what plugins say of this new mob: the world had it come. (Not what is shot,
+/// which may have hit somebody by the end of the tick, not what somebody asked for, and not the young, of
+/// which `on-breed` tells right after.)
+fn comes_by_itself(m: &mob::Mob) -> bool {
+    use SpawnReason::*;
+    let world = matches!(m.spawn_reason, Natural | ChunkGeneration | Spawner | TrialSpawner | Structure | MobSummoned | Jockey | Event | Reinforcement | Patrol);
+    world && mob::projectile::class(m.ty).is_none()
 }

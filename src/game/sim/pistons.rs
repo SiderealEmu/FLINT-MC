@@ -698,7 +698,7 @@ impl Sim {
     /// The players in `area` that a piston takes along. (Bedrock clients are only told of the
     /// piston, and believed. Who rides goes where its mount does.)
     fn players_in_way(&self, area: &physics::Aabb) -> Vec<(i32, physics::Aabb)> {
-        let goes = |p: &&Player| p.snap.edition == Edition::Java && p.gamemode != 3 && p.vehicle.is_none() && p.sleep.bed.is_none() && !p.dead;
+        let goes = |p: &&Player| p.snap.edition == Edition::Java && p.gamemode != 3 && p.vehicle.is_none() && p.sleep.bed.is_none() && p.alive();
         self.players.values().filter(goes).map(|p| (p.snap.id, p.bb())).filter(|(_, b)| b.intersects(area)).collect()
     }
 

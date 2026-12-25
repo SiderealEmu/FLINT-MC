@@ -424,6 +424,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   more at each hurt, a campfire or candle lit by a fire charge is heard (scripts `harm`, `events`)
 - [x] What water or lava washes away, and a portal that breaks, go without a word on Bedrock; a mob that turns into another
   makes the sound of what it was; a spawner's smoke has the size of the mob (`events` with `EVENT=change`, `tinker`)
+- [x] Bedrock hears lids as they move (a glance into a chest doesn't sound closed), the End's dragon as on Mojang's server
+  (wing beats, roars, its last warning and its death once), the End portal opening, and explosions as far as its land goes;
+  water, wet sponges, buckets, beds and anchors in the Nether sound and steam as there.
+- [x] Whoever reads the End's poem is out of the world until they come back: nobody sees them, no creature minds them,
+  nothing hurts them and they pick nothing up
 - [x] Bedrock's bed screen counts who sleeps and how many have to (script `sleepers`)
 
 ## Players
@@ -581,6 +586,15 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   max-tick-time, rate-limit, enable-query, initial-enabled-packs and initial-disabled-packs,
   enable-legacy-status (pings from clients older than 1.7), simulation-distance,
   allowed-connection-ids (only clients whose address carries one of the ids get an answer).
+- [x] The commands only Bedrock has, for operators on Bedrock and the console: `/camera`, `/camerashake`,
+  `/clearspawnpoint`, `/daylock` (`/alwaysday`), `/fog`, `/hud`, `/inputpermission`, `/mobevent`, `/music`,
+  `/playanimation`, `/replaceitem`, `/testfor`, `/testforblock`, `/testforblocks`, `/titleraw`,
+  `/toggledownfall`, and `/tellraw` with a raw text of Bedrock's. Java players, functions, command blocks
+  and RCON are refused them as vanilla does.
+- [x] `/tickingarea`, `/structure`, `/controlscheme`, `/aimassist` and cameras that follow an entity, for the same;
+  `/structure load` builds block by block or layer by layer if asked to.
+- [ ] Of Bedrock's own commands: `/event`, `/dialogue`, and
+  `/camera ... play_spline` (which needs a behaviour pack).
 
 ## Networking and testing
 
@@ -866,6 +880,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins that follow blocks: a machine's plugin knows where all its machines are, whatever put them
   there or took them away, also after a restart; with the `sprinkler` example (API 0.104). Tested with
   scripted players of both editions.
+- [x] Plugins say which changes of blocks they want to be asked about, by kind, cause and place, and the
+  others neither wait for a plugin nor for the parts of the world on other cores (API 0.115); the `claims` example
+  does so. New mobs, dropped items and chunks are told together at the end of the tick. Tested with random worlds, on one core and on many.
 - [x] Furniture of plugins: blocks that take several places (tables, wardrobes, statues, large
   machines) and are placed, broken and clicked as one, and blocks that players and mobs sit on, with
   the `parlour` example (API 0.105). Tested with scripted players of both editions and seen in the real

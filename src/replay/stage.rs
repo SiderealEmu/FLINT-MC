@@ -257,6 +257,7 @@ pub fn about(ev: &Event) -> About {
         | Event::Swing { id, .. }
         | Event::SwingFor { id, .. }
         | Event::Emote { id, .. }
+        | Event::Emotes { id, .. }
         | Event::Equipment { id, .. }
         | Event::Hurt { id, .. }
         | Event::Crit { id, .. }
@@ -470,6 +471,7 @@ pub fn set_apart(ev: &mut Event) {
         | Event::Swing { id: n, .. }
         | Event::SwingFor { id: n, .. }
         | Event::Emote { id: n, .. }
+        | Event::Emotes { id: n, .. }
         | Event::Equipment { id: n, .. }
         | Event::Crit { id: n, .. }
         | Event::Died { id: n }

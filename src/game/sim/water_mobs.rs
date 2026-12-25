@@ -83,7 +83,7 @@ impl Sim {
         let mut ids: Vec<i32> = self
             .players
             .values()
-            .filter(|p| matches!(p.gamemode, 0 | 2) && !p.dead)
+            .filter(|p| matches!(p.gamemode, 0 | 2) && p.alive())
             .filter(|p| {
                 let (dx, dy, dz) = (p.snap.pos.x - at[0], p.snap.pos.y - at[1], p.snap.pos.z - at[2]);
                 dx * dx + dy * dy + dz * dz < 50.0 * 50.0
@@ -157,6 +157,12 @@ impl Sim {
         b.finalize_spawn(&mut m, &mut cx, &mut mob::spawn::Group::default());
         bucket::pour_out(&mut m, bucket);
         mob::tick::play_ambient_sound(&mut m, &mut cx);
+        // (Bedrock's says no more than "spawn".)
+        for a in &mut out {
+            if let mob::Action::Sound { bedrock: b @ "ambient", .. } = a {
+                *b = "";
+            }
+        }
         self.add_mob(m);
         drop(scene);
         self.run_mob_actions(&env, &region, out);

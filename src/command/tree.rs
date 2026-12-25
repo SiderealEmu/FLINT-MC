@@ -479,6 +479,14 @@ impl Tree {
         }
     }
 
+    /// A tree of these commands alone.
+    pub fn of(commands: &[Extra]) -> Tree {
+        let root = Node { name: "", kind: Kind::Root, children: Vec::new(), redirect: None, executable: false, level: 0, suggest: None, description: None, hidden: false };
+        let mut t = Tree { nodes: vec![root], literal_index: Vec::new(), arg_children: Vec::new(), games: Default::default() };
+        t.index();
+        t.with_extra(commands)
+    }
+
     /// This tree with more top-level commands (plugin commands): each is written in one of its
     /// forms, or takes any text after its name, which Java clients ask the server to complete.
     /// A vanilla command of the same name is replaced.

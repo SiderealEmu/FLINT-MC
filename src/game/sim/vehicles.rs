@@ -60,7 +60,7 @@ impl Sim {
             return false;
         }
         let blocked_by_player = self.players.values().any(|o| {
-            !o.dead && o.gamemode != 3 && o.bb().intersects(&bb)
+            o.alive() && o.gamemode != 3 && o.bb().intersects(&bb)
         });
         let blocked_by_mob = self.mobs.list.any_near(&bb, |o| o.alive() && (o.solid || o.b.pushable(o)));
         if blocked_by_player || blocked_by_mob {

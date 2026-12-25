@@ -128,7 +128,7 @@ impl Sim {
             // As much as a villager gives.
             let at = [p.snap.pos.x, p.snap.pos.y + 0.5, p.snap.pos.z];
             let vel = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
-            self.spawn_entity(at, vel, Body::Xp { value: fastrand::u16(3..=6), count: 1 });
+            self.spawn_entity(at, vel, Body::Xp { value: fastrand::i16(3..=6), count: 1 });
         }
         if let Some(p) = self.api_player(id) {
             self.plugins.news.push(News::Offer(p, plugin, number, index as u32));

@@ -203,7 +203,7 @@ impl Entity {
     fn mergable(&self) -> bool {
         match &self.body {
             Body::Item { stack, pickup_delay } => {
-                *pickup_delay != 32767 && self.age != UNLIMITED_AGE && self.age < DESPAWN_AGE && (stack.count as u32) < stack.max_stack() as u32
+                !self.unheard && *pickup_delay != 32767 && self.age != UNLIMITED_AGE && self.age < DESPAWN_AGE && (stack.count as u32) < stack.max_stack() as u32
             }
             _ => false,
         }
@@ -639,11 +639,11 @@ impl Sim {
             let mut best: Option<(f64, i32)> = None;
             for (&pid, p) in self.players.iter() {
                 let d = dist2(p);
-                if p.picks_up() && d < 64.0 && best.is_none_or(|(bd, bid)| d < bd || (d == bd && pid < bid)) {
+                if p.picks_up() && !p.body_gone() && d < 64.0 && best.is_none_or(|(bd, bid)| d < bd || (d == bd && pid < bid)) {
                     best = Some((d, pid));
                 }
             }
-            best.map(|(_, pid)| pid).filter(|pid| !self.players[pid].dead)
+            best.map(|(_, pid)| pid).filter(|pid| self.players[pid].alive())
         };
         let target = following
             .and_then(|f| self.players.get(&f))
@@ -718,7 +718,7 @@ impl Sim {
         let Some(e) = self.entities.get(&id) else { return };
         let Body::Xp { value, .. } = e.body else { return };
         let area = e.bb().inflate(0.5, 0.5, 0.5);
-        let same = |o: &&Entity| (o.listed.id - id) % 40 == 0 && o.listed.id != id && matches!(o.body, Body::Xp { value: v, .. } if v == value);
+        let same = |o: &&Entity| !o.unheard && (o.listed.id - id) % 40 == 0 && o.listed.id != id && matches!(o.body, Body::Xp { value: v, .. } if v == value);
         let near: Vec<i32> = self.entities.near(&area).into_iter().filter(same).map(|o| o.listed.id).collect();
         for other in near {
             let Some(o) = self.remove_light(other) else { continue };
@@ -736,7 +736,7 @@ impl Sim {
 
     /// `ExperienceOrb.tryMergeToExisting`: new experience joins an orb of the same value
     /// near where it appears, one of a random fortieth of the orbs (by id). Whether it did.
-    pub(super) fn xp_merge_to_existing(&mut self, pos: [f64; 3], value: u16) -> bool {
+    pub(super) fn xp_merge_to_existing(&mut self, pos: [f64; 3], value: i16) -> bool {
         let area = Aabb { min: [pos[0] - 0.5, pos[1] - 0.5, pos[2] - 0.5], max: [pos[0] + 0.5, pos[1] + 0.5, pos[2] + 0.5] };
         let class = fastrand::i32(0..40);
         let found = self

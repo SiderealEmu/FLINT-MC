@@ -308,6 +308,10 @@ pub(in crate::game::sim) struct ConnState {
     pub vehicle_told: u64,
     /// Kicked already: the connection is closing.
     pub kicked: bool,
+    /// The camera `/camera` last set on Bedrock and how the keys move the player with it
+    /// (`/controlscheme`), by number.
+    pub camera: Option<u8>,
+    pub scheme: u8,
     /// What the scoreboard criteria health, food, air, armor, xp and level last saw
     /// (vanilla `lastHealthScore` and its kin), and whether the player was dead then.
     pub scores: [i32; 6],
@@ -335,6 +339,8 @@ impl Default for ConnState {
             steers: None,
             vehicle_told: 0,
             kicked: false,
+            camera: None,
+            scheme: 0,
             scores: [i32::MIN; 6],
             gone: false,
             asked: None,

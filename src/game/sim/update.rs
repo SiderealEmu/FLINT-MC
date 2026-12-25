@@ -992,6 +992,7 @@ impl Sim {
         // (With levels side by side there is none to run.)
         if own && self.knows().is_none() {
             self.tick_schedule();
+            self.tick_rising();
             self.enter(crate::world::dim::Dim::Overworld);
         }
         // The debug world stands still.

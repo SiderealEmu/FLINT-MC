@@ -403,7 +403,7 @@ impl Sim {
         if self.eng.dust.never {
             return false;
         }
-        if !self.eng.upd.nothing_added() || self.plugins.wants(crate::plugin::Ev::BlockChange) || self.debug.wants(debug_views::UPDATES) {
+        if !self.eng.upd.nothing_added() || self.plugins.hear_changes().is_some_and(|h| h.dust) || self.debug.wants(debug_views::UPDATES) {
             return false;
         }
         self.dust_follow();

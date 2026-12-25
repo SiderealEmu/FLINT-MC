@@ -422,6 +422,8 @@ mod plugin_words;
 mod plugin_follow;
 #[cfg(test)]
 mod plugin_follow_tests;
+#[cfg(test)]
+mod plugin_hear_tests;
 mod plugin_worlds;
 mod plugin_disguises;
 pub mod plugin_skins;
@@ -759,7 +761,7 @@ const STORE_ALL: u64 = 10;
 #[derive(Clone)]
 enum Body {
     Item { stack: ItemStack, pickup_delay: i16 },
-    Xp { value: u16, count: u16 },
+    Xp { value: i16, count: i32 },
     /// A block falling as an entity (sand, anvils...).
     Falling(Box<falling::Falling>),
     /// Lit TNT counting down.
@@ -833,6 +835,9 @@ struct Entity {
     more: Option<Box<entity_save::More>>,
     /// What it rides and what rides it, if anything (sim/stacks.rs).
     ride: Option<Box<stacks::Ride>>,
+    /// Plugins have still to hear of it, at the end of this tick (`ask_of_new`): until then nobody
+    /// is shown it, takes it or puts it together with another.
+    unheard: bool,
 }
 
 impl Entity {
@@ -873,6 +878,7 @@ impl Entity {
             visual_fire: false,
             more: None,
             ride: None,
+            unheard: false,
         }
     }
 
@@ -1246,6 +1252,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             s.leave_vehicle_on_quit(id);
         }
     });
+    sim.finish_rising();
     sim.each_level(|s| s.save_mobs(true));
     sim.save_all_blocking();
     sim.save_cmd();
@@ -1436,6 +1443,7 @@ impl Sim {
         self.parking = false;
         crate::world::worldgen::own::close();
         self.stop_plugins(&in_use);
+        self.finish_rising();
         self.each_level(|s| s.save_mobs(true));
         self.save_all_blocking();
         self.save_cmd();
@@ -1739,12 +1747,39 @@ impl Sim {
             let (dx, dy, dz) = place::facing_step(r.prop(state, "facing").unwrap_or("up"));
             at = [at[0] + dx as f64 / 2.0, at[1] + dy as f64 / 2.0, at[2] + dz as f64 / 2.0];
         }
-        let (java, bedrock) = if open { (snd.open, snd.bedrock_open) } else { (snd.close, snd.bedrock_close) };
+        let java = if open { snd.open } else { snd.close };
         self.after_lid(pos, open, Some(Event::Sound { java, bedrock: "", pos: at, volume: 0.5, pitch: fastrand::f32() * 0.1 + 0.9 }));
-        // Bedrock: the same sound with the block it comes from (a barrel's as it is by now),
-        // from the middle of the block, as Mojang's server sends it.
-        let state = self.world.get_block(x, y, z);
-        self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: middle, name: bedrock, extra: -1, state, entity: "" });
+        // (`tick_heard_lids` has the sounds of Bedrock.)
+        if open {
+            self.bx.heard_lids.entry(pos).or_insert(HeardLid::new(snd.bedrock_open, snd.bedrock_close));
+        }
+        if let Some(l) = self.bx.heard_lids.get_mut(&pos) {
+            (l.open, l.turns, l.at) = (open, 1, middle);
+        }
+    }
+
+    /// Bedrock hears a lid once it moves: opening when it leaves the block, two ticks after the
+    /// screen came up, and closing when it falls below the middle. So one who only glances into
+    /// a chest doesn't hear it close. A shulker box takes twice as long.
+    fn tick_heard_lids(&mut self) {
+        if self.bx.heard_lids.is_empty() {
+            return;
+        }
+        let mut lids = std::mem::take(&mut self.bx.heard_lids);
+        lids.retain(|&pos, l| {
+            let state = self.bs(pos);
+            let name = registry().block_of(state).name;
+            if lid_sounds(name).is_none_or(|s| s.bedrock_open != l.open_sound) {
+                return false;
+            }
+            let sound = l.step(if name.ends_with("shulker_box") { 0.05 } else { 0.1 });
+            if let Some(name) = sound {
+                // With the block it comes from (a barrel's as it is by now), from the middle.
+                self.broadcast_near(pos_f(pos), 16.0, Event::LevelSound { pos: l.at, name, extra: -1, state, entity: "" });
+            }
+            l.open || l.turns > 0 || l.up > 0.0
+        });
+        self.bx.heard_lids = lids;
     }
 
     /// `ContainerOpenersCounter.recheckOpeners`, five ticks after a chest was opened and as long
@@ -2434,6 +2469,7 @@ impl Sim {
                     self.broadcast(Event::Emote { id, emote });
                 }
             }
+            ToGame::Emotes { id, list } => self.broadcast(Event::Emotes { id, list }),
             ToGame::Dig { id, action, x, y, z, face, seq } => {
                 self.plugin_struck(id);
                 if !self.mirage_dug(id, [x, y, z], action) {
@@ -3196,7 +3232,7 @@ impl Sim {
         let level = self.cmd.admin.level(uuid, &name);
         if edition == Edition::Java {
             let tree = self.plugins.tree_for(uuid, level);
-            p.send(Event::Commands { level, tree: self.with_cross_save(tree), lists: None });
+            p.send(Event::Commands { level, tree: self.with_cross_save(tree, edition), lists: None });
         }
         if self.cmd.distances.is_some() {
             p.send(Event::Distances { view: self.s.view_distance, sim: self.s.simulation_distance });
@@ -3252,6 +3288,7 @@ impl Sim {
         self.adv_join(id);
         self.stats_join(id);
         self.send_post_effects(id);
+        self.tell_own_of_bedrock(id);
         self.border_sync(id);
         self.tick_rate_sync(id);
         // (`ServerLevel.onTrackingStart`.)
@@ -3522,6 +3559,7 @@ impl Sim {
             self.finish_level();
         }
         self.looks.in_level = false;
+        self.ask_of_new();
         self.enter_lightly(Dim::Overworld);
         self.tick_history();
         // Spam counters and the idle kick.
@@ -3627,6 +3665,7 @@ impl Sim {
             self.changes_by(Some(crate::plugin::BlockCause::Piston));
             self.pistons_turn();
             self.tick_box_lids();
+            self.tick_heard_lids();
             self.changes_by(Some(crate::plugin::BlockCause::BlockTick));
             self.tick_machines();
             self.tick_bells();
@@ -5872,7 +5911,7 @@ impl Sim {
         let direct = self.take_direct();
         let shot = from.and_then(|f| f.shot);
         let Some(p) = self.players.get_mut(&id) else { return false };
-        if p.dead || amount <= 0.0 {
+        if !p.alive() || amount <= 0.0 {
             return false;
         }
         let bypass = kind.bypasses_invulnerability();
@@ -6134,6 +6173,25 @@ impl Sim {
         (p.fall_distance, p.invulnerable, p.hurt_time) = (0.0, 0, 0);
     }
 
+    /// The rest of it that is so at once: how old it is, whose turn is when, how it stands and
+    /// what it wears.
+    fn has_a_new_body(&mut self, id: i32) {
+        // Those around the old body stay for whoever comes back: its chunks were let go of at once.
+        self.mobs.watched_from.remove(&id);
+        self.arrivals = self.arrivals.wrapping_add(1);
+        let place = Some((self.next_id.wrapping_sub(1), self.arrivals));
+        let Some(p) = self.players.get_mut(&id) else { return };
+        (p.age, p.level_up_age) = (0, 0);
+        (p.place, p.listed) = (super::player::Place { online: place, level: place }, Default::default());
+        // It stands, however low the old one had to crouch.
+        (p.stance, p.stance_shown) = Default::default();
+        // (A Java client whose new body runs on says so again.)
+        p.sprinting &= p.snap.edition == Edition::Bedrock;
+        p.worn = std::array::from_fn(|_| ItemStack::EMPTY);
+        p.emit = Default::default();
+        (p.attack_ticker, p.last_held) = (0, 0);
+    }
+
     fn respawn(&mut self, id: i32) {
         // Leaving the end credits (portal.rs).
         if self.players.get(&id).is_some_and(|p| p.portal.won_game) {
@@ -6151,18 +6209,14 @@ impl Sim {
         self.player_effects_end(id);
         self.take_effects(id);
         self.adv_levitates(id, false);
-        // Those around the old body stay for whoever comes back: its chunks were let go of at once.
-        self.mobs.watched_from.remove(&id);
         let keep = self.s.keep_inventory;
         self.item_cooldowns.retain(|(who, _), _| *who != id);
         let Some(p) = self.players.get_mut(&id) else { return };
         p.dead = false;
         p.lands_in_a_new_body(self.s.gamemode);
         p.death_ticks = 0;
-        (p.age, p.level_up_age) = (0, 0);
-        self.arrivals = self.arrivals.wrapping_add(1);
-        let place = Some((self.next_id.wrapping_sub(1), self.arrivals));
-        (p.place, p.listed) = (super::player::Place { online: place, level: place }, Default::default());
+        self.has_a_new_body(id);
+        let Some(p) = self.players.get_mut(&id) else { return };
         // (`restoreFrom`: the score goes with the inventory.)
         if !keep && p.gamemode != 3 {
             p.score = 0;
@@ -6174,12 +6228,7 @@ impl Sim {
         self.starts_over(id);
         self.takes_over_belongings(id);
         let Some(p) = self.players.get_mut(&id) else { return };
-        // It stands, however low the old one had to crouch.
-        (p.stance, p.stance_shown) = Default::default();
-        // (A Java client whose new body runs on says so again.)
-        p.sprinting &= p.snap.edition == Edition::Bedrock;
         p.effects_dirty = true;
-        p.worn = std::array::from_fn(|_| ItemStack::EMPTY);
         super::attribute::forget_modifiers(&mut p.extra);
         p.refresh_attrs();
         // The client's new body has the usual attributes: whatever else holds is told again.
@@ -6194,8 +6243,6 @@ impl Sim {
         p.saturation = 5.0;
         p.exhaustion = 0.0;
         p.food_timer = 0;
-        p.emit = Default::default();
-        (p.attack_ticker, p.last_held) = (0, 0);
         p.spawn_protection = 60;
         p.health_dirty = true;
         p.xp_dirty = true;
@@ -6213,6 +6260,13 @@ impl Sim {
             self.plugin_respawn(id);
             return;
         }
+        self.back_in_the_same_level(id, pos);
+        self.respawn_anchor_sound(id);
+        self.plugin_respawn(id);
+    }
+
+    /// The end of `PlayerList.respawn` for somebody whose spawn point is in the level they were in.
+    fn back_in_the_same_level(&mut self, id: i32, pos: Pos) {
         let Some(p) = self.players.get_mut(&id) else { return };
         p.snap.pos = pos;
         p.melee.grounded = false;
@@ -6233,8 +6287,6 @@ impl Sim {
         self.take_body(id);
         self.track_players();
         self.send_post_effects(id);
-        self.respawn_anchor_sound(id);
-        self.plugin_respawn(id);
     }
 
     // ---------- entities ----------
@@ -6254,9 +6306,16 @@ impl Sim {
         let id = self.alloc_id();
         self.entities.insert(id, e);
         // Plugins see it in the world before anyone is shown it, and may take it out again.
-        if self.plugins.wants(crate::plugin::Ev::EntitySpawn) && !self.plugin_entity_spawn(id) {
-            self.entities.remove(&id);
-            return id;
+        if self.plugins.wants(crate::plugin::Ev::EntitySpawn) {
+            if self.asks_of_new_later() && let Some(e) = self.entities.get_mut(&id).filter(|e| matches!(e.body, Body::Item { .. } | Body::Xp { .. })) {
+                e.unheard = true;
+                self.mobs.unheard.push(id);
+                return id;
+            }
+            if !self.plugin_entity_spawn(id) {
+                self.entities.remove(&id);
+                return id;
+            }
         }
         self.show_entity(id);
         id
@@ -6265,7 +6324,7 @@ impl Sim {
     /// Show a new item, orb, falling block or TNT to the players who see it now, rather than
     /// at the end of the tick (`track_entities`).
     pub(super) fn show_entity(&mut self, id: i32) {
-        let Some(e) = self.entities.get(&id) else { return };
+        let Some(e) = self.entities.get(&id).filter(|e| !e.unheard) else { return };
         let mut told = None;
         for w in self.watchers() {
             if w.sees(e.tracking(), e.pos) && !(e.is_gift() && !w.java) && e.seen_by().is_none_or(|by| by.contains(&w.uuid)) {
@@ -6301,7 +6360,7 @@ impl Sim {
             return;
         }
         // In id order, the order they were made. What is told of one to many is made once.
-        let mut here: Vec<(i32, &Entity, Option<Arc<Event>>)> = self.entities.iter().map(|(&id, e)| (id, e, None)).collect();
+        let mut here: Vec<(i32, &Entity, Option<Arc<Event>>)> = self.entities.iter().filter(|(_, e)| !e.unheard).map(|(&id, e)| (id, e, None)).collect();
         here.sort_unstable_by_key(|e| e.0);
         for w in &watchers {
             let seen = all.entry(w.id).or_default();
@@ -6461,7 +6520,7 @@ impl Sim {
         let mut events = Vec::new();
         // Items someone threw: who took them, who threw them, and the stack.
         let mut thrown: Vec<(i32, Uuid, ItemStack)> = Vec::new();
-        let mut takers: Vec<i32> = self.players.values().filter(|p| !p.dead && p.picks_up()).map(|p| p.snap.id).collect();
+        let mut takers: Vec<i32> = self.players.values().filter(|p| p.alive() && p.picks_up()).map(|p| p.snap.id).collect();
         // (Who joined first has their turn first.)
         takers.sort_unstable();
         for id in takers {
@@ -6479,7 +6538,7 @@ impl Sim {
                 }
                 None => body.inflate(1.0, 0.5, 1.0),
             };
-            let near = self.entities.near(&reach).into_iter().map(|e| (matches!(e.body, Body::Xp { .. }), e.listed.id));
+            let near = self.entities.near(&reach).into_iter().filter(|e| !e.unheard).map(|e| (matches!(e.body, Body::Xp { .. }), e.listed.id));
             // The items one after the other, then one of the orbs, whichever.
             let (orbs, mut near): (Vec<_>, Vec<_>) = near.partition(|e| e.0);
             if p.xp_delay == 0 && !orbs.is_empty() {
@@ -6721,6 +6780,40 @@ struct LidSounds {
     block_event: bool,
     /// Double chest rules (one half sounds).
     chest: bool,
+}
+
+/// How far up a lid is for Bedrock, for the sounds it makes (measured on BDS 1.26.71 with
+/// tools/bedrock_diff script `lids`).
+pub(super) struct HeardLid {
+    /// From 0 to 1. Added up in small numbers as Mojang's server does: whether it reaches the
+    /// middle depends on it.
+    up: f32,
+    open: bool,
+    /// Ticks until it follows `open`; meanwhile it goes on as it went.
+    turns: u8,
+    /// Where it is heard: the middle of the block, or between the halves of a double chest.
+    at: [f64; 3],
+    open_sound: &'static str,
+    close_sound: &'static str,
+}
+
+impl HeardLid {
+    fn new(open_sound: &'static str, close_sound: &'static str) -> HeardLid {
+        HeardLid { up: 0.0, open: false, turns: 0, at: [0.0; 3], open_sound, close_sound }
+    }
+
+    /// One tick, and what is heard of it.
+    fn step(&mut self, by: f32) -> Option<&'static str> {
+        let up = self.open != (self.turns > 0);
+        self.turns = self.turns.saturating_sub(1);
+        let was = self.up;
+        self.up = if up { (was + by).min(1.0) } else { (was - by).max(0.0) };
+        if was == 0.0 && self.up > 0.0 {
+            Some(self.open_sound)
+        } else {
+            (was >= 0.5 && self.up < 0.5).then_some(self.close_sound)
+        }
+    }
 }
 
 fn lid_sounds(name: &str) -> Option<LidSounds> {

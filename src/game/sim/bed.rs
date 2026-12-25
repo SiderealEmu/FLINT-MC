@@ -878,7 +878,10 @@ impl Sim {
             return;
         };
         if message && Spawn::of(p).is_none_or(|o| !o.same_place(&s)) {
-            p.send(Event::Message { text: Arc::new(Text::key("block.minecraft.set_spawn")), overlay: false });
+            let said = Text::key("block.minecraft.set_spawn");
+            // (Mojang's Bedrock server says it in grey.)
+            let said = if p.snap.edition == Edition::Bedrock { said.color("gray") } else { said };
+            p.send(Event::Message { text: Arc::new(said), overlay: false });
         }
         p.extra.insert("respawn", Tag::Compound(s.write()));
         p.send(Event::SpawnPoint { dim: s.dim, pos: s.pos });
@@ -941,6 +944,6 @@ impl Sim {
         }
         let at = [s.pos[0] as f64, s.pos[1] as f64, s.pos[2] as f64];
         p.send(Event::Sound { java: "block.respawn_anchor.deplete", bedrock: "", pos: at, volume: 1.0, pitch: 1.0 });
-        p.send(Event::LevelSound { pos: at, name: "respawn_anchor.deplete", extra: -1, state: 0, entity: "" });
+        p.send(Event::LevelSound { pos: center(s.pos), name: "respawn_anchor.deplete", extra: -1, state: 0, entity: "" });
     }
 }

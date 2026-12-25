@@ -325,7 +325,7 @@ impl Sim {
         let area = Aabb { min: p.map(|v| v as f64), max: p.map(|v| v as f64 + 1.0) }.inflate(8.0, 6.0, 8.0);
         let now = self.world.game_time();
         let difficulty = self.mob_env().difficulty;
-        let mut near: Vec<_> = self.players.values().filter(|q| q.draws_mobs() && !q.dead).map(|q| super::mobs::player_ent(q, now)).collect();
+        let mut near: Vec<_> = self.players.values().filter(|q| q.draws_mobs() && q.alive()).map(|q| super::mobs::player_ent(q, now)).collect();
         near.retain(|q| q.bb.intersects(&area));
         if near.is_empty() {
             return;

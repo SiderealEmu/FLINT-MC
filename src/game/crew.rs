@@ -89,7 +89,8 @@ pub struct Crew {
 impl Crew {
     fn new(helpers: usize) -> Crew {
         let shared: &'static Shared = Box::leak(Box::default());
-        let started = (1..=helpers.min(127)).take_while(|&i| std::thread::Builder::new().name(format!("flint-tick-{i}")).spawn(move || help(shared, i)).is_ok());
+        // (As much stack as the game's own thread has: they do the same work. Only what is used takes memory.)
+        let started = (1..=helpers.min(127)).take_while(|&i| std::thread::Builder::new().name(format!("flint-tick-{i}")).stack_size(8 << 20).spawn(move || help(shared, i)).is_ok());
         Crew { helpers: started.count(), shared }
     }
 

@@ -972,11 +972,11 @@ fn plugins_rule_on_entities_blocks_and_items() {
 
     // Blocks changing by themselves: fire does not spread, liquids stay off gold.
     let p = block(8, -60, 8);
-    assert!(!rt.on_block_change(&mut g, p, "minecraft:air", "minecraft:fire[age=0]", BlockCause::RandomTick));
-    assert!(rt.on_block_change(&mut g, p, "minecraft:air", "minecraft:fire[age=0]", BlockCause::Other));
-    assert!(rt.on_block_change(&mut g, p, "minecraft:air", "minecraft:water[level=7]", BlockCause::Fluid));
+    assert!(!rt.on_block_change(&mut g, None, p, "minecraft:air", "minecraft:fire[age=0]", BlockCause::RandomTick));
+    assert!(rt.on_block_change(&mut g, None, p, "minecraft:air", "minecraft:fire[age=0]", BlockCause::Other));
+    assert!(rt.on_block_change(&mut g, None, p, "minecraft:air", "minecraft:water[level=7]", BlockCause::Fluid));
     g.blocks.insert((8, -61, 8), "minecraft:gold_block".into());
-    assert!(!rt.on_block_change(&mut g, p, "minecraft:air", "minecraft:water[level=7]", BlockCause::Fluid));
+    assert!(!rt.on_block_change(&mut g, None, p, "minecraft:air", "minecraft:water[level=7]", BlockCause::Fluid));
 
     // Pistons do not move emerald blocks; dispensers keep their TNT.
     g.blocks.insert((9, -60, 8), "minecraft:emerald_block".into());

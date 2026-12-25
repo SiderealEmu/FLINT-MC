@@ -117,6 +117,13 @@ fn merging_data_into_a_display_keeps_it_shown_and_sends_only_what_changed() {
         | 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS;
     assert_eq!(changed, expect, "view range, duration and the forced interpolation start: {changed:b}");
     assert_eq!(s.mobs.list[&d].data.float(meta::DISPLAY_VIEW_RANGE), 2.0);
+    // A number stored where it was already changes nothing, but the glide begins anew.
+    for line in ["execute store result entity @e[type=block_display,limit=1] Rotation[0] float 1 run data get entity @e[type=block_display,limit=1] Rotation[0]", "help"] {
+        s.console_command(line, false);
+        let after = told(&mut s, &mut rx);
+        let changed: u64 = after.data.iter().filter(|(id, _)| *id == d).map(|(_, b)| b).fold(0, |a, b| a | b);
+        assert_eq!(changed, if line == "help" { 0 } else { 1 << meta::DISPLAY_TRANSFORMATION_INTERPOLATION_START_DELTA_TICKS }, "{line}");
+    }
 }
 
 #[test]

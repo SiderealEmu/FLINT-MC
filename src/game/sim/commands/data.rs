@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::command::args::{NbtPath, PathNode};
+use crate::game::mob::decor::display;
 use crate::nbt::{Compound, Tag, Want};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -1245,9 +1246,17 @@ impl Sim {
         let mut root = Tag::Compound(self.data_get_root(target)?);
         let same = path_set(path, &mut root, value)? == 0 && !path_get(path, &root).is_empty();
         match root {
-            Tag::Compound(c) if !same => self.data_put_root(target, c),
-            _ => Ok(()),
+            Tag::Compound(c) if !same => return self.data_put_root(target, c),
+            _ => {}
         }
+        // (Read again nothing changes, but a display begins its way to where it is going anew.)
+        if let DataTarget::Entity(id) = target
+            && self.mobs.list.get(id).is_some_and(|m| display::is_display(m))
+            && let Some(m) = self.mobs.list.get_mut(id)
+        {
+            display::begin_again(m);
+        }
+        Ok(())
     }
 
     fn data_modified(&mut self, target: &DataTarget) -> Text {
@@ -1270,7 +1279,7 @@ impl Sim {
     }
 
     fn data_numeric(&mut self, target: &DataTarget, path: &NbtPath, scale: f64, value: i32) -> Text {
-        let s = t(format!("{scale:.2}"));
+        let s = t(crate::command::snbt::java_fixed(scale, 2));
         match target {
             DataTarget::Block([x, y, z]) => Text::tr("commands.data.block.get", vec![t(&path.text), t(x), t(y), t(z), s, t(value)]),
             DataTarget::Entity(id) => Text::tr("commands.data.entity.get", vec![t(&path.text), self.display_name(*id), s, t(value)]),

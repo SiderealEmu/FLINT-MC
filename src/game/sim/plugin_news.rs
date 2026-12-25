@@ -282,7 +282,7 @@ impl Sim {
 
     /// A player's blow, at `target` or at nothing, with this much of the recharge done.
     pub(super) fn plugin_blow(&mut self, id: i32, target: Option<pl::Entity>, charge: f32) {
-        if !self.plugins.subscribed(Ev::Blow) || self.players.get(&id).is_none_or(|p| p.dead || p.gamemode == 3) {
+        if !self.plugins.subscribed(Ev::Blow) || self.players.get(&id).is_none_or(|p| !p.alive() || p.gamemode == 3) {
             return;
         }
         if let Some(p) = self.api_player(id) {
@@ -457,14 +457,20 @@ impl Sim {
             return;
         }
         let now = self.world.game_time();
-        let mut found = Vec::new();
-        for m in self.mobs.list.still_mut().filter(|m| !m.removed && !m.dead) {
+        let (mut found, mut over) = (Vec::new(), Vec::new());
+        // Only looked at: whoever is lent out to be changed is told of anew (`moblist.rs`).
+        for m in self.mobs.list.values().filter(|m| !m.removed && !m.dead) {
             match (errand::goes_after(m), m.hunt) {
                 // Whoever is to be left alone stays so while the mob looks elsewhere.
-                (None, Some(h)) if h.until.is_none_or(|u| now >= u) => m.hunt = None,
+                (None, Some(h)) if h.until.is_none_or(|u| now >= u) => over.push(m.id),
                 (Some(t), Some(h)) if h.on(t) => {}
                 (Some(t), h) => found.push((m.id, t, h.is_some_and(|h| h.off(t, now)))),
                 _ => {}
+            }
+        }
+        for id in over {
+            if let Some(m) = self.mobs.list.secretly_one(id) {
+                m.hunt = None;
             }
         }
         for (id, target, off) in found {

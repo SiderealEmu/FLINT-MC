@@ -268,7 +268,7 @@ impl Sim {
         let which = k as usize;
         let start = std::time::Instant::now();
         let groups = if due.len() < LEAST || self.blocks.never { Vec::new() } else { self.party_up(due) };
-        if groups.len() < 2 || crew().helpers() == 0 || self.plugins.wants(crate::plugin::Ev::BlockChange) || self.debug.wants(debug_views::UPDATES) {
+        if groups.len() < 2 || crew().helpers() == 0 || self.plugins.hear_changes().is_some_and(|h| h.all) || self.debug.wants(debug_views::UPDATES) {
             due.iter().for_each(|t| self.run_one(k, t));
             return;
         }
@@ -364,7 +364,7 @@ impl Sim {
             let (helpers, cells, order, next) = (&self.blocks.helpers, &cells, &order, &next);
             let (world, worlds, settings, rules, dim, tick) = (&self.world, &self.worlds, &self.s, &self.rules, self.players.dim, self.tick);
             let chained = self.knows().map_or_else(|| self.cmd.admin.settings.max_chained_neighbor_updates, |s| s.chain_limit);
-            let ground = &ground;
+            let (ground, plugins) = (&ground, &self.plugins.listeners());
             crew.run(&|me| {
                 let dice = fastrand::get_seed();
                 let mut helper = None;
@@ -375,6 +375,7 @@ impl Sim {
                         s.world = world.clone();
                         s.players.dim = dim;
                         s.tick = tick;
+                        s.plugins.listens_like(plugins);
                         s.rules.follow(rules);
                         s.cmd.admin.settings.max_chained_neighbor_updates = chained;
                         if let Some(h) = &mut s.helper {
