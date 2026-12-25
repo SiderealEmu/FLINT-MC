@@ -258,8 +258,12 @@ pub fn java_to_bedrock() -> &'static [u32] {
         // and of their states (`flint:facing` or `flint:axis` for a block that turns, and
         // the properties of its own).
         let r = blocks::registry();
+        let vanilla = t.clone();
         t.extend((r.vanilla_states..r.state_count()).map(|s| {
             let s = s as u16;
+            if let Some(like) = r.for_bedrock(s) {
+                return vanilla[like as usize];
+            }
             let states: Vec<(String, &str)> = r.bedrock_props(s).map(|(k, v)| (format!("flint:{k}"), v)).collect();
             bedrock_state_hash(r.block_of(s).name, &states.iter().map(|(k, v)| (k.as_str(), *v)).collect::<Vec<_>>())
         }));

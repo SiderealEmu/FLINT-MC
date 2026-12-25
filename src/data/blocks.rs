@@ -512,7 +512,8 @@ impl Body {
             | Shape::Chain
             | Shape::Lantern
             | Shape::Button(_)
-            | Shape::Lever => ("air", Vec::new()),
+            | Shape::Lever
+            | Shape::Bed(_) => ("air", Vec::new()),
             Shape::Torch => match self.turn.property().map_or("up", |(_, values, _)| values[stand.way]) {
                 "up" => ("torch", Vec::new()),
                 facing => ("wall_torch", vec![("facing", facing)]),
@@ -575,6 +576,9 @@ pub enum Shape {
     /// A torch that stands on the ground or leans from a wall, by the way it faces
     /// (`Turn::Standing`): one block, where vanilla has two.
     Torch,
+    /// A bed with the states of vanilla's, which has two halves. It is like vanilla's of a colour,
+    /// by the number both editions give that (white is 0).
+    Bed(u8),
 }
 
 /// The four sides a fence, a wall or a pane can go on to, clockwise from the north.
@@ -679,6 +683,29 @@ const LANTERN: &[(&str, &[&str])] = &[("hanging", &["true", "false"]), ("waterlo
 const BUTTON: &[(&str, &[&str])] =
     &[("face", &["floor", "wall", "ceiling"]), ("facing", &["north", "south", "west", "east"]), ("powered", &["true", "false"])];
 
+/// Those of its beds.
+const BED: &[(&str, &[&str])] = &[("facing", &["north", "south", "west", "east"]), ("occupied", &["true", "false"]), ("part", &["head", "foot"])];
+
+/// Its beds, by the number of their colour.
+const BEDS: [&str; 16] = [
+    "white_bed",
+    "orange_bed",
+    "magenta_bed",
+    "light_blue_bed",
+    "yellow_bed",
+    "lime_bed",
+    "pink_bed",
+    "gray_bed",
+    "light_gray_bed",
+    "cyan_bed",
+    "purple_bed",
+    "blue_bed",
+    "brown_bed",
+    "green_bed",
+    "red_bed",
+    "black_bed",
+];
+
 /// The one of its plants two blocks high.
 const TALL_PLANT: &[(&str, &[&str])] = &[("half", &["upper", "lower"])];
 
@@ -733,6 +760,7 @@ impl Shape {
             Shape::Chain => Some(CHAIN),
             Shape::Lantern => Some(LANTERN),
             Shape::Button(_) | Shape::Lever => Some(BUTTON),
+            Shape::Bed(_) => Some(BED),
             Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin | Shape::Panel | Shape::Torch => None,
         }
     }
@@ -758,6 +786,17 @@ impl Shape {
     /// look: doors, trapdoors and fence gates.
     pub fn has_power(self) -> bool {
         matches!(self, Shape::Door(_) | Shape::Trapdoor(_) | Shape::Gate)
+    }
+
+    /// Whether a Bedrock client is told what its blocks' states say of a property
+    /// (`Registry::bedrock_props`).
+    pub fn told_to_bedrock(self, name: &str) -> bool {
+        match name {
+            "waterlogged" => false,
+            "powered" => !self.has_power(),
+            "occupied" => !matches!(self, Shape::Bed(_)),
+            _ => true,
+        }
     }
 
     /// Whether its blocks are plants.
@@ -865,6 +904,7 @@ impl Shape {
             Shape::Button(Clicks::Wood) => Some("oak_button"),
             Shape::Button(Clicks::Stone) => Some("stone_button"),
             Shape::Lever => Some("lever"),
+            Shape::Bed(color) => Some(BEDS[color as usize & 15]),
             Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::Thin | Shape::Panel | Shape::Torch => None,
         }
     }
@@ -983,7 +1023,7 @@ fn custom_list() -> &'static [Custom] {
             lights: &[],
             waterlogs: false,
         };
-        static TEST: [Custom; 38] = [
+        static TEST: [Custom; 39] = [
             // In the order of their ids, as plugin content is.
             Custom {
                 name: TEST_AXLE,
@@ -1246,6 +1286,15 @@ fn custom_list() -> &'static [Custom] {
                 lights: &[Some(0), Some(9)],
                 waterlogs: false,
                 fireproof: false,
+            },
+            Custom {
+                name: TEST_BED,
+                template: "oak_planks",
+                hardness: Some(0.2),
+                tool: None,
+                shape: Shape::Bed(11),
+                loot: "flint_test:blocks/yard_bed",
+                ..FLAT_ONE
             },
             Custom { name: TEST_BUTTON, template: "oak_planks", tool: Some("axe"), shape: Shape::Button(Clicks::Wood), loot: "flint_test:blocks/yard_button", ..FLAT_ONE },
             Custom { name: TEST_CHAIN, template: "iron_block", shape: Shape::Chain, climbs: true, waterlogs: true, loot: "flint_test:blocks/yard_chain", ..FLAT_ONE },
@@ -1709,6 +1758,9 @@ pub const TEST_BUTTON: &str = "flint_test:yard_button";
 pub const TEST_LEVER: &str = "flint_test:yard_lever";
 #[cfg(test)]
 pub const TEST_TORCH: &str = "flint_test:yard_torch";
+/// A bed with a blue cover.
+#[cfg(test)]
+pub const TEST_BED: &str = "flint_test:yard_bed";
 /// Leaves that go away far from a trunk, and a sapling that turns into one of the game's trees.
 #[cfg(test)]
 pub const TEST_LEAVES: &str = "flint_test:yew_leaves";
@@ -2108,10 +2160,18 @@ impl Registry {
 
     /// What a Bedrock client is told that a plugin block's state says. Not the water it stands
     /// in, which is a block of its own there, nor whether a door has redstone power, which
-    /// changes nothing in how it looks.
+    /// changes nothing in how it looks, nor whether somebody is in a bed (`for_bedrock`).
     pub fn bedrock_props(&self, state: u16) -> impl Iterator<Item = (&'static str, &'static str)> + '_ {
-        let door = custom(self.block_of(state).name).is_some_and(|c| c.body().shape.has_power());
-        self.props(state).filter(move |(k, _)| *k != "waterlogged" && !(door && *k == "powered"))
+        let shape = custom(self.block_of(state).name).map(|c| c.body().shape).unwrap_or_default();
+        self.props(state).filter(move |(k, _)| shape.told_to_bedrock(k))
+    }
+
+    /// The vanilla state a Bedrock client is shown in place of a plugin block's: a vanilla bed of
+    /// about the same colour for one that somebody is in, as its game lays sleepers down in its own
+    /// beds alone. None for every other state.
+    pub fn for_bedrock(&self, state: u16) -> Option<u16> {
+        let bed = self.is_custom(state) && matches!(custom(self.block_of(state).name)?.body().shape, Shape::Bed(_));
+        if bed && self.prop(state, "occupied") == Some("true") { self.like(state) } else { None }
     }
 
     /// The name of the vanilla block a state's block behaves as: its own, or for a plugin's
@@ -2304,10 +2364,10 @@ mod tests {
         // property of their own), a sapling, a plant of two halves and one that becomes that, two
         // liquids, and what hangs: a chain, a ladder, a lantern, a board with a property and a vine.
         // The bench turns four ways, dry or wet, with a property and three places. The button and the
-        // lever have 24 states each, and the torch stands five ways, lit or out.
+        // lever have 24 states each, the torch stands five ways, lit or out, and the bed has 16 states.
         let flat = 4 + 2 + 16 + 20 + 24 + 24;
         let bench = 4 * 2 * 2 * 3;
-        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1 + 2 * 16 + 6 + 8 + 4 + 16 + 1 + bench + 2 * 24 + 10));
+        assert_eq!((r.vanilla_states, r.state_count()), (ids::JAVA_STATE_COUNT, ids::JAVA_STATE_COUNT + 34 + 6 + 80 + 160 + 32 + 32 + 324 + flat + 2 + 1 + 2 + 1 + 2 * 16 + 6 + 8 + 4 + 16 + 1 + bench + 2 * 24 + 10 + 16));
         let glow = r.state(TEST_STONE, |_| None).unwrap();
         let planks = r.state(TEST_PLANKS, |_| None).unwrap();
         assert_eq!((glow as usize, planks as usize), (ids::JAVA_STATE_COUNT + 12, ids::JAVA_STATE_COUNT + 16));
@@ -2334,6 +2394,7 @@ mod tests {
                 (TEST_STEP, oak),
                 (TEST_WINDOW, iron),
                 (TEST_BIN, oak),
+                (TEST_BED, oak),
                 (TEST_BUTTON, oak),
                 (TEST_CHAIN, iron),
                 (TEST_DOOR, oak),

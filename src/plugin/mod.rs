@@ -19,6 +19,7 @@
 
 mod alarms;
 pub mod arts;
+pub mod beds;
 mod biome_looks;
 pub mod buildings;
 pub mod changes;
@@ -613,6 +614,18 @@ pub type Finder = Box<dyn FnOnce() -> Option<FoundPlace> + Send>;
 pub struct PermsTold {
     pub changed: bool,
     pub rights: bool,
+}
+
+/// Particles as a plugin shows them (`server.spawn-particle`).
+#[derive(Clone, Copy, Debug)]
+pub struct Particles<'a> {
+    pub particle: &'a str,
+    pub at: Location,
+    pub count: u32,
+    pub spread: Vec3,
+    pub speed: f32,
+    /// To players up to 512 blocks away, and all of them whatever their game is set to.
+    pub far: bool,
 }
 
 /// What plugins may do to the game. The simulation implements it; every method works the
@@ -1537,7 +1550,7 @@ pub trait Host {
         Err("not supported".into())
     }
     fn stop_sound(&mut self, player: i32, sound: Option<&str>) {}
-    fn spawn_particle(&mut self, particle: &str, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
+    fn spawn_particle(&mut self, shown: Particles, only: Option<i32>) -> Result<(), String> {
         Ok(())
     }
     /// These blocks give this off by themselves from now on (`effects`).

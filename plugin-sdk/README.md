@@ -13,7 +13,7 @@ its own sandbox, so a broken or hostile plugin cannot crash the server or read i
 and reaches the network only where the server's owner allows it (see
 [Limits](#limits-and-the-sandbox)).
 
-The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.132.0). This folder
+The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.133.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), and example plugins.
 
@@ -602,8 +602,12 @@ So that plugins can be compared, each number is for twice as much as the one bef
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | ms of each tick, less than | 0.05 | 0.1 | 0.2 | 0.4 | 0.8 | 1.6 | 3.2 | 6.4 | 12.8 | |
 
-Work on other cores counts a tenth, since the game does not wait for it. The number does not go by the API's version. In
-other languages, put a custom section named `flint:impact` with the number as text into the WebAssembly file.
+Work on other cores counts a tenth, since the game does not wait for it. The number does not go by the API's version.
+
+A plugin in another language says it where the rest about its project is: `"flint": { "impact": 4 }` in the
+`package.json` of one in JavaScript, `impact = 4` under `[tool.flint]` in the `pyproject.toml` of one in Python, and
+`impact = 4` in `flint { }` in the `build.gradle.kts` of one in Java or Kotlin. (In the WebAssembly file it is a custom
+section named `flint:impact` with the number as text.)
 
 ## What a plugin can do
 

@@ -47,7 +47,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.132.0";
+pub const API_VERSION: &str = "0.133.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -214,6 +214,8 @@ const WORD_SAYS: usize = 64 << 10;
 
 /// Chunks further out than this are outside the world.
 const MAX_CHUNK: i32 = 30_000_000 / 16;
+/// Particles that go to players hundreds of blocks away, in one call.
+const MOST_FROM_AFAR: u32 = 500;
 /// The longest line `raycast` follows, in blocks.
 const RAY_MAX: f64 = 128.0;
 
@@ -3498,6 +3500,15 @@ impl State {
         h
     }
 
+    fn show_particles(&mut self, shown: super::Particles, only: Option<i32>) -> Result<(), String> {
+        let super::Particles { at, spread, speed, far, .. } = shown;
+        if !sane(at) || ![spread.x, spread.y, spread.z].iter().all(|c| c.is_finite()) || !speed.is_finite() {
+            return Err("that position is outside the world".into());
+        }
+        let count = shown.count.min(if far { MOST_FROM_AFAR } else { 10_000 });
+        self.telling(at, if far { 512.0 } else { 32.0 }, only).spawn_particle(super::Particles { count, ..shown }, only)
+    }
+
     /// With nothing that is in the game: what kinds of blocks there are and the like.
     fn knowing(&mut self) -> &mut dyn Host {
         self.host.get()
@@ -5462,10 +5473,11 @@ impl server::Host for State {
     }
 
     fn spawn_particle(&mut self, particle: String, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
-        if !sane(at) || ![spread.x, spread.y, spread.z].iter().all(|c| c.is_finite()) || !speed.is_finite() {
-            return Err("that position is outside the world".into());
-        }
-        self.telling(at, 32.0, only).spawn_particle(&particle, at, count.min(10_000), spread, speed, only)
+        self.show_particles(super::Particles { particle: &particle, at, count, spread, speed, far: false }, only)
+    }
+
+    fn spawn_particle_far(&mut self, particle: String, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
+        self.show_particles(super::Particles { particle: &particle, at, count, spread, speed, far: true }, only)
     }
 
     fn set_block_effects(&mut self, blocks: String, effects: Vec<BlockEffect>) -> Result<(), String> {

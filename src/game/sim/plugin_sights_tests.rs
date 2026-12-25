@@ -122,3 +122,32 @@ fn sculk_hears_what_plugins_make() {
     (0..8).for_each(|_| s.run_tick());
     assert!(active(&s));
 }
+
+/// Particles go to those within 32 blocks, or 512 when they are to be seen from afar: then whatever
+/// a player's game is set to.
+#[test]
+fn particles_near_and_from_afar() {
+    let mut s = sim("sights-particles");
+    let mut hearers: Vec<_> = [0.5, 100.5, 700.5].map(|x| join(&mut s, [x, -60.0, 0.5])).into_iter().collect();
+    hearers.iter_mut().for_each(|(_, rx)| drop(told(rx, |_| None::<()>)));
+    let at = pl::Location { dimension: pl::Dimension::Overworld, x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 };
+    let shown = |far| pl::Particles { particle: "minecraft:flame", at, count: 5, spread: pl::Vec3 { x: 0.0, y: 0.0, z: 0.0 }, speed: 0.1, far };
+    let mut seen = |s: &mut Sim, far, only: Option<usize>| -> Vec<Vec<bool>> {
+        let only = only.map(|i| hearers[i].0);
+        s.spawn_particle(shown(far), only).unwrap();
+        let forced = |e: &Event| match e {
+            Event::Cmd(e) => {
+                if let CmdEvent::Particle { force, .. } = &**e {
+                    Some(*force)
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        };
+        hearers.iter_mut().map(|(_, rx)| told(rx, forced)).collect()
+    };
+    assert_eq!(seen(&mut s, false, None), [vec![false], vec![], vec![]]);
+    assert_eq!(seen(&mut s, true, None), [vec![true], vec![true], vec![]]);
+    assert_eq!(seen(&mut s, true, Some(1)), [vec![], vec![true], vec![]]);
+}

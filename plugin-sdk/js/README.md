@@ -69,7 +69,8 @@ export default plugin({
 The plugin's id, version, description and author come from `package.json`; `id`, `name` (what
 players see), `needs`, `clashes`, `offers` and `asked` can stand in the object itself, see
 [Plugins that go together](../README.md#plugins-that-go-together), and so can `updates`, where
-[newer versions](../README.md#newer-versions-of-your-plugin) are.
+[newer versions](../README.md#newer-versions-of-your-plugin) are. [How heavy it is](../README.md#how-heavy-your-plugin-is)
+stands in `package.json`, as `"flint": { "impact": 4 }`.
 
 [`examples/fortune`](examples/fortune/plugin.js) is a whole plugin: fortune cookies with a recipe,
 a command, a form to fill in, settings and a database.

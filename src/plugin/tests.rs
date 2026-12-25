@@ -305,6 +305,9 @@ impl Host for Mock {
             CommandSender::Console => self.log.push(format!("console {msg}")),
         }
     }
+    fn refuse(&mut self, why: &str) {
+        self.log.push(format!("refused: {why}"));
+    }
     fn kick(&mut self, id: i32, reason: &str) {
         self.log.push(format!("kick {id} {reason}"));
     }
@@ -677,8 +680,8 @@ impl Host for Mock {
     fn stop_sound(&mut self, player: i32, sound: Option<&str>) {
         self.log.push(format!("quiet {player} {sound:?}"));
     }
-    fn spawn_particle(&mut self, particle: &str, _at: Location, count: u32, _spread: Vec3, _speed: f32, _only: Option<i32>) -> Result<(), String> {
-        self.log.push(format!("particle {particle} x{count}"));
+    fn spawn_particle(&mut self, shown: Particles, _only: Option<i32>) -> Result<(), String> {
+        self.log.push(format!("particle {} x{}{}", shown.particle, shown.count, if shown.far { " from afar" } else { "" }));
         Ok(())
     }
     fn game_rule(&self, name: &str) -> Option<String> {
@@ -3122,6 +3125,7 @@ fn a_plugin_in_javascript_runs_as_any_other() {
         return;
     }
     let dir = folder("javascript", &["fortune"]).unwrap();
+    assert_eq!(super::impact::of_file(&dir.join("fortune.wasm")), Some(1));
     let mut g = Mock { land: Some(Arc::new(Plains)), ..Mock::new() };
     let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
     let declared = rt.content();
@@ -3176,6 +3180,7 @@ fn a_plugin_in_python_runs_as_any_other() {
         return;
     }
     let dir = folder("python", &["quiz"]).unwrap();
+    assert_eq!(super::impact::of_file(&dir.join("quiz.wasm")), Some(1));
     let mut g = Mock { land: Some(Arc::new(Plains)), ..Mock::new() };
     let mut rt = Runtime::load(&settings(&dir)).expect("plugins load");
     let declared = rt.content();

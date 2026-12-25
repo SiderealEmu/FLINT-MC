@@ -49,6 +49,11 @@ class Builds(unittest.TestCase):
             new_plugin(f"{folder}/my-plugin")
             made = build.build(f"{folder}/my-plugin")
             self.assertEqual((made.id, made.version, made.wasm[:4]), ("my-plugin", API.version, b"\0asm"))
+            with open(f"{folder}/my-plugin/pyproject.toml", "a", encoding="utf-8") as project:
+                project.write("\n[tool.flint]\nimpact = 11\n")
+            with self.assertRaisesRegex(build.Problem, "impact is 11, not a whole number from 1 to 10"):
+                build.build(f"{folder}/my-plugin")
+            self.assertEqual(build.impact_of({"tool": {"flint": {"impact": 10}}}), b"\0\x0f\x0cflint:impact10")
             with self.assertRaisesRegex(build.Problem, "is not empty"):
                 new_plugin(f"{folder}/my-plugin")
             with self.assertRaisesRegex(build.Problem, "cannot be a plugin's name"):

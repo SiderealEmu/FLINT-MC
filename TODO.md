@@ -810,7 +810,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   0.76). Tested with scripted clients.
 - [x] Buttons, levers and torches of a plugin's own, which work as vanilla's do, on both editions (API
   0.112).
-- [ ] Beds of a plugin's own
+- [x] Beds of a plugin's own, from two pictures or with a model, in which players and villagers sleep, on
+  both editions (API 0.133). Tested with scripted clients; not seen on a Bedrock device yet.
 - [x] More blocks of plugins, of every shape but liquids, than Java's game has states to spare for:
   entities show Java players the ones beyond, and `/plugins room` says how much room is taken. Tried
   in the official Java game.

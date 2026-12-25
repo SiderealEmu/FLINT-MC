@@ -392,7 +392,8 @@ fn bedrock_kind(state: u16) -> BedrockKind {
                 Some("jukebox") => BedrockKind::Jukebox,
                 Some("copper_golem_statue") => BedrockKind::GolemStatue,
                 Some("skull") => BedrockKind::Skull,
-                _ if bed_color(b.name).is_some() => BedrockKind::Bed,
+                // (One of a plugin's is shown as a vanilla one while somebody is in it: `for_bedrock`.)
+                _ if bed_color(r.acts_as(b.default)).is_some() => BedrockKind::Bed,
                 _ if b.name == "flower_pot" => BedrockKind::Pot,
                 _ if tables::potted(b.default).is_some() => BedrockKind::Potted,
                 _ => BedrockKind::None,
@@ -420,7 +421,10 @@ pub fn bedrock_block_actor(state: u16, x: i32, y: i32, z: i32, be: Option<&Compo
         // The same: a bare update must not silence it.
         BedrockKind::Jukebox => be.map(|be| jukebox_actor(x, y, z, be)),
         BedrockKind::GolemStatue => Some(golem_statue_actor(state, x, y, z)),
-        BedrockKind::Bed => Some(bed_actor(state, x, y, z)),
+        BedrockKind::Bed => {
+            let r = crate::data::blocks::registry();
+            (!r.is_custom(state) || r.for_bedrock(state).is_some()).then(|| bed_actor(state, x, y, z))
+        }
         BedrockKind::Skull => Some(skull_actor(state, x, y, z)),
     }
 }
@@ -438,7 +442,7 @@ fn bed_actor(state: u16, x: i32, y: i32, z: i32) -> Compound {
     c.insert("y", Tag::Int(y));
     c.insert("z", Tag::Int(z));
     c.insert("BlockEntityVersion", Tag::Int(0));
-    c.insert("color", Tag::Byte(bed_color(crate::data::blocks::registry().block_of(state).name).unwrap_or(0) as i8));
+    c.insert("color", Tag::Byte(bed_color(crate::data::blocks::registry().acts_as(state)).unwrap_or(0) as i8));
     c
 }
 

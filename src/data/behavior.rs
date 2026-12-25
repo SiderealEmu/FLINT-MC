@@ -126,9 +126,10 @@ fn table() -> &'static Table {
         for (custom, template, _) in r.custom() {
             let rank = r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < template).count();
             let mut facts = blocks[rank];
+            use crate::data::blocks::Shape;
             let shape = custom.body().shape;
-            if shape.has_power() || shape.is_flat() || shape.is_hung() || shape.is_fixed() || shape == crate::data::blocks::Shape::Fluid {
-                // Doors, trapdoors, gates, plates, rails, ladders, lanterns and buttons burn as vanilla's do, which is
+            if shape.has_power() || shape.is_flat() || shape.is_hung() || shape.is_fixed() || matches!(shape, Shape::Fluid | Shape::Bed(_)) {
+                // Doors, trapdoors, gates, plates, rails, ladders, lanterns, buttons and beds burn as vanilla's do, which is
                 // not as planks do. A liquid goes into a bucket.
                 let kin = r.like(r.block(custom.name).map_or(0, |b| b.base)).map_or(template, |like| r.block_of(like).base);
                 facts = blocks[r.blocks[..r.vanilla_blocks].iter().filter(|b| b.base < kin).count()];

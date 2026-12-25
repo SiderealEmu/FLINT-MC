@@ -16,6 +16,7 @@ import { arrived, gone } from './waiting.js'
 import { answered } from './web.js'
 import { own, sayWord } from './words.js'
 
+if (!Object.keys(module).length) throw new TypeError('the plugin exports nothing: it has to `export default plugin({ ... })`')
 const plugin = module.default ?? module
 if (plugin === null || typeof plugin !== 'object') throw new TypeError('the plugin has to `export default` an object')
 

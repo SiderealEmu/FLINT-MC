@@ -9,6 +9,7 @@ use super::motion::{deflate, fluid_height, inside_shape_for, len2, moved};
 use super::view::BlockView;
 use crate::data::blocks::{flag, registry};
 use crate::game::physics::{Aabb, Whole};
+use rustc_hash::FxHashSet;
 
 type P = [i32; 3];
 
@@ -115,12 +116,37 @@ pub enum Passed {
     Air,
 }
 
-/// The blocks met so far: hardly ever more than a few.
-type Seen = smallvec::SmallVec<[P; 6]>;
+/// Places that were looked at: hardly ever more than a few, but a ghast sixteen times its size takes
+/// 260,000, so more than a few are found by their hash.
+#[derive(Default)]
+struct Places {
+    few: smallvec::SmallVec<[P; 6]>,
+    many: FxHashSet<P>,
+}
+
+/// How many places are looked through one by one.
+const FEW: usize = 32;
+
+impl Places {
+    /// Whether `p` was not among them. It is from now on.
+    fn add(&mut self, p: P) -> bool {
+        if self.few.len() < FEW {
+            let new = !self.few.contains(&p);
+            if new {
+                self.few.push(p);
+            }
+            return new;
+        }
+        if self.many.is_empty() {
+            self.many.extend(self.few.iter().copied());
+        }
+        self.many.insert(p)
+    }
+}
 
 /// `checkInsideBlocks(movements)` for something `size` wide and high.
 pub fn walk<V: BlockView + ?Sized>(v: &V, moves: &[Move], size: [f64; 2], who: &mut impl Walker) {
-    let mut seen = Seen::new();
+    let mut seen = Places::default();
     let shown = who.shown();
     for m in moves {
         // Most of the time there is nothing but air on the way.
@@ -165,7 +191,7 @@ fn step_order(d: [f64; 3]) -> [usize; 3] {
 }
 
 /// The inner `checkInsideBlocks`: one straight line. How many steps it took.
-fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64; 2], who: &mut impl Walker, seen: &mut Seen, max: i32) -> i32 {
+fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64; 2], who: &mut impl Walker, seen: &mut Places, max: i32) -> i32 {
     let at_to = deflate(&Aabb::at(to, size[0], size[1]), EPS);
     let at_from = Aabb::at(from, size[0], size[1]);
     let d = sub(to, from);
@@ -194,10 +220,9 @@ fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64;
         let block = shape.as_ref().is_none_or(|o| comes_through(&at_from, d, o));
         let f = fluid::of(s);
         let in_fluid = comes_through_fluid(v, f, p, &at_from, d);
-        if !(block || in_fluid) || seen.contains(&p) {
+        if !(block || in_fluid) || !seen.add(p) {
             return true;
         }
-        seen.push(p);
         let met = Met {
             pos: p,
             state: s,
@@ -325,12 +350,11 @@ fn cells(to: &Aabb, d: [f64; 3], f: &mut impl FnMut(P, i32) -> bool) {
     if !block_run(lo0, hi0, d, order, &mut |p| f(p, 0)) || (lo, hi) == (lo0, hi0) {
         return;
     }
-    let mut new: Vec<P> = Vec::new();
+    let mut new = Places::default();
     let mut visit = |p: P, step: i32| {
-        if (0..3).all(|a| lo0[a] <= p[a] && p[a] <= hi0[a]) || new.contains(&p) {
+        if (0..3).all(|a| lo0[a] <= p[a] && p[a] <= hi0[a]) || !new.add(p) {
             return true;
         }
-        new.push(p);
         f(p, step)
     };
     let Some(steps) = along(to, d, order, &mut visit) else { return };
@@ -517,5 +541,69 @@ impl Effects {
     pub fn take(mut self) -> smallvec::SmallVec<[Deed; 4]> {
         self.flush();
         self.all
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Nothing but one kind of block.
+    struct Solid(u16);
+
+    impl BlockView for Solid {
+        fn block(&self, _x: i32, _y: i32, _z: i32) -> u16 {
+            self.0
+        }
+        fn loaded(&self, _x: i32, _z: i32) -> bool {
+            true
+        }
+        fn light(&self, _x: i32, _y: i32, _z: i32) -> (u8, u8) {
+            (0, 0)
+        }
+        fn height(&self, _kind: usize, _x: i32, _z: i32) -> i32 {
+            320
+        }
+    }
+
+    #[derive(Default)]
+    struct Counts {
+        met: Vec<P>,
+    }
+
+    impl Walker for Counts {
+        fn alive(&self) -> bool {
+            true
+        }
+        fn fallen(&self) -> f64 {
+            0.0
+        }
+        fn meet(&mut self, met: &Met) {
+            self.met.push(met.pos);
+        }
+    }
+
+    /// Each block is met once, however many there are. (A ghast of scale 16 stuck in netherrack
+    /// held up the server for ten seconds a tick when each was looked for among all the others.)
+    #[test]
+    fn a_giant_in_the_middle_of_blocks() {
+        let v = Solid(registry().block("netherrack").unwrap().default);
+        for wide in [0.6, 3.0, 64.0] {
+            let (a, b, c) = ([0.5, 10.25, 0.5], [2.75, 10.25, 1.25], [2.75, 8.5, 1.25]);
+            let moves = [Move { from: a, to: b, asked: Some([2.25, 0.0, 0.75]) }, Move::straight(b, c)];
+            let mut who = Counts::default();
+            walk(&v, &moves, [wide, wide], &mut who);
+            let met: FxHashSet<P> = who.met.iter().copied().collect();
+            assert_eq!(met.len(), who.met.len(), "{wide}: some were met twice");
+            // All that lie in the box where each move ends were met.
+            for at in [b, c] {
+                let box_ = deflate(&Aabb::at(at, wide, wide), 0.01);
+                let (lo, hi) = (floor3(box_.min), floor3(box_.max));
+                block_run(lo, hi, [1.0; 3], [2, 1, 0], &mut |p| {
+                    assert!(met.contains(&p), "{wide}: {p:?} was missed");
+                    true
+                });
+            }
+        }
     }
 }

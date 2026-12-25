@@ -39,7 +39,7 @@ With `flint --new-plugin my-plugin java` (or `kotlin`) you stay in the language 
 | Vault, an economy | plugins [ask each other](data.md#asking-another-plugin): `bank` answers what somebody has, `bakery` sells for it |
 | PlaceholderAPI | [words that stand for something](texts.md#words-that-stand-for-something): `{player.health}`, `{bank.balance}`, in every text |
 | LuckPerms | built in: `/perm`, groups, prefixes, ranks that end ([Permissions](server.md#permissions)) |
-| WorldEdit, FAWE, schematics | [many blocks at once](events.md#many-blocks-at-once) and [buildings from other programs](land.md#buildings-from-other-programs) |
+| WorldEdit, FAWE, schematics | [many blocks at once](events.md#many-blocks-at-once) and [buildings from other programs](land.md#buildings-from-other-programs); `mason` is an example: shapes, copies, brushes, undo |
 | WorldGuard, claims | [protecting land](players.md#protecting-land), with all the ways a change can come |
 | CoreProtect | built into the server: `/history` and what goes with it |
 | Citizens | [people who are no players](mobs.md#people-who-are-no-players) |
@@ -130,6 +130,7 @@ Those with the same name are left out: `BlockBreakEvent` is `on_block_break`. Th
 | `Player.sendBlockChange` | `Player::show_block`, which stays until you take it back |
 | Particles along a border, block displays as lines | [`Player::draw`](screens.md#drawing-into-the-world) |
 | `Player.setCompassTarget`, `setViewDistance` | `Player::set_compass`, `Player::set_view_distance` |
+| `spawnParticle(..., force)`, `ParticleBuilder.force` | [`server::spawn_particle_far`](sounds.md#particles-of-your-own) |
 | `Player.showElderGuardian`, `playEffect(EntityEffect.TOTEM_RESURRECT)` | `Player::show_screen_effect` |
 | `Player.sendHurtAnimation` | `Player::shake_camera`, which is the same on Java and shakes the camera on Bedrock |
 | `World.sendGameEvent` | `server::make_vibration` |
