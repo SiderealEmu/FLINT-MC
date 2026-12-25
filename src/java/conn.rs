@@ -43,6 +43,7 @@ mod plugin_screen;
 mod relight;
 mod scene;
 mod sounds;
+pub(crate) use sounds::sound_source;
 mod tune;
 
 pub use held::KEPT;
