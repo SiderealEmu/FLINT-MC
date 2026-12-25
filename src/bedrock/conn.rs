@@ -41,6 +41,7 @@ mod decor;
 mod drawings;
 mod keep;
 mod locator;
+mod mirrors;
 mod mob_list;
 mod own_body;
 mod own_commands;
@@ -411,6 +412,8 @@ struct Conn {
     replays: Vec<(Instant, i32)>,
     /// Blocks that moved.
     steps: steps::Steps,
+    /// The illusioners in view, and their copies.
+    mirrors: HashMap<i32, mirrors::Mirror>,
     /// Other players whose shield just moved: when TransitionBlocking changes, and to what.
     shield_turns: Vec<(Instant, i32, survival::ShieldTurn)>,
     /// Mannequins shown here (Bedrock players see them as players): their uuid and the
@@ -768,6 +771,7 @@ impl Conn {
             delayed_links: Vec::new(),
             replays: Vec::new(),
             steps: Default::default(),
+            mirrors: HashMap::new(),
             shield_turns: Vec::new(),
             mannequins: HashMap::new(),
             skins_found: mpsc::unbounded_channel(),
@@ -2430,6 +2434,7 @@ impl Conn {
             self.mannequins.remove(&m.id);
             self.mannequin_skin(m.id, m.uuid, &m.data);
         }
+        self.mirror_seen(m);
         if m.ty == crate::game::mob::types_gen::id::ENDER_DRAGON {
             for (pid, body) in super::mobs::dragon_parts(m.id, m.pos) {
                 self.send(pid, |b| b.extend_from_slice(&body));
@@ -2744,7 +2749,8 @@ impl Conn {
     fn hide_mob(&mut self, id: i32, shown: &super::mobs::Shown) {
         self.mannequins.remove(&id);
         let left = self.steps.forget(id).into_iter().map(super::mobs::remove);
-        self.send_all(left.chain(super::mobs::gone(id, shown)));
+        let copies = self.mirror_gone(id);
+        self.send_all(left.chain(copies).chain(super::mobs::gone(id, shown)));
     }
 
     /// What changed on mobs this tick.
@@ -2760,6 +2766,7 @@ impl Conn {
         let eye = [self.pos.x, self.pos.y, self.pos.z];
         // The mob that was last told something in its own way: the rest follows after that.
         let mut own = None;
+        let mut mirrored = Vec::new();
         let mut at = 0;
         for (i, u) in list.iter().enumerate() {
             let id = u.id();
@@ -2776,6 +2783,9 @@ impl Conn {
                 self.decor_update(u);
                 continue;
             };
+            if !self.mirrors.is_empty() && self.mirrors.contains_key(&id) {
+                mirrored.push(u);
+            }
             // The boat this client moves itself: it knows better where it is.
             if self.predicts_vehicle && self.vehicle == Some((id, true)) && matches!(u, MobUpdate::Move { .. } | MobUpdate::Motion { .. } | MobUpdate::Unfelt { .. }) {
                 continue;
@@ -2813,6 +2823,9 @@ impl Conn {
             }
         }
         self.send_pieces(&shared.packets, &picks);
+        for u in mirrored {
+            self.mirror_update(u, &mut out);
+        }
         super::held::together(&mut out);
         for (pid, body) in out {
             self.send(pid, |b| b.extend_from_slice(&body));
@@ -2961,6 +2974,7 @@ impl Conn {
         self.flush_replays();
         self.flush_shield_turns();
         self.flush_mannequin_skins();
+        self.mirrors_tick();
         self.refresh_locator();
         let pitch = r.f32_le()?;
         let yaw = r.f32_le()?;
@@ -3236,6 +3250,8 @@ impl Conn {
             }
         }
         gone.extend(self.steps.clear().into_iter().map(|i| i as i64));
+        gone.extend(self.mirror_actors().map(|i| i as i64));
+        self.mirrors.clear();
         gone.extend(self.others.drain().map(|(id, _)| id as i64));
         self.bodies.clear();
         for id in gone {

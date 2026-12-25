@@ -2840,6 +2840,54 @@ fn spawned(id: i32, data: std::sync::Arc<Synced>, pos: [f64; 3], [yaw, pitch]: [
     }
 }
 
+/// A copy of a hidden illusioner (`conn::mirrors`), `off` from it, for all to see: without a
+/// box, so that nobody hits it, and without the swirls, which are around the real one.
+pub fn copy(id: i32, real: &Shown, data: &std::sync::Arc<Synced>, [health, max_health]: [f32; 2], off: [f64; 3]) -> (Shown, Vec<(u32, Vec<u8>)>) {
+    let mut s = spawned(id, copied(data), std::array::from_fn(|k| real.pos[k] + off[k]), [real.yaw, real.pitch]);
+    (s.head_yaw, s.on_ground, s.equipment) = (real.head_yaw, real.on_ground, real.eq.clone());
+    (s.health, s.max_health) = (health, max_health);
+    let mut out = add_actor(&s, None);
+    let mut meta = Meta::default();
+    meta.put(key::WIDTH, META_T_F32, |b| b.f32_le(0.0));
+    meta.put(key::HEIGHT, META_T_F32, |b| b.f32_le(0.0));
+    let mut b = Vec::with_capacity(24);
+    b.uvar64(id as u64);
+    meta.write(&mut b);
+    b.uvar(0);
+    b.uvar(0);
+    b.uvar64(0);
+    out.push((SET_ACTOR_DATA, b));
+    (Shown::of(&s, false), out)
+}
+
+fn copied(data: &Synced) -> std::sync::Arc<Synced> {
+    let mut data = data.clone();
+    data.swirls = 0;
+    let flags = data.get(m::ENTITY_SHARED_FLAGS).as_byte() & !flag::INVISIBLE;
+    data.vals[m::ENTITY_SHARED_FLAGS as usize] = Value::Byte(flags);
+    data.into()
+}
+
+/// What a copy does along with the real one.
+pub fn for_copy(u: &MobUpdate, id: i32) -> Option<MobUpdate> {
+    let mut u = u.clone();
+    match &mut u {
+        MobUpdate::Data { id: i, data, .. } => (*i, *data) = (id, copied(data)),
+        MobUpdate::Damage { id: i, .. } | MobUpdate::Equipment { id: i, .. } | MobUpdate::Event { id: i, .. } | MobUpdate::Swing { id: i, .. } => *i = id,
+        _ => return None,
+    }
+    Some(u)
+}
+
+/// Nothing in its hands or on its body, though it has something; and what it really has.
+pub fn empty_hands(id: i32) -> Vec<(u32, Vec<u8>)> {
+    equipment(id, &std::array::from_fn(|_| ItemStack::EMPTY), 0, false)
+}
+
+pub fn in_hands_again(id: i32, shown: &Shown) -> Vec<(u32, Vec<u8>)> {
+    equipment(id, &shown.eq, shown.carry, shown.left)
+}
+
 /// What a client gets with an actor that was just added, besides its equipment: a display's
 /// text or the item that is held up for it, the turn of an armor stand's head, and the name shown by
 /// an actor of its own.
