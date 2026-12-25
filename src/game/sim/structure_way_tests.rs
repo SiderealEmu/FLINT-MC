@@ -253,5 +253,5 @@ fn they_follow_onto_ships_and_make_their_rounds_there() {
             next = 1 - next;
         }
     }
-    assert!(been[1] >= 2, "it was there {been:?} times");
+    assert!(been[1] >= 3, "it was there {been:?} times");
 }

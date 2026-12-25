@@ -315,6 +315,11 @@ impl Spot {
         Some(Spot { ship: ship.id, at: ship.inside(p) })
     }
 
+    /// Where a place of the world is for who is on that structure.
+    pub fn aboard(&self, ships: &[Ship], p: [f64; 3]) -> Option<[f64; 3]> {
+        ships.iter().find(|s| s.id == self.ship).map(|s| s.inside(p))
+    }
+
     /// Where in the world it is now. None: the structure is gone.
     pub fn now(&self, ships: &[Ship]) -> Option<[f64; 3]> {
         ships.iter().find(|s| s.id == self.ship).map(|s| s.outside(self.at))
