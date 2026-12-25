@@ -55,6 +55,19 @@ impl Sim {
         }
     }
 
+    /// Whether `minecraft:<command>` is the game's own command for them, whatever plugins have of
+    /// that name: for plugins themselves, the console and operators. Others would get round a
+    /// plugin's `/msg` with it, which may know whom they are not to write to. Where no plugin runs
+    /// there is no such command, as in vanilla.
+    pub(super) fn may_ask_the_game(&self, src: &Source) -> bool {
+        self.plugins.running()
+            && match src.origin {
+                Origin::Player(_) => self.plugins.busy() || src.level >= 2,
+                Origin::Console | Origin::Rcon => true,
+                Origin::Quiet | Origin::Trace | Origin::Block => false,
+            }
+    }
+
     /// The runner of plugins' commands (and of `/plugins` and `/perm` behind `/execute`).
     pub(super) fn cmd_of_plugin(&mut self, a: &Args, src: &Source) -> CResult<i32> {
         let typed = a.st.own.clone().ok_or_else(|| CmdError::key("command.unknown.command"))?;
@@ -90,10 +103,13 @@ impl Sim {
         }
         let name = cmd.own_name();
         let most = pl::Chain::COMMANDS;
-        let why = format!(
+        let mut why = format!(
             "/{name} of the plugin {} was not run: plugins' commands went on and on running each other (a chain may be {most} long)",
             self.plugins.owner_of(cmd)
         );
+        if self.plugins.tree().is_some_and(|t| t.games_own(name).is_some()) {
+            why += &format!(". The game's own command is minecraft:{name}");
+        }
         self.plugins_go_on(&why);
         Err(why)
     }

@@ -13,6 +13,10 @@ impl Plugin for Hello {
     }
 
     fn on_join(&mut self, player: Player) -> Outcome {
+        // (Who stays online while Flint updates itself was greeted when they came.)
+        if player.carried_over() {
+            return Outcome::Allow;
+        }
         let edition = match player.edition {
             Edition::Java => "Java",
             Edition::Bedrock => "Bedrock",

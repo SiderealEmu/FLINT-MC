@@ -18,6 +18,7 @@
 //! - `/ruin <land>`: makes a world of land that `make_chunk` gets wrong in one way or another.
 //! - `/tune`: plays and stops sounds by names that are none.
 //! - `/pardon <player>`: comes before the game's own and wants to run that, but runs itself.
+//! - `/unban <player>`: runs the game's own `/pardon`. `/as <command>`: runs any as who typed it.
 //! - `/circle [<times>]`: runs itself, so many times each time.
 //! - `/litter <times>`: whenever something dies, so many others are born and die.
 //! - `/pingpong`: goes to the Nether, and back from wherever it gets.
@@ -53,7 +54,7 @@ impl Plugin for Misbehave {
     fn enable() -> Result<Self, String> {
         for name in [
             "spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit", "ruin", "tune", "pardon", "circle", "litter",
-            "pingpong",
+            "pingpong", "unban", "as",
         ] {
             Command::new(name).register()?;
         }
@@ -131,6 +132,12 @@ impl Plugin for Misbehave {
             "pardon" => {
                 let said = server::run_command(&format!("execute run pardon {}", args.join(" ")));
                 server::reply(&format!("pardon said: {}", said.join(" / ")));
+            }
+            "unban" => server::reply(&server::run_command(&format!("execute run minecraft:pardon {}", args.join(" "))).join(" / ")),
+            "as" => {
+                if let CommandSender::Player(p) = sender {
+                    server::run_command_as(p.id, &args.join(" "));
+                }
             }
             "circle" => {
                 for _ in 0..args.first().and_then(|n| n.parse().ok()).unwrap_or(1) {

@@ -2944,11 +2944,12 @@ impl Sim {
         self.plugin_quit(id);
         // `ServerGamePacketListenerImpl.removePlayerFromWorld`.
         let line = match self.players.get(&id).map(|p| (p.snap.uuid, p.snap.name.clone())) {
-            Some((uuid, name)) => {
+            // (Who a live update carries over does not leave.)
+            Some((uuid, name)) if !self.parking => {
                 let msg = crate::text::Text::tr("multiplayer.player.left", vec![self.profile_display_name(uuid, &name)]).color("yellow");
                 self.plugin_announce(id, crate::plugin::Announcement::Quit, msg)
             }
-            None => None,
+            _ => None,
         };
         self.leave_vehicle_on_quit(id);
         self.leave_pearls_on_quit(id);
@@ -3083,6 +3084,7 @@ impl Sim {
             p.sprinting = r.sprinting;
             p.env.sneaking = r.sneaking;
             p.go_on(&r.busy, self.tick);
+            p.carried_over = true;
         }
         // log-ips: the address in brackets, or "IP hidden", like vanilla.
         let addr = match ip {
