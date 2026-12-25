@@ -177,7 +177,7 @@ fn everybody_speaks_up_in_the_same_ticks() {
                         assert_eq!(now % 6, 0, "tick {now}: {u:?}");
                     }
                     MobUpdate::Air { id, data, due } => {
-                        assert_eq!(data.vals[AIR], t.mobs.list[id].data.vals[AIR]);
+                        assert_eq!(data.vals[AIR], t.mobs.list[id].data.snapshot().vals[AIR]);
                         *if *due { &mut dues } else { &mut airs } += 1;
                         assert!(!due || now % 6 == 0, "tick {now}");
                     }
