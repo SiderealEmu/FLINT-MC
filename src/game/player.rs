@@ -940,6 +940,15 @@ impl Player {
         let _ = self.tx.send(ev);
     }
 
+    /// Send a sound that no plugin is to have a say in (`Tx::sift`).
+    pub fn send_unshaped(&self, ev: super::Event) {
+        let ev = Arc::new(ev);
+        if let Some(t) = &self.tape {
+            t.take_shown(self.snap.id, self.snap.dim, &ev);
+        }
+        let _ = self.tx.send_through(ev);
+    }
+
     /// Whether a position the client's connection took after `placed` teleports is from before
     /// the last one: the two crossed on their way. It would put the player back, and the next
     /// one would look like a fall. (After two seconds of it the client is believed.)

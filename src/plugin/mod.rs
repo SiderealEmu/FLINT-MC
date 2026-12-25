@@ -524,6 +524,7 @@ events! {
     Mend,
     Split,
     Hatch,
+    Sounds,
 }
 
 /// What plugins made of something a player fished up.
@@ -1529,7 +1530,11 @@ pub trait Host {
         Err("not supported".into())
     }
     fn strike_lightning(&mut self, at: Location, effect_only: bool) {}
-    fn play_sound(&mut self, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<i32>) {}
+    fn play_sound(&mut self, category: Option<SoundCategory>, sound: &str, at: Location, volume: f32, pitch: f32, only: Option<i32>) {}
+    /// Lay aside what a player is about to hear, for `on-sounds` to be asked about it.
+    fn shape_sounds(&mut self, player: i32) -> Result<(), String> {
+        Err("not supported".into())
+    }
     fn stop_sound(&mut self, player: i32, sound: Option<&str>) {}
     fn spawn_particle(&mut self, particle: &str, at: Location, count: u32, spread: Vec3, speed: f32, only: Option<i32>) -> Result<(), String> {
         Ok(())
@@ -2122,6 +2127,8 @@ pub struct Plugins {
     pub skins: crate::game::PluginSkins,
     /// Which plugin did what to whom, of all that ends with it.
     pub deeds: deeds::Deeds,
+    /// Somebody's sounds are laid aside for the end of the tick (sim/plugin_sounds.rs).
+    pub shaping: bool,
     /// Who has which permission (`permissions.json`), and the nodes plugins declared.
     pub perms: perms::Permissions,
     /// Command trees for players who may not use every plugin command they would see by
@@ -2838,6 +2845,7 @@ impl Ev {
             Ev::Mend => "an item being repaired",
             Ev::Split => "a slime falling apart",
             Ev::Hatch => "an egg that breaks",
+            Ev::Sounds => "what players hear",
             Ev::PortalOpen => "a new portal",
             Ev::Push => "a blast's push",
             Ev::Lead => "a lead",

@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.129.0;
+package flint:plugin@0.130.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3864,6 +3864,58 @@ interface types {
         entity(entity),
     }
 
+    /// A sound that somebody is about to hear (`on-sounds`).
+    record heard-sound {
+        /// What it is on Java, for Bedrock's players too: `minecraft:entity.zombie.step`, or one of a
+        /// plugin's own.
+        sound: string,
+        /// Where it comes from.
+        at: vec3,
+        volume: f32,
+        pitch: f32,
+        category: sound-category,
+        /// How many blocks away it is still heard.
+        carries: f32,
+        /// The player or mob it comes from, where the game tells the players' games so.
+        source: option<s32>,
+        /// Which of the players who have their sounds shaped are about to hear it.
+        hearers: list<s32>,
+    }
+
+    /// A player who has their sounds shaped, as `on-sounds` finds them.
+    record hearer {
+        player: s32,
+        edition: edition,
+        /// Where their eyes are and which way they look.
+        ears: location,
+    }
+
+    /// A sound to play to one player, as `server.play-sound` takes it.
+    record played-sound {
+        sound: string,
+        at: vec3,
+        volume: f32,
+        pitch: f32,
+    }
+
+    /// What one player hears in place of one sound.
+    record heard-as {
+        /// Which sound: its place in the list, from 0.
+        sound: u32,
+        player: s32,
+        /// At most 8. None: they hear nothing of it.
+        instead: list<played-sound>,
+    }
+
+    /// A plugin's answer to what is about to be heard.
+    variant sounds-outcome {
+        unhandled,
+        /// All as it is.
+        allow,
+        /// These are heard in another way, and all others as they are.
+        change(list<heard-as>),
+    }
+
     /// A plugin's answer to what a loot table put into a chest.
     variant loot-outcome {
         unhandled,
@@ -4696,7 +4748,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{biome-look, clock-time, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{biome-look, clock-time, sound-category, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -6271,6 +6323,12 @@ interface server {
     /// 1 carries further and is no louder; the pitch goes from 0.5 to 2, and changes how long
     /// it takes too.
     play-sound: func(sound: string, at: location, volume: f32, pitch: f32, only: option<s32>);
+    /// `play-sound` by a volume slider of your choice. (Otherwise the game's sounds go by the master
+    /// slider alone, and your own by theirs.) For the echo of a sound that `on-sounds` told you of, say.
+    play-sound-as: func(category: sound-category, sound: string, at: location, volume: f32, pitch: f32, only: option<s32>);
+    /// Have a say in what this player hears from now on (`on-sounds`), or no more. It ends when they
+    /// leave. What they hear waits for the end of the tick then. An error if they are not online.
+    shape-sounds: func(player: s32, on: bool) -> result<_, string>;
     /// Stop a sound for a player, wherever it came from, or all there are.
     stop-sound: func(player: s32, sound: option<string>);
     /// Show `count` particles (`minecraft:flame`, `minecraft:heart`, or one of a plugin's
@@ -6641,7 +6699,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{splash, splash-outcome, offers-outcome, trade-offer, counted, inventory-change, picked, loot-outcome, plugin-end, followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, suspicion, suspicion-outcome, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{heard-sound, hearer, sounds-outcome, splash, splash-outcome, offers-outcome, trade-offer, counted, inventory-change, picked, loot-outcome, plugin-end, followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, suspicion, suspicion-outcome, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -6870,6 +6928,18 @@ interface events {
     /// second. Say with `hear-statistics` which ones, as few as you need: otherwise it is all.
     /// What plugins set (`set-statistic`) is not told.
     on-statistics: func(player: player, counted: list<counted>) -> outcome;
+    /// The sounds of a tick, just before the players who have theirs shaped (`shape-sounds`) hear
+    /// them: once a tick for all of them, after everything else in it, and not at all when there is
+    /// nothing to hear. Can be changed for each player: another sound, from elsewhere, softer, several or
+    /// none. A sound that one plugin changed for somebody is not told to the next. What a
+    /// plugin plays to one player (`play-sound` with `only`) is never told, so your own answers do not
+    /// come back.
+    ///
+    /// Not told, as the players' games make them by themselves: what a Java player does with their own
+    /// hands and feet, blocks that somebody else breaks, rain, music, and what blocks hum. Nor what a
+    /// Bedrock game makes of an event that has no name on Java. At most 512 sounds and 8192 pairs of a
+    /// sound and a player in one tick; the rest is heard as it is.
+    on-sounds: func(sounds: list<heard-sound>, hearers: list<hearer>) -> sounds-outcome;
     /// There is something else in some of a player's slots than before, whatever the reason: they
     /// picked it up, made, moved, used or lost it, or a plugin gave it. Told after the tick, for
     /// all of the tick; an item that wears is another one too. When they join, nothing is told.

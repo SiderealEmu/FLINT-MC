@@ -876,6 +876,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins run commands that operators do not read of, and know whether they worked (API 0.126)
 - [x] What a plugin's helmet looks like from inside, as a carved pumpkin's hole (API 0.129). Seen in Java's
   game; Bedrock only tested with a scripted client
+- [x] Plugins have a say in every sound the server sends, for each player: softer, from elsewhere, another
+  one or none (API 0.130)
 - [x] A tour for players with real devices, who are shown one thing after the other and say how it looks
   (the example plugin `tour`)
   - [ ] Go on it with a phone, a console and Java's game, and repair what looks wrong there

@@ -64,6 +64,24 @@ pub fn category(c: SoundCategory) -> u8 {
     }
 }
 
+/// The category with this number.
+pub fn numbered(n: u8) -> SoundCategory {
+    const ALL: [SoundCategory; 11] = [
+        SoundCategory::Master,
+        SoundCategory::Music,
+        SoundCategory::Record,
+        SoundCategory::Weather,
+        SoundCategory::Block,
+        SoundCategory::Hostile,
+        SoundCategory::Neutral,
+        SoundCategory::Player,
+        SoundCategory::Ambient,
+        SoundCategory::Voice,
+        SoundCategory::Ui,
+    ];
+    ALL.get(n as usize).copied().unwrap_or(SoundCategory::Master)
+}
+
 /// How many channels an Ogg Vorbis recording has, or why it is not one.
 fn channels(file: &[u8]) -> Result<u8, String> {
     if !file.starts_with(b"OggS") {

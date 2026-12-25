@@ -384,6 +384,9 @@ mod plugin_names;
 mod plugin_news;
 mod plugin_perms;
 mod plugin_counts;
+mod plugin_sounds;
+#[cfg(test)]
+mod plugin_sound_tests;
 mod plugin_potions;
 mod plugin_plants;
 #[cfg(test)]
@@ -1267,6 +1270,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 sim.cmd.control.begin();
                 sim.let_through();
                 if sim.count_empty_tick() || sprint { sim.run_tick() } else { sim.idle_tick() }
+                sim.plugin_sounds();
                 sim.players.ring(None);
             }
         }
@@ -1908,8 +1912,13 @@ impl Sim {
         self.players.overhear(&ev);
         for (&id, p) in self.players.iter() {
             let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
-            if Some(id) != except && dx * dx + dy * dy + dz * dz <= range * range && self.notices(p, &ev) {
-                let _ = p.tx.send(ev.clone());
+            if dx * dx + dy * dy + dz * dz <= range * range && self.notices(p, &ev) {
+                if Some(id) != except {
+                    let _ = p.tx.send(ev.clone());
+                } else if p.snap.edition == Edition::Bedrock {
+                    // (It says what a `LevelSound` is called on Java: plugin_sounds.rs.)
+                    p.tx.send_note(ev.clone());
+                }
             }
         }
     }
