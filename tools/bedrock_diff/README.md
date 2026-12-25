@@ -52,7 +52,7 @@ bedrock_diff list                                   # the scripts
 bedrock_diff load -flint <binary> -players 30 -mobs 200   # Flint alone: the processor time that many Bedrock players among mobs cost
 bedrock_diff load -flint <binary> -players 10 -mobs 0 -do machine.txt   # the same around whatever these console commands build
 bedrock_diff load -flint <binary> -players 10 -land world -top 14   # the same on natural land with its own mobs (a copy of a saved world), and the 14 kinds of packets that weigh most
-bedrock_diff load -flint <binary> -players 4 -land world -about   # also what one player's packets were about: which mobs moved, sounded or changed, and how far away
+bedrock_diff load -flint <binary> -players 4 -land world -about   # also what one player's packets were about: which mobs moved, sounded or changed, how far away, and what came together
 bedrock_diff visits -flint <binary> -land world -keep   # what joining costs, the first time and again; -keep: with devices that keep the land they were sent
 bedrock_diff visits -flint <binary> -land world -keep -roam 25   # a player who keeps land and one who does not go to 25 places while blocks change there: they must have the same land (-update: with live updates)
 ```

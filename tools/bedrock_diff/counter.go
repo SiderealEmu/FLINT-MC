@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"slices"
+	"strings"
 
 	"github.com/df-mc/go-nethernet"
 	"github.com/sandertv/gophertunnel/minecraft"
@@ -65,6 +67,7 @@ func (n *countingConn) ReadPacket() ([]byte, error) {
 			return batch, nil
 		}
 		n.c.rawPacked.Add(int64(len(batch)))
+		n.c.rawBatches.Add(1)
 		packets := body[1:]
 		if body[0] == 0 {
 			if n.inflater == nil {
@@ -91,6 +94,18 @@ func (n *countingConn) count(packets []byte) (pass []byte) {
 	if c.rawKinds == nil {
 		c.rawKinds = map[uint32][2]int64{}
 	}
+	mix := map[uint32]bool{}
+	defer func() {
+		if c.rawMixes == nil {
+			c.rawMixes = map[string]int{}
+		}
+		names := []string{}
+		for k := range mix {
+			names = append(names, kindName(k))
+		}
+		slices.Sort(names)
+		c.rawMixes[strings.Join(names, " + ")]++
+	}()
 	for len(packets) > 0 {
 		size, a := binary.Uvarint(packets)
 		if a <= 0 || size > uint64(len(packets)-a) {
@@ -107,6 +122,7 @@ func (n *countingConn) count(packets []byte) (pass []byte) {
 			pass = append(pass, packets[:a+int(size)]...)
 		} else {
 			k := c.rawKinds[kind]
+			mix[kind] = true
 			c.rawKinds[kind] = [2]int64{k[0] + 1, k[1] + int64(len(one)-b)}
 			c.rawPackets.Add(1)
 			c.rawBytes.Add(int64(len(one) - b))

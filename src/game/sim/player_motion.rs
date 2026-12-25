@@ -119,6 +119,7 @@ impl Sim {
         let mut ids: Vec<i32> = self.players.keys().copied().collect();
         ids.sort_unstable();
         let (mut java, mut looks, mut attributes) = (Vec::new(), Vec::new(), Vec::new());
+        let now = self.tick;
         for id in ids {
             let spins = self.eng.spins.contains_key(&id);
             let Some(p) = self.players.get_mut(&id) else { continue };
@@ -157,7 +158,7 @@ impl Sim {
             if !p.body_gone() {
                 let gliding = p.fall_flying;
                 let body = Body { id, pos: &p.snap.pos, vel: p.melee.server_vel, on_ground: p.melee.grounded, riding: p.vehicle.is_some(), gliding };
-                due = p.tracker.changes(&body, &mut java);
+                due = p.tracker.changes(&body, now, &mut java);
             }
             // (Attributes wait for the next update. A Bedrock client moves by its own.)
             if (due || p.snap.edition == Edition::Bedrock) && std::mem::take(&mut p.attrs_changed) {

@@ -605,6 +605,7 @@ fn keep_current(p: &mut crate::game::mob::track::MobSpawn, u: &crate::game::mob:
             p.health = *health;
             p.max_health = *max_health;
         }
+        MobUpdate::Air { data, .. } => p.data = data.clone(),
         MobUpdate::Passengers { list, seats, .. } => {
             p.passengers = list.clone();
             p.seats = seats.clone();
@@ -2749,6 +2750,9 @@ impl Conn {
                 && let Some(p) = self.pending_mobs.get_mut(&id)
             {
                 keep_current(p, u);
+                continue;
+            }
+            if list.far && matches!(u, MobUpdate::Air { due: false, .. }) {
                 continue;
             }
             let Some(mut shown) = self.mobs.next_mut(id, &mut at) else {

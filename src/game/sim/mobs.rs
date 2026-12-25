@@ -2802,6 +2802,7 @@ impl Sim {
         self.mobs.moving.retain(|id, _| list.contains_key(id));
         self.mobs.bodies.retain(|id, _| list.contains_key(id));
         let bedrock = players.iter().any(|w| !w.java);
+        let now = self.tick;
         let mut updates = self.mobs.list.of_each(|_, m, out| {
             if m.unheard {
                 return;
@@ -2811,6 +2812,7 @@ impl Sim {
             if bedrock {
                 mob::far::tick(m, out, first);
             }
+            track::Tracker::keep_time(m, now);
         });
         for u in &mut updates {
             if matches!(u, MobUpdate::Passengers { .. }) {
