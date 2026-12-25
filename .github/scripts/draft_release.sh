@@ -2,16 +2,21 @@
 # Puts a numbered release together as a draft: the files of the development build, as they are,
 # with the notes of docs/releases. Nobody sees a draft but who may write to the repository, and
 # it sets no tag. The owner reads it on the Releases page and presses "Publish" (or deletes it).
-#   .github/scripts/draft_release.sh 0.9.0
-# The files are not built anew: those of the development build have passed every check on all
+#   .github/scripts/draft_release.sh 0.9.0 [commit]
+# With a commit it takes the files of the development build that was made from that one, so main
+# can go on while somebody tries it. (GitHub keeps them for 90 days.)
+# The files are not built anew: those of a development build have passed every check on all
 # systems. A number is given once: with a tag, a release or a draft of that number there
 # already, nothing happens.
 #
-# Needs GH_TOKEN (contents: write) and GITHUB_REPOSITORY, on Linux with an x86-64 processor.
+# Needs GH_TOKEN (contents: write, and actions: read for a commit) and GITHUB_REPOSITORY, on Linux
+# with an x86-64 processor. For a commit also Rust and all of main's history.
 # DRY_RUN=1 does all of it but the draft, and prints the notes.
 set -euo pipefail
 version="${1:-}"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Which version? Like this: $0 0.9.0"; exit 1; }
+wanted="${2:-}"
+[[ -z "$wanted" || "$wanted" =~ ^[0-9a-f]{7,40}$ ]] || { echo "Which commit? Like this: $0 0.9.0 58e783eb"; exit 1; }
 tag="v$version"
 notes="docs/releases/${version%.0}-notes.md"
 page="https://github.com/$GITHUB_REPOSITORY"
@@ -22,22 +27,51 @@ stop() { echo "::error::$*"; exit 1; }
 [ -z "$(api "git/matching-refs/tags/$tag" --jq ".[] | select(.ref == \"refs/tags/$tag\") | .ref")" ] || stop "The tag $tag is there already."
 [ -z "$(api 'releases?per_page=100' --jq ".[] | select(.tag_name == \"$tag\") | .html_url")" ] || stop "There is a release or a draft of $tag already."
 
-# The development build, and the commit it was made from.
-commit="$(api git/ref/tags/dev-build --jq .object.sha)"
 work="$(mktemp -d)"
 mkdir "$work/files"
-api releases/tags/dev-build --jq '.assets[] | "\(.digest) \(.name)"' | sort > "$work/held"
-while read -r _ name; do
-  curl -fsSL --retry 5 -o "$work/files/$name" "$page/releases/download/dev-build/$name"
-done < "$work/held"
 sums() { (cd "$work/files" && sha256sum -- * | awk '{print "sha256:" $1, $2}' | sort); }
-sums | diff - "$work/held" || stop "The files are not those of the development build. Was a new one published just now? Try again."
+if [ -z "$wanted" ]; then
+  # The development build of now, and the commit it was made from.
+  commit="$(api git/ref/tags/dev-build --jq .object.sha)"
+  api releases/tags/dev-build --jq '.assets[] | "\(.digest) \(.name)"' | sort > "$work/held"
+  while read -r _ name; do
+    curl -fsSL --retry 5 -o "$work/files/$name" "$page/releases/download/dev-build/$name"
+  done < "$work/held"
+  sums | diff - "$work/held" || stop "The files are not those of the development build. Was a new one published just now? Try again."
+else
+  # An earlier one: what the run of main has kept that published it.
+  commit="$(git rev-parse --verify -q "$wanted^{commit}")" || stop "There is no commit $wanted."
+  git merge-base --is-ancestor "$commit" HEAD || stop "$wanted is not a commit of main."
+  run=
+  for id in $(api "actions/workflows/ci.yml/runs?head_sha=$commit&branch=main&event=push" --jq '.workflow_runs[].id'); do
+    [ "$(api "actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select(.name == "development build")][0].conclusion')" != success ] || run=$id
+  done
+  [ -n "$run" ] || stop "No development build was made from $wanted: not every check has passed there."
+  gh run download "$run" --repo "$GITHUB_REPOSITORY" --pattern 'flint-*' --dir "$work/builds"
+  for system in linux-x86_64 linux-arm64 macos-arm64; do
+    install -m 755 "$work/builds/flint-$system/flint" "$work/files/flint-$system"
+  done
+  install -m 755 "$work/builds/flint-windows-x86_64/flint.exe" "$work/files/flint-windows-x86_64.exe"
+  git worktree add -q --detach "$work/source" "$commit"
+  (cd "$work/source" && cp LICENSE LICENSING.md "$work/files/" \
+    && { cat THIRD_PARTY_NOTICES.md; echo; .github/scripts/library_licenses.py; } > "$work/files/THIRD_PARTY_NOTICES.md")
+  git worktree remove --force "$work/source"
+  sums > "$work/held"
+  later="$(git log --no-merges --format='  %h %s' "$commit..HEAD" -- "$notes" docs/getting-started.md)"
+  [ -z "$later" ] || echo "--- The notes or the guide have changed since that build. Do they tell of something it has not got?
+$later
+---"
+fi
 for name in flint-windows-x86_64.exe flint-macos-arm64 flint-linux-x86_64 flint-linux-arm64 LICENSE LICENSING.md THIRD_PARTY_NOTICES.md; do
-  [ -s "$work/files/$name" ] || stop "The development build has no $name."
+  [ -s "$work/files/$name" ] || stop "The build has no $name."
+done
+# (Each server names the commit it was made from.)
+for server in "$work"/files/flint-*; do
+  grep -qaF "${commit:0:8}" "$server" || stop "$(basename "$server") was not made from ${commit:0:8}."
 done
 chmod +x "$work"/files/flint-linux-x86_64
 says="$("$work/files/flint-linux-x86_64" --version)"
-[[ "$says" == "Flint $version (commit ${commit:0:8},"* ]] || stop "The development build of ${commit:0:8} says it is: $says"
+[[ "$says" == "Flint $version (commit ${commit:0:8},"* ]] || stop "The build of ${commit:0:8} says it is: $says"
 
 # The notes: what is filled in on release day, and links that also work outside the repository.
 grep -qi 'draft' "$notes" && final=no || final=yes
