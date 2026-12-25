@@ -206,6 +206,7 @@ impl Sim {
             (.., Some(why)) => format!("§cIt does not run: {why}"),
             _ => "§cIt does not run".into(),
         });
+        out.extend(p.impact.map(|n| format!("Impact on the server: {n} of {}", pl::impact::MOST)));
         if let Some(older) = &p.older {
             out.push(format!("§7It was built for plugin API {older}, which still runs on this server's {API_VERSION}"));
         }
