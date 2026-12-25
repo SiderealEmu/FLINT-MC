@@ -186,6 +186,7 @@ difficulty = "easy"
 view_distance = 8
 spawn_protection = 0
 pause_when_empty_seconds = 0
+plain_buried_rock = %t
 
 [java]
 bind = "127.0.0.1:%d"
@@ -194,7 +195,7 @@ bind = "127.0.0.1:%d"
 bind = "0.0.0.0:%d"
 lan_visibility = false
 client_cache = %t
-`, port+1, port, os.Getenv("BEDROCK_DIFF_CLIENT_CACHE") != "off")
+`, os.Getenv("BEDROCK_DIFF_BURY") != "off", port+1, port, os.Getenv("BEDROCK_DIFF_CLIENT_CACHE") != "off")
 	// More settings for a run, such as "[combat]\nrules = \"bedrock\"" for the pvp scenarios.
 	more := os.Getenv("BEDROCK_DIFF_FLINT_CONFIG")
 	// Mojang's server has no resource pack to compare Java's look with: it is on only where a
