@@ -203,7 +203,7 @@ mod tests {
         let wit = include_str!("../../plugin-sdk/wit/flint.wit").replace('-', "_");
         let list = include_str!("mod.rs").split_once("pub enum Ev {").unwrap().1.split_once("\n}").unwrap().0;
         let names: Vec<&str> = list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).map(|l| l.trim_end_matches(',')).collect();
-        assert_eq!(names.len(), Ev::WeatherChange as usize + 1);
+        assert_eq!(names.len(), Ev::PluginStop as usize + 1);
         for name in names.into_iter().map(called) {
             assert!(wit.contains(&format!("    {name}: func(")), "{name} is no event of the API");
         }

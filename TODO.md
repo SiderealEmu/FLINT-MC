@@ -342,6 +342,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] Moving a server here: the first start in the folder of a vanilla, Paper or Spigot server takes over its
   `server.properties`, and brings the parts of the world that Paper and Spigot keep elsewhere (seed, game rules, Nether, End) to
   their places
+- [x] The options of vanilla's server: `--port`, `--world`, `--universe`, `--bonusChest`, `--demo`, `--forceUpgrade`,
+  `--eraseCache`, `--recreateRegionFiles`, `--initSettings`, `--pidFile`, `--safeMode` (`tools/parity/start_options.py`)
+- [x] Chunks saved without light (worlds of older versions, Paper's) get it across the borders of chunks as well
 - [x] The seam between chunks of an old world and new land next to them is smoothed as in vanilla
   (terrain blending), and structures that began in old land go on there (`tools/parity/seam.py`)
 - [x] Chunks at the edge of explored land are saved half made, with the parts of trees and ores their
@@ -990,7 +993,10 @@ side ([guide](plugin-sdk/README.md)).
   `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
   clients of both editions.
 - [x] `flint --new-plugin <folder>` makes a folder to write a Rust plugin in, with the SDK and the
-  guide in it, and `[plugins] watch` loads plugins again when their files change
+  guide in it, and `[plugins] watch` starts a plugin anew when its file changes
+- [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did
+  to players ends with it (`/plugins reload changed`, `/plugins reload <plugin>`; API 0.113). Tested with
+  scripted clients of both editions.
 - [x] Plugins are tested without a game: `flint --test-plugin` plays tests written in plain words
   ("Alex joins", "Alex runs /shop", "Alex sees ...") on a server of their own, for Java and for
   Bedrock. The example plugins' tests run with Flint's own.

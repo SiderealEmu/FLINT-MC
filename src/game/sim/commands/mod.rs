@@ -174,6 +174,10 @@ pub struct CmdSettings {
     /// Vanilla `entity-broadcast-range-percentage` (10-1000): how far entities are shown to
     /// players, as a share of each type's own range.
     pub entity_broadcast_range_percentage: i32,
+    /// Vanilla's `--demo`: five days to play.
+    pub demo: bool,
+    /// The world is new and gets a chest near its spawn (`--bonusChest`).
+    pub bonus_chest: bool,
 }
 
 impl Default for CmdSettings {
@@ -203,6 +207,8 @@ impl Default for CmdSettings {
             initial_packs: None,
             max_chained_neighbor_updates: 1_000_000,
             entity_broadcast_range_percentage: 100,
+            demo: false,
+            bonus_chest: false,
         }
     }
 }

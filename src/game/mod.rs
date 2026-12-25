@@ -89,7 +89,7 @@ pub(crate) mod wire;
 pub use wire::sound_id;
 
 pub use item::ItemStack;
-pub(crate) use sim::{api_stack, block_input, game_stack, state_string};
+pub(crate) use sim::{api_stack, block_input, game_dim, game_stack, state_string};
 pub(crate) use sim::splash_data;
 pub(crate) use sim::special_items::{block_predicates, lodestone_target};
 pub mod plugin_packs;
@@ -576,6 +576,9 @@ pub enum Event {
     /// dimension they are in.
     #[serde(skip)]
     Mirages(Arc<[([i32; 3], Option<u16>, bool)]>),
+    /// The lights this player is shown from now on, in the dimension they are in (`show-lights`).
+    #[serde(skip)]
+    Lights(Arc<mirage::Lights>),
     /// A moving structure as blocks, for those too far away to see its entities.
     #[serde(skip)]
     Shade(shade::Shade),

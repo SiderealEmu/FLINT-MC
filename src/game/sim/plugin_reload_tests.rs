@@ -1,0 +1,207 @@
+//! One plugin starts anew, or only those that changed: the others go on with what they have in
+//! their memory, and with what they did to players.
+
+use super::environment_tests::join;
+use super::plugin_host_tests::asked;
+use super::redstone_tests::{TestSim, sim};
+use super::*;
+use crate::plugin::deeds::Deed;
+use crate::plugin::{self as pl, PluginEnd};
+
+type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
+
+/// These example plugins run, and an operator is there.
+fn world(name: &str, plugins: &[&str]) -> Option<(TestSim, pl::Settings, i32, Rx)> {
+    let settings = pl::runtime_tests::settings_with(name, plugins)?;
+    let mut s = sim(name);
+    s.start_plugins(&settings);
+    let (id, rx) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (uuid, name) = (s.players[&id].snap.uuid, s.players[&id].snap.name.clone());
+    s.cmd.admin.ops.push(commands::admin::OpEntry { uuid, name: name.to_string(), level: 4, bypasses_limit: false });
+    Some((s, settings, id, rx))
+}
+
+fn done(mut s: TestSim, settings: pl::Settings) {
+    // (Windows does not delete what is in use.)
+    s.stop_plugins(&[]);
+    s.plugins.replace(None);
+    let _ = std::fs::remove_dir_all(settings.folder);
+}
+
+/// Until the player has heard all of these.
+fn hears(s: &mut Sim, rx: &mut Rx, mut words: Vec<&str>) {
+    for _ in 0..6000 {
+        s.plugin_tick();
+        while let Ok(e) = rx.try_recv() {
+            if let Event::Message { text, .. } = &*e {
+                let text = text.to_plain();
+                words.retain(|w| !text.contains(w));
+            }
+        }
+        if words.is_empty() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    panic!("never heard: {words:?}");
+}
+
+#[test]
+fn one_starts_anew_and_the_others_keep_what_they_know() {
+    let Some((mut s, settings, id, mut rx)) = world("reload-one", &["bakery", "bank", "showcase"]) else { return };
+    let rx = &mut rx;
+    // The bank keeps in its memory what is set aside for whom.
+    let hold = format!("ask economy hold {} 30 a_cake", s.players[&id].snap.uuid);
+    assert_eq!(asked(&mut s, rx, id, &hold), ["economy: 70"]);
+    let coins = "You have 70 coins, and 30 are set aside";
+    assert_eq!(asked(&mut s, rx, id, "bank"), [coins]);
+    assert_eq!(asked(&mut s, rx, id, "plugins reload bakery"), ["Restarted bakery. 2 others went on"]);
+    assert_eq!(asked(&mut s, rx, id, "bank"), [coins]);
+    assert_eq!(asked(&mut s, rx, id, "plugins reload changed"), ["Nothing has changed: all 3 plugins go on"]);
+    assert_eq!(asked(&mut s, rx, id, "plugins check"), ["Nothing would change: the plugins that run are the ones in the folder, and they go together"]);
+
+    // The one it was for is gone: the bank hears of it and gives the coins back.
+    std::fs::rename(settings.folder.join("showcase.wasm"), settings.folder.join("showcase.txt")).unwrap();
+    let would = asked(&mut s, rx, id, "plugins check");
+    assert_eq!(would.last().unwrap(), "That starts all plugins anew. What /plugins reload changed would do: stop showcase; 2 others would go on");
+    assert_eq!(asked(&mut s, rx, id, "bank"), [coins], "a look changes nothing");
+    assert_eq!(asked(&mut s, rx, id, "plugins reload changed"), ["Stopped showcase. 2 others went on"]);
+    assert_eq!(asked(&mut s, rx, id, "bank"), ["You have 100 coins"]);
+    assert!(!s.plugins.list().iter().any(|(n, ..)| n == "showcase"));
+    std::fs::rename(settings.folder.join("showcase.txt"), settings.folder.join("showcase.wasm")).unwrap();
+    assert_eq!(asked(&mut s, rx, id, "plugins reload changed"), ["Started showcase. 2 others went on"]);
+
+    // The bakery's timer for the bread runs on meanwhile.
+    s.player_command(id, "bread order 10");
+    s.player_command(id, "plugins reload showcase");
+    hears(&mut s, rx, vec!["10 bread are in the oven", "Restarted showcase", "Your order is ready: 10 bread for 30 coins, 70 are left"]);
+
+    // One that others need takes them along.
+    assert_eq!(asked(&mut s, rx, id, "plugins reload bank"), ["Restarted bank and bakery (it uses bank). 1 other went on"]);
+    assert_eq!(asked(&mut s, rx, id, "bread"), ["1 bread for 3 coins, 67 are left. Enjoy!"]);
+    assert_eq!(asked(&mut s, rx, id, "plugins reload"), ["Reloaded 3 plugin(s)"]);
+
+    // What cannot be started anew.
+    assert!(asked(&mut s, rx, id, "plugins reload shop")[0].starts_with("There is no plugin shop"));
+    asked(&mut s, rx, id, "plugins off showcase");
+    assert_eq!(asked(&mut s, rx, id, "plugins reload showcase"), ["showcase is switched off. /plugins on showcase starts it"]);
+    let words = s.plugins_words(id, &["reload".into(), "".into()]);
+    assert!(["bakery", "bank", "changed"].iter().all(|w| words.iter().any(|x| x == w)) && !words.iter().any(|w| w == "showcase"), "{words:?}");
+    done(s, settings);
+}
+
+#[test]
+fn what_one_did_to_players_ends_with_it_alone() {
+    let Some((mut s, settings, id, mut rx)) = world("reload-deeds", &["bank", "showcase"]) else { return };
+    let (other, _rx) = join(&mut s, [2.5, -60.0, 0.5]);
+    let act = |s: &mut Sim, by: &str, id: i32| {
+        s.plug_set_flight(id, pl::Flight { allowed: true, flying: false, speed: 2.0 });
+        s.plug_player_time(id, Some(pl::PlayerTime { ticks: 18_000, moving: false }));
+        s.plug_player_weather(id, Some(pl::Weather::Thunder));
+        s.plug_hide(id, Some(None));
+        s.plug_list_name(id, Some("Somebody"));
+        s.plug_unnoticed(id, pl::Onlookers::MOBS);
+        for deed in [Deed::Flight(id), Deed::Time(id), Deed::Weather(id), Deed::Hidden(id), Deed::ListName(id), Deed::Unnoticed(id)] {
+            s.plugin_did(by, deed, true);
+        }
+    };
+    let state = |s: &Sim, id: i32| {
+        let p = &s.players[&id];
+        [
+            p.fly_allowed,
+            p.fly_speed != 1.0,
+            p.own_time.is_some(),
+            p.own_weather.is_some(),
+            p.hidden.is_some(),
+            p.snap.list_name.is_some(),
+            p.unnoticed_by != pl::Onlookers::empty(),
+        ]
+    };
+    act(&mut s, "showcase", id);
+    act(&mut s, "bank", other);
+    // The last one to do something owns it.
+    act(&mut s, "showcase", other);
+    act(&mut s, "bank", other);
+    assert_eq!((state(&s, id), state(&s, other)), ([true; 7], [true; 7]));
+    asked(&mut s, &mut rx, id, "plugins reload showcase");
+    assert_eq!((state(&s, id), state(&s, other)), ([false; 7], [true; 7]));
+    asked(&mut s, &mut rx, id, "plugins reload bank");
+    assert_eq!(state(&s, other), [false; 7]);
+
+    // One that is switched off, and one that stops by a mistake.
+    act(&mut s, "showcase", id);
+    act(&mut s, "bank", other);
+    asked(&mut s, &mut rx, id, "plugins off showcase");
+    assert_eq!((state(&s, id), state(&s, other)), ([false; 7], [true; 7]));
+    s.plugins.fallen.push("bank".into());
+    s.plugins_fell();
+    assert_eq!(state(&s, other), [false; 7]);
+    // All of them at once.
+    act(&mut s, "bank", id);
+    asked(&mut s, &mut rx, id, "plugins reload");
+    assert_eq!(state(&s, id), [false; 7]);
+    done(s, settings);
+}
+
+/// Blocks that only one player sees, chunks that are kept in play and entities that are there
+/// for the moment go with the plugin that has them.
+#[test]
+fn its_blocks_chunks_and_entities_go_with_it() {
+    let Some((mut s, settings, id, mut rx)) = world("reload-things", &["bank", "showcase"]) else { return };
+    let glass = |pos: [i32; 3]| pl::ShownBlock {
+        pos: pl::BlockPos { dimension: pl::Dimension::Overworld, x: pos[0], y: pos[1], z: pos[2] },
+        block: Some("minecraft:glass".into()),
+    };
+    let (hers, his) = ([3, -58, 3], [4, -58, 3]);
+    s.plug_show_blocks(id, &[glass(hers), glass(his)]).unwrap();
+    let dim = s.dim();
+    s.plugin_did("showcase", Deed::Block(id, dim, hers), true);
+    s.plugin_did("bank", Deed::Block(id, dim, his), true);
+    for by in ["showcase", "bank"] {
+        pl::Host::hold_chunks(&mut *s, by, &[pl::ChunkPos { dimension: pl::Dimension::Overworld, x: 9, z: 9 }]).unwrap();
+    }
+    let stand = |s: &mut Sim, by: &str| {
+        let e = pl::Host::spawn_entity(
+            s,
+            "minecraft:armor_stand",
+            pl::Location { dimension: pl::Dimension::Overworld, x: 2.5, y: -59.0, z: 2.5, yaw: 0.0, pitch: 0.0 },
+            None,
+        )
+        .unwrap();
+        pl::Host::set_saved(s, e, false).unwrap();
+        s.plugin_did(by, Deed::Entity(e), true);
+        e
+    };
+    let (hers_e, his_e) = (stand(&mut s, "showcase"), stand(&mut s, "bank"));
+    asked(&mut s, &mut rx, id, "plugins reload showcase");
+    assert_eq!(s.players[&id].mirages.keys().map(|k| k.1).collect::<Vec<_>>(), [his]);
+    let there = |s: &Sim, e: i32| s.mobs.list.get(&e).is_some_and(|m| !m.removed);
+    assert_eq!((there(&s, hers_e), there(&s, his_e)), (false, true));
+    let held = |by: &str| s.forced.by_dim.iter().map(|f| f.held_by(by)).sum::<usize>();
+    assert_eq!((held("showcase"), held("bank")), (0, 1));
+    done(s, settings);
+}
+
+/// Everybody who goes on hears of the ones that stop, with the reason.
+#[test]
+fn who_stops_and_why() {
+    let Some((s, settings, ..)) = world("reload-why", &["bakery", "bank", "showcase"]) else { return };
+    let rt = s.plugins.runtime().unwrap();
+    let again = |change: &dyn Fn(), again: pl::Again| {
+        change();
+        let made = pl::Fresh::make(&settings, rt.engine());
+        let r = rt.renewal(&made.unwrap().rt, &again);
+        (r.stops.into_iter().collect::<Vec<_>>(), r.starts, r.stay.into_iter().collect::<Vec<_>>())
+    };
+    let none = || {};
+    let id = |s: &str| s.to_string();
+    use PluginEnd::{Gone, Restarts};
+    assert_eq!(again(&none, pl::Again::Changed), (vec![], vec![], vec![id("bakery"), id("bank"), id("showcase")]));
+    let (stops, starts, stay) = again(&none, pl::Again::One("bank".into()));
+    assert_eq!((stops, starts, stay), (vec![(id("bakery"), Restarts), (id("bank"), Restarts)], vec![id("bank"), id("bakery")], vec![id("showcase")]));
+    let (stops, _, stay) = again(&none, pl::Again::All);
+    assert_eq!((stops.len(), stay.len()), (3, 0));
+    let (stops, starts, _) = again(&|| std::fs::rename(settings.folder.join("bank.wasm"), settings.folder.join("bank.off")).unwrap(), pl::Again::Changed);
+    assert_eq!((stops, starts), (vec![(id("bakery"), Gone), (id("bank"), Gone)], vec![]));
+    done(s, settings);
+}

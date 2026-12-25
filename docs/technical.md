@@ -1378,6 +1378,9 @@ what it sends.
   `flint:look` before they join; the companion mod puts them into its own shaders.
   A plugin can lay fogs of the pack over the biome's for one Bedrock player (`set-fogs`). A client is
   told all its fogs at once, so the border's red one goes along with them (`src/bedrock/conn/border.rs`).
+  Neither client can be told of light alone, so a plugin's lights for one player (`show-lights`: the torch in a
+  hand, a burning mob) are the game's own light block, in air and still water only, and the client
+  works the light out (`src/game/mirage.rs`). The world knows nothing of them.
   Where a plugin wants it, players see their own body when they look down
   (`src/plugin/own_body.rs`). Bedrock draws only a hand in first person, with a model that hangs
   on the camera, so the pack adds a body without head and arms to Mojang's file of the player and
@@ -1478,7 +1481,10 @@ what it sends.
   thread with an interrupt tied to the plugin's time limit, the file has a size cap,
   results a size cap, a transaction left open at the end of an event is rolled back, and
   an authorizer refuses whatever reaches past that one file (`ATTACH`, `VACUUM INTO`,
-  temporary tables, extensions, the `PRAGMA`s that change how it is kept). Web requests
+  temporary tables, extensions, the `PRAGMA`s that change how it is kept). What is written goes to a
+  log, and a thread moves that into the file (`plugin/db_log.rs`), for this flushes both to the
+  disk: the game waits for one flush of a few bytes in some megabytes written. A plugin that is new
+  while the game runs gets its file from the thread that loads plugins. Web requests
   go only to the hosts the owner lists per plugin in flint.toml: a request is checked and
   numbered on the game thread, travels on a thread of its own, and its answer is handed
   to the plugin by the plugin clock, so the game never waits for the network. The name
@@ -1601,6 +1607,12 @@ what it sends.
   event, no network but what the owner allows it in `[plugins.network]`, no files outside its folder
   and its database. A plugin that crashes is
   disabled and the server carries on. `/plugins` lists them and `/plugins reload` reloads them.
+  `/plugins reload changed` (also what switching, updating and watching the folder do) starts only the
+  plugins whose file or switch changed, and those that need them (`src/plugin/runtime/renew.rs`). The others keep
+  their instances, which move over into the new runtime with their memory, timers and lines. What a
+  plugin did to players that ends with it is written down as it is done (`src/plugin/deeds.rs`: the last
+  one to do a thing owns it), so that only this is undone (`src/game/sim/plugin_fallen.rs`), also when
+  one crashes.
   A clock runs during each call (`src/plugin/times.rs`): `/plugins times` adds up the last
   1,200 ticks, and a plugin that waits for another one's answer is not charged for it.
   `/plugins get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub's releases or a web
@@ -1771,6 +1783,28 @@ line in the file, and leave the rest as it is.
 A start without a `flint.toml` in a folder with a `server.properties` takes its settings over
 (`src/config/vanilla.rs`): the lines that differ from Flint's usual ones go into the new `flint.toml`, the console names
 them, and what can't be taken over is told as a warning. Later starts don't look at `server.properties` any more.
+
+### Options at the start
+
+`flint --help` lists them. Besides Flint's own (`--check-plugins`, `--measure`, `--backup` and its kin, `--new-plugin`,
+`--test-plugin`) it takes every option of Minecraft's own server, read as that one reads them (one dash or two, `=` or a blank before a
+value, as few letters as tell it from the others), so scripts and hosting panels made for that server work
+(`src/start.rs`):
+
+- `--port`, `--world` and `--universe` go before what `flint.toml` says, for this start.
+- `--forceUpgrade` brings every chunk of an older world up to date before the start, on all cores; without it each chunk is
+  when somebody gets there. With `--eraseCache` heights and light are left out, to be worked out anew.
+  `--recreateRegionFiles` does the same and writes each region file anew, without gaps, packed as
+  `region_file_compression` says (`src/world/optimize.rs`).
+- `--bonusChest` puts a chest near the spawn of a new world. `--demo` is vanilla's demo: its world, and five days to play
+  (`src/game/sim/demo.rs`). Bedrock's game has no pictures for it: its players read the same in the chat.
+- `--safeMode`, `--initSettings` (makes `flint.toml`, and ends), `--pidFile`, `--nogui`. `--serverId` and `--jfrProfile` have nothing to do here.
+
+What it does not know ends the start with a sentence that says so. `tools/parity/start_options.py` tries all of them on both
+servers, and compares the region files they make of an old world.
+
+A chunk that was saved without its light (vanilla drops the light of older worlds, and Paper marks its chunks as unlit) gets it
+when it is loaded, together with what shines in from the chunks around it (`src/world/relit.rs`).
 
 These are Flint's own settings and the most used of vanilla's. The other ones of vanilla's
 `server.properties` (`spawn_protection`, `resource_pack`, `hardcore`, `enable_query` and so on) are

@@ -17,6 +17,8 @@ this. `run.py` prints panics, errors and calls that took more than 100 ms; `/mes
 says for each function how often it went well. The same seed makes the same calls as long as the
 world answers the same; `--from` and `--until` pick a stretch of them, `--only` and `--skip`
 functions. The settings can be changed while the server runs (`plugins/mess/config.toml`).
+`--reload 4` starts the plugin anew every four seconds, with other calls each time, while those named
+with `--with` go on.
 
 With `--things 60` the plugin brings 60 random items (`mess:i0` and on), as many blocks (`mess:b0`)
 and some models, mobs, sounds, recipes, enchantments, paintings, particles and so on (`things.js`), other

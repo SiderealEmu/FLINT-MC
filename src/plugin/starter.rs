@@ -120,7 +120,7 @@ strip = true
 //! Bedrock players.
 //!
 //! `cargo build --release` makes `target/wasm32-wasip2/release/{file}.wasm`. Put that file into
-//! the server's `plugins` folder and type `/plugins reload`.
+//! the server's `plugins` folder and type `/plugins reload changed`.
 //!
 //! `flint --test-plugin` in this folder plays the tests in `tests`, without a game, for Java and
 //! for Bedrock.

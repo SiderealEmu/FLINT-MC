@@ -163,7 +163,7 @@ impl Conn {
 
     /// One block as the real chunk has it, with what belongs to it.
     fn reveal_block(&mut self, [x, y, z]: [i32; 3], state: u16, real: &crate::world::chunk::Chunk) {
-        let state = self.mirages.shown([x, y, z], state);
+        let state = self.shown_at([x, y, z], state);
         self.update_block(x, y, z, state, true);
         self.reveal_actor([x, y, z], state, real);
     }
@@ -370,7 +370,7 @@ impl Conn {
         let (mut blocks, mut wet) = (Vec::with_capacity(part.1.len()), Vec::new());
         let mut actors = Vec::new();
         for (at, state) in places(p, part, real) {
-            let state = self.mirages.shown(at, state);
+            let state = self.shown_at(at, state);
             let hash = data::java_to_bedrock()[state as usize];
             self.border_uncover((at[0], at[1], at[2]));
             // An item frame shown in that block stays while the block is air.

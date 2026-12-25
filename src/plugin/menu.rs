@@ -1,6 +1,7 @@
 //! `/plugins menu`: what an operator has before them of it, and what the buttons do. (The forms
 //! themselves: `src/game/sim/plugin_menu.rs`.)
 
+use super::Again;
 use super::powers::Power;
 
 /// What a button does. Plugins go by their ids.
@@ -28,7 +29,8 @@ pub enum Do {
     Look,
     /// Ask for the address of a new one.
     Address,
-    Reload,
+    /// Load the plugins again: all, what changed, or one.
+    Reload(Again),
     /// Show what one of them takes of each tick, or all of them, and of the room there is.
     Takes(Option<String>),
     Close,

@@ -1,0 +1,155 @@
+//! The plugins in the folder take the place of those that run: all of them, or only those that
+//! have changed and those that need them, while the others go on as if nothing happened.
+
+use super::*;
+use crate::plugin::{Again, AskedBy, Fresh, PluginEnd, Renewal};
+use std::collections::BTreeSet;
+
+/// So many plugins are named in one breath.
+const NAMED: usize = 8;
+
+impl Sim {
+    /// Put plugins that were made ready in the place of the ones there are (the end of
+    /// `/plugins reload`), and tell the player who asked for it and the log. Nobody asked
+    /// when a file changed by itself: the owners who are here hear of it then.
+    pub(super) fn reload_plugins(&mut self, made: Option<Fresh>, by: AskedBy, again: &Again) {
+        let ask: Vec<i32> = match by {
+            AskedBy::Player(id) => vec![id],
+            AskedBy::Console => Vec::new(),
+            AskedBy::Folder => self.players.all_ids().copied().filter(|id| self.level_of(*id) >= 4).collect(),
+        };
+        let tell = |s: &mut Sim, what: String| ask.iter().for_each(|id| s.tell_who_asked(AskedBy::Player(*id), what.clone()));
+        let restart = made.as_ref().is_some_and(|m| m.restart);
+        let some = match (&made, self.plugins.runtime()) {
+            (Some(made), Some(rt)) if *again != Again::All => Some(rt.renewal(&made.rt, again)),
+            _ => None,
+        };
+        let said = match (made, some) {
+            (Some(made), Some(which)) => {
+                self.renew_some(made, &which);
+                told(&which, true)
+            }
+            (made, _) => {
+                self.renew_all(made);
+                let n = self.plugins.list().iter().filter(|(.., runs)| *runs).count();
+                format!("Reloaded {n} plugin(s)")
+            }
+        };
+        if restart {
+            // What plugins add to the game is fixed when the server starts.
+            let note = "What plugins add to the game (items, blocks, sounds, recipes, loot, ores, data pack files) has changed: restart the server to apply that. Until then it keeps what it started with";
+            log::warn!("{note}");
+            tell(self, format!("§e{note}"));
+        }
+        if std::mem::take(&mut self.plugins.commands_changed) {
+            self.plugin_commands_changed();
+        }
+        // To a plugin that just started, every chunk in play is new. (Those that went on may hear
+        // of what is in them once more, as they do when a chunk comes back.)
+        let back = self.place();
+        for dim in self.open_levels() {
+            self.enter(dim);
+            let chunks = self.mobs.chunks_in_play();
+            self.plugin_contents_found(chunks.into_iter());
+        }
+        self.go_back(back);
+        log::info!("{said}");
+        tell(self, format!("§a{said}"));
+        for t in self.plugins.troubles() {
+            tell(self, format!("§c{t}"));
+        }
+        self.menu_done(by);
+    }
+
+    fn renew_all(&mut self, made: Option<Fresh>) {
+        self.stop_plugins(&[]);
+        let rt = made.map(|Fresh { mut rt, took, .. }| {
+            rt.begin(&self.plugin_settings, took);
+            if let Some(old) = self.plugins.runtime() {
+                rt.take_over_from(old);
+            }
+            rt
+        });
+        self.plugins.replace(None);
+        self.plugins.replace(rt);
+        self.with_plugins(|rt, h| rt.enable_all(h));
+    }
+
+    /// The same for some of them.
+    fn renew_some(&mut self, made: Fresh, which: &Renewal) {
+        let stay: &BTreeSet<String> = &which.stay;
+        self.with_plugins(|rt, h| rt.disable_some(h, |id| !stay.contains(id)));
+        for id in which.stops.keys() {
+            self.plugin_gone(id);
+        }
+        self.plugin_worlds_go(&[]);
+        self.plugins.renew(made.rt, stay);
+        // Those that go on let go of what they had to do with these, before they may be back.
+        for (id, why) in &which.stops {
+            self.plugin_stopped(id, *why);
+        }
+        if let Some(rt) = self.plugins.runtime() {
+            rt.begin(&self.plugin_settings, made.took);
+        }
+        self.with_plugins(|rt, h| rt.enable_all(h));
+    }
+
+    /// Tell the plugins that run that another one has stopped.
+    pub(super) fn plugin_stopped(&mut self, id: &str, why: PluginEnd) {
+        self.with_plugins(|rt, h| rt.on_plugin_stop(h, id, why));
+    }
+}
+
+/// What such a reload did (`done`) or would do, in words.
+pub(super) fn told(r: &Renewal, done: bool) -> String {
+    let way = |did, does| if done { did } else { does };
+    let others = |n: usize| if n == 1 { "1 other".to_string() } else { format!("{n} others") };
+    let list = |ids: Vec<&String>| {
+        let one = |id: &&String| match r.along.get(*id) {
+            Some(of) => format!("{id} (it uses {of})"),
+            None => id.to_string(),
+        };
+        let mut named: Vec<String> = ids.iter().take(NAMED).map(one).collect();
+        if ids.len() > NAMED {
+            named.push(others(ids.len() - NAMED));
+        }
+        let last = named.pop().unwrap_or_default();
+        if named.is_empty() { last } else { format!("{} and {last}", named.join(", ")) }
+    };
+    let (again, new): (Vec<_>, Vec<_>) = r.starts.iter().partition(|id| r.stops.contains_key(*id));
+    let mut gone: Vec<_> = r.stops.iter().filter(|(_, why)| **why == PluginEnd::Gone).map(|(id, _)| id).collect();
+    gone.sort_by_key(|id| r.along.contains_key(*id));
+    let mut said: Vec<String> = [(way("Started", "start"), new), (way("Restarted", "restart"), again), (way("Stopped", "stop"), gone)]
+        .into_iter()
+        .filter(|(_, ids)| !ids.is_empty())
+        .map(|(did, ids)| format!("{did} {}", list(ids)))
+        .collect();
+    match (said.is_empty(), r.stay.len()) {
+        (true, 0) => return way("Nothing has changed: no plugin runs", "nothing").into(),
+        (true, 1) => return way("Nothing has changed: the plugin goes on", "nothing").into(),
+        (true, _) if !done => return "nothing".into(),
+        (true, n) => return format!("Nothing has changed: all {n} plugins go on"),
+        (false, 0) => {}
+        (false, n) => said.push(format!("{} {}", others(n), way("went on", "would go on"))),
+    }
+    said.join(way(". ", "; "))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_a_reload_did() {
+        let ids = |s: &str| s.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let mut r = Renewal { stay: ids("a b").into_iter().collect(), ..Default::default() };
+        assert_eq!((told(&r, true).as_str(), told(&r, false).as_str()), ("Nothing has changed: all 2 plugins go on", "nothing"));
+        r.starts = ids("bank shop new");
+        r.stops = [("bank", PluginEnd::Restarts), ("shop", PluginEnd::Restarts), ("old", PluginEnd::Gone)].map(|(id, why)| (id.into(), why)).into();
+        r.along.insert("shop".into(), "bank".into());
+        assert_eq!(told(&r, true), "Started new. Restarted bank and shop (it uses bank). Stopped old. 2 others went on");
+        assert_eq!(told(&r, false), "start new; restart bank and shop (it uses bank); stop old; 2 others would go on");
+        r = Renewal { starts: ids("a b c d e f g h i j"), ..Default::default() };
+        assert_eq!(told(&r, true), "Started a, b, c, d, e, f, g, h and 2 others");
+    }
+}

@@ -5,6 +5,8 @@
 //! - `/order`: has the server run a command that may take long (this one is allowed).
 //! - `/orders`: has it run such commands forever (the call is stopped and the plugin disabled).
 //! - `/spin`: loops forever (the call is stopped and the plugin disabled).
+//! - `/sums`: has its database compute forever, `/queue`: waits forever for a database that another
+//!   program has (both are stopped, and the plugin disabled).
 //! - `/hog`: asks for 1 GiB of memory (more than the plugin's memory cap).
 //! - `/crash`: panics.
 //! - `/nap`: sleeps for 10 seconds (plugins never stall the game: sleeping returns at once).
@@ -54,7 +56,7 @@ impl Plugin for Misbehave {
     fn enable() -> Result<Self, String> {
         for name in [
             "spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit", "ruin", "tune", "pardon", "circle", "litter",
-            "pingpong", "unban", "as",
+            "pingpong", "unban", "as", "sums", "queue",
         ] {
             Command::new(name).register()?;
         }
@@ -69,6 +71,12 @@ impl Plugin for Misbehave {
                     n = std::hint::black_box(n.wrapping_add(1));
                 }
             }
+            "sums" => loop {
+                let _ = db::query("WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT max(x) FROM n", &[]);
+            },
+            "queue" => loop {
+                let _ = db::batch("BEGIN IMMEDIATE; ROLLBACK");
+            },
             "hog" => {
                 let v = vec![1u8; 1 << 30];
                 server::reply(&format!("got {} bytes", std::hint::black_box(&v).len()));

@@ -269,7 +269,7 @@ impl World {
         }
         // Saved by an earlier visit: show it as it was left, without loading it into the
         // world (it does not tick for someone who only sees it from afar).
-        if let Some(mut c) = self.load(pos) {
+        if let Some((mut c, ..)) = self.load_part(pos, true) {
             hollow::hollow(&mut c);
             let f = FarChunk::new(c, self.now());
             far.state.chunks.lock().insert(pos, f.clone());
@@ -350,14 +350,21 @@ impl World {
         if far.state.pending.lock().contains(&pos) {
             return None;
         }
-        if let Some(mut c) = self.load(pos) {
-            // (Not where one looks from below as well: under the End's islands it is dark.)
-            if !far.pipeline.whole {
-                hollow::hollow(&mut c);
-            }
+        if let Some(c) = self.load_for(far, pos) {
             return Some(Arc::new(c));
         }
         far.ask(pos).map(|f| f.chunk.glance())
+    }
+
+    /// A saved chunk as it is shown to those who are far away.
+    fn load_for(&self, far: &Far, pos: ChunkPos) -> Option<Chunk> {
+        // (Not where one looks from below as well: under the End's islands it is dark.)
+        if far.pipeline.whole {
+            return self.load(pos);
+        }
+        let mut c = self.load_part(pos, true)?.0;
+        hollow::hollow(&mut c);
+        Some(c)
     }
 
     /// The same for a coarse one, with what is loaded or saved in it as that is.
@@ -370,11 +377,7 @@ impl World {
         for i in 0..side * side {
             let at = ChunkPos { x: x0 + i % side, z: z0 + i / side };
             let there = self.chunk_if_loaded(at).or_else(|| {
-                let mut c = self.saved(at).then(|| self.load(at))??;
-                if !far.pipeline.whole {
-                    hollow::hollow(&mut c);
-                }
-                Some(Arc::new(c))
+                self.saved(at).then(|| self.load_for(far, at))?.map(Arc::new)
             });
             if let Some(c) = there {
                 out.get_or_insert_with(|| (*made).clone()).take_columns(&c, shift, (i % side) as usize, (i / side) as usize);

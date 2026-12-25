@@ -362,7 +362,13 @@ impl Play {
             return;
         }
         let late = self.mirages.late.take(now, self.tune.tuner.profile().entity_every, true);
-        let list: Vec<_> = late.into_keys().filter_map(|at| Some((at, self.mirages.at(at)?))).collect();
+        self.tell_late(late);
+    }
+
+    /// Tell of these places as they are to look now.
+    pub(super) fn tell_late(&mut self, late: std::collections::BTreeMap<[i32; 3], bool>) {
+        let list: Vec<_> = late.into_keys().filter_map(|at| Some((at, self.mirages.now_at(at, &self.world)?))).collect();
+        self.mirages.tells(list.iter().map(|b| b.0));
         self.show_mirages(&list);
         self.apart_changed(list.iter().map(|(pos, _)| *pos));
     }

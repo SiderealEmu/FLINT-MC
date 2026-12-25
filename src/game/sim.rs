@@ -59,6 +59,7 @@ mod books;
 mod brush;
 mod conduit;
 mod creaking_heart;
+mod demo;
 mod block_touch;
 #[cfg(test)]
 mod block_touch_tests;
@@ -147,6 +148,8 @@ mod plugin_door_tests;
 mod plugin_fallen;
 #[cfg(test)]
 mod plugin_fallen_tests;
+#[cfg(test)]
+mod plugin_reload_tests;
 #[cfg(test)]
 mod plugin_fence_tests;
 #[cfg(test)]
@@ -313,6 +316,7 @@ mod plants_tests;
 #[cfg(test)]
 mod growth_tests;
 mod plugin_care;
+mod plugin_reload;
 mod plugin_config;
 mod plugin_menu;
 #[cfg(test)]
@@ -437,7 +441,7 @@ mod debug_views;
 #[cfg(test)]
 mod debug_views_tests;
 mod plugins;
-pub(crate) use plugins::{api_stack, block_input, game_stack, named_state, state_string};
+pub(crate) use plugins::{api_stack, block_input, game_dim, game_stack, named_state, state_string};
 mod rails;
 mod shoulders;
 mod shoves;
@@ -1219,6 +1223,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
     sim.shows_end();
     sim.recordings_end();
     sim.stop_plugins(&[]);
+    sim.with_plugins(|rt, _| rt.close_databases());
     // Like vanilla's PlayerList.removeAll on shutdown: everyone is told, players take their
     // pearls in the air with them, riders their mounts.
     let everyone: Vec<i32> = sim.players.all_ids().copied().collect();
@@ -2257,6 +2262,9 @@ impl Sim {
         if self.only_watches(&msg) {
             return;
         }
+        if self.demo_refuses(&msg) {
+            return;
+        }
         // (Clicks are looked at where they are handled: the dead get an answer to theirs.)
         if let ToGame::Button { id, .. } | ToGame::SelectTrade { id, .. } | ToGame::Rename { id, .. } | ToGame::SetBeacon { id, .. } | ToGame::PlaceRecipe { id, .. } = &msg
             && self.players.get(id).is_some_and(|p| self.screen_ends(p))
@@ -2871,6 +2879,9 @@ impl Sim {
             }
             ToGame::Glide { id, on } => self.player_glide(id, on),
             ToGame::Respawn { id } => {
+                if self.players.get(&id).is_some_and(|p| p.dead || p.portal.won_game) {
+                    self.demo_begins(id);
+                }
                 let died = self.players.get(&id).is_some_and(|p| p.dead && !p.portal.won_game);
                 self.respawn(id);
                 // Vanilla `handleClientCommand`: in hardcore the dead come back as spectators.
@@ -3433,6 +3444,7 @@ impl Sim {
         // `#minecraft:tick`), clocks and the time sync, then the overworld's weather, before the
         // level ticks (the overworld's moves the game time on).
         self.enter_lightly(Dim::Overworld);
+        self.give_bonus_chest();
         if runs {
             self.tick_functions();
             self.tick_time();
@@ -3508,6 +3520,7 @@ impl Sim {
         self.tick_history();
         // Spam counters and the idle kick.
         self.tick_connections();
+        self.tick_demo();
         self.fight_drop_absent();
         // Vanilla `GameTestTicker`: tests tick after the levels.
         if runs {

@@ -23,13 +23,13 @@ flint-plugin build my-plugin
 ```
 
 That makes `my-plugin/my-plugin.wasm`. Put it into the server's `plugins/` folder and type
-`/plugins reload`. While you work on it, let every change go straight there:
+`/plugins reload changed`. While you work on it, let every change go straight there:
 
 ```sh
 flint-plugin build my-plugin --watch --out /path/to/server/plugins/my-plugin.wasm
 ```
 
-(`/plugins reload` puts the new file to use.)
+(`/plugins reload changed` puts the new file to use, and leaves the server's other plugins alone.)
 
 `flint --test-plugin` in the plugin's folder plays its tests, without a game: files in `tests` that
 say in plain words what players do and see
