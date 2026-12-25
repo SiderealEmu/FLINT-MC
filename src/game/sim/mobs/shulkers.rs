@@ -98,7 +98,7 @@ impl Sim {
             .unwrap();
             (pos, back)
         });
-        self.world.lids.set(boxes.collect(), open.collect());
+        self.world.here().lids.set(boxes.collect(), open.collect());
     }
 
     /// `ShulkerBoxBlockEntity.doNeighborUpdates`, as it begins to open, stands open, begins

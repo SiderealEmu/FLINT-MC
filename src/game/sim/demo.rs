@@ -68,6 +68,10 @@ impl Sim {
         }
     }
 
+    pub(super) fn demo_is_over(&self, now: u64) -> bool {
+        self.cmd.admin.settings.demo && now > PLAY_TICKS
+    }
+
     /// A life begins.
     pub(super) fn demo_begins(&mut self, id: i32) {
         if let Some(c) = self.cmd.conns.get_mut(&id) {
@@ -77,7 +81,7 @@ impl Sim {
 
     /// Whether the demo is over for what a player does: then nothing comes of digging and of using things.
     pub(super) fn demo_refuses(&mut self, msg: &ToGame) -> bool {
-        if !self.cmd.admin.settings.demo || self.world.game_time() <= PLAY_TICKS {
+        if !self.knows().map_or_else(|| self.demo_is_over(self.world.game_time()), |s| s.demo_over) {
             return false;
         }
         let (id, seq, blocks) = match *msg {
@@ -104,6 +108,7 @@ impl Sim {
         if !std::mem::take(&mut self.cmd.admin.settings.bonus_chest) {
             return;
         }
+        self.enter(Dim::Overworld);
         let at = self.world.spawn_point();
         if at.dim != self.world.dim() {
             return;

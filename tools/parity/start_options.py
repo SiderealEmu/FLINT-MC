@@ -17,6 +17,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import threading
 import time
 import zlib
 
@@ -29,6 +30,7 @@ BASE = int(os.environ.get('BASE', 28470))
 SIDES = ('vanilla', 'flint')
 VANILLA = """online-mode=false
 server-port={0}
+white-list=false
 enable-rcon=true
 rcon.port={1}
 rcon.password=parity
@@ -291,6 +293,7 @@ if __name__ == '__main__':
     tf.Bot.sb = {k.removeprefix('minecraft:'): v['protocol_id'] for k, v in packets['serverbound'].items()}
     for r, v in json.load(open(reports + '/registries.json')).items():
         tf.Bot.kinds[r.removeprefix('minecraft:')] = {e['protocol_id']: n for n, e in v['entries'].items()}
+    threading.excepthook = lambda what: None  # (of a bot that has left)
     for part in (refused, places, chest, demo, upgrade):
         if not only or part.__name__ in only:
             print(f'--- {part.__name__}: {part.__doc__.splitlines()[0]}', flush=True)

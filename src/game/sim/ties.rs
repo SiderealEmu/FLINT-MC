@@ -53,6 +53,11 @@ pub struct Ties {
 }
 
 impl Ties {
+    /// Land has changed hands: what is known of it holds no more.
+    pub(super) fn forget(&mut self) {
+        self.all.clear();
+    }
+
     #[cold]
     fn catch_up(&mut self, world: &Arc<World>, now: u64) {
         let which = Arc::as_ptr(world) as usize;

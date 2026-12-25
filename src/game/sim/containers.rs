@@ -1,6 +1,7 @@
 //! The containers in memory by their block. A machine that rests beside one (tickers.rs) has it
 //! watched, and hears of it whenever somebody may have changed it.
 
+use super::areas::{Deal, Levels};
 use crate::game::container::BlockInv;
 use rustc_hash::FxHashMap;
 use std::ops::Deref;
@@ -44,6 +45,13 @@ impl Containers {
         if let Some(c) = self.map.get_mut(pos) {
             c.watched = true;
         }
+    }
+
+    /// What stands on land that others have now goes to them.
+    pub fn hand_over(&mut self, deal: &Deal, to: &mut Levels) {
+        deal.map(&mut self.map, to, |l| &mut l.containers.map);
+        deal.list(&mut self.news, |p| *p, to, |l| &mut l.containers.news);
+        deal.list(&mut self.to_store, |p| *p, to, |l| &mut l.containers.to_store);
     }
 
     /// Whether there are any `news`.

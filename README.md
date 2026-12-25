@@ -49,6 +49,9 @@ to install.
 
 - **Light and fast.** Flint needs a fraction of the memory and CPU that vanilla and Paper use
   for the same players, and it starts in under a second.<!-- benchmark-claim:start --> It is the fastest full Minecraft server in [our benchmark](#how-it-compares).<!-- benchmark-claim:end -->
+- **Uses your whole processor.** Mobs, redstone, water and lava work on every core, and so do the
+  three dimensions and parts of one world that are far apart, with exactly the same results as on one
+  core ([how](docs/multicore-ticking.md)).
 - **Your worlds just work.** Bring a vanilla world (1.18 or later) and take it back to vanilla
   26.4.1 any time. Older worlds are upgraded the way vanilla does it. In the folder of a vanilla, Paper or
   Spigot server, Flint also [takes over its settings](docs/getting-started.md#move-here-from-another-server).
@@ -186,9 +189,6 @@ Settings are in `flint.toml`, with comments that explain them, and
 
 The big plans, in roughly this order:
 
-- **The rest of multi-core ticking.** Mobs, redstone, water and lava already use every CPU core, and
-  the overworld, the Nether and the End tick side by side, with exactly the same results as on one
-  core. Next, the rest of a busy world gets there too ([the design](docs/multicore-ticking.md)).
 - **Elastic scaling.** One world shared across several machines, where everyone still sees
   everyone. It's optional: Flint will run just as well on one small machine.
 - **Automatic TPS-target scaling.** Pick a tick rate, and Flint adjusts its own settings to

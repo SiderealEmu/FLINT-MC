@@ -6,7 +6,14 @@ use crate::world::dim::Dim;
 
 type Rx = tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>;
 
-const DIMS: [Dim; 3] = [Dim::Overworld, Dim::Nether, Dim::End];
+/// A place where a bit of everything goes on: its level, and its middle.
+type Place = (Dim, [i32; 2]);
+
+/// One in each level.
+const LEVELS: &[Place] = &[(Dim::Overworld, [0, 0]), (Dim::Nether, [0, 0]), (Dim::End, [0, 0])];
+
+/// Far from each other in one level, and one in another (areas.rs).
+const AREAS: &[Place] = &[(Dim::Overworld, [0, 0]), (Dim::Overworld, [1200, 64]), (Dim::Overworld, [-320, -1600]), (Dim::Nether, [0, 0]), (Dim::Overworld, [16, 1040])];
 
 /// Somebody in level `d`.
 fn join(s: &mut Sim, d: Dim, at: [f64; 3]) -> (i32, Rx) {
@@ -26,28 +33,99 @@ fn without_uuids(s: &str) -> String {
     s.split_inclusive(|c: char| !c.is_ascii_hexdigit() && c != '-').map(|w| if w.len() >= 36 && w.matches('-').count() == 4 { "uuid," } else { w }).collect()
 }
 
+/// How a world is ticked.
+#[derive(Clone, Copy, PartialEq)]
+struct Way {
+    /// On one thread.
+    alone: bool,
+    /// Levels stay in their areas between two ticks, as they do in the game. (Else they are put
+    /// together each time.)
+    stays: bool,
+}
+
+/// All of a level becomes the active one, or only the area that has a place.
+fn go(s: &mut Sim, (d, [mx, mz]): Place, way: Way) {
+    if !way.stays || !s.scattered(d) {
+        return s.enter(d);
+    }
+    let split = s.worlds.get(d).split().unwrap();
+    let of = |x: i32, z: i32| split.area(crate::world::ChunkPos::of_block(mx + x, mz + z));
+    let area = of(0, 0);
+    // (All that is done there goes on within 32 blocks of its middle.)
+    if [(-32, -32), (-32, 32), (32, -32), (32, 32)].iter().all(|c| of(c.0, c.1) == area) { s.enter_area(d, area) } else { s.enter(d) }
+}
+
+/// Something is done to a level from outside: the dice for it are not those of the level or area.
+fn by_itself<R>(s: &mut Sim, dice: u64, f: impl FnOnce(&mut Sim) -> R) -> R {
+    let (at, scattered) = (s.place(), s.scattered(s.dim()));
+    let was = (fastrand::get_seed(), std::mem::replace(&mut s.mobs.rng, mob::Rng::seeded(dice as i64 as _)));
+    fastrand::seed(dice);
+    let r = f(s);
+    // (What it changed is told right away.)
+    s.flush();
+    let joined = scattered != s.scattered(at.0);
+    assert!(!joined || s.plugins.running() || !s.all_at_home(at.0), "the level was put together for it");
+    s.go_back(at);
+    fastrand::seed(was.0);
+    // (The dice of a level are those of its first area.)
+    if !joined || at.1 == 0 {
+        s.mobs.rng = was.1;
+    }
+    r
+}
+
+/// What was done between two ticks may have been told to all of a level or to those near it:
+/// connections pass over what is too far away.
+fn hear_no_more(s: &Sim, d: Dim, at: [f64; 3], players: &[(i32, Uuid)], heard: &mut [Rx]) {
+    for ((id, _), rx) in players.iter().zip(heard) {
+        let near = s.players.get(id).is_some_and(|p| p.snap.dim == d && (p.feet()[0] - at[0]).abs().max((p.feet()[2] - at[2]).abs()) < 200.0);
+        while !near && rx.try_recv().is_ok() {}
+    }
+}
+
 /// What a tick has come to, in lines.
-fn picture(s: &mut Sim, tick: usize, heard: &mut [Rx], out: &mut Vec<String>) {
+fn picture(s: &mut Sim, places: &[Place], way: Way, tick: usize, heard: &mut [Rx], out: &mut Vec<String>) {
     out.push(format!("tick {tick} next id {} ({} times side by side, {} times the whole server)", s.next_id, s.sides.ticks, s.sides.reached));
-    for d in DIMS {
-        s.enter(d);
+    // (`BLOCKS=<tick>`: which ones.)
+    let all_blocks = std::env::var("BLOCKS").is_ok_and(|t| t.parse() == Ok(tick));
+    for &(d, [mx, mz]) in places {
+        go(s, (d, [mx, mz]), way);
         let mut blocks = 0u64;
-        for x in -24..24 {
-            for z in -24..24 {
+        for x in mx - 24..mx + 24 {
+            for z in mz - 24..mz + 24 {
                 for y in FLOOR - 2..FLOOR + 6 {
                     blocks = (blocks ^ s.world.get_block(x, y, z) as u64).wrapping_mul(0x100_0000_01b3).rotate_left(23);
+                    if all_blocks {
+                        out.push(format!("{d:?} {x} {y} {z} {}", super::redstone_tests::state_string(s.world.get_block(x, y, z))));
+                    }
                 }
             }
         }
-        out.push(format!("{d:?} dice {} blocks {blocks:x} time {}", fastrand::get_seed(), s.world.game_time()));
-        for m in s.mobs.list.values() {
-            out.push(format!("{d:?} {} {} {:?} {:?} {:?} {} {:?}", m.id, m.t.name, m.pos, m.vel, m.rng, m.health, m.target));
+        out.push(format!("{d:?} {mx} {mz} blocks {blocks:x} time {}", s.world.game_time()));
+    }
+    for d in Dim::all().filter(|d| places.iter().any(|p| p.0 == *d)) {
+        if !way.stays {
+            s.enter(d);
         }
-        let mut rest: Vec<_> = s.entities.iter().map(|(id, e)| (*id, format!("{d:?} {id} {:?} {:?}", e.pos, e.vel))).collect();
+        let mut dice = Vec::new();
+        s.in_each_area(d, |s| dice.push(fastrand::get_seed()));
+        if let Some(Some(a)) = s.areas.get(d.index()) {
+            if a.here.is_none() {
+                dice.extend(a.parts.iter().flatten().map(|l| l.dice));
+            }
+            out.push(format!("{d:?} areas {:?} dice {dice:?}", a.taken()));
+        } else {
+            out.push(format!("{d:?} dice {dice:?}"));
+        }
+        let mut rest = Vec::new();
+        for (mobs, others) in s.lists_of(d) {
+            rest.extend(mobs.values().map(|m| (m.id, format!("{d:?} {} {} {:?} {:?} {:?} {} {:?}", m.id, m.t.name, m.pos, m.vel, m.rng, m.health, m.target))));
+            rest.extend(others.iter().map(|(id, e)| (*id, format!("{d:?} {id} {:?} {:?}", e.pos, e.vel))));
+        }
         rest.sort();
         out.extend(rest.into_iter().map(|e| e.1));
     }
-    s.enter(Dim::Overworld);
+    s.enter_lightly(Dim::Overworld);
     let mut all: Vec<_> = s.players.all().map(|p| (p.snap.id, format!("{} {:?} {:?} {} {}", p.snap.id, p.snap.dim, p.snap.pos, p.health, p.xp_total))).collect();
     all.sort();
     out.extend(all.into_iter().map(|p| p.1));
@@ -71,11 +149,14 @@ struct Outcome {
     lines: Vec<String>,
     ticks: u64,
     reached: u64,
+    /// The most areas that a level was in.
+    areas: usize,
     died: usize,
 }
 
-/// Three levels where a bit of everything goes on.
-fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<Outcome> {
+/// Places where a bit of everything goes on.
+fn places(places: &[Place], name: &str, seed: u64, way: Way, plugins: &[&str]) -> Option<Outcome> {
+    let alone = way.alone;
     const KINDS: [&str; 20] = [
         "pig", "cow", "sheep", "chicken", "zombie", "skeleton", "creeper", "spider", "villager", "iron_golem", "wolf", "bee", "wolf", "llama", "slime", "enderman", "wolf", "armor_stand", "blaze", "piglin",
     ];
@@ -89,9 +170,15 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
     history.begin(None);
     s.handle(ToGame::KeepHistory(history.pen()));
     s.sides.alone = alone;
+    s.sides.split_small = true;
+    s.land.looks_up_at_once = true;
+    // (Players have numbers from 1000 on here.)
+    s.next_id = 5000;
     s.sides.restless = true;
     s.blocks.never = alone;
     s.s.simulation_distance = 3;
+    // (Nobody looks past the land that is loaded here.)
+    s.s.view_distance = 5;
     // (When mobs begin to spawn in a chunk depends on how fast the disk is.)
     s.rules.set("spawn_mobs", 0);
     s.rules.set("random_tick_speed", 20);
@@ -99,23 +186,24 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
     let mut rng = mob::Rng::seeded(seed as i64 as _);
     let mut heard = Vec::new();
     let mut players = Vec::new();
-    for d in DIMS {
+    for &(d, [mx, mz]) in places {
         s.enter(d);
         s.eng.tick_all = false;
         // (Nobody waits for the disk or for new land: when it is there decides what goes on in it.)
-        for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x, z))) {
+        for (x, z) in (-8..=8).flat_map(|x| (-8..=8).map(move |z| (x + (mx >> 4), z + (mz >> 4)))) {
             s.mobs.all_in_play((x, z));
             while !s.world.load_if_ready(crate::world::ChunkPos { x, z }) {
                 std::thread::sleep(std::time::Duration::from_millis(1));
             }
         }
         s.mobs.luck.never = alone;
-        for x in -24..24i32 {
-            for z in -24..24i32 {
+        for (x, z) in (-24..24).flat_map(|x| (-24..24).map(move |z| (x, z))) {
+            {
+                let edge = x == -24 || z == -24 || x == 23 || z == 23;
+                let (x, z) = (x + mx, z + mz);
                 for y in FLOOR..FLOOR + 12 {
                     s.world.set_block(x, y, z, 0);
                 }
-                let edge = x == -24 || z == -24 || x == 23 || z == 23;
                 s.world.set_block(x, FLOOR - 1, z, if edge { st("bedrock", &[]) } else { st("grass_block", &[]) });
                 s.world.set_block(x, FLOOR - 2, z, st("bedrock", &[]));
                 let state = match rng.int(50) {
@@ -131,21 +219,26 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
             }
         }
     }
-    for (i, d) in DIMS.into_iter().chain([Dim::Nether]).enumerate() {
-        let (id, rx) = join(&mut s, d, [i as f64 * 3.0 - 4.5, FLOOR as f64, 0.5]);
-        players.push((id, s.players.get(&id).unwrap().snap.uuid));
+    for (i, &(d, [mx, mz])) in places.iter().chain([&places[1]]).enumerate() {
+        let (id, rx) = join(&mut s, d, [i as f64 * 3.0 - 4.5 + mx as f64, FLOOR as f64, 0.5 + mz as f64]);
+        let p = s.players.get_mut(&id).unwrap();
+        for (slot, (what, n)) in [("oak_planks", 64), ("iron_sword", 1), ("lever", 16), ("bone_meal", 64), ("bow", 1), ("arrow", 64), ("snowball", 16), ("bread", 8), ("hopper", 9)].into_iter().enumerate() {
+            p.inv.set(slot, ItemStack::new(items::item_id(what).unwrap(), n));
+        }
+        players.push((id, p.snap.uuid));
         heard.push(rx);
     }
-    for d in DIMS {
+    let who = players.len() as i32;
+    for &(d, [mx, mz]) in places {
         s.enter(d);
         for i in 0..40 {
-            let at = [rng.int(40) as f64 - 19.5, FLOOR as f64 + 1.0, rng.int(40) as f64 - 19.5];
+            let at = [(rng.int(40) + mx) as f64 - 19.5, FLOOR as f64 + 1.0, (rng.int(40) + mz) as f64 - 19.5];
             let Some(id) = s.summon_nbt(KINDS[(i + seed as usize) % KINDS.len()], at, &Default::default()) else { continue };
             let m = s.mobs.list.get_mut(&id).unwrap();
             m.rng = mob::Rng::seeded(i as u64);
             if m.t.name == "wolf" && i % 3 > 0 {
                 // Theirs, wherever they are.
-                m.owner = Some(players[rng.int(4) as usize].1);
+                m.owner = Some(players[rng.int(who) as usize].1);
             }
         }
     }
@@ -156,20 +249,29 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
         s.enter(Dim::Overworld);
         assert!(!s.no_teams());
     }
-    let mut out = Outcome { lines: Vec::new(), ticks: 0, reached: 0, died: 0 };
+    let mut out = Outcome { lines: Vec::new(), ticks: 0, reached: 0, areas: 0, died: 0 };
     for tick in 0..TICKS {
-        for d in DIMS {
-            s.enter(d);
-            let p = [rng.int(44) - 22, FLOOR + rng.int(2), rng.int(44) - 22];
+        for &(d, [mx, mz]) in places {
+            let dice = rng.int(1 << 30) as u64;
+            let what = rng.int(if (tick / 20) % 3 == 0 { 24 } else { 6 });
+            if what == 9 {
+                // (Commands have all of a level.)
+                s.all_whole();
+            }
+            go(&mut s, (d, [mx, mz]), way);
+            by_itself(&mut s, dice, |s| {
+            // (The first of a kind within the place.)
+            let first = |s: &Sim, f: &dyn Fn(&mob::Mob) -> bool| s.mobs.list.values().filter(|m| (m.pos[0] - mx as f64).abs().max((m.pos[2] - mz as f64).abs()) < 30.0 && f(m)).map(|m| m.id).min();
+            let p = [rng.int(44) - 22 + mx, FLOOR + rng.int(2), rng.int(44) - 22 + mz];
             let at = [p[0] as f64 + 0.5, p[1] as f64 + 1.0, p[2] as f64 + 0.5];
-            match rng.int(if (tick / 20) % 3 == 0 { 24 } else { 6 }) {
+            match what {
                 0 => drop(s.set_block_flags(p, st("stone", &[]), 3)),
                 1 => drop(s.set_block_flags(p, 0, 3)),
                 2 => drop(s.set_block_flags(p, st("lava", &[]), 3)),
                 3 => drop(s.set_block_flags(p, st("sand", &[]), 3)),
                 4 => {
                     // It burns, and whoever owns it hears of its end.
-                    if let Some(id) = s.mobs.list.values().find(|m| m.t.name == "wolf" && m.health > 1.0).map(|m| m.id) {
+                    if let Some(id) = first(s, &|m| m.t.name == "wolf" && m.health > 1.0) {
                         let m = s.mobs.list.get_mut(&id).unwrap();
                         (m.health, m.pos) = (1.0, m.pos);
                         let q = m.pos.map(|c| c.floor() as i32);
@@ -178,17 +280,18 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
                 }
                 5 => {
                     // (Whose it is may well be in another level: the history has their name.)
-                    let by = players[rng.int(4) as usize].0;
+                    let by = players[rng.int(who) as usize].0;
                     s.spawn_primed_tnt(at, Some(by), Some(20));
                 }
-                6 if tick > 60 => {
+                // (Only to land that is there: new land comes when it is done.)
+                6 if tick > 60 && [mx, mz] == [0, 0] => {
                     s.set_block_flags(p, st("nether_portal", &[]), 2);
                 }
-                7 if tick > 60 && d != Dim::End => {
+                7 if tick > 60 && d != Dim::End && places.iter().any(|p| p.0 == Dim::End) => {
                     s.set_block_flags(p, st("end_portal", &[]), 2);
                 }
                 8 => {
-                    let owner = players[rng.int(4) as usize].1;
+                    let owner = players[rng.int(who) as usize].1;
                     if let Some(id) = s.summon_nbt("ender_pearl", at, &Default::default()) {
                         let m = s.mobs.list.get_mut(&id).unwrap();
                         m.vel = [0.3, 0.4, 0.1];
@@ -200,18 +303,17 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
                 9 => {
                     let [x, y, z] = p;
                     s.console_command(&format!("execute in {} run setblock {x} {y} {z} minecraft:repeating_command_block{{auto:1b,Command:\"say I am here\"}}", d.key()), false);
-                    s.enter(d);
                 }
                 10 => {
                     s.set_block_flags(p, st("redstone_block", &[]), 3);
                 }
                 11 => {
-                    if let Some(id) = s.mobs.list.values().find(|m| m.health > 0.0 && m.t.name != "armor_stand").map(|m| m.id) {
+                    if let Some(id) = first(s, &|m| m.health > 0.0 && m.t.name != "armor_stand") {
                         s.mobs.list.get_mut(&id).unwrap().health = 0.5;
                     }
                 }
                 12 => {
-                    let (by, owner) = players[rng.int(4) as usize];
+                    let (by, owner) = players[rng.int(who) as usize];
                     if let Some(id) = s.summon_nbt("arrow", [at[0], at[1] + 2.0, at[2]], &Default::default()) {
                         let m = s.mobs.list.get_mut(&id).unwrap();
                         m.vel = [0.8, -0.1, 0.3];
@@ -228,12 +330,12 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
                 15 => drop(s.set_block_flags(p, st("sculk_sensor", &[]), 3)),
                 16 => {
                     // Somebody who is far away by now has hit them.
-                    let (by, uuid) = players[rng.int(4) as usize];
+                    let (by, uuid) = players[rng.int(who) as usize];
                     let now = s.world.game_time();
-                    if let Some(id) = s.players.iter().map(|p| *p.0).min() {
+                    if let Some(id) = s.players.within_reach().filter(|p| p.snap.dim == d).map(|p| p.snap.id).min() {
                         s.players.get_mut(&id).unwrap().hurt_by_player = Some((by, now));
                     }
-                    for m in s.mobs.list.values_mut().filter(|m| m.t.name == "pig" || m.t.name == "zombie") {
+                    for m in s.mobs.list.values_mut().filter(|m| (m.t.name == "pig" || m.t.name == "zombie") && (m.pos[0] - mx as f64).abs().max((m.pos[2] - mz as f64).abs()) < 30.0) {
                         (m.last_hurt_by_player, m.last_hurt_by_player_time, m.health) = (Some((by, uuid)), 100, m.health.min(1.0));
                     }
                 }
@@ -241,8 +343,8 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
             }
             // (No longer than a few ticks at a time.)
             if tick % 20 == 19 {
-                for x in -22..22 {
-                    for z in -22..22 {
+                for x in mx - 22..mx + 22 {
+                    for z in mz - 22..mz + 22 {
                         for y in FLOOR..FLOOR + 3 {
                             let n = registry().block_of(s.world.get_block(x, y, z)).name;
                             if n.ends_with("command_block") || n.ends_with("_portal") {
@@ -252,26 +354,95 @@ fn three_worlds(name: &str, seed: u64, alone: bool, plugins: &[&str]) -> Option<
                     }
                 }
             }
+            });
+            hear_no_more(&s, d, [mx as f64, 0.0, mz as f64], &players, &mut heard);
+        }
+        // What players do themselves.
+        for &(id, _) in &players {
+            let (what, dice) = (rng.int(40), rng.int(1 << 30) as u64);
+            let off = [rng.int(5) - 2, rng.int(3) - 1, rng.int(5) - 2];
+            let (slot, face, near) = (rng.int(9) as u8, rng.int(6) as u8, rng.int(4) as usize);
+            let Some(p) = s.players.get(&id) else { continue };
+            let (d, at) = (p.snap.dim, p.feet());
+            let b: [i32; 3] = std::array::from_fn(|i| at[i].floor() as i32 + off[i]);
+            if s.scattered(d) && s.home_of(id).is_none() {
+                s.enter(d);
+            } else if way.stays {
+                s.enter_player(id);
+            } else {
+                s.enter(d);
+            }
+            let mut mobs: Vec<(i64, i32)> = s.mobs.list.values().map(|m| ((0..3).map(|i| ((m.pos[i] - at[i]) * 16.0) as i64).map(|v| v * v).sum(), m.id)).filter(|m| m.0 < 1024).collect();
+            mobs.sort_unstable();
+            let target = mobs.get(near).map(|m| m.1);
+            let seq = tick as i32;
+            let [x, y, z] = b;
+            let msg = match (what, target) {
+                (0..4, _) => ToGame::SelectSlot { id, slot },
+                (4, _) => ToGame::DropHeld { id, all: false },
+                (5 | 6, _) => ToGame::Dig { id, action: Dig::Start, x, y, z, face, seq },
+                (7 | 8, _) => ToGame::Dig { id, action: Dig::Finish, x, y, z, face, seq },
+                (9..14, _) => ToGame::UseItemOn { id, hand: 0, x, y: y - 1, z, face: 1, cursor: [0.5, 1.0, 0.5], sneaking: what == 9, seq },
+                (14..17, _) => ToGame::UseItem { id, hand: 0, seq },
+                (17, _) => ToGame::ReleaseUse { id },
+                (18..23, Some(target)) => ToGame::Attack { id, target },
+                (23..25, Some(target)) => ToGame::InteractEntity { id, target, hand: 0, at: [0.0; 3] },
+                (25, _) => ToGame::Swing { id, reset: false },
+                (26, _) => ToGame::Sneak { id, sneaking: near > 1 },
+                (27, _) => ToGame::Click { id, window: 0, state_id: 0, slot: 36 + slot as i16, button: 0, mode: 0 },
+                (28, _) => ToGame::Chat { id, msg: format!("tick {tick}"), signed: None },
+                (29, _) => ToGame::CloseScreen { id },
+                (30 | 31, _) if s.players.get(&id).is_some_and(|p| p.dead) => ToGame::Respawn { id },
+                _ => continue,
+            };
+            if matches!(msg, ToGame::Respawn { .. }) {
+                s.all_whole();
+            }
+            by_itself(&mut s, dice, |s| s.handle(msg));
+            hear_no_more(&s, d, at, &players, &mut heard);
         }
         for &(id, _) in &players {
             let step = [rng.int(5) - 2, rng.int(5) - 2];
+            let far = rng.int(160) as usize;
             let Some(p) = s.players.get_mut(&id) else { continue };
             let pos = &mut p.snap.pos;
-            (pos.x, pos.z) = ((pos.x + step[0] as f64 * 0.3).clamp(-21.0, 21.0), (pos.z + step[1] as f64 * 0.3).clamp(-21.0, 21.0));
+            let away = |m: [i32; 2]| (m[0] as f64 - pos.x).abs().max((m[1] as f64 - pos.z).abs());
+            let mut there: Vec<[i32; 2]> = places.iter().filter(|a| a.0 == p.snap.dim).map(|a| a.1).collect();
+            there.sort_by(|a, b| away(*a).total_cmp(&away(*b)));
+            // (Now and then somebody goes where others are.)
+            let m = there.get(far).filter(|_| tick > 20).unwrap_or(&there[0]).map(|v| v as f64);
+            (pos.x, pos.z) = ((pos.x + step[0] as f64 * 0.3).clamp(m[0] - 21.0, m[0] + 21.0), (pos.z + step[1] as f64 * 0.3).clamp(m[1] - 21.0, m[1] + 21.0));
+            s.may_have_left_home(id);
+        }
+        // (Nor is it up to the disk when mobs come back that were put away.)
+        for d in Dim::all() {
+            if !way.stays {
+                s.enter(d);
+            }
+            s.in_each_area(d, |s| {
+                if let Some(store) = &s.mobs.store {
+                    store.wait_read();
+                }
+            });
+            // (What a pearl or a portal keeps going, as well.)
+            for c in s.forced_in(d).flat_map(|f| f.held()).collect::<Vec<_>>() {
+                for (x, z) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (c.0 + x, c.1 + z))) {
+                    while !s.worlds.get(d).load_if_ready(crate::world::ChunkPos { x, z }) {
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                }
+            }
         }
         s.run_tick();
-        // (What was put away comes back when the disk has it: always in the next tick here.)
-        for d in DIMS {
-            s.enter(d);
-            s.mob_store().wait_read();
-        }
-        picture(&mut s, tick, &mut heard, &mut out.lines);
+        out.areas = s.areas.iter().flatten().map(|a| a.taken().len()).max().unwrap_or(0).max(out.areas);
+        picture(&mut s, places, way, tick, &mut heard, &mut out.lines);
     }
     // What the history has of it, in its order.
     let (tell, told) = std::sync::mpsc::channel();
     history.pen().ask(move |log| _ = tell.send(log.look(&Default::default(), 0, 1 << 20).map(|l| l.0)));
     let noted = told.recv().unwrap().unwrap();
-    assert!(noted.iter().any(|l| l.with == "tnt"), "{} notes", noted.len());
+    // (A plugin may keep the peace.)
+    assert!(s.plugins.running() || noted.iter().any(|l| l.with == "tnt"), "{} notes", noted.len());
     out.lines.extend(noted.iter().map(|l| format!("noted {} {} {} {} {:?} {} {} {}", l.id, l.who, l.with, l.dim, l.pos, l.kind, l.old, l.new)));
     (out.ticks, out.reached) = (s.sides.ticks, s.sides.reached);
     out.died = out.lines.iter().filter(|l| l.contains("Dies") || l.contains("Death")).count();
@@ -284,8 +455,19 @@ fn same(seed: u64, a: &[String], b: &[String]) {
         return;
     };
     let tick = a[..=at].iter().rfind(|l| l.starts_with("tick")).unwrap();
+    if let Ok(name) = std::env::var("KEEP") {
+        // (To be looked at side by side.)
+        std::fs::write(format!("{name}-one"), a.join("\n")).and_then(|()| std::fs::write(format!("{name}-many"), b.join("\n"))).unwrap();
+    }
+    if std::env::var("BLOCKS").is_ok() {
+        a.iter().zip(b).filter(|(a, b)| a != b).take(40).for_each(|(a, b)| eprintln!("ONE {a}\nMANY {b}"));
+    }
     panic!("seed {seed}, {tick}:\n{}\nagainst\n{}", a[at..].iter().take(4).cloned().collect::<Vec<_>>().join("\n"), b[at..].iter().take(4).cloned().collect::<Vec<_>>().join("\n"));
 }
+
+const ONE: Way = Way { alone: true, stays: false };
+const MANY: Way = Way { alone: false, stays: false };
+const STAYS: Way = Way { alone: false, stays: true };
 
 /// Three levels ticked by one thread and by many are the same three levels, and everybody hears
 /// the same in the same order.
@@ -293,11 +475,11 @@ fn same(seed: u64, a: &[String], b: &[String]) {
 fn levels_side_by_side_come_to_the_same_as_on_one_thread() {
     let (mut ticks, mut reached) = (0, 0);
     for seed in std::env::var("APART").map_or(1..3, |s| s.parse::<u64>().map_or(1..3, |n| n..n + 20)) {
-        let one = three_worlds("apart-one", seed, true, &[]).unwrap();
+        let one = places(LEVELS, "apart-one", seed, ONE, &[]).unwrap();
         if std::env::var("AGAIN").is_ok() {
-            same(seed, &one.lines, &three_worlds("apart-again", seed, true, &[]).unwrap().lines);
+            same(seed, &one.lines, &places(LEVELS, "apart-again", seed, ONE, &[]).unwrap().lines);
         }
-        let many = three_worlds("apart-many", seed, false, &[]).unwrap();
+        let many = places(LEVELS, "apart-many", seed, MANY, &[]).unwrap();
         same(seed, &one.lines, &many.lines);
         eprintln!("seed {seed}: {} of {TICKS} ticks side by side, {} times a level took the whole server, {} lines", many.ticks, many.reached, many.lines.len());
         ticks += many.ticks;
@@ -307,14 +489,53 @@ fn levels_side_by_side_come_to_the_same_as_on_one_thread() {
     assert!(reached > 0, "no level ever needed the whole server");
 }
 
+/// The same with places far from each other in one level, which has them in areas of their own.
+#[test]
+fn areas_side_by_side_come_to_the_same_as_on_one_thread() {
+    let (mut ticks, mut areas) = (0, 0);
+    for seed in std::env::var("AREAS").map_or(1..3, |s| s.parse::<u64>().map_or(1..3, |n| n..n + 20)) {
+        let one = places(AREAS, "areas-one", seed, ONE, &[]).unwrap();
+        if std::env::var("AGAIN").is_ok() {
+            same(seed, &one.lines, &places(AREAS, "areas-again", seed, ONE, &[]).unwrap().lines);
+        }
+        // (Whether levels are put together between two ticks or not makes no difference either.)
+        let many = places(AREAS, "areas-many", seed, if std::env::var("JOINED").is_ok() { MANY } else { STAYS }, &[]).unwrap();
+        same(seed, &one.lines, &many.lines);
+        eprintln!("seed {seed}: {} of {TICKS} ticks side by side, {} areas, {} times an area took the whole server, {} lines", many.ticks, many.areas, many.reached, many.lines.len());
+        ticks += many.ticks;
+        areas = areas.max(many.areas);
+    }
+    assert!(ticks > 60, "only {ticks} ticks went side by side");
+    assert!(areas > 3, "at most {areas} areas in a level");
+}
+
 /// The same with plugins, which every level can only have in its turn.
 #[test]
 fn levels_with_plugins_come_to_the_same_as_on_one_thread() {
     let all = std::env::var("APART_PLUGINS").unwrap_or("hello,graves,masks".into());
     let all: Vec<&str> = all.split(',').collect();
-    let Some(one) = three_worlds("apart-plugins-one", 5, true, &all) else { return };
-    let many = three_worlds("apart-plugins-many", 5, false, &all).unwrap();
+    let Some(one) = places(LEVELS, "apart-plugins-one", 5, ONE, &all) else { return };
+    let many = places(LEVELS, "apart-plugins-many", 5, MANY, &all).unwrap();
     same(5, &one.lines, &many.lines);
     eprintln!("{} of {TICKS} ticks side by side, {} times a level took the whole server", many.ticks, many.reached);
     assert!(many.ticks > 0);
+}
+
+/// And every area.
+#[test]
+fn areas_with_plugins_come_to_the_same_as_on_one_thread() {
+    let all = std::env::var("APART_PLUGINS").unwrap_or("hello,graves,masks".into());
+    let all: Vec<&str> = all.split(',').collect();
+    let (mut ticks, mut areas) = (0, 0);
+    for seed in std::env::var("AREAS").map_or(5..6, |s| s.parse::<u64>().map_or(5..6, |n| n..n + 20)) {
+        // (Plugins put levels together when they look at them. So what is done between two ticks finds
+        // other dice than where levels are whole all the time.)
+        let Some(one) = places(AREAS, "areas-plugins-one", seed, Way { alone: true, ..STAYS }, &all) else { return };
+        let many = places(AREAS, "areas-plugins-many", seed, STAYS, &all).unwrap();
+        same(seed, &one.lines, &many.lines);
+        eprintln!("seed {seed}: {} of {TICKS} ticks side by side, {} areas, {} times an area took the whole server", many.ticks, many.areas, many.reached);
+        ticks += many.ticks;
+        areas = areas.max(many.areas);
+    }
+    assert!(ticks > 0 && areas > 1, "{ticks} ticks, {areas} areas");
 }

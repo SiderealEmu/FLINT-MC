@@ -99,6 +99,8 @@ func rideGhast(e *Env) {
 			c.Meta[uint32(protocol.EntityDataKeySeatThirdPersonCameraRadius)], c.Meta[uint32(protocol.EntityDataKeySeatCameraRelaxDistanceSmoothing)])
 	})
 	e.Check("a click gets on", linked && heard(mark) == "attach mount", "linked %v, heard %s", linked, heard(mark))
+	// (A hair to the left of the middle is the middle.)
+	seat = strings.ReplaceAll(seat, "-0.00", "0.00")
 	e.Check("the front seat", seat == "[0.00 5.02 1.70] 8 6", "%s", seat)
 
 	// ---- Flying.

@@ -1038,7 +1038,7 @@ fn parity_scenario() {
                     continue;
                 }
                 let mut c = crate::nbt::Compound::new();
-                s.world.ticks.lock().save_chunk(cp, &mut c, now);
+                s.world.here().ticks.lock().save_chunk(cp, &mut c, now);
                 for t in c.list("block_ticks").unwrap_or(&[]) {
                     let crate::nbt::Tag::Compound(t) = t else { continue };
                     let (tx, ty, tz) = (t.int("x").unwrap() as i32, t.int("y").unwrap() as i32, t.int("z").unwrap() as i32);

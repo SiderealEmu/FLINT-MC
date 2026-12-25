@@ -153,9 +153,11 @@ impl Sim {
         let Sight { eyes, rows } = &self.mobs.sight;
         let words = eyes.len().div_ceil(64);
         let place: rustc_hash::FxHashMap<i32, usize> = eyes.iter().enumerate().map(|(i, e)| (e.id, i)).collect();
+        // (Right after a level was put together from its areas nobody has made one yet.)
+        let slowly = eyes.is_empty();
         move |viewer, id| match (place.get(&viewer), place.get(&id)) {
             (Some(v), Some(i)) => rows[v * words + i / 64] >> (i % 64) & 1 != 0,
-            _ => false,
+            _ => slowly && self.players.get_near(&viewer).is_some_and(|p| p.sees.binary_search(&id).is_ok()),
         }
     }
 
