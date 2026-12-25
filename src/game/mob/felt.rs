@@ -12,7 +12,8 @@
 //!
 //! Everything else goes without (`MobUpdate::Unfelt`). When a mob comes to one of the above,
 //! the last motion vanilla would have told is told first, so the game always finds the same.
-//! Older Java clients were not looked through and Bedrock is another game: they are told all.
+//! Older Java clients were not looked through: they are told all. Bedrock is another game, whose own
+//! server never says how fast a mob goes: its clients are told nothing of it (`mobs::told_often`).
 
 use super::data::flag;
 use super::track::MobUpdate;
