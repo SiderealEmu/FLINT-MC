@@ -136,6 +136,7 @@ impl Level {
         self.containers.hand_over(deal, to);
         deal.map(&mut self.openers, to, |l| &mut l.openers);
         self.tickers.hand_over(deal, to);
+        self.containers.in_order(&self.tickers);
         self.ticking.retain(|p| deal.at(*p).map(|a| here(to, a).ticking.insert(*p)).is_none());
         deal.map(&mut self.hopper_used, to, |l| &mut l.hopper_used);
         self.eng.hand_over(deal, to);
@@ -166,6 +167,8 @@ impl Level {
     fn beside(&self, world: Arc<World>) -> Level {
         let mut l = Level::new(world, fastrand::u64(..));
         l.mobs = self.mobs.beside();
+        l.tickers.same_rounds(&self.tickers);
+        l.containers.clock = self.containers.clock;
         // (All clocks are the same one.)
         l.entities.sections.clock = self.entities.sections.clock.clone();
         l.mobs.list.sections.clock = l.entities.sections.clock.clone();

@@ -83,6 +83,11 @@ fn hear_no_more(s: &Sim, d: Dim, at: [f64; 3], players: &[(i32, Uuid)], heard: &
     }
 }
 
+/// Furnaces and the hoppers over and under them.
+fn machines([mx, mz]: [i32; 2]) -> impl Iterator<Item = [i32; 3]> {
+    (0..4).flat_map(move |i| (0..3).map(move |y| [mx - 20 + 2 * i, FLOOR + 6 + y, mz - 20]))
+}
+
 /// What a tick has come to, in lines.
 fn picture(s: &mut Sim, places: &[Place], way: Way, tick: usize, heard: &mut [Rx], out: &mut Vec<String>) {
     out.push(format!("tick {tick} next id {} ({} times side by side, {} times the whole server)", s.next_id, s.sides.ticks, s.sides.reached));
@@ -102,6 +107,9 @@ fn picture(s: &mut Sim, places: &[Place], way: Way, tick: usize, heard: &mut [Rx
             }
         }
         out.push(format!("{d:?} {mx} {mz} blocks {blocks:x} time {}", s.world.game_time()));
+        for p in machines([mx, mz]) {
+            out.push(format!("{d:?} {p:?} holds {:?}", s.block_entity_view(p)));
+        }
     }
     for d in Dim::all().filter(|d| places.iter().any(|p| p.0 == *d)) {
         if !way.stays {
@@ -217,6 +225,13 @@ fn places(places: &[Place], name: &str, seed: u64, way: Way, plugins: &[&str]) -
                 };
                 s.world.set_block(x, FLOOR, z, st(state, &[]));
             }
+        }
+        for (p, spec) in machines([mx, mz]).zip([
+            "hopper{Items:[]}",
+            r#"furnace{Items:[{Slot:1b,id:"minecraft:stick",count:9}]}"#,
+            r#"hopper{Items:[{Slot:0b,id:"minecraft:raw_iron",count:40}]}"#,
+        ].into_iter().cycle()) {
+            s.command_setblock(p, spec);
         }
     }
     for (i, &(d, [mx, mz])) in places.iter().chain([&places[1]]).enumerate() {
