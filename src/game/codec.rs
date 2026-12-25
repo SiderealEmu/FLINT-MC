@@ -131,6 +131,22 @@ pub fn unbound(names: &Named, broken: impl Fn(&str, &str) -> bool) -> Vec<(&'sta
     out
 }
 
+/// JSON's `null` as a tag. (JSON has nothing else that is a list of bytes.) A record does not have a
+/// field with it, everywhere else it is a mistake.
+pub const NULL: Tag = Tag::ByteArray(Vec::new());
+
+pub fn is_null(t: &Tag) -> bool {
+    matches!(t, Tag::ByteArray(v) if v.is_empty())
+}
+
+/// A record from JSON without the fields that are `null` (`JsonOps.getMap`).
+pub fn without_nulls(c: &Compound) -> Cow<'_, Compound> {
+    if is_json() && c.0.iter().any(|(_, v)| is_null(v)) {
+        return Cow::Owned(Compound::of(c.0.iter().filter(|(_, v)| !is_null(v)).cloned().collect()));
+    }
+    Cow::Borrowed(c)
+}
+
 pub fn is_json() -> bool {
     JSON.get()
 }
@@ -526,6 +542,10 @@ pub fn known(reg: &str, id: &str) -> bool {
         ("loot_nbt_provider_type", s) => matches!(s, Some("context" | "storage")),
         ("loot_score_provider_type", s) => matches!(s, Some("context" | "fixed")),
         ("enchantment_level_based_value_type", s) => s.is_some_and(|s| ["clamped", "exponent", "fraction", "levels_squared", "linear", "lookup"].contains(&s)),
+        ("enchantment_effect_component_type", s) => s.is_some_and(|s| super::enchant_format::KINDS.contains(&s)),
+        ("enchantment_value_effect_type", s) => matches!(s, Some("add" | "all_of" | "exponential" | "multiply" | "remove_binomial" | "set")),
+        ("enchantment_entity_effect_type", s) => s.is_some_and(|s| super::enchant_format::ACTS.contains(&s)),
+        ("enchantment_location_based_effect_type", s) => s.is_some_and(|s| s == "attribute" || super::enchant_format::ACTS.contains(&s)),
         ("loot_table" | "item_modifier" | "slot_source", _) => super::loot::exists(reg, id),
         ("recipe", _) => super::recipe::recipes().by_name(id).is_some(),
         ("recipe_serializer", s) => s.is_some_and(|s| super::recipe_format::KINDS.contains(&s)),
@@ -557,6 +577,7 @@ pub fn elements(t: &Tag) -> Option<Cow<'_, [Tag]>> {
         Tag::List(_, l) => Cow::Borrowed(l.as_slice()),
         Tag::IntArray(v) => Cow::Owned(v.iter().map(|&i| Tag::Int(i)).collect()),
         Tag::LongArray(v) => Cow::Owned(v.iter().map(|&i| Tag::Long(i)).collect()),
+        t if is_json() && is_null(t) => return None,
         Tag::ByteArray(v) => Cow::Owned(v.iter().map(|&i| Tag::Byte(i as i8)).collect()),
         _ => return None,
     })
@@ -774,16 +795,22 @@ pub fn read(c: &C, t: &Tag) -> Read {
             map(t, key, |_, t| read(v, t), false, |name| holder_text(k, name))
         }
         C::Rec(fields) => match t {
-            Tag::Compound(c) => read_fields(fields, c).map(Tag::Compound),
+            Tag::Compound(c) => read_fields(fields, &without_nulls(c)).map(Tag::Compound),
             _ => not("a map", t),
         },
         C::By(key, kinds, fields) => match t {
-            Tag::Compound(c) => by(key, kinds, *fields, c).map(Tag::Compound),
+            Tag::Compound(c) => by(key, kinds, *fields, &without_nulls(c)).map(Tag::Compound),
             _ => not("a map", t),
         },
         C::Either(a, b) => either(read(a, t), || read(b, t)),
         C::Then(of, f) => read(of, t).then(f),
-        C::Own(f) => f(t),
+        C::Own(f) => match t {
+            Tag::Compound(c) => match without_nulls(c) {
+                Cow::Owned(c) => f(&Tag::Compound(c)),
+                Cow::Borrowed(_) => f(t),
+            },
+            _ => f(t),
+        },
         C::Unit => match t {
             Tag::Compound(_) => Read::ok(Tag::Compound(Compound::new())),
             _ => not("a map", t),

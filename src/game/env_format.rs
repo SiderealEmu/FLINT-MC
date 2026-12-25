@@ -174,7 +174,7 @@ const SCALE: C = Then(&Float, |t| match t {
 });
 
 /// `ParticleTypes.CODEC`.
-const PARTICLE: C = By("type", &Named("particle_type"), particle_fields);
+pub(super) const PARTICLE: C = By("type", &Named("particle_type"), particle_fields);
 
 /// A particle's options, read as `/particle` does (`ParticleArgument.readParticle`).
 pub fn particle_options(kind: &str, given: &Compound) -> Read<Compound> {

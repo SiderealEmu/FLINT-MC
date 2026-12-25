@@ -79,6 +79,14 @@ pub const REGISTRIES: [&str; 54] = [
 /// None: that tag could not be loaded, or a pack takes vanilla's file away.
 pub type Files = BTreeMap<String, Option<Arc<Value>>>;
 
+/// A file that is no JSON.
+pub struct Unread {
+    pub registry: &'static str,
+    pub id: String,
+    pub pack: String,
+    pub why: String,
+}
+
 struct Start {
     files: BTreeMap<String, Option<Packed>>,
     /// The paths vanilla has no file for.
@@ -86,6 +94,7 @@ struct Start {
     patches: BTreeMap<String, Vec<Packed>>,
     in_tags: Vec<(&'static str, String)>,
     by_plugins: BTreeSet<String>,
+    unread: Vec<Unread>,
 }
 
 static START: OnceLock<Start> = OnceLock::new();
@@ -111,10 +120,10 @@ pub fn early_tags() -> Vec<String> {
 }
 
 /// Put the packs' files in place, once, before anything reads the game's data. `patches`:
-/// see `patches`; `in_tags`: see there; `by_plugins`: the paths of the files that are a plugin's, or
-/// that one has changed.
-pub fn install(files: Files, patches: BTreeMap<String, Vec<Value>>, in_tags: Vec<(&'static str, String)>, by_plugins: BTreeSet<String>) {
-    if files.is_empty() && patches.is_empty() {
+/// see `patches`; `in_tags`, `unread`: see there; `by_plugins`: the paths of the files that are a
+/// plugin's, or that one has changed.
+pub fn install(files: Files, patches: BTreeMap<String, Vec<Value>>, in_tags: Vec<(&'static str, String)>, by_plugins: BTreeSet<String>, unread: Vec<Unread>) {
+    if files.is_empty() && patches.is_empty() && unread.is_empty() {
         return;
     }
     let vanilla = crate::vanilla::datapack();
@@ -122,9 +131,14 @@ pub fn install(files: Files, patches: BTreeMap<String, Vec<Value>>, in_tags: Vec
     // (They are asked for at the start, and hardly ever again.)
     let files = files.into_iter().map(|(k, v)| (k, v.map(|v| Packed::new(&v)))).collect();
     let patches = patches.into_iter().map(|(k, v)| (k, v.iter().map(Packed::new).collect())).collect();
-    if START.set(Start { files, added, patches, in_tags, by_plugins }).is_err() {
+    if START.set(Start { files, added, patches, in_tags, by_plugins, unread }).is_err() {
         log::error!("the data packs' world files were already in place");
     }
+}
+
+/// The files that are no JSON: the server will not start with them, once it has looked at the others too.
+pub fn unread() -> &'static [Unread] {
+    START.get().map_or(&[], |s| &s.unread)
 }
 
 /// Entries (registry and id) that tags of the packs need and nobody has.
@@ -175,6 +189,12 @@ pub fn gone(path: &str) -> bool {
     START.get().and_then(|s| s.files.get(path)).is_some_and(|f| f.is_none())
 }
 
+/// Vanilla's entries that packs take away: their registries and names.
+pub fn taken_away() -> impl Iterator<Item = (&'static str, &'static str)> {
+    let files = START.get().into_iter().flat_map(|s| s.files.iter());
+    files.filter(|(_, f)| f.is_none()).filter_map(|(path, _)| REGISTRIES.into_iter().find_map(|reg| Some((reg, path.strip_prefix(reg)?.strip_prefix('/')?))))
+}
+
 /// Whether the packs have this file.
 pub fn has(path: &str) -> bool {
     START.get().and_then(|s| s.files.get(path)).is_some_and(|f| f.is_some())
@@ -183,7 +203,23 @@ pub fn has(path: &str) -> bool {
 /// A pack's file (Some(None): a tag the packs broke, or a file they take away). It is made anew
 /// for each who asks: keep what is needed of it.
 pub fn get(path: &str) -> Option<Option<Value>> {
-    START.get()?.files.get(path).map(|f| f.as_ref().map(Packed::open))
+    START.get()?.files.get(path).map(|f| f.as_ref().map(|f| without_nulls(f.open())))
+}
+
+/// Without the fields that are `null`: for Minecraft they are not there.
+fn without_nulls(mut v: Value) -> Value {
+    fn clean(v: &mut Value) {
+        match v {
+            Value::Object(o) => {
+                o.retain(|_, v| !v.is_null());
+                o.values_mut().for_each(clean);
+            }
+            Value::Array(l) => l.iter_mut().for_each(clean),
+            _ => {}
+        }
+    }
+    clean(&mut v);
+    v
 }
 
 /// The packs' files vanilla has none for, below a folder ("worldgen/structure/").
@@ -193,6 +229,11 @@ pub fn added(prefix: &str) -> impl Iterator<Item = &'static str> + use<'_> {
 
 /// Every file of the packs in a registry, as (id without `minecraft:`, contents).
 pub fn entries(registry: &str) -> impl Iterator<Item = (&'static str, Value)> + use<'_> {
+    as_written(registry).map(|(id, v)| (id, without_nulls(v)))
+}
+
+/// The same just as they stand in the files.
+pub fn as_written(registry: &str) -> impl Iterator<Item = (&'static str, Value)> + use<'_> {
     files_in(registry).map(|(id, f)| (id, f.open()))
 }
 

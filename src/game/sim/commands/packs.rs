@@ -10,6 +10,7 @@ use crate::game::{codec, component_format, plugin_packs};
 use crate::memory::Cold;
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
+use log::Level;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::hash::Hasher;
@@ -274,8 +275,14 @@ pub fn quote_if_needed(s: &str) -> String {
 }
 
 /// The built-in packs, the plugins' and the world's: `vanilla` first, then the plugins' in
-/// their order, the rest sorted by id like vanilla's repository.
-pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
+/// their order, the rest sorted by id like vanilla's repository. `tell`: say in the log what is wrong
+/// with those that are left out (they are looked for several times at a start).
+pub(in crate::game::sim) fn discover(world: &Path, tell: bool) -> Vec<Pack> {
+    let say = |level: Level, text: String| {
+        if tell {
+            log::log!(level, "{text}");
+        }
+    };
     let mut packs = vec![Pack {
         id: "vanilla".into(),
         title: Text::key("dataPack.vanilla.name"),
@@ -316,27 +323,40 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
         for e in rd.flatten() {
             let p = e.path();
             let name = e.file_name().to_string_lossy().to_string();
+            let id = format!("file/{name}");
             let meta = if p.is_dir() {
                 std::fs::read(p.join("pack.mcmeta")).ok().map(|b| (b, Src::Folder(p.clone())))
             } else if name.ends_with(".zip") {
-                Zip::open(&p).ok().and_then(|z| z.read(z.entries.iter().position(|(name, ..)| name == "pack.mcmeta")?)).map(|b| (b, Src::Zip(p.clone())))
+                let zip = Zip::open(&p);
+                let meta = zip.as_ref().ok().and_then(|z| z.read(z.entries.iter().position(|(name, ..)| name == "pack.mcmeta")?));
+                if meta.is_none() {
+                    say(Level::Warn, format!("Missing metadata in pack {id}{}", zip.map_or_else(|e| format!(": {e}"), |z| hidden_meta(&z))));
+                    continue;
+                }
+                meta.map(|b| (b, Src::Zip(p.clone())))
             } else {
                 None
             };
-            let Some((bytes, src)) = meta else { continue };
-            let id = format!("file/{name}");
+            let Some((bytes, src)) = meta else {
+                say(Level::Info, format!("Found non-pack entry '{}', ignoring", p.display()));
+                continue;
+            };
             let json = match crate::data::packjson::read_first(&bytes) {
                 Ok(json) => json,
                 Err(e) => {
-                    log::warn!("Failed to read pack {id} metadata: {e}");
+                    say(Level::Warn, format!("Failed to read pack {id} metadata: {e}"));
                     continue;
                 }
             };
             let Some(pack) = json.get("pack") else {
-                log::warn!("Missing metadata in pack {id}");
+                say(Level::Warn, format!("Missing metadata in pack {id}"));
                 continue;
             };
-            // (Which versions the pack itself is for does not matter, only what is said must be right.)
+            // (Which versions the pack itself is for does not matter. Most packs made before 1.21.9 say it in a
+            // way that is wrong by now, or not at all.)
+            if let Err(e) = packmeta::versions(pack) {
+                say(Level::Warn, format!("Error reading pack metadata, attempting fallback type: {id}: {e}"));
+            }
             let read = || {
                 let description = pack.get("description").ok_or("No key description")?;
                 if let Some(e) = codec::of_json(|| component_format::text(&json_tag(description))).err {
@@ -347,12 +367,12 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
             let (description, overlays, features) = match read() {
                 Ok(read) => read,
                 Err(e) => {
-                    log::warn!("Failed to read pack {id} metadata: {e}");
+                    say(Level::Warn, format!("Failed to read pack {id} metadata: {e}"));
                     continue;
                 }
             };
             let filter = Filter::read(&json).unwrap_or_else(|e| {
-                log::error!("Failed to get filter section from pack {id}: {e}");
+                say(Level::Error, format!("Failed to get filter section from pack {id}: {e}"));
                 None
             });
             found.push(Pack { id, title: Text::plain(name), description, built_in: false, features, feature_pack: false, src, overlays, filter });
@@ -361,6 +381,13 @@ pub(in crate::game::sim) fn discover(world: &Path) -> Vec<Pack> {
     found.sort_by(|a, b| a.id.cmp(&b.id));
     packs.extend(found);
     packs
+}
+
+/// Where in a zip without a `pack.mcmeta` there is one after all: people zip the folder of a pack
+/// instead of what is in it.
+fn hidden_meta(zip: &Zip) -> String {
+    let at = zip.entries.iter().filter_map(|(name, ..)| name.strip_suffix("/pack.mcmeta")).min_by_key(|folder| folder.len());
+    at.map(|folder| format!(": its pack.mcmeta lies in the folder {folder}. Zip what is in that folder, not the folder itself")).unwrap_or_default()
 }
 
 /// A JSON text component as a Text.
@@ -450,7 +477,7 @@ pub(in crate::game::sim) fn read_selection(world: &Path) -> (Vec<String>, Vec<St
 /// `initial-enabled-packs` / `initial-disabled-packs`). The reload that follows drops the
 /// enabled ids that don't exist and adds the packs nobody disabled.
 pub(in crate::game::sim) fn init_selection(world: &Path, enabled: &[String], disabled: &[String]) {
-    let found = discover(world);
+    let found = discover(world, false);
     for id in enabled {
         if !found.iter().any(|p| &p.id == id) {
             log::warn!("Missing data pack {id}");
@@ -613,7 +640,7 @@ mod tests {
             std::fs::create_dir_all(&pack).unwrap();
             std::fs::write(pack.join("pack.mcmeta"), format!(r#"{{"pack": {{"description": {description}, "min_format": 129, "max_format": 129}}}}"#)).unwrap();
         }
-        let ids: Vec<String> = discover(&dir).into_iter().filter_map(|p| Some(p.id.strip_prefix("file/")?.to_string())).collect();
+        let ids: Vec<String> = discover(&dir, false).into_iter().filter_map(|p| Some(p.id.strip_prefix("file/")?.to_string())).collect();
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(ids, ["a", "b", "c"]);
     }
@@ -629,7 +656,7 @@ mod tests {
         }
         std::fs::write(pack.join("data/.DS_Store"), "").unwrap();
         std::fs::write(pack.join("pack.mcmeta"), r#"{"pack": {"description": "", "min_format": 129, "max_format": 129}}"#).unwrap();
-        let on = counting(&discover(&dir), &["file/p".into()]);
+        let on = counting(&discover(&dir, false), &["file/p".into()]);
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(on.files.keys().collect::<Vec<_>>(), ["ok.a-1/function/x_1.b-c.mcfunction"]);
         let mut told = on.ignored;
@@ -642,7 +669,7 @@ mod tests {
     #[test]
     fn feature_packs_follow_the_world() {
         let dir = std::env::temp_dir().join(format!("flint-packs-{}", std::process::id()));
-        let packs = discover(&dir);
+        let packs = discover(&dir, false);
         let ids: Vec<&str> = packs.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(ids, ["vanilla", "minecart_improvements", "redstone_experiments", "trade_rebalance"]);
         let carts = Features::VANILLA.with(Flag::MinecartImprovements);

@@ -136,8 +136,14 @@ fn full(id: &str) -> String {
 
 /// What an NBT value is in JSON, where there is only one kind of number and no other lists.
 pub fn tag_json(t: &Tag) -> serde_json::Value {
+    to_json(t, false)
+}
+
+/// `nulls`: the tag comes from JSON, with [`codec::NULL`](super::codec::NULL) in it.
+fn to_json(t: &Tag, nulls: bool) -> serde_json::Value {
     use serde_json::Value;
     match t {
+        t if nulls && super::codec::is_null(t) => Value::Null,
         Tag::Byte(b @ (0 | 1)) => Value::Bool(*b == 1),
         Tag::Byte(v) => Value::from(*v),
         Tag::Short(v) => Value::from(*v),
@@ -146,11 +152,11 @@ pub fn tag_json(t: &Tag) -> serde_json::Value {
         Tag::Float(v) => Value::from(*v),
         Tag::Double(v) => Value::from(*v),
         Tag::String(s) => Value::String(s.clone()),
-        Tag::List(_, l) => Value::Array(l.iter().map(tag_json).collect()),
+        Tag::List(_, l) => Value::Array(l.iter().map(|t| to_json(t, nulls)).collect()),
         Tag::ByteArray(l) => l.iter().map(|v| *v as i8).collect(),
         Tag::IntArray(l) => l.iter().copied().collect(),
         Tag::LongArray(l) => l.iter().copied().collect(),
-        Tag::Compound(c) => Value::Object(c.0.iter().map(|(k, v)| (k.to_string(), tag_json(v))).collect()),
+        Tag::Compound(c) => Value::Object(c.0.iter().map(|(k, v)| (k.to_string(), to_json(v, nulls))).collect()),
     }
 }
 
@@ -177,7 +183,7 @@ pub fn plain(t: &Tag) -> Tag {
 pub fn json_tag(v: &serde_json::Value) -> Tag {
     use serde_json::Value;
     match v {
-        Value::Null => Tag::Byte(0),
+        Value::Null => super::codec::NULL,
         Value::Bool(b) => Tag::Byte(*b as i8),
         Value::Number(n) => match n.as_i64() {
             Some(i) if i32::try_from(i).is_ok() => Tag::Int(i as i32),
@@ -560,7 +566,7 @@ pub fn show(t: &Tag) -> String {
     if super::codec::is_quiet() {
         return String::new();
     }
-    if super::codec::is_json() { tag_json(t).to_string() } else { snbt::to_snbt(t) }
+    if super::codec::is_json() { to_json(t, true).to_string() } else { snbt::to_snbt(t) }
 }
 
 fn map(t: &Tag) -> DR<&Compound> {

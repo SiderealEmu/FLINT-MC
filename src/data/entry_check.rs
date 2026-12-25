@@ -25,8 +25,9 @@ pub struct Found {
 pub fn check_packs() -> Found {
     let (mut wrong, mut passed) = (Vec::new(), Vec::new());
     let (mut names, mut theirs) = (Named::new(), Named::new());
-    for reg in REGISTRIES {
-        for (id, v) in start_files::entries(reg) {
+    let mut read = |reg: &'static str, wrong: &mut Vec<Wrong>| {
+        wrong.extend(start_files::unread().iter().filter(|u| u.registry == reg).map(|u| (reg, u.id.clone(), u.why.clone())));
+        for (id, v) in start_files::as_written(reg) {
             let plugin = start_files::by_plugin(reg, id);
             let read = check(reg, &v, if plugin { &mut theirs } else { &mut names });
             for e in codec::left_out() {
@@ -37,9 +38,19 @@ pub fn check_packs() -> Found {
                 }
             }
             if let Err(e) = read {
-                if plugin && plugin_entries::usable(reg, &v) { &mut passed } else { &mut wrong }.push((reg, id.to_string(), e));
+                if plugin && plugin_entries::usable(reg, &v) { &mut passed } else { &mut *wrong }.push((reg, id.to_string(), e));
             }
         }
+    };
+    let (dimensions, world) = REGISTRIES.split_last().unwrap();
+    // (What is no registry's: a plugin's patch for some other file.)
+    wrong.extend(start_files::unread().iter().filter(|u| !REGISTRIES.contains(&u.registry)).map(|u| (u.registry, u.id.clone(), u.why.clone())));
+    for reg in world {
+        read(reg, &mut wrong);
+    }
+    // (Vanilla looks at dimensions once all the others are there.)
+    if wrong.is_empty() {
+        read(dimensions, &mut wrong);
     }
     // (The tags of these registries are read with them, `ElementLookup.fromWritableRegistry`.)
     names.extend(start_files::in_tags().iter().map(|(reg, id)| (*reg, false, id.clone())));
@@ -47,6 +58,7 @@ pub fn check_packs() -> Found {
     names.extend(theirs.extract_if(.., |(reg, ..)| matches!(*reg, "world_clock" | "timeline")));
     theirs.retain(|n| !names.contains(n));
     let broken: std::collections::HashSet<(&str, String)> = wrong.iter().map(|(reg, id, _)| (*reg, start_files::full(id))).collect();
+    names_of_vanilla(&broken, &mut names);
     let missing = |names: &Named| codec::unbound(names, |reg, id| broken.contains(&(reg, id.to_string()))).into_iter().map(|(reg, e)| ("root", reg.to_string(), e)).collect::<Vec<_>>();
     wrong.extend(missing(&names));
     passed.extend(missing(&theirs));
@@ -56,10 +68,30 @@ pub fn check_packs() -> Found {
     Found { wrong, passed }
 }
 
+/// What vanilla's own entries name, if packs took some of them away or put a broken one in the place
+/// of one: the others may not do without it.
+fn names_of_vanilla(broken: &std::collections::HashSet<(&str, String)>, names: &mut Named) {
+    let vanilla = crate::vanilla::datapack();
+    let all = || REGISTRIES.into_iter().flat_map(|reg| vanilla.names().filter_map(move |path| Some((reg, path, path.strip_prefix(reg)?.strip_prefix('/')?))));
+    if !all().any(|(reg, path, id)| start_files::gone(path) || broken.contains(&(reg, start_files::full(id)))) {
+        return;
+    }
+    // (These are named by the game itself.)
+    names.extend(all().filter(|(reg, ..)| matches!(*reg, "dimension_type" | "worldgen/biome")).map(|(reg, _, id)| (reg, false, start_files::full(id))));
+    for (reg, path, id) in all().filter(|(_, path, _)| !start_files::gone(path) && !start_files::has(path)) {
+        if let Some(v) = vanilla.get(path).filter(|_| !broken.contains(&(reg, start_files::full(id)))).and_then(|b| serde_json::from_slice(&b).ok()) {
+            // (Nothing of them is wrong.)
+            let _ = check(reg, &v, names);
+        }
+    }
+}
+
 /// What is wrong with an entry; what it names of these registries is added to `names`.
 fn check(reg: &str, v: &Value, names: &mut Named) -> Result<(), String> {
     let Some(format) = entry_format::of(reg) else { return Ok(()) };
-    codec::loading_of(&REGISTRIES, names, || codec::of_json(|| codec::read(format, &predicate::json_tag(v)))).result().map(|_| ())
+    // (Dimensions are read once the others are there for good.)
+    let regs: &[&str] = if reg == "dimension" { &[] } else { &REGISTRIES };
+    codec::loading_of(regs, names, || codec::of_json(|| codec::read(format, &predicate::json_tag(v)))).result().map(|_| ())
 }
 
 /// `Timeline.validateRegistry`: a clock has each time marker once.

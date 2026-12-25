@@ -6,7 +6,7 @@
 
 use super::packs::{self, Pack};
 use super::packtags;
-use crate::data::start_files::{self, Files};
+use crate::data::start_files::{self, Files, Unread};
 use crate::world::worldgen::structure::template;
 use crate::game::plugin_packs;
 use crate::game::features::Features;
@@ -21,9 +21,9 @@ pub use super::packs::set_safe_mode;
 /// Read the packs the world in `world` starts with and put their files in place. `fresh`:
 /// the world does not exist yet, and these are its initially enabled and disabled packs.
 /// Ok: what the owner may want to know about the plugins whose files these are (it is in
-/// the log already). Err: files that cannot be read; vanilla does not start with them.
-pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<String>, String> {
-    let found = packs::discover(world);
+/// the log already).
+pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Vec<String> {
+    let found = packs::discover(world, true);
     let old = fresh.is_none();
     let mut notes = Vec::new();
     let (selected, features) = match fresh {
@@ -56,13 +56,13 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
     if old && packs::safe_mode() && !plugin_packs::get().is_empty() {
         log::warn!("Safe mode leaves out what plugins add to the world too: new land will not have it");
     }
-    let Gathered { files, patches, structures, gone_templates, tags, in_tags, by_plugins } = gather(&found, &selected)?;
+    let Gathered { files, patches, structures, gone_templates, tags, in_tags, by_plugins, unread } = gather(&found, &selected);
     template::set_sources(world.join("generated"), Some(template::PackTemplates { files: structures, vanilla_off: false, gone: gone_templates }));
-    start_files::install(files, patches, in_tags, by_plugins);
+    start_files::install(files, patches, in_tags, by_plugins, unread);
     start_files::install_tags(tags);
     // (A plugin may have asked for a tag before its packs were there.)
     crate::data::items::tags_changed();
-    Ok(notes)
+    notes
 }
 
 /// What the selected packs hold for the start.
@@ -80,6 +80,7 @@ struct Gathered {
     in_tags: Vec<(&'static str, String)>,
     /// The files that are a plugin's, or that one has changed.
     by_plugins: BTreeSet<String>,
+    unread: Vec<Unread>,
 }
 
 /// The files of each tag, by registry and id, each with its pack's place.
@@ -87,13 +88,13 @@ type TagFiles = BTreeMap<(String, String), Vec<(usize, Value)>>;
 
 /// The selected packs' files for the start-time registries, later packs replacing earlier
 /// ones, and their structure templates.
-fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
+fn gather(found: &[Pack], selected: &[String]) -> Gathered {
     let vanilla = crate::vanilla::datapack();
     let mut files = Files::new();
     let mut patches: BTreeMap<String, Vec<Value>> = BTreeMap::new();
     let mut structures = std::collections::HashMap::new();
     let (mut tags, mut own_tags): (TagFiles, TagFiles) = Default::default();
-    let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let mut unread = Vec::new();
     let packs::Counting { files: counting, merges, gone, gone_templates, .. } = packs::counting(found, selected);
     // Each whole file's pack, by its place.
     let mut from: BTreeMap<String, usize> = BTreeMap::new();
@@ -122,7 +123,6 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
             continue;
         }
         let Some((reg, name)) = rest.strip_suffix(".json").and_then(registry_of) else { continue };
-        let id = &selected[at];
         let key = format!("{reg}/{}", start_files::key(ns, name));
         match raw.json() {
             Ok(v) => {
@@ -130,20 +130,20 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
                 by_plugins.extend(of_plugin(at).then(|| key.clone()));
                 files.insert(key, Some(Arc::new(v)));
             }
-            Err(e) => errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}")),
+            Err(why) => unread.push(Unread { registry: reg, id: format!("{ns}:{name}"), pack: selected[at].clone(), why }),
         }
     }
     for (at, path, bytes) in merges {
-        let id = &selected[at];
+        let mut wrong = |registry, id: String, why: &str| unread.push(Unread { registry, id, pack: selected[at].clone(), why: why.into() });
         let place = path.split_once('/').and_then(|(ns, rest)| Some((ns, registry_of(rest.strip_suffix(".json")?)?)));
         let Some((ns, (reg, name))) = place else {
-            errors.entry("worldgen").or_default().push(format!("{path} (data pack {id}): only files that are read at the start can be merged into"));
+            wrong("worldgen", path.to_string(), "only files that are read at the start can be merged into");
             continue;
         };
         let patch = match crate::data::packjson::read(bytes) {
             Ok(v) => v,
             Err(e) => {
-                errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): {e}"));
+                wrong(reg, format!("{ns}:{name}"), &e.to_string());
                 continue;
             }
         };
@@ -165,11 +165,8 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
             }
             // Vanilla's dimensions stand in the world's settings, not in a file.
             None if reg == "dimension" => patches.entry(key).or_default().push(patch),
-            None => errors.entry(reg).or_default().push(format!("{ns}:{name} (data pack {id}): there is no such file to merge into")),
+            None => wrong(reg, format!("{ns}:{name}"), "there is no such file to merge into"),
         }
-    }
-    if !errors.is_empty() {
-        return Err(report(&errors));
     }
     for path in gone.iter().filter(|p| registry_of(p).is_some()) {
         files.entry(path.to_string()).or_insert(None);
@@ -186,8 +183,8 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     // A tag's members are the registry's entries: vanilla's files and the ones above. One that a
     // tag needs may still come, as far as vanilla knows here; the start ends if it does not. (With
     // a plugin's tag it does not: there is no such tag then.)
-    let wanted = std::cell::RefCell::new(BTreeSet::new());
     let vanilla_at = selected.iter().position(|s| s == "vanilla");
+    let wanted = std::cell::RefCell::new(needed_by_vanilla(&files, &unread, &tags, vanilla_at, &gone));
     let exists = |reg: &str, id: &str, required: bool| {
         let key = format!("{reg}/{}", id.strip_prefix("minecraft:").unwrap_or(id));
         let there = files.get(&key).map_or_else(|| vanilla.contains(&key), |f| f.is_some());
@@ -200,7 +197,27 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     let merged = packtags::merge_checked(tags, vanilla_at, &gone, &|reg| start_files::REGISTRIES.contains(&reg), &exists, Some((selected, &mut |_, e| log::error!("{e}"))));
     let in_tags = wanted.into_inner().into_iter().collect();
     files.extend(merged);
-    Ok(Gathered { files, patches, structures, gone_templates, in_tags, by_plugins, tags: packtags::merge_unasked(own_tags, vanilla_at, &gone).into_iter().collect() })
+    Gathered { files, patches, structures, gone_templates, in_tags, by_plugins, unread, tags: packtags::merge_unasked(own_tags, vanilla_at, &gone).into_iter().collect() }
+}
+
+/// What vanilla's tags need of its entries that packs took away, or have files for, which may turn
+/// out to be broken.
+fn needed_by_vanilla(files: &Files, unread: &[Unread], tags: &TagFiles, vanilla_at: Option<usize>, gone: &BTreeSet<&'static str>) -> BTreeSet<(&'static str, String)> {
+    let vanilla = crate::vanilla::datapack();
+    let (mut out, Some(vanilla_at)) = (BTreeSet::new(), vanilla_at) else { return BTreeSet::new() };
+    let unread = unread.iter().map(|u| format!("{}/{}", u.registry, u.id.strip_prefix("minecraft:").unwrap_or(&u.id)));
+    let changed: std::collections::HashSet<String> = files.keys().cloned().chain(unread).filter(|path| vanilla.contains(path)).collect();
+    if changed.is_empty() {
+        return out;
+    }
+    for path in vanilla.names().filter(|path| !gone.contains(path)) {
+        let Some((reg, name)) = path.strip_prefix("tags/").and_then(packtags::split) else { continue };
+        let Some(reg) = start_files::REGISTRIES.into_iter().find(|r| *r == reg) else { continue };
+        let replaced = tags.get(&(reg.to_string(), format!("minecraft:{name}"))).is_some_and(|list| list.iter().any(|(at, v)| *at > vanilla_at && v.get("replace") == Some(&Value::Bool(true))));
+        let Some(tag) = (!replaced).then(|| packtags::vanilla_json(path)).flatten() else { continue };
+        out.extend(packtags::needs(&tag).filter(|id| id.strip_prefix("minecraft:").is_some_and(|id| changed.contains(&format!("{reg}/{id}")))).map(|id| (reg, id)));
+    }
+    out
 }
 
 /// A file's registry and its name in it, from its path below the namespace without `.json`.
@@ -231,18 +248,6 @@ pub fn check() -> Result<(), String> {
         return Ok(());
     }
     let mut errors: BTreeMap<&str, Vec<String>> = BTreeMap::new();
-    // Vanilla's biomes and kinds of dimensions are named by the game itself: a pack may bring its
-    // own files for them, but not take them away.
-    for reg in ["dimension_type", "worldgen/biome"] {
-        let of_reg = |path: &&str| path.strip_prefix(reg).is_some_and(|n| n.starts_with('/'));
-        let gone: Vec<String> = crate::vanilla::datapack().names().filter(of_reg).filter(|p| start_files::gone(p)).map(|p| format!("minecraft:{}", &p[reg.len() + 1..])).collect();
-        if !gone.is_empty() {
-            errors.entry("root").or_default().push(format!("minecraft:{reg}: Unbound values in registry ResourceKey[minecraft:root / minecraft:{reg}]: [{}]", gone.join(", ")));
-        }
-    }
-    if !errors.is_empty() {
-        return Err(report(&errors));
-    }
     let crate::data::entry_check::Found { wrong: records, passed } = crate::data::entry_check::check_packs();
     // (The generator only reads files that are in order.)
     let mut world = if records.is_empty() { crate::world::worldgen::check_packs() } else { Vec::new() };
@@ -250,13 +255,20 @@ pub fn check() -> Result<(), String> {
     // What is wrong with an entry is said once.
     world.retain(|(reg, id, _)| !records.iter().any(|(r, i, _)| r == reg && i == id));
     for (reg, id, e) in records.into_iter().chain(world) {
-        // Which plugins had a hand in it, as `gather` says for a file it cannot read.
-        let who: Vec<String> = plugin_packs::who_has(reg, &id).iter().map(|p| format!("{}{p}", plugin_packs::PREFIX)).collect();
+        let who: Vec<String> = match start_files::unread().iter().find(|u| u.registry == reg && u.id == id) {
+            Some(u) => vec![u.pack.clone()],
+            // Which plugins had a hand in it.
+            None => plugin_packs::who_has(reg, &id).iter().map(|p| format!("{}{p}", plugin_packs::PREFIX)).collect(),
+        };
         let by = if who.is_empty() { String::new() } else { format!(" (data pack {})", who.join(", ")) };
         errors.entry(reg).or_default().push(format!("{}{by}: {e}", if id.contains(':') { id } else { format!("minecraft:{id}") }));
     }
+    errors.values_mut().for_each(|list| list.sort());
     if !errors.is_empty() {
         return Err(report(&errors));
+    }
+    if let Some((reg, id)) = crate::game::item_defaults::missing_entry() {
+        return Err(format!("Missing element ResourceKey[minecraft:{reg} / {id}]"));
     }
     tell_passed(passed);
     Ok(())
@@ -361,7 +373,7 @@ mod tests {
                 ),
             ],
         );
-        read(&dir, Some((&[], &[]))).unwrap();
+        read(&dir, Some((&[], &[])));
         let far = crate::world::far::FarOptions { real_distance: 3, view_distance: 6 };
         let w = World::open_with(&dir, 1, 256, &GenOptions { structures: true, threads: 3, far: Some(far), ..normal() }).unwrap();
         let mut player = crate::world::view::Viewer::default();
@@ -404,7 +416,7 @@ mod tests {
                 ("minecraft/worldgen/biome/desert.json", changed("worldgen/biome/desert", json!({"temperature": 1.9}))),
             ],
         );
-        read(&dir, None).unwrap();
+        read(&dir, None);
         let reg = content::Registry::build(content::check(content::Declared::default()), 900).unwrap();
         assert!(reg.java_pack().is_none());
         let files: std::collections::HashMap<String, Vec<u8>> = zip::read(&reg.bedrock_pack().unwrap().zip).into_iter().collect();
@@ -438,7 +450,7 @@ mod tests {
         pack(&dir, &[("minecraft/worldgen/biome/plains.json", biome("worldgen/biome/plains")), ("minecraft/worldgen/structure_set/mineshafts.json", changed("worldgen/structure_set/mineshafts", json!({})))]);
         let filter = json!({"block": [{"path": "worldgen/structure_set/(villages|mineshafts)"}, {"path": "painting_variant/(earth|wind)"}, {"path": "worldgen/placed_feature/monster_room\\.json"}]});
         std::fs::write(dir.join("datapacks/p/pack.mcmeta"), json!({"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": filter}).to_string()).unwrap();
-        read(&dir, None).unwrap();
+        read(&dir, None);
         check().unwrap();
         let paintings = data::java_registry("painting_variant");
         assert!(!paintings.contains(&"earth") && !paintings.contains(&"wind") && paintings.contains(&"fire"));
@@ -480,7 +492,7 @@ mod tests {
                 ),
             ],
         );
-        read(&dir, None).unwrap();
+        read(&dir, None);
         check().unwrap();
         assert!(start_files::any() && start_files::fingerprint() != 0);
         // The registries clients are told of have them, in vanilla's order.
@@ -533,7 +545,7 @@ mod tests {
                 ("d/tags/damage_type/mine.json", json!({"values": ["d:plain", "#minecraft:is_drowning"]})),
             ],
         );
-        read(&dir, None).unwrap();
+        read(&dir, None);
         check().unwrap();
         let mut s = redstone_tests::sim("pack_damage");
         let (id, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
@@ -616,7 +628,7 @@ mod tests {
                     "minecraft:tick": [{"effect": {"type": "minecraft:apply_impulse", "direction": [0, 0, 0], "coordinate_scale": [1, 1, 1], "magnitude": 1}}]}))),
             ],
         );
-        read(&dir, None).unwrap();
+        read(&dir, None);
         check().unwrap();
         crate::game::enchant_fx::reload();
         let mut s = redstone_tests::sim("pack_enchantments");
@@ -761,7 +773,7 @@ mod tests {
                 ("fl/dimension/all.json", json!({"type": "fl:all", "generator": flat})),
             ],
         );
-        read(&dir, None).unwrap();
+        read(&dir, None);
         check().unwrap();
         let open = || World::open_with(&dir, 1, 256, &GenOptions::flat()).unwrap();
         let w = open();
@@ -857,7 +869,7 @@ mod tests {
                 ("fl/tags/block/rocks.json", json!({"values": ["#minecraft:base_stone_nether", "stone"]})),
             ],
         );
-        read(&dir, None).unwrap();
+        read(&dir, None);
         check().unwrap();
         // Before any other file of the packs is read, land may be made that asks for their tags.
         let rocks = data::reloaded::BlockTag::named("fl:rocks");
@@ -882,7 +894,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("flint-packs-land-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("datapacks")).unwrap();
         std::fs::copy(&zip, dir.join("datapacks/p.zip")).unwrap();
-        read(&dir, None).unwrap();
+        read(&dir, None);
         check().unwrap();
         let seed = var("FLINT_SEED").unwrap_or("12345".into());
         let overworld = World::open_with(&dir, 1, 256, &GenOptions { seed, ..normal() }).unwrap();
@@ -922,7 +934,7 @@ mod tests {
                 ("fl/worldgen/world_preset/no_nether.json", json!({"dimensions": {"minecraft:overworld": ow("minecraft:overworld", "minecraft:overworld"), "minecraft:the_end": ow("minecraft:end", "minecraft:the_end")}})),
             ],
         );
-        read(&dir, None).unwrap();
+        read(&dir, None);
         check().unwrap();
         let w = World::open_with(&dir, 1, 256, &GenOptions { level_type: "fl:no_nether".into(), seed: "1".into(), ..GenOptions::flat() }).unwrap();
         // Vanilla's first, then the others by id, and no Nether anywhere.
@@ -1018,7 +1030,7 @@ mod tests {
                 ("fl/dimension/calm.json", flat("fl:calm")),
             ],
         );
-        read(&dir, None).unwrap();
+        read(&dir, None);
         check().unwrap();
         let w = World::open_with(&dir, 1, 256, &GenOptions::flat()).unwrap();
         let [lair, calm] = ["fl:lair", "fl:calm"].map(|k| Dim::from_key(k).unwrap());
@@ -1088,7 +1100,7 @@ mod tests {
         ]);
         pack(&dir, &[("minecraft/worldgen/noise/ridge.json", changed("worldgen/noise/ridge", json!({"base_octave": -5})))]);
 
-        read(&dir, Some((&[], &[]))).unwrap();
+        read(&dir, Some((&[], &[])));
         check().unwrap();
         // Both plugins' changes to the one file, and the rest of it as it was.
         let vanilla: Value = serde_json::from_slice(&crate::vanilla::datapack().get("worldgen/noise_settings/overworld").unwrap()).unwrap();
@@ -1174,7 +1186,7 @@ mod tests {
             file("one/villager_trade/odd.json", json!({"wants": {"id": "minecraft:stick", "count": 1000}, "gives": {"id": "minecraft:stone", "count": -5}}), whole),
         ];
         plugin_packs::install(vec![PluginPack::new("one", "One", files)]);
-        read(&dir, Some((&[], &[]))).unwrap();
+        read(&dir, Some((&[], &[])));
         let found = crate::data::entry_check::check_packs();
         assert_eq!(found.wrong, []);
         let odd: Vec<&str> = found.passed.iter().map(|(_, id, _)| id.as_str()).collect();
@@ -1207,7 +1219,8 @@ mod tests {
             "Bad",
             vec![merge("minecraft/worldgen/biome/plains.json", "{"), merge("minecraft/worldgen/biome/plain.json", "{}"), merge("minecraft/loot_table/chests/igloo_chest.json", "{}")],
         )]);
-        let e = read(&dir, None).unwrap_err();
+        read(&dir, None);
+        let e = check().unwrap_err();
         for want in ["minecraft:plains (data pack plugin/bad): EOF", "minecraft:plain (data pack plugin/bad): there is no such file", "igloo_chest.json (data pack plugin/bad): only files"] {
             assert!(e.contains(want), "{e}");
         }
@@ -1225,7 +1238,7 @@ mod tests {
             PluginPack::new("idle", "Idle", vec![]),
             PluginPack::new("bad", "Bad", vec![merge(json!({"noise_router": {"erosion": {"type": "minecraft:nonsense"}}}))]),
         ]);
-        read(&dir, None).unwrap();
+        read(&dir, None);
         let e = check().unwrap_err();
         assert!(e.contains("minecraft:overworld (data pack plugin/good, plugin/bad): "), "{e}");
     }
@@ -1258,7 +1271,7 @@ mod tests {
                 ("minecraft/worldgen/biome/desert.json", changed("worldgen/biome/desert", json!({"attributes": {"gameplay/snow_golem_melts": {"modifier": "xor", "argument": false}}}))),
             ],
         );
-        read(&dir, None).unwrap();
+        read(&dir, None);
         check().unwrap();
         assert_eq!(envattr::clocks(), ["minecraft:overworld", "minecraft:the_end", "e:tide"]);
         let mut s = crate::game::sim::redstone_tests::sim("pack_environment");
@@ -1299,7 +1312,7 @@ mod tests {
                 ("minecraft/dimension/overworld.json", overworld(json!({"type": "minecraft:checkerboard", "biomes": ["fl:one", "fl:two"], "scale": 2}))),
             ],
         );
-        read(&dir, None).unwrap();
+        read(&dir, None);
         check().unwrap();
         let e = World::open_with(&dir, 1, 256, &normal()).err().unwrap().to_string();
         assert!(e.contains("Feature order cycle found, involved sources") && e.contains("fl:one") && e.contains("fl:two"), "{e}");
@@ -1313,13 +1326,37 @@ mod tests {
         let cut = dir.join("datapacks/p/data/fl/trade_set/cut.json");
         std::fs::create_dir_all(cut.parent().unwrap()).unwrap();
         std::fs::write(&cut, "{\"amount\": 1").unwrap();
-        let e = read(&dir, None).unwrap_err();
-        assert!(e.contains("Errors in registry minecraft:trade_set") && e.contains("fl:cut"), "{e}");
-        // The others once they are looked at, all of them.
-        std::fs::remove_file(cut).unwrap();
-        read(&dir, None).unwrap();
+        read(&dir, None);
         let e = check().unwrap_err();
+        assert!(e.contains("Errors in registry minecraft:trade_set") && e.contains("fl:cut (data pack file/p): "), "{e}");
+        // The others are told of with it.
         assert!(e.contains("fl:none") && e.contains("No key weight") && e.contains("fl:bad") && e.contains("Not a number: \"hot\""), "{e}");
+    }
+
+    /// Packs that take entries of vanilla's away, or put a broken file in their place, in vanilla's words
+    /// (tools/parity/load_packs.py).
+    #[test]
+    fn what_vanilla_needs_is_missed() {
+        let Some(dir) = own_process("what_vanilla_needs_is_missed") else { return };
+        pack(&dir, &[("minecraft/enchantment/sharpness.json", json!({})), ("minecraft/tags/enchantment/treasure.json", json!({"values": ["fl:none"]})), ("fl/dimension/x.json", json!({}))]);
+        let filter = json!({"block": [{"path": "enchantment/mending"}, {"path": "worldgen/feature/oak\\.json"}, {"path": "jukebox_song/cat"}]});
+        std::fs::write(dir.join("datapacks/p/pack.mcmeta"), json!({"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": filter}).to_string()).unwrap();
+        read(&dir, None);
+        let e = check().unwrap_err();
+        assert!(e.contains(">> Errors in element minecraft:sharpness: No key "), "{e}");
+        let unbound = |reg: &str, ids: &str| format!(">> Errors in element minecraft:{reg}: Unbound values in registry ResourceKey[minecraft:root / minecraft:{reg}]: [{ids}]");
+        assert!(e.contains(&unbound("enchantment", "minecraft:mending, fl:none, minecraft:sharpness")) && e.contains(&unbound("worldgen/feature", "minecraft:oak")), "{e}");
+        // (Dimensions come later, and what items need.)
+        assert!(!e.contains("fl:x") && !e.contains("jukebox_song"), "{e}");
+    }
+
+    #[test]
+    fn items_need_their_songs() {
+        let Some(dir) = own_process("items_need_their_songs") else { return };
+        pack(&dir, &[("fl/recipe/x.json", json!({}))]);
+        std::fs::write(dir.join("datapacks/p/pack.mcmeta"), r#"{"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": {"block": [{"path": "jukebox_song/cat"}]}}"#).unwrap();
+        read(&dir, None);
+        assert_eq!(check().unwrap_err(), "Missing element ResourceKey[minecraft:jukebox_song / minecraft:cat]");
     }
 
     #[test]
@@ -1328,7 +1365,7 @@ mod tests {
         pack(&dir, &[("minecraft/worldgen/biome/plains.json", changed("worldgen/biome/plains", json!({})))]);
         let filter = json!({"block": [{"path": "worldgen/biome/(plains|desert)\\.json"}, {"path": "dimension_type/the_end"}]});
         std::fs::write(dir.join("datapacks/p/pack.mcmeta"), json!({"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": filter}).to_string()).unwrap();
-        read(&dir, None).unwrap();
+        read(&dir, None);
         let e = check().unwrap_err();
         assert!(e.contains("minecraft:worldgen/biome]: [minecraft:desert]") && e.contains("minecraft:dimension_type]: [minecraft:the_end]"), "{e}");
     }
@@ -1340,7 +1377,7 @@ mod tests {
         let test = "the_trade_experiment_changes_the_trades";
         assert!(std::env::var_os("FLINT_PACK_TEST_WORLD").is_some() || !level("librarian/level_1").iter().any(|t| t.contains("swamp")));
         let Some(dir) = own_process(test) else { return };
-        read(&dir, Some((&["vanilla".into(), "trade_rebalance".into()], &[]))).unwrap();
+        read(&dir, Some((&["vanilla".into(), "trade_rebalance".into()], &[])));
         check().unwrap();
         assert!(level("librarian/level_1").iter().any(|t| t == "librarian/1/emerald_and_book_swamp_enchanted_book"));
         assert!(crate::game::loot::exists("villager_trade", "librarian/1/emerald_and_book_swamp_enchanted_book"));

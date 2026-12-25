@@ -223,8 +223,9 @@ pub(super) fn load_data(files: Vec<File>, packs: &[String], vanilla_at: Option<u
     let made: BTreeMap<String, Value> = advancements.iter().zip(read).filter_map(|(f, v)| Some((f.id.clone(), v?))).collect();
 
     let have: HashSet<String> = [&entries, &loot, &advancements, &recipes].into_iter().flatten().map(Json::key).collect();
-    errors.extend(packtags::missed(|kind, name| have.contains(&format!("{kind}/minecraft:{name}")), gone, &mut names));
-    let broken: HashSet<&str> = errors.iter().filter_map(|e| e.split_once(" (data pack ")).map(|(file, _)| file).collect();
+    let broken = |errors: &[String]| -> HashSet<String> { errors.iter().filter_map(|e| Some(e.split_once(" (data pack ")?.0.to_string())).collect() };
+    errors.extend(packtags::missed(|kind, name| have.contains(&format!("{kind}/minecraft:{name}")), gone, &broken(&errors), &mut names));
+    let broken = broken(&errors);
     let missing = codec::unbound(&names, |reg, id| broken.contains(format!("minecraft:{reg} {id}").as_str()));
     errors.extend(missing.into_iter().map(|(reg, e)| format!("minecraft:root minecraft:{reg}: {e}")));
     if errors.is_empty() {

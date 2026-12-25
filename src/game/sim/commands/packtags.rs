@@ -8,7 +8,7 @@
 use crate::data::items::{self, Overlay};
 use serde_json::Value;
 use super::packcheck;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 /// A tag file's path below `tags/` as (registry, path): `worldgen/biome/is_ocean` is
@@ -53,7 +53,7 @@ fn checked_element(reg: &str, id: &str, _required: bool) -> Option<bool> {
 }
 
 /// A file of the vanilla data pack itself (not what the installed packs made of it).
-fn vanilla_json(path: &str) -> Option<Value> {
+pub(super) fn vanilla_json(path: &str) -> Option<Value> {
     serde_json::from_slice(&crate::vanilla::datapack().get(path)?).ok()
 }
 
@@ -303,11 +303,13 @@ fn lost(overlay: &Overlay) -> BTreeSet<(&'static str, &'static str)> {
 /// What of vanilla's no longer reads without the tags it has lost and the files `gone` that
 /// packs took away: its files that `/reload` reads again (as errors; `replaced` says which
 /// ones a pack has a file for), then the items' own components. For the tags in place now.
-/// `names` takes what they name.
-pub(super) fn missed(replaced: impl Fn(&str, &str) -> bool, gone: &BTreeSet<&'static str>, names: &mut crate::game::codec::Named) -> Vec<String> {
+/// `names` takes what they name, also of what a pack has a `broken` file for ("minecraft:recipe minecraft:tnt").
+pub(super) fn missed(replaced: impl Fn(&str, &str) -> bool, gone: &BTreeSet<&'static str>, broken: &HashSet<String>, names: &mut crate::game::codec::Named) -> Vec<String> {
     let lost = lost(&items::datapack_overlay());
     let of_kind = |p: &'static str| KINDS.iter().find_map(|kind| p.strip_prefix(kind)?.strip_prefix('/').filter(|name| !replaced(kind, name)));
-    let away: std::collections::HashSet<&str> = gone.iter().copied().filter_map(of_kind).collect();
+    let broken = broken.iter().filter_map(|b| b.split_once(" minecraft:")).map(|(_, name)| name);
+    let at_start = crate::data::start_files::taken_away().map(|(_, name)| name);
+    let away: HashSet<&str> = gone.iter().copied().filter_map(of_kind).chain(at_start).chain(broken).collect();
     let mut errors = Vec::new();
     if lost.is_empty() && away.is_empty() {
         return errors;

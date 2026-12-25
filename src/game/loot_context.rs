@@ -143,7 +143,9 @@ impl Check<'_> {
         match kind {
             "predicate" => self.condition(v),
             "slot_source" => self.slots(v),
-            _ => self.part(v, false),
+            "context_int_provider" => self.part(v, false, Some(INT)),
+            "context_float_provider" => self.part(v, false, Some(FLOAT)),
+            _ => self.part(v, false, None),
         }
     }
 
@@ -154,7 +156,7 @@ impl Check<'_> {
         }
         let id = full(id);
         let v = match kind {
-            "context_int_provider" | "context_float_provider" => crate::game::predicate::registry_entry(kind, &id).map(|t| std::sync::Arc::new(crate::game::predicate::tag_json(&t))),
+            INT | FLOAT => crate::game::predicate::registry_entry(kind, &id).map(|t| std::sync::Arc::new(crate::game::predicate::tag_json(&t))),
             _ => loot::file(kind, &id),
         };
         let Some(v) = v else { return true };
@@ -173,28 +175,35 @@ impl Check<'_> {
         fine
     }
 
-    /// A number, or several. (A name stands for a file with a whole one or another one.)
-    fn numbers(&mut self, v: &Value) -> bool {
+    /// A number of this kind, or several. (Files of both kinds may have the same name.)
+    fn numbers(&mut self, v: &Value, kind: &'static str) -> bool {
         match v {
-            Value::String(id) => self.reference("context_int_provider", id) && self.reference("context_float_provider", id),
-            Value::Array(list) => list.iter().all(|v| self.numbers(v)),
-            v => self.part(v, false),
+            Value::String(id) => self.reference(kind, id),
+            Value::Array(list) => list.iter().all(|v| self.numbers(v, kind)),
+            v => self.part(v, false, Some(kind)),
         }
     }
 
     /// A table, pool, entry, function or number: what it asks for itself, then its parts. (An
-    /// `entry` of a pool is looked at even when its condition can never hold.)
-    fn part(&mut self, v: &Value, entry: bool) -> bool {
+    /// `entry` of a pool is looked at even when its condition can never hold.) `number`: it is a
+    /// number of this kind, or a part of one.
+    fn part(&mut self, v: &Value, entry: bool, number: Option<&'static str>) -> bool {
         let o = match v {
-            Value::Array(list) => return list.iter().all(|v| self.part(v, entry)),
+            Value::Array(list) => return list.iter().all(|v| self.part(v, entry, number)),
             Value::Object(o) => o,
             _ => return true,
         };
         let ty = kind_of(v);
+        let number_in = |key: &str| match (ty, key) {
+            ("from_float", "input") | ("binomial", "p") => FLOAT,
+            ("from_int", "input") => INT,
+            ("set_damage", "damage") | ("enchanted_count_increase", "count") | (_, "bonus_rolls" | "amount") => FLOAT,
+            _ => number.unwrap_or(INT),
+        };
         if ty == "conditional" {
             let c = &o.get("condition").unwrap_or(&Value::Null);
             let sure = self.constant(c, 0);
-            return self.condition(c) && (sure == Some(false) || self.numbers(&v["on_true"])) && (sure == Some(true) || self.numbers(&v["on_false"]));
+            return self.condition(c) && (sure == Some(false) || self.numbers(&v["on_true"], number_in(""))) && (sure == Some(true) || self.numbers(&v["on_false"], number_in("")));
         }
         for key in ["condition", "conditions"] {
             if let Some(c) = o.get(key) {
@@ -224,17 +233,20 @@ impl Check<'_> {
             ("slot_source" | "terms", v) => self.slots(v),
             ("modifier" | "functions", Value::Array(list)) => list.iter().all(|f| match f {
                 Value::String(id) => self.reference("item_modifier", id),
-                f => self.part(f, false),
+                f => self.part(f, false, None),
             }),
             ("value", Value::String(id)) if ty == "loot_table" => self.reference("loot_table", id),
             ("value", Value::Array(list)) if ty == "loot_table" => list.iter().all(|t| match t {
                 Value::String(id) => self.reference("loot_table", id),
-                t => self.part(t, false),
+                t => self.part(t, false, None),
             }),
-            ("entries" | "children", v) => self.part(v, true),
+            ("entries" | "children", v) => self.part(v, true, None),
             // (The rest of the texts name items, scores and the like.)
-            (key, v) if NUMBERS.contains(&key) => self.numbers(v),
-            _ => self.part(v, false),
+            (key, v) if NUMBERS.contains(&key) => self.numbers(v, number_in(key)),
+            ("enchantments", Value::Object(levels)) if ty == "set_enchantments" => levels.values().all(|v| self.numbers(v, INT)),
+            ("floats", v) if ty == "set_custom_model_data" => self.numbers(&v["values"], FLOAT),
+            ("colors", v) if ty == "set_custom_model_data" => self.numbers(&v["values"], INT),
+            _ => self.part(v, false, number),
         })
     }
 
@@ -242,7 +254,7 @@ impl Check<'_> {
         match v {
             Value::String(id) => self.reference("slot_source", id),
             Value::Array(list) => list.iter().all(|v| self.slots(v)),
-            v => self.part(v, false),
+            v => self.part(v, false, None),
         }
     }
 
@@ -264,13 +276,14 @@ impl Check<'_> {
             Value::String(id) => self.reference("predicate", id),
             Value::Array(list) => list.iter().all(|c| self.condition(c)),
             Value::Object(o) => {
+                let number = if kind_of(c) == "float_value_check" { FLOAT } else { INT };
                 self.number(c)
                     && o.iter().all(|(key, v)| match key.as_str() {
                         // (Vanilla looks into no chances.)
                         "predicate" | "type" | "entity" | "enchantment" | "chance" | "unenchanted_chance" | "enchanted_chance" => true,
                         "term" | "terms" => self.condition(v),
-                        key if NUMBERS.contains(&key) => self.numbers(v),
-                        _ => self.part(v, false),
+                        key if NUMBERS.contains(&key) => self.numbers(v, number),
+                        _ => self.part(v, false, Some(number)),
                     })
             }
             _ => true,
@@ -321,6 +334,10 @@ impl Check<'_> {
         }
     }
 }
+
+/// The registries of numbers: whole ones, and others.
+const INT: &str = "context_int_provider";
+const FLOAT: &str = "context_float_provider";
 
 /// The fields that hold a number.
 const NUMBERS: &[&str] = &[

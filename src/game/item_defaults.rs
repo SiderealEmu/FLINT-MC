@@ -63,6 +63,28 @@ pub fn get(item: u16, name: &str) -> Option<Cow<'static, Tag>> {
     known.values.get((n as usize).checked_sub(1)?).map(Cow::Borrowed)
 }
 
+/// The first item, as they are counted, that has a component's value (its place in `values`).
+fn first(known: &Known, value: usize) -> usize {
+    known.of.iter().position(|&v| v as usize == value + 1).unwrap_or(usize::MAX)
+}
+
+/// The first of the entries the items' own components name that is not there: (registry, id).
+pub fn missing_entry() -> Option<(&'static str, &'static str)> {
+    const OF: [(&str, &str); 8] = [
+        ("dispense_behavior", "dispense_behavior"),
+        ("jukebox_playable", "jukebox_song"),
+        ("provides_pottery_pattern", "decorated_pot_pattern"),
+        ("block_transformer", "block_transformer"),
+        ("damage_type", "damage_type"),
+        ("provides_trim_material", "trim_material"),
+        ("instrument", "instrument"),
+        ("chicken/variant", "chicken_variant"),
+    ];
+    let named = OF.iter().filter_map(|(component, reg)| Some((*reg, table().get(component)?)));
+    let named = named.flat_map(|(reg, known)| known.values.iter().enumerate().filter_map(move |(n, v)| Some((first(known, n), reg, v.as_str()?))));
+    named.filter(|(_, reg, id)| !super::codec::known(reg, id)).min_by_key(|(first, ..)| *first).map(|(_, reg, id)| (reg, id))
+}
+
 /// The tags the items' own components name, in the items' order: (component, tag).
 pub fn tags() -> &'static [(&'static str, String)] {
     static T: OnceLock<Vec<(&'static str, String)>> = OnceLock::new();
@@ -81,8 +103,7 @@ pub fn tags() -> &'static [(&'static str, String)] {
             for (n, value) in known.values.iter().enumerate() {
                 let mut tags = Vec::new();
                 find(value, &mut tags);
-                let first = known.of.iter().position(|&v| v as usize == n + 1).unwrap_or(usize::MAX);
-                out.extend(tags.into_iter().map(|t| (first, name, t)));
+                out.extend(tags.into_iter().map(|t| (first(known, n), name, t)));
             }
         }
         out.sort_by_key(|(first, _, _)| *first);
