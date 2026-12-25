@@ -86,8 +86,10 @@ fn spawner_counts_down_then_makes_mobs() {
     assert!((200..800).contains(&delay(&s)), "the next round is 10 to 40 seconds away: {}", delay(&s));
     step(&mut s, 1);
     let events = drain(&mut rx);
-    let flames = events.iter().filter(|e| matches!(&***e, Event::LevelEvent { java: 2004, bedrock: 2004, x: 0, y: -60, z: 0, .. })).count();
+    let flames = events.iter().filter(|e| matches!(&***e, Event::LevelEvent { java: 2004, x: 0, y: -60, z: 0, .. })).count();
     assert_eq!(flames, pigs.len(), "smoke and flames at the spawner for each mob");
+    let bedrock = events.iter().filter(|e| matches!(&***e, Event::BedrockLevelEvent { id: 2004, pos: [0.0, -60.0, 0.0], data: 257 })).count();
+    assert_eq!(bedrock, pigs.len(), "Bedrock's tell the size of the mob");
     assert!(events.iter().any(|e| matches!(&**e, Event::BlockAction { x: 0, y: -60, z: 0, action: 1, param: 0, .. })), "clients restart their countdown");
     let poofs: Vec<i32> = events
         .iter()

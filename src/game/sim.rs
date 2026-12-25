@@ -1833,10 +1833,11 @@ impl Sim {
         }
         // Bedrock names the block the item carries, whichever way the new one looks, and what
         // stands there where the item is a plain one (doors, signs, beds, and heads all the
-        // same). Candles, pickles and layers of snow are items used on a block to it.
+        // same). Candles, pickles and a first layer of snow are items used on a block to it.
         let r = registry();
         let (name, block) = match r.block_of(state).name {
             "bamboo_sapling" => ("block.bamboo_sapling.place", None),
+            "snow" if r.prop(state, "layers") != Some("1") => ("place", Some(item)),
             "snow" | "sea_pickle" => ("item.use.on", Some(item)),
             n if n.ends_with("candle") => ("item.use.on", Some(item)),
             n if n.ends_with("_head") || n.ends_with("_skull") => ("place", Some(0)),

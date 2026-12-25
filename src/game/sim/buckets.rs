@@ -294,7 +294,8 @@ impl Sim {
                 if !self.set_block_flags(p, crate::data::generated::AIR, fl::ALL_IMMEDIATE) {
                     return None;
                 }
-                self.broadcast(Event::BlockBroken { by: 0, x: p[0], y: p[1], z: p[2], state });
+                // (Java shows it break, Bedrock does not.)
+                self.broadcast_near(pos_f(p), 64.0, Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 2001, bedrock: 0, data: state as i32 });
                 Some(("powder_snow_bucket", "item.bucket.fill_powder_snow", "bucket.fill.powder_snow"))
             }
             _ if r.prop(state, "waterlogged") == Some("true") && (in_creative || name != "barrier") => {

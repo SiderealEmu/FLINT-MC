@@ -339,6 +339,8 @@ impl Sim {
                 break;
             }
             fresh.push(m.bb());
+            // (How big it is tells Bedrock how much smoke there is.)
+            let smoke = m.width().ceil() as i32 | (m.height().ceil() as i32) << 8;
             let is_mob = t.is_a(mob::types_gen::base::MOB);
             let id = self.add_mob(m);
             for rider in data.entity.list("Passengers").unwrap_or(&[]).to_vec() {
@@ -357,7 +359,8 @@ impl Sim {
             }
             drop(scene);
             self.run_mob_actions(&env, &region, out);
-            self.broadcast(Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 2004, bedrock: BEDROCK_MOB_BLOCK_SPAWN, data: 0 });
+            self.broadcast(Event::LevelEvent { x: p[0], y: p[1], z: p[2], java: 2004, bedrock: 0, data: 0 });
+            self.broadcast_near(pos_f(p), 64.0, Event::BedrockLevelEvent { pos: p.map(|c| c as f32), id: BEDROCK_MOB_BLOCK_SPAWN, data: smoke });
             self.game_event_at(GameEvent::EntityPlace, bp, GameCtx::by(id));
             if is_mob {
                 self.eng.spawners.poofs.push(MobUpdate::Event { id, event: 20 });

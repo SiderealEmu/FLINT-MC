@@ -468,7 +468,7 @@ fn bedrock_place_sounds_name_the_items_block() {
     let (mut s, id, mut rx) = with_player("place_sounds", "grass_block");
     s.players.get_mut(&id).unwrap().gamemode = 1;
     let at = [B[0], B[1] + 1, B[2]];
-    for (item, name, carried) in [("oak_stairs", "place", true), ("sea_pickle", "item.use.on", true), ("white_candle", "item.use.on", true), ("oak_door", "place", false), ("skeleton_skull", "place", false), ("bamboo", "block.bamboo_sapling.place", false)] {
+    for (item, name, carried) in [("oak_stairs", "place", true), ("sea_pickle", "item.use.on", true), ("snow", "item.use.on", true), ("white_candle", "item.use.on", true), ("oak_door", "place", false), ("skeleton_skull", "place", false), ("bamboo", "block.bamboo_sapling.place", false)] {
         s.command_setblock(at, "air");
         give(&mut s, id, item, 1);
         drain(&mut rx);
@@ -485,6 +485,13 @@ fn bedrock_place_sounds_name_the_items_block() {
         };
         assert_eq!(heard, Some(want), "{item}");
     }
+    // A second layer of snow is a block like any other.
+    s.command_setblock(at, "snow");
+    give(&mut s, id, "snow", 1);
+    drain(&mut rx);
+    click_at(&mut s, id, at, 0.125);
+    assert_eq!(block(&s, at), "snow[layers=2]");
+    assert!(drain(&mut rx).iter().any(|e| matches!(**e, Event::LevelSound { name: "place", .. })));
 }
 
 /// Whatever an item is used on: it is only spent for a block that then stands there, and what

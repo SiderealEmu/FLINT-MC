@@ -452,6 +452,11 @@ impl Sim {
 
     /// `destroyBlock` with the entity that broke the block (the loot's "this").
     pub(super) fn destroy_block_by(&mut self, p: P, drop: bool, limit: i32, by: Option<i32>) -> bool {
+        self.destroy_block_told(p, drop, limit, by, 0)
+    }
+
+    /// The same, `told` as broken by whom (`Event::BlockBroken`).
+    pub(super) fn destroy_block_told(&mut self, p: P, drop: bool, limit: i32, by: Option<i32>, told: i32) -> bool {
         let p = self.first_place(p);
         let state = self.bs(p);
         if registry().info(state).has(flag::AIR) || self.beyond_thought() {
@@ -461,7 +466,7 @@ impl Sim {
         if self.plugins.wants(crate::plugin::Ev::BlockChange) && !self.plugin_block_destroy(p, state) {
             return false;
         }
-        self.broadcast(Event::BlockBroken { by: 0, x: p[0], y: p[1], z: p[2], state });
+        self.broadcast(Event::BlockBroken { by: told, x: p[0], y: p[1], z: p[2], state });
         if drop {
             self.drop_block_resources_by(state, p, by);
         }

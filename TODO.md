@@ -416,6 +416,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   in which a player comes to harm, and `events` with `EVENT=burn`)
 - [x] Who is frozen through shivers on Bedrock, a deadly blow shows the death alone (to the dead player too), lava hisses no
   more at each hurt, a campfire or candle lit by a fire charge is heard (scripts `harm`, `events`)
+- [x] What water or lava washes away, and a portal that breaks, go without a word on Bedrock; a mob that turns into another
+  makes the sound of what it was; a spawner's smoke has the size of the mob (`events` with `EVENT=change`, `tinker`)
 - [x] Bedrock's bed screen counts who sleeps and how many have to (script `sleepers`)
 
 ## Players

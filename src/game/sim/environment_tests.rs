@@ -446,3 +446,18 @@ fn fire_protection_puts_the_fire_out() {
     crate::game::mob::motion::ignite_for_ticks(z, 80, None);
     assert_eq!(z.fire_ticks, 20);
 }
+
+/// What a liquid washes away breaks to be seen by Java players alone (tools/bedrock_diff,
+/// `events` with EVENT=change).
+#[test]
+fn washed_away_is_not_broken_on_bedrock() {
+    for liquid in ["water", "lava"] {
+        let mut t = sim(&format!("env-wash-{liquid}"));
+        let (_id, mut rx) = join(&mut t, [5.5, -60.0, 5.5]);
+        t.set_and_update([0, -60, 0], st("torch", &[]));
+        t.set_and_update([0, -60, 1], st(liquid, &[("level", "0")]));
+        t.run(40);
+        let told: Vec<i32> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::BlockBroken { by, .. } = *e { Some(by) } else { None }).collect();
+        assert_eq!(told, [crate::game::JAVA_ONLY], "{liquid}");
+    }
+}

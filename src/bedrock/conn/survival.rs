@@ -2428,10 +2428,10 @@ impl Conn {
     /// breaking its client waits for them, as Dragonfly and PocketMine send them).
     pub(super) fn block_broken(&mut self, by: i32, x: i32, y: i32, z: i32, state: u16) {
         // (Mojang's server lets fire go without a word when water comes, and has an event of its own
-        // for a player who puts it out.)
+        // for a player who puts it out. A portal falls to nothing as quietly.)
         let reg = data::blocks::registry();
-        let fire = matches!(reg.block_of(state).name, "fire" | "soul_fire");
-        if fire && by <= 0 || !self.loaded.contains(&ChunkPos::of_block(x, z)) {
+        let quiet = matches!(reg.block_of(state).name, "fire" | "soul_fire" | "nether_portal");
+        if by == crate::game::JAVA_ONLY || quiet && by <= 0 || !self.loaded.contains(&ChunkPos::of_block(x, z)) {
             return;
         }
         let hash = data::java_to_bedrock().get(state as usize).copied().unwrap_or(0);

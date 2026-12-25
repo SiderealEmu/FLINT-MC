@@ -586,7 +586,8 @@ impl Sim {
                 if kind == LAVA {
                     self.fizz(p);
                 }
-                self.destroy_block_world(p, true, UPDATE_LIMIT);
+                // (Bedrock sees it go without a sound or a crumb.)
+                self.destroy_block_told(p, true, UPDATE_LIMIT, None, crate::game::JAVA_ONLY);
             }
             self.set_and_update(p, target.legacy_block());
         }

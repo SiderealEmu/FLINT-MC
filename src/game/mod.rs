@@ -538,6 +538,10 @@ pub struct Emote {
     pub quiet: bool,
 }
 
+/// The breaker in an `Event::BlockBroken` that Mojang's Bedrock server says nothing of: Java
+/// players alone see and hear it.
+pub const JAVA_ONLY: i32 = -2;
+
 #[derive(Debug)]
 #[derive(serde::Serialize, serde::Deserialize)]
 pub enum Event {
@@ -638,7 +642,7 @@ pub enum Event {
     SwingFor { id: i32, #[serde(deserialize_with = "known")] source: Known, own: bool },
     /// A Bedrock player's emote, for the other Bedrock players (Java has none).
     Emote { id: i32, emote: Emote },
-    /// Block break particles and sound, for everyone but the breaker.
+    /// Block break particles and sound, for everyone but the breaker (`by` may be `JAVA_ONLY`).
     BlockBroken { by: i32, x: i32, y: i32, z: i32, state: u16 },
     /// Cracks on a block someone is mining: stage 0 to 9, anything else for none (vanilla
     /// counts on past 9); `ticks` is the expected total break time.
