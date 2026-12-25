@@ -140,9 +140,13 @@ impl Sim {
 
     /// A move is a tick of the client's, whatever becomes of it.
     pub(super) fn guard_ticked(&mut self, id: i32) {
-        if let Some(p) = self.players.get_mut(&id).filter(|p| p.guard.on) {
-            let next = p.guard.clock.wrapping_add(1);
+        let Some(p) = self.players.get_mut(&id) else { return };
+        let next = p.guard.clock.wrapping_add(1);
+        if p.guard.on {
             p.guard.clock_at(next, std::time::Instant::now());
+        } else {
+            // (The connection counts those of its first tick here too.)
+            (p.guard.clock, p.guard.high, p.guard.judged) = (next, next, next);
         }
     }
 
