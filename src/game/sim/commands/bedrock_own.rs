@@ -891,6 +891,8 @@ impl Sim {
     /// What of these commands still holds for a player who comes back.
     pub(in crate::game::sim) fn tell_own_of_bedrock(&self, id: i32) {
         let Some(p) = self.players.get(&id).filter(|p| p.snap.edition == Edition::Bedrock) else { return };
+        // Its own body: effects that last from the time before, swirls, flames.
+        p.send(Event::Look { id, look: p.snap.look.clone() });
         let locks = p.extra.int(LOCKS).unwrap_or(0) as u32;
         if locks != 0 {
             self.tell_bedrock(&[id], ForBedrock::Locks(locks));

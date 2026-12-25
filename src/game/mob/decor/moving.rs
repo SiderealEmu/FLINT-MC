@@ -643,8 +643,8 @@ pub fn show_parts(m: &Mob, out: &mut Vec<MobSpawn>) {
             passengers: Vec::new(),
             seats: Vec::new(),
             // (Told once, with the last of them.)
-            vehicle_passengers: if n == last { riders(m) } else { Vec::new() },
-            vehicle_seats: Vec::new(),
+            vehicle_passengers: if n == last { riders(m).into() } else { Default::default() },
+            vehicle_seats: Default::default(),
             health: 0.0,
             max_health: 0.0,
             baby: false,
@@ -853,7 +853,7 @@ mod tests {
         let mut list = Vec::new();
         show_parts(&m, &mut list);
         assert_eq!(list.iter().map(|s| (s.id, s.vehicle, s.pos)).collect::<Vec<_>>(), [(101, Some(100), m.pos), (102, Some(100), m.pos)]);
-        assert!(list[0].vehicle_passengers.is_empty() && list[1].vehicle_passengers == [101, 102]);
+        assert!(list[0].vehicle_passengers.is_empty() && list[1].vehicle_passengers[..] == [101, 102]);
         assert!(list[0].uuid != list[1].uuid && list[0].uuid != m.uuid);
         let d = &list[1].data;
         assert_eq!(vec3(d, meta::DISPLAY_TRANSLATION), [1.5, -0.5, -0.5]);

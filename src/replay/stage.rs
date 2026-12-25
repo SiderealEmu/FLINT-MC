@@ -3,7 +3,7 @@
 //! middle), and whoever plays a recording keeps one to show it to somebody who comes in late.
 
 use crate::game::mob::data::{Synced, Value};
-use crate::game::mob::track::{MobSpawn, MobUpdate, Stance};
+use crate::game::mob::track::{MobSpawn, MobUpdate, Stance, last_riders, say_once};
 use crate::game::mob::types_gen::{LAYOUT, meta};
 use crate::game::time::{TimeSync, WeatherUpdate};
 use crate::game::{EntitySnapshot, EntityToldAt, Event, PlayerSnapshot};
@@ -166,12 +166,12 @@ impl Stage {
                     MobUpdate::Passengers { id, list, seats } => {
                         (m.passengers, m.seats) = (list.clone(), seats.clone());
                         // The mobs among them know it as well.
-                        let id = *id;
+                        let (id, who, at): (_, Arc<[i32]>, Arc<[_]>) = (*id, list[..].into(), seats[..].into());
                         for (k, o) in self.mobs.iter_mut() {
                             if list.contains(k) {
-                                (o.vehicle, o.vehicle_passengers, o.vehicle_seats) = (Some(id), list.clone(), seats.clone());
+                                (o.vehicle, o.vehicle_passengers, o.vehicle_seats) = (Some(id), who.clone(), at.clone());
                             } else if o.vehicle == Some(id) {
-                                (o.vehicle, o.vehicle_passengers, o.vehicle_seats) = (None, Vec::new(), Vec::new());
+                                (o.vehicle, o.vehicle_passengers, o.vehicle_seats) = Default::default();
                             }
                         }
                     }
@@ -198,7 +198,17 @@ impl Stage {
             }
         }
         if !self.mobs.is_empty() {
-            out.push(Event::MobsShown(self.mobs.values().cloned().collect()));
+            let mut list: Vec<MobSpawn> = self.mobs.values().cloned().collect();
+            say_once(&mut list);
+            // (Who said it for the others may be out of sight.)
+            let mut said = last_riders(&list);
+            for s in list.iter_mut().rev() {
+                if let Some(v) = s.vehicle.filter(|v| !said.contains_key(v)).and_then(|v| self.mobs.get(&v)) {
+                    (s.vehicle_passengers, s.vehicle_seats) = (v.passengers[..].into(), v.seats[..].into());
+                    said.insert(v.id, s.id);
+                }
+            }
+            out.push(Event::MobsShown(list));
         }
         out.extend(self.things.values().cloned().map(Event::EntitySpawned));
         out.extend(self.riders.iter().map(|(&vehicle, riders)| Event::Riders { vehicle, riders: riders.clone() }));
@@ -434,7 +444,7 @@ pub fn set_apart(ev: &mut Event) {
         Event::MobsShown(l) => l.iter_mut().for_each(|m| {
             id(&mut m.id);
             m.uuid = other(m.uuid);
-            m.vehicle.iter_mut().chain(&mut m.leash).chain(&mut m.passengers).chain(&mut m.vehicle_passengers).for_each(id);
+            m.vehicle.iter_mut().chain(&mut m.leash).chain(&mut m.passengers).chain(Arc::make_mut(&mut m.vehicle_passengers)).for_each(id);
             // (What shot it: other types say something else by it.)
             if crate::game::mob::projectile::class(m.ty).is_some() {
                 id(&mut m.spawn_data);

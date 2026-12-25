@@ -6,6 +6,7 @@ use super::attrs::Modifier;
 use super::data::Synced;
 use super::{Mob, MobType, body, own, slot};
 use crate::game::{DamageKind, ItemStack};
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -36,8 +37,9 @@ pub struct MobSpawn {
     pub seats: Vec<[f32; 3]>,
     /// When riding: the vehicle's passengers (vanilla pairing of a passenger resends its
     /// vehicle's SET_PASSENGERS) and their seats.
-    pub vehicle_passengers: Vec<i32>,
-    pub vehicle_seats: Vec<[f32; 3]>,
+    /// (One list for all who sit there.)
+    pub vehicle_passengers: Arc<[i32]>,
+    pub vehicle_seats: Arc<[[f32; 3]]>,
     pub health: f32,
     pub max_health: f32,
     pub baby: bool,
@@ -45,6 +47,20 @@ pub struct MobSpawn {
     pub spawn_data: i32,
     /// Who holds its lead (the pairing's `SET_ENTITY_LINK`).
     pub leash: Option<i32>,
+}
+
+/// Who of those that are shown together says who sits on their mount: the last one on each, as
+/// the client passes over the riders it does not know yet. By the mount's id.
+pub fn last_riders<'a>(shown: impl IntoIterator<Item = &'a MobSpawn>) -> FxHashMap<i32, i32> {
+    shown.into_iter().filter(|s| !s.vehicle_passengers.is_empty()).filter_map(|s| Some((s.vehicle?, s.id))).collect()
+}
+
+/// Only the last rider of each mount keeps the list of all who sit there.
+pub fn say_once(shown: &mut [MobSpawn]) {
+    let last = last_riders(&*shown);
+    for s in shown.iter_mut().filter(|s| s.vehicle.is_some_and(|v| last.get(&v) != Some(&s.id))) {
+        (s.vehicle_passengers, s.vehicle_seats) = Default::default();
+    }
 }
 
 /// How the living got where they are since viewers were last told (`PositionPath`): clients let them
@@ -550,8 +566,8 @@ pub fn spawn(m: &Mob) -> MobSpawn {
         vehicle: m.vehicle,
         passengers: m.passengers.clone(),
         seats: Vec::new(),
-        vehicle_passengers: Vec::new(),
-        vehicle_seats: Vec::new(),
+        vehicle_passengers: Default::default(),
+        vehicle_seats: Default::default(),
         health: m.health,
         max_health: m.max_health(),
         // (A young person is a small one: `own::person_attributes`.)

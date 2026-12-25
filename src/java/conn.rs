@@ -4570,12 +4570,13 @@ impl Play {
             }
             Event::Time(t) => self.send_time(t),
             Event::MobsShown(list) => {
+                let last = crate::game::mob::track::last_riders(list.iter().filter(|m| !self.mobs.contains(&m.id)));
                 for m in list {
                     if !self.mobs.insert(m.id) {
                         continue;
                     }
                     self.c.send(cb::ADD_ENTITY, |b| super::mobs::add_entity(b, m));
-                    for (pid, body) in super::mobs::pairing(m) {
+                    for (pid, body) in super::mobs::pairing(m, m.vehicle.is_some_and(|v| last.get(&v) == Some(&m.id))) {
                         self.c.send(pid, |b| b.extend_from_slice(&body));
                     }
                 }

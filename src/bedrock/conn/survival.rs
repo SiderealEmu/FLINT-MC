@@ -1658,6 +1658,7 @@ impl Conn {
     /// The player's own flags (burning, breath), breath and powder snow overlay.
     fn send_own_data(&mut self) {
         if self.stage != Stage::Playing {
+            self.own_late = true;
             return;
         }
         self.own_data();

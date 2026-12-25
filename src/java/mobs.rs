@@ -513,8 +513,9 @@ pub fn passengers(b: &mut Vec<u8>, vehicle: i32, list: &[i32]) {
 }
 
 /// Everything pairing sends after ADD_ENTITY (vanilla `ServerEntity.sendPairingData`):
-/// non-default data, syncable attributes, equipment, passengers.
-pub fn pairing(s: &MobSpawn) -> Vec<(i32, Vec<u8>)> {
+/// non-default data, syncable attributes, equipment, passengers. `last`: it is the last one of
+/// those on its mount that is shown now. (Vanilla sends the mount's list with every one of them.)
+pub fn pairing(s: &MobSpawn, last: bool) -> Vec<(i32, Vec<u8>)> {
     let mut out = Vec::new();
     let mut b = Vec::new();
     let unseen = if s.data.shape.is_some() { 1 << meta::ENTITY_SHARED_FLAGS } else { 0 };
@@ -537,7 +538,7 @@ pub fn pairing(s: &MobSpawn) -> Vec<(i32, Vec<u8>)> {
     }
     // A passenger shown after its vehicle: the vehicle's list again, now that this one exists.
     if let Some(v) = s.vehicle
-        && !s.vehicle_passengers.is_empty()
+        && last
     {
         passengers(&mut b, v, &s.vehicle_passengers);
         out.push((id::SET_PASSENGERS, std::mem::take(&mut b)));

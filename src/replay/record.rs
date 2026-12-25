@@ -528,8 +528,9 @@ impl Work {
             }
             Event::MobsShown(l) => {
                 let fresh: Vec<i32> = l.iter().map(|m| m.id).filter(|&id| new(id)).collect();
-                if let Some(ev) = only(ev, |id| fresh.contains(&id)) {
-                    self.write(dim, ev);
+                if let Some(Event::MobsShown(mut l)) = only(ev, |id| fresh.contains(&id)) {
+                    crate::game::mob::track::say_once(&mut l);
+                    self.write(dim, Event::MobsShown(l));
                 }
             }
             Event::PlayersHidden(l) | Event::MobsHidden(l) | Event::EntitiesRemoved(l) => {

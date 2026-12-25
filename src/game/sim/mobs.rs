@@ -2735,7 +2735,8 @@ impl Sim {
                 marks[i].tracking = marks[i].tracking.max(far);
             }
         }
-        let mut shown: Vec<(i32, Vec<MobSpawn>)> = Vec::new();
+        // What is shown: to whom, and are they on Java. Who stands together sees the same at once.
+        let mut shown: Vec<(Vec<i32>, bool, Vec<i32>)> = Vec::new();
         let mut hidden: Vec<(i32, Vec<i32>)> = Vec::new();
         let mut now = Vec::new();
         let far_out: Vec<i32> = self.shown_on_bedrock(&players).map_or_else(Vec::new, |on| marks.iter().filter(|m| !on.contains(m.chunk)).map(|m| m.id).collect());
@@ -2756,7 +2757,10 @@ impl Sim {
             w.look(&marks, seen, &kept, &mut now, &mut new, &mut lost);
             std::mem::swap(seen, &mut now);
             if !new.is_empty() {
-                shown.push((w.id, new.iter().map(|id| track::spawn(&self.mobs.list[id])).collect()));
+                match shown.iter_mut().find(|(ids, java, _)| *java == w.java && *ids == new) {
+                    Some(same) => same.2.push(w.id),
+                    None => shown.push((new, w.java, vec![w.id])),
+                }
             }
             if !lost.is_empty() {
                 hidden.push((w.id, lost));
@@ -2766,12 +2770,10 @@ impl Sim {
             self.hide_mobs(pid, list);
         }
         self.watch_bodies(&players);
-        for (pid, mut list) in shown {
-            for s in &mut list {
-                if s.vehicle.is_some() || !s.passengers.is_empty() {
-                    self.fill_riding(Some(s), None);
-                }
-            }
+        let mut mounts = Default::default();
+        for (ids, java, to) in shown {
+            let mut list: Vec<MobSpawn> = ids.iter().filter_map(|id| self.mobs.list.get(id)).map(|m| track::spawn(m)).collect();
+            self.fill_riding(&mut list, &mut mounts);
             if !self.mobs.moving.is_empty() {
                 let mut parts = Vec::new();
                 for m in list.iter().filter_map(|s| self.mobs.list.get(&s.id)) {
@@ -2779,15 +2781,16 @@ impl Sim {
                 }
                 list.append(&mut parts);
             }
-            if !self.mobs.bodies.is_empty() && self.players.get(&pid).is_some_and(|p| p.snap.edition == Edition::Java) {
+            if java && !self.mobs.bodies.is_empty() {
                 let mut bones = Vec::new();
                 for m in list.iter().filter_map(|s| self.mobs.list.get(&s.id)) {
                     mob::body::show(m, m.pos, &mut bones);
                 }
                 list.append(&mut bones);
             }
-            if let Some(p) = self.players.get(&pid) {
-                p.send(Event::MobsShown(list));
+            let ev = Arc::new(Event::MobsShown(list));
+            for p in to.iter().filter_map(|id| self.players.get(id)) {
+                p.send_shared(ev.clone());
             }
         }
         for ev in std::mem::take(&mut self.mobs.at_sight) {
@@ -2809,8 +2812,8 @@ impl Sim {
             }
         });
         for u in &mut updates {
-            if matches!(u, MobUpdate::Passengers { .. }) {
-                self.fill_riding(None, Some(u));
+            if let MobUpdate::Passengers { id, seats, .. } = u {
+                *seats = self.seat_offsets(*id);
             }
         }
         if !updates.is_empty() {

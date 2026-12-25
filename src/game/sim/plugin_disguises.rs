@@ -108,7 +108,7 @@ impl Sim {
         let Some(c) = self.plugins.disguises.get_mut(&id) else { return };
         let mut list = c.show(p, spins, to.snap.edition == Edition::Java);
         if p.vehicle.is_some() {
-            self.fill_riding(list.first_mut(), None);
+            self.fill_riding(list.get_mut(..1).unwrap_or_default(), &mut Default::default());
         }
         self.players[&viewer].send(Event::MobsShown(list));
     }

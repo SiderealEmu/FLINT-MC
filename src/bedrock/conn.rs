@@ -477,6 +477,8 @@ struct Conn {
     own_swirls: i64,
     /// Whether the client was told last that its own player crawls.
     own_crawl: bool,
+    /// Something of the own body changed before the player was in the world: told once it is.
+    own_late: bool,
     jump_effect: Option<(u8, i32, u8, std::time::Instant)>,
     /// The player's own breath and look (burning, freezing) as the client last heard them.
     air: i32,
@@ -720,6 +722,7 @@ impl Conn {
             jump_effect: None,
             own_swirls: 0,
             own_crawl: false,
+            own_late: false,
             air: MAX_AIR,
             look: Default::default(),
             inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],
@@ -1512,6 +1515,10 @@ impl Conn {
             }
             (Stage::Spawning, SET_LOCAL_PLAYER_AS_INITIALISED) => {
                 self.stage = Stage::Playing;
+                // (Effects that last from the time before: unseen, burning no more, swirls.)
+                if std::mem::take(&mut self.own_late) {
+                    self.own_data();
+                }
                 let others: Vec<PlayerSnapshot> = self.others.values().cloned().collect();
                 for p in &others {
                     self.add_player(p);
@@ -1528,6 +1535,7 @@ impl Conn {
                 for m in &mobs {
                     self.show_mob(m);
                 }
+                self.seat_shown(&mobs);
                 self.retie(&mobs);
             }
             (Stage::Spawning | Stage::Playing, PLAYER_AUTH_INPUT) => self.auth_input(r).map_err(derr)?,
@@ -2420,11 +2428,19 @@ impl Conn {
             self.rides.insert(m.id, (m.passengers.clone(), m.seats.clone()));
             self.sync_links(m.id);
         }
-        if let Some(v) = m.vehicle
-            && self.mobs.contains_key(&v)
-        {
-            self.rides.insert(v, (m.vehicle_passengers.clone(), m.vehicle_seats.clone()));
-            self.sync_links(v);
+    }
+
+    /// Those who sit on something of what was shown take their seats.
+    fn seat_shown(&mut self, shown: &[crate::game::mob::track::MobSpawn]) {
+        let last = crate::game::mob::track::last_riders(shown);
+        for m in shown {
+            if let Some(v) = m.vehicle
+                && last.get(&v) == Some(&m.id)
+                && self.mobs.contains_key(&v)
+            {
+                self.rides.insert(v, (m.vehicle_passengers.to_vec(), m.vehicle_seats.to_vec()));
+                self.sync_links(v);
+            }
         }
     }
 
@@ -4127,6 +4143,7 @@ impl Conn {
                     }
                 }
                 if self.stage == Stage::Playing {
+                    self.seat_shown(list);
                     self.retie(list);
                 }
             }
