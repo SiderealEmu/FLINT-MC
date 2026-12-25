@@ -22,6 +22,7 @@ mod stopwatch;
 pub(in crate::game::sim) mod waypoint;
 mod attrcmd;
 mod basic;
+mod bedrock_land;
 pub(in crate::game::sim) mod bedrock_own;
 pub(super) mod border;
 mod bossbar;

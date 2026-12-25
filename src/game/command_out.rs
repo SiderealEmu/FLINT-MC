@@ -234,6 +234,10 @@ pub enum ForBedrock {
     Hud { parts: Vec<u8>, shown: bool },
     /// All that the player's keys can't do now, a bit for each.
     Locks(u32),
+    /// `/controlscheme`: how the keys move the player, by number.
+    Scheme(u8),
+    /// `/aimassist clear`: how it is without one.
+    NoAimAssist,
     /// `/music`: a level event and its body.
     Music { event: i32, body: Arc<[u8]> },
     /// `/playanimation`: entities play an animation, then go on to `next`.
@@ -246,6 +250,10 @@ pub enum ForBedrock {
 #[derive(Debug)]
 pub enum CameraWord {
     Clear,
+    /// It goes along with an entity (None: no longer).
+    Tie(Option<i32>),
+    /// It looks at an entity, so far from its middle (None: no longer).
+    Target(Option<(i32, Option<[f32; 3]>)>),
     /// Seconds to fade in, stay and fade out; the colour.
     Fade { times: Option<[f32; 3]>, color: Option<[u8; 3]> },
     /// The angle of view (None: as usual again).

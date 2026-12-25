@@ -1,7 +1,7 @@
 //! What the commands do that only Bedrock has (`game::sim::commands::bedrock_own`): its packets,
 //! laid out as Mojang's server (1.26.71) sends them.
 
-use super::super::packets::{ANIMATE_ENTITY, BedrockPut, CAMERA_INSTRUCTION, CAMERA_SHAKE, LEVEL_EVENT_GENERIC, LOCK_JUMP, LOCK_WALK, SET_HUD, UPDATE_CLIENT_INPUT_LOCKS};
+use super::super::packets::{ANIMATE_ENTITY, BedrockPut, CAMERA_AIM_ASSIST, CAMERA_INSTRUCTION, CAMERA_SHAKE, CONTROL_SCHEME_SET, LEVEL_EVENT_GENERIC, LOCK_JUMP, LOCK_WALK, SET_HUD, UPDATE_CLIENT_INPUT_LOCKS};
 use super::Conn;
 use crate::game::command_out::{CameraWord, ForBedrock, TitleKind};
 use crate::net::buf::Put;
@@ -63,6 +63,28 @@ fn camera(b: &mut Vec<u8>, w: &CameraWord) {
         CameraWord::Clear => {
             b.bytes(&[0, 1, 1]);
             b.bytes(&[0; 7]);
+        }
+        CameraWord::Target(Some((id, middle))) => {
+            b.bytes(&[0; 3]);
+            b.bool(true);
+            maybe(b, middle, |b, [x, y, z]| b.vec3(*x, *y, *z));
+            b.i64_le(*id as i64);
+            b.bytes(&[0; 5]);
+        }
+        CameraWord::Target(None) => {
+            b.bytes(&[0; 4]);
+            b.bytes(&[1, 1]);
+            b.bytes(&[0; 4]);
+        }
+        CameraWord::Tie(Some(id)) => {
+            b.bytes(&[0; 7]);
+            b.bool(true);
+            b.i64_le(*id as i64);
+            b.bool(false);
+        }
+        CameraWord::Tie(None) => {
+            b.bytes(&[0; 8]);
+            b.bytes(&[1, 1]);
         }
         CameraWord::Set { preset, ease, pos, rot, facing, view, entity, default } => {
             b.bool(true);
@@ -128,6 +150,14 @@ impl Conn {
                 self.locks = *bits;
                 self.tell_locks();
             }
+            ForBedrock::Scheme(n) => self.send(CONTROL_SCHEME_SET, |b| b.u8(*n)),
+            ForBedrock::NoAimAssist => self.send(CAMERA_AIM_ASSIST, |b| {
+                b.str("");
+                b.f32_le(30.0);
+                b.f32_le(45.0);
+                b.f32_le(5.7);
+                b.bytes(&[0, 1, 0]); // by angle, off, nothing drawn
+            }),
             ForBedrock::Music { event, body } => self.send(LEVEL_EVENT_GENERIC, |b| {
                 b.zz32(*event);
                 b.bytes(body);

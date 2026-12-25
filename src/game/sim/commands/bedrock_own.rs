@@ -22,6 +22,9 @@ const LOCKS: &str = "flint:input_locks";
 
 /// The presets a client is told of (`bedrock::camera`), in their order.
 const PRESETS: &str = "minecraft:first_person|minecraft:fixed_boom|minecraft:follow_orbit|minecraft:free|minecraft:third_person|minecraft:third_person_front";
+/// `minecraft:free` among them, and those that stand away from the player.
+const FREE: u8 = 3;
+const ELSEWHERE: [u8; 3] = [1, 2, FREE];
 /// How a camera gathers speed and loses it, in the order of their numbers.
 const EASES: &str = "linear|spring|in_quad|out_quad|in_out_quad|in_cubic|out_cubic|in_out_cubic|in_quart|out_quart|in_out_quart|in_quint|out_quint|in_out_quint|in_sine|out_sine|in_out_sine|in_expo|out_expo|in_out_expo|in_circ|out_circ|in_out_circ|in_bounce|out_bounce|in_out_bounce|in_back|out_back|in_out_back|in_elastic|out_elastic|in_out_elastic";
 /// The parts of the screen, by number.
@@ -42,6 +45,8 @@ const INPUTS: [(&str, u32); 11] = [
     ("move_left", 1 << 11),
     ("move_right", 1 << 12),
 ];
+/// How the keys move a player, by number.
+const SCHEMES: &str = "locked_player_relative_strafe|camera_relative|camera_relative_strafe|player_relative|player_relative_strafe";
 const ENTITY_SLOTS: &str = "slot.weapon.mainhand|slot.weapon.offhand|slot.armor.head|slot.armor.chest|slot.armor.legs|slot.armor.feet|slot.armor.body|slot.hotbar|slot.inventory|slot.enderchest|slot.saddle|slot.armor|slot.chest";
 /// A day, and when it is noon.
 const DAY: i64 = 24000;
@@ -52,7 +57,7 @@ const MOST_FOGS: usize = 16;
 /// The commands: their names, what they do, and how they are written. `<name:kind>` is an argument
 /// (`part`), `[name:kind]` one that may be left out with all that follow, `{ ... }` parts that may
 /// be left out by themselves.
-const COMMANDS: [(&str, &str, &[&str]); 18] = [
+const COMMANDS: [(&str, &str, &[&str]); 22] = [
     (
         "camera",
         "Moves a player's camera, fades the screen, changes the angle of view",
@@ -65,6 +70,10 @@ const COMMANDS: [(&str, &str, &[&str]); 18] = [
             "<players:players> set <preset:id=PRESETS> { ease <easeTime:float0-> <easeType:EASES> } { rot <xRot:angle> <yRot:angle> } { view_offset <xViewOffset:float> <yViewOffset:float> } { entity_offset <xEntityOffset:float> <yEntityOffset:float> <zEntityOffset:float> }",
             "<players:players> set <preset:id=PRESETS> { ease <easeTime:float0-> <easeType:EASES> } default",
             "<players:players> fov_set <fov_value:float30-110> [fovEaseTime:float0-] [fovEaseType:EASES]",
+            "<players:players> attach_to_entity <entity:entity>",
+            "<players:players> detach_from_entity",
+            "<players:players> target_entity <entity:entity> { target_center_offset <xTargetCenterOffset:float> <yTargetCenterOffset:float> <zTargetCenterOffset:float> }",
+            "<players:players> remove_target",
             "<players:players> fov_clear [fovEaseTime:float0-] [fovEaseType:EASES]",
         ],
     ),
@@ -74,6 +83,8 @@ const COMMANDS: [(&str, &str, &[&str]); 18] = [
         &["add <player:players> [intensity:float0-4] [seconds:float0-] [shakeType:positional|rotational]", "stop [player:players]"],
     ),
     ("clearspawnpoint", "Takes the spawn point of a player away", &["[player:players]"]),
+    ("aimassist", "Helps players aim", &["<players:players> set [xAngle:float10-90] [yAngle:float10-90] [maxDistance:float1-16] [targetMode:angle|distance] [presetId:id=minecraft:aim_assist_default]", "<players:players> clear"]),
+    ("controlscheme", "Says how the keys move a player whose camera stands elsewhere", &["<players:players> set <control_scheme:SCHEMES>", "<players:players> clear"]),
     ("daylock", "Has it stay day, or the days go on", &["[lock:bool]"]),
     ("alwaysday", "Has it stay day, or the days go on", &["[lock:bool]"]),
     ("fog", "Lays fogs over a player's, or takes them off", &["<victim:players> push <fogId:id> <userProvidedId:text>", "<victim:players> pop <userProvidedId:text>", "<victim:players> remove <userProvidedId:text>"]),
@@ -94,10 +105,36 @@ const COMMANDS: [(&str, &str, &[&str]); 18] = [
             "entity <target:entities> <slotType:SLOTS> <slotId:int0-> { <oldItemHandling:destroy|keep> } <itemName:item> [amount:int1-64] [data:int]",
         ],
     ),
+    (
+        "structure",
+        "Saves, places and deletes structures",
+        &[
+            "save <name:id> <from:block> <to:block> [saveMode:disk|memory]",
+            "save <name:id> <from:block> <to:block> <includeEntities:bool> [saveMode:disk|memory] [includeBlocks:bool]",
+            "load <name:id> <to:block> [rotation:0_degrees|90_degrees|180_degrees|270_degrees] [mirror:none|x|xz|z] [includeEntities:bool] [includeBlocks:bool] [waterlogged:bool] [integrity:float0-100] [seed:text]",
+            "load <name:id> <to:block> <rotation:0_degrees|90_degrees|180_degrees|270_degrees> <mirror:none|x|xz|z> <animationMode:block_by_block|layer_by_layer> [animationSeconds:float0-] [includeEntities:bool] [includeBlocks:bool] [waterlogged:bool] [integrity:float0-100] [seed:text]",
+            "delete <name:id>",
+        ],
+    ),
     ("tellraw", "", &["<target:players> <text:json>"]),
     ("testfor", "Counts who fits", &["<victim:entities>"]),
     ("testforblock", "Tells whether a block is there", &["<position:block> <tileName:state>"]),
     ("testforblocks", "Tells whether the blocks of two places are the same", &["<start:block> <end:block> <destination:block> [mode:all|masked]"]),
+    (
+        "tickingarea",
+        "Areas that go on with nobody near",
+        &[
+            "add <from:block> <to:block> [name:text] [preload:bool]",
+            "add circle <center:block> <radius:int> [name:text] [preload:bool]",
+            "remove <name:text>",
+            "remove <position:block>",
+            "remove_all",
+            "preload <name:text> [preload:bool]",
+            "preload <position:block> [preload:bool]",
+            "list",
+            "list all-dimensions",
+        ],
+    ),
     ("titleraw", "Shows titles made of texts and names", &["<player:players> clear", "<player:players> reset", "<player:players> <titleLocation:title|subtitle|actionbar> <text:json>", "<player:players> times <fadeIn:int> <stay:int> <fadeOut:int>"]),
     ("toggledownfall", "Has it rain, or stop", &[""]),
 ];
@@ -110,6 +147,7 @@ fn part(name: &'static str, kind: &str) -> Part {
             "EASES" => EASES.to_string(),
             "HUD" => HUD.to_string(),
             "SLOTS" => ENTITY_SLOTS.to_string(),
+            "SCHEMES" => SCHEMES.to_string(),
             "INPUTS" => INPUTS.map(|i| i.0).join("|"),
             w => w.to_string(),
         };
@@ -230,7 +268,7 @@ fn pieces(line: &str) -> Vec<&str> {
     out
 }
 
-fn fail<T>(why: impl Into<String>) -> CResult<T> {
+pub(super) fn fail<T>(why: impl Into<String>) -> CResult<T> {
     Err(CmdError::new(Text::plain(why)))
 }
 
@@ -352,6 +390,10 @@ impl Sim {
             "camera" => self.cmd_camera(a, src),
             "camerashake" => self.cmd_camerashake(a, src),
             "clearspawnpoint" => self.cmd_clearspawnpoint(a, src),
+            "aimassist" => self.cmd_aimassist(a, src),
+            "controlscheme" => self.cmd_controlscheme(a, src),
+            "structure" => self.cmd_structure(a, words, src),
+            "tickingarea" => self.cmd_tickingarea(a, src),
             "daylock" | "alwaysday" => self.cmd_daylock(a, src),
             "fog" => self.cmd_fog(a, words, src),
             "hud" => self.cmd_hud(a, src),
@@ -426,6 +468,16 @@ impl Sim {
                 times: a.has("time").then(|| [number("fadeInSeconds"), number("holdSeconds"), number("fadeOutSeconds")]),
                 color: a.has("color").then(|| ["red", "green", "blue"].map(|c| a.int(c).unwrap_or(0) as u8)),
             },
+            "attach_to_entity" => CameraWord::Tie(Some(self.arg_entities(a, "entity", src)?[0])),
+            "detach_from_entity" => CameraWord::Tie(None),
+            "target_entity" => {
+                let id = self.arg_entities(a, "entity", src)?[0];
+                if !ids.iter().all(|id| self.cmd.conns.get(id).is_some_and(|c| c.camera == Some(FREE))) {
+                    return fail("Only the camera minecraft:free can look at an entity");
+                }
+                CameraWord::Target(Some((id, a.has("target_center_offset").then(|| [number("xTargetCenterOffset"), number("yTargetCenterOffset"), number("zTargetCenterOffset")]))))
+            }
+            "remove_target" => CameraWord::Target(None),
             "fov_set" => CameraWord::Angle { degrees: Some(number("fov_value")), seconds: number("fovEaseTime"), ease: place("fovEaseType") },
             "fov_clear" => CameraWord::Angle { degrees: None, seconds: number("fovEaseTime"), ease: place("fovEaseType") },
             _ => {
@@ -456,9 +508,57 @@ impl Sim {
                 }
             }
         };
+        let camera = match word {
+            CameraWord::Set { preset, .. } => Some(Some(preset)),
+            CameraWord::Clear => Some(None),
+            _ => None,
+        };
         self.tell_bedrock(&ids, ForBedrock::Camera(word));
+        if let Some(camera) = camera {
+            for &id in &ids {
+                let c = self.cmd.conns.entry(id).or_default();
+                c.camera = camera;
+                // The player's own cameras know but one way to move.
+                if !camera.is_some_and(|c| ELSEWHERE.contains(&c)) && std::mem::take(&mut c.scheme) != 0 {
+                    self.tell_bedrock(&[id], ForBedrock::Scheme(0));
+                }
+            }
+        }
         let names = self.names_of(&ids);
         ok!(self, src, Text::plain(format!("Told the camera of {names}")), true);
+        Ok(ids.len() as i32)
+    }
+
+    /// Refused while the player sees through their own eyes.
+    fn cmd_controlscheme(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let mut ids = self.arg_bedrock_players(a, "players", src)?;
+        let scheme = a.str("control_scheme").and_then(|n| SCHEMES.split('|').position(|s| s == n));
+        if scheme.is_some() {
+            ids.retain(|id| self.cmd.conns.get(id).is_some_and(|c| c.camera.is_some()));
+        }
+        if ids.is_empty() {
+            return fail("The keys can only move a player otherwise with a camera set by /camera");
+        }
+        let scheme = scheme.unwrap_or(0) as u8;
+        ids.iter().for_each(|&id| self.cmd.conns.entry(id).or_default().scheme = scheme);
+        self.tell_bedrock(&ids, ForBedrock::Scheme(scheme));
+        let names = self.names_of(&ids);
+        ok!(self, src, Text::plain(format!("Changed how the keys move {names}")), true);
+        Ok(ids.len() as i32)
+    }
+
+    /// None of the game's cameras has it, so that Mojang's server refuses it with each of them.
+    fn cmd_aimassist(&mut self, a: &Args, src: &Source) -> CResult<i32> {
+        let ids = self.arg_bedrock_players(a, "players", src)?;
+        if a.path().get(2) == Some(&"set") {
+            return match a.str("presetId") {
+                Some(p) if p != "minecraft:aim_assist_default" => fail(format!("There is no aim assist {p}")),
+                _ => fail("The camera of these players has no aim assist"),
+            };
+        }
+        self.tell_bedrock(&ids, ForBedrock::NoAimAssist);
+        let names = self.names_of(&ids);
+        ok!(self, src, Text::plain(format!("{names} aim by themselves")), true);
         Ok(ids.len() as i32)
     }
 
@@ -858,6 +958,14 @@ mod tests {
             "replaceitem entity @e[type=pig] slot.armor 0 stone",
             "testforblocks 0 0 0 1 1 1 2 2 2 masked",
             "toggledownfall",
+            "tickingarea add circle ~ ~ ~ 2 round true",
+            "tickingarea remove here",
+            "tickingarea remove ~ ~ ~",
+            "tickingarea list all-dimensions",
+            "structure save my:box ~ ~ ~ ~1 ~1 ~1 false memory",
+            "structure load box ~ ~ ~ 90_degrees xz layer_by_layer 2 true true false 50 seed",
+            "camera @s target_entity @s target_center_offset 0 1 0",
+            "aimassist @s set 50 50 8 distance minecraft:aim_assist_default",
         ] {
             assert!(dispatch::parse(tree, line, &ctx).is_ok(), "{line}");
         }
@@ -911,6 +1019,13 @@ mod tests {
         assert_eq!(say(&mut s, "inputpermission query @s jump").0, ["jump: 0 enabled, 1 disabled"]);
         s.tell_own_of_bedrock(id);
         assert_eq!(say(&mut s, "inputpermission set @s jump enabled").1, ["ForBedrock(Locks(2))"]);
+        // How keys move them, which depends on the camera.
+        assert_eq!(say(&mut s, "controlscheme @s set player_relative").1.len(), 0);
+        assert_eq!(say(&mut s, "camera @s target_entity @s").1.len(), 0);
+        say(&mut s, "camera @s set minecraft:free");
+        assert_eq!(say(&mut s, "controlscheme @s set player_relative").1, ["ForBedrock(Scheme(3))"]);
+        assert_eq!(say(&mut s, "camera @s target_entity @s").1, [format!("ForBedrock(Camera(Target(Some(({id}, None)))))")]);
+        assert_eq!(say(&mut s, "camera @s clear").1, ["ForBedrock(Camera(Clear))", "ForBedrock(Scheme(0))"]);
         // Tests.
         say(&mut s, "setblock 3 -60 0 stone");
         assert_eq!(say(&mut s, "testforblock 3 -60 0 stone").0, ["Found the block at 3, -60, 0"]);

@@ -586,8 +586,9 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   `/playanimation`, `/replaceitem`, `/testfor`, `/testforblock`, `/testforblocks`, `/titleraw`,
   `/toggledownfall`, and `/tellraw` with a raw text of Bedrock's. Java players, functions, command blocks
   and RCON are refused them as vanilla does.
-- [ ] Of those: `/tickingarea`, `/structure`, `/event`, `/dialogue`, `/aimassist`, `/controlscheme`, and what
-  `/camera` ties to an entity or flies along a curve.
+- [x] `/tickingarea`, `/structure`, `/controlscheme`, `/aimassist` and cameras that follow an entity, for the same.
+- [ ] Of Bedrock's own commands: `/event`, `/dialogue`, what `/structure load` shows of building block by block, and
+  `/camera ... play_spline` (which needs a behaviour pack).
 
 ## Networking and testing
 
