@@ -83,6 +83,21 @@ fn distance(s: &Space, t: &[i64; 7]) -> i64 {
     d
 }
 
+/// `distance` if it is below `best`, else any number from `best` up. Most boxes are too far off in
+/// one of the first dimensions, and the others need not be looked at then.
+#[inline]
+fn distance_below(s: &Space, t: &[i64; 7], best: i64) -> i64 {
+    let mut d = 0i64;
+    for i in 0..7 {
+        let v = Param { min: s[i].min as i64, max: s[i].max as i64 }.distance(t[i]);
+        d = d.wrapping_add(v.wrapping_mul(v));
+        if d >= best {
+            break;
+        }
+    }
+    d
+}
+
 enum Node {
     Leaf { space: Space, id: u32 },
     Sub { space: Space, children: Box<[Node]> },
@@ -93,11 +108,6 @@ impl Node {
         match self {
             Node::Leaf { space, .. } | Node::Sub { space, .. } => space,
         }
-    }
-
-    #[inline]
-    fn distance(&self, t: &[i64; 7]) -> i64 {
-        distance(self.space(), t)
     }
 }
 
@@ -211,38 +221,57 @@ impl RTree {
         distance(&self.leaves[i].0, t)
     }
 
-    fn search_node(&self, n: &Node, t: &[i64; 7], cand: Option<usize>) -> Option<usize> {
+    /// Puts the nearest point below `n` in `best` (its distance and its number), if it is nearer than what is there.
+    fn search_node(&self, n: &Node, t: &[i64; 7], best: &mut (i64, usize)) {
         match n {
-            Node::Leaf { id, .. } => Some(*id as usize),
+            Node::Leaf { space, id } => {
+                let d = distance_below(space, t, best.0);
+                if d < best.0 {
+                    *best = (d, *id as usize);
+                }
+            }
             Node::Sub { children, .. } => {
-                let mut min = cand.map_or(i64::MAX, |c| self.leaf_distance(c, t));
-                let mut closest = cand;
                 for c in children.iter() {
-                    let cd = c.distance(t);
-                    if min > cd {
-                        let leaf = self.search_node(c, t, closest);
-                        let ld = match c {
-                            Node::Leaf { .. } => cd,
-                            _ => leaf.map_or(i64::MAX, |l| self.leaf_distance(l, t)),
-                        };
-                        if min > ld {
-                            min = ld;
-                            closest = leaf;
-                        }
+                    // (Nothing is nearer than 0, and the next cell mostly lies in the box of the last one's point.)
+                    if best.0 == 0 {
+                        return;
+                    }
+                    if matches!(c, Node::Leaf { .. }) || distance_below(c.space(), t, best.0) < best.0 {
+                        self.search_node(c, t, best);
                     }
                 }
-                closest
             }
         }
     }
 
-    /// `findValue` for a quantized target (the 7th coordinate, offset, is 0).
-    pub fn find(&self, target: [i64; 6]) -> BiomeId {
+    /// The number of the point nearest to a target. `last`, what was found for the target before this
+    /// one, wins against points that are just as near.
+    fn nearest(&self, target: [i64; 6], last: Option<usize>) -> usize {
+        // (The 7th coordinate, offset, is 0.)
         let t = [target[0], target[1], target[2], target[3], target[4], target[5], 0];
-        let last = LAST.with(|l| l.borrow().get(&self.key).copied());
-        let leaf = self.search_node(self.root(), &t, last).unwrap();
-        LAST.with(|l| l.borrow_mut().insert(self.key, leaf));
-        self.leaves[leaf].1
+        let mut best = last.map_or((i64::MAX, usize::MAX), |l| (self.leaf_distance(l, &t), l));
+        self.search_node(self.root(), &t, &mut best);
+        best.1
+    }
+
+    /// `findValue` for a quantized target.
+    pub fn find(&self, target: [i64; 6]) -> BiomeId {
+        let mut biome = 0;
+        self.find_each([target], |b| biome = b);
+        biome
+    }
+
+    /// `find` for one target after the other.
+    pub fn find_each(&self, targets: impl IntoIterator<Item = [i64; 6]>, mut found: impl FnMut(BiomeId)) {
+        let mut last = LAST.with(|l| l.borrow().get(&self.key).copied());
+        for t in targets {
+            let leaf = self.nearest(t, last);
+            last = Some(leaf);
+            found(self.leaves[leaf].1);
+        }
+        if let Some(leaf) = last {
+            LAST.with(|l| l.borrow_mut().insert(self.key, leaf));
+        }
     }
 }
 
@@ -496,7 +525,9 @@ impl Source {
     pub fn volume_biomes(&self, rs: &RandomState, ctx: &mut Ctx, vol: &Volume) -> Vec<BiomeId> {
         let Source::MultiNoise(tree) = self else { return Vec::new() };
         let bufs = self.volume_climates(rs, ctx, vol);
-        (0..vol.size()).map(|i| tree.find(std::array::from_fn(|k| quantize(bufs[k][i])))).collect()
+        let mut out = Vec::with_capacity(vol.size());
+        tree.find_each((0..vol.size()).map(|i| std::array::from_fn(|k| quantize(bufs[k][i]))), |b| out.push(b));
+        out
     }
 
     /// `createNoiseBiomes` for one chunk: noise biomes for its 4 x height/4 x 4 cells, with a
@@ -518,15 +549,13 @@ impl Source {
                     .collect();
                 // (In `NoiseBiomeChunk.fillSections`' order: of two biomes that fit equally well, a cell
                 // gets the one the cell before it got.)
-                for qy in 0..qh {
-                    for qz in 0..4 {
-                        for qx in 0..4 {
-                            let i = vol.index(qx, qy, qz);
-                            let t: [i64; 6] = std::array::from_fn(|k| quantize(bufs[k][i]));
-                            biomes[NoiseBiomes::idx(qx, qy, qz)] = tree.find(t);
-                        }
-                    }
-                }
+                // That is also the order of `NoiseBiomes::idx`.
+                let climates = (0..qh * 16).map(|cell| {
+                    let i = vol.index(cell % 4, cell / 16, cell / 4 % 4);
+                    std::array::from_fn(|k| quantize(bufs[k][i]))
+                });
+                let mut cells = biomes.iter_mut();
+                tree.find_each(climates, |b| *cells.next().unwrap() = b);
             }
             _ => {
                 // NoiseBiomeChunk.fillSections walks sections bottom-up, cells y, z, x.
@@ -557,7 +586,9 @@ impl Source {
                 t[k] = quantize(buf[vol.index(0, i as i32, 0)]);
             }
         }
-        climate.into_iter().map(|t| tree.find(t)).collect()
+        let mut out = Vec::with_capacity(climate.len());
+        tree.find_each(climate, |b| out.push(b));
+        out
     }
 }
 
@@ -1052,6 +1083,48 @@ mod tests {
                 let Some(leaves) = t.leaves.get(..n) else { continue };
                 let nodes = leaves.iter().enumerate().map(|(i, (s, _))| Node::Leaf { space: *s, id: i as u32 }).collect();
                 assert!(same(&build(leaves, 19), &as_vanilla(nodes, 19)), "{name}, {n} points");
+            }
+        }
+    }
+
+    /// Vanilla's search, which works out every distance in full.
+    fn as_vanilla_finds(tree: &RTree, n: &Node, t: &[i64; 7], cand: Option<usize>) -> Option<usize> {
+        let children = match n {
+            Node::Leaf { id, .. } => return Some(*id as usize),
+            Node::Sub { children, .. } => children,
+        };
+        let mut min = cand.map_or(i64::MAX, |c| tree.leaf_distance(c, t));
+        let mut closest = cand;
+        for c in children.iter() {
+            if min > distance(c.space(), t) {
+                let leaf = as_vanilla_finds(tree, c, t, closest);
+                let d = leaf.map_or(i64::MAX, |l| tree.leaf_distance(l, t));
+                if min > d {
+                    min = d;
+                    closest = leaf;
+                }
+            }
+        }
+        closest
+    }
+
+    /// The same point is found as in vanilla, also where several are equally near: from one place to
+    /// the next close by, as in a chunk, and far from anywhere.
+    #[test]
+    fn climates_lead_to_vanillas_points() {
+        for name in ["overworld", "nether"] {
+            let tree = preset(name).unwrap();
+            let mut r = super::super::rand::Random::legacy(7);
+            let (mut last, mut t) = (None, [0i64; 6]);
+            for i in 0..40_000 {
+                for v in &mut t {
+                    // (Whole hundreds lie on the edges of boxes, where ties are.)
+                    *v = if i % 50 == 0 { (r.next_int_bound(500) as i64 - 250) * 100 } else { *v + (r.next_int_bound(5) as i64 - 2) * 50 };
+                }
+                let full = [t[0], t[1], t[2], t[3], t[4], t[5], 0];
+                let want = as_vanilla_finds(&tree, tree.root(), &full, last);
+                assert_eq!(Some(tree.nearest(t, last)), want, "{name} {t:?} after {last:?}");
+                last = want;
             }
         }
     }
