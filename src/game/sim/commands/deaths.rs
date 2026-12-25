@@ -6,6 +6,7 @@ use super::*;
 use crate::data::items;
 use crate::game::combat_log::{Entry, Who, usual_direct};
 use crate::game::damage::DamageKind;
+use crate::game::player::HurtBy;
 
 impl Sim {
     /// The entity dealing the next damage to a player when nothing is behind it (an arrow
@@ -132,32 +133,61 @@ impl Sim {
     /// (Nobody who is in another level by now.)
     pub(in crate::game::sim) fn kill_credit(&self, id: i32) -> Option<i32> {
         let p = self.players.get(&id)?;
-        let now = self.world.game_time();
-        let lately = |by: Option<(i32, u64)>| by.filter(|&(_, t)| now.saturating_sub(t) <= 100).map(|(a, _)| a);
-        match lately(p.hurt_by_player) {
-            Some(a) => Some(a).filter(|a| self.players.get_near(a).is_some_and(|k| k.snap.dim == p.snap.dim)),
-            None => lately(p.hurt_by).filter(|a| self.players.get_near(a).is_some_and(|k| k.snap.dim == p.snap.dim) || self.mobs.list.get(a).is_some_and(|m| !m.removed && m.t.has(crate::game::mob::MobType::LIVING))),
+        let here = |a: &i32| self.players.get_near(a).is_some_and(|k| k.snap.dim == p.snap.dim);
+        match p.hurt_by_player {
+            Some((by, _)) => self.online_by_uuid(by).filter(here),
+            None => p.hurt_by.map(|by| by.id).filter(|a| here(a) || self.mobs.list.get(a).is_some_and(|m| !m.removed)),
         }
+    }
+
+    /// `LivingEntity.resolveMobResponsibleForDamage` and `resolvePlayerResponsibleForDamage`:
+    /// whoever hurt a player is remembered (they themselves too), and so is the player among
+    /// them or the owner of a tame wolf.
+    pub(in crate::game::sim) fn note_attacker(&mut self, id: i32, attacker: i32, kind: DamageKind) {
+        let player = self.uuid_and_name(attacker).map(|p| p.0);
+        let mob = self.mobs.list.get(&attacker).filter(|m| m.t.has(crate::game::mob::MobType::LIVING));
+        let wolf = mob.filter(|m| m.ty == crate::game::mob::types_gen::id::WOLF && m.tame());
+        let (blamed, by) = (player.map(Some).or_else(|| wolf.map(|w| w.owner)), player.or(mob.map(|m| m.uuid)));
+        let at = self.world.game_time();
+        let Some(p) = self.players.get_mut(&id) else { return };
+        if let Some(uuid) = by.filter(|_| !kind.no_anger()) {
+            p.hurt_by = Some(HurtBy { id: attacker, uuid, at, ticks: 0 });
+        }
+        if let Some(who) = blamed {
+            p.hurt_by_player = who.map(|u| (u, 100));
+        }
+    }
+
+    /// `LivingEntity.baseTick`: that is forgotten 100 ticks later, or once the mob is dead. (One
+    /// that is gone without dying is not found any more, and stays in the player's data.)
+    pub(in crate::game::sim) fn forget_who_hurt(&mut self, id: i32) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        match &mut p.hurt_by_player {
+            Some(by) if by.1 > 0 => by.1 -= 1,
+            by => *by = None,
+        }
+        let Some(by) = &mut p.hurt_by else { return };
+        by.ticks = by.ticks.wrapping_add(1);
+        let by = *by;
+        let lives = |id: i32| self.players.get_near(&id).map(|p| !p.dead).or_else(|| self.mobs.list.get(&id).map(|m| m.alive()));
+        let found = match lives(by.id) {
+            Some(alive) => Some((by.id, alive)),
+            // (Not looked for in every tick: it may be gone for good.)
+            None if by.ticks % 20 == 0 => self.ent_by_uuid(by.uuid).map(|i| (i, lives(i).unwrap_or(true))),
+            None => None,
+        };
+        let Some(p) = self.players.get_mut(&id) else { return };
+        p.hurt_by = match found {
+            Some((id, true)) if by.ticks <= 100 => Some(HurtBy { id, ..by }),
+            Some(_) => None,
+            None => Some(HurtBy { id: 0, ..by }),
+        };
     }
 
     /// The same of a mob: the player who hit it lately, else the mob that did.
     pub(in crate::game::sim) fn mob_kill_credit(&self, m: &mob::Mob) -> Option<i32> {
         let credit = m.last_hurt_by_player.filter(|_| m.last_hurt_by_player_time > 0).map(|(p, _)| p).or(m.last_hurt_by_mob);
         credit.filter(|&c| c != m.id && (self.players.contains_key(&c) || self.mob(c).is_some()))
-    }
-
-    /// `resolvePlayerResponsibleForDamage`: a player, or the owner of a tame wolf.
-    pub(in crate::game::sim) fn player_to_blame(&mut self, id: i32, attacker: i32, now: u64) {
-        let by = if self.players.contains_key(&attacker) {
-            Some(attacker)
-        } else if let Some(u) = self.mobs.list.get(&attacker).filter(|m| m.ty == crate::game::mob::types_gen::id::WOLF).and_then(|m| m.owner) {
-            self.online_by_uuid(u)
-        } else {
-            return;
-        };
-        if let Some(p) = self.players.get_mut(&id) {
-            p.hurt_by_player = by.map(|a| (a, now));
-        }
     }
 
     /// Tell the server who died (`ServerPlayer.die`), as the team's death message

@@ -184,15 +184,13 @@ fn who_a_death_is_put_down_to() {
         let p = w.s.players.get_mut(&w.p).unwrap();
         (p.invulnerable, p.spawn_protection) = (0, 0);
     };
-    let die = |w: &mut Watched, wait: i64| {
-        let now = w.s.world.game_time();
-        w.s.world.set_game_time(now + wait as u64);
+    let die = |w: &mut Watched, wait: i32| {
+        (0..wait).for_each(|_| w.s.forget_who_hurt(w.p));
         vulnerable(w);
         w.s.hurt(w.p, 1000.0, DamageKind::Fall, None, 0.0);
         assert!(w.s.players[&w.p].dead);
         let told = w.told().join(", ");
         w.s.respawn(w.p);
-        w.s.world.set_game_time(w.s.world.game_time() + 200);
         w.told();
         vulnerable(w);
         told
@@ -205,7 +203,7 @@ fn who_a_death_is_put_down_to() {
     w.s.hurt(w.p, 1.0, DamageKind::MobAttack, Some(z), 0.0);
     assert_eq!(die(&mut w, 101), "");
     w.s.hurt(w.p, 1.0, DamageKind::PlayerAttack, Some(other), 0.0);
-    w.s.world.set_game_time(w.s.world.game_time() + 30);
+    (0..30).for_each(|_| w.s.forget_who_hurt(w.p));
     vulnerable(&mut w);
     w.s.hurt(w.p, 1.0, DamageKind::MobAttack, Some(z), 0.0);
     assert_eq!(die(&mut w, 30), "killed, by a player");
