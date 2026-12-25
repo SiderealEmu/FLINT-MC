@@ -2702,6 +2702,9 @@ impl Play {
             let list = self.mirages.of_chunk(*p, &self.world);
             self.mirages.tells(list.iter().map(|b| b.0));
             self.show_mirages(&list);
+            let sea: Vec<_> = self.mirages.sea_of(*p, &self.world).into_iter().map(|(at, state, _)| (at, state)).collect();
+            self.mirages.tells(sea.iter().map(|b| b.0));
+            self.show_mirages(&sea);
             self.apart_in(*p);
         }
         self.send_light();
@@ -3493,8 +3496,8 @@ impl Play {
                 for &(pos, state, _) in list.iter() {
                     self.mirages.set(pos, state);
                     let chunk = ChunkPos::of_block(pos[0], pos[2]);
-                    if state.is_some() {
-                        // (Told of in `mirages_turn`.)
+                    if self.mirages.at(pos).is_some() {
+                        // (Told of in `mirages_turn`. It may be a shown sea that is there now.)
                         self.mirages.late.add(pos, false);
                         continue;
                     }
@@ -3504,6 +3507,11 @@ impl Play {
                         // chunk again when it is there.
                         self.chunks_again(&[chunk]);
                     }
+                }
+            }
+            Event::Seas(list) => {
+                for (chunk, sea) in list.iter() {
+                    self.mirages.set_sea(*chunk, sea.clone(), self.loaded.contains(chunk));
                 }
             }
             // (Told of in `mirages_turn`. When the last ones go out it is now: a live update may be next.)
