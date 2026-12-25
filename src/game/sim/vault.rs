@@ -109,7 +109,10 @@ impl Sim {
                 let item = l.now.items_to_eject.pop().unwrap_or(ItemStack::EMPTY);
                 self.eject_up(p, item);
                 self.trial_event(p, 3017, 0);
-                self.sound_at(mid(p), "block.vault.eject_item", "vault.eject_item", 1.0, 0.8 + 0.4 * progress);
+                self.sound_at(mid(p), "block.vault.eject_item", "", 1.0, 0.8 + 0.4 * progress);
+                // A Bedrock client works the pitch out from how far the vault is, in thousandths.
+                let extra = (progress * 1000.0) as i32;
+                self.broadcast_near(mid(p), 16.0, Event::LevelSound { pos: mid(p), name: "vault.eject_item", extra, state: 0, entity: "" });
                 l.now.display_item = l.now.next_item();
                 l.now.resumes_at = now + STEP_DELAY;
                 VaultState::Ejecting

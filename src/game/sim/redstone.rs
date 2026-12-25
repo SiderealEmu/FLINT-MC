@@ -1684,10 +1684,6 @@ impl Sim {
         const NAMES: [&str; 26] = [
             "harp", "basedrum", "snare", "hat", "bass", "flute", "bell", "guitar", "chime", "xylophone", "iron_xylophone", "cow_bell", "didgeridoo", "bit", "banjo", "pling", "trumpet", "trumpet_exposed", "trumpet_oxidized", "trumpet_weathered", "zombie", "skeleton", "creeper", "ender_dragon", "wither_skeleton", "piglin",
         ];
-        // Bedrock level sounds: "note" carries (instrument << 8) | note for the 16 classic
-        // instruments; mob heads use the parrot imitation sounds. Bedrock's ids for the
-        // copper trumpets are not known yet, so they play nothing there.
-        const IMITATE: [&str; 6] = ["imitate.zombie", "imitate.skeleton", "imitate.creeper", "imitate.ender_dragon", "imitate.wither_skeleton", ""];
         let inst = kind::get(state, "instrument").unwrap_or(0);
         if inst >= 26 {
             // A player's head plays the sound its `note_block_sound` names, or nothing.
@@ -1703,13 +1699,17 @@ impl Sim {
         let java = if inst < 20 { format!("block.note_block.{}", NAMES[inst]) } else { format!("block.note_block.imitate.{}", NAMES[inst]) };
         let at = [p[0] as f64 + 0.5, p[1] as f64 + 0.5, p[2] as f64 + 0.5];
         self.broadcast_near(at, 48.0, Event::Sound { java: intern(&java), bedrock: "", pos: at, volume: 3.0, pitch });
-        let note = kind::get_int(state, "note");
-        if inst < 16 {
-            self.broadcast_near(at, 48.0, Event::LevelSound { pos: at, name: "note", extra: ((inst as i32) << 8) | note, state: 0, entity: "" });
-            self.broadcast_near(at, 48.0, Event::BedrockBlockEvent { x: p[0], y: p[1], z: p[2], kind: inst as i32, data: note });
-        } else if inst >= 20 && !IMITATE[inst - 20].is_empty() {
-            self.broadcast_near(at, 48.0, Event::LevelSound { pos: at, name: IMITATE[inst - 20], extra: -1, state: 0, entity: "" });
-        }
+        // Bedrock's sound "note" carries (instrument << 8) | note. Its instruments are in Java's
+        // order but for weathered copper, which comes before oxidized; heads have no note (the
+        // sound says 9, the note that rises is 0).
+        let kind = match inst {
+            18 => 19,
+            19 => 18,
+            i => i as i32,
+        };
+        let (heard, data) = if inst < 20 { (kind::get_int(state, "note"), kind::get_int(state, "note")) } else { (9, 0) };
+        self.broadcast_near(at, 48.0, Event::LevelSound { pos: at, name: "note", extra: (kind << 8) | heard, state: 0, entity: "" });
+        self.broadcast_near(at, 48.0, Event::BedrockBlockEvent { x: p[0], y: p[1], z: p[2], kind, data });
         true
     }
 

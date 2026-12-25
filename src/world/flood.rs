@@ -391,10 +391,6 @@ const SPREAD: usize = 0;
 const OUT: usize = 1;
 
 impl Buffers {
-    pub const fn new() -> Buffers {
-        Buffers { look: Vec::new(), sec_at: Vec::new(), layers: Vec::new(), rows: Vec::new(), many: Vec::new(), turns: [const { [const { Vec::new() }; 16] }; 2] }
-    }
-
     fn keep<'a>(&mut self, r: Cow<'a, [u64; 256]>) -> Rows<'a> {
         match r {
             Cow::Borrowed(r) => Rows::There(r),
