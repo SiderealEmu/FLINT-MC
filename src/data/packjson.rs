@@ -49,7 +49,9 @@ fn first(text: &str, end: bool) -> Result<Value, Error> {
 
 /// `StrictJsonParser.parse`: one value and nothing after it.
 pub fn read(bytes: &[u8]) -> Result<Value, Error> {
-    first(&text(bytes), true)
+    let text = text(bytes);
+    // (Nothing at all is a null: `Streams.parse`.)
+    if text.trim_ascii().is_empty() { Ok(Value::Null) } else { first(&text, true) }
 }
 
 /// `GsonHelper.parse`, which reads pack.mcmeta: whatever follows the first value is not looked at.
@@ -67,7 +69,8 @@ mod tests {
         assert_eq!(read(b"\xef\xbb\xbf{\"a\": 1}\r\n").unwrap(), one);
         assert!(read(b"{\"a\": 1}\n# made by hand").is_err());
         assert_eq!(read_first(b"{\"a\": 1}\n# made by hand").unwrap(), one);
-        assert!(read(b"{\"a\": 1,}").is_err() && read(b"{a: 1}").is_err() && read(b"").is_err());
+        assert!(read(b"{\"a\": 1,}").is_err() && read(b"{a: 1}").is_err());
+        assert_eq!((read(b"").unwrap(), read(b" \n").unwrap()), (Value::Null, Value::Null));
         assert_eq!(read(b"\"\xff\"").unwrap(), "\u{fffd}");
         let nested = |n: usize| format!("{}\"[[\\\"[[\"{}", "[".repeat(n), "]".repeat(n));
         assert!(read(nested(255).as_bytes()).is_ok());

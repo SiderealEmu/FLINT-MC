@@ -55,9 +55,9 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Result<Vec<S
     if old && packs::safe_mode() && !plugin_packs::get().is_empty() {
         log::warn!("Safe mode leaves out what plugins add to the world too: new land will not have it");
     }
-    let Gathered { files, patches, structures, gone_templates, tags } = gather(&found, &selected)?;
+    let Gathered { files, patches, structures, gone_templates, tags, in_tags } = gather(&found, &selected)?;
     template::set_sources(world.join("generated"), Some(template::PackTemplates { files: structures, vanilla_off: false, gone: gone_templates }));
-    start_files::install(files, patches);
+    start_files::install(files, patches, in_tags);
     start_files::install_tags(tags);
     // (A plugin may have asked for a tag before its packs were there.)
     crate::data::items::tags_changed();
@@ -75,6 +75,8 @@ struct Gathered {
     gone_templates: std::collections::HashSet<&'static str>,
     /// The tags of the game's own registries (`start_files::install_tags`).
     tags: Files,
+    /// What tags of these registries need and is not there (`start_files::in_tags`).
+    in_tags: Vec<(&'static str, String)>,
 }
 
 /// The files of each tag, by registry and id, each with its pack's place.
@@ -97,10 +99,14 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
         if let Some((reg, name)) = rest.strip_prefix("tags/").and_then(|r| r.strip_suffix(".json")).and_then(packtags::split) {
             let ours = start_files::REGISTRIES.contains(&reg);
             for (at, raw) in stack {
-                match raw.json() {
-                    Ok(v) => if ours { &mut tags } else { &mut own_tags }.entry((reg.to_string(), format!("{ns}:{name}"))).or_default().push((at, v)),
-                    Err(e) if ours => log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {}: {e}", selected[at]),
-                    Err(_) => {} // (Told when all of them are read again.)
+                let read = packtags::read_file(&raw);
+                // (Of the other registries' tags it is told when all are read again.)
+                if let (Err((e, _)), true) = (&read, ours) {
+                    log::error!("Couldn't read tag list {ns}:{name} from {ns}:tags/{reg}/{name}.json in data pack {}: {e}", selected[at]);
+                }
+                if !matches!(read, Err((_, false))) {
+                    let tag = if ours { &mut tags } else { &mut own_tags }.entry((reg.to_string(), format!("{ns}:{name}"))).or_default();
+                    tag.extend(read.ok().map(|v| (at, v)));
                 }
             }
             continue;
@@ -161,15 +167,22 @@ fn gather(found: &[Pack], selected: &[String]) -> Result<Gathered, String> {
     for path in gone.iter().filter(|p| registry_of(p).is_some()) {
         files.entry(path.to_string()).or_insert(None);
     }
-    // A tag's members are the registry's entries: vanilla's files and the ones above.
+    // A tag's members are the registry's entries: vanilla's files and the ones above. One that a
+    // tag needs may still come, as far as vanilla knows here; the start ends if it does not.
+    let wanted = std::cell::RefCell::new(BTreeSet::new());
     let vanilla_at = selected.iter().position(|s| s == "vanilla");
-    let exists = |reg: &str, id: &str| {
+    let exists = |reg: &str, id: &str, required: bool| {
         let key = format!("{reg}/{}", id.strip_prefix("minecraft:").unwrap_or(id));
-        Some(files.get(&key).map_or_else(|| vanilla.contains(&key), |f| f.is_some()))
+        let there = files.get(&key).map_or_else(|| vanilla.contains(&key), |f| f.is_some());
+        if !there && required {
+            wanted.borrow_mut().extend(start_files::REGISTRIES.into_iter().find(|r| *r == reg).map(|r| (r, id.to_string())));
+        }
+        Some(there || required)
     };
-    let merged = packtags::merge_checked(tags, vanilla_at, &gone, &|reg| start_files::REGISTRIES.contains(&reg), &exists, Some((selected, &mut |e| log::error!("{e}"))));
+    let merged = packtags::merge_checked(tags, vanilla_at, &gone, &|reg| start_files::REGISTRIES.contains(&reg), &exists, Some((selected, &mut |_, e| log::error!("{e}"))));
+    let in_tags = wanted.into_inner().into_iter().collect();
     files.extend(merged);
-    Ok(Gathered { files, patches, structures, gone_templates, tags: packtags::merge_unasked(own_tags, vanilla_at, &gone).into_iter().collect() })
+    Ok(Gathered { files, patches, structures, gone_templates, in_tags, tags: packtags::merge_unasked(own_tags, vanilla_at, &gone).into_iter().collect() })
 }
 
 /// A file's registry and its name in it, from its path below the namespace without `.json`.

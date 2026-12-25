@@ -268,8 +268,20 @@ impl Act {
             let id = text(e)?;
             super::gameevent::GameEvent::by_name(id).map(Some).ok_or_else(|| missing(id, "game_event"))
         };
+        let right = |k: &str, format: &'static super::codec::C| match v.get(k) {
+            Some(v) => super::codec::of_json(|| super::codec::read(format, &predicate::json_tag(v))).result().map(drop),
+            None => Ok(()),
+        };
+        let kind = kind_of(v, reg)?;
+        if matches!(kind, "replace_block" | "replace_disk" | "set_block_properties") {
+            right("offset", &super::component_format::POS)?;
+        }
+        if matches!(kind, "replace_block" | "replace_disk") {
+            right("predicate", &super::land_format::BLOCK_TEST)?;
+            right("block_state", &super::land_format::PROVIDER)?;
+        }
         let when = || v.get("predicate").map(BlockPred::parse).transpose();
-        Ok(match kind_of(v, reg)? {
+        Ok(match kind {
             "all_of" => Act::AllOf(list(v, "effects")?.iter().map(|e| Act::parse(e, here)).collect::<R<_>>()?),
             "apply_mob_effect" => Act::Effect {
                 ids: set(field(v, "to_apply")?, "mob_effect")?.iter().filter_map(|n| super::effect::by_name(n)).collect(),
@@ -886,6 +898,7 @@ pub fn set(v: &Value, registry: &'static str) -> R<Vec<String>> {
 }
 
 pub fn sound(v: &Value) -> R<Heard> {
+    super::codec::of_json(|| super::codec::read(&super::component_format::SOUND, &predicate::json_tag(v))).result()?;
     let id = match v {
         Value::Object(o) => o.get("sound_id").ok_or_else(|| format!("No key sound_id in {v}")).and_then(id_of)?,
         _ => id_of(v)?,

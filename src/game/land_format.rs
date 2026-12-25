@@ -377,7 +377,7 @@ const A_PROVIDER: C = C::Own(|t| {
 const BY_NOISE: &[F] = &[Must("seed", Long), Must("noise", NOISE), Must("scale", PositiveF)];
 
 /// `BlockPredicate.CODEC`.
-const BLOCK_TEST: C = C::Own(|t| {
+pub(super) const BLOCK_TEST: C = C::Own(|t| {
     let kinds = By("type", &Named("block_predicate_type"), |kind| match kind {
         "all_of" | "any_of" => &[Must("predicates", List(&BLOCK_TEST))],
         "below_heightmap" => &[Must("heightmap", HEIGHTMAP)],

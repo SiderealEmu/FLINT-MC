@@ -19,6 +19,8 @@ pub fn check_packs() -> Vec<(&'static str, String, String)> {
             }
         }
     }
+    // (The tags of these registries are read with them, `ElementLookup.fromWritableRegistry`.)
+    names.extend(start_files::in_tags().iter().map(|(reg, id)| (*reg, false, id.clone())));
     let broken: std::collections::HashSet<(&str, String)> = out.iter().map(|(reg, id, _)| (*reg, start_files::full(id))).collect();
     let missing = codec::unbound(&names, |reg, id| broken.contains(&(reg, id.to_string())));
     out.extend(missing.into_iter().map(|(reg, e)| ("root", reg.to_string(), e)));
