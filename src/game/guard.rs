@@ -202,6 +202,8 @@ pub enum Push {
 pub struct Good {
     pub at: [f64; 3],
     pub up: f64,
+    /// How far it had fallen by then (`Player.fall_distance`).
+    pub fell: f64,
     pub clock: u32,
     pub dim: crate::world::dim::Dim,
 }
@@ -280,11 +282,16 @@ pub struct Moves {
     pub leapt: (u32, f64),
     /// The last move went nowhere and was taken for no tick (`Sim::guard_step`).
     pub twice: bool,
+    /// The last move went up by nothing the game has: that ends no fall. (Or it was put back: it
+    /// has no speed to go up by.)
+    pub risen: bool,
+    /// The last move went off some ground the client never said it came down on.
+    pub sprang: bool,
 }
 
 impl Default for Moves {
     fn default() -> Self {
-        Moves { vel: Moves::STILL, held: 0.0, fell: [0.0; 2], ground: [true; 2], debt: 0.0, ease: 0, fresh: 0, upright: 100, rested: 0, stuck: false, leapt: (0, f64::MIN), twice: false }
+        Moves { vel: Moves::STILL, held: 0.0, fell: [0.0; 2], ground: [true; 2], debt: 0.0, ease: 0, fresh: 0, upright: 100, rested: 0, stuck: false, leapt: (0, f64::MIN), twice: false, risen: false, sprang: false }
     }
 }
 
