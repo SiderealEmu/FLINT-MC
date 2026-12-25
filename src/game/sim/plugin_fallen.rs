@@ -61,6 +61,7 @@ impl Sim {
             Deed::OwnBody(id) => self.show_own_body(id, false),
             Deed::Fade(id) => self.end_fade(id),
             Deed::Screen(id) => self.end_opened_screen(id),
+            Deed::Sea(id) => self.plug_still_sea(id),
             Deed::ServerList => self.plug_server_list(None),
             // (Many at a time: `plugin_gone`.)
             Deed::Block(..) | Deed::Entity(_) => {}

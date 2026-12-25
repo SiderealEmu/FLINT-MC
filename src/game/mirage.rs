@@ -1,4 +1,4 @@
-//! Blocks one player is shown in place of the real ones (plugins' `show-blocks`). The game keeps
+//! Blocks one player is shown in place of the real ones (plugins' `show-blocks` and `show-sea`). The game keeps
 //! which they are and hears the clicks on them (`sim/plugin_mirages.rs`); the player's connection
 //! keeps those of the dimension they are in, and puts them wherever it would send the real block.
 //! Structures far away are shown the same way (`shade`), where the world has air. So are lights that
@@ -7,11 +7,12 @@
 
 use super::SectionChange;
 use super::shade::Shades;
-use crate::data::{behavior, generated as ids};
 use crate::data::blocks::registry;
+use crate::data::{behavior, generated as ids};
 use crate::game::mob::fluid;
 use crate::world::chunk::Chunk;
 use crate::world::{ChunkPos, World};
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -126,14 +127,26 @@ fn light_block(level: u8, wet: bool) -> u16 {
 
 /// Places whose new look the client has yet to be told. What a plugin shows may change everywhere
 /// from tick to tick (a sea with waves). A weak device, and whoever plays over a slow line, is told
-/// of fewer of the steps: each time how the places look then.
+/// of fewer of the steps: each time how the places look then. And a whole sea is told of in shares,
+/// so that everything else that is to be sent comes in between.
 #[derive(Default)]
 pub struct Late {
-    /// And whether it is told of Bedrock's second layer there (`Event::BlockChanged::layer`).
-    places: BTreeMap<[i32; 3], bool>,
+    /// By chunk, and whether it is told of Bedrock's second layer there (`Event::BlockChanged::layer`).
+    chunks: BTreeMap<(i32, i32), BTreeMap<[i32; 3], bool>>,
+    /// How many places that are.
+    count: usize,
     /// Not before then.
     next: Option<Instant>,
+    /// Where the next share goes on.
+    from: (i32, i32),
 }
+
+/// How many places make a share, about: 25 kB for a Java client.
+const SHARE: usize = 8192;
+/// Between two shares.
+const PAUSE: Duration = Duration::from_millis(10);
+/// The chunks so near to the player have the first half of each.
+const NEAR: i32 = 2;
 
 const TICK: Duration = Duration::from_millis(50);
 /// Ticks do not come to the millisecond.
@@ -141,22 +154,37 @@ const SLACK: Duration = Duration::from_millis(20);
 
 impl Late {
     pub fn is_empty(&self) -> bool {
-        self.places.is_empty()
+        self.count == 0
+    }
+
+    fn has(&self, chunk: ChunkPos) -> bool {
+        self.chunks.contains_key(&(chunk.x, chunk.z))
     }
 
     pub fn add(&mut self, pos: [i32; 3], layer: bool) {
-        *self.places.entry(pos).or_default() |= layer;
+        let place = self.chunks.entry((pos[0] >> 4, pos[2] >> 4)).or_default().entry(pos);
+        if let Entry::Vacant(_) = place {
+            self.count += 1;
+        }
+        *place.or_default() |= layer;
     }
 
     /// The client is about to be told of the real block there. Whether it was to be told of the
     /// second layer.
     pub fn drop(&mut self, pos: [i32; 3]) -> bool {
-        self.places.remove(&pos).unwrap_or_default()
+        let at = (pos[0] >> 4, pos[2] >> 4);
+        let Some(chunk) = self.chunks.get_mut(&at) else { return false };
+        let was = chunk.remove(&pos);
+        if chunk.is_empty() {
+            self.chunks.remove(&at);
+        }
+        self.count -= was.is_some() as usize;
+        was.unwrap_or_default()
     }
 
     /// The places to tell of now, which happens once in `every` ticks, and only if there is `room`
-    /// on the line.
-    pub fn take(&mut self, now: Instant, every: u8, room: bool) -> BTreeMap<[i32; 3], bool> {
+    /// on the line. When they are too many for once, those `near` the player come first.
+    pub fn take(&mut self, now: Instant, every: u8, room: bool, near: ChunkPos) -> BTreeMap<[i32; 3], bool> {
         if self.is_empty() || self.next.is_some_and(|t| now < t) {
             return BTreeMap::new();
         }
@@ -164,14 +192,35 @@ impl Late {
             self.next = Some(now + TICK);
             return BTreeMap::new();
         }
-        self.next = (every > 1).then(|| now + TICK * every as u32 - SLACK);
-        std::mem::take(&mut self.places)
+        let told = if self.count > SHARE { self.share(near) } else { self.all() };
+        let wait = if every > 1 { TICK * every as u32 - SLACK } else { PAUSE };
+        self.next = (every > 1 || !self.is_empty()).then(|| now + wait);
+        told
+    }
+
+    fn share(&mut self, near: ChunkPos) -> BTreeMap<[i32; 3], bool> {
+        let mut around: Vec<_> = (-NEAR..=NEAR).flat_map(|x| (-NEAR..=NEAR).map(move |z| (x, z))).collect();
+        around.sort_by_key(|(x, z)| x * x + z * z);
+        let mut around = around.into_iter().map(|(x, z)| (near.x + x, near.z + z));
+        let mut out = BTreeMap::new();
+        while out.len() < SHARE {
+            let chunk = if out.len() < SHARE / 2 { around.find(|c| self.chunks.contains_key(c)) } else { None };
+            // (All others have their turn, whatever happens in the first ones meanwhile.)
+            let turn = || self.chunks.range(self.from..).next().or_else(|| self.chunks.first_key_value()).map(|c| *c.0);
+            let Some(at) = chunk.or_else(turn) else { break };
+            if chunk.is_none() {
+                self.from = (at.0, at.1 + 1);
+            }
+            out.append(&mut self.chunks.remove(&at).unwrap_or_default());
+        }
+        self.count -= out.len();
+        out
     }
 
     /// All of them, whenever they were due.
     pub fn all(&mut self) -> BTreeMap<[i32; 3], bool> {
-        self.next = None;
-        std::mem::take(&mut self.places)
+        (self.next, self.count) = (None, 0);
+        std::mem::take(&mut self.chunks).into_values().flatten().collect()
     }
 
     /// When to ask again, if some wait.
@@ -222,6 +271,11 @@ impl Mirages {
         }
     }
 
+    /// Whether the sea is shown as it is, everywhere.
+    pub fn sea_is_still(&self) -> bool {
+        self.seas.is_empty()
+    }
+
     /// The sea to show in a chunk that the client just got as it really is, with
     /// `Event::BlockChanged::layer`.
     pub fn sea_of(&self, chunk: ChunkPos, world: &World) -> Vec<([i32; 3], u16, bool)> {
@@ -255,9 +309,7 @@ impl Mirages {
             Some((pos, shown.unwrap_or_else(|| self.unlit(pos, real)), layer || water_layer(real)))
         };
         let told = late.into_iter().filter_map(look).collect();
-        if self.late.is_empty() {
-            self.gone.clear();
-        }
+        self.gone.retain(|chunk, _| self.late.has(*chunk));
         told
     }
 
@@ -395,7 +447,7 @@ impl Mirages {
         self.shades.clear();
         self.lights.clear();
         self.lit.clear();
-        self.late.places.clear();
+        self.late.all();
     }
 }
 
@@ -459,7 +511,7 @@ mod tests {
         let at = |ticks: u32| start + TICK * ticks;
         let mut tell = |tick, every, room, pos: &[i32]| {
             pos.iter().for_each(|&x| late.add([x, 0, 0], x == 2));
-            let told: Vec<_> = late.take(at(tick), every, room).into_iter().map(|(p, layer)| (p[0], layer)).collect();
+            let told: Vec<_> = late.take(at(tick), every, room, ChunkPos { x: 0, z: 0 }).into_iter().map(|(p, layer)| (p[0], layer)).collect();
             (told, late.next_due().map(|t| (t + SLACK - start).as_millis() / 50))
         };
         // Who copes hears of each step at once.
@@ -477,5 +529,32 @@ mod tests {
         // The real block is there again.
         late.add([2, 0, 0], true);
         assert!(late.drop([2, 0, 0]) && !late.drop([2, 0, 0]) && late.is_empty());
+    }
+
+    /// A sea that changes everywhere all the time: whoever sees it is told of a share at a time, first of what
+    /// is near, and everything has its turn.
+    #[test]
+    fn a_whole_sea_is_told_of_in_shares() {
+        let (mut late, start, near) = (Late::default(), Instant::now(), ChunkPos { x: 3, z: -4 });
+        let sea = |late: &mut Late| (0..256 * 400).for_each(|i| late.add([i % 320 - 160, 62, i / 320 - 160], false));
+        let mut told: HashMap<(i32, i32), usize> = HashMap::new();
+        let mut now = start;
+        for _ in 0..30 {
+            sea(&mut late);
+            let share = late.take(now, 1, true, near);
+            assert!((SHARE..SHARE + 256).contains(&share.len()), "{}", share.len());
+            let chunks: BTreeSet<_> = share.keys().map(|p| (p[0] >> 4, p[2] >> 4)).collect();
+            assert!(chunks.contains(&(3, -4)) && chunks.contains(&(4, -3)) && chunks.len() == share.len() / 256);
+            chunks.into_iter().for_each(|c| *told.entry(c).or_default() += 1);
+            assert_eq!((late.count, late.next_due()), (256 * 400 - share.len(), Some(now + PAUSE)));
+            now += PAUSE;
+        }
+        assert_eq!((told.len(), told[&(3, -4)]), (400, 30));
+        // What is left goes when it stands still.
+        while !late.is_empty() {
+            assert!(!late.take(now, 1, true, near).is_empty());
+            now += PAUSE;
+        }
+        assert_eq!((late.next_due(), late.chunks.len()), (None, 0));
     }
 }

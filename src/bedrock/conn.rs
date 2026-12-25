@@ -3643,6 +3643,11 @@ impl Conn {
                 for (chunk, sea) in list.iter() {
                     self.mirages.set_sea(*chunk, sea.clone(), self.loaded.contains(chunk));
                 }
+                // (As with lights.)
+                if self.mirages.sea_is_still() {
+                    let late = self.mirages.late.all();
+                    self.tell_late(late);
+                }
             }
             Event::BlockEntityData { x, y, z, state, data, .. } if self.mirages.at([*x, *y, *z]).is_none() => {
                 if self.loaded.contains(&ChunkPos::of_block(*x, *z)) {

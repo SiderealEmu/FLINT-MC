@@ -2454,8 +2454,8 @@ interface types {
         /// last word of its name in the file: `walk` for `animation.beetle.walk`. Five play
         /// by themselves: `idle` and `walk` as it stands or walks, `attack` as it strikes,
         /// `hurt` and `death` (the game takes a dead mob away after one second). The others
-        /// play when the plugin says so (`server.play-animation`). Only numbers are read, no
-        /// Molang formulas.
+        /// play when the plugin says so (`server.play-animation`). Numbers may be formulas
+        /// (Molang): the guide has what they can ask for.
         animations: option<string>,
         /// The bone that turns to where the mob looks.
         head: option<string>,
@@ -2709,8 +2709,8 @@ interface types {
         /// `rightLeg`, `leftLeg`, and `view`: the right hand and its item as the player sees
         /// them through their own eyes. A bone stands as the animation says, whatever the
         /// player does meanwhile; only the head goes on looking where the player looks, turned
-        /// by that much more. Bones an animation does not name are left alone. Only numbers are
-        /// read, no formulas, and of a bone its `rotation` and `position`.
+        /// by that much more. Bones an animation does not name are left alone. Read are a bone's
+        /// `rotation` and `position`; formulas may ask for the time only (`query.anim_time`).
         file: string,
         /// What a Java player without the companion mod sees in place of an animation, by its
         /// name. Of those not named they see nothing.

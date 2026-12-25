@@ -3447,7 +3447,12 @@ impl server::Host for State {
     }
 
     fn show_sea(&mut self, player: i32, chunks: Vec<ShownSea>) -> Result<(), String> {
-        self.host().show_sea(player, &chunks)
+        self.lightly().show_sea(player, &chunks)?;
+        // (Taking a sea back is no deed: the chunks it is still in are the rest of one.)
+        if chunks.iter().any(|c| c.heights.iter().any(|h| *h != 0)) {
+            self.did(Deed::Sea(player), true);
+        }
+        Ok(())
     }
 
     fn show_real_blocks(&mut self, player: i32) {

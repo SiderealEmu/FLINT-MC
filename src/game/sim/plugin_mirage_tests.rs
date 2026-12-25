@@ -86,7 +86,9 @@ fn many_real_blocks_come_back_at_once() {
     blocks(&mut ra);
     s.plug_show_blocks(a, &of(None)).unwrap();
     let layers = |ra: &mut Rx| -> Vec<Vec<bool>> {
-        std::iter::from_fn(|| ra.try_recv().ok()).filter_map(|e| if let Event::BlocksChanged(c) = &*e { Some(c.blocks.iter().map(|b| b.2).collect()) } else { None }).collect()
+        std::iter::from_fn(|| ra.try_recv().ok())
+            .filter_map(|e| if let Event::BlocksChanged(c) = &*e { Some(c.blocks.iter().map(|b| b.2).collect()) } else { None })
+            .collect()
     };
     assert_eq!(layers(&mut ra), [[false; 5]]);
     // Bedrock is told of the water in kelp, and that it is gone.
@@ -315,7 +317,9 @@ fn entities_only_some_players_see() {
 
 /// The lights a client is told of, by place.
 fn lights(rx: &mut Rx) -> Vec<Vec<([i32; 3], u8)>> {
-    std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::Lights(l) = &*e { Some(l.iter().map(|(p, v)| (*p, *v)).collect()) } else { None }).collect()
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|e| if let Event::Lights(l) = &*e { Some(l.iter().map(|(p, v)| (*p, *v)).collect()) } else { None })
+        .collect()
 }
 
 #[test]
@@ -377,10 +381,10 @@ fn a_light_gives_way_to_blocks() {
 
     // The client is told of where one was and of where one is, together.
     let now = std::time::Instant::now();
-    m.late.take(now, 1, true);
+    m.late.take(now, 1, true, ChunkPos { x: 0, z: 0 });
     m.set_lights(&[([2, -59, 1], 14), ([3, -59, 1], 5)].into(), &s.world);
     m.set_lights(&[([2, -59, 1], 14), ([3, -59, 1], 6)].into(), &s.world);
-    let told: Vec<_> = m.late.take(now, 1, true).into_keys().map(|at| (at[0], m.now_at(at, &s.world).map(|b| m.lit(at, b)))).collect();
+    let told: Vec<_> = m.late.take(now, 1, true, ChunkPos { x: 0, z: 0 }).into_keys().map(|at| (at[0], m.now_at(at, &s.world).map(|b| m.lit(at, b)))).collect();
     assert_eq!(told, [(1, Some(0)), (2, Some(level("14", "false"))), (3, Some(level("6", "false")))]);
     // Who gets the chunk gets them with it.
     let listed: Vec<_> = m.of_chunk(ChunkPos { x: 0, z: 0 }, &s.world).into_iter().map(|(at, b)| (at[0], m.lit(at, b))).collect();

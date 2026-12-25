@@ -3525,6 +3525,11 @@ impl Play {
                 for (chunk, sea) in list.iter() {
                     self.mirages.set_sea(*chunk, sea.clone(), self.loaded.contains(chunk));
                 }
+                // (As with lights.)
+                if self.mirages.sea_is_still() {
+                    let late = self.mirages.late.all();
+                    self.tell_late(late);
+                }
             }
             // (Told of in `mirages_turn`. When the last ones go out it is now: a live update may be next.)
             Event::Lights(lights) => {

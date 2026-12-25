@@ -314,7 +314,7 @@ impl Conn {
         let (share, rest) = if self.tune.blocked { (2, WITH_CHUNKS) } else { (1, 1) };
         let room = self.backlog() < share * self.tune.tuner.chunk_bytes(self.tune.room);
         let every = self.tune.tuner.profile().entity_every.max(rest);
-        let late = self.mirages.late.take(now, every, room);
+        let late = self.mirages.late.take(now, every, room, self.center.unwrap_or(ChunkPos { x: 0, z: 0 }));
         self.tell_late(late);
     }
 

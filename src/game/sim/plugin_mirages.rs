@@ -79,7 +79,7 @@ impl Sim {
         for c in chunks {
             let (dim, x, z) = (game_dim(c.chunk.dimension), c.chunk.x, c.chunk.z);
             let (low, high) = c.heights.iter().fold((0, 0), |(l, h), v| (v.div_euclid(8).min(l), v.div_euclid(8).max(h)));
-            let inside = |y: i64| (dim.min_y() as i64..=dim.max_y() as i64).contains(&y);
+            let inside = |y: i64| (dim.min_y() as i64..dim.max_y() as i64).contains(&y);
             if x.unsigned_abs() >= 1_875_000 || z.unsigned_abs() >= 1_875_000 || !inside(c.y as i64 + low as i64) || !inside(c.y as i64 + high as i64 + 1) {
                 return Err(format!("the sea at {} of chunk {x} {z} is outside the world", c.y));
             }
@@ -112,13 +112,17 @@ impl Sim {
         Ok(())
     }
 
+    /// A player sees the sea as it is again.
+    pub(super) fn plug_still_sea(&mut self, id: i32) {
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.seas.is_empty()) else { return };
+        let here = p.snap.dim;
+        let gone = std::mem::take(&mut p.seas);
+        p.send(Event::Seas(gone.into_keys().filter(|(dim, _)| *dim == here).map(|(_, at)| (at, None)).collect()));
+    }
+
     /// A player sees everything as it is again.
     pub(super) fn plug_show_real(&mut self, id: i32) {
-        if let Some(p) = self.players.get_mut(&id).filter(|p| !p.seas.is_empty()) {
-            let here = p.snap.dim;
-            let gone = std::mem::take(&mut p.seas);
-            p.send(Event::Seas(gone.into_keys().filter(|(dim, _)| *dim == here).map(|(_, at)| (at, None)).collect()));
-        }
+        self.plug_still_sea(id);
         let Some(p) = self.players.get_mut(&id).filter(|p| !p.mirages.is_empty()) else { return };
         let here = p.snap.dim;
         let gone = std::mem::take(&mut p.mirages);

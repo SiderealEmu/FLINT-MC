@@ -362,7 +362,7 @@ impl Play {
         if self.mirages.late.is_empty() {
             return;
         }
-        let late = self.mirages.late.take(now, self.tune.tuner.profile().entity_every, true);
+        let late = self.mirages.late.take(now, self.tune.tuner.profile().entity_every, true, self.center);
         self.tell_late(late);
     }
 
