@@ -7,6 +7,7 @@ use super::packmeta::{self, Filter};
 use crate::game::features::{Features, Flag};
 use crate::game::predicate::json_tag;
 use crate::game::{codec, component_format, plugin_packs};
+use crate::memory::Cold;
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use std::borrow::Cow;
@@ -53,7 +54,8 @@ pub(in crate::game::sim) struct Counting {
 /// A pack's file as it lies there: what is packed is unpacked by who wants to read it.
 pub(in crate::game::sim) enum Raw {
     Read(Vec<u8>),
-    Own(&'static [u8]),
+    /// A plugin's.
+    Own(Cold),
     /// Which file of a zip file it is.
     Zipped(Arc<Zip>, usize),
 }
@@ -63,8 +65,16 @@ impl Raw {
     pub fn read(&self) -> Result<Cow<'_, [u8]>, String> {
         match self {
             Raw::Read(b) => Ok(Cow::Borrowed(b)),
-            Raw::Own(b) => Ok(Cow::Borrowed(b)),
+            Raw::Own(b) => b.read().map(Cow::Owned).map_err(|e| format!("it cannot be read back: {e}")),
             Raw::Zipped(zip, at) => zip.read(*at).map(Cow::Owned).ok_or_else(|| "it cannot be unpacked: the zip file is damaged".into()),
+        }
+    }
+
+    /// The file for later, None if it is damaged.
+    pub fn keep(&self) -> Option<Cold> {
+        match self {
+            Raw::Own(b) => Some(b.clone()),
+            _ => self.read().ok().map(|b| Cold::new(b.into_owned())),
         }
     }
 
@@ -78,7 +88,7 @@ impl Raw {
         let mut h = std::hash::DefaultHasher::new();
         match self {
             Raw::Read(b) => h.write(b),
-            Raw::Own(b) => h.write(b),
+            Raw::Own(b) => h.write(&b.read().unwrap_or_default()),
             Raw::Zipped(zip, at) => {
                 h.write_u16(zip.entries[*at].1);
                 h.write(zip.packed(*at).unwrap_or_default());
@@ -203,7 +213,7 @@ impl Pack {
         let roots: Vec<String> = std::iter::once(String::new()).chain(self.overlays.iter().map(|o| format!("{o}/"))).collect();
         match &self.src {
             Src::BuiltIn => {}
-            Src::Plugin(i) => out.extend(plugin_packs::get()[*i].files.iter().map(|(path, bytes)| (path.clone(), Raw::Own(bytes)))),
+            Src::Plugin(i) => out.extend(plugin_packs::get()[*i].files.iter().map(|(path, bytes)| (path.clone(), Raw::Own(bytes.clone())))),
             Src::Experiment(f) => {
                 let all = crate::vanilla::experiments();
                 for name in all.names() {

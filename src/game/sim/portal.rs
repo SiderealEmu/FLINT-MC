@@ -393,10 +393,10 @@ impl Sim {
         let back = self.dim();
         if dim == from {
             self.enter(from);
-            self.back_in_the_same_level(id, pos);
+            self.back_in_the_same_level(id, pos, Crossing::Poem);
             self.tell_all_about_them(id);
         } else {
-            self.change_dimension(id, dim, pos, false);
+            self.change_dimension_by(id, dim, pos, (pos, 0), Crossing::Poem);
         }
         self.enter(back);
     }

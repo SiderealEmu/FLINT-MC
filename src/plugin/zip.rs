@@ -123,8 +123,9 @@ fn halves_well(png: &[u8]) -> Cow<'_, [u8]> {
 }
 
 #[cfg(test)]
-pub fn read(zip: &[u8]) -> Vec<(String, Vec<u8>)> {
+pub fn read(zip: &crate::memory::Cold) -> Vec<(String, Vec<u8>)> {
     use std::io::Read;
+    let zip = zip.read().unwrap();
     let u16_at = |i: usize| u16::from_le_bytes([zip[i], zip[i + 1]]) as usize;
     let u32_at = |i: usize| u32::from_le_bytes([zip[i], zip[i + 1], zip[i + 2], zip[i + 3]]) as usize;
     let end = zip.len() - 22;

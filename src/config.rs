@@ -655,6 +655,9 @@ pub struct BedrockConfig {
     /// Show item displays with an entity of Flint's own (`bedrock/hand.rs`) to players who have
     /// one of its packs, instead of the way that works without a pack.
     pub display_entity: bool,
+    /// Name land to clients that keep it from earlier, and send only what they lack
+    /// (`bedrock/conn/keep.rs`).
+    pub client_cache: bool,
     /// Public IP address(es) to give NetherNet clients, comma-separated, for servers behind
     /// NAT or a proxy. Empty: the address the client reached and the local address.
     pub public_address: String,
@@ -777,6 +780,7 @@ impl Default for BedrockConfig {
             lan_visibility: true,
             split_screen: true,
             display_entity: false,
+            client_cache: false,
             public_address: String::new(),
             tls_cert: String::new(),
             tls_key: String::new(),
@@ -1007,6 +1011,10 @@ split_screen = true
 # it on a real phone or console yet; without it they move in small steps where they never
 # rest. Only for players who have a pack of Flint's (Java's look, or what plugins add).
 display_entity = false
+# To try out: a player's own game keeps the land it was sent, and who comes back to it is only
+# sent what changed (Bedrock's "client blob cache"). Nobody has seen it with a real phone or
+# console yet. Consoles that keep nothing are sent all land as ever.
+client_cache = false
 # Behind NAT, clients are told to use the address they connected to. Set the public IP
 # here (comma-separated for several) if they reach the server some other way, like a proxy.
 public_address = ""

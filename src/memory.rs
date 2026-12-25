@@ -27,8 +27,12 @@ mod shelf;
 #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
 mod trays;
 
+mod cold;
 mod kept;
+mod mapped;
+pub use cold::{Cold, lie_in};
 pub use kept::{Kept, put_away};
+pub use mapped::let_go;
 
 #[cfg(feature = "mimalloc")]
 use std::alloc::{GlobalAlloc, Layout};

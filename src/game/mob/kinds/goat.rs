@@ -236,7 +236,7 @@ impl Behavior for Goat {
     fn eating_sound(&self, m: &mut Mob, cx: &mut Cx) {
         let pitch = m.rng.float() * 0.4 + 0.8;
         let java = if screams(m) { "entity.goat.screaming.eat" } else { "entity.goat.eat" };
-        combat::mob_sound(m, cx, java, "", 1.0, pitch);
+        combat::sound_along(m, cx, java, "", 1.0, pitch);
     }
     fn step_sound(&self, m: &mut Mob, cx: &mut Cx, _pos: [i32; 3], _state: u16) {
         combat::mob_sound(m, cx, "entity.goat.step", "step", 0.15, 1.0);

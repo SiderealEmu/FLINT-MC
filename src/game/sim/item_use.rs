@@ -457,7 +457,7 @@ impl Sim {
     /// The puff of water boiling away in the Nether (`BucketItem.emptyContents`).
     pub(super) fn boil_smoke(&self, p: P) {
         if let Some(smoke) = particle::by_name("minecraft:large_smoke").and_then(|ty| particle::parse(ty, None).ok()) {
-            let ev = crate::game::command_out::CmdEvent::Particle { particle: smoke, force: false, pos: pos_f(p), delta: [1.0; 3], speed: 0.0, count: 8 };
+            let ev = crate::game::command_out::CmdEvent::Drifting { particle: smoke, pos: pos_f(p), spread: [1.0; 3], speed: [0.0; 3], random: 1, count: 8 };
             self.broadcast_near_java(pos_f(p), 32.0, Event::Cmd(Arc::new(ev)));
         }
     }

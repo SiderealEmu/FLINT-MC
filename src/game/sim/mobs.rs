@@ -1477,6 +1477,11 @@ impl Sim {
     /// `Mob.pickUpItem` for an `Action::PickUp`: the mob is asked again (another mob may
     /// have taken the item first this tick), then takes what it wants from the stack.
     fn mob_pick_up(&mut self, id: i32, item: i32, env: &Env, region: &Region, more: &mut Vec<Action>) {
+        self.mob_picks_up(id, item, env, region, more, false);
+    }
+
+    /// `asked`: plugins have nothing against it.
+    fn mob_picks_up(&mut self, id: i32, item: i32, env: &Env, region: &Region, more: &mut Vec<Action>, asked: bool) {
         // `Raider.pickUpItem`: the banner a raid wave lost.
         if self.entities.get(&item).is_some_and(|e| matches!(&e.body, Body::Item { pickup_delay, .. } if *pickup_delay <= 0))
             && self.mobs.list.get(&id).is_some_and(|m| m.can_pick_up_loot)
@@ -1498,6 +1503,10 @@ impl Sim {
         let b = m.b;
         if !b.wants_to_pick_up(m, &cx, stack) {
             return;
+        }
+        if !asked && self.plugins.wants(Ev::MobPickup) {
+            // (It is looked at anew: a plugin may have done something to either.)
+            return if self.plugin_mob_pickup(id, item) { self.mob_picks_up(id, item, env, region, more, true) };
         }
         let before = stack.clone();
         // Those that take things in their own way tell of it before they hold them.
@@ -1776,6 +1785,14 @@ impl Sim {
                     }
                     // (A data pack's own sound, by its full name.)
                     None if java.contains(':') => self.fx_sound(java, source, pos, volume, pitch),
+                    // (Java players have a volume slider for each source; by its name alone this
+                    // one would be another's, such as a pillager's crossbow a player's.)
+                    None if !java.is_empty() && crate::java::conn::sound_source(java) != source as i32 => {
+                        self.broadcast_only(Some(Edition::Java), Event::MobSound { java, bedrock: "", pos, volume, pitch, source, entity: "", baby: false, block: 0 });
+                        if !bedrock.is_empty() {
+                            self.broadcast_only(Some(Edition::Bedrock), Event::Sound { java, bedrock, pos, volume, pitch });
+                        }
+                    }
                     None => self.broadcast(Event::Sound { java, bedrock, pos, volume, pitch }),
                 },
                 Action::Decor(note) => self.decor_note(note),
@@ -2031,6 +2048,7 @@ impl Sim {
                     self.landing_dust(state, pos, count);
                     updates.push(MobUpdate::LandingDust { id });
                 }
+                Action::MooshroomPuff { name, pos, count } => self.mooshroom_puff(name, pos, count),
                 Action::Snowflake { pos } => self.snowflake(pos),
                 Action::Passed { blocks } => blocks.into_iter().for_each(|(p, how)| self.passed(p, how)),
                 Action::BubbleBurst { pos } => self.bubble_burst(pos),

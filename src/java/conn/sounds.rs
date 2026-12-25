@@ -26,7 +26,7 @@ const AMBIENT: i32 = 8;
 /// The `SoundSource` vanilla plays a world sound with, by the sound's name. Sounds of mobs
 /// carry their own source (`Event::MobSound`); these are the ones of blocks, players, items
 /// in use and projectiles.
-pub(super) fn sound_source(name: &str) -> i32 {
+pub(crate) fn sound_source(name: &str) -> i32 {
     let Some((group, rest)) = name.split_once('.') else { return BLOCKS };
     let of = rest.split('.').next().unwrap_or("");
     match (group, of) {

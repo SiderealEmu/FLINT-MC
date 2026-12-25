@@ -97,6 +97,8 @@ struct Play<'a> {
     done: Option<(usize, String)>,
     /// What is in the console: with the step, and whether it is an error nobody expected.
     console: Vec<(usize, String, bool)>,
+    /// What plugins warned of, with the step.
+    warned: Vec<(usize, String)>,
     ticks: u32,
     requests: i32,
     flat: bool,
@@ -108,7 +110,7 @@ pub(super) fn play(sim: &mut Sim, part: &Part) {
     // (The same dice every time.)
     fastrand::seed(1);
     let mut play =
-        Play { sim, edition: part.edition, guests: Vec::new(), step: 0, since: 0, done: None, console: Vec::new(), ticks: 0, requests: 0, flat: part.flat };
+        Play { sim, edition: part.edition, guests: Vec::new(), step: 0, since: 0, done: None, console: Vec::new(), warned: Vec::new(), ticks: 0, requests: 0, flat: part.flat };
     if part.first {
         play.quiet_world();
     }
@@ -292,6 +294,14 @@ fn pages(book: &ItemStack) -> Vec<String> {
     c.list("pages").map_or(Vec::new(), |l| l.iter().map(page).collect())
 }
 
+/// Where in the test something was, for people.
+fn on_line(steps: &[Step], step: usize) -> String {
+    match step.checked_sub(1).and_then(|i| steps.get(i)) {
+        Some(s) => format!("on line {} ({})", s.line, s.text),
+        None => "as the server started".into(),
+    }
+}
+
 type Done = Result<(), String>;
 
 impl Play<'_> {
@@ -327,6 +337,7 @@ impl Play<'_> {
                 self.read_log();
                 let mut why = vec![why];
                 why.extend(self.mishaps(steps));
+                why.extend(self.warnings(steps));
                 return Some(Failed { line: step.line, step: step.text.clone(), why });
             }
             if step.what.does() {
@@ -339,11 +350,14 @@ impl Play<'_> {
     /// What went wrong without a line of the test that expected it: errors in the log, and
     /// commands of the console that failed.
     fn mishaps(&self, steps: &[Step]) -> Vec<String> {
-        let at = |step: usize| match step.checked_sub(1).and_then(|i| steps.get(i)) {
-            Some(s) => format!("on line {} ({})", s.line, s.text),
-            None => "as the server started".into(),
-        };
-        self.console.iter().filter(|(_, _, error)| *error).map(|(step, text, _)| format!("an error {}: {text}", at(*step))).collect()
+        self.console.iter().filter(|(_, _, error)| *error).map(|(step, text, _)| format!("an error {}: {text}", on_line(steps, *step))).collect()
+    }
+
+    /// What plugins warned of in the log, which may be why: the last few.
+    fn warnings(&self, steps: &[Step]) -> Vec<String> {
+        const MOST: usize = 5;
+        let last = &self.warned[self.warned.len().saturating_sub(MOST)..];
+        last.iter().map(|(step, text)| format!("a warning {}: {text}", on_line(steps, *step))).collect()
     }
 
     /// Such a mistake is one of the test's, too, unless the console was to see it.
@@ -360,6 +374,10 @@ impl Play<'_> {
     /// What the server wrote into its log since.
     fn read_log(&mut self) {
         for (level, text) in crate::logger::taken() {
+            // (`[shop] no such item`: a plugin's own words.)
+            if level == log::Level::Warn && text.starts_with('[') {
+                self.warned.push((self.step, plain(&text)));
+            }
             self.console.push((self.step, plain(&text), level == log::Level::Error));
         }
     }
@@ -1555,5 +1573,13 @@ mod tests {
         }
         assert!(said[tests.len() + 1].starts_with("  ok    the last one goes well"), "{said:?}");
         assert!(said.last().unwrap().starts_with("6 of 7 tests failed in "), "{said:?}");
+        // What the plugin warned of in the log may be why.
+        let settings = dir.join("bank/server/plugins/bank");
+        std::fs::create_dir_all(&settings).unwrap();
+        std::fs::write(settings.join("config.toml"), "webhook = \"https://example.com/paid\"\n").unwrap();
+        let file = dir.join("bank/bank.test");
+        std::fs::write(&file, "test payments are told of\nAlex joins on java\nAlex sees \"Paid\"\n").unwrap();
+        let Some((good, said)) = tested("bank", &file) else { return };
+        assert!(!good && said[1].contains("a warning as the server started: [bank] the server's owner has not allowed this plugin"), "{said:?}");
     }
 }

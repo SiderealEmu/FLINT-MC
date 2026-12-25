@@ -108,7 +108,9 @@ fn strays_bogged_and_parched_tip_their_arrows() {
         let _p = join(&mut t, [10.5, -60.0, 0.5]);
         let sk = t.summon(name, [0.5, -60.0, 0.5]).unwrap();
         let mut found = None;
-        for _ in 0..200 {
+        // It circles round the player, and one in some hundreds came so close that its first arrows
+        // landed within the tick they were loosed in: it shoots until one is seen in the air.
+        for _ in 0..4000 {
             run(&mut t, 1);
             if let Some(a) = arrows_of(&t, sk).first() {
                 found = Some(pj::proj(&t.mobs.list[a]).unwrap().item.clone());
@@ -147,6 +149,11 @@ fn skeletons_in_powder_snow_become_strays() {
     // Bedrock's sound is one of what it was, not of what it becomes.
     let heard = std::iter::from_fn(|| rp.try_recv().ok()).find_map(|e| if let Event::MobSound { bedrock: "convert_to_stray", entity, .. } = *e { Some(entity.to_string()) } else { None });
     assert_eq!(heard.as_deref(), Some("minecraft:skeleton"));
+    // One that comes back with its land has not felt the snow yet, and begins anew.
+    let late = t.summon_nbt("skeleton", [0.5, -60.0, 0.5], &nbt("{StrayConversionTime:10}")).unwrap();
+    assert!(t.mobs.list[&late].data.bool(meta::SKELETON_STRAY_CONVERSION));
+    run(&mut t, 20);
+    assert!(!t.mobs.list[&late].data.bool(meta::SKELETON_STRAY_CONVERSION), "no longer shaking");
 }
 
 #[test]

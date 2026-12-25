@@ -101,9 +101,9 @@ fn prepare_java() {
 }
 
 /// Kept on disk too, for a look inside.
-fn save(name: &str, zip: &[u8]) {
+fn save(name: &str, zip: &crate::memory::Cold) {
     let dir = folder();
-    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(name), zip)) {
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(name), zip.read()?)) {
         log::debug!("cannot save the look's pack in {}: {e}", dir.display());
     }
 }

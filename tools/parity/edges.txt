@@ -1,0 +1,832 @@
+# Commands at their edges, asked one after the other (edges.py). Each may count on those before it.
+forceload add -32 -32 47 47
+kill @e[type=!player]
+fill 0 -50 0 8 -40 8 air
+fill 0 -50 0 3 -47 3 air
+fill 0 -50 0 3 -47 3 air replace stone
+fill 0 -50 0 0 -50 0 stone hollow
+fill 0 -50 0 1 -49 1 stone hollow
+fill 0 -50 0 2 -48 2 stone hollow
+fill 0 -50 0 2 -48 2 stone outline
+fill 0 -50 0 2 -48 2 stone keep
+fill 0 -50 0 2 -48 2 dirt keep
+fill 0 -50 0 2 -48 2 dirt replace #air
+fill 0 -50 0 2 -48 2 dirt replace #air strict
+fill 0 -50 0 2 -48 2 dirt replace stone hollow
+fill 0 -50 0 2 -48 2 dirt replace stone destroy
+fill 0 -50 0 2 -48 2 air destroy
+fill 0 -50 0 2 -48 2 air strict
+fill 0 319 0 2 319 2 stone
+fill 0 319 0 2 320 2 stone
+fill 0 319 0 2 319 2 air
+fill 0 -64 0 40 -30 40 air
+fill 0 -50 0 31 -19 32 air
+fill 0 -50 0 31 -19 31 air
+fill 0 -50 0 1 -50 0 chest{Items:[{id:"stone",count:3,Slot:0b}]}
+fill 0 -50 0 1 -50 0 chest
+fill 0 -50 0 1 -50 0 chest{Items:[{id:"stone",count:3,Slot:0b}]}
+fill 0 -50 0 1 -50 0 chest[facing=north]
+fill 0 -50 0 1 -50 0 chest{}
+execute if blocks 0 -50 0 0 -50 0 1 -50 0 all
+execute if blocks 0 -50 0 0 -50 0 1 -50 0 masked
+data merge block 0 -50 0 {CustomName:"a"}
+execute if blocks 0 -50 0 0 -50 0 1 -50 0 all
+execute if blocks 0 -50 0 0 -50 0 1 -50 0 masked
+data merge block 1 -50 0 {CustomName:"a"}
+execute if blocks 0 -50 0 0 -50 0 1 -50 0 all
+data merge block 1 -50 0 {lock:{}}
+data merge block 1 -50 0 {foo:1}
+execute if blocks 0 -50 0 0 -50 0 1 -50 0 all
+item replace block 0 -50 0 container.0 with stone 5
+execute if blocks 0 -50 0 0 -50 0 1 -50 0 all
+item replace block 1 -50 0 container.0 with stone 5
+execute if blocks 0 -50 0 0 -50 0 1 -50 0 all
+item replace block 1 -50 0 container.27 with stone 5
+item replace block 1 -50 0 container.0 with air
+item replace block 1 -50 0 container.0 with stone 65
+item replace block 1 -50 0 container.0 with ender_pearl 17
+item replace block 1 -50 0 container.0 with ender_pearl 0
+execute if items block 1 -50 0 container.* *
+execute if items block 1 -50 0 container.* stone
+execute if items block 1 -50 0 container.5 *
+execute unless items block 1 -50 0 container.5 *
+execute if items block 1 -50 0 container.* *[count=5]
+execute if items block 1 -50 0 container.* *[count={min:6}]
+execute if items block 1 -50 0 container.* *[!damage]
+execute if items block 1 -50 0 container.* *[custom_data~{}]
+execute if items block 1 -50 0 container.* *[custom_data={}]
+execute if data block 1 -50 0 Items[]
+execute if data block 1 -50 0 Items[9]
+execute if data block 1 -50 0 {}
+execute if data block 1 -50 0 {Items:[]}
+execute if data block 1 -50 0 {Items:[{}]}
+execute if data block 1 -50 0 Items[{count:5}]
+execute if data block 1 -50 0 Items[{count:5b}]
+execute if data storage a:none {}
+execute if data storage a:none a
+execute if entity @e[tag=nobody]
+execute unless entity @e[tag=nobody]
+execute if entity nobody
+execute if score nobody nothing matches 1
+scoreboard objectives add o1 dummy
+scoreboard objectives add o1 dummy
+scoreboard objectives add o2 dummy "two"
+execute if score nobody o1 matches 1
+execute unless score nobody o1 matches 1
+execute if score nobody o1 = nobody o2
+scoreboard players set a o1 5
+scoreboard players set b o1 0
+execute if score a o1 = c o1
+execute unless score a o1 = c o1
+execute if score c o1 = a o1
+scoreboard players operation a o1 /= b o1
+scoreboard players operation a o1 %= b o1
+scoreboard players operation a o1 = c o1
+scoreboard players get c o1
+scoreboard players get a o1
+scoreboard players set a o1 -7
+scoreboard players set b o1 2
+scoreboard players operation a o1 /= b o1
+scoreboard players set a o1 -7
+scoreboard players operation a o1 %= b o1
+scoreboard players set a o1 7
+scoreboard players set b o1 -2
+scoreboard players operation a o1 %= b o1
+scoreboard players set a o1 -2147483648
+scoreboard players set b o1 -1
+scoreboard players operation a o1 /= b o1
+scoreboard players operation a o1 *= b o1
+scoreboard players remove a o1 1
+scoreboard players add a o1 2147483647
+scoreboard players add a o1 -1
+scoreboard players add a o1 0
+scoreboard players operation a o1 >< a o1
+scoreboard players operation a o1 >< b o1
+scoreboard players operation * o1 += * o1
+scoreboard players operation zz o1 < a o1
+scoreboard players operation zy o1 > a o1
+scoreboard players reset zy o2
+scoreboard players reset zy
+scoreboard players reset zy
+scoreboard players list zy
+scoreboard players list zz
+scoreboard players list *
+scoreboard players set * o2 3
+scoreboard players enable a o1
+scoreboard players enable a t
+scoreboard objectives add t trigger
+scoreboard players enable a t
+scoreboard players enable a t
+trigger t
+scoreboard players display name a o1 "x"
+scoreboard players display name a o1 "x"
+scoreboard players display name a o1
+scoreboard players display name a o1
+scoreboard players display numberformat a o1 fixed "q"
+scoreboard players display numberformat a o1 blank
+scoreboard players display numberformat a o1
+scoreboard objectives modify o1 displayname "o1"
+scoreboard objectives modify o1 displayname "o1"
+scoreboard objectives modify o1 rendertype hearts
+scoreboard objectives modify o1 rendertype hearts
+scoreboard objectives modify o1 numberformat
+scoreboard objectives modify o1 numberformat blank
+scoreboard objectives modify o1 displayautoupdate true
+scoreboard objectives setdisplay sidebar o1
+scoreboard objectives setdisplay sidebar o1
+scoreboard objectives setdisplay sidebar
+scoreboard objectives setdisplay sidebar
+scoreboard objectives setdisplay list nothing
+scoreboard objectives remove o1
+scoreboard objectives remove o1
+scoreboard objectives list
+data modify storage e:x a set value []
+data modify storage e:x a append value 1
+data modify storage e:x a append value 1b
+data modify storage e:x a insert 0 value {b:1}
+data modify storage e:x a insert 9 value 1
+data modify storage e:x a insert -1 value 2
+data modify storage e:x a insert -9 value 2
+data get storage e:x a
+data get storage e:x a[0]
+data get storage e:x a[-1]
+data get storage e:x a[-9]
+data get storage e:x a[]
+data get storage e:x a[0] 2
+data get storage e:x a[1] 2.5
+data get storage e:x a[1] 0
+data get storage e:x a 1
+data get storage e:x {}
+data get storage e:x {a:[]}
+data get storage e:x {a:[1]}
+data get storage e:x {a:[1b]}
+data modify storage e:x a merge value {c:1}
+data modify storage e:x a[0] merge value {b:1}
+data modify storage e:x a[0] merge value {b:2,c:{d:1}}
+data modify storage e:x a[0].c merge value {}
+data modify storage e:x a[{b:2}].c.d set value "hello"
+data modify storage e:x s set string storage e:x a[{b:2}].c.d 1
+data modify storage e:x s set string storage e:x a[{b:2}].c.d 1 3
+data modify storage e:x s set string storage e:x a[{b:2}].c.d -3 -1
+data modify storage e:x s set string storage e:x a[{b:2}].c.d 3 1
+data modify storage e:x s set string storage e:x a[{b:2}].c.d 9
+data modify storage e:x s set string storage e:x a[{b:2}].c.d 5
+data modify storage e:x s set string storage e:x a[{b:2}].c.d 0 0
+data get storage e:x s
+data modify storage e:x s set string storage e:x a
+data modify storage e:x s set string storage e:x a[{b:2}]
+data modify storage e:x s set string storage e:x nothing
+data modify storage e:x a set from storage e:x nothing
+data modify storage e:x n set value 5
+data modify storage e:x n set value 5
+data modify storage e:x n set value 5.0
+data modify storage e:x n append value 1
+data modify storage e:x n.b set value 1
+data modify storage e:x m[0] set value 1
+data modify storage e:x m[] set value 1
+data modify storage e:x m[{a:1}] set value {b:1}
+data modify storage e:x m[] set value 1
+data get storage e:x
+data remove storage e:x m[]
+data remove storage e:x m
+data remove storage e:x m
+data remove storage e:x {}
+data merge storage e:x {}
+data merge storage e:x {n:5.0}
+data merge storage e:x {n:{}}
+data merge storage e:x {n:{}}
+data get storage e:x n
+data get storage e:x n 1
+data modify storage e:x "a b" set value 1
+data get storage e:x "a b"
+data get storage e:x a b
+data modify storage e:x arr set value [I;1,2,3]
+data modify storage e:x arr append value 4
+data modify storage e:x arr append value 4b
+data modify storage e:x arr append value 4.5
+data modify storage e:x arr append value "x"
+data modify storage e:x arr[0] set value 9L
+data modify storage e:x arr[] set value 1
+data modify storage e:x arr[] set value 1
+data remove storage e:x arr[0]
+data get storage e:x arr
+data get storage e:x arr 1
+data get storage e:x arr[0] 1.99
+data get storage e:x arr[0] -1.99
+data modify storage e:x big set value 1e300d
+data get storage e:x big
+data get storage e:x big 1
+data modify storage e:x neg set value -1.5
+data get storage e:x neg 1
+execute store result storage e:x st int 1.5 run data get storage e:x neg 1
+data get storage e:x st
+execute store result storage e:x st byte 300 run data get storage e:x arr[0]
+data get storage e:x st
+execute store success storage e:x st double 2 run data get storage e:x nope
+data get storage e:x st
+execute store result storage e:x st[0] int 1 run seed
+execute store result storage e:x q[0] int 1 run data get storage e:x arr[0]
+data get storage e:x q
+execute store result score nobody o2 run data get storage e:x nope
+scoreboard players get nobody o2
+execute store success score nobody o2 run data get storage e:x nope
+scoreboard players get nobody o2
+bossbar add b:a "x"
+bossbar add b:a "x"
+bossbar set b:a name "x"
+bossbar set b:a value 0
+bossbar set b:a value 100
+bossbar set b:a value 101
+bossbar set b:a max 100
+bossbar set b:a max 50
+bossbar get b:a value
+bossbar get b:a max
+bossbar get b:a visible
+bossbar get b:a players
+bossbar set b:a players
+bossbar set b:a players @a
+bossbar set b:a color white
+bossbar set b:a color blue
+bossbar set b:a style progress
+bossbar set b:a style notched_6
+bossbar set b:a visible true
+bossbar set b:a visible false
+bossbar list
+bossbar remove b:a
+bossbar remove b:a
+bossbar list
+team add x
+team add x
+team add y "why"
+team join x
+team join x a b
+team join x a b
+team join x a
+team join y a
+team leave a
+team leave a
+team leave a b c
+team empty x
+team empty x
+team modify x color red
+team modify x color red
+team modify x color reset
+team modify x prefix "a"
+team modify x prefix "a"
+team modify x suffix ""
+team modify x displayName "x"
+team modify x friendlyFire true
+team modify x friendlyFire false
+team modify x seeFriendlyInvisibles true
+team modify x nametagVisibility always
+team modify x nametagVisibility never
+team modify x collisionRule always
+team modify x deathMessageVisibility never
+team list x
+team list y
+team list z
+team list
+team remove x
+team remove x
+team remove y
+summon marker 0 -50 0 {Tags:["m"]}
+summon armor_stand 4 -50 4 {Tags:["s"],NoGravity:1b}
+summon pig 6 -50 4 {Tags:["p"],NoAI:1b,NoGravity:1b}
+tag @e[tag=m] add m
+tag @e[tag=m] add n
+tag @e[tag=m] remove n
+tag @e[tag=m] remove n
+tag @e[tag=m] list
+tag @e[tag=nobody] list
+tag @e add w
+tag @e list
+tag @e remove w
+effect give @e[tag=p] speed 0
+effect give @e[tag=p] speed 1000000
+effect give @e[tag=p] speed 1000001
+effect give @e[tag=p] speed infinite 255
+effect give @e[tag=p] speed 5 0
+effect give @e[tag=p] speed infinite 256
+effect give @e[tag=m] speed 5
+effect give @e speed 5
+effect clear @e[tag=p] slowness
+effect clear @e[tag=p] speed
+effect clear @e[tag=p]
+effect clear @e
+effect give @e[tag=p] instant_health 1 0
+effect give @e[tag=p] saturation 1 0
+effect give @e[tag=s] poison 5
+attribute @e[tag=p,limit=1] max_health get
+attribute @e[tag=p,limit=1] max_health get 0.333
+attribute @e[tag=p,limit=1] max_health base get 10
+attribute @e[tag=p,limit=1] max_health base set 10
+attribute @e[tag=p,limit=1] max_health base set -5
+attribute @e[tag=p,limit=1] max_health get
+attribute @e[tag=p,limit=1] max_health base set 1e9
+attribute @e[tag=p,limit=1] max_health get
+attribute @e[tag=p,limit=1] max_health base reset
+attribute @e[tag=p,limit=1] max_health base reset
+attribute @e[tag=p,limit=1] max_health modifier add a:b 5 add_value
+attribute @e[tag=p,limit=1] max_health modifier add a:b 5 add_value
+attribute @e[tag=p,limit=1] max_health modifier add a:c 0.5 add_multiplied_base
+attribute @e[tag=p,limit=1] max_health modifier add a:d -0.5 add_multiplied_total
+attribute @e[tag=p,limit=1] max_health modifier value get a:b
+attribute @e[tag=p,limit=1] max_health modifier value get a:b 0.1
+attribute @e[tag=p,limit=1] max_health modifier value get a:z
+attribute @e[tag=p,limit=1] max_health get 100
+attribute @e[tag=p,limit=1] max_health modifier remove a:b
+attribute @e[tag=p,limit=1] max_health modifier remove a:b
+attribute @e[tag=p,limit=1] attack_damage get
+attribute @e[tag=m,limit=1] max_health get
+attribute @e[tag=p] max_health get
+attribute @e max_health get
+enchant @e[tag=p] sharpness
+enchant @e[tag=s] sharpness
+item replace entity @e[tag=s] weapon.mainhand with diamond_sword
+enchant @e[tag=s] sharpness 6
+enchant @e[tag=s] sharpness 0
+enchant @e[tag=s] sharpness 5
+enchant @e[tag=s] sharpness 5
+enchant @e[tag=s] smite
+enchant @e[tag=s] efficiency
+enchant @e[tag=s] unbreaking 3
+enchant @e sharpness
+item replace entity @e[tag=s] weapon.offhand from entity @e[tag=s,limit=1] weapon.mainhand
+item replace entity @e[tag=s] weapon.offhand from entity @e[tag=s,limit=1] armor.head
+item replace entity @e[tag=s] armor.head with stone 64
+item replace entity @e[tag=s] armor.head with stone 99
+item replace entity @e[tag=s] armor.head with stone 100
+item replace entity @e[tag=m] armor.head with stone
+item replace entity @e armor.head with stone
+item replace entity @e[tag=p] saddle with saddle
+item replace entity @e[tag=p] saddle with saddle
+item replace entity @e[tag=p] container.0 with stone
+item modify entity @e[tag=s] weapon.mainhand {function:"set_count",count:3}
+item modify entity @e[tag=s] weapon.mainhand {function:"set_count",count:0}
+item modify entity @e[tag=s] weapon.mainhand {function:"set_count",count:3}
+item modify entity @e[tag=s] weapon.offhand {function:"set_count",count:300}
+execute if items entity @e[tag=s] weapon.* *
+execute if items entity @e armor.* *
+execute if items entity @e[tag=nobody] armor.* *
+damage @e[tag=p,limit=1] 0
+damage @e[tag=p,limit=1] 1
+damage @e[tag=p,limit=1] 1
+damage @e[tag=m,limit=1] 1
+damage @e[tag=s,limit=1] 1
+damage @e[tag=p,limit=1] 1 generic at 0 0 0
+damage @e[tag=p,limit=1] 100 mob_attack by @e[tag=s,limit=1] from @e[tag=m,limit=1]
+damage @e[tag=p,limit=1] 1
+ride @e[tag=s,limit=1] mount @e[tag=s,limit=1]
+ride @e[tag=s,limit=1] mount @e[tag=m,limit=1]
+ride @e[tag=s,limit=1] mount @e[tag=m,limit=1]
+ride @e[tag=m,limit=1] mount @e[tag=s,limit=1]
+ride @e[tag=s,limit=1] dismount
+ride @e[tag=s,limit=1] dismount
+tp @e[tag=m] @e[tag=m,limit=1]
+tp @e[tag=m] 0 -50 0 0 0
+tp @e[tag=m] 0 -50 0 facing 0 -50 0
+tp @e[tag=m] 0 -50 0 facing 0 -40 0
+data get entity @e[tag=m,limit=1] Rotation
+tp @e[tag=m] 0 -50 0 720 100
+data get entity @e[tag=m,limit=1] Rotation
+tp @e[tag=m] 0 -50 0 -181 -100
+data get entity @e[tag=m,limit=1] Rotation
+rotate @e[tag=m,limit=1] 540 91
+data get entity @e[tag=m,limit=1] Rotation
+rotate @e[tag=m,limit=1] facing 5 -50 5
+data get entity @e[tag=m,limit=1] Rotation
+rotate @e[tag=m,limit=1] facing entity @e[tag=m,limit=1]
+data get entity @e[tag=m,limit=1] Rotation
+tp @e[tag=m] 30000001 0 0
+tp @e[tag=m] 29999999 0 0
+tp @e[tag=m] 0 20000001 0
+tp @e[tag=m] 0 -50 0
+tp @e[tag=nobody] 0 0 0
+tp @e[tag=m,limit=1] @e
+spreadplayers 0 0 0 1 false @e[tag=m]
+spreadplayers 0 0 5 5 false @e[tag=m]
+spreadplayers 0 0 5 1 false @e[tag=m]
+spreadplayers 0 0 50 4 false @e
+spreadplayers 0 0 1 4 under -70 false @e[tag=m]
+spreadplayers 0 0 1 4 under 400 false @e[tag=m]
+spreadplayers 0 0 1 4 under -61 false @e[tag=m]
+spreadplayers 0 0 1 4 under -60 false @e[tag=m]
+random value 1..1
+random value 5..1
+random value 0..2147483647
+random value ..5
+random value 1..2147483647 a:q
+random roll 3..3
+random reset a:q
+random reset a:q 5
+random value 1..100 a:q
+random value 1..100 a:q
+random reset a:q 5 true false
+random value 1..100 a:q
+random reset * 7
+random value 1..100 a:q
+time set 0
+time add 0
+time add 24000
+time query daytime
+time query day
+time query time
+time set day
+time set noon
+time set -1
+time add 1.5s
+time query daytime
+weather clear 0
+weather rain 1d
+weather thunder 0
+weather clear
+worldborder get
+worldborder set 59999968
+worldborder set 100
+worldborder set 100
+worldborder set 1
+worldborder set 0.5
+worldborder set 200 0
+worldborder set 200 10
+worldborder add 0
+worldborder add -500
+worldborder center 0 0
+worldborder center 5 5
+worldborder center 30000001 0
+worldborder center 0 0
+worldborder warning distance 5
+worldborder warning distance 6
+worldborder warning distance -1
+worldborder warning time 300
+worldborder warning time 16
+worldborder damage amount 0.2
+worldborder damage amount 0.3
+worldborder damage buffer 5
+worldborder damage buffer 0
+worldborder set 59999968
+schedule function e:none 1t
+schedule clear e:none
+gamerule random_tick_speed 0
+gamerule random_tick_speed
+gamerule random_tick_speed -1
+gamerule keep_inventory true
+gamerule keep_inventory true
+gamerule keep_inventory 1
+gamerule players_sleeping_percentage 101
+gamerule keep_inventory false
+difficulty normal
+difficulty normal
+difficulty peaceful
+difficulty easy
+defaultgamemode survival
+setworldspawn 0 -60 0
+setworldspawn 0 -60 0 400 100
+setworldspawn 0 -60 0 0 0
+seed
+fillbiome 0 -60 0 0 -60 0 plains
+fillbiome 0 -60 0 3 -57 3 desert
+fillbiome 0 -60 0 3 -57 3 desert
+fillbiome 0 -60 0 3 -57 3 plains replace forest
+fillbiome 0 -60 0 3 -57 3 plains replace desert
+fillbiome 0 -60 0 100 -57 3 desert
+fillbiome 0 -60 0 0 400 0 desert
+clone 0 -50 0 0 -50 0 0 -50 0
+clone 0 -50 0 1 -50 0 1 -50 0
+clone 0 -50 0 1 -50 0 1 -50 0 replace force
+clone 0 -50 0 1 -50 0 1 -50 0 replace move
+clone 0 -50 0 1 -50 0 5 -50 0 masked move
+clone 20 -40 20 21 -40 20 5 -50 0 masked
+clone 20 -40 20 21 -40 20 5 -50 0 replace
+clone 20 -40 20 21 -40 20 5 -50 0 replace
+clone 20 -40 20 21 -40 20 5 -50 0 filtered stone
+clone 20 -40 20 21 -40 20 5 -50 0 strict filtered air
+clone from overworld 0 -61 0 1 -61 1 to overworld 0 -45 0
+clone from the_nether 0 0 0 1 0 1 0 -45 0
+clone 0 319 0 1 319 1 0 320 0
+clone 0 -64 0 31 -33 32 0 0 0
+setblock 0 -45 0 stone
+setblock 0 -45 0 stone
+setblock 0 -45 0 stone keep
+setblock 0 -45 0 stone destroy
+setblock 0 -45 0 stone strict
+setblock 0 -45 0 air destroy
+setblock 0 -45 0 air
+setblock 0 -45 0 chest{Items:[{Slot:0b,id:"stone",count:1}]}
+setblock 0 -45 0 chest{Items:[{Slot:0b,id:"stone",count:1}]}
+setblock 0 -45 0 chest
+setblock 0 -45 0 oak_door[half=upper]
+setblock 0 -45 0 torch
+setblock 0 -44 0 wall_torch[facing=north] strict
+loot insert 0 -45 0 loot blocks/stone
+setblock 0 -45 0 chest
+loot insert 0 -45 0 loot blocks/stone
+loot replace block 0 -45 0 container.3 loot blocks/stone
+loot replace block 0 -45 0 container.3 0 loot blocks/stone
+loot replace block 0 -45 0 container.3 5 loot blocks/stone
+loot replace block 0 -45 0 container.26 5 loot blocks/stone
+loot replace block 0 -45 0 container.27 loot blocks/stone
+loot give nobody loot blocks/stone
+loot spawn 0 -45 0 loot empty
+loot spawn 0 -45 0 mine 0 -45 0 stick
+loot spawn 0 -45 0 mine 0 -30 0
+loot spawn 0 -45 0 kill @e[tag=m,limit=1]
+loot spawn 0 -45 0 kill @e[tag=s,limit=1]
+loot spawn 0 -45 0 fish gameplay/fishing 0 -45 0
+data get block 0 -45 0 Items
+particle flame 0 0 0
+particle flame 0 0 0 0 0 0 0 -1
+particle flame 0 0 0 0 0 0 0 0 force nobody
+playsound a master
+playsound a:b master @a
+stopsound @a
+title @a times 0 0 0
+tellraw @a ""
+msg nobody hi
+say
+me
+list
+list uuids
+clear
+clear nobody
+clear @a
+experience query @a points
+xp add @a 1
+gamemode survival
+kill @e[tag=nobody]
+kill @e[tag=m]
+kill @e
+execute as @e run say hi
+execute at @e[tag=nobody] run say hi
+execute positioned 0 0 0 rotated 0 0 facing 1 1 1 align xz anchored eyes in the_end if dimension the_end
+execute align xx run seed
+execute if loaded 0 0 0
+execute if loaded 10000 0 10000
+execute if biome 0 0 0 plains
+execute if biome 10000 0 10000 plains
+execute if block 10000 0 10000 stone
+execute if function e:none
+execute if predicate e:none
+execute if predicate {condition:"random_chance",chance:0}
+execute if predicate {condition:"random_chance",chance:1}
+execute if predicate {condition:"any_of",terms:[]}
+execute if predicate {condition:"all_of",terms:[]}
+execute if predicate {condition:"inverted",term:{condition:"all_of",terms:[]}}
+execute summon marker run data get entity @s Tags
+execute summon marker run kill @s
+execute summon lightning_bolt
+return 1
+return fail
+return run seed
+execute run return 5
+function e:none
+function #e:none
+tick query
+tick rate 0
+tick rate 0.5
+tick rate 1
+tick rate 20
+tick step
+tick step 1
+tick sprint stop
+tick step stop
+tick freeze
+tick freeze
+tick step 1
+tick step stop
+tick unfreeze
+tick unfreeze
+help
+locate structure nothing
+locate biome nothing
+advancement grant nobody everything
+recipe give @a *
+recipe give nobody *
+stopwatch create e:s
+stopwatch create e:s
+stopwatch remove e:s
+stopwatch remove e:s
+stopwatch query e:s
+forceload query
+forceload query 0 0
+forceload query 5000 0
+forceload add 0 0
+forceload add 0 0 0 0
+forceload add 0 0 10000 10000
+forceload remove 5000 5000
+forceload remove 0 0
+forceload add 0 0
+ban-ip nobody
+ban nobody2 x
+banlist
+pardon nobody2
+pardon nobody2
+pardon-ip 1.2.3
+pardon-ip 1.2.3.4
+whitelist list
+whitelist on
+whitelist on
+whitelist off
+whitelist off
+whitelist add q1
+whitelist add q1
+whitelist remove q1
+whitelist remove q1
+op q1
+op q1
+deop q1
+deop q1
+kick nobody
+save-off
+save-off
+save-on
+save-on
+setidletimeout 0
+setidletimeout -1
+# With a number without an end in place of each #.
+tp @n[tag=q] # 0 0
+tp @n[tag=q] 0 # 0
+tp @n[tag=q] ~# ~ ~
+tp @n[tag=q] ^# ^ ^
+tp @n[tag=q] ^ ^ ^#
+tp @n[tag=q] 3 -58 3 # 0
+tp @n[tag=q] 3 -58 3 0 #
+tp @n[tag=q] 3 -58 3 ~# ~#
+tp @n[tag=q] 3 -58 3 facing # 0 0
+tp @n[tag=q] 3 -58 3 facing 0 # 0
+rotate @n[tag=q] # 0
+rotate @n[tag=q] 0 #
+rotate @n[tag=q] facing # # #
+execute positioned # 0 0 run summon marker
+execute positioned 0 # 0 run summon marker
+execute positioned 0 # 0 if entity @e[distance=..5]
+execute positioned ~# ~ ~ run tp @n[tag=q] ~ ~ ~
+execute positioned ~# ~ ~ positioned ~-# ~ ~ run tp @n[tag=q] ~ ~ ~
+execute positioned # 0 0 align xyz run tp @n[tag=q] ~ ~ ~
+execute positioned # 0 0 run setblock ~ ~ ~ stone
+execute positioned # 0 0 if block ~ ~ ~ stone
+execute positioned # 0 0 if biome ~ ~ ~ plains
+execute positioned # 0 0 if loaded ~ ~ ~
+execute positioned # 0 0 in the_nether run tp @n[tag=q] ~ ~ ~
+execute positioned # 0 0 run playsound block.stone.break master @a ~ ~ ~
+execute positioned # 0 0 run particle flame ~ ~ ~
+execute positioned # 0 0 run locate structure village_plains
+execute positioned # 0 0 run locate biome desert
+execute positioned # 0 0 run place feature oak ~ ~ ~
+execute positioned # 0 0 run fill ~ ~ ~ ~ ~ ~ stone
+execute positioned # 0 0 run spreadplayers ~ ~ 1 5 false @n[tag=q]
+execute positioned # 0 0 run spawnpoint @a ~ ~ ~
+execute positioned # 0 0 run setworldspawn ~ ~ ~
+execute positioned # 0 0 run worldborder center ~ ~
+execute positioned # 0 0 positioned over motion_blocking run tp @n[tag=q] ~ ~ ~
+execute positioned # 0 0 run summon item ~ ~ ~ {Item:{id:stone}}
+execute positioned # 0 0 run loot spawn ~ ~ ~ loot blocks/stone
+execute rotated # 0 run tp @n[tag=q] ^ ^ ^1
+execute rotated 0 # run tp @n[tag=q] ^ ^ ^1
+execute rotated # # run tp @n[tag=q] ~ ~ ~ ~ ~
+execute facing # 0 0 run tp @n[tag=q] ~ ~ ~ ~ ~
+execute facing # # # run tp @n[tag=q] ^ ^ ^1
+execute anchored eyes facing 0 # 0 run tp @n[tag=q] ^ ^ ^1
+execute if entity @e[x=#]
+execute if entity @e[y=#,distance=..1]
+execute if entity @e[y=#,distance=1..]
+execute if entity @e[dx=#]
+execute if entity @e[dx=#,dy=#,dz=#]
+execute if entity @e[x=-#,dx=#,dy=#,dz=#]
+execute if entity @e[distance=..#]
+execute if entity @e[distance=#..]
+execute if entity @e[distance=-#..]
+execute if entity @e[distance=#]
+execute if entity @e[x_rotation=#..]
+execute if entity @e[y_rotation=..#]
+execute if entity @e[y_rotation=-#..#]
+execute if entity @e[limit=#]
+execute if entity @a[level=#..]
+execute if entity @e[scores={n=#..}]
+execute if entity @e[sort=nearest,x=#,limit=2]
+execute if entity @e[sort=furthest,y=#,limit=2]
+particle flame # 0 0
+particle flame 0 0 0 # 0 0 0 1
+particle flame 0 0 0 0 0 0 # 1
+particle flame 0 0 0 0 0 0 0 #
+particle dust{color:[#,0,0],scale:1} 0 0 0
+particle dust{color:[1,0,0],scale:#} 0 0 0
+playsound block.stone.break master @a 0 0 0 #
+playsound block.stone.break master @a 0 0 0 1 #
+playsound block.stone.break master @a 0 0 0 1 1 #
+playsound block.stone.break master @a # 0 0 #
+summon pig # 0 0
+summon pig 0 # 0
+summon pig 0 0 0 {Pos:[#d,0d,0d]}
+summon pig 3 -58 3 {Motion:[#d,0d,0d]}
+summon pig 3 -58 3 {Rotation:[#f,0f]}
+summon pig 3 -58 3 {Health:#f}
+summon pig 3 -58 3 {fall_distance:#d}
+summon pig 3 -58 3 {attributes:[{id:scale,base:#d}]}
+summon pig 3 -58 3 {attributes:[{id:scale,base:1d,modifiers:[{id:a,amount:#d,operation:add_value}]}]}
+damage @n[tag=q] #
+damage @n[tag=q] # generic at # 0 0
+damage @n[tag=q] 0 explosion at # 0 0
+damage @n[tag=q] 1 player_attack at # 0 0
+attribute @n[tag=q] scale base set #
+attribute @n[tag=q] scale base set -#
+attribute @n[tag=q] scale get #
+attribute @n[tag=q] max_health base set #
+attribute @n[tag=q] max_health get #
+attribute @n[tag=q] max_health get -#
+attribute @n[tag=q] max_health modifier add a:b # add_value
+attribute @n[tag=q] max_health modifier add a:c # add_multiplied_base
+attribute @n[tag=q] max_health modifier add a:d -# add_multiplied_total
+attribute @n[tag=q] max_health get
+attribute @n[tag=q] max_health modifier value get a:b #
+attribute @n[tag=q] max_health modifier value get a:b
+attribute @n[tag=q] max_health base reset
+data get entity @n[tag=q] Pos[0] #
+data get entity @n[tag=q] Health #
+data get entity @n[tag=q] Health -#
+data modify storage x:x a set value #
+data modify storage x:x a set value #d
+data modify storage x:x a set value #f
+data modify storage x:x a set value [#d,-#d,0d]
+data get storage x:x a[0]
+data get storage x:x a[0] 2
+data get storage x:x a[1] -#
+data modify entity @n[tag=q] Motion set from storage x:x a
+data modify entity @n[tag=q] Pos set from storage x:x a
+data get entity @n[tag=q] Pos
+execute store result storage x:x b double # run data get storage x:x a[0]
+execute store result storage x:x b int # run data get storage x:x a[0]
+execute store result storage x:x b float # run data get storage x:x a[0]
+execute store result storage x:x b long -# run data get storage x:x a[0]
+execute store result storage x:x b byte # run data get storage x:x a[0]
+data get storage x:x b
+worldborder set #
+worldborder set # 5s
+worldborder set 100 #
+worldborder add #
+worldborder add -#
+worldborder center # 0
+worldborder center 0 #
+worldborder damage amount #
+worldborder damage buffer #
+worldborder warning distance #
+worldborder warning time #
+worldborder get
+worldborder set 59999968
+worldborder center 0 0
+worldborder damage amount 0.2
+worldborder damage buffer 5
+spreadplayers # 0 1 5 false @n[tag=q]
+spreadplayers 0 0 # 5 false @n[tag=q]
+spreadplayers 0 0 1 # false @n[tag=q]
+spreadplayers 0 0 # # false @n[tag=q]
+spreadplayers 0 0 0 # under 10 false @n[tag=q]
+spawnpoint @a 0 0 0 # 0
+setworldspawn 0 -60 0 # 0
+setworldspawn 0 -60 0 0 #
+setworldspawn 0 -60 0 0 0
+tick rate #
+tick rate 20
+tick step #
+tick sprint #
+time add #
+time add #d
+time set #
+schedule function a:a #
+effect give @n[tag=q] speed #
+effect give @n[tag=q] speed 1 #
+experience add @a #
+gamerule random_tick_speed #
+gamerule max_entity_cramming #
+stopwatch create a:s
+stopwatch query a:s #
+stopwatch remove a:s
+execute if stopwatch a:s #..
+random value #..#
+random value 0..#
+scoreboard players set x n #
+scoreboard players add x n #
+setblock # 0 0 stone
+setblock 0 # 0 stone
+fill 0 0 0 # 0 0 stone
+clone 0 0 0 1 1 1 # 0 0
+forceload add # 0
+place feature oak # 0 0
+place template x 0 0 0 none none # 0
+fillbiome # 0 0 0 0 0 plains
+weather rain #
+weather clear
+ride @n[tag=q] mount nobody
+title @a times # 0 0
+give @s stone #
+item modify entity @n[tag=q] weapon {function:set_count,count:#}
+item replace entity @n[tag=q] weapon with stone[food={nutrition:1,saturation:#}]
+item replace entity @n[tag=q] weapon with stone[consumable={consume_seconds:#}]
+item replace entity @n[tag=q] weapon with stone[attribute_modifiers=[{type:attack_damage,id:x,amount:#,operation:add_value}]]
+execute if items entity @n[tag=q] weapon *[count=#]
+execute if predicate {type:random_chance,chance:#}
+execute if predicate {type:value_check,value:1,range:#}
+execute if predicate {type:value_check,value:#,range:1}
+compute int #
+compute float #
+compute float {type:add,inputs:[#,#]}
+compute float {type:sub,left:#,right:#}

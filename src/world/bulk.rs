@@ -20,6 +20,48 @@ pub struct Changed {
 }
 
 impl World {
+    /// The blocks from `lo` to `hi`, x fastest, then z, then y. `KEEP` stands where no chunk is
+    /// loaded: none is for this.
+    pub fn read_box(&self, lo: [i32; 3], hi: [i32; 3], out: &mut [u16]) {
+        let (wide, deep) = ((hi[0] - lo[0] + 1) as usize, (hi[2] - lo[2] + 1) as usize);
+        let (low, high) = (self.dim.min_y(), self.dim.max_y());
+        for cz in lo[2] >> 4..=hi[2] >> 4 {
+            for cx in lo[0] >> 4..=hi[0] >> 4 {
+                let (x0, x1) = (lo[0].max(cx * 16), hi[0].min(cx * 16 + 15));
+                let (z0, z1) = (lo[2].max(cz * 16), hi[2].min(cz * 16 + 15));
+                let live = self.loaded(ChunkPos { x: cx, z: cz });
+                let chunk = live.as_ref().map(|l| l.chunk.read());
+                for y in lo[1]..=hi[1] {
+                    let row = |z: i32| ((y - lo[1]) as usize * deep + (z - lo[2]) as usize) * wide + (x0 - lo[0]) as usize;
+                    let many = (x1 - x0 + 1) as usize;
+                    // (Beyond the world is air.)
+                    let Some(c) = chunk.as_ref().filter(|_| (low..high).contains(&y)) else {
+                        let what = if (low..high).contains(&y) { KEEP } else { crate::data::generated::AIR };
+                        (z0..=z1).for_each(|z| out[row(z)..][..many].fill(what));
+                        continue;
+                    };
+                    let (mut room, mut one) = ([0; 320], 0);
+                    let (layer, palette) = c.sections[(y - min_y()) as usize >> 4].blocks.layer(y as usize & 15, &mut room, &mut one);
+                    for z in z0..=z1 {
+                        let from = &layer[(z as usize & 15) << 4 | x0 as usize & 15..][..many];
+                        out[row(z)..][..many].iter_mut().zip(from).for_each(|(o, &i)| *o = palette[i as usize]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Read places of a section (all by three numbers of their chunk section in the world), with
+    /// one look at the chunk. A place is `x << 8 | z << 4 | y`.
+    pub fn read_places<'a>(&self, [x, sy, z]: [i32; 3], places: impl Iterator<Item = (u16, &'a mut u16)>) {
+        let live = self.live(ChunkPos { x, z });
+        let c = live.chunk.read();
+        let bottom = sy * 16 - min_y();
+        for (at, out) in places {
+            *out = c.get(at as i32 >> 8, bottom + (at as i32 & 15), at as i32 >> 4 & 15);
+        }
+    }
+
     /// Put `new` into section `sy` (block height / 16) of a loaded chunk. Only plain blocks go in
     /// this way, in the place of plain ones: those nothing else in the world knows of (`plain`
     /// has every state). Who calls sees to the others, and to the clients. Nobody around hears

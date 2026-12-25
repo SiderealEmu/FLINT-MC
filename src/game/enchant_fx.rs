@@ -607,7 +607,7 @@ fn build() -> &'static Table {
     for (key, j) in start_files::entries("enchantment") {
         let Some(e) = super::enchant::by_key(key) else { continue };
         // A pack's copy of a vanilla file that does the same stays vanilla's.
-        packs[e.id as usize] = vanilla(key).is_none_or(|v| v.get("effects") != j.get("effects") || slots_of(&v) != slots_of(j));
+        packs[e.id as usize] = vanilla(key).is_none_or(|v| v.get("effects") != j.get("effects") || slots_of(&v) != slots_of(&j));
     }
     if packs.contains(&true) {
         for e in list {
@@ -822,7 +822,7 @@ pub fn item_attributes(s: &ItemStack, slot: usize, out: &mut impl FnMut(u8, Stri
 
 /// What is wrong with the effects of the packs' enchantments: (id, reason).
 pub fn check_packs() -> Vec<(String, String)> {
-    start_files::entries("enchantment").filter_map(|(id, j)| Some((id.to_string(), Fx::parse(0, j).err()?))).collect()
+    start_files::entries("enchantment").filter_map(|(id, j)| Some((id.to_string(), Fx::parse(0, &j).err()?))).collect()
 }
 
 // ---------- reading JSON ----------

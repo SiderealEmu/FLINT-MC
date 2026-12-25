@@ -107,10 +107,10 @@ pub enum CmdEvent {
     Particle { particle: crate::game::particle::Particle, force: bool, pos: [f64; 3], delta: [f32; 3], speed: f32, count: i32 },
     /// The same with a plugin's own particle.
     Burst(crate::plugin::sparks::Burst),
-    /// One particle around entities in powder snow and bubble columns, with a speed of its own
-    /// along each axis; `random` is vanilla's `RandomizationType`. Bedrock's clients draw
-    /// theirs by themselves.
-    Drifting { particle: crate::game::particle::Particle, pos: [f64; 3], spread: [f32; 3], speed: [f32; 3], random: u8 },
+    /// Particles with a speed of their own along each axis; `random` is vanilla's
+    /// `RandomizationType`. A single one is around entities in powder snow and bubble columns:
+    /// Bedrock's clients draw those by themselves.
+    Drifting { particle: crate::game::particle::Particle, pos: [f64; 3], spread: [f32; 3], speed: [f32; 3], random: u8, count: i32 },
     /// The world spawn moved (compass target, respawn point).
     WorldSpawn(crate::world::SpawnPoint),
     /// A scoreboard objective: method 0 add, 1 remove, 2 update. `format` is the number

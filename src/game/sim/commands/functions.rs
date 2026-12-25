@@ -115,8 +115,8 @@ pub(in crate::game::sim) struct Functions {
     events_dirty: bool,
     /// What was made of macro functions lately.
     macros: super::made::Macros,
-    /// Advancement files from the enabled packs (id -> JSON bytes), and a counter bumped by
-    /// every reload so the advancements know to rebuild.
+    /// Advancement files from the enabled packs, until the advancements are made of them
+    /// (`adv_refresh`), and a counter bumped by every reload so that they are.
     pub adv_files: BTreeMap<String, serde_json::Value>,
     pub generation: u64,
     /// Vanilla's command tree with the plugins' commands (None: there are none). Packs are read
@@ -279,8 +279,10 @@ impl Functions {
         } else {
             let mut told = Vec::new();
             let read = load_data(data, selected, vanilla_at, &gone, &mut told, self.data.is_none());
-            // The tags its conditions name may be others now.
-            crate::game::enchant_fx::reload();
+            // The tags its conditions name may be others now. (What it held before is never freed.)
+            if self.data.is_none_or(|(_, before)| before != overlay()) {
+                crate::game::enchant_fx::reload();
+            }
             self.adv_files = read?;
             // (They may name advancements of the packs, which come to life in the next tick.)
             advcmd::expect(&self.adv_files);
@@ -315,8 +317,8 @@ impl Functions {
         use crate::world::worldgen::structure::template;
         let mark = marks(&structures, (vanilla_at, gone_templates.iter().collect::<std::collections::BTreeSet<_>>()));
         let templates = (self.templates != Some(mark)).then(|| {
-            let read = crew::map(&structures, 8, |f| f.stack.first().and_then(|(_, raw)| Some(raw.read().ok()?.into_owned())));
-            template::PackTemplates { files: structures.iter().zip(read).filter_map(|(f, bytes)| Some((f.id.clone(), Arc::new(bytes?)))).collect(), vanilla_off: vanilla_at.is_none(), gone: gone_templates }
+            let read = crew::map(&structures, 8, |f| f.stack.first().and_then(|(_, raw)| raw.keep()));
+            template::PackTemplates { files: structures.iter().zip(read).filter_map(|(f, bytes)| Some((f.id.clone(), bytes?))).collect(), vanilla_off: vanilla_at.is_none(), gone: gone_templates }
         });
         self.templates = Some(mark);
         template::set_sources(self.dir.join("generated"), templates);

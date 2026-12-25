@@ -487,7 +487,12 @@ impl SectionChange {
     }
 
     pub fn pos(&self, at: u16) -> [i32; 3] {
-        let ([x, y, z], at) = (self.section, at as i32);
+        SectionChange::place(self.section, at)
+    }
+
+    /// The place in the world of one in a section.
+    pub fn place([x, y, z]: [i32; 3], at: u16) -> [i32; 3] {
+        let at = at as i32;
         [x * 16 + (at >> 8), y * 16 + (at & 15), z * 16 + (at >> 4 & 15)]
     }
 }
@@ -976,7 +981,7 @@ pub enum Event {
     CombatEnd { duration: u32 },
     /// The player respawned at `pos`.
     #[serde(skip)]
-    YouRespawned { pos: Pos, own: Box<SpawnInfo> },
+    YouRespawned { pos: Pos, own: Box<SpawnInfo>, why: Crossing },
     /// The player went through a portal: the travel sound.
     #[serde(skip)]
     PortalTravel,
@@ -1171,6 +1176,28 @@ pub enum ClientAsk {
     BlockData { query: i32, pos: [i32; 3] },
 }
 
+/// Why a client makes a new body for its player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Crossing {
+    /// They died: the client starts over.
+    Rebirth,
+    /// They read the End's poem: the client keeps their attributes only.
+    Poem,
+    /// They went to another dimension: the client keeps all it knows of them.
+    Journey,
+}
+
+impl Crossing {
+    /// The parts of its old body that a Java client keeps (`ClientboundRespawnPacket.dataToKeep`).
+    pub fn java_keeps(self) -> u8 {
+        match self {
+            Crossing::Rebirth => 0,
+            Crossing::Poem => 1,
+            Crossing::Journey => 3,
+        }
+    }
+}
+
 /// What a connection needs to move its player to another dimension.
 pub struct DimChange {
     pub dim: crate::world::dim::Dim,
@@ -1181,15 +1208,14 @@ pub struct DimChange {
     pub told: (Pos, u16),
     pub gamemode: u8,
     pub own: SpawnInfo,
-    /// The player died and respawns here (the client starts over instead of keeping data).
-    pub respawn: bool,
+    pub why: Crossing,
     pub time: time::TimeSync,
     pub weather: Option<(f32, f32)>,
 }
 
 impl std::fmt::Debug for DimChange {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("DimChange").field("dim", &self.dim).field("pos", &self.pos).field("respawn", &self.respawn).finish_non_exhaustive()
+        f.debug_struct("DimChange").field("dim", &self.dim).field("pos", &self.pos).field("why", &self.why).finish_non_exhaustive()
     }
 }
 

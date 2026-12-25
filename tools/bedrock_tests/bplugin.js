@@ -3557,7 +3557,17 @@ async function fixings(c, run, pack, eye, start) {
   await click(null, on, 4); pulled.push(ids(on).pop() === id('belaying_pin', west('false')))
   check('pulls a lever and puts it back', pulled.every(Boolean), short(pulled))
   const torch = await put('signal_light'), burns = lit => id('signal_light', { facing: 'west', lit })
-  const light = [torch === burns('true')]; await click(null, on, 4); light.push(ids(on).pop() === burns('false')); await click(null, on, 4); light.push(ids(on).pop() === burns('true'))
+  const light = [torch === burns('true')]
+  // It flickers by itself, where its flame is, until it is put out.
+  const givenOff = async ms => {
+    c.got.spawn_particle_effect = []; await sleep(ms); const at = {}
+    for (const p of c.got.spawn_particle_effect || []) (at[['x', 'y', 'z'].map(k => p.position[k].toFixed(2)).join(' ')] ||= new Set()).add(p.particle_name)
+    return Object.entries(at).map(([k, v]) => [k, [...v].sort()])
+  }
+  const burning = await givenOff(5000), flame = [on.x + 0.77, on.y + 0.92, on.z + 0.5].map(v => v.toFixed(2)).join(' ')
+  await click(null, on, 4); light.push(ids(on).pop() === burns('false')); const out = await givenOff(2000)
+  check('a torch flickers by itself while it burns', burning.length === 1 && burning[0][0] === flame && burning[0][1].length === 2 && !out.length, short([flame, burning, out]))
+  await click(null, on, 4); light.push(ids(on).pop() === burns('true'))
   await run(`/setblock ${wall.x} ${wall.y} ${wall.z} air`, 400); light.push(await there(on, 'air'))
   check('puts a torch out and lights it again, and it drops with its wall', light.every(Boolean), short(light))
   await clean(); await run('/clear')

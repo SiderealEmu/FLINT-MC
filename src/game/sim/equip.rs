@@ -120,22 +120,53 @@ impl Sim {
     /// The sounds of newly worn items: Java's at the feet; on Mojang's Bedrock server at the
     /// height of the piece.
     pub(super) fn worn_changed(&self, id: i32, before: [u16; 7], now: [u16; 7]) {
+        for (i, slot) in WORN.into_iter().enumerate() {
+            if before[i] != now[i] {
+                self.worn_sound(id, slot);
+            }
+        }
+    }
+
+    /// The sound of what is worn in this slot now, if it is made for it.
+    fn worn_sound(&self, id: i32, slot: usize) {
         let Some(p) = self.players.get(&id) else { return };
         let pos = [p.snap.pos.x, p.snap.pos.y, p.snap.pos.z];
-        for (i, slot) in WORN.into_iter().enumerate() {
-            let stack = p.inv.at(slot);
-            if before[i] == now[i] || stack.is_empty() || stand::made_for(stack).and_then(inventory_slot) != Some(slot) {
-                continue;
-            }
-            let Some((java, bedrock)) = stand::equip_sound(stack) else { continue };
-            self.broadcast_near(pos, 16.0, Event::Sound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0 });
-            let height = match slot {
-                inventory::OFFHAND => continue,
-                inventory::HEAD => 1.52,
-                inventory::FEET => 0.0,
-                _ => 0.9,
-            };
-            self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: [pos[0], pos[1] + height, pos[2]], name: bedrock, extra: -1 });
+        let stack = p.inv.at(slot);
+        let place = |s| if s == slot::MAINHAND { Some(p.inv.selected) } else { inventory_slot(s) };
+        if stack.is_empty() || stand::made_for(stack).and_then(place) != Some(slot) {
+            return;
+        }
+        let Some((java, bedrock)) = stand::equip_sound(stack) else { return };
+        // (A player's sound, also when the item makes the noise of something else.)
+        self.broadcast_near(pos, 16.0, Event::MobSound { java, bedrock: "", pos, volume: 1.0, pitch: 1.0, source: 7, entity: "minecraft:player", baby: false, block: 0 });
+        let height = match slot {
+            inventory::OFFHAND => return,
+            _ if slot == p.inv.selected => return,
+            inventory::HEAD => 1.52,
+            inventory::FEET => 0.0,
+            _ => 0.9,
+        };
+        self.broadcast_near(pos, 16.0, Event::PlayerSound { id, pos: [pos[0], pos[1] + height, pos[2]], name: bedrock, extra: -1 });
+    }
+
+    /// `LivingEntity.setItemSlot` by a command, which has put something in this slot in place of
+    /// `old`: that is heard at once and each time, also when it is the same piece with something
+    /// about it changed. (What players do themselves is heard at the end of their turn.)
+    pub(super) fn worn_by_command(&mut self, id: i32, slot: usize, old: &ItemStack) {
+        let Some(p) = self.players.get_mut(&id) else { return };
+        // (Not in the first tick of a body.)
+        if p.emit.armor.is_none() || p.inv.at(slot).stacks_with(old) {
+            return;
+        }
+        p.hush_worn(slot);
+        if p.laid_to_rest() || !p.stirs_blocks() {
+            return;
+        }
+        let fits = stand::made_for(p.inv.at(slot)).is_some();
+        self.worn_sound(id, slot);
+        // What a hand holds is not worn (`Player.doesEmitEquipEvent`).
+        if WORN[..4].contains(&slot) {
+            self.entity_game_event(if fits { GameEvent::Equip } else { GameEvent::Unequip }, id);
         }
     }
 }

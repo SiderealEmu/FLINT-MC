@@ -178,10 +178,10 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 | | |
 | --- | --- |
 | `await sleep(20)` | goes on a second later (20 ticks) |
-| `await ask(player, form)` | asks with a [form](../README.md#menus-and-the-screen): the number of the button, `True` or `False`, or a list with what each field holds; `None` when they closed it or left |
-| `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../README.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
+| `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `True` or `False`, or a list with what each field holds; `None` when they closed it or left |
+| `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
 | `await websocket(url)`, `await tcp.connect(host, port)` | [lines that stay open](#lines-that-stay-open) |
-| `await find_place(near, "biome", "minecraft:desert")` | the nearest [biome or structure](../README.md#records-borders-and-finding-places) |
+| `await find_place(near, "biome", "minecraft:desert")` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |
 | `await count(x, z)` | has a `@job` [done on another core](#work-on-other-cores) |
 
 After a wait the world has moved on: a player may have left. `server.get_player(player.id)` says how they are now, or `None`.
@@ -195,7 +195,7 @@ use `fetch` and `tcp` for the one and jobs for the other.
 
 ## Lines that stay open
 
-[Web sockets](../README.md#web-sockets) and [TCP lines](../README.md#tcp-lines) are read with `await`, or with `async for` until they end:
+[Web sockets](../guide/data.md#web-sockets) and [TCP lines](../guide/data.md#tcp-lines) are read with `await`, or with `async for` until they end:
 
 ```python
 async def listen():
@@ -225,7 +225,7 @@ when more than 4 MiB came that the plugin did not read.
 ## Work on other cores
 
 A plugin runs between two ticks, and the game waits for it. What takes longer than a moment (drawing a map, searching the
-land, counting) is a `@job`, which is done [on another core](../README.md#work-on-other-cores):
+land, counting) is a `@job`, which is done [on another core](../guide/events.md#work-on-other-cores):
 
 ```python
 @job
@@ -252,7 +252,7 @@ async def wheat(call):
 ## Land of your own
 
 `server.create_world(NewWorld("hills", WorldGround.Own(OwnLand("gentle", ["meadow", "cherry_grove"], features=True))))` makes
-a world whose [chunks the plugin makes itself](../README.md#land-you-make-yourself), with the `@land` function of that name.
+a world whose [chunks the plugin makes itself](../guide/land.md#land-you-make-yourself), with the `@land` function of that name.
 (`caves=True` in `OwnLand` has the game dig its caves through it, and `structures=True` in `NewWorld` build its villages.)
 
 ```python
@@ -275,7 +275,7 @@ def gentle(chunk):
 ## Many blocks at once
 
 An `Area` is a box of blocks with what is in its chests: read one, change it, and put it down there or elsewhere. It is
-many times as fast as block after block ([what to know](../README.md#many-blocks-at-once)).
+many times as fast as block after block ([what to know](../guide/events.md#many-blocks-at-once)).
 
 ```python
 before = Area.read(corner, other_corner)           # up to 1,048,576 blocks
@@ -292,7 +292,7 @@ before.place(elsewhere, turn="right")
 ## Settings for the server's owner
 
 Say at the top of the plugin what an owner can set. Flint writes `plugins/<id>/config.toml` with it, checks what is put there,
-and shows operators forms for it in the game ([the guide](../README.md#settings-for-the-servers-owner) has the rest):
+and shows operators forms for it in the game ([the guide](../guide/server.md#settings-for-the-servers-owner) has the rest):
 
 ```python
 from flint_plugin import on, server, settings
@@ -317,7 +317,7 @@ There are `toggle`, `whole`, `number`, `text`, `secret` (a password or a token, 
 ## Words in texts
 
 An owner writes `Hello {player}, you have {bank.balance|no} coins` in your plugin's settings, and
-whoever knows it, the game or another plugin, fills it in ([the guide](../README.md#words-that-stand-for-something)
+whoever knows it, the game or another plugin, fills it in ([the guide](../guide/texts.md#words-that-stand-for-something)
 has the rules). `@word` before a function makes a word of your own, by what comes behind the plugin's
 id and a dot:
 
@@ -337,7 +337,7 @@ def welcome(player):
 
 `storage` is a dict that is still there after a restart, for whatever JSON can say: `storage["round"] = 3`,
 `storage.get(player.uuid, 0)`. A list or a dict that you change has to be put back to be kept. For more, there is the
-[database](../README.md#a-database):
+[database](../guide/data.md#a-database):
 
 ```python
 db.batch("CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))")
@@ -350,7 +350,7 @@ The plugin's folder on the server is the current one: `open("settings.json")` re
 
 ## What the plugin adds
 
-`content(...)` takes lists, by the names of [`Content`](../README.md#items-of-your-own): `items`, `blocks`, `recipes`, `loot`,
+`content(...)` takes lists, by the names of [`Content`](../guide/items.md#items-of-your-own): `items`, `blocks`, `recipes`, `loot`,
 `sounds`, `mobs`, `land`, `world_files` and so on. It can be called several times. `tags` is there for ease:
 `content(tags={"block": {"minecraft:logs": ["my-plugin:log"]}})`.
 

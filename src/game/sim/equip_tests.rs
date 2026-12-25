@@ -1,7 +1,7 @@
 //! Armour put on from the hand (equip.rs).
 
 use super::environment_tests::join;
-use super::interact_tests::{Rx, drain, give, held, sounds, survival};
+use super::interact_tests::{Rx, drain, give, held, survival};
 use super::redstone_tests::{TestSim, sim, stack};
 use super::*;
 
@@ -12,6 +12,11 @@ fn player(name: &str) -> (TestSim, i32, Rx) {
     s.player_event_tick(id);
     drain(&mut rx);
     (s, id, rx)
+}
+
+/// The players' own sounds among them, for Java.
+fn sounds(evs: &[Arc<Event>]) -> Vec<&'static str> {
+    evs.iter().filter_map(|e| if let Event::MobSound { java, source: 7, .. } = &**e { Some(*java) } else { None }).filter(|j| !j.is_empty()).collect()
 }
 
 fn worn(s: &Sim, id: i32, slot: usize) -> &'static str {
@@ -93,6 +98,50 @@ fn a_shield_put_in_the_other_hand_is_heard_on_java() {
     s.players.get_mut(&id).unwrap().inv.set(inventory::OFFHAND, ItemStack::new(items::item_id("shield").unwrap(), 1));
     s.player_event_tick(id);
     assert_eq!(sounds(&drain(&mut rx)), ["item.armor.equip_generic"]);
+}
+
+/// What commands put on is heard each time, also the same piece with something changed about it.
+#[test]
+fn each_change_of_armour_by_a_command_is_heard() {
+    let (mut s, id, mut rx) = player("equip_command");
+    let mut worn = stack("elytra", 1);
+    let mut put = |s: &mut Sim, slot: i32, item: &ItemStack| {
+        assert!(s.set_entity_slot(id, slot, item.clone()));
+        sounds(&drain(&mut rx))
+    };
+    assert_eq!(put(&mut s, 102, &worn), ["item.armor.equip_elytra"]);
+    assert!(put(&mut s, 102, &worn).is_empty());
+    worn.set_damage(5);
+    assert_eq!(put(&mut s, 102, &worn), ["item.armor.equip_elytra"]);
+    assert_eq!(put(&mut s, 99, &stack("shield", 1)), ["item.armor.equip_generic"]);
+    assert_eq!(put(&mut s, 105, &made_to_wear(r#"{slot:"body",equip_sound:"minecraft:entity.cat.purr"}"#)), ["entity.cat.purr"]);
+    assert_eq!(put(&mut s, 98, &made_to_wear(r#"{slot:"mainhand",equip_sound:"minecraft:entity.cat.purr"}"#)), ["entity.cat.purr"]);
+    // It is not heard once more when the player has their turn.
+    s.player_event_tick(id);
+    assert!(put(&mut s, 102, &ItemStack::EMPTY).is_empty());
+    s.players.get_mut(&id).unwrap().gamemode = 3;
+    assert!(put(&mut s, 102, &worn).is_empty());
+}
+
+/// A worn helmet changes places with another of its kind on the cursor.
+#[test]
+fn a_piece_for_another_of_its_kind_is_heard() {
+    let (mut s, id, mut rx) = player("equip_kind");
+    let p = s.players.get_mut(&id).unwrap();
+    let mut old = stack("iron_helmet", 1);
+    old.set_damage(90);
+    p.inv.set(inventory::HEAD, old);
+    s.player_event_tick(id);
+    drain(&mut rx);
+    let p = s.players.get_mut(&id).unwrap();
+    p.inv.set_cursor(stack("iron_helmet", 1));
+    let state_id = p.inv.state(0);
+    s.handle(ToGame::Click { id, window: 0, state_id, slot: 5, button: 0, mode: inventory::mode::PICKUP });
+    assert_eq!(s.players[&id].inv.cursor.damage(), 90);
+    s.player_event_tick(id);
+    assert_eq!(sounds(&drain(&mut rx)), ["item.armor.equip_iron"]);
+    s.player_event_tick(id);
+    assert!(sounds(&drain(&mut rx)).is_empty());
 }
 
 /// A stick that says where it is worn, and by whom.

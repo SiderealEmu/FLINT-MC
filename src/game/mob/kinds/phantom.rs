@@ -15,7 +15,7 @@ use super::super::scene::Ent;
 use super::super::types_gen::{attr, id as ty, meta};
 use super::super::view::HM_MOTION_BLOCKING;
 use super::super::{Action, Cx, DEG, Mob, cos, motion, sin, spawn, wrap_degrees};
-use super::{Behavior, Kind, own_sound};
+use super::{Behavior, Kind};
 use crate::data::behavior::air;
 use crate::goal_any;
 use crate::nbt::{Compound, Tag};
@@ -174,7 +174,7 @@ impl Goal for AttackStrategy {
             self.next_sweep = adjusted(self, (8 + m.rng.int(4)) * 20);
             let pitch = 0.95 + m.rng.float() * 0.1;
             if !m.silent {
-                cx.push(own_sound(m, "entity.phantom.swoop", "swoop", 10.0, pitch));
+                super::super::combat::mob_sound(m, cx, "entity.phantom.swoop", "swoop", 10.0, pitch);
             }
         }
     }
@@ -321,7 +321,7 @@ impl Goal for SweepAttack {
                     // The bite sound: level event 1039 for Java, the phantom's attack sound
                     // for Bedrock.
                     cx.push(Action::LevelEvent { pos: m.block_pos(), java: 1039, bedrock: 0, data: 0 });
-                    cx.push(own_sound(m, "", "attack", 1.0, 1.0));
+                    super::super::combat::mob_sound(m, cx, "", "attack", 1.0, 1.0);
                 }
             }
         } else if m.h_collision || m.hurt_time > 0 {

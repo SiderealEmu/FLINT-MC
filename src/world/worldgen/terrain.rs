@@ -1,10 +1,11 @@
 //! The terrain step (`NoiseBasedChunkGenerator.buildTerrain`): noise, aquifers, carvers and
 //! material rules into a chunk, plus the biome steps before it, for one dimension and seed.
 
-use super::aquifer::{AIR, Aquifer, FluidPicker, SOLID, WAY_BELOW_MIN_Y};
+use super::aquifer::{AIR, ASK, Aquifer, FluidPicker, SOLID, WAY_BELOW_MIN_Y};
 use super::biome::{self, BiomeId, NoiseBiomes, Source};
 use super::blend::{Blender, Past};
 use super::carver::{Carver, Mask};
+use super::cells::Density;
 use super::df::Loader;
 use super::layers::Layers;
 use super::material::{Found, Rules, State, Stretch};
@@ -843,20 +844,30 @@ impl Generator {
         // Everything above the ground and the water is air, whatever the noise there.
         let ground = super::bound::layers_below_sky(&rs.router[router::FINAL_DENSITY], &mut ctx, &vol);
         let sampled = ground.max(aquifer.air_from() - s.min_y).clamp(1, s.height);
-        let dvol = Volume { size_y: sampled, ..vol };
-        let mut density = ctx.acquire(dvol.size());
-        rs.router[router::FINAL_DENSITY].sample_in_parts(&mut ctx, &mut density, &dvol);
+        let mut density = Density::new(&rs.router[router::FINAL_DENSITY], &mut ctx, &vol, sampled);
+        let sampled = density.layers();
+        let what_is = |aquifer: &mut Aquifer, ctx: &mut Ctx, density: &mut Density, at: usize, x: i32, y: i32, z: i32| {
+            let d = density.at(at);
+            if d > 0.0 {
+                return SOLID;
+            }
+            match aquifer.compute(ctx, x, y, z, d as f64) {
+                ASK => {
+                    let d = density.ask(ctx, at);
+                    aquifer.compute(ctx, x, y, z, d as f64)
+                }
+                b => b,
+            }
+        };
         let sy = vol.size_y;
         let mut max_ys = [0i32; 256];
         for z in 0..16 {
             for x in 0..16 {
                 let (bx, bz) = (vol.block_x(x), vol.block_z(z));
-                let mut index = dvol.index(x, sampled - 1, z);
+                let from = density.column(x, z);
                 let mut found = -1;
                 for y in (0..sampled).rev() {
-                    let d = density[index];
-                    index = index.wrapping_sub(1);
-                    if aquifer.compute(&mut ctx, bx, vol.block_y(y), bz, d as f64) != AIR {
+                    if what_is(&mut aquifer, &mut ctx, &mut density, from + y as usize, bx, vol.block_y(y), bz) != AIR {
                         found = y;
                         break;
                     }
@@ -871,8 +882,8 @@ impl Generator {
             for (i, top) in max_ys.iter_mut().enumerate() {
                 let (x, z) = (i as i32 & 15, i as i32 >> 4);
                 let (bx, bz) = (vol.block_x(x), vol.block_z(z));
-                let from = dvol.index(x, 0, z);
-                let solid = |y: &i32| aquifer.compute(&mut ctx, bx, vol.block_y(*y), bz, density[from + *y as usize] as f64) == SOLID;
+                let from = density.column(x, z);
+                let solid = |y: &i32| what_is(&mut aquifer, &mut ctx, &mut density, from + *y as usize, bx, vol.block_y(*y), bz) == SOLID;
                 let water = *top + 1;
                 let Some(ground) = (0..water).rev().find(solid).map(|y| y + 1) else { continue };
                 changes[i] = even.change(bx, bz, ground, water, s.sea_level - s.min_y, s.min_y).filter(|c| c.becomes < sy);
@@ -916,10 +927,9 @@ impl Generator {
                 let mut top_index = max_y;
                 let grad_x = (max_y_of((x + 1).min(15), z) - max_y_of((x - 1).max(0), z)) / step;
                 let grad_z = (max_y_of(x, (z + 1).min(15)) - max_y_of(x, (z - 1).max(0))) / step;
-                let mut di = dvol.index(x, 0, z);
+                let from = density.column(x, z);
                 for y in 0..=noise_tops[(x + z * 16) as usize] {
-                    let b = aquifer.compute(&mut ctx, bx, vol.block_y(y), bz, density[di] as f64);
-                    di += 1;
+                    let b = what_is(&mut aquifer, &mut ctx, &mut density, from + y as usize, bx, vol.block_y(y), bz);
                     if b != AIR {
                         column[y as usize] = b;
                         if b != SOLID && aquifer.should_schedule_fluid_update() {
@@ -973,7 +983,7 @@ impl Generator {
                 }
             }
         }
-        ctx.release(density);
+        density.release(&mut ctx);
         st.release(&mut ctx);
     }
 
@@ -1110,7 +1120,7 @@ impl Generator {
                                     if fluid(b) {
                                         post.extend(places.clone().map(|i| i as u32));
                                     }
-                                    places.for_each(|i| blocks.set(i, b));
+                                    blocks.set_up(idx(x, low, z), (by - low + 1) as usize, b);
                                 }
                                 Found::Each(all) => {
                                     for (i, b) in places.zip(all.iter().rev()).filter_map(|(i, b)| Some((i, (*b)?))) {
@@ -1196,7 +1206,7 @@ mod tests {
         let water = |offset: i32, stone: bool| json!({"type": "water", "offset": offset, "surface_depth_multiplier": -1, "add_stone_depth": stone});
         let gradient = |low: i32, high: i32| json!({"type": "vertical_gradient", "random_name": "test", "true_at_and_below": {"absolute": low}, "false_at_and_above": {"absolute": high}});
         let made_up = all(vec![
-            when(gradient(-60, -40), all(vec![when(noise("ice", true, 0.0, 0.3), block("ice")), when(not(noise("gravel", true, -0.1, 9.0)), block("gravel"))])),
+            when(gradient(-60, -40), all(vec![when(noise("ice", true, 0.0, 0.3), block("ice")), when(noise("ice", true, 0.4, 9.0), block("blue_ice")), when(not(noise("gravel", true, -0.1, 9.0)), block("gravel"))])),
             when(depth(true, 1, 4), all(vec![when(json!({"type": "steep"}), block("tuff")), when(water(-3, true), block("calcite"))])),
             when(depth(false, 0, 0), when(json!({"type": "temperature"}), block("snow_block"))),
             when(depth(false, 2, 6), all(vec![when(water(0, false), block("water")), when(noise("surface", false, -0.2, 0.2), block("sand"))])),

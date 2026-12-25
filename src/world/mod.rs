@@ -1892,6 +1892,12 @@ impl World {
         live.bedrock.read().clone().inspect(|_| _ = live.bedrock_uses.fetch_add(1, Ordering::Relaxed))
     }
 
+    /// Whether a chunk is as it was when `e` was made.
+    pub fn bedrock_is_still(&self, pos: ChunkPos, e: &Arc<BedrockChunk>) -> bool {
+        let Some(live) = self.loaded(pos) else { return false };
+        self.bedrock_encoded(&live, pos).is_some_and(|now| Arc::ptr_eq(&now, e) || (now.sub_chunk_count, now.spliced.len, now.spliced.adler) == (e.sub_chunk_count, e.spliced.len, e.spliced.adler))
+    }
+
     fn bedrock_encode(&self, live: Arc<LiveChunk>, pos: ChunkPos) -> Arc<BedrockChunk> {
         if let Some(e) = self.bedrock_encoded(&live, pos) {
             return e;
@@ -2162,6 +2168,27 @@ impl World {
         let now = self.game_time();
         if self.at(ChunkPos::of_block(pos[0], pos[2])).ticks.lock().schedule(kind, pos, ty, now + delay as u64, priority) {
             if let Some(l) = self.loaded(ChunkPos::of_block(pos[0], pos[2])) {
+                l.dirty.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// The block ticks waiting in a box, both corners included.
+    pub fn block_ticks_inside(&self, min: [i32; 3], max: [i32; 3]) -> Vec<ticks::Scheduled> {
+        let chunks = (min[0] >> 4..=max[0] >> 4).flat_map(|x| (min[2] >> 4..=max[2] >> 4).map(move |z| ChunkPos { x, z }));
+        chunks.flat_map(|c| self.at(c).ticks.lock().blocks.inside(c, min, max)).collect()
+    }
+
+    /// The second half of vanilla's `LevelTicks.copyAreaFrom`: these block ticks at another place too, in
+    /// the same order among each other. Where one of the kind waits already, that one stays.
+    pub fn copy_block_ticks(&self, from: &[ticks::Scheduled], by: [i32; 3]) {
+        let (Some(first), Some(last)) = (from.iter().map(|t| t.sub).min(), from.iter().map(|t| t.sub).max()) else { return };
+        for t in from {
+            let pos = [0, 1, 2].map(|i| t.pos[i] + by[i]);
+            let chunk = ChunkPos::of_block(pos[0], pos[2]);
+            if self.at(chunk).ticks.lock().schedule_copy(ticks::Kind::Block, ticks::Scheduled { pos, sub: t.sub - first + last + 1, ..*t })
+                && let Some(l) = self.loaded(chunk)
+            {
                 l.dirty.store(true, Ordering::Relaxed);
             }
         }

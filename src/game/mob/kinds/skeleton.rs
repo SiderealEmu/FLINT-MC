@@ -249,7 +249,7 @@ impl Behavior for Skeleton {
         pj::shoot(&mut arrow, [xd, yd + dist * 0.2, zd], 1.6, uncertainty);
         cx.push(Action::Spawn(Spawned(Box::new(arrow))));
         let pitch = 1.0 / (m.rng.float() * 0.4 + 0.8);
-        cx.push(super::own_sound(m, "entity.skeleton.shoot", "bow", 1.0, pitch));
+        combat::mob_sound(m, cx, "entity.skeleton.shoot", "bow", 1.0, pitch);
     }
     fn freezes(&self, _m: &Mob) -> bool {
         // Skeleton.canFreeze: they turn into strays instead.
@@ -284,6 +284,10 @@ impl Behavior for Skeleton {
             // Loaded from disk (readAdditionalSaveData reassesses).
             self.reassess_weapon(m, cx);
         }
+    }
+    /// (Before all else: whoever comes back with its land has not felt the snow yet, and freezes
+    /// from the start again.)
+    fn pre_tick(&self, m: &mut Mob, cx: &mut Cx) {
         self.tick_freezing(m, cx);
     }
     fn save(&self, m: &Mob, c: &mut crate::nbt::Compound) {

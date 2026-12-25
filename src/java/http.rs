@@ -9,6 +9,7 @@
 //! Only that file and the pack with Bedrock's look (`looks`) are served, to anyone who asks:
 //! they hold nothing but the textures and names every joining player is sent anyway.
 
+use crate::memory::Cold;
 use crate::plugin::content;
 use std::io;
 use std::time::Duration;
@@ -78,12 +79,21 @@ pub async fn serve(mut sock: TcpStream) -> io::Result<()> {
             sock.write_all(headers.as_bytes()).await?;
             if method == "GET" {
                 // (However slow the line is, it does not stay for ever.)
-                tokio::time::timeout(LONGEST, sock.write_all(&p.zip)).await??;
+                tokio::time::timeout(LONGEST, send(&mut sock, &p.zip)).await??;
             }
         }
         None => sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await?,
     }
     sock.shutdown().await
+}
+
+/// A pack, a piece at a time.
+async fn send(sock: &mut TcpStream, zip: &Cold) -> io::Result<()> {
+    const PIECE: usize = 64 << 10;
+    for from in (0..zip.len()).step_by(PIECE) {
+        sock.write_all(&zip.part(from, PIECE)?).await?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

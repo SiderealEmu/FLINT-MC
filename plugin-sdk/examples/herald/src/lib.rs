@@ -6,7 +6,9 @@
 //!   again. What can be forbidden: sleeping, teleporting, hunger, containers, riding, hunting
 //!   (mobs going after players), pressing (pressure plates), weather (rain and thunder), flying,
 //!   gliding, effects, healing, experience, shooting, hitting (shots fly through whoever is in
-//!   their way, and blocks do not mind them) and emotes.
+//!   their way, and blocks do not mind them), emotes, mornings (a night goes on, however many
+//!   sleep), homes (beds and respawn anchors), picking (the middle mouse button), scavenging (mobs
+//!   picking things up) and treasure (chests that came with loot are empty).
 //!
 //! Each event is one method: this is what a plugin that counts, rewards or forbids any of
 //! them starts from.
@@ -14,7 +16,7 @@
 use flint_plugin::prelude::*;
 use flint_plugin::storage;
 
-const RULES: [&str; 16] = [
+const RULES: [&str; 21] = [
     "sleeping",
     "teleporting",
     "hunger",
@@ -31,6 +33,11 @@ const RULES: [&str; 16] = [
     "shooting",
     "hitting",
     "emotes",
+    "mornings",
+    "homes",
+    "picking",
+    "scavenging",
+    "treasure",
 ];
 
 struct Herald {
@@ -142,6 +149,42 @@ impl Plugin for Herald {
             _ => &[],
         };
         Some(words.iter().map(|w| w.to_string()).collect())
+    }
+
+    fn on_quit(&mut self, player: Player) -> Outcome {
+        match player.kicked() {
+            Some(why) => self.say(&format!("{} was sent away: {why}", player.name)),
+            None => self.say(&format!("{} went", player.name)),
+        }
+        Outcome::Allow
+    }
+
+    fn on_night_skip(&mut self, _dimension: Dimension, sleepers: Vec<Player>) -> Outcome {
+        self.judge("mornings", &format!("{} slept until the morning", sleepers.iter().map(|p| &*p.name).collect::<Vec<_>>().join(" and ")))
+    }
+
+    fn on_set_spawn(&mut self, player: Player, pos: BlockPos) -> Outcome {
+        self.judge("homes", &format!("{} is at home at {}", player.name, at(&pos)))
+    }
+
+    fn on_pick_item(&mut self, player: Player, what: Picked, data: bool) -> Outcome {
+        let what = match what {
+            Picked::Block(pos) => plain(&server::get_block(pos)),
+            Picked::Entity(e) => who(&e),
+        };
+        self.judge("picking", &format!("{} picks {what}{}", player.name, if data { " and all that is in it" } else { "" }))
+    }
+
+    fn on_mob_pickup(&mut self, mob: Entity, item: ItemStack, _entity: i32) -> Outcome {
+        self.judge("scavenging", &format!("{} picks up {}", who(&mob), list(&[item])))
+    }
+
+    fn on_loot(&mut self, table: String, _at: Location, player: Option<Player>, items: Vec<ItemStack>) -> LootOutcome {
+        let finder = player.map_or("nobody".to_string(), |p| p.name);
+        match self.judge("treasure", &format!("{finder} finds {} things of {table}", items.len())) {
+            Outcome::Cancel => LootOutcome::Cancel,
+            _ => LootOutcome::Allow,
+        }
     }
 
     fn on_sleep(&mut self, player: Player, bed: BlockPos) -> Outcome {

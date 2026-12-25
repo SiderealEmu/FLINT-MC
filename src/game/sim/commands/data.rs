@@ -62,16 +62,16 @@ fn collection_insert(t: &mut Tag, i: usize, v: Tag) -> bool {
             list.insert(i, v);
             true
         }
-        Tag::ByteArray(a) => numeric(&v).is_some_and(|x| {
-            a.insert(i, x as i64 as u8);
+        Tag::ByteArray(a) => v.byte().is_some_and(|x| {
+            a.insert(i, x as u8);
             true
         }),
-        Tag::IntArray(a) => numeric(&v).is_some_and(|x| {
-            a.insert(i, x as i64 as i32);
+        Tag::IntArray(a) => v.int().is_some_and(|x| {
+            a.insert(i, x as i32);
             true
         }),
-        Tag::LongArray(a) => numeric(&v).is_some_and(|x| {
-            a.insert(i, x as i64);
+        Tag::LongArray(a) => v.long().is_some_and(|x| {
+            a.insert(i, x);
             true
         }),
         _ => false,
@@ -84,16 +84,16 @@ fn collection_set(t: &mut Tag, i: usize, v: Tag) -> bool {
             list.remove(i);
             collection_insert(t, i, v)
         }
-        Tag::ByteArray(a) => numeric(&v).is_some_and(|x| {
-            a[i] = x as i64 as u8;
+        Tag::ByteArray(a) => v.byte().is_some_and(|x| {
+            a[i] = x as u8;
             true
         }),
-        Tag::IntArray(a) => numeric(&v).is_some_and(|x| {
-            a[i] = x as i64 as i32;
+        Tag::IntArray(a) => v.int().is_some_and(|x| {
+            a[i] = x as i32;
             true
         }),
-        Tag::LongArray(a) => numeric(&v).is_some_and(|x| {
-            a[i] = x as i64;
+        Tag::LongArray(a) => v.long().is_some_and(|x| {
+            a[i] = x;
             true
         }),
         _ => false,
@@ -1100,6 +1100,10 @@ impl Sim {
                 v.map(|v| c.insert(k, v));
             }
         }
+        // (A gateway's age, which its chunk is told of now and then.)
+        if c.str("id") == Some("minecraft:end_gateway") {
+            self.gateway_as_it_is(pos, &mut c);
+        }
         Some(with_defaults(c, self.bs(pos)))
     }
 
@@ -1466,6 +1470,24 @@ mod tests {
     }
     fn got(path: &NbtPath, root: &Tag) -> Vec<Tag> {
         path_get(path, root).into_iter().map(Cow::into_owned).collect()
+    }
+
+    /// Whatever number goes into an array is cut to the kind it holds, and keeps all its digits.
+    #[test]
+    fn arrays_take_numbers_of_any_kind() {
+        for (into, v, becomes) in [
+            ("[I;1]", "1.0e30d", "2147483647"), ("[I;1]", "-1.0e30f", "-2147483648"), ("[I;1]", "-2.5d", "-3"), ("[I;1]", "4294967298L", "2"),
+            ("[B;1b]", "300.0d", "127b"), ("[B;1b]", "300", "44b"),
+            ("[L;1l]", "9007199254740993L", "9007199254740993l"), ("[L;1l]", "1.0e30d", "9223372036854775807l"),
+        ] {
+            let kind = &into[..3];
+            let mut t = snbt(into);
+            assert!(collection_insert(&mut t, 0, snbt(v)));
+            assert_eq!(t, snbt(&format!("{kind}{becomes},{}", &into[3..])), "{v} into {into}");
+            assert!(collection_set(&mut t, 1, snbt(v)));
+            assert_eq!(t, snbt(&format!("{kind}{becomes},{becomes}]")), "{v} in place of one of {into}");
+        }
+        assert!(!collection_insert(&mut snbt("[I;1]"), 0, snbt("a")));
     }
 
     #[test]

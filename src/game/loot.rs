@@ -7,6 +7,7 @@ use super::enchant_fx::PerLevel;
 use super::predicate::{json_tag, tag_members as registry_tag};
 use super::item::ItemStack;
 use super::sequences::{Sequence, Sequences};
+use crate::data::packed::Held;
 use crate::data::{blocks, items};
 use crate::nbt::{Compound, Tag};
 use parking_lot::Mutex;
@@ -296,7 +297,7 @@ fn packs() -> &'static parking_lot::RwLock<PackFiles> {
 }
 
 /// The data packs' loot tables, item modifiers and slot sources: "loot_table/ns:name" -> JSON.
-pub type PackFiles = HashMap<String, Option<Arc<Value>>>;
+pub type PackFiles = HashMap<String, Option<Held>>;
 
 /// Replace the data packs' loot tables and item modifiers (at startup and on `/reload`),
 /// returning the ones they replace.
@@ -304,7 +305,25 @@ pub fn replace_pack_files(files: PackFiles) -> PackFiles {
     let before = std::mem::replace(&mut *packs().write(), files);
     ready::forget();
     outsiders().lock().clear();
+    *changed().lock() = Some(HashMap::new());
     before
+}
+
+/// Everything is read and checked: from now on a file is asked for once, when it is first used
+/// (`ready`). Of vanilla's few ever are, so those looked at are read again then.
+pub fn pack_files_settled() {
+    *changed().lock() = None;
+    let vanillas = std::mem::take(&mut *cache().lock());
+    drop(vanillas);
+}
+
+/// The tables as plugins change them (`plugin::loot`), and what they were made with, while all
+/// are looked at again and again.
+type Changed = HashMap<String, (Age, Arc<Value>)>;
+
+fn changed() -> &'static Mutex<Option<Changed>> {
+    static C: Mutex<Option<Changed>> = Mutex::new(None);
+    &C
 }
 
 /// The tables `from_outside` has looked at, by the plugins' changes and their id.
@@ -405,9 +424,20 @@ pub fn file(kind: &str, name: &str) -> Option<Arc<Value>> {
 }
 
 fn load(kind: &str, name: &str) -> Option<Arc<Value>> {
-    let file = load_file(kind, name);
     // Plugins may change any loot table (`plugin::loot`).
-    if kind == "loot_table" { crate::plugin::loot::apply(name, file) } else { file }
+    if kind != "loot_table" || !crate::plugin::loot::changes(name) {
+        return load_file(kind, name);
+    }
+    let age = Age::now();
+    if let Some((_, made)) = changed().lock().as_ref().and_then(|c| c.get(name)).filter(|(of, _)| *of == age) {
+        return Some(made.clone());
+    }
+    // (A table that does not exist stays missing: changes only change tables.)
+    let made = Arc::new(crate::plugin::loot::changed(name, &*load_file(kind, name)?));
+    if let Some(c) = changed().lock().as_mut() {
+        c.insert(name.to_string(), (age, made.clone()));
+    }
+    Some(made)
 }
 
 fn load_file(kind: &str, name: &str) -> Option<Arc<Value>> {
@@ -416,7 +446,7 @@ fn load_file(kind: &str, name: &str) -> Option<Arc<Value>> {
         if !p.is_empty() {
             let key = if name.contains(':') { format!("{kind}/{name}") } else { format!("{kind}/minecraft:{name}") };
             if let Some(v) = p.get(&key) {
-                return v.clone();
+                return v.as_ref().map(Held::get);
             }
         }
     }

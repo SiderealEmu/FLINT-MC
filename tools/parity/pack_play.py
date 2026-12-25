@@ -74,15 +74,20 @@ class Pack:
         return " {" + ",".join(f"{n}:1" for n in names) + "}" if names else ""
 
 
+SEEN = {}
+
+
 def unordered(x):
     """Effects and enchantments lie in tables by address in vanilla, another order in each run: the
-    particles of a mob's effects (17: how many, each 1c and a colour) and an item's enchantments (0d:
-    how many, each a number and a level) are put in order here. A display that is not turned (13,
+    particles of a mob's effects (17: how many, each 1c and a colour) are put in order here. A display that is not turned (13,
     14) says so if it was summoned otherwise and changed at once: Flint tells only what it is."""
     in_order = lambda m, size: m[1] + "".join(sorted(m[2][i:i + size] for i in range(0, len(m[2]), size)))
     x = re.sub(r" ?1[34]:t40=0{24}3f800000", "", x)
     x = re.sub(r"(t17=0[2-9])((?:1cff[0-9a-f]{6}){2,})", lambda m: in_order(m, 10), x)
-    return re.sub(r"(0d0([2-9]))([0-9a-f]+)", lambda m: m[1] + "".join(sorted(m[3][i:i + 4] for i in range(0, 4 * int(m[2]), 4))) + m[3][4 * int(m[2]):] if x.startswith("set_equipment") else m[0], x)
+    # (What lies in a compound or on an item, enchantments too, has an order of its own on each
+    # side: of the same bytes in another order, the first seen stands for all.)
+    least = 4 if x.startswith("set_equipment") else 30
+    return re.sub(rf"\b(?:[0-9a-f]{{2}}){{{least},}}\b", lambda m: SEEN.setdefault(bytes(sorted(bytes.fromhex(m[0]))), m[0]), x)
 
 
 class Watcher(tf.Bot):

@@ -908,9 +908,9 @@ fn plugins_rule_on_entities_blocks_and_items() {
     g.take();
 
     // Logins: refused with the plugin's reason, for either edition.
-    let why = rt.on_login(&mut g, "Griefer99", "u-1", Edition::Bedrock, Some("10.0.0.9"));
+    let (why, _) = rt.on_login(&mut g, "Griefer99", "u-1", Edition::Bedrock, Some("10.0.0.9"));
     assert_eq!(why.as_deref(), Some("The warden does not let griefers in"));
-    assert_eq!(rt.on_login(&mut g, "Alex", "u-2", Edition::Java, None), None);
+    assert_eq!(rt.on_login(&mut g, "Alex", "u-2", Edition::Java, None), (None, false));
     // (Who hears of logins has seen the addresses, and the owner reads that.)
     let seen: Vec<(String, bool)> = rt.standings().into_iter().map(|p| (p.info.id, p.done.has(powers::Power::Addresses))).collect();
     assert!(seen.contains(&("warden".into(), true)), "{seen:?}");
@@ -1137,7 +1137,7 @@ fn plugins_bring_their_own_items() {
     assert_eq!((trees.trees.len(), trees.big_trees.len(), trees.one_in, trees.light, trees.bone_meal), (1, 1, 14, 9, true));
     let files: Vec<_> = declared.world_files.iter().flat_map(|p| p.files.keys()).collect();
     assert_eq!(files, ["gems/worldgen/feature/big_ruby_tree.json", "gems/worldgen/feature/ruby_tree.json", "minecraft/tags/block/logs_that_burn.json", "minecraft/tags/item/logs_that_burn.json"]);
-    assert_eq!(declared.world_files[0].files["minecraft/tags/block/logs_that_burn.json"], br#"{"values":["gems:ruby_log"]}"#);
+    assert_eq!(declared.world_files[0].files["minecraft/tags/block/logs_that_burn.json"].read().unwrap(), br#"{"values":["gems:ruby_log"]}"#);
     assert_eq!(
         declared.blocks[4..8].iter().map(|(_, b)| (b.shape, b.model.as_deref())).collect::<Vec<_>>(),
         [(BlockShape::Cube, None), (BlockShape::Rod, Some("shaft")), (BlockShape::Rod, None), (BlockShape::Slab, Some("pedestal"))]

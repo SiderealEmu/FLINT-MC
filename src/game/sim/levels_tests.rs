@@ -17,7 +17,7 @@ fn drain(rx: &mut Rx) -> Vec<Arc<Event>> {
 fn changes(evs: &[Arc<Event>]) -> Vec<(Dim, bool)> {
     evs.iter()
         .filter_map(|e| match &**e {
-            Event::ChangeDimension(c) => Some((c.dim, c.respawn)),
+            Event::ChangeDimension(c) => Some((c.dim, c.why == crate::game::Crossing::Rebirth)),
             _ => None,
         })
         .collect()

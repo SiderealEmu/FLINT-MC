@@ -548,7 +548,7 @@ pub fn datapack_json(path: &str) -> Option<serde_json::Value> {
     // (The tags in the overlay are all there are, once there has been one.)
     if !(path.starts_with("tags/") && OVERLAY_HAS_TAGS.load(std::sync::atomic::Ordering::Acquire)) {
         if let Some(v) = super::start_files::get(path) {
-            return v.map(|v| (**v).clone());
+            return v;
         }
         if let Some(v) = super::start_files::early_tag(path) {
             return v.map(|v| (*v).clone());

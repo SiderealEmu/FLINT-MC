@@ -141,10 +141,10 @@ impl Behavior for Mooshroom {
                 let mid = [m.pos[0], m.pos[1] + m.height() * 0.5, m.pos[2]];
                 if st(m).stew.is_some() {
                     // It has had one: a puff of smoke says no.
-                    cx.push(Action::Particles { name: "smoke", item: "", pos: mid, spread: [0.5, 0.0, 0.5], speed: 0.2, count: 2 });
+                    cx.push(Action::MooshroomPuff { name: "smoke", pos: mid, count: 2 });
                     return Interact::Success;
                 }
-                cx.push(Action::Particles { name: "effect", item: "", pos: mid, spread: [0.5, 0.0, 0.5], speed: 0.2, count: 4 });
+                cx.push(Action::MooshroomPuff { name: "effect", pos: mid, count: 4 });
                 let mut c = Compound::new();
                 c.insert("id", Tag::String(format!("minecraft:{effect}")));
                 c.insert("duration", Tag::Int(ticks));

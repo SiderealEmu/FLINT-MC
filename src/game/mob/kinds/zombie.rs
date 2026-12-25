@@ -515,10 +515,12 @@ impl Behavior for Zombie {
         super::equipment_xp(m)
     }
     fn tick(&self, m: &mut Mob, cx: &mut Cx) {
-        if self.v == V::Villager && super::zombie_villager::tick(m, cx) {
-            return;
-        }
         self.tick_conversions(m, cx);
+    }
+    fn pre_tick(&self, m: &mut Mob, cx: &mut Cx) {
+        if self.v == V::Villager {
+            super::zombie_villager::tick(m, cx);
+        }
     }
     fn custom_ai(&self, m: &mut Mob, cx: &mut Cx) {
         if self.v == V::Piglin {

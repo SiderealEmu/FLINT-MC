@@ -100,6 +100,19 @@ impl Sim {
         (now.items.iter().filter_map(|s| told.back(&mut taken, s)).map(|(_, s)| s).collect(), now.experience.min(MOST_XP) as i32)
     }
 
+    /// What a loot table put into a container just now, or what a plugin puts there instead.
+    pub(super) fn plugin_loot(&mut self, table: &str, at: [f64; 3], by: Option<i32>, items: Vec<ItemStack>) -> Vec<ItemStack> {
+        if !self.plugins.wants(Ev::Loot) {
+            return items;
+        }
+        let (player, told) = (by.and_then(|id| self.api_player(id)), Told::new(items.iter().cloned()));
+        let (at, list) = (super::plugins::api_loc(Pos { x: at[0], y: at[1], z: at[2], ..Default::default() }, self.dim()), told.list());
+        let table = if table.contains(':') { table.to_string() } else { format!("minecraft:{table}") };
+        let Some(now) = self.with_plugins(|rt, h| rt.on_loot(h, &table, at, player.as_ref(), list)).flatten() else { return items };
+        let mut taken = vec![false; told.0.len()];
+        now.iter().filter_map(|s| told.back(&mut taken, s)).map(|(_, s)| s).collect()
+    }
+
     /// A block that broke without a tool drops what it drops.
     pub(super) fn drop_loot_of(&mut self, state: u16, p: [i32; 3], by: Option<i32>) {
         let items = self.block_loot(state, p, by, ItemStack::EMPTY, None, None);

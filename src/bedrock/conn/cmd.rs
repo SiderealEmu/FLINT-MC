@@ -775,10 +775,10 @@ impl Conn {
             }
             // Bedrock has no biome-only packet: the chunk is sent again.
             CmdEvent::ChunkBiomes(list) => {
-                let mine: Vec<crate::world::ChunkPos> = list.iter().map(|(p, _)| *p).filter(|p| self.loaded.contains(p)).collect();
+                let mine: Vec<crate::world::ChunkPos> = list.iter().map(|(p, _)| *p).filter(|p| self.loaded.contains(p) || self.keep.is_coming(p)).collect();
                 if !mine.is_empty() {
                     // (Those that are not ready yet follow, as chunks the client lacks.)
-                    mine.iter().for_each(|p| drop(self.loaded.remove(p)));
+                    mine.iter().for_each(|p| drop(self.chunk_again(p)));
                     self.send_chunks(&mine);
                 }
             }
@@ -852,7 +852,10 @@ impl Conn {
                     b.str(&burst.for_bedrock(n));
                 });
             }
-            CmdEvent::Drifting { .. } => {}
+            CmdEvent::Drifting { count: ..=1, .. } => {}
+            CmdEvent::Drifting { particle, pos, spread, count, .. } => {
+                self.cmd_event(&CmdEvent::Particle { particle: particle.clone(), force: false, pos: *pos, delta: *spread, speed: 0.0, count: *count });
+            }
             CmdEvent::WorldSpawn(crate::world::SpawnPoint { pos, dim, .. }) => {
                 self.send(SET_SPAWN_POSITION, |b| {
                     b.zz32(1); // world spawn
