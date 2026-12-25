@@ -161,20 +161,20 @@ fn players_are_held_still() {
     let told = |rx: &mut Rx| drain(rx).iter().filter_map(|e| if let Event::Flight(f) = &**e { Some((f.still, f.wire_speed(), f.wire_walk())) } else { None }).collect::<Vec<_>>();
     let free = speeds(&s);
     told(&mut rx);
-    s.hold_still(id, true);
+    s.hold_still("a", id, true);
     assert_eq!((speeds(&s), told(&mut rx)), ([0.0, 0.0, 1.0], vec![(true, 0.0, 0.0)]));
-    s.hold_still(id, true);
+    s.hold_still("a", id, true);
     assert!(told(&mut rx).is_empty(), "they know");
     // Speed potions do not get them going.
     Host::add_effect(&mut *s, id, &pl::Effect { id: "minecraft:speed".into(), amplifier: 4, duration: 100, particles: true });
     assert_eq!(speeds(&s)[0], 0.0);
     s.clear_effects(id);
-    s.hold_still(id, false);
+    s.hold_still("a", id, false);
     assert_eq!((speeds(&s), told(&mut rx)), (free, vec![(false, 0.05, 0.1)]));
-    s.hold_still(id, true);
+    s.hold_still("a", id, true);
     s.plugin_players_clear();
     assert_eq!((speeds(&s), s.players[&id].held_still), (free, false));
-    s.hold_still(999_999, true);
+    s.hold_still("a", 999_999, true);
 }
 
 #[test]
