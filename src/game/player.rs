@@ -373,6 +373,8 @@ pub struct Player {
     pub mirages: std::collections::BTreeMap<(crate::world::dim::Dim, [i32; 3]), u16>,
     /// The sea as plugins show it to them, by chunk.
     pub seas: std::collections::HashMap<(crate::world::dim::Dim, crate::world::ChunkPos), std::sync::Arc<super::mirage::Sea>>,
+    /// The chunks whose leaves plugins have shake as in a storm for them.
+    pub storm_leaves: std::collections::HashSet<(crate::world::dim::Dim, crate::world::ChunkPos)>,
     pub at_mirage: Option<(u64, bool)>,
     /// The lights each plugin shows this player.
     pub lights: std::collections::BTreeMap<String, Vec<crate::plugin::ShownLight>>,
@@ -840,6 +842,7 @@ impl Player {
             carried_over: false,
             mirages: Default::default(),
             seas: Default::default(),
+            storm_leaves: Default::default(),
             at_mirage: None,
             lights: Default::default(),
             drawings: Default::default(),

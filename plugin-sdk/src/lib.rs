@@ -78,7 +78,7 @@ pub use bindings::flint::plugin::types::{
     DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, DyingOutcome, Ease, EnchantOffer, EnchantOutcome, EnchantmentAttribute, EnchantmentFound,
     ExperienceOutcome, FightWay, Fighter, FireCause, FishOutcome, FishWaitOutcome, FlatLayer, FluidMeeting, FluidSpec, FollowTask, FoundPlace, HealCause,
     HealOutcome, HeldPose, HeldSpec, HeldStage, InHand, ItemInfo, ItemTraits, ItemUse, KnockbackCause, KnockbackOutcome, KnownPlayer, KnownTrade,
-    LanguageTexts, LayeredOre, LeadEnd, Leftover, LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark,
+    LanguageTexts, LayeredOre, LeadEnd, LeafSway, LeavesInWind, Leftover, LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark,
     MarkPlace, MenuKeeping, MessagePart, MobState, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed,
     Origin, OwnLand, PackEdition, PackFile, PatrolTask, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay, Product, Raid,
     RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, ShownLight, ShownSea, CoveredSea, SkinParts, SkyStrength, SlotChange,
@@ -2139,6 +2139,11 @@ impl Player {
     pub fn show_covered_sea(&self, covers: &[&str], chunks: &[CoveredSea]) -> Result<(), String> {
         server::show_covered_sea(self.id, &covers.iter().map(|c| c.to_string()).collect::<Vec<_>>(), chunks)
     }
+    /// The chunks whose leaves they see shake as in a storm from now on, and no others. (Your
+    /// [`Content::leaves_in_wind`] says that leaves move at all.)
+    pub fn show_storm_leaves(&self, chunks: &[ChunkPos]) -> Result<(), String> {
+        server::show_storm_leaves(self.id, chunks)
+    }
     /// The lights your plugin shows them from now on, and nobody else, each with its brightness from 1 to
     /// 15, in place of those it showed them before: a torch in a hand, a burning mob. A light
     /// is only there where they see air or still water. Nothing in the world changes.
@@ -2865,6 +2870,7 @@ impl Content {
             particles: Vec::new(),
             enchantments: Vec::new(),
             languages: Vec::new(),
+            leaves_in_wind: None,
         }
     }
     /// A file in the resource pack of Java players, by its path below `assets/`
@@ -2895,6 +2901,14 @@ impl Content {
     /// one of them): on Bedrock with nothing installed, on Java with the companion mod.
     pub fn own_body(mut self) -> Content {
         self.own_body = true;
+        self
+    }
+    /// The game's own leaves move in the wind, on both editions with nothing installed: gently, and
+    /// as in a storm in the chunks that [`Player::show_storm_leaves`] says. `calm` and `storm` say how far
+    /// they are pushed (1 is what looks right for most) and how many seconds one round takes.
+    pub fn leaves_in_wind(mut self, calm: (f32, f32), storm: (f32, f32)) -> Content {
+        let sway = |(reach, seconds)| LeafSway { reach, seconds };
+        self.leaves_in_wind = Some(LeavesInWind { calm: sway(calm), storm: sway(storm) });
         self
     }
     /// A skin for people ([`Npc`]): a player's skin as a PNG (`include_bytes!`), by which name

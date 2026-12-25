@@ -3636,6 +3636,14 @@ impl Play {
                     }
                 }
             }
+            Event::StormLeaves(chunks) => {
+                self.mirages.set_storm(chunks, |at| self.loaded.contains(at), &self.world);
+                // (As with lights.)
+                if self.mirages.is_calm() {
+                    let late = self.mirages.late.all();
+                    self.tell_late(late);
+                }
+            }
             Event::Seas(list) => {
                 for (chunk, sea) in list.iter() {
                     self.mirages.set_sea(*chunk, sea.clone(), self.loaded.contains(chunk));
