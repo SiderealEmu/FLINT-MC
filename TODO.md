@@ -655,7 +655,7 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 ## Plugins
 
 WebAssembly plugins that work for Java and Bedrock players with nothing installed on their
-side ([guide](plugin-sdk/README.md)).
+side ([guide](plugin-sdk/README.md), in chapters).
 
 - [x] Plugin format, sandbox, Rust SDK, `/plugins`, reload
 - [x] Plugins start in milliseconds: their machine code is kept in `cache/plugins`, and a
@@ -1023,8 +1023,8 @@ side ([guide](plugin-sdk/README.md)).
   (`on_suspicion`, API 0.116).
 - [x] A plugin stops hearing of an event for a while, and hears of it again (`hear`, API 0.116).
 - [x] Blocks give off particles and sounds by themselves where a plugin says so: the flame of its torches,
-  the smoke of a chimney, the hum of a machine (`set-block-effects`, API 0.117). Tested with scripted
-  clients of both editions.
+  the smoke of a chimney, the hum of a machine (`set-block-effects`, API 0.117). Tried in the official Java game
+  and with scripted clients of both editions.
 - [x] Plugins are tested without a game: `flint --test-plugin` plays tests written in plain words
   ("Alex joins", "Alex runs /shop", "Alex sees ...") on a server of their own, for Java and for
   Bedrock. The example plugins' tests run with Flint's own.

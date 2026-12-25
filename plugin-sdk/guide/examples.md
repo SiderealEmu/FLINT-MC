@@ -1,0 +1,165 @@
+# Examples
+
+*A chapter of the [guide to Flint's plugins](../README.md).*
+
+The [`examples/`](../examples) folder shows all that the guide tells of.
+
+- [`hello`](../examples/hello/src/lib.rs) is the smallest plugin.
+- [`showcase`](../examples/showcase/src/lib.rs) has commands with tab completion, a chat
+  filter, protected blocks, timers, kits and saved files. Falls do not hurt, cactuses
+  half as much, fish bite twice as fast, and cod comes out of the water cooked. Glass drops
+  itself, iron ore an ingot, and birches do not grow.
+- [`warden`](../examples/warden/src/lib.rs) works with the world: homes kept in the store,
+  pets that nothing can hurt (falls and fire included), tougher iron golems, named and enchanted items,
+  containers, refused logins, mobs that may not spawn, TNT that breaks nothing and that
+  dispensers will not fire, fire that does not spread, emerald blocks that pistons
+  cannot move, items kept out of portals, a sign filter, secret books that stay
+  unsigned, counts of projectile hits and chunks, and messages to other plugins.
+- [`gems`](../examples/gems/src/lib.rs) adds items and blocks of its own: a ruby, a magic
+  wand that spends a ruby for speed and high jumps, a ruby pickaxe, sword and helmet
+  and a candied ruby that work by themselves, a ruby bow that needs no arrows, ruby ore that drops rubies, a glowing
+  block of ruby, a ruby pillar that lies like a log, a gem cutter that faces the player
+  who placed it (with a ruby cog on its front that spins while it cuts, and `/gems cog`
+  for one over your head, `/gems ride` for one you ride and steer) and, powered, digs the block in front of it into the chest behind
+  it, a gem crusher that holds items, works with hoppers, glows while it works and makes rubies of ruby ore, a wind rose with a letter on each side whose arrow turns to the side you click, a ruby grate one can see through, a drive shaft that is not
+  drawn itself but has a rod turning in its place, an icon that `/gems count` puts into its answer, `/gems look`, which tells what
+  you point at, `/gems water`, which tells what you stand in and where it flows, and `/gems
+  pump`, which brings the water you look at to you, `/gems lift`, which takes the blocks you
+  look at (all of that kind that hang together) five blocks up, and `/gems swing`, which tips
+  them over, away from you. `/gems cart` makes a cart of planks with a lever that sends it off
+  and stops it, and a barrel one can use on the way. It has a ruby rose that glows and that bone meal turns
+  into a bush, ruby wheat that grows on
+  farmland and gives rubies, and ruby trees with their logs, leaves and saplings. New land has its ruby ore in it, and `/gems ore` tells where
+  the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). Its
+  ruby knights live in forests: `/gems knight` calls one to you, `/gems duel` sets it on the
+  nearest other mob. `/gems beetle` calls a ruby beetle, a mob with a shape and movements made
+  in Blockbench, which spreads its wings for a ruby. `/gems note` leaves words on the pedestal, chest or mob you look at and
+  reads them again. The grate, the rod and the pedestal can stand in water. Who may hand out
+  gems is a permission of its own, and its recipes turn rubies into blocks and back,
+  smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
+  from redstone, upgrade a diamond pickaxe at the smithing table and brew a ruby tonic.
+  It puts rubies into chests and buried treasure, and zombies drop rubies instead of
+  rotten flesh.
+- [`menus`](../examples/menus/src/lib.rs) puts things on the screen: a menu of kits, a
+  yes-or-no question, a profile form that remembers what was filled in, a shop made of
+  items to click, a backpack, a gilding bench and a donation box to put things into, a
+  toast, a book of rules, and a boss bar, a sidebar and player list text that a timer
+  keeps moving.
+- [`bank`](../examples/bank/src/lib.rs) keeps coins in its database (accounts, payments
+  in a transaction, the richest players, each player's history) and posts every payment
+  to a web address, such as a Discord webhook, once the owner allows its host.
+- [`bakery`](../examples/bakery/src/lib.rs) sells bread for those coins: a plugin that needs
+  another one, and asks it for the coins. Those for an order are set aside until it is baked.
+- [`atlas`](../examples/atlas/src/lib.rs) draws the land around a player from whole chunks:
+  in a corner of the screen or over all of it, where the movement keys move the map (`/atlas full`),
+  on a map in anyone's hand and on a web page.
+- [`staff`](../examples/staff/src/lib.rs) looks after players: flying, vanishing (and staying
+  so after coming back), other players' inventories, workstations and a trash chest
+  anywhere, what players who are away carry and where they are (`/peek`, `/seen`, `/bring`),
+  what the anti-cheat finds wrong with somebody (`/suspects`, `/trust`), a
+  sky of one's own, fire and frost, names in the player list, ranks above heads,
+  a call for help with words to click on, another text in the server list, its own lines for
+  joining, leaving and dying, and switching plugins on and off.
+- [`herald`](../examples/herald/src/lib.rs) tells whoever listens (`/herald listen`) what
+  players and their animals get up to, from a bed to a storm, and `/herald forbid containers` (or `sleeping`, `riding`,
+  `pressing`, `hunting`...) keeps it from happening: a short example of each of those events.
+- [`arena`](../examples/arena/src/lib.rs) makes worlds while the server runs: an arena with a
+  floor of glass that `/arena new` throws away and makes afresh, `/match`, which has
+  everybody in it fight in two teams in a copy of it and counts who struck down whom, and
+  `/wild <seed>`, a world like the overworld with another seed.
+- [`hunt`](../examples/hunt/src/lib.rs) hides gold that only the player who typed `/hunt` sees,
+  under words that only they can read.
+- [`cinema`](../examples/cinema/src/lib.rs) flies players' cameras along places that somebody chose in the
+  game, with the screen dark before and after: scenes made without a line of code.
+- [`masks`](../examples/masks/src/lib.rs) makes a fox or a stranger of whoever puts on one of its masks.
+- [`wardrobe`](../examples/wardrobe/src/lib.rs) gives players another skin: one of its own from a menu, or
+  anybody's with `/skin of <player>`.
+- [`sheriff`](../examples/sheriff/src/lib.rs) keeps order: warnings, timeouts, a list of bans, a server closed
+  to guests, and word to the staff of every ban and new operator.
+- [`gallery`](../examples/gallery/src/lib.rs) has a music disc with a waltz of its own, a goat horn that
+  musters, and two paintings.
+- [`hub`](../examples/hub/src/lib.rs) takes players from one server of a network to another, from a menu
+  or with `/server <name>`.
+- [`scout`](../examples/scout/src/lib.rs) is for explorers: the way to the nearest village, with a flag
+  on the locator bar, marks that go along with friends, a record of what one has done, a camp to come back to, and a border that closes in on one player only.
+- [`duel`](../examples/duel/src/lib.rs) has a greatsword that lies larger in the hand than the game's
+  swords do, three blows of its own that follow each other, and a bow to greet the other.
+- [`market`](../examples/market/src/lib.rs) sells on the game's own trade screen for coins of its
+  own, has villagers take them too, puts somebody there who sells, and puts up stalls from a
+  template.
+- [`graves`](../examples/graves/src/lib.rs) puts up a gravestone where a player dies, with all in it
+  that they had, for them alone for an hour; `/soulbound` has them keep the item in their hand.
+- [`locks`](../examples/locks/src/lib.rs) has chests that only give to their owner (`/lock`), hoppers
+  that take one thing only (`/filter`), tools that say who made them, and anvils at half price.
+- [`smithy`](../examples/smithy/src/lib.rs) has blast furnaces that give two ingots of one, an enchanting
+  table that takes sticks, tools that stop before they break, villagers who never turn, and
+  diamonds that do not vanish; `/beyond` tells where a portal leads.
+- [`runes`](../examples/runes/src/lib.rs) has enchantments of its own: tools that smelt what they dig,
+  boots that leap, blades that heal who swings them, a curse, and one for its own wand.
+- [`vats`](../examples/vats/src/lib.rs) has two liquids: honey that holds on to who is in it, and acid that
+  hurts, eats what is thrown in and makes two ingots of a piece of raw ore.
+- [`rigging`](../examples/rigging/src/lib.rs) has ropes to climb that are let down block by block and come
+  down when they are cut, an iron ladder, a dim lantern, gauges that show how full a chest is, a brass
+  button that rings, a belaying pin that is a lever, and a signal light that a click puts out.
+- [`tongues`](../examples/tongues/src/lib.rs) speaks to everybody in the language of their game, and
+  `/what` tells what that calls the thing in front of you.
+- [`almanac`](../examples/almanac/src/lib.rs) knows where things come from: `/from` tells what makes,
+  drops and sells an item, `/loot-in` what is in a loot table, and `/mix` what the things in your
+  hotbar would make.
+- [`realms`](../examples/realms/src/lib.rs) makes worlds chunk by chunk: a maze of hedges without an end,
+  islands in the sky that the game puts grass, trees and ores on, and hills with its caves and villages.
+- [`claims`](../examples/claims/src/lib.rs) gives players land of their own, on which strangers can change
+  nothing, from inside or from next door (see [protecting land](players.md#protecting-land)).
+- [`kennel`](../examples/kennel/src/lib.rs) keeps pets and horses safe from everybody but their owner: `/pets`
+  tells whose one is, `/pets come` and `stay` call them, `/pets give` gives one away
+  (see [pets and leads](mobs.md#pets-young-ones-and-leads)).
+- [`brawl`](../examples/brawl/src/lib.rs) has players knocked out instead of dead until a friend helps them up, and
+  has rules of its own for the ring: `/brawl combos`, `sumo` and `final` (see [fights](players.md#fights)).
+- [`garrison`](../examples/garrison/src/lib.rs) has guards for a town: `/guard sword` and `bow` hire one, who stands
+  at a post, walks a round (`/guard mark`, `round`) or comes with you (`follow`)
+  (see [guards and companions](mobs.md#guards-and-companions)).
+- [`watchman`](../examples/watchman/src/lib.rs) keeps watch over a village: a person with news and a button for
+  phones, `/siege` for a raid with waves told to all, a bell that calls everybody but not all the time, and
+  note blocks that are silent at night.
+- [`mason`](../examples/mason/src/lib.rs) is a small world editor: mark a box with an axe, then `/mason set`,
+  `replace`, `walls`, `copy`, `paste right` and `undo`; `load` and `save` for the files of WorldEdit,
+  Litematica and structure blocks of both editions.
+- [`board`](../examples/board/src/lib.rs) shows a sidebar, texts around the player list, names and lines
+  of chat as the owner writes them in `plugins/board/board.txt`, with [words](texts.md#words-that-stand-for-something)
+  such as `{bank.balance}` that any other plugin fills in.
+- [`parlour`](../examples/parlour/src/lib.rs) is furniture larger than a block and seats: a table, a sofa,
+  a wardrobe, a statue, and `/invite` has the nearest creature sit down beside you.
+- [`party`](../examples/party/src/lib.rs) has [particles of its own](sounds.md#particles-of-your-own): party poppers that
+  shoot confetti, and `/party lights` for lights that dance around you.
+- [`sprinkler`](../examples/sprinkler/src/lib.rs) is a machine that keeps the field around it wet, and
+  knows of every sprinkler however it got there (see [where your machines are](machines.md#where-your-machines-are)).
+- [`survey`](../examples/survey/src/lib.rs) counts what the ground around you is made of, thousands of
+  chunks if you like, on other cores while the game goes on.
+- [`outlook`](../examples/outlook/src/lib.rs) shows land from far away, before anyone was there: to a mod in
+  the player's game, or in the chat.
+- [`votes`](../examples/votes/src/lib.rs) rewards players who vote for the server on a list of servers:
+  it listens on a port and speaks version 2 of the Votifier protocol, checks what comes against a
+  token it made up, and keeps the rewards of those who are away.
+- [`wagon`](../examples/wagon/src/lib.rs) makes freight wagons, moving structures that hoppers load at
+  one end and unload at the other, and that stop when an arrow hits their target.
+- [`bridge`](../examples/bridge/src/lib.rs) links the chat with another service through a web
+  socket, and opens the line again when it breaks off.
+- [`flood`](../examples/flood/src/lib.rs) raises the sea of new land to y 100: the smallest
+  plugin that changes world generation.
+- [`fortune`](../js/examples/fortune/plugin.js) is written in JavaScript: fortune cookies with a recipe, a
+  form to write fortunes on, and a database that keeps them.
+- [`quiz`](../python/examples/quiz/plugin.py) is written in Python: questions in the chat, a trophy for whoever
+  knows the answer first, and how high the land is as a riddle.
+- [`contest`](../java/examples/contest/src/main/java/contest/ContestPlugin.java) is written in Java: digging contests with
+  a medal to win, settings and a bar across the screen.
+- [`homes`](../java/examples/homes/src/main/kotlin/homes/HomesPlugin.kt) is written in Kotlin: `/home`, with a database and a
+  menu to choose from.
+- [`misbehave`](../examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
+  Flint's tests.
+
+Build all those in Rust with:
+
+```sh
+cd plugin-sdk
+cargo build --release --target wasm32-wasip2 --workspace
+```
