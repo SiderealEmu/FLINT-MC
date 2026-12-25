@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-gl/mathgl/mgl32"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
@@ -80,8 +81,9 @@ func packetName(r Rec) string {
 var numbered = regexp.MustCompile(`#\d+(@.*)?$`)
 
 // prepare turns a recording into comparable instances. mobs lists the entity types the
-// scenario itself brings in: other mobs (animals that were simply there) are left out.
-func prepare(rec *Recording, mobs []string) []inst {
+// scenario itself brings in: other mobs (animals that were simply there) are left out, and so
+// are sounds and level events farther than 16 blocks from `near`, if that is set.
+func prepare(rec *Recording, mobs []string, near *mgl32.Vec3) []inst {
 	// Who is who is learned first: some packets name an entity before the one introducing it.
 	r := newRoles()
 	for _, x := range rec.Recs {
@@ -94,6 +96,9 @@ func prepare(rec *Recording, mobs []string) []inst {
 	var out []inst
 	for _, x := range rec.Recs {
 		if !x.FromServer || x.Pk == nil || x.Err != "" {
+			continue
+		}
+		if near != nil && farther(x.Pk, *near, 16) {
 			continue
 		}
 		name := packetName(x)
@@ -130,6 +135,17 @@ func prepare(rec *Recording, mobs []string) []inst {
 		}
 	}
 	return out
+}
+
+// farther is whether pk is a sound or an effect of the land more than r blocks from there.
+func farther(pk packet.Packet, from mgl32.Vec3, r float32) bool {
+	switch pk := pk.(type) {
+	case *packet.LevelSoundEvent:
+		return pk.Position.Sub(from).Len() > r
+	case *packet.LevelEvent:
+		return pk.Position.Sub(from).Len() > r
+	}
+	return false
 }
 
 // itemBlockLists are the packets that list items for the game's own use, and what the
@@ -417,8 +433,8 @@ func Compare(s *Scenario, bds, flint *Result) (diffs []Diff, warnings []string) 
 				}
 			}
 		}
-		put(prepare(br, s.Mobs), true)
-		put(prepare(fr, s.Mobs), false)
+		put(prepare(br, s.Mobs, s.Near), true)
+		put(prepare(fr, s.Mobs, s.Near), false)
 		for _, k := range order {
 			parts := strings.Split(k, "\x00")
 			s := slots[k]
