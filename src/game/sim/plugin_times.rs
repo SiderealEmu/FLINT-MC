@@ -1,9 +1,10 @@
-//! `/plugins times`: how much of the game's time the plugins take.
+//! `plugins times`: how much of the game's time the plugins take. For the server's console alone: in the game
+//! nobody is told figures of what a plugin costs.
 
-use super::commands::Origin;
+use super::plugins::strip_codes;
 use super::*;
+use crate::plugin::Sight;
 use crate::plugin::times::{For, HEAVY, Load, Spent, ms};
-use crate::plugin::{AskedBy, Sight};
 use std::time::Duration;
 
 /// A plugin that takes less of a tick than this is only named.
@@ -151,34 +152,30 @@ impl Sim {
         out
     }
 
-    /// The plugins that slow the game down, a line for each.
+    /// The plugins that slow the game down, a line for each. (Also for those in the game: without figures.)
     pub(super) fn heavy_plugins(&self) -> Vec<String> {
         let Some((loads, ticks)) = self.plugins.runtime().map(|r| r.loads()) else { return Vec::new() };
         let each = |l: &Load| Spent::sum(&l.game).time / ticks.max(1);
-        let line = |l: &Load| format!("{} takes {} of every tick: /plugins times {} says what for", l.id, self.part_of_tick(each(l)), l.id);
+        let line = |l: &Load| format!("{0} slows the game down: \"plugins times {0}\" on the server's console says how", l.id);
         loads.iter().filter(|l| each(l) >= HEAVY).map(line).collect()
     }
 
     /// Look at what a plugin does for some seconds; what comes of it is told then.
-    pub(super) fn look_at_plugin(&mut self, origin: Origin, id: &str, long: &str) -> Vec<String> {
+    pub(super) fn look_at_plugin(&mut self, id: &str, long: &str) -> Vec<String> {
         let Some(long) = long.trim_end_matches('s').parse().ok().filter(|n| (1..=LOOK_MAX).contains(n)) else {
-            return vec![format!("§cHow many seconds? From 1 to {LOOK_MAX}, such as /plugins times {id} 10")];
+            return vec![format!("§cHow many seconds? From 1 to {LOOK_MAX}, such as plugins times {id} 10")];
         };
-        let by = if let Origin::Player(id) = origin { AskedBy::Player(id) } else { AskedBy::Console };
-        let what = match self.plugins.look_closely(id, by, Duration::from_secs(long)) {
+        vec![match self.plugins.look_closely(id, Duration::from_secs(long)) {
             Err(why) => format!("§c{why}"),
-            // (RCON gets what is said by now, and nothing later.)
-            Ok(()) if by == AskedBy::Console => format!("§7Looking at {id} for {long} s: the log says what it does"),
             Ok(()) => format!("§7Looking at {id} for {long} s"),
-        };
-        vec![what]
+        }]
     }
 
-    /// Tell those who asked what came of looks that are over.
+    /// Tell what came of looks that are over.
     pub(super) fn plugins_looked_at(&mut self) {
-        for (by, id, found) in self.plugins.looked() {
+        for (id, found) in self.plugins.looked() {
             let lines = found.map_or_else(|| vec![format!("§c{id} was loaded again meanwhile, or is gone")], |f| found_told(&id, &f));
-            lines.into_iter().for_each(|l| self.tell_who_asked(by, l));
+            lines.iter().for_each(|l| log::info!("{}", strip_codes(l)));
         }
     }
 }

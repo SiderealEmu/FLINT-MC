@@ -1,4 +1,4 @@
-//! What one plugin does with the game's time, looked at closely for a few seconds (`/plugins times
+//! What one plugin does with the game's time, looked at closely for a few seconds (`plugins times
 //! <plugin> <seconds>`): what it asks of the server, and which of its own functions it is in.
 //!
 //! While somebody looks, a clock beats about a thousand times a second. At the first moment after a

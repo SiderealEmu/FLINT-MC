@@ -4878,13 +4878,10 @@ def care(op, user, out, folder):
     r = list(op.run('showcase:hello'))
     expect(any('Hello, PlugOp!' in c for c in r), f'a command goes by its plugin\'s name too ({r})')
 
-    # Whose time it is.
-    r, one, none, not_for = list(op.run('plugins times')), list(op.run('plugins times showcase')), list(op.run('plugins times nobody')), list(user.run('plugins times'))
-    expect(len(r) > 1 and re.search(r'^In the last (minute|\d+ s) the plugins took §l[\d.]+ ms§r of each tick, [\d.]+% of what it has$', r[0]) and any('showcase' in c for c in r),
-           f'/plugins times says how much of the game\'s time the plugins take ({r})')
-    expect(re.search(r'showcase§r took [\d.]+ ms of each tick', one[0]) and any(re.search(r'^§eon_command§r [\d.]+ ms a tick: \d+ calls?, [\d.]+ ms each, the longest [\d.]+ ms$', c) for c in one) and re.search(r'It took [\d.]+ ms to start$', one[-1]),
-           f'and what one of them does with it, and how long it took to start ({one})')
-    expect(any('There is no plugin nobody' in c for c in none) and any('Usage: /plugins' in c for c in not_for), f'not of one there is not, and not to everybody ({none}, {not_for})')
+    # Whose time it is, the server's console says.
+    r, one, not_for = list(op.run('plugins times')), list(op.run('plugins times showcase 5')), list(user.run('plugins times'))
+    expect(all(len(c) == 1 and "told on the server's console" in c[0] for c in (r, one)) and any('Usage: /plugins' in c for c in not_for),
+           f'nobody in the game is told what the plugins take ({r}, {one}, {not_for})')
 
     # A newer version from the network, and back to the one before.
     file, sources = (os.path.join(folder, 'plugins', name) for name in ('bakery.wasm', 'sources.txt'))

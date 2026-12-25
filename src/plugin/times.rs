@@ -1,4 +1,4 @@
-//! How much of the game's time each plugin takes (`/plugins times`). A clock runs while a
+//! How much of the game's time each plugin takes (`plugins times`). A clock runs while a
 //! plugin does something. What it says is told to the owner, and nothing in the game depends
 //! on it.
 
@@ -116,7 +116,7 @@ impl Times {
         if took < LONG || !due(&mut self.long) {
             return None;
         }
-        Some(format!("plugin {id} kept the game waiting for {} ms in {} (/plugins times {id} says more)", took.as_millis(), what.name()))
+        Some(format!("plugin {id} kept the game waiting for {} ms in {} (plugins times {id} says more)", took.as_millis(), what.name()))
     }
 
     /// What to say in the log about the stretch that is over now, if anything.
@@ -128,7 +128,7 @@ impl Times {
         }
         let most = last.iter().max_by_key(|(_, s)| s.time).map(|(what, _)| what.name()).unwrap_or_default();
         Some(format!(
-            "plugin {id} takes {} ms of every tick, and a tick has 50 ms for the whole game: most of it goes to {most} (/plugins times {id} says more)",
+            "plugin {id} takes {} ms of every tick, and a tick has 50 ms for the whole game: most of it goes to {most} (plugins times {id} says more)",
             ms(each)
         ))
     }

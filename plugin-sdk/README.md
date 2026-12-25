@@ -39,8 +39,8 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins <plugin>` | one plugin: whether it runs, what it needs, who uses it, its commands, [what it may do](#what-a-plugin-may-do) |
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
-| `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them, what for, and how long it took to start |
-| `/plugins times <plugin> 10` | look at a plugin closely for 10 seconds (60 at most): which calls to the server and which of its own functions take the time |
+| `plugins times`, `plugins times <plugin>` | only on the server's console: how much of each tick the plugins took in the last minute, or one of them, what for, and how long it took to start |
+| `plugins times <plugin> 10` | only there too: look at a plugin closely for 10 seconds (60 at most), and see which calls to the server and which of its own functions take the time |
 | `/plugins settings`, `/plugins settings <plugin>` | what you can [set about the plugins](#settings), in forms; also `/plugins settings <plugin> <setting> <value>`, on the console too |
 | `/plugins room` | how many blocks, items and pictures the plugins add, and [how many more there can be](#room-for-more-blocks) |
 | `/plugins updates` | asks which plugins there is a newer version of |
@@ -61,9 +61,8 @@ update to it.
 
 `/plugins menu` puts the plugins before you as buttons, those that need a look first, with what is wrong
 above them. Behind each plugin is what `/plugins <plugin>` says, and buttons to change its settings, choose
-what it may do, see how much it takes of each tick, get its newest version, put the version from before
-back, restart it, or switch it off or on. When others need a plugin that you switch off, you are told which and asked
-first. What takes a moment, such as getting a newer version, says there how it went. Close the form instead
+what it may do, get its newest version, put the version from before back, restart it, or switch it off or
+on. When others need a plugin that you switch off, you are told which and asked first. What takes a moment, such as getting a newer version, says there how it went. Close the form instead
 of waiting, and the chat tells you.
 
 It is made for phones and controllers, where typing is slow, and is the same on Java. It does nothing that
@@ -175,7 +174,7 @@ plugins allow helper commands
 
 ### When the game stutters
 
-`/plugins times` says whether a plugin is behind it:
+`plugins times`, typed on the server's console, says whether a plugin is behind it:
 
 ```
 In the last minute the plugins took 6.41 ms of each tick, 12.8% of what it has
@@ -186,12 +185,12 @@ Besides the game, on other cores: guards 12 jobs in 3204 ms
 ```
 
 The game has 20 ticks a second, so 50 ms for each. The time of a plugin is that of its own code
-and of what it has the server do. `/plugins times guards` has a line for each kind of call, and
+and of what it has the server do. `plugins times guards` has a line for each kind of call, and
 says how long the plugin took to start. The log tells you without being asked when a plugin takes
 15 ms of every tick, or keeps the game waiting for 150 ms at once.
 
 To see what in a plugin is slow, look at it closely for some seconds while the game is busy:
-`/plugins times guards 10`.
+`plugins times guards 10`, on the console again.
 
 ```
 guards took 5.87 ms of each tick: on_move 91%, on_timer 9%

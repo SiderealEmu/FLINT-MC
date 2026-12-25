@@ -31,8 +31,8 @@ pub enum Do {
     Address,
     /// Load the plugins again: all, what changed, or one.
     Reload(Again),
-    /// Show what one of them takes of each tick, or all of them, and of the room there is.
-    Takes(Option<String>),
+    /// Show what they kept from happening, and how much room is left for what they add.
+    Room,
     Close,
 }
 

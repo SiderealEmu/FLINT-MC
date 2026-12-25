@@ -669,10 +669,10 @@ side ([guide](plugin-sdk/README.md), in chapters).
   the blocks of a plugin that is missing. Tested with scripted clients.
 - [x] Safe spawns by themselves where plugins shape the land: nobody appears on top of a huge tree or a
   pillar of rock, also in worlds that were there before
-- [x] `/plugins times`: how much of each tick every plugin takes and what for, and a line in
+- [x] `plugins times` on the server's console: how much of each tick every plugin takes and what for, and a line in
   the log when one of them slows the game down
 - [x] A close look at one plugin for some seconds: which of its functions and which calls to the server
-  take the time (`/plugins times <plugin> 10`)
+  take the time (`plugins times <plugin> 10`, on the console)
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
 - [x] Looking after plugins with buttons, for operators on phones and consoles: `/plugins menu` on both

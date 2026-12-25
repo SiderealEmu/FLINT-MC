@@ -2086,8 +2086,8 @@ pub struct Plugins {
     pub reloading: Option<Reloading>,
     /// Plugins being got from the network, or being asked about there.
     pub fetching: Option<updates::Fetching>,
-    /// Plugins that are looked at closely (`/plugins times <plugin> <seconds>`), who asked for it, and until when.
-    pub looks: Vec<(AskedBy, String, std::time::Instant)>,
+    /// Plugins that are looked at closely (`plugins times <plugin> <seconds>`), and until when.
+    pub looks: Vec<(String, std::time::Instant)>,
     /// Hears of changes in the plugins folder (`[plugins] watch`).
     changes: Option<std::sync::mpsc::Receiver<()>>,
     /// Hears of changes in plugins' settings files.
@@ -2324,7 +2324,7 @@ impl Plugins {
         self.wanted
     }
 
-    /// A tick begins, for the clocks of `/plugins times`.
+    /// A tick begins, for the clocks of `plugins times`.
     pub fn count_tick(&mut self) {
         if let Some(rt) = &mut self.rt {
             rt.count_tick();
@@ -2518,19 +2518,19 @@ impl Plugins {
     }
 
     /// Look at a plugin closely for a while. An error when that cannot be.
-    pub fn look_closely(&mut self, id: &str, by: AskedBy, long: std::time::Duration) -> Result<(), String> {
+    pub fn look_closely(&mut self, id: &str, long: std::time::Duration) -> Result<(), String> {
         self.rt.as_mut().ok_or("The plugins are busy: try again in a moment")?.look_closely(id)?;
-        self.looks.push((by, id.into(), std::time::Instant::now() + long));
+        self.looks.push((id.into(), std::time::Instant::now() + long));
         self.timers = true;
         Ok(())
     }
 
-    /// The looks that are over: who asked, for which plugin, and what came of it. None: the plugin
-    /// is gone or was started anew meanwhile.
-    pub fn looked(&mut self) -> Vec<(AskedBy, String, Option<Sight>)> {
+    /// The looks that are over: at which plugin, and what came of it. None: the plugin is gone or was
+    /// started anew meanwhile.
+    pub fn looked(&mut self) -> Vec<(String, Option<Sight>)> {
         let now = std::time::Instant::now();
         let Some(rt) = &mut self.rt else { return Vec::new() };
-        self.looks.extract_if(.., |(_, _, until)| *until <= now).map(|(by, id, _)| (by, rt.looked(&id), id)).map(|(by, found, id)| (by, id, found)).collect()
+        self.looks.extract_if(.., |(_, until)| *until <= now).map(|(id, _)| (rt.looked(&id), id)).map(|(found, id)| (id, found)).collect()
     }
 
     /// Some plugin does something at a time of the day.

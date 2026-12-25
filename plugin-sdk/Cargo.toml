@@ -16,7 +16,7 @@ wit-bindgen = "0.64"
 [workspace]
 members = ["examples/*"]
 
-# Small, fast plugins. (The names of functions stay in, for `/plugins times <plugin> 10`.)
+# Small, fast plugins. (The names of functions stay in, for `plugins times <plugin> 10`.)
 [profile.release]
 opt-level = 3
 lto = true

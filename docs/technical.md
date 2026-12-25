@@ -1671,9 +1671,9 @@ what it sends.
   plugin did to players that ends with it is written down as it is done (`src/plugin/deeds.rs`: the last
   one to do a thing owns it), so that only this is undone (`src/game/sim/plugin_fallen.rs`), also when
   one crashes.
-  A clock runs during each call (`src/plugin/times.rs`): `/plugins times` adds up the last
+  A clock runs during each call (`src/plugin/times.rs`): `plugins times` on the console adds up the last
   1,200 ticks, and a plugin that waits for another one's answer is not charged for it. For a close look
-  (`/plugins times <plugin> <seconds>`, `src/plugin/runtime/closely.rs`) a second clock moves the engine's
+  (`plugins times <plugin> <seconds>`, `src/plugin/runtime/closely.rs`) a second clock moves the engine's
   epoch on every millisecond; where the plugin can be stopped next, its stack is read. The time the server
   works for it is told apart by wasmtime's hook around such calls. A plugin nobody looks at has no hook.
   `/plugins get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub's releases or a web
