@@ -247,6 +247,94 @@ fn leaves_worlds_it_cannot_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Paper since 26.1 keeps the seed, the rules and the like with the overworld.
+#[test]
+fn opens_a_world_of_paper() {
+    let dir = old_world("paper");
+    folder::upgrade_world(&dir).unwrap();
+    let (ours, theirs) = (dir.join("data/minecraft"), dir.join("dimensions/minecraft/overworld/data/minecraft"));
+    let files = ["game_rules", "weather", "world_clocks", "world_gen_settings"].map(|f| format!("{f}.dat"));
+    let before = files.each_ref().map(|f| crate::world::read_gzip_nbt(&ours.join(f)).unwrap());
+    let to_paper = || {
+        for f in &files {
+            std::fs::rename(ours.join(f), theirs.join(f)).unwrap();
+        }
+    };
+    to_paper();
+    // Its clocks are in both places, and those of the whole world stand still.
+    std::fs::write(ours.join("world_clocks.dat"), "old").unwrap();
+    folder::upgrade_world(&dir).unwrap();
+    for (f, before) in files.iter().zip(&before) {
+        assert_eq!(&crate::world::read_gzip_nbt(&ours.join(f)).unwrap(), before, "{f}");
+        assert!(!theirs.join(f).exists(), "{f}");
+    }
+    // Stopped halfway, the rest follows. What the world has counts, once it has a seed.
+    to_paper();
+    std::fs::rename(theirs.join("game_rules.dat"), ours.join("game_rules.dat")).unwrap();
+    folder::upgrade_world(&dir).unwrap();
+    assert!(files.iter().all(|f| ours.join(f).exists() && !theirs.join(f).exists()));
+    std::fs::copy(ours.join("world_gen_settings.dat"), theirs.join("world_gen_settings.dat")).unwrap();
+    std::fs::write(theirs.join("weather.dat"), "theirs").unwrap();
+    folder::upgrade_world(&dir).unwrap();
+    assert_eq!(crate::world::read_gzip_nbt(&ours.join("weather.dat")).unwrap(), before[1]);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Older ones and Spigot make worlds of their own of the Nether and the End.
+#[test]
+fn opens_the_three_worlds_of_spigot() {
+    let dir = old_world("spigot");
+    let beside = |end: &str| dir.with_file_name(format!("{}{end}", dir.file_name().unwrap().to_str().unwrap()));
+    let (nether, end) = (beside("_nether"), beside("_the_end"));
+    for d in [&nether, &end] {
+        let _ = std::fs::remove_dir_all(d);
+        std::fs::create_dir_all(d).unwrap();
+    }
+    std::fs::rename(dir.join("DIM-1"), nether.join("DIM-1")).unwrap();
+    // (Each has a `level.dat`, with a border of its own; the End's has the fight.)
+    let mut level = crate::world::read_gzip_nbt(&dir.join("level.dat")).unwrap();
+    level.inner("Data", |d| {
+        d.insert("BorderCenterX", Tag::Double(7.0));
+        d.insert("DragonFight", Tag::Compound(nbt("{DragonKilled:1b,PreviouslyKilled:1b,NeedsStateScanning:0b,Gateways:[I;4,2]}")));
+    });
+    for d in [&nether, &end] {
+        crate::world::write_gzip_nbt(&d.join("level.dat"), &level).unwrap();
+    }
+    let chunk = nbt("{DataVersion:2975,xPos:0,zPos:0,yPos:0,Status:full,sections:[]}");
+    put_chunk(end.join("DIM1/region"), 0, 0, &chunk);
+    std::fs::create_dir_all(end.join("DIM1/data")).unwrap();
+    crate::world::write_gzip_nbt(&end.join("DIM1/data/raids_end.dat"), &nbt("{DataVersion:2975,data:{NextAvailableID:3,Tick:9,Raids:[]}}")).unwrap();
+    // An empty folder is in nobody's way.
+    std::fs::create_dir_all(dir.join("DIM1/region")).unwrap();
+    // (The world's own says that nobody was in the End. It is done twice, as after a stop halfway.)
+    level.inner("Data", |d| {
+        d.insert("BorderCenterX", Tag::Double(16.0));
+        d.insert("DragonFight", Tag::Compound(nbt("{DragonKilled:0b,PreviouslyKilled:0b,NeedsStateScanning:1b}")));
+    });
+    for _ in 0..2 {
+        crate::world::write_gzip_nbt(&dir.join("level.dat"), &level).unwrap();
+        folder::upgrade_world(&dir).unwrap();
+    }
+    let of = |what: &str| dir.join("dimensions/minecraft").join(what);
+    assert!(of("the_nether/region/r.0.0.mca").exists() && of("the_end/region/r.0.0.mca").exists());
+    let read = |what: &str| crate::world::read_gzip_nbt(&of(what)).unwrap_or_else(|e| panic!("{what}: {e}")).remove("data").unwrap();
+    let centre = |dim: &str| read(&format!("{dim}/data/minecraft/world_border.dat")).as_compound().unwrap().float("center_x");
+    assert_eq!((centre("overworld"), centre("the_nether"), centre("the_end")), (Some(16.0), Some(7.0), Some(7.0)));
+    let fight = read("the_end/data/minecraft/ender_dragon_fight.dat");
+    assert!(fight.as_compound().unwrap().flag_or("dragon_killed", false), "{fight:?}");
+    assert!(!of("the_nether/data/minecraft/ender_dragon_fight.dat").exists());
+    assert_eq!(read("the_end/data/minecraft/raids.dat").as_compound().unwrap().int("next_id"), Some(3));
+    assert!(!nether.join("DIM-1").exists() && !end.join("DIM1").exists() && nether.join("level.dat").exists());
+
+    // A Nether of the world's own is not touched.
+    put_chunk(nether.join("DIM-1/region"), 40, 40, &chunk);
+    folder::upgrade_world(&dir).unwrap();
+    assert!(nether.join("DIM-1/region/r.1.1.mca").exists() && !of("the_nether/region/r.1.1.mca").exists());
+    for d in [&dir, &nether, &end] {
+        let _ = std::fs::remove_dir_all(d);
+    }
+}
+
 /// Structure templates of data packs go back further than worlds do.
 #[test]
 fn old_structures() {

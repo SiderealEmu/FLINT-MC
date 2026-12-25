@@ -267,6 +267,20 @@ impl<'a> Shim<'a> {
             }
     }
 
+    fn takes_the_same(&self, f: &Function, g: &Function) -> bool {
+        f.params.len() == g.params.len() && f.params.iter().zip(&g.params).all(|(a, z)| a.name == z.name && self.same(a.ty, z.ty))
+    }
+
+    /// Whether two versions of a function take and give back the same, so that there is nothing to
+    /// translate between them.
+    pub fn alike(&self, f: &Function, g: &Function) -> bool {
+        self.takes_the_same(f, g)
+            && match (f.result, g.result) {
+                (Some(a), Some(z)) => self.same(a, z),
+                (a, z) => a.is_none() && z.is_none(),
+            }
+    }
+
     /// What a value of a type can be, and how the number that says which it is is kept.
     fn cases(&self, id: TypeId) -> Option<(Int, Vec<Case>)> {
         let case = |name: &str, ty: Option<Type>, docs: Option<&Docs>| Case { name: name.into(), ty, older: docs.and_then(older).map(String::from) };
@@ -609,6 +623,26 @@ impl<'a> Shim<'a> {
         Ok(())
     }
 
+    /// Have a function of the other side here. Gives its number.
+    fn import(&mut self, place: &str, g: &Function) -> u32 {
+        let sig = self.r.wasm_signature(AbiVariant::GuestImport, g);
+        let ty = self.ty(sig.params.iter().copied().map(value).collect(), sig.results.iter().copied().map(value).collect());
+        self.theirs.push((place.into(), g.name.clone(), ty));
+        self.theirs.len() as u32 - 1
+    }
+
+    /// A function that nobody calls, since who wants it is given that of the other side itself
+    /// (`passed_on` in the module above). The component model wants to see both here all the same.
+    pub fn passed_on(&mut self, export: &str, f: &Function, (place, g): (&str, &Function)) {
+        self.import(place, g);
+        let sig = self.r.wasm_signature(AbiVariant::GuestExport, f);
+        let mut b = Body::new(sig.params.len());
+        b.go([I::Unreachable]);
+        let ty = self.ty(sig.params.iter().copied().map(value).collect(), sig.results.iter().copied().map(value).collect());
+        self.ours.push((ty, b));
+        self.exports.push((export.into(), self.ours.len() as u32 - 1));
+    }
+
     /// A function of this side, `f`, which calls that of the other side (where it is, and what it
     /// is there), or answers by itself when there is none.
     pub fn function(&mut self, export: &str, f: &Function, other: Option<(&str, &Function)>) -> Result<(), String> {
@@ -619,10 +653,8 @@ impl<'a> Shim<'a> {
         let mut answer = None;
         if let Some((place, g)) = other {
             let to = self.r.wasm_signature(AbiVariant::GuestImport, g);
-            let ty = self.ty(to.params.iter().copied().map(value).collect(), to.results.iter().copied().map(value).collect());
-            let n = self.theirs.len() as u32;
-            self.theirs.push((place.into(), g.name.clone(), ty));
-            if f.params.len() == g.params.len() && f.params.iter().zip(&g.params).all(|(a, z)| a.name == z.name && self.same(a.ty, z.ty)) {
+            let n = self.import(place, g);
+            if self.takes_the_same(f, g) {
                 b.go((0..params.len() as u32).map(I::LocalGet));
             } else {
                 let given: Vec<Type> = f.params.iter().map(|p| p.ty).collect();

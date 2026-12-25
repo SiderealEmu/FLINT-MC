@@ -255,11 +255,81 @@ impl Pool {
     }
 }
 
-/// The game goes first: a job gets what it leaves of the processor.
-pub(super) fn step_back() {
+/// The game goes first: a job, and what makes land for it, gets what it leaves of the processor.
+/// For the calling thread alone. (Threads it starts are like it on Linux, and not elsewhere.)
+pub fn step_back() {
     #[cfg(target_os = "linux")]
-    // SAFETY: for the calling thread alone (0), which Linux gives a priority of its own.
+    // SAFETY: changes nothing but the calling thread (0), which Linux gives a priority of its own.
     unsafe {
         libc::setpriority(libc::PRIO_PROCESS, 0, 10);
+    }
+    // (Not "background": such threads stay on the slow cores of an Apple processor even when the
+    // fast ones have nothing to do.)
+    #[cfg(target_os = "macos")]
+    // SAFETY: changes nothing but the calling thread.
+    unsafe {
+        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_UTILITY, 0);
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn SetThreadPriority(thread: isize, priority: i32) -> i32;
+        }
+        const BELOW_NORMAL: i32 = -1;
+        // SAFETY: what stands for the calling thread needs no closing.
+        unsafe {
+            SetThreadPriority(GetCurrentThread(), BELOW_NORMAL);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// How far the calling thread stands back, in the system's own numbers.
+    #[cfg(target_os = "linux")]
+    fn standing() -> i32 {
+        // SAFETY: only asks, for the calling thread.
+        unsafe { libc::getpriority(libc::PRIO_PROCESS, 0) }
+    }
+
+    #[cfg(target_os = "macos")]
+    fn standing() -> i32 {
+        let (mut class, mut within) = (libc::qos_class_t::QOS_CLASS_UNSPECIFIED, 0);
+        // SAFETY: only asks, for the calling thread, and has room for both answers.
+        assert_eq!(unsafe { libc::pthread_get_qos_class_np(libc::pthread_self(), &mut class, &mut within) }, 0);
+        class as i32
+    }
+
+    #[cfg(windows)]
+    fn standing() -> i32 {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetCurrentThread() -> isize;
+            fn GetThreadPriority(thread: isize) -> i32;
+        }
+        // SAFETY: only asks, for the calling thread.
+        unsafe { GetThreadPriority(GetCurrentThread()) }
+    }
+
+    /// The thread that steps back does, and the one beside it does not.
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn who_works_for_plugins_steps_back() {
+        let before = standing();
+        let back = std::thread::spawn(|| {
+            super::step_back();
+            standing()
+        });
+        let expected = if cfg!(target_os = "linux") {
+            10
+        } else if cfg!(target_os = "macos") {
+            0x11
+        } else {
+            -1
+        };
+        assert_eq!(back.join().unwrap(), expected);
+        assert_eq!(standing(), before);
     }
 }
