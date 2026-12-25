@@ -1582,8 +1582,8 @@ impl Sim {
                     let guard = if is_mob { self.fx_guard(target, &damage) } else { None };
                     let damage = mob::Damage { breach: damage.breach.max(self.breach_of(damage.direct)), ..damage };
                     if event_only {
-                        let at = self.mobs.list.get(&target).map(|m| m.pos);
-                        updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: super::shield::cause(damage.kind, damage.attacker, damage.direct), direct: damage.direct, pos: damage.pos, at });
+                        let (at, deadly) = self.mobs.list.get(&target).map_or((None, false), |m| (Some(m.pos), m.t.is_a(mob::types_gen::base::LIVINGENTITY) && m.health <= 0.0 && (damage.kind.bypasses_invulnerability() || combat::totem(m).is_none())));
+                        updates.push(MobUpdate::Damage { id: target, kind: damage.kind, attacker: super::shield::cause(damage.kind, damage.attacker, damage.direct), direct: damage.direct, pos: damage.pos, at, deadly });
                     } else if self.breaking_denied_at(target, damage.attacker) {
                         // A cushion its attacker may not break here.
                     } else if self.mobs.list.contains_key(&target) {
@@ -1787,6 +1787,7 @@ impl Sim {
                 Action::TeleportTrail { from, to } => self.teleport_trail(from, to),
                 Action::ActorEvent { id, event, data } => updates.push(MobUpdate::BedrockEvent { id, event, data }),
                 Action::Hearts { id } => updates.push(MobUpdate::Hearts { id }),
+                Action::GoesOut { pos, width, height } => self.goes_out(pos, width, height),
                 Action::BedrockEvent { pos, id, data } => self.broadcast_near(pos, 64.0, Event::BedrockLevelEvent { pos: pos.map(|c| c as f32), id, data }),
                 Action::Shrugged { id, kind } => updates.push(MobUpdate::Shrugged { id, kind }),
                 Action::ActorSound { id, name } => {

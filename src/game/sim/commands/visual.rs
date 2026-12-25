@@ -22,7 +22,7 @@ impl Sim {
             Some(burst) => CmdEvent::Burst(burst),
             None => {
                 let ty = particle::by_name(id).ok_or_else(|| CmdError::tr("particle.notFound", vec![t(id)]))?;
-                CmdEvent::Particle { particle: particle::parse(ty, opts.as_ref()).map_err(wrong)?, force, pos, delta, speed, count }
+                CmdEvent::Particle { particle: particle::parse(ty, opts.as_ref()).map_err(wrong)?.asked_for(), force, pos, delta, speed, count }
             }
         });
         let mut n = 0;

@@ -725,6 +725,13 @@ impl Conn {
                 // on a device that is tuned down, unless the command forces them).
                 let n = (*count).clamp(1, 64);
                 let n = if *force { n } else { self.tune.tuner.particle_count(n) };
+                // A crumb of an item is particle 14 with its id above; a splinter of a block
+                // flies off the top of one that is hit, half a block over its middle.
+                let crumbs = if name == crate::game::particle::CRUMBS { particle.crumbs_of() } else { None };
+                let crumb = crumbs.map(|of| match of {
+                    crate::game::particle::Of::Item(id) => (2009, 14 | (super::super::item::ids(&ItemStack::new(id, 1)).0 as i32) << 16, 0.0),
+                    crate::game::particle::Of::Block(state) => (LEVEL_EVENT_PARTICLE_PUNCH_BLOCK_DOWN + 1, data::java_to_bedrock().get(state as usize).copied().unwrap_or(0) as i32, 0.5),
+                });
                 for _ in 0..n {
                     let mut p = [pos[0] as f32, pos[1] as f32, pos[2] as f32];
                     if *count > 0 {
@@ -732,7 +739,15 @@ impl Conn {
                             *a += gaussian() * d;
                         }
                     }
-                    self.spark(name, p);
+                    let Some((event, data, below)) = crumb else {
+                        self.spark(name, p);
+                        continue;
+                    };
+                    self.send(LEVEL_EVENT, |b| {
+                        b.zz32(event);
+                        b.vec3(p[0], p[1] - below, p[2]);
+                        b.zz32(data);
+                    });
                 }
             }
             CmdEvent::Burst(burst) => {

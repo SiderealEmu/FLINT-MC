@@ -464,7 +464,7 @@ mod entity_fire_tests;
 mod item_motion;
 mod item_rest;
 mod meanwhile;
-mod light_tracker;
+pub(crate) mod light_tracker;
 #[cfg(test)]
 mod light_tracker_tests;
 #[cfg(test)]
@@ -772,10 +772,10 @@ struct Entity {
     /// from -32768. A nether star starts at -6000.
     age: i32,
     body: Body,
-    /// What Bedrock clients were last told of where it is.
-    sent_pos: [f64; 3],
     /// The same as recordings have it, which are told now and then.
     kept_pos: [f64; 3],
+    /// Where it was as Bedrock's players were last told, and the tick it came there.
+    last_move: ([f64; 3], u32),
     /// What Java clients were (sim/light_tracker.rs).
     told: light_tracker::Told,
     /// The portal it is in and the wait after a trip (sim/travel.rs).
@@ -839,8 +839,8 @@ impl Entity {
             on_ground: false,
             age: 0,
             body,
-            sent_pos: [0.0; 3],
             kept_pos: [0.0; 3],
+            last_move: ([0.0; 3], 0),
             told: Default::default(),
             portal: Default::default(),
             no_gravity: false,
@@ -1313,12 +1313,19 @@ fn broadcast_to(players: &Players, ev: Event) -> (Arc<Event>, bool) {
 
 /// `PlayerList.broadcast` for sounds: Java players are only sent those they could hear, 16
 /// blocks around and further when louder (`SoundEvent.getRange`). A Bedrock client gets the
-/// sounds of all chunks it has: how far each one carries is in its own files. Cracks in a
+/// sounds of all chunks it has, for how far each one carries is in its own files; only those of
+/// mobs that nobody could hear from where the player is are left out. Cracks in a
 /// block are for those less than 32 blocks away (`ServerLevel.destroyBlockProgress`), level
 /// events within 64.
 fn in_earshot(p: &Player, ev: &Event) -> bool {
     if p.snap.edition != super::Edition::Java {
-        return true;
+        let Event::MobSound { pos, entity, bedrock, .. } = *ev else { return true };
+        #[cfg(test)]
+        if p.all_ears {
+            return true;
+        }
+        let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
+        return dx * dx + dy * dy + dz * dz < crate::bedrock::sounds::worth_telling(entity, bedrock).powi(2);
     }
     if let Event::BreakProgress { by, x, y, z, .. } = *ev {
         let (dx, dy, dz) = (p.snap.pos.x - x as f64, p.snap.pos.y - y as f64, p.snap.pos.z - z as f64);
@@ -1842,10 +1849,11 @@ impl Sim {
         }
         // Bedrock names the block the item carries, whichever way the new one looks, and what
         // stands there where the item is a plain one (doors, signs, beds, and heads all the
-        // same). Candles, pickles and layers of snow are items used on a block to it.
+        // same). Candles, pickles and a first layer of snow are items used on a block to it.
         let r = registry();
         let (name, block) = match r.block_of(state).name {
             "bamboo_sapling" => ("block.bamboo_sapling.place", None),
+            "snow" if r.prop(state, "layers") != Some("1") => ("place", Some(item)),
             "snow" | "sea_pickle" => ("item.use.on", Some(item)),
             n if n.ends_with("candle") => ("item.use.on", Some(item)),
             n if n.ends_with("_head") || n.ends_with("_skull") => ("place", Some(0)),
@@ -3230,6 +3238,8 @@ impl Sim {
         self.send_post_effects(id);
         self.border_sync(id);
         self.tick_rate_sync(id);
+        // (`ServerLevel.onTrackingStart`.)
+        self.in_ent_level(id, |s| s.update_sleeping_list());
         self.plugin_join(id);
     }
 
@@ -5937,7 +5947,7 @@ impl Sim {
         if let Some(b) = blocked.filter(|_| amount <= 0.0) {
             if full {
                 match b.broke {
-                    true => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos)),
+                    true => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos, false)),
                     false => self.on_blocked(id, b),
                 }
                 self.player_hurt_sound(id, kind, false);
@@ -5995,12 +6005,13 @@ impl Sim {
             p.add_exhaustion(kind.exhaustion());
         }
         let dead = p.health <= 0.0;
+        let deadly = dead && (kind.bypasses_invulnerability() || super::sim::effects::totem(p).is_none());
         p.last_damage = Some((kind, now));
         let pos = p.snap.pos;
         self.damage_stats(id, resisted, absorbed, dealt);
         match blocked {
             Some(b) if full && !b.broke => self.on_blocked(id, b),
-            _ if full => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos)),
+            _ if full => self.tell_hurt(super::sim::shield::told(id, kind, attacker, from, pos, deadly)),
             _ => {}
         }
         if full {
@@ -6086,7 +6097,7 @@ impl Sim {
         self.entity_died(id, pos, xp, true);
         let ev = Arc::new(Event::Died { id });
         self.players.overhear(&ev);
-        for o in self.players.values().filter(|o| o.snap.id != id || o.snap.edition == super::Edition::Java) {
+        for o in self.players.values() {
             let _ = o.tx.send(ev.clone());
         }
         self.plugin_death(id, &message.to_plain());

@@ -3605,7 +3605,7 @@ impl Play {
                 });
             }
             // Bedrock-only sounds and block events.
-            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockItemBreak { .. } | Event::BedrockLevelEventNbt { .. } | Event::BedrockFalls(_) | Event::PistonArm { .. } | Event::BedrockMovingBlock { .. } | Event::BedrockPistonHead { .. } | Event::DragonParts { .. } => {}
+            Event::LevelSound { .. } | Event::BedrockBlockEvent { .. } | Event::BedrockLevelEvent { .. } | Event::BedrockItemBreak { .. } | Event::BedrockLevelEventNbt { .. } | Event::BedrockSleepers { .. } | Event::BedrockFalls(_) | Event::PistonArm { .. } | Event::BedrockMovingBlock { .. } | Event::BedrockPistonHead { .. } | Event::DragonParts { .. } => {}
             Event::Sound { java, pos, volume, pitch, .. } => {
                 if !java.is_empty() && self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.c.send(cb::SOUND, |b| {
@@ -3672,7 +3672,7 @@ impl Play {
                 }
             }
             Event::EntitySpawned(e) => self.spawn_entity(e),
-            Event::EntitiesMoved(_) => {} // for Bedrock
+            Event::EntitiesMoved(_) | Event::ThingsGo { .. } => {} // for Bedrock
             Event::LightUpdates(list) => {
                 let threshold = self.c.wr.threshold();
                 let wire = list.wire.get_or_init(|| super::mobs::updates(list, threshold));

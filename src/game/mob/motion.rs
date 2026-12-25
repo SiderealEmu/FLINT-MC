@@ -1326,7 +1326,7 @@ fn apply_effects(m: &mut Mob, cx: &mut Cx, effects: Effects) {
             Deed::LavaHurt => {
                 if !m.fire_immune() && combat::hurt(m, cx, Damage::of(DamageKind::Lava), 4.0) && !m.silent {
                     let p = 2.0 + m.rng.float() * 0.4;
-                    combat::mob_sound(m, cx, "entity.generic.burn", "fizz", 0.4, p);
+                    combat::mob_sound(m, cx, "entity.generic.burn", "", 0.4, p);
                 }
             }
             Deed::MeltPowderSnow(p) => {
@@ -1462,7 +1462,7 @@ pub fn block_effects_with(m: &mut Mob, cx: &mut Cx, given: Option<Vec<Move>>, ac
         m.fire_ticks = m.fire_ticks.min(0);
     }
     if (was_on_fire && !m.on_fire()) || (was_freezing && m.frozen_ticks <= 0) {
-        extinguish_sound(m, cx);
+        extinguish_sound(m, cx, was_on_fire && !m.on_fire());
     }
     let ignited = m.fire_ticks > prev_fire;
     if !m.on_fire() && !ignited {
@@ -1512,12 +1512,16 @@ impl way::Walker for OnWay<'_, '_> {
     }
 }
 
-fn extinguish_sound(m: &mut Mob, cx: &mut Cx) {
+/// Bedrock hears and sees what goes out in its own way, and nothing of what thaws.
+fn extinguish_sound(m: &mut Mob, cx: &mut Cx, burned: bool) {
     if m.extinguish_cooldown <= 0 {
         m.extinguish_cooldown = 20;
         if !m.silent {
             let p = 1.6 + (m.rng.float() - m.rng.float()) * 0.4;
-            combat::mob_sound(m, cx, "entity.generic.extinguish_fire", "extinguish.fire", 0.7, p);
+            combat::mob_sound(m, cx, "entity.generic.extinguish_fire", "", 0.7, p);
+            if burned {
+                cx.push(super::Action::GoesOut { pos: m.pos, width: m.width(), height: m.height() });
+            }
         }
     }
 }
@@ -1903,7 +1907,7 @@ pub fn lava_ignite_and_hurt(m: &mut Mob, cx: &mut Cx) {
     ignite_for_ticks(m, 300, None);
     if combat::hurt(m, cx, Damage::of(DamageKind::Lava), 4.0) && !m.silent {
         let p = 2.0 + m.rng.float() * 0.4;
-        combat::mob_sound(m, cx, "entity.generic.burn", "fizz", 0.4, p);
+        combat::mob_sound(m, cx, "entity.generic.burn", "", 0.4, p);
     }
 }
 

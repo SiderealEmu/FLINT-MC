@@ -2,6 +2,7 @@
 
 mod check;
 mod file;
+mod vanilla;
 
 pub use file::{save_setting, toml_string};
 use serde::Deserialize;
@@ -191,6 +192,9 @@ pub struct Config {
     /// What the file says that Flint knows nothing of, to be told at the start.
     #[serde(skip)]
     pub remarks: Vec<String>,
+    /// What else there is to say: where the settings came from.
+    #[serde(skip)]
+    pub news: Vec<String>,
     /// What the file leaves to Flint.
     #[serde(skip)]
     pub left: Left,
@@ -751,6 +755,7 @@ impl Default for Config {
             skins: SkinsConfig::default(),
             looks: LooksConfig::default(),
             remarks: Vec::new(),
+            news: Vec::new(),
             left: Left::default(),
         }
     }
@@ -1275,8 +1280,19 @@ impl Config {
                 Ok(cfg)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                let _ = std::fs::write(path, DEFAULT_FILE);
-                Self::parse("")
+                let theirs = path.with_file_name(vanilla::FILE);
+                let Ok(bytes) = std::fs::read(&theirs) else {
+                    let _ = std::fs::write(path, DEFAULT_FILE);
+                    return Self::parse("");
+                };
+                let moved = vanilla::take_over(&bytes);
+                let mut cfg = Self::parse(&moved.text)?;
+                (cfg.remarks, cfg.news) = (moved.remarks, moved.news);
+                cfg.remarks.extend(vanilla::beside(theirs.parent().unwrap_or(Path::new("."))));
+                if let Err(e) = vanilla::write(path, &theirs, &moved.text) {
+                    cfg.remarks.push(format!("Could not write {}, so the settings are read from {} at every start: {e}", path.display(), vanilla::FILE));
+                }
+                Ok(cfg)
             }
             Err(e) => Err(format!("{}: {e}", path.display())),
         }

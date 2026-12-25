@@ -3794,6 +3794,20 @@ impl Conn {
                     }
                 }
             }
+            Event::BedrockSleepers { able, needed, sleeping } => {
+                /// `LevelEventSleepingPlayers`.
+                const SLEEPING_PLAYERS: i32 = 9801;
+                let mut tag = crate::nbt::Compound::new();
+                tag.insert("ableToSleep", crate::nbt::Tag::Int(*able as i32));
+                tag.insert("overworldPlayerCount", crate::nbt::Tag::Int(*needed as i32));
+                tag.insert("sleepingPlayerCount", crate::nbt::Tag::Int(*sleeping as i32));
+                let mut nbt = Vec::new();
+                crate::nbt::write_bedrock_network(&tag, &mut nbt);
+                self.send(LEVEL_EVENT_GENERIC, |b| {
+                    b.zz32(SLEEPING_PLAYERS);
+                    b.bytes(&nbt[2..]);
+                });
+            }
             Event::BedrockLevelEventNbt { pos, id, body } => {
                 if self.loaded.contains(&ChunkPos::of_block(pos[0].floor() as i32, pos[2].floor() as i32)) {
                     self.send(LEVEL_EVENT_GENERIC, |b| {
@@ -4004,6 +4018,7 @@ impl Conn {
                 self.remove_entities(ids);
             }
             Event::EntitiesMoved(moves) => self.entities_moved(moves),
+            Event::ThingsGo { list, at } => self.things_go(list, Some(*at)),
             Event::SeatsMoved(seats) => self.seats_moved(seats),
             Event::Riders { .. } => {} // `SeatsMoved` is what this edition gets
             Event::MountEffect { .. } => {} // for Java
@@ -4095,23 +4110,20 @@ impl Conn {
                 }
                 self.equipment(*id, equipment);
             }
-            // /kill has no hurt animation on Bedrock, only the death.
-            Event::Hurt { kind: crate::game::DamageKind::Kill, .. } => {}
+            // What kills has no hurt animation on Bedrock, only the death.
+            Event::Hurt { kind: crate::game::DamageKind::Kill, .. } | Event::Hurt { deadly: true, .. } => {}
             Event::Hurt { id, kind, pos, .. } => self.hurt_event(*id, super::mobs::hurt_cause(*kind), pos),
             Event::Crit { id, magic } => self.crit(*id, *magic),
             Event::AttackMeter(meter) => self.attack_meter(*meter),
             Event::BedrockPlayerEvent { id, event, data } => self.actor_event(*id, *event, *data),
             Event::KineticHit { id } => self.actor_event(*id, ACTOR_EVENT_KINETIC_DAMAGE_DEALT, 2),
-            Event::Died { id } => {
-                if *id != self.id {
-                    self.actor_event(*id, ACTOR_EVENT_DEATH, 0);
-                }
-            }
+            Event::Died { id } => self.actor_event(*id, ACTOR_EVENT_DEATH, 0),
             Event::Using { id, hand } => self.using(*id, *hand),
             Event::Bite { id, stack } => {
-                // The crumbs and the crunch of eating: the item's id and data value.
-                let (item, meta, _) = super::item::ids(stack);
-                self.actor_event(*id, ACTOR_EVENT_FEED, (item as i32) << 16 | meta as i32);
+                // The crumbs and the crunch of eating: the item's id. (There is room for its data
+                // value, but Mojang's server leaves out even which potion is drunk.)
+                let (item, ..) = super::item::ids(stack);
+                self.actor_event(*id, ACTOR_EVENT_FEED, (item as i32) << 16);
             }
             Event::UseFinished { stack, drink } => {
                 const EAT: i32 = 1;

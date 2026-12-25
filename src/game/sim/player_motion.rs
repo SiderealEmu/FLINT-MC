@@ -642,7 +642,10 @@ impl Sim {
         let volume = wet_volume(p.melee.server_vel, 0.2);
         let java = if volume < 0.25 { "entity.player.splash" } else { "entity.player.splash.high_speed" };
         self.player_sound(id, at, java, volume, wet_pitch());
-        self.player_level_sound(id, true, 0.9, "splash", splash_data(volume));
+        // (Mojang's Bedrock server says nothing of one who comes to be in water without a speed.)
+        if splash_data(volume) > 0 {
+            self.player_level_sound(id, true, 0.9, "splash", splash_data(volume));
+        }
         self.game_event(GameEvent::Splash, at, super::gameevent::GameCtx::by(id));
     }
 

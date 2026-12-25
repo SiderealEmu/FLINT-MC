@@ -305,7 +305,8 @@ fn claim(name: &str, want: &SocketAddr) -> Option<socket2::Socket> {
     }
 }
 
-async fn resolve(bind: &str) -> std::io::Result<SocketAddr> {
+/// The address of a `bind` setting, which may have a name for the machine: `localhost:25565`.
+pub async fn resolve(bind: &str) -> std::io::Result<SocketAddr> {
     tokio::net::lookup_host(bind).await?.next().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no address"))
 }
 

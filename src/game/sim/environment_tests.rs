@@ -83,11 +83,23 @@ fn lava_burns_and_sets_players_alight() {
 fn water_puts_burning_players_out() {
     let mut t = sim("env-water");
     floor(&mut t, 0);
-    let (id, _rx) = join(&mut t, [0.5, 1.0, 0.5]);
+    let (id, mut rx) = join(&mut t, [0.5, 1.0, 0.5]);
     t.players.get_mut(&id).unwrap().env.fire = 100;
     t.set_block_flags([0, 1, 0], st("water", &[("level", "0")]), 2);
     tick(&mut t, id, 1);
     assert_eq!(t.players[&id].env.fire, -20, "water puts the fire out");
+    // Bedrock has a hiss at mid-height and smoke at the corner of the box (tools/bedrock_diff, `harm`).
+    let (mut hiss, mut smoke) = (Vec::new(), Vec::new());
+    while let Ok(e) = rx.try_recv() {
+        match &*e {
+            Event::LevelSound { name: "fizz", pos, entity: "", .. } => hiss.push(*pos),
+            Event::BedrockLevelEvent { id: 2029, data: 513, pos } => smoke.push(*pos),
+            Event::Sound { bedrock, .. } => assert_eq!(*bedrock, ""),
+            _ => {}
+        }
+    }
+    assert_eq!((hiss.len(), smoke), (1, vec![[0.5 - 0.6_f32 as f64 / 2.0, 1.0, 0.5 - 0.6_f32 as f64 / 2.0].map(|v| v as f32)]));
+    assert!((hiss[0][1] - 1.9).abs() < 1e-6);
 }
 
 #[test]
@@ -290,13 +302,51 @@ fn burning_to_death_says_so() {
     p.env.fire = 40;
     tick(&mut t, id, 1);
     assert!(t.players[&id].dead);
-    let mut msg = None;
+    let (mut msg, mut blows, mut died) = (None, Vec::new(), 0);
     while let Ok(e) = rx.try_recv() {
-        if let Event::YouDied { message, .. } = &*e {
-            msg = Some(message.to_plain());
+        match &*e {
+            Event::YouDied { message, .. } => msg = Some(message.to_plain()),
+            Event::Hurt { deadly, .. } => blows.push(*deadly),
+            Event::Died { .. } => died += 1,
+            _ => {}
         }
     }
     assert_eq!(msg.as_deref(), Some("p1000 burned to death"));
+    assert_eq!((blows, died), (vec![true], 1), "Bedrock shows the death alone, to the dead player too");
+}
+
+/// What Bedrock is not told as a blow (tools/bedrock_diff, `harm`): only what truly kills.
+#[test]
+fn a_totem_makes_a_deadly_blow_a_blow() {
+    let mut t = sim("env-totem");
+    let (id, mut rx) = join(&mut t, [0.5, -60.0, 0.5]);
+    let deadly = |rx: &mut tokio::sync::mpsc::UnboundedReceiver<Arc<Event>>| {
+        let mut out = Vec::new();
+        while let Ok(e) = rx.try_recv() {
+            match &*e {
+                Event::Hurt { deadly, .. } => out.push(*deadly),
+                Event::MobUpdates(l) => out.extend(l.iter().filter_map(|u| if let crate::game::mob::track::MobUpdate::Damage { deadly, .. } = u { Some(*deadly) } else { None })),
+                _ => {}
+            }
+        }
+        out
+    };
+    t.players.get_mut(&id).unwrap().inv.slots[crate::game::inventory::OFFHAND] = ItemStack::new(items::item_id("totem_of_undying").unwrap(), 1);
+    t.hurt(id, 50.0, DamageKind::Magic, None, 0.0);
+    assert_eq!(deadly(&mut rx), [false], "saved");
+    t.players.get_mut(&id).unwrap().invulnerable = 0;
+    t.hurt(id, 50.0, DamageKind::Magic, None, 0.0);
+    assert_eq!(deadly(&mut rx), [true]);
+    let cow = t.summon_nbt("cow", [2.5, -60.0, 0.5], &super::brain_tests::nbt("{NoAI:1b}")).unwrap();
+    super::decor_tests::step(&mut t, 2); // (The player sees the cow.)
+    for (harm, last) in [(3.0, false), (50.0, true)] {
+        if let Some(m) = t.mobs.list.get_mut(&cow) {
+            m.invulnerable_time = 0;
+        }
+        t.hurt_mob_with(cow, harm, crate::game::mob::Damage::of(DamageKind::Magic));
+        super::decor_tests::step(&mut t, 1);
+        assert_eq!(deadly(&mut rx), [last]);
+    }
 }
 
 #[test]
@@ -395,4 +445,19 @@ fn fire_protection_puts_the_fire_out() {
     let z = t.mobs.list.values_mut().next().unwrap();
     crate::game::mob::motion::ignite_for_ticks(z, 80, None);
     assert_eq!(z.fire_ticks, 20);
+}
+
+/// What a liquid washes away breaks to be seen by Java players alone (tools/bedrock_diff,
+/// `events` with EVENT=change).
+#[test]
+fn washed_away_is_not_broken_on_bedrock() {
+    for liquid in ["water", "lava"] {
+        let mut t = sim(&format!("env-wash-{liquid}"));
+        let (_id, mut rx) = join(&mut t, [5.5, -60.0, 5.5]);
+        t.set_and_update([0, -60, 0], st("torch", &[]));
+        t.set_and_update([0, -60, 1], st(liquid, &[("level", "0")]));
+        t.run(40);
+        let told: Vec<i32> = std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::BlockBroken { by, .. } = *e { Some(by) } else { None }).collect();
+        assert_eq!(told, [crate::game::JAVA_ONLY], "{liquid}");
+    }
 }

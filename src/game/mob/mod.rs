@@ -401,6 +401,12 @@ pub enum Action {
         event: u8,
         data: i32,
     },
+    /// Something of this width and height that burned goes out in water or rain (Bedrock players only).
+    GoesOut {
+        pos: [f64; 3],
+        width: f64,
+        height: f64,
+    },
     /// A level event only Bedrock players are sent.
     BedrockEvent {
         pos: [f64; 3],

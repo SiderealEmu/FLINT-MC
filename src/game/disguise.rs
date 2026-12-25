@@ -198,7 +198,7 @@ impl Costume {
     pub fn hurt(&mut self, kind: super::DamageKind, attacker: Option<i32>, direct: Option<i32>, pos: Option<[f64; 3]>) {
         if self.mob.t.has(MobType::LIVING) && !self.fresh {
             self.mob.hurt_time = 10;
-            self.news.push(MobUpdate::Damage { id: self.mob.id, kind, attacker, direct, pos, at: None });
+            self.news.push(MobUpdate::Damage { id: self.mob.id, kind, attacker, direct, pos, at: None, deadly: false });
         }
     }
 
