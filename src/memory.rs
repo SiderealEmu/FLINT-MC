@@ -30,9 +30,13 @@ mod trays;
 mod cold;
 mod kept;
 mod mapped;
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+mod stretch;
 pub use cold::{Cold, lie_in};
 pub use kept::{Kept, put_away};
 pub use mapped::let_go;
+#[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+pub use stretch::Stretch;
 
 #[cfg(feature = "mimalloc")]
 use std::alloc::{GlobalAlloc, Layout};

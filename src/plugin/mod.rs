@@ -51,6 +51,7 @@ pub mod deeds;
 mod lists;
 pub mod loot;
 pub mod marks;
+mod memories;
 pub mod menu;
 pub mod mobs;
 pub mod mods;
