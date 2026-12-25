@@ -26,6 +26,7 @@ pub(super) fn join(s: &mut Sim, at: [f64; 3]) -> (i32, tokio::sync::mpsc::Unboun
         list_name: None,
         list_order: 0,
         shown_name: None,
+        op: false,
         chat_key: None,
     };
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();

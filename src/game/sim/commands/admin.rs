@@ -490,8 +490,16 @@ impl Sim {
 
     /// An online player's permission level may have changed: send their commands again.
     fn op_changed(&mut self, uuid: Uuid) {
-        if let Some(id) = self.players.all().find(|p| p.snap.uuid == uuid).map(|p| p.snap.id) {
-            self.send_commands(id);
+        let level = |p: &Player, s: &Sim| s.cmd.admin.level(p.snap.uuid, &p.snap.name);
+        let Some((id, op)) = self.players.all().find(|p| p.snap.uuid == uuid).map(|p| (p.snap.id, level(p, self) >= 2)) else { return };
+        self.send_commands(id);
+        // Bedrock's list of players shows who is an operator.
+        if let Some(p) = self.players.all_mut().find(|p| p.snap.id == id) {
+            p.snap.op = op;
+        }
+        let rank = Arc::new(crate::game::command_out::CmdEvent::Rank { id, op });
+        for p in self.players.all().filter(|p| p.snap.id != id) {
+            p.send(Event::Cmd(rank.clone()));
         }
     }
 

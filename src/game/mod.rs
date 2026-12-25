@@ -159,6 +159,9 @@ pub struct PlayerSnapshot {
     /// The name above their head for clients that know no teams (Bedrock), when it is not
     /// just their name; empty: none shows.
     pub shown_name: Option<Arc<str>>,
+    /// An operator (level 2 and up), as Bedrock's list of players shows it.
+    #[serde(default)]
+    pub op: bool,
     /// The key a Java player's chat messages are signed with.
     #[serde(skip)]
     pub chat_key: Option<Arc<crate::java::signed::ChatKey>>,
@@ -1131,10 +1134,12 @@ pub struct JoinInfo {
     /// The difficulty and the game rules as they are now (not as the settings file has them).
     pub difficulty: u8,
     pub difficulty_locked: bool,
+    /// The game mode of newcomers.
+    pub default_gamemode: u8,
     pub rules: rules::Values,
 }
 
-/// What a Java client asks for by a key or in a menu: `ToGame::Ask`.
+/// What a client asks for by a key or in a menu: `ToGame::Ask`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientAsk {
     /// F3 + F4 and F3 + N.
@@ -1144,6 +1149,10 @@ pub enum ClientAsk {
     /// The game rule screen was opened; and closed with changes (rule by registry id, value).
     RuleValues,
     SetRules(Vec<(u16, String)>),
+    /// Bedrock's settings screen: the game mode of newcomers.
+    DefaultGameMode(u8),
+    /// Bedrock's list of players: make somebody an operator, or no longer.
+    Operator { who: i32, op: bool },
     /// A spectator clicked on an entity, or on nothing.
     Spectate(Option<i32>),
     /// A spectator chose somebody from its list.

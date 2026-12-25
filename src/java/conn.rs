@@ -2126,7 +2126,7 @@ impl Play {
             });
         }
         // Tab list: ourselves and everyone already online.
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, op: false, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         // Vanilla PlayerList.sendLevelInfo: the clocks, then the weather if it is raining.
         self.send_time(time);
@@ -2219,7 +2219,7 @@ impl Play {
         }
         let r = crate::game::recipe::recipes();
         self.c.send(cb::UPDATE_RECIPES, |b| b.bytes(&r.update_recipes));
-        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, chat_key: None };
+        let me = PlayerSnapshot { id: self.id, uuid: self.uuid, name: self.name.clone(), edition: Edition::Java, pos: self.pos, gamemode: self.gamemode, properties: self.properties.clone(), bedrock: None, skin: None, equipment: Arc::new(Default::default()), look: Arc::new(crate::game::effect::Look { skin_parts: self.skin.0, ..Default::default() }), attrs: Default::default(), dim: self.dim, shoulders: [None; 2], list_name: None, list_order: 0, shown_name: None, op: false, chat_key: None };
         self.player_info_add(std::iter::once(&me).chain(others.iter()));
         self.send_time(time);
         match weather {

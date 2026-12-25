@@ -1537,6 +1537,7 @@ mod tests {
             list_name: None,
             list_order: 0,
             shown_name: None,
+            op: false,
             chat_key: None,
             dim: Default::default(),
         };

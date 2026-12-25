@@ -1,7 +1,9 @@
-//! What a Java client asks for by keys and menus rather than by commands: the game mode
+//! What a client asks for by keys and menus rather than by commands: on Java the game mode
 //! switcher (F3 + F4, F3 + N), difficulty, its lock and the game rules in the world options,
 //! a spectator's click on somebody and its list of players, and the data of what an operator
 //! looks at (F3 + I). Vanilla `ServerGamePacketListenerImpl.handleChangeGameMode` and so on.
+//! On Bedrock the settings screen and the list of players: Mojang's server says nothing in the
+//! chat about what is changed there, and answers whoever may not with how things are.
 
 use super::management::rule_bounds;
 use super::*;
@@ -34,10 +36,15 @@ fn show_rule(is_bool: bool, v: i32) -> String {
 impl Sim {
     pub(in crate::game::sim) fn client_asks(&mut self, id: i32, ask: ClientAsk) {
         let Some(p) = self.players.get(&id) else { return };
-        let (name, spectator) = (p.snap.name.clone(), p.gamemode == 3);
+        let (name, spectator, bedrock) = (p.snap.name.clone(), p.gamemode == 3, p.snap.edition == crate::game::Edition::Bedrock);
         // (`Permissions.COMMANDS_GAMEMASTER`.)
         let master = self.level_of(id) >= 2;
         match ask {
+            ClientAsk::GameMode(g) if master && bedrock => {
+                if self.set_gamemode(id, g) {
+                    self.tell_others_of(id, Text::tr("commands.gamemode.success.self", vec![gamemode_text(g)]));
+                }
+            }
             ClientAsk::GameMode(g) if master => {
                 if let Some(src) = self.player_source(id) {
                     self.change_gamemode(&src, id, g);
@@ -49,7 +56,13 @@ impl Sim {
                     self.s.difficulty = if self.cmd.admin.settings.hardcore { 3 } else { d };
                     crate::config::save_setting("difficulty", &crate::config::toml_string(crate::config::DIFFICULTIES[d as usize & 3]));
                     self.tell_difficulty();
+                } else if bedrock {
+                    self.tell_asker(id, CmdEvent::Difficulty { difficulty: self.s.difficulty, locked: true });
                 }
+            }
+            ClientAsk::Difficulty(_) if bedrock => {
+                let locked = self.cmd.admin.settings.difficulty_locked;
+                self.tell_asker(id, CmdEvent::Difficulty { difficulty: self.s.difficulty, locked });
             }
             ClientAsk::Difficulty(_) => log::warn!("Player {name} tried to change difficulty without required permissions"),
             ClientAsk::LockDifficulty(on) => {
@@ -77,10 +90,20 @@ impl Sim {
             ClientAsk::RuleValues => log::warn!("Player {name} tried to request game rule values without required permissions"),
             ClientAsk::SetRules(list) if master => {
                 for (rule, value) in list {
-                    self.set_rule_from_menu(rule, &value);
+                    let done = self.set_rule_from_menu(rule, &value, bedrock.then_some(id));
+                    if let (false, true, Some(r)) = (done, bedrock, RULES.get(rule as usize)) {
+                        self.tell_asker(id, CmdEvent::GameRule { rule: r.0.into(), value: self.rules.get(r.0) });
+                    }
                 }
             }
             ClientAsk::SetRules(_) => log::warn!("Player {name} tried to set game rule values without required permissions"),
+            ClientAsk::DefaultGameMode(g) if master => {
+                self.default_gamemode(g);
+                crate::config::save_setting("gamemode", &crate::config::toml_string(crate::config::GAMEMODES[g as usize & 3]));
+                self.tell_others_of(id, Text::tr("commands.defaultgamemode.success", vec![gamemode_text(g)]));
+            }
+            ClientAsk::DefaultGameMode(_) => self.tell_asker(id, CmdEvent::DefaultGameMode(self.s.gamemode)),
+            ClientAsk::Operator { who, op } => self.rank_from_menu(id, who, op),
             ClientAsk::EntityData { query, target } => {
                 if let Some(mut data) = Some(()).filter(|_| master).and_then(|_| self.ent_nbt(target)) {
                     // (What only commands see: `NbtPredicate.getEntityTagToCompare`.)
@@ -169,10 +192,43 @@ impl Sim {
         }
     }
 
-    /// `setGameRuleValue`: an unreadable value is passed over; operators hear of the others.
-    fn set_rule_from_menu(&mut self, rule: u16, value: &str) {
-        let Some(&(name, is_bool, _)) = RULES.get(rule as usize) else { return };
-        let Some(v) = read_rule(name, is_bool, value) else { return };
+    /// Bedrock's list of players: an operator who may use `/op` and `/deop` makes `who` an
+    /// operator or takes it back. Everyone hears of a change by `op_changed`; if nothing changes,
+    /// the asker hears what the player is.
+    fn rank_from_menu(&mut self, id: i32, who: i32, op: bool) {
+        let Some((uuid, name)) = self.players.all().find(|p| p.snap.id == who).map(|p| (p.snap.uuid, p.snap.name.clone())) else { return };
+        let is = self.cmd.admin.is_op(uuid, &name);
+        if self.level_of(id) < 3 || is == op {
+            let op = self.level_of(who) >= 2;
+            return self.tell_asker(id, CmdEvent::Rank { id: who, op });
+        }
+        let key = if op {
+            self.admin_op(uuid, &name, None, None);
+            "commands.op.success"
+        } else {
+            self.admin_deop(uuid, &name);
+            "commands.deop.success"
+        };
+        self.tell_others_of(id, Text::tr(key, vec![t(&*name)]));
+    }
+
+    /// The other operators hear in the chat what `id` changed on a screen, and the log has it.
+    fn tell_others_of(&self, id: i32, what: Text) {
+        let Some(name) = self.players.get(&id).map(|p| p.snap.name.clone()) else { return };
+        log::info!("[{name}: {}]", what.to_plain());
+        let text = Arc::new(Text::tr("chat.type.admin", vec![Text::plain(name.to_string()), what]));
+        for p in self.players.all() {
+            if p.snap.id != id && self.cmd.admin.is_op(p.snap.uuid, &p.snap.name) {
+                p.send(Event::Message { text: text.clone(), overlay: false });
+            }
+        }
+    }
+
+    /// `setGameRuleValue`: an unreadable value is passed over (false); operators hear of the
+    /// others, but not `quiet`.
+    fn set_rule_from_menu(&mut self, rule: u16, value: &str, quiet: Option<i32>) -> bool {
+        let Some(&(name, is_bool, _)) = RULES.get(rule as usize) else { return false };
+        let Some(v) = read_rule(name, is_bool, value) else { return false };
         if enabled(name, self.s.features) {
             self.set_rule(name, v);
         } else {
@@ -180,10 +236,11 @@ impl Sim {
         }
         let text = Arc::new(Text::tr("commands.gamerule.set", vec![t(name), t(show_rule(is_bool, v))]));
         for p in self.players.all() {
-            if self.cmd.admin.is_op(p.snap.uuid, &p.snap.name) {
+            if Some(p.snap.id) != quiet && self.cmd.admin.is_op(p.snap.uuid, &p.snap.name) {
                 p.send(Event::Message { text: text.clone(), overlay: false });
             }
         }
+        true
     }
 }
 
@@ -250,6 +307,58 @@ mod tests {
         let values = told!(&mut rx, CmdEvent::RuleValues(v) => v.clone());
         assert!(values[0].contains(&("advance_time", "false".into())) && values[0].contains(&(RULES[13].0, "-1".into())));
         assert!(!values[0].iter().any(|v| v.0 == "max_minecart_speed"), "an experiment's rule");
+    }
+
+    /// Bedrock's settings screen: nothing is said in the chat of who changed it, whoever may not
+    /// change something hears how it is, and all hear of what changed.
+    #[test]
+    fn bedrock_operators_use_the_settings_screen() {
+        let mut s = sim("asks-settings");
+        let (boss, mut rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        let (guest, mut rg) = join(&mut s, [4.5, -60.0, 0.5]);
+        for id in [boss, guest] {
+            s.players.get_mut(&id).unwrap().snap.edition = crate::game::Edition::Bedrock;
+        }
+        make_op(&mut s, boss);
+        assert!(s.players[&boss].snap.op && !s.players[&guest].snap.op);
+        assert_eq!(told!(&mut rg, CmdEvent::Rank { id, op } => (*id, *op)), [(boss, true)]);
+        let rule = |name: &str, v: &str| ClientAsk::SetRules(vec![(crate::game::rules::find(name).unwrap() as u16, v.into())]);
+        let (difficulty, mode) = (s.s.difficulty, s.s.gamemode);
+        // The guest: nothing changes.
+        asks(&mut s, guest, ClientAsk::Difficulty(3));
+        asks(&mut s, guest, ClientAsk::DefaultGameMode(2));
+        asks(&mut s, guest, ClientAsk::GameMode(1));
+        asks(&mut s, guest, rule("keep_inventory", "true"));
+        asks(&mut s, guest, ClientAsk::Operator { who: guest, op: true });
+        assert_eq!((s.s.difficulty, s.s.gamemode, s.rules.bool("keep_inventory"), s.level_of(guest)), (difficulty, mode, false, 0));
+        let got = drain(&mut rg);
+        let cmds: Vec<String> = got.iter().filter_map(|e| if let Event::Cmd(c) = &**e { Some(format!("{c:?}")) } else { None }).collect();
+        assert_eq!(cmds, [format!("Difficulty {{ difficulty: {difficulty}, locked: false }}"), format!("DefaultGameMode({mode})"), format!("Rank {{ id: {guest}, op: false }}")]);
+        assert!(told!(&mut rx, CmdEvent::Difficulty { .. } => ()).is_empty());
+        // The operator.
+        asks(&mut s, boss, ClientAsk::Difficulty(3));
+        asks(&mut s, boss, ClientAsk::DefaultGameMode(2));
+        asks(&mut s, boss, ClientAsk::GameMode(1));
+        asks(&mut s, boss, rule("keep_inventory", "true"));
+        asks(&mut s, boss, rule("random_tick_speed", "x"));
+        asks(&mut s, boss, ClientAsk::Operator { who: guest, op: true });
+        assert_eq!((s.s.difficulty, s.s.gamemode, s.players[&boss].gamemode, s.rules.bool("keep_inventory")), (3, 2, 1, true));
+        assert!(s.level_of(guest) >= 2 && s.players[&guest].snap.op);
+        let got = drain(&mut rx);
+        assert!(!got.iter().any(|e| matches!(&**e, Event::Message { .. })), "{got:?}");
+        let cmds: Vec<String> = got.iter().filter_map(|e| if let Event::Cmd(c) = &**e { Some(format!("{c:?}")) } else { None }).collect();
+        for want in [
+            "Difficulty { difficulty: 3, locked: false }".to_string(),
+            "DefaultGameMode(2)".into(),
+            "GameRule { rule: \"keep_inventory\", value: 1 }".into(),
+            format!("GameRule {{ rule: \"random_tick_speed\", value: {} }}", s.rules.int("random_tick_speed")),
+            format!("Rank {{ id: {guest}, op: true }}"),
+        ] {
+            assert!(cmds.contains(&want), "{want}: {cmds:?}");
+        }
+        assert_eq!(told!(&mut rg, CmdEvent::DefaultGameMode(g) => *g), [2]);
+        asks(&mut s, boss, ClientAsk::Operator { who: guest, op: false });
+        assert_eq!(s.level_of(guest), 0);
     }
 
     #[test]

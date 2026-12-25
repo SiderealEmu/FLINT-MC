@@ -435,6 +435,8 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
 - [x] More of Java's look on Bedrock: armor stands in any pose, illusioners, killer rabbits,
   spectral arrows, the world border's wall, the sounds of a blow. Not yet seen in a real game
 - [x] `/particle` with crumbs of a block or an item, for Bedrock players too
+- [x] Bedrock's settings screen: an operator changes game rules, the difficulty, game modes and who
+  is an operator there, as on Mojang's server
 - [ ] The rest of Java's look on Bedrock: particles Bedrock lacks (`/particle`), an illusioner's
   copies
 - [x] Bedrock's look for Java players under Bedrock's rules: tooltips, water, buttons, sliders, text

@@ -39,15 +39,16 @@ impl Sim {
         Ok(v)
     }
 
-    /// Tell clients about rules they act on.
+    /// Tell clients about rules they act on, in every dimension.
     pub(super) fn rule_changed(&mut self, rule: &str, v: i32) {
+        self.reach(None);
         if rule == "advance_time" {
             self.advance_time_changed();
         }
         if rule == "limited_crafting" {
-            self.players.values_mut().for_each(|p| p.limited_crafting = v != 0);
+            self.players.all_mut().for_each(|p| p.limited_crafting = v != 0);
         }
-        self.broadcast(Event::Cmd(Arc::new(command_out::CmdEvent::GameRule { rule: rule.to_string(), value: v })));
+        self.broadcast_all(Event::Cmd(Arc::new(command_out::CmdEvent::GameRule { rule: rule.to_string(), value: v })));
     }
 }
 

@@ -107,58 +107,6 @@ const CLOCK_MARKERS: &[(i64, &str, i32)] = &[
     (2625810911898139949, "minecraft:sunrise", 23000),
 ];
 
-/// A game rule value in StartGame.
-#[derive(Clone, Copy)]
-enum Rule {
-    Bool(bool),
-    Int(u32),
-}
-
-/// The game rules sent in StartGame: the list and defaults of Mojang's server 1.26.71.
-/// `doDayLightCycle`, `doImmediateRespawn`, `doLimitedCrafting` and `showCoordinates` are filled in
-/// from the world.
-const START_GAME_RULES: &[(&str, Rule)] = &[
-    ("commandBlockOutput", Rule::Bool(true)),
-    ("commandBlocksEnabled", Rule::Bool(true)),
-    ("doDayLightCycle", Rule::Bool(true)),
-    ("doEntityDrops", Rule::Bool(true)),
-    ("doFireTick", Rule::Bool(true)),
-    ("doImmediateRespawn", Rule::Bool(false)),
-    ("doInsomnia", Rule::Bool(true)),
-    ("doLimitedCrafting", Rule::Bool(false)),
-    ("doMobLoot", Rule::Bool(true)),
-    ("doMobSpawning", Rule::Bool(true)),
-    ("doTileDrops", Rule::Bool(true)),
-    ("doWeatherCycle", Rule::Bool(true)),
-    ("drowningDamage", Rule::Bool(true)),
-    ("fallDamage", Rule::Bool(true)),
-    ("fireDamage", Rule::Bool(true)),
-    ("freezeDamage", Rule::Bool(true)),
-    ("functionCommandLimit", Rule::Int(10000)),
-    ("invisibleArmor", Rule::Bool(false)),
-    ("keepInventory", Rule::Bool(false)),
-    ("locatorbar", Rule::Bool(true)),
-    ("maxCommandChainLength", Rule::Int(65535)),
-    ("mobGriefing", Rule::Bool(true)),
-    ("naturalRegeneration", Rule::Bool(true)),
-    ("playerWaypoints", Rule::Int(1)),
-    ("playersSleepingPercentage", Rule::Int(100)),
-    ("projectilesCanBreakBlocks", Rule::Bool(true)),
-    ("pvp", Rule::Bool(true)),
-    ("randomTickSpeed", Rule::Int(1)),
-    ("recipesUnlock", Rule::Bool(true)),
-    ("respawnBlocksExplode", Rule::Bool(true)),
-    ("sendCommandFeedback", Rule::Bool(true)),
-    ("showBorderEffect", Rule::Bool(true)),
-    ("showCoordinates", Rule::Bool(true)),
-    ("showDaysPlayed", Rule::Bool(false)),
-    ("showDeathMessages", Rule::Bool(true)),
-    ("showRecipeMessages", Rule::Bool(true)),
-    ("showTags", Rule::Bool(true)),
-    ("spawnRadius", Rule::Int(10)),
-    ("tntExplodes", Rule::Bool(true)),
-    ("tntExplosionDropDecay", Rule::Bool(false)),
-];
 /// The body of the VoxelShapes packet: vanilla's block collision shapes, sent before
 /// StartGame as Bedrock Dedicated Server does. Blocks whose shape is missing lose their
 /// collision in the game. Built by tools/gen_voxel_shapes.py.
@@ -477,6 +425,8 @@ struct Conn {
     /// Whether the client runs the day cycle itself (gamerule dodaylightcycle): only while the
     /// overworld clock runs at rate 1.
     day_cycle: bool,
+    /// The game mode of newcomers, which the settings screen calls the default one.
+    default_gamemode: u8,
     /// Rain and thunder strengths the client was last told about.
     rain: f32,
     thunder: f32,
@@ -793,6 +743,7 @@ impl Conn {
             ride_sent: None,
             ride_jump: None,
             rowing: Vec::new(),
+            default_gamemode: 0,
             day_cycle: false,
             rain: 0.0,
             thunder: 0.0,
@@ -1584,6 +1535,7 @@ impl Conn {
                     }
                 }
             }
+            (Stage::Spawning | Stage::Playing, SETTINGS_COMMAND | SET_DIFFICULTY | SET_DEFAULT_GAME_TYPE | SET_PLAYER_GAME_TYPE | REQUEST_PERMISSIONS) => self.settings_screen(id, r).map_err(derr)?,
             (Stage::Spawning | Stage::Playing, COMMAND_REQUEST) => {
                 // The origin that follows only repeats who sent it.
                 let line = r.str(32767).map_err(derr)?;
@@ -1806,6 +1758,13 @@ impl Conn {
         } else {
             [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32]
         };
+        let mut rules = super::rules::all(&join.rules);
+        // (The client's clock runs only as fast as the world's does.)
+        if let Some(day) = rules.iter_mut().find(|r| r.0 == super::rules::DAY) {
+            day.1 = super::rules::Rule::Bool(day_cycle);
+        }
+        let newcomers = game_type(join.default_gamemode);
+        self.default_gamemode = join.default_gamemode;
         self.send(START_GAME, |b| {
             b.zz64(id as i64);
             b.uvar64(id as u64);
@@ -1818,7 +1777,7 @@ impl Conn {
             b.str("minecraft:plains");
             b.zz32(dim);
             b.zz32(if flat { 2 } else { 1 }); // generator: flat or infinite
-            b.zz32(gm);
+            b.zz32(newcomers); // the mode of the world
             b.bool(hardcore);
             b.zz32(difficulty);
             b.block_pos(ws[0], ws[1], ws[2]);
@@ -1842,29 +1801,7 @@ impl Conn {
             b.bool(false); // texture packs required
             // Game rules: every rule Mojang's server lists, so the client never falls back
             // on a default of its own. Coordinates show as on Java's F3 screen.
-            b.uvar(START_GAME_RULES.len() as u32);
-            for &(name, value) in START_GAME_RULES {
-                // What the client itself acts on is as it is now in this world.
-                let value = match name {
-                    "doDayLightCycle" => Rule::Bool(day_cycle),
-                    "doImmediateRespawn" => Rule::Bool(join.rules.bool("immediate_respawn")),
-                    "doLimitedCrafting" => Rule::Bool(join.rules.bool("limited_crafting")),
-                    "showCoordinates" => Rule::Bool(!join.rules.bool("reduced_debug_info")),
-                    _ => value,
-                };
-                b.str(name);
-                b.bool(false); // players cannot change it from the pause screen
-                match value {
-                    Rule::Bool(v) => {
-                        b.uvar(1);
-                        b.bool(v);
-                    }
-                    Rule::Int(v) => {
-                        b.uvar(2);
-                        b.u32_le(v);
-                    }
-                }
-            }
+            super::rules::put(b, &rules);
             put_experiments(b);
             b.bool(false); // bonus chest
             b.bool(false); // start with map
@@ -1987,6 +1924,7 @@ impl Conn {
             list_name: None,
             list_order: 0,
             shown_name: None,
+            op: false,
             chat_key: None,
         };
         self.player_list_add(std::iter::once(&me).chain(join.others.iter()));
@@ -2195,6 +2133,7 @@ impl Conn {
     /// Spawn another player's body. Its PlayerList entry (and so its skin) must come first.
     fn add_player(&mut self, p: &PlayerSnapshot) {
         let gm = game_type(p.gamemode);
+        let (player, command, extra) = cmd::rank(p.op);
         let bedrock = p.edition == crate::game::Edition::Bedrock;
         let turning = survival::blocks(&p.look, 0, bedrock);
         let body = survival::other_body(&p.look, 0, bedrock, turning);
@@ -2218,12 +2157,12 @@ impl Conn {
             b.uvar(0); // floats
             // Ability data
             b.i64_le(p.id as i64);
-            b.u8(1); // player permissions: member
-            b.u8(0); // command permissions: normal
+            b.u8(player);
+            b.u8(command);
             b.uvar(1);
             b.u16_le(1); // base layer
             b.u32_le(ABILITY_ALL); // every ability is set by this layer
-            b.u32_le(ABILITY_SURVIVAL);
+            b.u32_le(ABILITY_SURVIVAL | extra);
             b.f32_le(0.05);
             b.f32_le(1.0);
             b.f32_le(0.1);
@@ -3956,13 +3895,7 @@ impl Conn {
                     let tick_itself = c.rate == 1.0;
                     if tick_itself != self.day_cycle {
                         self.day_cycle = tick_itself;
-                        self.send(GAME_RULES_CHANGED, |b| {
-                            b.uvar(1);
-                            b.str("dodaylightcycle");
-                            b.bool(false);
-                            b.uvar(1);
-                            b.bool(tick_itself);
-                        });
+                        self.rule_changed(super::rules::DAY, super::rules::Rule::Bool(tick_itself));
                     }
                     let time = crate::game::time::bedrock_time(c.total);
                     self.send(SET_TIME, |b| b.zz32(time));
