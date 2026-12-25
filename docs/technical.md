@@ -1672,7 +1672,10 @@ what it sends.
   one to do a thing owns it), so that only this is undone (`src/game/sim/plugin_fallen.rs`), also when
   one crashes.
   A clock runs during each call (`src/plugin/times.rs`): `/plugins times` adds up the last
-  1,200 ticks, and a plugin that waits for another one's answer is not charged for it.
+  1,200 ticks, and a plugin that waits for another one's answer is not charged for it. For a close look
+  (`/plugins times <plugin> <seconds>`, `src/plugin/runtime/closely.rs`) a second clock moves the engine's
+  epoch on every millisecond; where the plugin can be stopped next, its stack is read. The time the server
+  works for it is told apart by wasmtime's hook around such calls. A plugin nobody looks at has no hook.
   `/plugins get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub's releases or a web
   site on a thread of their own, and load, check and compile the file there; the game only moves
   files and keeps the version before. Addresses a plugin or a list names lead out into the internet

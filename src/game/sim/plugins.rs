@@ -2081,6 +2081,9 @@ impl Sim {
             }
             self.flush();
         }
+        if !self.plugins.looks.is_empty() {
+            self.plugins_looked_at();
+        }
         if !self.plugins.breaks.is_empty() {
             self.plugin_breaks_tick();
         }

@@ -40,6 +40,7 @@ log, by `/plugins`, and in one line when you join.
 | `/plugins off <plugin>`, `/plugins on <plugin>` | switches one off, or on again, without touching its file (`plugins/off.txt` has the list) |
 | `/plugins stopped` | which plugin kept something from happening lately, such as a block that would not break |
 | `/plugins times`, `/plugins times <plugin>` | how much of each tick the plugins took in the last minute, or one of them, what for, and how long it took to start |
+| `/plugins times <plugin> 10` | look at a plugin closely for 10 seconds (60 at most): which calls to the server and which of its own functions take the time |
 | `/plugins settings`, `/plugins settings <plugin>` | what you can [set about the plugins](#settings), in forms; also `/plugins settings <plugin> <setting> <value>`, on the console too |
 | `/plugins room` | how many blocks, items and pictures the plugins add, and [how many more there can be](#room-for-more-blocks) |
 | `/plugins updates` | asks which plugins there is a newer version of |
@@ -189,6 +190,26 @@ and of what it has the server do. `/plugins times guards` has a line for each ki
 says how long the plugin took to start. The log tells you without being asked when a plugin takes
 15 ms of every tick, or keeps the game waiting for 150 ms at once.
 
+To see what in a plugin is slow, look at it closely for some seconds while the game is busy:
+`/plugins times guards 10`.
+
+```
+guards took 5.87 ms of each tick: on_move 91%, on_timer 9%
+38% of that was the server at work for it: entities_near 29%, get_block 7%
+62% was its own code
+  41% guards::path::Finder::step
+  12% <str as core::fmt::Display>::fmt
+With all that they call:
+  88% guards::path::Finder::find
+  9% guards::Guards::look_around
+```
+
+Flint looks a thousand times a second at what the plugin is in the middle of, so the numbers are close
+but not exact, and what takes less than 2% is left out. The names are those in the plugin's file:
+`strip = true` in a `Cargo.toml` takes them out, `strip = "debuginfo"` leaves them in, for a
+file that is a little larger. The calls to the server have their names in any case. Work on other
+cores (`run_job`, making land) is not looked at.
+
 ### Room for more blocks
 
 Java's game takes no new blocks from a server. Flint shows each plugin block as a state of one of the
@@ -290,7 +311,7 @@ flint-plugin = { git = "https://github.com/SiderealEmu/FLINT-MC" }
 [profile.release]
 opt-level = "s"
 lto = true
-strip = true
+strip = "debuginfo"
 ```
 
 `src/lib.rs`:
