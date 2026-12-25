@@ -84,6 +84,7 @@ fn act(m: &mut Mob, cx: &mut Cx, deed: &str) {
         "angry" => tame::start_anger_timer(m, cx),
         "calm" => tame::stop_being_angry(m),
         "captain" => raider::wear_leader_banner(m),
+        "roar" => combat::mob_sound(m, cx, "entity.ravager.roar", "roar", 1.0, 1.0),
         "cheer" => raider::set_celebrating(m, true),
         "nocheer" => raider::set_celebrating(m, false),
         // (Zombies turn after 15 seconds of shaking, as there.)
@@ -246,7 +247,7 @@ mod tests {
                 for deed in now {
                     s.stir(id, deed);
                     if !deed.starts_with('{') {
-                        let known = "tame saddle nosaddle angry calm captain job ate into zombify crumble sit stand flower noflower oxidize scrape egg prime eject effect explode cheer nocheer drown freeze";
+                        let known = "tame saddle nosaddle angry calm captain job ate into zombify crumble sit stand flower noflower oxidize scrape egg prime eject effect explode cheer nocheer drown freeze roar";
                         if !known.split(' ').any(|k| k == deed.split(':').next().unwrap()) {
                             wrong.push(format!("{kind} {name}: {deed}"));
                         }
@@ -308,14 +309,13 @@ mod tests {
         let mut summon = |s: &mut Sim, name: &str| s.add_mob(Mob::new(mob::types::by_name(name).unwrap(), 0, [8.5, -60.0, 8.5], mob::SpawnReason::Command));
         summon(&mut s, "zombie");
         s.console_command("event entity @e[type=zombie] minecraft:convert_to_drowned", false);
-        for _ in 0..290 {
+        let there = |s: &Sim| s.mobs.list.values().filter(|m| !m.removed).map(|m| m.t.name).collect::<Vec<_>>();
+        let turned = (0..400).find(|_| {
             tick(&mut s);
-        }
-        assert_eq!(s.mobs.list.values().filter(|m| m.ty == ty::ZOMBIE && !m.removed).count(), 1);
-        for _ in 0..15 {
-            tick(&mut s);
-        }
-        assert_eq!(s.mobs.list.values().filter(|m| m.ty == ty::DROWNED).count(), 1);
+            there(&s) != ["zombie"]
+        });
+        assert!(turned.is_some_and(|n| (295..320).contains(&n)), "{turned:?} {:?}", there(&s));
+        assert_eq!(there(&s), ["drowned"]);
 
         let (ravager, pillager) = (summon(&mut s, "ravager"), summon(&mut s, "pillager"));
         s.console_command("event entity @e[type=ravager] minecraft:become_stunned", false);

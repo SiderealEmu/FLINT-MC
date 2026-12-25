@@ -4,7 +4,7 @@ package main
 // that it greys them.
 func init() {
 	scenarios = append(scenarios, &Scenario{
-		Name: "rest", What: "an axe on a raised shield, a pearl, a wind charge, a horn: how long they rest",
+		Name: "rest", What: "a sword and an axe on a raised shield, a pearl, a wind charge, a horn: how long they rest",
 		Packets: []string{"ClientStartItemCooldown"},
 		Spot:    [2]int{2360, 300},
 		Run: func(e *Env) {
@@ -35,15 +35,17 @@ func init() {
 				c.Ticks(4)
 			}
 			hold(v, "shield", 1)
-			d.arm("iron_axe")
-			d.reset(2)
-			v.Hold(Controls{Sneak: true})
-			v.Ticks(15)
-			e.Phase("an axe on the shield")
-			h := d.hit(12)
-			d.note("the blow", "%v", h)
-			v.Hold(Controls{})
-			v.Ticks(20)
+			for _, weapon := range []string{"iron_sword", "iron_axe"} {
+				d.arm(weapon)
+				d.reset(2)
+				v.Hold(Controls{Sneak: true})
+				v.Ticks(15)
+				e.Phase(map[string]string{"iron_sword": "a sword", "iron_axe": "an axe"}[weapon] + " on the shield")
+				h := d.hit(12)
+				d.note("the blow", "%v", h)
+				v.Hold(Controls{})
+				v.Ticks(20)
+			}
 			for _, item := range []string{"ender_pearl", "wind_charge", "goat_horn"} {
 				count := 4
 				if item == "goat_horn" {

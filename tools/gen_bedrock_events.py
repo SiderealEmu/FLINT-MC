@@ -42,7 +42,7 @@ RAIDERS = "pillager vindicator evocation_illager ravager witch".split()
 # Those whose deeds are not told by what changes in them.
 BY_NAME = {
     **{(m, "start_celebrating"): "cheer" for m in RAIDERS}, **{(m, "stop_celebrating"): "nocheer" for m in RAIDERS},
-    ("ravager", "become_stunned"): "{StunTick:40}", ("ravager", "start_roar"): "{StunTick:0,RoarTick:20}",
+    ("ravager", "become_stunned"): "{StunTick:40}", ("ravager", "start_roar"): "{StunTick:0,RoarTick:20} roar",
     ("ravager", "end_roar"): "{RoarTick:0}",
     ("tnt_minecart", "on_prime"): "{fuse:80}", ("tnt_minecart", "on_instant_prime"): "{fuse:0}",
     ("vindicator", "start_johnny"): "{Johnny:1b}", ("vindicator", "stop_johnny"): "{Johnny:0b}",

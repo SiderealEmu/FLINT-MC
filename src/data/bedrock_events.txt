@@ -573,7 +573,7 @@ minecraft:spawn_with_pillager_captain_rider
 minecraft:spawn_with_vindicator_rider
 minecraft:spawn_with_vindicator_captain_rider
 minecraft:become_stunned {StunTick:40}
-minecraft:start_roar {StunTick:0,RoarTick:20}
+minecraft:start_roar {StunTick:0,RoarTick:20} roar
 minecraft:end_roar {RoarTick:0}
 minecraft:start_celebrating cheer
 minecraft:stop_celebrating nocheer

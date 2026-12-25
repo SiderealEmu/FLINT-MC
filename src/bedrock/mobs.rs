@@ -196,6 +196,7 @@ mod bf {
     pub const CASTING: u32 = 42;
     pub const DANCING: u32 = 51;
     pub const ADMIRING: u32 = 94;
+    pub const RETURN_TRIDENT: u32 = 53;
     pub const TRANSFORMING: u32 = 55;
     /// `facing_target_to_range_attack` (skeletons draw their bows).
     pub const FACING_TARGET_TO_RANGE_ATTACK: u32 = 88;
@@ -1906,6 +1907,8 @@ fn metadata_as(d: &Synced, id: i32, rot: [f32; 2], own_hand: bool) -> Meta {
         }
         if d.ty == ty::TRIDENT {
             set(bf::ENCHANTED, d.get(m::THROWN_TRIDENT_ID_FOIL).as_bool());
+            // On its way back it passes through everything (`noPhysics`).
+            set(bf::RETURN_TRIDENT, d.get(m::ABSTRACT_ARROW_ID_FLAGS).as_byte() & 2 != 0);
         }
     }
     if t.is_a(base::THROWABLEITEMPROJECTILE) {

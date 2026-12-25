@@ -288,6 +288,8 @@ const FLAG_MOVING: i64 = 34;
 /// goes off again two ticks after a shield moved; with no shield in hand it stays on.
 pub(super) const FLAG2_BLOCKING: i64 = 72 - 64;
 const FLAG2_TRANSITION_BLOCKING: i64 = 73 - 64;
+/// Its shield stopped a blow (BDS sets the one for a damaged shield, 75, with it, also when the shield is new).
+const FLAGS2_GUARDED: i64 = 1 << (74 - 64) | 1 << (75 - 64);
 pub(super) const KEY_WIDTH: u32 = 53;
 pub(super) const KEY_HEIGHT: u32 = 54;
 
@@ -322,7 +324,40 @@ pub(super) struct Shown {
     pub shields: [bool; 2],
     pub equipment: Option<Box<[ItemStack; 6]>>,
     pub turning: bool,
+    /// Its shield stopped a blow this very tick.
+    pub guarded: bool,
+    /// Its shield was put down, and rests.
+    pub rests: bool,
     pub sent: Option<[i64; 5]>,
+}
+
+impl Shown {
+    /// Its shield goes up or down: whether TransitionBlocking is on, and what follows when.
+    fn turn(&mut self, id: i32, blocking: bool, turns: &mut Vec<(Instant, i32, ShieldTurn)>) {
+        if self.sent.is_none_or(|s| (s[3] & 1 << FLAG2_BLOCKING != 0) == blocking) {
+            return;
+        }
+        self.turning = true;
+        if self.shields != [false; 2] {
+            self.turning = blocking;
+            turns.retain(|t| t.1 != id || !matches!(t.2, ShieldTurn::Turning(_)));
+            let now = Instant::now();
+            if !blocking {
+                turns.push((now + Duration::from_millis(50), id, ShieldTurn::Turning(true)));
+            }
+            turns.push((now + Duration::from_millis(100), id, ShieldTurn::Turning(false)));
+        }
+    }
+}
+
+/// What a shield does a little later.
+pub(super) enum ShieldTurn {
+    /// TransitionBlocking goes on or off.
+    Turning(bool),
+    /// The blow it stopped is over.
+    Unstruck,
+    /// It has rested.
+    Rested,
 }
 
 /// Whether it blocks: a Bedrock player by sneaking or sitting on something, a Java player by
@@ -1086,6 +1121,7 @@ impl Conn {
         let hotbar = r.u8()?;
         let window = r.u8()?;
         if window == 0 && hotbar < 9 {
+            self.hotbar = hotbar;
             self.game.send(ToGame::SelectSlot { id: self.id, slot: hotbar });
         }
         Ok(())
@@ -1586,20 +1622,15 @@ impl Conn {
         let shown = self.bodies.entry(id).or_default();
         let bedrock = o.edition == crate::game::Edition::Bedrock;
         let acting = shown.acting | if self.seated.contains(&id) { ACTING_SITS } else { 0 };
-        let blocking = blocks(&o.look, acting, bedrock);
-        if shown.sent.is_some_and(|s| (s[3] & 1 << FLAG2_BLOCKING != 0) != blocking) {
-            shown.turning = true;
-            if shown.shields != [false; 2] {
-                shown.turning = blocking;
-                self.shield_turns.retain(|t| t.1 != id);
-                let now = Instant::now();
-                if !blocking {
-                    self.shield_turns.push((now + Duration::from_millis(50), id, true));
-                }
-                self.shield_turns.push((now + Duration::from_millis(100), id, false));
-            }
+        let rests = bedrock && shown.rests;
+        shown.turn(id, blocks(&o.look, acting, bedrock) && !rests, &mut self.shield_turns);
+        let mut body = other_body(&o.look, acting, bedrock, shown.turning);
+        if rests {
+            body.flags2 &= !(1 << FLAG2_BLOCKING);
         }
-        let body = other_body(&o.look, acting, bedrock, shown.turning);
+        if shown.guarded {
+            body.flags2 |= FLAGS2_GUARDED;
+        }
         let effects = o.look.bedrock;
         let key = body.key(effects);
         // Only what changed, as Mojang's server sends it (everything the first time).
@@ -1713,21 +1744,80 @@ impl Conn {
         });
     }
 
+    /// The player's own flags from 64 on. Its shield counts as raised while it sneaks or sits, as
+    /// Mojang's server tells it (with none in its hands too).
+    fn own_flags_two(&mut self) -> i64 {
+        let shields = [self.hotbar as usize, crate::game::inventory::OFFHAND].map(|i| self.inv[i].0.is_shield());
+        let shown = self.bodies.entry(self.id).or_default();
+        shown.shields = shields;
+        let blocking = (self.sneaking || self.seated.contains(&self.id)) && !shown.rests;
+        shown.turn(self.id, blocking, &mut self.shield_turns);
+        let two = PLAYER_FLAGS_TWO
+            | (self.look.stance.crawling() as i64) << FLAG2_CRAWLING
+            | (lies(&self.look) as i64) << FLAG2_SLEEPING
+            | (blocking as i64) << FLAG2_BLOCKING
+            | (shown.turning as i64) << FLAG2_TRANSITION_BLOCKING
+            | if shown.guarded { FLAGS2_GUARDED } else { 0 };
+        shown.sent = Some([0, 0, 0, two, 0]);
+        two
+    }
+
+    /// The player sneaks or stands up: it is told of both, as by Mojang's server (which names its
+    /// height too, that the game knows by itself).
+    pub(super) fn own_sneak(&mut self) {
+        if self.stage != Stage::Playing {
+            return;
+        }
+        let (id, flags) = (self.id, body_flags(&self.look, false, self.sneaking, self.air));
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(1);
+            meta(b, META_FLAGS, META_T_I64);
+            b.zz64(flags);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+        self.own_shield();
+    }
+
+    /// The player's own shield went up or down, or stopped a blow.
+    pub(super) fn own_shield(&mut self) {
+        if self.stage != Stage::Playing {
+            return;
+        }
+        let old = self.bodies.get(&self.id).and_then(|b| b.sent).map(|s| s[3]);
+        let two = self.own_flags_two();
+        if old == Some(two) {
+            return;
+        }
+        let id = self.id;
+        self.send(SET_ACTOR_DATA, |b| {
+            b.uvar64(id as u64);
+            b.uvar(1);
+            meta(b, KEY_FLAGS_TWO, META_T_I64);
+            b.zz64(two);
+            b.uvar(0);
+            b.uvar(0);
+            b.uvar64(0);
+        });
+    }
+
     pub(super) fn own_data(&mut self) {
+        let two = self.own_flags_two();
         let flags = body_flags(&self.look, false, self.sneaking, self.air);
         let (id, air) = (self.id, self.air.clamp(i16::MIN as i32, MAX_AIR) as i16);
         let freezing = (self.look.frozen as f32 / FULLY_FROZEN as f32).clamp(0.0, 1.0);
         // (No swirls are told only when there were some.)
         let swirls = self.look.bedrock;
         let tell_swirls = std::mem::replace(&mut self.own_swirls, swirls) != 0 || swirls != 0;
-        let (crawling, asleep) = (self.look.stance.crawling() as i64, lies(&self.look) as i64);
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
             b.uvar(4 + tell_swirls as u32);
             meta(b, META_FLAGS, META_T_I64);
             b.zz64(flags);
             meta(b, KEY_FLAGS_TWO, META_T_I64);
-            b.zz64(PLAYER_FLAGS_TWO | crawling << FLAG2_CRAWLING | asleep << FLAG2_SLEEPING);
+            b.zz64(two);
             meta(b, KEY_AIR, META_T_I16);
             b.i16_le(air);
             meta(b, KEY_FREEZING_EFFECT_STRENGTH, META_T_F32);
@@ -2390,12 +2480,39 @@ impl Conn {
         }
         let now = Instant::now();
         while let Some(i) = self.shield_turns.iter().position(|t| t.0 <= now) {
-            let (_, id, turning) = self.shield_turns.remove(i);
+            let (_, id, turn) = self.shield_turns.remove(i);
             if let Some(b) = self.bodies.get_mut(&id) {
-                b.turning = turning;
-                self.other_data(id);
+                match turn {
+                    ShieldTurn::Turning(on) => b.turning = on,
+                    ShieldTurn::Unstruck => b.guarded = false,
+                    ShieldTurn::Rested => b.rests = false,
+                }
+                self.shield_data(id);
             }
         }
+    }
+
+    /// A shield stopped a blow (`Event::Guarded`): both flags for a tick; one that was put down
+    /// is up no longer, however low its holder crouches, until it has rested.
+    pub(super) fn guarded(&mut self, id: i32, rests: u16) {
+        if self.stage != Stage::Playing || id != self.id && !self.others.contains_key(&id) {
+            return;
+        }
+        let now = Instant::now();
+        self.bodies.entry(id).or_default().guarded = true;
+        self.shield_data(id);
+        let shown = self.bodies.entry(id).or_default();
+        self.shield_turns.retain(|t| t.1 != id || !matches!(t.2, ShieldTurn::Unstruck));
+        self.shield_turns.push((now + Duration::from_millis(50), id, ShieldTurn::Unstruck));
+        if rests > 0 {
+            shown.rests = true;
+            self.shield_turns.retain(|t| t.1 != id || !matches!(t.2, ShieldTurn::Rested));
+            self.shield_turns.push((now + Duration::from_millis(rests as u64 * 50), id, ShieldTurn::Rested));
+        }
+    }
+
+    fn shield_data(&mut self, id: i32) {
+        if id == self.id { self.own_shield() } else { self.other_data(id) }
     }
 
     /// Another player started or stopped using the item in a hand. A shield goes up by the

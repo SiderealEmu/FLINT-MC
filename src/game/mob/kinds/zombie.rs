@@ -614,7 +614,7 @@ impl Behavior for Zombie {
 
 /// It starts to turn, in water, powder snow or not (Bedrock's `/event`).
 pub fn told_to_turn(m: &mut Mob, freezing: bool) {
-    let Kind::Zombie { drown, freeze, .. } = &mut m.kind else { return };
+    let (_, drown, freeze) = state(m);
     let a = if freezing { freeze } else { drown };
     (a.conversion, a.told) = (300, true);
     m.data.set_bool(if freezing { meta::ZOMBIE_FROSTBITE_CONVERSION } else { meta::ZOMBIE_DROWNED_CONVERSION }, true);
