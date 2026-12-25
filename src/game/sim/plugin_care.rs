@@ -14,10 +14,10 @@ use crate::plugin::updates::{self, Answer, Have, Wish};
 use crate::plugin::{self as pl, API_VERSION, Again, Asked, AskedBy, Downloads, Standing};
 use crate::text::Text;
 
-const USAGE: &str = "§cUsage: /plugins [list|menu [<plugin>]|check|reload [changed|<plugin>]|stopped|room|times [<plugin>]|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|settings [<plugin> [<setting> [<value>]]]|<plugin>]";
+const USAGE: &str = "§cUsage: /plugins [list|menu [<plugin>]|check|reload [changed|<plugin>]|stopped|room|on <plugin>|off <plugin>|forbid <plugin> <what>|allow <plugin> <what>|updates|update <plugin>|update all|back <plugin>|get <address> [<plugin>]|words [<text>]|settings [<plugin> [<setting> [<value>]]]|<plugin>]";
 
 /// What `/plugins` takes besides plugins' names.
-const WORDS: [&str; 17] = ["allow", "back", "check", "forbid", "get", "list", "menu", "off", "on", "reload", "room", "settings", "stopped", "times", "update", "updates", "words"];
+const WORDS: [&str; 16] = ["allow", "back", "check", "forbid", "get", "list", "menu", "off", "on", "reload", "room", "settings", "stopped", "update", "updates", "words"];
 
 /// `3 s`, `5 min`, `2 h`.
 fn ago(secs: u64) -> String {
@@ -113,8 +113,13 @@ impl Sim {
             },
             ["stopped"] => self.plugins_stopped(),
             ["room"] => room_told(),
+            // (What a plugin asks for as the console, it may well show in the game.)
+            ["times", ..] if !matches!(origin, Origin::Console) || self.cmd.asked.is_some() => {
+                vec!["§cWhat plugins take is told on the server's console: plugins times".into()]
+            }
             ["times"] => self.plugin_times(),
             ["times", id] => self.times_of_plugin(id),
+            ["times", id, long] => self.look_at_plugin(id, long),
             [way @ ("on" | "off"), id] => return self.switch_plugin(origin, id, way == "on"),
             [way @ ("forbid" | "allow"), id, what] => self.forbid_plugin(id, what, way == "forbid"),
             ["updates"] => return self.fetch_plugins(origin, Wish::Look(self.plugins_here(|_| true))),
@@ -127,6 +132,7 @@ impl Sim {
             ["words"] => self.words_told(None, who),
             ["words", ..] => self.words_told(Some(&words[1..].join(" ")), who),
             [id] => self.about_plugin(id, true),
+            _ if matches!(origin, Origin::Console) => vec![format!("{USAGE} or plugins times [<plugin> [<seconds>]]")],
             _ => vec![USAGE.into()],
         };
         let colours = matches!(origin, Origin::Player(_));
@@ -146,7 +152,6 @@ impl Sim {
             [_] => WORDS.iter().map(|w| w.to_string()).chain(ids(&|_| true)).collect(),
             [way, _] if way == "on" => ids(&|p| p.off),
             [way, _] if way == "off" => ids(&|p| !p.off),
-            [way, _] if way == "times" => ids(&|p| p.runs),
             [way, _] if way == "menu" => ids(&|_| true),
             [way, _] if way == "reload" => ids(&|p| !p.off).into_iter().chain(["changed".to_string()]).collect(),
             [way, _] if way == "update" => ids(&|_| true).into_iter().chain(["all".to_string()]).collect(),

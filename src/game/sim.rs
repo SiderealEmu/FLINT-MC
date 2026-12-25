@@ -38,6 +38,7 @@ mod apart_tests;
 mod blocks_ahead;
 mod away;
 mod backups;
+mod biome_looks;
 mod history;
 #[cfg(test)]
 mod backup_tests;
@@ -385,6 +386,9 @@ mod plugin_names;
 mod plugin_news;
 mod plugin_perms;
 mod plugin_counts;
+mod plugin_sounds;
+#[cfg(test)]
+mod plugin_sound_tests;
 mod plugin_potions;
 mod plugin_plants;
 #[cfg(test)]
@@ -438,6 +442,9 @@ mod plugin_renew;
 #[cfg(test)]
 mod plugin_renew_tests;
 mod plugin_sights;
+mod plugin_zoom;
+#[cfg(test)]
+mod plugin_zoom_tests;
 #[cfg(test)]
 mod plugin_sights_tests;
 pub use plugin_sights::Shaking;
@@ -985,6 +992,8 @@ struct Sim {
     /// This simulation has only some of the levels for now, and what it keeps for such times.
     apart: Option<Box<apart::Apart>>,
     sides: apart::Sides,
+    /// Chunks whose biomes look different by now (biome_looks.rs).
+    repaint: biome_looks::Repaint,
     /// How plugins look at what is in the levels right now.
     looks: areas::Looks,
     /// The levels that are split, by level (areas.rs).
@@ -1266,6 +1275,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 sim.cmd.control.begin();
                 sim.let_through();
                 if sim.count_empty_tick() || sprint { sim.run_tick() } else { sim.idle_tick() }
+                sim.plugin_sounds();
                 sim.players.ring(None);
             }
         }
@@ -1352,7 +1362,7 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), games: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), repaint: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
@@ -1907,8 +1917,13 @@ impl Sim {
         self.players.overhear(&ev);
         for (&id, p) in self.players.iter() {
             let (dx, dy, dz) = (p.snap.pos.x - pos[0], p.snap.pos.y - pos[1], p.snap.pos.z - pos[2]);
-            if Some(id) != except && dx * dx + dy * dy + dz * dz <= range * range && self.notices(p, &ev) {
-                let _ = p.tx.send(ev.clone());
+            if dx * dx + dy * dy + dz * dz <= range * range && self.notices(p, &ev) {
+                if Some(id) != except {
+                    let _ = p.tx.send(ev.clone());
+                } else if p.snap.edition == Edition::Bedrock {
+                    // (It says what a `LevelSound` is called on Java: plugin_sounds.rs.)
+                    p.tx.send_note(ev.clone());
+                }
             }
         }
     }
@@ -3255,7 +3270,8 @@ impl Sim {
         // In the order they joined, as vanilla lists them.
         let mut others: Vec<PlayerSnapshot> = self.players.all().filter(|o| !p.cannot_see.contains(&o.snap.id)).map(|o| o.snap.clone()).collect();
         others.sort_unstable_by_key(|o| o.id);
-        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flight: p.flight(), own: p.spawn_info(), others, time: self.full_time_sync(), weather: self.join_weather(), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, default_gamemode: self.s.gamemode, rules: self.rules.values() };
+        p.sky = self.time.skies.of(p.snap.dim).map(|_| self.sky_told(p.snap.dim, p.snap.pos.x, p.snap.pos.z));
+        let info = JoinInfo { id, spawn: p.snap.pos, dim: p.snap.dim, world: self.world.clone(), gamemode: p.gamemode, flight: p.flight(), own: p.spawn_info(), others, time: self.full_time_sync(), weather: self.weather_for(&p), difficulty: self.s.difficulty, difficulty_locked: self.cmd.admin.settings.difficulty_locked, default_gamemode: self.s.gamemode, rules: self.rules.values() };
         p.limited_crafting = self.rules.bool("limited_crafting");
         if let Some(r) = resume {
             p.sprinting = r.sprinting;
@@ -3628,6 +3644,7 @@ impl Sim {
         }
         self.tick_plugin_scenes();
         self.tick_plugin_skins();
+        self.tick_repaint();
         for d in ticked.into_iter().filter(|_| !to_the_end) {
             self.enter(d);
             self.finish_level();
@@ -4410,7 +4427,7 @@ impl Sim {
                     self.horn_tick(id, used);
                 } else if spear::charges(stack) {
                     self.spear_charge_tick(id, elapsed);
-                } else if info.name == "spyglass" && used >= 1200 {
+                } else if info.name == "spyglass" && used >= 1200 && !self.looks_nearer(id) {
                     // `SpyglassItem.finishUsingItem`: a minute is all.
                     self.stop_using(id);
                 } else {
@@ -7001,7 +7018,7 @@ fn wear_item(p: &mut Player, slot: usize, amount: i32) {
 fn wear_by(p: &mut Player, slot: usize, n: i32) {
     let mut s = p.inv.slots[slot].clone();
     let d = (s.damage() as i32 + n).clamp(0, u16::MAX as i32) as u16;
-    p.wear_later.push((s.clone(), d));
+    p.wear_later.push((slot, s.clone(), d));
     if d >= s.max_damage() {
         p.inv.set(slot, ItemStack::EMPTY);
         p.forget_worn(slot);

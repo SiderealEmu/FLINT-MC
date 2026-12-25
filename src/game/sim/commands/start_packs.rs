@@ -424,6 +424,91 @@ mod tests {
         assert!(music.get("fl.glow").is_none() && glow.get("minecraft:biome_music").is_none(), "plains say nothing of theirs");
     }
 
+    /// A biome puts on a look: both editions are told of it, are shown it in the biome's place, and
+    /// it snows by the look's climate. The biome stays what it is.
+    #[test]
+    fn biomes_wear_looks() {
+        use crate::data::biome_looks as looks;
+        use crate::world::encode;
+        use crate::world::worldgen::biome;
+        let Some(dir) = own_process("biomes_wear_looks") else { return };
+        let winter = json!({"of": "minecraft:plains", "changes": {"temperature": 0.0, "effects": {"grass_color": "#8f8a5c"}}});
+        pack(
+            &dir,
+            &[
+                ("fl/worldgen/biome/glow.json", changed("worldgen/biome/plains", json!({}))),
+                ("fl/worldgen/biome_look/winter/plains.json", winter.clone()),
+                ("fl/worldgen/biome_look/autumn/glow.json", json!({"of": "fl:glow", "changes": {"effects": {"foliage_color": "#c8702a"}}})),
+                // For a biome nobody has, without changes, and with one no client could read.
+                ("fl/worldgen/biome_look/winter/moor.json", json!({"of": "moors:moor", "changes": {}})),
+                ("fl/worldgen/biome_look/broken.json", json!({"of": "plains"})),
+                ("fl/worldgen/biome_look/wrong.json", json!({"of": "plains", "changes": {"temperature": "cold"}})),
+            ],
+        );
+        read(&dir, None).unwrap();
+        check().unwrap();
+        assert_eq!(looks::files().iter().map(|f| f.id.as_str()).collect::<Vec<_>>(), ["fl:autumn/glow", "fl:winter/plains"]);
+        let r = data::blocks::registry();
+        let real = r.biomes.len();
+        // They come after all real biomes, which keep their numbers.
+        let told = data::java_registry("worldgen/biome");
+        assert_eq!((told.len(), &told[real..]), (real + 2, &["fl:autumn/glow", "fl:winter/plains"][..]));
+        assert!(r.biomes.iter().zip(told).all(|(a, b)| a.0 == *b));
+        assert!(r.biome("fl:winter/plains").is_none());
+        let bedrock = crate::bedrock::biomes::body();
+        assert!(bedrock.windows(16).any(|w| w == b"fl:winter/plains"));
+
+        let mut t = crate::game::sim::redstone_tests::sim("biome-looks");
+        let p = ChunkPos { x: 0, z: 0 };
+        let plains = r.biome("plains").unwrap();
+        let shown = |t: &crate::game::sim::redstone_tests::TestSim| {
+            let c = t.world.chunk_if_loaded(p).unwrap();
+            assert_eq!(c.biome(0, -60, 0), plains, "it stays plains");
+            (encode::java_biomes(&c), encode::java_tail(&c), encode::bedrock_tail(&c, p).1)
+        };
+        let cold = || biome::cold_enough_now(plains, 0, 64, 0, 63);
+        let before = shown(&t);
+        let wear = |t: &mut crate::game::sim::redstone_tests::TestSim, look: Option<&str>| {
+            let what = looks::find(&[("minecraft:plains".into(), look.map(String::from))]).unwrap();
+            t.plug_wear_looks(&what);
+        };
+        let worn = |t: &crate::game::sim::redstone_tests::TestSim| t.plug_biome_looks().iter().filter(|l| l.worn).map(|l| l.name.clone()).collect::<Vec<_>>();
+        assert!(!cold() && worn(&t).is_empty());
+        wear(&mut t, Some("fl:winter/plains"));
+        // (All levels go by the same climate until the tick is over.)
+        assert!(!cold() && worn(&t) == ["fl:winter/plains"]);
+        t.tick_repaint();
+        let after = shown(&t);
+        assert!(before.0 != after.0 && before.1 != after.1 && before.2 != after.2);
+        assert!(after.0.windows(2).any(|w| w == [((real + 1) as u8 & 0x7f) | 0x80, ((real + 1) >> 7) as u8]) || real + 1 < 128 && after.0.contains(&((real + 1) as u8)));
+        assert!(cold() && !biome::cold_enough_to_snow(plains, 0, 64, 0, 63), "land is made by the biome's own climate");
+        // Nothing that was put down for the network before is sent any more.
+        assert!(t.world.biomes_with(p, |b| b == plains).is_some_and(|b| b == after.0));
+        assert!(t.world.biomes_with(p, |b| b != plains).is_none());
+        for wrong in [("minecraft:plains", "fl:autumn/glow"), ("minecraft:plains", "fl:none"), ("fl:none", "fl:winter/plains")] {
+            assert!(looks::find(&[(wrong.0.into(), Some(wrong.1.into()))]).is_err(), "{wrong:?}");
+        }
+        wear(&mut t, None);
+        t.tick_repaint();
+        assert!(shown(&t) == before && !cold());
+
+        // A plugin that starts anew and puts it on again: nobody sees it go. When it does not, it goes.
+        wear(&mut t, Some("fl:winter/plains"));
+        t.tick_repaint();
+        let (gone, times) = (crate::plugin::deeds::Deed::BiomeLook(plains), looks::changes());
+        t.undo_look(gone);
+        t.tick_repaint();
+        assert!(cold() && worn(&t).is_empty());
+        wear(&mut t, Some("fl:winter/plains"));
+        (0..200).for_each(|_| t.run_tick());
+        assert!(cold() && looks::changes() == times);
+        t.undo_look(gone);
+        (0..200).for_each(|_| t.run_tick());
+        assert!(!cold() && shown(&t) == before);
+        // Players who stay through a live update must have been told the same.
+        assert!(format!("{:?}", crate::upgrade::told::Told::here()).contains("fl:winter/plains#"));
+    }
+
     /// What a pack takes away of vanilla's (`filter`) is not there when the world is made.
     #[test]
     fn packs_take_away_what_the_world_is_made_of() {

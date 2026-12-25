@@ -980,6 +980,7 @@ dependencies = [
  "ring",
  "rsa",
  "rusqlite",
+ "rustc-demangle",
  "rustc-hash",
  "rustls",
  "semver",

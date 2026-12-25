@@ -51,6 +51,8 @@ const MAX_STAGES: usize = 8;
 const MAX_HELD: u32 = 72000;
 /// The most items and tags that repair one item.
 const MAX_REPAIRS: usize = 32;
+/// The widest picture a helmet's wearer looks through.
+const MAX_VIEW: u32 = 1280;
 
 /// What a plugin item does, made once at start-up.
 pub struct Uses {
@@ -63,6 +65,9 @@ pub struct Uses {
     /// Armour with a worn look of its own rather than a vanilla one: the look's name, which is
     /// the item's.
     pub own_look: Option<String>,
+    /// The picture the wearer of a helmet looks through, if it has one (`plugin::helmet_view`), as
+    /// Java's `camera_overlay` names it.
+    pub view: Option<String>,
     /// Whether it keeps the sun off an undead mob that wears it on its head.
     pub shades: bool,
     /// The vanilla tool, armour piece or shield it works like (0: it is none).
@@ -169,7 +174,7 @@ pub fn problem(b: &ItemBehaviour) -> Option<String> {
             } else if a.knockback_resistance.is_some_and(|k| bad(k, 0.0, 1.0)) {
                 Some("its knockback resistance must be 0.0 to 1.0".into())
             } else {
-                a.worn.as_ref().and_then(worn_problem)
+                a.worn.as_ref().and_then(worn_problem).or_else(|| view_problem(a))
             }
         }
         ItemBehaviour::Held(h) => {
@@ -239,6 +244,24 @@ fn worn_problem(w: &WornLook) -> Option<String> {
     shape("worn picture", &w.texture, 2).or_else(|| w.baby.as_deref().and_then(|b| shape("worn picture for babies", b, 1)))
 }
 
+/// What is wrong with what a helmet looks like from inside, if anything.
+fn view_problem(a: &ArmourSpec) -> Option<String> {
+    let png = a.view.as_deref()?;
+    if a.piece != ArmourPiece::Helmet {
+        return Some("it has a picture to look through, but it is no helmet".into());
+    }
+    if png.len() > content::MAX_TEXTURE_BYTES {
+        return Some(format!("the picture its wearer looks through is larger than {} KiB", content::MAX_TEXTURE_BYTES / 1024));
+    }
+    match content::png_size(png) {
+        None => Some("the picture its wearer looks through is not a PNG file".into()),
+        Some((w, h)) if w > MAX_VIEW || w * 9 != h * 16 => {
+            Some(format!("the picture its wearer looks through is {w}x{h}: it must be 16 wide for 9 tall, and at most {MAX_VIEW} wide"))
+        }
+        Some(_) => None,
+    }
+}
+
 /// What the item does as text, to see whether a reload changed it. The pictures are left out:
 /// they are in the packs, which are compared too.
 pub fn describe(it: &CustomItem) -> String {
@@ -248,7 +271,11 @@ pub fn describe(it: &CustomItem) -> String {
 
 fn behaviour_text(b: &ItemBehaviour) -> String {
     match b {
-        ItemBehaviour::Armour(a) if a.worn.is_some() => format!("{:?}, a look of its own", ArmourSpec { worn: None, ..a.clone() }),
+        ItemBehaviour::Armour(a) if a.worn.is_some() || a.view.is_some() => {
+            let own = [(a.worn.is_some(), ", a look of its own"), (a.view.is_some(), ", a view of its own")];
+            let own: String = own.iter().filter(|o| o.0).map(|o| o.1).collect();
+            format!("{:?}{own}", ArmourSpec { worn: None, view: None, ..a.clone() })
+        }
         ItemBehaviour::Held(h) => {
             let stages = h.stages.iter().map(|s| HeldStage { after: s.after, texture: Vec::new() }).collect();
             format!("{:?}", HeldSpec { stages, ..h.clone() })
@@ -390,11 +417,15 @@ pub fn build(id: &str, it: &CustomItem, carrier: u16) -> Option<Uses> {
         ItemBehaviour::Armour(a) => (a.worn.is_some().then(|| id.to_string()), a.shades),
         _ => (None, true),
     };
+    let view = match b {
+        ItemBehaviour::Armour(a) => a.view.is_some().then(|| super::helmet_view::java_name(id)),
+        _ => None,
+    };
     let swing = match b {
         ItemBehaviour::Tool(t) => t.swing.as_ref().map(motion),
         _ => None,
     };
-    Some(Uses { kind, swing, info, java: OnceLock::new(), own_look, shades, acts_as, enchants_as, traits })
+    Some(Uses { kind, swing, info, java: OnceLock::new(), own_look, view, shades, acts_as, enchants_as, traits })
 }
 
 /// The same for the item of a plugin's block, which does nothing but place it.
@@ -402,7 +433,7 @@ pub fn build_of_block(t: &ItemTraits, carrier: u16) -> Uses {
     let mut info = items::item(carrier).clone();
     let traits = traits::Traits::of(Some(t), &mut info);
     let info = Box::leak(Box::new(info));
-    Uses { kind: Kind::Plain, swing: None, info, java: OnceLock::new(), own_look: None, shades: true, acts_as: 0, enchants_as: 0, traits }
+    Uses { kind: Kind::Plain, swing: None, info, java: OnceLock::new(), own_look: None, view: None, shades: true, acts_as: 0, enchants_as: 0, traits }
 }
 
 impl Uses {
@@ -411,7 +442,7 @@ impl Uses {
     /// are read after the plugins.
     pub fn java(&self) -> &[(u16, Vec<u8>)] {
         self.java.get_or_init(|| {
-            let mut out = java_components(self.kind, self.info, self.own_look.as_deref(), self.swing);
+            let mut out = java_components(self.kind, self.info, self.own_look.as_deref(), self.view.as_deref(), self.swing);
             out.extend(self.traits.java(self.info).into_iter().filter_map(|(name, v)| Some((component(name), coded(name, &v)?))));
             out
         })
@@ -516,11 +547,13 @@ fn put_modifier(b: &mut Vec<u8>, attr: u8, id: &str, amount: f64, group: i32) {
 const GROUP_MAINHAND: i32 = 1;
 const GROUP_FEET: i32 = 4;
 
-/// `own_look`: the equipment asset of armour with a worn look of its own.
+/// `own_look`: the equipment asset of armour with a worn look of its own, `view`: the picture its
+/// wearer looks through.
 fn java_components(
     kind: Kind,
     info: &ItemInfo,
     own_look: Option<&str>,
+    view: Option<&str>,
     swing: Option<(u8, u8)>,
 ) -> Vec<(u16, Vec<u8>)> {
     let mut out = Vec::new();
@@ -599,7 +632,10 @@ fn java_components(
             put_sound(&mut b, sound);
             b.bool(true);
             b.str(own_look.unwrap_or(asset));
-            b.bool(false); // camera overlay
+            b.bool(view.is_some()); // camera overlay
+            if let Some(v) = view {
+                b.str(v);
+            }
             b.bool(false); // allowed entities: any
             b.bool(true); // dispensable
             b.bool(true); // swappable
@@ -1119,6 +1155,7 @@ mod tests {
                 knockback_resistance: None,
                 durability: None,
                 worn: None,
+                view: None,
                 shades: true,
             }),
             carrier,
@@ -1140,6 +1177,7 @@ mod tests {
                 knockback_resistance: None,
                 durability: None,
                 worn: None,
+                view: None,
                 shades: true,
             }),
             carrier,
@@ -1262,7 +1300,7 @@ mod tests {
             [ArmourLook::Leather, ArmourLook::Chainmail, ArmourLook::Copper, ArmourLook::Iron, ArmourLook::Gold, ArmourLook::Diamond, ArmourLook::Netherite]
         {
             for piece in [ArmourPiece::Helmet, ArmourPiece::Chestplate, ArmourPiece::Leggings, ArmourPiece::Boots] {
-                let b = ItemBehaviour::Armour(ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None, worn: None, shades: true });
+                let b = ItemBehaviour::Armour(ArmourSpec { piece, look, protection: None, toughness: None, knockback_resistance: None, durability: None, worn: None, view: None, shades: true });
                 assert!(template(&b).is_some(), "{piece:?} {look:?}");
             }
         }

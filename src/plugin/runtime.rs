@@ -5,7 +5,7 @@ use super::config::Config;
 use super::jobs::{self, Jobs, Line, News, Pool, Seen};
 use super::changes::{self, Change};
 use super::powers::{self, Power, Powers, Rules};
-use super::times::{For, Load, Ticks, Times};
+use super::times::{For, Load, Spent, Ticks, Times};
 use super::fill::Said;
 use super::deeds::Deed;
 use super::alarms::Alarms;
@@ -29,8 +29,10 @@ use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
 use wasmtime::{Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 use wasmtime_wasi::{FsPerms, WasiCtx, WasiCtxView, WasiView};
 
+mod closely;
 mod renew;
 
+pub use closely::Sight;
 pub use renew::{Again, Fresh, Renewal};
 
 pub mod bindings {
@@ -44,10 +46,13 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.126.0";
+pub const API_VERSION: &str = "0.132.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
+
+/// As many sounds as somebody can hear in place of one (`on-sounds`).
+const MOST_INSTEAD: usize = 8;
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -105,6 +110,8 @@ pub struct State {
     changes: Option<Arc<changes::Rules>>,
     /// Which statistics (`hear-statistics`; None: all).
     counts: Option<counts::Rules>,
+    /// Whose sounds it has a say in (`shape-sounds`).
+    shapes: BTreeSet<i32>,
     /// With which items it hears of clicks and the like (`hear-with`).
     holding: Holding,
     /// The command being handled.
@@ -120,6 +127,8 @@ pub struct State {
     /// Its words that texts can hold (`register-word`), and what each is.
     words: BTreeMap<String, String>,
     commands_dirty: bool,
+    /// Somebody looks at the plugin closely.
+    look: Option<Box<closely::Look>>,
     timers: Vec<Timer>,
     /// What it does at times of the day.
     alarms: Alarms,
@@ -252,6 +261,7 @@ impl State {
             host: HostPtr::default(),
             changes: None,
             counts: None,
+            shapes: BTreeSet::new(),
             holding: Holding::default(),
             used: None,
             wasi,
@@ -262,6 +272,7 @@ impl State {
             permissions: Vec::new(),
             words: BTreeMap::new(),
             commands_dirty: false,
+            look: None,
             timers: Vec::new(),
             alarms: Alarms::default(),
             hears: [Evs::NONE; 2],
@@ -2847,6 +2858,62 @@ impl Runtime {
         self.tell(host, Ev::InventoryChange, |b, s| b.flint_plugin_events().call_on_inventory_change(s, player, changes));
     }
 
+    /// Whose sounds some plugin has a say in, of those who are `here`.
+    pub fn shaped(&mut self, here: impl Fn(i32) -> bool) -> BTreeSet<i32> {
+        let mut all = BTreeSet::new();
+        for mut p in self.plugins.iter_mut() {
+            let p = &mut *p;
+            p.store.data_mut().shapes.retain(|&id| here(id));
+            if p.enabled && !p.failed && p.wanted.has(Ev::Sounds) {
+                all.extend(&p.store.data().shapes);
+            }
+        }
+        all
+    }
+
+    /// What players hear in place of some of these sounds, by the sound's place in the list and the
+    /// player. Each plugin is asked about its own players, and about nothing that one before it changed.
+    pub fn on_sounds(&mut self, host: &mut (dyn Host + 'static), sounds: &[HeardSound], hearers: &[Hearer]) -> BTreeMap<(u32, i32), Vec<PlayedSound>> {
+        let deadline = self.plugins.deadline;
+        let mut changed = BTreeMap::new();
+        for mut p in self.plugins.iter_mut() {
+            let p = &mut *p;
+            if !p.enabled || p.failed || !p.wanted.has(Ev::Sounds) {
+                continue;
+            }
+            // (Which of all the sounds each of those it is told is.)
+            let mut which = Vec::new();
+            let mut mine: Vec<HeardSound> = Vec::new();
+            let shapes = &p.store.data().shapes;
+            for (i, s) in (0u32..).zip(sounds) {
+                let by: Vec<i32> = s.hearers.iter().copied().filter(|&h| shapes.contains(&h) && !changed.contains_key(&(i, h))).collect();
+                if !by.is_empty() {
+                    which.push(i);
+                    mine.push(HeardSound { sound: s.sound.clone(), hearers: by, ..*s });
+                }
+            }
+            if mine.is_empty() {
+                continue;
+            }
+            let who: Vec<Hearer> = hearers.iter().copied().filter(|h| shapes.contains(&h.player)).collect();
+            match call(p, host, deadline, For::Event(Ev::Sounds), None, |b, s| b.flint_plugin_events().call_on_sounds(s, &mine, &who)) {
+                Some(SoundsOutcome::Unhandled) => p.wanted.set(Ev::Sounds, false),
+                Some(SoundsOutcome::Allow) | None => {}
+                Some(SoundsOutcome::Change(answers)) => {
+                    for a in answers {
+                        if mine.get(a.sound as usize).is_none_or(|s| !s.hearers.contains(&a.player)) {
+                            continue;
+                        }
+                        let st = p.store.data_mut();
+                        let instead = a.instead.into_iter().take(MOST_INSTEAD).filter_map(|s| st.playable(s)).collect();
+                        changed.entry((which[a.sound as usize], a.player)).or_insert(instead);
+                    }
+                }
+            }
+        }
+        changed
+    }
+
     /// What is in a chest that had a loot table, if a plugin says it is something else.
     pub fn on_loot(&mut self, host: &mut (dyn Host + 'static), table: &str, at: Location, player: Option<&Player>, items: Vec<ItemStack>) -> Option<Vec<ItemStack>> {
         let (now, touched) = (RefCell::new(items), Cell::new(false));
@@ -3118,7 +3185,8 @@ fn call<R>(
         st.let_off = Duration::ZERO;
         st.others = Duration::ZERO;
     }
-    p.store.set_epoch_deadline(deadline);
+    let looked_at = p.store.data_mut().look.as_mut().map(|l| l.begins()).is_some();
+    p.store.set_epoch_deadline(if looked_at { 1 } else { deadline });
     let r = f(&p.bindings, &mut p.store);
     let st = p.store.data_mut();
     st.host.get().has_looked();
@@ -3133,6 +3201,9 @@ fn call<R>(
     }
     if what != For::Itself {
         let took = began.elapsed().saturating_sub(st.others);
+        if let Some(l) = &mut st.look {
+            l.ends(what, took);
+        }
         p.times.add(what, took);
         if let Some(hitch) = p.times.hitch(&p.info.id, what, took) {
             log::warn!("{hitch}");
@@ -3192,6 +3263,8 @@ fn identify(engine: &Engine, linker: &Linker<State>, component: &Component, s: &
     let mut probe = Store::new(engine, State::new("?", WasiCtx::builder().build(), max_memory));
     probe.limiter(|s| &mut s.limits);
     probe.set_epoch_deadline(deadline(s));
+    let (began, time) = (Instant::now(), Duration::from_millis(s.timeout_ms.max(1) as u64));
+    probe.epoch_deadline_callback(move |_| Ok(if began.elapsed() < time { UpdateDeadline::Continue(1) } else { UpdateDeadline::Interrupt }));
     let b = pre.instantiate(&mut probe).map_err(|e| format!("failed to start: {e}"))?;
     let info = b.call_info(&mut probe).map_err(|e| format!("failed to say who it is: {e}"))?;
     drop(probe);
@@ -3287,13 +3360,15 @@ impl Maker {
         store.set_epoch_deadline(deadline);
         // Out of time, unless others took it to answer, or commands to run: `call_started` has
         // moved on by that. The clock decides, since epochs come late on a busy machine.
-        store.epoch_deadline_callback(|s| {
+        store.epoch_deadline_callback(|mut s| {
+            closely::stopped(&mut s);
             let st = s.data();
             let left = st.timeout.saturating_sub(st.call_started.elapsed());
             Ok(match &st.job {
                 _ if left.is_zero() => UpdateDeadline::Interrupt,
                 Some((line, _)) if line.stopped() => UpdateDeadline::Interrupt,
                 Some(_) => UpdateDeadline::Continue(1),
+                None if st.look.is_some() => UpdateDeadline::Continue(1),
                 None => UpdateDeadline::Continue((left.as_millis() as u64).div_ceil(EPOCH_MS).max(1)),
             })
         });
@@ -3458,6 +3533,26 @@ impl State {
             log::warn!("plugin {}: {sound:?} is not the name of a sound (small letters, digits and _ - . / only; said once)", self.id);
         }
         name
+    }
+
+    /// `play-sound`, by this slider if one is said.
+    fn sound_by(&mut self, category: Option<SoundCategory>, sound: String, at: Location, volume: f32, pitch: f32, only: Option<i32>) {
+        if sane(at)
+            && volume.is_finite()
+            && pitch.is_finite()
+            && let Some(sound) = self.sound_name(&sound)
+        {
+            self.telling(at, 64.0 * 16.0, only).play_sound(category, &sound, at, volume.clamp(0.0, 64.0), pitch.clamp(0.0, 2.0), only)
+        }
+    }
+
+    /// A sound to play as one can be played, if it can.
+    fn playable(&mut self, s: PlayedSound) -> Option<PlayedSound> {
+        let there = Location { dimension: Dimension::Overworld, x: s.at.x, y: s.at.y, z: s.at.z, yaw: 0.0, pitch: 0.0 };
+        if !sane(there) || !s.volume.is_finite() || !s.pitch.is_finite() {
+            return None;
+        }
+        Some(PlayedSound { sound: self.sound_name(&s.sound)?, volume: s.volume.clamp(0.0, 64.0), pitch: s.pitch.clamp(0.0, 2.0), ..s })
     }
 
     /// What a job may read, when this is one.
@@ -3872,9 +3967,8 @@ impl server::Host for State {
         if let Some(f) = fogs.iter().find(|f| !is_fog(f)) {
             return Err(format!("{f:?} is no identifier of a fog, such as minecraft:fog_ocean"));
         }
-        let some = !fogs.is_empty();
-        self.host().set_fogs(player, fogs);
-        self.did(Deed::Fogs(player), some);
+        let plugin = self.id.clone();
+        self.meeting(player).set_fogs(&plugin, player, fogs);
         Ok(())
     }
 
@@ -3971,6 +4065,39 @@ impl server::Host for State {
     fn set_player_weather(&mut self, player: i32, weather: Option<Weather>) {
         self.host().set_player_weather(player, weather);
         self.did(Deed::Weather(player), weather.is_some());
+    }
+
+    fn set_player_clock(&mut self, player: i32, clock: String, time: Option<PlayerTime>) -> Result<(), String> {
+        use crate::game::{envattr, time::OVERWORLD};
+        let n = envattr::clock_by_id(&clock).ok_or_else(|| format!("there is no clock {clock}"))?;
+        if n == OVERWORLD {
+            return Err("the time of day is `set-player-time`".into());
+        }
+        self.host().set_player_clock(player, n, time);
+        self.did(Deed::Clock(player, n), time.is_some());
+        Ok(())
+    }
+
+    fn set_weather_areas(&mut self, dimension: Dimension, areas: Option<Vec<WeatherArea>>) -> Result<(), String> {
+        if let Some(areas) = &areas {
+            if areas.len() > 256 {
+                return Err(format!("{} areas are too many: 256 at most", areas.len()));
+            }
+            let fine = |a: &WeatherArea| {
+                let strength = 0.0..=1.0;
+                a.x.is_finite() && a.z.is_finite() && a.radius >= 0.0 && a.radius.is_finite() && a.edge >= 0.0 && strength.contains(&a.rain) && strength.contains(&a.thunder)
+            };
+            if let Some(a) = areas.iter().find(|a| !fine(a)) {
+                return Err(format!("not an area of weather: {a:?}"));
+            }
+        }
+        let plugin = self.id.clone();
+        self.host().set_weather_areas(&plugin, dimension, areas);
+        Ok(())
+    }
+
+    fn weather_at(&mut self, at: Location) -> SkyStrength {
+        self.lightly().weather_at(at)
     }
 
     fn set_frozen_ticks(&mut self, entity: i32, ticks: u32) {
@@ -5250,6 +5377,19 @@ impl server::Host for State {
         self.lightly().weather()
     }
 
+    fn biome_looks(&mut self) -> Vec<BiomeLook> {
+        self.host().biome_looks()
+    }
+
+    fn set_biome_looks(&mut self, looks: Vec<(String, Option<String>)>) -> Result<(), String> {
+        let what = crate::data::biome_looks::find(&looks)?;
+        self.host().wear_looks(&what);
+        for (biome, look) in what {
+            self.did(Deed::BiomeLook(biome), look != 0);
+        }
+        Ok(())
+    }
+
     fn set_weather(&mut self, weather: Weather, duration: Option<u32>) {
         self.host().set_weather(weather, duration.map(|d| d.clamp(1, 1_000_000)))
     }
@@ -5285,13 +5425,23 @@ impl server::Host for State {
     }
 
     fn play_sound(&mut self, sound: String, at: Location, volume: f32, pitch: f32, only: Option<i32>) {
-        if sane(at)
-            && volume.is_finite()
-            && pitch.is_finite()
-            && let Some(sound) = self.sound_name(&sound)
-        {
-            self.telling(at, 64.0 * 16.0, only).play_sound(&sound, at, volume.clamp(0.0, 64.0), pitch.clamp(0.0, 2.0), only)
+        self.sound_by(None, sound, at, volume, pitch, only)
+    }
+
+    fn play_sound_as(&mut self, category: SoundCategory, sound: String, at: Location, volume: f32, pitch: f32, only: Option<i32>) {
+        self.sound_by(Some(category), sound, at, volume, pitch, only)
+    }
+
+    fn shape_sounds(&mut self, player: i32, on: bool) -> Result<(), String> {
+        self.not_in_a_job()?;
+        if on {
+            self.meeting(player).shape_sounds(player)?;
+            self.shapes.insert(player);
+            self.hears_again(Ev::Sounds, true);
+        } else {
+            self.shapes.remove(&player);
         }
+        Ok(())
     }
 
     fn stop_sound(&mut self, player: i32, sound: Option<String>) {
@@ -5641,6 +5791,19 @@ impl server::Host for State {
         let strength = if strength.is_finite() { strength.clamp(0.0, 4.0) } else { 0.0 };
         self.meeting(player).shake_camera(player, strength, if strength > 0.0 { ticks.min(MOST_SHAKING) } else { 0 });
         self.did(Deed::Shaking(player), strength > 0.0 && ticks > 0);
+    }
+
+    fn set_zoom(&mut self, player: i32, times: f32, ticks: u32) {
+        let times = if times.is_finite() { times.clamp(1.0, 10.0) } else { 1.0 };
+        self.meeting(player).set_zoom(player, times, ticks.min(200));
+        self.did(Deed::Zoom(player), times > 1.0);
+    }
+
+    fn set_spyglass(&mut self, player: i32, times: Option<f32>) {
+        // (The game's own is one of 10.)
+        let times = times.filter(|t| t.is_finite() && *t < 10.0).map(|t| t.max(1.0));
+        self.meeting(player).set_spyglass(player, times);
+        self.did(Deed::Spyglass(player), times.is_some());
     }
 
     fn show_screen_effect(&mut self, player: i32, what: ScreenEffect) {

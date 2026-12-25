@@ -3268,7 +3268,7 @@ impl Sim {
             if n != 0 {
                 let damage = (thrown.damage() as i32 + n).clamp(0, thrown.max_damage() as i32 - 1) as u16;
                 if let Some(p) = self.players.get_mut(&id) {
-                    p.wear_later.push((thrown.clone(), damage));
+                    p.wear_later.push((slot, thrown.clone(), damage));
                 }
                 // (Told while it is still in the hand.)
                 self.adv_worn(id);

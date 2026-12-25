@@ -1630,6 +1630,9 @@ struct Play {
     mod_channels: Vec<String>,
     /// The client loaded the pack built from what plugins add.
     has_pack: bool,
+    /// Its spyglasses are another item to it, and the one in this slot is looked through
+    /// (`Event::Spyglass`).
+    spyglass: (bool, Option<u8>),
     /// For the screen that opens next.
     menu_pictures: Option<menu_pictures::Shown>,
     /// The walking keys last passed on (`ToGame::Input`).
@@ -1777,6 +1780,7 @@ impl Play {
             animates: false,
             mod_channels: Vec::new(),
             has_pack: false,
+            spyglass: (false, None),
             menu_pictures: None,
             ride_keys: 0,
             dead: false,
@@ -2125,6 +2129,13 @@ impl Play {
                 b.f32_be(n.rate);
             }
         });
+    }
+
+    /// How this client is shown a stack in one of its slots: a spyglass may be another item to it
+    /// (`game::zoom`).
+    fn spyglass_view(&self) -> impl Fn(&crate::game::ItemStack, Option<usize>) -> std::borrow::Cow<'_, crate::game::ItemStack> + use<> {
+        let (told, pack) = (self.spyglass, self.has_pack);
+        move |s, slot| crate::game::zoom::shown(s, slot, told, pack)
     }
 
     fn abilities(&mut self) {
@@ -3110,7 +3121,7 @@ impl Play {
             }
             sb::SET_CREATIVE_MODE_SLOT => {
                 let slot = r.i16_be()?;
-                let item = crate::game::ItemStack::read_java_untrusted(&mut r)?;
+                let item = crate::game::ItemStack::read_java_untrusted(&mut r).map(crate::game::zoom::undisguised)?;
                 let slot = if slot < 0 { None } else { Some(inventory::from_java(slot).map_or(u8::MAX, |s| s as u8)) };
                 self.game.send(ToGame::CreativeSet { id: me, slot, item });
             }
@@ -3967,6 +3978,9 @@ impl Play {
                 b.bytes(data);
             }),
             Event::Fogs(_) => {}
+            // (Older games know no rim for something held, and keep the spyglass that they have.)
+            Event::Spyglass { other, raised } if self.c.protocol() >= super::older::V1_21_5 => self.spyglass = (*other, *raised),
+            Event::Spyglass { .. } => {}
             Event::OwnBody { shown } => self.c.send(cb::CUSTOM_PAYLOAD, |b| b.bytes(&crate::plugin::own_body::payload(*shown))),
             Event::PlayerMove { id, play } => {
                 if *id == self.id || self.entities.contains(id) {
@@ -4051,24 +4065,26 @@ impl Play {
             }
             Event::ScreenContent { window, state_id, slots, cursor } => {
                 let (w, sid) = (*window, *state_id);
+                let spy = self.spyglass_view();
                 self.c.send(cb::CONTAINER_SET_CONTENT, |b| {
                     b.var(w as i32);
                     b.var(sid);
                     b.var(slots.len() as i32);
                     for s in slots {
-                        s.write_java(b);
+                        spy(s, None).write_java(b);
                     }
-                    cursor.write_java(b);
+                    spy(cursor, None).write_java(b);
                 });
             }
             Event::ScreenSlots { window, state_id, slots } => {
                 let (w, sid) = (*window, *state_id);
+                let spy = self.spyglass_view();
                 for (i, s) in slots {
                     self.c.send(cb::CONTAINER_SET_SLOT, |b| {
                         b.var(w as i32);
                         b.var(sid);
                         b.i16_be(*i);
-                        s.write_java(b);
+                        spy(s, None).write_java(b);
                     });
                 }
             }
@@ -4100,6 +4116,7 @@ impl Play {
                 // offhand (not on screen) go straight to the player's inventory.
                 let (w, own, _) = self.screen.unwrap();
                 let sid = *state_id;
+                let spy = self.spyglass_view();
                 for (i, s) in slots {
                     let i = *i as usize;
                     let menu_slot = match i {
@@ -4108,7 +4125,7 @@ impl Play {
                         inventory::FEET..=inventory::OFFHAND => {
                             self.c.send(cb::SET_PLAYER_INVENTORY, |b| {
                                 b.var(i as i32);
-                                s.write_java(b);
+                                spy(s, Some(i)).write_java(b);
                             });
                             continue;
                         }
@@ -4118,21 +4135,22 @@ impl Play {
                         b.var(w as i32);
                         b.var(sid);
                         b.i16_be(menu_slot as i16);
-                        s.write_java(b);
+                        spy(s, Some(i)).write_java(b);
                     });
                 }
                 if let Some(c) = cursor {
-                    self.c.send(cb::SET_CURSOR_ITEM, |b| c.write_java(b));
+                    self.c.send(cb::SET_CURSOR_ITEM, |b| spy(c, None).write_java(b));
                 }
             }
             Event::Inventory { slots, cursor, state_id, .. } => {
                 let sid = *state_id;
+                let spy = self.spyglass_view();
                 if slots.len() == inventory::SIZE && cursor.is_some() {
                     let mut all = vec![crate::game::ItemStack::EMPTY; inventory::SIZE];
                     for (i, s) in slots {
-                        all[inventory::to_java(*i as usize) as usize] = s.clone();
+                        all[inventory::to_java(*i as usize) as usize] = spy(s, Some(*i as usize)).into_owned();
                     }
-                    let carried = cursor.clone().unwrap_or_default();
+                    let carried = cursor.as_ref().map(|c| spy(c, None).into_owned()).unwrap_or_default();
                     self.c.send(cb::CONTAINER_SET_CONTENT, |b| {
                         b.var(0);
                         b.var(sid);
@@ -4149,11 +4167,11 @@ impl Play {
                             b.var(0);
                             b.var(sid);
                             b.i16_be(js);
-                            s.write_java(b);
+                            spy(s, Some(*i as usize)).write_java(b);
                         });
                     }
                     if let Some(c) = cursor {
-                        self.c.send(cb::SET_CURSOR_ITEM, |b| c.write_java(b));
+                        self.c.send(cb::SET_CURSOR_ITEM, |b| spy(c, None).write_java(b));
                     }
                 }
             }

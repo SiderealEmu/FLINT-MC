@@ -738,6 +738,11 @@ fn its_glow_is_sent_to_clients_that_cannot_work_it_out() {
     let lit = change(&mut s, rx, [34, -58, 44], planks);
     assert_eq!(lit.len(), 1);
     assert!(lit[0].contains(&(ChunkPos { x: 2, z: 2 }, -64, -49)), "{lit:?}");
+    // To look for them makes no light: that of many changes in a row is made once, when somebody asks for it.
+    let lit = |s: &Sim| s.world.blocks_if_loaded(ChunkPos { x: 2, z: 2 }).unwrap().1;
+    assert!(!lit(&s), "it waits");
+    assert_eq!(s.world.block_light(37, -58, 40), 6);
+    assert!(lit(&s));
 
     // What a Java client is then sent: block light alone, for the sections asked for.
     // Here that is the lowest section of the world (light section 1: bit 1).

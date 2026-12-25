@@ -117,14 +117,9 @@ impl Sim {
                 self.menu_wait(id, begun, plugin.map_or(Do::List(0), Do::Show));
             }
             Do::Address => self.menu_address(id, "", None),
-            Do::Takes(Some(plugin)) => {
-                let lines = self.times_of_plugin(&plugin);
-                self.menu_buttons(id, plugin.clone(), &lines, vec![("Back".into(), Do::Show(plugin)), ("Close".into(), Do::Close)]);
-            }
-            Do::Takes(None) => {
-                let gap = || vec![String::new()];
-                let lines = [self.plugin_times(), gap(), self.plugins_stopped(), gap(), super::plugin_care::room_told()].concat();
-                self.menu_buttons(id, "What plugins take".into(), &lines, vec![("Back".into(), Do::List(0)), ("Close".into(), Do::Close)]);
+            Do::Room => {
+                let lines = [self.plugins_stopped(), vec![String::new()], super::plugin_care::room_told()].concat();
+                self.menu_buttons(id, "What plugins stopped and add".into(), &lines, vec![("Back".into(), Do::List(0)), ("Close".into(), Do::Close)]);
             }
         }
     }
@@ -198,7 +193,7 @@ impl Sim {
             buttons.push(("Restart them all".into(), Do::Reload(Again::All)));
         }
         if !all.is_empty() {
-            buttons.push(("What they take".into(), Do::Takes(None)));
+            buttons.push(("What they stopped and add".into(), Do::Room));
         }
         if buttons.len() == 1 {
             // (To close a form with one button is to press it.)
@@ -232,9 +227,6 @@ impl Sim {
         }
         if updates::kept(&self.plugin_settings).iter().any(|k| k == plugin) {
             buttons.push(("Put the version from before back".into(), its(Do::Back)));
-        }
-        if p.runs {
-            buttons.push(("What it takes".into(), Do::Takes(Some(plugin.into()))));
         }
         if !p.off {
             buttons.push(("Restart it".into(), Do::Reload(Again::One(plugin.into()))));

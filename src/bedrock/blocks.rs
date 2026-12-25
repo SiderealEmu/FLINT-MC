@@ -51,10 +51,21 @@ pub fn hardness(state: u16) -> Option<f32> {
 }
 
 /// UpdateBlock: what stands at a place, or what its second layer holds.
-pub fn put_update(b: &mut Vec<u8>, [x, y, z]: [i32; 3], hash: u32, layer: bool) {
+pub fn put_update(b: &mut Vec<u8>, at: [i32; 3], hash: u32, layer: bool) {
+    put_flagged(b, at, hash, layer, 0b11); // neighbours | network
+}
+
+/// The same with `priority`, which asks the client to draw the change at once. Otherwise it draws its
+/// cubes of 16 blocks anew one after the other, and where one with the new blocks meets one with the old
+/// ones there may be a hole for a moment. (That is work for the device: only for few cubes.)
+pub fn put_prompt(b: &mut Vec<u8>, at: [i32; 3], hash: u32, layer: bool) {
+    put_flagged(b, at, hash, layer, 0b1011);
+}
+
+fn put_flagged(b: &mut Vec<u8>, [x, y, z]: [i32; 3], hash: u32, layer: bool, flags: u32) {
     b.block_pos(x, y, z);
     b.uvar(hash);
-    b.uvar(0b11); // neighbours | network
+    b.uvar(flags);
     b.uvar(layer as u32);
 }
 
@@ -185,6 +196,17 @@ mod tests {
     use crate::net::buf::Reader;
 
     type At = [i32; 3];
+
+    #[test]
+    fn a_change_to_draw_at_once_only_has_one_more_flag() {
+        let (mut usual, mut prompt) = (Vec::new(), Vec::new());
+        put_update(&mut usual, [1, 64, -2], 77, true);
+        put_prompt(&mut prompt, [1, 64, -2], 77, true);
+        let at = usual.len() - 2;
+        assert_eq!((usual[at], prompt[at]), (0b0011, 0b1011));
+        usual[at] = prompt[at];
+        assert_eq!(usual, prompt);
+    }
 
     /// The packets by the block they are about, each block's in the order they came in.
     fn by_block(mut left: &[u8]) -> std::collections::BTreeMap<At, Vec<Vec<u8>>> {

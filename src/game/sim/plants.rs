@@ -360,7 +360,7 @@ impl Turn {
         self.raining || {
             let c = chunk.read();
             let top = c.top(HM_MOTION_BLOCKING, x, z);
-            biome::cold_enough_to_snow(c.biome(x, top, z), x, top - 1, z, world.sea_level())
+            biome::cold_enough_now(c.biome(x, top, z), x, top - 1, z, world.sea_level())
         }
     }
 
@@ -857,7 +857,7 @@ impl Sim {
     pub(super) fn is_raining_at(&self, p: P) -> bool {
         use crate::world::chunk::HM_MOTION_BLOCKING;
         use crate::world::worldgen::biome;
-        if !self.is_raining() || self.world.sky_light(p[0], p[1], p[2]) < 15 {
+        if !self.rains_over(p[0], p[2]) || self.world.sky_light(p[0], p[1], p[2]) < 15 {
             return false;
         }
         let cp = ChunkPos::of_block(p[0], p[2]);
@@ -867,7 +867,7 @@ impl Sim {
         }) else {
             return false;
         };
-        top <= p[1] && biome::data().get(b as usize).is_some_and(|d| d.precipitation) && !biome::cold_enough_to_snow(b, p[0], p[1], p[2], self.world.sea_level())
+        top <= p[1] && biome::climate_now(b).precipitation && !biome::cold_enough_now(b, p[0], p[1], p[2], self.world.sea_level())
     }
 
     // ---------- crops ----------

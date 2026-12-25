@@ -763,7 +763,8 @@ pub struct Now {
 impl Now {
     pub fn of(dim: Dim, time: &Time) -> Now {
         let c = &time.clocks;
-        let weather = dim.has_weather();
+        // (Where it only rains here and there, the place would have to be known.)
+        let weather = dim.has_weather() && time.skies.of(dim).is_none();
         Now {
             dim,
             clocks: [c[0].total, c[1].total],

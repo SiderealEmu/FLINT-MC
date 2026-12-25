@@ -27,6 +27,8 @@
 //! - `/pingpong`: goes to the Nether, and back from wherever it gets.
 //! - `/listen <kinds>`: hears of blocks that turn into these, `/heard` says of which. `/deaf`: it never wants
 //!   to hear of any again, and `/listen` changes its mind.
+//! - `/ears <player's id> <how>`: has a say in what they hear: `soft` as loud as half, `none` nothing, `odd`
+//!   answers that make no sense, `leave` nothing said, `crash` panics, `off` no more. `/told` says of what.
 //!
 //! Asked `back` by another plugin, it asks that one something in turn; asked `slow <ms>`, it takes
 //! that long for its answer, `spin` never ends, and `crash` panics.
@@ -45,6 +47,9 @@ struct Misbehave {
     pingpong: bool,
     listens: bool,
     heard: Vec<String>,
+    /// What it does to the sounds it is asked about, and what they were.
+    ears: String,
+    told: Vec<String>,
 }
 
 impl Misbehave {
@@ -61,11 +66,11 @@ impl Plugin for Misbehave {
     fn enable() -> Result<Self, String> {
         for name in [
             "spin", "hog", "crash", "nap", "escape", "files", "badcmd", "order", "orders", "work", "quit", "ruin", "tune", "pardon", "circle", "litter",
-            "pingpong", "unban", "as", "quietly", "sums", "queue", "listen", "heard", "deaf", "holding",
+            "pingpong", "unban", "as", "quietly", "sums", "queue", "listen", "heard", "deaf", "holding", "ears", "told",
         ] {
             Command::new(name).register()?;
         }
-        Ok(Misbehave { litter: 0, pingpong: false, listens: false, heard: Vec::new() })
+        Ok(Misbehave { litter: 0, pingpong: false, listens: false, heard: Vec::new(), ears: String::new(), told: Vec::new() })
     }
 
     fn on_command(&mut self, sender: CommandSender, command: String, args: Vec<String>) -> Outcome {
@@ -180,6 +185,12 @@ impl Plugin for Misbehave {
             "holding" => server::reply(&format!("{:?}", server::hear_with("on_interact", &args.iter().map(String::as_str).collect::<Vec<_>>()))),
             "heard" => server::reply(&std::mem::take(&mut self.heard).join(", ")),
             "deaf" => self.listens = false,
+            "ears" => {
+                let player = args.first().and_then(|n| n.parse().ok()).unwrap_or(-1);
+                self.ears = args.get(1).cloned().unwrap_or_default();
+                server::reply(&format!("{:?}", server::shape_sounds(player, self.ears != "off")));
+            }
+            "told" => server::reply(&std::mem::take(&mut self.told).join(", ")),
             _ => return Outcome::Cancel,
         }
         Outcome::Allow
@@ -187,6 +198,35 @@ impl Plugin for Misbehave {
 
     fn on_interact(&mut self, _player: Player, _hand: Hand, _item: Option<ItemStack>, _block: Option<BlockPos>) -> Outcome {
         Outcome::Allow
+    }
+
+    fn on_sounds(&mut self, sounds: Vec<HeardSound>, hearers: Vec<Hearer>) -> SoundsOutcome {
+        for s in &sounds {
+            self.told.push(format!("{} {:?} from {:?} carries {} for {:?} of {}", s.sound, s.category, s.source, s.carries, s.hearers, hearers.len()));
+        }
+        let halved = |s: &HeardSound| PlayedSound { sound: s.sound.clone(), at: s.at, volume: s.volume / 2.0, pitch: s.pitch };
+        let all = (0u32..).zip(&sounds).flat_map(|(sound, s)| s.hearers.iter().map(move |&player| (sound, player, s)));
+        SoundsOutcome::Change(match self.ears.as_str() {
+            "soft" => all.map(|(sound, player, s)| HeardAs { sound, player, instead: vec![halved(s)] }).collect(),
+            "none" => all.map(|(sound, player, _)| HeardAs { sound, player, instead: Vec::new() }).collect(),
+            "odd" => vec![
+                HeardAs { sound: 999, player: hearers[0].player, instead: Vec::new() },
+                HeardAs { sound: 0, player: -5, instead: Vec::new() },
+                // One that can be played, of all these.
+                HeardAs {
+                    sound: 0,
+                    player: hearers[0].player,
+                    instead: vec![
+                        PlayedSound { volume: f32::NAN, ..halved(&sounds[0]) },
+                        PlayedSound { at: Vec3 { x: f64::INFINITY, y: 0.0, z: 0.0 }, ..halved(&sounds[0]) },
+                        PlayedSound { sound: "Not A Name".into(), ..halved(&sounds[0]) },
+                        PlayedSound { pitch: 1e9, ..halved(&sounds[0]) },
+                    ],
+                },
+            ],
+            "crash" => panic!("too loud"),
+            _ => return SoundsOutcome::Allow,
+        })
     }
 
     fn on_block_change(&mut self, _pos: BlockPos, _old: String, new: String, _cause: BlockCause) -> Outcome {
@@ -275,6 +315,14 @@ impl Plugin for Misbehave {
                 let (began, ms) = (std::time::Instant::now(), details.parse().unwrap_or(0));
                 while began.elapsed().as_millis() < ms {}
                 Reply::Answer("at last".into())
+            }
+            "nosy" => {
+                let (began, ms) = (std::time::Instant::now(), details.parse().unwrap_or(0));
+                let mut asked = 0;
+                while began.elapsed().as_millis() < ms {
+                    asked += server::dimensions().len();
+                }
+                Reply::Answer(format!("{asked}"))
             }
             "spin" => loop {
                 std::hint::black_box(&from);

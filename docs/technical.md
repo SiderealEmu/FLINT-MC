@@ -1420,7 +1420,8 @@ what it sends.
   on while they are on the server. Look settings, names with numbers, go to Java players on
   `flint:look` before they join; the companion mod puts them into its own shaders.
   A plugin can lay fogs of the pack over the biome's for one Bedrock player (`set-fogs`). A client is
-  told all its fogs at once, so the border's red one goes along with them (`src/bedrock/conn/border.rs`).
+  told all its fogs at once, so those of all plugins go together (`Host::set_fogs`), and the border's red
+  one along with them (`src/bedrock/conn/border.rs`).
   Neither client can be told of light alone, so a plugin's lights for one player (`show-lights`: the torch in a
   hand, a burning mob) are the game's own light block, in air and still water only, and the client
   works the light out (`src/game/mirage.rs`). The world knows nothing of them.
@@ -1633,6 +1634,13 @@ what it sends.
   player's body does in a scene is dropped as it comes in (`only_watches`). A colour over the screen is
   Bedrock's own camera fade, and on Java one enormous character of a font in the pack, as the title of
   a blank boss bar, sent again for each of its 32 strengths (`plugin/pictures.rs`).
+  What a player sees brought nearer (`game/zoom.rs`, `game/sim/plugin_zoom.rs`) is a `CameraInstruction`
+  with an angle on Bedrock. A Java client works its angle of view out from how fast the player is beside a
+  usual speed that the server sends with the abilities, and uses that number for nothing else: with the
+  right one the view is as narrow as wanted. Who looks through a spyglass sees ten times as near whatever
+  the server says, so a weaker one is another item in that player's game, with the same look, name and pose,
+  and a rim that shows while it is in use. The connection puts it in and takes it out again
+  (`Play::spyglass_view`, `zoom::undisguised`); the game itself only ever has the spyglass.
   Pictures behind the items of a plugin's menu (`plugin/menu_pictures.rs`) are, on Java, characters
   of a font at the start of the title, and on Bedrock marks nobody sees there, which a
   `ui/chest_screen.json` of ours looks for: it lays the screen out as Java's, so that one picture
@@ -1685,8 +1693,11 @@ what it sends.
   plugin did to players that ends with it is written down as it is done (`src/plugin/deeds.rs`: the last
   one to do a thing owns it), so that only this is undone (`src/game/sim/plugin_fallen.rs`), also when
   one crashes.
-  A clock runs during each call (`src/plugin/times.rs`): `/plugins times` adds up the last
-  1,200 ticks, and a plugin that waits for another one's answer is not charged for it.
+  A clock runs during each call (`src/plugin/times.rs`): `plugins times` on the console adds up the last
+  1,200 ticks, and a plugin that waits for another one's answer is not charged for it. For a close look
+  (`plugins times <plugin> <seconds>`, `src/plugin/runtime/closely.rs`) a second clock moves the engine's
+  epoch on every millisecond; where the plugin can be stopped next, its stack is read. The time the server
+  works for it is told apart by wasmtime's hook around such calls. A plugin nobody looks at has no hook.
   `/plugins get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub's releases or a web
   site on a thread of their own, and load, check and compile the file there; the game only moves
   files and keeps the version before. Addresses a plugin or a list names lead out into the internet

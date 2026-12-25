@@ -103,12 +103,12 @@ fn pack_longs(out: &mut Vec<u8>, values: impl Iterator<Item = u64>, bits: u32, c
 
 /// Biome registry size, for the direct (global) palette width.
 fn biome_bits() -> u32 {
-    bits_for(registry().biomes.len())
+    bits_for(data::biome_looks::java_count())
 }
 
 /// A section's biomes, one per block: single value, palette (1-8 bits) or direct registry ids.
 fn write_java_biomes(out: &mut Vec<u8>, s: &super::chunk::Section) {
-    java_storage(out, &s.biomes, |b| b as u32, biome_bits());
+    java_storage(out, &s.biomes, data::biome_looks::java_number, biome_bits());
 }
 
 /// The blocks or biomes of a section for Java (`PalettedContainer.write`): what vanilla
@@ -688,7 +688,7 @@ pub fn bedrock_tail(c: &Chunk, pos: super::ChunkPos) -> (u32, Vec<u8>) {
             out.u8(0xff);
             continue;
         }
-        let ids_b: Vec<i32> = cur.0.iter().map(|&b| r.biomes[b as usize].1).map(|i| if i < 0 { BEDROCK_PLAINS } else { i as i32 }).collect();
+        let ids_b: Vec<i32> = cur.0.iter().map(|&b| data::biome_looks::bedrock_number(b)).map(|i| if i < 0 { BEDROCK_PLAINS } else { i as i32 }).collect();
         bedrock_storage(&mut out, &ids_b, |x, y, z| cur.1.as_ref().map_or(0, |v| v[(y << 8) | (z << 4) | x]) as u32);
         prev = Some(cur);
     }

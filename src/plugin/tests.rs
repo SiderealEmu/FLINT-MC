@@ -671,7 +671,7 @@ impl Host for Mock {
         self.log.push(format!("effect {id} {} {}", effect.id, effect.amplifier));
         true
     }
-    fn play_sound(&mut self, sound: &str, _at: Location, _volume: f32, _pitch: f32, only: Option<i32>) {
+    fn play_sound(&mut self, _category: Option<SoundCategory>, sound: &str, _at: Location, _volume: f32, _pitch: f32, only: Option<i32>) {
         self.log.push(format!("sound {sound} {only:?}"));
     }
     fn stop_sound(&mut self, player: i32, sound: Option<&str>) {

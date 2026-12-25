@@ -126,6 +126,13 @@ Content::new()
   `worn_by_babies(picture)`, 64x64 like `humanoid_baby/iron.png`, or they show nothing.
   `no_shade()` is for a mask: an undead mob that wears it still burns in daylight.
 
+  `view(picture)` is what the wearer of a helmet sees round them, as with a carved pumpkin on
+  the head: a PNG laid over the whole screen with a see-through hole to look through, 16 wide for
+  9 tall (640x360, at most 1280 wide). Nobody else sees it, nor does the wearer from outside. Draw
+  each pixel fully or not at all, because Bedrock knows nothing in between, and nothing important
+  at the edges: Bedrock players with a wide field of view see them go on, and those with a narrow
+  one do not see them.
+
   A smithing table puts trims on it as on vanilla's armour, over the look it has.
 - **Shields** (`ShieldSpec::new(picture)`): raised as vanilla's is (Java players hold the use
   button, Bedrock players sneak), from either hand, with vanilla's numbers. Change them with

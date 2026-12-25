@@ -9,6 +9,7 @@
 use super::*;
 use crate::bedrock::skin::SkinData;
 use crate::game::Resume;
+use crate::game::command_out::{CameraWord, ForBedrock};
 use crate::upgrade::relay::Mux;
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD_NO_PAD;
@@ -101,6 +102,8 @@ pub struct Record {
     view_max: i32,
     /// The client has the pack that gives it Java's look.
     java_look: bool,
+    /// What is in that pack (versions before 0.9 did not say).
+    look_parts: Option<crate::looks::bedrock::Parts>,
     /// Which hand for displays the client has in its packs (`hand::mark`), 0 for none.
     own_hand: u64,
     /// The pack that draws pictures, if the client has it: its id (another server may have
@@ -110,6 +113,7 @@ pub struct Record {
     held_still: bool,
     /// A plugin had the camera.
     in_scene: bool,
+    other_angle: bool,
     /// The client keeps land (`keep.rs`).
     keeps_land: bool,
     /// The jukeboxes that play for it: where, the song, the number of the sound.
@@ -463,11 +467,13 @@ impl Conn {
             view_asked: self.tune.tuner.asked().0,
             view_max: self.tune.tuner.asked().1,
             java_look: self.java_look,
+            look_parts: Some(self.look_parts),
             keeps_land: self.keep.on,
             own_hand: if self.own_hand { super::super::hand::mark() } else { 0 },
             pictures: if self.titles.on { pictures::pack().id.to_string() } else { String::new() },
             held_still: self.flight.still,
             in_scene: self.in_scene,
+            other_angle: self.other_angle,
         }
     }
 
@@ -490,6 +496,9 @@ impl Conn {
         self.world = join.world.clone();
         self.events = Some(events);
         self.java_look = rec.java_look;
+        let (look, parts) = crate::looks::for_bedrock().unzip();
+        self.look_pack = look;
+        self.look_parts = rec.look_parts.or(parts).unwrap_or_default();
         self.own_hand = rec.own_hand == super::super::hand::mark();
         self.tell_look();
         self.titles.on = !rec.pictures.is_empty() && rec.pictures == pictures::pack().id.to_string();
@@ -537,6 +546,10 @@ impl Conn {
         self.game_mode_event(join.gamemode);
         self.in_scene = rec.in_scene;
         self.scene_over();
+        if rec.other_angle {
+            // (The plugin that brought nearer what it sees has forgotten that.)
+            self.own_command(&ForBedrock::Camera(CameraWord::Angle { degrees: None, seconds: 0.0, ease: 0 }));
+        }
         if rec.held_still {
             // (The plugins start anew, and hold whom they want to hold.)
             self.flight.still = true;

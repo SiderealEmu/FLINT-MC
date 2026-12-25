@@ -1,6 +1,6 @@
 //! One Bedrock connection: network settings → login → resource packs → start game → play.
 
-use super::blocks::{liquid, put_synced, put_update};
+use super::blocks::{liquid, put_prompt, put_synced, put_update};
 use super::display::Form;
 use super::packets::*;
 use super::link::{self, Datagram, Link, Listed, Piece};
@@ -289,6 +289,8 @@ struct Conn {
     far_more: bool,
     /// The blocks the client is shown in place of the real ones.
     mirages: crate::game::mirage::Mirages,
+    /// The blocks told of now are to be drawn at once (`put_prompt`).
+    prompt: bool,
     drawings: drawings::Drawings,
     /// Tells the world which chunks are wanted here (the generator drops the rest).
     viewer: crate::world::view::Viewer,
@@ -303,10 +305,15 @@ struct Conn {
     want_join: bool,
     /// The client has the pack that gives it Java's look (src/looks).
     java_look: bool,
+    /// That pack as this client was told of it, and what is in it.
+    look_pack: Option<&'static BedrockPack>,
+    look_parts: crate::looks::bedrock::Parts,
     /// The client has a pack with Flint's own hand for displays (`hand`).
     own_hand: bool,
     /// A plugin has the camera (`scene`).
     in_scene: bool,
+    /// Its angle of view is not its own (`/camera`, or a plugin brought nearer what it sees).
+    other_angle: bool,
     /// The parts of the screen `/hud` hid, a bit for each, and what `/inputpermission` keeps the
     /// player's keys from.
     hidden_hud: u32,
@@ -327,6 +334,7 @@ struct Conn {
     no_crosshair: bool,
     events: Option<crate::game::EventRx>,
     own_body: own_body::OwnBody,
+    helmet_view: own_body::HelmetView,
     /// This player's skin and device, as other Bedrock clients will see them.
     profile: Option<Arc<BedrockProfile>>,
     /// The player's skin as a Java skin while it still has to be signed for Java viewers
@@ -699,6 +707,7 @@ impl Conn {
             far_asked: FxHashSet::default(),
             far_more: false,
             mirages: Default::default(),
+            prompt: false,
             drawings: Default::default(),
             viewer: Default::default(),
             chunks_rx,
@@ -708,9 +717,12 @@ impl Conn {
             joined: false,
             want_join: false,
             java_look: false,
+            look_pack: None,
+            look_parts: Default::default(),
             own_hand: false,
             plugins_sent: false,
             in_scene: false,
+            other_angle: false,
             hidden_hud: 0,
             locks: 0,
             titles: pictures::Titles::default(),
@@ -721,6 +733,7 @@ impl Conn {
             no_crosshair: false,
             events: None,
             own_body: Default::default(),
+            helmet_view: Default::default(),
             profile: None,
             unsigned_skin: None,
             skin_task: None,
@@ -897,6 +910,7 @@ impl Conn {
             self.screens_turn();
             self.steps_turn();
             self.own_body_turn();
+            self.helmet_view_turn();
             self.pictures_turn();
             self.pieces_turn()?;
             self.split_drain();
@@ -1302,6 +1316,9 @@ impl Conn {
 
     fn login_success(&mut self) {
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
+        let (look, parts) = crate::looks::for_bedrock().unzip();
+        self.look_pack = look;
+        self.look_parts = parts.unwrap_or_default();
         // The client downloads the packs it does not have over this connection.
         let (packs, required) = self.packs();
         self.send(RESOURCE_PACKS_INFO, |b| {
@@ -1334,7 +1351,7 @@ impl Conn {
     /// the one that draws pictures on the screen, if a plugin shows any, and the one that gives
     /// them Java's look (src/looks).
     fn packs(&self) -> (Vec<&'static BedrockPack>, bool) {
-        let (plugins, look) = (content::get().and_then(|c| c.bedrock_pack()), crate::looks::bedrock_pack());
+        let (plugins, look) = (content::get().and_then(|c| c.bedrock_pack()), self.look_pack);
         let drawn = Self::pictures_pack();
         let required = plugins.is_some() && self.cfg.plugins.require_pack || look.is_some() && self.cfg.looks.require_pack;
         (plugins.into_iter().chain(drawn).chain(look).collect(), required)
@@ -1354,7 +1371,7 @@ impl Conn {
             }
             required || sent || crate::looks::has_taken(file, pack, self.uuid)
         };
-        let look = crate::looks::bedrock_pack().map(|p| taken(p, "java_on_bedrock", self.look_sent));
+        let look = self.look_pack.map(|p| taken(p, "java_on_bedrock", self.look_sent));
         self.titles.on = Self::pictures_pack().is_some_and(|p| taken(p, "pictures_on_bedrock", self.pictures_sent));
         self.java_look = look.unwrap_or(self.java_look);
         // (Both of these packs have it.)
@@ -1435,7 +1452,7 @@ impl Conn {
         // One piece per batch: a batch may not grow past what one packet can hold.
         self.flush_batch();
         if start + PACK_CHUNK >= p.zip.len() {
-            self.look_sent |= crate::looks::bedrock_pack().is_some_and(|l| l.id == p.id);
+            self.look_sent |= self.look_pack.is_some_and(|l| l.id == p.id);
             self.pictures_sent |= p.id == pictures::pack().id;
             self.plugins_sent |= content::get().and_then(|c| c.bedrock_pack()).is_some_and(|l| l.id == p.id);
             self.next_pack();
@@ -1676,6 +1693,7 @@ impl Conn {
                 let screen = if r.bool().map_err(derr)? { Some(r.u32_le().map_err(derr)?) } else { None };
                 if kind == 2 && screen == Some(self.loading_screen) {
                     self.own_body.due = None;
+                    self.helmet_view.due = None;
                     let tick = self.clock.moves();
                     self.tell_clock(tick);
                     self.game.send(ToGame::Move { id: self.id, pos: self.pos, placed: self.placed, turns: false });
@@ -2409,7 +2427,7 @@ impl Conn {
         }
         let mut shown = super::mobs::Shown::of(m, self.own_hand);
         shown.dim = self.dim.bedrock_id();
-        shown.any_pose = self.java_look && crate::looks::parts().stands;
+        shown.any_pose = self.java_look && self.look_parts.stands;
         if shown.paddles != [false; 2] && !self.rowing.contains(&m.id) {
             self.rowing.push(m.id);
         }
@@ -3245,6 +3263,7 @@ impl Conn {
         }
         match self.falls.remove(&[x, y, z]).filter(|f| self.entities.contains_key(&f.0)) {
             Some((id, landed)) => self.send(UPDATE_BLOCK_SYNCED, |b| put_synced(b, [x, y, z], hash, id, landed)),
+            None if self.prompt => self.send(UPDATE_BLOCK, |b| put_prompt(b, [x, y, z], hash, false)),
             None => self.send(UPDATE_BLOCK, |b| put_update(b, [x, y, z], hash, false)),
         }
         if layer {
@@ -3592,7 +3611,7 @@ impl Conn {
             self.show_all(list);
             let mut sea = self.mirages.sea_of(*p, &self.world);
             self.mirages.tells(sea.iter().map(|b| b.0));
-            self.show_mirages(&mut sea);
+            self.show_mirages(&mut sea, &Default::default());
             if !self.mirages.is_empty() {
                 let near: Vec<_> = self.mirages.beside_chunk(*p).collect();
                 let bare = self.bared.beside(&self.world, near);
@@ -3610,12 +3629,12 @@ impl Conn {
     }
 
     fn show_all(&mut self, list: Vec<([i32; 3], u16)>) {
-        self.show_mirages(&mut list.into_iter().map(|(at, state)| (at, state, true)).collect::<Vec<_>>());
+        self.show_mirages(&mut list.into_iter().map(|(at, state)| (at, state, true)).collect::<Vec<_>>(), &Default::default());
     }
 
     /// Show the client blocks that are not there, in the chunks it has as they really are.
-    /// (With `Event::BlockChanged::layer`.)
-    fn show_mirages(&mut self, list: &mut [([i32; 3], u16, bool)]) {
+    /// (With `Event::BlockChanged::layer`.) `prompt`: the cubes of 16 blocks to draw at once.
+    fn show_mirages(&mut self, list: &mut [([i32; 3], u16, bool)], prompt: &std::collections::HashSet<[i32; 3]>) {
         // (What can be seen beside them is to be there.)
         let bare = self.bared.beside(&self.world, list.iter().map(|b| (b.0, b.1)));
         self.tell_bared(bare);
@@ -3624,9 +3643,11 @@ impl Conn {
         list.sort_by_key(|([x, y, z], state, _)| (hashes[*state as usize], *y, *z, *x));
         for &(at, state, layer) in &*list {
             if self.loaded.contains(&ChunkPos::of_block(at[0], at[2])) {
+                self.prompt = !prompt.is_empty() && prompt.contains(&at.map(|n| n >> 4));
                 self.block_changed(at, state, layer);
             }
         }
+        self.prompt = false;
     }
 
     fn text(&mut self, msg: &str) {

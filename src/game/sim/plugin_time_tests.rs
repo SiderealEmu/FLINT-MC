@@ -1,4 +1,4 @@
-//! `/plugins times` (`plugin_times.rs`), with plugins that take their time.
+//! `plugins times` (`plugin_times.rs`), with plugins that take their time.
 
 use super::plugins::strip_codes;
 use super::redstone_tests::sim;
@@ -32,7 +32,8 @@ fn an_owner_sees_which_plugin_takes_the_time() {
     assert!(start.parse::<f64>().is_ok_and(|t| t < 5000.0), "{start}");
     assert_eq!(plugins(&mut s, "times nobody"), ["There is no plugin nobody"]);
     // It does not take enough to be spoken of without being asked for.
-    let slows = |s: &mut Sim| plugins(s, "").iter().any(|l| l.contains("of every tick: /plugins times misbehave"));
+    let slows =
+        |s: &mut Sim| plugins(s, "").iter().any(|l| *l == "misbehave slows the game down: \"plugins times misbehave\" on the server's console says how");
     assert!(!slows(&mut s));
     for _ in 0..4 {
         s.console_command("ask misbehave slow 200", false);
@@ -52,4 +53,52 @@ fn an_owner_sees_which_plugin_takes_the_time() {
         said[0].starts_with("In the last minute the plugins took ") && said.iter().any(|l| l.starts_with("Next to nothing: ") && l.contains("misbehave")),
         "{said:?}"
     );
+}
+
+#[test]
+fn an_author_sees_what_in_a_plugin_takes_the_time() {
+    use std::time::Duration;
+    let Some(set) = pl::runtime_tests::settings_with("looks", &["misbehave", "showcase"]) else { return };
+    let mut s = sim("plugin-looks");
+    s.start_plugins(&set);
+    s.run_tick();
+    assert_eq!(plugins(&mut s, "times nobody 10"), ["There is no plugin nobody"]);
+    for wrong in ["0", "61", "soon"] {
+        assert!(plugins(&mut s, &format!("times misbehave {wrong}"))[0].starts_with("How many seconds? From 1 to 60"), "{wrong}");
+    }
+    assert_eq!(plugins(&mut s, "times misbehave 10s"), ["Looking at misbehave for 10 s"]);
+    assert_eq!(plugins(&mut s, "times misbehave 5"), ["Somebody is looking at misbehave already"]);
+    s.console_command("ask misbehave slow 300", false);
+    s.run_tick();
+    assert!(s.plugins.looked().is_empty(), "it is not over yet");
+    s.plugins.looks[0].1 -= Duration::from_secs(10);
+    let (id, sight) = s.plugins.looked().pop().unwrap();
+    let sight = sight.unwrap();
+    assert_eq!((sight.times.len(), sight.times[0].1.calls), (1, 1));
+    // (The clock beats a thousand times a second, less often on a busy machine.)
+    assert!((50..400).contains(&sight.beats), "{} beats", sight.beats);
+    let said: Vec<String> = super::plugin_times::found_told(&id, &sight).iter().map(|l| strip_codes(l)).collect();
+    assert!(said[0].starts_with("misbehave took ") && said[0].ends_with(" ms of each tick: on_ask 100%"), "{said:?}");
+    assert!(said[1].contains(" of that was the server at work for it") && said[2].ends_with(" was its own code"), "{said:?}");
+    // What it asks of the server has a name.
+    s.console_command("plugins times misbehave 1", false);
+    s.console_command("ask misbehave slow 30", false);
+    s.console_command("ask misbehave nosy 300", false);
+    s.plugins.looks[0].1 -= Duration::from_secs(1);
+    let sight = s.plugins.looked().pop().unwrap().1.unwrap();
+    let most = sight.most(&sight.server);
+    assert!(most[0].0 == "dimensions" && most[0].1 > 0.3 && sight.server_part() < 1.0, "{most:?}");
+    // The longer one of the two calls is told by itself.
+    let (what, took, longest) = sight.longest.as_ref().unwrap();
+    assert!(what.name() == "on_ask" && took.as_millis() >= 300 && longest.beats < sight.beats && longest.most(&longest.server)[0].0 == "dimensions");
+    let said = super::plugin_times::found_told("misbehave", &sight);
+    assert!(said.iter().any(|l| strip_codes(l).starts_with("The longest call took ") && l.contains(" for on_ask: dimensions ")), "{said:?}");
+    // A plugin that has the console asked is told nothing: it could show it in the game.
+    let told = pl::Host::run_quietly(&mut *s, "plugins times");
+    assert!(format!("{told:?}").contains("on the server's console") && !format!("{told:?}").contains(" ms"), "{told:?}");
+    // Nobody looks any more. The next one may, and hears of it when the plugin was loaded again.
+    assert_eq!(plugins(&mut s, "times misbehave 1"), ["Looking at misbehave for 1 s"]);
+    s.plugins.looks[0].1 -= Duration::from_secs(1);
+    let sight = s.plugins.looked().pop().unwrap().1.unwrap();
+    assert_eq!(super::plugin_times::found_told("misbehave", &sight), ["misbehave did next to nothing meanwhile: 0.00 ms"]);
 }
