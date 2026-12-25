@@ -659,6 +659,11 @@ impl Throttle {
         self.held.is_empty()
     }
 
+    /// Whether something of the mob is held back.
+    pub fn holds(&self, id: i32) -> bool {
+        self.held.get(&id).is_some_and(|h| h.pending.is_some())
+    }
+
     /// Decide about a `Move` or `Head` update for a mob `dist2` (blocks, squared) from the
     /// player. Other updates always pass. When this returns `Send` for a mob that had
     /// moves held back, those come first in `flush`.
