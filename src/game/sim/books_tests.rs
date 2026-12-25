@@ -397,11 +397,11 @@ fn bedrock_reads_the_lectern_from_its_block_actor() {
     let book = a.compound("book").unwrap();
     assert_eq!(book.str("Name"), Some("minecraft:writable_book"));
     assert_eq!(book.compound("tag").and_then(|t| t.list("pages")).map(|p| p.len()), Some(4));
-    // A click opens the book on the client: no Java screen, but the actor goes out.
+    // A click opens the book: the client reads it from the actor.
     drain(&mut rx);
     click(&mut s, id, B);
     let evs = drain(&mut rx);
-    assert!(lectern_screens(&evs).is_empty());
+    assert_eq!(lectern_screens(&evs).len(), 1);
     // The client turns two pages at a time and says where it is.
     s.lectern_page_bedrock(id, B, 2);
     assert_eq!(saved(&s, B).int("Page"), Some(2));
