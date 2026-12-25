@@ -110,7 +110,7 @@ operations in parallel and get the serial answer" has been solved elsewhere:
 `Sim::run_tick` (src/game/sim.rs) runs on one thread, in vanilla's order:
 
 1. Between ticks: player packets and console lines, handled as they arrive (`Sim::handle`).
-2. Global: time and weather, functions, advancements, connection timers, world border.
+2. Global: time and weather, functions, connection timers, world border.
 3. Per level (overworld, Nether, End), `tick_one_level`:
    scheduled block ticks, scheduled fluid ticks, random ticks and weather per chunk, block
    events, what a player does while its level ticks (digging, the count of invulnerable
@@ -120,6 +120,8 @@ operations in parallel and get the serial answer" has been solved elsewhere:
    (`players_have_their_turns`): effects, food, the server's own copy of their motion, the
    blocks they are in, shoving and touching others, what they pick up, statistics, portals, and
    whether they have hovered for too long. Vanilla does this where it ticks its connections.
+   Then the advancements that are asked every tick (`tick_advancements`): the time has gone on by then,
+   and a player who just joined is one tick old, not none.
 5. Per connection: the limits on chat and items, and the kick for being idle; then GameTests.
 
 What already helps:

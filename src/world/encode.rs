@@ -21,6 +21,8 @@ pub struct JavaChunk {
     /// Uncompressed bytes, kept only when they may be sent uncompressed.
     pub raw: Vec<u8>,
     pub spliced: SplicedTail,
+    /// What is left out of it.
+    pub hiding: super::buried::Hiding,
 }
 
 impl JavaChunk {
@@ -31,7 +33,7 @@ impl JavaChunk {
         let spliced = SplicedTail::last(&raw, level, well);
         let kept = if raw.len() < keep_raw_below { raw.as_slice().to_vec() } else { Vec::new() };
         keep_buffer(raw);
-        Self { raw: kept, spliced }
+        Self { raw: kept, spliced, hiding: Default::default() }
     }
 }
 
@@ -43,6 +45,8 @@ pub struct BedrockChunk {
     pub spliced: SplicedTail,
     /// For clients that keep land.
     pub parts: crate::bedrock::parts::Parts,
+    /// What is left out of it.
+    pub hiding: super::buried::Hiding,
 }
 
 impl BedrockChunk {
@@ -50,7 +54,7 @@ impl BedrockChunk {
         // (One for every player: its signs are in English.)
         let _reader = crate::text::read_by(None);
         let (sub_chunk_count, raw) = bedrock_tail(c, pos);
-        let made = Self { sub_chunk_count, raw_len: raw.len(), spliced: SplicedTail::new(&raw, level, well), parts: Default::default() };
+        let made = Self { sub_chunk_count, raw_len: raw.len(), spliced: SplicedTail::new(&raw, level, well), parts: Default::default(), hiding: Default::default() };
         keep_buffer(raw);
         made
     }

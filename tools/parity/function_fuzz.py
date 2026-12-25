@@ -13,6 +13,8 @@ chain now and then. Every step leaves its name in a storage, so the list there t
 things were done. In half of the functions most lines begin like the one before. Then functions are
 started from the console in many ways, and the answer, the list, the scores and what was stored have
 to be the same. A difference is made small by taking away lines as long as it stays.
+(`schedule function` gives back the time at which it will run, and the two worlds are not equally old: a difference
+in a number that came from there is none.)
 """
 
 import argparse
@@ -472,6 +474,10 @@ def main():
             if different <= 6:
                 small = shorten(sides, version, bodies, tags, root, wait)
                 x, y = both(sides, lambda s: s.run(root, wait))
+                if same(x, y):
+                    # (Something from before had a hand in it.)
+                    print("--- gone when run once more")
+                    small, (x, y) = bodies, again
                 show(root, small, tags, x, y)
                 version[0] += 1
                 both(sides, lambda s: s.load(version[0], bodies, tags))

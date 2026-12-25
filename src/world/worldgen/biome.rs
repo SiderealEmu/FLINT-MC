@@ -929,11 +929,12 @@ fn holders(registry_name: &'static str, v: Option<&serde_json::Value>, all: bool
     }
 }
 
-/// The features of each step (`PlacedFeature.LIST_OF_LISTS_CODEC`): a step that is none at all does
-/// not count, and the next ones take its place.
+/// The features of each step (`PlacedFeature.LIST_OF_LISTS_CODEC`): a step that is no list and no tag
+/// does not count, and the next ones take its place. (A plugin may name one feature alone.)
 fn steps(biome: &serde_json::Value, all: bool) -> Vec<Vec<String>> {
     let steps = biome.get("features").and_then(|f| f.as_array()).into_iter().flatten();
-    steps.filter(|s| s.is_string() || s.is_object() || s.is_array()).map(|s| holders("worldgen/placed_feature", Some(s), all)).collect()
+    let one = |s: &serde_json::Value| s.is_array() || s.as_str().is_some_and(|s| all || s.starts_with('#')) || all && s.is_object();
+    steps.filter(|s| one(s)).map(|s| holders("worldgen/placed_feature", Some(s), all)).collect()
 }
 
 impl BiomeData {
