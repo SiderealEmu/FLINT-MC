@@ -2,7 +2,7 @@
 
 pub mod aquifer;
 #[cfg(test)]
-mod bench;
+pub(crate) mod bench;
 pub mod biome;
 pub mod blend;
 mod bound;
@@ -14,6 +14,7 @@ pub mod interval;
 pub mod layers;
 pub mod material;
 pub mod mth;
+mod nearest;
 pub mod noise;
 pub mod own;
 mod own_ground;
