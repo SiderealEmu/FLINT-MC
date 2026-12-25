@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.126.0;
+package flint:plugin@0.127.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -212,6 +212,28 @@ interface types {
     }
 
     enum weather { clear, rain, thunder }
+
+    /// A round area with weather of its own, from the bottom of the world to the top
+    /// (`set-weather-areas`).
+    record weather-area {
+        x: f64,
+        z: f64,
+        /// How far from the middle there is any of it.
+        radius: f64,
+        /// How far inside the rim it is at its full strength: it grows from nothing at `radius`.
+        edge: f64,
+        /// How hard it rains or snows, 0 to 1. Above 0.2 the game takes it for rain.
+        rain: f32,
+        /// How dark and loud it is besides, 0 to 1. Lightning strikes where rain times thunder is
+        /// above 0.9.
+        thunder: f32,
+    }
+
+    /// How strong the weather is at a place, both 0 to 1 (`weather-at`).
+    record sky-strength {
+        rain: f32,
+        thunder: f32,
+    }
 
     /// A point in a dimension and which way it faces (degrees; yaw 0 faces south).
     record location {
@@ -4657,7 +4679,7 @@ interface types {
 /// back changed, and players see the change in the same tick. Calls that name something
 /// that is gone (a player who left, an entity that died) do nothing.
 interface server {
-    use types.{clock-time, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
+    use types.{clock-time, drawing, screen-effect, structure-here, player-client, menu-entry, block-effect, setting-value, player-group, group-member, grant, suspicion, word-spec, mob-task, fighter, breath, mob-state, lead-end, origin, camera-shot, disguise, npc-skin, mark, named, onlookers, npc, trade-offer, template-turn, template-mirror, template-placing, block-area, area-placing, building, building-format, edition, game-mode, log-level, dimension, dimension-info, new-world, weather, weather-area, sky-strength, location, block-pos, vec3, item-stack, effect, player, entity, server-info, command-spec, command-given, permission-spec, known-player, away-player, ban, operator, raid, plugin-info, plugin-standing, form, boss-bar, item-menu, menu-item, toast, book, http-request, db-value, db-rows, model-pose, model-axis, direction, ray-stops, ray-hit, block-info, shown-block, shown-light, shown-sea, block-box, block-boxes-kind, socket-message, fluid, turn, structure, structure-block, structure-motion, structure-pos, structure-clicks, structure-hit, held-keys as player-keys, equipment-slot, chunk-pos, chunk-blocks, chunk-changes, change-rule, screen-picture, full-picture, map-marker, flight, workstation, player-items, player-time, block-click, tag-kind, data-holder, hand, item-use, shot, message-part, name-tag as player-name-tag, server-list, objective, score-place, team, item-info, recipe-info, recipe-place, product, loot-line, loot-condition, known-trade, border, light-level, place-kind, advancement, advancement-progress};
 
     /// Write a line to the server log, labelled with the plugin's id.
     log: func(level: log-level, message: string);
@@ -5317,6 +5339,14 @@ interface server {
     set-player-time: func(player: s32, time: option<player-time>);
     /// Show a player another weather than the world's (none: the world's again).
     set-player-weather: func(player: s32, weather: option<weather>);
+    /// Show a player another time on one of the world's clocks than there is (none: the world's again).
+    /// The clock is one of a data pack's or a plugin's own (`world_clock` files), and what goes by it
+    /// are the timelines: so fog, the colours of the sky and all other attributes of the environment
+    /// can be another thing for each player, and fade. Set it as often as you like: only that clock is
+    /// told. For Java players from 26.1 on; Bedrock's are shown fogs with `set-fogs`. An error for a
+    /// clock that is not there, and for the overworld's, which is `set-player-time`. It lasts until it is
+    /// changed, until they leave or until the plugin stops.
+    set-player-clock: func(player: s32, clock: string, time: option<player-time>) -> result<_, string>;
     /// How frozen a player or mob is, in ticks spent in powder snow: they shiver and slow
     /// down, from 140 on the cold hurts. Outside powder snow it thaws by 2 each tick, so
     /// a higher number (at most 72000) lasts longer.
@@ -6172,9 +6202,24 @@ interface server {
     set-time-of-day: func(ticks: u32);
     /// Ticks the world has been running.
     game-time: func() -> u64;
+    /// The world's own weather. (`weather-at` tells of a place.)
     get-weather: func() -> weather;
     /// Change the weather for `duration` ticks (none: for as long as vanilla would pick).
     set-weather: func(weather: weather, duration: option<u32>);
+    /// Say where in a dimension it rains and thunders, in place of what this plugin said before. From
+    /// then on the world's weather does nothing there: rain falls in these areas and nowhere else,
+    /// and all goes by it. It puts out fires, wets farmland, fills cauldrons, lays snow where it is cold
+    /// and calls down lightning only there, and each player sees and hears the weather of the place
+    /// they are at. It comes and goes over some seconds as they walk in and out, so let areas move
+    /// and grow as storms do. The areas of several plugins add up; where two meet, the
+    /// stronger rain and thunder count. An empty list is fine weather everywhere; none
+    /// gives the dimension back to the world's weather, as the end of the plugin does.
+    /// At most 256 areas of one plugin in a dimension. In one without weather, such as the Nether,
+    /// nothing comes of it.
+    set-weather-areas: func(dimension: dimension, areas: option<list<weather-area>>) -> result<_, string>;
+    /// How strong the rain and the thunder are over a place: in the areas that plugins laid out, or
+    /// the world's weather. (Whether it can rain there at all is the biome's and the roof's say.)
+    weather-at: func(at: location) -> sky-strength;
     /// A game rule's value as text (`true`, `3`): `keep_inventory`, `mob_griefing`.
     game-rule: func(name: string) -> option<string>;
     set-game-rule: func(name: string, value: string) -> result<_, string>;

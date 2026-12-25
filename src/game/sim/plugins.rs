@@ -2816,6 +2816,28 @@ impl pl::Host for Sim {
         self.plug_player_weather(id, weather)
     }
 
+    fn set_player_clock(&mut self, id: i32, clock: usize, time: Option<pl::PlayerTime>) {
+        self.plug_player_clock(id, clock, time)
+    }
+
+    fn set_weather_areas(&mut self, plugin: &str, dim: pl::Dimension, areas: Option<Vec<pl::WeatherArea>>) {
+        let area = |a: pl::WeatherArea| crate::game::skies::Area { x: a.x, z: a.z, radius: a.radius, edge: a.edge, rain: a.rain, thunder: a.thunder };
+        let areas = areas.map(|a| a.into_iter().map(area).collect());
+        let dim = crate::game::game_dim(dim);
+        let world = (self.time.rain_level(), self.time.thunder_strength());
+        if areas.is_some() && self.time.skies.of(dim).is_none() {
+            // The world's weather is what they saw until now, and it fades from there.
+            let here: Vec<i32> = self.players.all().filter(|p| p.snap.dim == dim && p.sky.is_none()).map(|p| p.snap.id).collect();
+            here.into_iter().filter_map(|id| self.players.get_mut(&id).map(|p| p.sky = Some(world))).count();
+        }
+        self.time.skies.set(plugin, dim, areas);
+    }
+
+    fn weather_at(&self, at: pl::Location) -> pl::SkyStrength {
+        let (rain, thunder) = self.sky_over(crate::game::game_dim(at.dimension), at.x, at.z);
+        pl::SkyStrength { rain, thunder }
+    }
+
     fn set_frozen_ticks(&mut self, id: i32, ticks: u32) {
         if self.plug_find(id) {
             self.plug_freeze(id, ticks)

@@ -64,7 +64,7 @@ pub use bindings::flint::plugin::types::{
     OreSpread, OreTarget, Outcome, PermissionSpec, Picked, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginEnd, PluginInfo,
     PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
     ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
-    ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
+    ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WeatherArea, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
 pub use bindings::flint::plugin::types::{ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
@@ -80,7 +80,7 @@ pub use bindings::flint::plugin::types::{
     LanguageTexts, LayeredOre, LeadEnd, Leftover, LightLevel, LookSetting, LootCondition, LootLine, MachineOutcome, Made, MadeChunk, MadeOutcome, Mark,
     MarkPlace, MenuKeeping, MessagePart, MobState, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed,
     Origin, OwnLand, PackEdition, PackFile, PatrolTask, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay, Product, Raid,
-    RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, ShownLight, ShownSea, SkinParts, SlotChange,
+    RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, ShownLight, ShownSea, SkinParts, SkyStrength, SlotChange,
     SlotUse, SocketEnd, SocketEvent, SocketMessage, StayTask, StructureClick, StructureClicks, StructureHit, StructurePos, Suspicion, SuspicionOutcome, TagKind, TcpCaller, TcpEvent, Team,
     TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
@@ -320,7 +320,7 @@ pub mod prelude {
         MobShape, MobState, ModelAxis, ModelPose, Operator, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginEnd, PluginInfo, PluginStanding,
         PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, ShownLight, ShownSea, SignOutcome, SocketEnd, SocketEvent,
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
-        Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
+        Turn, Vec3, Weather, WeatherArea, WebSocket, Workstation, WornLook,
     };
     pub use crate::{BlockEffect, BlockNews, Controls, Dice, Drawing, DrawingShape, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PlayerGroup, ScreenEffect, Setting, SettingValue, StructureHere};
     pub use crate::{ClockTime, Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
@@ -2122,6 +2122,12 @@ impl Player {
     pub fn show_lights(&self, lights: impl IntoIterator<Item = (BlockPos, u8)>) -> Result<(), String> {
         let list: Vec<ShownLight> = lights.into_iter().map(|(pos, level)| ShownLight { pos, level }).collect();
         server::show_lights(self.id, &list)
+    }
+    /// Another time on one of the world's clocks than there is, for them alone (none: the world's
+    /// again), to fade in whatever a timeline ties to it: fog, the colours of the sky. For Java
+    /// players from 26.1 on.
+    pub fn set_clock(&self, clock: &str, time: Option<PlayerTime>) -> Result<(), String> {
+        server::set_player_clock(self.id, clock, time)
     }
     /// Draw into the world for them alone: lines, arrows, the edges of boxes, circles, words. A drawing
     /// takes the place of the one of the same name; the others stay until they are erased, their time
@@ -5783,6 +5789,17 @@ impl CommandSender {
     /// The console may do anything; a player needs this operator level.
     pub fn is_op(&self, level: u8) -> bool {
         self.player().is_none_or(|p| p.op_level >= level)
+    }
+}
+
+impl WeatherArea {
+    /// Rain `radius` blocks round a place, at its full strength in the inner half.
+    pub fn rain(x: f64, z: f64, radius: f64) -> WeatherArea {
+        WeatherArea { x, z, radius, edge: radius / 2.0, rain: 1.0, thunder: 0.0 }
+    }
+    /// A thunderstorm.
+    pub fn storm(x: f64, z: f64, radius: f64) -> WeatherArea {
+        WeatherArea { thunder: 1.0, ..WeatherArea::rain(x, z, radius) }
     }
 }
 

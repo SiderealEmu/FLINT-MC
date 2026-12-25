@@ -46,7 +46,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.126.0";
+pub const API_VERSION: &str = "0.127.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -3984,6 +3984,39 @@ impl server::Host for State {
     fn set_player_weather(&mut self, player: i32, weather: Option<Weather>) {
         self.host().set_player_weather(player, weather);
         self.did(Deed::Weather(player), weather.is_some());
+    }
+
+    fn set_player_clock(&mut self, player: i32, clock: String, time: Option<PlayerTime>) -> Result<(), String> {
+        use crate::game::{envattr, time::OVERWORLD};
+        let n = envattr::clock_by_id(&clock).ok_or_else(|| format!("there is no clock {clock}"))?;
+        if n == OVERWORLD {
+            return Err("the time of day is `set-player-time`".into());
+        }
+        self.host().set_player_clock(player, n, time);
+        self.did(Deed::Clock(player, n), time.is_some());
+        Ok(())
+    }
+
+    fn set_weather_areas(&mut self, dimension: Dimension, areas: Option<Vec<WeatherArea>>) -> Result<(), String> {
+        if let Some(areas) = &areas {
+            if areas.len() > 256 {
+                return Err(format!("{} areas are too many: 256 at most", areas.len()));
+            }
+            let fine = |a: &WeatherArea| {
+                let strength = 0.0..=1.0;
+                a.x.is_finite() && a.z.is_finite() && a.radius >= 0.0 && a.radius.is_finite() && a.edge >= 0.0 && strength.contains(&a.rain) && strength.contains(&a.thunder)
+            };
+            if let Some(a) = areas.iter().find(|a| !fine(a)) {
+                return Err(format!("not an area of weather: {a:?}"));
+            }
+        }
+        let plugin = self.id.clone();
+        self.host().set_weather_areas(&plugin, dimension, areas);
+        Ok(())
+    }
+
+    fn weather_at(&mut self, at: Location) -> SkyStrength {
+        self.lightly().weather_at(at)
     }
 
     fn set_frozen_ticks(&mut self, entity: i32, ticks: u32) {

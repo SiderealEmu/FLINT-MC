@@ -638,12 +638,16 @@ impl Sim {
         self.take_body(id);
         // Arrive in the new one.
         self.enter(to);
+        let sky = self.under_new_sky(id);
         let Some(p) = self.players.get(&id) else { return };
         let (time, weather) = (Self::time_for(p, self.full_time_sync()), self.weather_for(p));
         let border = self.border_event(id, to);
         let Some(p) = self.players.get_mut(&id) else { return };
         let change = DimChange { dim: to, world: self.world.clone(), pos, told, gamemode: p.gamemode, own: p.spawn_info(), why, time, weather };
         p.send(Event::ChangeDimension(Box::new(change)));
+        if let Some(sky) = sky {
+            p.send(Event::Weather(sky));
+        }
         if why != Crossing::Journey {
             // The new body's data for the player itself, as vanilla's new player sends it.
             p.send(Event::Look { id, look: p.snap.look.clone() });

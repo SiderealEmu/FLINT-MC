@@ -293,6 +293,8 @@ pub(super) struct Env {
     mob_griefing: bool,
     raining: bool,
     thundering: bool,
+    /// Where it rains and thunders, if plugins say so.
+    skies: Option<Arc<[crate::game::skies::Area]>>,
     sky_darken: i32,
     fast_lava: bool,
     max_cramming: i32,
@@ -324,6 +326,16 @@ pub(super) struct Env {
 }
 
 impl Env {
+    /// The same for a mob or a place, with the weather it has there.
+    pub(super) fn cx_at<'a>(&'a self, view: &'a dyn BlockView, scene: &'a Scene, out: &'a mut Vec<Action>, [x, z]: [f64; 2]) -> Cx<'a> {
+        let mut cx = self.cx(view, scene, out);
+        if let Some(areas) = &self.skies {
+            let sky = crate::game::skies::at(areas, x, z);
+            (cx.raining, cx.thundering) = (crate::game::skies::rains(sky), crate::game::skies::thunders(sky));
+        }
+        cx
+    }
+
     pub(super) fn cx<'a>(&'a self, view: &'a dyn BlockView, scene: &'a Scene, out: &'a mut Vec<Action>) -> Cx<'a> {
         Cx {
             view,
@@ -629,6 +641,7 @@ impl Sim {
             mob_griefing: self.rules.bool("mob_griefing"),
             raining: self.is_raining(),
             thundering: self.is_thundering(),
+            skies: self.time.skies.of(self.dim()).filter(|_| self.dim().has_weather()).cloned(),
             sky_darken: self.sky_darken(),
             fast_lava: now.everywhere(Attr::FAST_LAVA).as_bool(),
             max_cramming: self.rules.int("max_entity_cramming"),

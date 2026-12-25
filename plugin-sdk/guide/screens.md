@@ -640,6 +640,24 @@ player.set_fogs(&["diver:clear_water"])?;                          // and set_fo
 
 What the file does not say stays as the biome has it. Java players notice nothing of it.
 
+## Fog and sky for one Java player
+
+On Java, timelines change the fog and the colours of the sky with a clock. Bring a clock of your own and
+a timeline that goes by it, and each player can have another time on it:
+
+```rust
+Content::new()
+    .world_file("storms/world_clock/haze.json", "{}")
+    // At 0 all is as ever, at 1000 the fog is 5% as far away.
+    .world_file("storms/timeline/haze.json", r#"{"clock": "storms:haze", "tracks": {
+        "minecraft:visual/fog_end_distance": {"modifier": "multiply", "keyframes": [{"ticks": 0, "value": 1.0}, {"ticks": 1000, "value": 0.05}]}}}"#)
+    .world_file("minecraft/tags/timeline/in_overworld.json", r#"{"values": ["storms:haze"]}"#)
+player.set_clock("storms:haze", Some(PlayerTime { ticks: 400, moving: false }))?;  // None: the world's again
+```
+
+Pause the clock itself (`/time of storms:haze pause`), or it goes on for everyone. A step of it every tick or
+two looks smooth. Bedrock players and those with Java before 26.1 notice nothing of it.
+
 ## The server list
 
 ```rust

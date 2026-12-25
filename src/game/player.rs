@@ -382,7 +382,11 @@ pub struct Player {
     pub mod_channels: Vec<String>,
     /// The time of day and the weather (rain, thunder) a plugin shows them.
     pub(in crate::game) own_time: Option<super::sim::OwnTime>,
+    /// Clocks that show them another time than the world's (`set-player-clock`).
+    pub(in crate::game) own_clocks: Vec<(usize, super::sim::OwnTime)>,
     pub own_weather: Option<(f32, f32)>,
+    /// The rain and thunder they are told of where it is not the same everywhere (`skies`).
+    pub sky: Option<(f32, f32)>,
     /// How many chunks far a plugin lets them see, instead of what the server says.
     pub own_view: Option<i32>,
     /// How a plugin has the name above their head look.
@@ -840,7 +844,9 @@ impl Player {
             mod_channels: Vec::new(),
             own_time: None,
             own_view: None,
+            own_clocks: Vec::new(),
             own_weather: None,
+            sky: None,
             name_tag: None,
             ping: None,
             guard: Default::default(),

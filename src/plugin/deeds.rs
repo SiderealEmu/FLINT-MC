@@ -16,6 +16,8 @@ pub enum Deed {
     Fogs(i32),
     Time(i32),
     Weather(i32),
+    /// What one of the world's clocks shows them, by its place among them.
+    Clock(i32, usize),
     Border(i32),
     ListName(i32),
     ListOrder(i32),
@@ -50,7 +52,7 @@ impl Deed {
     /// The player it was done to.
     fn player(self) -> Option<i32> {
         match self {
-            Deed::Flight(id) | Deed::Hidden(id) | Deed::Unnoticed(id) | Deed::Fogs(id) | Deed::Time(id) | Deed::Weather(id) | Deed::Border(id) => Some(id),
+            Deed::Flight(id) | Deed::Hidden(id) | Deed::Unnoticed(id) | Deed::Fogs(id) | Deed::Time(id) | Deed::Weather(id) | Deed::Clock(id, _) | Deed::Border(id) => Some(id),
             Deed::ListName(id) | Deed::ListOrder(id) | Deed::NameTag(id) | Deed::Disguise(id) | Deed::Skin(id) | Deed::Moves(id) => Some(id),
             Deed::OwnBody(id) | Deed::Fade(id) | Deed::Screen(id) | Deed::Block(id, ..) | Deed::Sea(id) => Some(id),
             Deed::Compass(id) | Deed::View(id) | Deed::Shaking(id) => Some(id),

@@ -857,7 +857,7 @@ impl Sim {
     pub(super) fn is_raining_at(&self, p: P) -> bool {
         use crate::world::chunk::HM_MOTION_BLOCKING;
         use crate::world::worldgen::biome;
-        if !self.is_raining() || self.world.sky_light(p[0], p[1], p[2]) < 15 {
+        if !self.rains_over(p[0], p[2]) || self.world.sky_light(p[0], p[1], p[2]) < 15 {
             return false;
         }
         let cp = ChunkPos::of_block(p[0], p[2]);
