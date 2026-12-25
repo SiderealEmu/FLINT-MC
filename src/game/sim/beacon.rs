@@ -158,7 +158,7 @@ impl Sim {
         let ids: Vec<i32> = self
             .players
             .values()
-            .filter(|p| p.gamemode != 3 && !p.dead && p.bb().intersects(&reach))
+            .filter(|p| p.gamemode != 3 && p.alive() && p.bb().intersects(&reach))
             .map(|p| p.snap.id)
             .collect();
         let effect = |id: u8, amplifier: u8| Effect { ambient: true, ..Effect::new(id, duration, amplifier) };

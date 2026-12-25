@@ -696,7 +696,7 @@ impl Sim {
     }
 
     fn player_target(&self, p: &Player) -> Option<Target> {
-        let there = !p.dead && p.gamemode != 3 && p.snap.dim == self.players.dim;
+        let there = p.alive() && p.gamemode != 3 && p.snap.dim == self.players.dim;
         there.then(|| Target { id: p.snap.id, player: true, bb: p.bb(), pos: p.feet() })
     }
 
@@ -1133,7 +1133,7 @@ impl Sim {
             let start = m.pos;
             // `ThrownTrident.findHitEntities`: only the nearest, on its grown box.
             let mut hits = if m.ty == ty::TRIDENT { self.nearest_entity_hit(m, owner, start, end).into_iter().collect() } else { self.many_entity_hits(m, owner, start, end) };
-            hits.sort_by(|a, b| dist2(start, a.0.pos).partial_cmp(&dist2(start, b.0.pos)).unwrap_or(std::cmp::Ordering::Equal));
+            hits.sort_by(|a, b| dist2(start, a.0.pos).total_cmp(&dist2(start, b.0.pos)));
             let next = hits.first().map_or(end, |h| h.1);
             m.pos = next;
             self.projectile_block_effects(m, Move::straight(start, next));
@@ -1430,7 +1430,7 @@ impl Sim {
         self.reach_doer(attacker);
         let from = self.eng.damage_from.take();
         let direct = from.and_then(|f| f.shot);
-        if !self.players.get(&id).is_some_and(|p| !p.dead && p.survival_like() && p.spawn_protection == 0) || attacker.is_some_and(|a| !self.players_may_harm(id, a)) {
+        if !self.players.get(&id).is_some_and(|p| p.alive() && p.survival_like() && p.spawn_protection == 0) || attacker.is_some_and(|a| !self.players_may_harm(id, a)) {
             return false;
         }
         self.drop_shoulder_parrots(id);
@@ -1714,7 +1714,7 @@ impl Sim {
     /// they look and makes it theirs; hitting a shulker bullet breaks it. True when it was
     /// batted or broken (the attack ends there).
     pub(super) fn deflect_by_attack(&mut self, id: i32, target: i32) -> bool {
-        if !self.players.get(&id).is_some_and(|p| !p.dead && p.gamemode != 3) {
+        if !self.players.get(&id).is_some_and(|p| p.alive() && p.gamemode != 3) {
             return false;
         }
         if self.mobs.list.get(&target).is_some_and(|o| o.ty == ty::SHULKER_BULLET && !o.removed) {
@@ -1773,7 +1773,7 @@ impl Sim {
     pub(super) fn give_effect(&mut self, t: Target, e: crate::game::effect::Effect, source: Option<i32>) {
         if t.player {
             // (`isAffectedByPotions`: the dead are not.)
-            if self.players.get(&t.id).is_some_and(|p| !p.dead) {
+            if self.players.get(&t.id).is_some_and(|p| p.alive()) {
                 self.add_effect_from(t.id, e, source);
             }
         } else {
@@ -1959,7 +1959,7 @@ impl Sim {
         }
         let Some(o) = owner else { return true };
         let alive = if o.player {
-            self.players.get(&o.id).is_some_and(|pl| !pl.dead && pl.gamemode != 3)
+            self.players.get(&o.id).is_some_and(|pl| pl.alive() && pl.gamemode != 3)
         } else {
             self.mobs.list.get(&o.id).is_some_and(|om| om.alive())
         };
@@ -2109,7 +2109,11 @@ impl Sim {
         let accel = p.acceleration;
         let len = length(m.vel);
         let n = if len < 1.0e-5 { [0.0; 3] } else { [m.vel[0] / len, m.vel[1] / len, m.vel[2] / len] };
-        m.vel = [(m.vel[0] + n[0] * accel) * inertia, (m.vel[1] + n[1] * accel) * inertia, (m.vel[2] + n[2] * accel) * inertia];
+        let v: [f64; 3] = std::array::from_fn(|a| (m.vel[a] + n[a] * accel) * inertia);
+        // (`setDeltaMovement` takes no speed without an end.)
+        if v.iter().all(|c| c.is_finite()) {
+            m.vel = v;
+        }
         let bp = [m.pos[0].floor() as i32, m.pos[1].floor() as i32, m.pos[2].floor() as i32];
         if !self.world.is_loaded(ChunkPos { x: bp[0] >> 4, z: bp[2] >> 4 }) {
             m.removed = true;
@@ -2240,10 +2244,10 @@ impl Sim {
         let hurt = match self.alive_at_all(owner) {
             Some(o) => {
                 let hurt = self.projectile_hurt(m, owner, t, DamageKind::WitherSkull, 8.0, [0.0; 3]);
-                let alive = if t.player { self.players.get(&t.id).is_some_and(|p| !p.dead) } else { self.mobs.list.get(&t.id).is_some_and(|tm| tm.alive()) };
+                let alive = if t.player { self.players.get(&t.id).is_some_and(|p| p.alive()) } else { self.mobs.list.get(&t.id).is_some_and(|tm| tm.alive()) };
                 if hurt && !alive {
                     if o.player {
-                        if let Some(p) = self.players.get_mut(&o.id).filter(|p| !p.dead) {
+                        if let Some(p) = self.players.get_mut(&o.id).filter(|p| p.alive()) {
                             p.health = (p.health + 5.0).min(p.max_health());
                             p.health_dirty = true;
                         }
@@ -2715,7 +2719,7 @@ impl Sim {
         while amount > 0 {
             let v = *SIZES.iter().find(|&&s| amount >= s).unwrap_or(&1);
             amount -= v;
-            if self.xp_merge_to_existing(pos, v as u16) {
+            if self.xp_merge_to_existing(pos, v as i16) {
                 continue;
             }
             let mut vel = [(fastrand::f64() * 0.2 - 0.1) * 2.0, fastrand::f64() * 0.2 * 2.0, (fastrand::f64() * 0.2 - 0.1) * 2.0];
@@ -2724,7 +2728,7 @@ impl Sim {
             }
             let off = if l > 0.0 { [dir[0] / l * 0.25, dir[1] / l * 0.25, dir[2] / l * 0.25] } else { [0.0; 3] };
             let at = self.orb_spot(add(pos, off));
-            self.spawn_entity(at, vel, Body::Xp { value: v as u16, count: 1 });
+            self.spawn_entity(at, vel, Body::Xp { value: v as i16, count: 1 });
         }
     }
 
@@ -2745,7 +2749,7 @@ impl Sim {
         let mut players: Vec<(i32, Aabb, bool, uuid::Uuid)> = self
             .players
             .values()
-            .filter(|p| !p.dead && p.picks_up())
+            .filter(|p| p.alive() && p.picks_up())
             .map(|p| {
                 (
                     p.snap.id,
@@ -3046,7 +3050,7 @@ impl Sim {
     /// Living things a spin attack hits: players not spectating, living mobs.
     fn spin_target(&self, t: &Target) -> bool {
         if t.player {
-            self.players.get(&t.id).is_some_and(|p| !p.dead && p.gamemode != 3)
+            self.players.get(&t.id).is_some_and(|p| p.alive() && p.gamemode != 3)
         } else {
             self.mobs.list.get(&t.id).is_some_and(|m| m.t.has(MobType::LIVING) && m.alive())
         }

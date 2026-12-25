@@ -115,8 +115,14 @@ impl Sim {
         if !self.guard_step(id, pos, 1, clock) {
             return None;
         }
+        let placed = self.placed_times(id);
         self.guard_landing(id, &mut pos, 1);
-        Some(pos)
+        (self.placed_times(id) == placed).then_some(pos)
+    }
+
+    /// How often the server has put this player somewhere.
+    fn placed_times(&self, id: i32) -> Option<u32> {
+        self.players.get(&id).map(|p| p.placed.load(Ordering::Relaxed))
     }
 
     /// The client's ticks up to `clock` went by without a move. False if the player was put
@@ -134,7 +140,11 @@ impl Sim {
         // One that says nothing where it fell has come down all the same.
         let mut now = at;
         now.on_ground = false;
+        let placed = self.placed_times(id);
         self.guard_landing(id, &mut now, ticks as u32);
+        if self.placed_times(id) != placed {
+            return false;
+        }
         if now.on_ground {
             self.player_falls(id, at, now);
         }
@@ -250,7 +260,12 @@ impl Sim {
         }
         n.debt = limit * 0.5;
         let what = [(pace, Wrong::Pace), (walls, Wrong::Walls), (high, Wrong::Flight), (wide, Wrong::Speed)].into_iter().max_by(|a, b| a.0.total_cmp(&b.0)).map_or(Wrong::Speed, |w| w.1);
-        if !self.guard_wrong(id, what, detail) {
+        let placed = self.placed_times(id);
+        let wrong = self.guard_wrong(id, what, detail);
+        // (A plugin that heard of it may have put them somewhere.)
+        let Some(p) = self.players.get_mut(&id).filter(|p| Some(p.placed.load(Ordering::Relaxed)) == placed) else { return false };
+        if !wrong {
+            p.guard.good = Some(Good { at: to, up: d[1], clock: p.guard.clock, dim });
             return true;
         }
         self.guard_back(id, pos);

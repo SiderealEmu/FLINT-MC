@@ -178,6 +178,9 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `rise` | a measurement: `/structure load` block by block and layer by layer |
 | `modes` | a measurement: a player becomes a spectator, an adventurer, a creative player, and what others see of it |
 | `lids` | a measurement: how long after a glance into a chest, a barrel or a shulker box it is heard closing |
+| `portals` | a measurement: a nether portal is lit, broken and gone through, the last eye opens an End portal |
+| `dragonfight` | a measurement: the End's dragon flies, is hurt, dies; somebody leaves by the portal and reads the poem; four crystals bring it back (4 minutes a server) |
+| `farblast` | a measurement: from how far away an explosion, a thunderbolt and a breaking block are told |
 | `build`, `buildeast`, `buildwall`, `buildceiling`, `buildwater`, `unbuild` | a measurement: every item of the creative inventory that places something is placed on the ground, looking another way, against a wall, against a ceiling, in water, and (`unbuild`) broken again: the block that comes of it, its block actor, and what is heard; `BUILD="stairs\|door"` picks some, `PART=0/4` does a quarter |
 | `digpace` | a measurement: every kind of block is dug at for a moment with a hand and six tools: the pace of the cracks (level event 3600, 65535 divided by the ticks it takes); `BUILD` and `PART` as above. `-` and 0 are blocks that break at once |
 | `digways` | a measurement: the same pace with enchantments, effects, under water and in the air |

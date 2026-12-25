@@ -149,8 +149,8 @@ impl Entity {
             Body::Xp { value, count } => {
                 c.put("Health", || Tag::Short(self.health));
                 c.put("Age", || Tag::Short(self.age as i16));
-                c.put("Value", || Tag::Short(*value as i16));
-                c.put("Count", || Tag::Int(*count as i32));
+                c.put("Value", || Tag::Short(*value));
+                c.put("Count", || Tag::Int(*count));
             }
             Body::Tnt(t) => {
                 c.put("fuse", || Tag::Short(t.fuse as i16));
@@ -222,8 +222,8 @@ impl Entity {
             Body::Xp { value, count } => {
                 self.health = short("Health", 5);
                 self.age = short("Age", 0) as i32;
-                *value = short("Value", 0).max(0) as u16;
-                *count = c.int("Count").filter(|&n| n > 0).unwrap_or(1).min(u16::MAX as i64) as u16;
+                *value = short("Value", 0);
+                *count = c.int("Count").filter(|&n| n > 0).unwrap_or(1) as i32;
             }
             Body::Tnt(t) => {
                 t.fuse = short("fuse", 80) as i32;

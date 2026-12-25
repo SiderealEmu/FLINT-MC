@@ -166,6 +166,9 @@ pub fn perm_forms() -> Arc<[Vec<Part>]> {
         out.push(vec![word("group"), group(), word(way), permission()]);
         out.push(vec![word("group"), group(), word("parent"), word(way), one_of("parent", GROUPS)]);
     }
+    // (A permission takes the rest of the line, and its time with it.)
+    let time = Part { name: "time", kind: Kind::Argument(Parser::Greedy), suggest: None, level: 0 };
+    out.push(vec![word("player"), player(), word("group"), word("add"), group(), word("for"), time]);
     out.extend(["groups", "nodes", "reload"].map(|w| vec![word(w)]));
     out.into()
 }

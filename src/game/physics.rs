@@ -2,6 +2,7 @@
 //! collision shapes extracted from the vanilla server.
 
 use super::collide::{self, Who};
+use super::mob::view;
 use crate::world::World;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -49,10 +50,11 @@ pub fn block_boxes(world: &World, area: &Aabb) -> Vec<Aabb> {
 pub fn block_boxes_for(world: &World, who: &Who, area: &Aabb) -> Vec<Aabb> {
     let mut out = Vec::new();
     let (x0, x1) = (area.min[0].floor() as i32, area.max[0].ceil() as i32);
-    let (y0, y1) = ((area.min[1].floor() as i32) - 1, area.max[1].ceil() as i32);
+    let (y0, y1) = ((area.min[1].floor() as i32).saturating_sub(1), area.max[1].ceil() as i32);
     let (z0, z1) = (area.min[2].floor() as i32, area.max[2].ceil() as i32);
-    if (x1 - x0) * (y1 - y0) * (z1 - z0) > 4096 {
-        return out; // absurd movement; let it pass rather than scan the world
+    if view::is_vast([x0, y0, z0], [x1, y1, z1]) {
+        view::block_boxes_for(&view::Region::new(world), who, area, &mut out);
+        return out;
     }
     for x in x0..x1 {
         for z in z0..z1 {

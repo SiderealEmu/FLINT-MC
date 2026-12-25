@@ -4022,7 +4022,11 @@ impl Conn {
             Event::SeatsMoved(seats) => self.seats_moved(seats),
             Event::Riders { .. } => {} // `SeatsMoved` is what this edition gets
             Event::MountEffect { .. } => {} // for Java
-            Event::Explosion { center, radius, small, blast, silent, .. } => self.explosion(*center, *radius, *small, *blast, *silent),
+            Event::Explosion { center, radius, small, blast, silent, .. } => {
+                if self.loaded.contains(&ChunkPos::of_block(center[0].floor() as i32, center[2].floor() as i32)) {
+                    self.explosion(*center, *radius, *small, *blast, *silent);
+                }
+            }
             Event::Impulse(v) => self.velocity_event(self.id, *v),
             Event::Together(list) => list.iter().for_each(|e| self.event(e)),
             Event::Stamp(_) | Event::ShoveNobody(_) => {} // Java only
@@ -4069,16 +4073,14 @@ impl Conn {
             }
             Event::DragonParts { id, parts, flap, growl } => {
                 if let Some(m) = self.mobs.get(id) {
-                    let at = [m.pos[0] as f32, m.pos[1] as f32, m.pos[2] as f32];
+                    let at = m.pos;
                     for (pid, body) in super::mobs::dragon_part_moves(*id, parts) {
                         self.send(pid, |b| b.extend_from_slice(&body));
                     }
-                    // Geyser's dragon sounds (Java clients make these themselves).
-                    if *flap {
-                        self.play_sound("mob.enderdragon.flap", at, 5.0, 0.8 + fastrand::f32() * 0.3);
-                    }
-                    if *growl {
-                        self.play_sound("mob.enderdragon.growl", at, 2.5, 0.8 + fastrand::f32() * 0.3);
+                    // (Java clients make these themselves.)
+                    for name in [(*flap, "flap"), (*growl, "mad")].into_iter().filter(|s| s.0).map(|s| s.1) {
+                        let (pid, body) = super::mobs::actor_sound(name, at, -1, "minecraft:ender_dragon", false, *id as i64);
+                        self.send(pid, |b| b.extend_from_slice(&body));
                     }
                 }
             }

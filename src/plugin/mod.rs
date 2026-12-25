@@ -20,6 +20,7 @@
 pub mod arts;
 mod biome_looks;
 pub mod buildings;
+pub mod changes;
 mod compiled;
 pub mod fill;
 mod fit;
@@ -355,9 +356,21 @@ pub enum ShotOutcome {
     Spent,
 }
 
-/// Kinds of events, as bits of a mask: which ones some plugin wants.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ev {
+macro_rules! events {
+    ($($ev:ident,)*) => {
+        /// Kinds of events, as bits of a mask: which ones some plugin wants.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum Ev {
+            $($ev,)*
+        }
+
+        impl Ev {
+            pub const ALL: &[Ev] = &[$(Ev::$ev,)*];
+        }
+    };
+}
+
+events! {
     Join,
     Quit,
     Chat,
@@ -471,10 +484,11 @@ pub enum Ev {
     Arrive,
     WeatherChange,
     PluginStop,
+    Suspicion,
 }
 
-/// Every event there is: up to the last one of the list.
-pub const ALL_EVENTS: u128 = (Ev::PluginStop.bit() << 1) - 1;
+/// Every event there is.
+pub const ALL_EVENTS: u128 = u128::MAX >> (128 - Ev::ALL.len());
 
 impl Ev {
     pub const fn bit(self) -> u128 {
@@ -577,6 +591,23 @@ pub trait Host {
     fn did(&mut self, plugin: &str, what: deeds::Deed, done: bool) {}
     /// A plugin is about to ask something about a world, or to change something in it.
     fn about_to_look(&mut self) {}
+    /// About all players, or the server.
+    fn about_to_ask(&mut self) {}
+    /// About one player, or it has something for them.
+    fn about_to_meet(&mut self, _player: i32) {}
+    /// About one entity, or it does something with it that nothing else feels.
+    fn about_to_touch(&mut self, _entity: i32) {}
+    /// It puts an entity somewhere else.
+    fn about_to_move(&mut self, _entity: i32, _to: Location) {}
+    /// About nothing but the block at a place.
+    fn about_to_see(&mut self, _d: Dimension, _x: i32, _z: i32) {}
+    /// About what is between two places (x and z), or it does something that nobody farther away
+    /// feels.
+    fn about_to_look_around(&mut self, _d: Dimension, _from: [f64; 2], _to: [f64; 2]) {}
+    /// It has something for all who are between two places.
+    fn about_to_tell(&mut self, _d: Dimension, _from: [f64; 2], _to: [f64; 2]) {}
+    /// The plugin is done.
+    fn has_looked(&mut self) {}
     fn server_info(&self) -> ServerInfo;
     fn dimensions(&self) -> Vec<DimensionInfo> {
         Vec::new()
@@ -963,6 +994,9 @@ pub trait Host {
     }
     fn touch_button(&mut self, id: i32) -> Option<String> {
         None
+    }
+    fn suspicions(&mut self, player: i32) -> Vec<(Suspicion, u32)> {
+        Vec::new()
     }
     fn raids(&mut self, dimension: Dimension) -> Vec<Raid> {
         Vec::new()
@@ -1450,6 +1484,13 @@ pub trait Host {
     fn set_member(&mut self, member: GroupMember) -> Result<(), String> {
         Err("not supported".into())
     }
+    /// What of that ends by itself, and when, in seconds since 1970.
+    fn endings(&self, uuid: &str) -> Vec<(Grant, u64)> {
+        Vec::new()
+    }
+    fn set_ending(&mut self, uuid: &str, what: Grant, at: Option<u64>) -> Result<(), String> {
+        Err("not supported".into())
+    }
     /// What is said about a player under a name, by them or their groups.
     fn value_of(&self, uuid: &str, name: &str) -> Option<String> {
         None
@@ -1924,6 +1965,8 @@ pub struct Plugins {
     busy: bool,
     /// Events some plugin wants (bits of `Ev`).
     wanted: u128,
+    /// Which changes of blocks they hear of.
+    pub heard: Arc<changes::Heard>,
     /// The items the server keeps for plugins.
     pub stashes: stash::Stashes,
     /// Until when carts with a hopper that were kept from it do not ask again, by entity id.
@@ -2122,10 +2165,28 @@ impl Plugins {
     #[cfg(test)]
     pub fn want(&mut self, ev: Ev) {
         self.wanted |= ev.bit();
+        self.heard = Arc::new(changes::Heard::of(&[None]));
     }
 
     pub fn busy(&self) -> bool {
         self.busy
+    }
+
+    /// Without plugins: take it that these changes are heard of.
+    pub fn listens(&mut self, to: Option<&Arc<changes::Heard>>) {
+        let bit = Ev::BlockChange.bit();
+        self.wanted = if to.is_some() { self.wanted | bit } else { self.wanted & !bit };
+        if let Some(h) = to && !Arc::ptr_eq(h, &self.heard) {
+            self.heard = h.clone();
+        }
+    }
+
+    /// Other blocks are in the tags now.
+    pub fn tags_changed(&mut self) {
+        if let Some(rt) = &mut self.rt {
+            rt.changes_anew();
+        }
+        self.refresh();
     }
 
     /// Events some plugin wants.
@@ -2287,6 +2348,15 @@ impl Plugins {
         match &mut self.rt {
             Some(rt) => {
                 self.wanted = rt.wanted();
+                if self.wanted & Ev::BlockChange.bit() != 0 {
+                    let now = rt.changes();
+                    if !self.heard.is_of(&now) {
+                        self.heard = Arc::new(changes::Heard::of(&now));
+                    }
+                    if self.heard.nothing() {
+                        self.wanted &= !Ev::BlockChange.bit();
+                    }
+                }
                 self.timers = rt.has_timers() || self.reloading.is_some() || self.fetching.is_some();
                 if let Some(list) = rt.take_commands() {
                     self.fallen.extend(rt.take_fallen());
@@ -2545,6 +2615,7 @@ impl Ev {
             Ev::Bell => "a bell",
             Ev::Note => "a note block",
             Ev::Raid => "a raid",
+            Ev::Suspicion => "something the anti-cheat had against a player",
             Ev::PortalOpen => "a new portal",
             Ev::Push => "a blast's push",
             Ev::Lead => "a lead",

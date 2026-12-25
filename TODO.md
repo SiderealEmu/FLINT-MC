@@ -424,6 +424,11 @@ a pumpkin on copper), the ender dragon, natural spawning, riding and jockeys, sp
   more at each hurt, a campfire or candle lit by a fire charge is heard (scripts `harm`, `events`)
 - [x] What water or lava washes away, and a portal that breaks, go without a word on Bedrock; a mob that turns into another
   makes the sound of what it was; a spawner's smoke has the size of the mob (`events` with `EVENT=change`, `tinker`)
+- [x] Bedrock hears lids as they move (a glance into a chest doesn't sound closed), the End's dragon as on Mojang's server
+  (wing beats, roars, its last warning and its death once), the End portal opening, and explosions as far as its land goes;
+  water, wet sponges, buckets, beds and anchors in the Nether sound and steam as there.
+- [x] Whoever reads the End's poem is out of the world until they come back: nobody sees them, no creature minds them,
+  nothing hurts them and they pick nothing up
 - [x] Bedrock's bed screen counts who sleeps and how many have to (script `sleepers`)
 
 ## Players
@@ -875,6 +880,9 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Plugins that follow blocks: a machine's plugin knows where all its machines are, whatever put them
   there or took them away, also after a restart; with the `sprinkler` example (API 0.104). Tested with
   scripted players of both editions.
+- [x] Plugins say which changes of blocks they want to be asked about, by kind, cause and place, and the
+  others neither wait for a plugin nor for the parts of the world on other cores (API 0.115); the `claims` example
+  does so. New mobs, dropped items and chunks are told together at the end of the tick. Tested with random worlds, on one core and on many.
 - [x] Furniture of plugins: blocks that take several places (tables, wardrobes, statues, large
   machines) and are placed, broken and clicked as one, and blocks that players and mobs sit on, with
   the `parlour` example (API 0.105). Tested with scripted players of both editions and seen in the real
@@ -930,6 +938,8 @@ side ([guide](plugin-sdk/README.md)).
 - [x] Permissions beyond operator levels: plugins declare their own, commands may need
   one, the owner sets them per player and group with `/perm` (permissions.json), and each
   player's command list shows what they may use. Tested with scripted clients.
+- [x] Ranks and permissions for a while (`/perm player Steve group add vip for 30d`), which plugins
+  such as shops can give too (API 0.116). Tested with scripted clients of both editions.
 - [x] Permission nodes for vanilla commands (`minecraft.command.*`)
 - [x] Entity selectors for players below level 2 (`minecraft.command.selector`)
 - [x] More events: pistons, dispensers, projectiles hitting, signs and books being
@@ -1009,6 +1019,9 @@ side ([guide](plugin-sdk/README.md)).
   scripted clients of both editions.
 - [x] A whole sea with waves for one player, out to where they see no farther (`show-sea`, API 0.114).
   Tried in the official Java game and with scripted clients of both editions, on slow lines too.
+- [x] Plugins hear what the anti-cheat finds wrong with a player, and may let it through or undo it
+  (`on_suspicion`, API 0.116).
+- [x] A plugin stops hearing of an event for a while, and hears of it again (`hear`, API 0.116).
 - [x] Plugins are tested without a game: `flint --test-plugin` plays tests written in plain words
   ("Alex joins", "Alex runs /shop", "Alex sees ...") on a server of their own, for Java and for
   Bedrock. The example plugins' tests run with Flint's own.

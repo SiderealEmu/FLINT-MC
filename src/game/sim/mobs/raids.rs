@@ -530,7 +530,7 @@ impl Sim {
         let mut valid: Vec<i32> = self
             .players
             .values()
-            .filter(|p| !p.dead && raid_at(list, [p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32, p.snap.pos.z.floor() as i32]) == Some(id))
+            .filter(|p| p.alive() && raid_at(list, [p.snap.pos.x.floor() as i32, p.snap.pos.y.floor() as i32, p.snap.pos.z.floor() as i32]) == Some(id))
             .map(|p| p.snap.id)
             .collect();
         valid.sort_unstable();
@@ -1041,7 +1041,7 @@ impl Sim {
         let Some(r) = self.mobs.raids.list.get(&id) else { return };
         let amp = (r.omen_level - 1).clamp(0, 255) as u8;
         let heroes: Vec<i32> =
-            r.heroes.iter().filter_map(|u| self.players.values().find(|p| p.snap.uuid == *u && !p.dead && p.gamemode != 3)).map(|p| p.snap.id).collect();
+            r.heroes.iter().filter_map(|u| self.players.values().find(|p| p.snap.uuid == *u && p.alive() && p.gamemode != 3)).map(|p| p.snap.id).collect();
         for pid in heroes {
             let mut e = Effect::new(effect::HERO_OF_THE_VILLAGE, 48000, amp);
             (e.ambient, e.particles, e.icon) = (false, false, true);

@@ -1068,7 +1068,7 @@ impl Sim {
     /// another fires when its target died.
     pub(in crate::game::sim) fn adv_arrow_hit(&mut self, arrow: &mut crate::game::mob::Mob, owner: Option<i32>, target: i32, piercing: bool) {
         let (alive, ty) = if let Some(p) = self.players.get(&target) {
-            (!p.dead, "minecraft:player")
+            (p.alive(), "minecraft:player")
         } else if let Some(m) = self.mobs.list.get(&target).filter(|m| m.t.has(crate::game::mob::types::MobType::LIVING)) {
             (m.alive(), super::select::mob_type_id(m.ty))
         } else {

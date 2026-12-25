@@ -282,7 +282,7 @@ impl Sim {
 
     /// A player's blow, at `target` or at nothing, with this much of the recharge done.
     pub(super) fn plugin_blow(&mut self, id: i32, target: Option<pl::Entity>, charge: f32) {
-        if !self.plugins.subscribed(Ev::Blow) || self.players.get(&id).is_none_or(|p| p.dead || p.gamemode == 3) {
+        if !self.plugins.subscribed(Ev::Blow) || self.players.get(&id).is_none_or(|p| !p.alive() || p.gamemode == 3) {
             return;
         }
         if let Some(p) = self.api_player(id) {

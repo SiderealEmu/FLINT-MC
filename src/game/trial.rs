@@ -91,7 +91,7 @@ impl Config {
     pub fn load(c: &Compound) -> Config {
         let d = Config::default();
         let int = |k: &str, d: i32, min: i64, max: i64| c.whole(k).filter(|v| (min..=max).contains(v)).map_or(d, |v| v as i32);
-        let float = |k: &str, d: f32| c.float(k).filter(|v| *v >= 0.0).map_or(d, |v| v as f32);
+        let float = |k: &str, d: f32| c.float(k).map(|v| v as f32).filter(|v| (0.0..=f32::MAX).contains(v)).unwrap_or(d);
         let eject = |t: &Tag| {
             let e = t.as_compound()?;
             Some((valid_id(e.str("data")?)?, e.whole("weight").filter(|w| *w >= 0)? as i32))
@@ -749,6 +749,15 @@ mod tests {
         // A field that cannot be read takes its default, the others stay.
         let bad = compound(vec![("required_player_range", Tag::Int(500)), ("target_cooldown_length", Tag::Int(100))]);
         assert_eq!(TrialSpawner::load(Some(&bad)).config, FullConfig { target_cooldown_length: 100, ..FullConfig::default() });
+    }
+
+    #[test]
+    fn numbers_without_an_end_are_as_usual() {
+        let usual = Config::default();
+        for v in [f64::INFINITY, 1.0e39, -1.0, f64::NAN] {
+            assert_eq!(Config::load(&compound(vec![("total_mobs", Tag::Double(v))])).total_mobs, usual.total_mobs, "{v}");
+        }
+        assert_eq!(Config::load(&compound(vec![("total_mobs", Tag::Double(3.0e38))])).total_mobs, 3.0e38);
     }
 
     #[test]

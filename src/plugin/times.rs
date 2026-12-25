@@ -3,7 +3,8 @@
 //! on it.
 
 use super::Ev;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 /// The ticks of a stretch, and how many stretches are remembered: a minute in all.
@@ -35,6 +36,12 @@ impl For {
             For::Event(ev) => called(&format!("{ev:?}")),
         }
     }
+}
+
+/// The event an author calls `on_block_break` or `on-block-break`.
+pub fn event(name: &str) -> Option<Ev> {
+    static ALL: LazyLock<HashMap<String, Ev>> = LazyLock::new(|| Ev::ALL.iter().map(|&ev| (For::Event(ev).name(), ev)).collect());
+    ALL.get(name.replace('-', "_").as_str()).copied()
 }
 
 /// `BlockBreak` as `on_block_break`.
@@ -201,11 +208,10 @@ mod tests {
         assert_eq!(For::Other("on_timer").name(), "on_timer");
         // Each of them stands in the API under that name.
         let wit = include_str!("../../plugin-sdk/wit/flint.wit").replace('-', "_");
-        let list = include_str!("mod.rs").split_once("pub enum Ev {").unwrap().1.split_once("\n}").unwrap().0;
-        let names: Vec<&str> = list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("//")).map(|l| l.trim_end_matches(',')).collect();
-        assert_eq!(names.len(), Ev::PluginStop as usize + 1);
-        for name in names.into_iter().map(called) {
+        for &ev in Ev::ALL {
+            let name = For::Event(ev).name();
             assert!(wit.contains(&format!("    {name}: func(")), "{name} is no event of the API");
+            assert_eq!((event(&name), event(&name.replace('_', "-"))), (Some(ev), Some(ev)));
         }
     }
 

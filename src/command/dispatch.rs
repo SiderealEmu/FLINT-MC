@@ -246,8 +246,18 @@ fn goes_on(cn: &Node, r: &mut Reader) -> bool {
     more
 }
 
+/// The most parts a command may have. Each is read inside the one before it, so without an end
+/// a line of some thousands would run out of stack and end the server. (Vanilla's server comes to
+/// that end after 1,200 to 1,500: it leaves out such a function, and dies of such a command block.)
+const MOST_PARTS: u16 = 1500;
+
 /// What follows a node that leads to another part of the tree.
 fn parse_redirect(tree: &Tree, target: u32, r: &mut Reader, mut ctx: Ctx, pctx: &ParseCtx) -> Outcome {
+    r.parts += 1;
+    if r.parts > MOST_PARTS {
+        let e = CmdError::new(crate::text::Text::plain(format!("A command cannot have more than {MOST_PARTS} parts"))).at(r);
+        return Outcome { ctx, pos: r.pos, errors: vec![(target, e)] };
+    }
     let child = Ctx { stage: Draft { root: target, start: r.pos, end: r.pos, ..Default::default() }, child: None };
     let sub = parse_nodes(tree, target, r, child, pctx);
     ctx.child = Some(Box::new(sub.ctx));
@@ -557,6 +567,21 @@ mod tests {
         assert_eq!(of("execute as @a run say hi"), Vec::<String>::new());
         assert_eq!(of("give @s diamond"), Vec::<String>::new());
         assert_eq!(of("say"), Vec::<String>::new());
+    }
+    /// A line of thousands of parts is refused, and does not run out of stack: neither on the
+    /// game's own thread nor on those that help it read functions.
+    #[test]
+    fn no_end_of_parts() {
+        let check = || {
+            let line = |n: usize| format!("{}seed", "execute run ".repeat(n));
+            assert_eq!(p(&line(MOST_PARTS as usize), 4).unwrap().len(), MOST_PARTS as usize + 1);
+            assert_eq!(p(&format!("execute {}run seed", "as @s ".repeat(MOST_PARTS as usize - 1)), 4).err().map(|e| e.msg().to_plain()), None);
+            for l in [line(MOST_PARTS as usize + 1), line(100_000), format!("execute {}run seed", "if entity @s ".repeat(50_000))] {
+                let e = p(&l, 4).err().unwrap().msg().to_plain();
+                assert!(e.starts_with("A command cannot have more than"), "{e}");
+            }
+        };
+        std::thread::Builder::new().stack_size(8 << 20).spawn(check).unwrap().join().unwrap();
     }
     #[test]
     fn dispatches() {

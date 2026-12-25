@@ -98,7 +98,7 @@ impl Sim {
     pub(super) fn player_stats_tick(&mut self, id: i32) {
         let follow = self.has_stat_objectives();
         let Some(p) = self.players.get_mut(&id) else { return };
-        let (alive, sneaking, asleep) = (!p.dead, p.env.sneaking, p.sleep.bed.is_some());
+        let (alive, sneaking, asleep) = (p.alive(), p.env.sneaking, p.sleep.bed.is_some());
         let later = std::mem::take(&mut p.stats_later);
         if !follow {
             // The common case: no score follows a stat, so the counters are all there is.

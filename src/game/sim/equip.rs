@@ -59,7 +59,7 @@ impl Sim {
         let held = p.inv.slots[from].clone();
         let made = for_players(&held) && mob::gear::equips_on_interact(&held);
         let Some(to) = stand::made_for(&held).filter(|_| made).map(|s| inventory_slot(s).unwrap_or(t.inv.selected)) else { return false };
-        if t.dead || !t.inv.at(to).is_empty() {
+        if !t.alive() || !t.inv.at(to).is_empty() {
             return false;
         }
         let creative = p.gamemode == 1;

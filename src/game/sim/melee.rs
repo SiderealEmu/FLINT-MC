@@ -180,7 +180,7 @@ impl Sim {
     pub(super) fn indicator_aims(&self, id: i32) -> bool {
         let Some(p) = self.players.get(&id).filter(|p| p.has_look && p.touch.target != 0) else { return false };
         let bb = if let Some(o) = self.players.get(&p.touch.target) {
-            (!o.dead && o.gamemode != 3).then(|| o.bb())
+            (o.alive() && o.gamemode != 3).then(|| o.bb())
         } else {
             self.mobs.list.get(&p.touch.target).filter(|m| !m.removed && !m.dead && m.t.has(mob::types::MobType::LIVING)).map(|m| m.bb())
         };

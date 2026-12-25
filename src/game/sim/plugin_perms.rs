@@ -3,7 +3,8 @@
 
 use super::Sim;
 use super::commands::Origin;
-use crate::plugin::perms::{self, DEFAULT_GROUP, valid_group, valid_node};
+use super::{date_text, now_secs};
+use crate::plugin::perms::{self, DEFAULT_GROUP, Given, Member, valid_group, valid_node};
 use crate::text::Text;
 use uuid::Uuid;
 
@@ -11,6 +12,7 @@ const USAGE: &[&str] = &[
     "/perm check <player> <permission>",
     "/perm player <player> [add|remove <permission>]",
     "/perm player <player> group add|remove <group>",
+    "/perm player <player> add <permission> for <time>, ... group add <group> for <time> (30d, 12h, 1w3d; +30d: so much longer)",
     "/perm group <group> [add|remove <permission>]",
     "/perm group <group> parent add|remove <group>",
     "/perm player <player> set <name> <text> | unset <name>",
@@ -27,6 +29,8 @@ impl Sim {
             ["player", who] => self.perm_show_player(who),
             ["player", who, op @ ("add" | "remove"), node] => self.perm_player_node(who, *op == "add", node),
             ["player", who, "group", op @ ("add" | "remove"), group] => self.perm_player_group(who, *op == "add", group),
+            ["player", who, "add", node, "for", time] => entry(node).and_then(|n| self.perm_for_a_while(who, Given::Permission(n), time)),
+            ["player", who, "group", "add", group, "for", time] => group_name(group).and_then(|g| self.perm_for_a_while(who, Given::Group(g), time)),
             ["player", who, "set", key, text @ ..] if !text.is_empty() => self.perm_player_value(who, key, Some(text.join(" "))),
             ["player", who, "unset", key] => self.perm_player_value(who, key, None),
             ["group", group] => self.perm_show_group(group),
@@ -95,9 +99,19 @@ impl Sim {
     fn perm_show_player(&self, who: &str) -> Result<Vec<String>, Vec<String>> {
         let (uuid, name, level) = self.perm_target(who)?;
         let p = &self.plugins.perms;
-        let own = p.players.get(&uuid).map(|m| m.permissions.join(", ")).filter(|s| !s.is_empty()).unwrap_or_else(|| "none".into());
-        let values = p.players.get(&uuid).map(|m| said(&m.values)).unwrap_or_default();
-        Ok(vec![format!("§e{name}§r (operator level {level}): groups {}; own permissions: {own}{values}", p.groups_of(uuid).join(", "))])
+        let nobody = Member::default();
+        let m = p.players.get(&uuid).unwrap_or(&nobody);
+        let now = now_secs();
+        let with_time = |list: Vec<String>, given: fn(String) -> Given| {
+            let told = list.into_iter().map(|x| match m.until.get(&given(x.clone())) {
+                Some(when) => format!("{x} (for {} more)", perms::long(when - now)),
+                None => x,
+            });
+            told.collect::<Vec<_>>().join(", ")
+        };
+        let own = if m.permissions.is_empty() { "none".into() } else { with_time(m.permissions.clone(), Given::Permission) };
+        let groups = with_time(p.groups_of(uuid), Given::Group);
+        Ok(vec![format!("§e{name}§r (operator level {level}): groups {groups}; own permissions: {own}{}", said(&m.values))])
     }
 
     fn perm_show_group(&self, group: &str) -> Result<Vec<String>, Vec<String>> {
@@ -111,7 +125,9 @@ impl Sim {
         let (uuid, name, _) = self.perm_target(who)?;
         let node = entry(node)?;
         let m = self.plugins.perms.member(uuid, &name);
-        let changed = change(&mut m.permissions, &node, add);
+        // (Given again without a time, it is theirs for good.)
+        let changed = m.until.remove(&Given::Permission(node.clone())).is_some() && add;
+        let changed = change(&mut m.permissions, &node, add) || changed;
         self.perms_saved(changed);
         Ok(vec![done(changed, add, &node, &name)])
     }
@@ -123,9 +139,45 @@ impl Sim {
             return Err(vec!["§cEvery player is in the group default".into()]);
         }
         let m = self.plugins.perms.member(uuid, &name);
-        let changed = change(&mut m.groups, &group, add);
+        let changed = m.until.remove(&Given::Group(group.clone())).is_some() && add;
+        let changed = change(&mut m.groups, &group, add) || changed;
         self.perms_saved(changed);
         Ok(vec![done(changed, add, &format!("group {group}"), &name)])
+    }
+
+    /// Give a player something that ends by itself. `+30d` is that much longer than they have it now.
+    fn perm_for_a_while(&mut self, who: &str, what: Given, time: &str) -> Result<Vec<String>, Vec<String>> {
+        let (uuid, name, _) = self.perm_target(who)?;
+        if what == Given::Group(DEFAULT_GROUP.into()) {
+            return Err(vec!["§cEvery player is in the group default".into()]);
+        }
+        let Some(span) = perms::span(time.strip_prefix('+').unwrap_or(time)) else {
+            return Err(vec![format!("§c\"{time}\" is no time: such as 30d, 12h, 45m or 1w3d, up to a hundred years")]);
+        };
+        let now = now_secs();
+        let m = self.plugins.perms.member(uuid, &name);
+        let has_until = m.until.get(&what).copied();
+        if m.has(&what) && has_until.is_none() {
+            return Ok(vec![format!("§7{name} already has {}, and for good: take it from them first to give it for a while", in_words(&what))]);
+        }
+        let end = if time.starts_with('+') { has_until.unwrap_or(now).max(now) } else { now } + span;
+        m.give(&what);
+        m.until.insert(what.clone(), end);
+        self.perms_saved(true);
+        let word = if has_until.is_some() { "now has" } else { "has" };
+        Ok(vec![format!("§a{name} {word} {} for {} (until {})", in_words(&what), perms::long(end - now), date_text(end))])
+    }
+
+    /// What somebody was given for a while is over.
+    pub(super) fn perms_end(&mut self) {
+        let now = now_secs();
+        if !self.plugins.perms.over(now) {
+            return;
+        }
+        for (name, what) in self.plugins.perms.end(now) {
+            log::info!("{name} no longer has {}: it was given for a while, and that is over", in_words(&what));
+        }
+        self.perms_changed(true);
     }
 
     fn perm_group_node(&mut self, group: &str, add: bool, node: &str) -> Result<Vec<String>, Vec<String>> {
@@ -209,6 +261,14 @@ fn entry(node: &str) -> Result<String, Vec<String>> {
         Ok(node)
     } else {
         Err(vec![format!("§c\"{node}\" is not a permission (such as gems.give, gems.*, or -gems.give to take it away)")])
+    }
+}
+
+/// Something somebody was given, as the lines of `/perm` call it.
+fn in_words(what: &Given) -> String {
+    match what {
+        Given::Permission(p) => p.strip_prefix('-').map_or_else(|| p.clone(), |p| format!("a refusal of {p}")),
+        Given::Group(g) => format!("group {g}"),
     }
 }
 

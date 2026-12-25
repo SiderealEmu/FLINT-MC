@@ -445,7 +445,7 @@ struct OnWay<'s> {
 
 impl way::Walker for OnWay<'_> {
     fn alive(&self) -> bool {
-        self.sim.players.get(&self.id).is_some_and(|p| !p.dead)
+        self.sim.players.get(&self.id).is_some_and(|p| p.alive())
     }
     fn fallen(&self) -> f64 {
         self.sim.players.get(&self.id).map_or(0.0, |p| p.fall_distance)

@@ -152,7 +152,7 @@ impl Sim {
         let [x, y, z] = top.map(|c| c as f64);
         let area = physics::Aabb { min: [x - 2.5, y, z - 2.5], max: [x + 3.5, y + 1.0, z + 3.5] };
         let nausea = Effect { ambient: true, ..Effect::new(effect::NAUSEA, NAUSEA_TICKS, 0) };
-        let mut players: Vec<i32> = self.players.values().filter(|p| !p.dead && p.gamemode != 3 && player_box(p).intersects(&area)).map(|p| p.snap.id).collect();
+        let mut players: Vec<i32> = self.players.values().filter(|p| p.alive() && p.gamemode != 3 && player_box(p).intersects(&area)).map(|p| p.snap.id).collect();
         players.sort_unstable();
         for id in players {
             let pl = &self.players[&id];
@@ -260,7 +260,7 @@ impl Sim {
             }
         }
         for p in self.players.values_mut() {
-            if !p.dead && p.gamemode != 3 && player_box(p).intersects(&area) {
+            if p.alive() && p.gamemode != 3 && player_box(p).intersects(&area) {
                 p.fall_distance = p.fall_distance.min(1.0);
                 // (Its client pushes it up: Java's by itself, Bedrock's when told, each tick anew.)
                 p.guard.geyser = now + 40;

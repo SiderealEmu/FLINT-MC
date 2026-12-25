@@ -52,7 +52,7 @@ pub mod bindings {
 
 pub use bindings::flint::plugin::types::{
     Announcement, ArmourLook, ArmourPiece, ArmourSpec, Asked, AwayPlayer, BarColor, BarStyle, BlockBox, BlockBoxesKind, BlockCause, BlockDrop, BlockDrops,
-    BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BossBar,
+    BlockGrowth, BlockHolds, BlockInfo, BlockLook, BlockMaterial, BlockPos, BlockProperty, BlockSeat, BlockShape, BlockTurn, BlockValue, Book, BlockRange, BossBar, ChangeRule,
     BrewingInput, ButtonForm, ButtonPicture, ChatOutcome, ChunkBlocks, ChunkChanges, ChunkPos, CommandGiven, CommandPart, CommandSender, CommandSpec,
     CommandTakes, CommandValue, ConfirmForm, Content, CookingInput, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem, CustomMob, CustomModel,
     CustomPainting, CustomParticle, CustomRecipe, CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField,
@@ -65,7 +65,7 @@ pub use bindings::flint::plugin::types::{
     ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
-pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, GroupMember, PlayerGroup, WordSpec};
+pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, Grant, GroupMember, PlayerGroup, WordSpec};
 pub use bindings::flint::plugin::types::{ChoiceSetting, NumberSetting, Setting, SettingTakes, SettingValue, WholeSetting};
 
 pub use bindings::flint::plugin::types::{
@@ -78,7 +78,7 @@ pub use bindings::flint::plugin::types::{
     MarkPlace, MenuKeeping, MessagePart, MobState, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective, Onlookers, OpenSlot, Operator, OreBed,
     Origin, OwnLand, PackEdition, PackFile, PatrolTask, PlaceKind, PlainMove, PlayerAnimations, PlayerDrops, PlayerDropsOutcome, PortalWay, Product, Raid,
     RaidState, RaidStep, Rarity, RecipeInfo, RecipePlace, Reply, SaplingSpec, ScorePlace, ScreenSlot, ServerList, Shot, ShownBlock, ShownLight, ShownSea, SkinParts, SlotChange,
-    SlotUse, SocketEnd, SocketEvent, SocketMessage, StayTask, StructureClick, StructureClicks, StructureHit, StructurePos, TagKind, TcpCaller, TcpEvent, Team,
+    SlotUse, SocketEnd, SocketEvent, SocketMessage, StayTask, StructureClick, StructureClicks, StructureHit, StructurePos, Suspicion, SuspicionOutcome, TagKind, TcpCaller, TcpEvent, Team,
     TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree, WantedChunk, WorldGround,
 };
 
@@ -189,6 +189,68 @@ pub mod server {
         let kinds: Vec<String> = kinds.iter().map(|k| k.to_string()).collect();
         crate::bindings::flint::plugin::server::follow_blocks(&kinds, turns)
     }
+
+    /// Say which changes of blocks [`Plugin::on_block_change`](crate::Plugin::on_block_change) is to come for,
+    /// from now on and instead of all of them. Whoever uses that event should do so in
+    /// `on_enable`: a plugin that hears of every block holds the game up dozens of times a tick.
+    ///
+    /// ```ignore
+    /// server::hear_changes(&[
+    ///     // Fluids that turn into stone, wherever.
+    ///     ChangeRule::after(["minecraft:stone", "minecraft:cobblestone"]).caused_by([BlockCause::Fluid]),
+    ///     // All that happens to blocks of this plugin's, also that they are lit or go out.
+    ///     // It is enough to know of them afterwards.
+    ///     ChangeRule::before(["gems:*"]).with_turns().afterwards(),
+    /// ])?;
+    /// ```
+    pub fn hear_changes(rules: &[ChangeRule]) -> Result<(), String> {
+        crate::bindings::flint::plugin::server::hear_changes(rules)
+    }
+}
+
+/// Which changes of blocks to hear of ([`server::hear_changes`]): all that is said of one has to be so.
+/// Blocks are given by id (`"minecraft:stone"`), by tag (`"#minecraft:beds"`) or all of a plugin's
+/// (`"gems:*"`).
+impl ChangeRule {
+    /// Every change of a block into another.
+    pub fn any() -> ChangeRule {
+        ChangeRule { before: Vec::new(), after: Vec::new(), causes: Vec::new(), within: Vec::new(), turns: false, afterwards: false }
+    }
+    /// One of these goes or turns into another block.
+    pub fn before<K: Into<String>>(kinds: impl IntoIterator<Item = K>) -> ChangeRule {
+        ChangeRule { before: kinds.into_iter().map(Into::into).collect(), ..ChangeRule::any() }
+    }
+    /// One of these comes to be.
+    pub fn after<K: Into<String>>(kinds: impl IntoIterator<Item = K>) -> ChangeRule {
+        ChangeRule::any().into_one_of(kinds)
+    }
+    /// It turns into one of these.
+    pub fn into_one_of<K: Into<String>>(mut self, kinds: impl IntoIterator<Item = K>) -> ChangeRule {
+        self.after = kinds.into_iter().map(Into::into).collect();
+        self
+    }
+    /// For one of these reasons.
+    pub fn caused_by(mut self, causes: impl IntoIterator<Item = BlockCause>) -> ChangeRule {
+        self.causes = causes.into_iter().collect();
+        self
+    }
+    /// Between these two corners, both included. Call it again for more places: it is enough to be
+    /// in one of them.
+    pub fn within(mut self, from: BlockPos, to: BlockPos) -> ChangeRule {
+        self.within.push(BlockRange { from, to });
+        self
+    }
+    /// Also when only the state changes: a lamp that is lit, a crop that grows.
+    pub fn with_turns(mut self) -> ChangeRule {
+        self.turns = true;
+        self
+    }
+    /// It is enough to hear of it at the end of the tick, when it has happened. It cannot be stopped then,
+    /// but nothing in the world waits for the plugin: right for everything that only keeps count.
+    pub fn afterwards(mut self) -> ChangeRule {
+        self.afterwards = true;
+        self
+    }
 }
 
 /// Everything a plugin usually needs.
@@ -202,11 +264,11 @@ pub mod prelude {
         MachineOutcome, Made, MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective,
         Onlookers, OreBed, Origin, PatrolTask, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, Raid, RaidState, RaidStep, Rarity,
         RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StayTask, StructureClick, StructureClicks,
-        StructureHit, StructurePos, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
+        StructureHit, StructurePos, Suspicion, SuspicionOutcome, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
     pub use crate::{
         Announcement, ArmourLook, ArmourPiece, ArmourSpec, AwayPlayer, Ban, BarColor, BarStyle, BlockBoxesKind, BlockCause, BlockDrops, BlockHolds, BlockInfo,
-        BlockLook, BlockMaterial, BlockPos, BlockShape, BlockSounds, BlockTurn, BlockValue, Book, BossBar, ChatOutcome, ChunkBlocks, ChunkPos, Command,
+        BlockLook, BlockMaterial, BlockPos, BlockShape, BlockSounds, BlockTurn, BlockValue, Book, BossBar, ChangeRule, ChatOutcome, ChunkBlocks, ChunkPos, Command,
         CommandGiven, CommandPart, CommandSender, CommandTakes, CommandValue, Content, CookingStation, CustomBlock, CustomHorn, CustomIcon, CustomItem,
         CustomMob, CustomModel, CustomPainting, CustomParticle, CustomRecipe, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction,
         Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, FullPicture, GameMode, Given, Hand,
@@ -216,7 +278,7 @@ pub mod prelude {
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
         Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
-    pub use crate::{BlockNews, Dice, FollowedBlock, GroupMember, LandChunk, Noise, PlayerGroup, Setting, SettingValue};
+    pub use crate::{BlockNews, Dice, FollowedBlock, Grant, GroupMember, LandChunk, Noise, PlayerGroup, Setting, SettingValue};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
 }
 
@@ -805,6 +867,12 @@ pub trait Plugin: 'static {
     /// brings it.
     fn on_raid(&mut self, raid: Raid, step: RaidStep, player: Option<Player>) -> Outcome {
         Outcome::Unhandled
+    }
+    /// The server's anti-cheat finds something wrong with a player, maybe many times a second: `times`
+    /// is how often within a minute, `prevents` whether it is kept from happening. The answer may be
+    /// another than the owner's rules have it (`Allow`): `LetThrough` or `Cancel`.
+    fn on_suspicion(&mut self, player: Player, what: Suspicion, details: String, times: u32, prevents: bool) -> SuspicionOutcome {
+        SuspicionOutcome::Unhandled
     }
     /// The weather is about to turn (cancellable).
     fn on_weather_change(&mut self, weather: Weather) -> Outcome {
@@ -1565,6 +1633,25 @@ impl Player {
         member.groups.insert(if first { 0 } else { member.groups.len() }, group.into());
         server::set_member(&member)
     }
+    /// Put them into a group for a while, a rank for 30 days say. If they are in it for a while
+    /// already, this is added to it; one who is in it for good stays so.
+    pub fn join_group_for(&self, group: &str, first: bool, time: std::time::Duration) -> Result<(), String> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let from = match self.group_ends(group) {
+            Some(end) => end.max(now),
+            None if server::get_member(&self.uuid).groups.iter().any(|g| g == group) => return Ok(()),
+            None => {
+                self.join_group(group, first)?;
+                now
+            }
+        };
+        server::set_ending(&self.uuid, &Grant::Group(group.into()), Some(from + time.as_secs()))
+    }
+    /// When they leave a group by themselves, in seconds since 1970. None: they are not in it, or
+    /// for good.
+    pub fn group_ends(&self, group: &str) -> Option<u64> {
+        server::endings(&self.uuid).into_iter().find(|(what, _)| matches!(what, Grant::Group(g) if g == group)).map(|(_, at)| at)
+    }
     /// Take them out of a group: whether they were in it.
     pub fn leave_group(&self, group: &str) -> Result<bool, String> {
         let mut member = server::get_member(&self.uuid);
@@ -1800,6 +1887,10 @@ impl Player {
     /// They see every block as it is again.
     pub fn show_real_blocks(&self) {
         server::show_real_blocks(self.id)
+    }
+    /// What the server's anti-cheat found wrong with them since they joined, and how often.
+    pub fn suspicions(&self) -> Vec<(Suspicion, u32)> {
+        server::suspicions(self.id)
     }
     /// Milliseconds a message takes to them and back.
     pub fn ping(&self) -> Option<u32> {
@@ -6432,6 +6523,9 @@ pub mod rt {
         }
         fn on_note(block: BlockPos, instrument: String, note: u32, player: Option<Player>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_note(block, instrument, note, player))
+        }
+        fn on_suspicion(player: Player, what: Suspicion, details: String, times: u32, prevents: bool) -> SuspicionOutcome {
+            with(SuspicionOutcome::Unhandled, |p| p.on_suspicion(player, what, details, times, prevents))
         }
         fn on_raid(raid: Raid, step: RaidStep, player: Option<Player>) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_raid(raid, step, player))

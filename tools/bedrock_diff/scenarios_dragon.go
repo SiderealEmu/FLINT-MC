@@ -2,6 +2,7 @@ package main
 
 import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 func init() {
@@ -47,12 +48,26 @@ func init() {
 				y--
 			}
 			e.Check("there is a portal", y > 40, "%s", c.World.Column(3, 0, y-3, y+3))
+			e.Phase("the onlooker leaves")
+			e.in(2, "tp %s 1.5 %d 0.5", o.Name, y)
+			o.Ticks(60)
+			e.Phase("the poem is over")
+			o.Send(&packet.ShowCredits{PlayerRuntimeID: o.RuntimeID, StatusType: packet.ShowCreditsStatusEnd})
+			home := o.WaitFor(100, func() bool { return o.Dimension == 0 && o.entering == nil })
+			e.Check("it is home", home, "dimension %d", o.Dimension)
+			e.Phase("get the crystals")
 			e.Console("give %s end_crystal 4", c.Name)
 			c.WaitFor(20, func() bool { return c.has("minecraft:end_crystal") >= 0 })
 			c.selectSlot(c.has("minecraft:end_crystal"))
+			// (An orb in the way keeps a crystal out in Java.)
+			orb := "xp_orb"
+			if e.Srv.Kind == "flint" {
+				orb = "experience_orb"
+			}
 			for _, at := range [][2]int{{3, 0}, {-3, 0}, {0, 3}, {0, -3}} {
-				e.in(2, "tp %s %d.5 %d %d.5", c.Name, at[0]*2, y+1, at[1]*2)
 				e.in(2, "setblock %d %d %d obsidian", at[0]*2, y, at[1]*2)
+				e.in(2, "tp %s %d.5 %d %d.5", c.Name, at[0]*2, y+1, at[1]*2)
+				e.in(2, "kill @e[type=%s]", orb)
 				c.Ticks(10)
 				e.Phase("a crystal is set down")
 				c.useBlock(protocol.BlockPos{int32(at[0]), int32(y), int32(at[1])}, 1, [3]float32{0.5, 1, 0.5})

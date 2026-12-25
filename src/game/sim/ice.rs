@@ -138,7 +138,7 @@ impl Sim {
         let hits = |bb: &Aabb| boxes.iter().any(|b| Aabb { min: at(b, 0), max: at(b, 3) }.intersects(bb));
         let area = Aabb { min: p.map(|c| c as f64 - 1.0), max: p.map(|c| c as f64 + 2.0) };
         self.players.values().any(|o| {
-            !o.dead && o.gamemode != 3 && hits(&o.bb())
+            o.alive() && o.gamemode != 3 && hits(&o.bb())
         }) || self.mobs.list.any_near(&area, |m| {
             (m.t.has(mob::types::MobType::LIVING) && !mob::decor::stand::is_marker(m) || m.t.is_a(base::VEHICLEENTITY) || m.ty == ty::END_CRYSTAL)
                 && hits(&m.bb())
