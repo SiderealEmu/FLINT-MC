@@ -1197,6 +1197,10 @@ what it sends.
   never change while the server runs: `/reload` leaves them alone, and a live update is
   refused when they differ. `tools/parity/world_packs.py` makes the same pack worlds on
   vanilla and Flint and compares blocks, biomes and structures.
+  What each of these files may hold is written down as tables, with every limit vanilla has
+  (`game/entry_format.rs`, `game/land_format.rs`, `game/env_format.rs`), and is checked before
+  anything is made of them. `tools/parity/broken_entries.py` spoils one thing in each of
+  thousands of files and compares which ones both servers refuse.
   What a pack's own enchantments do is read from their files too
   (`game/enchant_fx.rs`, `game/sim/enchant_effects.rs`, `game/sim/enchant_fx.rs`): every
   effect vanilla knows, with its conditions and level formulas. An item that carries one goes
@@ -1539,6 +1543,11 @@ what it sends.
   player's body does in a scene is dropped as it comes in (`only_watches`). A colour over the screen is
   Bedrock's own camera fade, and on Java one enormous character of a font in the pack, as the title of
   a blank boss bar, sent again for each of its 32 strengths (`plugin/pictures.rs`).
+  A picture that fills the screen may be a hundred kilobytes and change ten times a second, so none of
+  them waits in line behind another. A Java client is asked for a word (a ping) after each and gets the
+  newest when it has answered; on a long line as many are on their way as fit on it
+  (`java/conn/full_picture.rs`). For Bedrock the connection knows what still waits in it
+  (`room_for_picture`). When a plugin crashes, what it had on screens goes (`game/sim/plugin_fallen.rs`).
   A disguised player (`game/disguise.rs`, `game/sim/plugin_disguises.rs`) is a mob to every other
   client: one that is in no world, copied from the player once a tick and told by the same code as real
   mobs (`game/mob/track.rs`), under the player's own entity id. So clicks and blows on it reach the

@@ -1,202 +1,36 @@
-//! Whether the files data packs bring for the registries that are lists of plain records
-//! (enchantments, paintings, songs, animal variants, trades...) hold what vanilla's formats
-//! (`DIRECT_CODEC`s) ask for. World generation files are checked by building them
-//! (`world::worldgen::check_packs`). A file that fails stops the server before the world
+//! Whether the files data packs bring for the registries that are read once (enchantments,
+//! paintings, songs, animal variants, trades, features, structures...) are what vanilla's formats
+//! ask for (`entry_format`). If they are, the world generation is built with them to see that it
+//! can be (`world::worldgen::check_packs`). A file that fails stops the server before the world
 //! opens, as in vanilla.
 
-use super::start_files;
-use crate::game::codec::{self, Read};
-use crate::game::{env_format, envattr, predicate};
+use super::start_files::{self, REGISTRIES};
+use crate::game::codec::{self, Named};
+use crate::game::{entry_format, envattr, predicate};
 use serde_json::Value;
-
-/// What a field may hold.
-#[derive(Clone, Copy)]
-enum Is {
-    /// An id with or without a namespace.
-    Id,
-    Str,
-    /// A text component.
-    Text,
-    Bool,
-    Int(i64, i64),
-    /// A number from the first to the second; `Above`: more than nothing.
-    Num(f64, f64),
-    Above,
-    /// A number or a number provider.
-    Provider,
-    /// A sound event: an id, or `{sound_id, range}`.
-    Sound,
-    List,
-    /// One id, a list of ids or a `#tag`.
-    Set,
-    /// `#tag` only.
-    Tag,
-    OneOf(&'static [&'static str]),
-    /// A record of its own.
-    Rec(&'static [Field]),
-    /// A list of such records.
-    Recs(&'static [Field]),
-    /// What one of vanilla's formats that is there in full says to it.
-    Exact(fn(&crate::nbt::Tag) -> Read),
-}
-
-/// A field: its name, whether an entry must have it, and what it holds.
-type Field = (&'static str, bool, Is);
-
-use Is::*;
-
-const COST: &[Field] = &[("base", true, Int(i32::MIN as i64, i32::MAX as i64)), ("per_level_above_first", true, Int(i32::MIN as i64, i32::MAX as i64))];
-const SPAWN: Field = ("spawn_conditions", true, Recs(&[("priority", true, Int(i32::MIN as i64, i32::MAX as i64)), ("condition", false, Rec(&[("type", true, Id)]))]));
-const WOLF_ASSETS: &[Field] = &[("wild", true, Id), ("tame", true, Id), ("angry", true, Id)];
-const DECORATION: &[Field] = &[("translation_key", true, Str), ("parameters", true, List)];
-const TRADE_COST: &[Field] = &[("id", true, Id), ("count", false, Provider)];
-const PET_SOUNDS: &[Field] = &[("ambient_sound", true, Sound), ("death_sound", true, Sound), ("hurt_sound", true, Sound)];
-
-/// The registries checked here with their fields.
-const FORMATS: &[(&str, &[Field])] = &[
-    // Its features and the rest are checked with the world generation files.
-    (
-        "worldgen/biome",
-        &[
-            ("has_precipitation", true, Bool),
-            ("temperature", true, Num(f64::MIN, f64::MAX)),
-            ("temperature_modifier", false, OneOf(&["none", "frozen"])),
-            ("downfall", true, Num(f64::MIN, f64::MAX)),
-            ("attributes", false, Exact(env_format::biome_map)),
-            ("effects", true, Rec(&[])),
-            ("features", true, List),
-            ("carvers", true, Set),
-        ],
-    ),
-    (
-        "enchantment",
-        &[
-            ("description", true, Text),
-            ("supported_items", true, Set),
-            ("primary_items", false, Set),
-            ("weight", true, Int(1, 1024)),
-            ("max_level", true, Int(1, 255)),
-            ("min_cost", true, Rec(COST)),
-            ("max_cost", true, Rec(COST)),
-            ("anvil_cost", true, Int(0, i32::MAX as i64)),
-            ("slots", true, List),
-            ("exclusive_set", false, Set),
-            ("effects", false, Rec(&[])),
-        ],
-    ),
-    ("painting_variant", &[("width", true, Int(1, 16)), ("height", true, Int(1, 16)), ("asset_id", true, Id), ("title", false, Text), ("author", false, Text)]),
-    ("jukebox_song", &[("sound_event", true, Sound), ("description", true, Text), ("length_in_seconds", true, Above), ("comparator_output", true, Int(0, 15))]),
-    ("banner_pattern", &[("asset_id", true, Id), ("translation_key", true, Str)]),
-    ("decorated_pot_pattern", &[("asset_id", true, Id)]),
-    ("trim_pattern", &[("asset_id", true, Id), ("description", true, Text), ("decal", false, Bool)]),
-    ("trim_material", &[("palette_id", true, Id), ("description", true, Text)]),
-    (
-        "instrument",
-        &[("sound_event", true, Sound), ("use_duration", true, Num(0.0, f64::MAX)), ("range", true, Above), ("durability_damage", false, Int(0, i32::MAX as i64)), ("description", true, Text)],
-    ),
-    (
-        "damage_type",
-        &[
-            ("message_id", true, Str),
-            ("scaling", true, OneOf(&["never", "when_caused_by_living_non_player", "always"])),
-            ("exhaustion", true, Num(f64::MIN, f64::MAX)),
-            ("effects", false, OneOf(&["hurt", "thorns", "drowning", "burning", "poking", "freezing"])),
-            ("death_message_type", false, OneOf(&["default", "fall_variants", "intentional_game_design"])),
-        ],
-    ),
-    ("chat_type", &[("chat", true, Rec(DECORATION)), ("narration", true, Rec(DECORATION))]),
-    ("wolf_variant", &[("assets", true, Rec(WOLF_ASSETS)), ("baby_assets", true, Rec(WOLF_ASSETS)), SPAWN]),
-    ("pig_variant", &[("asset_id", true, Id), ("baby_asset_id", true, Id), ("model", false, OneOf(&["normal", "cold"])), SPAWN]),
-    ("cow_variant", &[("asset_id", true, Id), ("baby_asset_id", true, Id), ("model", false, OneOf(&["normal", "cold", "warm"])), SPAWN]),
-    ("chicken_variant", &[("asset_id", true, Id), ("baby_asset_id", true, Id), ("model", false, OneOf(&["normal", "cold"])), SPAWN]),
-    ("cat_variant", &[("asset_id", true, Id), ("baby_asset_id", true, Id), SPAWN]),
-    ("frog_variant", &[("asset_id", true, Id), SPAWN]),
-    ("zombie_nautilus_variant", &[("asset_id", true, Id), SPAWN]),
-    ("wolf_sound_variant", &[("adult_sounds", true, Rec(PET_SOUNDS)), ("baby_sounds", true, Rec(PET_SOUNDS))]),
-    ("cat_sound_variant", &[("adult_sounds", true, Rec(PET_SOUNDS)), ("baby_sounds", true, Rec(PET_SOUNDS))]),
-    ("pig_sound_variant", &[("adult_sounds", true, Rec(PET_SOUNDS)), ("baby_sounds", true, Rec(PET_SOUNDS))]),
-    ("chicken_sound_variant", &[("adult_sounds", true, Rec(PET_SOUNDS)), ("baby_sounds", true, Rec(PET_SOUNDS))]),
-    ("cow_sound_variant", &[("ambient_sound", false, Sound), ("death_sound", false, Sound), ("hurt_sound", false, Sound), ("step_sound", false, Sound)]),
-    (
-        "block_sound_set",
-        &[
-            ("volume", false, Num(1.0e-5, 10.0)),
-            ("pitch", false, Num(1.0e-5, 2.0)),
-            ("break_sound", false, Sound),
-            ("step_sound", false, Sound),
-            ("place_sound", false, Sound),
-            ("hit_sound", false, Sound),
-            ("fall_sound", false, Sound),
-        ],
-    ),
-    (
-        "sulfur_cube_archetype",
-        &[("items", true, Set), ("attribute_modifiers", true, List), ("buoyant", false, Bool), ("knockback_modifiers", true, Rec(&[])), ("sound_settings", true, Rec(&[]))],
-    ),
-    ("dialog", &[("type", true, Id), ("title", true, Text)]),
-    ("villager_trade", &[("wants", true, Rec(TRADE_COST)), ("additional_wants", false, Rec(TRADE_COST)), ("gives", true, Rec(&[("id", true, Id)])), ("max_uses", false, Provider), ("xp", false, Provider)]),
-    ("trade_set", &[("trades", true, Set), ("amount", true, Provider), ("allow_duplicates", false, Bool), ("random_sequence", false, Id)]),
-];
-
-/// Those whose formats are there in full.
-const EXACT: &[(&str, fn(&crate::nbt::Tag) -> Read)] =
-    &[("world_clock", |t| codec::read(&codec::C::Unit, t)), ("timeline", env_format::timeline), ("dimension_type", env_format::dimension_type)];
 
 /// What is wrong with the packs' entries: (registry, id, the reasons).
 pub fn check_packs() -> Vec<(&'static str, String, String)> {
-    let mut out = Vec::new();
-    for &(reg, fields) in FORMATS {
+    let (mut out, mut names) = (Vec::new(), Named::new());
+    for reg in REGISTRIES {
         for (id, v) in start_files::entries(reg) {
-            if let Err(e) = check(fields, v) {
+            if let Err(e) = check(reg, v, &mut names) {
                 out.push((reg, id.to_string(), e));
             }
         }
     }
-    for &(reg, format) in EXACT {
-        for (id, v) in start_files::entries(reg) {
-            if let Err(e) = exactly(format, v) {
-                out.push((reg, id.to_string(), e));
-            }
-        }
-    }
-    out.extend(missing());
+    // (The tags of these registries are read with them, `ElementLookup.fromWritableRegistry`.)
+    names.extend(start_files::in_tags().iter().map(|(reg, id)| (*reg, false, id.clone())));
+    let broken: std::collections::HashSet<(&str, String)> = out.iter().map(|(reg, id, _)| (*reg, start_files::full(id))).collect();
+    let missing = codec::unbound(&names, |reg, id| broken.contains(&(reg, id.to_string())));
+    out.extend(missing.into_iter().map(|(reg, e)| ("root", reg.to_string(), e)));
     if out.is_empty() { markers_there_twice() } else { out }
 }
 
-fn exactly(format: fn(&crate::nbt::Tag) -> Read, v: &Value) -> Result<(), String> {
-    codec::of_json(|| format(&predicate::json_tag(v))).result().map(|_| ())
-}
-
-/// The clocks and timelines that packs name and nobody has (`MappedRegistry.freeze`).
-fn missing() -> Vec<(&'static str, String, String)> {
-    let (mut clocks, mut timelines, mut tags) = (Vec::new(), Vec::new(), Vec::new());
-    for (_, v) in start_files::entries("timeline") {
-        clocks.extend(v.get("clock").and_then(Value::as_str));
-    }
-    for (_, v) in start_files::entries("dimension_type") {
-        clocks.extend(v.get("default_clock").and_then(Value::as_str));
-        match v.get("timelines") {
-            Some(Value::String(s)) if s.starts_with('#') => tags.push(&s[1..]),
-            Some(Value::String(s)) => timelines.push(s.as_str()),
-            Some(Value::Array(l)) => timelines.extend(l.iter().filter_map(Value::as_str)),
-            _ => {}
-        }
-    }
-    let there = |id: &str| super::items::datapack_json(&format!("timeline/{}", id.strip_prefix("minecraft:").unwrap_or(id))).is_some();
-    clocks.retain(|c| envattr::clock_by_id(c).is_none());
-    timelines.retain(|t| !there(t));
-    tags.retain(|t| start_files::tag_ids("timeline", t).is_none());
-    let mut out: Vec<(&'static str, String, String)> = Vec::new();
-    for (reg, what, names) in [("world_clock", "values", clocks), ("timeline", "values", timelines), ("timeline", "tags", tags)] {
-        let mut names: Vec<String> = names.into_iter().map(start_files::full).filter(|id| crate::command::reader::valid_id(id).is_some()).collect();
-        names.sort_by(|a, b| start_files::id_order(a, b));
-        names.dedup();
-        // (Vanilla looks at the tags of a registry only if the rest is there.)
-        if !names.is_empty() && !out.iter().any(|(_, r, _)| r == reg) {
-            out.push(("root", reg.to_string(), format!("Unbound {what} in registry ResourceKey[minecraft:root / minecraft:{reg}]: [{}]", names.join(", "))));
-        }
-    }
-    out
+/// What is wrong with an entry; what it names of these registries is added to `names`.
+fn check(reg: &str, v: &Value, names: &mut Named) -> Result<(), String> {
+    let Some(format) = entry_format::of(reg) else { return Ok(()) };
+    codec::loading_of(&REGISTRIES, names, || codec::of_json(|| codec::read(format, &predicate::json_tag(v)))).result().map(|_| ())
 }
 
 /// `Timeline.validateRegistry`: a clock has each time marker once.
@@ -213,99 +47,107 @@ fn markers_there_twice() -> Vec<(&'static str, String, String)> {
     out
 }
 
-/// Every reason a record is not what its format asks for, as vanilla joins them.
-fn check(fields: &[Field], v: &Value) -> Result<(), String> {
-    let Some(o) = v.as_object() else { return Err(format!("Not a map: {v}")) };
-    let mut errors = Vec::new();
-    for &(key, needed, is) in fields {
-        match o.get(key) {
-            None if needed => errors.push(format!("No key {key}")),
-            None => {}
-            Some(x) => errors.extend(holds(is, x).err().map(|e| if matches!(is, Exact(_)) { e } else { format!("{key}: {e}") })),
-        }
-    }
-    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
-}
-
-fn holds(is: Is, v: &Value) -> Result<(), String> {
-    let id = |s: &str| crate::command::reader::valid_id(s).map(|_| ()).ok_or_else(|| format!("Not a valid resource location: {s}"));
-    let str = || v.as_str().ok_or_else(|| format!("Not a string: {v}"));
-    let num = || v.as_f64().ok_or_else(|| format!("Not a number: {v}"));
-    match is {
-        Id => id(str()?),
-        Str => str().map(|_| ()),
-        Text if v.is_string() || v.is_object() || v.as_array().is_some_and(|a| !a.is_empty()) => Ok(()),
-        Text => Err(format!("Not a text component: {v}")),
-        Bool => v.as_bool().map(|_| ()).ok_or_else(|| format!("Not a boolean: {v}")),
-        // A number with a fraction is cut off, like vanilla's `Number.intValue`.
-        Int(lo, hi) => match num()? as i64 {
-            n if (lo..=hi).contains(&n) => Ok(()),
-            n => Err(format!("Value must be within range [{lo};{hi}]: {n}")),
-        },
-        Num(lo, hi) => match num()? {
-            n if (lo..=hi).contains(&n) => Ok(()),
-            n => Err(format!("Value must be within range [{lo};{hi}]: {n}")),
-        },
-        Above => match num()? {
-            n if n > 0.0 => Ok(()),
-            n => Err(format!("Value must be positive: {n}")),
-        },
-        Provider if v.is_number() || v.is_object() => Ok(()),
-        Provider => Err(format!("Not a number: {v}")),
-        Sound => match v {
-            Value::Object(o) => o.get("sound_id").and_then(|s| s.as_str()).ok_or("No key sound_id".to_string()).and_then(id),
-            _ => id(str()?),
-        },
-        List => v.as_array().map(|_| ()).ok_or_else(|| format!("Not a list: {v}")),
-        Set => match v {
-            Value::Array(a) => a.iter().try_for_each(|x| x.as_str().ok_or_else(|| format!("Not a string: {x}")).and_then(id)),
-            _ => str().and_then(|s| id(s.strip_prefix('#').unwrap_or(s))),
-        },
-        Tag => str()?.strip_prefix('#').ok_or_else(|| "Not a tag id".to_string()).and_then(id),
-        OneOf(names) => {
-            let s = str()?;
-            if names.contains(&s) { Ok(()) } else { Err(format!("Unknown element name: {s}")) }
-        }
-        Rec(fields) => check(fields, v),
-        Exact(format) => exactly(format, v),
-        Recs(fields) => v.as_array().ok_or_else(|| format!("Not a list: {v}"))?.iter().try_for_each(|x| check(fields, x)),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     /// Vanilla's own entries, and those of its experiments, pass.
     #[test]
     fn vanilla_entries_pass() {
+        let mut wrong = Vec::new();
         for (pack, root) in [(crate::vanilla::datapack(), ""), (crate::vanilla::experiments(), "trade_rebalance/minecraft/")] {
-            let entries = |reg: &str| {
+            let mut names = Named::new();
+            for reg in REGISTRIES {
                 let prefix = format!("{root}{reg}/");
-                let all: Vec<(&str, Value)> = pack.names().filter(|n| n.starts_with(&prefix)).map(|n| (n, serde_json::from_slice(&pack.get(n).unwrap()).unwrap())).collect();
-                assert!(!all.is_empty() || !root.is_empty(), "{reg}");
-                all
-            };
-            for &(reg, fields) in FORMATS {
-                for (n, v) in entries(reg) {
-                    assert_eq!(check(fields, &v), Ok(()), "{n}");
+                let mut any = false;
+                for n in pack.names().filter(|n| n.starts_with(&prefix)) {
+                    let v = serde_json::from_slice(&pack.get(n).unwrap()).unwrap();
+                    wrong.extend(check(reg, &v, &mut names).err().map(|e| format!("{n}: {e}")));
+                    any = true;
                 }
+                assert!(any || !root.is_empty() || reg == "dimension", "{reg}");
             }
-            for &(reg, format) in EXACT {
-                for (n, v) in entries(reg) {
-                    assert_eq!(exactly(format, &v), Ok(()), "{n}");
-                }
+            // (The experiment's tags are not loaded here.)
+            if root.is_empty() {
+                assert!(names.len() > 100);
+                assert_eq!(codec::unbound(&names, |_, _| false), []);
             }
         }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
     #[test]
     fn broken_entries_are_told_apart() {
-        let fields = |reg: &str| FORMATS.iter().find(|f| f.0 == reg).unwrap().1;
-        let e = check(fields("enchantment"), &serde_json::json!({"description": "x", "max_level": 0})).unwrap_err();
-        assert!(e.contains("No key slots") && e.contains("max_level: Value must be within range [1;255]: 0"), "{e}");
-        assert_eq!(check(fields("frog_variant"), &serde_json::json!({"asset_id": "a:b", "spawn_conditions": [{}]})), Err("spawn_conditions: No key priority".into()));
-        assert_eq!(check(fields("painting_variant"), &serde_json::json!({"asset_id": "A b", "width": 17, "height": 1.0})).unwrap_err().matches("; ").count(), 1);
-        assert!(check(fields("trade_set"), &serde_json::json!({"trades": ["a:b", 3], "amount": 1})).is_err());
+        let names = std::cell::RefCell::new(Named::new());
+        let told = |reg: &str, v: Value| check(reg, &v, &mut names.borrow_mut()).err().unwrap_or_default();
+        let has = |e: String, parts: &[&str]| assert!(parts.iter().all(|p| e.contains(p)), "{e}");
+        has(told("enchantment", json!({"description": "x", "max_level": 0})), &["No key slots", "Value must be within range [1;255]: 0"]);
+        has(told("frog_variant", json!({"asset_id": "a:b", "spawn_conditions": [{}]})), &["No key priority"]);
+        assert_eq!(told("painting_variant", json!({"asset_id": "A b", "width": 17, "height": 1.0})).matches("; ").count(), 1);
+        assert_ne!(told("trade_set", json!({"trades": ["a:b", 3], "amount": 1})), "");
+        let line = |parameter: &str| json!({"translation_key": "%s", "parameters": [parameter], "style": {"color": "red"}});
+        let chat = |a: &str, b: &str| told("chat_type", json!({"chat": line(a), "narration": line(b)}));
+        assert_eq!(chat("sender", "target"), "");
+        assert_eq!(chat("sender", "nobody"), "Unknown element name: nobody");
+        assert_eq!(told("enchantment_provider", json!({"type": "by_cost", "enchantments": [], "cost": 3})), "");
+        assert_ne!(told("enchantment_provider", json!({"type": "by_cost_with_difficulty", "enchantments": [], "min_cost": 0, "max_cost_span": 0})), "");
+        assert_ne!(told("zombie_nautilus_variant", json!({"asset_id": "a", "model": "cold", "spawn_conditions": []})), "");
+        assert_ne!(told("test_environment", json!({"type": "game_rules", "rules": {"pvp": 3}})), "");
+        assert_ne!(told("sulfur_cube_archetype", json!({"items": "#planks"})), "");
+        let light = |n: i32| told("trial_spawner", json!({"spawn_potentials": [{"weight": 1, "data": {"entity": {}, "custom_spawn_rules": {"block_light_limit": n}}}]}));
+        assert_eq!((light(15).as_str(), light(16).is_empty()), ("", false));
+    }
+
+    /// Numbers no generator could stand, and other things in the files of the world generation.
+    #[test]
+    fn broken_land_is_told_apart() {
+        let names = std::cell::RefCell::new(Named::new());
+        let told = |reg: &str, v: Value| check(&format!("worldgen/{reg}"), &v, &mut names.borrow_mut()).err().unwrap_or_default();
+        let pool = |weight: i64, more: Value| {
+            let mut e = json!({"element_type": "single_pool_element", "location": "a:b", "processors": "empty", "projection": "rigid"});
+            e.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            told("template_pool", json!({"fallback": "empty", "elements": [{"weight": weight, "element": e}]}))
+        };
+        assert_eq!((pool(150, json!({})).as_str(), pool(1, json!({"override_liquid_settings": "ignore_waterlogging"})).as_str()), ("", ""));
+        assert_eq!(pool(99_999_999_999, json!({})).is_empty() || pool(151, json!({})).is_empty() || pool(0, json!({})).is_empty(), false);
+        let corners = |which: &str, n: i32| pool(1, json!({"corner_constraint": [{"density_function": "y", "acceptable_density": [0, 1], "corners": which, "required_corners": n}]}));
+        assert_eq!((corners("all", 8), corners("top", 4)), (String::new(), String::new()));
+        assert_ne!(corners("all", 9), "");
+        assert_ne!(corners("top", 5), "");
+        let noise = |v: Value| told("noise", v);
+        assert_eq!(noise(json!({"base_octave": -3, "octave_count": 2, "amplitude_modifiers": [1, 0.5]})), "");
+        assert_ne!(noise(json!({"base_octave": -3, "octave_count": 3, "amplitude_modifiers": [1, 0.5]})), "");
+        assert_ne!(noise(json!({"base_octave": -33})), "");
+        // Whole numbers may be written with a point.
+        let ore = |size: Value| told("feature", json!({"type": "ore", "size": size, "discard_chance_on_air_exposure": 0, "targets": []}));
+        assert_eq!((ore(json!(64.0)).as_str(), ore(json!(65)).is_empty(), ore(json!("9")).is_empty()), ("", false, false));
+        assert_ne!(told("density_function", json!({"type": "nonsense"})), "");
+        assert_ne!(told("feature", json!({"type": "nonsense"})), "");
+    }
+
+    /// What files name of the registries they are loaded with may come later, but not never.
+    #[test]
+    fn names_nobody_has() {
+        let mut names = Named::new();
+        assert_eq!(check("enchantment_provider", &json!({"type": "single", "enchantment": "t:x", "level": 1}), &mut names), Ok(()));
+        assert_eq!(check("enchantment_provider", &json!({"type": "by_cost", "enchantments": "#t:y", "cost": 1}), &mut names), Ok(()));
+        assert_eq!(check("test_environment", &json!({"type": "clock_time", "clock": "overworld", "time": 1}), &mut names), Ok(()));
+        let one = |names: &Named| codec::unbound(names, |_, _| false);
+        assert_eq!(one(&names), [("enchantment", "Unbound values in registry ResourceKey[minecraft:root / minecraft:enchantment]: [t:x]".to_string())]);
+        names.remove(&("enchantment", false, "t:x".to_string()));
+        assert_eq!(one(&names), [("enchantment", "Unbound tags in registry ResourceKey[minecraft:root / minecraft:enchantment]: [t:y]".to_string())]);
+    }
+
+    /// A biome is taken without those of its features that cannot be read.
+    #[test]
+    fn a_biome_without_some_of_its_features() {
+        let mut names = Named::new();
+        let biome = |features: Value| {
+            json!({"has_precipitation": true, "temperature": 1, "downfall": 1, "effects": {"water_color": 5}, "carvers": [], "features": features})
+        };
+        assert_eq!(check("worldgen/biome", &biome(json!([["a:b", "#c:d", 5], 7])), &mut names), Ok(()));
+        assert_eq!(names.iter().map(|n| n.2.as_str()).collect::<Vec<_>>(), ["a:b"]);
+        assert!(check("worldgen/biome", &biome(json!(7)), &mut names).is_err());
     }
 }

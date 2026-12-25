@@ -634,7 +634,7 @@ impl Sim {
             }
             let Some(e) = mob_equipment(n) else { return false };
             use crate::game::mob::slot as ms;
-            if !matches!(e, ms::HEAD | ms::MAINHAND | ms::OFFHAND) && !stack.is_empty() && equip_slot_of(&stack) != e as u8 + 1 {
+            if !matches!(e, ms::HEAD | ms::MAINHAND | ms::OFFHAND) && !stack.is_empty() && crate::game::mob::pickup::slot_for_item(m, &stack) != e {
                 return false;
             }
             // `setItemSlot`: what goes on is heard, except on a mob that was only just made.

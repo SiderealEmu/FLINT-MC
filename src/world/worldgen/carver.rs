@@ -3,7 +3,7 @@
 
 use super::df::Anchors;
 use super::mth;
-use super::providers::{FloatP, HeightP, IntP, between};
+use super::providers::{FloatP, HeightP, IntP, Whole, between};
 use super::rand::Random;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -211,7 +211,7 @@ impl Carver {
                     vertical_rotation: f("vertical_rotation")?,
                     distance_factor: sf("distance_factor")?,
                     thickness: sf("thickness")?,
-                    width_smoothness: s.get("width_smoothness").and_then(|x| x.as_i64()).ok_or("canyon: missing width_smoothness")? as i32,
+                    width_smoothness: s.get("width_smoothness").and_then(|x| x.whole()).ok_or("canyon: missing width_smoothness")? as i32,
                     horizontal_radius_factor: sf("horizontal_radius_factor")?,
                     vertical_default: s.get("vertical_radius_default_factor").and_then(|x| x.as_f64()).unwrap_or(1.0) as f32,
                     vertical_center: s.get("vertical_radius_center_factor").and_then(|x| x.as_f64()).unwrap_or(0.0) as f32,

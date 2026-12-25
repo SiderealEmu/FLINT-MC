@@ -152,6 +152,8 @@ pub struct Titles {
     corners: [Corner; 4],
     /// Until when a real title shows.
     busy: Option<Instant>,
+    /// The line has no room for a picture before then.
+    held: Option<Instant>,
     /// When the last picture went.
     sent: Option<Instant>,
     /// Fade in, stay and fade out of real titles, in ticks.
@@ -172,7 +174,7 @@ const TIMES: [i32; 3] = [10, 70, 20];
 
 impl Default for Titles {
     fn default() -> Titles {
-        Titles { on: false, corners: Default::default(), busy: None, sent: None, times: TIMES, for_pictures: Some(false) }
+        Titles { on: false, corners: Default::default(), busy: None, held: None, sent: None, times: TIMES, for_pictures: Some(false) }
     }
 }
 
@@ -273,7 +275,12 @@ impl Titles {
     /// When the next picture may go, if one has to.
     pub fn deadline(&self) -> Option<Instant> {
         let due = self.turn()?.1.due?;
-        Some([self.busy, self.sent.map(|s| s + APART)].into_iter().flatten().fold(due, Instant::max))
+        Some([self.busy, self.held, self.sent.map(|s| s + APART)].into_iter().flatten().fold(due, Instant::max))
+    }
+
+    /// The line has no room for the one that is due: it waits, and by then it may be another.
+    pub fn hold(&mut self, until: Instant) {
+        self.held = Some(until);
     }
 
     /// The title to send now, if it is time for one.
@@ -381,6 +388,12 @@ pub(crate) mod tests {
         t.show(&[], ms(4500));
         assert!(t.next(ms(4500)).is_some());
         assert_eq!(t.deadline(), None);
+        // While the line has no room they wait, and only the newest is sent then.
+        t.show_full(Some(&p), ms(5000));
+        t.hold(ms(5050));
+        assert_eq!((t.next(ms(5049)), t.deadline()), (None, Some(ms(5050))));
+        t.show_full(Some(&FullPicture { pixels: vec![white; 6], ..p.clone() }), ms(5049));
+        assert!(draw(&t.next(ms(5050)).unwrap()).1.values().all(|c| *c == white));
     }
 
     #[test]
