@@ -67,6 +67,16 @@ impl Sim {
             let burns = e.fire > 0 && !immune;
             match deed {
                 // `BaseFireBlock.fireIgnite` (an item's fire is never below 0) and `igniteForSeconds(8)`.
+                // (Only its data says so: what is not living never thaws by itself.)
+                Deed::Is(EffectKind::Freeze) => {
+                    let m = e.more_mut();
+                    m.frozen = (m.frozen + 1).min(crate::game::mob::motion::TICKS_TO_FREEZE);
+                }
+                Deed::Is(EffectKind::ClearFreeze) => {
+                    if let Some(m) = &mut e.more {
+                        m.frozen = 0;
+                    }
+                }
                 Deed::Is(EffectKind::FireIgnite) if !immune => self.entity_ignite(id, 160),
                 Deed::Is(EffectKind::LavaIgnite) if !immune => self.entity_ignite(id, 300),
                 Deed::Is(EffectKind::Extinguish) => e.fire = e.fire.min(0),

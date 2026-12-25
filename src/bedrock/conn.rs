@@ -303,6 +303,9 @@ struct Conn {
     want_join: bool,
     /// The client has the pack that gives it Java's look (src/looks).
     java_look: bool,
+    /// That pack as this client was told of it, and what is in it.
+    look_pack: Option<&'static BedrockPack>,
+    look_parts: crate::looks::bedrock::Parts,
     /// The client has a pack with Flint's own hand for displays (`hand`).
     own_hand: bool,
     /// A plugin has the camera (`scene`).
@@ -708,6 +711,8 @@ impl Conn {
             joined: false,
             want_join: false,
             java_look: false,
+            look_pack: None,
+            look_parts: Default::default(),
             own_hand: false,
             plugins_sent: false,
             in_scene: false,
@@ -1302,6 +1307,9 @@ impl Conn {
 
     fn login_success(&mut self) {
         self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_LOGIN_SUCCESS));
+        let (look, parts) = crate::looks::for_bedrock().unzip();
+        self.look_pack = look;
+        self.look_parts = parts.unwrap_or_default();
         // The client downloads the packs it does not have over this connection.
         let (packs, required) = self.packs();
         self.send(RESOURCE_PACKS_INFO, |b| {
@@ -1334,7 +1342,7 @@ impl Conn {
     /// the one that draws pictures on the screen, if a plugin shows any, and the one that gives
     /// them Java's look (src/looks).
     fn packs(&self) -> (Vec<&'static BedrockPack>, bool) {
-        let (plugins, look) = (content::get().and_then(|c| c.bedrock_pack()), crate::looks::bedrock_pack());
+        let (plugins, look) = (content::get().and_then(|c| c.bedrock_pack()), self.look_pack);
         let drawn = Self::pictures_pack();
         let required = plugins.is_some() && self.cfg.plugins.require_pack || look.is_some() && self.cfg.looks.require_pack;
         (plugins.into_iter().chain(drawn).chain(look).collect(), required)
@@ -1354,7 +1362,7 @@ impl Conn {
             }
             required || sent || crate::looks::has_taken(file, pack, self.uuid)
         };
-        let look = crate::looks::bedrock_pack().map(|p| taken(p, "java_on_bedrock", self.look_sent));
+        let look = self.look_pack.map(|p| taken(p, "java_on_bedrock", self.look_sent));
         self.titles.on = Self::pictures_pack().is_some_and(|p| taken(p, "pictures_on_bedrock", self.pictures_sent));
         self.java_look = look.unwrap_or(self.java_look);
         // (Both of these packs have it.)
@@ -1435,7 +1443,7 @@ impl Conn {
         // One piece per batch: a batch may not grow past what one packet can hold.
         self.flush_batch();
         if start + PACK_CHUNK >= p.zip.len() {
-            self.look_sent |= crate::looks::bedrock_pack().is_some_and(|l| l.id == p.id);
+            self.look_sent |= self.look_pack.is_some_and(|l| l.id == p.id);
             self.pictures_sent |= p.id == pictures::pack().id;
             self.plugins_sent |= content::get().and_then(|c| c.bedrock_pack()).is_some_and(|l| l.id == p.id);
             self.next_pack();
@@ -2409,7 +2417,7 @@ impl Conn {
         }
         let mut shown = super::mobs::Shown::of(m, self.own_hand);
         shown.dim = self.dim.bedrock_id();
-        shown.any_pose = self.java_look && crate::looks::parts().stands;
+        shown.any_pose = self.java_look && self.look_parts.stands;
         if shown.paddles != [false; 2] && !self.rowing.contains(&m.id) {
             self.rowing.push(m.id);
         }
