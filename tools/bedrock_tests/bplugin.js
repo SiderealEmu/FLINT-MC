@@ -3468,6 +3468,73 @@ async function rigging(c, run, pack, eye, start) {
   await clean(); await run('/clear')
 }
 
+// A button, a lever and a torch of a plugin (API 0.112), of the rigging plugin too: how each is drawn on
+// a floor, a wall and a ceiling, and that a player presses, pulls and puts them out.
+async function fixings(c, run, pack, eye, start) {
+  const plain = v => v && v.value !== undefined && v.type !== undefined ? plain(v.value) : Array.isArray(v) ? v.map(plain) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)])) : v
+  const rid = BigInt(start.runtime_entity_id), fx = Math.floor(eye.x), fy = Math.round(eye.y - 1.62), fz = Math.floor(eye.z)
+  await run('/clear'); await run('/gamemode creative')
+  const clean = async () => { await run(`/fill ${fx - 6} ${fy} ${fz - 6} ${fx + 6} ${fy + 5} ${fz + 6} air`, 250); await run('/kill @e[type=item]') }
+  await run(`/tp BedPlug ${fx + 0.5} ${fy} ${fz + 0.5}`, 500); await clean()
+  const files = unzip(Buffer.concat(pack.all[0].chunks.map(p => Buffer.from(p.payload))))
+  const def = n => { const d = (start.block_properties || []).find(b => b.name === 'rigging:' + n); return d ? plain(d.state) : {} }
+  const looks = (b, state) => {
+    const met = t => { const m = /^\(*query\.block_state\('([\w:]+)'\) == '(\w+)'\)*$/.exec(t.trim()); if (!m) throw new Error('condition ' + t); return state[m[1]] === m[2] }
+    const parts = [b.components, ...(b.permutations || []).filter(p => p.condition.split('&&').every(met)).map(p => p.components)]
+    const last = k => parts.map(p => p && p['minecraft:' + k]).filter(Boolean).pop() || {}
+    const s = last('selection_box')
+    return [last('geometry').identifier.replace('geometry.flint_', ''), last('transformation').RY || 0, plain(s.origin).join(), plain(s.size).join(), Object.values(last('material_instances').materials || {}).map(m => m.texture).sort().join(), last('light_emission').emission || 0]
+  }
+  const all = (face, facing, powered) => ({ 'flint:face': face, 'flint:facing': facing, 'flint:powered': powered })
+  let got = [], solid = []
+  try {
+    const [button, pin, light] = ['brass_button', 'belaying_pin', 'signal_light'].map(def)
+    solid = [button, pin, light].map(b => b.components['minecraft:collision_box'].enabled)
+    got = [looks(button, all('floor', 'north', 'false')), looks(button, all('wall', 'east', 'true')), looks(pin, all('ceiling', 'south', 'false')), looks(pin, all('floor', 'west', 'true')),
+      looks(light, { 'flint:facing': 'up', 'flint:lit': 'true' }), looks(light, { 'flint:facing': 'south', 'flint:lit': 'false' })]
+  } catch (e) { got = [[e.message]] }
+  check('a button, a lever and a torch have a geometry for each thing they are on', got.map(g => g.slice(0, 2).join(' ')).join() === 'button 0,buttonpressedwall 3,leverceiling 0,leveron 1,torch 0,torchleaning 2' &&
+    got.every(g => files[`models/blocks/flint_${g[0]}.geo.json`]) && files['models/blocks/flint_buttonitem.geo.json'] && !solid.some(Boolean) && got[1][3] === '6,4,1' && got[4][4] !== got[5][4] && got[4][5] === 14 && got[5][5] === 0, short([got, solid]))
+
+  const reg = ((c.got.item_registry || [])[0] || {}).itemstates || []
+  const click = async (item, pos, face) => {
+    for (let i = 0; i < 4; i++) { input(c, { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, { yaw: -90, head_yaw: -90, pitch: 0 }); await sleep(50) }
+    c.got.update_block = []; c.got.play_sound = []; c.got.level_sound_event = []
+    c.queue('inventory_transaction', { transaction: { legacy: { legacy_request_id: 0, legacy_transactions: undefined }, transaction_type: 'item_use', actions: [],
+      transaction_data: { action_type: 'click_block', trigger_type: 'player_input', block_position: pos, face, hotbar_slot: 0, hand: 'main_hand',
+        held_item: item || { network_id: 0 }, player_pos: { x: fx + 0.5, y: eye.y, z: fz + 0.5 }, click_pos: { x: 0.5, y: 0.5, z: 0.5 }, block_runtime_id: 0, client_prediction: 'success', client_cooldown_state: 'off' } } })
+    await sleep(400)
+  }
+  const ids = pos => (c.got.update_block || []).filter(p => p.position.x === pos.x && p.position.y === pos.y && p.position.z === pos.z && p.layer === 0).map(p => p.block_runtime_id >>> 0)
+  const id = (name, s) => blockHashStates('rigging:' + name, Object.fromEntries(Object.entries(s).map(([k, v]) => ['flint:' + k, v]))) >>> 0
+  const there = async (pos, b) => (await run(`/execute if block ${pos.x} ${pos.y} ${pos.z} ${b}`, 250)).some(t => t.includes('Test passed'))
+  const wall = { x: fx + 2, y: fy + 1, z: fz }, on = { ...wall, x: wall.x - 1 }, lamp = { ...wall, x: wall.x + 1 }
+  await run(`/setblock ${wall.x} ${wall.y} ${wall.z} stone`); await run(`/setblock ${lamp.x} ${lamp.y} ${lamp.z} redstone_lamp`)
+  const put = async name => {
+    await run(`/setblock ${on.x} ${on.y} ${on.z} air`); c.got.inventory_slot = []
+    await run(`/item replace entity BedPlug hotbar.0 with rigging:${name}`, 400)
+    const want = (reg.find(e => e.name === 'rigging:' + name) || {}).runtime_id, slot = (c.got.inventory_slot || []).filter(p => p.item && p.item.network_id === want).pop()
+    if (!slot) return false
+    c.queue('mob_equipment', { runtime_entity_id: rid, item: slot.item, slot: 0, selected_slot: 0, window_id: 'inventory' }); await sleep(250)
+    await click(slot.item, wall, 4); const told = ids(on)
+    await run('/clear', 300); c.queue('mob_equipment', { runtime_entity_id: rid, item: { network_id: 0 }, slot: 0, selected_slot: 0, window_id: 'inventory' }); await sleep(200)
+    return told.pop()
+  }
+  const west = powered => ({ face: 'wall', facing: 'west', powered })
+  const first = await put('brass_button'); await click(null, on, 4)
+  const did = [first === id('brass_button', west('false')), ids(on).pop() === id('brass_button', west('true')), await there(lamp, 'redstone_lamp[lit=true]'), (c.got.play_sound || []).some(p => p.name === 'block.bell.hit')]
+  await sleep(900); did.push(ids(on).pop() === id('brass_button', west('false')))
+  check('a Bedrock player puts a button on a wall and presses it, and it comes out again', did.every(Boolean), short([did, (c.got.play_sound || []).map(p => p.name), (c.got.level_sound_event || []).map(p => p.sound_id || p.sound)]))
+  const lever = await put('belaying_pin'); await click(null, on, 4); const pulled = [lever === id('belaying_pin', west('false')), ids(on).pop() === id('belaying_pin', west('true'))]
+  await click(null, on, 4); pulled.push(ids(on).pop() === id('belaying_pin', west('false')))
+  check('pulls a lever and puts it back', pulled.every(Boolean), short(pulled))
+  const torch = await put('signal_light'), burns = lit => id('signal_light', { facing: 'west', lit })
+  const light = [torch === burns('true')]; await click(null, on, 4); light.push(ids(on).pop() === burns('false')); await click(null, on, 4); light.push(ids(on).pop() === burns('true'))
+  await run(`/setblock ${wall.x} ${wall.y} ${wall.z} air`, 400); light.push(await there(on, 'air'))
+  check('puts a torch out and lights it again, and it drops with its wall', light.every(Boolean), short(light))
+  await clean(); await run('/clear')
+}
+
 // The example written in JavaScript (plugin-sdk/js/examples/fortune): its cookie is eaten and the
 // paper in it read a second later, and it waits for the answer to a form.
 async function fortune(c, run, eye, rid) {
@@ -4780,7 +4847,7 @@ async function main() {
   if (has('smithy')) await smithy(c, run, eye)
   if (has('runes')) await runes(c, run, eye, BigInt(start.runtime_entity_id))
   if (has('vats')) await vats(c, run, pack, eye, start)
-  if (has('rigging')) await rigging(c, run, pack, eye, start)
+  if (has('rigging')) { await rigging(c, run, pack, eye, start); await fixings(c, run, pack, eye, start) }
   if (has('tongues')) await tongues(c, run, pack, eye)
   if (has('almanac')) await almanac(c, run)
   if (has('survey')) await survey(c, run)

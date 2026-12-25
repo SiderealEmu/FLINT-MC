@@ -20,7 +20,7 @@ const SOUTH: u8 = 3;
 const EAST: u8 = 5;
 
 /// A player who holds some of a plugin's block and uses it on a face of the block at `on`.
-fn hang(s: &mut Sim, id: i32, name: &str, on: P, face: u8) {
+pub(super) fn hang(s: &mut Sim, id: i32, name: &str, on: P, face: u8) {
     let c = content::get().unwrap();
     let stack = c.stack(&c.items[c.block(name).unwrap().item], 64);
     let p = s.players.get_mut(&id).unwrap();
@@ -31,7 +31,7 @@ fn hang(s: &mut Sim, id: i32, name: &str, on: P, face: u8) {
 }
 
 /// The plugin items that lie around, which are cleared away.
-fn dropped(s: &mut Sim) -> Vec<String> {
+pub(super) fn dropped(s: &mut Sim) -> Vec<String> {
     let c = content::get().unwrap();
     let id = |e: &Entity| if let Body::Item { stack, .. } = &e.body { c.of(stack).map(|i| i.id.clone()) } else { None };
     let all = s.entities.values().filter_map(id).collect();

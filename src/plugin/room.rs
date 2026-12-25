@@ -56,7 +56,7 @@ fn kind(pool: Pool) -> (u8, &'static str) {
         (Form::Panel(_), _) => (5, "Boards on walls"),
         (Form::Flat, false) => (6, "Sheets, plates, rails and levels of liquids"),
         (Form::Flat, true) => (7, "Rails, ladders and liquids in water"),
-        (Form::Plant, _) => (8, "Plants, each stage"),
+        (Form::Plant, _) => (8, "Plants, each stage, torches and levers"),
         (Form::Climbed, _) => (9, "Ladders and climbing plants"),
         (Form::Barrier(_), _) => (10, "Fences and walls"),
         (Form::Like(Shape::Stairs, _), _) => (11, "Stairs"),
@@ -67,7 +67,10 @@ fn kind(pool: Pool) -> (u8, &'static str) {
         (Form::Like(Shape::Pane, _), _) => (16, "Panes and bars"),
         (Form::Like(Shape::Chain, _), _) => (17, "Chains"),
         (Form::Like(Shape::Lantern, _), _) => (18, "Lanterns"),
-        (Form::Like(..), _) => (19, "Others"),
+        (Form::Like(Shape::Button(_), _), _) => (19, "Buttons (of the material with the fewest left)"),
+        (Form::OnWall(_), _) => (20, "Buttons, levers and torches on walls"),
+        (Form::Hanging, _) => (21, "Levers on ceilings"),
+        (Form::Like(..), _) => (22, "Others"),
     }
 }
 
@@ -117,7 +120,7 @@ pub fn takers() -> Vec<(String, usize)> {
 pub fn without() -> (Vec<&'static str>, Vec<&'static str>) {
     let all: Vec<_> = blocks::registry().custom().map(|(c, ..)| c).collect();
     let bodies: Vec<Body> = all.iter().map(|c| c.body()).collect();
-    let none = all.iter().zip(java_blocks::find_room(&bodies)).filter(|(_, room)| !(room.dry && room.wet)).map(|(c, _)| *c);
+    let none = all.iter().zip(java_blocks::find_room(&bodies)).filter(|(_, room)| !room.is_whole()).map(|(c, _)| *c);
     let (apart, plain): (Vec<&blocks::Custom>, Vec<&blocks::Custom>) = none.partition(|c| java_blocks::goes_on(c.body()));
     let drawn = apart.into_iter().filter(|c| c.look != blocks::Look::Unseen);
     (plain.into_iter().map(|c| c.name).collect(), drawn.map(|c| c.name).collect())

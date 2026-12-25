@@ -3274,7 +3274,7 @@ impl CustomBlock {
     /// A ladder of this plugin's own, with one picture that has holes between its rungs. It hangs on
     /// the sides of full blocks, and everybody climbs on it. It starts out like vanilla's.
     ///
-    /// Java's game has room for 18 of them, all plugins of a server together: they share 75 looks with
+    /// Java's game has room for 16 of them, all plugins of a server together: they share 67 looks with
     /// plants one climbs in ([`CustomBlock::climbable`]) and take 4 each. Entities show Java players
     /// any more.
     pub fn ladder(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
@@ -3314,6 +3314,41 @@ impl CustomBlock {
     /// way to combine the values of its properties is one. Entities show Java players any more.
     pub fn panel(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
         CustomBlock { turns: BlockTurn::Horizontal, ..CustomBlock::swinging(name, display_name, texture, BlockShape::Panel) }.hardness(1.0)
+    }
+    /// A button of this plugin's own: on a floor, a wall or a ceiling, and it gives redstone power for a
+    /// moment when somebody presses it. It works and sounds as one of oak, unless
+    /// [`CustomBlock::material`] says that it is of stone or metal: then as one of stone, which arrows do
+    /// not press. Its picture is that of what it is made of, of which it shows the middle.
+    ///
+    /// There is no end to those Java players can see: past the first nine of wood and two of stone, and
+    /// on walls, entities show them.
+    pub fn button(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock::swinging(name, display_name, texture, BlockShape::Button).hardness(0.5)
+    }
+    /// A lever of this plugin's own, which stays on until somebody uses it again. The picture `stick` is
+    /// laid out as the game's: the stick is the two columns of pixels in the middle, from the seventh
+    /// row down. `foot` is the picture its foot is cut from (the game's has cobblestone).
+    ///
+    /// There is no end to those Java players can see: past the first two, and on walls, entities show
+    /// them.
+    pub fn lever(name: &str, display_name: &str, stick: &[u8], foot: &[u8]) -> CustomBlock {
+        CustomBlock::swinging(name, display_name, stick, BlockShape::Lever).hardness(0.5).top(foot)
+    }
+    /// A torch of this plugin's own: it stands on the ground or leans from a wall, and breaks at a touch.
+    /// Its picture is laid out as the game's: the two columns of pixels in the middle, from the seventh
+    /// row down. It is as bright as vanilla's unless [`CustomBlock::light`] says otherwise, and has no
+    /// flame that flickers and no smoke. It may have properties:
+    ///
+    /// ```ignore
+    /// CustomBlock::torch("lamp", "Lamp", burning).property("lit", [
+    ///     BlockValue::new("true"),
+    ///     BlockValue::new("false").texture(out).light(0),
+    /// ])
+    /// ```
+    ///
+    /// There is no end to those Java players can see: past the first one, entities show those on walls.
+    pub fn torch(name: &str, display_name: &str, texture: &[u8]) -> CustomBlock {
+        CustomBlock::swinging(name, display_name, texture, BlockShape::Torch).hardness(0.0).light(14)
     }
     /// Everybody climbs up and down in this chain or plant, as on a ladder: a rope, a vine. (On a
     /// [`CustomBlock::ladder`] they do so anyway.)

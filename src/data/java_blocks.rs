@@ -71,7 +71,7 @@
 //!
 //! Without plugin blocks nothing is translated.
 
-use super::blocks::{BlockDef, Body, COVERED, Look, Opens, Registry, SIDES, Shape, Stand, Turn, registry};
+use super::blocks::{BlockDef, Body, COVERED, Clicks, Look, Opens, Registry, SIDES, Shape, Stand, Turn, registry};
 use crate::net::buf::{DecodeError, Put, Reader};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
@@ -191,8 +191,11 @@ fn like_carriers(shape: Shape) -> (&'static [&'static str], &'static [bool]) {
         Shape::Pane => (&PANE_CARRIERS, &[true]),
         Shape::Chain => (&CHAIN_CARRIERS, &[true]),
         Shape::Lantern => (&LANTERN_CARRIERS, &[true]),
+        // (The way they face says which of theirs are spare: `drawn`.)
+        Shape::Button(Clicks::Wood) => (&WOOD_BUTTONS, &[]),
+        Shape::Button(Clicks::Stone) => (&STONE_BUTTONS, &[]),
         Shape::Cube | Shape::Slab | Shape::Rod | Shape::Plant | Shape::TallPlant | Shape::Fence | Shape::Wall => (&[], &[]),
-        Shape::Thin | Shape::Plate(_) | Shape::Rail(_) | Shape::Fluid | Shape::Ladder | Shape::Panel => (&[], &[]),
+        Shape::Thin | Shape::Plate(_) | Shape::Rail(_) | Shape::Fluid | Shape::Ladder | Shape::Panel | Shape::Lever | Shape::Torch => (&[], &[]),
     }
 }
 
@@ -243,6 +246,31 @@ const SHELF_CARRIERS: [&str; 13] = [
     "poplar_shelf",
 ];
 
+/// The ones that carry buttons on floors and ceilings, where one that faces north looks as one that
+/// faces south does: those that sound the same, as the client makes the sound by itself, and the
+/// ones people build least with first.
+const WOOD_BUTTONS: [&str; 9] = [
+    "acacia_button",
+    "jungle_button",
+    "dark_oak_button",
+    "birch_button",
+    "spruce_button",
+    "oak_button",
+    "mangrove_button",
+    "pale_oak_button",
+    "poplar_button",
+];
+const STONE_BUTTONS: [&str; 2] = ["polished_blackstone_button", "stone_button"];
+
+/// The one that carries what is on a wall and small. The game never has one with power that no
+/// string is tied to: one state for each way it faces.
+const WALL_CARRIER: &str = "tripwire_hook";
+
+/// The one that carries what hangs down from a ceiling, and how many of its states do: the others
+/// are for what one climbs in.
+const CEILING_CARRIER: &str = "weeping_vines";
+const CEILING_STATES: usize = 8;
+
 /// The spare vanilla states that can carry one kind of plugin block state: blocks of a form,
 /// dry or in water.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -275,11 +303,39 @@ pub enum Form {
     Climbed,
     /// Boards on a wall, by the way they face (an index into `Turn::Horizontal`'s).
     Panel(usize),
+    /// Buttons, levers and torches on a wall, by the way they face (as for boards).
+    OnWall(usize),
+    /// Levers on a ceiling.
+    Hanging,
 }
 
-/// The state of a fence or wall that one of its states is drawn as: a wall stands without a post
-/// only between two sides, or two pairs of them, that are as high as each other.
+impl Form {
+    /// Whether what is on walls has it, which finds a spare state or none apart from what the same
+    /// block looks like on the ground (`Room`).
+    fn is_on_wall(self) -> bool {
+        matches!(self, Form::OnWall(_))
+    }
+}
+
+/// The state that one of the states of a fence, a wall, a button or a lever is drawn as. A wall
+/// stands without a post only between two sides, or two pairs of them, that are as high as each
+/// other. On floors and ceilings a button looks the same from both sides, and a lever that is down
+/// as one that is up and faces the other way.
 pub fn drawn(shape: Shape, state: usize) -> usize {
+    if let Shape::Button(_) | Shape::Lever = shape {
+        if shape.says(state, "face") == "wall" {
+            return state;
+        }
+        return match (shape, shape.says(state, "facing")) {
+            (Shape::Lever, _) if shape.says(state, "powered") == "false" => state,
+            (Shape::Lever, "north") => shape.with(shape.powered(state, false), "facing", "south"),
+            (Shape::Lever, "south") => shape.with(shape.powered(state, false), "facing", "north"),
+            (Shape::Lever, "west") => shape.with(shape.powered(state, false), "facing", "east"),
+            (Shape::Lever, _) => shape.with(shape.powered(state, false), "facing", "west"),
+            (_, "north" | "south") => shape.with(state, "facing", "south"),
+            _ => shape.with(state, "facing", "west"),
+        };
+    }
     if shape != Shape::Wall {
         return state;
     }
@@ -311,6 +367,16 @@ impl Pool {
                 }
             }
             (_, Shape::Panel) => Form::Panel(stand.way),
+            (_, Shape::Torch) => match stand.way {
+                0 => Form::Plant,
+                way => Form::OnWall(way - 1),
+            },
+            (_, shape @ (Shape::Button(_) | Shape::Lever)) => match (shape.says(stand.way, "face"), shape) {
+                ("wall", _) => Form::OnWall(way_of(shape.says(stand.way, "facing"))),
+                (_, Shape::Button(_)) => Form::Like(shape, drawn(shape, stand.way)),
+                ("ceiling", _) => Form::Hanging,
+                _ => Form::Plant,
+            },
             (_, Shape::Thin | Shape::Plate(_) | Shape::Rail(_)) => Form::Flat,
             (_, Shape::Fluid) => return Pool { form: Form::Flat, wet: body.shape.is_deep(stand.way) },
             (_, Shape::Fence | Shape::Wall) => match body.shape.joins(stand.way) {
@@ -341,10 +407,14 @@ impl Pool {
             Form::Flat => 2 * 14 + 48,
             Form::Climbed if self.wet => 0,
             // The ages of three vines but one of each.
-            Form::Climbed => VINE_CARRIERS.len() * 25,
+            Form::Climbed => VINE_CARRIERS.len() * 25 - CEILING_STATES,
+            Form::OnWall(_) | Form::Hanging if self.wet => 0,
+            Form::OnWall(_) => 1,
+            Form::Hanging => CEILING_STATES,
             // The ways a shelf can go on to its neighbours, but for the one alone.
             Form::Panel(_) => SHELF_CARRIERS.len() * 3,
             Form::Rod(_) => ROD_CARRIERS.len() * 4,
+            Form::Like(shape @ Shape::Button(_), _) => like_carriers(shape).0.len(),
             Form::Like(shape, _) => {
                 let (names, powers) = like_carriers(shape);
                 names.len() * powers.len()
@@ -378,10 +448,22 @@ impl Pool {
             Form::Plant => Box::new(PLANT_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet)).filter(|&s| reg.prop(s, "attached") != Some("true"))),
             Form::Flat if wet => Box::new(spare(reg, WET_FLAT_CARRIER, false)),
             Form::Flat => Box::new(FLAT_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet)).filter(|&s| reg.prop(s, "attached") != Some("false"))),
-            Form::Climbed => Box::new(VINE_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet)).filter(|&s| reg.prop(s, "berries") != Some("true"))),
+            Form::Climbed => {
+                let vines = VINE_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet));
+                Box::new(vines.filter(|&s| reg.prop(s, "berries") != Some("true")).take(self.capacity()))
+            }
+            // (The last of the vines carries none one climbs in with these.)
+            Form::Hanging => Box::new(spare(reg, CEILING_CARRIER, wet).skip(25 - CEILING_STATES)),
+            Form::OnWall(way) => {
+                let facing = Turn::Horizontal.property().map(|(_, values, _)| values[way]);
+                Box::new(spare(reg, WALL_CARRIER, wet).filter(move |&s| reg.prop(s, "facing") == facing))
+            }
             Form::Panel(way) => {
                 let facing = Turn::Horizontal.property().map(|(_, values, _)| values[way]);
                 Box::new(SHELF_CARRIERS.iter().flat_map(move |name| spare(reg, name, wet)).filter(move |&s| reg.prop(s, "facing") == facing))
+            }
+            Form::Like(shape @ Shape::Button(_), state) => {
+                Box::new(like_carriers(shape).0.iter().filter_map(|name| reg.block(name)).map(move |b| b.base + state as u16))
             }
             Form::Like(shape, state) => {
                 let (names, powers) = like_carriers(shape);
@@ -410,7 +492,7 @@ fn look_of(body: Body, stand: Stand) -> usize {
     match body.shape {
         _ if body.look == Look::Unseen => stand.value,
         Shape::Fence => 0,
-        Shape::Wall => drawn(Shape::Wall, stand.way),
+        shape @ (Shape::Wall | Shape::Button(_) | Shape::Lever) => drawn(shape, stand.way),
         Shape::Plate(_) => body.shape.is_on(stand.way) as usize,
         // (Levels past that of one with more of it on top are never there.)
         Shape::Fluid => {
@@ -435,13 +517,14 @@ pub fn pools(body: Body) -> Vec<Pool> {
     looks.collect::<std::collections::BTreeSet<_>>().into_iter().map(|(pool, _)| pool).collect()
 }
 
-/// Whether a block finds a spare state for each of its looks: for those out of water, and for
-/// those in it. The two go together for all but ladders and what lies flat, which can have a look
-/// of their own on land alone.
+/// Whether a block finds a spare state for each of its looks: for those out of water, for those in
+/// it, and for those of buttons, levers and torches on walls. The first two go together for all but
+/// ladders and what lies flat, which can have a look of their own on land alone.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Room {
     pub dry: bool,
     pub wet: bool,
+    pub walls: bool,
 }
 
 /// Which of these blocks find a spare state for each of their looks: the first ones do. The
@@ -475,9 +558,18 @@ pub fn taken(blocks: &[Body]) -> BTreeMap<Pool, (usize, usize)> {
 }
 
 impl Room {
+    /// Whether the block has all the states it needs.
+    pub fn is_whole(self) -> bool {
+        self.dry && self.wet && self.walls
+    }
+
     /// Whether the block has the states of this pool that it needs.
     fn has(self, pool: Pool) -> bool {
-        if pool.wet { self.wet } else { self.dry }
+        match pool.form {
+            form if form.is_on_wall() => self.walls,
+            _ if pool.wet => self.wet,
+            _ => self.dry,
+        }
     }
 }
 
@@ -547,10 +639,13 @@ fn share<'a>(blocks: &[Body], pools: impl Fn(usize) -> &'a [Pool], hollow: &BTre
         out[k] = if blocks[k].shape.is_flat() || blocks[k].shape == Shape::Ladder {
             let (wet, dry): (Vec<Pool>, Vec<Pool>) = pools(k).iter().partition(|pool| pool.wet);
             let dry = take(&dry);
-            Room { dry, wet: dry && take(&wet) }
+            Room { dry, wet: dry && take(&wet), walls: true }
+        } else if blocks[k].shape.is_fixed() {
+            let (walls, others): (Vec<Pool>, Vec<Pool>) = pools(k).iter().partition(|pool| pool.form.is_on_wall());
+            Room { dry: take(&others), wet: true, walls: take(&walls) }
         } else {
             let fits = take(pools(k));
-            Room { dry: fits, wet: fits }
+            Room { dry: fits, wet: fits, walls: true }
         };
     }
     (out, used)
@@ -581,6 +676,14 @@ fn kept(reg: &Registry, carrier: &BlockDef, state: u16) -> u16 {
         reg.with_prop(state, "age", "0")
     } else if SHELF_CARRIERS.contains(&carrier.name) {
         if reg.prop(state, "powered") == Some("true") { state } else { reg.with_prop(state, "side_chain", "unconnected") }
+    } else if WOOD_BUTTONS.contains(&carrier.name) || STONE_BUTTONS.contains(&carrier.name) {
+        match (reg.prop(state, "face"), reg.prop(state, "facing")) {
+            (Some("floor" | "ceiling"), Some("south")) => reg.with_prop(state, "facing", "north"),
+            (Some("floor" | "ceiling"), Some("west")) => reg.with_prop(state, "facing", "east"),
+            _ => state,
+        }
+    } else if carrier.name == WALL_CARRIER {
+        if reg.prop(state, "attached") == Some("true") { state } else { reg.with_prop(state, "powered", "false") }
     } else if reg.prop(state, "powered").is_some() {
         // A door, trapdoor or fence gate.
         reg.with_prop(state, "powered", "false")
@@ -718,12 +821,15 @@ pub fn is_apart(state: u16) -> bool {
 }
 
 /// The vanilla state a plugin block's state looks like where it has no look of its own:
-/// stairs, doors and the like as vanilla's of about the same material, another block as the one
-/// it was made from.
+/// stairs, doors and the like as vanilla's of about the same material, a torch as vanilla's, and
+/// another block as the one it was made from.
 pub fn look_alike(reg: &Registry, state: u16) -> u16 {
     if super::places::is_other(state) {
         let wet = reg.prop(state, "waterlogged").unwrap_or("false");
         return reg.state(HIDDEN, |k| (k == "waterlogged").then_some(wet)).unwrap_or(0);
+    }
+    if super::blocks::custom(reg.block_of(state).name).is_some_and(|c| c.body().shape == Shape::Torch) {
+        return reg.form_of(state).unwrap_or(0);
     }
     let like = reg.like(state).or_else(|| reg.template_of(state)).unwrap_or(0);
     // (A client sees by itself that there is more water above.)
@@ -911,6 +1017,20 @@ fn conditions_of<'a>(all: &[(&'a str, &[&'a str])], states: impl Iterator<Item =
     out.into_iter().map(|one| said(one).collect()).collect()
 }
 
+/// One of `Turn::Horizontal`'s ways, as an index into them.
+fn way_of(facing: &str) -> usize {
+    Turn::Horizontal.property().and_then(|(_, values, _)| values.iter().position(|v| *v == facing)).unwrap_or(0)
+}
+
+/// How the game turns a button or a lever (about x, then about y) in one of its states.
+pub fn turned_on(face: &str, facing: &str) -> (u32, u32) {
+    match face {
+        "ceiling" => (180, (way_turned(facing) + 180) % 360),
+        "wall" => (90, way_turned(facing)),
+        _ => (0, way_turned(facing)),
+    }
+}
+
 /// How far what faces a way is turned about y, if it faces north by itself.
 fn way_turned(facing: &str) -> u32 {
     match facing {
@@ -951,6 +1071,11 @@ fn own_model(reg: &Registry, carrier: &BlockDef, state: u16) -> Model {
         let (model, turned) = swing_model(shape, (state - carrier.base) as usize, turns);
         return Model { name: format!("{bare}{model}"), turned, locked: shape == Shape::Gate };
     }
+    if WOOD_BUTTONS.contains(&carrier.name) || STONE_BUTTONS.contains(&carrier.name) {
+        let face = reg.prop(state, "face").unwrap_or_default();
+        let turned = turned_on(face, reg.prop(state, "facing").unwrap_or_default());
+        return Model { name: format!("{bare}{}", if is("powered", "true") { "_pressed" } else { "" }), turned, locked: face == "wall" };
+    }
     let (name, y) = match carrier.name {
         SLAB_CARRIER => (if is("sculk_sensor_phase", "inactive") { "sculk_sensor_inactive" } else { "sculk_sensor_active" }.into(), 0),
         "tripwire" => {
@@ -972,6 +1097,10 @@ fn own_model(reg: &Registry, carrier: &BlockDef, state: u16) -> Model {
                 }
             };
             (format!("tripwire_{}{model}", if is("attached", "true") { "attached_" } else { "" }), y)
+        }
+        WALL_CARRIER => {
+            let tied = if is("attached", "true") { "_attached" } else { "" };
+            (format!("{bare}{tied}{}", if is("powered", "true") { "_on" } else { "" }), way_turned(reg.prop(state, "facing").unwrap_or_default()))
         }
         "cave_vines" if is("berries", "true") => ("cave_vines_lit".into(), 0),
         name if LANTERN_CARRIERS.contains(&name) && is("hanging", "true") => (format!("{bare}_hanging"), 0),
@@ -1078,7 +1207,7 @@ mod tests {
     use super::*;
     use crate::data::blocks::{Rails, TEST_BOOSTER, TEST_DETECTOR, TEST_PAD, TEST_PLATE, TEST_RAIL, TEST_SCALE, TEST_WALL, TEST_WINDOW, Turn};
     use crate::data::blocks::{TEST_AXLE, TEST_DOOR, TEST_FENCE, TEST_GATE, TEST_HALVES, TEST_HATCH, TEST_HERB, TEST_PANE, TEST_SHAFT, TEST_STAIRS, TEST_STEP};
-    use crate::data::blocks::{TEST_CHAIN, TEST_LADDER, TEST_LANTERN, TEST_PANEL, TEST_VINE};
+    use crate::data::blocks::{TEST_BUTTON, TEST_CHAIN, TEST_LADDER, TEST_LANTERN, TEST_LEVER, TEST_PANEL, TEST_TORCH, TEST_VINE};
 
     /// The blocks every test build has, as `assign` takes them.
     fn blocks() -> impl Iterator<Item = Body> {
@@ -1102,6 +1231,11 @@ mod tests {
             Form::Climbed,
             Form::Panel(0),
             Form::Panel(3),
+            Form::OnWall(0),
+            Form::OnWall(3),
+            Form::Hanging,
+            Form::Like(Shape::Button(Clicks::Wood), 2),
+            Form::Like(Shape::Button(Clicks::Stone), 5),
         ] {
             for wet in [false, true] {
                 let pool = Pool { form, wet };
@@ -1267,6 +1401,7 @@ mod tests {
                 .chain([PANE_CARRIERS[0], WET_FLAT_CARRIER, CHAIN_CARRIERS[0], LANTERN_CARRIERS[0], VINE_CARRIERS[0], SHELF_CARRIERS[0]])
                 .chain(FLAT_CARRIERS)
                 .chain(WALL_CARRIERS[..3].iter().copied())
+                .chain([WOOD_BUTTONS[0], WALL_CARRIER, CEILING_CARRIER])
                 .collect()
         );
         let sensor = &all.iter().find(|c| c.name == SLAB_CARRIER).unwrap().variants;
@@ -1455,7 +1590,7 @@ mod tests {
         for of in [Shape::Fence, Shape::Wall] {
             let many = vec![body(of); 17];
             assert!(find_room(&many[..16]).iter().all(|room| room.dry && room.wet));
-            assert_eq!(find_room(&many), (0..17).map(|i| Room { dry: i < 15, wet: i < 15 }).collect::<Vec<_>>());
+            assert_eq!(find_room(&many), (0..17).map(|i| Room { dry: i < 15, wet: i < 15, walls: true }).collect::<Vec<_>>());
             let given = assign(reg, many.iter().copied());
             let states = body(of).states();
             assert!(given[..15 * states].iter().all(|s| matches!(s, Shown::As(_))) && given[15 * states..].iter().all(|s| matches!(s, Shown::Apart(_))));
@@ -1547,19 +1682,98 @@ mod tests {
         assert_eq!(own(real("false", "unconnected")), [("crimson_shelf".into(), 90), ("crimson_shelf_unpowered".into(), 90)]);
         assert_eq!(own(real("true", "center")), [("crimson_shelf".into(), 90), ("crimson_shelf_center".into(), 90)]);
 
-        // There are 75 looks for what one climbs in, 4 chains and lanterns, 39 boards a side: one less
+        // There are 67 looks for what one climbs in, 4 chains and lanterns, 39 boards a side: one less
         // of each where there are more, for all that have none of their own.
         let body = |shape, turn, climbs| Body { look: Look::SeeThrough, shape, turn, climbs, wet: !shape.is_plant(), ..Default::default() };
         let missing = |body: Body, n: usize| find_room(&vec![body; n]).iter().filter(|room| !room.dry).count();
-        assert_eq!((missing(body(Shape::Ladder, Turn::Fixed, true), 20), missing(body(Shape::Plant, Turn::Fixed, true), 80)), (2, 6));
+        assert_eq!((missing(body(Shape::Ladder, Turn::Fixed, true), 20), missing(body(Shape::Plant, Turn::Fixed, true), 80)), (4, 14));
         assert_eq!((missing(body(Shape::Chain, Turn::Fixed, false), 5), missing(body(Shape::Lantern, Turn::Fixed, false), 6)), (2, 3));
         assert_eq!([39, 40].map(|n| missing(body(Shape::Panel, Turn::Horizontal, false), n)), [0, 2]);
         // (In water only 25 states of ladders are to be seen.)
         assert_eq!(find_room(&vec![body(Shape::Ladder, Turn::Fixed, true); 7]).iter().filter(|room| room.dry && !room.wet).count(), 1);
         // Those with fewer looks come first: climbing plants before ladders.
-        let mixed: Vec<Body> = std::iter::repeat_n(body(Shape::Ladder, Turn::Fixed, true), 18).chain([body(Shape::Plant, Turn::Fixed, true); 4]).collect();
+        let mixed: Vec<Body> = std::iter::repeat_n(body(Shape::Ladder, Turn::Fixed, true), 16).chain([body(Shape::Plant, Turn::Fixed, true); 4]).collect();
         let dry: Vec<bool> = find_room(&mixed).iter().map(|room| room.dry).collect();
-        assert!(dry[..17].iter().chain(&dry[18..]).all(|d| *d) && !dry[17]);
+        assert!(dry[..15].iter().chain(&dry[16..]).all(|d| *d) && !dry[15]);
+    }
+
+    /// Buttons, levers and torches borrow what is put on what they are put on: buttons on floors and
+    /// ceilings vanilla's, whose two sides look the same there, torches and levers on the ground small
+    /// plants, levers on ceilings vines, and all of them on walls hooks for strings.
+    #[test]
+    fn what_is_fixed_borrows_buttons_plants_and_hooks() {
+        let reg = registry();
+        for name in WOOD_BUTTONS.iter().chain(&STONE_BUTTONS).chain([&WALL_CARRIER, &CEILING_CARRIER]) {
+            assert!(reg.block(name).is_some(), "{name}");
+        }
+        let of = |s: u16| (reg.block_of(s).name, reg.prop(s, "face").unwrap_or("-"), reg.prop(s, "facing").unwrap_or("-"));
+        let state = |block: &str, all: &[(&str, &'static str)]| {
+            let all = all.to_vec();
+            reg.state(block, |k| all.iter().find(|(name, _)| *name == k).map(|(_, v)| *v)).unwrap()
+        };
+        let looks = |name: &str, face: &str| -> BTreeSet<u16> {
+            states_of(reg.block(name).unwrap()).filter(|&s| reg.prop(s, "face").or(reg.prop(s, "facing")) == Some(face)).map(shown).collect()
+        };
+        // On a floor or a ceiling: a state for each thing one can see, and nobody bumps into them.
+        for face in ["floor", "ceiling"] {
+            for facing in ["north", "south", "west", "east"] {
+                for powered in ["true", "false"] {
+                    let s = state(TEST_BUTTON, &[("face", face), ("facing", facing), ("powered", powered)]);
+                    let seen = if matches!(facing, "north" | "south") { "south" } else { "west" };
+                    assert_eq!((of(shown(s)), reg.prop(shown(s), "powered")), ((WOOD_BUTTONS[0], face, seen), Some(powered)));
+                    let real = |facing| state(WOOD_BUTTONS[0], &[("face", face), ("facing", facing), ("powered", powered)]);
+                    assert_eq!(shown(real(facing)), real(if seen == "south" { "north" } else { "east" }), "a real one shows its other side");
+                }
+            }
+            assert_eq!(looks(TEST_LEVER, face).len(), 4, "a lever that is down is one that is up from behind");
+        }
+        assert!(looks(TEST_LEVER, "floor").iter().all(|s| of(*s).0 == "sugar_cane"));
+        assert!(looks(TEST_LEVER, "ceiling").iter().all(|s| of(*s).0 == CEILING_CARRIER));
+        assert_eq!(looks(TEST_TORCH, "up").len(), 2);
+        let lever = |face, facing, powered| shown(state(TEST_LEVER, &[("face", face), ("facing", facing), ("powered", powered)]));
+        assert_eq!(lever("floor", "east", "true"), lever("floor", "west", "false"));
+        // On walls: there is one hook for each way they face, so entities show those three.
+        for (name, facing) in [TEST_BUTTON, TEST_LEVER, TEST_TORCH].into_iter().flat_map(|name| ["north", "south", "west", "east"].map(|f| (name, f))) {
+            for s in states_of(reg.block(name).unwrap()).filter(|&s| reg.prop(s, "facing") == Some(facing) && reg.prop(s, "face").is_none_or(|f| f == "wall")) {
+                assert_eq!((is_apart(s), of(shown(s))), (true, (WALL_CARRIER, "-", facing)));
+                assert_eq!((reg.prop(shown(s), "attached"), reg.prop(shown(s), "powered")), (Some("false"), Some("true")));
+            }
+        }
+        for name in [TEST_BUTTON, TEST_LEVER, TEST_TORCH] {
+            for s in states_of(reg.block(name).unwrap()) {
+                assert!(reg.shapes[reg.info(shown(s)).shape as usize].is_empty() && reg.info(s).shape == reg.info(shown(s)).shape);
+                assert_eq!(reg.info(shown(s)).dampening, reg.info(s).dampening);
+            }
+        }
+        // What they are like among the blocks of the game.
+        let alike = |s: u16| of(look_alike(reg, s));
+        assert_eq!(alike(state(TEST_BUTTON, &[("face", "wall"), ("facing", "west"), ("powered", "true")])), ("oak_button", "wall", "west"));
+        assert_eq!(alike(state(TEST_TORCH, &[("facing", "west"), ("lit", "false")])), ("wall_torch", "-", "west"));
+        assert_eq!(alike(reg.block(TEST_TORCH).unwrap().default), ("torch", "-", "-"));
+        // A hook with power that no string is tied to is shown without it. The game never has one.
+        let hook = |attached, powered| state(WALL_CARRIER, &[("attached", attached), ("powered", powered), ("facing", "east")]);
+        assert_eq!((shown(hook("false", "true")), shown(hook("true", "true"))), (hook("false", "false"), hook("true", "true")));
+
+        // How many find room, each kind by itself.
+        let body = |shape| Body { look: Look::SeeThrough, shape, turn: if shape == Shape::Torch { Turn::Standing } else { Turn::Fixed }, ..Default::default() };
+        let rooms = |shape, n: usize| find_room(&vec![body(shape); n]);
+        let whole = |shape, n| rooms(shape, n).iter().filter(|room| room.is_whole()).count();
+        assert_eq!((whole(Shape::Torch, 1), whole(Shape::Torch, 2)), (1, 0), "of the only hook all are told");
+        let dry = |shape, n| rooms(shape, n).iter().filter(|room| room.dry).count();
+        assert_eq!((dry(Shape::Button(Clicks::Wood), 9), dry(Shape::Button(Clicks::Wood), 12)), (9, 8));
+        assert_eq!((dry(Shape::Button(Clicks::Stone), 2), dry(Shape::Button(Clicks::Stone), 3)), (2, 1));
+        assert_eq!((dry(Shape::Lever, 2), dry(Shape::Lever, 3), dry(Shape::Torch, 60)), (2, 1, 60));
+        // The game's own models for the real ones stay, turned as its `blockstates` say.
+        let own = |s: u16| {
+            let m = own_model(reg, reg.block_of(s), s);
+            (m.name, m.turned, m.locked)
+        };
+        let button = |face, facing, powered| state("stone_button", &[("face", face), ("facing", facing), ("powered", powered)]);
+        assert_eq!(own(button("ceiling", "east", "false")), ("stone_button".into(), (180, 270), false));
+        assert_eq!(own(button("floor", "south", "true")), ("stone_button_pressed".into(), (0, 180), false));
+        assert_eq!(own(button("wall", "west", "true")), ("stone_button_pressed".into(), (90, 270), true));
+        assert_eq!(own(hook("true", "true")), ("tripwire_hook_attached_on".into(), (0, 90), false));
+        assert_eq!(own(hook("false", "false")), ("tripwire_hook".into(), (0, 90), false));
     }
 
     /// Java clients climb on nothing they are not told of: the chains' carriers are put among the
@@ -1731,7 +1945,7 @@ mod tests {
         let rail = body(Shape::Rail(Rails::Powered), true);
         assert_eq!(pools(rail).len(), 24);
         let many: Vec<Body> = std::iter::repeat_n(rail, 6).chain(std::iter::repeat_n(body(Shape::Thin, false), 6)).collect();
-        let room = |dry, wet| Room { dry, wet };
+        let room = |dry, wet| Room { dry, wet, walls: true };
         let expected = [[room(true, true); 2].as_slice(), &[room(true, false); 3], &[room(false, false)], &[room(true, true); 6]].concat();
         assert_eq!(find_room(&many), expected, "76 less the six sheets are five times twelve");
     }
@@ -1751,7 +1965,8 @@ mod tests {
                 [CARRIER, "spruce_leaves", "waxed_lightning_rod", SLAB_CARRIER, "sugar_cane", STAIR_CARRIERS[0], HALF_CARRIERS[0], WOOD_DOORS[0], GATES[0]];
             let others = ["iron_trapdoor", PANE_CARRIERS[0], WALL_CARRIERS[0], WALL_CARRIERS[1], WALL_CARRIERS[2], WET_FLAT_CARRIER];
             let hung = [CHAIN_CARRIERS[0], LANTERN_CARRIERS[0], VINE_CARRIERS[0], SHELF_CARRIERS[0]];
-            if !carry.iter().chain(&others).chain(&hung).chain(&FLAT_CARRIERS).any(|name| *name == reg.block_of(s).name) {
+            let fixed = [WOOD_BUTTONS[0], WALL_CARRIER, CEILING_CARRIER];
+            if !carry.iter().chain(&others).chain(&hung).chain(&fixed).chain(&FLAT_CARRIERS).any(|name| *name == reg.block_of(s).name) {
                 assert_eq!(shown(s), s);
             }
         }

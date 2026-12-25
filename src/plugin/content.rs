@@ -35,6 +35,7 @@
 use super::cuts;
 use super::doors;
 use super::fences;
+use super::fixed;
 use super::flats;
 use super::hung;
 use super::in_hand;
@@ -352,6 +353,7 @@ impl Block {
             _ if shape.has_power() => doors::java_model(shape, way),
             _ if flats::is_laid(shape) => flats::java_model(shape, way),
             _ if shape.is_hung() => hung::java_model(shape, way),
+            _ if shape.is_fixed() => fixed::java_model(shape, way),
             blocks::Shape::TallPlant => (if shape.says(way, "half") == "upper" { UPPER_HALF } else { "" }, (0, 0)),
             _ => ("", java_turn(self.turn, way)),
         };
@@ -806,32 +808,41 @@ fn like_problem(b: &CustomBlock) -> Option<String> {
         BlockShape::Ladder => "ladders",
         BlockShape::Chain => "chains",
         BlockShape::Lantern => "lanterns",
+        BlockShape::Button => "buttons",
+        BlockShape::Lever => "levers",
+        BlockShape::Torch => "torches",
         BlockShape::Cube | BlockShape::Slab | BlockShape::Rod | BlockShape::Thin | BlockShape::Panel => return None,
     };
     let gives = matches!(b.shape, BlockShape::Plate | BlockShape::MobPlate | BlockShape::CountingPlate | BlockShape::DetectorRail);
+    let gives = gives || matches!(b.shape, BlockShape::Button | BlockShape::Lever);
     let sides = sides_of(b);
     let has = |some: &[usize]| some.iter().any(|&side| sides[side].is_some());
+    let of_values = || b.properties.iter().flat_map(|p| &p.values).any(|v| v.model.is_some() || sides_with(v)[1..].iter().any(Option::is_some));
     let why = if b.plant.is_some() {
         "are no plants"
     } else if b.turns != BlockTurn::Fixed {
         "turn by themselves: they need no `turns`"
-    } else if !b.properties.is_empty() {
+    } else if !b.properties.is_empty() && b.shape != BlockShape::Torch {
         "cannot have properties of their own"
     } else if b.model.is_some() {
         "are drawn with the block's pictures, not with a model"
+    } else if of_values() {
+        "have one picture for each value of a property, and no model"
     } else if b.look == BlockLook::Unseen {
         "cannot be unseen"
     } else if matches!(b.shape, BlockShape::Stairs | BlockShape::Halves) && has(&[3, 4, 5, 6]) {
         "have pictures for their sides, top and bottom only"
     } else if b.shape == BlockShape::Door && has(&[2, 3, 4, 5, 6]) {
         "have a picture for the lower half and one for the upper (`top`) only"
+    } else if b.shape == BlockShape::Lever && has(&[2, 3, 4, 5, 6]) {
+        "have a picture for the stick and one for its foot (`top`) only"
     } else if b.shape == BlockShape::Pane && has(&[2, 3, 4, 5, 6]) {
         "have a picture for the pane and one for its edge (`top`) only"
     } else if gives && b.emits_redstone {
         "give off redstone by themselves, not by their plugin's word"
     } else if flats::is_laid(shape_of(b)) && has(&[2, 3, 4, 5, 6]) {
         "have one picture and another (`top`) for when they are pressed, have power or go round a corner"
-    } else if (shape_of(b).is_hung() || matches!(b.shape, BlockShape::Trapdoor | BlockShape::Gate | BlockShape::Fence | BlockShape::Wall)) && has(&[1, 2, 3, 4, 5, 6]) {
+    } else if (shape_of(b).is_hung() || matches!(b.shape, BlockShape::Button | BlockShape::Torch | BlockShape::Trapdoor | BlockShape::Gate | BlockShape::Fence | BlockShape::Wall)) && has(&[1, 2, 3, 4, 5, 6]) {
         "have one picture only"
     } else {
         return None;
@@ -1252,6 +1263,7 @@ fn settle(plugin: &str, b: &mut CustomBlock, models: &[Model]) {
         // (There is no board without a wall behind it.)
         BlockShape::Panel => b.turns = BlockTurn::Horizontal,
         BlockShape::Door | BlockShape::Gate | BlockShape::Plate | BlockShape::MobPlate | BlockShape::CountingPlate => b.waterlogs = false,
+        BlockShape::Button | BlockShape::Lever | BlockShape::Torch => b.waterlogs = false,
         BlockShape::Thin if b.waterlogs => {
             log::warn!("plugin {plugin}: block \"{}\" does not stand in water: a sheet on the ground cannot", b.name);
             b.waterlogs = false;
@@ -1346,7 +1358,7 @@ pub fn check(mut declared: Declared) -> Checked {
     // Blocks past the last spare states of vanilla's are shown to Java players by entities: those
     // with the most looks, and the last by their ids (`java_blocks`).
     let bodies: Vec<blocks::Body> = blocks.iter().map(|(_, b)| body_of(b)).collect();
-    for (((id, _), body), room) in blocks.iter().zip(&bodies).zip(java_blocks::find_room(&bodies)).filter(|(_, room)| !(room.dry && room.wet)) {
+    for (((id, _), body), room) in blocks.iter().zip(&bodies).zip(java_blocks::find_room(&bodies)).filter(|(_, room)| !room.is_whole()) {
         if body.shape == blocks::Shape::Fluid {
             log::warn!(
                 "Java players see vanilla's water {} {id}: there is no room left for its look (12 liquids can have one, and 9 of them where they flow)",
@@ -1515,7 +1527,7 @@ impl Checked {
                     },
                     requires_tool: level != ToolLevel::Hand,
                     loot: if drops_of(b).is_empty() && drops_when(b).is_empty() && !b.decays { "" } else { keep(loot_name(id)) },
-                    turn: turn_of(b.turns),
+                    turn: turn_of(b),
                     fireproof: b.fireproof,
                     look: look_of(b.look),
                     shape: shape_of(b),
@@ -1648,6 +1660,9 @@ impl Registry {
                 None if b.fluid.is_some() => Some(Cow::Owned(liquids::bucket(&b.texture))),
                 None if shape_of(b) == blocks::Shape::TallPlant => Some(Cow::Borrowed(b.top.as_ref().unwrap_or(&b.texture).as_slice())),
                 None if shape_of(b).is_hung() => Some(Cow::Owned(hung::icon(shape_of(b), &b.texture))),
+                None if matches!(b.shape, BlockShape::Lever | BlockShape::Torch) => {
+                    Some(Cow::Owned(fixed::icon(shape_of(b), &b.texture, b.top.as_ref().unwrap_or(&b.texture))))
+                }
                 None if b.plant.is_some() || matches!(shape_of(b), blocks::Shape::Pane | blocks::Shape::Rail(_)) => Some(Cow::Borrowed(b.texture.as_slice())),
                 None if !b.places.is_empty() => {
                     let id = with_values(b, 0).model.map(|name| format!("{}:{name}", split(id).0));
@@ -1731,7 +1746,7 @@ impl Registry {
             .iter()
             .enumerate()
             .map(|(k, (id, b))| {
-                let (shape, turn) = (shape_of(b), turn_of(b.turns));
+                let (shape, turn) = (shape_of(b), turn_of(b));
                 let others = places_of(b);
                 // (Each picture is looked at once, however many ways the block is drawn.)
                 let seen: HashMap<String, (bool, bool)> =
@@ -1780,6 +1795,7 @@ impl Registry {
                                 Some(m) => pictures.extend(models[m].keys.iter().map(|key| (key.clone(), model_picture(&model_names[m], key)))),
                                 None if matches!(shape, blocks::Shape::Door(_)) => pictures.push((doors::UPPER.into(), textures[1].clone())),
                                 None if shape == blocks::Shape::Pane => pictures.push((fences::EDGE.into(), textures[1].clone())),
+                                None if shape == blocks::Shape::Lever => pictures.push((fixed::FOOT.into(), textures[1].clone())),
                                 // (Their other picture comes with a state: see `custom_blocks`.)
                                 None if flats::is_laid(shape) || shape == blocks::Shape::TallPlant => {}
                                 None => pictures.extend(
@@ -1807,6 +1823,10 @@ impl Registry {
                                     (None, _) if shape.is_hung() => {
                                         let first = hung::pose(shape, hung::dry_states(shape)[0]);
                                         first.map_or_else(|| FULL_CUBE.into(), |pose| format!("geometry.{}", pose.form.geometry()))
+                                    }
+                                    (None, _) if shape.is_fixed() => {
+                                        let way = if shape == blocks::Shape::Torch { 0 } else { fixed::states(shape)[0] };
+                                        fixed::pose(shape, way).map_or_else(|| FULL_CUBE.into(), |pose| format!("geometry.{}", pose.geometry()))
                                     }
                                     (None, _) if shape.has_power() => {
                                         let first = doors::looks(shape).first().and_then(|&s| doors::pose(shape, s));
@@ -2390,8 +2410,9 @@ fn java_turn(turn: blocks::Turn, way: usize) -> (u32, u32) {
 }
 
 /// The API's word for how a block turns, as the block tables say it.
-fn turn_of(t: BlockTurn) -> blocks::Turn {
-    match t {
+fn turn_of(b: &CustomBlock) -> blocks::Turn {
+    match b.turns {
+        _ if shape_of(b) == blocks::Shape::Torch => blocks::Turn::Standing,
         BlockTurn::Fixed => blocks::Turn::Fixed,
         BlockTurn::Axis => blocks::Turn::Axis,
         BlockTurn::Horizontal => blocks::Turn::Horizontal,
@@ -2437,6 +2458,12 @@ fn shape_of(b: &CustomBlock) -> blocks::Shape {
         BlockShape::Chain => blocks::Shape::Chain,
         BlockShape::Lantern => blocks::Shape::Lantern,
         BlockShape::Panel => blocks::Shape::Panel,
+        BlockShape::Button => blocks::Shape::Button(match b.material {
+            BlockMaterial::Stone | BlockMaterial::Metal => blocks::Clicks::Stone,
+            BlockMaterial::Wood | BlockMaterial::Dirt | BlockMaterial::Wool | BlockMaterial::Leaves => blocks::Clicks::Wood,
+        }),
+        BlockShape::Lever => blocks::Shape::Lever,
+        BlockShape::Torch => blocks::Shape::Torch,
     }
 }
 
@@ -2500,7 +2527,7 @@ fn body_of(b: &CustomBlock) -> blocks::Body {
     blocks::Body {
         look: look_of(b.look),
         shape,
-        turn: turn_of(b.turns),
+        turn: turn_of(b),
         values: ways(b) as u16,
         parts: parts(b) as u8,
         wet: b.waterlogs,
@@ -2567,6 +2594,11 @@ pub fn shape_box(shape: blocks::Shape, turn: blocks::Turn) -> ([f32; 3], [f32; 3
         (blocks::Shape::Ladder, _) => hung::Form::Ladder.pointed(),
         (blocks::Shape::Chain, _) => hung::Form::Chain.pointed(),
         (blocks::Shape::Lantern, _) => hung::Form::Lantern { hanging: false }.pointed(),
+        // (And `fixed` for these, which nobody bumps into.)
+        (blocks::Shape::Button(_) | blocks::Shape::Lever | blocks::Shape::Torch, _) => {
+            let way = if shape == blocks::Shape::Torch { 0 } else { fixed::states(shape)[0] };
+            fixed::pose(shape, way).map_or(([0.0; 3], [16.0; 3]), |pose| pose.pointed())
+        }
         // (Its front to the north, the wall behind it.)
         (blocks::Shape::Panel, _) => ([0.0, 0.0, 13.0], [16.0; 3]),
         // (Of a source. Nobody points at it: see `custom_blocks`.)
@@ -2818,6 +2850,14 @@ fn java_pack(
             } else if b.shape.is_hung() {
                 let textures: serde_json::Map<_, _> = hung::java_pictures(b.shape).iter().map(|key| (key.to_string(), side.clone().into())).collect();
                 for (folder, parent) in hung::java_models(b.shape) {
+                    let model = serde_json::json!({ "parent": format!("minecraft:block/{parent}"), "textures": textures });
+                    zip.file(&format!("assets/{ns}/models/block/{folder}{file}.json"), &json(model));
+                }
+                continue;
+            } else if b.shape.is_fixed() {
+                let textures: serde_json::Map<_, _> =
+                    fixed::java_pictures(b.shape).iter().map(|(key, foot)| (key.to_string(), if *foot { &top } else { &side }.clone().into())).collect();
+                for (folder, parent) in fixed::java_models(b.shape) {
                     let model = serde_json::json!({ "parent": format!("minecraft:block/{parent}"), "textures": textures });
                     zip.file(&format!("assets/{ns}/models/block/{folder}{file}.json"), &json(model));
                 }
@@ -3180,6 +3220,7 @@ fn bedrock_pack(
         let mut joined: BTreeSet<blocks::Shape> = BTreeSet::new();
         let mut laid: BTreeSet<flats::Form> = BTreeSet::new();
         let mut hangs: BTreeSet<hung::Form> = BTreeSet::new();
+        let mut fixed_on: BTreeSet<fixed::Pose> = BTreeSet::new();
         if blocks.iter().any(|b| b.shape == blocks::Shape::Fluid) {
             for height in 0..liquids::HEIGHTS {
                 let name = liquids::geometry(height);
@@ -3211,6 +3252,13 @@ fn bedrock_pack(
                 laid.extend(flats::dry_states(b.shape).into_iter().filter_map(|s| flats::pose(b.shape, s)).map(|pose| pose.form));
             } else if b.shape.is_hung() {
                 hangs.extend(hung::dry_states(b.shape).into_iter().filter_map(|s| hung::pose(b.shape, s)).map(|pose| pose.form));
+            } else if b.shape.is_fixed() {
+                let ways = if b.shape == blocks::Shape::Torch { vec![0, 1] } else { fixed::states(b.shape) };
+                fixed_on.extend(ways.into_iter().filter_map(|way| fixed::pose(b.shape, way)).map(|pose| fixed::Pose { turns: 0, ..pose }));
+                if let Some(item) = fixed::item(b.shape) {
+                    let geo = models::block_geometry(&format!("geometry.{}", fixed::ITEM_GEOMETRY), &item, |_| None);
+                    shapes.entry(fixed::ITEM_GEOMETRY).or_insert_with(|| json(geo));
+                }
             } else if b.shape.has_power() {
                 for pose in doors::looks(b.shape).into_iter().filter_map(|s| doors::pose(b.shape, s)) {
                     door_shapes.entry(pose.geometry()).or_insert(pose);
@@ -3246,6 +3294,11 @@ fn bedrock_pack(
         let laid = laid.into_iter().map(|form| (form.geometry(), form.elements()));
         for (name, elements) in laid.chain(hangs.into_iter().map(|form| (form.geometry(), form.elements()))) {
             files.push((format!("models/blocks/{name}.geo.json"), json(models::block_geometry(&format!("geometry.{name}"), &elements, |_| None))));
+        }
+        for pose in fixed_on {
+            let name = pose.geometry();
+            let geo = models::block_geometry(&format!("geometry.{name}"), &pose.elements(), |picture| (picture == 1).then(|| fixed::FOOT.to_string()));
+            files.push((format!("models/blocks/{name}.geo.json"), json(geo)));
         }
         for (name, way) in cut_shapes {
             let geo = json(models::block_geometry(&cuts::bedrock_geometry(way), &way.elements(), |_| None));
@@ -3635,7 +3688,21 @@ pub mod tests {
             };
             let yard = [yard_slab, yard_stairs, yard_door, yard_gate, yard_hatch, yard_fence, yard_wall, yard_pane];
             let yard = yard.into_iter().chain([yard_pad, yard_plate, yard_scale, yard_rail, yard_booster, yard_detector]);
-            let yard = yard.chain([yard_ladder, yard_chain, yard_lantern, yard_panel]);
+            // What is fixed to floors, walls and ceilings: a wooden button, a lever with a foot of its own
+            // and a torch that can be out.
+            let yard_button = CustomBlock { shape: BlockShape::Button, hardness: 0.5, blast_resistance: 0.5, ..wooden(block("yard_button", "Yard Button")) };
+            let yard_lever = CustomBlock { top: Some(png(16, [120, 120, 120, 255])), ..hung("yard_lever", "Yard Lever", BlockShape::Lever) };
+            let yard_torch = CustomBlock {
+                shape: BlockShape::Torch,
+                hardness: 0.0,
+                blast_resistance: 0.0,
+                properties: vec![BlockProperty {
+                    name: "lit".into(),
+                    values: vec![shows("true", 12), BlockValue { texture: Some(png(16, [60, 60, 60, 0])), light: Some(0), ..value("false") }],
+                }],
+                ..wooden(block("yard_torch", "Yard Torch"))
+            };
+            let yard = yard.chain([yard_ladder, yard_chain, yard_lantern, yard_panel, yard_button, yard_lever, yard_torch]);
             // Leaves, some of which drop a shard, and a sapling that turns into the game's trees.
             let leaves = CustomBlock {
                 material: BlockMaterial::Leaves,
@@ -4324,7 +4391,7 @@ pub mod tests {
         assert!(java.iter().any(|(n, _)| n == "assets/flint_test/textures/block/crate_front.png"));
         let states = parsed(&java, "assets/minecraft/blockstates/note_block.json");
         let ways = plugin_states(&test.blocks);
-        assert_eq!(ways.len(), 34 + 6 + 80 + 160 + 32 + 32 + 324 + (4 + 2 + 16 + 20 + 24 + 24) + 2 + 1 + 2 + 1 + 2 * 16 + 6 + 8 + 4 + 16 + 1 + 48, "those with the states of vanilla's come after the others");
+        assert_eq!(ways.len(), 34 + 6 + 80 + 160 + 32 + 32 + 324 + (4 + 2 + 16 + 20 + 24 + 24) + 2 + 1 + 2 + 1 + 2 * 16 + 6 + 8 + 4 + 16 + 1 + 48 + 2 * 24 + 10, "those with the states of vanilla's come after the others");
         let carriers = java_blocks::carriers(bodies(&test.blocks));
         let note = carriers.iter().find(|c| c.name == java_blocks::CARRIER).unwrap();
         // (After the six states of the axle, which the note block does not carry.)
@@ -4372,7 +4439,7 @@ pub mod tests {
         );
         assert_eq!(parsed(&java, "assets/flint_test/items/shaft.json")["model"]["model"], "flint_test:block/shaft");
         assert_eq!(parsed(&java, "assets/flint_test/models/block/shaft.json")["textures"]["all"], "flint_test:block/shaft");
-        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 22);
+        assert_eq!(java.iter().filter(|(n, _)| n.starts_with("assets/minecraft/blockstates/")).count(), 25);
 
         // Bedrock: the pictures in the block atlas, the sounds, the names.
         let bedrock = super::super::zip::read(&test.bedrock.zip);
@@ -4453,8 +4520,9 @@ pub mod tests {
         // (With 24 for stairs, the upper half of slabs, 8 for doors, 4 each for trapdoors and
         // gates, one each for fences, walls and panes, one each for the items of the first two, and
         // for what lies flat a sheet, two for plates and three for rails, nine for liquids, and five for a ladder,
-        // a chain, a lantern in both ways and a board. And three for the places of the bench.)
-        assert_eq!(bedrock.iter().filter(|(n, _)| n.starts_with("models/blocks/")).count(), 2 + 25 + 16 + 5 + 6 + 9 + 5 + 3);
+        // a chain, a lantern in both ways and a board. And three for the places of the bench, six each for a
+        // button and a lever, one for the item of the button and two for a torch.)
+        assert_eq!(bedrock.iter().filter(|(n, _)| n.starts_with("models/blocks/")).count(), 2 + 25 + 16 + 5 + 6 + 9 + 5 + 3 + 6 + 6 + 1 + 2);
         let terrain = parsed(&bedrock, "textures/terrain_texture.json");
         assert_eq!(terrain["texture_data"]["flint_flint_test_wheel.rim"]["textures"], "textures/blocks/flint_test/model/wheel/rim");
         assert_eq!(file(&bedrock, "textures/blocks/flint_test/model/wheel/rim.png"), png(16, [60, 60, 60, 255]));
@@ -4823,7 +4891,7 @@ pub mod tests {
         assert_eq!((checked.blocks.len(), checked.left_out.len()), (18, 0));
         let bodies: Vec<_> = checked.blocks.iter().map(|(_, b)| body_of(b)).collect();
         assert!(bodies.iter().all(|b| b.wet && b.look == blocks::Look::SeeThrough));
-        assert_eq!(java_blocks::find_room(&bodies).iter().filter(|room| room.dry && room.wet).count(), 15);
+        assert_eq!(java_blocks::find_room(&bodies).iter().filter(|room| room.is_whole()).count(), 15);
     }
 
     /// What makes no sense for a door is said, and past the last look there is on Java there can
