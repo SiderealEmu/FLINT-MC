@@ -70,10 +70,18 @@ fn by_kind(ty: u16) -> bool {
     )
 }
 
+/// Whether it is told of its motion whatever it does.
+fn always(m: &Mob) -> bool {
+    !m.t.has(MobType::LIVING) || by_kind(m.shown_type())
+}
+
 /// Whether one with the box `bb` that is out of the water has some beside or below it, or one
 /// that is in it a hole without: a client may have it there. (What stands still on land does not
 /// come into water.)
 pub fn by_the_edge(m: &Mob, bb: &Aabb, v: &dyn BlockView) -> bool {
+    if always(m) {
+        return false;
+    }
     let speed = m.vel.map(|c| c.abs().min(1.0));
     let wet = m.water.height > 0.0;
     if !wet && m.on_ground && speed[0].max(speed[2]) <= 0.001 {
@@ -84,6 +92,9 @@ pub fn by_the_edge(m: &Mob, bb: &Aabb, v: &dyn BlockView) -> bool {
     if wet {
         // Water at its feet is enough to be in it.
         hi[1] = (bb.min[1] + ASIDE).floor() as i32;
+    }
+    if !wet && !v.may_have(lo, hi, &|b| fluid::of(b).is_water()) {
+        return false;
     }
     (lo[1]..=hi[1]).any(|y| {
         (lo[0]..=hi[0]).any(|x| {
@@ -105,7 +116,7 @@ pub fn tick(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     let does = |what| m.data.flag(meta::ENTITY_SHARED_FLAGS, what);
     // (Who carries nobody is told of before who mounts it is.)
     let now = at_the_surface || !m.passengers.is_empty() || m.air <= 0 || does(flag::SPRINTING) || does(flag::FALL_FLYING);
-    let now = now || !m.t.has(MobType::LIVING) || by_kind(m.shown_type());
+    let now = now || always(m);
     let f = &mut m.tracker.felt;
     f.now = now;
     if now && std::mem::take(&mut f.unsaid) {
