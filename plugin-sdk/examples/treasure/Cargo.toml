@@ -1,0 +1,14 @@
+[package]
+name = "treasure"
+version = "0.1.0"
+edition = "2024"
+description = "Every player finds loot of their own in the chests of the world"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

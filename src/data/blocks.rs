@@ -2005,7 +2005,7 @@ pub fn registry() -> &'static Registry {
             biomes.retain(|b| !gone(b));
         }
         // The data packs' own biomes, in the order vanilla's registry has them all.
-        let mut own: Vec<&'static str> = super::start_files::entries("worldgen/biome").map(|(id, _)| id).filter(|id| !biomes.iter().any(|b| b.0 == *id)).collect();
+        let mut own: Vec<&'static str> = super::start_files::ids("worldgen/biome").filter(|id| !biomes.iter().any(|b| b.0 == *id)).collect();
         if !own.is_empty() {
             own.sort_by(|a, b| super::start_files::id_order(a, b));
             own.truncate(MAX_BIOMES - biomes.len());

@@ -145,10 +145,13 @@ type Client struct {
 	forget               bool
 	rawPackets, rawBytes atomic.Int64
 	rawPacked            atomic.Int64        // the batches as they came, compressed
+	packed               atomic.Int64        // those of all times, also before `raw`
 	rawKinds             map[uint32][2]int64 // by packet id: how many, and their bytes
 
 	closed chan struct{}
-	done   sync.WaitGroup
+	// Closed when packets can be sent (some come before that).
+	up   chan struct{}
+	done sync.WaitGroup
 }
 
 const eyeHeight = 1.62
@@ -162,6 +165,7 @@ func Dial(ctx context.Context, server, url, name string, log *slog.Logger) (*Cli
 		Attributes: map[string]protocol.Attribute{}, World: NewWorld(),
 		Ents: map[uint64]*Ent{}, Rides: map[int64]int64{}, Inventory: map[uint32][]protocol.ItemInstance{},
 		closed:    make(chan struct{}),
+		up:        make(chan struct{}),
 		inputMode: packet.InputModeTouch, interaction: packet.InteractionModelTouch,
 	}
 	// Flags start empty: the local player has no gravity or collision until told so.
@@ -179,9 +183,11 @@ func Dial(ctx context.Context, server, url, name string, log *slog.Logger) (*Cli
 			UIProfile:        1,
 			LanguageCode:     "en_US",
 		},
-		ErrorLog:   log,
-		PacketFunc: c.onPacket,
+		ErrorLog:          log,
+		PacketFunc:        c.onPacket,
+		EnableClientCache: Keeps[name] != nil,
 	}
+	c.World.keep = Keeps[name]
 	if Wardrobe != nil {
 		Wardrobe(&d.ClientData, name)
 	}
@@ -195,6 +201,7 @@ func Dial(ctx context.Context, server, url, name string, log *slog.Logger) (*Cli
 		return c, fmt.Errorf("%s: dial %s: %w", server, url, err)
 	}
 	c.conn = conn
+	close(c.up)
 	if err := conn.DoSpawnContext(dctx); err != nil {
 		conn.Close()
 		return c, fmt.Errorf("%s: spawn: %w", server, err)
@@ -598,8 +605,13 @@ func (c *Client) handle(p packet.Packet) {
 	case *packet.LevelChunk:
 		c.World.onLevelChunk(c, pk)
 	case *packet.SubChunk:
-		c.World.onSubChunk(pk)
+		c.World.onSubChunk(c, pk)
+	case *packet.ClientCacheMissResponse:
+		c.World.onParts(c, pk)
 	case *packet.UpdateBlock:
+		if x, z := int(pk.Position[0]), int(pk.Position[2]); c.World.lacks(x, z) {
+			c.World.problem("told of a block at %v while its land is not there yet", pk.Position)
+		}
 		if pk.Layer == 0 {
 			c.World.Set(int(pk.Position[0]), int(pk.Position[1]), int(pk.Position[2]), pk.NewBlockRuntimeID)
 		} else if pk.Layer == 1 {
@@ -610,6 +622,9 @@ func (c *Client) handle(p packet.Packet) {
 			c.World.Set(int(pk.Position[0]), int(pk.Position[1]), int(pk.Position[2]), pk.NewBlockRuntimeID)
 		}
 	case *packet.UpdateSubChunkBlocks:
+		if x, z := int(pk.Position[0]), int(pk.Position[2]); c.World.lacks(x, z) {
+			c.World.problem("told of blocks around %v while their land is not there yet", pk.Position)
+		}
 		for _, ch := range pk.Blocks {
 			c.World.Set(int(ch.BlockPos[0]), int(ch.BlockPos[1]), int(ch.BlockPos[2]), ch.BlockRuntimeID)
 		}

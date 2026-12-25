@@ -41,6 +41,8 @@ pub struct BedrockChunk {
     /// Length of the payload ByteArray contents + trailing `client_biome_update` byte.
     pub raw_len: usize,
     pub spliced: SplicedTail,
+    /// For clients that keep land.
+    pub parts: crate::bedrock::parts::Parts,
 }
 
 impl BedrockChunk {
@@ -48,7 +50,7 @@ impl BedrockChunk {
         // (One for every player: its signs are in English.)
         let _reader = crate::text::read_by(None);
         let (sub_chunk_count, raw) = bedrock_tail(c, pos);
-        let made = Self { sub_chunk_count, raw_len: raw.len(), spliced: SplicedTail::new(&raw, level, well) };
+        let made = Self { sub_chunk_count, raw_len: raw.len(), spliced: SplicedTail::new(&raw, level, well), parts: Default::default() };
         keep_buffer(raw);
         made
     }

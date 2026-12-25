@@ -217,6 +217,7 @@ fn main() {
     machine::fit(&mut cfg, !upgrade::taking_over() && test.is_none());
     // Plugins load first: what they add to the game (their own items) has to be known
     // before the world opens and before anyone can connect.
+    memory::lie_in(std::path::Path::new("cache"));
     let mut plugins = plugin_settings(&cfg);
     if let Some((_, code)) = &test {
         plugins.code_folder = code.clone();
@@ -521,6 +522,10 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
                     if n % 4 == 0 {
                         world::worldgen::structure::template::tidy();
                         memory::release();
+                    }
+                    // (A minute after the start, and now and then for what a reload brought.)
+                    if n % 120 == 12 {
+                        plugin::let_go_of_code(false);
                     }
                     if autosave && low {
                         saver.low_disk.store(true, std::sync::atomic::Ordering::Relaxed);

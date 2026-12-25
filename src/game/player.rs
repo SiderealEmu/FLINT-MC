@@ -340,6 +340,8 @@ pub struct Player {
     pub hidden: Option<Option<String>>,
     /// Who and what takes no notice of them (a plugin's doing).
     pub unnoticed_by: Onlookers,
+    /// Why the server sent them away, if it did: they are gone in a moment.
+    pub kicked: Option<Arc<crate::text::Text>>,
     /// The language of the game they play with (`de_de`).
     pub language: String,
     /// The hidden players this one may not see, sorted.
@@ -798,6 +800,7 @@ impl Player {
             watching: None,
             hidden: None,
             unnoticed_by: Onlookers::empty(),
+            kicked: None,
             language: "en_us".into(),
             cannot_see: Vec::new(),
             carried_over: false,

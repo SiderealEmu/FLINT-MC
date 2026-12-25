@@ -55,6 +55,7 @@ type countingConn struct {
 func (n *countingConn) ReadPacket() ([]byte, error) {
 	for {
 		batch, err := n.receive()
+		n.c.packed.Add(int64(len(batch)))
 		if err != nil || !n.c.raw.Load() {
 			return batch, err
 		}

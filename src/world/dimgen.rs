@@ -73,7 +73,7 @@ pub(crate) fn to_json(t: &Tag) -> Value {
 pub(super) fn stem(gen_settings: Option<&Compound>, key: &str) -> Option<(Value, bool)> {
     let id = key.strip_prefix("minecraft:").unwrap_or(key);
     if let Some(Some(v)) = start_files::get(&format!("dimension/{id}")) {
-        return Some(((**v).clone(), true));
+        return Some((v, true));
     }
     let g = gen_settings?;
     let data = g.compound("data").unwrap_or(g);
@@ -122,7 +122,7 @@ pub struct Listed {
 pub fn list(gen_settings: Option<&Compound>) -> Result<Vec<Listed>, String> {
     let vanilla = [Dim::Overworld, Dim::Nether, Dim::End].map(Dim::key);
     let saved = gen_settings.and_then(|g| g.compound("data").unwrap_or(g).compound("dimensions"));
-    let mut others: Vec<String> = saved.iter().flat_map(|c| c.0.iter().map(|(k, _)| full(k))).chain(start_files::entries("dimension").map(|(id, _)| full(id))).collect();
+    let mut others: Vec<String> = saved.iter().flat_map(|c| c.0.iter().map(|(k, _)| full(k))).chain(start_files::ids("dimension").map(full)).collect();
     others.retain(|k| !vanilla.contains(&k.as_str()));
     others.sort();
     others.dedup();

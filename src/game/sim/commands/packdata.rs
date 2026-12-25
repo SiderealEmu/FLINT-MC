@@ -3,6 +3,7 @@
 
 use super::packs::Raw;
 use super::{packcheck, packtags};
+use crate::data::packed::Held;
 use crate::game::codec::{self, Named};
 use crate::game::crew;
 use crate::game::loot;
@@ -194,7 +195,7 @@ pub(super) fn load_data(files: Vec<File>, packs: &[String], vanilla_at: Option<u
     }
     let old_tags = packtags::install(tags);
     let old_entries = predicate::pack_entries();
-    let old_loot = loot::replace_pack_files(loot.iter().map(|f| (f.key(), f.v.clone())).collect());
+    let old_loot = loot::replace_pack_files(loot.iter().map(|f| (f.key(), f.v.clone().map(Held::Open))).collect());
     predicate::set_pack_entries(entries.iter().filter_map(|f| Some((f.key(), json_tag(f.v.as_ref()?)))));
     let mut names = Named::new();
     let read = check(&entries, packs, &mut names, &mut errors, |v| (json_tag(&v), Arc::new(v)));
@@ -203,13 +204,13 @@ pub(super) fn load_data(files: Vec<File>, packs: &[String], vanilla_at: Option<u
     let mut good = Vec::new();
     for (f, (tag, v)) in entries.iter().zip(read).filter_map(|(f, read)| Some((f, read?))) {
         if f.dir == "predicate" {
-            ready.insert(f.key(), Some(v));
+            ready.insert(f.key(), Some(Held::Open(v)));
         }
         good.push((f.key(), tag));
     }
     predicate::set_pack_entries(good.into_iter());
     let read = check(&loot, packs, &mut names, &mut errors, Arc::new);
-    ready.extend(loot.iter().zip(read).filter_map(|(f, v)| Some((f.key(), Some(v?)))));
+    ready.extend(loot.iter().zip(read).filter_map(|(f, v)| Some((f.key(), Some(Held::Open(v?))))));
     // Recipes are read with the new tags.
     let read = check(&recipes, packs, &mut names, &mut errors, |v| json_tag(&v));
     let crafted: BTreeMap<String, Compound> = recipes.iter().zip(read).filter_map(|(f, t)| if let Some(Tag::Compound(c)) = t { Some((f.id.clone(), c)) } else { None }).collect();
@@ -233,10 +234,15 @@ pub(super) fn load_data(files: Vec<File>, packs: &[String], vanilla_at: Option<u
         crate::game::recipe::put_back(old_recipes);
         predicate::restore_pack_entries(old_entries);
         loot::replace_pack_files(old_loot);
+        loot::pack_files_settled();
         packtags::install(old_tags);
         return Err(errors);
     }
-    loot::replace_pack_files(ready);
+    // (Each is made ready from it when it is first used, and that is all.)
+    let ready: Vec<(String, Option<Held>)> = ready.into_iter().collect();
+    let packed = crew::map(&ready, 16, |(_, file)| file.as_ref().map(Held::packed));
+    loot::replace_pack_files(ready.into_iter().map(|(key, _)| key).zip(packed).collect());
+    loot::pack_files_settled();
     Ok(made)
 }
 

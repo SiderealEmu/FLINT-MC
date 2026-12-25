@@ -180,6 +180,13 @@ pub struct Shape {
     turned_uv: bool,
 }
 
+impl Shape {
+    /// Once it is in the packs, its picture and its file are.
+    pub fn packed(&mut self) {
+        (self.texture, self.raw) = (Vec::new(), Vec::new());
+    }
+}
+
 // ---------- reading ----------
 
 fn number(v: &Json) -> Result<f32, String> {

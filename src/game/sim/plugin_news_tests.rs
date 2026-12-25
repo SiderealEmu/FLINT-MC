@@ -64,7 +64,7 @@ fn plugins_hear_of_sleep_and_may_keep_players_up() {
     console(&mut s, "herald forbid sleeping");
     told(&mut s, &mut rx);
     use_block(&mut s, id, [0, -60, 2]);
-    assert_eq!(told(&mut s, &mut rx), ["p1000 lies down at 0 -60 3, but that is forbidden"]);
+    assert_eq!(told(&mut s, &mut rx), ["p1000 is at home at 0 -60 3", "p1000 lies down at 0 -60 3, but that is forbidden"]);
     assert!(s.players[&id].sleep.bed.is_none());
     console(&mut s, "herald allow sleeping");
     use_block(&mut s, id, [0, -60, 2]);

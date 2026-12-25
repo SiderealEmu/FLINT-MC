@@ -24,6 +24,7 @@ mod mobs;
 mod molang;
 pub mod nethernet;
 mod packets;
+pub mod parts;
 mod properties;
 mod raknet;
 mod recipes;

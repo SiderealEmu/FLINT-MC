@@ -41,7 +41,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.117.0";
+pub const API_VERSION: &str = "0.118.0";
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -2079,9 +2079,10 @@ impl Runtime {
         self.each(host, ev, f, |o| answer(*o));
     }
 
-    /// The reason a plugin refused this login (None: they may come in).
-    pub fn on_login(&mut self, host: &mut (dyn Host + 'static), name: &str, uuid: &str, edition: Edition, address: Option<&str>) -> Option<String> {
-        let mut deny = None;
+    /// The reason a plugin refused this login (None: they may come in), and whether one has room
+    /// for them on a full server.
+    pub fn on_login(&mut self, host: &mut (dyn Host + 'static), name: &str, uuid: &str, edition: Edition, address: Option<&str>) -> (Option<String>, bool) {
+        let (mut deny, mut admit) = (None, false);
         self.each(
             host,
             Ev::Login,
@@ -2100,9 +2101,13 @@ impl Runtime {
                     deny = Some(why.clone());
                     Answer::Stop
                 }
+                LoginOutcome::Admit => {
+                    admit = true;
+                    Answer::Go
+                }
             },
         );
-        deny
+        (deny, admit)
     }
 
     pub fn on_player_command(&mut self, host: &mut (dyn Host + 'static), player: &Player, line: &str) -> bool {
@@ -2591,6 +2596,47 @@ impl Runtime {
 
     pub fn on_item_despawn(&mut self, host: &mut (dyn Host + 'static), item: &Entity) -> bool {
         self.ask(host, Ev::ItemDespawn, |b, s| b.flint_plugin_events().call_on_item_despawn(s, item))
+    }
+
+    pub fn on_mob_pickup(&mut self, host: &mut (dyn Host + 'static), mob: &Entity, item: &ItemStack, entity: i32) -> bool {
+        self.ask(host, Ev::MobPickup, |b, s| b.flint_plugin_events().call_on_mob_pickup(s, mob, item, entity))
+    }
+
+    pub fn on_night_skip(&mut self, host: &mut (dyn Host + 'static), dimension: Dimension, sleepers: &[Player]) -> bool {
+        self.ask(host, Ev::NightSkip, |b, s| b.flint_plugin_events().call_on_night_skip(s, dimension, sleepers))
+    }
+
+    pub fn on_set_spawn(&mut self, host: &mut (dyn Host + 'static), player: &Player, pos: BlockPos) -> bool {
+        self.ask(host, Ev::SetSpawn, |b, s| b.flint_plugin_events().call_on_set_spawn(s, player, pos))
+    }
+
+    pub fn on_pick_item(&mut self, host: &mut (dyn Host + 'static), player: &Player, what: &Picked, data: bool) -> bool {
+        self.ask(host, Ev::PickItem, |b, s| b.flint_plugin_events().call_on_pick_item(s, player, what, data))
+    }
+
+    /// What is in a chest that had a loot table, if a plugin says it is something else.
+    pub fn on_loot(&mut self, host: &mut (dyn Host + 'static), table: &str, at: Location, player: Option<&Player>, items: Vec<ItemStack>) -> Option<Vec<ItemStack>> {
+        let (now, touched) = (RefCell::new(items), Cell::new(false));
+        self.each(
+            host,
+            Ev::Loot,
+            |b, s| {
+                let items = now.borrow().clone();
+                b.flint_plugin_events().call_on_loot(s, table, at, player, &items)
+            },
+            |o| {
+                let (items, answer) = match o {
+                    LootOutcome::Unhandled => return Answer::Unhandled,
+                    LootOutcome::Allow => return Answer::Go,
+                    LootOutcome::Cancel => (Vec::new(), Answer::Stop),
+                    LootOutcome::Change(items) => (items.clone(), Answer::Go),
+                };
+                now.replace(items);
+                touched.set(true);
+                answer
+            },
+        );
+        touched.get().then(|| now.into_inner())
     }
 
     pub fn on_hopper_move(&mut self, host: &mut (dyn Host + 'static), from: DataHolder, to: DataHolder, item: &ItemStack) -> bool {
@@ -4034,6 +4080,10 @@ impl server::Host for State {
         self.meeting(player).suspicions(player)
     }
 
+    fn kicked(&mut self, player: i32) -> Option<String> {
+        self.meeting(player).kicked(player)
+    }
+
     fn raids(&mut self, dimension: Dimension) -> Vec<Raid> {
         self.host().raids(dimension)
     }
@@ -5028,6 +5078,10 @@ impl server::Host for State {
 
     fn has_permission(&mut self, player: i32, node: String) -> bool {
         self.meeting(player).has_permission(player, &node)
+    }
+
+    fn member_has_permission(&mut self, uuid: String, node: String) -> bool {
+        self.lightly().member_has_permission(&uuid, &node)
     }
 
     fn groups(&mut self) -> Vec<PlayerGroup> {

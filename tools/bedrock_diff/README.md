@@ -53,6 +53,8 @@ bedrock_diff load -flint <binary> -players 30 -mobs 200   # Flint alone: the pro
 bedrock_diff load -flint <binary> -players 10 -mobs 0 -do machine.txt   # the same around whatever these console commands build
 bedrock_diff load -flint <binary> -players 10 -land world -top 14   # the same on natural land with its own mobs (a copy of a saved world), and the 14 kinds of packets that weigh most
 bedrock_diff load -flint <binary> -players 4 -land world -about   # also what one player's packets were about: which mobs moved, sounded or changed, and how far away
+bedrock_diff visits -flint <binary> -land world -keep   # what joining costs, the first time and again; -keep: with devices that keep the land they were sent
+bedrock_diff visits -flint <binary> -land world -keep -roam 25   # a player who keeps land and one who does not go to 25 places while blocks change there: they must have the same land (-update: with live updates)
 ```
 
 - `LAG=75` (environment) puts the players on a line that takes 75 ms each way.
@@ -216,6 +218,7 @@ servers as `WARNING SHOW` lines in its log. Take the lines out once you have lea
 | `effects` | a measurement (4 minutes for each server): 36 effects begin, grow stronger, are taken away and run out, then several at once, fire that does no harm and a cow: what the player, a bystander and a newcomer are told; `EFFECT=poison` picks some, `EFFECT=several` the second part (a minute) |
 | `fishing` | a measurement (2 minutes for each server): a rod is cast into a pool until something bites and is reeled in, three times, then on land, put away with the line out, and at a cow |
 | `drift` | a measurement (1 minute): items, orbs, sand and TNT fall, drift in a stream and come to a player: where each is told to be, how often, and the longest silence while it moves |
+| `keep` | a device that keeps the land it was sent (the client blob cache) has the same land as one that does not, also where blocks change while it loads, and is sent little when it comes back |
 | `spill` | a measurement (1 minute): 200 blocks of sand, 100 orbs, 216 stacks and 40 lit TNT fall: packets and bytes that telling one player of it takes |
 | `xp` | a measurement (1 minute): levels given and taken, orbs of every source on their way to a player: bar, sounds and orbs, for the player and a bystander |
 | `signs` | a measurement (3 minutes): signs of all four kinds put up, written on, dyed, made to glow, waxed, by one and by two players: the editor, the sign's data, sounds (`SIGN=hanging` picks one) |

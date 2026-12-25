@@ -119,6 +119,10 @@ pub const NETWORK_STACK_LATENCY: u32 = 115;
 pub const SPAWN_PARTICLE_EFFECT: u32 = 118;
 pub const NETWORK_CHUNK_PUBLISHER_UPDATE: u32 = 121;
 pub const BIOME_DEFINITION_LIST: u32 = 122;
+/// The land clients keep (`parts.rs`): that they do, what they lack of it, and that.
+pub const CLIENT_CACHE_STATUS: u32 = 129;
+pub const CLIENT_CACHE_BLOB_STATUS: u32 = 135;
+pub const CLIENT_CACHE_MISS_RESPONSE: u32 = 136;
 pub const COMPLETED_USING_ITEM: u32 = 142;
 pub const UNLOCKED_RECIPES: u32 = 199;
 pub const NETWORK_SETTINGS: u32 = 143;

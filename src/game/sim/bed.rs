@@ -455,7 +455,7 @@ impl Sim {
         }
         let spawn = Spawn { dim, pos: at, yaw: 0.0, pitch: 0.0, forced: false };
         let old = self.players.get(&id).and_then(Spawn::of);
-        if old.is_none_or(|o| !o.same_place(&spawn)) {
+        if old.is_none_or(|o| !o.same_place(&spawn)) && self.plugin_set_spawn(id, at) {
             self.set_respawn(id, Some(spawn), true);
             self.sound_at(center(at), "block.respawn_anchor.set_spawn", "respawn_anchor.set_spawn", 1.0, 1.0);
             self.swing_server(id);
@@ -508,8 +508,9 @@ impl Sim {
             return Err(Some(Text::key("block.minecraft.bed.obstructed")));
         }
         let (yaw, pitch, creative, uuid) = (p.snap.pos.yaw, p.snap.pos.pitch, p.gamemode == 1, p.snap.uuid);
-        if can_set_spawn {
-            self.set_respawn(id, Some(Spawn { dim, pos, yaw, pitch, forced: false }), true);
+        let spawn = Spawn { dim, pos, yaw, pitch, forced: false };
+        if can_set_spawn && (Spawn::of(p).is_some_and(|o| o.same_place(&spawn)) || self.plugin_set_spawn(id, pos)) {
+            self.set_respawn(id, Some(spawn), true);
         }
         if !can_sleep {
             return Err(rule.error.clone());
@@ -847,7 +848,7 @@ impl Sim {
             return;
         }
         let deep = self.players.values().filter(|p| p.sleep.bed.is_some() && p.sleep.counter >= 100).count() as u32;
-        if deep < needed {
+        if deep < needed || !self.plugin_night_skip() {
             return;
         }
         if self.rules.bool("advance_time") {

@@ -1477,6 +1477,11 @@ impl Sim {
     /// `Mob.pickUpItem` for an `Action::PickUp`: the mob is asked again (another mob may
     /// have taken the item first this tick), then takes what it wants from the stack.
     fn mob_pick_up(&mut self, id: i32, item: i32, env: &Env, region: &Region, more: &mut Vec<Action>) {
+        self.mob_picks_up(id, item, env, region, more, false);
+    }
+
+    /// `asked`: plugins have nothing against it.
+    fn mob_picks_up(&mut self, id: i32, item: i32, env: &Env, region: &Region, more: &mut Vec<Action>, asked: bool) {
         // `Raider.pickUpItem`: the banner a raid wave lost.
         if self.entities.get(&item).is_some_and(|e| matches!(&e.body, Body::Item { pickup_delay, .. } if *pickup_delay <= 0))
             && self.mobs.list.get(&id).is_some_and(|m| m.can_pick_up_loot)
@@ -1498,6 +1503,10 @@ impl Sim {
         let b = m.b;
         if !b.wants_to_pick_up(m, &cx, stack) {
             return;
+        }
+        if !asked && self.plugins.wants(Ev::MobPickup) {
+            // (It is looked at anew: a plugin may have done something to either.)
+            return if self.plugin_mob_pickup(id, item) { self.mob_picks_up(id, item, env, region, more, true) };
         }
         let before = stack.clone();
         // Those that take things in their own way tell of it before they hold them.

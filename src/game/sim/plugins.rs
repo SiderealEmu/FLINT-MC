@@ -1374,17 +1374,18 @@ impl Sim {
         self.with_plugins(|rt, h| rt.on_respawn(h, &p));
     }
 
-    /// Someone is logging in: the reason a plugin refuses them, if one does.
-    pub(super) fn plugin_login(&mut self, name: &str, uuid: Uuid, edition: Edition, ip: Option<std::net::IpAddr>) -> Option<String> {
+    /// Someone is logging in: the reason a plugin refuses them, if one does, and whether one has room
+    /// for them on a full server.
+    pub(super) fn plugin_login(&mut self, name: &str, uuid: Uuid, edition: Edition, ip: Option<std::net::IpAddr>) -> (Option<String>, bool) {
         if !self.plugins.wants(Ev::Login) {
-            return None;
+            return (None, false);
         }
         let edition = match edition {
             Edition::Java => pl::Edition::Java,
             Edition::Bedrock => pl::Edition::Bedrock,
         };
         let (uuid, ip) = (uuid.to_string(), ip.map(|a| a.to_string()));
-        self.with_plugins(|rt, h| rt.on_login(h, name, &uuid, edition, ip.as_deref())).flatten()
+        self.with_plugins(|rt, h| rt.on_login(h, name, &uuid, edition, ip.as_deref())).unwrap_or_default()
     }
 
     /// A player is running a command: false when a plugin cancelled it.
@@ -3244,6 +3245,10 @@ impl pl::Host for Sim {
         self.plug_suspicions(player)
     }
 
+    fn kicked(&self, player: i32) -> Option<String> {
+        self.players.get(&player)?.kicked.as_ref().map(|why| why.to_plain())
+    }
+
     fn raids(&mut self, dimension: pl::Dimension) -> Vec<pl::Raid> {
         self.plug_raids(dimension)
     }
@@ -4833,6 +4838,10 @@ impl pl::Host for Sim {
 
     fn has_permission(&self, id: i32, node: &str) -> bool {
         self.players.get(&id).is_some_and(|p| self.plugins.perms.has(p.snap.uuid, self.cmd.admin.level(p.snap.uuid, &p.snap.name), node))
+    }
+
+    fn member_has_permission(&self, uuid: &str, node: &str) -> bool {
+        Uuid::parse_str(uuid).is_ok_and(|u| self.plugins.perms.has(u, self.cmd.admin.level(u, ""), node))
     }
 
     fn groups(&self) -> Vec<pl::PlayerGroup> {
