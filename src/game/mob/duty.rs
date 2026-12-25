@@ -306,7 +306,8 @@ impl Duty {
                     self.set_out(m, cx, at, speed, radius as f64 / 2.0);
                 }
                 match self.go_on(m, cx) {
-                    Some(false) => self.rest = TRUCE,
+                    // (Nor does it walk on the spot where no way leads any nearer.)
+                    Some(there) if !there || !errand::there(m, at, (radius as f64).max(0.9)) => self.rest = TRUCE,
                     _ if self.trip.is_none() && self.holds => stand(m),
                     _ => {}
                 }
