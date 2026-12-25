@@ -48,6 +48,8 @@ struct Client {
     /// Which way it walks, and whether it jumps whenever it can.
     walk: [f64; 2],
     jumps: bool,
+    /// It is under water.
+    wet: bool,
     /// The blocks of the world near it, as it has them, and those it is yet to hear of.
     blocks: Vec<Aabb>,
     news_of_blocks: VecDeque<Vec<Aabb>>,
@@ -75,6 +77,7 @@ impl Client {
             grounded: true,
             walk: [0.0; 2],
             jumps: false,
+            wet: false,
             blocks: Vec::new(),
             news_of_blocks: VecDeque::new(),
             carts: BTreeMap::new(),
@@ -179,14 +182,24 @@ impl Client {
         for stamp in std::mem::take(&mut self.stamps) {
             s.handle(ToGame::Stamp { id: self.id, stamp });
         }
-        self.vel = self.vel.map(|v| if v.abs() < 0.003 { 0.0 } else { v });
+        if self.vel[0].powi(2) + self.vel[2].powi(2) < 9.0e-6 {
+            (self.vel[0], self.vel[2]) = (0.0, 0.0);
+        }
+        if self.vel[1].abs() < 0.003 {
+            self.vel[1] = 0.0;
+        }
         if self.jumps && self.grounded {
             self.vel[1] = 0.42;
         }
-        let (push, keeps) = if self.grounded { (0.098, 0.546) } else { (0.0196, 0.91) };
+        let (push, keeps) = match (self.wet, self.grounded) {
+            (true, _) => (0.0196, 0.8),
+            (_, true) => (0.098, 0.546),
+            _ => (0.0196, 0.91),
+        };
         (self.vel[0], self.vel[2]) = (self.vel[0] + self.walk[0] * push, self.vel[2] + self.walk[1] * push);
         self.go(self.vel);
-        self.vel = [self.vel[0] * keeps, (self.vel[1] - 0.08) * 0.98, self.vel[2] * keeps];
+        let falls = if self.wet { self.vel[1] * 0.8 - 0.005 } else { (self.vel[1] - 0.08) * 0.98 };
+        self.vel = [self.vel[0] * keeps, falls, self.vel[2] * keeps];
         for i in 0..self.shells.len() {
             let body = self.body();
             let j = &mut self.shells[i];
@@ -262,11 +275,15 @@ fn world(name: &str) -> TestSim {
 }
 
 /// Whatever way a structure goes, those on it go along: they stay where they stand on it, with
-/// ground under the feet, also when the news takes a while.
+/// ground under the feet, also when the news takes a while, and under water.
 #[test]
 fn players_go_along() {
     let mut s = world("solid_along");
-    let ways: [(P3, f64); 9] = [
+    let ways: [(P3, f64); 13] = [
+        ([0.0, -0.05, 0.0], 0.0),
+        ([0.002, 0.0, 0.0], 0.0),
+        ([0.0, 0.0, 0.004], 0.0),
+        ([0.0; 3], 0.1),
         ([0.5, 0.0, 0.0], 0.0),
         ([0.0, 0.1, 0.0], 0.0),
         ([0.0, 0.3, 0.0], 0.0),
@@ -277,11 +294,13 @@ fn players_go_along() {
         ([0.0, 0.2, 0.0], 5.0),
         ([0.2, -0.2, 0.2], 3.0),
     ];
-    for late in 0..3 {
+    for (late, wet) in (0..3).flat_map(|late| [(late, false), (late, true)]) {
         for (v, degrees) in ways {
             let start = [0.5, if v[1] < 0.0 { -20.5 } else { -57.5 }, 0.5];
             let raft = raft(&mut s, start, 3);
             let mut c = Client::new(&mut s, [0.5, start[1] + 0.5, 1.5]);
+            c.wet = wet;
+            s.players.get_mut(&c.id).unwrap().env.in_water = wet;
             run(&mut s, &mut c, 12);
             c.late = late;
             assert_eq!((c.on(&s), c.pos), (Some([0.0, 0.5, 1.0]), [0.5, start[1] + 0.5, 1.5]));
@@ -289,14 +308,16 @@ fn players_go_along() {
             go(&mut s, raft, v, degrees);
             (c.steps, c.stood) = (0, 0);
             run(&mut s, &mut c, 60);
-            let what = format!("{v:?} and {degrees} degrees, {late} ticks late");
+            let what = format!("{v:?} and {degrees} degrees, {late} ticks late, {}", if wet { "wet" } else { "dry" });
             let on = c.on(&s).unwrap_or_else(|| panic!("fell off: {what}"));
             assert!((on[0].abs() + (on[2] - 1.0).abs()) < 0.05 && (on[1] - 0.5).abs() < 0.03, "{on:?}: {what}");
             assert!(c.stood > 40, "{} of 60: {what}", c.stood);
             assert_eq!(c.helped, 0, "{what}");
             // Where the raft was when what the client has heard of was sent.
             go(&mut s, raft, [0.0; 3], 0.0);
-            run(&mut s, &mut c, 12);
+            run(&mut s, &mut c, if wet { 24 } else { 12 });
+            let on = c.on(&s).unwrap_or_else(|| panic!("fell off as it stopped: {what}"));
+            assert!((on[0].abs() + (on[2] - 1.0).abs()) < 0.05, "{on:?} as it stopped: {what}");
             let floor = s.mobs.list[&raft].pos[1] + 0.5;
             // (Its own floor is lower by what is too little to be lifted by.)
             assert!((c.pos[1] - floor).abs() < 0.025 && c.grounded, "{:?} on {floor}: {what}", c.pos);
@@ -585,6 +606,48 @@ fn blocks_become_a_lift_and_blocks_again() {
         }
         s.players.remove(&c.id);
         tick(&mut s);
+    }
+}
+
+/// A jump on a floor that sinks is no deeper a fall than one on the earth, but who jumps off it is
+/// hurt by all of theirs.
+#[test]
+fn jumps_on_a_floor_that_sinks_do_no_harm() {
+    let mut s = world("solid_jumps");
+    for late in 0..3 {
+        for sinks in [0.1, 0.2, 0.3] {
+            let lift = raft(&mut s, [0.5, 100.5, 0.5], 3);
+            let mut c = Client::new(&mut s, [0.5, 101.0, 0.5]);
+            super::interact_tests::survival(&mut s, c.id);
+            let me = s.players.get_mut(&c.id).unwrap();
+            (me.age, me.spawn_protection) = (100, 0);
+            run(&mut s, &mut c, 12);
+            c.late = late;
+            go(&mut s, lift, [0.0, -sinks, 0.0], 0.0);
+            c.jumps = true;
+            let mut high = 0.0f64;
+            for _ in 0..100 {
+                run(&mut s, &mut c, 1);
+                let on = c.on(&s).unwrap_or_else(|| panic!("{:?} left one that sinks by {sinks}, {late} ticks late, {high}", c.pos));
+                high = high.max(on[1] - 0.5);
+            }
+            assert!(high > 0.9, "{high} high on one that sinks by {sinks}");
+            assert_eq!(s.players[&c.id].health, 20.0, "on one that sinks by {sinks}, {late} ticks late");
+            // Down from its edge, onto one that waits seven blocks below.
+            go(&mut s, lift, [0.0; 3], 0.0);
+            c.jumps = false;
+            run(&mut s, &mut c, 40);
+            let at = s.mobs.list[&lift].pos;
+            let other = raft(&mut s, [at[0], at[1] - 7.0, at[2] + 6.0], 3);
+            c.walk = [0.0, 1.0];
+            run(&mut s, &mut c, 40);
+            assert!((14.0..18.0).contains(&s.players[&c.id].health), "{} after seven blocks", s.players[&c.id].health);
+            for gone in [lift, other] {
+                assert!(Host::remove_entity(&mut *s, gone));
+            }
+            s.players.remove(&c.id);
+            tick(&mut s);
+        }
     }
 }
 

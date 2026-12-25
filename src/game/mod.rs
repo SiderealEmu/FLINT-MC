@@ -589,6 +589,9 @@ pub enum Event {
     /// it is). The connection finds out what is different.
     #[serde(skip)]
     Seas(Arc<[(crate::world::ChunkPos, Option<Arc<mirage::Sea>>)]>),
+    /// The chunks of their dimension whose leaves this player sees shake as in a storm from now on.
+    #[serde(skip)]
+    StormLeaves(Arc<std::collections::HashSet<crate::world::ChunkPos>>),
     /// The lights this player is shown from now on, in the dimension they are in (`show-lights`).
     #[serde(skip)]
     Lights(Arc<mirage::Lights>),

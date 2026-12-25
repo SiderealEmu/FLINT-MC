@@ -227,6 +227,7 @@ impl Sim {
         let dy = pos.y - old.y;
         // (A floor on its way up may lift them in the tick in which they come down on it.)
         let lands = pos.on_ground || dy > 0.0 && self.has_landed(id);
+        let down = self.fell(id, -dy);
         let portals = self.rules.int("players_nether_portal_default_delay") == 0;
         let Some(p) = self.players.get(&id) else { return };
         if p.gamemode == 3 {
@@ -251,7 +252,7 @@ impl Sim {
         p.env.touched_water |= caught.water;
         // The drop of this move counts first, also on the move that lands.
         if dy < 0.0 {
-            p.fall_distance -= dy;
+            p.fall_distance += down;
         }
         // `EntityFluidInteraction.getFallDistanceMultiplier`.
         if p.env.touched_water || p.env.in_water {
