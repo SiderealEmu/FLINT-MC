@@ -1039,6 +1039,9 @@ What has been built since the list began, and the ideas that are left (see
 - [x] Multi-core ticking, second part: redstone, water and lava on every core, same results
 - [x] Multi-core ticking, third part: the overworld, the Nether and the End tick side by side
 - [x] Multi-core ticking, fourth part: mobs think while blocks, growth and spawning have their turns
+- [x] Multi-core ticking, fifth part: parts of one world where players are far apart run side by side
+- [ ] Multi-core ticking for a crowd in one place: the part of its work that still goes one after
+  another ([the design](docs/multicore-ticking.md))
 - [x] Built-in anti-cheat: movement, fights and digging held to the game's own physics, on both
   editions ([how it works](docs/anti-cheat.md))
 - [ ] Anti-cheat: hold it against real Bedrock devices (so far only scripted Bedrock players
@@ -1053,5 +1056,5 @@ What has been built since the list began, and the ideas that are left (see
 - [x] Players on older Java versions can join, with nothing to install: 1.20 to 26.4
   ([how it looks to them](docs/older-java.md))
 - [ ] The [future additions](README.md#future-additions) in the README, in that order:
-  the rest of multi-core ticking, elastic scaling and automatic TPS-target scaling
+  elastic scaling and automatic TPS-target scaling
   (Flint adjusts its own settings to hold a chosen tick rate; after the raw speed work)

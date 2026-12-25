@@ -398,6 +398,22 @@ impl Sections {
         full
     }
 
+    /// One leaves this list for that of another area (`moblist.rs`, `hand_out`).
+    pub fn gives<T: Lives>(&mut self, id: i32, e: &T) {
+        self.forget((id, *e.listed(), e.uuid(), e.kind()));
+    }
+
+    /// One comes from there: among the others it stands where it came in time.
+    pub fn takes<T: Lives>(&mut self, e: &mut T) {
+        let l = *e.listed();
+        // (What happens here from now on is later.)
+        self.clock.fetch_max(l.since.max(l.lent), Ordering::Relaxed);
+        let (bb, aside) = (e.bb(), e.aside());
+        self.enter_at(l.id, l.section, l.since, e.listed_mut(), &bb, aside);
+        e.listed_mut().lent = l.lent;
+        self.note(l.id, e.uuid(), e.kind());
+    }
+
     /// One came in where another was still under the same id.
     pub fn replaced<T: Lives>(&mut self, id: i32, old: &T, (uuid, kind): (Uuid, Option<u16>)) {
         // (Of the two entries one goes; `settle` finds the other wherever it is.)
