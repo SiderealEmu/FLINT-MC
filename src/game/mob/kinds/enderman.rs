@@ -180,11 +180,11 @@ fn teleport_towards(m: &mut Mob, cx: &mut Cx, t: &Ent) -> bool {
 /// `teleport(x, y, z)`: a random teleport (never onto water or `enderman_does_not_teleport_to`
 /// blocks), with the portal particles between the two spots and the sound.
 pub fn teleport_to(m: &mut Mob, cx: &mut Cx, x: f64, y: f64, z: f64) -> bool {
-    if m.vehicle.is_some() {
+    if m.vehicle.is_some() || teleport::held(m, cx) {
         return false;
     }
     let old = m.block_pos();
-    let from = m.pos;
+    let (from, mark) = (m.pos, cx.out.len());
     let ok = teleport::random_teleport(m, cx, x, y, z, true, |s| NO_TELEPORT.has(registry().block_index(s)));
     if ok {
         cx.push(Action::GameEvent { event: crate::game::gameevent::GameEvent::Teleport, pos: from, by: Some(m.id), state: None });
@@ -204,6 +204,9 @@ pub fn teleport_to(m: &mut Mob, cx: &mut Cx, x: f64, y: f64, z: f64) -> bool {
         cx.push(gone);
         cx.push(own_sound(m, "entity.enderman.teleport", "teleport", 1.0, 1.0));
         cx.push(own_sound(m, "entity.enderman.teleport", "", 1.0, 1.0));
+    }
+    if ok {
+        teleport::ask(m, cx, from, None, mark);
     }
     ok
 }

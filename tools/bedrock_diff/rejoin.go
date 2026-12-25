@@ -390,6 +390,9 @@ func (h *Hud) known(c *Client) map[string]string {
 		if k == protocol.EntityDataKeyScore || out["rides"] == "nothing" && k >= protocol.EntityDataKeySeatOffset && k < protocol.EntityDataKeySeatOffset+5 {
 			continue // stands under their own name, which they do not see; or where they sat
 		}
+		if k == protocol.EntityDataKeyVisibleMobEffects && fmt.Sprint(v) == "0" {
+			continue // as good as never told
+		}
 		out[fmt.Sprint("data ", k)] = fmt.Sprint(v)
 	}
 	for w, l := range c.Inventory {

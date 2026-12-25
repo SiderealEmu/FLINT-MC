@@ -134,3 +134,60 @@ fn a_game_that_is_told_less_of_motions_does_the_same_with_them() {
     eprintln!("{looks} came into water, {drowned} drowned, {told} motions told, {kept} kept back");
     assert!(looks > 200 && drowned > 3 && kept > told / 5, "{looks} {drowned} {told} {kept}");
 }
+
+/// Whenever a mob or a player came into the world, clients hear of its moves in the ticks all others
+/// speak up in. Java players are told of a mob's air each time it changes and Bedrock players every
+/// sixth tick, by what is true then.
+#[test]
+fn everybody_speaks_up_in_the_same_ticks() {
+    const AIR: usize = crate::game::mob::types_gen::meta::ENTITY_AIR_SUPPLY as usize;
+    let mut t = sim("in-step");
+    // (Out of the mobs' way: who is pushed says so at once.)
+    let (_, mut rx) = join(&mut t, [8.5, -60.0, 20.5]);
+    let (other, _bedrock) = join(&mut t, [6.5, -60.0, 20.5]);
+    t.players.get_mut(&other).unwrap().snap.edition = Edition::Bedrock;
+    let mut mobs = Vec::new();
+    let (mut moves, mut far, mut dues, mut airs) = (0, 0, 0, 0);
+    for tick in 0..400 {
+        if tick % 7 == 0 && mobs.len() < 24 {
+            let k = mobs.len();
+            let at = [2.5 + (k % 6) as f64 * 2.0, -60.0, 2.5 + (k / 6) as f64 * 3.0];
+            mobs.push(t.summon_nbt("cow", at, &nbt("{NoAI:1b,PersistenceRequired:1b}")).unwrap());
+        }
+        for (k, id) in mobs.iter().enumerate() {
+            let m = t.mobs.list.get_mut(id).unwrap();
+            m.pos[0] += if tick / 20 % 2 == 0 { 0.05 } else { -0.05 };
+            // (One breathes in and out, as a dolphin does.)
+            if k == 0 {
+                m.air = 200 + tick % 90;
+            }
+        }
+        let fresh: Vec<i32> = mobs.iter().copied().filter(|id| t.mobs.list[id].tracker.ticks == 0).collect();
+        step(&mut t, 1);
+        let now = t.tick;
+        while let Ok(e) = rx.try_recv() {
+            let Event::MobUpdates(l) = &*e else { continue };
+            for u in l.iter().filter(|u| mobs.contains(&u.id()) && !fresh.contains(&u.id())) {
+                match u {
+                    // (What changes of a mob takes its moves along, as in vanilla.)
+                    MobUpdate::Move { sync: false, id, .. } if *id != mobs[0] => {
+                        moves += 1;
+                        assert_eq!(now % 3, 0, "tick {now}: {u:?}");
+                    }
+                    MobUpdate::Far { .. } => {
+                        far += 1;
+                        assert_eq!(now % 6, 0, "tick {now}: {u:?}");
+                    }
+                    MobUpdate::Air { id, data, due } => {
+                        assert_eq!(data.vals[AIR], t.mobs.list[id].data.snapshot().vals[AIR]);
+                        *if *due { &mut dues } else { &mut airs } += 1;
+                        assert!(!due || now % 6 == 0, "tick {now}");
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    assert!(moves > 1500 && far > 700, "{moves} {far}");
+    assert!(airs > 300 && (60..=67).contains(&dues), "{airs} {dues}");
+}

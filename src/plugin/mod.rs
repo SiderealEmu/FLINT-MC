@@ -27,12 +27,14 @@ mod fit;
 mod ground;
 pub mod content;
 pub mod config;
+pub mod counts;
 pub mod cuts;
 pub mod db;
 mod db_log;
 pub mod doors;
 pub mod effects;
 pub mod enchants;
+mod evs;
 pub mod fences;
 pub mod flats;
 pub mod follow;
@@ -90,6 +92,7 @@ pub mod web;
 pub mod whole;
 pub mod words;
 pub mod zip;
+pub use evs::Evs;
 pub use runtime::{API_VERSION, Again, Fresh, Ready, Renewal, Runtime, Standing, count_ticks, next_tick};
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
@@ -369,7 +372,7 @@ pub enum ShotOutcome {
 
 macro_rules! events {
     ($($ev:ident,)*) => {
-        /// Kinds of events, as bits of a mask: which ones some plugin wants.
+        /// Kinds of events (sets of them: `Evs`).
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Ev {
             $($ev,)*
@@ -501,15 +504,14 @@ events! {
     SetSpawn,
     PickItem,
     MobPickup,
-}
-
-/// Every event there is.
-pub const ALL_EVENTS: u128 = u128::MAX >> (128 - Ev::ALL.len());
-
-impl Ev {
-    pub const fn bit(self) -> u128 {
-        1 << self as u32
-    }
+    Splash,
+    MobEffect,
+    MobTeleport,
+    VillagerJob,
+    Offers,
+    Beacon,
+    Statistics,
+    InventoryChange,
 }
 
 /// What plugins made of something a player fished up.
@@ -2038,8 +2040,8 @@ pub struct Plugins {
     /// out so the simulation can be lent to it).
     rt: Option<Box<Runtime>>,
     busy: bool,
-    /// Events some plugin wants (bits of `Ev`).
-    wanted: u128,
+    /// Events some plugin wants.
+    wanted: Evs,
     /// Which changes of blocks they hear of.
     pub heard: Arc<changes::Heard>,
     /// The items the server keeps for plugins.
@@ -2264,13 +2266,13 @@ impl Plugins {
     /// A plugin wants this event (it may have to wait in the queue while a call runs).
     #[inline]
     pub fn subscribed(&self, ev: Ev) -> bool {
-        self.wanted & ev.bit() != 0
+        self.wanted.has(ev)
     }
 
     /// As if a plugin wanted this event, for tests without plugins.
     #[cfg(test)]
     pub fn want(&mut self, ev: Ev) {
-        self.wanted |= ev.bit();
+        self.wanted.set(ev, true);
         self.heard = Arc::new(changes::Heard::of(&[None]));
     }
 
@@ -2280,8 +2282,7 @@ impl Plugins {
 
     /// Without plugins: take it that these changes are heard of.
     pub fn listens(&mut self, to: Option<&Arc<changes::Heard>>) {
-        let bit = Ev::BlockChange.bit();
-        self.wanted = if to.is_some() { self.wanted | bit } else { self.wanted & !bit };
+        self.wanted.set(Ev::BlockChange, to.is_some());
         if let Some(h) = to && !Arc::ptr_eq(h, &self.heard) {
             self.heard = h.clone();
         }
@@ -2296,7 +2297,7 @@ impl Plugins {
     }
 
     /// Events some plugin wants.
-    pub fn wanted(&self) -> u128 {
+    pub fn wanted(&self) -> Evs {
         self.wanted
     }
 
@@ -2468,13 +2469,13 @@ impl Plugins {
         match &mut self.rt {
             Some(rt) => {
                 self.wanted = rt.wanted();
-                if self.wanted & Ev::BlockChange.bit() != 0 {
+                if self.wanted.has(Ev::BlockChange) {
                     let now = rt.changes();
                     if !self.heard.is_of(&now) {
                         self.heard = Arc::new(changes::Heard::of(&now));
                     }
                     if self.heard.nothing() {
-                        self.wanted &= !Ev::BlockChange.bit();
+                        self.wanted.set(Ev::BlockChange, false);
                     }
                 }
                 self.timers = rt.has_timers() || self.reloading.is_some() || self.fetching.is_some();
@@ -2485,7 +2486,7 @@ impl Plugins {
                 }
             }
             None => {
-                self.wanted = 0;
+                self.wanted = Evs::NONE;
                 self.timers = self.reloading.is_some() || self.fetching.is_some();
             }
         }
@@ -2759,6 +2760,12 @@ impl Ev {
             Ev::SetSpawn => "where a player comes back",
             Ev::PickItem => "picking a block's item",
             Ev::MobPickup => "a mob picking up an item",
+            Ev::Splash => "a potion reaching somebody",
+            Ev::MobEffect => "an effect on a mob",
+            Ev::MobTeleport => "a mob teleporting",
+            Ev::VillagerJob => "a villager's job",
+            Ev::Offers => "what a villager sells",
+            Ev::Beacon => "a beacon",
             Ev::PortalOpen => "a new portal",
             Ev::Push => "a blast's push",
             Ev::Lead => "a lead",

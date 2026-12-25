@@ -275,7 +275,7 @@ impl Sim {
             }
             let seen = self.mobs.seen.get(&id).cloned().unwrap_or_default();
             let mut list: Vec<_> = seen.iter().filter_map(|m| self.mobs.list.get(m)).map(|m| mob::track::spawn(m)).collect();
-            list.iter_mut().filter(|s| s.vehicle.is_some() || !s.passengers.is_empty()).for_each(|s| self.fill_riding(Some(s), None));
+            self.fill_riding(&mut list, &mut Default::default());
             let mut parts = Vec::new();
             for m in seen.iter().filter_map(|m| self.mobs.list.get(m)) {
                 mob::decor::moving::show_parts(m, &mut parts);

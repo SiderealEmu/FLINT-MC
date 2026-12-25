@@ -15,7 +15,7 @@ use super::super::goals::target::{HurtByTarget, NearestAttackableTarget, follow_
 use super::super::nav::{LookKind, rotate_towards};
 use super::super::scene::Ent;
 use super::super::types_gen::{attr, base, id as ty, meta};
-use super::super::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, Spawned, motion, projectile as pj, sin, types};
+use super::super::{Action, Cx, Damage, Difficulty, Mob, SpawnReason, Spawned, motion, projectile as pj, sin, teleport, types};
 use super::animal::BlockTag;
 use super::{Behavior, Kind};
 use crate::data::blocks::{flag as bflag, registry};
@@ -226,10 +226,11 @@ fn find_face(m: &Mob, cx: &Cx, p: [i32; 3]) -> Option<u8> {
 /// `teleportSomewhere`: to a free block at most eight away on each axis, with a face to hold
 /// on to.
 pub fn teleport(m: &mut Mob, cx: &mut Cx) -> bool {
-    if m.no_ai || !m.alive() {
+    if m.no_ai || !m.alive() || teleport::held(m, cx) {
         return false;
     }
     let from = m.block_pos();
+    let (stood, held, mark) = (m.pos, face(m), cx.out.len());
     for _ in 0..5 {
         let to = from.map(|c| c + m.rng.range(-8, 8));
         if to[1] <= cx.dim.min_y || !cx.view.loaded(to[0], to[2]) || !registry().info(cx.view.block(to[0], to[1], to[2])).has(bflag::AIR) {
@@ -266,9 +267,18 @@ pub fn teleport(m: &mut Mob, cx: &mut Cx) -> bool {
         cx.push(Action::LevelEvent { pos: from, java: 2016, bedrock: 0, data: packed });
         m.data.set_byte(meta::SHULKER_PEEK, 0);
         m.set_target(None);
+        teleport::ask(m, cx, stood, Some(held), mark);
         return true;
     }
     false
+}
+
+/// It is at a place and holds on to this face, without a word to anybody.
+pub fn put(m: &mut Mob, face: u8) {
+    let at = m.block_pos();
+    set_face(m, face);
+    m.data.set_anchor(at);
+    st(m).at = Some(at);
 }
 
 /// `hitByShulkerBullet`: it teleports, and the fewer shulkers there are around the likelier

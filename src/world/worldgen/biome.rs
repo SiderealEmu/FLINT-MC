@@ -617,6 +617,9 @@ impl Source {
         let Source::MultiNoise(tree) = self else {
             return (0..n).map(|i| self.noise_biome(rs, &mut ctx, x >> 2, (y + i * step) >> 2, z >> 2)).collect();
         };
+        if n <= 0 {
+            return Vec::new();
+        }
         let vol = Volume::stepped(1, n, 1, x, y, z, 4, step, 4);
         let mut climate = vec![[0i64; 6]; n as usize];
         let mut buf = vec![0f32; vol.size()];

@@ -149,29 +149,38 @@ impl Sim {
         let pickup = mc::picks_up(&m);
         let found = self.cart_meets(&scene, &m, &hit, !pickup);
         drop(scene);
-        for e in found {
+        // In a heap of carts everyone shoves everyone. That changes only how fast they go, which
+        // the picture is told by hand: else all of them would be looked at anew at every turn.
+        let mut shoves_only = self.only_touched(id);
+        let mut speeds = Vec::with_capacity(if shoves_only { found.len() } else { 0 });
+        for e in &found {
             let other_is_cart = mc::is_minecart(e.ty);
             if !pickup {
                 // Only carts, and never the cart's own passenger.
                 if !m.passengers.contains(&e.id)
-                    && let Some(mut other) = self.mobs.list.remove(&e.id)
+                    && let Some(speed) = self.mobs.list.shove(e.id, |other| {
+                        mc::push_cart(other, &mut m, false);
+                        other.vel
+                    })
                 {
-                    if !other.removed {
-                        mc::push_cart(&mut other, &mut m, false);
-                    }
-                    self.mobs.list.insert(e.id, other);
+                    speeds.push((e.id, speed));
                 }
                 continue;
             }
             let riding = self.vehicle_of(e.id).is_some();
             if !e.player && e.ty != ty::IRON_GOLEM && !other_is_cart && m.passengers.is_empty() && !riding && !m.removed {
                 // entity.startRiding(cart): the cart has to be in the world for that.
+                shoves_only = false;
                 self.mobs.list.insert(id, m);
                 self.start_riding(e.id, id, false);
                 m = self.mobs.list.remove(&id).expect("the cart was just put back");
                 continue;
             }
-            self.touched_pushes_cart(&mut m, &e, false);
+            self.touched_pushes_cart(&mut m, e, false);
+            speeds.extend(self.mobs.list.get(&e.id).map(|o| (e.id, o.vel)));
+        }
+        if shoves_only {
+            self.were_shoved(id, speeds);
         }
         m
     }
@@ -182,12 +191,7 @@ impl Sim {
     pub(super) fn touched_pushes_cart(&mut self, m: &mut Mob, e: &Touched, experimental: bool) {
         let id = m.id;
         if mc::is_minecart(e.ty) {
-            if let Some(mut other) = self.mobs.list.remove(&e.id) {
-                if !other.removed {
-                    mc::push_cart(&mut other, m, experimental);
-                }
-                self.mobs.list.insert(e.id, other);
-            }
+            self.mobs.list.shove(e.id, |other| mc::push_cart(other, m, experimental));
             return;
         }
         // AbstractBoat.push: only something no higher than the boat's bottom.
@@ -203,10 +207,8 @@ impl Sim {
         if let Some(p) = self.players.get_mut(&e.id) {
             // (Its game moves it by itself: this is the server's copy of its motion.)
             p.pushed([theirs[0], 0.0, theirs[1]]);
-        } else if let Some(o) = self.mobs.list.get_mut(&e.id)
-            && o.passengers.is_empty()
-        {
-            motion::nudge(o, theirs);
+        } else if self.mobs.list.get(&e.id).is_some_and(|o| o.passengers.is_empty()) {
+            self.mobs.list.shove(e.id, |o| motion::nudge(o, theirs));
         }
         if m.passengers.is_empty() {
             motion::nudge(m, ours);

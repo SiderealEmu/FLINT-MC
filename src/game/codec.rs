@@ -811,6 +811,9 @@ pub fn by(key: &'static str, kinds: &C, fields: impl Fn(&str) -> &'static [F], c
 }
 
 pub fn no_key(k: &str, c: &Compound) -> String {
+    if is_quiet() {
+        return String::new();
+    }
     format!("No key {k} in MapLike[{}]", show(&Tag::Compound(c.clone())))
 }
 

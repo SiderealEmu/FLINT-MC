@@ -331,6 +331,11 @@ pub enum Action {
     /// It has no health left, of harm that counted in full (`full`) or not: plugins have a say
     /// before it dies (sim/plugin_fights.rs).
     LastBreath { id: i32, damage: Damage, full: bool },
+    /// It teleported, and plugins have yet to be asked (sim/plugin_potions.rs).
+    Teleported(Box<teleport::Gone>),
+    /// A villager takes up this job, or loses the one it has (`villager::NONE`), if plugins have
+    /// nothing against it.
+    TakesJob { id: i32, job: i32 },
     /// It is where a plugin sent it, or on its rounds for one (`there`), or gave up on the way.
     Arrived { id: i32, place: [f64; 3], there: bool },
     /// The mob holds its spear lowered: whatever it runs into is stabbed (sim/spear.rs).
@@ -1167,6 +1172,10 @@ pub struct Cx<'a> {
     /// A plugin wants to hear of (and may call off) whom mobs go after: that is asked after
     /// their turn, and until then nobody new is gone at (`errand::waits`).
     pub ask_targets: bool,
+    /// The same of mobs that teleport (`teleport::ask`)...
+    pub ask_teleports: bool,
+    /// ...and of villagers' jobs (`Action::TakesJob`).
+    pub ask_jobs: bool,
     /// An operator's client wants to see how mobs look for their ways (sim/debug_views.rs).
     pub tell_paths: bool,
     /// The same, and which blocks everything goes through.
@@ -1530,6 +1539,10 @@ pub struct Rare {
     pub hunt: Option<errand::Hunt>,
     /// Until when (in game time) it turns into nothing else, as a plugin wants it (`convert::may`).
     pub stays_until: u64,
+    /// The same of teleports (`teleport::held`)...
+    pub no_jumps_until: u64,
+    /// ...and of a villager without its block, which would lose its job.
+    pub keeps_job_until: u64,
     /// Its UUID: what is saved. Known without the id when it was read from data.
     pub last_hurt_by_uuid: Option<Uuid>,
     /// (Id 0: read from data, and that player has not been seen since.)
@@ -1608,7 +1621,7 @@ pub struct Rare {
 }
 
 crate::clone_fields!(Rare {
-    body, missing_own, errand, duty, hunt, stays_until, last_hurt_by_uuid, last_hurt_by_player, last_hurt_by_player_time, last_hurt_mob,
+    body, missing_own, errand, duty, hunt, stays_until, no_jumps_until, keeps_job_until, last_hurt_by_uuid, last_hurt_by_player, last_hurt_by_player_time, last_hurt_mob,
     last_hurt_mob_time, last_damage, last_damage_tick, fx, lit, equipment, drop_chances, swing, death_loot, spared, impulse, locator_icon,
     custom_data, team, unfit_target, home, leash, leash_spin, steer, boarding_cooldown, controlled, jockey, using, stabbed, in_boat, dry_below, came_as,
     seen_by, forced_age, forced_age_timer, age_lock_timer, in_love, love_cause, owner, vibration, angry_at,
@@ -1687,7 +1700,7 @@ macro_rules! usual_fields {
     };
 }
 usual_fields!(Rare {
-    body, missing_own, errand, duty, hunt, stays_until, last_hurt_by_uuid, last_hurt_by_player, last_hurt_by_player_time, last_hurt_mob,
+    body, missing_own, errand, duty, hunt, stays_until, no_jumps_until, keeps_job_until, last_hurt_by_uuid, last_hurt_by_player, last_hurt_by_player_time, last_hurt_mob,
     last_hurt_mob_time, last_damage, last_damage_tick, fx, lit, equipment, drop_chances, swing, death_loot, spared, impulse, locator_icon,
     custom_data, team, unfit_target, home, leash, leash_spin, steer, boarding_cooldown, controlled, jockey, using, stabbed, in_boat, dry_below, came_as,
     seen_by, forced_age, forced_age_timer, age_lock_timer, in_love, love_cause, owner, vibration, angry_at,
@@ -1701,6 +1714,8 @@ impl Rare {
         duty: None,
         hunt: None,
         stays_until: 0,
+        no_jumps_until: 0,
+        keeps_job_until: 0,
         last_hurt_by_uuid: None,
         last_hurt_by_player: None,
         last_hurt_by_player_time: 0,

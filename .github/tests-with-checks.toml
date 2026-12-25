@@ -1,0 +1,7 @@
+# For CI's tests on Linux (`cargo test --profile ci --config .github/tests-with-checks.toml`):
+# Flint's own `debug_assert!`s are looked at too. The libraries stay as they are in the cache.
+[profile.ci]
+debug-assertions = true
+
+[profile.ci.package."*"]
+debug-assertions = false

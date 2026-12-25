@@ -20,7 +20,8 @@ from vanilla_run import Chunk, Rcon, read_chunk
 
 FULL = ['stone', 'glass', 'oak_leaves', 'tinted_glass', 'redstone_lamp[lit=false]', 'ice']
 SHAPED = ['stone_slab[type=top]', 'stone_slab[type=bottom]', 'oak_stairs[half=bottom,facing=east]', 'oak_stairs[half=top,facing=north]',
-          'oak_stairs[half=bottom,facing=south,shape=inner_left]', 'snow[layers=3]', 'piston[facing=down,extended=true]', 'stone_slab[type=bottom,waterlogged=true]']
+          'oak_stairs[half=bottom,facing=south,shape=inner_left]', 'snow[layers=3]', 'piston[facing=down,extended=true]', 'stone_slab[type=bottom,waterlogged=true]',
+          'farmland[moisture=0]', 'farmland[moisture=7]', 'daylight_detector[power=0]', 'daylight_detector[power=9]', 'sculk_sensor']
 BRIGHT = ['glowstone', 'redstone_lamp[lit=true]', 'sea_lantern', 'magma_block', 'lava', 'crying_obsidian', 'end_rod', 'water']
 
 

@@ -72,6 +72,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   `/wild <seed>`, a world like the overworld with another seed.
 - [`quarry`](../examples/quarry/src/lib.rs) has a quarry that is never dug out: every hour the ground
   trembles, and the land is as it was when the world was made, with its ore.
+- [`quests`](../examples/quests/src/lib.rs) gives players something to do, one thing at a time: fell trees,
+  strike down zombies, bake, walk, bring iron. A bar says how far they are, and there is something for it.
 - [`hunt`](../examples/hunt/src/lib.rs) hides gold that only the player who typed `/hunt` sees,
   under words that only they can read.
 - [`cinema`](../examples/cinema/src/lib.rs) flies players' cameras along places that somebody chose in the
@@ -92,8 +94,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
 - [`duel`](../examples/duel/src/lib.rs) has a greatsword that lies larger in the hand than the game's
   swords do, three blows of its own that follow each other, and a bow to greet the other.
 - [`market`](../examples/market/src/lib.rs) sells on the game's own trade screen for coins of its
-  own, has villagers take them too, puts somebody there who sells, and puts up stalls from a
-  template.
+  own, has villagers take them too (all of them, with the setting `coins`), puts somebody there who
+  sells, and puts up stalls from a template.
 - [`graves`](../examples/graves/src/lib.rs) puts up a gravestone where a player dies, with all in it
   that they had, for them alone for an hour; `/soulbound` has them keep the item in their hand.
 - [`locks`](../examples/locks/src/lib.rs) has chests that only give to their owner (`/lock`), hoppers

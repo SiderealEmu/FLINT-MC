@@ -405,7 +405,7 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
                 }
             }
         }
-        MobUpdate::Far { .. } => return None, // for Bedrock
+        MobUpdate::Far { .. } | MobUpdate::Air { due: true, .. } => return None, // for Bedrock
         MobUpdate::Exact { id, head_yaw, at } => {
             b.var(*id);
             b.var(0); // a plain way
@@ -449,6 +449,12 @@ pub fn update(u: &MobUpdate) -> Option<(i32, Vec<u8>)> {
         }
         MobUpdate::Data { id, data, dirty, .. } => {
             if !entity_data(&mut b, *id, data, *dirty) {
+                return None;
+            }
+            super::packets::cb::SET_ENTITY_DATA
+        }
+        MobUpdate::Air { id, data, .. } => {
+            if !entity_data(&mut b, *id, data, crate::game::mob::track::AIR) {
                 return None;
             }
             super::packets::cb::SET_ENTITY_DATA
@@ -513,8 +519,9 @@ pub fn passengers(b: &mut Vec<u8>, vehicle: i32, list: &[i32]) {
 }
 
 /// Everything pairing sends after ADD_ENTITY (vanilla `ServerEntity.sendPairingData`):
-/// non-default data, syncable attributes, equipment, passengers.
-pub fn pairing(s: &MobSpawn) -> Vec<(i32, Vec<u8>)> {
+/// non-default data, syncable attributes, equipment, passengers. `last`: it is the last one of
+/// those on its mount that is shown now. (Vanilla sends the mount's list with every one of them.)
+pub fn pairing(s: &MobSpawn, last: bool) -> Vec<(i32, Vec<u8>)> {
     let mut out = Vec::new();
     let mut b = Vec::new();
     let unseen = if s.data.shape.is_some() { 1 << meta::ENTITY_SHARED_FLAGS } else { 0 };
@@ -537,7 +544,7 @@ pub fn pairing(s: &MobSpawn) -> Vec<(i32, Vec<u8>)> {
     }
     // A passenger shown after its vehicle: the vehicle's list again, now that this one exists.
     if let Some(v) = s.vehicle
-        && !s.vehicle_passengers.is_empty()
+        && last
     {
         passengers(&mut b, v, &s.vehicle_passengers);
         out.push((id::SET_PASSENGERS, std::mem::take(&mut b)));

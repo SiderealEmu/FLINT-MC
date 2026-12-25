@@ -2,9 +2,15 @@
 //! changes, and each look into a chunk takes its lock and gives it back, which costs far more
 //! than the look itself. So the game keeps what it has read (`Read`) and asks the world only
 //! which blocks have changed since (`Changes`): most of the time none, which is one plain read.
+//!
+//! Things on the move (items in a stream, sand, TNT) ask for all blocks around them, and there are
+//! many of them in one place, where little changes: for them it is whole cubes of 4 x 4 x 4 blocks
+//! that are read and kept (`Cubes`). That is how chunks hold them (`bricks`), and it takes one lock
+//! instead of up to 64. (Not for redstone: with every change a whole cube would have to be read
+//! again.)
 
 use parking_lot::Mutex;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -239,6 +245,122 @@ impl Read {
     }
 }
 
+/// How many cubes are kept: 16 by 16, 4 high (those further on take the place of others).
+const SHELF: usize = 16 * 16 * 4;
+/// The bits of a block's key that say where in its cube it is.
+const INSIDE: u64 = 3 << 38 | 3 << 12 | 3;
+
+/// Where the cube of a block is kept.
+#[inline]
+fn cube_place(key: u64) -> usize {
+    ((key >> 40 & 15) | (key >> 14 & 15) << 4 | (key >> 2 & 3) << 8) as usize
+}
+
+/// Where a block is in its cube (as in `bricks`).
+#[inline]
+fn inside(key: u64) -> usize {
+    ((key >> 38 & 3) | (key >> 12 & 3) << 2 | (key & 3) << 4) as usize
+}
+
+/// A cube of blocks: x fastest, then z, then y.
+pub type Cube = [u16; 64];
+
+struct Shelf {
+    /// The first block of each.
+    keys: [Cell<u64>; SHELF],
+    blocks: [Cell<Cube>; SHELF],
+}
+
+thread_local! {
+    /// What the last one on this thread let go of: there are as many readers as parts of the world
+    /// that tick on their own, but few at a time.
+    static SPARE: RefCell<Vec<Box<Shelf>>> = const { RefCell::new(Vec::new()) };
+}
+/// How many of them a thread keeps.
+const SPARES: usize = 2;
+
+/// Cubes read since the last `forget`, for one thread and one world.
+#[derive(Default)]
+pub struct Cubes {
+    /// How many changes of the world are taken into account. None: nothing is kept.
+    seen: Cell<Option<u64>>,
+    /// There from the first read after a `forget`.
+    cubes: Cell<Option<Box<Shelf>>>,
+}
+
+impl Drop for Cubes {
+    fn drop(&mut self) {
+        self.forget();
+    }
+}
+
+impl Cubes {
+    pub fn forget(&self) {
+        self.seen.set(None);
+        if let Some(cubes) = self.cubes.take() {
+            // (A thread that ends has none any more.)
+            let _ = SPARE.try_with(|s| {
+                let mut s = s.borrow_mut();
+                if s.len() < SPARES {
+                    s.push(cubes);
+                }
+            });
+        }
+    }
+
+    /// The block there, from here or else from its cube as `read` gives it.
+    #[inline]
+    pub fn get(&self, changes: &Changes, x: i32, y: i32, z: i32, read: impl FnOnce() -> Option<Cube>) -> Option<u16> {
+        let count = changes.count.load(Ordering::Acquire);
+        let cubes = self.cubes.take().unwrap_or_else(Self::new_cubes);
+        if self.seen.get() != Some(count) {
+            self.catch_up(&cubes, changes, count);
+        }
+        let key = key(x, y, z);
+        let at = cube_place(key);
+        let block = if cubes.keys[at].get() == key & !INSIDE {
+            Some((&cubes.blocks[at] as &Cell<[u16]>).as_slice_of_cells()[inside(key)].get())
+        } else {
+            // (Should it change right after this, `count` says so the next time.)
+            read().map(|cube| {
+                cubes.keys[at].set(key & !INSIDE);
+                cubes.blocks[at].set(cube);
+                cube[inside(key)]
+            })
+        };
+        self.cubes.set(Some(cubes));
+        block
+    }
+
+    #[cold]
+    fn new_cubes() -> Box<Shelf> {
+        // (Whatever is in it: `seen` says that nothing counts.)
+        let spare = SPARE.try_with(|s| s.borrow_mut().pop()).ok().flatten();
+        spare.unwrap_or_else(|| Box::new(Shelf { keys: [const { Cell::new(NOWHERE) }; SHELF], blocks: [const { Cell::new([0; 64]) }; SHELF] }))
+    }
+
+    #[inline(never)]
+    fn catch_up(&self, cubes: &Shelf, changes: &Changes, count: u64) {
+        let seen = self.seen.replace(Some(count));
+        if let Some(seen) = seen
+            && count.wrapping_sub(seen) < FEW
+        {
+            for n in seen..count {
+                let key = changes.last[n as usize % LAST].load(Ordering::Acquire);
+                let k = &cubes.keys[cube_place(key)];
+                if k.get() == key & !INSIDE {
+                    k.set(NOWHERE);
+                }
+            }
+            // Unless the first of them was written over meanwhile, that was all.
+            if changes.count.load(Ordering::Acquire) - seen < LAST as u64 {
+                return;
+            }
+        }
+        cubes.keys.iter().for_each(|k| k.set(NOWHERE));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -248,9 +370,9 @@ mod tests {
     #[test]
     fn a_kept_block_is_never_an_old_one() {
         let mut rng = fastrand::Rng::with_seed(7);
-        let (world, read) = (Changes::default(), Read::default());
+        let (world, read, cubes) = (Changes::default(), Read::default(), Cubes::default());
         let mut blocks = HashMap::new();
-        let mut asked = 0;
+        let (mut asked, mut asked_cubes) = (0, 0);
         for step in 0..200_000 {
             let mut at = || (rng.i32(-20..20), rng.i32(-3..4), rng.i32(-20..20));
             let (x, y, z) = at();
@@ -267,6 +389,7 @@ mod tests {
             }
             if step % 5000 == 0 {
                 read.forget();
+                cubes.forget();
             }
             let is = blocks.get(&(x, y, z)).copied().unwrap_or(0);
             let got = read.get(&world, x, y, z, || {
@@ -274,8 +397,15 @@ mod tests {
                 Some(is)
             });
             assert_eq!(got, Some(is), "step {step}");
+            let got = cubes.get(&world, x, y, z, || {
+                asked_cubes += 1;
+                let (x, y, z) = (x & !3, y & !3, z & !3);
+                Some(std::array::from_fn(|i| blocks.get(&(x + (i as i32 & 3), y + (i as i32 >> 4), z + (i as i32 >> 2 & 3))).copied().unwrap_or(0)))
+            });
+            assert_eq!(got, Some(is), "step {step}");
         }
         assert!(asked < 199_000, "nothing was kept: {asked}");
+        assert!(asked_cubes < 120_000, "too few cubes were kept: {asked_cubes}");
     }
 
     #[test]

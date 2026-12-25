@@ -7,7 +7,7 @@ use super::animal::use_item;
 use crate::game::ItemStack;
 use crate::game::mob::blocks::PathType;
 use crate::game::mob::scene::Ent;
-use crate::game::mob::{Action, Cx, Difficulty, Mob, motion};
+use crate::game::mob::{Action, Cx, Difficulty, Mob, motion, teleport};
 use uuid::Uuid;
 
 /// `TamableAnimal.TELEPORT_WHEN_DISTANCE_IS_SQ`.
@@ -44,13 +44,18 @@ pub fn try_teleport_to_owner(m: &mut Mob, cx: &mut Cx) {
 
 /// The same with a place; whether it found a spot.
 pub fn teleport_near(m: &mut Mob, cx: &mut Cx, to: [f64; 3]) -> bool {
+    if teleport::held(m, cx) {
+        return false;
+    }
     let t = to.map(|v| v.floor() as i32);
+    let (from, mark) = (m.pos, cx.out.len());
     for _ in 0..10 {
         let xd = m.rng.range(-3, 3);
         let zd = m.rng.range(-3, 3);
         if xd.abs() >= 2 || zd.abs() >= 2 {
             let yd = m.rng.range(-1, 1);
             if maybe_teleport(m, cx, [t[0] + xd, t[1] + yd, t[2] + zd]) {
+                teleport::ask(m, cx, from, None, mark);
                 return true;
             }
         }

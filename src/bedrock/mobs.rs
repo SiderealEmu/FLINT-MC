@@ -2830,8 +2830,8 @@ fn spawned(id: i32, data: std::sync::Arc<Synced>, pos: [f64; 3], [yaw, pitch]: [
         vehicle: None,
         passengers: Vec::new(),
         seats: Vec::new(),
-        vehicle_passengers: Vec::new(),
-        vehicle_seats: Vec::new(),
+        vehicle_passengers: Default::default(),
+        vehicle_seats: Default::default(),
         health: 0.0,
         max_health: 0.0,
         baby: false,
@@ -2933,6 +2933,7 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
     let turned = (shown.yaw, shown.pitch);
     let (id, data, dirty) = match u {
         MobUpdate::Data { id, data, dirty, .. } => (*id, data.clone(), *dirty),
+        MobUpdate::Air { id, data, .. } => (*id, data.clone(), crate::game::mob::track::AIR),
         MobUpdate::Move { id, to, pos, rot, sync, yaw, pitch, on_ground, .. } => {
             if *pos || *sync {
                 shown.pos = *to;
@@ -2962,7 +2963,7 @@ fn update_display(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)
         // (An interaction that is hit or used has no animation.)
         _ => return,
     };
-    let data_came = matches!(u, MobUpdate::Data { .. });
+    let data_came = matches!(u, MobUpdate::Data { .. } | MobUpdate::Air { .. });
     let turned = turned != (shown.yaw, shown.pitch);
     // (A model of another family is another entity type.)
     let family = |d: &Synced| super::display::model(d).map(|(m, _)| &m.actor);
@@ -3275,6 +3276,7 @@ fn update_actor(u: &MobUpdate, shown: &mut Shown, out: &mut Vec<(u32, Vec<u8>)>)
                 out.push(move_absolute(actor(*id, shown), shown, false));
             }
         }
+        MobUpdate::Air { id, data, .. } => out.extend(changed_data(*id, data, 0, shown)),
         MobUpdate::Data { id, data, health, max_health, .. } => {
             out.extend(changed_data(*id, data, 0, shown));
             if std::mem::replace(&mut shown.asleep, asleep(data)) && !shown.asleep {
@@ -3642,8 +3644,8 @@ mod tests {
             vehicle: None,
             passengers: Vec::new(),
             seats: Vec::new(),
-            vehicle_passengers: Vec::new(),
-            vehicle_seats: Vec::new(),
+            vehicle_passengers: Default::default(),
+            vehicle_seats: Default::default(),
             health: 6.0,
             max_health: 6.0,
             baby: false,

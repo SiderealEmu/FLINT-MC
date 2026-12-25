@@ -1952,6 +1952,7 @@ impl Sim {
         if !self.plugins.news.is_empty() {
             self.plugin_news();
         }
+        self.plugin_counts_told();
         if self.plugins.folder_changed() {
             self.plugins_folder_changed();
         }
@@ -2896,7 +2897,7 @@ impl pl::Host for Sim {
         );
         eff.particles = e.particles;
         if !self.players.contains_key(&id) {
-            self.mob_add_effect(id, eff)
+            self.mob_add_effect(id, eff, None)
         } else if instant {
             self.apply_now_or_add(id, eff);
             true

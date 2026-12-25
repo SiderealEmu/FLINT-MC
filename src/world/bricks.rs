@@ -293,28 +293,42 @@ impl Bricks {
         line
     }
 
+    /// The cube that value `i` is in: x fastest, then z, then y. `Ok`: all of it is this.
+    #[inline]
+    pub fn cube(&self, i: usize) -> Result<u16, [u16; 64]> {
+        self.nth_cube(place(i).0)
+    }
+
+    #[inline]
+    fn nth_cube(&self, n: usize) -> Result<u16, [u16; 64]> {
+        let head = self.all()[n];
+        let v = head & (VALUES - 1);
+        if head < VALUES {
+            return Ok(v);
+        }
+        let mut cube = [0; 64];
+        let d = &self.all()[v as usize..];
+        let byte = |n: usize| d[n >> 1] >> ((n & 1) * 8) & 0xff;
+        match head >> AT {
+            TWO => {
+                let two = [byte(0), byte(1)];
+                cube.iter_mut().enumerate().for_each(|(i, c)| *c = two[(d[1 + (i >> 4)] >> (i & 15) & 1) as usize]);
+            }
+            FOUR => {
+                let four = [byte(0), byte(1), byte(2), byte(3)];
+                cube.iter_mut().enumerate().for_each(|(i, c)| *c = four[(d[2 + (i >> 3)] >> ((i & 7) * 2) & 3) as usize]);
+            }
+            NIBBLES => cube.iter_mut().enumerate().for_each(|(i, c)| *c = d[i >> 2] >> ((i & 3) * 4) & 15),
+            BYTES => cube.iter_mut().enumerate().for_each(|(i, c)| *c = byte(i)),
+            kind => cube.iter_mut().enumerate().for_each(|(i, c)| *c = self.within(kind, v as usize, i)),
+        }
+        Err(cube)
+    }
+
     pub fn unpack(&self, out: &mut [u16; 4096]) {
         for n in 0..CUBES {
-            let (at, head) = (first(n), self.all()[n]);
-            let v = head & (VALUES - 1);
-            let mut cube = [v; 64];
-            if head >= VALUES {
-                let d = &self.all()[v as usize..];
-                let byte = |n: usize| d[n >> 1] >> ((n & 1) * 8) & 0xff;
-                match head >> AT {
-                    TWO => {
-                        let two = [byte(0), byte(1)];
-                        cube.iter_mut().enumerate().for_each(|(i, c)| *c = two[(d[1 + (i >> 4)] >> (i & 15) & 1) as usize]);
-                    }
-                    FOUR => {
-                        let four = [byte(0), byte(1), byte(2), byte(3)];
-                        cube.iter_mut().enumerate().for_each(|(i, c)| *c = four[(d[2 + (i >> 3)] >> ((i & 7) * 2) & 3) as usize]);
-                    }
-                    NIBBLES => cube.iter_mut().enumerate().for_each(|(i, c)| *c = d[i >> 2] >> ((i & 3) * 4) & 15),
-                    BYTES => cube.iter_mut().enumerate().for_each(|(i, c)| *c = byte(i)),
-                    kind => cube.iter_mut().enumerate().for_each(|(i, c)| *c = self.within(kind, v as usize, i)),
-                }
-            }
+            let at = first(n);
+            let cube = self.nth_cube(n).map_or_else(|all| all, |one| [one; 64]);
             for (row, from) in cube.as_chunks::<4>().0.iter().enumerate() {
                 let to = at + (row >> 2 << 8 | (row & 3) << 4);
                 out[to..to + 4].copy_from_slice(from);
@@ -517,6 +531,9 @@ mod tests {
             let mut out = [0; 4096];
             b.unpack(&mut out);
             assert!(out == v, "round {round}");
+            let i = rng.usize(..4096);
+            let cube = b.cube(i).map_or_else(|all| all, |one| [one; 64]);
+            assert!((0..64).all(|n| cube[n] == v[i & !0x333 | (n >> 4) << 8 | (n >> 2 & 3) << 4 | n & 3]), "round {round}");
             if kinds <= 16 {
                 let rows = b.nibbles();
                 assert!((0..4096).all(|i| (rows[i >> 4] >> ((i & 15) * 4) & 15) as u16 == v[i]), "round {round}");

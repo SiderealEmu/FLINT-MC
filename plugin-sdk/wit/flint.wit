@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.122.0;
+package flint:plugin@0.123.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -3835,6 +3835,68 @@ interface types {
         change(list<item-stack>),
     }
 
+    /// Somebody a potion is about to reach.
+    record splashed {
+        /// The id of the player or mob.
+        target: s32,
+        /// How much of it they get: next to a bottle that breaks nearly 1, less the further away,
+        /// and nothing four blocks from it. Who stands in a cloud gets 1, all that a cloud gives.
+        strength: f64,
+    }
+
+    /// A thrown potion that broke, or a cloud of one that does its work.
+    record splash {
+        at: location,
+        /// The bottle, with all its data. Clouds have none.
+        potion: option<item-stack>,
+        /// The cloud's id: of a lingering potion, a creeper with effects, the dragon's breath.
+        cloud: option<s32>,
+        /// Who threw it or whose cloud it is, if they are around: a player or a mob, a witch say.
+        thrower: option<s32>,
+        /// What it does, at full strength (healing and harming too). Nothing: it is water, which
+        /// puts out who burns and hurts endermen, blazes and the like.
+        effects: list<effect>,
+        reached: list<splashed>,
+    }
+
+    /// A plugin's answer to a potion that is about to reach somebody.
+    variant splash-outcome {
+        unhandled,
+        allow,
+        /// It does nothing to anybody. The bottle is broken all the same.
+        cancel,
+        /// It reaches those of `reached` that are named here, this strongly (0 to 1).
+        change(list<splashed>),
+    }
+
+    /// A plugin's answer to what somebody is about to sell.
+    variant offers-outcome {
+        unhandled,
+        allow,
+        /// Nothing new.
+        cancel,
+        /// These instead (as many as one likes).
+        change(list<trade-offer>),
+    }
+
+    /// Something a player did was counted (`statistic` has the names).
+    record counted {
+        kind: string,
+        what: string,
+        /// How much more it is than when plugins last heard of it...
+        by: s32,
+        /// ...and what it is now.
+        now: s32,
+    }
+
+    /// Another item, or more or less of the same, in one of a player's slots.
+    record inventory-change {
+        /// As `inventory` counts them: hotbar 0-8, main 9-35, armor feet..head 36-39, offhand 40.
+        slot: u32,
+        now: option<item-stack>,
+        was: option<item-stack>,
+    }
+
     /// A plugin's answer to a player or mob about to be hurt.
     variant damage-outcome {
         unhandled,
@@ -5287,6 +5349,10 @@ interface server {
     /// All that are not 0: kind, what, count.
     statistics: func(player: s32) -> list<tuple<string, string, s32>>;
     set-statistic: func(player: s32, kind: string, what: string, value: s32) -> result<_, string>;
+    /// Hear with `on-statistics` of these only, in place of those named before: a whole kind
+    /// (`mined`, `killed`) or one of them (`mined:diamond_ore`, `custom:jump`; the thing by itself is
+    /// Minecraft's, others are `mined:gems:ruby_ore`). None: of nothing. Fails for a kind there is not.
+    hear-statistics: func(names: list<string>) -> result<_, string>;
     /// The advancements players see in their screen, data packs' included. (Those without a
     /// title, which teach recipes, are left out here; the functions below know them too.)
     advancements: func() -> list<advancement>;
@@ -6438,7 +6504,7 @@ interface server {
 /// Events the server tells a plugin about. Each returns an `outcome`; events that can be
 /// cancelled say so.
 interface events {
-    use types.{picked, loot-outcome, plugin-end, followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, suspicion, suspicion-outcome, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
+    use types.{splash, splash-outcome, offers-outcome, trade-offer, counted, inventory-change, picked, loot-outcome, plugin-end, followed-block, knockback-cause, knockback-outcome, fire-cause, dying-outcome, lead-end, bolt-cause, portal-way, vec3, tcp-event, npc-skin, wanted-chunk, chunk-outcome, job-end, enchant-offer, enchant-outcome, machine-outcome, amount-outcome, made, made-outcome, slot-change, data-holder, blow, hand, game-mode, edition, dimension, direction, location, block-pos, chunk-pos, item-stack, menu-item, player, entity, command-sender, block-cause, projectile-hit, outcome, chat-outcome, sign-outcome, login-outcome, explode-outcome, damage-outcome, fish-outcome, fish-wait-outcome, drops, drops-outcome, player-drops, player-drops-outcome, heal-cause, heal-outcome, experience-outcome, effect, equipment-slot, form-response, menu-click, http-response, known-player, ban, operator, raid, raid-step, suspicion, suspicion-outcome, socket-event, found-place, announcement, teleport-cause, weather, structure-click, structure-hit, reply};
 
     // ----- players coming and going -----
 
@@ -6630,6 +6696,22 @@ interface events {
     /// slots by chance, as the game does it. What mobs and blocks drop and what is fished up have
     /// events of their own.
     on-loot: func(table: string, at: location, player: option<player>, items: list<item-stack>) -> loot-outcome;
+    /// A villager has something new to sell, or a wandering trader comes to know what they have:
+    /// as somebody first talks to them, and as a villager reaches another level. `offers` are the
+    /// new ones only (`villager-trades` has all). To change the others use `set-villager-trades`.
+    on-offers: func(villager: entity, offers: list<trade-offer>) -> offers-outcome;
+    /// A beacon is about to give a player its effect, which it does every four seconds to
+    /// everybody around it. Can be cancelled: a beacon that only helps its owner's friends.
+    on-beacon: func(beacon: block-pos, player: player, effect: effect) -> outcome;
+    /// What a player did was counted: blocks they mined, mobs they killed, items they made. Told
+    /// after the tick, all of it at once; ways and times, which are counted all the while, once a
+    /// second. Say with `hear-statistics` which ones, as few as you need: otherwise it is all.
+    /// What plugins set (`set-statistic`) is not told.
+    on-statistics: func(player: player, counted: list<counted>) -> outcome;
+    /// There is something else in some of a player's slots than before, whatever the reason: they
+    /// picked it up, made, moved, used or lost it, or a plugin gave it. Told after the tick, for
+    /// all of the tick; an item that wears is another one too. When they join, nothing is told.
+    on-inventory-change: func(player: player, changes: list<inventory-change>) -> outcome;
     /// A player is about to look into something: a chest, a furnace, a crafting table, a cart
     /// with a chest, a villager's trades. `screen` is the kind of screen by the game's name for
     /// it (`minecraft:generic_9x3`), and `block` or `entity` is what holds it. Can be cancelled
@@ -6755,6 +6837,24 @@ interface events {
     /// sword, a piglin gold, a villager bread, an allay what it was sent for. Can be cancelled: it
     /// leaves it, and is asked about the same one again five seconds later at the soonest.
     on-mob-pickup: func(mob: entity, item: item-stack, entity: s32) -> outcome;
+    /// A mob is about to get an effect it does not have, or a stronger one than the one it has:
+    /// of a potion, an arrow, a cloud, another mob, a command. `source` is the entity that gives
+    /// it, if one does. Can be cancelled. Not told of what it does to itself (a witch that drinks)
+    /// nor of healing and harming, which are over at once. For players there is `on-effect`.
+    on-mob-effect: func(mob: entity, effect: effect, source: option<s32>) -> outcome;
+    /// A mob is about to be somewhere else at once: an enderman, a shulker, a fox that ate chorus
+    /// fruit, a dog that follows its owner. Can be cancelled: it stays, and tries again a second
+    /// later at the soonest. Not told of portals (`on-portal`), commands and plugins.
+    on-mob-teleport: func(mob: entity, to: location) -> outcome;
+    /// A villager is about to take up a job (`farmer`, `librarian`), or to lose the one it had
+    /// (`job` none), as its block is gone and it never sold anything. Can be cancelled: it stays
+    /// what it `was`, and tries again some seconds later.
+    on-villager-job: func(villager: entity, job: option<string>, was: option<string>) -> outcome;
+    /// A thrown potion broke or a cloud of one does its work, and there is somebody it reaches.
+    /// Can be cancelled or changed: a potion that spares its thrower's team. What of it is a new
+    /// effect to a player or mob is asked about on its own afterwards (`on-effect`,
+    /// `on-mob-effect`).
+    on-splash: func(splash: splash) -> splash-outcome;
     /// Two animals had a young one (or laid eggs: no `child`). `player` fed them, if they are
     /// here. To keep the young one out of the world, cancel its `on-entity-spawn`.
     on-breed: func(player: option<player>, parent: entity, other: entity, child: option<entity>) -> outcome;

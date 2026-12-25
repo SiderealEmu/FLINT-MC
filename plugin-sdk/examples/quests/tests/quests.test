@@ -1,0 +1,60 @@
+before every test
+  Alex joins in survival at 0 -60 0
+  Alex runs /quests
+  Alex sees "What will it be?" in the form
+
+test What is mined counts, and is remembered
+  Alex presses "A roof over your head"
+  Alex sees "A roof over your head: 0/12" in the boss bar
+  console runs /give Alex minecraft:diamond_axe
+  Alex selects minecraft:diamond_axe
+  console runs /setblock 2 -60 0 minecraft:oak_log
+  Alex breaks 2 -60 0
+  Alex sees "A roof over your head: 1/12" in the boss bar
+  console runs /setblock 2 -60 0 minecraft:cherry_log
+  Alex breaks 2 -60 0
+  Alex sees "A roof over your head: 2/12" in the boss bar
+  console runs /setblock 2 -60 0 minecraft:oak_planks
+  Alex breaks 2 -60 0
+  Alex does not see "A roof over your head: 3/12" in the boss bar
+  the server restarts
+  Alex joins
+  Alex sees "A roof over your head: 2/12" in the boss bar
+
+test What is brought is taken once it is enough
+  Bea joins
+  console runs /give Alex minecraft:iron_ingot 3
+  Alex presses "The smith waits"
+  Alex sees "The smith waits: 3/8" in the boss bar
+  console runs /give Alex minecraft:iron_ingot 4
+  Alex sees "The smith waits: 7/8" in the boss bar
+  console runs /clear Alex minecraft:iron_ingot 2
+  Alex sees "The smith waits: 5/8" in the boss bar
+  console runs /give Alex minecraft:iron_ingot 5
+  Bea sees "Alex is through with *The smith waits*" in chat
+  Alex has 2 minecraft:iron_ingot
+  Alex has 1 minecraft:iron_pickaxe
+  Alex does not see "The smith waits: 5/8" in the boss bar
+  Alex runs /quests
+  Alex presses "The smith waits (done)"
+  Alex sees "You are through with that"
+
+test Mobs that are struck down
+  Alex presses "The night watch"
+  console runs /summon minecraft:zombie 2 -60 0 {NoAI:1b,Health:0.5f}
+  Alex hits @e[type=zombie]
+  Alex sees "The night watch: 1/5" in the boss bar
+  console runs /summon minecraft:husk 2 -60 0 {NoAI:1b,Health:0.5f}
+  Alex hits @e[type=husk]
+  wait 1 seconds
+  Alex does not see "The night watch: 2/5" in the boss bar
+
+test A way on foot, and something else after all
+  Alex presses "Long legs"
+  Alex sees "Long legs: 0/500" in the boss bar
+  Alex walks to 20 -60 0
+  Alex sees "Long legs: 1*/500" in the boss bar
+  Alex runs /quests
+  Alex sees "You are at: Long legs" in the form
+  Alex presses "Something else"
+  Alex does not see "Long legs" in the boss bar

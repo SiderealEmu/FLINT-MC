@@ -6,6 +6,7 @@ use super::attrs::Modifier;
 use super::data::Synced;
 use super::{Mob, MobType, body, own, slot};
 use crate::game::{DamageKind, ItemStack};
+use rustc_hash::FxHashMap;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -36,8 +37,9 @@ pub struct MobSpawn {
     pub seats: Vec<[f32; 3]>,
     /// When riding: the vehicle's passengers (vanilla pairing of a passenger resends its
     /// vehicle's SET_PASSENGERS) and their seats.
-    pub vehicle_passengers: Vec<i32>,
-    pub vehicle_seats: Vec<[f32; 3]>,
+    /// (One list for all who sit there.)
+    pub vehicle_passengers: Arc<[i32]>,
+    pub vehicle_seats: Arc<[[f32; 3]]>,
     pub health: f32,
     pub max_health: f32,
     pub baby: bool,
@@ -45,6 +47,20 @@ pub struct MobSpawn {
     pub spawn_data: i32,
     /// Who holds its lead (the pairing's `SET_ENTITY_LINK`).
     pub leash: Option<i32>,
+}
+
+/// Who of those that are shown together says who sits on their mount: the last one on each, as
+/// the client passes over the riders it does not know yet. By the mount's id.
+pub fn last_riders<'a>(shown: impl IntoIterator<Item = &'a MobSpawn>) -> FxHashMap<i32, i32> {
+    shown.into_iter().filter(|s| !s.vehicle_passengers.is_empty()).filter_map(|s| Some((s.vehicle?, s.id))).collect()
+}
+
+/// Only the last rider of each mount keeps the list of all who sit there.
+pub fn say_once(shown: &mut [MobSpawn]) {
+    let last = last_riders(&*shown);
+    for s in shown.iter_mut().filter(|s| s.vehicle.is_some_and(|v| last.get(&v) != Some(&s.id))) {
+        (s.vehicle_passengers, s.vehicle_seats) = Default::default();
+    }
 }
 
 /// How the living got where they are since viewers were last told (`PositionPath`): clients let them
@@ -304,6 +320,15 @@ pub enum MobUpdate {
         pos: [f64; 3],
         turn: [f32; 4],
     },
+    /// `Data` of a mob of which nothing but its air changed, as that of a dolphin and of whoever
+    /// drowns does in every tick. Clients show nobody's air but the player's own, so Bedrock players
+    /// wait for the one that is `due`, which comes every sixth tick (`far.rs`). Java clients are told
+    /// each time, as in vanilla, and not of that one.
+    Air {
+        id: i32,
+        data: Arc<Synced>,
+        due: bool,
+    },
 }
 
 impl MobUpdate {
@@ -336,6 +361,7 @@ impl MobUpdate {
             | MobUpdate::Fish { id, .. }
             | MobUpdate::CartSteps { id, .. }
             | MobUpdate::Piece { id, .. }
+            | MobUpdate::Air { id, .. }
             | MobUpdate::Unfelt { id, .. } => *id,
         }
     }
@@ -451,7 +477,28 @@ crate::clone_fields!(Tracker {
     equipment, worn, leash, steered, last, bounced, steps, owed, felt, far,
 });
 
+/// The ticks at which clients hear where mobs and players are. Every kind has its rhythm (most mobs
+/// every third tick, players every second), and in vanilla each entity keeps it from the tick it came
+/// into the world in. So the mobs around a player speak up in all three ticks, and each of those
+/// messages has its wrapping: as much as what is in it, or more. Here the whole world keeps the same
+/// time, and in the ticks between a player often is sent nothing at all. (Far mobs come every sixth
+/// tick on Bedrock, `far.rs`, and things by the world's clock too, `Event::ThingsGo`.)
+///
+/// `ticks`, one tick after an entity was first looked at in the world's tick `now`: in step with the
+/// world, and what goes by the minute (a place told again every 60 ticks) spread over the entities.
+fn in_step(now: u64, id: i32) -> i32 {
+    ((now + 1) % 6) as i32 + 6 * (1 + id.rem_euclid(9))
+}
+
 impl Tracker {
+    /// Has a mob that was just told of for the first time keep the world's time.
+    pub fn keep_time(m: &mut Mob, now: u64) {
+        // (Shots go by themselves on the client, and are put right so many ticks after they flew.)
+        if m.tracker.ticks == 1 && m.t.interval == 3 {
+            m.tracker.ticks = in_step(now, m.id);
+        }
+    }
+
     /// Begin tracking at the mob's current state (the `ServerEntity` constructor).
     pub fn start(m: &Mob) -> Tracker {
         Tracker {
@@ -550,8 +597,8 @@ pub fn spawn(m: &Mob) -> MobSpawn {
         vehicle: m.vehicle,
         passengers: m.passengers.clone(),
         seats: Vec::new(),
-        vehicle_passengers: Vec::new(),
-        vehicle_seats: Vec::new(),
+        vehicle_passengers: Default::default(),
+        vehicle_seats: Default::default(),
         health: m.health,
         max_health: m.max_health(),
         // (A young person is a small one: `own::person_attributes`.)
@@ -614,8 +661,10 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     let bounced = std::mem::take(&mut m.tracker.bounced);
     if living {
         m.tracker.steps.tick(cur, bounced);
-    } else if bounced {
+    } else if bounced && interval == 3 {
         // `UpdateInterval.nextInterval`: viewers are told of it at once.
+        m.tracker.steered = true;
+    } else if bounced {
         let n = interval as i32;
         m.tracker.ticks = if interval < i32::MAX as u32 && n > 0 { m.tracker.ticks / n * n + n } else { 0 };
     }
@@ -913,7 +962,7 @@ impl PlayerTracker {
 
     /// One tick of `ServerEntity.sendChanges` for a player. Updates go to `out`. Whether this
     /// was a tick in which something could be told (`sendDirtyEntityData`).
-    pub fn changes(&mut self, b: &Body, out: &mut Vec<MobUpdate>) -> bool {
+    pub fn changes(&mut self, b: &Body, now: u64, out: &mut Vec<MobUpdate>) -> bool {
         let (id, pos) = (b.id, b.pos);
         let cur = [pos.x, pos.y, pos.z];
         if !self.started {
@@ -1002,6 +1051,9 @@ impl PlayerTracker {
             }
         }
         self.ticks += 1;
+        if self.ticks == 1 {
+            self.ticks = in_step(now, id);
+        }
         due
     }
 }
@@ -1017,6 +1069,9 @@ fn dirty_data(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     m.attrs.changed = 0;
 }
 
+/// What of the synched data `MobUpdate::Air` is about.
+pub const AIR: u64 = 1 << super::types_gen::meta::ENTITY_AIR_SUPPLY;
+
 /// The synched data alone. Whether something changed that somebody shown as a person has no
 /// value for.
 fn dirty_look(m: &mut Mob, out: &mut Vec<MobUpdate>) -> bool {
@@ -1030,7 +1085,11 @@ fn dirty_look(m: &mut Mob, out: &mut Vec<MobUpdate>) -> bool {
     }
     if dirty != 0 || riding || other {
         let data = if person { own::person(m) } else { m.data.snapshot() };
-        out.push(MobUpdate::Data { id: m.id, data, dirty, health: m.health, max_health: m.max_health() });
+        out.push(if dirty == AIR && !riding && !other && m.t.has(MobType::LIVING) {
+            MobUpdate::Air { id: m.id, data, due: false }
+        } else {
+            MobUpdate::Data { id: m.id, data, dirty, health: m.health, max_health: m.max_health() }
+        });
     }
     other
 }
@@ -1106,7 +1165,7 @@ mod tests {
         let mut t = PlayerTracker::start(&pos(0.5, -60.0, 0.5, 0.0, true), [0.0; 3], true);
         let mut tick = |t: &mut PlayerTracker, x: f64, vel: [f64; 3]| {
             out.clear();
-            let due = t.changes(&Body { vel, ..stands(&pos(x, -60.0, 0.5, 90.0, true)) }, &mut out);
+            let due = t.changes(&Body { vel, ..stands(&pos(x, -60.0, 0.5, 90.0, true)) }, 0, &mut out);
             (due, out.clone())
         };
         let (due, first) = tick(&mut t, 0.5, [0.0; 3]);
@@ -1132,7 +1191,7 @@ mod tests {
         let start = pos(0.5, -60.0, 0.5, 0.0, true);
         let mut c = Client::new(&start);
         let mut out = Vec::new();
-        t.changes(&stands(&start), &mut out);
+        t.changes(&stands(&start), 0, &mut out);
         c.apply(&out);
         let mut sent_ticks = 0;
         let mut p = start;
@@ -1141,7 +1200,7 @@ mod tests {
             let a = tick as f64 * 0.05;
             p = pos(0.5 + 6.0 * a.cos(), -60.0, 0.5 + 6.0 * a.sin(), (a.to_degrees() as f32) % 360.0, true);
             out.clear();
-            t.changes(&stands(&p), &mut out);
+            t.changes(&stands(&p), 0, &mut out);
             if !out.is_empty() {
                 sent_ticks += 1;
                 assert_eq!(tick % PLAYER_UPDATE_INTERVAL, 0, "only every other tick");
@@ -1163,12 +1222,12 @@ mod tests {
         let mut t = PlayerTracker::default();
         let mut out = Vec::new();
         let p = pos(0.5, -60.0, 0.5, 0.0, true);
-        t.changes(&stands(&p), &mut out);
+        t.changes(&stands(&p), 0, &mut out);
         let mut step = |t: &mut PlayerTracker, p: &Pos, riding: bool| {
             let mut out = Vec::new();
             // Two ticks: one that may send, one that never does.
-            t.changes(&Body { riding, ..stands(p) }, &mut out);
-            t.changes(&Body { riding, ..stands(p) }, &mut out);
+            t.changes(&Body { riding, ..stands(p) }, 0, &mut out);
+            t.changes(&Body { riding, ..stands(p) }, 0, &mut out);
             out
         };
         let sync = |out: &[MobUpdate]| out.iter().any(|u| matches!(u, MobUpdate::Move { sync: true, .. }));
@@ -1311,7 +1370,7 @@ mod tests {
                 let mut out = Vec::new();
                 if round % 2 == 0 {
                     t.facing = at.yaw + 10.0;
-                    t.changes(&stands(&at), &mut out);
+                    t.changes(&stands(&at), 0, &mut out);
                 } else {
                     (mob.pos, mob.yaw, mob.pitch, mob.head_yaw, mob.on_ground) = ([at.x, at.y, at.z], at.yaw, at.pitch, at.yaw + 10.0, at.on_ground);
                     changes(&mut mob, &mut out);
@@ -1347,12 +1406,15 @@ mod tests {
         let mut sent = Vec::new();
         for tick in 0..600 {
             let mut out = Vec::new();
-            t.changes(&stands(&p), &mut out);
+            t.changes(&stands(&p), tick, &mut out);
             if !out.is_empty() {
                 assert!(matches!(out[..], [MobUpdate::Move { pos: true, rot: false, sync: false, .. }]), "{out:?}");
                 sent.push(tick);
             }
         }
-        assert_eq!(sent, (0..10).map(|i| i * 60).collect::<Vec<_>>());
+        // (At once, and then by the world's time: each player has a turn of its own.)
+        let turn = sent[1];
+        assert!(turn <= 60 && turn % 2 == 0, "{sent:?}");
+        assert_eq!(sent, std::iter::once(0).chain((0..10).map(|i| turn + i * 60).filter(|t| *t < 600)).collect::<Vec<_>>());
     }
 }

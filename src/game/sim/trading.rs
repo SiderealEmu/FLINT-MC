@@ -85,14 +85,18 @@ impl Sim {
         let origin = Some(m.pos);
         let trading = villager::trading(m);
         let mut offers = villager::offers(m).to_vec();
+        let known = offers.len();
         let at = LootCtx { this: Some(villager), origin, additional_cost: true, random: self.sequences.dice(), ..Default::default() };
         self.with_loot(at, |ctx| {
             for set in &sets {
                 trade::roll_set(set, ctx, &mut offers);
             }
         });
+        let new = offers.split_off(known.min(offers.len()));
+        let new = self.plugin_offers(villager, new);
         if let Some(m) = self.mobs.list.get_mut(&villager) {
-            villager::st(m).offers = Some(offers);
+            // (Plugins may have given it others meanwhile.)
+            villager::st(m).offers.get_or_insert_default().extend(new);
         }
         if let Some(p) = trading {
             self.update_special_prices(villager, p);

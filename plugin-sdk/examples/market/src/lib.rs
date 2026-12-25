@@ -10,6 +10,8 @@
 //! - `/market call`: the keepers near you come to you; `/market close` sends them home for good;
 //! - `/market clerk`: the villager you look at takes the market's coins from now on, besides
 //!   whatever they sell (`Entity::set_trades`);
+//! - with the setting `coins` on, what villagers come to sell from then on costs the market's coins
+//!   wherever it would cost emeralds, and what they buy they pay in coins (`on_offers`);
 //! - `/market save`: the five by four by five blocks in front of you are the market's stall from
 //!   now on (`template::save`), whatever lives in it included;
 //! - `/market show [right|around|left]`: how a stall would look here, for your eyes only;
@@ -106,6 +108,10 @@ impl Plugin for Market {
         )
     }
 
+    fn info(info: PluginInfo) -> PluginInfo {
+        info.settings([Setting::toggle("coins", false, "Villagers trade in the market's coins, not in emeralds.")])
+    }
+
     fn enable() -> Result<Self, String> {
         Command::new("market")
             .description("Trade with the market, or put up a stall")
@@ -178,6 +184,18 @@ impl Plugin for Market {
             player.send_message("§6Otto§r: Hands off!");
         }
         Outcome::Allow
+    }
+
+    fn on_offers(&mut self, _villager: Entity, mut offers: Vec<TradeOffer>) -> OffersOutcome {
+        if !settings::toggle("coins") {
+            return OffersOutcome::Allow;
+        }
+        for item in offers.iter_mut().flat_map(|o| [Some(&mut o.wants), o.also.as_mut(), Some(&mut o.gives)]).flatten() {
+            if item.id == "minecraft:emerald" {
+                *item = ItemStack::new(COIN, item.count);
+            }
+        }
+        OffersOutcome::Change(offers)
     }
 
     fn on_offer_taken(&mut self, player: Player, menu: u32, offer: u32) -> Outcome {

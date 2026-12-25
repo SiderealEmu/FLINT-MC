@@ -8,7 +8,7 @@ use super::fluid::{self, Fluid};
 use super::motion::{deflate, fluid_height, inside_shape_for, len2, moved};
 use super::view::BlockView;
 use crate::data::blocks::{flag, registry};
-use crate::game::physics::Aabb;
+use crate::game::physics::{Aabb, Whole};
 
 type P = [i32; 3];
 
@@ -68,7 +68,7 @@ fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     std::array::from_fn(|i| a[i] - b[i])
 }
 fn floor3(p: [f64; 3]) -> P {
-    p.map(|c| c.floor() as i32)
+    p.map(|c| c.below())
 }
 fn cell(p: P) -> Aabb {
     let min = p.map(|c| c as f64);
@@ -115,9 +115,12 @@ pub enum Passed {
     Air,
 }
 
+/// The blocks met so far: hardly ever more than a few.
+type Seen = smallvec::SmallVec<[P; 6]>;
+
 /// `checkInsideBlocks(movements)` for something `size` wide and high.
 pub fn walk<V: BlockView + ?Sized>(v: &V, moves: &[Move], size: [f64; 2], who: &mut impl Walker) {
-    let mut seen: Vec<P> = Vec::new();
+    let mut seen = Seen::new();
     let shown = who.shown();
     for m in moves {
         // Most of the time there is nothing but air on the way.
@@ -150,8 +153,8 @@ pub fn walk<V: BlockView + ?Sized>(v: &V, moves: &[Move], size: [f64; 2], who: &
 /// go past more than they meet.)
 fn only_air<V: BlockView + ?Sized>(v: &V, m: &Move, size: [f64; 2]) -> bool {
     let (a, b) = (Aabb::at(m.from, size[0], size[1]), Aabb::at(m.to, size[0], size[1]));
-    let lo: P = std::array::from_fn(|i| a.min[i].min(b.min[i]).floor() as i32);
-    let hi: P = std::array::from_fn(|i| a.max[i].max(b.max[i]).floor() as i32);
+    let lo: P = std::array::from_fn(|i| a.min[i].min(b.min[i]).below());
+    let hi: P = std::array::from_fn(|i| a.max[i].max(b.max[i]).below());
     let n: i64 = (0..3).map(|i| (hi[i] - lo[i] + 1) as i64).product();
     n <= 24 && (lo[1]..=hi[1]).all(|y| (lo[2]..=hi[2]).all(|z| (lo[0]..=hi[0]).all(|x| registry().info(v.block(x, y, z)).has(flag::AIR))))
 }
@@ -162,7 +165,7 @@ fn step_order(d: [f64; 3]) -> [usize; 3] {
 }
 
 /// The inner `checkInsideBlocks`: one straight line. How many steps it took.
-fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64; 2], who: &mut impl Walker, seen: &mut Vec<P>, max: i32) -> i32 {
+fn check<V: BlockView + ?Sized>(v: &V, from: [f64; 3], to: [f64; 3], size: [f64; 2], who: &mut impl Walker, seen: &mut Seen, max: i32) -> i32 {
     let at_to = deflate(&Aabb::at(to, size[0], size[1]), EPS);
     let at_from = Aabb::at(from, size[0], size[1]);
     let d = sub(to, from);
@@ -388,7 +391,7 @@ fn along(to: &Aabb, d: [f64; 3], order: [usize; 3], f: &mut impl FnMut(P, i32) -
         let Some(s) = clip(&cell(at), from, to_corner) else { continue };
         steps += 1;
         let hit: [f64; 3] = std::array::from_fn(|a| (from[a] + s * d_of(from, to_corner, a)).clamp(at[a] as f64 + EPS, at[a] as f64 + 1.0 - EPS));
-        let other: P = std::array::from_fn(|a| (hit[a] - size[a] * corner[a]).floor() as i32);
+        let other: P = std::array::from_fn(|a| (hit[a] - size[a] * corner[a]).below());
         let (lo, hi) = (std::array::from_fn(|a| at[a].min(other[a])), std::array::from_fn(|a| at[a].max(other[a])));
         if !block_run(lo, hi, d, order, &mut |p| f(p, steps)) {
             return None;
@@ -446,7 +449,7 @@ pub struct Effects {
     now: [bool; 5],
     before: Vec<(Kind, Deed)>,
     after: Vec<(Kind, Deed)>,
-    all: Vec<Deed>,
+    all: smallvec::SmallVec<[Deed; 4]>,
 }
 
 impl Effects {
@@ -511,7 +514,7 @@ impl Effects {
     }
 
     /// `applyAndClear`: all of it, for whoever is still alive at each.
-    pub fn take(mut self) -> Vec<Deed> {
+    pub fn take(mut self) -> smallvec::SmallVec<[Deed; 4]> {
         self.flush();
         self.all
     }

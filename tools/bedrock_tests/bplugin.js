@@ -3969,6 +3969,48 @@ async function quarry(c, run, eye, staff) {
   await run(`/tp BedPlug ${eye.x} ${eye.y - 1.62} ${eye.z}`, 800)
 }
 
+// The quests plugin (API 0.123): what the game counts of a player and what they carry, on a bar at the top.
+async function quests(c, run, eye) {
+  const [x, y, z] = [540, -60, 500]
+  const titles = () => (c.got.boss_event || []).filter(b => ['show_bar', 'set_bar_title'].includes(b.type)).map(b => b.title)
+  const pick = async (title) => {
+    c.got.modal_form_request = []
+    await run('/quests')
+    const form = c.got.modal_form_request[0]
+    const at = form ? JSON.parse(form.data).buttons.findIndex(b => b.text.includes(title)) : -1
+    c.got.boss_event = []
+    if (form) c.queue('modal_form_response', { form_id: form.form_id, has_response_data: true, data: String(at), has_cancel_reason: false })
+    await sleep(400)
+    return titles()
+  }
+  await run(`/tp BedPlug ${x + 0.5} ${y} ${z + 0.5}`, 1000)
+  await run('/clear BedPlug'); await run('/gamemode survival')
+  const start = await pick('The smith waits')
+  c.got.boss_event = []
+  await run('/give BedPlug minecraft:iron_ingot 5', 500)
+  const more = titles()
+  c.got.boss_event = []
+  const r = await run('/give BedPlug minecraft:iron_ingot 4', 600)
+  const gone = (c.got.boss_event || []).map(b => b.type)
+  const left = await run('/execute if items entity BedPlug hotbar.* minecraft:iron_ingot[count=1]'), got = await run('/execute if items entity BedPlug hotbar.* minecraft:iron_pickaxe')
+  check('a quest goes by what they have with them, and there is something for it', short([start, more]) === short([['The smith waits: 0/8'], ['The smith waits: 5/8']]) && gone.includes('hide_bar')
+    && r.some(t => t.includes('BedPlug is through with "The smith waits"')) && [left, got].every(l => l.some(t => t.includes('Test passed'))), short([start, more, gone, r, left, got]))
+  await pick('Long legs')
+  c.got.boss_event = []
+  const here = { x: x + 0.5, y: y + 1.62, z: z + 0.5 }
+  for (let i = 0; i < 20; i++) { input(c, here); await sleep(50) }
+  for (let i = 1; i <= 100; i++) {
+    input(c, { x: here.x, y: here.y, z: here.z + 0.2 * i }, { delta: { x: 0, y: 0, z: 0.2 }, move_vector: { x: 0, z: 1 } })
+    await sleep(50)
+  }
+  await sleep(1200)
+  const way = titles().map(t => +(t.match(/Long legs: (\d+)\/500/) || [0, -1])[1])
+  check('the way they walk is counted, and told once a second', way.length >= 3 && way.length <= 9 && way[way.length - 1] >= 17 && way[way.length - 1] <= 22, short(way))
+  await pick('Something else')
+  await run('/clear BedPlug'); await run('/gamemode creative')
+  await run(`/tp BedPlug ${eye.x} ${eye.y - 1.62} ${eye.z}`, 800)
+}
+
 // The afk plugin (API 0.119): the server's menu as a page of the game's settings and as /menu.
 async function away(c, run) {
   const answer = (id, data) => c.queue('modal_form_response', { form_id: id, has_response_data: true, data, has_cancel_reason: false })
@@ -5032,6 +5074,7 @@ async function main() {
   if (has('hub')) await hub(c, run, cmds)
   if (has('afk')) await away(c, run)
   if (has('quarry')) await quarry(c, run, eye, has('staff'))
+  if (has('quests')) await quests(c, run, eye)
   if (has('cinema')) await cinema(c, run, eye)
   if (has('masks')) await masks(c, run, eye)
   if (has('wardrobe')) await wardrobe(c, run)

@@ -124,6 +124,12 @@ pub fn shape_occludes(from: u16, to: u16, dir: usize) -> bool {
     f.pairs[i * f.partial.div_ceil(8) + (j >> 3)] >> (j & 7) & 1 != 0
 }
 
+/// Whether two states cover the same of each face.
+pub fn same_faces(a: u16, b: u16) -> bool {
+    let f = &faces().face;
+    f[a as usize] == f[b as usize]
+}
+
 /// Whether a state covers a face, or a part of one.
 pub fn shaped(s: u16) -> bool {
     faces().face[s as usize].iter().any(|&f| f != 0)

@@ -406,6 +406,13 @@ what it sends.
   its speed at every lost packet: on Wi-Fi that loses 1% it gets a few percent of the line.
   Flint's copy of the library ([`vendor/sctp-proto`](../vendor/sctp-proto/FLINT.md)) measures what
   the line carries and sends that, evenly paced, and finds lost packets by time.
+- **The world keeps one time.** In vanilla every mob tells of its moves every third tick, counted from
+  when it came into the world, so with a few mobs around a player each of the 20 ticks a second has a
+  message, and on Bedrock the wrapping of a message weighs more than what a quiet place has to say.
+  Here all mobs speak up in the same ticks, players in every second one, and what no Bedrock client
+  shows (the air a dolphin has left) waits for them. The ticks between often send nothing: a Bedrock
+  player on natural land gets about 11 messages a second, not 20, and a fifth fewer bytes
+  ([`mob/track.rs`](../src/game/mob/track.rs)).
 - **Each player gets what their device and connection can take.** See
   [device-aware tuning](#device-aware-tuning): chunks go out only as fast as a client takes
   them in, so nothing piles up in memory or on the wire for a slow one, and weak or lagging
@@ -1620,6 +1627,12 @@ what it sends.
   generation pipeline that neither sees nor touches the world's own chunks. Its two threads give way
   to all others. Some chunks a tick go in as any change of blocks does: plain blocks a section at a
   time, the others one by one.
+  A mob that is somewhere else at once (an enderman, a shulker, a dog after its owner) does so in its
+  own turn, maybe on another core, where no plugin can be asked. If one listens, whatever others see
+  and hear of it waits (`game/mob/teleport.rs`): after the turn the mob is put back, the plugin is
+  asked, and then all of it happens or nothing. A villager's job goes the same way.
+  What the game counts of a player and what comes and goes among their items is gathered while the
+  tick runs and told once it is over (`game/sim/plugin_counts.rs`).
   A picture that fills the screen may be a hundred kilobytes and change ten times a second, so none of
   them waits in line behind another. A Java client is asked for a word (a ping) after each and gets the
   newest when it has answered; on a long line as many are on their way as fit on it
@@ -3209,6 +3222,8 @@ identity, so a login naming a player who is already on the console is taken as a
   The quarry plugin shakes a player's view, stands them at its edge and puts the ground back that
   they dug up; a compass points where it says, and the staff plugin gives a player a view distance
   of their own.
+  With the quests plugin a player walks, strikes down a zombie and brings iron, and the bar at the top
+  says how far they are.
   With the arena plugin players go into a world made on the spot, with the floor the plugin
   laid and all the chunks around them, meet there, are put out of it when it is thrown away,
   go into the next one of the same name and into one with land of another seed; whoever left

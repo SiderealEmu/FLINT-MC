@@ -67,6 +67,7 @@ pub use bindings::flint::plugin::types::{
     ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, Workstation, WorldFile, WorldFileMode, WornLook,
 };
 
+pub use bindings::flint::plugin::types::{Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
 pub use bindings::flint::plugin::types::{BlockNews, FollowedBlock, Grant, GroupMember, PlayerGroup, WordSpec};
 pub use bindings::flint::plugin::types::{ChoiceSetting, NumberSetting, Setting, SettingTakes, SettingValue, WholeSetting};
 
@@ -208,6 +209,14 @@ pub mod server {
     pub fn hear_changes(rules: &[ChangeRule]) -> Result<(), String> {
         crate::bindings::flint::plugin::server::hear_changes(rules)
     }
+
+    /// Say which statistics [`Plugin::on_statistics`](crate::Plugin::on_statistics) is to come for, from
+    /// now on and instead of all of them: a whole kind (`"mined"`) or one (`"killed:zombie"`,
+    /// `"custom:jump"`).
+    pub fn hear_statistics(names: &[&str]) -> Result<(), String> {
+        let names: Vec<String> = names.iter().map(|n| n.to_string()).collect();
+        crate::bindings::flint::plugin::server::hear_statistics(&names)
+    }
 }
 
 /// Which changes of blocks to hear of ([`server::hear_changes`]): all that is said of one has to be so.
@@ -281,6 +290,7 @@ pub mod prelude {
         Turn, Vec3, Weather, WebSocket, Workstation, WornLook,
     };
     pub use crate::{BlockEffect, BlockNews, Controls, Dice, Drawing, DrawingShape, FollowedBlock, Grant, GroupMember, LandChunk, MenuEntry, MenuPicture, Noise, PlayerClient, PlayerGroup, ScreenEffect, Setting, SettingValue, StructureHere};
+    pub use crate::{Counted, InventoryChange, OffersOutcome, Splash, SplashOutcome, Splashed};
     pub use crate::{block_property, db, http, part, permission, settings, stash, tcp, template, words};
 }
 
@@ -523,6 +533,46 @@ pub trait Plugin: 'static {
     /// A mob is about to pick up the dropped item `entity` (cancellable: it leaves it, and asks again
     /// after five seconds at the soonest).
     fn on_mob_pickup(&mut self, mob: Entity, item: ItemStack, entity: i32) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A mob is about to get an effect it does not have, or a stronger one, from a potion, an arrow, a
+    /// cloud, another mob or a command (cancellable). `source` is who gives it, if somebody does.
+    fn on_mob_effect(&mut self, mob: Entity, effect: Effect, source: Option<i32>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A mob is about to be somewhere else at once: an enderman, a shulker, a dog that follows its owner
+    /// (cancellable: it stays, and tries again after a second at the soonest).
+    fn on_mob_teleport(&mut self, mob: Entity, to: Location) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A villager is about to take up a job (`"farmer"`), or to lose the one it had (`None`), as its
+    /// block is gone and it never sold anything (cancellable: it stays what it was).
+    fn on_villager_job(&mut self, villager: Entity, job: Option<String>, was: Option<String>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// A villager has these new offers besides those it had, or a wandering trader comes to know what
+    /// they sell. Answer [`OffersOutcome::Change`] to have them sell something else.
+    fn on_offers(&mut self, villager: Entity, offers: Vec<TradeOffer>) -> OffersOutcome {
+        OffersOutcome::Unhandled
+    }
+    /// A thrown potion broke, or a cloud of one does its work, and reaches these players and mobs. Answer
+    /// [`SplashOutcome::Change`] to spare some of them, which is what [`Splash::sparing`] does.
+    fn on_splash(&mut self, splash: Splash) -> SplashOutcome {
+        SplashOutcome::Unhandled
+    }
+    /// A beacon is about to give a player its effect, as it does every four seconds (cancellable).
+    fn on_beacon(&mut self, beacon: BlockPos, player: Player, effect: Effect) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// What a player did was counted: blocks they mined, mobs they killed, items they made. Told after
+    /// the tick, all of it at once; ways and times once a second. Say in `on_enable` which statistics
+    /// you need, with [`server::hear_statistics`].
+    fn on_statistics(&mut self, player: Player, counted: Vec<Counted>) -> Outcome {
+        Outcome::Unhandled
+    }
+    /// There is something else in some of a player's slots than before, whatever the reason. Told after
+    /// the tick, for all of the tick.
+    fn on_inventory_change(&mut self, player: Player, changes: Vec<InventoryChange>) -> Outcome {
         Outcome::Unhandled
     }
     /// A chest, a barrel, a cart or another container that came with a loot table is looked into for the
@@ -5331,6 +5381,23 @@ impl EnchantOffer {
     }
 }
 
+impl Splash {
+    /// Everybody it reaches gets as much of it as they would, but for those `spared` says yes to (it is
+    /// given their ids):
+    ///
+    /// ```ignore
+    /// fn on_splash(&mut self, splash: Splash) -> SplashOutcome {
+    ///     let friends = self.friends_of(splash.thrower);
+    ///     splash.sparing(|id| friends.contains(&id))
+    /// }
+    /// ```
+    pub fn sparing(mut self, mut spared: impl FnMut(i32) -> bool) -> SplashOutcome {
+        let all = self.reached.len();
+        self.reached.retain(|r| !spared(r.target));
+        if self.reached.len() == all { SplashOutcome::Allow } else { SplashOutcome::Change(self.reached) }
+    }
+}
+
 impl TradeOffer {
     /// So many of one item for so many of another, as often as one likes:
     /// `TradeOffer::new(ItemStack::new("minecraft:emerald", 1), ItemStack::new("minecraft:bread", 6))`.
@@ -6641,6 +6708,30 @@ pub mod rt {
         }
         fn on_mob_pickup(mob: Entity, item: ItemStack, entity: i32) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_mob_pickup(mob, item, entity))
+        }
+        fn on_mob_effect(mob: Entity, effect: Effect, source: Option<i32>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_mob_effect(mob, effect, source))
+        }
+        fn on_mob_teleport(mob: Entity, to: Location) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_mob_teleport(mob, to))
+        }
+        fn on_villager_job(villager: Entity, job: Option<String>, was: Option<String>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_villager_job(villager, job, was))
+        }
+        fn on_offers(villager: Entity, offers: Vec<TradeOffer>) -> OffersOutcome {
+            with(OffersOutcome::Unhandled, |p| p.on_offers(villager, offers))
+        }
+        fn on_splash(splash: Splash) -> SplashOutcome {
+            with(SplashOutcome::Unhandled, |p| p.on_splash(splash))
+        }
+        fn on_beacon(beacon: BlockPos, player: Player, effect: Effect) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_beacon(beacon, player, effect))
+        }
+        fn on_statistics(player: Player, counted: Vec<Counted>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_statistics(player, counted))
+        }
+        fn on_inventory_change(player: Player, changes: Vec<InventoryChange>) -> Outcome {
+            with(Outcome::Unhandled, |p| p.on_inventory_change(player, changes))
         }
         fn on_loot(table: String, at: Location, player: Option<Player>, items: Vec<ItemStack>) -> LootOutcome {
             with(LootOutcome::Unhandled, |p| p.on_loot(table, at, player, items))

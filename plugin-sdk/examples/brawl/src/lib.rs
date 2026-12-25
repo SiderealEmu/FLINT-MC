@@ -4,7 +4,8 @@
 //!   how long they still have. A friend who uses them (on a phone the button says "Help up") has them
 //!   back on their feet, with golden hearts to get away. If nobody comes, or another blow does, they
 //!   die after all. A totem of undying saves whoever holds one, as ever.
-//! - Somebody who is knocked out is not thrown about, catches no fire and does not drown.
+//! - Somebody who is knocked out is not thrown about, catches no fire and does not drown, and potions
+//!   do nothing to them, whoever else they reach.
 //! - A pet that would die is back with its owner instead, if they are there.
 //! - `/brawl combos`: every blow counts, as fast as they come, and throws only half as far. What burns
 //!   from one burns half as long.
@@ -197,6 +198,10 @@ impl Plugin for Brawl {
             Rules::Combos if blow => AmountOutcome::Change(ticks / 2),
             _ => AmountOutcome::Allow,
         }
+    }
+
+    fn on_splash(&mut self, splash: Splash) -> SplashOutcome {
+        splash.sparing(|id| self.is_down(id))
     }
 
     fn on_death(&mut self, player: Player, _message: String) -> Outcome {
