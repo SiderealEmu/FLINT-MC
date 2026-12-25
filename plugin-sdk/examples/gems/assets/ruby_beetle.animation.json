@@ -6,7 +6,7 @@
 			"animation_length": 3.0,
 			"bones": {
 				"body": {"position": {"0.0": [0, 0, 0], "1.5": {"post": [0, -0.5, 0], "lerp_mode": "catmullrom"}, "3.0": [0, 0, 0]}},
-				"horn": {"rotation": {"0.0": [0, 0, 0], "1.0": [-4, 0, 0], "2.0": [3, 0, 0], "3.0": [0, 0, 0]}}
+				"horn": {"rotation": ["-4 * math.sin(query.anim_time * 120)", 0, 0]}
 			}
 		},
 		"animation.ruby_beetle.walk": {

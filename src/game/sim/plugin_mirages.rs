@@ -3,12 +3,27 @@
 
 use super::plugins::{api_pos, block_input, game_dim, state_string};
 use super::*;
+use crate::game::mirage::Sea;
 use crate::plugin::{self as pl, Ev};
 use crate::world::dim::Dim;
 use std::collections::BTreeMap;
 
 /// How many blocks one player can be shown at a time.
 const MOST: usize = 65536;
+/// In how many chunks one player can be shown another sea.
+const MOST_SEAS: usize = 16384;
+
+impl Player {
+    /// What plugins show them at a place, if it is something else than there is.
+    pub fn shown_at(&self, dim: Dim, pos: [i32; 3]) -> Option<u16> {
+        let sea = || self.seas.get(&(dim, ChunkPos::of_block(pos[0], pos[2])))?.at(pos);
+        self.mirages.get(&(dim, pos)).copied().or_else(sea)
+    }
+
+    pub fn is_shown_things(&self) -> bool {
+        !self.mirages.is_empty() || !self.seas.is_empty()
+    }
+}
 
 /// And how many lights of one plugin.
 const MOST_LIGHTS: usize = 256;
@@ -58,8 +73,56 @@ impl Sim {
         Ok(())
     }
 
+    /// Show a player the sea of some chunks higher or lower than it is.
+    pub(super) fn plug_show_sea(&mut self, id: i32, chunks: &[pl::ShownSea]) -> Result<(), String> {
+        let mut list = Vec::with_capacity(chunks.len());
+        for c in chunks {
+            let (dim, x, z) = (game_dim(c.chunk.dimension), c.chunk.x, c.chunk.z);
+            let (low, high) = c.heights.iter().fold((0, 0), |(l, h), v| (v.div_euclid(8).min(l), v.div_euclid(8).max(h)));
+            let inside = |y: i64| (dim.min_y() as i64..dim.max_y() as i64).contains(&y);
+            if x.unsigned_abs() >= 1_875_000 || z.unsigned_abs() >= 1_875_000 || !inside(c.y as i64 + low as i64) || !inside(c.y as i64 + high as i64 + 1) {
+                return Err(format!("the sea at {} of chunk {x} {z} is outside the world", c.y));
+            }
+            let sea = match <[i8; 256]>::try_from(&c.heights[..]) {
+                Ok(high) => high.iter().any(|h| *h != 0).then(|| Arc::new(Sea { y: c.y, high })),
+                Err(_) if c.heights.is_empty() => None,
+                Err(_) => return Err(format!("the sea of a chunk has 256 heights, not {}", c.heights.len())),
+            };
+            list.push(((dim, ChunkPos { x, z }), sea));
+        }
+        let Some(p) = self.players.get_mut(&id) else { return Err("no such player".into()) };
+        let new = list.iter().filter(|(at, sea)| sea.is_some() && !p.seas.contains_key(at)).count();
+        if p.seas.len() + new > MOST_SEAS {
+            return Err(format!("one player can be shown another sea in {MOST_SEAS} chunks at most"));
+        }
+        let here = p.snap.dim;
+        let mut tell = Vec::new();
+        for (at, sea) in list {
+            let was = match &sea {
+                Some(sea) => p.seas.insert(at, sea.clone()),
+                None => p.seas.remove(&at),
+            };
+            if was != sea && at.0 == here {
+                tell.push((at.1, sea));
+            }
+        }
+        if !tell.is_empty() {
+            p.send(Event::Seas(tell.into()));
+        }
+        Ok(())
+    }
+
+    /// A player sees the sea as it is again.
+    pub(super) fn plug_still_sea(&mut self, id: i32) {
+        let Some(p) = self.players.get_mut(&id).filter(|p| !p.seas.is_empty()) else { return };
+        let here = p.snap.dim;
+        let gone = std::mem::take(&mut p.seas);
+        p.send(Event::Seas(gone.into_keys().filter(|(dim, _)| *dim == here).map(|(_, at)| (at, None)).collect()));
+    }
+
     /// A player sees everything as it is again.
     pub(super) fn plug_show_real(&mut self, id: i32) {
+        self.plug_still_sea(id);
         let Some(p) = self.players.get_mut(&id).filter(|p| !p.mirages.is_empty()) else { return };
         let here = p.snap.dim;
         let gone = std::mem::take(&mut p.mirages);
@@ -129,6 +192,10 @@ impl Sim {
         if !list.is_empty() {
             p.send(Event::Mirages(list.into()));
         }
+        let seas: Vec<_> = p.seas.iter().filter(|((d, _), _)| *d == dim).map(|(&(_, at), sea)| (at, Some(sea.clone()))).collect();
+        if !seas.is_empty() {
+            p.send(Event::Seas(seas.into()));
+        }
         let lights = Self::lights_in(p, dim);
         if !lights.is_empty() {
             p.send(Event::Lights(Arc::new(lights)));
@@ -137,15 +204,21 @@ impl Sim {
 
     /// What a player is shown in place of the block at `pos` of the level they are in.
     fn mirage(&self, id: i32, pos: [i32; 3]) -> Option<u16> {
-        let p = self.players.get(&id).filter(|p| !p.mirages.is_empty())?;
-        p.mirages.get(&(p.snap.dim, pos)).copied()
+        let p = self.players.get(&id).filter(|p| p.is_shown_things())?;
+        p.shown_at(p.snap.dim, pos)
     }
 
     /// Whether the player is shown something else than there is anywhere in this box.
     pub(super) fn mirage_near(&self, p: &Player, lo: [i32; 3], hi: [i32; 3]) -> bool {
         let dim = p.snap.dim;
         let end = (dim, [hi[0], i32::MAX, i32::MAX]);
-        !p.mirages.is_empty() && p.mirages.range((dim, [lo[0], i32::MIN, i32::MIN])..=end).any(|(&(_, at), _)| (0..3).all(|a| (lo[a]..=hi[a]).contains(&at[a])))
+        let blocks = || p.mirages.range((dim, [lo[0], i32::MIN, i32::MIN])..=end).any(|(&(_, at), _)| (0..3).all(|a| (lo[a]..=hi[a]).contains(&at[a])));
+        let sea = |x: i32, z: i32| {
+            let Some(s) = p.seas.get(&(dim, ChunkPos { x, z })) else { return false };
+            s.differs([lo[0].max(x * 16), lo[1].max(s.y - 16), lo[2].max(z * 16)], [hi[0].min(x * 16 + 15), hi[1].min(s.y + 16), hi[2].min(z * 16 + 15)])
+        };
+        let seas = || (lo[0] >> 4..=hi[0] >> 4).any(|x| (lo[2] >> 4..=hi[2] >> 4).any(|z| sea(x, z)));
+        !p.mirages.is_empty() && blocks() || !p.seas.is_empty() && seas()
     }
 
     /// Whether a boat's driver is shown other blocks around it than there are: then it floats on the

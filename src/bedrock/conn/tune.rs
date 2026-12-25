@@ -314,13 +314,13 @@ impl Conn {
         let (share, rest) = if self.tune.blocked { (2, WITH_CHUNKS) } else { (1, 1) };
         let room = self.backlog() < share * self.tune.tuner.chunk_bytes(self.tune.room);
         let every = self.tune.tuner.profile().entity_every.max(rest);
-        let late = self.mirages.late.take(now, every, room);
+        let late = self.mirages.late.take(now, every, room, self.center.unwrap_or(ChunkPos { x: 0, z: 0 }));
         self.tell_late(late);
     }
 
     /// Tell of these places as they are to look now.
     pub(super) fn tell_late(&mut self, late: std::collections::BTreeMap<[i32; 3], bool>) {
-        let mut list: Vec<_> = late.into_iter().filter_map(|(at, layer)| Some((at, self.mirages.now_at(at, &self.world)?, layer))).collect();
+        let mut list = self.mirages.told(late, true, &self.world);
         self.mirages.tells(list.iter().map(|b| b.0));
         self.show_mirages(&mut list);
     }

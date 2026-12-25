@@ -576,6 +576,10 @@ pub enum Event {
     /// dimension they are in.
     #[serde(skip)]
     Mirages(Arc<[([i32; 3], Option<u16>, bool)]>),
+    /// The sea as this player is shown it from now on in these chunks of their dimension (None: as
+    /// it is). The connection finds out what is different.
+    #[serde(skip)]
+    Seas(Arc<[(crate::world::ChunkPos, Option<Arc<mirage::Sea>>)]>),
     /// The lights this player is shown from now on, in the dimension they are in (`show-lights`).
     #[serde(skip)]
     Lights(Arc<mirage::Lights>),

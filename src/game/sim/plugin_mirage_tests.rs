@@ -23,6 +23,7 @@ fn blocks(rx: &mut Rx) -> Vec<String> {
     while let Ok(e) = rx.try_recv() {
         match &*e {
             Event::Mirages(list) => out.extend(list.iter().map(|(p, s, _)| format!("~{p:?} {}", s.map_or("-", name)))),
+            Event::Seas(list) => out.extend(list.iter().map(|(c, sea)| format!("~~{} {} {:?}", c.x, c.z, sea.as_ref().map(|s| s.high[0])))),
             Event::BlockChanged { x, y, z, state, .. } => out.push(format!("{:?} {}", [x, y, z], name(*state))),
             Event::BlocksChanged(c) => out.extend(c.blocks.iter().map(|b| format!("{:?} {}", c.pos(b.0), name(b.1)))),
             _ => {}
@@ -85,7 +86,9 @@ fn many_real_blocks_come_back_at_once() {
     blocks(&mut ra);
     s.plug_show_blocks(a, &of(None)).unwrap();
     let layers = |ra: &mut Rx| -> Vec<Vec<bool>> {
-        std::iter::from_fn(|| ra.try_recv().ok()).filter_map(|e| if let Event::BlocksChanged(c) = &*e { Some(c.blocks.iter().map(|b| b.2).collect()) } else { None }).collect()
+        std::iter::from_fn(|| ra.try_recv().ok())
+            .filter_map(|e| if let Event::BlocksChanged(c) = &*e { Some(c.blocks.iter().map(|b| b.2).collect()) } else { None })
+            .collect()
     };
     assert_eq!(layers(&mut ra), [[false; 5]]);
     // Bedrock is told of the water in kelp, and that it is gone.
@@ -127,6 +130,72 @@ fn a_boat_floats_on_the_water_its_driver_is_shown() {
     }
 }
 
+fn sea(x: i32, z: i32, high: i8) -> pl::ShownSea {
+    pl::ShownSea { chunk: pl::ChunkPos { dimension: pl::Dimension::Overworld, x, z }, y: -58, heights: vec![high; 256] }
+}
+
+#[test]
+fn a_sea_is_shown_chunk_by_chunk() {
+    let mut s = sim("mirage-sea");
+    let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (_b, mut rb) = join(&mut s, [2.5, -60.0, 0.5]);
+    blocks(&mut ra);
+    blocks(&mut rb);
+    // Chunks that are not loaded too.
+    s.plug_show_sea(a, &[sea(0, 0, 12), sea(500, -3, -4)]).unwrap();
+    assert_eq!(blocks(&mut ra), ["~~0 0 Some(12)", "~~500 -3 Some(-4)"]);
+    // The same again is no news.
+    s.plug_show_sea(a, &[sea(0, 0, 12), sea(1, 1, 0)]).unwrap();
+    assert!(blocks(&mut ra).is_empty() && blocks(&mut rb).is_empty());
+    let seen = |s: &Sim, y| s.players[&a].shown_at(Dim::Overworld, [3, y, 3]);
+    assert_eq!([-58, -57, -56, -55].map(|y| seen(&s, y)), [None, Some(st("water", &[])), Some(st("water", &[("level", "4")])), None]);
+    assert!(s.mirage_near(&s.players[&a], [15, -57, 0], [20, -50, 3]) && !s.mirage_near(&s.players[&a], [16, -57, 0], [20, -50, 3]));
+    assert!(!s.mirage_near(&s.players[&a], [0, -55, 0], [3, -50, 3]));
+    // A block shown by itself goes before the sea.
+    s.plug_show_blocks(a, &[shown(at(3, -57, 3), Some("air"))]).unwrap();
+    assert_eq!(seen(&s, -57), Some(st("air", &[])));
+    s.plug_show_blocks(a, &[shown(at(3, -57, 3), None)]).unwrap();
+    assert_eq!(seen(&s, -57), Some(st("water", &[])));
+    blocks(&mut ra);
+
+    // Wrong ones show nothing.
+    let short = pl::ShownSea { heights: vec![1; 255], ..sea(0, 0, 0) };
+    assert!(s.plug_show_sea(a, &[sea(0, 0, 3), short]).unwrap_err().contains("256"));
+    assert!(s.plug_show_sea(a, &[pl::ShownSea { y: 5000, ..sea(0, 0, 3) }]).is_err());
+    let many: Vec<_> = (0..16384).map(|i| sea(i % 128, 50 + i / 128, 1)).collect();
+    assert!(s.plug_show_sea(a, &many).unwrap_err().contains("16384"));
+    assert!(blocks(&mut ra).is_empty());
+
+    s.plug_show_sea(a, &[pl::ShownSea { heights: Vec::new(), ..sea(500, -3, 0) }]).unwrap();
+    assert_eq!(blocks(&mut ra), ["~~500 -3 None"]);
+    s.plug_show_real(a);
+    assert_eq!(blocks(&mut ra), ["~~0 0 None"]);
+    assert!(!s.players[&a].is_shown_things());
+}
+
+#[test]
+fn a_boat_floats_on_the_sea_its_driver_is_shown() {
+    for high in [0, -8] {
+        let mut s = sim(&format!("sea-boat{high}"));
+        for x in -3..=3 {
+            for z in -3..=3 {
+                for y in -60..=-58 {
+                    s.set_block(x, y, z, st("water", &[]), false);
+                }
+            }
+        }
+        let (a, _ra) = join(&mut s, [0.5, -59.0, 0.5]);
+        let boat = s.summon("oak_boat", [0.5, -59.0, 0.5]).unwrap();
+        assert!(s.start_riding(a, boat, true));
+        s.plug_show_sea(a, &[(-1, -1), (-1, 0), (0, -1), (0, 0)].map(|(x, z)| sea(x, z, high))).unwrap();
+        for _ in 0..80 {
+            s.tick += 1;
+            s.tick_mobs();
+        }
+        assert_eq!(s.players[&a].vehicle, (high < 0).then_some(boat));
+    }
+}
+
 /// Who is shown air where their eyes are does not drown in the water that is there.
 #[test]
 fn one_breathes_where_one_is_shown_air() {
@@ -137,6 +206,9 @@ fn one_breathes_where_one_is_shown_air() {
     let (a, _ra) = join(&mut s, [0.5, -60.0, 0.5]);
     assert!(s.player_eye_in_water(&s.players[&a]));
     s.plug_show_blocks(a, &[shown(at(0, -59, 0), Some("air"))]).unwrap();
+    assert!(!s.player_eye_in_water(&s.players[&a]));
+    s.plug_show_real(a);
+    s.plug_show_sea(a, &[pl::ShownSea { y: -57, ..sea(0, 0, -24) }]).unwrap();
     assert!(!s.player_eye_in_water(&s.players[&a]));
 }
 
@@ -245,7 +317,9 @@ fn entities_only_some_players_see() {
 
 /// The lights a client is told of, by place.
 fn lights(rx: &mut Rx) -> Vec<Vec<([i32; 3], u8)>> {
-    std::iter::from_fn(|| rx.try_recv().ok()).filter_map(|e| if let Event::Lights(l) = &*e { Some(l.iter().map(|(p, v)| (*p, *v)).collect()) } else { None }).collect()
+    std::iter::from_fn(|| rx.try_recv().ok())
+        .filter_map(|e| if let Event::Lights(l) = &*e { Some(l.iter().map(|(p, v)| (*p, *v)).collect()) } else { None })
+        .collect()
 }
 
 #[test]
@@ -307,10 +381,10 @@ fn a_light_gives_way_to_blocks() {
 
     // The client is told of where one was and of where one is, together.
     let now = std::time::Instant::now();
-    m.late.take(now, 1, true);
+    m.late.take(now, 1, true, ChunkPos { x: 0, z: 0 });
     m.set_lights(&[([2, -59, 1], 14), ([3, -59, 1], 5)].into(), &s.world);
     m.set_lights(&[([2, -59, 1], 14), ([3, -59, 1], 6)].into(), &s.world);
-    let told: Vec<_> = m.late.take(now, 1, true).into_keys().map(|at| (at[0], m.now_at(at, &s.world).map(|b| m.lit(at, b)))).collect();
+    let told: Vec<_> = m.late.take(now, 1, true, ChunkPos { x: 0, z: 0 }).into_keys().map(|at| (at[0], m.now_at(at, &s.world).map(|b| m.lit(at, b)))).collect();
     assert_eq!(told, [(1, Some(0)), (2, Some(level("14", "false"))), (3, Some(level("6", "false")))]);
     // Who gets the chunk gets them with it.
     let listed: Vec<_> = m.of_chunk(ChunkPos { x: 0, z: 0 }, &s.world).into_iter().map(|(at, b)| (at[0], m.lit(at, b))).collect();

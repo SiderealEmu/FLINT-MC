@@ -40,7 +40,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.113.0";
+pub const API_VERSION: &str = "0.114.0";
 
 /// As many fogs as a player can have laid over the biome's (`set-fogs`).
 const MOST_FOGS: usize = 16;
@@ -3444,6 +3444,15 @@ impl server::Host for State {
     fn show_lights(&mut self, player: i32, lights: Vec<ShownLight>) -> Result<(), String> {
         let plugin = self.id.clone();
         self.lightly().show_lights(&plugin, player, lights)
+    }
+
+    fn show_sea(&mut self, player: i32, chunks: Vec<ShownSea>) -> Result<(), String> {
+        self.lightly().show_sea(player, &chunks)?;
+        // (Taking a sea back is no deed: the chunks it is still in are the rest of one.)
+        if chunks.iter().any(|c| c.heights.iter().any(|h| *h != 0)) {
+            self.did(Deed::Sea(player), true);
+        }
+        Ok(())
     }
 
     fn show_real_blocks(&mut self, player: i32) {

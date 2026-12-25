@@ -2129,8 +2129,9 @@ def gem_knight(op, host, port):
 def gem_beetle(op, host, port):
     """A mob with a shape and movements of its own (API 0.49), a spider underneath: the client
     is told of a mob nobody sees and of an item display riding it for every bone, which glide
-    from one pose to the next. A ruby makes it flutter, a blow dyes it red."""
-    BEETLE, SILVERFISH, BONES = 'gems:ruby_beetle', 119, 13
+    from one pose to the next. A ruby makes it flutter, and the beetle has it below its horn from
+    then on, in one more display; a blow dyes it red."""
+    BEETLE, SILVERFISH, BONES, SET_EQUIPMENT = 'gems:ruby_beetle', 119, 13, 105
     status, body, _ = http(op.pack['url']) if op.pack else (0, b'', {})
     names, head = set(), {}
     try:
@@ -2146,10 +2147,10 @@ def gem_beetle(op, host, port):
     r = list(op.run('gems beetle', 0.6))
     eid = next((int(m.group(1)) for m in (re.search(r'entity (\d+)', t) for t in r) if m), None)
     if eid is None: return expect(False, f'/gems beetle calls one ({r})')
-    bones = list(range(eid + 1, eid + 1 + BONES))
+    bones, hand = list(range(eid + 1, eid + 1 + BONES)), eid + 1 + BONES
     added = {rvi(d, 0)[0]: rvi(d, rvi(d, 0)[1] + 16)[0] for d in op.got(1)}
     # (A spider's eyes glow even when it is not to be seen: the client is told of a silverfish.)
-    expect(added.get(eid) == SILVERFISH and all(added.get(b) == ITEM_DISPLAY for b in bones), f'the beetle is a mob with a display for each bone ({r}, {added})')
+    expect(added.get(eid) == SILVERFISH and all(added.get(b) == ITEM_DISPLAY for b in [*bones, hand]), f'the beetle is a mob with a display for each bone (and for what it holds: {r}, {added})')
     def riders():
         out = None
         for d in op.got(SET_PASSENGERS):
@@ -2162,7 +2163,7 @@ def gem_beetle(op, host, port):
     first = data()
     unseen = [v.get(0, 0) & 0x20 for e, v, _ in first if e == eid]
     models = {e for e, _, d in first if b'gems:mob/ruby_beetle/%d' % (e - eid - 1) in d}
-    expect(riders() == bones and unseen[:1] == [0x20] and models == set(bones), f'they ride it, and it is not to be seen itself ({riders()}, {unseen}, {sorted(models)})')
+    expect(riders() == [*bones, hand] and unseen[:1] == [0x20] and models == set(bones), f'they ride it, and it is not to be seen itself ({riders()}, {unseen}, {sorted(models)})')
     # Every pose is glided to from the moment it comes. (It stays where it is for this.)
     op.run(f'data merge entity @e[type={BEETLE},limit=1] {{NoAI:1b}}', 0.4)
     op.pk.clear()
@@ -2185,8 +2186,11 @@ def gem_beetle(op, host, port):
     op.send(26, vi(eid) + vi(0) + b'\0' + b'\0')
     op.pump(1.2)
     wings = [e for e, v, _ in data() if e == busy and 13 in v]
+    held = [d for p, d in op.pk if p == SET_ENTITY_DATA and rvi(d, 0)[0] == hand and b'gems:ruby' in d]
+    worn = [d for d in op.got(SET_EQUIPMENT) if rvi(d, 0)[0] == eid]
     r = list(op.run('clear @s gems:ruby 0', 0.3))
     expect(len(wings) >= 3 and any('Found 2 matching' in t for t in r), f'given a ruby it flutters and keeps it ({len(wings)}, {r})')
+    expect(held and not worn, f'the ruby is in the display of what it holds, not in the hand of the mob nobody sees ({len(held)}, {worn})')
     op.run('gamemode creative', 0.2)
     op.run(f'damage @e[type={BEETLE},limit=1] 1', 0.3)
     r = list(op.chat)
@@ -2200,7 +2204,7 @@ def gem_beetle(op, host, port):
     for d in op.got(REMOVE_ENTITIES):
         n, j = rvi(d, 0)
         for _ in range(n): v, j = rvi(d, j); gone.add(v)
-    expect(any('Ruby Beetle' in t for t in r) and {eid, *bones} <= gone, f'it dies with all its bones ({r}, {sorted(gone)})')
+    expect(any('Ruby Beetle' in t for t in r) and {eid, *bones, hand} <= gone, f'it dies with all its bones ({r}, {sorted(gone)})')
     op.run('kill @e[type=item]', 0.2); op.run('clear', 0.2); op.run('effect clear PlugOp', 0.2)
 
 SET_PASSENGERS, MOVE_POS, MOVE_POS_ROT, POSITION_SYNC, BLOCK_DISPLAY = 110, 55, 56, 36, 15

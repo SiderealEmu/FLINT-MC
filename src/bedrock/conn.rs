@@ -571,6 +571,11 @@ fn keep_current(p: &mut crate::game::mob::track::MobSpawn, u: &crate::game::mob:
             p.yaw = *yaw;
             p.pitch = *pitch;
         }
+        MobUpdate::Piece { pos, .. } => {
+            if let Some(crate::game::mob::decor::moving::Piece::Block { at, .. }) = p.data.piece {
+                p.pos = [pos[0] - at[0] as f64, pos[1] - at[1] as f64, pos[2] - at[2] as f64];
+            }
+        }
         MobUpdate::Data { data, health, max_health, .. } => {
             p.data = data.clone();
             p.health = *health;
@@ -580,7 +585,7 @@ fn keep_current(p: &mut crate::game::mob::track::MobSpawn, u: &crate::game::mob:
             p.passengers = list.clone();
             p.seats = seats.clone();
         }
-        MobUpdate::Equipment { slots, .. } => {
+        MobUpdate::Equipment { slots, .. } | MobUpdate::InHands { slots, .. } => {
             for (i, stack) in slots {
                 if let Some(e) = p.equipment.get_mut(*i as usize) {
                     *e = stack.clone();
@@ -2298,12 +2303,10 @@ impl Conn {
         let now = Instant::now();
         let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.replays).into_iter().partition(|d| d.0 <= now);
         self.replays = wait;
-        for (_, id) in due {
-            let list = self.mobs.get(&id).and_then(|m| m.held.as_ref()).map_or(Vec::new(), |h| h.play(id));
-            for (pid, body) in list {
-                self.send(pid, |b| b.extend_from_slice(&body));
-            }
-        }
+        let play = |id: i32| self.mobs.get(&id).and_then(|m| Some(m.held.as_ref()?.play(super::mobs::actor(id, m)))).unwrap_or_default();
+        let mut list = due.into_iter().flat_map(|d| play(d.1)).collect();
+        super::held::together(&mut list);
+        self.send_all(list);
     }
 
     /// Spawn a mob on this client (types Bedrock cannot show are skipped).
@@ -2334,6 +2337,12 @@ impl Conn {
         self.mobs.insert(m.id, shown);
         for (pid, body) in body {
             self.send(pid, |b| b.extend_from_slice(&body));
+        }
+        // (A structure's block that stands askew.)
+        if let Some(turned) = self.mobs.get(&m.id).and_then(|shown| super::mobs::askew(m.id, shown)) {
+            let mut out = Vec::new();
+            self.apply_mob_update(&turned, &mut out, &mut Vec::new());
+            self.send_all(out);
         }
         if mannequin {
             self.mannequins.remove(&m.id);
@@ -2707,6 +2716,7 @@ impl Conn {
             }
         }
         self.send_pieces(&shared.packets, &picks);
+        super::held::together(&mut out);
         for (pid, body) in out {
             self.send(pid, |b| b.extend_from_slice(&body));
         }
@@ -3395,6 +3405,9 @@ impl Conn {
                 let list = self.mirages.of_chunk(*p, &self.world);
                 self.mirages.tells(list.iter().map(|b| b.0));
                 self.show_all(list);
+                let mut sea = self.mirages.sea_of(*p, &self.world);
+                self.mirages.tells(sea.iter().map(|b| b.0));
+                self.show_mirages(&mut sea);
             }
             self.decor_in_chunks(&sent);
             self.entities_in_chunks(&sent);
@@ -3555,8 +3568,8 @@ impl Conn {
                 for &(pos, state, layer) in list.iter() {
                     self.mirages.set(pos, state);
                     let chunk = ChunkPos::of_block(pos[0], pos[2]);
-                    if state.is_some() {
-                        // (Told of in `mirages_turn`.)
+                    if self.mirages.at(pos).is_some() {
+                        // (Told of in `mirages_turn`. It may be a shown sea that is there now.)
                         self.mirages.late.add(pos, layer);
                         continue;
                     }
@@ -3573,6 +3586,16 @@ impl Conn {
                         self.center = None;
                         self.update_chunks();
                     }
+                }
+            }
+            Event::Seas(list) => {
+                for (chunk, sea) in list.iter() {
+                    self.mirages.set_sea(*chunk, sea.clone(), self.loaded.contains(chunk));
+                }
+                // (As with lights.)
+                if self.mirages.sea_is_still() {
+                    let late = self.mirages.late.all();
+                    self.tell_late(late);
                 }
             }
             Event::BlockEntityData { x, y, z, state, data, .. } if self.mirages.at([*x, *y, *z]).is_none() => {
