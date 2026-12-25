@@ -90,8 +90,9 @@ impl Sim {
     pub(super) fn player_eye_in(&self, p: &Player) -> u8 {
         let ey = p.eye()[1];
         let (x, y, z) = (p.snap.pos.x.floor() as i32, ey.floor() as i32, p.snap.pos.z.floor() as i32);
-        // (Who is shown air there by a plugin sees no water, and need not hold their breath.)
-        if p.shown_at(p.snap.dim, [x, y, z]).is_some_and(crate::data::behavior::air) {
+        // (Who is shown air there by a plugin, or the foam of a wave, sees no water and need not hold
+        // their breath.)
+        if p.shown_at(p.snap.dim, [x, y, z]).is_some_and(|s| crate::data::behavior::fluid(s).0 == crate::data::behavior::EMPTY) {
             return crate::data::behavior::EMPTY;
         }
         let (f, h) = self.fluid_height_at(x, y, z);
