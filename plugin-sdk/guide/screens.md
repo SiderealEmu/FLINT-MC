@@ -396,6 +396,13 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
   p.show_sea(&[ShownSea { chunk, y: 62, heights }])?;
   p.show_sea(&[ShownSea { chunk, y: 62, heights: vec![] }])?;   // as it is again
   ```
+- **Foam on the crests**, or ice that drifts, comes with the sea: `show_covered_sea` takes a list of blocks, and for
+  each column which of them lies on its water (0: none, 1: the first). It goes up and down with the water, and
+  costs next to nothing beside it.
+
+  ```rust
+  p.show_covered_sea(&["ocean:foam"], &[CoveredSea { sea, cover }])?;   // cover: x + z * 16, like the heights
+  ```
 - **Clicks** on them, with either button, do nothing to the world and come as
   `on_shown_block_click`, to all plugins: compare `pos` with your own.
 - **Entities** of any kind but players (`hide` is for those) can be shown to a list of players,
