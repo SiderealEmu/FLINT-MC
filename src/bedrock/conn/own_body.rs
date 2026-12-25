@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::game::inventory;
+use crate::plugin::helmet_view;
 use crate::plugin::own_body::{Plain, Seen, TELL};
 
 /// How often a client is told again. The game keeps what it was told with the player's body, and
@@ -24,6 +25,13 @@ impl Default for OwnBody {
     fn default() -> OwnBody {
         OwnBody { shown: true, due: None, worn: [ItemStack::EMPTY; 3], skin: None, plain: None }
     }
+}
+
+/// What the client was told last of its player's helmet, and when it is told the next time.
+#[derive(Default)]
+pub(super) struct HelmetView {
+    pub due: Option<Instant>,
+    worn: ItemStack,
 }
 
 impl Conn {
@@ -50,6 +58,22 @@ impl Conn {
         let armour = [&self.own_body.worn[0], &self.own_body.worn[1], &self.own_body.worn[2]];
         let told = Seen { shown: self.own_body.shown, plain: self.own_body.plain, armour }.expression();
         let (packet, body) = super::super::held::animate(self.id, TELL, &told);
+        self.send(packet, |b| b.bytes(&body));
+    }
+
+    /// The same for what the player's helmet looks like from inside (`plugin::helmet_view`).
+    pub(super) fn helmet_view_turn(&mut self) {
+        if self.stage != Stage::Playing || !crate::plugin::content::get().is_some_and(|c| c.views_on_bedrock) {
+            return;
+        }
+        let head = &self.inv[inventory::HEAD].0;
+        let now = Instant::now();
+        if *head == self.helmet_view.worn && self.helmet_view.due.is_some_and(|due| due > now) {
+            return;
+        }
+        self.helmet_view = HelmetView { due: Some(now + AGAIN), worn: head.clone() };
+        let told = helmet_view::expression(&self.helmet_view.worn);
+        let (packet, body) = super::super::held::animate(self.id, helmet_view::TELL, &told);
         self.send(packet, |b| b.bytes(&body));
     }
 

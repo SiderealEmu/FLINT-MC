@@ -351,7 +351,7 @@ Terminal* (on Windows 10: hold Shift while you right-click, and choose *Open Pow
 | A message about an old client or server | The game and the server are on different versions. Update the older one of the two. |
 | Friends can't build near the spawn | That is the [spawn protection](#4-make-yourself-an-operator). |
 | A plugin is `not used` | The message says why. If it needs a newer Flint, [update](#10-update). |
-| The game stutters | Set `view_distance` in `flint.toml` to a lower number, such as `10`. With plugins, type `plugins times` to see whether one is slow. |
+| The game stutters | Set `view_distance` in `flint.toml` to a lower number, such as `10`. With plugins, type `plugins times` in the console to see whether one is slow. |
 | The computer crashed | Start Flint again. It saves every five minutes, so at most the last few minutes are lost. |
 
 ### Tell us about it

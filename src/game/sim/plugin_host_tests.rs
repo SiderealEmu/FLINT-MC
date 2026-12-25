@@ -1213,7 +1213,7 @@ fn plugins_play_their_own_sounds() {
     let mut heard = |s: &mut Sim, sound: &str, away: f64, volume: f32| {
         while rx.try_recv().is_ok() {}
         let at = pl::Location { dimension: pl::Dimension::Overworld, x: 0.5 + away, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0 };
-        Host::play_sound(&mut *s, sound, at, volume, 1.0, None);
+        Host::play_sound(&mut *s, None, sound, at, volume, 1.0, None);
         std::iter::from_fn(|| rx.try_recv().ok()).find_map(|e| match &*e {
             Event::Cmd(c) => if let CmdEvent::Sound { id, category, .. } = &**c { Some((id.clone(), *category)) } else { None },
             _ => None,

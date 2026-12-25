@@ -1,4 +1,4 @@
-//! What one plugin does with the game's time, looked at closely for a few seconds (`/plugins times
+//! What one plugin does with the game's time, looked at closely for a few seconds (`plugins times
 //! <plugin> <seconds>`): what it asks of the server, and which of its own functions it is in.
 //!
 //! While somebody looks, a clock beats about a thousand times a second. At the first moment after a
@@ -50,10 +50,17 @@ pub struct Look {
     /// The tick the look began in.
     from: u64,
     times: Vec<(For, Spent)>,
-    /// Where the plugin was, for how many beats, and whether the server was at work for it.
-    places: HashMap<(bool, Vec<Place>), u64>,
+    /// Where the plugin was in this call, and in all of them.
+    now: Places,
+    places: Places,
+    /// The call that took longest: what it was for, how long it took, and where the plugin was.
+    longest: Option<(For, Duration, Places)>,
     callers: Arc<OnceLock<Vec<String>>>,
 }
+
+/// For how many beats a plugin was at a place, the innermost function first, and whether the server was at
+/// work for it.
+type Places = HashMap<(bool, Vec<Place>), u64>;
 
 /// A function a plugin is in.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -80,9 +87,11 @@ pub struct Sight {
     pub within: HashMap<String, u64>,
     /// Its functions have names.
     pub named: bool,
+    /// The call that kept the game waiting longest: what it was for, how long it took, and what of it.
+    pub longest: Option<(For, Duration, Box<Sight>)>,
 }
 
-/// `flint:plugin/server@0.126.0-read-chunk` as authors know it: `read_chunk`. What the tools that
+/// `flint:plugin/server@0.127.0-read-chunk` as authors know it: `read_chunk`. What the tools that
 /// make a plugin call the piece of code by which it calls a function that takes or gives more than
 /// a few numbers.
 fn asked_of_server(name: &str) -> Option<String> {
@@ -164,6 +173,21 @@ fn is_wrapping(name: &str) -> bool {
 }
 
 impl Sight {
+    /// `callers`: what the pieces of code are called by which the plugin calls the server.
+    fn of(all: &Places, callers: &[String]) -> Sight {
+        let mut sight = Sight::default();
+        for ((served, places), beats) in all {
+            let name = |p: &'_ Place| match p {
+                Place::Named(n) => Some(n.clone()),
+                Place::Numbered(n, of) if *of as usize == callers.len() => callers.get(*n as usize).cloned(),
+                _ => None,
+            };
+            let names: Vec<Option<String>> = places.iter().map(name).collect();
+            sight.add(*beats, *served, names.iter().map(Option::as_deref));
+        }
+        sight
+    }
+
     /// So many beats at a place in the plugin, the innermost function first. `served`: the server
     /// was at work for it.
     fn add<'a>(&mut self, beats: u64, served: bool, stack: impl Iterator<Item = Option<&'a str>>) {
@@ -218,26 +242,27 @@ impl Look {
         self.seen = self.clock.now();
         self.asked = self.seen;
         self.deep = 0;
+        self.now.clear();
     }
 
     fn sight(self, ticks: u32) -> Sight {
-        let mut sight = Sight { times: self.times, ticks, ..Sight::default() };
         let callers = self.callers.get().map_or(&[][..], |c| c);
-        for ((served, places), beats) in &self.places {
-            let name = |p: &'_ Place| match p {
-                Place::Named(n) => Some(n.clone()),
-                Place::Numbered(n, of) if *of as usize == callers.len() => callers.get(*n as usize).cloned(),
-                _ => None,
-            };
-            let names: Vec<Option<String>> = places.iter().map(name).collect();
-            sight.add(*beats, *served, names.iter().map(Option::as_deref));
-        }
-        sight
+        let longest = self.longest.map(|(what, took, places)| (what, took, Box::new(Sight::of(&places, callers))));
+        Sight { times: self.times, ticks, longest, ..Sight::of(&self.places, callers) }
     }
 
     /// The call is over.
     pub fn ends(&mut self, what: For, took: Duration) {
         crate::plugin::times::put(&mut self.times, what, Spent { calls: 1, time: took, longest: took });
+        for (place, beats) in &self.now {
+            match self.places.get_mut(place) {
+                Some(all) => *all += beats,
+                None => _ = self.places.insert(place.clone(), *beats),
+            }
+        }
+        if self.longest.as_ref().is_none_or(|l| l.1 < took) {
+            self.longest = Some((what, took, std::mem::take(&mut self.now)));
+        }
     }
 }
 
@@ -262,7 +287,7 @@ fn note(s: &mut StoreHookState<'_, State>, served: bool) {
     };
     let places = trace.frames().iter().map(place).collect();
     if let Some(l) = &mut s.data_mut().look {
-        *l.places.entry((served, places)).or_default() += now - seen;
+        *l.now.entry((served, places)).or_default() += now - seen;
         // Looking takes time too, which is nobody's.
         l.seen = l.clock.now();
         l.asked = l.seen;
@@ -312,7 +337,18 @@ impl Runtime {
         };
         let clock = Clock::start(p.store.engine(), first);
         p.store.call_hook(passing);
-        p.store.data_mut().look = Some(Box::new(Look { clock, seen: 0, asked: 0, deep: 0, from, times: Vec::new(), places: HashMap::new(), callers }));
+        p.store.data_mut().look = Some(Box::new(Look {
+            clock,
+            seen: 0,
+            asked: 0,
+            deep: 0,
+            from,
+            times: Vec::new(),
+            now: Places::new(),
+            places: Places::new(),
+            longest: None,
+            callers,
+        }));
         Ok(())
     }
 
@@ -332,7 +368,7 @@ mod tests {
     #[test]
     fn functions_have_the_names_authors_know() {
         let asked = |n: &str| asked_of_server(n).unwrap_or_default();
-        assert_eq!(asked("indirect-flint:plugin/server@0.126.0-read-chunk"), "read_chunk");
+        assert_eq!(asked("indirect-flint:plugin/server@0.127.0-read-chunk"), "read_chunk");
         assert_eq!(asked("indirect-wasi:filesystem/types@0.2.6-[method]descriptor.write"), "types descriptor.write");
         assert_eq!(asked("_ZN4maps4scan5Chunk6column17h0123456789abcdefE"), "");
         assert_eq!(own_name("_ZN4maps4scan5Chunk6column17h0123456789abcdefE"), "maps::scan::Chunk::column");
@@ -351,7 +387,7 @@ mod tests {
     #[test]
     fn beats_are_put_where_they_belong() {
         let mut f = Sight::default();
-        const READ: &str = "indirect-flint:plugin/server@0.126.0-read-chunk";
+        const READ: &str = "indirect-flint:plugin/server@0.127.0-read-chunk";
         let mut add = |beats, served, stack: &[&'static str]| f.add(beats, served, stack.iter().map(|n| Some(*n).filter(|n| !n.is_empty())));
         add(6, false, &["a::column", "a::draw", "flint_plugin::x", "a::on_timer"]);
         // Asked by `a::draw`, and while the plugin finds room for the answer.

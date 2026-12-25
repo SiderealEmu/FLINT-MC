@@ -23,6 +23,7 @@ impl Sim {
         let place = self.place();
         self.off_all_screens(plugin);
         self.plugins.forget(plugin);
+        self.time.skies.forget(plugin);
         for f in &mut self.forced.by_dim {
             f.let_go_of(plugin);
         }
@@ -48,9 +49,10 @@ impl Sim {
             Deed::Flight(id) => self.end_own_flight(id),
             Deed::Hidden(id) => self.plug_hide(id, None),
             Deed::Unnoticed(id) => self.plug_unnoticed(id, Onlookers::empty()),
-            Deed::Fogs(id) => self.set_fogs(id, Vec::new()),
+            Deed::BiomeLook(_) => self.undo_look(deed),
             Deed::Time(id) => self.plug_player_time(id, None),
             Deed::Weather(id) => self.plug_player_weather(id, None),
+            Deed::Clock(id, clock) => self.plug_player_clock(id, clock, None),
             Deed::Border(id) => _ = self.set_player_border(id, None),
             Deed::ListName(id) => self.plug_list_name(id, None),
             Deed::ListOrder(id) => self.plug_list_order(id, 0),
@@ -65,6 +67,8 @@ impl Sim {
             Deed::Compass(id) => self.plug_compass(id, None),
             Deed::View(id) => self.plug_view_distance(id, None),
             Deed::Shaking(id) => self.plug_shake(id, 0.0, 0),
+            Deed::Zoom(id) => self.plug_zoom(id, 1.0, 0),
+            Deed::Spyglass(id) => self.plug_spyglass(id, None),
             Deed::ServerList => self.plug_server_list(None),
             // (Many at a time: `plugin_gone`.)
             Deed::Block(..) | Deed::Entity(_) => {}
@@ -111,6 +115,7 @@ impl Sim {
             self.clear_sidebar(plugin, id);
             self.close_form(plugin, id);
             self.close_menu(plugin, id);
+            self.set_fogs(plugin, id, Vec::new());
         }
     }
 }

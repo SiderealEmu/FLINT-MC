@@ -55,7 +55,8 @@ impl Told {
             }
         };
         let r = blocks::registry();
-        add("biome", r.biomes.iter().filter(|b| b.1 >= blocks::FIRST_BEDROCK_PACK_BIOME).map(|(n, id)| format!("{n}#{id}")).collect());
+        let looks = data::biome_looks::files().iter().enumerate().map(|(i, l)| format!("{}#{}", l.id, data::biome_looks::bedrock_id(i)));
+        add("biome", r.biomes.iter().filter(|b| b.1 >= blocks::FIRST_BEDROCK_PACK_BIOME).map(|(n, id)| format!("{n}#{id}")).chain(looks).collect());
         let hashes = data::java_to_bedrock();
         add("block", (r.vanilla_states..r.state_count()).map(|s| format!("{}#{:x}", r.block_of(s as u16).name, hashes[s])).collect());
         // Which type each is of; Bedrock's numbers for them go by their order. (Vanilla's three

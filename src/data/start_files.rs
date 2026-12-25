@@ -17,9 +17,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
 /// The registries, by their folder below `data/<namespace>/`.
-pub const REGISTRIES: [&str; 54] = [
+pub const REGISTRIES: [&str; 55] = [
     "dimension_type",
     "worldgen/biome",
+    // Flint's own (`biome_looks`).
+    "worldgen/biome_look",
     "chat_type",
     "worldgen/carver",
     "worldgen/feature",
@@ -269,7 +271,7 @@ mod tests {
         let names: Vec<&str> = crate::vanilla::datapack().names().collect();
         for r in REGISTRIES {
             let has = names.iter().any(|n| n.strip_prefix(r).is_some_and(|x| x.starts_with('/')));
-            assert_eq!(has, r != "dimension", "{r}");
+            assert_eq!(has, !matches!(r, "dimension" | "worldgen/biome_look"), "{r}");
         }
     }
 }

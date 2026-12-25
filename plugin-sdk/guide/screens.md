@@ -528,6 +528,27 @@ player.fade_screen(0x000000, 10, 20, 10);   // black in half a second, for a sec
   Checked with scripted clients of both editions and in the real Java game,
   not yet in a real Bedrock game.
 
+### A view that comes nearer
+
+```rust
+player.set_zoom(4.0, 6);          // four times as near; six ticks to get there on Bedrock
+player.set_zoom(1.0, 6);          // as ever again
+player.set_spyglass(Some(4.0));   // Java: their spyglass brings things 4 times as near, not 10
+```
+
+`set_zoom` is for binoculars, the sight of a rifle, a look at something far away. It ends when the player
+leaves or the plugin stops.
+
+- **Java** gets there in a quarter of a second, up to ten times as near. It starts from the player's own
+  angle of view, and does nothing for those who turned "FOV Effects" down in their settings. The mouse
+  turns them as fast as ever, so from 5 or so on it is hard to aim.
+- **Bedrock** draws no angle of view below 30 degrees: about 2.0 is the most.
+
+`set_spyglass` says what a spyglass does while a player looks through it, also in the middle of that. The
+spyglass stays one for everybody and everything: recipes, advancements, other plugins and the world.
+Only the player's own game takes it for something else that looks the same (from Java 1.21.5 on). `None`
+gives them the game's own back. Bedrock's spyglass is always the game's.
+
 ### A view that shakes
 
 ```rust
@@ -639,6 +660,24 @@ player.set_fogs(&["diver:clear_water"])?;                          // and set_fo
 ```
 
 What the file does not say stays as the biome has it. Java players notice nothing of it.
+
+## Fog and sky for one Java player
+
+On Java, timelines change the fog and the colours of the sky with a clock. Bring a clock of your own and
+a timeline that goes by it, and each player can have another time on it:
+
+```rust
+Content::new()
+    .world_file("storms/world_clock/haze.json", "{}")
+    // At 0 all is as ever, at 1000 the fog is 5% as far away.
+    .world_file("storms/timeline/haze.json", r#"{"clock": "storms:haze", "tracks": {
+        "minecraft:visual/fog_end_distance": {"modifier": "multiply", "keyframes": [{"ticks": 0, "value": 1.0}, {"ticks": 1000, "value": 0.05}]}}}"#)
+    .world_file("minecraft/tags/timeline/in_overworld.json", r#"{"values": ["storms:haze"]}"#)
+player.set_clock("storms:haze", Some(PlayerTime { ticks: 400, moving: false }))?;  // None: the world's again
+```
+
+Pause the clock itself (`/time of storms:haze pause`), or it goes on for everyone. A step of it every tick or
+two looks smooth. Bedrock players and those with Java before 26.1 notice nothing of it.
 
 ## The server list
 

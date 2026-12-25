@@ -15,7 +15,7 @@
 pub mod journal;
 pub mod relay;
 pub mod sockets;
-mod told;
+pub(crate) mod told;
 
 use crate::config::Config;
 use crate::game::{Busy, Edition, GameHandle, Resume, Whereabouts};

@@ -88,6 +88,11 @@ fn on_ground(speed: f64, slip: f32) -> f64 {
 impl Sim {
     /// Whether how this player moves is its client's word alone, and to be looked at.
     fn guard_looks(&self, p: &Player) -> bool {
+        self.guard_looks_aboard(p) && !self.on_structure(p.snap.id)
+    }
+
+    /// The same, but for those too that a moving structure takes along.
+    fn guard_looks_aboard(&self, p: &Player) -> bool {
         self.s.guard.movement != Act::Off
             && p.guard.on
             && !p.dead
@@ -97,7 +102,6 @@ impl Sim {
             && self.tick_runs_normally()
             && !self.cmd.admin.settings.allow_flight
             && self.rules.bool("player_movement_check")
-            && !self.on_structure(p.snap.id)
     }
 
     /// Whether what this player's client gets wrong about how it moves is undone.
@@ -469,9 +473,9 @@ impl Sim {
         if near.shoves || near.unknown {
             return Excuse::Shoved;
         }
-        // Boats and shulkers are walls that move.
+        // Boats, shulkers and the blocks of moving structures are walls that move.
         let around = p.bb().offset([0, 1, 2].map(|a| to[a] - from[a])).inflate(0.7, 0.7, 0.7);
-        if self.mobs.list.any_near(&around, |m| m.solid && m.alive()) {
+        if self.mobs.list.any_near(&around, |m| m.solid && m.alive()) || self.structure_near(p.snap.id, &around) {
             return Excuse::Shoved;
         }
         let lo = [0, 1, 2].map(|a| (from[a].min(to[a]) - 2.5).floor() as i32);
@@ -600,7 +604,11 @@ impl Sim {
         // (Who says so all the way down has never fallen far.)
         let far = |p: &Player| p.fall_distance > 1.5 || pos.on_ground && pos.y - p.snap.pos.y < -0.25;
         let falls = |p: &Player| far(p) || pos.on_ground && (p.fall_distance > 0.0 || pos.y < p.snap.pos.y) && self.guard_undoes(p);
-        let Some(p) = self.players.get(&id).filter(|p| falls(p) && self.guard_looks(p) && !p.may_fly()) else {
+        // (Who falls towards a moving structure goes along with it, but has not come down yet: a word for
+        // it in every other tick would end the fall. Bedrock's players go along only from its floor on.)
+        let aboard = |p: &Player| self.on_structure(id) && (!pos.on_ground || p.snap.edition == Edition::Bedrock || self.has_landed(id));
+        let looks = |p: &Player| self.guard_looks_aboard(p) && !aboard(p);
+        let Some(p) = self.players.get(&id).filter(|p| falls(p) && looks(p) && !p.may_fly()) else {
             if let Some(p) = self.players.get_mut(&id) {
                 p.guard.moves.rested = 0;
             }

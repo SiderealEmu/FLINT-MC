@@ -109,8 +109,19 @@ fn fogs_go_when_the_plugins_do() {
         drain(&mut rx).iter().filter_map(|e| if let Event::Fogs(f) = &**e { Some(f.to_vec()) } else { None }).collect::<Vec<_>>()
     };
     let deep = vec!["diver:deep".to_string()];
-    assert_eq!(laid(&mut s, &|s| Host::set_fogs(s, id, deep.clone())), [deep.clone()]);
-    assert_eq!(laid(&mut s, &|s| s.stop_plugins(&[])), [Vec::<String>::new()]);
+    let storm = vec!["storm:rain".to_string(), "storm:dark".to_string()];
+    let both = [deep.clone(), storm.clone()].concat();
+    let none = Vec::<String>::new();
+    assert_eq!(laid(&mut s, &|s| Host::set_fogs(s, "diver", id, deep.clone())), [deep.clone()]);
+    // Another plugin's lie beside them, in the order of the plugins' ids.
+    assert_eq!(laid(&mut s, &|s| Host::set_fogs(s, "storm", id, storm.clone())), [both.clone()]);
+    assert!(laid(&mut s, &|s| Host::set_fogs(s, "storm", id, storm.clone())).is_empty(), "nothing new");
+    assert!(laid(&mut s, &|s| Host::set_fogs(s, "bakery", id, Vec::new())).is_empty(), "it had none");
+    assert_eq!(laid(&mut s, &|s| Host::set_fogs(s, "diver", id, Vec::new())), [storm.clone()]);
+    assert_eq!(laid(&mut s, &|s| Host::set_fogs(s, "diver", id, deep.clone())), [both.clone()]);
+    // One that stops takes only its own along.
+    assert_eq!(laid(&mut s, &|s| s.plugin_gone("storm")), [deep.clone()]);
+    assert_eq!(laid(&mut s, &|s| s.stop_plugins(&[])), [none]);
 }
 
 #[test]
@@ -468,6 +479,92 @@ fn a_sky_of_ones_own() {
     assert!(rain(&mut ra).is_none() && rain(&mut rb).is_some());
     s.set_player_weather(a, None);
     assert_eq!(rain(&mut ra).and_then(|w| w.started), Some(true));
+}
+
+/// Rain in one place, for whoever is there and for what it does to the world.
+#[test]
+fn weather_that_is_not_everywhere() {
+    let mut s = sim("pp_skies");
+    let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (b, mut rb) = join(&mut s, [60.5, -60.0, 0.5]);
+    s.tick_time();
+    let told = |rx: &mut Rx| -> Vec<WeatherUpdate> {
+        let of = |e: &Arc<Event>| match &**e {
+            Event::Weather(w) => Some(*w),
+            _ => None,
+        };
+        drain(rx).iter().filter_map(of).collect()
+    };
+    (told(&mut ra), told(&mut rb));
+    let area = |x: f64| pl::WeatherArea { x, z: 0.0, radius: 40.0, edge: 20.0, rain: 1.0, thunder: 1.0 };
+    s.set_weather_areas("storms", pl::Dimension::Overworld, Some(vec![area(0.0)]));
+    for _ in 0..120 {
+        s.tick_time();
+    }
+    // It begins slowly, and only for the one below it.
+    let w = told(&mut ra);
+    // (A hundred steps of a hundredth add up to a hair less than 1.)
+    assert_eq!((w.len(), w[0].rain, w[0].started), (101, Some(0.01), None));
+    assert_eq!(w.iter().filter_map(|w| w.started).collect::<Vec<_>>(), [true]);
+    assert_eq!(w[100], WeatherUpdate { started: None, rain: Some(1.0), thunder: Some(1.0) });
+    assert!(told(&mut rb).is_empty());
+    assert!(s.is_raining() && s.rains_over(0, 0) && s.thunders_over(0, 0) && !s.rains_over(60, 0));
+    let up = |x| [x, -59, 0];
+    assert!(s.is_raining_at(up(0)) && !s.is_raining_at(up(60)));
+    let half = s.weather_at(pl::Location { dimension: pl::Dimension::Overworld, x: 30.0, y: 0.0, z: 0.0, yaw: 0.0, pitch: 0.0 });
+    assert_eq!((half.rain, half.thunder), (0.5, 0.5));
+    // The world's own weather does nothing here, and commands change only that.
+    s.set_weather(0, 6000, true, true);
+    for _ in 0..120 {
+        s.tick_time();
+    }
+    assert!(told(&mut ra).is_empty() && told(&mut rb).is_empty() && !s.rains_over(60, 0));
+    // The storm moves on.
+    s.set_weather_areas("storms", pl::Dimension::Overworld, Some(vec![area(60.0)]));
+    for _ in 0..120 {
+        s.tick_time();
+    }
+    assert_eq!((told(&mut ra).last().unwrap().rain, told(&mut rb).last().unwrap().rain), (Some(0.0), Some(1.0)));
+    // A weather of one's own goes before it.
+    s.set_player_weather(b, Some(pl::Weather::Clear));
+    assert_eq!(told(&mut rb).last().unwrap().rain, Some(0.0));
+    s.set_player_weather(b, None);
+    assert_eq!(told(&mut rb).last().unwrap().rain, Some(1.0));
+    // The plugin stops: the world's weather is everywhere again.
+    s.plugin_gone("storms");
+    for _ in 0..120 {
+        s.tick_time();
+    }
+    assert_eq!(told(&mut ra).last().unwrap().rain, Some(1.0));
+    assert!(s.players[&a].sky.is_none() && s.players[&b].sky.is_none() && s.rains_over(500, 0));
+}
+
+/// A clock of a plugin's, which its timelines go by.
+#[test]
+fn a_clock_of_ones_own() {
+    let mut s = sim("pp_clock");
+    let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let (_b, mut rb) = join(&mut s, [2.5, -60.0, 0.5]);
+    let end = crate::game::time::THE_END;
+    s.set_clock(end, 700);
+    let told = |rx: &mut Rx| {
+        let of = |e: &Arc<Event>| match &**e {
+            Event::Time(t) if !t.clocks.is_empty() => Some(t.clocks.iter().map(|(i, c)| (*i, c.total, c.rate)).collect::<Vec<_>>()),
+            _ => None,
+        };
+        drain(rx).iter().filter_map(of).next_back()
+    };
+    (told(&mut ra), told(&mut rb));
+    s.set_player_clock(a, end, Some(pl::PlayerTime { ticks: 30_000, moving: false }));
+    assert_eq!((told(&mut ra), told(&mut rb)), (Some(vec![(end, 30_000, 0.0)]), None));
+    // It holds when the world's is set.
+    s.set_clock(end, 900);
+    assert_eq!((told(&mut ra), told(&mut rb)), (Some(vec![(end, 30_000, 0.0)]), Some(vec![(end, 900, 1.0)])));
+    s.set_player_clock(a, end, Some(pl::PlayerTime { ticks: 5, moving: true }));
+    s.set_clock(end, 1000);
+    assert_eq!(told(&mut ra), Some(vec![(end, 105, 1.0)]));
+    s.set_player_clock(a, end, None);
+    assert_eq!(told(&mut ra), Some(vec![(end, 1000, 1.0)]));
 }
 
 #[test]
