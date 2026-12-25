@@ -129,8 +129,9 @@ pub fn start_anger_timer(m: &mut Mob, cx: &Cx) {
 /// `stopBeingAngry`.
 pub fn stop_being_angry(m: &mut Mob) {
     m.last_hurt_by_mob = None;
-    m.last_hurt_by_uuid = None;
-    m.angry_at = None;
+    if let Some(r) = m.rare_mut() {
+        (r.last_hurt_by_uuid, r.angry_at) = (None, None);
+    }
     m.set_target(None);
     m.anger_end = -1;
 }

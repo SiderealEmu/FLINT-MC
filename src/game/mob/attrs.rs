@@ -1,9 +1,11 @@
 //! Mob attributes (vanilla `AttributeMap`): base values from the type's defaults plus
 //! modifiers (baby speed, effects, equipment, spawn bonuses...), with cached values.
 
-use super::types::MobType;
+use super::types::{self, MobType};
 use super::types_gen::attr::{self, COUNT, INFO};
+use super::types_gen;
 use std::borrow::Cow;
+use std::sync::OnceLock;
 
 /// Attributes the Java client keeps in sync (vanilla `Attribute.isClientSyncable`).
 pub const SYNCABLE: u64 = {
@@ -64,11 +66,45 @@ pub struct Modifier {
     pub from_equipment: bool,
 }
 
-#[derive(Debug)]
-pub struct Attrs {
-    /// NaN where the type leaves the attribute at its default.
+/// What every mob of a kind has of each attribute (vanilla `AttributeSupplier`).
+struct Usual {
+    /// The base value, which is also what it comes to without modifiers.
     base: [f64; COUNT],
-    value: [f64; COUNT],
+    /// Attributes the kind has at all.
+    present: u64,
+}
+
+impl Usual {
+    /// The one table of a kind: all its mobs share it.
+    fn of(ty: u16) -> &'static Usual {
+        static TABLES: [OnceLock<Box<Usual>>; types_gen::COUNT] = [const { OnceLock::new() }; types_gen::COUNT];
+        TABLES[ty as usize].get_or_init(|| {
+            let t = types::get(ty);
+            let mut base = std::array::from_fn(|i| INFO[i].1);
+            let mut present = 0u64;
+            for &(id, v) in t.attrs {
+                base[id as usize] = v;
+                present |= 1 << id;
+            }
+            Box::new(Usual { base, present })
+        })
+    }
+}
+
+/// An attribute of one mob that is not as its kind has it.
+#[derive(Clone, Copy, Debug)]
+struct Own {
+    base: f64,
+    value: f64,
+}
+
+/// The attributes of a mob. Nearly all are what its kind has, so only those that are not are
+/// kept with the mob: a full table of values takes 640 bytes, and mobs are kept twice.
+pub struct Attrs {
+    usual: &'static Usual,
+    /// Those that are not as usual (bit per id); `own` has them by rising ids.
+    owned: u64,
+    own: Vec<Own>,
     mods: Vec<Modifier>,
     /// Attributes whose value changed since the clients were told (bit per id).
     pub changed: u64,
@@ -79,8 +115,15 @@ pub struct Attrs {
 }
 
 crate::clone_fields!(Attrs {
-    base, value, mods, changed, present, touched,
+    usual, owned, own, mods, changed, present, touched,
 });
+
+impl std::fmt::Debug for Attrs {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        let all: Vec<_> = (0..COUNT as u8).map(|a| (self.base(a), self.get(a))).collect();
+        f.debug_struct("Attrs").field("all", &all).field("mods", &self.mods).field("changed", &self.changed).field("present", &self.present).field("touched", &self.touched).finish()
+    }
+}
 
 /// The value of an attribute with this base under the modifiers of it in a list.
 pub fn value_of(a: u8, base: f64, mods: &[Modifier]) -> f64 {
@@ -100,34 +143,54 @@ pub fn value_of(a: u8, base: f64, mods: &[Modifier]) -> f64 {
 }
 
 impl Attrs {
-    pub fn new(t: &MobType) -> Attrs {
-        let mut base = [f64::NAN; COUNT];
-        let mut present = 0u64;
-        for &(id, v) in t.attrs {
-            base[id as usize] = v;
-            present |= 1 << id;
+    pub fn new(ty: u16) -> Attrs {
+        let usual = Usual::of(ty);
+        Attrs { usual, owned: 0, own: Vec::new(), mods: Vec::new(), changed: 0, present: usual.present, touched: 0 }
+    }
+
+    /// Where `own` has an attribute, or would have it.
+    #[inline]
+    fn place(&self, a: u8) -> usize {
+        (self.owned & ((1 << a) - 1)).count_ones() as usize
+    }
+    #[inline]
+    fn own(&self, a: u8) -> Option<&Own> {
+        if self.owned >> a & 1 == 0 { None } else { self.own.get(self.place(a)) }
+    }
+    fn put_own(&mut self, a: u8, base: f64, value: f64) {
+        let at = self.place(a);
+        let had = self.owned >> a & 1 != 0;
+        let usual = self.usual.base[a as usize].to_bits();
+        match (had, base.to_bits() != usual || value.to_bits() != usual) {
+            (true, true) => self.own[at] = Own { base, value },
+            (false, true) => {
+                self.own.reserve_exact(1);
+                self.own.insert(at, Own { base, value });
+                self.owned |= 1 << a;
+            }
+            (true, false) => {
+                self.own.remove(at);
+                self.owned &= !(1 << a);
+            }
+            (false, false) => {}
         }
-        let mut value = [0.0; COUNT];
-        for i in 0..COUNT {
-            value[i] = if base[i].is_nan() { INFO[i].1 } else { base[i] };
-        }
-        Attrs { base, value, mods: Vec::new(), changed: 0, present, touched: 0 }
     }
 
     #[inline]
     pub fn get(&self, a: u8) -> f64 {
-        self.value[a as usize]
+        self.own(a).map_or(self.usual.base[a as usize], |o| o.value)
     }
     #[inline]
     pub fn has(&self, a: u8) -> bool {
         self.present & (1 << a) != 0
     }
     pub fn base(&self, a: u8) -> f64 {
-        let b = self.base[a as usize];
-        if b.is_nan() { INFO[a as usize].1 } else { b }
+        self.own(a).map_or(self.usual.base[a as usize], |o| o.base)
     }
     pub fn set_base(&mut self, a: u8, v: f64) {
-        self.base[a as usize] = v;
+        // (No number at all is the attribute's default.)
+        let v = if v.is_nan() { INFO[a as usize].1 } else { v };
+        self.put_own(a, v, self.get(a));
         self.present |= 1 << a;
         self.touched |= 1 << a;
         self.recompute(a);
@@ -168,6 +231,7 @@ impl Attrs {
             m.transient = transient;
             m.from_equipment = from_equipment;
         } else {
+            self.mods.reserve_exact(1);
             self.mods.push(Modifier { attr: a, id, amount, op, transient, from_equipment });
         }
         self.recompute(a);
@@ -208,9 +272,10 @@ impl Attrs {
 
     /// Vanilla `AttributeInstance.calculateValue`.
     fn recompute(&mut self, a: u8) {
-        let v = value_of(a, self.base(a), &self.mods);
-        if v != self.value[a as usize] {
-            self.value[a as usize] = v;
+        let base = self.base(a);
+        let v = value_of(a, base, &self.mods);
+        if v != self.get(a) {
+            self.put_own(a, base, v);
             self.changed |= 1 << a;
         }
     }
@@ -327,7 +392,7 @@ mod tests {
 
     #[test]
     fn modifiers() {
-        let mut a = Attrs::new(get(id::ZOMBIE));
+        let mut a = Attrs::new(id::ZOMBIE);
         assert!((a.get(attr::MOVEMENT_SPEED) - 0.23).abs() < 1e-6);
         a.set_modifier(attr::MOVEMENT_SPEED, "minecraft:baby", 0.5, 1);
         assert!((a.get(attr::MOVEMENT_SPEED) - 0.345).abs() < 1e-6);
@@ -336,5 +401,48 @@ mod tests {
         a.remove_modifier(attr::MOVEMENT_SPEED, "minecraft:baby");
         assert!((a.get(attr::MOVEMENT_SPEED) - 0.23 * 1.2).abs() < 1e-6);
         assert!(a.sync_list(get(id::ZOMBIE), true).iter().any(|x| x.0 == attr::MOVEMENT_SPEED));
+    }
+
+    /// Whatever is done to them, they are what two full tables would say.
+    #[test]
+    fn like_full_tables() {
+        let mut rng = crate::game::mob::Rng::seeded(7);
+        for ty in 0..types_gen::COUNT as u16 {
+            let t = get(ty);
+            let mut a = Attrs::new(ty);
+            let mut base: [f64; COUNT] = std::array::from_fn(|i| t.attr(i as u8).unwrap_or(INFO[i].1));
+            let mut value = base;
+            let mut changed = 0u64;
+            for _ in 0..400 {
+                let at = rng.int(COUNT as i32) as u8;
+                let v = [0.0, 0.5, -3.0, 1e9, INFO[at as usize].1, t.attr(at).unwrap_or(1.0)][rng.int(6) as usize];
+                let id = ["a", "b"][rng.int(2) as usize];
+                match rng.int(3) {
+                    0 => {
+                        a.set_base(at, v);
+                        base[at as usize] = v;
+                    }
+                    1 => a.set_modifier(at, id, v, rng.int(3) as u8),
+                    _ => {
+                        let had = a.modifier(at, id).is_some();
+                        a.remove_modifier(at, id);
+                        if !had {
+                            continue;
+                        }
+                    }
+                }
+                let now = value_of(at, base[at as usize], a.modifiers());
+                // (A modifier put on again as it was changes nothing.)
+                if now != value[at as usize] {
+                    value[at as usize] = now;
+                    changed |= 1 << at;
+                }
+                for i in 0..COUNT {
+                    assert_eq!((a.base(i as u8), a.get(i as u8)), (base[i], value[i]), "{} {}", t.name, INFO[i].0);
+                }
+                assert_eq!(a.changed, changed);
+                assert_eq!(a.own.len(), a.owned.count_ones() as usize);
+            }
+        }
     }
 }

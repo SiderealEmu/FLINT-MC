@@ -34,6 +34,14 @@ pub fn record(moves: &mut Vec<Move>, m: Move) {
         let (a, b) = (moves.remove(0), moves.remove(0));
         moves.insert(0, Move::straight(a.from, b.to));
     }
+    add(moves, m);
+}
+
+/// (Most have one move in a tick, and each mob keeps the room for its moves.)
+fn add(moves: &mut Vec<Move>, m: Move) {
+    if moves.capacity() == 0 {
+        moves.reserve_exact(1);
+    }
     moves.push(m);
 }
 
@@ -41,7 +49,7 @@ pub fn record(moves: &mut Vec<Move>, m: Move) {
 /// them to where it is now (`old`: where it was before the tick, if it has not moved).
 pub fn complete(moves: &mut Vec<Move>, old: [f64; 3], pos: [f64; 3]) {
     match moves.last() {
-        None => moves.push(Move::straight(old, pos)),
+        None => add(moves, Move::straight(old, pos)),
         Some(l) => {
             let to = l.to;
             if len2(sub(pos, to)) > 9.9999994e-11_f32 as f64 {

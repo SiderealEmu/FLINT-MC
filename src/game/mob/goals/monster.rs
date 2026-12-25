@@ -104,7 +104,7 @@ impl Goal for RangedBowAttack {
                 self.backwards = true;
             }
             let (fwd, right) = (if self.backwards { -0.5 } else { 0.5 }, if self.clockwise { 0.5 } else { -0.5 });
-            match m.controlled.as_deref_mut() {
+            match m.rare_mut().and_then(|r| r.controlled.as_deref_mut()) {
                 // getMoveControl is the mount's; the mount turns to the target too.
                 Some(v) => {
                     v.ai.mover.strafe(fwd, right);

@@ -141,7 +141,7 @@ pub fn send(m: &mut Mob, cx: &mut Cx, to: [f64; 3], speed: f64) -> Result<bool, 
 
 /// Let a mob do as it likes again.
 pub fn call_off(m: &mut Mob) {
-    if m.errand.take().is_some() {
+    if m.rare_mut().and_then(|r| r.errand.take()).is_some() {
         halt(m);
     }
 }
@@ -153,7 +153,7 @@ pub fn busy(m: &Mob) -> bool {
 
 /// Keep a mob on its errand (each tick, after its goals and before it moves).
 pub fn tick(m: &mut Mob, cx: &mut Cx) {
-    let Some(mut e) = m.errand.take() else { return };
+    let Some(mut e) = m.rare_mut().and_then(|r| r.errand.take()) else { return };
     if there(m, e.to, e.close) || !fights(m) {
         if let Some(there) = e.step(m, cx) {
             halt(m);

@@ -211,7 +211,7 @@ pub fn holds(m: &Mob) -> bool {
 
 /// Set a fighter on somebody, or have it let go.
 pub fn order(m: &mut Mob, cx: &mut Cx, target: Option<i32>) -> Result<(), String> {
-    let Some(mut d) = m.duty.take() else { return Ok(()) };
+    let Some(mut d) = m.rare_mut().and_then(|r| r.duty.take()) else { return Ok(()) };
     let done = d.order(m, cx, target);
     m.duty = Some(d);
     done
@@ -221,7 +221,7 @@ pub fn order(m: &mut Mob, cx: &mut Cx, target: Option<i32>) -> Result<(), String
 
 /// Whom it goes after (each tick, after its own choice and before it goes at anybody).
 pub fn choose(m: &mut Mob, cx: &mut Cx) {
-    let Some(mut d) = m.duty.take() else { return };
+    let Some(mut d) = m.rare_mut().and_then(|r| r.duty.take()) else { return };
     if let Some(f) = d.fighter.take() {
         d.choose(&f, m, cx);
         d.fighter = Some(f);
@@ -234,7 +234,7 @@ pub fn choose(m: &mut Mob, cx: &mut Cx) {
 pub fn tick(m: &mut Mob, cx: &mut Cx) {
     let waits = cx.ask_targets && strikes(m) && errand::waits(m, cx);
     let (strikes, fights) = (strikes(m), errand::fights(m));
-    let Some(mut d) = m.duty.take() else { return };
+    let Some(mut d) = m.rare_mut().and_then(|r| r.duty.take()) else { return };
     if strikes {
         if !waits && let Some(f) = d.fighter.take() {
             d.strike(&f, m, cx);
@@ -708,7 +708,9 @@ pub fn load(m: &mut Mob) {
         Some(c) => (c.compound(TASK).and_then(read_task), c.compound(FIGHTER).and_then(read_fighter)),
         None => (None, None),
     };
-    m.duty = None;
+    if m.duty.is_some() {
+        m.duty = None;
+    }
     if task.is_none() && fighter.is_none() {
         return;
     }
