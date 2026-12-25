@@ -1555,7 +1555,9 @@ impl Conn {
             (rest.spectator, rest.left_handed, rest.skin_parts) = (old.spectator, old.left_handed, old.skin_parts);
             rest.breathless = old.breathless;
             // (Lying down is the server's doing.)
-            let changed = rest != *self.look || lies(&look) != lies(&self.look);
+            // (A crawl told along with something else is taken back, else it would stay.)
+            let up = self.own_crawl && !look.stance.crawling();
+            let changed = up || rest != *self.look || lies(&look) != lies(&self.look);
             self.look = look;
             if changed {
                 self.send_own_data();
@@ -1720,7 +1722,8 @@ impl Conn {
         // (No swirls are told only when there were some.)
         let swirls = self.look.bedrock;
         let tell_swirls = std::mem::replace(&mut self.own_swirls, swirls) != 0 || swirls != 0;
-        let (crawling, asleep) = (self.look.stance.crawling() as i64, lies(&self.look) as i64);
+        self.own_crawl = self.look.stance.crawling();
+        let (crawling, asleep) = (self.own_crawl as i64, lies(&self.look) as i64);
         self.send(SET_ACTOR_DATA, |b| {
             b.uvar64(id as u64);
             b.uvar(4 + tell_swirls as u32);

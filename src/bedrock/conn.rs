@@ -473,6 +473,8 @@ struct Conn {
     jump_more: i32,
     /// The swirls (`Look::bedrock`) the client was last told of around its own body.
     own_swirls: i64,
+    /// Whether the client was told last that its own player crawls.
+    own_crawl: bool,
     jump_effect: Option<(u8, i32, u8, std::time::Instant)>,
     /// The player's own breath and look (burning, freezing) as the client last heard them.
     air: i32,
@@ -715,6 +717,7 @@ impl Conn {
             jump_more: 0,
             jump_effect: None,
             own_swirls: 0,
+            own_crawl: false,
             air: MAX_AIR,
             look: Default::default(),
             inv: vec![(ItemStack::EMPTY, 0); TRACKED + survival::MENU_SLOTS],

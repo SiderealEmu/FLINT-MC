@@ -20,6 +20,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, '..')]
 import chunk_compare
+import item_wire
 import javabot
 from java_diff import Bot
 from javabot import read_delta, read_path, rvi, unpos
@@ -39,11 +40,15 @@ class Watcher(Bot):
     def learn(self, key, value):
         self.known[key] = value
 
+    def stack_end(self, d, j): return item_wire.end(d, j, self.kinds['data_component_type'])
+
+    def stack(self, d, j): return item_wire.parts(d, j, self.kinds['data_component_type'])
+
     def on_packet(self, pid, d):
         if self.state != 'play': return super().on_packet(pid, d)
         name = self.names.get(pid, '')
         try: self.take(name, d)
-        except (IndexError, struct.error, ValueError, AssertionError) as e: self.odd[f'{name}: {type(e).__name__}'] += 1
+        except (IndexError, KeyError, struct.error, ValueError, AssertionError) as e: self.odd[f'{name}: {e!r}'] += 1
         if name not in ('level_chunk_with_light', 'add_entity', 'container_set_content', 'container_set_slot'): super().on_packet(pid, d)
 
     def take(self, name, d):
@@ -86,8 +91,7 @@ class Watcher(Bot):
             while more:
                 slot, more = d[j] & 127, d[j] & 128
                 k = self.stack_end(d, j + 1)
-                self.learn((i, f'gear {slot}'), d[j + 1:k].hex())
-                if k == len(d): break
+                self.learn((i, f'gear {slot}'), self.stack(d, j + 1))
                 j = k
         elif name == 'update_attributes':
             i, _ = rvi(d, 0)
@@ -142,7 +146,7 @@ class Watcher(Bot):
                 for _ in range(3): _, j = rvi(d, j)
             elif t in (33, 41): j = len(d) - 1
             else: _, j = rvi(d, j)
-            self.learn((i, key), d[k:j].hex())
+            self.learn((i, key), self.stack(d, k) if t == 7 else d[k:j].hex())
 
 
 def differ(old, new):
