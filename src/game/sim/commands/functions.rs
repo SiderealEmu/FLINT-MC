@@ -115,8 +115,8 @@ pub(in crate::game::sim) struct Functions {
     events_dirty: bool,
     /// What was made of macro functions lately.
     macros: super::made::Macros,
-    /// Advancement files from the enabled packs (id -> JSON bytes), and a counter bumped by
-    /// every reload so the advancements know to rebuild.
+    /// Advancement files from the enabled packs, until the advancements are made of them
+    /// (`adv_refresh`), and a counter bumped by every reload so that they are.
     pub adv_files: BTreeMap<String, serde_json::Value>,
     pub generation: u64,
     /// Vanilla's command tree with the plugins' commands (None: there are none). Packs are read

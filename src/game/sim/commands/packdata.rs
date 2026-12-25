@@ -262,5 +262,8 @@ fn fitting_loot(files: loot::PackFiles, others: &[Json], errors: &mut Vec<String
     let look: Vec<(&'static str, String)> = look.into_iter().collect();
     let wrong = crew::map(&look, 16, |(kind, id)| crate::game::loot_context::check_file(kind, id).err());
     errors.extend(look.iter().zip(wrong).filter_map(|((kind, id), e)| Some(format!("minecraft:{kind} {id}: {}", e?))));
+    if replaced {
+        loot::forget_files();
+    }
     loot::replace_pack_files(before)
 }

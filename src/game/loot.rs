@@ -307,6 +307,12 @@ pub fn replace_pack_files(files: PackFiles) -> PackFiles {
     before
 }
 
+/// Vanilla's files are read again when somebody asks: few of them are, once they were checked.
+pub fn forget_files() {
+    let files = std::mem::take(&mut *cache().lock());
+    drop(files);
+}
+
 /// The tables `from_outside` has looked at, by the plugins' changes and their id.
 fn outsiders() -> &'static Mutex<HashMap<(usize, String), bool>> {
     static O: OnceLock<Mutex<HashMap<(usize, String), bool>>> = OnceLock::new();
