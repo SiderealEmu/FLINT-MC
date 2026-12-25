@@ -89,12 +89,12 @@ fn told(ev: &Event) -> Option<pl::HeardSound> {
 
 /// The sound of an explosion by itself, as players' games make it when they are told of one.
 pub(super) fn bang(center: [f64; 3], blast: Blast) -> Option<Event> {
-    let id = match blast {
-        Blast::Own(own, _) => own.sound.as_deref().map(full)?,
-        blast => blast.look().2.to_string(),
+    let (id, range) = match blast {
+        Blast::Own(own, _) => own.sound.as_ref().map(|s| (full(&s.id), s.range))?,
+        blast => (blast.look().2.to_string(), None),
     };
     let pitch = (1.0 + (fastrand::f32() - fastrand::f32()) * 0.2) * 0.7;
-    Some(Event::Cmd(Arc::new(CmdEvent::Sound { id, range: None, category: 4, pos: center, volume: 4.0, pitch, seed: fastrand::i64(..) })))
+    Some(Event::Cmd(Arc::new(CmdEvent::Sound { id, range, category: 4, pos: center, volume: 4.0, pitch, seed: fastrand::i64(..) })))
 }
 
 /// Where a sound for Bedrock's players alone is made.

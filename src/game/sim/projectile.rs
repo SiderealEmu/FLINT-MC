@@ -3255,7 +3255,7 @@ impl Sim {
             _ => "item.trident.riptide_3",
         };
         let play = |sim: &mut Sim, from: i32, pos: [f64; 3]| match own {
-            Some(h) => sim.fx_sound_from(from, &h.id, 7, pos),
+            Some(h) => sim.fx_sound_from(from, h, 7, pos),
             None => {
                 sim.sound_from(None, from, pos, sound, 1.0, 1.0, 7);
                 sim.broadcast_near(pos, 16.0, Event::Sound { java: "", bedrock: bedrock_sound(sound), pos, volume: 1.0, pitch: 1.0 });
@@ -3365,12 +3365,12 @@ impl Sim {
         if let Some(own) = own {
             for (at, h) in [(0.2, &own.start), (0.5, &own.mid)] {
                 if let Some(h) = h.as_ref().filter(|_| crossed(at)) {
-                    self.fx_sound(&h.id, 7, pos, 0.5, 1.0);
+                    self.fx_sound(h, 7, pos, 0.5, 1.0);
                 }
             }
             if pct(held) >= 1.0 && charged(&cb).is_empty() && self.load_crossbow(id, slot, cb) {
                 if let Some(h) = &own.end {
-                    self.fx_sound(&h.id, 7, pos, 1.0, 1.0 / (fastrand::f32() * 0.5 + 1.0) + 0.2);
+                    self.fx_sound(h, 7, pos, 1.0, 1.0 / (fastrand::f32() * 0.5 + 1.0) + 0.2);
                 }
             }
             return;
