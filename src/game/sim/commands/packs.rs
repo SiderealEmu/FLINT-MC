@@ -88,18 +88,32 @@ impl Raw {
     }
 }
 
-/// What is wrong with a file's path below `data/` (`Identifier.isValidNamespace`, `isValidPath`).
-fn bad_name(path: &str, pack: &str) -> Option<String> {
+/// Whether a file's path below `data/` is none (`Identifier.isValidNamespace`, `isValidPath`), and
+/// the words for it, if it is told.
+fn bad_name(path: &str, pack: &str) -> Option<Option<String>> {
     let fine = |s: &str, more: &str| s.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-.".contains(c) || more.contains(c));
     match path.split_once('/') {
-        Some((ns, _)) if !fine(ns, "") => Some(format!("Non [a-z0-9_.-] character in namespace {ns} in pack {pack}, ignoring")),
-        Some((ns, rest)) if !fine(rest, "/") => Some(format!("Invalid path in data pack {pack}: {ns}:{rest}, ignoring")),
+        Some((ns, _)) if !fine(ns, "") => Some(Some(format!("Non [a-z0-9_.-] character in namespace {ns} in pack {pack}, ignoring"))),
+        Some((ns, rest)) if !fine(rest, "/") => Some(searched(path).then(|| format!("Invalid path in data pack {pack}: {ns}:{rest}, ignoring"))),
         _ => None,
     }
 }
 
 fn is_tag(path: &str) -> bool {
     path.split_once('/').is_some_and(|(_, rest)| rest.starts_with("tags/"))
+}
+
+/// Whether a file lies in a folder that is searched when packs are read. (Vanilla sees no other
+/// ones: a `.DS_Store` beside them, a licence. Structures it looks up one by one.)
+fn searched(path: &str) -> bool {
+    use crate::data::start_files::REGISTRIES;
+    use crate::game::{loot, predicate};
+    let Some((_, rest)) = path.split_once('/') else { return false };
+    let below = |dir: &str| rest.strip_prefix(dir).is_some_and(|r| r.starts_with('/'));
+    if let Some(tag) = rest.strip_prefix("tags/") {
+        return below("tags/function") || super::packtags::split(tag).is_some();
+    }
+    ["function", "advancement", "recipe"].iter().chain(&predicate::PACK_DIRS).chain(&loot::PACK_DIRS).chain(&REGISTRIES).any(|d| below(d))
 }
 
 /// Which files count, with these packs on, the last one on top.
@@ -127,9 +141,7 @@ pub(in crate::game::sim) fn counting(found: &[Pack], selected: &[String]) -> Cou
         for (path, bytes) in pack.data_files() {
             if let Some(why) = bad_name(&path, id) {
                 // (A namespace is told once.)
-                if !out.ignored.contains(&why) {
-                    out.ignored.push(why);
-                }
+                out.ignored.extend(why.filter(|w| !out.ignored.contains(w)));
                 continue;
             }
             let tag = is_tag(&path);

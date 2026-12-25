@@ -384,6 +384,9 @@ impl Sim {
     /// A gateway's chunk stopped ticking (or the world is saving): write it back, and let
     /// it go if `forget`.
     pub(super) fn store_gateway(&mut self, p: P, forget: bool) {
+        if self.gateways.is_away() && self.knows().is_some_and(|s| s.no_gateways) {
+            return;
+        }
         if !self.gateways.contains_key(&(self.dim(), p)) {
             return;
         }

@@ -30,6 +30,7 @@ pub fn start(control: Arc<Control>, max_tick_time: i64, online: Arc<AtomicUsize>
                 Ok(path) => log::error!("This crash report has been saved to: {}", path.display()),
                 Err(_) => log::error!("We were unable to save this crash report to disk."),
             }
+            crate::terminal::close();
             std::process::exit(1);
         }
         // Until the running step would be over the limit; while the game waits, look again

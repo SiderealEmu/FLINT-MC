@@ -31,6 +31,7 @@ use apart::Baton;
 pub mod arm;
 mod ahead;
 mod apart;
+mod areas;
 #[cfg(test)]
 mod apart_tests;
 mod blocks_ahead;
@@ -719,6 +720,7 @@ pub use commands::CmdSettings;
 pub(in crate::game) use commands::predicate::{provided_float, provided_int};
 use commands::predicate::LootCtx;
 use commands::whois::Job;
+use areas::{Deal, Levels};
 pub(in crate::game) use commands::{copy_data, item_key, item_name, loot_float, loot_int, macro_template, nbt_matches};
 pub use commands::start_packs;
 pub use commands::gametest::TibRequest;
@@ -936,6 +938,10 @@ struct Sim {
     /// This simulation has only some of the levels for now, and what it keeps for such times.
     apart: Option<Box<apart::Apart>>,
     sides: apart::Sides,
+    /// How plugins look at what is in the levels right now.
+    looks: areas::Looks,
+    /// The levels that are split, by level (areas.rs).
+    areas: Vec<Option<Box<areas::Areas>>>,
     /// How long its last tick on its own took (ms).
     apart_took: f32,
     /// How often players came to a level anew, keeping their id (`Place`).
@@ -1176,14 +1182,13 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
                 sim.cmd.control.begin();
                 sim.keep_land();
                 // Each dimension's force-loaded chunks.
-                let here = sim.dim();
+                let here = sim.place();
                 for d in Dim::all() {
-                    if sim.forced.any_in(d) {
-                        sim.enter(d);
-                        sim.keep_forced_loaded();
+                    if sim.any_forced(d) {
+                        sim.in_each_area(d, |s| s.keep_forced_loaded());
                     }
                 }
-                sim.enter(here);
+                sim.go_back(here);
             }
             Turn::Tick { sprint } => {
                 let now = tokio::time::Instant::now();
@@ -1280,13 +1285,13 @@ impl Sim {
     #[allow(clippy::too_many_arguments)]
     fn bare(worlds: Arc<crate::world::Worlds>, online: Arc<AtomicUsize>, s: Settings, cmd: Option<commands::CmdState>, rules: super::rules::Rules, sequences: Arc<super::sequences::Sequences>, time: super::time::Time, maps: Option<super::map::Maps>) -> Sim {
         let world = worlds.overworld.clone();
-        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
+        Sim { rules, sequences, block_answered: None, doer: None, log: None, tongues: Default::default(), click: Default::default(), time, world, s, players: Players::new(), worlds, levels: Dim::every().map(|_| None).collect(), entities: Default::default(), next_id: 1, arrivals: 0, tick: 0, turns_due: false, online, any_moved: false, near: Near::keeping(), containers: Default::default(), openers: HashMap::new(), tickers: Default::default(), ticking: Default::default(), tickers_seen: u32::MAX, hopper_used: Default::default(), item_index: (u64::MAX, HashMap::new()), loan: None, maps: maps.map_or_else(Baton::away, Baton::new), eng: Default::default(), cmd: cmd.map_or_else(Baton::away, Baton::new), forced: Default::default(), waypoints_here: Default::default(), adv_later: Vec::new(), stride: 1, apart: None, sides: Default::default(), looks: Default::default(), areas: Vec::new(), apart_took: 0.0, mobs: mobs::Mobs::default(), plugins: Default::default(), aways: Default::default(), cross_save: Default::default(), replays: Default::default(), plugin_settings: Default::default(), item_cooldowns: Baton::new(HashMap::new()), gateways: Baton::new(HashMap::new()), fight: None, bx: Default::default(), held: Default::default(), debug: Default::default(), parking: false, land: Default::default(), blocks: Default::default(), helper: None }
     }
 }
 
 /// Send an event to the active level's players, or to everyone for events that are not
 /// about a place (chat, the tab list, the clocks).
-fn broadcast_to(players: &Players, ev: Event) -> Option<Arc<Event>> {
+fn broadcast_to(players: &Players, ev: Event) -> (Arc<Event>, bool) {
     let ev = Arc::new(ev);
     if is_global(&ev) {
         let about = plugin_players::shows(&ev);
@@ -1294,13 +1299,13 @@ fn broadcast_to(players: &Players, ev: Event) -> Option<Arc<Event>> {
         for p in players.within_reach().filter(|p| about.is_none_or(|id| !p.cannot_see.contains(&id))) {
             let _ = p.tx.send(ev.clone());
         }
-        Some(ev)
+        (ev, true)
     } else {
         players.overhear(&ev);
         for p in players.values().filter(|p| in_earshot(p, &ev)) {
             let _ = p.tx.send(ev.clone());
         }
-        None
+        (ev, false)
     }
 }
 
@@ -1371,8 +1376,9 @@ impl Sim {
             }
             return;
         }
-        if let Some(ev) = broadcast_to(&self.players, ev) {
-            self.tell_others_later(&ev);
+        match broadcast_to(&self.players, ev) {
+            (ev, true) => self.tell_others_later(&ev),
+            (ev, false) => self.tell_onlookers(&ev, None),
         }
     }
 
@@ -1387,6 +1393,7 @@ impl Sim {
         for p in self.players.values().filter(|p| p.snap.edition == edition && in_earshot(p, &ev) && self.notices(p, &ev)) {
             let _ = p.tx.send(ev.clone());
         }
+        self.tell_onlookers(&ev, only);
     }
 
     /// A live update starts (`ToGame::Freeze`): take everyone out as if they had left, but
@@ -2236,8 +2243,14 @@ impl Sim {
         // Everything a player does happens in their own dimension; the console and RCON
         // run in the overworld.
         match msg.player() {
-            Some(id) => self.enter_player(id),
-            None => self.enter(Dim::Overworld),
+            Some(id) if msg.stays_near() => self.enter_player(id),
+            who => {
+                self.all_whole();
+                match who {
+                    Some(id) => self.enter_player(id),
+                    None => self.enter(Dim::Overworld),
+                }
+            }
         }
         self.on_packet(&msg);
         if self.only_watches(&msg) {
@@ -2253,6 +2266,7 @@ impl Sim {
         if msg.edits().is_some_and(|p| !self.world.is_loaded(crate::world::ChunkPos::of_block(p[0], p[2]))) {
             return;
         }
+        let near = msg.player().filter(|_| msg.stays_near());
         let answers = msg.answers();
         // Vanilla counts chat and commands against the spam limits after handling them.
         let spam = match &msg {
@@ -2267,6 +2281,7 @@ impl Sim {
             ToGame::ServerCommand { line, rcon, reply } => self.take_job(Job::Server { line, rcon, reply }),
             ToGame::Management { method, param, conn, reply } => self.take_job(Job::Management { method, param, conn, reply }),
             ToGame::Suggest { id, transaction, text } => self.suggest(id, transaction, text),
+            ToGame::Complete { line, reply } => _ = reply.send(self.complete(&line)),
             ToGame::FormAnswer { id, form, answer } => self.plugin_form_answer(id, form, answer),
             ToGame::Act { id, act } => self.block_act(id, act),
             ToGame::SetCommandBlock { id, pos, command, mode, track_output, conditional, automatic } => self.set_command_block(id, pos, command, mode, track_output, conditional, automatic),
@@ -2896,6 +2911,9 @@ impl Sim {
             }
             Answers::Later => self.near.forget(),
         }
+        if let Some(id) = near {
+            self.may_have_left_home(id);
+        }
     }
 
     /// A player's skin for the other edition arrived after they joined (it had to be
@@ -3410,7 +3428,7 @@ impl Sim {
         // Vanilla `MinecraftServer.tickChildren`: functions (`#minecraft:load` after a reload,
         // `#minecraft:tick`), clocks and the time sync, then the overworld's weather, before the
         // level ticks (the overworld's moves the game time on).
-        self.enter(Dim::Overworld);
+        self.enter_lightly(Dim::Overworld);
         if runs {
             self.tick_functions();
             self.tick_time();
@@ -3424,14 +3442,22 @@ impl Sim {
         // Each level in vanilla's order: the overworld, the Nether, the End, then the others.
         // Asked level by level: something may just have gone into the next one.
         let mut ticked = Vec::with_capacity(3);
+        let mut to_the_end = false;
         if runs {
             ticked.extend(Dim::all().filter(|&d| self.level_ticks(d)));
-            if ticked.len() > 1 && self.keeps_apart(&ticked) {
-                self.tick_side_by_side(&ticked);
+            self.sides.looked_before = std::mem::take(&mut self.sides.looks);
+            let apart = self.keeps_apart(&ticked);
+            self.find_areas(&ticked, apart);
+            let parts = self.parts(&ticked);
+            if apart && parts.len() > 1 {
+                // (Plugins see all levels tick, then all players. Not where players are in areas.)
+                to_the_end = !self.plugins.running() || parts.iter().any(|p| p.area > 0);
+                self.tick_side_by_side(&parts, to_the_end);
             } else {
                 ticked.clear();
             }
         }
+        self.looks.in_level = true;
         for d in Dim::all() {
             if ticked.contains(&d) {
                 // (Side by side with the others.)
@@ -3443,7 +3469,7 @@ impl Sim {
                 self.enter(d);
                 self.settle_level();
             }
-            if !self.level_ticks(d) && d != self.dim() && let Some(l) = &mut self.levels[d.index()] {
+            if !self.level_ticks(d) && d != self.dim() && !self.scattered(d) && let Some(l) = &mut self.levels[d.index()] {
                 // (Its chunks may unload.)
                 l.eng.living = Default::default();
                 l.mobs.early_spawns = None;
@@ -3457,14 +3483,24 @@ impl Sim {
                 self.tick_disguises();
             }
         }
-        self.players_have_their_turns(&ticked, runs);
+        // (Side by side they had them there.)
+        if to_the_end {
+            self.turns_due = false;
+            for id in self.players.all_ids().copied().collect::<Vec<_>>() {
+                self.enter_player(id);
+                self.count_floating(id);
+            }
+        } else {
+            self.players_have_their_turns(&ticked, runs);
+        }
         self.tick_plugin_scenes();
         self.tick_plugin_skins();
-        for d in ticked {
+        for d in ticked.into_iter().filter(|_| !to_the_end) {
             self.enter(d);
             self.finish_level();
         }
-        self.enter(Dim::Overworld);
+        self.looks.in_level = false;
+        self.enter_lightly(Dim::Overworld);
         self.tick_history();
         // Spam counters and the idle kick.
         self.tick_connections();
@@ -3481,6 +3517,7 @@ impl Sim {
             self.save_maps();
         }
         if self.tick % SAVE_INTERVAL == 0 {
+            self.all_whole();
             self.save_players_soon();
             self.save_cmd();
             self.rules.save();
@@ -3520,8 +3557,11 @@ impl Sim {
             return self.tick_stage();
         }
         self.settle_players();
-        // Enough players asleep: morning (bed.rs).
-        self.sleep_level_tick();
+        // Enough players asleep: morning (bed.rs). (Areas do not know of all of them.)
+        let area = self.apart.as_ref().is_some_and(|a| a.in_areas());
+        if !area {
+            self.sleep_level_tick();
+        }
         self.tick_cameras();
         // Scheduled block and fluid ticks, then block events.
         if runs {
@@ -3580,7 +3620,9 @@ impl Sim {
         self.track_entities();
         self.track_lights();
         // The level's locator bar connections (vanilla updates them as entities move).
-        self.tick_waypoints();
+        if !area {
+            self.tick_waypoints();
+        }
     }
 
     /// The players' own turns (`ServerPlayer.doTick`), which vanilla gives them with their
@@ -3627,7 +3669,9 @@ impl Sim {
                     s.stance_tick(id);
                     s.player_shoulders(id);
                     s.tick_maps(id);
-                    s.count_floating(id);
+                    if s.apart.is_none() {
+                        s.count_floating(id);
+                    }
                     s.head_follows(id);
                     // Last: a portal may take the player to another level.
                     s.player_portal_tick(id);
@@ -3670,6 +3714,10 @@ impl Sim {
     /// second as players move.
     fn refresh_tickers(&mut self) {
         let v = self.world.tickers_version();
+        #[cfg(test)]
+        if self.land.looks_up_at_once {
+            self.tickers_seen = v.wrapping_add(1);
+        }
         if v == self.tickers_seen && self.tick % 20 != 0 {
             return;
         }
@@ -4050,6 +4098,11 @@ impl Sim {
         // (The dead go on with it for as long as their body is there.)
         if p.laid_to_rest() {
             return;
+        }
+        // (Whoever was taken far away goes on digging where they were: that may be another area's.)
+        let far = |d: &super::player::Dig| !self.world.is_ours(ChunkPos::of_block(d.x, d.z));
+        if self.players.get(&id).is_some_and(|p| p.dig.iter().chain(&p.late_dig).any(far)) {
+            return self.with_whole_level(|s| s.doing(id, |s| s.dig_tick(id)));
         }
         self.doing(id, |s| s.dig_tick(id));
     }
@@ -6473,6 +6526,7 @@ impl Sim {
     /// item somebody threw.
     fn thrown_item_taken(&mut self, taker: i32, thrower: Uuid, stack: &ItemStack) {
         use commands::triggers::kind;
+        self.reach_player(thrower);
         let Some(thrower) = self.ent_by_uuid(thrower) else { return };
         if self.players.contains_key(&thrower) {
             self.adv_item_entity(thrower, kind::THROWN_ITEM_PICKED_UP_BY_ENTITY, stack, Some(taker));

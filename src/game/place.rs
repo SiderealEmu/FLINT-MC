@@ -1264,7 +1264,7 @@ fn vegetation(cls: &str) -> bool {
 /// coming back answers as the piston it is.
 fn arm_coming_back(world: &World, [x, y, z]: [i32; 3], d: u8, nb: u16) -> u16 {
     let (ax, ay, az) = step(x, y, z, d);
-    if class(nb) == "MovingPistonBlock" { world.movers.holds([ax, ay, az]).unwrap_or(nb) } else { nb }
+    if class(nb) == "MovingPistonBlock" { world.moved_holds([ax, ay, az]).unwrap_or(nb) } else { nb }
 }
 
 /// `FenceBlock.connectsTo` for the neighbour `o` on side `d`.
@@ -1291,7 +1291,7 @@ fn wall_sides(world: &World, up: (i32, i32, i32), state: u16, conn: [bool; 6], a
     use crate::world::worldgen::feature::shape_blocks::{boxes_cover, wall_shape, wall_shape_under};
     if class(above) == "MovingPistonBlock" {
         // What moves there covers it as far as it has got, and so does a base whose arm comes back.
-        let boxes = world.movers.boxes_at([up.0, up.1, up.2]);
+        let boxes = world.moved_boxes([up.0, up.1, up.2]);
         return wall_shape_under(state, above, |test| boxes_cover(&boxes, test), [conn[2], conn[5], conn[3], conn[4]]);
     }
     wall_shape(state, above, conn[2], conn[5], conn[3], conn[4])

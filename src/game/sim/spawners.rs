@@ -43,6 +43,19 @@ struct Live<T> {
 }
 
 impl Spawners {
+    /// Those on land that others have now go on there.
+    pub(in crate::game::sim) fn hand_over(&mut self, deal: &Deal, to: &mut Levels) {
+        deal.tree(&mut self.mob, to, |l| &mut l.eng.spawners.mob);
+        deal.tree(&mut self.trial, to, |l| &mut l.eng.spawners.trial);
+        deal.tree(&mut self.vault, to, |l| &mut l.eng.spawners.vault);
+        deal.tree(&mut self.hive, to, |l| &mut l.eng.spawners.hive);
+        let id = |u: &MobUpdate| if let MobUpdate::Event { id, .. } = u { *id } else { 0 };
+        deal.ids(&mut self.poofs, id, to, |l| &mut l.eng.spawners.poofs);
+        // (Each looks once whether something else has written to its own.)
+        self.epoch = self.epoch.wrapping_sub(1);
+        to.iter_mut().flatten().for_each(|l| l.eng.spawners.epoch = self.epoch);
+    }
+
     pub(in crate::game::sim) fn is_empty(&self) -> bool {
         self.mob.is_empty() && self.trial.is_empty() && self.vault.is_empty() && self.hive.is_empty()
     }

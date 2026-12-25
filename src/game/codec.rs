@@ -63,6 +63,8 @@ pub type Named = std::collections::BTreeSet<(&'static str, bool, String)>;
 
 thread_local! {
     static NAMED: std::cell::RefCell<Option<(&'static [&'static str], Named)>> = const { std::cell::RefCell::new(None) };
+    /// What `partly` left out.
+    static LEFT_OUT: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Read files that are loaded together: one can name another that is not there yet, so those
@@ -89,18 +91,23 @@ fn later(reg: &str, tag: bool, id: &str) -> bool {
     })
 }
 
-/// `promotePartial`: what is wrong with some parts of a value is told (once, when the files are
-/// loaded), and the rest is taken.
+/// `promotePartial`: what is wrong with some parts of a value is kept for `left_out` (when the
+/// files are loaded), and the rest is taken.
 pub fn partly(what: &str, r: Read) -> Read {
     match r {
         Read { val: Some(v), err: Some(e) } => {
             if NAMED.with_borrow(|n| n.is_some()) {
-                log::error!("{what}{e}");
+                LEFT_OUT.with_borrow_mut(|l| l.push(format!("{what}{e}")));
             }
             Read::ok(v)
         }
         r => r,
     }
+}
+
+/// What was wrong with the parts of values that were left out since this was last asked.
+pub fn left_out() -> Vec<String> {
+    LEFT_OUT.take()
 }
 
 /// What is missing of the names in files loaded together, per registry (`MappedRegistry.freeze`);
