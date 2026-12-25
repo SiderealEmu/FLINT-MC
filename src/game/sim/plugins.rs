@@ -160,6 +160,25 @@ pub(crate) fn block_input(block: &str) -> Result<crate::command::args::BlockInpu
     }
 }
 
+/// Its state alone, for blocks that come over and over: a sea with foam names the same few thousands of
+/// times a second. (Which state a name stands for is settled when the server starts.)
+pub(super) fn block_state(block: &str) -> Result<u16, String> {
+    /// So many are kept. A plugin that goes through more starts anew.
+    const MOST: usize = 512;
+    thread_local!(static KNOWN: RefCell<rustc_hash::FxHashMap<Box<str>, u16>> = RefCell::default());
+    KNOWN.with_borrow_mut(|known| {
+        if let Some(state) = known.get(block) {
+            return Ok(*state);
+        }
+        let state = block_input(block)?.state;
+        if known.len() >= MOST {
+            known.clear();
+        }
+        known.insert(block.into(), state);
+        Ok(state)
+    })
+}
+
 /// The dimension a plugin means. (A number that stands for none is the overworld.)
 pub(crate) fn game_dim(d: pl::Dimension) -> Dim {
     match d {
@@ -2294,7 +2313,7 @@ impl Sim {
             if self.plugins.busy() {
                 // From inside a plugin call: the plugins can be looked at and switched after it.
                 // (What is got from the network, and what plugins may do, is people's to say.)
-                if matches!(args.first().map(String::as_str), Some("get" | "updates" | "update" | "back" | "forbid" | "allow")) {
+                if matches!(args.first().map(String::as_str), Some("get" | "find" | "updates" | "update" | "back" | "forbid" | "allow")) {
                     log::warn!("a plugin wanted to run \"/{line}\": plugins may not install or update plugins, or say what they may do");
                     return true;
                 }
@@ -2796,6 +2815,10 @@ impl pl::Host for Sim {
 
     fn show_sea(&mut self, id: i32, chunks: &[pl::ShownSea]) -> Result<(), String> {
         self.plug_show_sea(id, chunks)
+    }
+
+    fn show_covered_sea(&mut self, id: i32, covers: &[String], chunks: &[pl::CoveredSea]) -> Result<(), String> {
+        self.plug_show_covered_sea(id, covers, chunks)
     }
 
     fn show_storm_leaves(&mut self, id: i32, chunks: &[pl::ChunkPos]) -> Result<(), String> {

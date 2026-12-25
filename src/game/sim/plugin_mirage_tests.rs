@@ -229,6 +229,30 @@ fn a_sea_is_shown_chunk_by_chunk() {
 }
 
 #[test]
+fn what_lies_on_a_sea_goes_up_and_down_with_it() {
+    let mut s = sim("mirage-cover");
+    let (a, mut ra) = join(&mut s, [0.5, -60.0, 0.5]);
+    let covers = ["snow".to_string(), "white_carpet".to_string()];
+    let show = |s: &mut Sim, high: i8, n: u8| {
+        let mut cover = vec![0; 256];
+        cover[3 + 3 * 16] = n;
+        s.plug_show_covered_sea(a, &covers, &[pl::CoveredSea { sea: sea(0, 0, high), cover }])
+    };
+    let seen = |s: &Sim, x| (-64..-50).filter_map(|y| Some((y, s.players[&a].shown_at(Dim::Overworld, [x, y, 3])?))).filter(|(_, b)| ![st("water", &[]), st("water", &[("level", "4")]), st("air", &[])].contains(b)).collect::<Vec<_>>();
+    for (high, y) in [(8, -56), (12, -55), (0, -57), (-8, -58), (-12, -58), (-16, -59)] {
+        show(&mut s, high, 2).unwrap();
+        assert_eq!((seen(&s, 3), seen(&s, 4)), (vec![(y, st("white_carpet", &[]))], vec![]), "{high}");
+    }
+    blocks(&mut ra);
+    show(&mut s, -16, 1).unwrap();
+    assert_eq!(blocks(&mut ra).len(), 1);
+    assert_eq!(seen(&s, 3), [(-59, st("snow", &[]))]);
+    assert!(show(&mut s, 8, 3).unwrap_err().contains("only 2"));
+    s.plug_show_sea(a, &[sea(0, 0, -16)]).unwrap();
+    assert!(seen(&s, 3).is_empty());
+}
+
+#[test]
 fn a_boat_floats_on_the_sea_its_driver_is_shown() {
     for high in [0, -8] {
         let mut s = sim(&format!("sea-boat{high}"));

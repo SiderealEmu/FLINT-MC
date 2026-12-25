@@ -674,9 +674,11 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] A close look at one plugin for some seconds: which of its functions and which calls to the server
   take the time (`plugins times <plugin> 10`, on the console)
 - [x] A plugin's impact on the server, a number from 1 to 10 from its author, with what `/plugins <plugin>` and
-  `/plugins menu` say of it. Tested with scripted clients.
+  `/plugins menu` say of it, also for plugins in JavaScript, Python, Java and Kotlin. Tested with scripted clients.
 - [x] Plugins and their newer versions from inside the game: `/plugins get`, `updates`, `update` and
   `back`, from releases on GitHub or any web site, only when somebody asks (API 0.86)
+- [x] New plugins are found from inside the game: `/plugins find <words>` lists the projects on GitHub that say they have
+  some, and which plugins are in one; the same on buttons in `/plugins menu`. Tested with scripted clients.
 - [x] Looking after plugins with buttons, for operators on phones and consoles: `/plugins menu` on both
   editions. Tested with scripted clients.
 - [x] Plugins' commands with parts (numbers, players, places, items, lists of names of their own): shown,
@@ -881,6 +883,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
   game; Bedrock only tested with a scripted client
 - [x] Plugins have a say in every sound the server sends, for each player: softer, from elsewhere, another
   one or none (API 0.130)
+- [x] What lies on a shown sea, such as foam on its waves, goes with it (`show-covered-sea`, API 0.134).
 - [x] Plugins bring what a player sees nearer, and say how strong their spyglass is (`set-zoom`, `set-spyglass`, API 0.132).
   Tested with scripted clients and seen in the real Java game.
   - [ ] See on a real Bedrock game how the zoom looks, and whether its spyglass can be made weaker too
@@ -1048,8 +1051,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,
   `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
   clients of both editions.
-- [x] `flint --new-plugin <folder>` makes a folder to write a Rust plugin in, with the SDK and the
-  guide in it, and `[plugins] watch` starts a plugin anew when its file changes
+- [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
+  Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did
   to players ends with it (`/plugins reload changed`, `/plugins reload <plugin>`; API 0.113). Tested with
   scripted clients of both editions.

@@ -303,6 +303,8 @@ Flint can also fetch a plugin itself, from its author's page on GitHub or from a
 plugins get github:someone/shop
 ```
 
+`plugins find shop` looks for plugins on GitHub, and `plugins find github:someone/shop` tells which ones are there.
+
 To switch a plugin off, type `plugins off shop`. To remove it, delete its file and type `plugins reload changed`.
 
 Plugins can't reach the files on your computer, but in the game they can do a lot. Only use plugins from people you trust.

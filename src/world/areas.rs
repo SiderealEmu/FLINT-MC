@@ -38,6 +38,8 @@ pub struct Tracks {
     pub post_pending: Mutex<Vec<ChunkPos>>,
     /// Changed blocks that have not been lit yet.
     pub(super) due: due::Due,
+    /// Rock that went, which clients have not been told of yet.
+    pub(super) opened: buried::Opened,
 }
 
 /// Land goes to areas in squares of so many by so many chunks.
@@ -325,6 +327,9 @@ impl World {
             };
             for p in gone {
                 get(of(p)).post_pending.lock().push(p);
+            }
+            for p in from.opened.take() {
+                get(of(ChunkPos::of_block(p[0], p[2]))).opened.add([p]);
             }
             // (The game sets them anew every tick.)
             from.lids.set(Vec::new(), Vec::new());

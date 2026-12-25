@@ -396,6 +396,13 @@ fn on_shown_block_click(&mut self, player: Player, pos: BlockPos, block: String,
   p.show_sea(&[ShownSea { chunk, y: 62, heights }])?;
   p.show_sea(&[ShownSea { chunk, y: 62, heights: vec![] }])?;   // as it is again
   ```
+- **Foam on the crests**, or ice that drifts, comes with the sea: `show_covered_sea` takes a list of blocks, and for
+  each column which of them lies on its water (0: none, 1: the first). It goes up and down with the water, and
+  costs next to nothing beside it.
+
+  ```rust
+  p.show_covered_sea(&["ocean:foam"], &[CoveredSea { sea, cover }])?;   // cover: x + z * 16, like the heights
+  ```
 - **Leaves that move in the wind:** the game's own, on the block itself, for everybody and with nothing
   installed. Your content says so once, with how far they are pushed (1 is what looks right for most) and how
   many seconds one round takes, on a usual day and in a storm:

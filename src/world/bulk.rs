@@ -143,6 +143,14 @@ impl World {
             }),
         );
         drop(g);
+        if self.buries() {
+            use super::buried::rock;
+            let gone = out.was.iter().filter(|&&(i, old)| rock(old) && !rock(states[i as usize]));
+            tracks.opened.add(gone.map(|&(i, _)| {
+                let (x, y, z) = place(i);
+                [x0 + x, sy * 16 + y, z0 + z]
+            }));
+        }
         self.have_changed(&tracks, out.was.iter().map(|&(i, _)| {
             let (x, y, z) = place(i);
             [x0 + x, sy * 16 + y, z0 + z]
