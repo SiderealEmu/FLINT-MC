@@ -3653,6 +3653,7 @@ impl Conn {
             let there: Vec<ChunkPos> = group.iter().filter(|g| !g.3).map(|g| g.0).collect();
             if !there.is_empty() {
                 self.chunks_there(&there);
+                world.have_gone(there.iter().copied().filter(|p| self.loaded.contains(p)));
             }
         }
     }

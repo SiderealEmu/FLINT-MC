@@ -24,6 +24,7 @@ mod flood;
 mod frays;
 pub mod light;
 mod recent;
+pub mod relight;
 mod relit;
 pub mod bulk;
 pub mod made;
@@ -139,7 +140,8 @@ impl ChunkPos {
 const ENCODED_SECS: u32 = 60;
 
 /// The same where nobody else is within `NOBODY_NEAR` chunks of seeing it: no one will ask for it
-/// again soon, and players who live far apart have some hundred such chunks each.
+/// again soon, and players who live far apart have some hundred such chunks each. (Most went as soon as
+/// the player had them: `World::have_gone`.)
 const ENCODED_SECS_ALONE: u32 = 3;
 const NOBODY_NEAR: i32 = 2;
 
@@ -188,8 +190,8 @@ pub struct LiveChunk {
     walks: RwLock<Option<Arc<walks::Walks>>>,
     /// The number of its last change (`World::edits`).
     edit: AtomicU64,
-    /// The one with which its light last changed, or it came.
-    lit: AtomicU64,
+    /// Those with which its light changed.
+    relit: relight::Relit,
     /// The `edit` after which its contents were laid out in cubes (`Chunk::settle`), or one
     /// of `FRESH` and `STAYING`.
     settled: AtomicU64,
@@ -227,6 +229,12 @@ fn worth_it(uses: &AtomicU32) -> bool {
     uses.swap(0, Ordering::Relaxed) >= MANY_USES
 }
 
+/// Whether no more than one player sees a chunk or is `NOBODY_NEAR` chunks from it. (The game holds a
+/// view for each beside that of their connection.)
+fn only_one_near(views: &[view::View], p: ChunkPos) -> bool {
+    views.iter().filter(|v| v.has(p, NOBODY_NEAR)).nth(2).is_none()
+}
+
 /// `LiveChunk::settled` of a chunk `World::stow_idle` has not come by yet, and of one it has
 /// seen once. Many chunks are only loaded to be sent, and are stowed away the second time.
 const FRESH: u64 = u64::MAX;
@@ -262,7 +270,7 @@ impl LiveChunk {
             sites: Default::default(),
             walks: RwLock::new(None),
             edit: AtomicU64::new(0),
-            lit: AtomicU64::new(0),
+            relit: Default::default(),
             settled: AtomicU64::new(FRESH),
             unseen: AtomicBool::new(false),
             in_passing: AtomicBool::new(false),
@@ -278,6 +286,14 @@ impl LiveChunk {
         if self.edits.load(Ordering::Acquire) == edits {
             *place = Some(encoded.clone());
         }
+    }
+
+    /// Nobody will ask for the packets made of the chunk soon.
+    fn drop_encoded(&self) {
+        self.java.write().take();
+        self.bedrock.write().take();
+        self.java_uses.store(MANY_USES, Ordering::Relaxed);
+        self.bedrock_uses.store(MANY_USES, Ordering::Relaxed);
     }
 
     /// The packets made of the chunk so far say something else than they would now.
@@ -1613,7 +1629,7 @@ impl World {
             generated: AtomicBool::new(generated),
             dirty: AtomicBool::new(dirty),
             edit: AtomicU64::new(came),
-            lit: AtomicU64::new(came),
+            relit: relight::Relit::from(came),
             ..LiveChunk::new(chunk, self.look_at_clock())
         });
         w.insert(pos, live.clone());
@@ -1982,6 +1998,14 @@ impl World {
         Some(e)
     }
 
+    /// A player has got these chunks: what was made to be sent goes at once where nobody else is near.
+    pub fn have_gone(&self, list: impl Iterator<Item = ChunkPos>) {
+        let views = self.views.all();
+        for l in list.filter(|p| only_one_near(&views, *p)).filter_map(|p| self.loaded(p)) {
+            l.drop_encoded();
+        }
+    }
+
     /// Whether a chunk is as it was when `e` was made.
     pub fn bedrock_is_still(&self, pos: ChunkPos, e: &Arc<BedrockChunk>) -> bool {
         let Some(live) = self.loaded(pos) else { return false };
@@ -2105,11 +2129,6 @@ impl World {
         let l = self.loaded(pos)?;
         let c = l.chunk.read();
         Some(encode::java_biomes(&c))
-    }
-
-    /// The same for what a Java player is shown of a chunk near or far.
-    pub fn shown_biomes(&self, pos: ChunkPos) -> Option<Vec<u8>> {
-        self.glance(pos).map(|c| encode::java_biomes(&c))
     }
 
     /// Biomes look different from now on: no chunk is sent any more as it was put down for the
@@ -2680,17 +2699,22 @@ impl World {
         self.shards[pos.shard()].read().get(&pos).map(|l| l.edit.load(Ordering::Acquire))
     }
 
-    /// Whether a loaded chunk's light has changed since then.
-    pub fn light_since(&self, pos: ChunkPos, edit: u64) -> bool {
+    /// What a Java client lacks of a loaded chunk's light, if anything, as the body of a light update: it knows the
+    /// light from after that change. `lost`: and has been without one of the chunks around it (`encode::light_from_beside`).
+    pub fn java_light_since(&self, pos: ChunkPos, edit: u64, lost: bool) -> Option<Vec<u8>> {
         self.light_up_around(pos);
-        self.shards[pos.shard()].read().get(&pos).is_some_and(|l| l.lit.load(Ordering::Acquire) > edit)
-    }
-
-    /// Whether a loaded chunk has light that a client forgets with the chunks around it
-    /// (`encode::has_light_from_beside`).
-    pub fn light_from_beside(&self, pos: ChunkPos) -> bool {
-        self.light_up_around(pos);
-        self.loaded(pos).is_some_and(|l| encode::has_light_from_beside(&l.chunk.read()))
+        let l = self.loaded(pos)?;
+        let changed = l.relit.since(edit);
+        if changed == relight::NONE && !lost {
+            return None;
+        }
+        let c = l.chunk.read();
+        if changed == relight::NONE && encode::light_from_beside(&c) == relight::NONE {
+            return None;
+        }
+        let mut out = Vec::with_capacity(6 << 10);
+        encode::java_some_light(&c, changed, &mut out);
+        Some(out)
     }
 
     /// Whether a chunk is as it was at a change's number: not loaded then and now, or loaded and
@@ -2911,16 +2935,6 @@ impl World {
         Some(out)
     }
 
-    /// All of a loaded chunk's light as the body of a Java light update.
-    pub fn java_light(&self, pos: ChunkPos) -> Option<Vec<u8>> {
-        self.light_up_around(pos);
-        let slot = self.loaded(pos)?;
-        let chunk = slot.chunk.read();
-        let mut out = Vec::with_capacity(16 << 10);
-        encode::java_all_light(&chunk, &mut out);
-        Some(out)
-    }
-
     /// Another number after a chunk has come or gone: `loaded_positions` is the same, in the same
     /// order, as long as this is.
     pub fn travel(&self) -> u64 {
@@ -3110,8 +3124,7 @@ impl World {
     pub fn stow_idle(&self) -> usize {
         let now = self.look_at_clock();
         let views = self.views.all();
-        // (The game holds a view for each player beside that of their connection.)
-        let alone = |p: ChunkPos| views.iter().filter(|v| v.has(p, NOBODY_NEAR)).nth(2).is_none();
+        let alone = |p: ChunkPos| only_one_near(&views, p);
         let (mut n, mut hard) = (0, 0);
         for shard in &self.shards {
             let all: Vec<(ChunkPos, Arc<LiveChunk>)> = shard.read().iter().map(|(p, l)| (*p, l.clone())).collect();
@@ -3133,10 +3146,7 @@ impl World {
                 }
                 let quiet = now.saturating_sub(l.sent.load(Ordering::Relaxed));
                 if quiet >= ENCODED_SECS || quiet >= ENCODED_SECS_ALONE && l.is_encoded() && alone(pos) {
-                    l.java.write().take();
-                    l.bedrock.write().take();
-                    l.java_uses.store(MANY_USES, Ordering::Relaxed);
-                    l.bedrock_uses.store(MANY_USES, Ordering::Relaxed);
+                    l.drop_encoded();
                 }
                 let rested = l.chunk.rested();
                 if quiet >= ENCODED_SECS && hard < HARDENED && l.chunk.harden(rested && self.far_out(pos)) {

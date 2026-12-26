@@ -223,6 +223,9 @@ plugins/
   with their collars and the young ones as well.
 - **Armour trims** of a pack's own are not seen on the armour on Bedrock: what it is trimmed with stands below its name.
 - **Two files**, one with `data/` and one with `assets/`, as many packs come, work the same: put both in `plugins/`.
+- **From Modrinth** Flint gets packs itself, with what they need, and later on their newer versions: `/plugins get modrinth:dungeons-and-taverns`
+  ([more](../README.md#getting-plugins-and-newer-versions)).
+- **Its id** is the name of its file without the version, so that a newer one is the same plugin: `terralith` for `Terralith_v3.0.0.zip`.
 - **A data pack alone** works there as well. It is only a matter of where you like it better.
 - It is read once, when the server starts. After a change of it start the server anew: `/reload` does not look at it again.
 - **One pack that is too old or broken does not take the others with it.** If its recipes, loot tables, predicates or advancements cannot be read,
@@ -243,7 +246,8 @@ belongs to an item, so Flint tells Bedrock players of one more item for each loo
 ```
 
 - **In a slot** it is a picture. A model of boxes is drawn as Java shows it there, once, when the server starts. **In a hand and on a
-  head** it is the model itself, held as its `display` says. Lying on the ground or in an item frame it is its picture.
+  head** it is the model itself, held as its `display` says. Lying on the ground or in an item frame it is its picture. A model may be made
+  from any of the game's own (`"parent": "minecraft:block/anvil"`), and one without anything in it hides the item, as in Java's game.
 - **On an item display** it is the model itself too, turned, stretched and moved step by step as Java's game does it: the chairs and the
   moving creatures that data packs build of item displays are there for Bedrock players as well.
 - **What a definition asks of the item** (numbers, words and flags in `custom_model_data`, how worn it is, the trim of a piece of armour,

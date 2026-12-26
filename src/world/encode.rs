@@ -6,6 +6,7 @@
 //! memcpy (see `net::deflate`).
 
 use super::chunk::{Chunk, HM_MOTION_BLOCKING, HM_MOTION_BLOCKING_NO_LEAVES, HM_WORLD_SURFACE, Inside};
+use super::relight;
 use crate::data;
 use crate::data::blocks::registry;
 use crate::data::generated as ids;
@@ -109,8 +110,8 @@ fn biome_bits() -> u32 {
 }
 
 /// A section's biomes, one per block: single value, palette (1-8 bits) or direct registry ids.
-fn write_java_biomes(out: &mut Vec<u8>, s: &super::chunk::Section) {
-    java_storage(out, &s.biomes, data::biome_looks::java_number, biome_bits());
+pub(super) fn write_java_biomes(out: &mut Vec<u8>, biomes: &super::chunk::Blocks) {
+    java_storage(out, biomes, data::biome_looks::java_number, biome_bits());
 }
 
 /// The blocks or biomes of a section for Java (`PalettedContainer.write`): what vanilla
@@ -151,7 +152,7 @@ fn java_storage(out: &mut Vec<u8>, b: &super::chunk::Blocks, show: impl Fn(u16) 
 pub fn java_biomes(c: &Chunk) -> Vec<u8> {
     let mut out = Vec::with_capacity(512);
     for s in c.sections.range(c.dim.section_range()) {
-        write_java_biomes(&mut out, s);
+        write_java_biomes(&mut out, &s.biomes);
     }
     out
 }
@@ -176,7 +177,7 @@ pub fn java_tail(c: &Chunk) -> Vec<u8> {
         sections.i16_be(s.non_air as i16);
         sections.i16_be(s.fluids as i16);
         java_storage(&mut sections, &s.blocks, |s| show(s) as u32, bits_for(ids::JAVA_STATE_COUNT));
-        write_java_biomes(&mut sections, s);
+        write_java_biomes(&mut sections, &s.biomes);
     }
     out.var(sections.len() as i32);
     out.bytes(&sections);
@@ -243,31 +244,39 @@ pub fn java_light(c: &Chunk, out: &mut Vec<u8>) {
     }
 }
 
-/// Whether a chunk has light of its own in sections with no blocks in or beside them: it comes
+/// Which light of its own a chunk has in sections with no blocks in or beside them: it comes
 /// from the chunks around it. A client only keeps it while it has those (`java_light` sends it
 /// besides what the client works out).
-pub fn has_light_from_beside(c: &Chunk) -> bool {
-    let lr = c.dim.light_range();
+pub fn light_from_beside(c: &Chunk) -> relight::Sections {
     let blocks = |li: usize| li > 0 && c.sections.get(li - 1).is_some_and(|s| !s.is_empty());
-    let mut worked_out = Some(15);
-    lr.rev().any(|li| {
+    let (mut worked_out, mut of) = (Some(15), relight::NONE);
+    for li in c.dim.light_range().rev() {
         let level = c.sky[li].uniform();
         let other = c.dim.has_skylight() && (level.is_none() || level != worked_out);
         worked_out = c.sky[li].lowest_layer();
-        let near = blocks(li) || blocks(li + 1) || li > 0 && blocks(li - 1);
-        !near && (other || c.block_light[li].uniform() != Some(0))
-    })
+        if blocks(li) || blocks(li + 1) || li > 0 && blocks(li - 1) {
+            continue;
+        }
+        if other {
+            relight::add(&mut of, true, li);
+        }
+        if c.block_light[li].uniform() != Some(0) {
+            relight::add(&mut of, false, li);
+        }
+    }
+    of
 }
 
-/// All of a chunk's light, as the body of a Java light update after the chunk's position: it
-/// names every section, as the client keeps the light it has for one that is left out (and has
-/// no use for one it does not keep light for).
-pub fn java_all_light(c: &Chunk, out: &mut Vec<u8>) {
+/// The light of these sections of a chunk, as the body of a Java light update after the chunk's
+/// position: the client keeps the light it has for one that is left out (and has no use for one
+/// it does not keep light for). With them goes what it would only guess (`light_from_beside`).
+pub fn java_some_light(c: &Chunk, of: relight::Sections, out: &mut Vec<u8>) {
     let lr = c.dim.light_range();
-    let lights = [(c.dim.has_skylight(), &c.sky), (true, &c.block_light)];
+    let beside = light_from_beside(c);
+    let lights = [(true, &c.sky), (false, &c.block_light)];
     let (mut masks, mut dark) = ([Bits::default(), Bits::default()], [Bits::default(), Bits::default()]);
-    for (i, (has, light)) in lights.iter().enumerate() {
-        for li in lr.clone().filter(|_| *has) {
+    for (i, &(sky, light)) in lights.iter().enumerate().filter(|(_, l)| !l.0 || c.dim.has_skylight()) {
+        for li in lr.clone().filter(|&li| relight::has(of, sky, li) || relight::has(beside, sky, li)) {
             let to = if light[li].uniform() == Some(0) { &mut dark[i] } else { &mut masks[i] };
             to.set(li - lr.start);
         }
@@ -869,30 +878,45 @@ mod tests {
         }
         assert!([7, 10, n - 1].iter().all(|li| !sky.contains_key(li)), "nothing is sent for what the client knows");
 
-        // A light update for a chunk the client has leaves nothing to it.
-        let mut b = Vec::new();
-        java_all_light(&c, &mut b);
-        let mut at = 0;
-        let told = read_light(&b, &mut at);
-        assert_eq!(at, b.len());
-        for (told, is) in told.iter().zip([&c.sky, &c.block_light]) {
-            assert!(told.len() == n && told.iter().all(|(&li, l)| *l == is[li].to_bytes()));
-        }
+        // A light update for a chunk the client has names what is asked for, and what it would only guess.
+        let told = |of: relight::Sections| {
+            let mut b = Vec::new();
+            java_some_light(&c, of, &mut b);
+            let mut at = 0;
+            let told = read_light(&b, &mut at);
+            assert_eq!(at, b.len());
+            for (told, is) in told.iter().zip([&c.sky, &c.block_light]) {
+                assert!(told.iter().all(|(&li, l)| *l == is[li].to_bytes()));
+            }
+            told.map(|t| t.into_keys().collect::<Vec<_>>())
+        };
+        assert!(told(relight::ALL).iter().all(|t| t.len() == n));
+        let guessed = told(relight::NONE);
+        assert_eq!(guessed[1], [8, 9]);
+        assert!(!guessed[0].is_empty() && guessed[0].iter().all(|li| !blocks.iter().any(|b| b.abs_diff(*li) <= 1)));
+        let mut of = relight::NONE;
+        relight::add(&mut of, false, 1);
+        relight::add(&mut of, true, n - 1);
+        let mut more = guessed.clone();
+        more[0].push(n - 1);
+        more[1].insert(0, 1);
+        assert_eq!(told(of), more);
     }
 
     /// Light in the open that comes from the chunks around is what a client loses with them.
     #[test]
     fn light_from_beside_is_told_from_the_chunks_own() {
         let mut c = flat_template();
-        assert!(!has_light_from_beside(&c), "open land");
+        let some = |c: &Chunk| light_from_beside(c) != relight::NONE;
+        assert!(!some(&c), "open land");
         c.block_light[1] = Light::one(7);
         c.sky[2] = Light::one(9);
-        assert!(!has_light_from_beside(&c), "the ground is close by");
+        assert!(!some(&c), "the ground is close by");
         c.block_light[9] = Light::one(3);
-        assert!(has_light_from_beside(&c), "a lamp on a cliff");
+        assert!(some(&c), "a lamp on a cliff");
         c.block_light[9] = Light::one(0);
         c.sky[9] = Light::one(14);
-        assert!(has_light_from_beside(&c), "the shade of a roof");
+        assert!(some(&c), "the shade of a roof");
     }
 
     fn varint(b: &[u8], at: &mut usize) -> u32 {

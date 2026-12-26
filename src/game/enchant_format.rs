@@ -56,10 +56,11 @@ fn effect(kind: &str, v: &Tag) -> Read {
     read(&List(format), v).then(|list| {
         // `Validatable.listValidatorForContext`.
         let place = loot_context::id(place).unwrap_or_default();
-        let wrong = list.as_list().into_iter().flatten().filter_map(|e| e.as_compound()?.get("requirements")).find_map(|c| {
-            loot_context::check("predicate", &predicate::tag_json(c), place).err()
+        let wrong = list.as_list().into_iter().flatten().enumerate().find_map(|(i, e)| {
+            let when = e.as_compound()?.get("requirements")?;
+            Some((i, loot_context::check("predicate", &predicate::tag_json(when), place).err()?))
         });
-        wrong.map_or(Read::ok(list), |e| Read::fail(format!("Validation error: {e}")))
+        wrong.map_or(Read::ok(list), |(i, e)| Read::fail(format!("Validation error:  at [{i}].requirements: [Error] {e}")))
     })
 }
 
@@ -208,7 +209,7 @@ mod tests {
         let score = json!({"type": "int_value_check", "value": {"type": "score", "target": "attacker", "score": "x"}, "test": 1});
         assert_eq!(told(damage(score.clone(), json!(1))), "");
         let tick = json!({"tick": [{"effect": {"type": "ignite", "duration": 1}, "requirements": score}]});
-        assert!(told(tick).starts_with("Validation error: Parameters [<parameter minecraft:attacking_entity>] are not provided in this context missed input: "));
+        assert!(told(tick).starts_with("Validation error:  at [0].requirements: [Error] Parameters [<parameter minecraft:attacking_entity>] are not provided in this context missed input: "));
         let none = "Unknown registry key in ResourceKey[minecraft:root / minecraft:enchantment_effect_component_type]: minecraft:none";
         assert!(told(json!({"none": {}})).starts_with(&format!("{none}; {none} missed input: ")));
     }

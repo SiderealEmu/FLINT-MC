@@ -1285,7 +1285,7 @@ fn owners_get_plugins_and_newer_versions_from_inside_the_game() {
     let told = asked(&mut s, rx, id, &format!("plugins find {site}/bank.json"));
     assert_eq!(told[..2], ["Looking for plugins", "bank 0.2.0 (you have 0.2.0): Interest"]);
     assert!(told[2].starts_with("New plugins are got from the server's console: plugins get "), "{told:?}");
-    assert_eq!(asked(&mut s, rx, id, "plugins find github:nobody")[0], "github:nobody is no address: it is github:owner/name, or starts with https://");
+    assert_eq!(asked(&mut s, rx, id, "plugins find github:nobody")[0], "github:nobody is no address: it is github:owner/name or modrinth:name, or starts with https://");
 
     // Back, and back again.
     assert_eq!(s.plugins_words(id, &["back".into(), "".into()]), ["bank"]);
@@ -1294,11 +1294,17 @@ fn owners_get_plugins_and_newer_versions_from_inside_the_game() {
         assert_eq!(version(&s, "bank").as_deref(), Some(v));
     }
     assert_eq!(asked(&mut s, rx, id, "plugins back bakery"), ["no earlier version of bakery was kept"]);
+    // Out of the folder, and in it again.
+    assert_eq!(asked(&mut s, rx, id, "plugins remove bakery"), ["There is no plugin bakery"]);
+    let told = asked(&mut s, rx, id, "plugins remove bank");
+    assert_eq!((told[0].as_str(), version(&s, "bank")), ("bank is out of the plugins folder (/plugins back bank undoes that)", None), "{told:?}");
+    asked(&mut s, rx, id, "plugins back bank");
+    assert_eq!(version(&s, "bank").as_deref(), Some("0.1.0"));
 
     // A file that is not the one its author names is not used.
     std::fs::write(folder.join("sources.txt"), format!("bank {site}/wrong.json\n")).unwrap();
     let told = asked(&mut s, rx, id, "plugins update bank");
-    assert!(told.len() == 2 && told[1].contains("another SHA-256 sum"), "{told:?}");
+    assert!(told.len() == 2 && told[1].contains("another check sum"), "{told:?}");
     assert_eq!(version(&s, "bank").as_deref(), Some("0.1.0"));
 
     // New plugins are the console's to get, unless the owner says otherwise.
@@ -1307,7 +1313,7 @@ fn owners_get_plugins_and_newer_versions_from_inside_the_game() {
     s.plugin_settings.downloads = pl::Downloads::Nobody;
     assert!(asked(&mut s, rx, id, "plugins updates")[0].starts_with("flint.toml says that nobody"));
     s.plugin_settings.downloads = pl::Downloads::Operators;
-    assert_eq!(asked(&mut s, rx, id, "plugins get shop"), ["shop is no address: it is github:owner/name, or starts with https://"]);
+    assert_eq!(asked(&mut s, rx, id, "plugins get shop"), ["shop is no address: it is github:owner/name or modrinth:name, or starts with https://"]);
     let told = asked(&mut s, rx, id, &format!("{get} bank"));
     assert_eq!(told[1], "the file there is another plugin, bakery");
     let told = asked(&mut s, rx, id, &get);

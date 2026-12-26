@@ -313,8 +313,13 @@ impl FrameWriter {
         if self.out.capacity() > 64 * 1024 {
             self.out = Vec::with_capacity(4 * 1024);
         }
-        if self.tmp.capacity() > 64 * 1024 {
+        // (These two are only as large as the largest packet: most are a few hundred bytes, and one with
+        // the biomes of many chunks is 150 KB.)
+        if self.tmp.capacity() > 16 * 1024 {
             self.tmp = Vec::new();
+        }
+        if self.body.capacity() > 16 * 1024 {
+            self.body = Vec::with_capacity(256);
         }
     }
 }
@@ -322,6 +327,23 @@ impl FrameWriter {
 #[cfg(test)]
 mod shared_tests {
     use super::*;
+
+    /// A connection that sent one large packet does not keep the room for it.
+    #[test]
+    fn large_packets_leave_no_room_behind() {
+        for threshold in [None, Some(256)] {
+            let mut w = FrameWriter::new(6);
+            w.threshold = threshold;
+            for n in [10, 300_000, 10] {
+                let mut rng = fastrand::Rng::with_seed(n as u64);
+                w.begin(5).extend((0..n).map(|_| rng.u8(..)));
+                w.finish();
+                assert!(w.out.len() > n);
+                w.after_flush();
+                assert!(w.out.is_empty() && w.out.capacity() + w.body.capacity() + w.tmp.capacity() < 100_000, "{n}");
+            }
+        }
+    }
 
     /// Copying stretches of shared packets writes what framing each one by itself writes,
     /// whatever a client skips and whichever thresholds the two have.

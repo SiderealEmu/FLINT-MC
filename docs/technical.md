@@ -127,7 +127,7 @@ what it sends.
   size of block, in each thread. A page holds only a handful of
   packed chunks or packets, there are two dozen sizes from 4 to 64 KB, and most pages were nearly
   empty: with 100 players a third of the memory was room between blocks. On Linux Flint keeps
-  these sizes itself. They lie in one row cut into steps of 1 KB, each in the first gap that is
+  these sizes itself. They lie in one row cut into steps of 256 bytes, each in the first gap that is
   long enough, whatever its size and whichever thread asks, and pages of the system in which
   nothing is left go back to it within a second or two. 100 players in a normal world: 150 MB of
   data before, 123 MB now, and 91 MB in place of 115 after they left, with the same CPU time
@@ -144,6 +144,13 @@ what it sends.
   data before and 305 MB now, and 47 MB in place of 96 a minute after they left; 100 walking 105 and
   88 MB, with the same CPU time or a little less ([`src/memory/trays.rs`](../src/memory/trays.rs)).
   `FLINT_PLAIN_MEMORY=1` in the environment leaves all of this to mimalloc.
+- **What is only kept in case goes sooner.** A chunk's finished packet stays for the next player who
+  comes near. Where nobody else is, it goes as soon as the one player around has it, not some seconds
+  later. A connection had kept room for the largest packet it ever sent, up to 150 KB for each
+  player. And the scheduled ticks of a chunk where none was ever due take the room of two pointers.
+  With the finer steps of the blocks above: 30 players far apart 262 MB of data in place of 280, at
+  the peak 496 MB in place of 518, with the same CPU time
+  (`World::have_gone`, `FrameWriter::after_flush`, [`src/world/ticks.rs`](../src/world/ticks.rs)).
 - **New land's to-do list is numbers.** Water that will run and leaves that will look for their
   tree are hundreds of scheduled ticks in each new chunk, and out of players' reach they wait for
   ever. In the form they are saved in they weigh more than the chunk. The generator hands them
@@ -183,7 +190,8 @@ what it sends.
   blocks that take their colour from them (up to 7 blocks beside grass, leaves or water). So the sections more than four above
   the highest one with blocks go out with one biome each, and the client is told what is really there before
   that can be noticed: when its player gets up there, when blocks are placed there or beside it, and when a chunk with blocks
-  that high comes to lie beside it. Chunks get 2 to 11% smaller, depending on how many borders there are (3% in the
+  that high comes to lie beside it. The first time it is told only up to somewhat above what it needs then: most players
+  never get higher. Chunks get 2 to 11% smaller, depending on how many borders there are (3% in the
   Nether). With what is told afterwards, players flying low over natural land are sent 5% fewer bytes for it, and 2.5% fewer at the
   very top of the world, for the same processor time. [`tools/parity/air_watch.py`](../tools/parity/air_watch.py) has a
   spectator go to the same places on a server with it and one without, while blocks are placed in the air, and compares the
@@ -305,7 +313,8 @@ what it sends.
   sent on joining; it was 172, and is 254 to 268 with vanilla. Light can reach a chunk at the edge
   of what a client has from land it does not have. Vanilla sends such a chunk's light every time it
   changes. A client draws a chunk once it has all those around it, so Flint sends the light once, at
-  that moment.
+  that moment, and only of the sections in which it has changed since the client got it
+  (`src/world/relight.rs`): one or two of 26, mostly where water and lava begin to run in new land.
 - **How fast a mob goes is said when it matters.** Vanilla sends the motion of a mob with nearly every
   move, about a seventh of what a Java player in the middle of living land gets besides chunks. The
   game does not move mobs by it. It needs it for the bubbles and drops of who comes into water or
@@ -1793,7 +1802,9 @@ what it sends.
   its own outside the API (`src/plugin/impact.rs`).
   `/plugins find`, `get`, `updates` and `update` (`src/plugin/updates.rs`) ask GitHub or a web
   site on a thread of their own, and load, check and compile the file there; the game only moves
-  files and keeps the version before. `find` asks GitHub for projects with the topic `flint-mc-plugin`. Addresses a plugin or a list names lead out into the internet
+  files and keeps the version before. `find` asks GitHub for projects with the topic `flint-mc-plugin`, and
+  Modrinth for data packs (`src/plugin/updates/modrinth.rs`). Packs are read by a second Flint before they are
+  installed (`updates/packs.rs`), since land that cannot be read stops the next start. Addresses a plugin or a list names lead out into the internet
   by https and nowhere else.
   What a plugin may ask for beyond the game itself (commands, bans, operators, settings) is read from
   the calls its file imports, and `/plugins forbid` refuses it at the call (`src/plugin/powers.rs`). The builders
@@ -1904,6 +1915,8 @@ already have, set `FLINT_SERVER_JAR=/path/to/server.jar`; `FLINT_VANILLA_DIR` mo
 The skins Java clients have built in are not in the server jar: the first time a Bedrock
 player is to see one, Flint reads that picture (about 1 KB) out of the client jar at Mojang,
 after its table of contents (3.5 MB, once). `FLINT_CLIENT_JAR` names a jar to take them from.
+Resource packs that make their items from the game's own models need those as well, to be drawn for
+Bedrock players: all of them come in one go (0.9 MB, once, `client-models.jsonl` in the cache).
 Tests read the same cache, so the first `cargo test` downloads the jar too.
 
 Players then join the server in one of two ways:
