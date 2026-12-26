@@ -17,6 +17,13 @@ pub struct Placed {
     pub mods: Vec<Modifier>,
 }
 
+impl Placed {
+    /// `Biome.getFeaturePlacementDomainInChunk`.
+    pub fn reach(&self) -> Option<(i32, i32)> {
+        self.mods.iter().try_fold((0, 0), |d, m| m.reach(d))
+    }
+}
+
 pub enum Modifier {
     Count(IntP),
     InSquare,
@@ -95,6 +102,30 @@ impl Modifier {
             },
             t => return Err(format!("unknown placement modifier {t}")),
         })
+    }
+
+    /// `PlacementModifier.modifyXzDomain`: how far from the corner of its chunk a place may lie, along x or z, that
+    /// this makes of one within these bounds (None: numbers in the wrong order, vanilla breaks at them).
+    fn reach(&self, (lo, hi): (i32, i32)) -> Option<(i32, i32)> {
+        let around = |m: (i32, i32), e: (i32, i32)| (m.0.min(e.0), m.1.max(e.1));
+        let (lo, hi) = match self {
+            Modifier::InSquare | Modifier::EveryLayer(_) => (lo, hi.wrapping_add(15)),
+            Modifier::Offset(x, _, z) => {
+                let (least, most) = around(x.ends(), z.ends());
+                (lo.wrapping_add(least), hi.wrapping_add(most))
+            }
+            Modifier::Fixed(at) => at.iter().map(|p| (p.x & 15, p.z & 15)).fold((i32::MAX, i32::MIN), |m, (x, z)| around(m, ((lo & !15) + x.min(z), (hi & !15) + x.max(z)))),
+            Modifier::OneOf(of) => {
+                let mut all = (i32::MAX, i32::MIN);
+                for m in of {
+                    all = around(all, m.reach((lo, hi))?);
+                }
+                all
+            }
+            Modifier::Cuboid { xz, .. } => (lo, hi.wrapping_add(xz.ends().1).wrapping_sub(1)),
+            _ => (lo, hi),
+        };
+        (lo <= hi).then_some((lo, hi))
     }
 
     /// `PlacementModifier.modify`.

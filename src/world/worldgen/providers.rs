@@ -119,6 +119,20 @@ impl IntP {
         })
     }
 
+    /// The least and the greatest number it says it may give (`IntProvider.minInclusive`, `maxInclusive`).
+    pub fn ends(&self) -> (i32, i32) {
+        match self {
+            IntP::Const(v) => (*v, *v),
+            IntP::Uniform(a, b) | IntP::Biased(a, b) | IntP::VeryBiased(a, b) => (*a, *b),
+            IntP::Clamped(of, min, max) => {
+                let (a, b) = of.ends();
+                (a.max(*min), b.min(*max))
+            }
+            IntP::Weighted(list, _) => list.iter().map(|(p, _)| p.ends()).fold((i32::MAX, i32::MIN), |m, e| (m.0.min(e.0), m.1.max(e.1))),
+            IntP::ClampedNormal { min, max, .. } | IntP::Trapezoid { min, max, .. } => (*min, *max),
+        }
+    }
+
     pub fn sample(&self, r: &mut Random) -> i32 {
         match self {
             IntP::Const(v) => *v,
