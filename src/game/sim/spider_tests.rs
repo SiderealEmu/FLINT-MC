@@ -210,6 +210,15 @@ fn spider_jockeys_spawn_with_a_skeleton_steering() {
         t.players.get_mut(&p).unwrap().health = 20.0;
         assert!(!t.mobs.list[&spider].ai.goals.running::<MeleeAttack>(), "no spider melee with a rider");
     }
+    // (It looks around for somebody now and then, by chance: twice in 10,000 times it had not yet.)
+    for _ in 0..1000 {
+        if hunts {
+            break;
+        }
+        run(&mut t, 1);
+        hunts = t.mobs.list[&riders[0]].target == Some(p);
+        t.players.get_mut(&p).unwrap().health = 20.0;
+    }
     assert!(hunts, "the skeleton hunts");
     // The pair saves as one stack.
     let c = t.mob_nbt(spider).unwrap();
