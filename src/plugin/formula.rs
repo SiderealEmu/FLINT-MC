@@ -7,7 +7,8 @@
 //! that both read the same into it whatever version of the language a pack asks for.
 //!
 //! The formulas of particles (`particle_files`) may do more: they are worked out for one player alone, so chance is no harm there,
-//! and they keep numbers in variables (`Steps`).
+//! and they keep numbers in variables (`Steps`). So may those of the land that add-ons bring (`worldgen::feature::addon`), which can
+//! also ask about the land (`Land`).
 //!
 //! After Mojang's documentation of Molang for 1.26: angles are in degrees, true is 1, and what cannot be
 //! worked out, such as a division by nothing, is 0.
@@ -74,6 +75,27 @@ const QUERIES: [(&str, Ask, bool); 19] = [
     ("is_riding", |f| f.rides as u8 as f32, false),
     ("is_alive", |f| f.alive as u8 as f32, false),
 ];
+
+/// What the formulas of an add-on's features ask of the land they are put into.
+pub trait Land {
+    fn ask(&self, what: About, of: &[f32], names: &[String]) -> f32;
+}
+
+/// What can be asked of the land.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum About {
+    /// The place over the highest block of a column, and over the highest one that is no liquid.
+    Heightmap,
+    AboveSolid,
+    /// Hills and valleys that go through the whole world, about -1 to 1.
+    Noise,
+    /// Whether a place is in one of these biomes.
+    Biome,
+}
+
+/// What asks it, with how many numbers it takes at least.
+const LAND: [(&str, About, usize); 4] =
+    [("heightmap", About::Heightmap, 2), ("above_top_solid", About::AboveSolid, 2), ("noise", About::Noise, 2), ("is_biome", About::Biome, 0)];
 
 type Work = fn([f32; 3]) -> f32;
 
@@ -190,6 +212,8 @@ enum Node {
     Kept(usize, Option<Box<Node>>),
     /// So many numbers by chance, added up: how many, the least and the most, and whether they are whole.
     Chance(Box<[Node; 3]>, bool),
+    /// What the land is like, with the numbers and names it was asked with.
+    Land(About, Vec<Node>, Vec<String>),
 }
 
 /// What a formula has to go by.
@@ -198,6 +222,7 @@ struct Ground<'a> {
     /// What the variables hold, by their places in [`Names`]: not a number where nothing was put there yet.
     kept: &'a [f32],
     rng: &'a mut fastrand::Rng,
+    land: Option<&'a dyn Land>,
 }
 
 /// The variables of some formulas that belong together, by their names without `variable.` in front.
@@ -240,10 +265,10 @@ enum Step {
 }
 
 /// Does them, one after the other: what the last came to, and whether that was a `return`.
-fn run_all(steps: &[Step], kept: &mut [f32], rng: &mut fastrand::Rng) -> (f32, bool) {
+fn run_all(steps: &[Step], kept: &mut [f32], rng: &mut fastrand::Rng, land: Option<&dyn Land>) -> (f32, bool) {
     let mut last = 0.0;
     for step in steps {
-        let of = |node: &Node, kept: &[f32], rng: &mut fastrand::Rng| node.of(&mut Ground { facts: &Facts::default(), kept, rng });
+        let of = |node: &Node, kept: &[f32], rng: &mut fastrand::Rng| node.of(&mut Ground { facts: &Facts::default(), kept, rng, land });
         let block = match step {
             Step::Number(into, node) => {
                 last = of(node, kept, rng);
@@ -263,7 +288,7 @@ fn run_all(steps: &[Step], kept: &mut [f32], rng: &mut fastrand::Rng) -> (f32, b
                 }
             }
         };
-        if let (v, true) = run_all(block, kept, rng) {
+        if let (v, true) = run_all(block, kept, rng, land) {
             return (v, true);
         }
         last = 0.0;
@@ -304,7 +329,12 @@ impl Steps {
 
     /// Do them, one after the other. What the last of them comes to.
     pub fn run(&self, kept: &mut [f32], rng: &mut fastrand::Rng) -> f32 {
-        run_all(&self.0, kept, rng).0
+        run_all(&self.0, kept, rng, None).0
+    }
+
+    /// The same where there is land to ask about.
+    pub fn run_in(&self, kept: &mut [f32], rng: &mut fastrand::Rng, land: &dyn Land) -> f32 {
+        run_all(&self.0, kept, rng, Some(land)).0
     }
 }
 
@@ -348,7 +378,7 @@ impl Formula {
 
     pub fn of(&self, facts: &Facts) -> f32 {
         // (Nothing in it goes by chance.)
-        self.0.of(&mut Ground { facts, kept: &[], rng: &mut fastrand::Rng::with_seed(0) })
+        self.0.of(&mut Ground { facts, kept: &[], rng: &mut fastrand::Rng::with_seed(0), land: None })
     }
 
     /// Whether it asks for anything (else it is always the same), and whether for more than the time.
@@ -401,6 +431,10 @@ impl Node {
                 };
                 (0..times.clamp(0.0, 100.0) as u32).map(|_| one(on.rng)).sum()
             }
+            Node::Land(what, list, names) => {
+                let list: Vec<f32> = list.iter().map(|n| n.of(on)).collect();
+                on.land.map_or(0.0, |land| land.ask(*what, &list, names))
+            }
         };
         if v.is_finite() { v } else { 0.0 }
     }
@@ -413,7 +447,7 @@ impl Node {
             Node::Two(_, ab) => ab.iter().for_each(|n| n.each(f)),
             Node::Choice(abc) | Node::Eased(_, _, abc) | Node::Chance(abc, _) => abc.iter().for_each(|n| n.each(f)),
             Node::Kept(_, or) => or.iter().for_each(|n| n.each(f)),
-            Node::Math(_, list) => list.iter().for_each(|n| n.each(f)),
+            Node::Math(_, list) | Node::Land(_, list, _) => list.iter().for_each(|n| n.each(f)),
         }
     }
 }
@@ -446,6 +480,7 @@ impl Display for Node {
             // (Only in steps, which are sent as they came.)
             Node::Kept(i, _) => write!(f, "variable.{i}"),
             Node::Chance(..) => write!(f, "math.random"),
+            Node::Land(what, ..) => write!(f, "query.{what:?}"),
         }
     }
 }
@@ -653,6 +688,7 @@ impl Reader<'_> {
         match family {
             "true" => Ok(Node::Number(1.0)),
             "false" => Ok(Node::Number(0.0)),
+            "q" | "query" if self.names.is_some() && self.next() == Some(b'(') => self.land(&name, own),
             "q" | "query" => match QUERIES.iter().position(|q| q.0 == own) {
                 Some(q) => Ok(Node::Asks(q)),
                 // (Nothing stands behind a particle that could be asked.)
@@ -677,6 +713,37 @@ impl Reader<'_> {
         }
         self.need(")")?;
         Ok(list)
+    }
+
+    /// `query.heightmap(x, z)`: only features of land ask such things.
+    fn land(&mut self, name: &str, own: &str) -> Read {
+        let (_, what, takes) = LAND.iter().find(|l| l.0 == own).ok_or_else(|| format!("asks for \"{name}\", which is not known"))?;
+        self.need("(")?;
+        let (mut list, mut names) = (Vec::new(), Vec::new());
+        while !self.eat(")") {
+            match self.next() {
+                Some(quote @ (b'\'' | b'"')) => {
+                    self.at += 1;
+                    let from = self.at;
+                    while self.text.get(self.at).is_some_and(|c| *c != quote) {
+                        self.at += 1;
+                    }
+                    names.push(String::from_utf8_lossy(&self.text[from..self.at]).into_owned());
+                    self.need(if quote == b'"' { "\"" } else { "'" })?;
+                }
+                _ => list.push(self.choice()?),
+            }
+            if !self.eat(",") && self.next() != Some(b')') {
+                return Err(match self.next() {
+                    Some(_) => format!("needs a \")\" before \"{}\"", self.rest()),
+                    None => "ends where a \")\" is missing".into(),
+                });
+            }
+        }
+        if list.len() < *takes {
+            return Err(format!("gives \"{name}\" {} numbers instead of {takes}", list.len()));
+        }
+        Ok(Node::Land(*what, list, names))
     }
 
     /// `math.random(least, most)`, `math.die_roll(times, least, most)`, and the same with whole numbers.
@@ -789,6 +856,25 @@ mod tests {
         room[names.place("p")] = 0.0;
         assert_eq!(half.run(&mut room, &mut fastrand::Rng::new()), 3.0);
         assert_eq!(run("", &mut names), 0.0);
+        assert_eq!(run("q.heightmap(1, 2) + 1", &mut names), 1.0);
+        struct Hill;
+        impl Land for Hill {
+            fn ask(&self, what: About, of: &[f32], names: &[String]) -> f32 {
+                match what {
+                    About::Heightmap => of[0] * 100.0 + of[1],
+                    About::Biome => names.contains(&"minecraft:desert".to_string()) as u8 as f32,
+                    _ => -0.5,
+                }
+            }
+        }
+        for (text, v) in [
+            ("variable.x = 3; query.heightmap(variable.x, 4 + 1) * 2", 610.0),
+            ("q.noise(v.x / 200.0, 1) < -0.4 ? math.random(7, 7) : 0", 7.0),
+            ("query.is_biome('minecraft:plains', \"minecraft:desert\") && !q.is_biome('minecraft:plains')", 1.0),
+        ] {
+            let steps = Steps::read(text, &mut names).unwrap();
+            assert_eq!(steps.run_in(&mut names.room(), &mut fastrand::Rng::with_seed(1), &Hill), v, "{text}");
+        }
         let seen: std::collections::BTreeSet<i32> = (0..200).map(|_| run("math.random_integer(1, 3)", &mut names) as i32).collect();
         assert_eq!(seen.into_iter().collect::<Vec<_>>(), [1, 2, 3]);
         assert!((0..200).map(|_| run("math.random(-1, 1)", &mut names)).all(|v| (-1.0..1.0).contains(&v)));
@@ -800,6 +886,10 @@ mod tests {
             ("math.random(1)", "not as many"),
             ("loop(3, {v.a = 1;})", "not known"),
             ("v.a =", "ends where"),
+            ("q.heightmap(1)", "1 numbers instead of 2"),
+            ("q.heightmap(1, 2", "is missing"),
+            ("q.is_biome('a", "is missing"),
+            ("q.any_tag('a')", "not known"),
             ("v.a ?? { v.a = 1;", "is missing"),
             ("v.a = 1; }", "makes no sense"),
         ] {

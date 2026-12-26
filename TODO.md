@@ -1068,7 +1068,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,
   `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
   clients of both editions.
-- [x] Scripts: a plugin can be one `.js` file in the `plugins` folder, which runs as it is, with nothing to install or
+- [x] Scripts: a plugin can be one `.js` or `.ts` file in the `plugins` folder, which runs as it is, with nothing to install or
   build ([page](plugin-sdk/js/README.md#scripts)). Tested with scripted clients of both editions.
 - [x] Bedrock add-ons as plugins: a `.mcaddon` file in the `plugins` folder gives players of both editions its items, food,
   tools, armour, blocks, plants, recipes, mobs, ores, sounds and texts ([guide](plugin-sdk/guide/addons.md)). Seen in the real
@@ -1078,6 +1078,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   - [x] Pictures of blocks that move, and larger ones in models
   - [x] Particles of their own, with what their scripts tell them
   - [x] Particles and sounds that animations of their mobs give off
+  - [x] What their rules put into new land: trees, plants, structures, with Bedrock's own formulas
+    ([what is taken](plugin-sdk/guide/addons.md#what-grows-and-stands-in-new-land))
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did

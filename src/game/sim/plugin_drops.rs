@@ -113,10 +113,11 @@ impl Sim {
         now.iter().filter_map(|s| told.back(&mut taken, s)).map(|(_, s)| s).collect()
     }
 
-    /// A block that broke without a tool drops what it drops.
+    /// A block that broke without a tool drops what it drops, and the experience in it (`Block.dropResources`).
     pub(super) fn drop_loot_of(&mut self, state: u16, p: [i32; 3], by: Option<i32>) {
         let items = self.block_loot(state, p, by, ItemStack::EMPTY, None, None);
-        let (items, xp) = self.plugin_block_drops(by, p, state, items, 0, false);
+        let xp = super::ore_xp(registry().block_of(state).name);
+        let (items, xp) = self.plugin_block_drops(by, p, state, items, xp, false);
         for s in items {
             self.pop_resource(p[0], p[1], p[2], s);
         }
