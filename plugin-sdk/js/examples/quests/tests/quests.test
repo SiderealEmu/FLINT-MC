@@ -1,0 +1,47 @@
+# (All quests there are, whichever day it is.)
+before every test
+  Alex joins as an operator in survival at 0 -60 0
+  console runs /plugins settings quests each_day 8
+
+test Creepers are slain for diamonds
+  Alex runs /quests
+  Alex sees "0 of 5, for 2 diamond" in the form
+  Alex presses "No more holes"
+  Alex sees "No more holes: slay 5 creepers"
+  console runs /summon creeper 1 -60 2 {NoAI:1b,Health:1f}
+  Alex hits @e[type=creeper]
+  Alex sees "No more holes: 1 of 5"
+  console runs /summon creeper 1 -60 2 {NoAI:1b,Health:1f}
+  Alex hits @e[type=creeper,nbt={Health:1f}]
+  Alex sees "No more holes: 2 of 5"
+  console runs /summon creeper 1 -60 2 {NoAI:1b,Health:1f}
+  Alex hits @e[type=creeper,nbt={Health:1f}]
+  Alex sees "No more holes: 3 of 5"
+  console runs /summon creeper 1 -60 2 {NoAI:1b,Health:1f}
+  Alex hits @e[type=creeper,nbt={Health:1f}]
+  Alex sees "No more holes: 4 of 5"
+  console runs /summon creeper 1 -60 2 {NoAI:1b,Health:1f}
+  Alex hits @e[type=creeper,nbt={Health:1f}]
+  Alex sees "Done! /quests has your reward"
+  Alex runs /quests
+  Alex sees "Take 2 diamond" in the form
+  Alex presses "No more holes"
+  Alex sees "You got 2 diamond"
+  Alex has 2 minecraft:diamond
+  Alex runs /quests
+  Alex sees "Rewarded" in the form
+  Alex presses "No more holes"
+  Alex has 2 minecraft:diamond
+
+test Only ripe wheat counts, and what was done outlives a restart of the plugin
+  console runs /setblock 1 -61 1 farmland
+  console runs /setblock 1 -60 1 wheat[age=3]
+  Alex breaks 1 -60 1
+  Alex does not see "Bread for all"
+  console runs /setblock 1 -60 1 wheat[age=7]
+  Alex breaks 1 -60 1
+  Alex sees "Bread for all: 1 of 32"
+  console runs /plugins reload quests
+  console runs /setblock 1 -60 1 wheat[age=7]
+  Alex breaks 1 -60 1
+  Alex sees "Bread for all: 2 of 32"

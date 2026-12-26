@@ -11,7 +11,7 @@ pub mod script;
 
 use crate::config::Config;
 use crate::game::Edition;
-use crate::plugin::is_addon;
+use crate::plugin::{is_addon, is_script};
 use script::{Script, Step, What};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -213,11 +213,11 @@ fn asked(args: Vec<String>, here: &Path) -> Result<Asked, String> {
             a.tests.extend(tests);
         } else if p.is_file() {
             match () {
-                _ if ends_in(&p, "wasm") || ends_in(&p, "js") => a.plugins.push(p),
+                _ if ends_in(&p, "wasm") || is_script(&p) => a.plugins.push(p),
                 _ if ends_in(&p, "test") => a.tests.push(p),
-                _ => return Err(format!("{arg} is neither a plugin (.wasm, .js for a script, .mcaddon for a Bedrock add-on) nor a file of tests (.test)")),
+                _ => return Err(format!("{arg} is neither a plugin (.wasm, .js or .ts for a script, .mcaddon for a Bedrock add-on) nor a file of tests (.test)")),
             }
-        } else if is_addon(&p) || ["wasm", "js", "test"].iter().any(|end| ends_in(&p, end)) || arg.contains(['/', '\\']) {
+        } else if is_addon(&p) || ["wasm", "js", "ts", "test"].iter().any(|end| ends_in(&p, end)) || arg.contains(['/', '\\']) {
             return Err(format!("there is no {arg}"));
         } else {
             a.names.push(arg);
@@ -231,7 +231,7 @@ fn asked(args: Vec<String>, here: &Path) -> Result<Asked, String> {
     }
     if a.tests.is_empty() {
         // Those of a script or an add-on may be in its own folder.
-        let own = a.plugins.iter().filter(|p| ends_in(p, "js") || is_addon(p)).flat_map(|p| files_in(&p.with_extension("").join("tests"), "test", true));
+        let own = a.plugins.iter().filter(|p| is_script(p) || is_addon(p)).flat_map(|p| files_in(&p.with_extension("").join("tests"), "test", true));
         a.tests = own.collect();
     }
     if a.tests.is_empty() {
@@ -338,7 +338,7 @@ fn put(plugin: &Path, folder: &Path) -> std::io::Result<()> {
     fs::copy(plugin, there)?;
     // What a script imports, but not what it keeps, nor its settings: each test starts afresh.
     let own = plugin.with_extension("");
-    if let Some(name) = own.file_name().filter(|_| ends_in(plugin, "js") && own.is_dir()) {
+    if let Some(name) = own.file_name().filter(|_| is_script(plugin) && own.is_dir()) {
         let to = folder.join(name);
         copy_all(&own, &to)?;
         ["storage.json", crate::plugin::config::FILE].iter().for_each(|file| drop(fs::remove_file(to.join(file))));
