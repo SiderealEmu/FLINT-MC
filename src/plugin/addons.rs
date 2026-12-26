@@ -425,7 +425,7 @@ static AWAY: AtomicBool = AtomicBool::new(false);
 /// (`behavior_pack/entities/zombie.json`), which an add-on may name without bringing it. When Mojang cannot be reached,
 /// nobody is made to wait for it again and again: what is missing then comes with the next start.
 pub fn game_file(path: &str) -> Option<Vec<u8>> {
-    const FOLDERS: [&str; 14] = [
+    const FOLDERS: [&str; 15] = [
         "biomes/",
         "fogs/",
         "behavior_pack/biomes/",
@@ -440,6 +440,7 @@ pub fn game_file(path: &str) -> Option<Vec<u8>> {
         "behavior_pack/entities/",
         "behavior_pack/loot_tables/",
         "behavior_pack/trading/",
+        "behavior_pack/spawn_rules/",
     ];
     let fine = |b: u8| b.is_ascii_alphanumeric() || b"/_-.".contains(&b);
     let named = path.len() <= 200

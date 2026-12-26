@@ -220,15 +220,20 @@ fn content() -> Content {
     Content::new()
         .mob_change(MobChange::new("minecraft:zombie").health(30.0).damage(5.0).burns_in_daylight(false))
         .mob_change(MobChange::new("minecraft:creeper").speed(0.3).experience(15).sounds("", "gems:growl", "gems:growl"))
+        .mob_change(MobChange::new("minecraft:enderman").never_spawns(&["*"]).spawns(&["#minecraft:is_end"], 10, 2, 4))
 }
 ```
 
-Every zombie there is has 30 half hearts now, on both editions, wherever it comes from. Whatever you leave out stays as the
-game has it.
+Every zombie there is has 30 half hearts now, on both editions, wherever it comes from. Endermen turn up in the End only. Whatever
+you leave out stays as the game has it.
 
 - **Its strengths** are the same attributes as for a mob of your own. `experience`, `fireproof`, `burns_in_daylight` and `sounds`
   (now and then, when hurt, when dying; `""` is silence) can be changed too. What it drops is changed by a
   [`LootChange`](game.md#loot).
+- **Where it turns up by itself**: `spawns` says how often and how many at once in some biomes, instead of what the game or a data
+  pack has there, and `never_spawns` that it does not. Biomes you do not name stay as they are, and where you name one twice, the last
+  counts (`"*"` is all of them). It still needs the light and the ground it needs in the game. Spawners stay, and so does what comes with
+  a structure: blazes in fortresses, guardians, patrols. Animals mostly come with new land, so land that is there already keeps those it has.
 - **It is never saved in the world.** Zombies that were there before have it as well, and when the plugin goes they are as they
   were. A zombie that a command or a plugin gave other strengths keeps those.
 - **What the game deals by chance or by size**: a horse has just the health and speed that you say, and so have all horses. Slimes,

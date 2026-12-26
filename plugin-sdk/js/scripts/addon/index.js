@@ -123,6 +123,7 @@ function contentOf(addon, names, uses, scripts) {
   }
   makeMobs.compare(changed)
   for (const mob of changed) add('mobChanges', mob.description.identifier, () => makeMobs.change(mob) ?? [])
+  for (const id of makeMobs.rulesOfTheGames()) add('mobChanges', id, () => makeMobs.changedPlaces(id) ?? [])
   const taken = new Set()
   for (const [path, file] of addon.all(addon.behaviours, 'recipes')) {
     const id = Object.values(file).find(one => one?.description)?.description.identifier ?? path

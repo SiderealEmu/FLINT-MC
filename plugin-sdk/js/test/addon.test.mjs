@@ -3,6 +3,10 @@ import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import test from 'node:test'
 
+const rulesFor = (mob, conditions) => ({ 'minecraft:spawn_rules': { description: { identifier: `minecraft:${mob}` }, conditions } })
+const bringing = (often, min_size, max_size, ...tags) => ({
+  'minecraft:weight': { default: often }, 'minecraft:herd': { min_size, max_size }, 'minecraft:biome_filter': { any_of: tags.map(value => ({ test: 'has_biome_tag', value })) },
+})
 // (The server reads the files, and here nobody asks it to.)
 const files = {
   'models/entity/cow.geo.json': { 'geometry.cow.v1.8:geometry.box': { bones: [{ name: 'horn' }] } },
@@ -42,15 +46,22 @@ const files = {
       { total_exp_required: 10, trades: [{ wants: [{ item: 'minecraft:emerald' }], gives: [{ item: 'minecraft:pumpkin_pie', quantity: 4 }] }] },
     ],
   },
+  'behavior_pack/spawn_rules/cow.json': rulesFor('cow', [
+    { ...bringing(8, 2, 3, 'plains'), 'minecraft:brightness_filter': { min: 7, max: 15 } },
+    { ...bringing(4, 2, 3, 'taiga'), 'minecraft:brightness_filter': { min: 7, max: 15 } },
+    bringing(6, 4, 4, 'mooshroom_island'),
+  ]),
   'behavior_pack/loot_tables/entities/fish.json': { pools: [{ rolls: 1, entries: [{ type: 'item', name: 'minecraft:fish' }] }] },
 }
 const nothing = [
-  'export const name = () => "marsh"; export const [packs, picture, png, mobHas, bedrockItem, bedrockBlock, kept, keep, gamePicture] = Array(9).fill(() => undefined)',
+  'export const name = () => "marsh"; export const [packs, picture, png, bedrockItem, bedrockBlock, kept, keep, gamePicture] = Array(8).fill(() => undefined)',
   'export const javaItem = id => id.replace("minecraft:porkchop_raw", "minecraft:porkchop"); export const javaBlock = (id, states) => (id.includes("nothing") ? undefined : id + (states === "{}" ? "[usual=true]" : "[java=true]"))',
   'export const [functions, unnamed, types, events] = [{}, [], {}, []]; export const version = ""; export const now = () => 0; export const set = () => {}',
   // (Some files of the game's.)
   'export const javaHas = path => ["worldgen/template_pool/village/plains/houses", "structure/trail_ruins/tower/one_room_1", "loot_table/archaeology/trail_ruins_common", "loot_table/chests/shipwreck_supply", "loot_table/entities/cod", "loot_table/entities/slime", "loot_table/entities/zombified_piglin"].includes(path)',
   'export const mobUsual = (mob, attribute) => ({ "minecraft:cow": { "minecraft:max_health": 10, "minecraft:movement_speed": 0.2, "minecraft:scale": 1 } })[mob]?.[attribute]',
+  'export const mobHas = (mob, what) => what === "spawns" && mob !== "minecraft:villager"',
+  'export const gameSpawns = () => [["minecraft:cow", "minecraft:plains", 10, 4, 4], ["minecraft:cow", "minecraft:taiga", 10, 4, 4], ["minecraft:cow", "minecraft:river", 1, 1, 1], ["minecraft:pig", "minecraft:plains", 9, 4, 4]]',
   // (The add-on's files, and what of the game's pictures they stand for.)
   'export const javaPotion = number => ["water", "mundane", "long_mundane", "thick", "awkward", "night_vision"][number]',
   'export const gameReady = paths => { globalThis.asked = paths }',
@@ -557,6 +568,40 @@ test("changes to one of the game's own mobs", () => {
   assert.deepEqual(loot.files.map(({ path }) => path), ['cool/loot_table/addon/milk.json', 'minecraft/loot_table/entities/cow.json'])
   assert.deepEqual([...addon.notes], ['minecraft:cow: what its file changes of rideable is not taken'])
   assert.equal(mobs.change({ description: { identifier: 'minecraft:player' } }), undefined)
+})
+
+test("where the game's own mobs turn up", () => {
+  const like = files['behavior_pack/spawn_rules/cow.json']['minecraft:spawn_rules'].conditions
+  const told = (rules, mob = 'cow') => {
+    const addon = addonOf(Object.fromEntries(Object.entries(rules).map(([name, conditions]) => [`spawn_rules/${name}.json`, conditions])))
+    addon.game = new Game()
+    const mobs = new Mobs(Object.assign(addon, { resources: [], merged: () => ({}) }), namesOf(), new Map())
+    return [mobs.changedPlaces(`minecraft:${mob}`), addon.notes, mobs]
+  }
+  const [, plains, taiga, desert] = ['', 'plains', 'taiga', 'desert'].map(name => `minecraft:${name}`)
+  const same = told({ cow: rulesFor('cow', like) })
+  assert.deepEqual([same[0], same[1].length], [undefined, 0], "a copy of the game's file")
+
+  // Three times as often on Bedrock is that on Java; what is gone is gone; and what is new comes as the rules have it.
+  const [changed, notes] = told({ cow: rulesFor('cow', [{ ...like[0], 'minecraft:weight': { default: 24 } }, like[2], bringing(5, 1, 6, 'desert'), bringing(2, 9, 9, 'desert')]) })
+  const at = biome => changed.spawns.filter(({ biomes }) => biomes.includes(biome)).map(({ weight, min, max }) => [weight, min, max])
+  assert.equal(changed.mob, 'minecraft:cow')
+  assert.deepEqual([at(plains), at(desert), at('minecraft:river'), at('minecraft:mushroom_fields')], [[[30, 4, 4]], [[5, 1, 6]], [], []])
+  assert.deepEqual(at(taiga).map(([weight]) => weight), [0])
+  assert.equal(notes.length, 0)
+  // How many come at once, and what is asked for besides.
+  const [more, about] = told({ cow: rulesFor('cow', [{ ...bringing(8, 7, 9, 'plains'), 'minecraft:height_filter': { min: 90, max: 200 } }, like[1], like[2]]) })
+  assert.deepEqual(more.spawns.filter(({ biomes }) => biomes.includes(plains)).map(({ weight, min, max }) => [weight, min, max]), [[10, 7, 9]])
+  assert.deepEqual([...about], ['minecraft:cow: what its spawn rules change of height_filter is not taken, only where, how often and how many'])
+  assert.deepEqual(told({ cow: rulesFor('cow', []) })[0].spawns.map(({ weight }) => weight), [0], 'nowhere')
+  // One of the add-on's own comes in place of some of them.
+  const [fewer, , mobs] = told({ cow: rulesFor('cow', [{ ...like[0], 'minecraft:permute_type': [{ weight: 75 }, { weight: 25, entity_type: 'cool:bull<cool:big>' }] }, like[1], like[2]]) })
+  assert.deepEqual(fewer.spawns.filter(({ biomes }) => biomes.includes(plains)).map(({ weight, min, max }) => [weight, min, max]), [[8, 4, 4]])
+  assert.deepEqual(mobs.spawns('cool:bull').map(({ weight, min, max }) => [weight, min, max]), [[2, 2, 3]])
+  // Mojang has no rules for it, or none that Java's go by, or it is none that comes by itself.
+  assert.deepEqual(told({ goat: rulesFor('goat', [bringing(3, 1, 1, 'desert')]) }, 'goat')[0], { mob: 'minecraft:goat', spawns: [{ biomes: [desert], weight: 3, min: 1, max: 1 }] })
+  assert.match(told({ pig: rulesFor('pig', [bringing(3, 1, 1, 'desert')]) }, 'pig')[1][0], /to compare/)
+  assert.match(told({ villager: rulesFor('villager_v2', [bringing(3, 1, 1, 'desert')]) }, 'villager_v2')[1][0], /no such mob/)
 })
 
 test('structures with the names that things have in Flint', () => {

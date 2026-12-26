@@ -38,7 +38,7 @@ look at its licence first.
 | States and `permutations` | each way the block can look is there (`marsh:lamp[lit=false]`), and blocks turn to who places them, or lie as logs do |
 | Plants (`minecraft:geometry.cross`) | they stand on what the add-on lets them stand on, and drop when that goes |
 | Mobs | shape, picture, size, health, speed, damage, sounds, drops, experience, a spawn egg, and the biomes where they turn up |
-| The game's own mobs and loot | other strengths, other drops, other things in chests: [more on that](#changes-to-the-games-own-mobs-and-loot) |
+| The game's own mobs and loot | other strengths, other places to turn up, other drops, other things in chests: [more on that](#changes-to-the-games-own-mobs-and-loot) |
 | Traders, and what villagers sell (`trading/`) | mobs of its own that trade, and other goods at the game's villagers: [more on that](#traders-and-what-villagers-sell) |
 | The game's own pictures, sounds and texts | those of the pack in their place, also from a pack that has nothing else in it: [more on that](#texture-packs-and-what-an-add-on-changes-of-the-games-looks) |
 | Animations of mobs | standing, walking, attacking, being hurt and dying, chosen by their names, with their formulas, and the particles and sounds they give off |
@@ -125,6 +125,10 @@ have these changes:
   Such a file is a copy of Mojang's with something different in it, so Flint compares the two and takes what differs. One that walks
   twice as fast on Bedrock does so on Java too. What else is different in it (how it behaves, its `events`) stays as the game has it, and the
   log says what.
+- **Where they turn up** (`spawn_rules/zombie.json`) is compared in the same way, biome by biome. A mob that turns up twice as often on
+  Bedrock does so among Java's mobs too, one that no longer turns up somewhere is gone from there, and one that is new there comes as often as
+  the rules say. How many come at once (`herd`) is taken as well, and a mob of the add-on that comes in place of some of them (`permute_type`).
+  Its other conditions, such as the light and the height, stay as the game has them.
 - **Loot tables of the game's** (`loot_tables/entities/zombie.json`, `loot_tables/chests/simple_dungeon.json`) stand in for the
   game's for whatever uses them: mobs, chests, brushes, fishing, bartering. A husk drops what a zombie does, as on Bedrock. Tables that are
   just as Mojang has them change nothing.

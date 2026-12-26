@@ -1098,6 +1098,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   ([guide](plugin-sdk/guide/mobs.md#mobs-that-trade))
 - [x] The game's own mobs with other health, speed, strength, size and sounds, for players of both editions (API 0.141,
   [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
+- [x] The game's own mobs turn up in other biomes, more often, more at once or not at all, by a plugin or by an add-on's
+  `spawn_rules` (API 0.143, [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
 - [x] Another picture for one of the game's own blocks, items or mobs: one PNG for players of both editions (API 0.142,
   [guide](plugin-sdk/guide/sounds.md#other-pictures-for-the-games-own-things))
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions

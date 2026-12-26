@@ -47,9 +47,9 @@ package flint:script {
     picture: func(path: string, how: string, most: u32) -> result<tuple<list<u8>, u32, u32>, string>;
     /// A PNG with these pixels, four bytes each.
     png: func(width: u32, height: u32, pixels: list<u8>) -> option<list<u8>>;
-    /// What Java calls an item, a block or a sound of Bedrock's.
     /// Java's keys of the texts that say just this in English (\`block.minecraft.stone\` for \`Stone\`), for each.
     java-keys: func(english: list<string>) -> list<list<string>>;
+    /// What Java calls an item, a block or a sound of Bedrock's.
     java-item: func(name: string, data: u32) -> option<string>;
     java-sound: func(name: string) -> option<string>;
     /// Java's name of the potion in a bottle with this number: \`night_vision\`.
@@ -74,6 +74,8 @@ package flint:script {
     mob-has: func(mob: string, what: string) -> bool;
     /// The base value one of the game's mobs has of an attribute.
     mob-usual: func(mob: string, attribute: string) -> option<f64>;
+    /// Where the game's mobs turn up by themselves in Java: mob, biome, weight, and how many at once, least and most.
+    game-spawns: func() -> list<tuple<string, string, u32, u32, u32>>;
   }
   /// The time in the overworld with all its days, in ticks: add-ons count those.
   interface clock {

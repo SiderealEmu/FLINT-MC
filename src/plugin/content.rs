@@ -70,7 +70,7 @@ use crate::data::leaves::stands_for;
 use crate::data::{items, java_blocks, places};
 use crate::game::ItemStack;
 use crate::game::mob::attrs::Usual;
-use crate::game::mob::spawn::{self, Biomes, Settings};
+use crate::game::mob::spawn::{self, Biomes};
 use crate::memory::Cold;
 use crate::nbt::{Compound, Tag};
 use crate::skin::image::Image;
@@ -583,7 +583,7 @@ pub struct Registry {
     /// The names of all this in the languages the plugins have them in.
     pub names: Names,
     /// What turns up in each biome with the plugins' mobs among it, once it was asked for.
-    own_spawns: OnceLock<Option<Vec<Settings>>>,
+    own_spawns: OnceLock<Option<Vec<spawn::Told>>>,
     mob_settings: crate::world::dimtype::PerType<Biomes>,
     by_id: HashMap<String, usize>,
     block_by_id: HashMap<String, usize>,
@@ -2140,15 +2140,16 @@ impl Registry {
         self.particles.binary_search_by(|p| p.id.as_str().cmp(id)).ok().map(|i| &self.particles[i])
     }
 
-    /// What plugins' own mobs add to what turns up in each biome.
-    pub fn own_spawns(&'static self) -> Option<&'static [Settings]> {
-        if self.mobs.is_empty() {
+    /// What plugins say of what turns up in each biome: their own mobs, and the game's.
+    pub fn own_spawns(&'static self) -> Option<&'static [spawn::Told]> {
+        if self.mobs.is_empty() && self.mob_changes.is_empty() {
             return None;
         }
-        self.own_spawns.get_or_init(|| spawn::own_spawns(&self.mobs)).as_deref()
+        let changes = || self.mob_changes.iter().filter_map(|u| u.change.as_ref()).collect::<Vec<_>>();
+        self.own_spawns.get_or_init(|| spawn::own_spawns(&self.mobs, &changes())).as_deref()
     }
 
-    /// What turns up in each biome of a dimension, when plugins' own mobs are among it.
+    /// What turns up in each biome of a dimension, when plugins have a say in it.
     pub fn mob_settings(&'static self, d: crate::world::dim::Dim) -> Option<&'static Biomes> {
         let own = self.own_spawns()?;
         Some(self.mob_settings.get(d, |d| spawn::with_own(spawn::plain_settings(d), own)))
