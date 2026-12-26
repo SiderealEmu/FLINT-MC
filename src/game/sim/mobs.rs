@@ -859,6 +859,15 @@ impl Sim {
         Some(id)
     }
 
+    /// The same for an entity that comes with new land (see `save::read_back`).
+    pub(crate) fn add_with_land(&mut self, c: &crate::nbt::Compound, dice: &mut LandDice) -> Option<i32> {
+        let id = self.add_generated(c, dice)?;
+        if let Some(m) = self.mobs.list.get_mut(&id) {
+            mob::save::read_back(m);
+        }
+        Some(id)
+    }
+
     /// `/summon`: a mob of a type by name ("pig" or "minecraft:pig") or a plugin's own
     /// ("gems:ruby_knight") at a position.
     #[allow(dead_code)] // the commands thread calls it
@@ -914,7 +923,7 @@ impl Sim {
             let (saved, mut dice) = (list.len(), LandDice::default());
             for (i, c) in list.into_iter().chain(generated).enumerate() {
                 // With whatever rides it (`Passengers`).
-                let new = if i < saved { self.load_with_passengers(&c) } else { self.add_generated(&c, &mut dice) };
+                let new = if i < saved { self.load_with_passengers(&c) } else { self.add_with_land(&c, &mut dice) };
                 if new.is_none()
                     && let Some(n) = c.str("id")
                 {
