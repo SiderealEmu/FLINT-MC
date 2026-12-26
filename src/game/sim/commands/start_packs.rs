@@ -1474,7 +1474,7 @@ mod tests {
         read(&dir, None);
         let e = check().unwrap_err();
         let far = "fl:just (features[9][0]) has [-25, 32], fl:twice (features[9][1]) has [-7, 37], fl:boxes (features[9][2]) has [-9, 53], [unregistered] (features[9][3]) has [-17, 0]";
-        assert!(e.contains(&format!("fl:moor (data pack file/p): Placement(s) cover too large domain in XZ plane, must be at most [-16, 31]: {far}")), "{e}");
+        assert!(e.contains(&format!("Errors in element fl:moor: Placement(s) cover too large domain in XZ plane, must be at most [-16, 31]: {far}")), "{e}");
         // Each is told of once.
         assert!(!e.contains("moor_too") && !e.contains("alone"), "{e}");
     }

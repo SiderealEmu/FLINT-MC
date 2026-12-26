@@ -855,8 +855,11 @@ def main():
     got = differ(f'{work}/v', f'{work}/f', dims)
     bad = [d for d in dims if got[d][0] or got[d][1]]
     if bad and os.environ.get('KEEP') != '1' and not os.environ.get('VV'):
-        run([('v2', 'v', bad, True)])
-    again = differ(f'{work}/v', f'{work}/v2', bad) if os.path.isdir(f'{work}/v2') else {}
+        run([('v2', 'v', bad, True), ('v3', 'v', bad, -1)])
+    again = {}
+    for w in ('v2', 'v3'):
+        for d, g in differ(f'{work}/v', f'{work}/{w}', bad).items() if os.path.isdir(f'{work}/{w}') else []:
+            again[d] = max(again.get(d, g), g, key=lambda g: g[0])
     # (Features that build on each other come out differently in another order, by as much as this or more.)
     order = [d for d in bad if not got[d][1] and d in again and got[d][0] <= 3 * again[d][0]]
     bad = [d for d in bad if d not in order]
