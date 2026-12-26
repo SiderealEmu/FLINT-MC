@@ -1975,6 +1975,7 @@ enabled = true
 bind = "0.0.0.0:19132"        # forward UDP and TCP: NetherNet signals over TCP, plays over UDP
 compression_threshold = 256
 nethernet = true              # NetherNet (WebRTC), how Bedrock 1.26.60+ joins; RakNet stays on
+quick_join = true             # send the land around a player who joins before their game asks for it
 lan_visibility = true         # answer LAN discovery (UDP 7551) to appear under LAN games
 split_screen = true           # let a console's extra split-screen players join
 display_entity = false        # item displays by an entity of Flint's own (not seen on a device yet)
@@ -2411,6 +2412,8 @@ identity, so a login naming a player who is already on the console is taken as a
   signaling, SDP answers and LAN packets. The RakNet survival checks still pass. Unit tests
   cover the identity assertions (Flint's verifies the way a client checks it) and the LAN
   packet encryption. An iPhone and an Xbox have joined with the official game since.
+  `nethernet_bot same` joins two servers and compares every packet they send byte by byte
+  ([`quick_join_bedrock.sh`](../.github/scripts/quick_join_bedrock.sh) does it with `quick_join` on and off, in CI).
 - **Survival, Java.** [`tools/survival_bot.py`](../tools/survival_bot.py) runs two Java
   players through mining, pickup, placing, dropping, fall damage, PvP, void death and
   respawn (11 checks), and records every packet. Vanilla's codecs, loaded with the full
