@@ -133,7 +133,8 @@ server::set_attack_target(id, Some(intruder.id))?;
   whether it is still on its way). `stop_walking` calls it off. A mob with somebody to fight
   does that first and goes on afterwards. Slimes, squid, bats, shulkers, phantoms, ghasts and
   vexes find no ways, so it fails for them. The order does not outlast a restart; a
-  [task](#guards-and-companions) does.
+  [task](#guards-and-companions) does. A place on a [ship or lift](machines.md#lifts-ships-and-trains) goes along
+  with it.
 - `set_attack_target` sets it on a player or mob, or has it let go (`None`), and
   `attack_target` says whom it is after. What cannot fight only looks.
 - `look_at` turns its head; call it each tick to keep it there.

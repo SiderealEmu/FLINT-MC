@@ -138,6 +138,30 @@ fn they_stay_near_a_place() {
     }
 }
 
+/// Ways end somewhere in the block somebody is sent to. Those who are sent to its edge do not stand about
+/// before they know that they are there.
+#[test]
+fn they_arrive_at_the_edges_of_blocks() {
+    let (mut s, _, _rx) = world("duty-edges");
+    for kind in ["minecraft:zombie", "minecraft:cow", "minecraft:villager", "minecraft:spider", "minecraft:ravager"] {
+        for [x, z] in [[6.02, 0.98], [6.98, 6.02], [0.02, 6.02], [-6.98, -6.98], [0.98, 0.98]] {
+            let id = put(&mut s, kind, 1.5, 3.5);
+            run(&mut s, 5);
+            assert!(Host::walk_to(&mut *s, id, vec3(x, z), 1.0).unwrap(), "{kind}");
+            let (mut was, mut stood) = (at(&s, id), 0);
+            while Host::is_walking(&mut *s, id) {
+                run(&mut s, 1);
+                stood = if apart(&s, id, was) < 0.005 { stood + 1 } else { 0 };
+                was = at(&s, id);
+            }
+            let (far, wide) = (apart(&s, id, [x, -60.0, z]), s.mobs.list[&id].width());
+            assert!(stood <= 40, "{kind} stood for {stood} ticks, {far} from {x} {z}");
+            assert!(far < 0.9 + wide, "{kind} is {far} from {x} {z}");
+            s.mobs.list.remove(&id);
+        }
+    }
+}
+
 /// In which order somebody comes to these places.
 fn rounds(s: &mut Sim, id: i32, places: &[pl::Vec3], ticks: u32) -> Vec<usize> {
     let mut seen: Vec<usize> = Vec::new();
