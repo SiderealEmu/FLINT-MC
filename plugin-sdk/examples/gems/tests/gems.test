@@ -83,3 +83,12 @@ test A clockwork guard puts on what it is given
   Alex selects minecraft:diamond_boots
   Alex uses @e[type=gems:clockwork_guard]
   Alex has 1 minecraft:iron_boots
+
+test The ruby beetle beats its wings
+  Alex joins as an operator
+  Alex runs /gems beetle
+  Alex sees "A ruby beetle"
+  Alex runs /gems beetle
+  Alex sees "spreads its wings"
+  Alex hears minecraft:entity.parrot.fly
+  Alex sees minecraft:dust particles

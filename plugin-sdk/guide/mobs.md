@@ -134,6 +134,31 @@ same. There are no variables. `anim_time_update` can make an animation's time go
 something else than time, such as `"query.modified_distance_moved * 0.1"`. The plugin's log says
 which formula cannot be read, and why.
 
+*Particles and sounds* can come with a movement: dust under a foot, a breath, a roar. In Blockbench, add keyframes to
+the *Particle* and *Sound* lines of an animation's *Effects*, and type what it gives off as the *Effect*. The ruby beetle sheds red dust from its wings
+as it beats them, and one hears them:
+
+```json
+"particle_effects": {
+    "0.6": [
+        { "effect": "minecraft:dust{color:[0.9,0.1,0.3],scale:0.6}", "locator": "wing_tip_left", "pre_effect_script": "variable.count = 3; variable.spread = 0.1;" },
+        { "effect": "minecraft:dust{color:[0.9,0.1,0.3],scale:0.6}", "locator": "wing_tip_right", "pre_effect_script": "variable.count = 3; variable.spread = 0.1;" }
+    ]
+},
+"sound_effects": {
+    "0.6": { "effect": "minecraft:entity.parrot.fly", "pre_effect_script": "variable.volume = 0.6; variable.pitch = 0.7;" }
+}
+```
+
+- An effect is named as in [`spawn_particle`](sounds.md#particles-of-your-own), a sound as in `play_sound`. A name without a colon
+  is the plugin's own, or else the game's.
+- It comes from a *locator* of the shape (a point you put on a bone), from the middle of a bone's turning if you name a bone, and
+  from the mob's feet if you name nothing. It stays where it came out while the mob goes on.
+- The script says how much: `variable.count`, `variable.spread` and `variable.speed` for particles, `variable.volume` and
+  `variable.pitch` for sounds, with formulas if you like. One [from a file](sounds.md#whole-effects-from-a-file) is told whatever variables
+  you name.
+- What a movement that loops gives off comes each time round.
+
 **Telling mobs what to do** works for every mob, the game's too:
 
 <!-- code: let intruder: Entity -->

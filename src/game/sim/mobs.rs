@@ -2876,6 +2876,9 @@ impl Sim {
         if !updates.is_empty() {
             self.broadcast(Event::MobUpdates(crate::game::MobUpdates { far: bedrock, ..updates.into() }));
         }
+        if !self.mobs.bodies.is_empty() {
+            self.tell_cues();
+        }
         self.track_grips();
         self.track_solids();
         self.keep_flat();

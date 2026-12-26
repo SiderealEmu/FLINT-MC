@@ -40,6 +40,14 @@
 				"root": { "rotation": { "0.0": [0, 0, 0], "0.45": { "pre": [0, 360, 0], "post": [0, 0, 0] } } },
 				"rightArm": { "rotation": [-80, 60, 0] },
 				"leftArm": { "rotation": [-80, 10, 0] }
+			},
+			"particle_effects": {
+				"0.1": { "effect": "minecraft:sweep_attack", "locator": "rightItem" },
+				"0.2": { "effect": "minecraft:sweep_attack", "locator": "rightItem" },
+				"0.3": { "effect": "minecraft:sweep_attack", "locator": "rightItem" }
+			},
+			"sound_effects": {
+				"0.05": { "effect": "minecraft:item.trident.riptide_1", "pre_effect_script": "variable.volume = 0.5; variable.pitch = 1.5;" }
 			}
 		}
 	}

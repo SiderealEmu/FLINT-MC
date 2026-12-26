@@ -7,6 +7,8 @@
       "textures": { "default": "textures/entity/mudling" },
       "geometry": { "default": "geometry.mudling" },
       "animations": { "walk": "animation.mudling.walk", "wobble": "animation.mudling.wobble", "attack": "animation.mudling.attack" },
+      "particle_effects": { "mud": "marsh:mud" },
+      "sound_effects": { "squelch": "mob.slime.small" },
       "scripts": { "animate": ["wobble", {"walk": "query.modified_move_speed"}, {"attack": "variable.attack_time > 0"}] },
       "spawn_egg": { "texture": "marsh_mudling_egg" },
       "render_controllers": ["controller.render.default"]

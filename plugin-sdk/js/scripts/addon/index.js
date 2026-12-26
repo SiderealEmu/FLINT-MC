@@ -12,7 +12,7 @@ import { oresOf } from './land.js'
 import { Loot } from './loot.js'
 import { Mobs } from './mobs.js'
 import { Names } from './names.js'
-import { particlesOf } from './particles.js'
+import { Particles } from './particles.js'
 import { recipesOf } from './recipes.js'
 import { geometries } from './shapes.js'
 import { Sounds } from './sounds.js'
@@ -67,7 +67,8 @@ function contentOf(addon, names, uses, scripts) {
   const sounds = new Sounds(addon, names)
   const makeItems = new Items(addon, names)
   const makeBlocks = new Blocks(addon, names, shapes, loot, runs)
-  const makeMobs = new Mobs(addon, names, shapes, loot, sounds, makeItems)
+  const particles = new Particles(addon, names)
+  const makeMobs = new Mobs(addon, names, shapes, loot, sounds, makeItems, particles)
   const made = { items: [], blocks: [], mobs: [], recipes: [], particles: [], tags: [], icons: [], worldFiles: [] }
   const type = { items: 'CustomItem', blocks: 'CustomBlock', mobs: 'CustomMob', recipes: 'CustomRecipe', particles: 'CustomParticle' }
   // (What is wrong with one is told, and the others are there all the same.)
@@ -130,13 +131,10 @@ function contentOf(addon, names, uses, scripts) {
     // (So can a function.)
     const heard = new Map(Object.keys(sounds.definitions).map(sound => [sound, sounds.id(sound)]))
     const drops = new Map([...loot.tables.keys()].map(path => [`loot_tables/${path.replace(/^loot_tables\//, '')}`, addon.try(path, () => loot.drops(path)) ?? []]))
-    // (Nothing else of an add-on asks for particles by their names.)
-    const particles = particlesOf(addon, names)
-    for (const [id, one] of particles) add('particles', id, () => one)
     api.about({
       addon, names, scripts, drops, states: makeBlocks.states, projectiles: uses.projectiles,
       sounds: { id: sound => heard.get(sound) },
-      particles: new Map([...particles].map(([id, { name }]) => [id, `${names.id}:${name}`])),
+      particles: new Map([...particles.all].map(([id, { name }]) => [id, `${names.id}:${name}`])),
       icons: new Map(pictures.map(([path, icon]) => [path, `${names.id}:${icon.name}`])),
       items: new Map(items.map(([id, [, item]]) => [id.toLowerCase(), item.components ?? {}])),
       blocks: new Map(blocks.map(([id, [, { components = {}, permutations = [] }]]) => [id.toLowerCase(), { components, permutations }])),
@@ -147,6 +145,8 @@ function contentOf(addon, names, uses, scripts) {
     made.worldFiles.push(...api.functionsOf(functions, everyTick, code))
   }
 
+  // (What scripts and functions may ask for by its name, or else what mobs give off.)
+  for (const one of runs ? particles.all.values() : particles.used) add('particles', one.name, () => one)
   const languages = [...addon.languages].map(([language, texts]) => ({ language, texts: JSON.stringify(texts) }))
   return { ...made, models: makeBlocks.models, land, sounds: sounds.made, languages }
 }
