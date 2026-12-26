@@ -14,7 +14,7 @@
 //! What is large gets pages of its own ([`Alloc`]). mimalloc packs blocks of 84 to 512 KiB into
 //! pages of 4 MiB, eight and more to each. World generation and chunk encoding work in buffers
 //! of that size, and a single list that happened to land between them (recipes, a compressor)
-//! kept 4 MiB in memory after they were gone.
+//! kept 4 MiB in memory after they were gone. A few of them stay for a moment for the next who needs one ([`spare`]).
 //!
 //! What is of middle size, from 2 to 64 KiB, does not come from mimalloc at all ([`shelf`]), nor
 //! does what is small ([`trays`]). What they give out while the server starts lies in a file, for
@@ -27,6 +27,8 @@
 mod lasting;
 #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
 mod shelf;
+#[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
+mod spare;
 #[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
 mod trays;
 
@@ -96,9 +98,38 @@ fn tidy(_now: Instant) {
             *last = Some(_now);
             shelf::tidy(false);
             trays::tidy(false);
+            spares(false);
         }
     }
 }
+
+/// Large blocks that nobody took for a while, or `all` that lie ready, go back.
+#[cfg(all(feature = "mimalloc", target_os = "linux", target_pointer_width = "64"))]
+fn spares(all: bool) {
+    // SAFETY: these are mimalloc's, and nobody has them.
+    spare::tidy(all, |p| unsafe { libmimalloc_sys::mi_free(p.cast()) });
+}
+
+/// Large blocks that this thread takes in there may be ones it, or another one in here, had before ([`spare`]).
+/// For work that needs some again and again and is done with them at once: used ones take all of their memory.
+pub fn again<T>(work: impl FnOnce() -> T) -> T {
+    with(true, work)
+}
+
+/// Within [`again`]: what is taken in there comes new from the system all the same. For what stays for
+/// longer and may not be written to in full: the rest of it takes no memory then.
+pub fn untouched<T>(work: impl FnOnce() -> T) -> T {
+    with(false, work)
+}
+
+fn with<T>(again: bool, work: impl FnOnce() -> T) -> T {
+    let before = AGAIN.replace(again);
+    let made = work();
+    AGAIN.set(before);
+    made
+}
+
+thread_local!(static AGAIN: Cell<bool> = const { Cell::new(false) });
 
 /// A table that holds little of what it once held gives up the room, all but some to grow in.
 /// To be called when something was taken out of one that gets large at times.
@@ -170,6 +201,7 @@ pub fn release() {
         trays::rest();
         shelf::tidy(true);
         trays::tidy(true);
+        spares(true);
     }
 }
 
@@ -194,8 +226,24 @@ impl Alloc {
         if !Self::is_large(l.size()) {
             return l;
         }
+        // (Whole steps, so that the next may have it who needs a little more. What nobody writes to
+        // takes no memory.)
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        let size = spare::whole(l.size());
+        #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
+        let size = l.size();
         // SAFETY: a power of two, and the size is far from the greatest there may be.
-        unsafe { Layout::from_size_align_unchecked(l.size(), l.align().max(128 * 1024)) }
+        unsafe { Layout::from_size_align_unchecked(size, l.align().max(Self::APART)) }
+    }
+
+    /// Where blocks that are alone in their pages begin.
+    const APART: usize = 128 * 1024;
+
+    /// Whether it may be one of those that lie ready, or become one.
+    #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+    #[inline]
+    fn is_spare(l: Layout) -> bool {
+        Self::is_large(l.size()) && l.align() <= Self::APART && AGAIN.get() && shelf::is_there()
     }
 }
 
@@ -215,6 +263,12 @@ unsafe impl GlobalAlloc for Alloc {
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         if shelf::fits(l)
             && let Some((p, _)) = shelf::take(l.size())
+        {
+            return p;
+        }
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        if Self::is_spare(l)
+            && let Some(p) = spare::take(l.size())
         {
             return p;
         }
@@ -241,6 +295,14 @@ unsafe impl GlobalAlloc for Alloc {
             }
             return p;
         }
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        if Self::is_spare(l)
+            && let Some(p) = spare::take(l.size())
+        {
+            // SAFETY: the block is this long.
+            unsafe { p.write_bytes(0, l.size()) };
+            return p;
+        }
         unsafe { mimalloc::MiMalloc.alloc_zeroed(Self::ask(l)) }
     }
     #[inline]
@@ -254,6 +316,10 @@ unsafe impl GlobalAlloc for Alloc {
         if shelf::fits(l) && shelf::holds(p) {
             // SAFETY: it was taken with this size.
             return unsafe { shelf::give(p, l.size()) };
+        }
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        if Self::is_spare(l) && spare::give(p, l.size()) {
+            return;
         }
         unsafe { mimalloc::MiMalloc.dealloc(p, l) }
     }
@@ -271,6 +337,10 @@ unsafe impl GlobalAlloc for Alloc {
         let (is, will) = (false, false);
         #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
         if shelf::fits(l) && shelf::fits(to) && shelf::holds(p) && unsafe { shelf::resize(p, l.size(), size) } {
+            return p;
+        }
+        #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
+        if Self::is_large(l.size()) && Self::is_large(size) && spare::whole(l.size()) == spare::whole(size) {
             return p;
         }
         if !is && !will && !Self::is_large(size) && !Self::is_large(l.size()) {
