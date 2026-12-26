@@ -9,6 +9,7 @@
 
 use super::tagged::Tags;
 use crate::data::reloaded::Reloaded;
+use crate::game::mob::at_rest::Missed;
 use crate::game::mob::types_gen::{self, base, id};
 use crate::game::mob::{Mob, projectile, types};
 use crate::game::physics::{Aabb, Whole};
@@ -47,6 +48,8 @@ pub struct Listed {
     /// for that (`ahead.rs`).
     pub vain: u8,
     pub rest: u8,
+    /// It is left out until something is to be done with it (`at_rest.rs`).
+    pub asleep: bool,
 }
 
 impl Listed {
@@ -71,6 +74,8 @@ pub trait Lives {
     /// Its scoreboard tags (`tagged.rs`).
     fn tags(&self) -> &Tags;
     fn tags_mut(&mut self) -> Option<&mut Tags>;
+    /// It was left out for a while (`at_rest.rs`).
+    fn catch_up(&mut self, _: Missed) {}
 }
 
 /// `Lives::aside` for a type of mob.
@@ -117,6 +122,9 @@ impl Lives for Box<Mob> {
     }
     fn tags_mut(&mut self) -> Option<&mut Tags> {
         Some(&mut self.tags)
+    }
+    fn catch_up(&mut self, missed: Missed) {
+        crate::game::mob::at_rest::catch_up(self, missed);
     }
 }
 

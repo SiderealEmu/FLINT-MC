@@ -626,6 +626,42 @@ fn shown_attributes(m: &Mob, list: Vec<(u8, f64, Vec<Modifier>)>) -> Vec<(u8, f6
     if m.looks_like_a_person() { own::person_attributes(m, list) } else { body::attributes(m, list) }
 }
 
+/// How many of the next `changes` have nothing to say of one that stands still and does nothing
+/// (`at_rest.rs`), as long as nobody changes it. `None`: there is something.
+pub fn silent_rounds(m: &Mob) -> Option<u32> {
+    let t = &m.tracker;
+    // (The second tick may bring it in step with the world, `keep_time`.)
+    let told = t.started && t.ticks > 1 && t.early.is_empty() && t.owed.0.is_none() && t.passengers.is_empty() && !t.was_riding && !t.precise;
+    let asked = t.force || t.sync_velocity || t.equipment || t.leash || t.steered || t.bounced || m.data.dirty != 0 || m.data.riding_dirty;
+    let there = t.base == tracked_pos(m) && t.vel == m.vel && t.was_on_ground == m.on_ground;
+    let turned = [t.yaw, t.pitch, t.head] != [m.yaw, m.pitch, m.head_yaw].map(pack_degrees);
+    if !told || asked || !there || turned || m.t.has(MobType::LIVING) {
+        return None;
+    }
+    let Some(every) = regular(m) else { return Some(u32::MAX) };
+    // Its place is told again with each 60th tick, and in full after 400 looks.
+    let first = (-t.ticks).rem_euclid(every);
+    let sixtieth = (0..60).map(|n| first + n * every).find(|k| (t.ticks + k) % 60 == 0).unwrap_or(first);
+    let in_full = first + (400 - t.teleport_delay).max(0) * every;
+    Some(sixtieth.min(in_full) as u32)
+}
+
+/// Every how many ticks it is looked at for news (`EntityType.updateInterval`), if ever.
+fn regular(m: &Mob) -> Option<i32> {
+    (m.t.interval > 0 && m.t.interval < i32::MAX as u32).then_some(m.t.interval as i32)
+}
+
+/// So many `changes` were left out because there was nothing to say (`silent_rounds`).
+pub fn rounds_missed(m: &mut Mob, rounds: u32) {
+    let n = rounds as i32;
+    if let Some(every) = regular(m) {
+        let first = (-m.tracker.ticks).rem_euclid(every);
+        m.tracker.teleport_delay += (n - first + every - 1).max(0) / every;
+    }
+    m.tracker.ticks += n;
+    // (`felt` would have counted, too, but asks for that only of what lives.)
+}
+
 /// `ServerEntity.sendChanges`: the updates for this tick (empty when nothing changed).
 pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
     if !m.tracker.started {

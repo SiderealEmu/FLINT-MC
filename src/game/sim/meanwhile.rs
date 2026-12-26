@@ -174,7 +174,7 @@ impl Sim {
     pub(super) fn think_meanwhile(&mut self) {
         // (Of a tick that went no further.)
         drop(self.thought_meanwhile());
-        let mobs = self.mobs.list.len();
+        let mobs = self.mobs.list.busy_ones();
         let Some(crew) = self.mobs.luck.begin(mobs) else { return };
         let env = self.mob_env();
         let mut kept = self.lend_picture();
@@ -184,7 +184,7 @@ impl Sim {
         let began = Began { ground: Ground::of(&self.world, &self.mobs.list), edits: self.world.edits(), poi: self.mobs.poi.version() };
         let mut lots = Vec::with_capacity(mobs / LOT + 1);
         let mut lot = Vec::with_capacity(LOT);
-        for &id in self.mobs.list.keys() {
+        for (id, _) in self.mobs.list.busy() {
             lot.push(Due { id, thought: self.mobs.luck.last_of(id), new: false });
             if lot.len() == LOT {
                 lots.push(Mutex::new(std::mem::replace(&mut lot, Vec::with_capacity(LOT))));

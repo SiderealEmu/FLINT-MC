@@ -239,7 +239,7 @@ impl Sim {
         let mut costly: Vec<u16> = biomes.iter().flat_map(|b| b.costly()).collect();
         costly.sort_unstable();
         costly.dedup();
-        let counted_mobs = self.mobs.list.seen_of_each(|_, m, counted| {
+        let counted_mobs = self.mobs.list.seen_of_busy(|_, m, counted| {
             if m.removed || m.persistent || m.t.category == Category::Misc || m.b.requires_persistence(m) {
                 return;
             }
