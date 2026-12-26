@@ -320,8 +320,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-arm64, os: ubuntu-22.04-arm, bin: flint, tests: false, cache: release-ubuntu-22.04 }
-          - { name: windows-x86_64, os: windows-latest, bin: flint.exe, tests: false, cache: release }
+          - { name: linux-arm64, os: ubuntu-22.04-arm, bin: flint, tests: false, cache: release-ubuntu-22.04, settings: '' }
+          - { name: windows-x86_64, os: windows-latest, bin: flint.exe, tests: false, cache: release, settings: '' }
     # (The macOS jobs below use the same steps; the first and the last are for them.)
     steps: &server-steps
       - id: machine
@@ -353,7 +353,7 @@ jobs:
         env:
           FLINT_REQUIRE_PLUGIN_TESTS: 1
       - name: Build
-        run: cargo build --release --locked
+        run: cargo build --release --locked ${{ matrix.settings }}
       - name: Build bench bot
         run: cargo build --release
         working-directory: tools/bench
@@ -379,7 +379,9 @@ jobs:
   # now and then twice in a row. So a job that found none is tried up to three times more, in
   # turns on the older macOS, whose queue may be shorter. `macos-result` says how macOS did:
   # only that job counts, since a dropped try is no failure.
-  # (The job took 60 to 86 minutes on December 25, 2026, and once the 90 it then had.)
+  # The server is built here in 16 parts with thin LTO, not as one: that takes 9 GB of memory, of
+  # which the ARM Macs have 7, and up to an hour of swapping (December 2026). This takes a third of
+  # the time, and on Linux the server was no slower with it (mobs, making land).
   macos:
     name: macos-arm64 server and tests
     if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
@@ -389,7 +391,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: release-and-ci }
+          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: thin-release-and-ci, settings: &mac-settings "--config profile.release.lto='thin' --config profile.release.codegen-units=16" }
     outputs: &macos-outputs
       found: ${{ steps.machine.outputs.found }}
       passed: ${{ steps.checks.outputs.passed }}
@@ -407,7 +409,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: release-and-ci }
+          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: thin-release-and-ci, settings: *mac-settings }
     outputs: *macos-outputs
     steps: *server-steps
 
@@ -423,7 +425,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: release-and-ci }
+          - { name: macos-arm64, os: macos-latest, bin: flint, tests: true, cache: thin-release-and-ci, settings: *mac-settings }
     outputs: *macos-outputs
     steps: *server-steps
 
@@ -439,7 +441,7 @@ jobs:
     strategy:
       matrix:
         include:
-          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: release-and-ci }
+          - { name: macos-arm64, os: macos-15, bin: flint, tests: true, cache: thin-release-and-ci, settings: *mac-settings }
     outputs: *macos-outputs
     steps: *server-steps
 
