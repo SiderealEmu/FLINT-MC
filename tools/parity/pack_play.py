@@ -3,6 +3,7 @@
 
     pack_play.py <vanilla rcon port> <flint rcon port> <vanilla game port> <flint game port> REPORTS
                  PACK.zip [PACK.zip ...] [-n FUNCTIONS] [-s SEED] [-o FUNCTION,...] [-a] [-2] [-v] [-l LINES]
+                 [-c COMMAND]... [-t WORDS]
 
 Both servers: flat worlds of one seed, offline mode, RCON (password "parity"), pause-when-empty 0,
 just started with these packs (real_packs.py fetches some); REPORTS is the folder with packets.json
@@ -15,6 +16,8 @@ the seed. After every one of them all that is left is compared: scores, storages
 every entity, the player, and all that the player's client was told. Packs roll dice, so with a
 difference both servers go back to the start and play the same again: what differs each time counts,
 unless vanilla's own answers differ from time to time in the same way.
+With -c nothing but these commands is done, in this order, and with -t all is printed that Ann is told by whatever has WORDS (a
+regular expression) in its name.
 """
 import argparse
 import collections
@@ -472,6 +475,8 @@ def main():
     p.add_argument("-x", default="", help="storages not to look at (too large to be printed at every step)")
     p.add_argument("-l", type=int, default=4, help="so many lines of each difference")
     p.add_argument("-v", action="store_true")
+    p.add_argument("-c", action="append", default=[], help="only these commands")
+    p.add_argument("-t", help="print all that is told by what has this in its name")
     a = p.parse_args()
     global LINES
     LINES = a.l
@@ -497,6 +502,8 @@ def main():
     names = [n for n in names if n not in a.w.split(",")]
     names = [n for n in names if n in a.o.split(",")] if a.o else r.sample(names, min(a.n, len(names)))
     todo += [(f"function {n}", [f"execute as Ann at @s run function {n}{pack.arguments(n)}"]) for n in names]
+    if a.c:
+        todo = [(c, [c]) for c in a.c]
     both(lambda s: s.reset())
     began, told, count = time.time(), collections.Counter(), 0
     # (Players' ticks go on while the storages are emptied one by one: once more, then.)
@@ -514,6 +521,8 @@ def main():
         count += 1
         now = both(lambda s: s.play(acts))
         found = differing(*now)
+        for s, x in zip(sides, now) if a.t and re.search(a.t, name) else ():
+            print(name, "|", s.name, *(f"  {y[:200]}" for y in x["told"].split("\n")), sep="\n")
         if a.v:
             print(name, "|", now[0]["said"][:150].replace("\n", " / "), "|", ", ".join(found))
         if not found:

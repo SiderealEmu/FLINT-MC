@@ -28,6 +28,30 @@ fn block_changes(evs: &[Arc<Event>]) -> usize {
 }
 
 #[test]
+fn a_java_client_keeps_a_players_attributes_on_a_journey() {
+    use crate::game::attribute as attr;
+    let mut t = sim("dims-attributes");
+    let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
+    let (b, _rb) = join(&mut t, [2.5, -60.0, 0.5]);
+    t.run_tick();
+    let told = |t: &mut TestSim, rx: &mut Rx| -> Vec<u8> {
+        t.run_tick();
+        t.run_tick();
+        drain(rx).iter().filter_map(|e| if let Event::Attributes { id, list, .. } = &**e { (*id == a).then_some(list) } else { None }).flatten().map(|l| l.id).collect()
+    };
+    let nether = |x: f64| Pos { x, y: 70.0, z: 8.5, yaw: 0.0, pitch: 0.0, on_ground: false };
+    told(&mut t, &mut ra);
+    t.change_dimension(a, Dim::Nether, nether(8.5), false);
+    assert!(told(&mut t, &mut ra).is_empty());
+    // What changed just before they went is told there.
+    t.enter(Dim::Nether);
+    t.console_command(&format!("attribute p{a} armor base set 3"), false);
+    t.change_dimension(a, Dim::Overworld, Pos { x: 0.5, y: -60.0, z: 0.5, yaw: 0.0, pitch: 0.0, on_ground: true }, false);
+    assert_eq!(told(&mut t, &mut ra), [attr::ARMOR]);
+    assert!(t.players.get(&b).is_some());
+}
+
+#[test]
 fn players_in_two_dimensions() {
     let mut t = sim("dims");
     let (a, mut ra) = join(&mut t, [0.5, -60.0, 0.5]);
