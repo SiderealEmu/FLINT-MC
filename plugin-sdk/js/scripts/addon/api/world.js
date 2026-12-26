@@ -7,7 +7,8 @@ import { runAs } from './commands.js'
 import { blockInSight, entitiesIn, entitiesInSight, entityFrom, fits } from './entities.js'
 import { blockOf, entityOf, soundOf } from './ids.js'
 import { flintsItem, stackOf } from './items.js'
-import { Player, particleAt } from './players.js'
+import { particleAt } from './particles.js'
+import { Player } from './players.js'
 import { scoreboard } from './scores.js'
 import { structures } from './buildings.js'
 import { afterwards, tellSoon } from './signals.js'
@@ -204,8 +205,8 @@ export class Dimension {
   }
 
   // ----- what happens there -----
-  spawnParticle(name, at) {
-    particleAt(name, this.flint, at)
+  spawnParticle(name, at, variables) {
+    particleAt(name, this.flint, at, variables)
   }
   playSound(sound, at, { volume = 1, pitch = 1 } = {}) {
     const id = soundOf(String(sound?.id ?? sound))

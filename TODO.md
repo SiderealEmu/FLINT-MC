@@ -698,6 +698,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   editions (API 0.92); goat horns of data packs sound too
 - [x] Particles of a plugin's own, on both editions, also for `/particle` (API 0.108). Seen in the real Java
   game; on Bedrock tested with scripted players only
+- [x] Whole particle effects from the files that Snowstorm makes, a free editor, for players of both editions (API 0.140). On
+  Java particles that should bounce off blocks go through them
 - [x] Bans, the allow list, operators and the server's settings for plugins, and events for them (API 0.93)
 - [x] Buildings from the files of WorldEdit, Litematica, MCEdit and both editions' structure blocks, and into
   them (API 0.94)
@@ -1073,7 +1075,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   - [x] Their scripts (`@minecraft/server` and `@minecraft/server-ui`, versions 1 and 2) and functions, for players of both
     editions ([what does nothing here](plugin-sdk/guide/addons.md#scripts-and-functions)). Tested with scripted clients.
   - [x] Pictures of blocks that move, and larger ones in models
-  - [ ] Particles of their own
+  - [x] Particles of their own, with what their scripts tell them
+  - [ ] Particles that animations of their mobs give off
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did

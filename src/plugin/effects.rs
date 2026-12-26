@@ -2,7 +2,7 @@
 //! the flame of a torch, the smoke of a chimney, the hum of a machine. The server shows it to who is
 //! near, now and then, as Java clients do on their own for the game's blocks.
 
-use super::sparks::{self, Burst};
+use super::sparks::{self, Burst, Options};
 use super::{BlockEffect, GivenOff};
 use crate::command::reader::Reader;
 use crate::command::snbt::parse_compound;
@@ -34,7 +34,7 @@ pub const FAR: f64 = 32.0;
 type Place = [i32; 3];
 
 enum What {
-    Own { id: String, tint: [f32; 3], scale: f32 },
+    Own(String, Options),
     Game(Particle),
     Sound { id: String, range: Option<f32>, category: u8, volume: f32, pitch: f32 },
 }
@@ -81,7 +81,9 @@ impl Shown {
         let Effect { what, count, speed, .. } = &*self.effect;
         let (count, speed) = (*count, *speed);
         match what {
-            What::Own { id, tint, scale } => CmdEvent::Burst(Burst { id: id.clone(), tint: *tint, scale: *scale, force: false, pos, spread, speed, count }),
+            What::Own(id, Options { tint, scale, given }) => {
+                CmdEvent::Burst(Burst { id: id.clone(), tint: *tint, scale: *scale, force: false, pos, spread, speed, count, given: given.clone() })
+            }
             What::Game(particle) => CmdEvent::Particle { particle: particle.clone(), force: false, pos, delta: spread, speed, count },
             What::Sound { id, range, category, volume, pitch } => {
                 CmdEvent::Sound { id: id.clone(), range: *range, category: *category, pos, volume: *volume, pitch: *pitch, seed }
@@ -214,9 +216,9 @@ fn particles(text: &str) -> Result<What, String> {
     let read = |s: &str| parse_compound(&mut Reader::new(s)).map_err(|e| wrong(e.msg().to_plain()));
     let options = Some(options.trim()).filter(|o| !o.is_empty()).map(read).transpose()?;
     let id = with_space(name.trim());
-    if super::content::get().is_some_and(|c| c.particle(&id).is_some()) {
-        let (tint, scale) = sparks::options(options.as_ref()).map_err(wrong)?;
-        return Ok(What::Own { id, tint, scale });
+    if let Some(own) = super::content::get().and_then(|c| c.particle(&id)) {
+        let options = sparks::options(options.as_ref(), own.effect.is_some()).map_err(wrong)?;
+        return Ok(What::Own(id, options));
     }
     let ty = particle::by_name(&id).ok_or_else(|| format!("unknown particle {name}"))?;
     Ok(What::Game(particle::parse(ty, options.as_ref()).map_err(wrong)?.asked_for()))
