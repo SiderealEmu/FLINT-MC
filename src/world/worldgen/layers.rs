@@ -6,7 +6,7 @@
 //! than half of a chunk of the overworld, and most biomes. A plain array for all of a chunk was
 //! 300 KB, for hundreds of chunks at once when many players set out for new land.
 
-use crate::world::chunk::{Blocks, Inside};
+use crate::world::chunk::{Blocks, Inside, Rows, tops};
 use std::ops::Index;
 
 /// Values of a section (16 x 16 x 16).
@@ -316,6 +316,20 @@ impl<T: Copy + PartialEq> Layers<T> {
     }
 }
 
+impl Layers<u16> {
+    /// The height maps of these blocks (`chunk::tops`).
+    pub fn tops(&self) -> [[u16; 256]; 4] {
+        tops(self.parts.len(), |s, room| match self.parts[s] {
+            Part::All(b) => Rows::All(b),
+            Part::Each(at) => Rows::Each(&self.each[at]),
+            Part::Few(at) => {
+                *room = self.few[at].plain(&self.words);
+                Rows::Room
+            }
+        })
+    }
+}
+
 impl<T> Index<usize> for Layers<T> {
     type Output = T;
     #[inline]
@@ -337,6 +351,34 @@ impl<T: Copy + PartialEq> PartialEq for Layers<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::generated as ids;
+    use crate::world::chunk::hm_test;
+
+    /// The height maps are what a walk down each column finds.
+    #[test]
+    fn tops_are_the_highest_blocks() {
+        let mut rng = fastrand::Rng::with_seed(4);
+        let leaves = super::super::feature::level::default_state("oak_leaves");
+        for _ in 0..20 {
+            let mut a = Layers::new(128, ids::AIR);
+            // Columns of one block or another, with holes in them, and some of nothing.
+            for _ in 0..rng.usize(..500) {
+                let block = [ids::WATER, ids::STONE, leaves, ids::LAVA, ids::AIR][rng.usize(..5)];
+                let y = rng.usize(..100);
+                a.set_up(y << 8 | rng.usize(..256), rng.usize(1..28), block);
+            }
+            if rng.bool() {
+                (32..48).for_each(|y| a.fill_layer(y, ids::WATER));
+            }
+            for a in [a.clone(), Layers::from_slice(&a.iter().copied().collect::<Vec<_>>())] {
+                for (kind, tops) in a.tops().iter().enumerate() {
+                    for (c, &top) in tops.iter().enumerate() {
+                        assert_eq!(top as usize, (0..128).rev().find(|y| hm_test(kind, a[y << 8 | c])).map_or(0, |y| y + 1), "map {kind}, column {c}");
+                    }
+                }
+            }
+        }
+    }
 
     /// Whatever is written, it reads like a plain array; and what is the same throughout takes
     /// no array.
