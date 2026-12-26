@@ -41,7 +41,8 @@ impl Noise {
     }
 
     pub fn generator(&self, seed: i64, d: Dim) -> Result<Generator, String> {
-        let mut g = Generator::with_settings(&self.settings, self.source.clone(), seed, d.min_y(), d.height())?;
+        let source = self.source.clone().shared(d.key(), seed);
+        let mut g = Generator::with_settings(&self.settings, source, seed, d.min_y(), d.height())?;
         g.added = super::worldgen::feature::added::of(d);
         if let Some(sets) = &self.sets {
             g.only_structures(sets);

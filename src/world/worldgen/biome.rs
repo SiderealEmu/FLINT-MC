@@ -5,6 +5,7 @@
 
 use super::nearest::Depths;
 use super::noise::Simplex;
+use super::own_biomes::{self, Takers};
 use super::rand::Random;
 use super::router::{self, RandomState};
 use super::sampler::{Ctx, Sampler};
@@ -381,6 +382,8 @@ pub enum Source {
     Checkerboard { biomes: Vec<BiomeId>, shift: u32 },
     /// These, wherever the plugin wants them that makes the land (`own`).
     Named(Vec<BiomeId>),
+    /// Another one's, of which some biomes take a part (`own_biomes`).
+    Shared(Arc<(Source, Arc<Takers>)>),
 }
 
 /// `Climate.Parameter.CODEC`: a number, `[min, max]` or `{"min", "max"}`, each within -2..2.
@@ -439,6 +442,26 @@ fn biome_named(v: Option<&serde_json::Value>) -> Result<BiomeId, String> {
 }
 
 impl Source {
+    /// With the biomes of packs that want a part of the land of a dimension, for a world of this seed.
+    pub fn shared(self, dim: &str, seed: i64) -> Source {
+        // (A world of one biome is meant to be that.)
+        if matches!(self, Source::Fixed(_) | Source::Named(_)) {
+            return self;
+        }
+        match Takers::of(dim, seed) {
+            Some(takers) => Source::Shared(Arc::new((self, takers))),
+            None => self,
+        }
+    }
+
+    /// Whether the biomes go by the climate, which the noises give for many places at once.
+    pub fn by_climate(&self) -> bool {
+        match self {
+            Source::Shared(s) => s.0.by_climate(),
+            s => matches!(s, Source::MultiNoise(_)),
+        }
+    }
+
     /// `BiomeSource.CODEC`.
     pub fn parse(v: &serde_json::Value) -> Result<Source, String> {
         let ty = v.get("type").and_then(|t| t.as_str()).ok_or("biome source without a type")?;
@@ -494,6 +517,7 @@ impl Source {
                 out
             }
             Source::End { end, highlands, midlands, islands, barrens } => vec![*end, *highlands, *midlands, *islands, *barrens],
+            Source::Shared(s) => s.1.join(s.0.possible_biomes()),
             Source::MultiNoise(tree) => {
                 let mut out: Vec<BiomeId> = Vec::new();
                 for (_, b) in &tree.leaves {
@@ -517,6 +541,7 @@ impl Source {
             Source::Fixed(b) => *b,
             // (Whoever wants to know better asks for the chunk.)
             Source::Named(all) => all[0],
+            Source::Shared(s) => s.1.columns().at(s.0.noise_biome(rs, ctx, qx, qy, qz), qx, qz),
             Source::Checkerboard { biomes, shift } => {
                 let cell = |q: i32| q >> (shift & 31);
                 biomes[cell(qx).wrapping_add(cell(qz)).rem_euclid(biomes.len() as i32) as usize]
@@ -550,7 +575,7 @@ impl Source {
 
     /// The climate at the points of a volume, for `biome_of`: nothing for the kinds that have none.
     pub fn volume_climates(&self, rs: &RandomState, ctx: &mut Ctx, vol: &Volume) -> Vec<Vec<f32>> {
-        if !matches!(self, Source::MultiNoise(_)) {
+        if !self.by_climate() {
             return Vec::new();
         }
         let of = |&f: &usize| {
@@ -561,14 +586,31 @@ impl Source {
         CLIMATE.iter().map(of).collect()
     }
 
-    /// The multi-noise biome at one of those points.
-    pub fn biome_of(&self, climates: &[Vec<f32>], i: usize) -> BiomeId {
-        let Source::MultiNoise(tree) = self else { return 0 };
-        tree.find(std::array::from_fn(|k| quantize(climates[k][i])))
+    /// The multi-noise biome at one of those points, which is in the column of quarts at `at`.
+    pub fn biome_of(&self, climates: &[Vec<f32>], i: usize, at: (i32, i32)) -> BiomeId {
+        match self {
+            Source::MultiNoise(tree) => tree.find(std::array::from_fn(|k| quantize(climates[k][i]))),
+            Source::Shared(s) => s.1.columns().at(s.0.biome_of(climates, i, at), at.0, at.1),
+            _ => 0,
+        }
     }
 
     /// Multi-noise biomes of a volume of quarts (`createResolverForChunk`), in volume order.
     pub fn volume_biomes(&self, rs: &RandomState, ctx: &mut Ctx, vol: &Volume) -> Vec<BiomeId> {
+        if let Source::Shared(s) = self {
+            let mut all = s.0.volume_biomes(rs, ctx, vol);
+            let mut columns = s.1.columns();
+            for x in 0..vol.size_x {
+                for z in 0..vol.size_z {
+                    for y in 0..vol.size_y {
+                        if let Some(b) = all.get_mut(vol.index(x, y, z)) {
+                            *b = columns.at(*b, vol.block_x(x) >> 2, vol.block_z(z) >> 2);
+                        }
+                    }
+                }
+            }
+            return all;
+        }
         let Source::MultiNoise(tree) = self else { return Vec::new() };
         let bufs = self.volume_climates(rs, ctx, vol);
         let mut out = Vec::with_capacity(vol.size());
@@ -580,6 +622,17 @@ impl Source {
     /// fresh caching context like vanilla.
     pub fn chunk_noise_biomes(&self, rs: &RandomState, cx: i32, cz: i32, min_y: i32, height: i32) -> NoiseBiomes {
         let qh = height >> 2;
+        if let Source::Shared(s) = self {
+            let mut all = s.0.chunk_noise_biomes(rs, cx, cz, min_y, height);
+            let mut columns = s.1.columns();
+            for (qx, qz) in (0..4).flat_map(|x| (0..4).map(move |z| (x, z))) {
+                for qy in 0..qh {
+                    let b = &mut all.biomes[NoiseBiomes::idx(qx, qy, qz)];
+                    *b = columns.at(*b, (cx << 2) + qx, (cz << 2) + qz);
+                }
+            }
+            return all;
+        }
         let mut ctx = Ctx::cached();
         let mut biomes = vec![0u8; (16 * qh) as usize];
         match self {
@@ -614,6 +667,10 @@ impl Source {
 
     /// The noise biomes at `x`, `z` in `n` heights, `step` blocks apart from `y` up.
     pub fn column(&self, rs: &RandomState, [x, y, z]: [i32; 3], step: i32, n: i32) -> Vec<BiomeId> {
+        if let Source::Shared(s) = self {
+            let mut columns = s.1.columns();
+            return s.0.column(rs, [x, y, z], step, n).into_iter().map(|b| columns.at(b, x >> 2, z >> 2)).collect();
+        }
         let mut ctx = Ctx::cached();
         let Source::MultiNoise(tree) = self else {
             return (0..n).map(|i| self.noise_biome(rs, &mut ctx, x >> 2, (y + i * step) >> 2, z >> 2)).collect();
@@ -991,6 +1048,7 @@ pub fn check(id: &str, v: &serde_json::Value) -> Result<(), String> {
         Some(t) if crate::data::start_files::tag_ids(reg, t).is_none() => Err(format!("unknown tag {t} of {reg}")),
         _ => Ok(()),
     };
+    own_biomes::check(v)?;
     let carvers = v.get("carvers").ok_or("No key carvers")?;
     tag("worldgen/carver", Some(carvers))?;
     for c in holders("worldgen/carver", Some(carvers), all) {

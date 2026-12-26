@@ -3,6 +3,7 @@ import * as clock from 'flint:script/clock'
 import { server } from '../../../sdk/server.js'
 import { Block, BlockPermutation, ListBlockVolume, blockAt, passes } from './blocks.js'
 import { capital, cell, dimensionId, dimensionOf, full, keeps, lacks, number, own, place, shelf, short, textOf } from './core.js'
+import { biomeNamed, tagsOf } from '../biomes.js'
 import { runAs, tableOf } from './commands.js'
 import { blockInSight, entitiesIn, entitiesInSight, entityFrom, fits } from './entities.js'
 import { blockOf, entityOf, soundOf } from './ids.js'
@@ -32,10 +33,11 @@ export const biomeId = java => `minecraft:${biomes[short(java)] ?? short(java)}`
 class BiomeType {
   constructor(java) {
     this.java = java
-    this.id = java.startsWith('minecraft:') ? biomeId(java) : java
+    this.id = own.biomes?.get(java) ?? (java.startsWith('minecraft:') ? biomeId(java) : java)
   }
   getTags() {
-    return server.tags('biome').filter(tag => server.hasTag('biome', this.java, tag)).map(short)
+    const known = tagsOf(this.java)
+    return known.length ? known : server.tags('biome').filter(tag => server.hasTag('biome', this.java, tag)).map(short)
   }
   hasTags(tags) {
     return tags.every(tag => this.getTags().includes(tag))
@@ -149,11 +151,21 @@ export class Dimension {
   getBiome(at) {
     return new BiomeType(server.biome(cell(this.flint, at)))
   }
-  findClosestBiome() {
-    lacks('looking for a biome')
+  calculateClosestBiomeFromSeed(at, what, { boundingSize: size } = {}) {
+    const java = biomeNamed(what.id ?? what)
+    if (!java) throw new Error(`there is no biome ${what.id ?? what}`)
+    let line
+    try {
+      line = server.runQuietly(`execute in ${dimensionId(this.flint).replace(':nether', ':the_nether')} positioned ${at.x} ${at.y} ${at.z} run locate biome ${java}`).join(' ')
+    } catch {
+      return undefined
+    }
+    const [x, y, z] = line.match(/\[(-?\d+), (-?\d+), (-?\d+)\]/).slice(1).map(Number)
+    const near = !size || ['x', 'y', 'z'].every((axis, i) => Math.abs([x, y, z][i] - at[axis]) <= size[axis] / 2)
+    return near ? { x, y, z } : undefined
   }
-  calculateClosestBiomeFromSeed() {
-    lacks('looking for a biome')
+  findClosestBiome(at, what, options) {
+    return this.calculateClosestBiomeFromSeed(at, what, options)
   }
   /** `kind`: `feature`, or `featurerule`, which looks for places in all of the chunk. */
   puts(kind, name, at, shouldThrow) {

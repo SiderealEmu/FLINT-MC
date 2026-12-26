@@ -124,3 +124,11 @@ test An effect of its own, for all and for one
   Kim sees ground:puff particles
   Alex runs /particle ground:puff ~ ~1 ~
   Alex runs /particle ground:puff{variables:{"wide":2.0}} ~ ~1 ~
+
+test A biome of its own in the Nether
+  # (The test world is flat, its Nether is not: all of that is this add-on's.)
+  Alex runs /execute in minecraft:the_nether run tp @s 8 128 8
+  wait 3 seconds
+  console runs /execute in minecraft:the_nether if biome 8 64 8 ground:warren
+  console runs /execute in minecraft:the_nether run fill 0 32 0 15 120 15 minecraft:gold_block replace ground:lamp
+  console runs /execute in minecraft:the_nether run fill 0 32 0 15 120 15 minecraft:gold_block replace minecraft:glowstone

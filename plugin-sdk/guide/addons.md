@@ -41,6 +41,7 @@ look at its licence first.
 | Animations of mobs | standing, walking, attacking, being hurt and dying, chosen by their names, with their formulas, and the particles and sounds they give off |
 | Recipes | crafting, furnaces, campfires, stonecutters, smithing tables, brewing |
 | What grows and stands in new land | ores, plants, trees, structures (`features`, `feature_rules`): [more on that](#what-grows-and-stands-in-new-land) |
+| Biomes | land of their own among the game's, with their ground, colours, fog, sounds, music and mobs: [more on that](#biomes-of-an-add-on) |
 | Structures (`.mcstructure`) | with the add-on's own blocks, and what its loot tables put into their chests |
 | Sounds | those that its mobs and their movements make, from `.ogg` files |
 | Particles | the effects in `particles/`, which its scripts, functions, events and movements show |
@@ -69,8 +70,26 @@ An add-on's rules put its trees, flowers and huts into land that players of both
 - **To try one** you need not look for new land: `/place feature marsh:willow` puts it where you stand, and
   `/place template marsh:addon/marsh/hide` a structure. Scripts have `dimension.placeFeature`.
 - **Land that is there already** stays as it is, so put such an add-on in before you explore.
-- **Left out** are caves (`cave_carver_feature` and its like), fossils, biomes of an add-on's own and structures out of many
-  pieces (`worldgen/`). The log names each.
+- **Left out** are caves (`cave_carver_feature` and its like), fossils and structures out of many pieces (`worldgen/`). The log
+  names each.
+
+### Biomes of an add-on
+
+A biome of an add-on is a biome for players of both editions: `/locate biome marsh:salt_marsh` finds it, F3 on Java names it,
+and rules, mobs and scripts of the add-on go by its tags.
+
+- **Where it is** `minecraft:replace_biomes` says: it takes a part of the land of other biomes, in patches. Flint gives it as much of
+  their land as Mojang's server does for the same `amount`. A biome without it is nowhere, on Bedrock too, and is left out.
+- **Its ground** is what the `minecraft:surface_builder` and the adjustments and steep slopes beside it say: a top, what is
+  below it, the bottom of its waters, puddles, a mesa's bands of clay, the layers of the Nether, blocks by a noise. The add-on's own
+  blocks can be in all of it. The hills and valleys stay those that were there, as on Bedrock.
+- **What lives and grows there**: whatever the rules of the add-on put into it, and besides that what is in the biome of the game
+  whose tags are most like its own. One tagged `swamp` has a swamp's trees and frogs. One with tags the game knows nothing of
+  has bare ground, with ores and caves like all land.
+- **How it looks and sounds** comes from the resource pack: colours of sky, water, grass and leaves, fog, ash and spores, ambient
+  sounds and music. What Java has no word for (how clear the water is, the lighting) is there for Bedrock players.
+- **Not taken**: what an add-on changes in a biome of the game's own.
+- **Other plugins** may bring biomes too, and nobody has to know of the others: [how plugins do the same](land.md#a-biome-among-the-games-own).
 
 ## What is different, and what is left out
 

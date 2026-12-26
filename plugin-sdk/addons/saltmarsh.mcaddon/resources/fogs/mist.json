@@ -1,0 +1,10 @@
+{
+  "format_version": "1.16.100",
+  "minecraft:fog_settings": {
+    "description": { "identifier": "marsh:mist" },
+    "distance": {
+      "air": { "fog_start": 0.6, "fog_end": 1.0, "fog_color": "#c9d3cf", "render_distance_type": "render" },
+      "water": { "fog_start": 0.0, "fog_end": 24.0, "fog_color": "#4c6b60", "render_distance_type": "fixed" }
+    }
+  }
+}

@@ -4,7 +4,7 @@
     "description": { "identifier": "marsh:overworld_hides", "places_feature": "marsh:hide" },
     "conditions": {
       "placement_pass": "surface_pass",
-      "minecraft:biome_filter": { "any_of": [{"test": "has_biome_tag", "value": "swamp"}, {"test": "has_biome_tag", "value": "river"}] }
+      "minecraft:biome_filter": { "any_of": [{"test": "has_biome_tag", "value": "swamp"}, {"test": "has_biome_tag", "value": "salt_marsh"}, {"test": "has_biome_tag", "value": "river"}] }
     },
     "distribution": {
       "iterations": 1,

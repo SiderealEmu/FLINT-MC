@@ -34,6 +34,7 @@ const { movement, variablesOf } = await import('../scripts/addon/moves.js')
 const { Mobs } = await import('../scripts/addon/mobs.js')
 const { Names } = await import('../scripts/addon/names.js')
 const { withOwn } = await import('../scripts/addon/nbt.js')
+const { ownBiomes } = await import('../scripts/addon/own-biomes.js')
 const { Particles } = await import('../scripts/addon/particles.js')
 const { MolangVariableMap, particleText } = await import('../scripts/addon/api/particles.js')
 const { coversGround, cross, elementsOf, geometries, sideAfter, tooLarge, turns } = await import('../scripts/addon/shapes.js')
@@ -418,4 +419,78 @@ test('structures with the names that things have in Flint', () => {
   // One with nothing of the add-on's own stays as it is, and one that ends too early is told.
   assert.equal(withOwn(theirs, namesOf(), new Map(), () => undefined), theirs)
   assert.throws(() => withOwn(theirs.slice(0, 40), names, states, table), /ends too early/)
+})
+
+test('biomes of an add-on, with their ground, looks and mobs', () => {
+  const biome = (id, components) => ({ 'minecraft:biome': { description: { identifier: id }, components: Object.fromEntries(Object.entries(components).map(([name, of]) => [`minecraft:${name}`, of])) } })
+  const takes = (targets, amount = 0.5, more = {}) => ({ replacements: [{ dimension: 'minecraft:overworld', targets, amount, ...more }] })
+  const files = {
+    'biomes/bog.json': biome('Cool:Bog', {
+      climate: { temperature: 0.7, downfall: 0.9, ash: 0.4 },
+      tags: { tags: ['animal', 'monster', 'swamp', 'overworld', 'bog', 'spawns_slimes_on_surface'] },
+      replace_biomes: takes(['minecraft:swampland', 'river', 'minecraft:no_such'], 0.3, { noise_frequency_scale: 2 }),
+      surface_builder: { builder: { type: 'minecraft:swamp', top_material: 'cool:moss', mid_material: { name: 'minecraft:dirt', states: { dirt_type: 'coarse' } }, max_puddle_depth_below_sea_level: 2 } },
+      surface_material_adjustments: { adjustments: [{ materials: { top_material: 'minecraft:mud' }, noise_frequency_scale: 0.0625, noise_range: [0.2, 1], height_range: ['variable.sea_level', 'variable.sea_level + 4'] }, { materials: { top_material: 'cool:moss' }, noise_frequency_scale: 0.25, noise_range: [-1, -0.2] }, { noise_frequency_scale: 0.25, noise_range: [0.2, 1] }] },
+      village_type: { type: 'taiga' },
+    }),
+    'biomes/bare.json': biome('cool:bare', { climate: { downfall: 0 }, tags: { tags: ['animal', 'odd'] }, replace_biomes: takes('minecraft:plains', 1) }),
+    'biomes/nowhere.json': biome('cool:nowhere', { climate: {} }),
+    'biomes/plains.json': biome('minecraft:plains', { climate: { temperature: 2 } }),
+    'biomes/odd.json': biome('cool:odd', { replace_biomes: takes('minecraft:plains'), surface_builder: { builder: { type: 'minecraft:overworld', top_material: 'gone:grass' } } }),
+    'biomes/bog.client_biome.json': { 'minecraft:client_biome': { description: { identifier: 'cool:bog' }, components: {
+      'minecraft:sky_color': { sky_color: '#FF8800' }, 'minecraft:fog_appearance': { fog_identifier: 'cool:mist' }, 'minecraft:water_appearance': { surface_color: [16, 32, 255], surface_opacity: 0.5 },
+      'minecraft:grass_appearance': { color: { color_map: 'swamp_grass' } }, 'minecraft:ambient_sounds': { loop: 'cool.hum' }, 'minecraft:biome_music': { music_definition: 'bog' },
+    } } },
+    'fogs/mist.json': { 'minecraft:fog_settings': { description: { identifier: 'cool:mist' }, distance: { air: { fog_start: 0.5, fog_end: 1, fog_color: '#112233', render_distance_type: 'render' }, water: { fog_start: 0, fog_end: 12, fog_color: '#445566', render_distance_type: 'fixed' } } } },
+    'sounds/music_definitions.json': { bog: { event_name: 'cool.tune', min_delay: 10, max_delay: 20 } },
+  }
+  const addon = Object.assign(addonOf(files), { merged: (path, inside = file => file) => inside(files[path] ?? {}) })
+  // (Both packs lie in one list here.)
+  addon.all = (_, folder) => Object.keys(files).filter(path => path.startsWith(`${folder}/`)).map(path => [path, files[path]])
+  const heard = { id: name => (name.startsWith('cool.') ? `cool:${name.slice(5)}` : undefined) }
+  const made = ownBiomes(addon, namesOf({ 'cool:moss': 'cool:moss' }), new Map(), heard)
+  const file = name => JSON.parse(made.files.find(({ path }) => path === `cool/worldgen/${name}.json`).contents)
+
+  const bog = file('biome/bog')
+  assert.equal(bog['flint:like'], 'minecraft:swamp')
+  assert.deepEqual(bog['flint:land'].takes, [{ dimension: 'minecraft:overworld', from: ['minecraft:swamp', 'minecraft:river'], share: 0.257, size: 250 }])
+  assert.deepEqual([bog.temperature, bog.downfall, bog.has_precipitation], [0.7, 0.9, true])
+  assert.deepEqual(bog.effects, { water_color: '#1020ff', grass_color_modifier: 'swamp' })
+  assert.deepEqual(bog.attributes, {
+    'minecraft:visual/sky_color': '#ff8800', 'minecraft:visual/fog_color': '#112233', 'minecraft:visual/water_fog_color': '#445566', 'minecraft:visual/water_fog_end_distance': 12,
+    'minecraft:visual/ambient_particles': [{ particle: { type: 'minecraft:ash' }, probability: 0.05 }],
+    'minecraft:audio/ambient_sounds': { loop: 'cool:hum' }, 'minecraft:audio/background_music': { default: { sound: 'cool:tune', min_delay: 200, max_delay: 400 } },
+  })
+  assert.deepEqual(bog['flint:bedrock'], { 'minecraft:water_appearance': { surface_opacity: 0.5 }, 'minecraft:grass_appearance': { color: { color_map: 'swamp_grass' } } })
+  // The ground: puddles first, then where the mud is, then what is everywhere.
+  const [{ if_true: high, then_run: ground }] = [bog['flint:land'].ground]
+  assert.equal(high.type, 'minecraft:above_preliminary_surface')
+  const [puddles, dry, moss, mud] = ground.sequence
+  assert.equal(puddles.then_run.if_true.anchor.absolute, 61)
+  assert.deepEqual([mud.if_true.noise, mud.if_true.min_threshold, mud.if_true.max_threshold], ['minecraft:surface', 0.2, 1])
+  assert.deepEqual([dry, moss].map(({ if_true: at }) => [at.noise, at.min_threshold, at.max_threshold]), [['cool:ground/bog_spread2', 0.2, 1], ['cool:ground/bog_spread2', -1, -0.2]])
+  assert.deepEqual([mud.then_run.if_true.anchor.absolute, mud.then_run.then_run.if_true.invert.anchor.absolute], [63, 68])
+  assert.deepEqual(file('noise/ground/bog_spread2'), { base_amplitude: 0.94, base_octave: -4, octave_count: 3 })
+  assert.equal(made.files.length, 3)
+  const blocks = JSON.stringify(ground).match(/"result_state":\{"name":"[^"]*"/g).map(one => one.split('"')[5])
+  assert.deepEqual([...new Set(blocks)].sort(), ['cool:moss', 'minecraft:dirt', 'minecraft:gravel', 'minecraft:mud', 'minecraft:water'])
+
+  // Tags that no biome of the game has: only what all land has, no monsters, and the animals of a farm.
+  const bare = file('biome/bare')
+  assert.deepEqual(bare['flint:like'].biome, 'minecraft:stony_peaks')
+  const { spawns_by_category: lives } = bare.attributes['minecraft:gameplay/natural_mob_spawns'].argument
+  assert.deepEqual([bare.has_precipitation, lives.monster, lives.creature.length], [false, [], 4])
+
+  assert.deepEqual([...made.ids], [['cool:bog', 'cool:bog'], ['cool:bare', 'cool:bare']])
+  const tagged = name => made.tags.find(({ tag }) => tag === `minecraft:${name}`)?.members
+  assert.deepEqual([tagged('is_overworld'), tagged('has_structure/village_taiga'), tagged('allows_surface_slime_spawns')], [['cool:bog', 'cool:bare'], ['cool:bog'], ['cool:bog']])
+  // They are among all others from here on.
+  assert.deepEqual(biomesOf({ test: 'has_biome_tag', value: 'bog' }), ['cool:bog'])
+  assert.ok(biomesOf({ test: 'has_biome_tag', value: 'swamp' }).includes('cool:bog'))
+  assert.deepEqual(biomesOf({ test: 'is_biome', value: 'cool:bog' }), ['cool:bog'])
+  assert.deepEqual(addon.notes, [
+    'biomes/nowhere.json: it is nowhere: it takes no land from any biome that there is (minecraft:replace_biomes)',
+    'biomes/plains.json: what an add-on changes in the biomes of the game is not taken',
+    'biomes/odd.json: there is no block gone:grass',
+  ])
 })

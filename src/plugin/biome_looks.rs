@@ -243,6 +243,10 @@ impl OwnBiome {
         if !music.is_empty() {
             set("biome_music", music.into());
         }
+        // What only Bedrock's files have a word for (`flint:bedrock`, as an add-on's biomes bring it).
+        for (name, more) in self.file.get("flint:bedrock").and_then(Value::as_object).into_iter().flatten() {
+            crate::game::plugin_packs::merge(c.entry(name.as_str()).or_insert(Value::Null), more);
+        }
         j!({ "format_version": "1.21.120", "minecraft:client_biome": { "description": { "identifier": self.id }, "components": c } })
     }
 }
@@ -343,6 +347,25 @@ mod tests {
         assert_eq!(fog["distance"]["air"], j!({ "fog_start": 0.92, "fog_end": 1.0, "fog_color": "#c0d8ff", "render_distance_type": "render" }));
         assert_eq!((&fog["distance"]["water"]["fog_color"], &fog["distance"]["water"]["fog_end"]), (&j!("#4f8fd6"), &j!(60.0)));
         assert!(sounds.is_empty());
+    }
+
+    #[test]
+    fn what_only_bedrock_has_a_word_for() {
+        let (files, _) = made(biome(
+            Home::Overworld,
+            j!({
+                "effects": { "water_color": "#4f8fd6", "grass_color": "#a8b08a" },
+                "flint:bedrock": {
+                    "minecraft:water_appearance": { "surface_opacity": 0.5 },
+                    "minecraft:grass_appearance": { "color": { "color_map": "swamp_grass" } },
+                    "minecraft:color_grading_identifier": { "color_grading_identifier": "minecraft:default_color_grading" }
+                }
+            }),
+        ));
+        let c = &files[FILE]["minecraft:client_biome"]["components"];
+        assert_eq!(c["minecraft:water_appearance"], j!({ "surface_color": "#4f8fd6", "surface_opacity": 0.5 }));
+        assert_eq!(c["minecraft:grass_appearance"], j!({ "color": { "color_map": "swamp_grass" } }));
+        assert_eq!(c["minecraft:color_grading_identifier"]["color_grading_identifier"], "minecraft:default_color_grading");
     }
 
     /// Vanilla's crimson forest, written for Java, comes out as Mojang wrote it for Bedrock.
