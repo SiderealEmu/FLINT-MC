@@ -10,7 +10,7 @@ function of a few lines that runs many times in a row; a round runs each case on
 fastest round counts (Java compiles while it runs, so give it 12 or more). `-x 8` runs everything
 eight times in a round and divides: the stopwatch counts whole milliseconds.
 """
-import json, os, sys
+import json, os, sys, time
 
 NS = 'speed'
 
@@ -59,6 +59,25 @@ CASES = {
     'loot_mob': (['loot replace block 5 -60 5 container.0 5 kill @e[tag=speed_two,limit=1]'], 10),
     'loot_chest': (['loot replace block 5 -60 5 container.0 27 loot minecraft:chests/simple_dungeon'], 5),
     'predicate': (['execute as @e[type=pig,limit=20,predicate=speed:grounded] run scoreboard players add #p speed 1', 'execute if predicate speed:chance run scoreboard players add #p speed 1'], 5),
+    'summon_as': (['execute summon marker run tag @s add speed_new', 'kill @e[tag=speed_new]'], 5),
+    'effects': (['effect give @e[tag=speed_two] speed 10 1 true', 'effect give @e[tag=speed_two] strength infinite 0 true', 'effect clear @e[tag=speed_two]'], 10),
+    'attributes': (['attribute @e[tag=speed_two,limit=1] max_health modifier add speed:m 2 add_value', 'attribute @e[tag=speed_two,limit=1] max_health modifier remove speed:m',
+                    'execute store result score #at speed run attribute @e[tag=speed_two,limit=1] movement_speed get 1000'], 10),
+    'merge_mob': (['data merge entity @e[tag=speed_two,limit=1] {CustomName:"a",Fire:0s}', 'data modify entity @e[tag=speed_two,limit=1] NoAI set value 1b'], 5),
+    'mob_items': (['item replace entity @e[tag=speed_two,limit=1] weapon.mainhand with iron_sword[custom_data={a:1}]',
+                   'execute as @e[tag=speed_two] if items entity @s weapon.mainhand iron_sword[custom_data~{a:1}] run scoreboard players add #it speed 1',
+                   'item replace entity @e[tag=speed_two,limit=1] weapon.mainhand with air'], 5),
+    'modify': (['item replace block 5 -60 5 container.1 with diamond_sword', 'item modify block 5 -60 5 container.1 speed:named', 'item modify block 5 -60 5 container.1 {type:"set_count",count:1}'], 5),
+    'chests': (['setblock 9 -60 5 chest{Items:[{Slot:0b,id:"stone",count:3},{Slot:1b,id:"diamond_sword",components:{damage:4}}]}', 'data modify block 9 -60 5 Items[0].count set value 5',
+                'execute if data block 9 -60 5 Items[{Slot:1b}] run setblock 9 -60 5 air'], 10),
+    'clone': (['clone 0 -61 0 15 -58 15 0 -52 0', 'fill 0 -52 0 15 -49 15 air'], 1),
+    'clone_few': (['clone 0 -61 0 3 -60 3 8 -52 8', 'fill 8 -52 8 11 -51 11 air'], 10),
+    'riders': (['ride @e[tag=speed_one,limit=1] mount @e[tag=speed_two,limit=1]', 'execute as @e[tag=speed_two] on passengers run scoreboard players add @s speed 1', 'ride @e[tag=speed_one,limit=1] dismount'], 5),
+    'hurt': (['damage @e[tag=speed_two,limit=1] 1 generic', 'data modify entity @e[tag=speed_two,limit=1] Health set value 10f'], 5),
+    'teams': (['team join speed @e[tag=speed_two]', 'execute if entity @e[team=speed] run scoreboard players add #te speed 1', 'team leave @e[tag=speed_two]'], 10),
+    'texts': (['data modify entity @e[type=text_display,limit=1] text set value [{text:"a "},{score:{name:"#c",objective:"speed"},color:"red"}]', 'bossbar set speed:bar value 5', 'bossbar set speed:bar value 6'], 10),
+    'heads': (['execute as @e[tag=speed_two] at @s anchored eyes facing 3 -60 9 run rotate @s ~ ~', 'execute as @e[tag=speed_two] at @s rotated as @s positioned ^ ^ ^1 run scoreboard players add #he speed 1'], 10),
+    'by_uuid': (['data modify entity 0-0-0-0-77 data.n set value 3', 'execute as 0-0-0-0-77 at @s run scoreboard players add @s speed 1'], 20),
     'returns': (['execute if function speed:yes run scoreboard players add #r speed 1', 'execute store result score #r speed run function speed:seven'], 50),
 }
 
@@ -68,7 +87,8 @@ SETUP = ['scoreboard objectives add speed dummy', 'scoreboard players set #a spe
          'data modify storage speed:a rows set value [' + ','.join(f'{{name:"row {i}",v:{i}}}' for i in range(97)) + ']', 'setblock 5 -60 5 chest', 'setblock 12 -60 12 diamond_ore', 'setblock 13 -60 12 oak_leaves[persistent=true]', 'stopwatch create speed:w'] + \
         [f'summon marker {x} -60 {z} {{Tags:["speed_m"],data:{{n:1}}}}' for x in range(0, 16) for z in range(0, 16)] + \
         [f'summon pig {x} -60 {z} {{NoAI:1b,Tags:["speed_p"],Silent:1b}}' for x in range(1, 16, 2) for z in range(1, 16, 2)] + \
-        ['summon marker 3 -60 3 {Tags:["speed_m","speed_one"]}', 'summon pig 6 -60 6 {NoAI:1b,Tags:["speed_p","speed_two"],Silent:1b}']
+        ['summon marker 3 -60 3 {Tags:["speed_m","speed_one"]}', 'summon pig 6 -60 6 {NoAI:1b,Tags:["speed_p","speed_two"],Silent:1b}',
+         'summon marker 7 -60 7 {UUID:[I;0,0,0,119],Tags:["speed_m"]}', 'summon text_display 8 -60 9 {Tags:["speed_m"],text:"x"}', 'team add speed', 'bossbar add speed:bar "bar"']
 
 
 def write(world):
@@ -92,6 +112,8 @@ def write(world):
             fn(f'{name}/run{suffix}', ['stopwatch restart speed:w'] + [f'function {NS}:{name}/hundred'] * times * more + ['return run stopwatch query speed:w 1000'])
     files[f'data/{NS}/predicate/grounded.json'] = json.dumps({'type': 'minecraft:entity_properties', 'entity': 'this', 'predicate': {'flags': {'is_on_ground': False}}})
     files[f'data/{NS}/predicate/chance.json'] = json.dumps({'type': 'minecraft:random_chance', 'chance': 0.5})
+    files[f'data/{NS}/item_modifier/named.json'] = json.dumps({'type': 'minecraft:sequence', 'functions': [
+        {'type': 'minecraft:set_name', 'name': {'text': 'named'}}, {'type': 'minecraft:set_damage', 'damage': 0.5}]})
     for path, text in files.items():
         path = os.path.join(base, path)
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -117,6 +139,9 @@ def main():
                   'kill @e[tag=speed_m]', 'kill @e[tag=speed_p]', 'stopwatch remove speed:w'):
             r.cmd(c)
         said = r.cmd('function speed:setup')
+        # (Vanilla finds entities of land that is only just kept a moment later.)
+        while '259' not in r.cmd('execute if entity @e[tag=speed_m]'):
+            time.sleep(0.2)
         best = {}
         for _ in range(rounds):
             for c in cases:

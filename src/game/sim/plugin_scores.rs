@@ -85,7 +85,7 @@ impl Sim {
             pl::ScorePlace::Sidebar => 1,
             pl::ScorePlace::BelowName => 2,
         };
-        if self.cmd.scores.slots[slot].as_deref() != name {
+        if self.cmd.scores.slots()[slot].as_deref() != name {
             self.set_display_slot(slot, name.map(str::to_string));
         }
         Ok(())

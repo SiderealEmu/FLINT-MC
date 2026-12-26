@@ -34,7 +34,33 @@ pub(super) struct Players {
     pub tape: Option<Arc<Tape>>,
     /// Who may have a name, by its hash (`small_hash`): made when a name is looked for (`named`),
     /// forgotten when somebody comes or goes.
-    names: std::sync::OnceLock<rustc_hash::FxHashMap<u64, smallvec::SmallVec<[i32; 2]>>>,
+    names: std::sync::OnceLock<Names>,
+}
+
+#[derive(Default)]
+struct Names {
+    by_hash: rustc_hash::FxHashMap<u64, smallvec::SmallVec<[i32; 2]>>,
+    /// Which letters they begin with: nobody has to look further for `#counter`.
+    first: [u64; 4],
+}
+
+impl Names {
+    /// Where the first letter of a name stands in `first`, in small letters.
+    fn first(name: &str) -> (usize, u64) {
+        let c = name.as_bytes().first().map_or(0, u8::to_ascii_lowercase);
+        (c as usize / 64, 1 << (c % 64))
+    }
+
+    fn add(&mut self, name: &str, id: i32) {
+        let (i, bit) = Self::first(name);
+        self.first[i] |= bit;
+        self.by_hash.entry(small_hash(name)).or_default().push(id);
+    }
+
+    fn get(&self, name: &str) -> &[i32] {
+        let (i, bit) = Self::first(name);
+        if self.first[i] & bit == 0 { &[] } else { self.by_hash.get(&small_hash(name)).map_or(&[], |ids| ids) }
+    }
 }
 
 /// A hash of a name that is the same in capitals and in small letters.
@@ -164,12 +190,12 @@ impl Players {
     pub fn named(&self, name: &str) -> Option<&Player> {
         self.complete();
         let names = self.names.get_or_init(|| {
-            let mut names = rustc_hash::FxHashMap::<_, smallvec::SmallVec<_>>::default();
-            self.map.iter().for_each(|(&id, p)| names.entry(small_hash(&p.snap.name)).or_default().push(id));
+            let mut names = Names::default();
+            self.map.iter().for_each(|(&id, p)| names.add(&p.snap.name, id));
             names
         });
         let is = |p: &&Player| p.snap.name.eq_ignore_ascii_case(name);
-        let found = names.get(&small_hash(name)).and_then(|ids| ids.iter().filter_map(|id| self.map.get(id)).filter(is).min_by_key(|p| p.online_place()));
+        let found = names.get(name).iter().filter_map(|id| self.map.get(id)).filter(is).min_by_key(|p| p.online_place());
         #[cfg(test)]
         assert_eq!(found.map(|p| p.snap.id), self.map.values().filter(is).min_by_key(|p| p.online_place()).map(|p| p.snap.id), "the index of names is old");
         found

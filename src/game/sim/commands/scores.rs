@@ -78,9 +78,9 @@ impl Sim {
         if self.tracked(name) {
             self.sb_send(gone);
         }
-        for s in self.cmd.scores.slots.iter_mut() {
-            if s.as_deref() == Some(name) {
-                *s = None;
+        for i in 0..SLOTS.len() {
+            if self.cmd.scores.slots()[i].as_deref() == Some(name) {
+                self.cmd.scores.show(i, None);
             }
         }
         self.cmd.scores.take(name)
@@ -107,7 +107,7 @@ impl Sim {
 
     /// Shown in a display slot, so clients hear about its scores.
     fn tracked(&self, obj: &str) -> bool {
-        self.cmd.scores.slots.iter().any(|s| s.as_deref() == Some(obj))
+        self.cmd.scores.slots().iter().any(|s| s.as_deref() == Some(obj))
     }
 
     fn sb_send(&self, ev: CmdEvent) {
@@ -134,7 +134,7 @@ impl Sim {
     /// Change a score (vanilla `getOrCreatePlayerScore` and `ScoreAccess.set`) in the objective
     /// at a place in the list: made as 0 if there is none; the display name is copied for
     /// auto-updating objectives, and clients hear of any change.
-    fn change_score(&mut self, at: usize, holder: &Holder, f: impl FnOnce(i32) -> i32) -> i32 {
+    pub(super) fn change_score(&mut self, at: usize, holder: &Holder, f: impl FnOnce(i32) -> i32) -> i32 {
         let auto = if self.cmd.scores.objectives[at].display_auto_update { self.auto_display(holder) } else { None };
         let (value, changed) = self.cmd.scores.score_in(at, holder, |s, new| {
             let value = f(s.value);
@@ -155,10 +155,10 @@ impl Sim {
     }
 
     /// `onScoreChanged`.
-    fn score_changed(&mut self, at: usize, holder: &Holder) {
+    pub(super) fn score_changed(&mut self, at: usize, holder: &Holder) {
         self.cmd.scores.dirty = true;
         let o = &self.cmd.scores.objectives[at];
-        if self.tracked(&o.name)
+        if o.shown
             && let Some(s) = o.scores.get(holder)
         {
             self.sb_send(Self::score_event(holder, &o.name, s));
@@ -174,7 +174,7 @@ impl Sim {
 
     /// `resetAllPlayerScores`.
     fn reset_all_scores(&mut self, holder: &Holder) {
-        if self.cmd.scores.forget(holder) && self.cmd.scores.slots.iter().any(Option::is_some) {
+        if self.cmd.scores.forget(holder) && self.cmd.scores.slots().iter().any(Option::is_some) {
             self.sb_send(CmdEvent::ResetScore { holder: holder.to_string(), objective: None });
         }
     }
@@ -193,7 +193,7 @@ impl Sim {
     fn start_tracking(&self, obj: &str) -> Vec<CmdEvent> {
         let Some(o) = self.cmd.scores.objective(obj) else { return Vec::new() };
         let mut out = vec![Self::objective_event(o, 0)];
-        for (i, s) in self.cmd.scores.slots.iter().enumerate() {
+        for (i, s) in self.cmd.scores.slots().iter().enumerate() {
             if s.as_deref() == Some(obj) {
                 out.push(CmdEvent::DisplayObjective { slot: i as u8, name: obj.to_string() });
             }
@@ -207,10 +207,8 @@ impl Sim {
 
     /// `ServerScoreboard.setDisplayObjective`.
     pub(in crate::game::sim) fn set_display_slot(&mut self, slot: usize, obj: Option<String>) {
-        let old = self.cmd.scores.slots[slot].clone();
         let was_tracked = obj.as_deref().is_some_and(|o| self.tracked(o));
-        self.cmd.scores.slots[slot] = obj.clone();
-        self.cmd.scores.dirty = true;
+        let old = self.cmd.scores.show(slot, obj.clone());
         if let Some(old) = old.filter(|o| Some(o) != obj.as_ref()) {
             if self.tracked(&old) {
                 self.sb_send(CmdEvent::DisplayObjective { slot: slot as u8, name: obj.clone().unwrap_or_default() });
@@ -305,7 +303,7 @@ impl Sim {
             p.send(Event::Cmd(Arc::new(CmdEvent::Team { name: t.name.clone(), method: 0, info: Some(Self::team_info(t)), members: t.members.clone() })));
         }
         let mut done: Vec<&str> = Vec::new();
-        for o in self.cmd.scores.slots.iter().flatten() {
+        for o in self.cmd.scores.slots().iter().flatten() {
             if done.contains(&o.as_str()) {
                 continue;
             }
@@ -533,14 +531,14 @@ impl Sim {
                 let slot = SLOTS.iter().position(|s| *s == slot_name).unwrap_or(1);
                 if a.has("objective") {
                     let name = self.objective_arg(a, "objective")?;
-                    if self.cmd.scores.slots[slot].as_deref() == Some(name.as_str()) {
+                    if self.cmd.scores.slots()[slot].as_deref() == Some(name.as_str()) {
                         return Err(CmdError::key("commands.scoreboard.objectives.display.alreadySet"));
                     }
                     let display = self.cmd.scores.objective(&name).map(|o| o.display.clone()).unwrap_or_default();
                     self.set_display_slot(slot, Some(name));
                     ok!(self, src, Text::tr("commands.scoreboard.objectives.display.set", vec![t(slot_name), display]), true);
                 } else {
-                    if self.cmd.scores.slots[slot].is_none() {
+                    if self.cmd.scores.slots()[slot].is_none() {
                         return Err(CmdError::key("commands.scoreboard.objectives.display.alreadyEmpty"));
                     }
                     self.set_display_slot(slot, None);
@@ -701,29 +699,11 @@ impl Sim {
                     for s in &sources {
                         let (mut sv, new_source) = self.cmd.scores.score_in(from, s, |s, new| (s.value, new));
                         let mut tv = v;
-                        match op {
-                            Operation::Set => tv = sv,
-                            Operation::Add => tv = tv.wrapping_add(sv),
-                            Operation::Sub => tv = tv.wrapping_sub(sv),
-                            Operation::Mul => tv = tv.wrapping_mul(sv),
-                            Operation::Div => {
-                                if sv == 0 {
-                                    return Err(CmdError::key("arguments.operation.div0"));
-                                }
-                                tv = floor_div(tv, sv);
-                            }
-                            Operation::Mod => {
-                                if sv == 0 {
-                                    return Err(CmdError::key("arguments.operation.div0"));
-                                }
-                                tv = floor_mod(tv, sv);
-                            }
-                            Operation::Min => tv = tv.min(sv),
-                            Operation::Max => tv = tv.max(sv),
-                            Operation::Swap => std::mem::swap(&mut tv, &mut sv),
-                        }
                         if *op == Operation::Swap {
+                            std::mem::swap(&mut tv, &mut sv);
                             self.write_score(from, s, sv, new_source);
+                        } else {
+                            tv = super::quick::reckon(*op, tv, sv).ok_or_else(|| CmdError::key("arguments.operation.div0"))?;
                         }
                         self.write_score(to, &tgt, tv, std::mem::take(&mut new));
                         v = tv;
@@ -1122,14 +1102,14 @@ impl Sim {
 }
 
 /// Java `Math.floorDiv`.
-fn floor_div(a: i32, b: i32) -> i32 {
+pub(super) fn floor_div(a: i32, b: i32) -> i32 {
     let q = a.wrapping_div(b);
     // (`i32::MIN % -1` would end the server.)
     if (a.wrapping_rem(b) != 0) && ((a < 0) != (b < 0)) { q - 1 } else { q }
 }
 
 /// Java `Math.floorMod`.
-fn floor_mod(a: i32, b: i32) -> i32 {
+pub(super) fn floor_mod(a: i32, b: i32) -> i32 {
     a.wrapping_sub(floor_div(a, b).wrapping_mul(b))
 }
 
@@ -1221,6 +1201,41 @@ mod tests {
         // The UUID of nothing is a plain name.
         let out = s.console_command(&format!("scoreboard players list {uuid}"), false);
         assert_eq!(out, vec![format!("{uuid} has no scores to show")]);
+    }
+
+    /// Whoever is on a team stays on it when others go, and `execute store` knows its objective
+    /// again when others went, but not one that only has its name.
+    #[test]
+    fn teams_and_objectives_outlast_others() {
+        use crate::game::sim::environment_tests::join;
+        use crate::game::sim::redstone_tests::sim;
+        let mut s = sim("scores-outlast");
+        let (_, _rx) = join(&mut s, [0.5, -60.0, 0.5]);
+        let mut cmd = |c: &str| s.console_command(c, false).concat();
+        for i in 1..=3 {
+            cmd(&format!("team add t{i}"));
+            cmd(&format!("scoreboard objectives add o{i} dummy"));
+            cmd(&format!("summon marker {i} 1 0 {{Tags:[m{i}]}}"));
+            cmd(&format!("team join t{i} @e[tag=m{i}]"));
+        }
+        cmd("team join t3 p1000");
+        cmd("team join t3 #name");
+        cmd("team remove t1");
+        for (who, teams) in [("tag=m1", 0b1000), ("tag=m2", 0b0010), ("tag=m3", 0b0100), ("type=player", 0b0100)] {
+            for (i, team) in ["", "t2", "t3", "t1"].iter().enumerate() {
+                let there = teams & (if i == 0 { 8 } else { 1 << i }) != 0;
+                assert_eq!(cmd(&format!("execute if entity @e[{who},team={team}]")).contains("passed"), there, "{who} {team}");
+                assert_eq!(cmd(&format!("execute if entity @e[{who},team=!{team}]")).contains("passed"), !there, "{who} not {team}");
+            }
+        }
+        assert!(cmd("team list t3").contains("3 members"), "{}", cmd("team list t3"));
+        cmd("team leave p1000");
+        assert!(!cmd("execute if entity @a[team=t3]").contains("passed"));
+        // The first objective goes while the result of its removal is on its way to the last.
+        cmd("execute store result score #n o3 run scoreboard objectives remove o1");
+        assert!(cmd("scoreboard players get #n o3").contains("has 2 "));
+        cmd("execute store result score #n o2 run scoreboard objectives remove o2");
+        assert!(cmd("scoreboard players list #n").contains("1 score"), "{}", cmd("scoreboard players list #n"));
     }
 
     /// Vanilla `ServerPlayer.doTick`: a criterion is written when its value changes, so a

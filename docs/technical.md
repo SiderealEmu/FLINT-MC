@@ -399,7 +399,10 @@ what it sends.
   the same `execute as @a at @s if score ...`. When a function is loaded, Flint notes which
   lines begin alike and what each command can change. What a beginning came to is kept for the
   lines below until something it depends on changes, and where nobody is left, all lines that
-  share it are passed over in one step ([`share.rs`](../src/game/sim/commands/share.rs)). A look
+  share it are passed over in one step ([`share.rs`](../src/game/sim/commands/share.rs)). Sums
+  with scores and lines that only run if a score is right are the bulk of most packs, so they
+  have a way of their own through the code that copies nothing
+  ([`quick.rs`](../src/game/sim/commands/quick.rs)). A look
   at an entity's or a block's data (`if data`, `@e[nbt={...}]`, `if items`) works out the fields
   it names instead of the whole save file entry, `/data` compares without copying, predicates
   become checks when the packs load, and whether a place is loaded is remembered until players
