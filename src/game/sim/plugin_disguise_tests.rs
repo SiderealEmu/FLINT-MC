@@ -248,7 +248,8 @@ fn a_shape_brings_its_bones() {
     let list = shown_as_mobs(&seen);
     assert_eq!(list[0].id, a);
     let bones: Vec<i32> = list[1..].iter().map(|m| m.id).collect();
-    assert_eq!(bones.len(), 14);
+    // (Fourteen, and two that make its shadow.)
+    assert_eq!(bones.len(), 16);
     assert!(bones.iter().all(|b| !s.players.contains_key(b) && !s.mobs.list.contains_key(b)));
     let next = s.alloc_id();
     assert!(!bones.contains(&next));
