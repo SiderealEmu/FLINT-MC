@@ -3439,11 +3439,11 @@ fn bedrock_pack(
         {
             files.push((
                 format!("attachables/{}.json", it.icon),
-                json(super::item_uses::bedrock_attachable(
+                json(super::wings::attachable(
                     &it.id,
                     piece,
-                    look,
-                    worn.as_ref().map(|(path, _)| path.as_str()),
+                    Some(worn.as_ref().map_or(&super::item_uses::bedrock_picture(piece, look), |(path, _)| path)),
+                    None,
                 )),
             ));
         }

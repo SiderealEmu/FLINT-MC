@@ -19,7 +19,7 @@ use super::item_uses::{self, Kind};
 use super::pack_files::{Extra, joined};
 use super::pictured::{Picture, flat_picture};
 use super::skins::OwnSkin;
-use super::{ArmourLook, ArmourPiece, HeldPose};
+use super::{ArmourPiece, HeldPose, wings};
 use crate::bedrock::hand::{self, Thing};
 use crate::bedrock::mannequin;
 use crate::data::items::{self, slot};
@@ -431,8 +431,32 @@ impl Meal {
     }
 }
 
+/// The layers of what is worn that people show, as the files of Java's packs name them.
+const LAYERS: [&str; 3] = ["humanoid", "humanoid_leggings", "wings"];
+const WINGS: usize = 2;
+
+/// The picture of a layer of what the game's own things look like when they are worn, in Bedrock's own pack.
+fn the_games_picture(asset: &str, layer: usize) -> Option<String> {
+    let name = match (asset.strip_prefix("minecraft:")?, layer) {
+        ("elytra", WINGS) => return Some(wings::ELYTRA.into()),
+        (_, WINGS) => return None,
+        ("chainmail", _) => "chain",
+        ("turtle_scute", 0) => "turtle",
+        (name @ ("leather" | "copper" | "iron" | "gold" | "diamond" | "netherite"), _) => name,
+        _ => return None,
+    };
+    Some(format!("textures/models/armor/{name}_{}", layer + 1))
+}
+
+/// Whether something is worn that looks as the game's own does, though its item does not by itself.
+fn borrows(s: &ItemStack, asset: &str) -> bool {
+    let usual = ItemStack::new(s.id, 1);
+    let usual = usual.whole("equippable").and_then(|e| Some(full(e.as_compound()?.str("asset_id")?)));
+    (0..LAYERS.len()).any(|layer| the_games_picture(asset, layer).is_some()) && usual.is_none_or(|usual| usual != asset)
+}
+
 impl Ways {
-    fn of(s: &ItemStack, assets: &BTreeMap<String, [bool; 2]>) -> Ways {
+    fn of(s: &ItemStack, assets: &BTreeMap<String, [bool; 3]>) -> Ways {
         let (worn, asset) = match s.own_equippable() {
             Ok(c) => (slot_named(c.str("slot").unwrap_or_default()), c.str("asset_id").map(full)),
             Err(true) => (s.info().equip_slot, None),
@@ -443,7 +467,7 @@ impl Ways {
             let (nutrition, saturation, always) = s.food().map_or((0, 0, true), |f| (f.nutrition, f.saturation.to_bits(), f.always));
             Meal { nutrition, saturation, always, ticks: ticks.min(u16::MAX as u32) as u16, drink: s.is_drunk(), held: held_as(s) }
         });
-        Ways { base: s.id, most: s.max_stack(), wear: s.max_damage(), worn, asset: asset.filter(|a| assets.contains_key(a)), food }
+        Ways { base: s.id, most: s.max_stack(), wear: s.max_damage(), worn, asset: asset.filter(|a| assets.contains_key(a) || borrows(s, a)), food }
     }
 }
 
@@ -493,12 +517,19 @@ fn needs(s: &ItemStack) -> Option<&str> {
 
 /// Whether Bedrock's players have to be told of a stack for what it says itself, whatever looks packs bring.
 fn is_to_be_told(s: &ItemStack) -> bool {
-    needs(s).is_some() || is_unusual(s, &Ways::of(s, &BTreeMap::new()))
+    let ways = Ways::of(s, &BTreeMap::new());
+    needs(s).is_some() || ways.asset.is_some() || is_unusual(s, &ways)
 }
 
 /// Whether data packs give out any such.
 pub fn any_given() -> bool {
     given::stacks().iter().any(is_to_be_told)
+}
+
+/// Whether Bedrock's players are told of one of the game's own as nothing but itself. (Its elytra are left as they are, but
+/// there may be others.)
+fn is_itself(name: &str) -> bool {
+    item_uses::is_the_games_alone(name) && name != "elytra"
 }
 
 fn slot_named(name: &str) -> u8 {
@@ -521,9 +552,8 @@ pub struct Looks {
     definitions: HashMap<String, Node<Option<u16>>>,
     /// Those of the game's own (`diamond_block`) that data packs give to other things, or whose items they have used otherwise.
     of_the_games: HashMap<String, Node<Option<u16>>>,
-    /// What armour looks like when it is worn (`assets/<pack>/equipment/*.json`), and whether there is a picture for the upper
-    /// and the lower half.
-    assets: BTreeMap<String, [bool; 2]>,
+    /// What things look like when they are worn (`assets/<pack>/equipment/*.json`), and for which of the `LAYERS` there is a picture.
+    assets: BTreeMap<String, [bool; 3]>,
     /// With the item of the game's each stands for.
     items: Vec<Item>,
     bases: Vec<u16>,
@@ -632,7 +662,7 @@ impl Looks {
     /// The item as which Bedrock's players are sent a stack, if it is not the stack's own.
     pub fn of(&self, s: &ItemStack) -> Option<&Item> {
         let says = &s.components.as_ref()?.0;
-        if self.items.is_empty() || !says.iter().any(|(name, _)| self.about.contains(plain(name))) || item_uses::is_the_games_alone(s.info().name) {
+        if self.items.is_empty() || !says.iter().any(|(name, _)| self.about.contains(plain(name))) || is_itself(s.info().name) {
             return None;
         }
         let look = self.look(s).filter(|l| self.usual.get(&s.id) != Some(l));
@@ -929,26 +959,33 @@ impl<'a> Found<'a> {
                     icon
                 }
             };
-            let worn = match uses.kind {
-                Kind::Armour(piece, look) => Some((piece, look)),
-                _ => item_uses::piece_of(ways.worn).filter(|_| ways.asset.is_some()).map(|p| (p, ArmourLook::Iron)),
+            // The picture of a layer of what is worn.
+            let mut picture = |asset: &str, layer: usize| {
+                let Some(have) = looks.assets.get(asset) else { return the_games_picture(asset, layer) };
+                // (By a number: consoles take no long paths.)
+                let path = format!("textures/models/armor/flint_{}_{}", looks.assets.keys().position(|k| k == asset).unwrap_or(0), layer + 1);
+                if have[layer] && made.insert(path.clone()) {
+                    into.insert(format!("{path}.png"), worn_picture(asset, layer, &files)?);
+                }
+                have[layer].then_some(path)
+            };
+            let asset = ways.asset.as_deref().or((info.name == "elytra").then_some("minecraft:elytra"));
+            let worn = match (uses.kind, item_uses::piece_of(ways.worn), asset) {
+                (Kind::Armour(piece, look), _, None) => Some((piece, Some(item_uses::bedrock_picture(piece, look)), None)),
+                (_, Some(piece), Some(asset)) => {
+                    let wings = matches!(piece, ArmourPiece::Chestplate).then(|| picture(asset, WINGS)).flatten();
+                    Some((piece, picture(asset, usize::from(matches!(piece, ArmourPiece::Leggings))), wings))
+                }
+                _ => None,
             };
             match worn {
-                Some((piece, like)) => {
-                    let lower = matches!(piece, ArmourPiece::Leggings);
-                    let own = ways.asset.as_ref().filter(|a| looks.assets[*a][usize::from(lower)]);
-                    // (By a number: consoles take no long paths.)
-                    let path = own.map(|a| {
-                        format!("textures/models/armor/flint_{}_{}", looks.assets.keys().position(|k| k == a).unwrap_or(0), if lower { 2 } else { 1 })
-                    });
-                    if let (Some(path), Some(asset)) = (&path, own)
-                        && made.insert(path.clone())
-                        && let Some(png) = worn_picture(asset, lower, &files)
-                    {
-                        into.insert(format!("{path}.png"), png);
-                    }
-                    let attachable = item_uses::bedrock_attachable(&own_id, piece, like, path.as_deref());
+                Some((_, None, None)) => {}
+                Some((piece, armour, on_back)) => {
+                    let attachable = wings::attachable(&own_id, piece, armour.as_deref(), on_back.as_deref());
                     files_of_it.push((format!("attachables/{name}.json"), attachable.to_string().into_bytes()));
+                    if armour.is_some() && on_back.is_some() {
+                        files_of_it.push((wings::CONTROLLER_FILE.into(), wings::controller().to_string().into_bytes()));
+                    }
                 }
                 None => {
                     let telling = |l: &&Look| l.needs_telling() || ways.worn == slot::HEAD;
@@ -1006,27 +1043,26 @@ pub fn in_parts<T: Sync, R: Send>(all: &[T], f: &(dyn Fn(&T) -> R + Sync)) -> Ve
     })
 }
 
-/// Which halves an armour's look has pictures for, if any.
-fn worn(v: &Json, files: &Files) -> Option<[bool; 2]> {
-    let has = |layer: &str| v["layers"][layer][0]["texture"].as_str().is_some_and(|t| files.picture(&half(layer, t)).is_some());
-    let have = [has("humanoid"), has("humanoid_leggings")];
+/// Which layers of what is worn have pictures, if any.
+fn worn(v: &Json, files: &Files) -> Option<[bool; 3]> {
+    let have = LAYERS.map(|layer| v["layers"][layer][0]["texture"].as_str().is_some_and(|t| files.picture(&drawn(layer, t)).is_some()));
     have.contains(&true).then_some(have)
 }
 
-fn half(layer: &str, texture: &str) -> String {
+fn drawn(layer: &str, texture: &str) -> String {
     let texture = full(texture);
     let (ns, name) = texture.split_once(':').unwrap_or_default();
     format!("{ns}:entity/equipment/{layer}/{name}")
 }
 
-/// The picture of an armour's look for one half, its layers in one.
-fn worn_picture(asset: &str, lower: bool, files: &Files) -> Option<Vec<u8>> {
-    let layer = if lower { "humanoid_leggings" } else { "humanoid" };
+/// The picture of one of the `LAYERS` of what is worn, what is drawn over one another in one.
+fn worn_picture(asset: &str, layer: usize, files: &Files) -> Option<Vec<u8>> {
+    let layer = LAYERS[layer];
     let (ns, name) = asset.split_once(':')?;
     let v: Json = serde_json::from_slice(files.packs.get(&format!("assets/{ns}/equipment/{name}.json"))?).ok()?;
     let mut out = None;
     for one in v["layers"][layer].as_array()? {
-        let Some(picture) = one["texture"].as_str().and_then(|t| files.picture(&half(layer, t))) else { continue };
+        let Some(picture) = one["texture"].as_str().and_then(|t| files.picture(&drawn(layer, t))) else { continue };
         out = Some(match out {
             None => picture,
             Some(under) => shape::over(under, &picture),

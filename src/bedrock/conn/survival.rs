@@ -464,6 +464,9 @@ fn same_name(want: Option<u8>, got: u8) -> bool {
     }
 }
 
+/// The window and slot of what is worn on the chest.
+const ON_CHEST: (u32, usize) = (WINDOW_ARMOUR, 1);
+
 /// Tracked index (internal slot, or CURSOR) -> InventorySlot window and slot.
 fn window_slot(i: usize) -> Option<(u32, u32)> {
     Some(match i {
@@ -623,8 +626,11 @@ impl Conn {
         self.send(INVENTORY_CONTENT, |b| {
             b.uvar(window);
             b.uvar(items.len() as u32);
-            for (s, id, bundle) in items {
-                item::write_instance_bundle(b, s, *id, *bundle);
+            for (i, (s, id, bundle)) in items.iter().enumerate() {
+                match (window, i) {
+                    ON_CHEST => item::wings::write_on_chest(b, s, *id),
+                    _ => item::write_instance_bundle(b, s, *id, *bundle),
+                }
             }
             b.u8(0); // full container name: id
             b.bool(false); // no dynamic id
@@ -656,7 +662,10 @@ impl Conn {
             b.uvar(slot);
             b.bool(false); // no container name
             b.bool(false); // no storage item
-            item::write_instance_bundle(b, s, id, bundle);
+            match (window, slot as usize) {
+                ON_CHEST => item::wings::write_on_chest(b, s, id),
+                _ => item::write_instance_bundle(b, s, id, bundle),
+            }
         });
     }
 
@@ -1000,12 +1009,12 @@ impl Conn {
             }
         });
         self.bundle_flush();
-        if self.differing_req.take_if(|r| *r == req).is_some() && ok {
-            // The client holds what it picked; show it what it was given.
-            for (slot, s) in slots {
-                if let Some(t) = tracked(*slot) {
-                    self.inventory_slot(t, s);
-                }
+        // The client holds what it picked; show it what it was given.
+        let differs = self.differing_req.take_if(|r| *r == req).is_some();
+        for (slot, s) in slots.into_iter().filter(|_| ok) {
+            // (What glides is elytra to the client on its chest, and itself anywhere else.)
+            if let Some(t) = tracked(*slot).filter(|_| differs || item::wings::is_shown_as(s)) {
+                self.inventory_slot(t, s);
             }
         }
     }

@@ -1,6 +1,6 @@
 use super::super::content::{Declared, Registry, check, get, tests::with_content};
 use super::super::zip;
-use super::super::{PackEdition, PackFile};
+use super::super::{ArmourLook, PackEdition, PackFile};
 use super::*;
 use crate::command::args::item_stack;
 use crate::game::sim::commands::start_packs::own_process;
@@ -101,11 +101,14 @@ fn what_data_packs_give_out_is_known_beforehand() {
 #[test]
 fn an_item_keeps_its_ways() {
     let plain = r#"{"model":{"type":"model","model":"wands:item/fire"}}"#;
-    let armour = r#"{"layers":{"humanoid":[{"texture":"wands:ice"}],"humanoid_leggings":[{"texture":"wands:gone"}]}}"#;
+    let armour = r#"{"layers":{"humanoid":[{"texture":"wands:ice"}],"humanoid_leggings":[{"texture":"wands:gone"}],"wings":[{"texture":"wands:ice"}]}}"#;
+    let wings = r#"{"layers":{"wings":[{"texture":"wands:ice","use_player_texture":true}]}}"#;
     let pack = [
         ("wands/items/wand.json", plain.into()),
         ("wands/equipment/ice.json", armour.into()),
+        ("wands/equipment/wings.json", wings.into()),
         ("wands/textures/entity/equipment/humanoid/ice.png", picture([1, 2, 3, 255])),
+        ("wands/textures/entity/equipment/wings/ice.png", picture([4, 5, 6, 255])),
     ];
     let packs: BTreeMap<String, Vec<u8>> = pack
         .into_iter()
@@ -123,6 +126,13 @@ fn an_item_keeps_its_ways() {
         "potion[item_model=\"wands:wand\"]",
         "leather_boots[equippable={slot:\"feet\",asset_id:\"wands:ice\"}]",
         "elytra[item_model=\"wands:wand\"]",
+        // With wings of the pack's, over armour and alone, and with those of the game's.
+        "iron_chestplate[glider={},equippable={slot:\"chest\",asset_id:\"wands:ice\"}]",
+        "elytra[equippable={slot:\"chest\",asset_id:\"wands:wings\"}]",
+        "iron_chestplate[glider={},equippable={slot:\"chest\",asset_id:\"minecraft:elytra\"}]",
+        "stick[equippable={slot:\"legs\",asset_id:\"minecraft:chainmail\"}]",
+        // As it always is.
+        "iron_chestplate[equippable={slot:\"chest\",asset_id:\"minecraft:iron\"}]",
     ];
     let stacks = stacks.map(|s| item_stack(s).unwrap());
     let mut files = BTreeMap::new();
@@ -135,11 +145,28 @@ fn an_item_keeps_its_ways() {
     assert_eq!(kind(3), Some(("Carved Pumpkin", Kind::Plain)));
     assert_eq!(kind(4), Some(("Potion", Kind::Food { drink: true })));
     assert_eq!(kind(5), Some(("Leather Boots", Kind::Armour(ArmourPiece::Boots, ArmourLook::Leather))));
-    assert_eq!(kind(6), None);
+    assert_eq!(kind(6), Some(("Elytra", Kind::Plain)));
+    assert_eq!(kind(7), Some(("Iron Chestplate", Kind::Armour(ArmourPiece::Chestplate, ArmourLook::Iron))));
+    assert_eq!((kind(8), kind(10), kind(11)), (Some(("Elytra", Kind::Plain)), Some(("Stick", Kind::Plain)), None));
     // A look on the head is drawn there, armour with its own picture, and everything has another id.
     let worn = |i: usize| String::from_utf8(files[&format!("attachables/{}.json", looks.of(&stacks[i]).unwrap().id.replace(':', "_"))].clone()).unwrap();
     assert!(worn(3).contains("geometry.flint_look_") && worn(5).contains("textures/models/armor/flint_0_1"), "{} {}", worn(3), worn(5));
     assert!(files.contains_key("textures/models/armor/flint_0_1.png"));
+    let drawn = |i: usize| {
+        let about = serde_json::from_str::<Json>(&worn(i)).unwrap()["minecraft:attachable"]["description"].clone();
+        let all = |of: &str| {
+            about[of].as_object().unwrap().iter().filter(|(k, _)| !k.contains("enchanted")).map(|(_, v)| v.as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        (all("geometry"), all("textures"), about["render_controllers"].as_array().unwrap().len())
+    };
+    let (plate, back) = ("geometry.humanoid.armor.chestplate".to_string(), "geometry.elytra".to_string());
+    let own = |layer: &str| format!("textures/models/armor/flint_{layer}");
+    assert_eq!(drawn(6), (vec![back.clone()], vec![wings::ELYTRA.to_string()], 1));
+    assert_eq!(drawn(7), (vec![plate, back.clone()], vec![own("0_1"), own("0_3")], 2));
+    assert_eq!(drawn(8), (vec![back.clone()], vec![own("1_3")], 1));
+    assert_eq!(drawn(9), (vec![back], vec![wings::ELYTRA.to_string()], 1));
+    assert_eq!(drawn(10).1, ["textures/models/armor/chain_2"]);
+    assert!(files.contains_key(wings::CONTROLLER_FILE) && files.contains_key("textures/models/armor/flint_1_3.png"));
     let ids: BTreeSet<i16> = looks.items.iter().map(|it| it.bedrock_id).collect();
     assert_eq!((ids.len(), ids.first()), (looks.items.len(), Some(&900)));
 }

@@ -15,13 +15,20 @@ use crate::nbt::Tag;
 /// it has the `glider` component (elytra do unless it was removed), it is worn in its
 /// equippable slot, and the next point of wear won't break it.
 pub(crate) fn can_glide_using(s: &ItemStack, slot: usize) -> bool {
+    // `nextDamageWillBreak`.
+    let breaks = || s.is_damageable() && s.component("unbreakable").is_none() && s.damage() + 1 >= s.max_damage();
+    glider_slot(s) == Some(slot) && !breaks()
+}
+
+/// The armor slot in which a stack lets its wearer glide, broken or not.
+pub(crate) fn glider_slot(s: &ItemStack) -> Option<usize> {
     if s.is_empty() {
-        return false;
+        return None;
     }
     let removed = s.components.as_ref().is_some_and(|c| c.get("!minecraft:glider").is_some());
     let glider = s.component("glider").is_some() || s.info().name == "elytra" && !removed;
     if !glider {
-        return false;
+        return None;
     }
     let wants = match s.component("equippable") {
         Some(Tag::Compound(c)) => match c.str("slot").map(|x| x.trim_start_matches("minecraft:")) {
@@ -33,16 +40,13 @@ pub(crate) fn can_glide_using(s: &ItemStack, slot: usize) -> bool {
         },
         _ => s.info().equip_slot,
     };
-    let here = match slot {
-        inventory::FEET => item_slot::FEET,
-        inventory::LEGS => item_slot::LEGS,
-        inventory::CHEST => item_slot::CHEST,
-        inventory::HEAD => item_slot::HEAD,
-        _ => return false,
-    };
-    // `nextDamageWillBreak`.
-    let breaks = s.is_damageable() && s.component("unbreakable").is_none() && s.damage() + 1 >= s.max_damage();
-    wants == here && !breaks
+    match wants {
+        item_slot::FEET => Some(inventory::FEET),
+        item_slot::LEGS => Some(inventory::LEGS),
+        item_slot::CHEST => Some(inventory::CHEST),
+        item_slot::HEAD => Some(inventory::HEAD),
+        _ => None,
+    }
 }
 
 /// The armor slots holding gliders that work.

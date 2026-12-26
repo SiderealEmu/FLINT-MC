@@ -114,6 +114,7 @@ pub mod updates;
 mod watch;
 pub mod web;
 pub mod whole;
+pub mod wings;
 pub mod words;
 pub mod worn;
 pub mod zip;

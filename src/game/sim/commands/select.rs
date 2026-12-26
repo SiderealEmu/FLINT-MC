@@ -1387,7 +1387,7 @@ fn turned_to(range: &Option<(Option<f32>, Option<f32>)>, v: f32) -> bool {
 
 /// An item stack's name (`getHoverName`): the custom one, a written book's title or the
 /// item's own.
-pub(in crate::game) fn item_name(stack: &ItemStack) -> Text {
+pub(crate) fn item_name(stack: &ItemStack) -> Text {
     if let Some(n) = stack.component("custom_name") {
         return Text(n.clone());
     }

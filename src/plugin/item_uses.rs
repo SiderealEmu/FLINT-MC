@@ -839,7 +839,8 @@ pub fn piece_of(slot: u8) -> Option<ArmourPiece> {
 /// since it is an item of its own to them. None for one that they only know as itself.
 pub(super) fn of_the_games(w: &Ways) -> Option<Uses> {
     let base = items::item(w.base);
-    if is_the_games_alone(base.name) {
+    // (Elytra that look otherwise still glide: `bedrock::item::wings`.)
+    if is_the_games_alone(base.name) && base.name != "elytra" {
         return None;
     }
     let mut info = ItemInfo { max_stack: w.most, max_damage: w.wear, equip_slot: w.worn, food: None, consume_ticks: 0, ..base.clone() };
@@ -1081,11 +1082,9 @@ fn enchantable(comps: &mut Compound, props: &mut Compound, slot: &str, value: u8
     props.insert("enchantable_value", Tag::Int(value as i32));
 }
 
-/// A Bedrock attachable that draws an armour piece on whoever wears it, with vanilla's
-/// armour model and the picture of the vanilla armour it looks like, or its own
-/// (`own_look`: the picture's path in the pack).
-pub fn bedrock_attachable(id: &str, piece: ArmourPiece, look: ArmourLook, own_look: Option<&str>) -> serde_json::Value {
-    let texture = match look {
+/// The picture of the vanilla armour a piece looks like, in Bedrock's own pack.
+pub fn bedrock_picture(piece: ArmourPiece, look: ArmourLook) -> String {
+    let name = match look {
         ArmourLook::Leather => "leather",
         ArmourLook::Chainmail => "chain",
         ArmourLook::Copper => "copper",
@@ -1094,28 +1093,7 @@ pub fn bedrock_attachable(id: &str, piece: ArmourPiece, look: ArmourLook, own_lo
         ArmourLook::Diamond => "diamond",
         ArmourLook::Netherite => "netherite",
     };
-    let (layer, geometry, visible) = match piece {
-        ArmourPiece::Helmet => (1, "geometry.humanoid.armor.helmet", "variable.helmet_layer_visible = 0.0;"),
-        ArmourPiece::Chestplate => (1, "geometry.humanoid.armor.chestplate", "variable.chest_layer_visible = 0.0;"),
-        ArmourPiece::Leggings => (2, "geometry.humanoid.armor.leggings", "variable.leg_layer_visible = 0.0;"),
-        ArmourPiece::Boots => (1, "geometry.humanoid.armor.boots", "variable.boot_layer_visible = 0.0;"),
-    };
-    serde_json::json!({
-        "format_version": "1.10.0",
-        "minecraft:attachable": {
-            "description": {
-                "identifier": id,
-                "materials": { "default": "armor", "enchanted": "armor_enchanted" },
-                "textures": {
-                    "default": own_look.map_or_else(|| format!("textures/models/armor/{texture}_{layer}"), str::to_string),
-                    "enchanted": "textures/misc/enchanted_item_glint",
-                },
-                "geometry": { "default": geometry },
-                "scripts": { "parent_setup": visible },
-                "render_controllers": ["controller.render.armor"],
-            }
-        }
-    })
+    format!("textures/models/armor/{name}_{}", if matches!(piece, ArmourPiece::Leggings) { 2 } else { 1 })
 }
 
 /// Whether a stack on an undead mob's head keeps the sun off it: anything but a plugin

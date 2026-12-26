@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 
 mod tooltip;
+pub mod wings;
 
 /// Bedrock potion ids (`PotionType`) as Java potion names. Java has no potion of decay: it is
 /// a potion with an effect of its own (`decay`).
@@ -521,17 +522,21 @@ pub fn firework_display(s: &ItemStack) -> Compound {
 }
 
 fn write_user_data(b: &mut Vec<u8>, s: &ItemStack, net_id: i16, bundle: Option<u32>) {
-    let mut d = Vec::new();
     let mut nbt = user_nbt(s);
     if let Some(id) = bundle {
         // The container the client finds this bundle's contents in (conn/bundle.rs).
         nbt.get_or_insert_with(Compound::new).insert("bundle_id", Tag::Int(id as i32));
     }
+    write_data(b, s, net_id, nbt.as_ref());
+}
+
+fn write_data(b: &mut Vec<u8>, s: &ItemStack, net_id: i16, nbt: Option<&Compound>) {
+    let mut d = Vec::new();
     match nbt {
         Some(c) => {
             d.i16_le(-1);
             d.u8(1); // NBT version
-            le::write_root(&c, &mut d);
+            le::write_root(c, &mut d);
         }
         None => d.i16_le(0),
     }
