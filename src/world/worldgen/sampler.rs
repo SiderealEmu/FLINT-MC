@@ -405,17 +405,24 @@ pub(super) fn squeeze(v: f32) -> f32 {
     c / 2.0 - c * c * c / 24.0
 }
 
+/// `Math.floorMod`: of the sign of `of`, which is below 0 where a gradient goes down.
+#[inline]
+fn floor_mod(v: i32, of: i32) -> i32 {
+    let m = v.wrapping_rem(of);
+    if m != 0 && (m ^ of) < 0 { m + of } else { m }
+}
+
 impl Gradient {
     #[inline]
     pub(super) fn compute(&self, c: i32, from_value: f32, factor: f32) -> f32 {
         match *self {
-            Gradient::Clamped { from, min, max } => from_value + (c.clamp(min, max) - from) as f32 * factor,
-            Gradient::Repeat { from, range } => from_value + (c - from).rem_euclid(range) as f32 * factor,
+            Gradient::Clamped { from, min, max } => from_value + c.clamp(min, max).wrapping_sub(from) as f32 * factor,
+            Gradient::Repeat { from, range } => from_value + floor_mod(c.wrapping_sub(from), range) as f32 * factor,
             Gradient::Mirrored { from, range } => {
-                let rel = c - from;
-                let tile = rel.div_euclid(range);
-                let local = rel - tile * range;
-                if tile & 1 == 0 { from_value + local as f32 * factor } else { from_value + (range - local) as f32 * factor }
+                let rel = c.wrapping_sub(from);
+                let local = floor_mod(rel, range);
+                let tile = rel.wrapping_sub(local).wrapping_div(range);
+                if tile & 1 == 0 { from_value + local as f32 * factor } else { from_value + range.wrapping_sub(local) as f32 * factor }
             }
         }
     }

@@ -266,8 +266,9 @@ def from_file(case):
     return name
 
 
-def serve(side, d, case, vdir, flint, port, backwards=False):
-    """Makes the land and stops again; `backwards`: one chunk after the other from the far corner on, so in another order."""
+def serve(side, d, case, vdir, flint, port, backwards=False, few=False):
+    """Makes the land and stops again. `backwards`: one chunk after the other from the far corner on, so in another order.
+    `few`: an area is let go before the next, for many of them."""
     level, pack, areas = CASES[case]
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(os.path.join(d, 'world'))
@@ -314,18 +315,26 @@ def serve(side, d, case, vdir, flint, port, backwards=False):
             return 'did not start: ' + ' | '.join(text().splitlines()[-6:])[:1500]
         for c in ('gamerule random_tick_speed 0', 'gamerule spawn_mobs false', 'tick freeze'):
             say(c)
-        for dim, x, z in areas if backwards else []:
-            for cx, cz in [(cx, cz) for cx in range(x + SIZE - 1, x - 1, -1) for cz in range(z + SIZE - 1, z - 1, -1)]:
+        def ask(dim, x, z):
+            for cx, cz in [(cx, cz) for cx in range(x + SIZE - 1, x - 1, -1) for cz in range(z + SIZE - 1, z - 1, -1)] if backwards else []:
                 say('execute in %s run forceload add %d %d' % (dim, cx * 16, cz * 16))
-        for dim, x, z in areas:
             say('execute in %s run forceload add %d %d %d %d' % (dim, x * 16, z * 16, (x + SIZE - 1) * 16, (z + SIZE - 1) * 16))
+        for a in [] if few else areas:
+            ask(*a)
         for i, (dim, x, z) in enumerate(areas):
+            if few:
+                ask(dim, x, z)
             for k, (cx, cz) in enumerate([(cx, cz) for cx in range(x, x + SIZE) for cz in range(z, z + SIZE)]):
                 mark = 'loaded-%d-%d-' % (i, k)
                 end = time.time() + 180
                 while mark not in text() and time.time() < end and s.poll() is None:
+                    if 'Exception generating new chunk' in text():
+                        return 'cannot make the land'
                     say('execute in %s if loaded %d 64 %d run say %s' % (dim, cx * 16, cz * 16, mark))
-                    time.sleep(0.02 if k else 0.3)
+                    time.sleep(0.02 if k or few else 0.3)
+            if few:
+                time.sleep(0.4)  # (Water flows once a chunk ticks, which is a little later.)
+                say('execute in %s run forceload remove all' % dim)
         say('save-all flush')
         time.sleep(1)
         say('stop')

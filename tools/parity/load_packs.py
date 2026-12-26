@@ -122,6 +122,7 @@ def words(text):
     shows the numbers as they stand in the file."""
     text = re.sub(r"data pack file/\S+: |datapack: |(?<=fallback type: )file/.*?\.zip: |Can't parse function line \d+: '.*': ", '', text).replace('data pack', 'datapack')
     text = re.sub(r'in pack \S+(?=, ignoring)', 'in pack', text)
+    text = text.replace('":', '" ')
     number = lambda w: f'{float(w):.12g}' if re.fullmatch(r'-?\d+(\.\d*)?([eE][-+]?\d+)?', w) else w
     return tuple(sorted(map(number, re.findall(r'-?\d+(?:\.\d*)?(?:[eE][-+]?\d+)?(?![\w:./#-])|[\w:./#-]+', text))))
 
