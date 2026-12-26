@@ -270,7 +270,7 @@ one each tick, so that nobody notices.
 ## What there is of .NET
 
 - .NET 10's libraries, but for what a plugin cannot do: there are no processes, windows or threads of its own. `HttpClient` and
-  sockets reach nobody: use `Http` and the guide's TCP lines. The compiler warns of most of that (`CA1416`).
+  sockets reach nobody: use `Http` and the guide's TCP lines. The compiler warns of some of that (`CA1416`), the rest throws when it is reached.
 - What nobody uses of .NET is left out of the plugin's file. Code that finds types by their names while it runs may miss some:
   `[DynamicDependency]` keeps them, or `<FlintLinkerOption Include="-a System.Text.Json all" />` in the project a whole library.
 - `System.Text.Json` works. With a `JsonSerializerContext` it starts faster, as [the auction house](examples/auction/AuctionPlugin.cs) has it.
