@@ -1,0 +1,11 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:recipe_shaped": {
+    "description": { "identifier": "marsh:amber_pickaxe" },
+    "tags": ["crafting_table"],
+    "pattern": ["AAA", " S ", " S "],
+    "key": { "A": {"item": "marsh:amber"}, "S": {"item": "minecraft:stick"} },
+    "unlock": [{"item": "marsh:amber"}],
+    "result": { "item": "marsh:amber_pickaxe", "count": 1 }
+  }
+}

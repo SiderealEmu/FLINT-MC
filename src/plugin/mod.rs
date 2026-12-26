@@ -17,6 +17,7 @@
 //! allowed it ([`net`]) and show a web site where the owner lets it ([`web`]); none of
 //! these goes through the simulation.
 
+mod addons;
 mod alarms;
 pub mod arts;
 pub mod beds;
@@ -110,6 +111,7 @@ pub use runtime::{API_VERSION, Again, Fresh, Ready, Renewal, Runtime, Sight, Sta
 pub(crate) use runtime::tests as runtime_tests;
 #[cfg(test)]
 pub(crate) use scripts::tests::can_run as scripts_run_here;
+pub use addons::is_one as is_addon;
 
 use crate::command::live::OwnLists;
 use crate::command::tree::{Extra, Part, Tree};

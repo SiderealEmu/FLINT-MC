@@ -1,0 +1,313 @@
+// The mobs of an add-on. Each is made like one of the game's, the one that behaves most as its files ask for, and has
+// the add-on's look, movements, strengths, drops, sounds and places.
+import * as host from 'flint:script/source'
+import { molang } from './molang.js'
+import { title } from './files.js'
+import { Look, controllersOf } from './looks.js'
+import { movement, usualLength, variablesOf } from './moves.js'
+
+const component = (all, name) => all[`minecraft:${name}`]
+const list = value => (value === undefined ? [] : Array.isArray(value) ? value : [value])
+const average = value => (value === null || typeof value !== 'object' ? value : Array.isArray(value) ? (value[0] + value.at(-1)) / 2 : ((value.range_min ?? value.min ?? 0) + (value.range_max ?? value.max ?? 0)) / 2)
+
+const roles = [
+  ['death', /death|die|dying/],
+  ['hurt', /hurt|damage/],
+  ['attack', /attack|bite|strike|melee|punch/],
+  ['walk', /walk/],
+  ['walk', /move|run|fly|swim|crawl/],
+  ['idle', /idle|stand|breath|default|general|base|main/],
+]
+
+// What Bedrock's biome tags are in Java's words.
+const biomes = {
+  overworld: '#minecraft:is_overworld', overworld_generation: '#minecraft:is_overworld', animal: '#minecraft:is_overworld', monster: '#minecraft:is_overworld',
+  nether: '#minecraft:is_nether', the_nether: '#minecraft:is_nether', the_end: '#minecraft:is_end', forest: '#minecraft:is_forest', taiga: '#minecraft:is_taiga', jungle: '#minecraft:is_jungle',
+  savanna: '#minecraft:is_savanna', mesa: '#minecraft:is_badlands', beach: '#minecraft:is_beach', ocean: '#minecraft:is_ocean', deep: '#minecraft:is_deep_ocean', river: '#minecraft:is_river',
+  extreme_hills: '#minecraft:is_mountain', mountain: '#minecraft:is_mountain', mountains: '#minecraft:is_mountain', hills: '#minecraft:is_hill', plains: 'minecraft:plains', desert: 'minecraft:desert',
+  swamp: 'minecraft:swamp', mangrove_swamp: 'minecraft:mangrove_swamp', birch: 'minecraft:birch_forest', roofed: 'minecraft:dark_forest', flower_forest: 'minecraft:flower_forest', mooshroom_island: 'minecraft:mushroom_fields',
+  frozen: 'minecraft:snowy_plains', ice: 'minecraft:snowy_plains', ice_plains: 'minecraft:snowy_plains', cold: 'minecraft:snowy_taiga', meadow: 'minecraft:meadow', cherry_grove: 'minecraft:cherry_grove',
+  bamboo: 'minecraft:bamboo_jungle', caves: 'minecraft:dripstone_caves', lush_caves: 'minecraft:lush_caves', dripstone_caves: 'minecraft:dripstone_caves', deep_dark: 'minecraft:deep_dark', sunflower_plains: 'minecraft:sunflower_plains',
+  soulsand_valley: 'minecraft:soul_sand_valley', crimson_forest: 'minecraft:crimson_forest', warped_forest: 'minecraft:warped_forest', basalt_deltas: 'minecraft:basalt_deltas', nether_wastes: 'minecraft:nether_wastes', pale_garden: 'minecraft:pale_garden',
+}
+
+/** The movements of some bones, and of others those that have no times of their own and that the first do not have. */
+function together(first, others) {
+  const all = Object.fromEntries(Object.entries(first).map(([bone, channels]) => [bone, { ...channels }]))
+  for (const [bone, channels] of Object.entries(others)) {
+    for (const [channel, value] of Object.entries(channels)) if (Array.isArray(value)) (all[bone] ??= {})[channel] ??= value
+  }
+  return all
+}
+
+/** The biomes that a filter of Bedrock's allows, as far as it names any: none is everywhere in the overworld. */
+export function biomesOf(filter) {
+  const found = new Set()
+  const look = (one, not = false) => {
+    if (Array.isArray(one)) return one.forEach(part => look(part, not))
+    if (!one || typeof one !== 'object') return
+    if (one.any_of) look(one.any_of, not)
+    if (one.all_of) look(one.all_of, not)
+    if (one.none_of) look(one.none_of, !not)
+    if (one.test === 'has_biome_tag' || one.test === 'is_biome') {
+      const away = ['!=', 'not', '<>'].includes(one.operator)
+      if (away === not && biomes[one.value]) found.add(biomes[one.value])
+    }
+  }
+  look(filter)
+  // (`all_of` a dimension and a biome is the biome.)
+  const wide = ['#minecraft:is_overworld', '#minecraft:is_nether']
+  const narrow = [...found].filter(biome => !wide.includes(biome))
+  return narrow.length ? narrow : found.size ? [...found] : ['#minecraft:is_overworld']
+}
+
+/**
+ * How the see-through pixels of a mob's picture are meant, by the material it is drawn with. In many, how much of a pixel is there
+ * says something else: how much it glows, or takes on a colour.
+ */
+function solidity(material) {
+  if (/blend|translucent|glass|ghost|outer/.test(material)) return 'whole'
+  if (/alphatest/.test(material)) return 'cut'
+  return /emissive/.test(material) && !/alpha/.test(material) ? 'full' : 'any'
+}
+
+export class Mobs {
+  constructor(addon, names, shapes, loot, sounds, items) {
+    Object.assign(this, { addon, names, shapes, loot, sounds, items })
+    const of = (folder, key) => new Map(addon.all(addon.resources, folder).flatMap(([, file]) => Object.entries(file[key] ?? {})))
+    this.looks = new Map(addon.all(addon.resources, 'entity').flatMap(([, file]) => {
+      const about = file['minecraft:client_entity']?.description
+      return about ? [[about.identifier, about]] : []
+    }))
+    this.animations = of('animations', 'animations')
+    this.controllers = of('animation_controllers', 'animation_controllers')
+    this.drawn = controllersOf(addon)
+    this.heard = addon.merged('sounds.json', file => file.entity_sounds?.entities ?? {})
+    this.rules = new Map(addon.all(addon.behaviours, 'spawn_rules').flatMap(([, file]) => {
+      const rules = file['minecraft:spawn_rules']
+      return rules ? [[rules.description?.identifier, rules.conditions ?? []]] : []
+    }))
+  }
+
+  /** The components a new one has: its own, and those of the groups that its first event adds. */
+  components(entity) {
+    const groups = entity.component_groups ?? {}
+    const events = entity.events ?? {}
+    const all = { ...entity.components }
+    // Whether a filter holds for a new mob; what depends on the place or the time is taken as not so.
+    const holds = (filter) => {
+      if (Array.isArray(filter)) return filter.every(holds)
+      if (filter.all_of) return filter.all_of.every(holds)
+      if (filter.any_of) return filter.any_of.some(holds)
+      if (filter.none_of) return !filter.none_of.some(holds)
+      if (filter.test !== 'has_component') return false
+      return (filter.value in all) !== ['!=', '<>', 'not'].includes(filter.operator)
+    }
+    const comes = step => !step.filters || holds(step.filters)
+    const run = (event, depth = 0) => {
+      if (!event || depth > 8) return
+      for (const name of list(event.add?.component_groups)) Object.assign(all, groups[name])
+      for (const step of event.sequence ?? []) if (comes(step)) run(step, depth + 1)
+      const chances = (event.randomize ?? []).filter(comes)
+      if (chances.length) run(chances.reduce((most, one) => ((one.weight ?? 1) > (most.weight ?? 1) ? one : most)), depth + 1)
+      const next = typeof event.trigger === 'string' ? event.trigger : event.trigger?.event
+      if (next) run(events[next], depth + 1)
+    }
+    run(events['minecraft:entity_spawned'])
+    return all
+  }
+
+  /** Which of the game's mobs it is most like. */
+  like(all, runtime) {
+    if (runtime?.startsWith('minecraft:') && host.mobHas(runtime, 'minecraft:max_health')) return { mob: runtime }
+    const does = name => Object.keys(all).some(key => key.startsWith(`minecraft:behavior.${name}`))
+    const has = name => component(all, name) !== undefined
+    const families = list(component(all, 'type_family')?.family)
+    const targets = list(component(all, 'behavior.nearest_attackable_target')?.entity_types ?? component(all, 'behavior.nearest_prioritized_attackable_target')?.entity_types)
+    const huntsPlayers = JSON.stringify(targets).includes('"player"') || (families.includes('monster') && does('nearest'))
+    const strikes = does('melee') || does('stomp_attack') || does('delayed_attack') || does('leap_at_target') || does('ram_attack') || does('charge_attack') || does('swoop_attack')
+    const flies = has('can_fly') || has('movement.fly') || has('navigation.fly') || has('movement.hover') || has('navigation.hover') || has('movement.glide')
+    const swims = has('navigation.swim') || has('movement.sway') || (component(all, 'breathable')?.breathes_water && component(all, 'breathable').breathes_air === false)
+    const speed = component(all, 'movement')
+    const moves = speed !== undefined && average(speed.value ?? 0.1) !== 0 && (Object.keys(all).some(key => key.startsWith('minecraft:navigation.')) || Object.keys(all).some(key => key.startsWith('minecraft:behavior.')))
+    const { height = 1 } = component(all, 'collision_box') ?? {}
+    const seat = component(all, 'rideable')
+
+    if (has('economy_trade_table') || has('trade_table') || has('npc')) return { mob: 'minecraft:villager', friendly: true }
+    if (!moves) return { mob: 'minecraft:pig', data: '{NoAI:1b,Silent:1b,PersistenceRequired:1b}', still: true, seat, friendly: true }
+    if (does('swell') || does('explode')) return { mob: 'minecraft:creeper' }
+    if (does('ranged_attack') || has('shooter')) {
+      if (flies) return { mob: 'minecraft:blaze' }
+      return huntsPlayers ? { mob: 'minecraft:skeleton' } : { mob: 'minecraft:llama' }
+    }
+    if (flies) return huntsPlayers && strikes ? { mob: 'minecraft:vex' } : { mob: strikes ? 'minecraft:bee' : 'minecraft:parrot', friendly: !strikes }
+    if (swims) return huntsPlayers && strikes ? { mob: 'minecraft:drowned' } : { mob: strikes ? 'minecraft:dolphin' : 'minecraft:cod', friendly: !strikes }
+    if (huntsPlayers && strikes) return { mob: 'minecraft:zombie', data: '{IsBaby:0b,CanPickUpLoot:0b}' }
+    if (strikes) return has('tameable') ? { mob: 'minecraft:wolf' } : JSON.stringify(targets).includes('"monster"') ? { mob: 'minecraft:iron_golem' } : { mob: 'minecraft:polar_bear' }
+    if (seat && (has('input_ground_controlled') || does('player_ride_tamed') || does('controlled_by_player') || has('horse.jump_strength'))) {
+      return { mob: 'minecraft:horse', data: has('tameable') || has('tamemount') ? undefined : '{Tame:1b,equipment:{saddle:{id:"minecraft:saddle",count:1}}}', friendly: true }
+    }
+    return { mob: height < 0.6 ? 'minecraft:rabbit' : height > 1.1 ? 'minecraft:cow' : 'minecraft:pig', friendly: true, seat }
+  }
+
+  /** A mob, as `content.mobs` takes it, and what is to be known of it besides: `{ mob, seat }`. */
+  mob(file) {
+    const { description } = file
+    const id = description.identifier
+    const name = this.names.nameOf(id)
+    const all = this.components(file)
+    const like = this.like(all, description.runtime_identifier)
+    const about = this.looks.get(id)
+    const number = (part, key = 'value') => {
+      const value = component(all, part)?.[key]
+      return value === undefined ? undefined : average(value)
+    }
+    const scale = (number('scale') ?? 1) * (Number(about?.scripts?.scale) || 1)
+    const attributes = {
+      'minecraft:max_health': number('health', 'max') ?? number('health'),
+      'minecraft:movement_speed': like.still ? undefined : number('movement'),
+      'minecraft:attack_damage': like.friendly ? undefined : average(component(all, 'attack')?.damage),
+      'minecraft:follow_range': number('follow_range'),
+      'minecraft:knockback_resistance': number('knockback_resistance') ?? (like.still ? 1 : undefined),
+      'minecraft:scale': scale === 1 ? undefined : Math.min(16, Math.max(0.0625, scale)),
+    }
+    const table = component(all, 'loot')?.table
+    const reward = list(component(all, 'experience_reward')?.on_death)[0]
+    const experience = reward === undefined ? 0 : this.addon.try(`the experience of ${id}`, () => Math.max(0, Math.round(Number(molang(reward, what => (what === 'last_hit_by_player' ? 1 : 0)))))) ?? 0
+    const displayName = this.addon.named([`entity.${id}.name`], `entity.${name}`, title(name))
+    const mob = {
+      name,
+      displayName,
+      madeLike: like.mob,
+      look: (about && this.addon.try(`the look of ${id}`, () => this.look(name, id, about, new Look(about, this.drawn, all, description.properties)))) ?? 'same',
+      attributes: Object.entries(attributes).filter(([attribute, value]) => Number.isFinite(value) && host.mobHas(like.mob, attribute)),
+      data: like.data,
+      drops: table ? (this.addon.try(`what ${id} drops`, () => this.loot.drops(table)) ?? []) : [],
+      experience,
+      fireproof: component(all, 'fire_immune') !== undefined && component(all, 'fire_immune') !== false,
+      burnsInDaylight: component(all, 'burns_in_daylight') !== undefined && component(all, 'burns_in_daylight') !== false,
+      sounds: this.soundsOf(id),
+      spawns: host.mobHas(like.mob, 'spawns') ? this.spawns(id) : [],
+      egg: description.is_spawnable === false ? undefined : this.egg(about?.spawn_egg),
+    }
+    return { mob, id, seat: like.seat, like: like.mob }
+  }
+
+  look(name, id, { animations = {}, scripts = {} }, look) {
+    const { shape } = look
+    const path = look.pictures.find(one => one && this.addon.fileOf(one, ['.png', '.tga'])) ?? look.pictures[0]
+    const picture = this.addon.sized(path, solidity(String(look.material)), 512)
+    if (!picture) return undefined
+    const found = this.shapes.get(shape)
+    if (!found) {
+      // One of the game's own shapes: that of a person at least is known here.
+      if (/humanoid|player|zombie|skeleton/.test(shape) && picture.width === 64 && picture.height === 64) return { [/slim/i.test(shape) ? 'slim-person' : 'person']: picture.png }
+      return void this.addon.note(`${id} looks like the mob it is made like: ${shape} is not in the add-on`)
+    }
+    const { like, ...plain } = found
+    const bones = look.seen(found.bones ?? []).map(({ poly_mesh: mesh, texture_meshes: flat, ...bone }) => bone)
+    const own = this.movements(name, id, animations, scripts, bones)
+    return {
+      shape: {
+        geometry: JSON.stringify({ format_version: '1.12.0', 'minecraft:geometry': [{ ...plain, description: { identifier: `geometry.${name}`, texture_width: picture.width, texture_height: picture.height, ...plain.description }, bones }] }),
+        texture: picture.png,
+        animations: own && JSON.stringify({ format_version: '1.8.0', animations: own }),
+        head: bones.find(bone => bone.name.toLowerCase() === 'head')?.name,
+        armour: false,
+      },
+    }
+  }
+
+  /** Its animations by what they are for, which their names say: `walk`, `idle`, `attack`, `hurt`, `death`. */
+  movements(name, id, given, scripts, bones) {
+    const variables = variablesOf(scripts)
+    const all = Object.entries(given).filter(([short, full]) => typeof full === 'string' && this.animations.has(full) && !/baby|look_at/.test(short + full))
+    const note = why => this.addon.note(`${id} moves a little less than on Bedrock: ${why}`)
+    const own = {}
+    const taken = new Set()
+    const put = (role, moves) => {
+      if (moves) own[role] = role === 'walk' || role === 'idle' ? { ...moves, loop: true } : moves
+    }
+    const made = (full, role) => movement(this.animations.get(full), bones, variables, { length: usualLength[role], note })
+    for (const [role, called] of roles) {
+      if (own[role]) continue
+      const found = all.find(([short, full]) => !taken.has(full) && called.test(`${short} ${full.split('.').slice(2).join('.')}`.toLowerCase()))
+      if (!found) continue
+      taken.add(found[1])
+      put(role, made(found[1], role))
+    }
+    if (!own.walk) {
+      // The game's own walk, which the add-on only names: legs and arms that swing by turns.
+      const swings = (of, sign, far) => [of.name, { rotation: [`math.cos(query.modified_distance_moved * 38.17) * ${sign * far} * query.modified_move_speed`, 0, 0] }]
+      const legs = bones.flatMap(bone => {
+        const called = bone.name.toLowerCase().replace(/[_-]/g, '')
+        if (/^(leg0|leg3|rightleg|leftarm|frontrightleg|backleftleg|legfrontright|legbackleft)$/.test(called)) return [swings(bone, 1, called.includes('arm') ? 60 : 80)]
+        if (/^(leg1|leg2|leftleg|rightarm|frontleftleg|backrightleg|legfrontleft|legbackright)$/.test(called)) return [swings(bone, -1, called.includes('arm') ? 60 : 80)]
+        return []
+      })
+      if (legs.length) own.walk = { loop: true, bones: Object.fromEntries(legs) }
+    }
+    // What always plays, whatever it is called, goes along with standing and walking.
+    for (const short of list(scripts.animate)) {
+      const full = typeof short === 'string' ? all.find(one => one[0] === short)?.[1] : undefined
+      const moves = full && !taken.has(full) && made(full)
+      if (!moves) continue
+      for (const role of ['idle', 'walk']) {
+        if (!own[role]) put(role, moves)
+        else own[role].bones = together(own[role].bones, moves.bones)
+      }
+    }
+    const names = Object.keys(own)
+    return names.length ? Object.fromEntries(names.map(role => [`animation.${name}.${role}`, own[role]])) : undefined
+  }
+
+  soundsOf(id) {
+    const { events = {} } = this.heard[id] ?? {}
+    const one = event => {
+      const said = events[event]
+      const sound = typeof said === 'string' ? said : said?.sound
+      return (sound && this.sounds.id(sound)) ?? ''
+    }
+    return { ambient: one('ambient'), hurt: one('hurt'), death: one('death') }
+  }
+
+  spawns(id) {
+    return (this.rules.get(id) ?? []).flatMap(rule => {
+      const { min_size: min = 1, max_size: max = min } = list(component(rule, 'herd'))[0] ?? {}
+      const weight = Math.round(component(rule, 'weight')?.default ?? 0)
+      if (weight <= 0) return []
+      const [least, most] = [min, Math.max(min, max)].map(size => Math.min(64, Math.max(1, Math.round(size))))
+      return [{ biomes: biomesOf(component(rule, 'biome_filter')), weight: Math.min(weight, 65535), min: least, max: most }]
+    })
+  }
+
+  /** The picture of its spawn egg. */
+  egg(about) {
+    if (about?.texture) {
+      const of = this.items.textures[about.texture]?.textures
+      const path = Array.isArray(of) ? of[about.texture_index ?? 0] : of
+      return this.addon.picture(typeof path === 'string' ? path : (path?.path ?? about.texture), 'square', 64)
+    }
+    const colour = (text, otherwise) => (/^#[0-9a-f]{6}$/i.test(text ?? '') ? [1, 3, 5].map(at => parseInt(text.slice(at, at + 2), 16)) : otherwise)
+    return eggPicture(colour(about?.base_color, [126, 142, 160]), colour(about?.overlay_color, [70, 80, 96]))
+  }
+}
+
+/** An egg in one colour with spots in another. */
+function eggPicture(base, spots) {
+  const pixels = new Uint8Array(16 * 16 * 4)
+  const spotted = new Set(['6,4', '7,4', '9,6', '10,6', '5,8', '5,9', '8,9', '9,10', '8,10', '11,10', '6,12', '7,12', '10,12'])
+  for (let y = 1; y < 15; y++) {
+    // (Narrower at the top.)
+    const wide = (y < 9 ? 5.2 : 5.4) * Math.sqrt(Math.max(0, 1 - ((y - 8.7) / (y < 9 ? 7.6 : 5.6)) ** 2))
+    for (let x = 0; x < 16; x++) {
+      const aside = x - 7.5
+      if (Math.abs(aside) > wide) continue
+      const light = 1.12 - (aside / 5 + (y - 8) / 7) * 0.16 - (Math.abs(aside) > wide - 1 ? 0.22 : 0)
+      const colour = spotted.has(`${x},${y}`) ? spots : base
+      colour.forEach((value, i) => (pixels[(y * 16 + x) * 4 + i] = Math.min(255, Math.max(0, Math.round(value * light)))))
+      pixels[(y * 16 + x) * 4 + 3] = 255
+    }
+  }
+  return host.png(16, 16, pixels)
+}

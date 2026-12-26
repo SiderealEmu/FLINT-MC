@@ -1,0 +1,9 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:recipe_furnace": {
+    "description": { "identifier": "marsh:amber" },
+    "tags": ["furnace", "blast_furnace"],
+    "input": "marsh:amber_ore",
+    "output": "marsh:amber"
+  }
+}

@@ -1,0 +1,21 @@
+{
+  "format_version": [1, 1, 0],
+  "marsh:amber_ore": {
+    "sound": "stone"
+  },
+  "marsh:amber_block": {
+    "sound": "amethyst_block"
+  },
+  "marsh:reed_bundle": {
+    "sound": "grass"
+  },
+  "marsh:reed_chair": {
+    "sound": "wood"
+  },
+  "marsh:lamp": {
+    "sound": "lantern"
+  },
+  "marsh:cattail": {
+    "sound": "grass"
+  }
+}

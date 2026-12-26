@@ -5,6 +5,7 @@ import * as host from 'flint:script/source'
 import * as sdk from '../sdk/index.js'
 import { lowered } from './lower.js'
 import { text as textOf } from '../sdk/text.js'
+import { addonOf } from './addon/index.js'
 
 // (The file's name without its `.js`, which is the plugin's id.)
 const name = host.name()
@@ -131,7 +132,9 @@ function loaded() {
   return use(main)
 }
 
-const module = loaded()
+// (Or it is no script but an add-on for Bedrock: `plugins/gems.mcaddon`.)
+const files = host.files()
+const module = files ? { default: addonOf(files) } : loaded()
 if (!Object.keys(module).length) throw new TypeError('the script exports nothing: it has to `export default { ... }`')
 export default module.default ?? module
 

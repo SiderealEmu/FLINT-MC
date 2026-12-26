@@ -52,7 +52,9 @@ function contentOf({ tags = [], worldFiles = [], ...rest }) {
   }
   return convert('Content', { ...rest, worldFiles: [...worldFiles, ...files.values()] }, 'content')
 }
-const adds = contentOf((typeof plugin.content === 'function' ? plugin.content() : plugin.content) ?? {})
+const contentNow = () => contentOf((typeof plugin.content === 'function' ? plugin.content() : plugin.content) ?? {})
+// (That of an add-on is read when the server asks for it, and not kept here: see scripts/addon.)
+const adds = plugin.content?.later ? undefined : contentNow()
 
 // A part of a command: `'give'` is that word, `{ count: { whole: [1, 64] } }` has a name and what it takes.
 const partOf = part => {
@@ -253,7 +255,7 @@ events.makeChunk = wanted => {
 }
 
 export const info = () => self
-export const content = () => adds
+export const content = () => adds ?? contentNow()
 export function enable() {
   nowRunning()
   shuffle()

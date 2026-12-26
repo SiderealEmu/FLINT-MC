@@ -1,0 +1,146 @@
+// How a Bedrock add-on is read (scripts/addon): what needs no server for it.
+import assert from 'node:assert/strict'
+import { register } from 'node:module'
+import test from 'node:test'
+
+// (The server reads the files, and here nobody asks it to.)
+const nothing = 'export const name = () => "marsh"; export const [read, files, picture, png, javaItem, javaSound, mobHas] = Array(7).fill(() => undefined)'
+const hook = `export const resolve = (what, about, next) => (what.startsWith('flint:') ? { url: 'data:text/javascript,${encodeURIComponent(nothing)}', shortCircuit: true } : next(what, about))`
+register(`data:text/javascript,${encodeURIComponent(hook)}`)
+const { looseJson, title, versionOf } = await import('../scripts/addon/files.js')
+const { Look } = await import('../scripts/addon/looks.js')
+const { molang, holds } = await import('../scripts/addon/molang.js')
+const { movement, variablesOf } = await import('../scripts/addon/moves.js')
+const { coversGround, cross, elementsOf, geometries, sideAfter, tooLarge, turns } = await import('../scripts/addon/shapes.js')
+
+test('JSON as Bedrock reads it', () => {
+  assert.deepEqual(looseJson('\uFEFF{ // what\n "a": [1, 2,], /* , } */ "b": "// no, }", }'), { a: [1, 2], b: '// no, }' })
+  assert.deepEqual(looseJson('{"a": 1}'), { a: 1 })
+  assert.throws(() => looseJson('{ a: 1 }'))
+  assert.equal(title('ruby_sword'), 'Ruby Sword')
+  assert.equal(versionOf([1, 2, 3]), '1.2.3')
+  assert.equal(versionOf('1.2.3-beta'), '1.2.3-beta')
+})
+
+test('conditions and numbers', () => {
+  const ask = (what, [state]) => (what === 'block_state' ? { 'marsh:lit': true, 'marsh:level': 3, 'minecraft:block_face': 'up' }[state] : undefined)
+  for (const [text, is] of [
+    ["q.block_state('marsh:lit') == true", true],
+    ["query.block_state('marsh:lit')", true],
+    ["!q.block_state('marsh:lit')", false],
+    ["q.block_state('marsh:level') >= 3 && q.block_state('minecraft:block_face') == 'up'", true],
+    ["q.block_state('minecraft:block_face') == 'east' || q.block_state('minecraft:block_face') == 'west'", false],
+    ["(q.block_state('marsh:level') + 1) * 2 == 8", true],
+    ["q.block_state('marsh:none') ?? 1", true],
+  ]) assert.equal(holds(text, ask), is, text)
+  assert.equal(molang('Math.Random(1, 3)'), 2)
+  assert.equal(molang('query.last_hit_by_player ? 5 : 0', () => 1), 5)
+  assert.equal(molang(7), 7)
+  assert.throws(() => molang("q.block_state('x'"), /lacks a \)/)
+})
+
+test('movements ask for what Flint knows', () => {
+  const bones = [{ name: 'body', rotation: [90, 0, 0] }, { name: 'Leg0' }]
+  const variables = variablesOf({
+    initialize: ['v.far = 40;'],
+    pre_animation: ['variable.swing = math.cos(query.modified_distance_moved * 38.17) * v.far; v.more = v.more + query.delta_time;', 'v.odd = { 1 };'],
+  })
+  const notes = []
+  const moved = (rotation, bone = 'leg0', more) => movement({ bones: { [bone]: { rotation }, tail: { rotation: [1, 1, 1] } }, ...more }, bones, variables, { note: why => notes.push(why) })
+  const formula = text => moved([text, 0, 0]).bones.Leg0.rotation[0]
+  assert.equal(formula('variable.swing'), 'math.cos(query.modified_distance_moved * 38.17) * 40')
+  assert.equal(formula('v.swing * query.standing_scale + 3'), 3)
+  assert.equal(formula('query.is_sitting ? 45 : -20'), -20)
+  assert.equal(formula('query.is_baby ? 45 : -20'), 'query.is_baby ? 45 : (-20)')
+  assert.equal(formula('variable.more * 90 + q.anim_time'), '(query.life_time * 90) + query.anim_time')
+  assert.equal(formula('variable.none ?? 7'), 7)
+  assert.equal(formula('math.sin(variable.attack_time * 180) * -60'), 'math.sin(math.min(query.anim_time / 0.3, 1) * 180) * (-60)')
+  assert.equal(formula("query.is_item_name_any('slot.weapon.mainhand', 'minecraft:bow') ? 1 : 2"), 2)
+  assert.equal(formula("query.get_equipped_item_name == 'bow' ? 1 : 2"), 2)
+  assert.equal(formula('query.modified_move_speed / variable.gliding_speed_value'), 'query.modified_move_speed')
+  assert.deepEqual(moved(['12 - this', '-this', 0], 'body').bones.body.rotation, [-78, -0, 0])
+  assert.deepEqual(Object.keys(moved([0, 0, 0]).bones), ['Leg0'])
+  assert.deepEqual(moved({ '0.0': [0, 0, 0], 0.5: { pre: [1, 'v.odd', 2], lerp_mode: 'catmullrom' } }).bones.Leg0.rotation, { '0.0': [0, 0, 0], 0.5: { pre: [1, 0, 2], lerp_mode: 'catmullrom' } })
+  assert.deepEqual(notes, [])
+  assert.equal(moved([true, 0, 0]), undefined)
+  assert.equal(moved(['math.triangle_wave(1, 2)', 0, 0]), undefined)
+  assert.equal(notes.length, 2)
+  assert.equal(moved([0, 0, 0], 'body', { anim_time_update: 'query.modified_distance_moved' }).anim_time_update, 'query.modified_distance_moved')
+})
+
+const face = { uv: [0, 0], uv_size: [16, 16] }
+const one = (cubes, more) => ({ description: { texture_width: 16, texture_height: 16 }, bones: [{ name: 'all', pivot: [0, 0, 0], ...more, cubes }] })
+const picture = side => side
+
+test('boxes stand where Bedrock draws them', () => {
+  // (In its files x runs the other way.)
+  const { elements, uneven } = elementsOf(one([{ origin: [2, 0, -8], size: [4, 8, 2], uv: { north: face, east: face } }]), picture)
+  assert.equal(uneven, 0)
+  assert.deepEqual(elements[0].from, [2, 0, 0])
+  assert.deepEqual(elements[0].to, [6, 8, 2])
+  assert.deepEqual(Object.keys(elements[0].faces).sort(), ['east', 'north'])
+})
+
+test('a block turned by quarters stays straight', () => {
+  const chair = one([{ origin: [-8, 0, 6], size: [16, 16, 2], uv: { north: face, south: face } }])
+  const at = degrees => elementsOf(chair, picture, { rotation: [0, degrees, 0] }).elements[0]
+  assert.deepEqual([at(0).from, at(0).to], [[0, 0, 14], [16, 16, 16]])
+  assert.deepEqual([at(90).from, at(90).to], [[14, 0, 0], [16, 16, 16]])
+  assert.deepEqual([at(180).from, at(180).to], [[0, 0, 0], [16, 16, 2]])
+  assert.equal(at(90).rotation, undefined)
+  assert.equal(at(90).faces.west.texture, '#north')
+  assert.equal(sideAfter(turns([0, 180, 0]).map(Math.round), 'north')[0], 'south')
+})
+
+test('what leans is turned round one line', () => {
+  const box = { origin: [-6, 9, 5], size: [12, 9, 1], uv: { north: face } }
+  const { elements, uneven } = elementsOf(one([box], { pivot: [0, 9, 6], rotation: [-22.5, 0, 0] }), picture)
+  assert.equal(uneven, 0)
+  assert.equal(elements[0].rotation.axis, 'x')
+  assert.equal(Math.abs(elements[0].rotation.angle), 22.5)
+  assert.equal(elementsOf(one([box], { rotation: [20, 30, 40] }), picture).uneven, 1)
+})
+
+test('what is no block any more', () => {
+  const box = (from, to) => [{ from, to, faces: {} }]
+  assert.equal(tooLarge(box([0, 0, 0], [16, 16, 16])), undefined)
+  assert.match(tooLarge(box([-10, 0, 0], [26, 16, 16])), /36 sixteenths/)
+  assert.match(tooLarge(box([0, 18, 0], [16, 24, 16])), /outside its own place/)
+  assert.equal(tooLarge(cross('#a')), undefined)
+  assert.equal(coversGround(box([0, 0, 0], [16, 2, 16])), true)
+  assert.equal(coversGround([...box([0, 0, 0], [16, 2, 8]), ...box([0, 0, 8], [15, 2, 16])]), false)
+})
+
+test('a mob looks as its render controllers say', () => {
+  const about = {
+    geometry: { default: 'geometry.toad', fat: 'geometry.toad.fat' },
+    textures: { default: 'a', red: 'b', green: 'c' },
+    materials: { default: 'entity_emissive' },
+    scripts: { pre_animation: ["t.kind = q.property('marsh:kind');", 'v.kind = t.kind == "spotted" ? 1 : 0;'.replaceAll('"', "'")] },
+    render_controllers: [{ 'controller.render.other': 'query.is_baby' }, 'controller.render.toad'],
+  }
+  const controller = {
+    arrays: { textures: { 'Array.skins': ['Texture.red', 'Texture.green'] } },
+    geometry: 'query.variant > 2 ? Geometry.fat : Geometry.default',
+    textures: ['Array.skins[v.kind]'],
+    materials: [{ '*': 'Material.default' }],
+    part_visibility: [{ '*': true }, { 'bag*': 'query.is_chested' }, { Head: '!query.is_sleeping' }],
+  }
+  const controllers = new Map([['controller.render.toad', controller]])
+  const look = (components, properties) => new Look(about, controllers, components, properties)
+  const spotted = look({ 'minecraft:variant': { value: 3 } }, { 'marsh:kind': { type: 'enum', values: ['plain', 'spotted'], default: 'spotted' } })
+  assert.deepEqual([spotted.shape, spotted.pictures, spotted.material], ['geometry.toad.fat', ['c', 'a'], 'entity_emissive'])
+  const plain = look({}, undefined)
+  assert.deepEqual([plain.shape, plain.pictures[0]], ['geometry.toad', 'b'])
+
+  const bones = [{ name: 'waist', neverRender: true, cubes: [1] }, { name: 'head', parent: 'waist', cubes: [2] }, { name: 'bag1', cubes: [3] }, { name: 'buckle', parent: 'bag1', cubes: [4] }]
+  assert.deepEqual(plain.seen(bones).map(({ name, cubes }) => [name, cubes]), [['waist', undefined], ['head', [2]]])
+  assert.equal(look({ 'minecraft:is_chested': {} }).seen(bones).length, 4)
+})
+
+test('boxes that lie do not turn what hangs on their bone', () => {
+  const file = { 'geometry.toad': { bones: [{ name: 'body', pivot: [0, 6, 0], bind_pose_rotation: [90, 0, 0], cubes: [{ size: [1, 2, 3] }] }, { name: 'head', parent: 'body' }] } }
+  const [body, lies, head] = geometries({ resources: [], all: () => [['', file]] }).get('geometry.toad').bones
+  assert.deepEqual([body.rotation, body.cubes, head.parent], [undefined, undefined, 'body'])
+  assert.deepEqual([lies.parent, lies.rotation, lies.pivot, lies.cubes.length], ['body', [90, 0, 0], [0, 6, 0], 1])
+})

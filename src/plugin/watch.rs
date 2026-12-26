@@ -20,6 +20,9 @@ fn look(folder: &Path) -> Look {
     // none that are scripts.)
     let own: Vec<PathBuf> = plugins.iter().filter(|f| super::scripts::is_one(f)).map(|f| f.with_extension("")).collect();
     own.iter().for_each(|folder| scripts_in(folder, 4, &mut plugins));
+    // (An add-on that is not packed is all that is in its folder.)
+    let open: Vec<PathBuf> = plugins.iter().filter(|f| super::addons::is_one(f) && f.is_dir()).cloned().collect();
+    open.iter().for_each(|folder| plugins.extend(super::addons::files_of(folder)));
     // (Through links: the file may be the one in a plugin's build folder.)
     let mut all: Look =
         plugins.into_iter().filter_map(|f| std::fs::metadata(&f).ok().filter(|m| m.is_file()).map(|m| (f, m.len(), m.modified().ok()))).collect();

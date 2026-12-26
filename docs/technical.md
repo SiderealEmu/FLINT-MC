@@ -1811,6 +1811,10 @@ what it sends.
   JavaScript engine and the SDK (`plugin-sdk/js/scripts`), whose machine code all scripts share. The first instance of a
   script asks for its text, rewrites what the engine does not have by itself (`import`, `await`) without moving a line, and
   hands the result back to be kept, so that the others and the next start of the server begin with that.
+  A Bedrock add-on in the plugins folder (`.mcaddon`, `.mcpack`) is run by the same component, which makes a plugin of its files
+  (`plugin-sdk/js/scripts/addon`): its JSON becomes what a plugin's `content` is made of, with geometry as the boxes of a Java
+  block model. `src/plugin/addons.rs` unpacks it, turns its pictures into what both editions take, and knows Java's names of
+  Bedrock's items, blocks of all versions and sounds. All of it is read once, as the server starts, and let go of then.
   Plugins in C# hold .NET's runtime (Mono), which interprets them. `plugin-sdk/csharp/runner` makes one WebAssembly module of it
   and of what is between it and the server, in Rust, before Flint is built. The SDK's tool (`plugin-sdk/csharp/tool`)
   copies that for each plugin and puts into it the plugin's code, what that uses of .NET's libraries, and only those of the

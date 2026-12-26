@@ -24,7 +24,8 @@ Flint's official plugins are in their own repository,
 ## Running plugins
 
 (A plugin can also be a single file of JavaScript, which the server runs as it is, with nothing to
-install or build: see [Scripts](js/README.md#scripts).)
+install or build: see [Scripts](js/README.md#scripts). And a Bedrock add-on is one, as it was downloaded: put the `.mcaddon`
+file into `plugins/`, and Java players have its items, blocks and mobs too: see [Bedrock add-ons](guide/addons.md).)
 
 Put the files into `plugins/` and restart the server, or type `/plugins reload changed`
 (operator level 4, or the console). There is no load order to work out: every plugin says which others
@@ -677,6 +678,7 @@ names (`minecraft:oak_stairs[facing=east]`, `minecraft:zombie`,
 | [The server and its owner](guide/server.md) | [Settings for the server's owner](guide/server.md#settings-for-the-servers-owner), [Permissions](guide/server.md#permissions), [Running the server](guide/server.md#running-the-server) |
 | [Data, other plugins and the network](guide/data.md) | [A database](guide/data.md#a-database), [Asking another plugin](guide/data.md#asking-another-plugin), [Web requests](guide/data.md#web-requests), [A web site](guide/data.md#a-web-site), [Web sockets](guide/data.md#web-sockets), [TCP lines](guide/data.md#tcp-lines) |
 | [Ready to read and to copy](guide/examples.md) | [Examples](guide/examples.md), and what each of them shows; [a tour of your own plugin](guide/examples.md#a-tour-of-your-own-plugin) for people with real devices |
+| [Bedrock add-ons as plugins](guide/addons.md) | [What Flint takes from an add-on](guide/addons.md#what-flint-takes-from-an-add-on), [What is different, and what is left out](guide/addons.md#what-is-different-and-what-is-left-out), [Names, and two add-ons at once](guide/addons.md#names-and-two-add-ons-at-once), [Making an add-on for Flint](guide/addons.md#making-an-add-on-for-flint) |
 | [Coming from Paper](guide/paper.md) | for who knows Bukkit's plugins: [What is different](guide/paper.md#what-is-different), [Where the well-known plugins' work is](guide/paper.md#where-the-well-known-plugins-work-is), [Events by their names there](guide/paper.md#events-by-their-names-there), [Calls by their names there](guide/paper.md#calls-by-their-names-there) |
 
 ## Not in the API yet

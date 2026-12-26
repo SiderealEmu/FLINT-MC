@@ -31,6 +31,20 @@ package flint:script {
     keep: func(made: string);
     /// Why the script cannot run.
     failed: func(why: string);
+
+    /// It is a Bedrock add-on: the paths of all files in it, for \`read\`.
+    files: func() -> option<list<string>>;
+    /// A picture of the add-on (PNG or TGA) as a PNG, and how wide and high it was. \`how\`: \`whole\`, \`first\` of
+    /// those below one another in it, \`square\` that one drawn out to a square, \`middle\` with nothing around it;
+    /// or whole with pixels that are there or not: \`cut\` those that are there by half, \`any\` those that are there at
+    /// all, \`full\` each of them.
+    picture: func(path: string, how: string, most: u32) -> result<tuple<list<u8>, u32, u32>, string>;
+    /// A PNG with these pixels, four bytes each.
+    png: func(width: u32, height: u32, pixels: list<u8>) -> option<list<u8>>;
+    /// What Java calls an item, a block or a sound of Bedrock's.
+    java-item: func(name: string, data: u32) -> option<string>;
+    java-sound: func(name: string) -> option<string>;
+    mob-has: func(mob: string, what: string) -> bool;
   }
 }
 `

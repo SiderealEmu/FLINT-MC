@@ -1,0 +1,32 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:block": {
+    "description": {
+      "identifier": "marsh:reed_bundle",
+      "menu_category": { "category": "construction" },
+      "traits": { "minecraft:placement_position": {"enabled_states": ["minecraft:block_face"]} }
+    },
+    "components": {
+      "minecraft:material_instances": {
+        "*": { "texture": "marsh_reed_side" },
+        "up": { "texture": "marsh_reed_top" },
+        "down": { "texture": "marsh_reed_top" }
+      },
+      "minecraft:destructible_by_mining": { "seconds_to_destroy": 0.75 },
+      "minecraft:destructible_by_explosion": { "explosion_resistance": 0.5 },
+      "tag:minecraft:is_axe_item_destructible": {},
+      "minecraft:flammable": { "catch_chance_modifier": 60, "destroy_chance_modifier": 20 },
+      "minecraft:map_color": "#71863f"
+    },
+    "permutations": [
+      {
+        "condition": "q.block_state('minecraft:block_face') == 'east' || q.block_state('minecraft:block_face') == 'west'",
+        "components": { "minecraft:transformation": {"rotation": [0, 0, 90]} }
+      },
+      {
+        "condition": "q.block_state('minecraft:block_face') == 'north' || q.block_state('minecraft:block_face') == 'south'",
+        "components": { "minecraft:transformation": {"rotation": [90, 0, 0]} }
+      }
+    ]
+  }
+}

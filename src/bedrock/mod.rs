@@ -51,6 +51,18 @@ pub fn item_name(item: u16) -> Option<&'static str> {
     recipes::bedrock_name(crate::data::items::item(item).bedrock_id)
 }
 
+/// What Java calls the item that Bedrock calls so (`beef`), or once did (`planks` with the data 1): both
+/// without `minecraft:`.
+pub(crate) fn java_item(name: &str, data: u16) -> Option<&'static str> {
+    use crate::data::items;
+    use crate::world::building::{old_block_of_bedrock, old_item};
+    let known = |id: u16| items::item(id).name;
+    let now = recipes::bedrock_id(&format!("minecraft:{name}")).and_then(|id| items::item_from_bedrock(id, data)).filter(|id| *id != 0);
+    let was = || old_block_of_bedrock(name).or_else(|| old_item(name, 0)).and_then(items::item_id);
+    let of_data = old_item(name, data).filter(|_| data > 0).and_then(items::item_id);
+    of_data.or(now).or_else(|| items::item_id(name)).or_else(was).map(known)
+}
+
 /// The first Bedrock item network id no vanilla item uses: plugin items are numbered
 /// from there.
 pub fn first_custom_item_id() -> i16 {

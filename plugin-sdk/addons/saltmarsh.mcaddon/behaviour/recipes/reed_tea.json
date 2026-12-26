@@ -1,0 +1,10 @@
+{
+  "format_version": "1.21.60",
+  "minecraft:recipe_shapeless": {
+    "description": { "identifier": "marsh:reed_tea" },
+    "tags": ["crafting_table"],
+    "ingredients": [{"item": "minecraft:potion"}, {"item": "marsh:cattail", "count": 2}],
+    "unlock": [{"item": "marsh:cattail"}],
+    "result": { "item": "marsh:reed_tea" }
+  }
+}

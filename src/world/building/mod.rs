@@ -25,6 +25,17 @@ use std::io::Read;
 use std::sync::Arc;
 pub use write::write;
 
+/// What an item from before 1.13 is called today, by its name and its damage or kind (`dye`, 15), or one of a later
+/// version whose name was changed.
+pub fn old_item(name: &str, data: u16) -> Option<&'static str> {
+    old::item_with_data(name, data as i64).or_else(|| old::item(name, 0).filter(|_| data == 0))
+}
+
+/// The name of today's Java for a block of an older Bedrock version (`planks`).
+pub fn old_block_of_bedrock(name: &str) -> Option<&'static str> {
+    old::bedrock(name, &[]).map(|state| old::split(state).0)
+}
+
 /// No block: what is there stays (a structure void).
 pub const NONE: u16 = u16::MAX;
 /// How many blocks a building may have, a file unpacked may be long.
