@@ -19,6 +19,14 @@
         "body": { "rotation": [0, 0, "math.cos(query.anim_time * 600) * 6"], "position": [0, "math.abs(math.sin(query.anim_time * 600)) * 0.8", 0] },
         "left_leg": { "rotation": ["math.cos(query.anim_time * 600) * 38", 0, 0] },
         "right_leg": { "rotation": ["-math.cos(query.anim_time * 600) * 38", 0, 0] }
+      },
+      "particle_effects": {
+        "0.15": { "effect": "mud", "locator": "left_foot" },
+        "0.45": { "effect": "mud", "locator": "right_foot" }
+      },
+      "sound_effects": {
+        "0.15": { "effect": "squelch" },
+        "0.45": { "effect": "squelch" }
       }
     },
     "animation.mudling.attack": {
@@ -27,6 +35,10 @@
       "bones": {
         "left_arm": { "rotation": {"0.0": [0, 0, 0], "0.15": [-110, 0, 0], "0.4": [0, 0, 0]} },
         "right_arm": { "rotation": {"0.0": [0, 0, 0], "0.2": [-110, 0, 0], "0.4": [0, 0, 0]} }
+      },
+      "particle_effects": {
+        "0.15": { "effect": "mud", "locator": "left_hand", "pre_effect_script": "variable.many = 9;" },
+        "0.2": { "effect": "mud", "locator": "right_hand", "pre_effect_script": "variable.many = 9;" }
       }
     }
   }

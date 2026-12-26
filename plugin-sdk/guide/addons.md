@@ -38,11 +38,11 @@ look at its licence first.
 | States and `permutations` | each way the block can look is there (`marsh:lamp[lit=false]`), and blocks turn to who places them, or lie as logs do |
 | Plants (`minecraft:geometry.cross`) | they stand on what the add-on lets them stand on, and drop when that goes |
 | Mobs | shape, picture, size, health, speed, damage, sounds, drops, experience, a spawn egg, and the biomes where they turn up |
-| Animations of mobs | standing, walking, attacking, being hurt and dying, chosen by their names, with their formulas |
+| Animations of mobs | standing, walking, attacking, being hurt and dying, chosen by their names, with their formulas, and the particles and sounds they give off |
 | Recipes | crafting, furnaces, campfires, stonecutters, smithing tables, brewing |
 | Ores | `minecraft:ore_feature` and where its rule puts it |
-| Sounds | those that its mobs make, from `.ogg` files |
-| Particles | the effects in `particles/`, which its scripts, functions and events show |
+| Sounds | those that its mobs and their movements make, from `.ogg` files |
+| Particles | the effects in `particles/`, which its scripts, functions, events and movements show |
 | Texts | names in every language the add-on has, for Java players too |
 | The game's own pictures, shapes and movements | an add-on may name them without bringing them (`apple_golden`, `textures/blocks/stone`, `geometry.cow.v2`), as on Bedrock |
 | Scripts | they run, for players of both editions: [Scripts and functions](#scripts-and-functions) |
@@ -68,6 +68,8 @@ of the plugin:
   hidden. Of several variants every one of these mobs has the first.
 - **Formulas know what every player sees.** An animation may ask how fast a mob walks, where it looks and how long it
   has lived, and the variables of the add-on's `pre_animation` are worked in. Whatever else it asks counts as 0.
+- **What a movement gives off stays where it came out**, also an effect that would go along with the mob on Bedrock. What
+  an animation controller gives off comes as the attack, the pain or the death begins that its state plays.
 - **What is the game's own comes from Mojang.** Flint has none of the game's pictures in it. When an add-on names one, the server
   fetches it from [the files that Mojang publishes for makers of packs](https://github.com/Mojang/bedrock-samples), once, and
   keeps it in `cache/`: for that the first start needs the internet. An item whose picture is nowhere is pink and black.

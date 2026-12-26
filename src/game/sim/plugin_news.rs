@@ -13,6 +13,7 @@ use super::*;
 use crate::game::menu::{MenuKind, Store};
 use crate::game::mob::errand::{self, Hunt};
 use crate::game::mob::motion::view_vector;
+use crate::plugin::player_moves::Playing;
 use crate::plugin::{self as pl, Ev, News, Picked, Weather, mods};
 use crate::world::dim::Dim;
 
@@ -289,7 +290,7 @@ impl Sim {
             Some(name) => {
                 let there = crate::plugin::content::get().and_then(|c| Some((c.move_named(name)?, c)));
                 let (at, c) = there.ok_or_else(|| format!("there is no animation for players called {name}"))?;
-                Some((at, c.moves()[at].ticks().map(|t| self.tick + t as u64)))
+                Some(Playing { play: at, until: c.moves()[at].ticks().map(|t| self.tick + t as u64), told: 0 })
             }
         };
         match play {
@@ -297,7 +298,7 @@ impl Sim {
             None if self.plugins.playing.remove(&id).is_none() => return Ok(()),
             None => {}
         }
-        self.broadcast(Event::PlayerMove { id, play: play.map(|p| p.0) });
+        self.broadcast(Event::PlayerMove { id, play: play.map(|p| p.play) });
         Ok(())
     }
 
@@ -305,6 +306,7 @@ impl Sim {
     pub(super) fn plugin_moves_tick(&mut self) {
         let now = self.tick;
         self.end_moves(|until| until.is_some_and(|t| t <= now));
+        self.moves_give_off();
     }
 
     /// End the animations of players which are `over` by the tick they go on until, and of those
@@ -312,7 +314,7 @@ impl Sim {
     pub(super) fn end_moves(&mut self, over: impl Fn(Option<u64>) -> bool) {
         let level = self.dim();
         let ended: Vec<i32> =
-            self.plugins.playing.iter().filter(|(id, (_, until))| over(*until) || !self.players.contains_key(id)).map(|(&id, _)| id).collect();
+            self.plugins.playing.iter().filter(|(id, p)| over(p.until) || !self.players.contains_key(id)).map(|(&id, _)| id).collect();
         ended.into_iter().for_each(|id| self.end_moves_of(id));
         self.enter(level);
     }
