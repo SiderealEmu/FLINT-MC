@@ -61,7 +61,10 @@ impl Sim {
                     let Some(Arg::Enum(kind)) = a.get("heightmap") else { return Ok(()) };
                     let kind = crate::world::chunk::HM_NAMES.iter().position(|n| n.eq_ignore_ascii_case(kind)).unwrap_or(0);
                     let (x, z) = (src.pos[0].floor() as i32, src.pos[2].floor() as i32);
-                    let y = self.world.with_loaded_chunk(crate::world::ChunkPos::of_block(x, z), |c| c.top(kind, x, z)).ok_or_else(|| CmdError::key("argument.pos.unloaded"))?;
+                    let chunk = crate::world::ChunkPos::of_block(x, z);
+                    // (`/forceload` just before it is enough.)
+                    let y = self.chunk_there(chunk).then(|| self.world.with_loaded_chunk(chunk, |c| c.top(kind, x, z))).flatten();
+                    let y = y.ok_or_else(|| CmdError::key("argument.pos.unloaded"))?;
                     src.pos[1] = y as f64;
                     out.push(src);
                 }
