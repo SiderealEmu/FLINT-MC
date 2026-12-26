@@ -108,6 +108,11 @@ pub enum State {
     Offline,
     Dead,
     Alive,
+    /// How they hold their body.
+    Standing,
+    Sitting,
+    Lying,
+    Crawling,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -626,7 +631,11 @@ fn act(name: &str, r: &mut Rest) -> Result<Act, String> {
             "offline" => State::Offline,
             "dead" => State::Dead,
             "alive" => State::Alive,
-            _ => return Err(format!("{name} is online, offline, dead, alive, or at a place")),
+            "standing" => State::Standing,
+            "sitting" => State::Sitting,
+            "lying" => State::Lying,
+            "crawling" => State::Crawling,
+            _ => return Err(format!("{name} is online, offline, dead, alive, standing, sitting, lying, crawling, or at a place")),
         }),
         "" => return Err(format!("{name} does what? A player {VERBS}")),
         verb => return Err(format!("\"{verb}\" is nothing a player does in a test. A player {VERBS}")),

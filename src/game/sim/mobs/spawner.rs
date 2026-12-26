@@ -20,6 +20,7 @@ use crate::game::mob::view::{self, BlockView, Region};
 use crate::game::crew::{Crew, Later, crew};
 use crate::game::mob::{self, Cx, Difficulty, Mob, Rng, SpawnReason, own};
 use crate::game::physics::Aabb;
+use crate::game::rules::Spawning;
 use crate::game::sim::Sim;
 use crate::game::sim::near::{ChunkSet, NearestFrom, Nearby, dist_sqr};
 use crate::world::border::Edges;
@@ -39,6 +40,8 @@ const SPAWN_CHUNKS: i32 = 8;
 struct State<'a> {
     chunk_count: i32,
     counts: [i32; 8],
+    /// How many of each category there may be for a player.
+    most: [i32; 8],
     /// `PotentialCalculator` point charges.
     charges: Vec<([i32; 3], f64)>,
     /// Non-spectator players (those that can make mobs spawn).
@@ -107,9 +110,13 @@ impl State<'_> {
             self.local[i][cat.index()] += 1;
         }
     }
+    /// The level has fewer of them than its chunks allow (`SpawnState.canSpawnForCategoryGlobal`).
+    fn room_for(&self, cat: Category) -> bool {
+        (self.counts[cat.index()] as i64) < self.most[cat.index()] as i64 * self.chunk_count as i64 / MAGIC_NUMBER as i64
+    }
     /// `LocalMobCapCalculator.canSpawn`.
     fn local_ok(&self, cat: Category, c: (i32, i32)) -> bool {
-        self.players.by_chunk(c).any(|i| self.local[i][cat.index()] < cat.max() && Self::euclid_sqr(c, self.players.all[i]) < 16384.0)
+        self.players.by_chunk(c).any(|i| self.local[i][cat.index()] < self.most[cat.index()] && Self::euclid_sqr(c, self.players.all[i]) < 16384.0)
     }
     /// `SpawnState.canSpawn`: the spawn potential at the spot stays within the type's budget.
     fn potential_ok(&self, cost: Option<spawn::Cost>, p: [i32; 3]) -> bool {
@@ -213,9 +220,14 @@ impl Sim {
         let players = Arc::new(Nearby::new(players));
         let counted = ChunkSet::around(counting, SPAWN_CHUNKS);
         let view = self.spawn_reach();
+        let mut spawning = [Spawning::plain(Category::Misc); 8];
+        for c in Category::SPAWNING {
+            spawning[c.index()] = self.rules.spawning(self.dim(), c);
+        }
         let mut st = State {
             chunk_count: counted.len() as i32,
             counts: [0; 8],
+            most: spawning.map(|s| s.most),
             charges: Vec::new(),
             players: &players,
             local: vec![[0; 8]; n],
@@ -255,11 +267,10 @@ impl Sim {
         let others = self.mobs.census;
         st.chunk_count += others.chunks;
         st.counts.iter_mut().zip(others.mobs).for_each(|(n, more)| *n += more);
-        let persistent_tick = env.tick % 400 == 0;
         let monsters = self.rules.monsters_come();
         let cats: Vec<Category> = Category::SPAWNING
             .into_iter()
-            .filter(|c| (monsters || c.friendly()) && (persistent_tick || !c.persistent()) && st.counts[c.index()] < c.max() * st.chunk_count / MAGIC_NUMBER)
+            .filter(|c| (monsters || c.friendly()) && spawning[c.index()].now(env.tick) && st.room_for(*c))
             .collect();
         if cats.is_empty() {
             return;
@@ -335,7 +346,7 @@ impl Sim {
         }
         if let Some(crew) = crew {
             // Who may still come in the next tick, as far as can be told.
-            let soon = |c: &Category| (monsters || c.friendly()) && ((env.tick + 1) % 400 == 0 || !c.persistent()) && st.counts[c.index()] < c.max() * st.chunk_count / MAGIC_NUMBER;
+            let soon = |c: &Category| (monsters || c.friendly()) && spawning[c.index()].now(env.tick + 1) && st.room_for(*c);
             let cats = Category::SPAWNING.into_iter().filter(soon).collect();
             self.mobs.early_spawns = Some(Early::begin(crew, &places, &world, players.clone(), open.clone(), chunks, cats, next, &st));
         }
@@ -784,7 +795,7 @@ impl Early {
             maybe: maybe.clone(),
             work: crew.later(0, |_| ()),
         };
-        let (world, biomes, spawn_point, local) = (world.clone(), e.biomes.clone(), e.spawn_point, st.local.clone());
+        let (world, biomes, spawn_point, local, most) = (world.clone(), e.biomes.clone(), e.spawn_point, st.local.clone(), st.most);
         e.work = crew.later(chunks.len().div_ceil(PIECE), move |piece| {
             let from = piece * PIECE;
             let land = Land::new(&world);
@@ -803,7 +814,7 @@ impl Early {
                         continue;
                     };
                     // (Where there is no room now there will hardly be any then.)
-                    let room = players.by_chunk(c).any(|i| local[i][cat.index()] < cat.max() && State::euclid_sqr(c, players.all[i]) < 129.0 * 129.0);
+                    let room = players.by_chunk(c).any(|i| local[i][cat.index()] < most[cat.index()] && State::euclid_sqr(c, players.all[i]) < 129.0 * 129.0);
                     if !room {
                         continue;
                     }

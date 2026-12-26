@@ -2542,6 +2542,8 @@ impl Play {
     /// and whether they are faint (ambient), the arrows and stingers stuck in it. Like vanilla's dirty entity data, only what
     /// changed since this client was last told goes out.
     fn look(&mut self, id: i32, look: &Arc<crate::game::effect::Look>, again: bool) {
+        let own = (id == self.id && look.stance.flat).then(|| Arc::new(crate::game::effect::Look { stance: look.stance.for_themselves(), ..(**look).clone() }));
+        let look = own.as_ref().unwrap_or(look);
         // Without an earlier look the client has the defaults (health 1.0).
         let old = self.looks.insert(id, look.clone()).unwrap_or_else(|| Arc::new(crate::game::effect::Look { health: 1.0, ..Default::default() }));
         let flags = |l: &crate::game::effect::Look| {

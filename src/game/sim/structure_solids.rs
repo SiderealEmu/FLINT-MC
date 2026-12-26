@@ -129,8 +129,8 @@ impl Solids {
 }
 
 /// One shulker on what takes it along.
-#[derive(Clone, Copy, Debug)]
-struct Crate {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crate {
     /// The interaction entity it rides.
     cart: i32,
     id: i32,
@@ -422,8 +422,27 @@ fn shulker(id: i32, at: P3, size: f64, dead: bool) -> Mob {
     m
 }
 
+/// A client's own entities are not to shove its player: said before there are any.
+pub(super) fn nobody_shoved() -> Event {
+    Event::ShoveNobody((0..=SLOTS).map(|s| uuid_of(s, false)).collect())
+}
+
 impl Crate {
-    fn show(&self, size: f64, dead: bool, out: &mut Vec<MobSpawn>) {
+    /// One that is no part of a structure, but over somebody's head (`plugin_poses`).
+    pub(super) fn lid([cart, id]: [i32; 2], at: P3) -> Crate {
+        Crate { cart, id, slot: SLOTS, at }
+    }
+
+    /// The ids of the two entities it is made of.
+    pub(super) fn both(&self) -> [i32; 2] {
+        [self.id, self.cart]
+    }
+
+    pub(super) fn is_near(&self, to: P3, far: f64) -> bool {
+        (0..3).all(|i| (to[i] - self.at[i]).abs() <= far)
+    }
+
+    pub(super) fn show(&self, size: f64, dead: bool, out: &mut Vec<MobSpawn>) {
         let mut cart = Mob::new(ty::INTERACTION, self.cart, self.at, SpawnReason::Command);
         cart.data.set_float(meta::INTERACTION_WIDTH, 0.0);
         cart.data.set_float(meta::INTERACTION_HEIGHT, 0.0);
@@ -439,7 +458,7 @@ impl Crate {
         out.push(s);
     }
 
-    fn go(&mut self, to: P3, out: &mut Vec<MobUpdate>) {
+    pub(super) fn go(&mut self, to: P3, out: &mut Vec<MobUpdate>) {
         if self.at == to {
             return;
         }
@@ -1038,10 +1057,9 @@ impl Sim {
         }
     }
 
-    /// A client's own entities are not to shove its player: said before there are any.
     fn shove_nobody(&self, id: i32, f: &Footing) {
         if f.crates.is_empty() && f.lifts.is_empty() {
-            self.players[&id].send(Event::ShoveNobody((0..SLOTS).map(|s| uuid_of(s, false)).collect()));
+            self.players[&id].send(nobody_shoved());
         }
     }
 

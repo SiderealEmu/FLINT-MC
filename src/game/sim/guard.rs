@@ -45,7 +45,7 @@ impl Player {
             friction: self.attr(attr::FRICTION_MODIFIER) as f32,
             glides: self.fall_flying,
             dolphin: self.effect(effect::DOLPHINS_GRACE).is_some(),
-            free: self.may_fly() || self.gamemode == 1 || self.held_still || self.in_scene || self.attr(attr::BOUNCINESS) > 0.0,
+            free: self.may_fly() || self.gamemode == 1 || self.stays_put() || self.attr(attr::BOUNCINESS) > 0.0,
         }
     }
 

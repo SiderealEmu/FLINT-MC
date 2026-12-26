@@ -55,6 +55,44 @@ fn fight_saves_in_vanilla_format() {
     assert_eq!(fresh.gateways, Fight::new(12345).gateways);
 }
 
+/// The same when a plugin wants it back.
+#[test]
+fn a_plugin_calls_the_dragon_back() {
+    use crate::plugin::{Dimension, Host};
+    let (mut t, a, _ra) = end_island("dragon-plugin");
+    let end = Dimension::TheEnd;
+    let d = until_dragon(&mut t);
+    let seen = Host::dragon_fight(&mut *t, end).expect("a fight");
+    assert_eq!((seen.dragon, seen.beaten, seen.returning, seen.players), (Some(d), false, false, vec![a]));
+    assert_eq!(Host::respawn_dragon(&mut *t, end), Err("the dragon lives".into()));
+    assert!(Host::dragon_fight(&mut *t, Dimension::Overworld).is_none());
+    t.enter(Dim::End);
+    let uuid = t.mobs.list[&d].uuid;
+    t.fight_event(FightEvent::Killed { uuid });
+    t.mobs.list.get_mut(&d).unwrap().removed = true;
+    run(&mut t, 2);
+    let seen = Host::dragon_fight(&mut *t, end).unwrap();
+    assert_eq!((seen.dragon, seen.beaten, seen.beaten_before, seen.returning), (None, true, true, false));
+    let exit = seen.exit.unwrap();
+    Host::respawn_dragon(&mut *t, end).unwrap();
+    assert_eq!(Host::respawn_dragon(&mut *t, end), Err("it is on its way".into()));
+    t.enter(Dim::End);
+    let crystals: Vec<[f64; 3]> = t.mobs.list.values().filter(|m| m.ty == mob_id::END_CRYSTAL && (m.pos[1] - exit.y as f64 - 1.0).abs() < 0.1).map(|m| m.pos).collect();
+    assert_eq!(crystals.len(), 4, "{crystals:?}");
+    assert!((0..700).any(|_| {
+        run(&mut t, 1);
+        !t.fight.as_ref().unwrap().killed
+    }));
+    let back = Host::dragon_fight(&mut *t, end).unwrap();
+    assert!(back.dragon.is_some_and(|new| new != d) && !back.returning && back.beaten_before);
+    // Nobody is there any more.
+    t.enter(Dim::End);
+    let uuid = t.fight.as_ref().unwrap().dragon.unwrap();
+    t.fight_event(FightEvent::Killed { uuid });
+    t.fight.as_mut().unwrap().bar_players.clear();
+    assert_eq!(Host::respawn_dragon(&mut *t, end), Err("nobody is near the middle of the End".into()));
+}
+
 /// A test world with a player standing on an end stone island in the End (the active level).
 fn end_island(name: &str) -> (TestSim, i32, Rx) {
     let mut t = sim(name);

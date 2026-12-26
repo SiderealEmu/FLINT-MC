@@ -362,11 +362,14 @@ impl Sim {
     }
 
     /// What a player is shown of all plugins' lights in a dimension: where there are two, the brighter.
-    fn lights_in(p: &Player, dim: Dim) -> crate::game::mirage::Lights {
+    pub(super) fn lights_in(p: &Player, dim: Dim) -> crate::game::mirage::Lights {
         let mut out = crate::game::mirage::Lights::new();
         for l in p.lights.values().flatten().filter(|l| game_dim(l.pos.dimension) == dim) {
             let level = out.entry([l.pos.x, l.pos.y, l.pos.z]).or_default();
             *level = l.level.max(*level);
+        }
+        if let Some(Lid::Blocks(over)) = &p.lid {
+            out.extend(over.iter().map(|&at| (at, crate::game::mirage::LID)));
         }
         out
     }
@@ -375,7 +378,7 @@ impl Sim {
     pub(super) fn plug_lights_out(&mut self, id: i32) {
         let Some(p) = self.players.get_mut(&id).filter(|p| !p.lights.is_empty()) else { return };
         p.lights.clear();
-        p.send(Event::Lights(Default::default()));
+        p.send(Event::Lights(Arc::new(Self::lights_in(p, p.snap.dim))));
     }
 
     // ---------- entities ----------

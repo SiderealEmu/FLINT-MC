@@ -3595,6 +3595,26 @@ impl pl::Host for Sim {
         self.plug_stop_raid(dimension, id)
     }
 
+    fn dragon_fight(&mut self, dimension: pl::Dimension) -> Option<pl::DragonState> {
+        self.plug_dragon_fight(dimension)
+    }
+
+    fn respawn_dragon(&mut self, dimension: pl::Dimension) -> Result<(), String> {
+        self.plug_respawn_dragon(dimension)
+    }
+
+    fn spawning(&mut self, dimension: pl::Dimension, group: pl::SpawnGroup) -> pl::Spawning {
+        self.plug_spawning(dimension, group)
+    }
+
+    fn set_spawning(&mut self, dimension: pl::Dimension, group: pl::SpawnGroup, to: Option<pl::Spawning>) -> Result<pl::deeds::Deed, String> {
+        self.plug_set_spawning(dimension, group, to)
+    }
+
+    fn find_way(&mut self, id: i32, to: pl::Vec3) -> Result<pl::FoundWay, String> {
+        self.plug_find_way(id, [to.x, to.y, to.z])
+    }
+
     fn killer(&mut self, id: i32) -> Option<i32> {
         if !self.plug_find(id) {
             return None;
@@ -4191,6 +4211,18 @@ impl pl::Host for Sim {
 
     fn sitters(&mut self, pos: pl::BlockPos) -> Vec<Option<i32>> {
         self.plug_sitters(pos)
+    }
+
+    fn sit_at(&mut self, id: i32, at: pl::Location) -> Result<(), String> {
+        self.plug_sit_at(id, at)
+    }
+
+    fn set_pose(&mut self, id: i32, pose: Option<pl::BodyPose>) -> Result<(), String> {
+        self.plug_set_pose(id, pose)
+    }
+
+    fn pose(&self, id: i32) -> Option<pl::BodyPose> {
+        self.plug_pose(id)
     }
 
     fn fluid(&mut self, pos: pl::BlockPos) -> Option<pl::Fluid> {

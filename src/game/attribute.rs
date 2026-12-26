@@ -401,7 +401,7 @@ fn modifiers(p: &Player, mut out: impl FnMut(u8, String, f64, u8)) {
     // A plugin holds them where they are. (In water a client swims at a speed of its own, but
     // the more of this last one it has, the more it goes by the speed on land. Off the ground
     // that is half at most, so in deep water they still get on at a third of their speed.)
-    if p.held_still || p.in_scene {
+    if p.stays_put() {
         out(MOVEMENT_SPEED, "flint:held_still".into(), -1.0, 2);
         out(JUMP_STRENGTH, "flint:held_still".into(), -1.0, 2);
         out(WATER_MOVEMENT_EFFICIENCY, "flint:held_still".into(), 1.0, 0);
