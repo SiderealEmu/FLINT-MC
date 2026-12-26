@@ -331,3 +331,30 @@ fn silent_ones_blow_up_without_a_sound() {
         }
     }
 }
+
+/// `spawnAfterBreak`: an ore that breaks without a tool leaves its experience, in a blast only if a player is
+/// behind it, and a crystal's is nobody's.
+#[test]
+fn broken_ores_leave_experience() {
+    let mut s = sim("blast-experience");
+    let (id, _rx) = join(&mut s, [20.5, -60.0, 20.5]);
+    let orbs = |s: &mut Sim| {
+        let all: Vec<i32> = s.entities.iter().filter(|(_, e)| matches!(e.body, Body::Xp { .. })).map(|(&id, _)| id).collect();
+        all.iter().for_each(|id| drop(s.entities.remove(id)));
+        !all.is_empty()
+    };
+    let ores = |s: &mut Sim| s.console_command("fill 0 -60 0 2 -60 2 diamond_ore", false);
+    ores(&mut s);
+    s.console_command("fill 0 -60 0 2 -60 2 air destroy", false);
+    assert!(orbs(&mut s), "broken by a command");
+    for (source, by, some) in [(None, None, false), (Some(id), Some(id), true)] {
+        ores(&mut s);
+        s.explode([1.5, -58.5, 1.5], 6.0, false, Interaction::Block, source, by);
+        assert_eq!((name_at(&s, [1, -60, 1]), orbs(&mut s)), ("air", some), "{by:?}");
+    }
+    ores(&mut s);
+    let crystal = s.summon("end_crystal", [1.5, -58.5, 1.5]).unwrap();
+    s.hurt_mob(crystal, 1.0, DamageKind::PlayerAttack, Some(id));
+    step(&mut s, 2);
+    assert_eq!((name_at(&s, [1, -60, 1]), orbs(&mut s)), ("air", false), "a crystal somebody broke");
+}

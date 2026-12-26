@@ -500,6 +500,10 @@ impl Sim {
         fastrand::shuffle(&mut order);
         let radius = (mode == Mode::DestroyWithDecay).then_some(power);
         let mut stacks: Vec<(P, ItemStack)> = Vec::new();
+        // `getIndirectSourceEntity`: a player's own blast, TNT or shot brings experience out of ores. Crystals
+        // and carts with TNT are nobody's.
+        let nobodys = source.and_then(|s| self.mobs.list.get(&s)).is_some_and(|m| matches!(m.ty, ty::END_CRYSTAL | ty::TNT_MINECART));
+        let players = !nobodys && by.is_some_and(|b| self.players.contains_key(&b));
         for p in order {
             let p = self.first_place(p);
             let state = self.bs(p);
@@ -511,7 +515,8 @@ impl Sim {
             let mut be = if registry().info(state).has(flag::BLOCK_ENTITY) { self.take_block_entity(p) } else { None };
             if !tnt {
                 let items = self.block_loot(state, p, source, ItemStack::EMPTY, radius, None);
-                let (items, xp) = self.plugin_block_drops(None, p, state, items, 0, false);
+                let xp = if players { super::ore_xp(registry().block_of(state).name) } else { 0 };
+                let (items, xp) = self.plugin_block_drops(None, p, state, items, xp, false);
                 self.pop_experience(p, xp);
                 for mut s in items {
                     // `addOrAppendStack`.
