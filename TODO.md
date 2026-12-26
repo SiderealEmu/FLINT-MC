@@ -1151,6 +1151,8 @@ What has been built since the list began, and the ideas that are left (see
 - [x] A game loop that never waits on chunk generation (only commands to new land still do)
 - [x] Java players get the same chunks as from vanilla for a view distance: one further than it,
   with the corners rounded off
+- [x] Land made ahead around the spawn while the server has little to do (`[idle_terrain]`, off by default); maps
+  show it once a player comes there
 - [x] Up to 96 chunks of view for Bedrock (`[far_terrain]`), with plugins' and packs' structures in
   the distant land and moving structures shown as blocks from afar. Tested with scripted clients;
   how it looks on real devices still needs checking.

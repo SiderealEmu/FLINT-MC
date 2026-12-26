@@ -1181,10 +1181,12 @@ view_distance = 96
 # server has little to do, it slowly makes the land around the spawn that nobody has been to
 # yet, the nearest first, so that players find it ready. It stops at once when somebody needs
 # land or the game gets busy, and goes on when it is quiet again, also with nobody online and
-# after a restart.
+# after a restart. Plugins are not told of this land until a player comes there, so a map of
+# the world only shows what was explored.
 [idle_terrain]
 enabled = false
-# How far from the spawn, in blocks. The land takes room on the disk: about @SIZE@.
+# How far from the spawn, in blocks. The land needs room on the disk: 1000 blocks
+# take about 150 MB, twice as far takes four times as much.
 radius = 1000
 # How much of one CPU core it may use, in percent.
 cpu_percent = 20
