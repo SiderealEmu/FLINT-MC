@@ -1794,6 +1794,10 @@ what it sends.
   really needs a browser is refused with its name. It also has the module count the bytes of its
   objects, and gives them more room as soon as those in use fill half of it. The engine by itself would
   wait until nearly nothing can be freed, and spend a plugin's whole time on looking for it.
+  A single `.js` file runs without being built (`src/plugin/scripts.rs`): Flint has one component in it that holds the
+  JavaScript engine and the SDK (`plugin-sdk/js/scripts`), whose machine code all scripts share. The first instance of a
+  script asks for its text, rewrites what the engine does not have by itself (`import`, `await`) without moving a line, and
+  hands the result back to be kept, so that the others and the next start of the server begin with that.
 
 ## Not done yet
 

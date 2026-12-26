@@ -1052,6 +1052,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,
   `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
   clients of both editions.
+- [x] Scripts: a plugin can be one `.js` file in the `plugins` folder, which runs as it is, with nothing to install or
+  build ([page](plugin-sdk/js/README.md#scripts)). Tested with scripted clients of both editions.
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did

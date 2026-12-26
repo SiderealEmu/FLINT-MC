@@ -14,7 +14,7 @@ for (const name in functions) {
   const [call, convertAll] = [host[name], converterOfAll(name, functions[name])]
   server[name] = (...values) => {
     const given = convertAll(values)
-    if (!state.running) throw new Error(`server.${name} was called while the plugin was being built. Nothing runs before \`enable\`: call it there or in an event`)
+    if (!state.running) throw new Error(`server.${name} was called before the plugin runs. Nothing can be before \`enable\`: call it there or in an event`)
     return call(...given)
   }
 }

@@ -23,6 +23,9 @@ Flint's official plugins are in their own repository,
 
 ## Running plugins
 
+(A plugin can also be a single file of JavaScript, which the server runs as it is, with nothing to
+install or build: see [Scripts](js/README.md#scripts).)
+
 Put the files into `plugins/` and restart the server, or type `/plugins reload changed`
 (operator level 4, or the console). There is no load order to work out: every plugin says which others
 it needs, and Flint starts them in an order that fits. When something does not fit, only the
@@ -110,8 +113,8 @@ commands do not.)
 ### Getting plugins and newer versions
 
 `/plugins get` takes the address of a project on GitHub, `github:owner/name`, whose newest
-release has the plugin's file, or the web address of a plugin's file. Where several plugins live
-in one place, name the one you want after it:
+release has the plugin's file, or the web address of a plugin's file (`.wasm`, or `.js` for a
+[script](js/README.md#scripts)). Where several plugins live in one place, name the one you want after it:
 
 ```
 plugins get github:someone/shop

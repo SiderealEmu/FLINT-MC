@@ -90,9 +90,10 @@ jobs:
       - name: Build example plugins
         run: cargo build --release --locked --target wasm32-wasip2 --workspace
         working-directory: plugin-sdk
-      # Plugins in JavaScript: the SDK's own tests, and its example (fortune) and ground-js for the tests below.
+      # Plugins in JavaScript: the SDK's own tests, its example (fortune) and ground-js for the tests below, and what
+      # runs scripts, which goes into Flint (build.rs).
       - name: JavaScript plugin SDK
-        run: npm ci --no-audit --no-fund && npm test && npm run examples
+        run: npm ci --no-audit --no-fund && npm test && npm run examples && npm run scripts
         shell: bash
         working-directory: plugin-sdk/js
       # Plugins in Python: the same (quiz, ground-python). mypy looks whether the example goes by the types.
@@ -185,6 +186,12 @@ jobs:
             .
             plugin-sdk
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # What runs plugins that are one file of JavaScript: it goes into the server (build.rs).
+      - &scripts
+        name: What runs scripts
+        run: npm ci --no-audit --no-fund && npm run scripts
+        shell: bash
+        working-directory: plugin-sdk/js
       - name: Build
         run: cargo build --profile "$PROFILE" --locked
       - uses: actions/upload-artifact@v4
@@ -348,6 +355,7 @@ jobs:
       - name: Build example plugins (only hello without the tests)
         run: cargo build --release --locked --target wasm32-wasip2 ${{ matrix.tests && '--workspace' || '-p hello' }}
         working-directory: plugin-sdk
+      - *scripts
       - name: Test
         if: matrix.tests
         run: cargo test --profile ci --locked

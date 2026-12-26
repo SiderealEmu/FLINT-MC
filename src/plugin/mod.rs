@@ -83,6 +83,7 @@ pub mod powers;
 pub mod recipes;
 pub mod room;
 mod runtime;
+mod scripts;
 pub mod server_menu;
 pub mod shapes;
 pub mod shields;
@@ -105,6 +106,8 @@ pub use evs::Evs;
 pub use runtime::{API_VERSION, Again, Fresh, Ready, Renewal, Runtime, Sight, Standing, count_ticks, next_tick};
 #[cfg(test)]
 pub(crate) use runtime::tests as runtime_tests;
+#[cfg(test)]
+pub(crate) use scripts::tests::can_run as scripts_run_here;
 
 use crate::command::live::OwnLists;
 use crate::command::tree::{Extra, Part, Tree};

@@ -45,7 +45,7 @@ pub trait LightView {
     fn slot(&self, x: i32, z: i32) -> Option<usize> {
         let ((x0, z0), (wide, deep)) = (self.origin(), self.size());
         let (cx, cz) = ((x - x0 >> 4) as usize, (z - z0 >> 4) as usize);
-        (cx < wide && cz < deep).then_some(cz * wide + cx)
+        (cx < wide && cz < deep).then(|| cz * wide + cx)
     }
     /// Block at absolute x/z; `None` if that chunk is not available.
     #[inline]

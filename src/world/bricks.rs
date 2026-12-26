@@ -400,6 +400,31 @@ impl Bricks {
         line
     }
 
+    /// Which of the values are among `such` (a bit for each value below 64), a bit each: layers of
+    /// 4 x 64, x fastest. Only the four layers around each of `layers` are looked at.
+    pub fn which(&self, such: u64, layers: std::ops::Range<usize>, out: &mut [[u64; 4]; 16]) {
+        for n in (layers.start >> 2) << 4..layers.end.div_ceil(4) << 4 {
+            let head = self.all()[n];
+            let v = head & (VALUES - 1);
+            let is = |v: u16| if v < 64 { such >> v & 1 } else { 0 };
+            let bits = if head < VALUES {
+                is(v).wrapping_neg()
+            } else if head >> AT == TWO {
+                let d: &[u16; 5] = self.all()[v as usize..].first_chunk().expect("a cube of two kinds");
+                let second = d[1] as u64 | (d[2] as u64) << 16 | (d[3] as u64) << 32 | (d[4] as u64) << 48;
+                is(d[0] >> 8).wrapping_neg() & second | is(d[0] & 0xff).wrapping_neg() & !second
+            } else {
+                (0..64).fold(0, |all, i| all | is(self.within(head >> AT, v as usize, i)) << i)
+            };
+            for y in 0..4 {
+                let rows = bits >> (y * 16);
+                let rows = rows & 0xf | (rows & 0xf0) << 12 | (rows & 0xf00) << 24 | (rows & 0xf000) << 36;
+                let word = &mut out[n >> 4 << 2 | y][n >> 2 & 3];
+                *word = if n & 3 == 0 { 0 } else { *word } | rows << ((n & 3) * 4);
+            }
+        }
+    }
+
     /// The cube that value `i` is in: x fastest, then z, then y. `Ok`: all of it is this.
     #[inline]
     pub fn cube(&self, i: usize) -> Result<u16, [u16; 64]> {
@@ -685,6 +710,12 @@ mod tests {
             let mut out = [0; 4096];
             b.unpack(&mut out);
             assert!(out == v, "round {round}");
+            let (such, y) = (rng.u64(..), rng.usize(..16));
+            for layers in [0..16, y..y + 1] {
+                let mut bits = [[u64::MAX; 4]; 16];
+                b.which(such, layers.clone(), &mut bits);
+                assert!(layers.flat_map(|y| (0..256).map(move |i| (y, i))).all(|(y, i)| (bits[y][i >> 6] >> (i & 63) & 1 != 0) == (v[y << 8 | i] < 64 && such >> v[y << 8 | i] & 1 != 0)), "round {round}");
+            }
             let i = rng.usize(..4096);
             let cube = b.cube(i).map_or_else(|all| all, |one| [one; 64]);
             assert!((0..64).all(|n| cube[n] == v[i & !0x333 | (n >> 4) << 8 | (n >> 2 & 3) << 4 | n & 3]), "round {round}");
