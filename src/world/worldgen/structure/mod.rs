@@ -820,6 +820,10 @@ pub trait Piece: Send + Sync + std::any::Any {
     /// `postProcess`: places the part of the piece inside `cbb` (the chunk being decorated).
     fn place(&mut self, w: &mut Region, g: &Generator, r: &mut Random, cbb: &BoundingBox, ref_pos: P);
     fn as_any(&self) -> &dyn std::any::Any;
+    /// Whether it may put blocks into chunks beside the ones its box is in.
+    fn spills(&self) -> bool {
+        false
+    }
 
     fn bb(&self) -> &BoundingBox {
         &self.base().bb
@@ -852,6 +856,12 @@ impl Start {
     pub fn bounding_box(&self) -> BoundingBox {
         let b = self.pieces_box();
         if registry().defs[self.structure].adapt != Adapt::None { b.inflated(12, 12, 12) } else { b }
+    }
+
+    /// Whether something of it may come to stand in a chunk its box does not reach, put there by
+    /// a piece in the chunk beside that.
+    fn spills_into(&self, cx: i32, cz: i32) -> bool {
+        self.pieces.iter().any(|p| p.spills() && p.bb().intersects_xz(cx * 16 - 16, cz * 16 - 16, cx * 16 + 31, cz * 16 + 31))
     }
 
     /// `placeInChunk`.
@@ -1196,19 +1206,40 @@ impl Store {
 
     /// The starts whose box reaches chunk (cx, cz) (STRUCTURE_REFERENCES).
     pub fn references(&self, g: &Generator, cx: i32, cz: i32) -> Vec<(usize, Vec<Shared>)> {
+        let cells = self.cells(g, || around_for_references(cx, cz));
+        let mut cells = cells.iter();
+        chunk_references(cx, cz, |x, z| self.starts_of(cells.next().unwrap(), g, x, z).clone())
+    }
+
+    /// Whether anything of a structure may stand in chunk (cx, cz): the box of one reaches it, or
+    /// a piece in a chunk beside it puts blocks there (the ground around a ruined portal, or a
+    /// tree among the pieces of a structure that has no room added around it).
+    pub fn touch(&self, g: &Generator, cx: i32, cz: i32) -> bool {
+        // (A chunk beside this one builds what starts up to 8 chunks from there.)
+        let around = || around(cx, cz, 9);
+        self.cells(g, around).iter().zip(around()).any(|(cell, (x, z))| {
+            self.starts_of(cell, g, x, z).iter().any(|s| {
+                let s = s.lock().unwrap();
+                let near = (x - cx).abs() <= 8 && (z - cz).abs() <= 8;
+                near && s.bounding_box().intersects_xz(cx * 16, cz * 16, cx * 16 + 15, cz * 16 + 15) || s.spills_into(cx, cz)
+            })
+        })
+    }
+
+    /// The cells of some chunks, with the starts in them.
+    fn cells<I: Iterator<Item = (i32, i32)>>(&self, g: &Generator, chunks: impl Fn() -> I) -> Vec<std::sync::Arc<StartCell>> {
         let cells: Vec<_> = {
             let mut map = self.map.lock().unwrap();
-            around_for_references(cx, cz).map(|at| map.entry(at).or_default().clone()).collect()
+            chunks().map(|at| map.entry(at).or_default().clone()).collect()
         };
         // Neighbours need nearly the same ones, often at the same time: whoever comes second
         // makes others first instead of waiting for this one.
-        for (cell, (x, z)) in cells.iter().zip(around_for_references(cx, cz)) {
+        for (cell, (x, z)) in cells.iter().zip(chunks()) {
             if cell.starts.get().is_none() && !cell.taken.swap(true, std::sync::atomic::Ordering::Relaxed) {
                 self.starts_of(cell, g, x, z);
             }
         }
-        let mut cells = cells.iter();
-        chunk_references(cx, cz, |x, z| self.starts_of(cells.next().unwrap(), g, x, z).clone())
+        cells
     }
 
     /// The starts within 8 chunks of a square of `side` chunks from (cx, cz), which are all that can
@@ -1406,7 +1437,11 @@ pub fn long_set_order(keys: impl IntoIterator<Item = i64>) -> Vec<i64> {
 
 /// The chunks whose structures may reach chunk (cx, cz), in the order vanilla looks at them.
 fn around_for_references(cx: i32, cz: i32) -> impl Iterator<Item = (i32, i32)> {
-    (cx - 8..=cx + 8).flat_map(move |x| (cz - 8..=cz + 8).map(move |z| (x, z)))
+    around(cx, cz, 8)
+}
+
+fn around(cx: i32, cz: i32, r: i32) -> impl Iterator<Item = (i32, i32)> {
+    (cx - r..=cx + r).flat_map(move |x| (cz - r..=cz + r).map(move |z| (x, z)))
 }
 
 /// `createReferences` and `startsForStructure` for one chunk: per structure, the starts
