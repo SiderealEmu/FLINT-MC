@@ -115,6 +115,7 @@ def run(kind, folder, where, scene, asks, out):
     time.sleep(2)
     s.cmd('tick freeze')
     for c in scene: s.cmd(c)
+    time.sleep(0.5)  # (Players pick orbs beside them up in a frozen game, too.)
     out[kind] = [re.sub(r'\S* ?(\S*) has (-?\d+) \[nr\]', r' \2', s.cmd(a)) for a in asks]
     out[kind + ' there'] = s.cmd('execute as @e run scoreboard players get @s nr')
     for w in who: w.open = False
