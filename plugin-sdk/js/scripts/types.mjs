@@ -12,7 +12,7 @@ export function scriptTypes() {
   const types = read(writeTypes()).replace(/^\/\/.*\n/, '').replace('\ndeclare global {', '\nglobal {')
   const names = [...read(join(root, 'sdk/index.js')).matchAll(/^export (?:const (\w+)|\{ (.*) \})/gm)].flatMap(([, one, some]) => (one ? [one] : some.split(', ')))
   const there = names.map(name => `declare const ${name}: typeof import('flint-plugin').${name}`)
-  return `// For editors: what scripts can use. \`flint --new-plugin <script>.js\` renews it.
+  return `// For editors: what scripts can use. \`flint --new-plugin <script>.js\` (or \`.ts\`) renews it.
 declare module 'flint-plugin' {
 ${types}}
 

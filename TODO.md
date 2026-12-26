@@ -1068,7 +1068,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Plugins in JavaScript and TypeScript: an SDK with a build tool, types for editors,
   `async`/`await`, an example and a guide ([page](plugin-sdk/js/README.md)). Tested with scripted
   clients of both editions.
-- [x] Scripts: a plugin can be one `.js` file in the `plugins` folder, which runs as it is, with nothing to install or
+- [x] Scripts: a plugin can be one `.js` or `.ts` file in the `plugins` folder, which runs as it is, with nothing to install or
   build ([page](plugin-sdk/js/README.md#scripts)). Tested with scripted clients of both editions.
 - [x] Bedrock add-ons as plugins: a `.mcaddon` file in the `plugins` folder gives players of both editions its items, food,
   tools, armour, blocks, plants, recipes, mobs, ores, sounds and texts ([guide](plugin-sdk/guide/addons.md)). Seen in the real

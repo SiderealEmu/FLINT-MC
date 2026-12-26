@@ -1807,9 +1807,9 @@ what it sends.
   really needs a browser is refused with its name. It also has the module count the bytes of its
   objects, and gives them more room as soon as those in use fill half of it. The engine by itself would
   wait until nearly nothing can be freed, and spend a plugin's whole time on looking for it.
-  A single `.js` file runs without being built (`src/plugin/scripts.rs`): Flint has one component in it that holds the
+  A single `.js` or `.ts` file runs without being built (`src/plugin/scripts.rs`): Flint has one component in it that holds the
   JavaScript engine and the SDK (`plugin-sdk/js/scripts`), whose machine code all scripts share. The first instance of a
-  script asks for its text, rewrites what the engine does not have by itself (`import`, `await`) without moving a line, and
+  script asks for its text, rewrites what the engine does not have by itself (`import`, `await`, TypeScript's types) without moving a line, and
   hands the result back to be kept, so that the others and the next start of the server begin with that.
   A Bedrock add-on in the plugins folder (`.mcaddon`, `.mcpack`) is run by the same component, which makes a plugin of its files
   (`plugin-sdk/js/scripts/addon`): its JSON becomes what a plugin's `content` is made of, with geometry as the boxes of a Java

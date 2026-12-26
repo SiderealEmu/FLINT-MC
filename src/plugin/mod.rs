@@ -116,6 +116,7 @@ pub(crate) use runtime::tests as runtime_tests;
 #[cfg(test)]
 pub(crate) use scripts::tests::can_run as scripts_run_here;
 pub use addons::is_one as is_addon;
+pub use scripts::is_script;
 
 use crate::command::live::OwnLists;
 use crate::command::tree::{Extra, Part, Tree};

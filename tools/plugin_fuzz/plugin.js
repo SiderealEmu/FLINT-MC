@@ -3,6 +3,7 @@
 import { every, plugin, server, settings } from 'flint-plugin'
 import * as host from 'flint:server'
 import { events, functions, types } from 'flint:tables'
+import { moves } from './moving.js'
 import { names as own, things } from './things.js'
 import words from './words.json'
 
@@ -35,7 +36,7 @@ const word = name => {
   if (chance(0.04)) return pick(nasty)
   const key = name.toLowerCase()
   if (/uuid|^who$|holder/.test(key)) return chance(0.7) && players.length ? pick(pick([players.map(p => p.uuid), players.map(p => p.name)])) : pick(['00000000-0000-0000-0000-000000000000', ...names])
-  if (key === 'particle') return pick(particles) + pick(extra)
+  if (key === 'particle') return own.particle && chance(0.3) ? pick(own.particle) : pick(particles) + pick(extra)
   if (/sound|hurt|death|ambient/.test(key)) return pick(sounds)
   if (/effect/.test(key)) return one('effect')
   if (/enchant/.test(key)) return one('enchantment')
@@ -149,7 +150,7 @@ function mess() {
     state = (settings.seed * 1000003 + settings.from + n) | 0
     rnd()
     const name = pick(all)
-    const args = functions[name].map(([param, type]) => value(type, param))
+    const args = functions[name].map(([param, type]) => (name === 'playAnimation' && param === 'name' && chance(0.9) ? pick(moves) : value(type, param)))
     server.log('info', `#${settings.from + n} ${name} ${short(args)}`)
     n++
     let end = 'ok'

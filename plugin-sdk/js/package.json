@@ -5,7 +5,9 @@
   "license": "MIT OR Apache-2.0",
   "private": true,
   "type": "module",
-  "bin": { "flint-plugin": "flint-plugin.mjs" },
+  "bin": {
+    "flint-plugin": "flint-plugin.mjs"
+  },
   "types": "./flint-plugin.d.ts",
   "scripts": {
     "prepare": "node flint-plugin.mjs types",
@@ -19,6 +21,7 @@
   },
   "devDependencies": {
     "acorn": "8.19.2",
+    "sucrase": "3.35.1",
     "typescript": "7.1.2"
   },
   "engines": {
