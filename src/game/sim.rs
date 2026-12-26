@@ -2482,6 +2482,11 @@ impl Sim {
                 }
                 self.plugin_ready(id);
             }
+            ToGame::Arriving { id, on } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.spawn_protection = if on { u32::MAX } else { 60 };
+                }
+            }
             ToGame::RequestStats { id } => self.stats_request(id),
             ToGame::Ask { id, ask } => self.client_asks(id, ask),
             ToGame::Admit { uuid, name, ip, reply } => {

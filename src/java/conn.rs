@@ -30,6 +30,7 @@ use uuid::Uuid;
 /// The team of what must not shove the client's player (`Event::ShoveNobody`).
 const STILL: &str = "flint.still";
 
+mod ahead;
 pub(crate) mod apart;
 mod drawings;
 mod sparks;
@@ -71,6 +72,8 @@ pub struct Shared {
     code_of_conduct: HashMap<String, String>,
     /// The server resource pack every client is offered.
     resource_pack: Option<ResourcePack>,
+    /// Who is told of the world before they have answered everything (conn/ahead.rs).
+    ahead: Arc<ahead::Ahead>,
 }
 
 /// Vanilla `ServerResourcePackInfo` from the resource-pack settings.
@@ -175,6 +178,25 @@ enum CfgTask {
     LookPack,
 }
 
+impl Setup {
+    /// Before the client said anything.
+    fn unsaid() -> Self {
+        // (Vanilla's `requestedViewDistance` is 2 until the client says otherwise.)
+        Self { asked: None, particles: 0, chat_mode: 0, sim_view: 2, allows_listing: false, worn: (0, false), text_filter: false, locale: "en_us".into(), companion: 0, animates: false, has_pack: false, brand: String::new(), menu: Default::default() }
+    }
+
+    /// `client_information`.
+    fn settings(&mut self, data: &[u8], cfg: &Config) -> io::Result<()> {
+        let mut r = Reader::new(data);
+        self.locale = r.str(16)?.to_lowercase();
+        let (view, allows, particles, chat, worn, filter) = tune::client_information(&mut r)?;
+        (self.worn, self.text_filter, self.allows_listing) = (worn, filter, allows);
+        (self.asked, self.sim_view) = (Some(view), view.clamp(2, cfg.real_view() as i32));
+        (self.particles, self.chat_mode) = (particles, chat);
+        Ok(())
+    }
+}
+
 impl Shared {
     pub fn new(cfg: &Config) -> Self {
         let writer = || {
@@ -202,7 +224,7 @@ impl Shared {
         let [a, b, c] = parts;
         let w_out = [a.out, b.out, c.out];
         let bug_report_link = (!cfg.bug_report_link.trim().is_empty()).then(|| cfg.bug_report_link.trim().to_string());
-        Self { config_frames: w_out, oldest: super::older::oldest(&cfg.java.oldest_version), online: cfg.online_mode, favicon: load_icon(cfg), status: Default::default(), bug_report_link, code_of_conduct: read_codes_of_conduct(cfg), resource_pack: ResourcePack::from_config(cfg) }
+        Self { config_frames: w_out, oldest: super::older::oldest(&cfg.java.oldest_version), online: cfg.online_mode, favicon: load_icon(cfg), status: Default::default(), bug_report_link, code_of_conduct: read_codes_of_conduct(cfg), resource_pack: ResourcePack::from_config(cfg), ahead: Arc::new(ahead::Ahead::new(cfg)) }
     }
 }
 
@@ -306,6 +328,13 @@ struct Conn {
     pace: Pace,
     /// Whole packets are left in `rd` that its pace did not allow to read yet.
     behind: bool,
+    /// It is told things before it has answered the ones before (conn/ahead.rs), and may still
+    /// speak in this earlier state than the one it is told things in.
+    ahead: bool,
+    hears: Option<Listens>,
+    /// When it was told that it is logged in, and how long the answer took.
+    told: std::time::Instant,
+    trip: Option<Duration>,
 }
 
 impl Conn {
@@ -315,10 +344,15 @@ impl Conn {
             // Someone who takes nothing any more would be waited for without end, and what
             // happens around them meanwhile piles up.
             let patience = WRITE_PATIENCE + Duration::from_secs(self.wr.out.len() as u64 / SLOWEST_LINE);
-            tokio::time::timeout(patience, self.sock.write_all(&self.wr.out)).await.map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
+            tokio::time::timeout(patience, self.write_out()).await.map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
             self.wr.after_flush();
         }
         Ok(())
+    }
+
+    async fn write_out(&mut self) -> io::Result<()> {
+        let sent = self.write_until_answered().await?;
+        self.sock.write_all(&self.wr.out[sent..]).await
     }
 
     /// Read until one full packet is available; returns (id, payload).
@@ -390,7 +424,7 @@ pub async fn handle(sock: TcpStream, peer: SocketAddr, cfg: Arc<Config>, game: G
     let local = sock.local_addr().ok();
     // A live update waits for connections that are logging in to reach the game.
     let logging_in = crate::upgrade::login_with(Some(ticket));
-    let mut c = Conn { sock: Sock::Tcp(sock), rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level), stage: Stage::Login, last: None, pace: Pace::default(), behind: false };
+    let mut c = Conn { sock: Sock::Tcp(sock), rd: FrameReader::new(), wr: FrameWriter::new(cfg.compression_level), stage: Stage::Login, last: None, pace: Pace::default(), behind: false, ahead: false, hears: None, told: std::time::Instant::now(), trip: None };
 
     // Vanilla's `LegacyQueryHandler` looks at the first bytes a connection sends: a pre-1.7
     // server list ping starts with 0xFE and gets the old kick-packet answer.
@@ -584,19 +618,23 @@ struct Account {
     name: String,
     uuid: Uuid,
     properties: Vec<super::auth::Property>,
-    /// How far away they are.
-    trip: Duration,
 }
 
 /// The next packet of someone who logs in, which has to be this one.
 async fn login_packet(c: &mut Conn, id: i32) -> io::Result<Vec<u8>> {
     let (got, data) = c.read_packet().await?;
+    expect_login(got, &data, id)?;
+    Ok(data)
+}
+
+/// The client says `got` in the login state, where only `id` makes sense.
+fn expect_login(got: i32, data: &[u8], id: i32) -> io::Result<()> {
     match got {
-        _ if got == id => Ok(data),
+        _ if got == id => Ok(()),
         sb::LOGIN_QUERY_ANSWER | sb::LOGIN_COOKIE_RESPONSE => Err(farewell::unasked()),
         sb::HELLO => Err(farewell::illegal("Unexpected hello packet")),
         sb::KEY => {
-            read_key(&data)?;
+            read_key(data)?;
             Err(farewell::illegal("Unexpected key packet"))
         }
         sb::LOGIN_ACKNOWLEDGED => Err(farewell::illegal("Unexpected login acknowledgement packet")),
@@ -756,19 +794,24 @@ async fn log_in(c: &mut Conn, peer: SocketAddr, cfg: &Config, game: &GameHandle,
         b.uuid(&Uuid::nil()); // session id
         b.u8(if compress { 2 } else { 0 });
     });
-    c.flush().await?;
-    c.stage = Stage::Between(Listens::Login);
-    let told = std::time::Instant::now();
-    login_packet(c, sb::LOGIN_ACKNOWLEDGED).await?;
-    // Answered at once and with nothing else on the way: how far away the player is.
-    let trip = told.elapsed();
+    c.told = std::time::Instant::now();
+    if c.wr.older.is_none() && shared.ahead.takes(peer.ip()) {
+        // The rest does not wait for the client's answer (conn/ahead.rs).
+        c.ahead = true;
+        c.hears = Some(Listens::Login);
+    } else {
+        c.flush().await?;
+        c.stage = Stage::Between(Listens::Login);
+        login_packet(c, sb::LOGIN_ACKNOWLEDGED).await?;
+    }
     if compress && !at_once {
-        c.rd.enable_compression();
         c.wr.set_threshold(cfg.java.compression_threshold as usize);
     }
+    if c.hears.is_none() {
+        c.login_acknowledged();
+    }
     c.stage = Stage::Configuration;
-    c.rd.logged_in();
-    Ok(Account { name, uuid, properties, trip })
+    Ok(Account { name, uuid, properties })
 }
 
 /// What a client says about itself before it plays.
@@ -778,13 +821,18 @@ struct Setup {
     particles: i32,
     chat_mode: u8,
     sim_view: i32,
+    /// "Allow Server Listings" (vanilla's default before the client says: no).
     allows_listing: bool,
     worn: (u8, bool),
     text_filter: bool,
     locale: String,
+    /// The plugin block table version the companion mod read (0: no mod).
     companion: i32,
+    /// Whether that mod plays the plugins' animations for players.
     animates: bool,
+    /// Whether the client loaded the pack built from what plugins add.
     has_pack: bool,
+    /// What the game calls itself.
     brand: String,
     menu: server_menu::Told,
 }
@@ -805,14 +853,19 @@ pub fn told_mods() -> Vec<Vec<u8>> {
 }
 
 /// The configuration state: registries, packs, and what the client says about itself.
+///
+/// Who takes it ahead of time (conn/ahead.rs) is told all that does not depend on an answer in
+/// one go, and may still be saying its first words when this is done.
 async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared, game: &GameHandle, dialled: &Dialled, name: &str, uuid: Uuid) -> io::Result<Setup> {
+    let ahead = c.ahead;
     c.send(cb::CFG_CUSTOM_PAYLOAD, |b| {
         b.str("minecraft:brand");
         b.str("Flint");
     });
     // For the optional companion mod (a plain client drops it unread).
-    for told in told_mods() {
-        c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(&told));
+    let mods = told_mods();
+    for told in &mods {
+        c.send(cb::CFG_CUSTOM_PAYLOAD, |b| b.bytes(told));
     }
     if let Some(link) = &shared.bug_report_link {
         // One known link: Either.left(BUG_REPORT = 0), then the address.
@@ -841,30 +894,21 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
             b.str(super::VERSION_NAME);
         }
     });
-    c.flush().await?;
-    // What the client asks for (None until it says): the tuner fits it to the server.
-    let mut asked: Option<i32> = None;
-    let mut particles = 0;
-    // The client's chat setting (vanilla `ChatVisiblity`: 0 shown, 1 commands only, 2 hidden).
-    let mut chat_mode = 0;
-    // Vanilla's `requestedViewDistance` is 2 until the client says otherwise.
-    let mut sim_view = 2;
-    // "Allow Server Listings" (vanilla's default before the client says: no).
-    let mut allows_listing = false;
-    let mut worn = (0, false);
-    let mut text_filter = false;
-    let mut locale = String::from("en_us");
-    // What the game calls itself.
-    let mut brand = String::new();
+    let mut said = Setup::unsaid();
+    // The client said how it is set up, or has said so on an earlier visit.
+    let mut settled = false;
+    if ahead {
+        if let Some(v) = shared.ahead.visit(uuid) {
+            settled = said.settings(&v.settings, cfg).is_ok();
+            said.brand = v.brand.into();
+        }
+        c.wr.out.reserve(shared.config_frames.iter().map(Vec::len).sum());
+        registries(c, shared);
+    } else {
+        c.flush().await?;
+    }
     // What the server's menu has for the player: asked for as soon as their language is known.
     let mut menu_asked = None;
-    let mut menu = server_menu::Told::default();
-    // The plugin block table version the companion mod read (0: no mod).
-    let mut companion = 0;
-    // Whether that mod plays the plugins' animations for players.
-    let mut animates = false;
-    // Whether the client loaded the pack built from what plugins add.
-    let mut has_pack = false;
     // Vanilla's configuration tasks after the registries: the code of conduct, then the
     // resource pack; the one running now, and a keep-alive waiting for its answer.
     let mut tasks: std::collections::VecDeque<CfgTask> = std::collections::VecDeque::new();
@@ -884,8 +928,35 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
     }
     let mut current: Option<CfgTask> = None;
     let mut keep_alive: Option<i64> = None;
-    let mut told_registries = false;
+    let mut told_packs = false;
+    // The registries went out, and what follows them (the menu, the first task) has not.
+    let mut to_follow = ahead;
     loop {
+        // The code of conduct and the menu are in the player's language.
+        let by_language = tasks.front() == Some(&CfgTask::CodeOfConduct) || server_menu::is_any(game);
+        if to_follow && (settled || !by_language) {
+            to_follow = false;
+            if game.control.plugins.load(std::sync::atomic::Ordering::Relaxed) {
+                let asked = menu_asked.take().or_else(|| server_menu::ask(game, uuid, name, &said.locale));
+                let what = match asked {
+                    Some(asked) => {
+                        // (The game may take a moment: the client works on what it has.)
+                        c.flush().await?;
+                        asked.await.unwrap_or_default()
+                    }
+                    None => Default::default(),
+                };
+                said.menu = server_menu::configure(c, &what, shared.bug_report_link.is_some());
+            }
+            current = run_task(c, tasks.pop_front(), cfg, shared, dialled, &said.locale);
+        }
+        c.flush().await?;
+        // The end of this state went out and nothing is missing: the rest of the answers is
+        // heard in the game. (The companion mod says what it can do before the game asks.)
+        if ahead && settled && mods.is_empty() && c.stage == Stage::Between(Listens::Configuration) {
+            c.hears.get_or_insert(Listens::Configuration);
+            break;
+        }
         // `ServerCommonPacketListenerImpl.keepConnectionAlive`: a player reading the code of
         // conduct or downloading the pack takes as long as it takes, but answers meanwhile.
         let (id, data) = match tokio::time::timeout(Duration::from_secs(15), c.read_packet()).await {
@@ -896,59 +967,32 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
                 // (Once told that this state is over, the client takes no more of its packets.)
                 if c.stage == Stage::Configuration {
                     c.send(cb::CFG_KEEP_ALIVE, |b| b.i64_be(now));
-                    c.flush().await?;
                 }
                 continue;
             }
             Err(_) => return Err(farewell::key("disconnect.timeout")),
         };
-        let mut next_task = false;
+        if c.hears == Some(Listens::Login) {
+            expect_login(id, &data, sb::LOGIN_ACKNOWLEDGED)?;
+            c.login_acknowledged();
+            c.hears = None;
+            continue;
+        }
+        let mut done = false;
         match id {
-            sb::CFG_SELECT_KNOWN_PACKS if std::mem::replace(&mut told_registries, true) => {
+            sb::CFG_SELECT_KNOWN_PACKS if std::mem::replace(&mut told_packs, true) => {
                 return Err(farewell::illegal("Unexpected request for task finish"));
             }
             sb::CFG_SELECT_KNOWN_PACKS => {
-                let mut r = Reader::new(&data);
-                let n = r.var()?;
-                let mut has_core = false;
-                for _ in 0..n.min(64) {
-                    let (ns, id, ver) = (r.str(256)?, r.str(256)?, r.str(256)?);
-                    has_core |= ns == "minecraft" && id == "core" && ver == super::VERSION_NAME;
+                ahead::has_core(&data)?;
+                if !ahead {
+                    registries(c, shared);
+                    to_follow = true;
+                    // (Who has not said its language by now does not.)
+                    settled = true;
                 }
-                if !has_core {
-                    return Err(farewell::with("Your client does not share the vanilla data pack".into()));
-                }
-                // Registries + tags: identical for every client, framed once at startup
-                // (tags the data packs changed are framed for each client).
-                if c.wr.older.is_some() {
-                    let mut r = Reader::new(data::java_config());
-                    while r.remaining() > 0 {
-                        let n = r.uvar()? as usize;
-                        let body = r.take(n)?;
-                        match data::java_tags() {
-                            Some(tags) if body.first() == Some(&(cb::CFG_UPDATE_TAGS as u8)) => c.send(cb::CFG_UPDATE_TAGS, |b| b.bytes(&tags)),
-                            _ => c.wr.frame(body),
-                        }
-                    }
-                } else {
-                    c.wr.out.extend_from_slice(&shared.config_frames[0]);
-                    match data::java_tags() {
-                        Some(body) => c.send(cb::CFG_UPDATE_TAGS, |b| b.bytes(&body)),
-                        None => c.wr.out.extend_from_slice(&shared.config_frames[1]),
-                    }
-                    c.wr.out.extend_from_slice(&shared.config_frames[2]);
-                }
-                if game.control.plugins.load(std::sync::atomic::Ordering::Relaxed) {
-                    let asked = menu_asked.take().or_else(|| server_menu::ask(game, uuid, name, &locale));
-                    let what = match asked {
-                        Some(asked) => asked.await.unwrap_or_default(),
-                        None => Default::default(),
-                    };
-                    menu = server_menu::configure(c, &what, shared.bug_report_link.is_some());
-                }
-                next_task = true;
             }
-            sb::CFG_ACCEPT_CODE_OF_CONDUCT if current == Some(CfgTask::CodeOfConduct) => next_task = true,
+            sb::CFG_ACCEPT_CODE_OF_CONDUCT if current == Some(CfgTask::CodeOfConduct) => done = true,
             sb::CFG_RESOURCE_PACK => {
                 let mut r = Reader::new(&data);
                 let pack = Uuid::from_u64_pair(r.i64_be()? as u64, r.i64_be()? as u64);
@@ -974,26 +1018,25 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
                         let which = if plugins { "the plugin resource pack" } else { "the pack with Bedrock's look" };
                         log::debug!("{name} ({peer}) plays without {which} (answer {action})");
                     }
-                    next_task = true;
+                    done = true;
                 }
                 // 0 = loaded: the client draws what the pack holds.
-                has_pack |= plugins && action == 0;
+                said.has_pack |= plugins && action == 0;
             }
             sb::CFG_CLIENT_INFORMATION => {
-                let mut r = Reader::new(&data);
-                locale = r.str(16)?.to_lowercase();
-                if !told_registries {
-                    menu_asked = server_menu::ask(game, uuid, name, &locale);
+                said.settings(&data, cfg)?;
+                settled |= ahead;
+                shared.ahead.remember(uuid, &data, &said.brand);
+                if !told_packs && !ahead {
+                    menu_asked = server_menu::ask(game, uuid, name, &said.locale);
                 }
-                let (v, allows, part, chat, skin, filter) = tune::client_information(&mut r)?;
-                (worn, text_filter) = (skin, filter);
-                asked = Some(v);
-                sim_view = v.clamp(2, cfg.real_view() as i32);
-                allows_listing = allows;
-                particles = part;
-                chat_mode = chat;
             }
-            sb::CFG_FINISH if c.stage == Stage::Between(Listens::Configuration) => break,
+            sb::CFG_FINISH if c.stage == Stage::Between(Listens::Configuration) => {
+                if ahead {
+                    shared.ahead.went(peer.ip(), true);
+                }
+                break;
+            }
             sb::CFG_KEEP_ALIVE => {
                 if keep_alive.take() != Some(Reader::new(&data).i64_be()?) {
                     return Err(farewell::key("disconnect.timeout"));
@@ -1003,73 +1046,99 @@ async fn configure(c: &mut Conn, peer: SocketAddr, cfg: &Config, shared: &Shared
             sb::CFG_CUSTOM_PAYLOAD => {
                 if let Some(v) = plugin_blocks::companion_hello(&data) {
                     log::debug!("{name} ({peer}) has the Flint companion mod (plugin block table version {v})");
-                    companion = v;
+                    said.companion = v;
                 }
-                animates |= crate::plugin::player_moves::answers(&data);
-                let mut r = Reader::new(&data);
-                if r.str(256).is_ok_and(|channel| channel == "minecraft:brand") {
-                    brand = r.str(256)?.chars().filter(|c| !c.is_control() && *c != '§').take(40).collect();
+                said.animates |= crate::plugin::player_moves::answers(&data);
+                if let Some(brand) = ahead::brand(&data)? {
+                    said.brand = brand;
                 }
             }
-            _ if c.stage.packet(id).is_none() => return Err(farewell::unknown_packet(id)),
+            _ if c.heard().packet(id).is_none() => return Err(farewell::unknown_packet(id)),
             _ => {}
         }
-        if next_task {
-            current = tasks.pop_front();
-            match current {
-                Some(CfgTask::CodeOfConduct) => {
-                    // The player's language, else English, else any.
-                    let text = shared.code_of_conduct.get(&locale).or_else(|| shared.code_of_conduct.get("en_us")).or_else(|| shared.code_of_conduct.values().next()).cloned().unwrap_or_default();
-                    c.send(cb::CFG_CODE_OF_CONDUCT, |b| b.str(&text));
-                }
-                Some(CfgTask::ResourcePack) => {
-                    let p = shared.resource_pack.as_ref().unwrap();
-                    c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
-                        b.uuid(&p.id);
-                        b.str(&p.url);
-                        b.str(&p.hash);
-                        b.bool(p.required);
-                        b.bool(p.prompt.is_some());
-                        if let Some(t) = &p.prompt {
-                            t.write_java(b);
-                        }
-                    });
-                }
-                Some(CfgTask::PluginPack) => match content::get().map(|c| &c.java) {
-                    Some(p) => {
-                        let url = plugin_pack_url(cfg, dialled, &p.sha1);
-                        let required = cfg.plugins.require_pack;
-                        c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
-                            b.uuid(&p.id);
-                            b.str(&url);
-                            b.str(&p.sha1);
-                            b.bool(required);
-                            b.bool(true); // with a line for the question
-                            b.text_nbt("It holds the look of the items this server's plugins add.");
-                        });
-                    }
-                    None => c.finish_configuration(),
-                },
-                Some(CfgTask::LookPack) => {
-                    let p = crate::looks::java_pack().unwrap();
-                    let url = own_pack_url(dialled, &p.sha1);
-                    let required = cfg.looks.require_pack;
-                    c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
-                        b.uuid(&p.id);
-                        b.str(&url);
-                        b.str(&p.sha1);
-                        b.bool(required);
-                        b.bool(true); // with a line for the question
-                        b.text_nbt("This server plays by Bedrock Edition's rules. The pack gives your game Bedrock's look.");
-                    });
-                }
-                None => c.finish_configuration(),
-            }
-            c.flush().await?;
+        if done {
+            current = run_task(c, tasks.pop_front(), cfg, shared, dialled, &said.locale);
         }
     }
     c.stage = Stage::Play;
-    Ok(Setup { asked, particles, chat_mode, sim_view, allows_listing, worn, text_filter, locale, companion, animates, has_pack, brand, menu })
+    Ok(said)
+}
+
+/// Registries and tags: identical for every client, framed once at startup (tags the data packs
+/// changed are framed for each client).
+fn registries(c: &mut Conn, shared: &Shared) {
+    if c.wr.older.is_some() {
+        let mut r = Reader::new(data::java_config());
+        while r.remaining() > 0 {
+            let n = r.uvar().unwrap() as usize;
+            let body = r.take(n).unwrap();
+            match data::java_tags() {
+                Some(tags) if body.first() == Some(&(cb::CFG_UPDATE_TAGS as u8)) => c.send(cb::CFG_UPDATE_TAGS, |b| b.bytes(&tags)),
+                _ => c.wr.frame(body),
+            }
+        }
+        return;
+    }
+    c.wr.out.extend_from_slice(&shared.config_frames[0]);
+    match data::java_tags() {
+        Some(body) => c.send(cb::CFG_UPDATE_TAGS, |b| b.bytes(&body)),
+        None => c.wr.out.extend_from_slice(&shared.config_frames[1]),
+    }
+    c.wr.out.extend_from_slice(&shared.config_frames[2]);
+}
+
+/// Begin the next thing the player has to answer before the game, or end the configuration.
+fn run_task(c: &mut Conn, task: Option<CfgTask>, cfg: &Config, shared: &Shared, dialled: &Dialled, locale: &str) -> Option<CfgTask> {
+    match task {
+        Some(CfgTask::CodeOfConduct) => {
+            // The player's language, else English, else any.
+            let text = shared.code_of_conduct.get(locale).or_else(|| shared.code_of_conduct.get("en_us")).or_else(|| shared.code_of_conduct.values().next()).cloned().unwrap_or_default();
+            c.send(cb::CFG_CODE_OF_CONDUCT, |b| b.str(&text));
+        }
+        Some(CfgTask::ResourcePack) => {
+            let p = shared.resource_pack.as_ref().unwrap();
+            c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
+                b.uuid(&p.id);
+                b.str(&p.url);
+                b.str(&p.hash);
+                b.bool(p.required);
+                b.bool(p.prompt.is_some());
+                if let Some(t) = &p.prompt {
+                    t.write_java(b);
+                }
+            });
+        }
+        Some(CfgTask::PluginPack) => match content::get().map(|c| &c.java) {
+            Some(p) => {
+                let url = plugin_pack_url(cfg, dialled, &p.sha1);
+                let required = cfg.plugins.require_pack;
+                c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
+                    b.uuid(&p.id);
+                    b.str(&url);
+                    b.str(&p.sha1);
+                    b.bool(required);
+                    b.bool(true); // with a line for the question
+                    b.text_nbt("It holds the look of the items this server's plugins add.");
+                });
+            }
+            None => c.finish_configuration(),
+        },
+        Some(CfgTask::LookPack) => {
+            let p = crate::looks::java_pack().unwrap();
+            let url = own_pack_url(dialled, &p.sha1);
+            let required = cfg.looks.require_pack;
+            c.send(cb::CFG_RESOURCE_PACK_PUSH, |b| {
+                b.uuid(&p.id);
+                b.str(&url);
+                b.str(&p.sha1);
+                b.bool(required);
+                b.bool(true); // with a line for the question
+                b.text_nbt("This server plays by Bedrock Edition's rules. The pack gives your game Bedrock's look.");
+            });
+        }
+        None => c.finish_configuration(),
+    }
+    task
 }
 
 async fn login(
@@ -1091,11 +1160,14 @@ async fn login(
     let (who, setup) = match entered.await {
         Ok(entered) => entered,
         Err(e) => {
+            if c.ahead {
+                shared.ahead.went(peer.ip(), false);
+            }
             c.ended(&e).await;
             return Err(e);
         }
     };
-    let Account { name, uuid, properties, trip } = who;
+    let Account { name, uuid, properties } = who;
     let Setup { asked, particles, chat_mode, sim_view, allows_listing, worn, text_filter, locale, companion, animates, has_pack, brand, menu } = setup;
 
     // ---- play ----
@@ -1119,11 +1191,7 @@ async fn login(
     game.send(ToGame::ViewDistance { id, view: sim_view });
     game.set_listing(id, allows_listing);
     game.send(ToGame::SkinLayers { id, parts: worn.0, left_handed: worn.1 });
-    let mut tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or((cfg.max_view() as i32).min(tune::UNSAID_VIEW)), particles);
-    // (1.20.1 says nothing at the end of the login.)
-    if c.protocol() >= super::older::V1_20_2 {
-        tune.tuner.empty_trip(trip);
-    }
+    let tune = tune::Tune::new(&cfg, peer.ip(), asked.unwrap_or((cfg.max_view() as i32).min(tune::UNSAID_VIEW)), particles);
     let view = tune.tuner.view() as u32;
     log::debug!("{name} plays on a {}: view distance {view}, asked for {}", tune.tuner.device.describe(), asked.map_or("the default".to_string(), |v| v.to_string()));
     let mut p = Play::new(c, &cfg, &game, &join, name.into(), uuid, properties, view, tune, sim_view, allows_listing);
@@ -1143,7 +1211,17 @@ async fn login(
     p.animates = animates;
     p.reg.has_mod(companion > 0 || animates);
     p.set_has_pack(has_pack);
-    drop(logging_in);
+    p.took_trip();
+    if p.c.hears.is_some() {
+        // (Its next words may be here already.)
+        p.c.behind = true;
+        // The client is still on its way through what it was told ahead of time: nothing harms
+        // the player before it is through.
+        game.send(ToGame::Arriving { id, on: true });
+        p.arriving = Some(ahead::Arriving::new(shared.ahead.clone(), peer.ip(), logging_in));
+    } else {
+        drop(logging_in);
+    }
     play(p, peer, rx, join, None).await
 }
 
@@ -1321,6 +1399,10 @@ pub fn resume_relayed(stream: crate::upgrade::relay::Stream, record: serde_json:
         sock: Sock::Relay(stream),
         pace: Pace::default(),
         behind: false,
+        ahead: false,
+        hears: None,
+        told: std::time::Instant::now(),
+        trip: None,
         rd: FrameReader::resume(&unhex(&rec.buffered), rec.compression, cipher_unhex(&rec.read_cipher)),
         wr: FrameWriter::resume(cfg.compression_level, threshold, cipher_unhex(&rec.write_cipher)),
         stage: Stage::Play,
@@ -1655,6 +1737,8 @@ struct Play {
     keepalive_pending: Option<i64>,
     /// The client has said something in this state (see `first_word`).
     speaks: bool,
+    /// It has yet to answer what it was told ahead of time (conn/ahead.rs).
+    arriving: Option<ahead::Arriving>,
     /// After a live update: the client may still answer what the last process asked.
     answers_the_last: bool,
     /// The client said where it is since its last tick ended (`receivedPositionThisTick`).
@@ -1793,6 +1877,7 @@ impl Play {
             placed: 0,
             keepalive_pending: None,
             speaks: false,
+            arriving: None,
             answers_the_last: false,
             moved_this_tick: false,
             stamped: 0,
@@ -1961,6 +2046,10 @@ impl Play {
                     match req {
                         // Everything queued is written: the connection stops exactly here.
                         Some(crate::upgrade::ParkReq::Park(reply)) => {
+                            if self.arriving.is_some() {
+                                // (An update waits for those; this one said nothing for too long.)
+                                return Err(farewell::key("disconnect.timeout"));
+                            }
                             while let Ok(ev) = rx.try_recv() {
                                 self.event(&ev);
                             }
@@ -1976,7 +2065,12 @@ impl Play {
                     }
                 }
                 _ = keepalive.tick() => {
-                    if !self.speaks {
+                    if let Some(a) = &self.arriving {
+                        // It hears nothing before it has answered.
+                        if a.since.elapsed() >= ahead::PATIENCE {
+                            return Err(farewell::key("disconnect.timeout"));
+                        }
+                    } else if !self.speaks {
                         // Some bots never say anything of their own.
                         self.first_word();
                     } else if self.keepalive_pending.is_some() {
@@ -2216,8 +2310,9 @@ impl Play {
         }
         self.game_event(13, 0.0); // level chunks load start
         self.compass_points(self.game.world.spawn_point());
-        self.update_chunks(true);
+        // (Before the chunks, as in vanilla: on a slow line they take a while.)
         self.teleport();
+        self.update_chunks(true);
     }
 
     /// After a live update (or one that was called off): the client is where it was, in
@@ -2874,10 +2969,15 @@ impl Play {
     }
 
     fn take_in(&mut self, id: i32, data: &[u8]) -> io::Result<()> {
+        self.c.last = Some(id);
+        if self.c.hears.is_some() {
+            self.answers_late(id, data)?;
+            self.c.last = None;
+            return Ok(());
+        }
         if !self.speaks {
             self.first_word();
         }
-        self.c.last = Some(id);
         self.handle(id, data)?;
         self.c.last = None;
         Ok(())
@@ -3824,7 +3924,8 @@ impl Play {
             }
             Event::BreakProgress { by, x, y, z, stage, .. } => {
                 if *by != self.id {
-                    let [x, y, z] = self.cracks_at([*x, *y, *z]);
+                    let at @ [x, y, z] = self.cracks_at([*x, *y, *z]);
+                    self.apart_cracks(*by, at, *stage);
                     self.c.send(cb::BLOCK_DESTRUCTION, |b| {
                         b.var(*by);
                         b.block_pos(x, y, z);

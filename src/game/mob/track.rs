@@ -194,9 +194,9 @@ pub enum MobUpdate {
         id: i32,
         slots: Vec<(u8, ItemStack)>,
     },
-    /// What a mob with a shape of its own holds, for Bedrock: Java clients have entities for it
-    /// (`body`).
-    InHands {
+    /// What a mob with a shape of its own holds and wears, for Bedrock: Java clients have entities for
+    /// it (`body`).
+    OnShape {
         id: i32,
         slots: Vec<(u8, ItemStack)>,
     },
@@ -343,7 +343,7 @@ impl MobUpdate {
             | MobUpdate::Data { id, .. }
             | MobUpdate::Attributes { id, .. }
             | MobUpdate::Equipment { id, .. }
-            | MobUpdate::InHands { id, .. }
+            | MobUpdate::OnShape { id, .. }
             | MobUpdate::Event { id, .. }
             | MobUpdate::JavaEvent { id, .. }
             | MobUpdate::Drank { id, .. }
@@ -649,12 +649,12 @@ pub fn changes(m: &mut Mob, out: &mut Vec<MobUpdate>) {
             let worn = m.tracker.worn.as_deref();
             let other = |s: usize, item: &ItemStack| worn.map_or(!item.is_empty(), |w| w[s] != *item);
             let slots: Vec<_> = gear.iter().enumerate().filter(|(s, i)| other(*s, i)).map(|(s, i)| (s as u8, i.clone())).collect();
-            let (hands, slots): (Vec<_>, Vec<_>) = slots.into_iter().partition(|(s, _)| m.body.is_some() && body::HANDS.contains(&(*s as usize)));
+            let (on_shape, slots): (Vec<_>, Vec<_>) = slots.into_iter().partition(|(s, _)| m.body.is_some() && body::SHOWN.contains(&(*s as usize)));
             if !slots.is_empty() {
                 out.push(MobUpdate::Equipment { id: m.id, slots });
             }
-            if !hands.is_empty() {
-                out.push(MobUpdate::InHands { id: m.id, slots: hands });
+            if !on_shape.is_empty() {
+                out.push(MobUpdate::OnShape { id: m.id, slots: on_shape });
             }
         }
         m.tracker.worn = gear.iter().any(|i| !i.is_empty()).then(|| Box::new(gear));

@@ -69,7 +69,9 @@ impl Sim {
         p.refresh_attrs();
         p.send_flight();
         // What they were doing with their hands.
-        (p.dig, p.late_dig) = (None, None);
+        if p.dig.take().is_some() | p.late_dig.take().is_some() {
+            self.broadcast(Event::BreakProgress { by: id, x: 0, y: 0, z: 0, stage: -1, ticks: 0 });
+        }
         self.cease_using(id);
         Ok(())
     }

@@ -14,7 +14,13 @@
 //! that stands still.
 //!
 //! What it holds is in its bones `rightItem` and `leftItem`, where Bedrock clients draw it by
-//! themselves. Java clients have one more display for each of the two (`in_hand`).
+//! themselves. Java clients have one more display for each of the two (`in_hand`). The armour it wears
+//! is part of what the bones' own displays show (`plugin::worn`).
+//!
+//! Two more entities make its shadow on Java, as clients draw none under what is invisible, and none under
+//! its bones either: they are where riders sit, too far from the ground. A display can have a
+//! shadow, and to be at the mob's feet and go with it, it rides one that rides the mob and has less
+//! than no height (`Shade`).
 
 use super::attrs::Modifier;
 use super::data::{Data, Synced, Value, flag};
@@ -28,6 +34,7 @@ use crate::plugin::formula::{Facts, STEP};
 use crate::plugin::mobs::OwnMob;
 use crate::plugin::models::RIGHT_ROTATION;
 use crate::plugin::shapes::{self, Animation, Doing, End, Placed, Shape};
+use crate::plugin::worn;
 use std::ops::Range;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -47,8 +54,10 @@ const LOOK: f32 = 1.5;
 const VIEW_RANGE: f32 = 2.0;
 /// A mob stands once it has gone nowhere for this many ticks.
 const STANDS: u8 = 3;
-/// The slots of what is drawn in the hands.
-pub const HANDS: [usize; 2] = [slot::MAINHAND, slot::OFFHAND];
+/// The slots of what Java clients are shown by its displays: what it holds and wears.
+pub const SHOWN: [usize; 6] = [slot::MAINHAND, slot::OFFHAND, slot::HEAD, slot::CHEST, slot::LEGS, slot::FEET];
+/// How many entities make its shadow.
+const SHADE: usize = 2;
 /// How long the things in its hands are, about (sixteenths of a block).
 const LONG: f32 = 16.0;
 /// What Java clients dye a hurt mob with.
@@ -116,6 +125,28 @@ struct Dress {
     light: i32,
     /// What is in each hand its shape has.
     held: Vec<ItemStack>,
+    /// What it wears, in the order of `worn::SLOTS`, if that is drawn on its shape.
+    wears: Vec<ItemStack>,
+}
+
+/// The shadow of a mob on Java.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Shade {
+    /// How far the seat is above where the shadow stands.
+    up: f32,
+    radius: f32,
+}
+
+impl Shade {
+    /// How far above the mob's feet it stands. Clients look for ground from the block down that it is in, and that
+    /// one is the ground itself for one that is a hair lower than its top.
+    const ABOVE: f32 = 0.05;
+
+    fn of(m: &Mob, seat: usize, unseen: bool) -> Shade {
+        // (Vanilla has a number for every kind: 0.5 for a zombie, which is 0.6 wide, 0.7 for a cow of 0.9 and
+        // 1.1 for a ravager of 1.95.)
+        Shade { up: self::seat(m, seat)[1] - Self::ABOVE, radius: if unseen { 0.0 } else { (0.25 + 0.45 * m.width() as f32).min(4.0) } }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -151,6 +182,7 @@ pub struct Body {
     yaw: u8,
     look: [f32; 2],
     dress: Dress,
+    shade: Shade,
     /// Where its light was last looked at and when, and what was found.
     lit: ([i32; 3], u32),
     light: i32,
@@ -180,7 +212,8 @@ impl Body {
             bones: Vec::new(),
             yaw: 0,
             look: [0.0; 2],
-            dress: Dress { hurt: false, glows: false, unseen: false, name: None, light: -1, held: Vec::new() },
+            dress: Dress { hurt: false, glows: false, unseen: false, name: None, light: -1, held: Vec::new(), wears: Vec::new() },
+            shade: Shade::default(),
             lit: ([i32::MIN; 3], 0),
             light: -1,
             size: 1.0,
@@ -286,7 +319,7 @@ pub fn stand_in(ty: u16) -> Option<(u16, f64)> {
 
 /// Where the client puts what rides the mob in this place, from its feet and turned with its
 /// body.
-fn seat(m: &Mob, index: usize) -> [f32; 3] {
+pub fn seat(m: &Mob, index: usize) -> [f32; 3] {
     match stand_in(m.ty) {
         Some((by, larger)) => {
             let t = types::get(by);
@@ -306,13 +339,16 @@ pub fn attributes(m: &Mob, mut list: Vec<(u8, f64, Vec<Modifier>)>) -> Vec<(u8, 
 }
 
 /// What clients are told a mob wears and holds. Of one with a shape they are told what it holds in
-/// the hands it has (Bedrock's alone, see `MobUpdate::InHands`), nothing else they would draw, and
-/// that it has a saddle or a harness: Java clients steer nothing without.
+/// the hands it has and wears on its limbs (Bedrock's alone, see `MobUpdate::OnShape`), nothing else they
+/// would draw, and that it has a saddle or a harness: Java clients steer nothing without.
 pub fn gear(m: &Mob) -> [ItemStack; slot::COUNT] {
     let Some(b) = &m.body else { return m.equipment.clone() };
     let mut out = [const { ItemStack::EMPTY }; slot::COUNT];
     for &(_, left) in &b.shape.hands {
         out[slot_of(left)] = m.equipment[slot_of(left)].clone();
+    }
+    if !b.shape.limbs.is_empty() {
+        worn::SLOTS.iter().for_each(|&s| out[s] = m.equipment[s].clone());
     }
     for (s, name) in [(slot::SADDLE, "saddle"), (slot::BODY, "body")] {
         if m.equipment[s].is_empty() {
@@ -543,7 +579,7 @@ pub fn revive(m: &mut Mob) {
 
 /// How many entities Java clients have for it beside its own.
 pub fn parts(m: &Mob) -> i32 {
-    m.body.as_ref().map_or(0, |b| b.shape.parts() as i32)
+    m.body.as_ref().map_or(0, |b| (b.shape.parts() + SHADE) as i32)
 }
 
 /// Their ids.
@@ -563,9 +599,11 @@ pub fn number(m: &mut Mob, first: i32) {
     }
 }
 
-/// The passengers of a mob as Java clients have them: its riders, then its bones.
+/// The passengers of a mob as Java clients have them: its riders, then its bones and what its shadow
+/// rides.
 pub fn passengers(m: &Mob) -> Vec<i32> {
-    m.passengers.iter().copied().chain(ids(m)).collect()
+    let all = ids(m);
+    m.passengers.iter().copied().chain(all.start..(all.end - 1).max(all.start)).collect()
 }
 
 /// Whether some Java player sees it; what they see is worked out from then on.
@@ -575,6 +613,7 @@ pub fn watch(m: &mut Mob, watched: bool) {
         b.yaw = pack_degrees(m.body_yaw);
         b.look = look(m);
         b.dress = Dress::of(m, &b);
+        b.shade = Shade::of(m, m.passengers.len() + b.shape.parts(), b.dress.unseen);
         b.size = size(m);
         b.changed = false;
         let now = b.age;
@@ -620,6 +659,7 @@ impl Dress {
             name,
             light: b.light,
             held: held(m, b.shape),
+            wears: if b.shape.limbs.is_empty() { Vec::new() } else { worn::SLOTS.map(|s| m.equipment[s].clone()).into() },
         }
     }
 }
@@ -669,14 +709,38 @@ impl Body {
             d.set(meta::DISPLAY_RIGHT_ROTATION, Value::Quat(RIGHT_ROTATION));
             let mut item = ItemStack::new(content::get().map_or(0, |c| c.carrier), 1);
             item.set_component("item_model", Tag::String(self.shape.java_item_model(bone)));
-            if look.hurt {
+            let body = if look.hurt { HURT } else { 0xff_ffff };
+            if let Some(limb) = self.shape.limb(bone) {
+                let on = worn::on(limb, &look.wears);
                 let mut c = Compound::new();
-                c.insert("colors", Tag::IntArray(vec![HURT]));
+                c.insert("colors", Tag::IntArray(vec![body, on[0].1, on[1].1]));
+                c.insert("strings", Tag::List(8, on.map(|(asset, _)| Tag::String(asset)).into()));
+                item.set_component("custom_model_data", Tag::Compound(c));
+            } else if look.hurt {
+                let mut c = Compound::new();
+                c.insert("colors", Tag::IntArray(vec![body]));
                 item.set_component("custom_model_data", Tag::Compound(c));
             }
             d.set(meta::ITEM_DISPLAY_ITEM_STACK, Value::Item(item));
         }
         d.snapshot()
+    }
+
+    /// The entity data of what the shadow rides, and of the shadow.
+    fn shade(&self) -> [(u16, Arc<Synced>, u64); SHADE] {
+        let mut seat = Data::new(id::INTERACTION);
+        // (Clients have one of a block each way until they are told.)
+        seat.define(meta::INTERACTION_WIDTH, Value::Float(1.0));
+        seat.define(meta::INTERACTION_HEIGHT, Value::Float(1.0));
+        seat.set_float(meta::INTERACTION_WIDTH, 0.0);
+        seat.set_float(meta::INTERACTION_HEIGHT, -self.shade.up);
+        let mut shadow = Data::new(id::ITEM_DISPLAY);
+        super::decor::display::define(&mut shadow, id::ITEM_DISPLAY);
+        shadow.set_float(meta::DISPLAY_SHADOW_RADIUS, self.shade.radius);
+        [
+            (id::INTERACTION, seat.snapshot(), 1 << meta::INTERACTION_WIDTH | 1 << meta::INTERACTION_HEIGHT),
+            (id::ITEM_DISPLAY, shadow.snapshot(), 1 << meta::DISPLAY_SHADOW_RADIUS),
+        ]
     }
 }
 
@@ -685,13 +749,17 @@ impl Body {
 /// along, which they never begin to do if they come into the world where the viewer has no land.
 pub fn show(m: &Mob, at: [f64; 3], out: &mut Vec<MobSpawn>) {
     let Some(b) = m.body.as_deref().filter(|b| b.watched) else { return };
-    let last = b.bones.len().wrapping_sub(1);
-    for k in 0..b.bones.len() {
+    let first = first(m, Some(b));
+    let bones = (0..b.bones.len()).map(|k| (id::ITEM_DISPLAY, b.data(k, 0, true)));
+    let shade = b.shade().map(|(ty, data, _)| (ty, data));
+    let last = b.bones.len() + SHADE - 1;
+    for (k, (ty, data)) in bones.chain(shade).enumerate() {
+        let id = first + k as i32;
         out.push(MobSpawn {
-            id: first(m, Some(b)) + k as i32,
+            id,
             // Made from the mob's own, so that no two entities share one.
             uuid: Uuid::from_u128(m.uuid.as_u128() ^ (k as u128 + 1) << 64),
-            ty: id::ITEM_DISPLAY,
+            ty,
             pos: at,
             vel: [0.0; 3],
             told_vel: [0.0; 3],
@@ -700,14 +768,18 @@ pub fn show(m: &Mob, at: [f64; 3], out: &mut Vec<MobSpawn>) {
             head_yaw: 0.0,
             body_yaw: 0.0,
             on_ground: false,
-            data: b.data(k, 0, true),
+            data,
             attrs: Vec::new(),
             equipment: Box::new([const { ItemStack::EMPTY }; slot::COUNT]),
-            vehicle: Some(m.id),
+            vehicle: Some(if k == last { id - 1 } else { m.id }),
             passengers: Vec::new(),
             seats: Vec::new(),
-            // (Told once, with the last of them.)
-            vehicle_passengers: if k == last { passengers(m).into() } else { Default::default() },
+            // (Told once, with the last of them. The shadow rides the one before it.)
+            vehicle_passengers: match last - k {
+                0 => [id].into(),
+                1 => passengers(m).into(),
+                _ => Default::default(),
+            },
             vehicle_seats: Default::default(),
             health: 0.0,
             max_health: 0.0,
@@ -764,6 +836,13 @@ impl Body {
         let dress = Dress::of(m, self);
         let dressed = dress != self.dress;
         self.dress = dress;
+        if dressed || self.changed {
+            let shade = Shade::of(m, m.passengers.len() + self.bones.len(), self.dress.unseen);
+            if shade != std::mem::replace(&mut self.shade, shade) {
+                let ids = first + self.bones.len() as i32..;
+                out.extend(ids.zip(self.shade()).map(|(id, (_, data, dirty))| MobUpdate::Data { id, data, dirty, health: 0.0, max_health: 0.0 }));
+            }
+        }
 
         let moves = self.moves();
         // How they stand that many ticks on, as far as somebody wants to know.
