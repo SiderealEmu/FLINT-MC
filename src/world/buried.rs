@@ -18,7 +18,7 @@
 
 use super::areas::Tracks;
 use super::bulk::KEEP;
-use super::chunk::{BLOCK_MIN_BITS, Blocks, Chunk, Inside, Section};
+use super::chunk::{BLOCK_MIN_BITS, Chunk, Inside, Section};
 use super::{ChunkPos, World, min_y};
 use crate::data::behavior::{analog_output, full_block_shape, signal_source, solid_render};
 use crate::data::blocks::{flag, registry};
@@ -79,6 +79,7 @@ type Rows = [u16; 16];
 /// no chunk it is taken to be: see `Hiding::guess`.)
 fn rocks<'a>(c: &'a Chunk, of: Range<usize>, near: impl Fn(i32, i32) -> Option<&'a Chunk>) -> Vec<Layer> {
     let mut all = vec![[0u32; SIDE]; of.len() * 16];
+    let mut rows = [0; 256];
     for dz in -1..=1i32 {
         for dx in -1..=1i32 {
             // The part of it that is asked for, and where that lies.
@@ -88,33 +89,13 @@ fn rocks<'a>(c: &'a Chunk, of: Range<usize>, near: impl Fn(i32, i32) -> Option<&
                 all.iter_mut().for_each(|l| l[z_to..][..zs.len()].iter_mut().for_each(|r| *r |= full));
                 continue;
             };
-            for (s, layers) in from.sections.range(of.clone()).zip(all.chunks_exact_mut(16)) {
-                let (palette, idx) = match s.blocks.look() {
-                    Inside::One(v) => (vec![rock(v)], None),
-                    Inside::Many(palette, idx) => (palette.iter().map(|&v| rock(v)).collect::<Vec<_>>(), Some(idx)),
-                };
-                if !palette.contains(&true) {
-                    continue;
-                }
-                if !palette.contains(&false) {
-                    layers.iter_mut().for_each(|l| l[z_to..][..zs.len()].iter_mut().for_each(|r| *r |= full));
-                    continue;
-                }
-                let idx = idx.unwrap();
-                if dx == 0 && dz == 0 {
-                    let mut v = [0; 4096];
-                    idx.unpack(&mut v);
-                    for (l, v) in layers.iter_mut().zip(v.chunks_exact(256)) {
-                        for (r, v) in l[z_to..].iter_mut().zip(v.chunks_exact(16)) {
-                            *r |= v.iter().enumerate().fold(0u32, |r, (x, &p)| r | (palette[p as usize] as u32) << x) << x_to;
-                        }
-                    }
-                } else {
-                    for (y, l) in layers.iter_mut().enumerate() {
-                        for z in zs.clone() {
-                            for x in xs.clone() {
-                                l[z - zs.start + z_to] |= (palette[idx.get(y << 8 | z << 4 | x) as usize] as u32) << (x - xs.start + x_to);
-                            }
+            for (s, layers) in from.sections.range(of.clone()).zip(all.as_chunks_mut::<16>().0) {
+                match s.blocks.which_beside(rock, [dx, dz], &mut rows) {
+                    Some(false) => {}
+                    Some(true) => layers.iter_mut().for_each(|l| l[z_to..][..zs.len()].iter_mut().for_each(|r| *r |= full)),
+                    None => {
+                        for (l, rows) in layers.iter_mut().zip(rows.as_chunks::<16>().0) {
+                            l[z_to..].iter_mut().zip(&rows[zs.clone()]).for_each(|(r, &bits)| *r |= (bits as u32) >> xs.start << x_to & full);
                         }
                     }
                 }
@@ -179,43 +160,15 @@ fn around(p: ChunkPos) -> impl Iterator<Item = (u16, ChunkPos)> {
 /// `hidden`: from section `first` on.
 fn plain(c: &Chunk, first: usize, hidden: &[Rows]) -> Option<(Chunk, Plain)> {
     let mut out: Option<(Chunk, Vec<u16>)> = None;
-    for (i, rows) in hidden.chunks_exact(16).enumerate().map(|(i, r)| (i + first, r)) {
-        let s = &c.sections[i];
-        let Inside::Many(palette, idx) = s.blocks.look() else { continue };
-        if rows.iter().flatten().all(|&r| r == 0) {
+    for (i, rows) in hidden.as_chunks::<16>().0.iter().enumerate().map(|(i, r)| (i + first, r.as_flattened())) {
+        if rows.iter().all(|&r| r == 0) {
             continue;
         }
-        let mut at = [0; 4096];
-        idx.unpack(&mut at);
-        // How often each block is there: hidden, and where it can be seen.
-        let (mut deep, mut seen) = (vec![0u32; palette.len()], vec![0u32; palette.len()]);
-        for (row, at) in rows.iter().flatten().zip(at.chunks_exact(16)) {
-            match row {
-                0 => at.iter().for_each(|&p| seen[p as usize] += 1),
-                &row => at.iter().enumerate().for_each(|(x, &p)| if row >> x & 1 != 0 { deep[p as usize] += 1 } else { seen[p as usize] += 1 }),
-            }
-        }
-        if deep.iter().filter(|&&n| n > 0).count() < 2 {
-            continue;
-        }
-        let most = (0..deep.len()).max_by_key(|&p| (deep[p], std::cmp::Reverse(p))).unwrap();
-        // (What is not to be seen any more leaves the palette.)
-        let (mut place, mut left) = (vec![0u16; palette.len()], Vec::new());
-        for (p, &state) in palette.iter().enumerate() {
-            if seen[p] > 0 || p == most {
-                place[p] = left.len() as u16;
-                left.push(state);
-            }
-        }
-        for (row, at) in rows.iter().flatten().zip(at.chunks_exact_mut(16)) {
-            for (x, p) in at.iter_mut().enumerate() {
-                *p = place[if row >> x & 1 != 0 { most } else { *p as usize }];
-            }
-        }
-        let filler = palette[most];
+        let rows = rows.as_array().expect("sixteen layers");
+        let Some((blocks, filler)) = c.sections[i].blocks.leave_out(rows, BLOCK_MIN_BITS) else { continue };
         let (out, plain) = out.get_or_insert_with(|| (c.clone(), vec![NONE; c.sections.len()]));
         plain[i] = filler;
-        out.sections[i].blocks = if left.len() == 1 { Blocks::one(filler) } else { Blocks::from_compact(left, Some(at.to_vec()), BLOCK_MIN_BITS) };
+        out.sections[i].blocks = blocks;
     }
     out.map(|(c, p)| (c, p.into()))
 }
@@ -416,60 +369,60 @@ static STEPS: std::sync::LazyLock<Vec<[i32; 3]>> = std::sync::LazyLock::new(|| {
 /// The rock of chunk `p` that is not hidden with chunk `n` beside it (None: it may be anything), where it is not what
 /// went out for it.
 fn laid_open(p: ChunkPos, c: &Chunk, plain: &Plain, n: ChunkPos, beside: Option<&Chunk>, out: &mut Vec<SectionChange>) {
-    let ((xs, x_to), (zs, z_to)) = (part(n.x - p.x), part(n.z - p.z));
+    let to = [n.x - p.x, n.z - p.z];
+    let ((xs, x_to), (zs, z_to)) = (part(to[0]), part(to[1]));
     let full = ((1u32 << xs.len()) - 1) << x_to;
-    let inside = 0xffffu32 << DEEP;
-    // Layers of a section, and those above and below that count.
-    const HIGH: usize = 16 + 2 * DEEP;
-    let high = c.sections.len() * 16;
-    for (si, &filler) in plain.iter().enumerate().filter(|(_, p)| **p != NONE) {
-        // What is no rock in the other chunk, ...
-        let mut near = [[0u32; SIDE]; HIGH];
-        for of in (si.saturating_sub(1)..=si + 1).filter(|i| *i < c.sections.len()) {
-            let look = beside.map(|b| b.sections[of].blocks.look());
-            let (open, idx) = match &look {
-                None => (vec![true], None),
-                Some(Inside::One(v)) => (vec![!rock(*v)], None),
-                Some(Inside::Many(palette, idx)) => (palette.iter().map(|&v| !rock(v)).collect(), Some(idx)),
-            };
-            if !open.contains(&true) {
-                continue;
-            }
-            for y in 0..16 {
-                let Some(l) = (of * 16 + y + DEEP).checked_sub(si * 16).and_then(|l| near.get_mut(l)) else { continue };
-                for z in zs.clone() {
-                    l[z - zs.start + z_to] = match idx {
-                        None => full,
-                        Some(idx) => xs.clone().fold(0, |r, x| r | (open[idx.get(y << 8 | z << 4 | x) as usize] as u32) << (x - xs.start + x_to)),
-                    };
+    // What is no rock in the other chunk, ...
+    let mut open: Vec<Layer> = vec![[0; SIDE]; c.sections.len() * 16];
+    let mut rows = [0; 256];
+    for (s, layers) in open.as_chunks_mut::<16>().0.iter_mut().enumerate() {
+        if !(s.saturating_sub(1)..=s + 1).any(|s| plain.get(s).is_some_and(|&p| p != NONE)) {
+            continue;
+        }
+        match beside.map_or(Some(true), |b| b.sections[s].blocks.which_beside(|v| !rock(v), to, &mut rows)) {
+            Some(false) => {}
+            Some(true) => layers.iter_mut().for_each(|l| l[z_to..][..zs.len()].fill(full)),
+            None => {
+                for (l, rows) in layers.iter_mut().zip(rows.as_chunks::<16>().0) {
+                    l[z_to..].iter_mut().zip(&rows[zs.clone()]).for_each(|(r, &bits)| *r = (bits as u32) >> xs.start << x_to & full);
                 }
             }
         }
+    }
+    // Layers of a section, and those above and below that count.
+    const HIGH: usize = 16 + 2 * DEEP;
+    for (si, &filler) in plain.iter().enumerate().filter(|(_, p)| **p != NONE) {
+        let mut near: [Layer; HIGH] = std::array::from_fn(|l| (si * 16 + l).checked_sub(DEEP).and_then(|l| open.get(l)).copied().unwrap_or_default());
         if near.iter().flatten().all(|r| *r == 0) {
             continue;
         }
         // ... and what is as near to that as counts.
         for _ in 0..DEEP {
             let was = near;
-            for (y, l) in near.iter_mut().enumerate() {
-                for (z, r) in l.iter_mut().enumerate() {
-                    let at = |y: usize, z: usize| was.get(y).and_then(|l| l.get(z)).copied().unwrap_or(0);
-                    *r |= *r << 1 | *r >> 1 | at(y.wrapping_sub(1), z) | at(y + 1, z) | at(y, z.wrapping_sub(1)) | at(y, z + 1);
+            for y in 0..HIGH {
+                for z in 0..SIDE {
+                    let at = |y: usize, z: usize| was.get(y).map_or(0, |l| l.get(z).copied().unwrap_or(0));
+                    near[y][z] |= was[y][z] << 1 | was[y][z] >> 1 | at(y.wrapping_sub(1), z) | at(y + 1, z) | at(y, z.wrapping_sub(1)) | at(y, z + 1);
                 }
             }
         }
-        // (What can be seen from within the chunk itself went out as it is.)
-        let seen = |[x, y, z]: [i32; 3]| (0..16).contains(&x) && (0..16).contains(&z) && (0..high as i32).contains(&y) && !rock(c.get(x, y, z));
+        if !near[DEEP..][..16].iter().any(|l| l[DEEP..][..16].iter().any(|r| r >> DEEP & 0xffff != 0)) {
+            continue;
+        }
+        // Of these the blocks that are another than what was sent. What can be seen from within the
+        // chunk itself went out as it is.
+        let another = c.sections[si].blocks.which_beside(|v| v != filler && rock(v), [0, 0], &mut rows);
+        if another == Some(false) {
+            continue;
+        }
+        let hidden = self::hidden(c, si..si + 1, |_, _| None);
         let mut blocks = Vec::new();
         for (l, z) in (0..16).flat_map(|l| (0..16).map(move |z| (l, z))) {
-            let mut row = near[l + DEEP][z + DEEP] & inside;
+            let mut row = (near[l + DEEP][z + DEEP] >> DEEP) as u16 & hidden[l][z] & if another.is_none() { rows[l << 4 | z] } else { !0 };
             while row != 0 {
-                let at = [row.trailing_zeros() as i32 - D, (si * 16 + l) as i32, z as i32];
+                let at = [row.trailing_zeros() as i32, (si * 16 + l) as i32, z as i32];
                 row &= row - 1;
-                let state = c.get(at[0], at[1], at[2]);
-                if state != filler && rock(state) && !STEPS.iter().any(|s| seen([at[0] + s[0], at[1] + s[1], at[2] + s[2]])) {
-                    blocks.push((SectionChange::pack(at), state, false));
-                }
+                blocks.push((SectionChange::pack(at), c.get(at[0], at[1], at[2]), false));
             }
         }
         if !blocks.is_empty() {
@@ -631,5 +584,101 @@ impl Bared {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::chunk::Packed;
+    use super::*;
+    use crate::data::generated as ids;
+
+    /// A chunk of rock with ores and caves, some of it laid out in cubes.
+    fn land(rng: &mut fastrand::Rng) -> Chunk {
+        let r = registry();
+        let state = |name: &str| r.block(name).unwrap().default;
+        let rocks: Vec<u16> = ["stone", "tuff", "deepslate", "granite", "iron_ore", "gravel", "dirt", "andesite", "coal_ore"].iter().map(|n| state(n)).collect();
+        let many: Vec<u16> = (0..40).map(|i| ids::STONE + 200 + i * 7).collect();
+        let mut c = Chunk::empty(0);
+        for s in 0..c.sections.len() {
+            let mut palette: Vec<u16> = rocks[..rng.usize(1..=rocks.len())].to_vec();
+            let solid = palette.len();
+            palette.push(0);
+            match rng.u8(..8) {
+                0 => c.sections[s].blocks = Blocks::one(palette[0]),
+                1 => {}
+                kind => {
+                    if kind == 2 {
+                        palette.extend(&many[..rng.usize(1..40)]);
+                    }
+                    let open = [0, 0, 1, 6][rng.usize(..4)];
+                    let lumps: Vec<u16> = (0..97).map(|_| if rng.u32(..40) < open { rng.usize(solid..palette.len()) } else { rng.usize(..solid) } as u16).collect();
+                    let one: Vec<u16> = (0..4096usize)
+                        .map(|i| if rng.u32(..2000) < open { solid as u16 } else { lumps[((i & 15) / 4 * 7 + (i >> 8) / 3 * 13 + (i >> 4 & 15) / 5 * 29) % 97] })
+                        .collect();
+                    c.sections[s].blocks = Blocks::many(palette.clone(), Packed::pack(super::super::chunk::bits_for(palette.len()).max(4), &one));
+                }
+            }
+        }
+        if rng.bool() {
+            c.settle();
+        }
+        c
+    }
+
+    use super::super::chunk::Blocks;
+
+    /// What is found many blocks at a time is what one finds looking at each.
+    #[test]
+    fn hidden_rock_is_what_has_rock_all_around() {
+        let mut rng = fastrand::Rng::with_seed(21);
+        let (mut buried, mut told) = (0, 0);
+        for round in 0..40 {
+            let around: [Option<Chunk>; 9] = std::array::from_fn(|i| (i == 4 || rng.u8(..5) > 0).then(|| land(&mut rng)));
+            let c = around[4].as_ref().unwrap();
+            let near = |dx: i32, dz: i32| around[((dz + 1) * 3 + dx + 1) as usize].as_ref();
+            let high = c.sections.len() as i32 * 16;
+            // `may`: what one takes for rock besides.
+            let is = |[x, y, z]: [i32; 3], may: &dyn Fn(i32, i32) -> bool| {
+                (0..high).contains(&y) && (may(x >> 4, z >> 4) || near(x >> 4, z >> 4).is_none_or(|c| rock(c.get(x & 15, y, z & 15))))
+            };
+            let deep = |at: [i32; 3], may: &dyn Fn(i32, i32) -> bool| STEPS.iter().all(|s| is([at[0] + s[0], at[1] + s[1], at[2] + s[2]], may));
+            let first = rng.usize(..c.sections.len());
+            let of = first..rng.usize(first..c.sections.len()) + 1;
+            let found = hidden(c, of.clone(), near);
+            for (l, z) in (0..of.len() * 16).flat_map(|l| (0..16).map(move |z| (l, z))) {
+                let row = (0..16).fold(0, |r, x| r | (deep([x, (of.start * 16 + l) as i32, z], &|_, _| false) as u16) << x);
+                assert_eq!(found[l][z as usize], row, "round {round}, layer {l}, row {z}");
+                buried += row.count_ones();
+            }
+            // What a chunk beside it lays open that was taken to be rock.
+            let Some((_, plain)) = leave_out(c, |_, _| None) else { continue };
+            for (dx, dz) in (0..9).filter(|i| *i != 4).map(|i| (i % 3 - 1, i / 3 - 1)) {
+                let (p, n) = (ChunkPos { x: 7, z: -3 }, ChunkPos { x: 7 + dx, z: -3 + dz });
+                let mut out = Vec::new();
+                laid_open(p, c, &plain, n, near(dx, dz), &mut out);
+                let mut want = Vec::new();
+                for (si, &filler) in plain.iter().enumerate().filter(|(_, p)| **p != NONE) {
+                    let mut blocks = Vec::new();
+                    for at in (0..4096).map(|i| [i & 15, si as i32 * 16 + (i >> 8), i >> 4 & 15]) {
+                        let state = c.get(at[0], at[1], at[2]);
+                        // (A chunk that is not there may be anything.)
+                        let reached = |s: &[i32; 3]| {
+                            let [x, y, z] = [at[0] + s[0], at[1] + s[1], at[2] + s[2]];
+                            (x >> 4, z >> 4) == (dx, dz) && (0..high).contains(&y) && near(dx, dz).is_none_or(|c| !rock(c.get(x & 15, y, z & 15)))
+                        };
+                        if state != filler && deep(at, &|x, z| (x, z) != (0, 0)) && STEPS.iter().any(reached) {
+                            blocks.push((SectionChange::pack(at), state, false));
+                        }
+                    }
+                    if !blocks.is_empty() {
+                        told += blocks.len();
+                        want.push(SectionChange::new([p.x, si as i32 + (min_y() >> 4), p.z], blocks));
+                    }
+                }
+                assert_eq!(format!("{out:?}"), format!("{want:?}"), "round {round}, beside {dx} {dz}");
+            }
+        }
+        assert!(buried > 100_000 && told > 1_000, "{buried} {told}");
     }
 }

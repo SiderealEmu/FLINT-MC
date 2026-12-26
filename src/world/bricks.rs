@@ -14,6 +14,7 @@
 //! some thirty blocks of all sizes for each chunk left a fifth of the memory between them unused,
 //! and had to be copied one by one with the chunk. Now a copy only counts itself.
 
+use super::lanes::{self, Made};
 use std::alloc::{Layout, alloc, dealloc, handle_alloc_error};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU32, Ordering, fence};
@@ -209,6 +210,14 @@ impl Bricks {
     /// Writes what a section will be behind `out` (`Yard::put`). False, and nothing is written, if
     /// that would take more than `most` bytes, or a value is too large.
     pub fn lay(values: &[u16; 4096], most: usize, out: &mut Vec<u16>) -> bool {
+        let all = values.iter().fold(0, |all, v| all | v);
+        if all < 16 {
+            let row = |v: &[u16; 16]| v.iter().rev().fold(0, |row, &v| row << 4 | v as u64);
+            return Self::lay_rows(&std::array::from_fn(|r| row(values[r * 16..].first_chunk().expect("a row"))), most, out);
+        }
+        if all < 256 {
+            return Self::lay_bytes(&values.map(|v| v as u8), most, out);
+        }
         let from = out.len();
         let done = most >= CUBES * 2 && Self::lay_behind(values, most, from, out).is_some();
         if !done {
@@ -217,6 +226,112 @@ impl Bricks {
         done
     }
 
+    /// The same of values in four bits each, a row in a long.
+    pub fn lay_rows(rows: &[u64; 256], most: usize, out: &mut Vec<u16>) -> bool {
+        Self::lay_cubes::<4, 4>(most, out, |y, z| {
+            let mut four = [[0; 4]; 4];
+            for l in 0..4 {
+                let rows: &[u64; 4] = rows[(y * 4 + l) << 4 | z * 4..].first_chunk().expect("four rows of a layer");
+                for (x, cube) in four.iter_mut().enumerate() {
+                    cube[l] = (0..4).fold(0, |all, z| all | (rows[z] >> (x * 16) & 0xffff) << (z * 16));
+                }
+            }
+            four
+        })
+    }
+
+    /// The same of values in a byte each.
+    pub fn lay_bytes(all: &[u8; 4096], most: usize, out: &mut Vec<u16>) -> bool {
+        Self::lay_cubes::<8, 8>(most, out, |y, z| {
+            let mut four = [[0; 8]; 4];
+            for l in 0..4 {
+                let rows: &[u8; 64] = all[(y * 4 + l) << 8 | z << 6..].first_chunk().expect("four rows of a layer");
+                let piece = |z: usize, x: usize| u32::from_le_bytes(rows.as_chunks::<4>().0[z * 4 + x]) as u64;
+                for (x, cube) in four.iter_mut().enumerate() {
+                    cube[l * 2] = piece(0, x) | piece(1, x) << 32;
+                    cube[l * 2 + 1] = piece(2, x) | piece(3, x) << 32;
+                }
+            }
+            four
+        })
+    }
+
+    /// `four`: the cubes from west to east at such a y and z, each in `N` longs of values of `B` bits.
+    #[inline(always)]
+    fn lay_cubes<const B: u32, const N: usize>(most: usize, out: &mut Vec<u16>, four: impl Fn(usize, usize) -> [[u64; N]; 4]) -> bool {
+        let from = out.len();
+        if most < CUBES * 2 {
+            return false;
+        }
+        out.resize(from + CUBES, 0);
+        let mut heads = [0u16; CUBES];
+        // The cubes that were written down, by what is in them (and one more than their number).
+        let mut written = [0u8; 2 * CUBES];
+        for yz in 0..CUBES / 4 {
+            for (x, cube) in four(yz >> 2, yz & 3).iter().enumerate() {
+                let n = yz << 2 | x;
+                let start = out.len();
+                let kind = match lanes::cube::<B, N>(cube) {
+                    Made::One(v) => {
+                        heads[n] = v as u16;
+                        continue;
+                    }
+                    Made::Two(two, w) => {
+                        out.extend_from_slice(&[u16::from_le_bytes(two), w[0], w[1], w[2], w[3]]);
+                        TWO
+                    }
+                    Made::Four([a, b, c, d], w) => {
+                        out.extend_from_slice(&[u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]), w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]]);
+                        FOUR
+                    }
+                    Made::More if B == 4 => {
+                        out.extend_from_slice(&std::array::from_fn::<u16, 16, _>(|i| (cube[i >> 2] >> ((i & 3) * 16)) as u16));
+                        NIBBLES
+                    }
+                    Made::More => {
+                        let cube: &[u64; 8] = cube.first_chunk().expect("eight of them for bytes");
+                        if cube.iter().fold(0, |all, w| all | w) & 0xf0f0_f0f0_f0f0_f0f0 == 0 {
+                            out.extend_from_slice(&lanes::nibbles(cube));
+                            NIBBLES
+                        } else if let Some((kinds, which)) = lanes::sixteen(cube) {
+                            out.extend(kinds.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)));
+                            out.extend_from_slice(&which);
+                            SIXTEEN
+                        } else {
+                            out.extend((0..32).map(|i| (cube[i >> 2] >> ((i & 3) * 16)) as u16));
+                            BYTES
+                        }
+                    }
+                };
+                // The same cube may be there already: light and layers of rock repeat.
+                let hash = cube.iter().fold(0, |h: u64, w| (h.rotate_left(5) ^ w).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+                let (mut slot, len) = ((hash >> 57) as usize, out.len() - start);
+                let same = loop {
+                    let Some(m) = (written[slot] as usize).checked_sub(1) else {
+                        written[slot] = n as u8 + 1;
+                        break None;
+                    };
+                    let at = (heads[m] & (VALUES - 1)) as usize;
+                    if heads[m] >> AT == kind && out[from + at..from + at + len] == out[start..] {
+                        break Some(at);
+                    }
+                    slot = (slot + 1) % (2 * CUBES);
+                };
+                if same.is_some() {
+                    out.truncate(start);
+                }
+                heads[n] = kind << AT | same.unwrap_or(start - from) as u16;
+                if (out.len() - from) * 2 > most {
+                    out.truncate(from);
+                    return false;
+                }
+            }
+        }
+        out[from..from + CUBES].copy_from_slice(&heads);
+        true
+    }
+
+    /// The same of any values, one by one.
     fn lay_behind(values: &[u16; 4096], most: usize, from: usize, out: &mut Vec<u16>) -> Option<()> {
         out.resize(from + CUBES, 0);
         let mut cube = [0u16; 64];
@@ -293,27 +408,43 @@ impl Bricks {
         line
     }
 
-    /// Which of the values are among `such` (a bit for each value below 64), a bit each: layers of
-    /// 4 x 64, x fastest. Only the four layers around each of `layers` are looked at.
-    pub fn which(&self, such: u64, layers: std::ops::Range<usize>, out: &mut [[u64; 4]; 16]) {
-        for n in (layers.start >> 2) << 4..layers.end.div_ceil(4) << 4 {
+    /// Which of the values are among `such` (a bit for each value below 64), a bit each: rows of
+    /// sixteen, x lowest. Only the cubes in `of` are looked at, a bit for each: the lowest is that at
+    /// 0, 0, 0, then those to the east, to the south and above. The rows of the others stay as they are.
+    pub fn which(&self, such: u64, mut of: u64, out: &mut lanes::Rows) {
+        let is = |v: u16| if v < 64 { such >> v & 1 } else { 0 };
+        while of != 0 {
+            let n = of.trailing_zeros() as usize;
+            of &= of - 1;
             let head = self.all()[n];
             let v = head & (VALUES - 1);
-            let is = |v: u16| if v < 64 { such >> v & 1 } else { 0 };
             let bits = if head < VALUES {
                 is(v).wrapping_neg()
-            } else if head >> AT == TWO {
-                let d: &[u16; 5] = self.all()[v as usize..].first_chunk().expect("a cube of two kinds");
-                let second = d[1] as u64 | (d[2] as u64) << 16 | (d[3] as u64) << 32 | (d[4] as u64) << 48;
-                is(d[0] >> 8).wrapping_neg() & second | is(d[0] & 0xff).wrapping_neg() & !second
             } else {
-                (0..64).fold(0, |all, i| all | is(self.within(head >> AT, v as usize, i)) << i)
+                let d = &self.all()[v as usize..];
+                match head >> AT {
+                    TWO => {
+                        let d: &[u16; 5] = d.first_chunk().expect("a cube of two kinds");
+                        let second = d[1] as u64 | (d[2] as u64) << 16 | (d[3] as u64) << 32 | (d[4] as u64) << 48;
+                        is(d[0] >> 8).wrapping_neg() & second | is(d[0] & 0xff).wrapping_neg() & !second
+                    }
+                    FOUR => {
+                        let d: &[u16; 10] = d.first_chunk().expect("a cube of four kinds");
+                        let such = is(d[0] & 0xff) | is(d[0] >> 8) << 1 | is(d[1] & 0xff) << 2 | is(d[1] >> 8) << 3;
+                        let half = |i: usize| lanes::such_pairs(d[i] as u64 | (d[i + 1] as u64) << 16 | (d[i + 2] as u64) << 32 | (d[i + 3] as u64) << 48, such) as u64;
+                        half(2) | half(6) << 32
+                    }
+                    kind @ (NIBBLES | SIXTEEN) => {
+                        let (such, d) = if kind == NIBBLES { (such, d) } else { ((0..16).fold(0, |all, i| all | is(d[i >> 1] >> ((i & 1) * 8) & 0xff) << i), &d[8..]) };
+                        d[..16].iter().rev().fold(0, |all, &four| (0..4).rev().fold(all, |all, i| all << 1 | such >> (four >> (i * 4) & 15) & 1))
+                    }
+                    kind => (0..64).fold(0, |all, i| all | is(self.within(kind, v as usize, i)) << i),
+                }
             };
-            for y in 0..4 {
-                let rows = bits >> (y * 16);
-                let rows = rows & 0xf | (rows & 0xf0) << 12 | (rows & 0xf00) << 24 | (rows & 0xf000) << 36;
-                let word = &mut out[n >> 4 << 2 | y][n >> 2 & 3];
-                *word = if n & 3 == 0 { 0 } else { *word } | rows << ((n & 3) * 4);
+            let (y, z, x) = (n >> 4 << 2, n >> 2 & 3, (n & 3) * 4);
+            for row in 0..16 {
+                let to = &mut out[(y | row >> 2) << 4 | z << 2 | row & 3];
+                *to = *to & !(15 << x) | ((bits >> (row * 4) & 15) as u16) << x;
             }
         }
     }
@@ -556,11 +687,18 @@ mod tests {
             let mut out = [0; 4096];
             b.unpack(&mut out);
             assert!(out == v, "round {round}");
-            let (such, y) = (rng.u64(..), rng.usize(..16));
-            for layers in [0..16, y..y + 1] {
-                let mut bits = [[u64::MAX; 4]; 16];
-                b.which(such, layers.clone(), &mut bits);
-                assert!(layers.flat_map(|y| (0..256).map(move |i| (y, i))).all(|(y, i)| (bits[y][i >> 6] >> (i & 63) & 1 != 0) == (v[y << 8 | i] < 64 && such >> v[y << 8 | i] & 1 != 0)), "round {round}");
+            let such = rng.u64(..);
+            for of in [u64::MAX, rng.u64(..)] {
+                let mut rows = [0x5a5a; 256];
+                b.which(such, of, &mut rows);
+                let is = |i: usize| if of >> place(i).0 & 1 == 0 { 0x5a5a >> (i & 15) & 1 != 0 } else { v[i] < 64 && such >> v[i] & 1 != 0 };
+                assert!((0..4096).all(|i| (rows[i >> 4] >> (i & 15) & 1 != 0) == is(i)), "round {round}");
+            }
+            // One by one it is the same cubes in the same places.
+            if v.iter().all(|v| *v < 256) {
+                let mut slowly = Vec::new();
+                Bricks::lay_behind(&v, usize::MAX, 0, &mut slowly).unwrap();
+                assert!(slowly == b.raw(), "round {round}");
             }
             let i = rng.usize(..4096);
             let cube = b.cube(i).map_or_else(|all| all, |one| [one; 64]);
