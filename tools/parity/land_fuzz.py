@@ -11,8 +11,10 @@ usage: land_fuzz.py <work dir> <vanilla server dir> <flint binary> <seed> [dimen
   pack), VV=1: with a second vanilla server in Flint's place.
 
 The changes are such as a data pack could have: other numbers, blocks and parts taken from other features. What vanilla refuses
-(LoadPacks.java tells) is left out before. Then both servers make 4 by 4 (features: 6 by 6) chunks of each dimension. For each dimension that differs a third run, of vanilla again, tells how much of it comes from the
-order in which chunks are decorated, which is another each time.
+(LoadPacks.java tells) is left out before. Then both servers make 4 by 4 (features: 6 by 6) chunks of each dimension, with
+the villagers and animals that come with them, and `/locate` is asked for structures, biomes and points of interest. For each
+dimension that differs a third run, of vanilla again, tells how much of it comes from the order in which chunks are decorated, which
+is another each time.
 """
 import collections, copy, glob, json, os, random, re, subprocess, sys, threading, time, zipfile
 
@@ -601,7 +603,7 @@ def dimensions(rng, made, van, n, per):
 def kept(e):
     """A block entity without what is only there once it was loaded."""
     text = {'color': 'black', 'has_glowing_text': 0, 'messages': [''] * 4}
-    new = {'countdown': -1, 'last_vibration_frequency': 0, 'listener': {'event_delay': 0, 'selector': {'tick': -1}},
+    new = {'countdown': -1, 'last_vibration_frequency': 0, 'warning_level': 0, 'listener': {'event_delay': 0, 'selector': {'tick': -1}},
            'CookingTimes': [0] * 4, 'CookingTotalTimes': [0] * 4, 'back_text': text, 'front_text': text, 'is_waxed': 0}
     return json.dumps({k: v for k, v in e.items() if k not in ('components', 'keepPacked') and v != [] and new.get(k) != v}, sort_keys=True, default=str)
 
@@ -621,11 +623,24 @@ def lights(x, y, kind):
     return n
 
 
+def beings(c):
+    """The entities of a chunk by kind and place, each as a text without its id and with its attributes in order."""
+    out = collections.defaultdict(list)
+    for e in (c or {}).get('Entities', []):
+        # (Two attributes of zombies come from the zombie's own random, which nothing seeds.)
+        e = dict(e, attributes=sorted(({'id': a['id']} if short(a['id']) in ('knockback_resistance', 'spawn_reinforcements') else a for a in e.get('attributes', [])), key=str))
+        what = {k: json.dumps(v, sort_keys=True, default=str) for k, v in e.items() if k != 'UUID'}
+        out[short(e['id']), *(round(float(v), 3) for v in e['Pos'])].append(what)
+    return out
+
+
 def differ(a, b, dims):
-    """How many blocks, block entities, biomes, heights, places of light and structures (by their number of pieces) of each dimension differ, and which."""
+    """How many blocks, block entities, entities, biomes, heights, places of light and structures (by their number of pieces) of each dimension differ, and which."""
     out = {}
+    told = [json.load(open(f'{w}/answers.json')) if os.path.exists(f'{w}/answers.json') else {} for w in (a, b)]
     for d in dims:
         ca, cb, pairs, n, missing = {}, {}, collections.Counter(), 0, 0
+        ea, eb = {}, {}
         for cx in range(W.SIZE):
             for cz in range(W.SIZE):
                 x, y = (W.chunk(W.region_dir(w, f't:{d}'), cx, cz, c) for w, c in ((a, ca), (b, cb)))
@@ -662,8 +677,33 @@ def differ(a, b, dims):
                     if bx.get(at) != by.get(at) and at in bx and at in by:
                         n += 1
                         pairs[(W.gid('block entity ' + bx[at][:300]), W.gid(by[at][:300]))] += 1
+                bx, by = (beings(W.chunk(W.region_dir(w, f't:{d}')[:-len('region')] + 'entities', cx, cz, c)) for w, c in ((a, ea), (b, eb)))
+                for at in set(bx) | set(by):
+                    if len(bx[at]) != len(by[at]):
+                        n += 1
+                        pairs[tuple(W.gid(f'{len(l[at])} {at[0]}') for l in (bx, by))] += 1
+                        continue
+                    for x, y in zip(bx[at], by[at]):
+                        for k in sorted(k for k in set(x) | set(y) if x.get(k) != y.get(k)):
+                            n += 1
+                            pairs[(W.gid(f'{at[0]} {k} {x.get(k)}'[:300]), W.gid(str(y.get(k))[:300]))] += 1
+        for (ask, x), (_, y) in zip(*(l.get(f't:{d}', []) for l in told)):
+            if x != y:
+                n += 1
+                pairs[(W.gid(f'{ask}: {x}'), W.gid(f'{y}'))] += 1
         out[d] = (n, missing, pairs)
     return out
+
+
+def questions(files, d):
+    """What `/locate` is asked in a dimension: its structures, its biomes and what villagers look for there."""
+    dim = files[f'data/t/dimension/{d}.json']
+    out = []
+    for at in ('0 64 0', '-1203 70 907'):
+        names = sorted({n for n in re.findall(r'"t:(f\d+_)', dim)})
+        out += [f'positioned {at} run locate structure t:{short(k[:-5])}' for n in names for k in [p.rsplit('/', 1)[1] for p in files if p.startswith(f'data/t/worldgen/structure/{n}')]]
+        out += [f'positioned {at} run locate biome {b}' for b in sorted(set(re.findall(r'"biome": "([a-z0-9_:]+)"', dim)))]
+    return out + [f'positioned 8 64 8 run locate poi {p}' for p in ('#minecraft:acquirable_job_site', 'minecraft:home', 'minecraft:meeting', 'minecraft:nether_portal', '#minecraft:bee_home')]
 
 
 def main():
@@ -695,6 +735,8 @@ def main():
     far, z = set(), zipfile.ZipFile(pack)
     within = {d: [z.read(f'data/t/{k}/{d}.json').decode() for k in ('worldgen/biome', 'dimension') if f'data/t/{k}/{d}.json' in z.namelist()] for d in dims}
 
+    texts = {n: z.read(n).decode() for n in z.namelist()}
+    asks = {f't:{d}': questions(texts, d) for d in dims}
     touch = {}
     for d in dims if kind == 'flat' else []:
         ty = json.loads(z.read(f'data/t/dimension/{d}.json'))['type']
@@ -707,7 +749,7 @@ def main():
             nonlocal far
             W.CASES[name] = ('minecraft:normal', pack, [(f't:{d}', 0, 0) for d in dims])
             t = time.time()
-            wrong = W.serve(side, f'{work}/{name}', name, vdir, os.path.abspath(flint), 26180 + 2 * i, backwards, True, touch)
+            wrong = W.serve(side, f'{work}/{name}', name, vdir, os.path.abspath(flint), 26180 + 2 * i, backwards, True, touch, asks)
             print(f'{name}: {time.time() - t:.0f} s' + (f', {wrong}' if wrong else ''), flush=True)
             if name != 'v':
                 return
