@@ -12,7 +12,7 @@ use super::types_gen::{attr, id, meta};
 use super::{Cx, Mob, SpawnReason, types};
 use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
-pub use crate::plugin::mobs::{KEY, OwnMob};
+pub use crate::plugin::mobs::{Change, KEY, OwnMob};
 use std::sync::Arc;
 
 /// The mob some plugin declared under an id (`gems:ruby_knight`).
@@ -84,7 +84,49 @@ impl Mob {
 
     /// The base value an attribute has in a new one of its kind.
     pub fn usual_attr(&self, a: u8) -> Option<f64> {
-        self.own.and_then(|o| o.attr(a)).or_else(|| self.t.attr(a))
+        self.own.and_then(|o| o.attr(a)).or_else(|| self.attrs.usual(a))
+    }
+
+    /// The same, where the game's own code gives it `vanilla`: when it grows up, is tamed and so on.
+    pub fn told_attr(&self, a: u8, vanilla: f64) -> f64 {
+        self.told(|o| o.attr(a), |c| c.attr(a)).unwrap_or(vanilla)
+    }
+
+    /// The attributes of a saved one.
+    pub fn load_attributes(&mut self, list: &[Tag]) {
+        let mut attrs = self.attrs.clone();
+        attrs.load_nbt(list, self.t, |a| self.usual_attr(a));
+        self.attrs = attrs;
+    }
+
+    /// What plugins say of it: of a mob of their own, or else of all of a kind of the game's.
+    #[inline]
+    fn told<T>(&self, own: impl FnOnce(&'static OwnMob) -> Option<T>, change: impl FnOnce(&'static Change) -> Option<T>) -> Option<T> {
+        self.own.and_then(own).or_else(|| self.attrs.change().and_then(change))
+    }
+    /// The experience it gives.
+    pub fn told_experience(&self) -> Option<i32> {
+        self.told(|o| o.experience, |c| c.experience)
+    }
+    /// Whether neither fire nor lava hurts it.
+    #[inline]
+    pub fn told_fireproof(&self) -> Option<bool> {
+        self.told(|o| o.fireproof.then_some(true), |c| c.fireproof)
+    }
+    /// Whether daylight sets it on fire.
+    #[inline]
+    pub fn told_burning(&self) -> Option<bool> {
+        self.told(|o| if o.fireproof { Some(false) } else { o.burns }, |c| if c.fireproof == Some(true) { Some(false) } else { c.burns })
+    }
+    /// The sounds it makes now and then, when it is hurt and when it dies; "" is silence.
+    pub fn told_ambient(&self) -> Option<&'static str> {
+        self.told(|o| o.ambient.as_deref(), |c| c.ambient.as_deref())
+    }
+    pub fn told_hurt(&self) -> Option<&'static str> {
+        self.told(|o| o.hurt.as_deref(), |c| c.hurt.as_deref())
+    }
+    pub fn told_death(&self) -> Option<&'static str> {
+        self.told(|o| o.death.as_deref(), |c| c.death.as_deref())
     }
 
     /// The id commands, plugins and saves know its kind by.
@@ -113,6 +155,15 @@ pub fn finalize_spawn(m: &mut Mob, cx: &mut Cx, group: &mut Group) {
 /// The second half of `finalize_spawn`. It comes alone, whatever the game rolled: the zombie that
 /// a plugin sends somewhere is not to sit on a chicken now and then.
 pub fn settle(m: &mut Mob) {
+    // (Horses and the like rolled dice for theirs. A young hoglin still bites like one.)
+    for &(a, v) in m.attrs.change().iter().flat_map(|c| &c.attrs) {
+        if !(a == attr::ATTACK_DAMAGE && m.is_baby()) {
+            m.attrs.set_base(a, v);
+        }
+        if a == attr::MAX_HEALTH {
+            m.set_health(m.max_health());
+        }
+    }
     let Some(own) = m.own else { return };
     m.jockey = None;
     m.own_attributes(own);

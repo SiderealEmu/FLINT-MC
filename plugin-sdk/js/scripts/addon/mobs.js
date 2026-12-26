@@ -3,7 +3,9 @@
 import * as host from 'flint:script/source'
 import { biomesOf } from './biomes.js'
 import { molang } from './molang.js'
+import { javaMobs } from './entities.js'
 import { title } from './files.js'
+import { alike } from './json.js'
 import { Look, controllersOf } from './looks.js'
 import { cuesOf, movement, usualLength, variablesOf } from './moves.js'
 
@@ -147,8 +149,6 @@ export class Mobs {
       'minecraft:scale': scale === 1 ? undefined : Math.min(16, Math.max(0.0625, scale)),
     }
     const table = component(all, 'loot')?.table
-    const reward = list(component(all, 'experience_reward')?.on_death)[0]
-    const experience = reward === undefined ? 0 : this.addon.try(`the experience of ${id}`, () => Math.max(0, Math.round(Number(molang(reward, what => (what === 'last_hit_by_player' ? 1 : 0)))))) ?? 0
     const displayName = this.addon.named([`entity.${id}.name`], `entity.${name}`, title(name))
     const mob = {
       name,
@@ -157,15 +157,71 @@ export class Mobs {
       look: (about && this.addon.try(`the look of ${id}`, () => this.look(name, id, about, new Look(about, this.drawn, all, description.properties)))) ?? 'same',
       attributes: Object.entries(attributes).filter(([attribute, value]) => Number.isFinite(value) && host.mobHas(like.mob, attribute)),
       data: like.data,
-      drops: table ? (this.addon.try(`what ${id} drops`, () => this.loot.drops(table)) ?? []) : [],
-      experience,
+      // (Nothing by itself: the file below says it, with all it asks about who killed the mob.)
+      drops: [],
+      experience: this.experience(id, all),
       fireproof: component(all, 'fire_immune') !== undefined && component(all, 'fire_immune') !== false,
       burnsInDaylight: component(all, 'burns_in_daylight') !== undefined && component(all, 'burns_in_daylight') !== false,
       sounds: this.soundsOf(id),
       spawns: host.mobHas(like.mob, 'spawns') ? this.spawns(id) : [],
       egg: description.is_spawnable === false ? undefined : this.egg(about?.spawn_egg),
     }
+    if (table) {
+      const value = this.loot.named(table)
+      if (value) this.loot.standIn(`entities/${name}`, value, this.names.id)
+      else this.addon.note(`${id} drops nothing: there is no ${table}`)
+    }
     return { mob, id, seat: like.seat, like: like.mob }
+  }
+
+  /**
+   * What an add-on's file for one of the game's own mobs changes of it, as `content.mobChanges` takes it. Such a file is a copy of
+   * Mojang's with something different in it, and only what differs counts.
+   */
+  change(file) {
+    const id = file.description.identifier
+    const short = id.slice('minecraft:'.length)
+    const java = `minecraft:${javaMobs[short] ?? short}`
+    if (host.mobUsual(java, 'minecraft:max_health') === undefined) return void this.addon.note(`${id} stays as it is: only mobs of the game's can be changed`)
+    const usual = this.addon.game.behaviour(`entities/${short === 'cod' ? 'fish' : short}.json`)?.['minecraft:entity']
+    if (!usual) return void this.addon.note(`${id} stays as it is: Mojang's own file, to compare it with, is not there`)
+    const [now, before] = [file, usual].map(one => this.components(one))
+    const differs = part => !alike(component(now, part), component(before, part))
+    const number = (all, part, key) => average(component(all, part)?.[key])
+    // (How fast the game's mobs are is not quite the same in both editions, and neither is how large: it changes by as much.)
+    const times = (attribute, part, otherwise) => (number(now, part, 'value') / (number(before, part, 'value') ?? otherwise)) * host.mobUsual(java, attribute)
+    const attributes = {
+      'minecraft:max_health': differs('health') ? (number(now, 'health', 'max') ?? number(now, 'health', 'value')) : undefined,
+      'minecraft:movement_speed': differs('movement') ? times('minecraft:movement_speed', 'movement') : undefined,
+      'minecraft:attack_damage': differs('attack') ? number(now, 'attack', 'damage') : undefined,
+      'minecraft:follow_range': differs('follow_range') ? number(now, 'follow_range', 'value') : undefined,
+      'minecraft:knockback_resistance': differs('knockback_resistance') ? (number(now, 'knockback_resistance', 'value') ?? 0) : undefined,
+      'minecraft:scale': differs('scale') ? times('minecraft:scale', 'scale', 1) : undefined,
+    }
+    const has = part => component(now, part) !== undefined && component(now, part) !== false
+    const table = component(now, 'loot')?.table
+    if (differs('loot')) {
+      const value = table && this.loot.named(table, true)
+      if (table && !value) this.addon.note(`${id} drops what it did: there is no ${table}`)
+      else this.loot.standIn(`entities/${java.slice('minecraft:'.length)}`, value)
+    }
+    const taken = ['health', 'movement', 'attack', 'follow_range', 'knockback_resistance', 'scale', 'experience_reward', 'fire_immune', 'burns_in_daylight', 'loot']
+    const rest = Object.keys({ ...before, ...now }).map(key => key.replace(/^minecraft:/, '')).filter(part => !taken.includes(part) && differs(part))
+    if (rest.length) this.addon.note(`${id}: what its file changes of ${rest.slice(0, 5).join(', ')}${rest.length > 5 ? ` and ${rest.length - 5} more` : ''} is not taken`)
+    return {
+      mob: java,
+      attributes: Object.entries(attributes).filter(([attribute, value]) => Number.isFinite(value) && host.mobUsual(java, attribute) !== undefined),
+      experience: differs('experience_reward') ? this.experience(id, now) : undefined,
+      fireproof: differs('fire_immune') ? has('fire_immune') : undefined,
+      burnsInDaylight: differs('burns_in_daylight') ? has('burns_in_daylight') : undefined,
+    }
+  }
+
+  /** What a player gets who kills one. */
+  experience(id, all) {
+    const reward = list(component(all, 'experience_reward')?.on_death)[0]
+    if (reward === undefined) return 0
+    return this.addon.try(`the experience of ${id}`, () => Math.max(0, Math.round(Number(molang(reward, what => (what === 'last_hit_by_player' ? 1 : 0)))))) ?? 0
   }
 
   look(name, id, about, look) {

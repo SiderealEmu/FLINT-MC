@@ -494,7 +494,7 @@ pub(super) fn load(m: &mut Mob, c: &Compound) {
     let size = c.int("Size").map_or(0, |v| v as i32);
     set_size(m, size.wrapping_add(1), false);
     if let Some(l) = c.list("attributes") {
-        m.attrs.load_nbt(l);
+        m.load_attributes(l);
     }
     let health = c.float("Health").map_or(m.max_health(), |h| h as f32);
     m.set_health(health);

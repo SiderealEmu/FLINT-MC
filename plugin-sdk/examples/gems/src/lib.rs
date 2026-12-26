@@ -971,6 +971,8 @@ impl Plugin for Gems {
                     .remove(&["minecraft:rotten_flesh"])
                     .add(LootPool::new().item(RUBY, 1..=2, 1).chance(0.5).killed_by_player()),
             )
+            // Silverfish live in the rock beside the rubies, and it does them good.
+            .mob_change(MobChange::new("minecraft:silverfish").health(20.0).damage(3.0).size(1.5).experience(12))
     }
 
     fn enable() -> Result<Self, String> {

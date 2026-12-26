@@ -56,6 +56,8 @@ package flint:script {
     java-block: func(name: string, states: string) -> option<string>;
     bedrock-block: func(block: string) -> option<tuple<string, string>>;
     mob-has: func(mob: string, what: string) -> bool;
+    /// The base value one of the game's mobs has of an attribute.
+    mob-usual: func(mob: string, attribute: string) -> option<f64>;
   }
   /// The time in the overworld with all its days, in ticks: add-ons count those.
   interface clock {

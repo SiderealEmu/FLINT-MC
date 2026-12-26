@@ -1084,6 +1084,11 @@ side ([guide](plugin-sdk/README.md), in chapters).
     server ([guide](plugin-sdk/guide/addons.md#structures-out-of-many-pieces))
   - [x] Their own biomes, on a part of the game's land ([guide](plugin-sdk/guide/addons.md#biomes-of-an-add-on)); any plugin and data
     pack can bring one in the same way ([guide](plugin-sdk/guide/land.md#a-biome-among-the-games-own))
+  - [x] What they change of the game's own mobs, of what those drop and of what its chests hold
+    ([guide](plugin-sdk/guide/addons.md#changes-to-the-games-own-mobs-and-loot))
+  - [ ] What they change of the game's own pictures, texts and sounds
+- [x] The game's own mobs with other health, speed, strength, size and sounds, for players of both editions (API 0.141,
+  [guide](plugin-sdk/guide/mobs.md#changing-the-games-own-mobs))
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did

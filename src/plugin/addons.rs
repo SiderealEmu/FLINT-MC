@@ -209,7 +209,7 @@ impl Pack {
 
 /// What an add-on's scripts may do beyond the game itself, by the names that Bedrock's calls have. Without scripts: nothing.
 pub fn powers(pack: &Pack) -> Powers {
-    const CALLS: [(&str, Power); 10] = [
+    const CALLS: [(&str, Power); 12] = [
         ("runCommand", Power::Commands),
         ("runCommandAsync", Power::Commands),
         ("queue_command", Power::Commands),
@@ -218,6 +218,8 @@ pub fn powers(pack: &Pack) -> Powers {
         ("setDifficulty", Power::Commands),
         ("calculateClosestBiomeFromSeed", Power::Commands),
         ("findClosestBiome", Power::Commands),
+        ("placeJigsaw", Power::Commands),
+        ("placeJigsawStructure", Power::Commands),
         ("gameRules", Power::Settings),
         ("transferPlayer", Power::Transfers),
     ];
@@ -381,20 +383,22 @@ pub fn java_has(path: &str) -> bool {
     path.strip_prefix("structure/").map_or_else(|| crate::vanilla::datapack().contains(path), |building| crate::vanilla::structures().contains(building))
 }
 
-/// A file of Bedrock's own resource pack, which an add-on may name without bringing it. When Mojang cannot be reached, nobody
-/// is made to wait for it again and again: what is missing then comes with the next start.
+/// A file of Bedrock's own resource pack, or of its behaviour pack with that before its name
+/// (`behavior_pack/entities/zombie.json`), which an add-on may name without bringing it. When Mojang cannot be reached,
+/// nobody is made to wait for it again and again: what is missing then comes with the next start.
 pub fn game_file(path: &str) -> Option<Vec<u8>> {
     static AWAY: AtomicBool = AtomicBool::new(false);
-    const FOLDERS: [&str; 4] = ["textures/", "models/", "animations/", "render_controllers/"];
+    const FOLDERS: [&str; 6] = ["textures/", "models/", "animations/", "render_controllers/", "behavior_pack/entities/", "behavior_pack/loot_tables/"];
     let fine = |b: u8| b.is_ascii_alphanumeric() || b"/_-.".contains(&b);
     let named = path.len() <= 200 && path.bytes().all(fine) && !path.contains("..") && FOLDERS.iter().any(|f| path.starts_with(f));
     if !named {
         return None;
     }
-    let found = crate::vanilla::bedrock::file(&format!("resource_pack/{path}"), !AWAY.load(Relaxed));
+    let path = if path.starts_with("behavior_pack/") { path.to_string() } else { format!("resource_pack/{path}") };
+    let found = crate::vanilla::bedrock::file(&path, !AWAY.load(Relaxed));
     found.unwrap_or_else(|why| {
         if !AWAY.swap(true, Relaxed) {
-            log::warn!("an add-on uses pictures of the game's that are not there yet, they are looked for again at the next start: {why}");
+            log::warn!("an add-on uses files of the game's that are not there yet, they are looked for again at the next start: {why}");
         }
         None
     })

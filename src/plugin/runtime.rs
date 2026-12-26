@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.140.0";
+pub const API_VERSION: &str = "0.141.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -1246,6 +1246,7 @@ impl Runtime {
                 }
                 out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
+                out.mob_changes.extend(c.mob_changes.into_iter().map(|m| (p.info.id.clone(), m)));
                 out.pictures |= c.pictures;
                 out.own_body |= c.own_body;
                 let maker = p.store.data().pool.as_ref().map(|(_, maker)| maker);

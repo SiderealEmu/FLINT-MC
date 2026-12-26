@@ -8,13 +8,22 @@ const files = {
   'models/entity/cow.geo.json': { 'geometry.cow.v1.8:geometry.box': { bones: [{ name: 'horn' }] } },
   'models/mobs.json': { 'geometry.box': { bones: [{ name: 'all' }] } },
   'textures/item_texture.json': { texture_data: { apple: { textures: 'textures/items/apple' } } },
+  'behavior_pack/entities/cow.json': {
+    'minecraft:entity': {
+      components: { 'minecraft:health': { value: 10, max: 10 }, 'minecraft:type_family': { family: ['cow'] }, 'minecraft:loot': { table: 'loot_tables/entities/cow.json' } },
+      component_groups: { grown: { 'minecraft:movement': { value: 0.25 }, 'minecraft:experience_reward': { on_death: 'query.last_hit_by_player ? 1 : 0' } } },
+      events: { 'minecraft:entity_spawned': { add: { component_groups: ['grown'] } } },
+    },
+  },
+  'behavior_pack/loot_tables/entities/fish.json': { pools: [{ rolls: 1, entries: [{ type: 'item', name: 'minecraft:fish' }] }] },
 }
 const nothing = [
   'export const name = () => "marsh"; export const [read, packs, picture, png, javaSound, mobHas, bedrockItem, bedrockBlock, kept, keep, gamePicture] = Array(11).fill(() => undefined)',
   'export const javaItem = id => id.replace("minecraft:porkchop_raw", "minecraft:porkchop"); export const javaBlock = (id, states) => (id.includes("nothing") ? undefined : id + (states === "{}" ? "[usual=true]" : "[java=true]"))',
   'export const [functions, unnamed, types, events] = [{}, [], {}, []]; export const version = ""; export const now = () => 0; export const set = () => {}',
-  // (Three files of the game's.)
-  'export const javaHas = path => ["worldgen/template_pool/village/plains/houses", "structure/trail_ruins/tower/one_room_1", "loot_table/archaeology/trail_ruins_common"].includes(path)',
+  // (Some files of the game's.)
+  'export const javaHas = path => ["worldgen/template_pool/village/plains/houses", "structure/trail_ruins/tower/one_room_1", "loot_table/archaeology/trail_ruins_common", "loot_table/chests/shipwreck_supply", "loot_table/entities/cod", "loot_table/entities/slime", "loot_table/entities/zombified_piglin"].includes(path)',
+  'export const mobUsual = (mob, attribute) => ({ "minecraft:cow": { "minecraft:max_health": 10, "minecraft:movement_speed": 0.2, "minecraft:scale": 1 } })[mob]?.[attribute]',
   `const game_ = ${JSON.stringify(files)}`,
   'export const game = path => (game_[path] ? new TextEncoder().encode(JSON.stringify(game_[path])) : undefined)',
 ].join(';')
@@ -396,6 +405,59 @@ test('loot tables as files of a data pack', () => {
   assert.deepEqual(hut[1], { rolls: 1, entries: [{ type: 'minecraft:loot_table', value: 'cool:addon/more', weight: 1 }], condition: { type: 'minecraft:random_chance', chance: 0.25 } })
   // (A table that names the one it is in is left out of it.)
   assert.deepEqual(more[0].entries.map(({ name }) => name), ['minecraft:stick'])
+})
+
+test('loot of mobs, and of the game\'s own', () => {
+  const pool = (name, more, about) => ({ pools: [{ rolls: 1, entries: [{ type: 'item', name, ...more }], ...about }] })
+  const killed = { condition: 'killed_by_player' }
+  const addon = addonOf({
+    'loot_tables/entities/zombie_pigman.json': pool('cool:reed', { functions: [{ function: 'looting_enchant', count: { min: 0, max: 1 } }, { function: 'furnace_smelt', conditions: [{ condition: 'entity_properties', entity: 'this', properties: { on_fire: true } }] }] }, { conditions: [killed, { condition: 'random_chance_with_looting', chance: 0.02, looting_multiplier: 0.01 }] }),
+    'loot_tables/entities/slime.json': pool('minecraft:wool', { functions: [{ function: 'minecraft:set_data_from_color_index' }] }),
+    // (As the game has it.)
+    'loot_tables/entities/fish.json': { pools: [{ entries: [{ name: 'minecraft:fish', type: 'item' }], rolls: 1 }] },
+    'loot_tables/troll.json': { pools: [{ rolls: 1, conditions: [killed, { condition: 'random_chance', chance: 0.5 }], entries: [{ type: 'loot_table', name: 'loot_tables/chests/shipwrecksupply.json' }] }] },
+    'loot_tables/chests/hut.json': pool('minecraft:stick', undefined, { conditions: [killed] }),
+  })
+  addon.game = new Game()
+  const loot = new Loot(addon, namesOf({ 'cool:reed': 'cool:reed' }), ['loot_tables/troll.json'])
+  for (const path of loot.tables.keys()) loot.named(path)
+  loot.overGames()
+  const file = path => JSON.parse(loot.files.find(one => one.path === `${path}.json`).contents)
+  const game = loot.files.map(({ path }) => path).filter(path => path.startsWith('minecraft/'))
+  assert.deepEqual(game, ['minecraft/loot_table/entities/zombified_piglin.json', 'minecraft/loot_table/entities/slime.json'])
+  assert.deepEqual(file('minecraft/loot_table/entities/zombified_piglin'), { type: 'minecraft:entity', pools: [{ rolls: 1, entries: [{ type: 'minecraft:loot_table', value: 'cool:addon/entities/zombie_pigman' }] }] })
+  assert.equal(file('minecraft/loot_table/entities/slime').pools[0].condition.predicate['minecraft:type_specific/cube_mob'].size, 1)
+  const [pigman] = file('cool/loot_table/addon/entities/zombie_pigman').pools
+  assert.deepEqual(pigman.condition.terms.map(term => term.type), ['minecraft:killed_by_player', 'minecraft:random_chance_with_enchanted_bonus'])
+  assert.deepEqual(pigman.condition.terms[1].enchanted_chance, { type: 'minecraft:linear', base: 0.03, per_level_above_first: 0.01 })
+  const [more, smelt] = pigman.entries[0].modifier
+  assert.deepEqual(more, { type: 'minecraft:enchanted_count_increase', enchantment: 'minecraft:looting', count: { type: 'minecraft:uniform', min: 0, max: 1 } })
+  assert.deepEqual(smelt.condition, { type: 'minecraft:entity_properties', entity: 'this', predicate: { 'minecraft:flags': { is_on_fire: true } } })
+  assert.equal(file('cool/loot_table/addon/entities/slime').pools[0].entries[0].children.length, 16)
+  // One that a mob drops from, and one that fills a chest, where nobody was killed.
+  const troll = file('cool/loot_table/addon/troll')
+  assert.deepEqual([troll.type, troll.pools[0].condition.terms.map(term => term.type), troll.pools[0].entries[0].value], ['minecraft:entity', ['minecraft:killed_by_player', 'minecraft:random_chance'], 'minecraft:chests/shipwreck_supply'])
+  assert.deepEqual(file('cool/loot_table/addon/chests/hut'), { type: 'minecraft:chest', pools: [{ rolls: 1, entries: [{ type: 'minecraft:item', name: 'minecraft:stick', weight: 1 }] }] })
+})
+
+test("changes to one of the game's own mobs", () => {
+  const usual = files['behavior_pack/entities/cow.json']['minecraft:entity']
+  const cow = (components, groups = usual.component_groups) => ({ ...usual, description: { identifier: 'minecraft:cow' }, components: { ...usual.components, ...components }, component_groups: groups })
+  const addon = addonOf({ 'loot_tables/milk.json': { pools: [{ rolls: 1, entries: [{ type: 'item', name: 'minecraft:milk_bucket' }] }] } })
+  addon.game = new Game()
+  const loot = new Loot(addon, namesOf(), ['loot_tables/milk.json'])
+  const mobs = new Mobs(Object.assign(addon, { resources: [], merged: () => ({}) }), namesOf(), new Map(), loot)
+  const nothing = { mob: 'minecraft:cow', attributes: [], experience: undefined, fireproof: undefined, burnsInDaylight: undefined }
+  assert.deepEqual(mobs.change(cow({})), nothing, 'a copy of the game\'s file')
+  assert.equal(loot.files.length + addon.notes.length, 0)
+  // Twice as fast on Bedrock is twice as fast on Java, wherever it starts from.
+  const changed = mobs.change(cow({ 'minecraft:health': { value: 30, max: 30 }, 'minecraft:attack': { damage: 4 }, 'minecraft:fire_immune': {}, 'minecraft:scale': { value: 1.5 }, 'minecraft:loot': { table: 'loot_tables/milk.json' }, 'minecraft:rideable': {} }, {
+    grown: { 'minecraft:movement': { value: 0.5 }, 'minecraft:experience_reward': { on_death: 'query.last_hit_by_player ? 9 : 0' } },
+  }))
+  assert.deepEqual(changed, { ...nothing, attributes: [['minecraft:max_health', 30], ['minecraft:movement_speed', 0.4], ['minecraft:scale', 1.5]], experience: 9, fireproof: true })
+  assert.deepEqual(loot.files.map(({ path }) => path), ['cool/loot_table/addon/milk.json', 'minecraft/loot_table/entities/cow.json'])
+  assert.deepEqual([...addon.notes], ['minecraft:cow: what its file changes of rideable is not taken'])
+  assert.equal(mobs.change({ description: { identifier: 'minecraft:player' } }), undefined)
 })
 
 test('structures with the names that things have in Flint', () => {

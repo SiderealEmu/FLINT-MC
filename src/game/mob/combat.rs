@@ -235,7 +235,7 @@ pub fn dies_or_cries(m: &mut Mob, cx: &mut Cx, d: Damage, full: bool, totem: boo
     if m.health <= 0.0 {
         if !(totem && try_totem(m, cx, d.kind)) {
             if full {
-                match m.own.and_then(|o| o.death.as_deref()) {
+                match m.told_death() {
                     Some(sound) => own_sound(m, cx, sound),
                     None => {
                         let (j, b) = m.b.death_sound(m);
@@ -249,7 +249,7 @@ pub fn dies_or_cries(m: &mut Mob, cx: &mut Cx, d: Damage, full: bool, totem: boo
         }
     } else if full {
         m.ambient_sound_time = -m.b.ambient_sound_interval(m);
-        match m.own.and_then(|o| o.hurt.as_deref()) {
+        match m.told_hurt() {
             _ if d.kind.no_hurt_sound() => {}
             Some(sound) => own_sound(m, cx, sound),
             None => {
@@ -570,7 +570,7 @@ fn drop_all_loot(m: &mut Mob, cx: &mut Cx, d: &Damage) {
     b.drop_belongings(m, cx);
     // The death is heard (`GameEvent.ENTITY_DIE`): a sculk catalyst nearby takes the
     // experience, whoever did the killing; else it drops when a player had a hand in it.
-    let xp = match m.own.and_then(|o| o.experience) {
+    let xp = match m.told_experience() {
         Some(xp) => xp,
         None if m.b.drops_experience(m) => m.b.xp_reward(m, cx),
         None => 0,

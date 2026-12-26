@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.140.0;
+package flint:plugin@0.141.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -2684,7 +2684,8 @@ interface types {
         /// by themselves: `idle` and `walk` as it stands or walks, `attack` as it strikes,
         /// `hurt` and `death` (the game takes a dead mob away after one second). The others
         /// play when the plugin says so (`server.play-animation`). Numbers may be formulas
-        /// (Molang): the guide has what they can ask for.
+        /// (Molang): the guide has what they can ask for. The particles and sounds an animation
+        /// gives off (`particle_effects`, `sound_effects`) are seen and heard too.
         animations: option<string>,
         /// The bone that turns to where the mob looks.
         head: option<string>,
@@ -2767,6 +2768,26 @@ interface types {
         /// The picture of its spawn egg (PNG, square, 16x16 to 64x64). None: it has no egg.
         /// The egg is an item of the plugin's own, `gems:ruby_knight_spawn_egg`.
         egg: option<list<u8>>,
+    }
+
+    /// A change to one of the game's own mobs: to all of them, those that are in the world
+    /// already too. Whatever is left out stays as it is, and without the plugin all is as before.
+    /// What a mob drops is changed by a `loot-change`. A plugin's own mob that is made like this
+    /// one has it as well, but for what is said of that mob itself.
+    record mob-change {
+        /// `minecraft:zombie`: any that lives, but players, armour stands and mannequins.
+        mob: string,
+        /// Attributes by id with their base values, as for a `custom-mob`. Slimes and magma cubes
+        /// keep the health, speed and strength of their size. A horse has just this instead of
+        /// what it is dealt by chance.
+        attributes: list<tuple<string, f64>>,
+        /// The experience it gives, whatever its size and age.
+        experience: option<u32>,
+        /// Whether fire and lava cannot hurt it.
+        fireproof: option<bool>,
+        /// Whether daylight sets it on fire.
+        burns-in-daylight: option<bool>,
+        sounds: mob-sounds,
     }
 
     /// A skin that people of the plugin's own can have (`server.spawn-npc`).
@@ -2952,6 +2973,8 @@ interface types {
         /// player does meanwhile; only the head goes on looking where the player looks, turned
         /// by that much more. Bones an animation does not name are left alone. Read are a bone's
         /// `rotation` and `position`; formulas may ask for the time only (`query.anim_time`).
+        /// The particles and sounds an animation gives off (`particle_effects`,
+        /// `sound_effects`) are seen and heard by everybody, companion mod or not.
         file: string,
         /// What a Java player without the companion mod sees in place of an animation, by its
         /// name. Of those not named they see nothing.
@@ -3113,6 +3136,9 @@ interface types {
         sounds: list<custom-sound>,
         /// Mobs to spawn (`server.spawn-entity`).
         mobs: list<custom-mob>,
+        /// Changes to the game's own mobs. Of two plugins that change the same of one mob the
+        /// later one's word counts.
+        mob-changes: list<mob-change>,
         /// Files of its own in the resource packs, next to those Flint makes: other pictures
         /// for the game's blocks, how they take light, the colours of the sky. Flint's own
         /// files win over them, and of two plugins' the first one's.
