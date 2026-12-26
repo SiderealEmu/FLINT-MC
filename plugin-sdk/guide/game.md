@@ -46,6 +46,7 @@ A chest that came with a loot table is empty until somebody looks into it: then 
 table, once. `on_loot` hears of that moment, with who opened it (nobody, if it is broken or a
 hopper reaches in), and may put something else there:
 
+<!-- code: self.birthdays: HashSet<String> -->
 ```rust
 fn on_loot(&mut self, table: String, at: Location, player: Option<Player>, mut items: Vec<ItemStack>) -> LootOutcome {
     let Some(player) = player else { return LootOutcome::Allow };
@@ -115,6 +116,7 @@ fn on_player_drops(&mut self, _player: Player, drops: PlayerDrops) -> PlayerDrop
 Chests, crafting tables, anvils and the inventory itself stay the game's, and a plugin has a
 say in them. Two examples from [`locks`](../examples/locks/src/lib.rs):
 
+<!-- code: impl Shown { fn owner(&self, chest: BlockPos) -> Option<String> { any() } } -->
 ```rust
 // Others may leave something in a locked chest, but not take anything out of it.
 fn on_move_items(&mut self, player: Player, _screen: String, block: Option<BlockPos>, _entity: Option<i32>, changes: Vec<SlotChange>, _dropped: Vec<ItemStack>) -> Outcome {

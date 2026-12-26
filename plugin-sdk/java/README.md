@@ -191,6 +191,7 @@ Nothing in a plugin may wait: the game would stand still. What takes a while is 
 | `Timers.after(20, () -> ...)` | a second later (20 ticks); `.cancel()` on what it returns ends it |
 | `Timers.every(20, () -> ...)` | again and again |
 | `Forms.ask(player, form, answer -> ...)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, yes or no, or what each field holds |
+| `Menus.open(player, menu).onClick(click -> ...).onClose(items -> ...)` | an [item menu](../guide/screens.md#menus-and-the-screen): `click.slot()` and `click.click()`, and what was in its open slots |
 | `Http.send(new HttpRequest(url), answer -> ...)` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `answer.worked()`, `answer.get().text()` |
 | `Jobs.start("count", input, made -> ...)` | long work [on another core](../guide/events.md#work-on-other-cores), done by `runJob` in a copy of the plugin |
 | `Places.find(near, PlaceKind.BIOME, "minecraft:desert", found -> ...)` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |
@@ -269,6 +270,7 @@ It runs in copies of the plugin that were never enabled, on several cores, witho
 
 `BlockArea.read` takes up to a million blocks at once, which can be changed and put down again, turned or not:
 
+<!-- code: let plot: BlockPos -->
 ```java
 var house = BlockArea.read(corner, otherCorner);
 house.replace("oak_planks", "birch_planks");

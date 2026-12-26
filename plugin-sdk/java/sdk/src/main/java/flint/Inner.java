@@ -112,6 +112,14 @@ final class Inner {
         return Waiting.arrived(Waiting.FORMS, form, response);
     }
 
+    static Outcome onMenuClick(Player player, int menu, int slot, MenuClick click) {
+        return Menus.clicked(menu, slot, click);
+    }
+
+    static Outcome onMenuClose(Player player, int menu, List<MenuItem> items) {
+        return Menus.closed(menu, items);
+    }
+
     static Outcome onHttpResponse(int request, Result<HttpResponse> response) {
         return Waiting.arrived(Waiting.WEB, request, response);
     }

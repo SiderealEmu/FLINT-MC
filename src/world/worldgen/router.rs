@@ -128,6 +128,14 @@ impl RandomState {
         Self { seed, random, compiler: Mutex::new(compiler), router, aquifers, waters, rim: Default::default(), heights: (settings.min_y, settings.height), factories: Default::default(), named: Default::default() }
     }
 
+    /// To be called every five seconds: what chunks left for their neighbours goes when nobody
+    /// came for it in a minute.
+    pub fn forget_idle(&self) {
+        const ROUNDS: u32 = 12;
+        self.rim.forget_idle(ROUNDS);
+        self.waters.iter().for_each(|w| w.forget_idle(ROUNDS));
+    }
+
     /// Makes the next chunk one without neighbours.
     #[cfg(test)]
     pub fn forget_neighbours(&self) {

@@ -112,6 +112,7 @@ edge, the moment to do one thing per pulse. `server::redstone_power(pos)` reads 
 time. The gems example's gem cutter cuts a ruby out in front of it on each pulse, and gives
 off a signal for a second while it works:
 
+<!-- code: self.cutting: HashMap<u32, BlockPos> -->
 ```rust
 fn on_redstone(&mut self, pos: BlockPos, block: String, power: u8, was: u8) -> Outcome {
     if block.starts_with("gems:gem_cutter") && was == 0 && power > 0 {
@@ -150,6 +151,7 @@ to click unless you give them another shape.
 
 The gems example's drive shaft puts its rod where the block is placed:
 
+<!-- code: fn middle(pos: BlockPos) -> Location { any() } fn axis(block: &str) -> ModelAxis { any() } -->
 ```rust
 fn on_block_place(&mut self, player: Player, pos: BlockPos, block: String, face: Direction) -> Outcome {
     if block.starts_with("gems:drive_shaft") {
@@ -212,6 +214,7 @@ A block does not have to look like a cube, or take up one:
 A block can have stairs and a slab that go with it, as vanilla's stone
 bricks do:
 
+<!-- code: let content: Content -->
 ```rust
 let bricks = CustomBlock::new("ruby_bricks", "Ruby Bricks", include_bytes!("../assets/ruby_bricks.png")).hardness(2.0);
 // Adds gems:ruby_bricks, gems:ruby_brick_stairs and gems:ruby_brick_slab, and the recipes
@@ -288,6 +291,7 @@ These too are vanilla's in all but their look:
 
 They go on to what is beside them, as vanilla's do:
 
+<!-- code: let bricks: CustomBlock -->
 ```rust
 // The picture is what the fence is made of, as planks are for vanilla's.
 .block(CustomBlock::fence("ruby_fence", "Ruby Fence", include_bytes!("../assets/ruby_planks.png")))
@@ -346,6 +350,7 @@ Nobody bumps into these:
   themselves, so they have no `emits_redstone`. `on_plate_press` says who presses one, and may keep
   it up. The gems example's plate gives way to players who carry a ruby and to nobody else:
 
+  <!-- code: fn rubies(by: i32) -> i32 { any() } -->
   ```rust
   fn on_plate_press(&mut self, _pos: BlockPos, block: String, by: Entity) -> Outcome {
       let may = block != "gems:ruby_plate" || by.kind == "minecraft:player" && rubies(by.id) > 0;
@@ -487,6 +492,7 @@ Or give it a [model](machines.md#models-that-turn-and-spin), as [`rigging`](../e
 does for its hammock. The foot half of that is in its own block (0 to 16), the head half in the one to
 the north (-16 to 0), and it has to be in both:
 
+<!-- code: let canvas: &'static [u8] -->
 ```rust
 .block(CustomBlock::bed("hammock", "Hammock", canvas, canvas).model("hammock").material(BlockMaterial::Wool))
 ```
@@ -588,6 +594,8 @@ It also comes when the block's chunk comes into play with items in it, after a r
 `/plugins reload` too: that is when a machine goes on with its work. What plugins change
 themselves is not told. The gems example's crusher makes three rubies of each ruby ore:
 
+<!-- code: self.crushing: HashMap<u32, BlockPos>; fn next_ore(slots: &[Option<ItemStack>]) -> Option<usize> { any() }
+  -->
 ```rust
 fn on_contents_change(&mut self, pos: BlockPos, block: String) -> Outcome {
     let ready = block.starts_with("gems:crusher") && server::container(pos).is_some_and(|slots| next_ore(&slots).is_some());
@@ -662,6 +670,9 @@ CustomBlock::new("crusher", "Gem Crusher", include_bytes!("../assets/crusher.png
   same side, the model or the light, the later one has the say. Here `points` turns the arrow
   on the top, and `lit` is about the light alone:
 
+  <!-- code: const NORTH: &[u8] = b"1"; const SOUTH: &[u8] = NORTH; const EAST: &[u8] = NORTH; const WEST: &[u8] =
+    NORTH; const TO_NORTH: &[u8] = NORTH; const TO_SOUTH: &[u8] = NORTH; const TO_EAST: &[u8] = NORTH; const TO_WEST:
+    &[u8] = NORTH -->
   ```rust
   CustomBlock::new("wind_rose", "Wind Rose", include_bytes!("../assets/wind_rose.png"))
       .front(NORTH).back(SOUTH).left(EAST).right(WEST) // a letter on each side
@@ -938,6 +949,7 @@ Content::new()
 Honey, oil, acid: `CustomBlock::fluid` makes a block that flows. From
 [`vats`](../examples/vats/src/lib.rs):
 
+<!-- code: const HONEY: &str = "" -->
 ```rust
 .block(
     CustomBlock::fluid("honey", "Honey", include_bytes!("../assets/honey.png"))
@@ -970,13 +982,18 @@ Honey, oil, acid: `CustomBlock::fluid` makes a block that flows. From
   water, and wades through what flows or falls. What else it does is for you to say.
   `on_fluid_touch` tells within half a second who got in, and again every half second:
 
+  <!-- code: const ACID: &str = "vats:acid"; impl Shown { fn dissolve(&mut self, entity: &Entity, item: &ItemStack) {} }
+    -->
   ```rust
   fn on_fluid_touch(&mut self, entity: Entity, _pos: BlockPos, fluid: String, eyes: bool) -> Outcome {
       match (fluid.as_str(), &entity.item) {
           (ACID, Some(item)) => self.dissolve(&entity, item),
           // Twice as bad for who is in over their head.
           (ACID, None) => _ = entity.damage(if eyes { 4.0 } else { 2.0 }),
-          ...
+          _ => {}
+      }
+      Outcome::Allow
+  }
   ```
 
 - **For your code** it is a block with water's property: `vats:honey[level=0]` is a source, 1 to 7

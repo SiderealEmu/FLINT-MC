@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 
 /** For Flint's own tests: land of the plugin's own, areas of blocks and buildings, and whether they add up. */
 public class GroundPlugin extends Plugin {
@@ -20,6 +21,7 @@ public class GroundPlugin extends Plugin {
             Jobs.start("sum", "1000".getBytes(), end -> call.reply("job: " + new String(end.value())));
             Jobs.start("sum", "many".getBytes(), end -> call.reply("job: " + end.error().lines().findFirst().orElse("")));
         });
+        new Command("look").run(call -> look(call, call.player()));
         new Command("land").run(call -> {
             world = Server.createWorld(new NewWorld("hills", WorldGround.own(new OwnLand("gentle").withBiomes("meadow"))));
             var chunks = new ArrayList<ChunkPos>();
@@ -27,6 +29,31 @@ public class GroundPlugin extends Plugin {
             Server.holdChunks(chunks);
             waitFor(call, 200);
         });
+    }
+
+    private static List<MenuItem> stone(int... slots) {
+        return IntStream.of(slots).mapToObj(slot -> new MenuItem(slot, new ItemStack("minecraft:stone"))).toList();
+    }
+
+    /** Menus whose clicks go to a function. */
+    private static void look(CommandCall call, Player player) {
+        OpenMenu first = Menus.open(player, new ItemMenu("First", 1).withItems(stone(0, 1, 2)).withOpen(new OpenSlot(8)).withKeeping(MenuKeeping.HAND_OVER));
+        first.onClick(click -> {
+            if (click.slot() == 2) {
+                // Another takes its place, which ends the first.
+                OpenMenu second = Menus.open(player, new ItemMenu("Second", 1).withItems(stone(0)));
+                second.onClick(other -> call.reply("second: " + other.slot() + " " + other.click().name().toLowerCase()));
+                second.onClose(items -> Server.broadcast("the second is gone"));
+                first.onClose(items -> {
+                    first.close();
+                    call.reply("the first is gone: true, the second is not");
+                });
+                return;
+            }
+            call.reply("first: " + click.slot());
+            if (click.slot() == 1) first.close();
+        });
+        first.onClose(items -> call.reply("the first is gone, with " + first.items().get(0).item().count() + " emeralds"));
     }
 
     @Override

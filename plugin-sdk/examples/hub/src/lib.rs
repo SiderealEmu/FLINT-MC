@@ -9,7 +9,6 @@
 //! they come to have to let them in: `accepts_transfers = true` in Flint's `flint.toml`.
 
 use flint_plugin::prelude::*;
-use std::collections::HashMap;
 
 /// The list of names the command completes.
 const SERVERS: &str = "servers";
@@ -22,8 +21,6 @@ struct Place {
 
 struct Hub {
     places: Vec<Place>,
-    /// The menus that are open, by the numbers `show_form` gave them.
-    menus: HashMap<u32, i32>,
 }
 
 /// `play.example.org:25570` as its two halves.
@@ -69,14 +66,45 @@ fn places() -> Vec<Place> {
     places
 }
 
+/// Ask somebody where to, and send them there.
+async fn choose(p: Player) -> Result<(), String> {
+    let names = tasks::with(|me: &mut Hub| me.places.iter().map(|place| place.name.clone()).collect::<Vec<_>>());
+    let mut menu = names.iter().fold(Form::menu("Where to?", ""), |menu, name| menu.button(name));
+    if names.len() == 1 {
+        // (Closing a menu with a single button counts as that button.)
+        menu = menu.button("Stay here");
+    }
+    if let FormResponse::Button(n) = tasks::ask(&p, &menu).await?
+        && let Some(name) = names.get(n as usize)
+    {
+        // (By its name: the settings may have changed while they thought about it.)
+        tasks::with(|me: &mut Hub| me.places.iter().find(|place| place.name == *name).map(|place| place.send(&p)));
+    }
+    Ok(())
+}
+
 impl Hub {
-    fn choose(&mut self, p: &Player) -> Result<(), String> {
-        let mut menu = self.places.iter().fold(Form::menu("Where to?", ""), |menu, place| menu.button(&place.name));
-        if self.places.len() == 1 {
-            // (Closing a menu with a single button counts as that button.)
-            menu = menu.button("Stay here");
+    /// `/server`, `/server <name>` and `/server <name> <who>`.
+    fn go(&mut self, call: &Call) -> Result<(), String> {
+        if self.places.is_empty() {
+            return Err("There are no other servers yet: /plugins settings hub adds them".into());
         }
-        self.menus.insert(p.show_form(&menu)?, p.id);
+        let Some(name) = call.text("name") else {
+            match call.sender.player() {
+                Some(p) => _ = tasks::start(choose(p.clone())),
+                None => server::reply(&self.places.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")),
+            }
+            return Ok(());
+        };
+        let place = self.places.iter().find(|p| p.name == name.to_lowercase()).ok_or_else(|| format!("There is no server called {name}"))?;
+        if !call.has("who") {
+            place.send(call.sender.player().ok_or("Say who is to go there")?);
+        } else if call.sender.player().is_some_and(|p| !p.has_permission("hub.send")) {
+            return Err("You may only go there yourself".into());
+        } else {
+            let sent = call.players("who").iter().filter(|p| place.send(p)).count();
+            server::reply(&format!("{sent} on the way to {}", place.name));
+        }
         Ok(())
     }
 
@@ -105,65 +133,20 @@ impl Plugin for Hub {
     fn enable() -> Result<Self, String> {
         permission::declare("hub.send", "Send others to another server", 2)?;
         let server = Command::new("server").description("Go to another server");
-        server.form([]).form([part::name("name", SERVERS)]).form([part::name("name", SERVERS), part::players("who")]).register()?;
-        let hub = Hub { places: places(), menus: HashMap::new() };
+        server.form([]).form([part::name("name", SERVERS)]).form([part::name("name", SERVERS), part::players("who")]).run(Hub::go)?;
+        let hub = Hub { places: places() };
         hub.tell_menu();
         Ok(hub)
     }
 
     fn on_settings_change(&mut self, _settings: Vec<String>) -> Outcome {
         self.places = places();
-        self.menus.clear();
         self.tell_menu();
         Outcome::Allow
     }
 
-    fn on_command(&mut self, sender: CommandSender, _command: String, _args: Vec<String>) -> Outcome {
-        let given = Command::given();
-        if self.places.is_empty() {
-            server::refuse("There are no other servers yet: /plugins settings hub adds them");
-            return Outcome::Allow;
-        }
-        let Some(name) = given.text("name") else {
-            match sender.player().map(|p| self.choose(p)) {
-                Some(Ok(())) => {}
-                Some(Err(why)) => server::refuse(&why),
-                None => server::reply(&self.places.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")),
-            }
-            return Outcome::Allow;
-        };
-        let Some(place) = self.places.iter().find(|p| p.name == name.to_lowercase()) else {
-            server::refuse(&format!("There is no server called {name}"));
-            return Outcome::Allow;
-        };
-        if !given.has("who") {
-            match sender.player() {
-                Some(p) => _ = place.send(p),
-                None => server::refuse("Say who is to go there"),
-            }
-        } else if sender.player().is_some_and(|p| !p.has_permission("hub.send")) {
-            server::refuse("You may only go there yourself");
-        } else {
-            let sent = given.players("who").iter().filter(|p| place.send(p)).count();
-            server::reply(&format!("{sent} on the way to {}", place.name));
-        }
-        Outcome::Allow
-    }
-
     fn on_menu_entry(&mut self, player: Player, _entry: String) -> Outcome {
-        if let Err(why) = self.choose(&player) {
-            player.send_message(&why);
-        }
-        Outcome::Allow
-    }
-
-    fn on_form_response(&mut self, player: Player, form: u32, response: FormResponse) -> Outcome {
-        if self.menus.remove(&form).is_some()
-            && let FormResponse::Button(n) = response
-            && let Some(place) = self.places.get(n as usize)
-        {
-            place.send(&player);
-        }
+        tasks::start(choose(player));
         Outcome::Allow
     }
 }

@@ -1,0 +1,14 @@
+[package]
+name = "errands"
+version = "0.1.0"
+edition = "2024"
+description = "Does all that `tasks` can do, one errand at a time, for the tests of the SDK"
+authors = ["SiderealEmu"]
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flint-plugin = { path = "../.." }

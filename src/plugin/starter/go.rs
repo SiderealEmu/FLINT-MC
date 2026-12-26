@@ -15,6 +15,7 @@ const FILES: &[(&str, &str)] = files! {
     "flint/data.go"
     "flint/land.go"
     "flint/memory.go"
+    "flint/menus.go"
     "flint/places.go"
     "flint/plugin.go"
     "flint/settings.go"

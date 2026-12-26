@@ -201,13 +201,25 @@ fn spider_jockeys_spawn_with_a_skeleton_steering() {
     run(&mut t, 1);
     let (vy, sy) = (t.mobs.list[&spider].pos[1], t.mobs.list[&riders[0]].pos[1]);
     assert!((sy - vy - 0.065).abs() < 0.01, "seat height {}", sy - vy);
-    // A spider carrying a rider leaves the fighting to it.
+    // A spider carrying a rider leaves the fighting to it. (The pair may ride out of the skeleton's
+    // sight of 16 blocks again: it is enough that it has seen its prey.)
+    let mut hunts = false;
     for _ in 0..100 {
         run(&mut t, 1);
+        hunts |= t.mobs.list[&riders[0]].target == Some(p);
         t.players.get_mut(&p).unwrap().health = 20.0;
         assert!(!t.mobs.list[&spider].ai.goals.running::<MeleeAttack>(), "no spider melee with a rider");
     }
-    assert!(t.mobs.list[&riders[0]].target == Some(p), "the skeleton hunts");
+    // (It looks around for somebody now and then, by chance: twice in 10,000 times it had not yet.)
+    for _ in 0..1000 {
+        if hunts {
+            break;
+        }
+        run(&mut t, 1);
+        hunts = t.mobs.list[&riders[0]].target == Some(p);
+        t.players.get_mut(&p).unwrap().health = 20.0;
+    }
+    assert!(hunts, "the skeleton hunts");
     // The pair saves as one stack.
     let c = t.mob_nbt(spider).unwrap();
     assert!(c.list("Passengers").is_some_and(|l| l.len() == 1));

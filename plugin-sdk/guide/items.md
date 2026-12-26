@@ -219,6 +219,7 @@ fn on_item_release(&mut self, player: Player, item: ItemStack, hand: Hand, ticks
   up and what a thrown one looks like, a picture of your own included (for Java players).
 - **When it hits:** mark what you shoot and look for the mark in `on_projectile_hit`:
 
+  <!-- code: let projectile: Entity -->
   ```rust
   let arrow = player.shoot(&Shot::new("minecraft:arrow", 3.0))?;
   server::set_data(DataHolder::Entity(arrow), "burst", Some("yes"))?;
@@ -482,7 +483,7 @@ crafts:
 ```rust
 for item in server::items() {
     // "minecraft:oak_planks", "Oak Planks", 64, Some(CreativeTab::Construction)
-    log::info(&format!("{} is called {}", item.id, item.name));
+    info!("{} is called {}", item.id, item.name);
 }
 for recipe in server::recipes_for("gems:wand") {
     // Each ingredient is a list of the items that will do.
@@ -504,11 +505,12 @@ for recipe in server::recipes_for("gems:wand") {
   crafts asks it once when what it holds has changed, takes one of each away and puts out what
   is made and what is `left` (the buckets of a cake):
 
+  <!-- code: let grid: Vec<Option<ItemStack>> -->
   ```rust
   // A grid of nine, row by row, 3 wide. A furnace takes one item, a smithing table the
   // template, the base and the addition, a brewing stand the bottle and what goes into it.
   if let Some(cake) = server::would_make(RecipePlace::Crafting, &grid, 3)?.first() {
-      log::info(&format!("{} makes {} {}", cake.recipe, cake.makes.count, cake.makes.id));
+      info!("{} makes {} {}", cake.recipe, cake.makes.count, cake.makes.id);
   }
   ```
 
@@ -523,11 +525,11 @@ What mobs and blocks drop, what lies in chests and what traders sell can be read
 for table in server::loot_with("minecraft:saddle") {
     for line in server::loot_of(&table)? {
         // minecraft:chests/nether_bridge: minecraft:saddle 1 to 1, 0.33
-        log::info(&format!("{table}: {} {} to {}, {:.2}", line.item.id, line.least, line.most, line.chance));
+        info!("{table}: {} {} to {}, {:.2}", line.item.id, line.least, line.most, line.chance);
     }
 }
 for trade in server::known_trades(Some("minecraft:librarian")) {
-    log::info(&format!("level {}: {} for {} {}", trade.level, trade.gives.id, trade.wants.count, trade.wants.id));
+    info!("level {}: {} for {} {}", trade.level, trade.gives.id, trade.wants.count, trade.wants.id);
 }
 ```
 

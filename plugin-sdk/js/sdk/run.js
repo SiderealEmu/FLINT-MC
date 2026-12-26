@@ -8,6 +8,7 @@ import { convert } from './convert.js'
 import { heard, over, pack, unpack } from './jobs.js'
 import { LandChunk } from './land.js'
 import { socketNews, tcpNews } from './lines.js'
+import { clicked, closed } from './menus.js'
 import { runJobs } from './promise.js'
 import { nowRunning, server } from './server.js'
 import { known as settings, settingsOf } from './settings.js'
@@ -180,6 +181,8 @@ const first = {
     return 'allow'
   },
   onFormResponse: (player, form, response) => (arrived('form', form, formAnswer(response)) ? 'allow' : undefined),
+  onMenuClick: (player, menu, slot, click) => (clicked(menu, slot, click) ? 'allow' : undefined),
+  onMenuClose: (player, menu, items) => (closed(menu, items) ? 'allow' : undefined),
   onPlaceFound: (request, found) => (arrived('place', request, found) ? 'allow' : undefined),
   onHttpResponse: (request, response) => (answered(request, response) ? 'allow' : undefined),
   onSocket: (socket, event) => tell('what listens to a web socket', socketNews(socket, event)),
