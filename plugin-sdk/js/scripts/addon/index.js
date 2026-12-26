@@ -2,6 +2,9 @@
 // adds, so that players of both editions have it.
 import { convert } from '../../sdk/convert.js'
 import { server } from '../../sdk/server.js'
+import { trace } from '../../sdk/globals.js'
+import { events as known } from 'flint:tables'
+import * as api from './api/index.js'
 import { Addon, versionOf } from './files.js'
 import { Blocks } from './blocks.js'
 import { Items } from './items.js'
@@ -26,7 +29,19 @@ function things(addon, folder, key) {
   return [...all]
 }
 
-function contentOf(addon, names, uses) {
+/** The pictures of the resource packs that scripts name, for the buttons of their forms: `[[path, icon]]`. */
+function picturesIn(addon, names, code) {
+  const paths = new Set([...code.matchAll(/\btextures\/[\w/.-]*\w/g)].map(([path]) => path.replace(/\.png$/, '')))
+  return [...paths].flatMap(path => {
+    const texture = addon.fileOf(path, ['.png', '.tga']) && addon.picture(path, 'square', 64)
+    return texture ? [[path, { name: names.nameOf(path.slice('textures/'.length).replace(/[^\w]/g, '_')), texture }]] : []
+  })
+}
+
+/** `[[name, path]]` of all its functions. */
+const functionsIn = addon => addon.behaviours.flatMap(pack => pack.below('functions', '.mcfunction').map(file => [file.slice('functions/'.length, -'.mcfunction'.length), pack.folder + file]))
+
+function contentOf(addon, names, uses, scripts) {
   const [items, blocks, mobs] = [
     ['items', 'minecraft:item'],
     ['blocks', 'minecraft:block'],
@@ -44,13 +59,15 @@ function contentOf(addon, names, uses) {
     if (projectile) uses.projectiles.set(id, projectile)
   }
 
+  const functions = [...new Map(functionsIn(addon).map(([name, path]) => [name.toLowerCase(), [name, addon.text(path)]])).values()]
+  const runs = scripts.length + functions.length > 0
   const loot = new Loot(addon, names)
   const shapes = geometries(addon)
   const sounds = new Sounds(addon, names)
   const makeItems = new Items(addon, names)
-  const makeBlocks = new Blocks(addon, names, shapes, loot)
+  const makeBlocks = new Blocks(addon, names, shapes, loot, runs)
   const makeMobs = new Mobs(addon, names, shapes, loot, sounds, makeItems)
-  const made = { items: [], blocks: [], mobs: [], recipes: [], tags: [] }
+  const made = { items: [], blocks: [], mobs: [], recipes: [], tags: [], icons: [], worldFiles: [] }
   const type = { items: 'CustomItem', blocks: 'CustomBlock', mobs: 'CustomMob', recipes: 'CustomRecipe' }
   // (What is wrong with one is told, and the others are there all the same.)
   const add = (kind, what, make) => addon.try(what, () => void made[kind].push(...[make()].flat().map(one => convert(type[kind], one, what))))
@@ -98,13 +115,39 @@ function contentOf(addon, names, uses) {
     add('recipes', path, () => recipesOf(names, file, name))
   }
   const land = oresOf(addon, names)
-  const folders = addon.behaviours.flatMap(pack => (pack.below('functions', '.mcfunction').length ? ['its functions'] : []))
-  if (addon.behaviours.some(pack => pack.script)) folders.push('its scripts')
-  for (const what of new Set(folders)) addon.note(`${what} do not run`)
+  if (runs) {
+    const code = [...scripts.flatMap(pack => pack.below('scripts', '.js').map(file => addon.text(pack.folder + file))), ...functions.map(([, text]) => text)].join('\n')
+    const parts = new Map(mobs.map(([id, [, entity]]) => {
+      const begins = []
+      makeMobs.components(entity, begins)
+      const { components = {}, component_groups: groups = {}, events = {}, description } = entity
+      return [id.toLowerCase(), { components, groups, events, properties: description.properties ?? {}, begins }]
+    }))
+    const pictures = picturesIn(addon, names, code)
+    made.icons.push(...pictures.map(([, icon]) => icon))
+    // (A script can play any of its sounds, and give anything out of its loot tables.)
+    // (So can a function.)
+    const heard = new Map(Object.keys(sounds.definitions).map(sound => [sound, sounds.id(sound)]))
+    const drops = new Map([...loot.tables.keys()].map(path => [`loot_tables/${path.replace(/^loot_tables\//, '')}`, addon.try(path, () => loot.drops(path)) ?? []]))
+    api.about({
+      addon, names, scripts, drops, states: makeBlocks.states, projectiles: uses.projectiles,
+      sounds: { id: sound => heard.get(sound) },
+      icons: new Map(pictures.map(([path, icon]) => [path, `${names.id}:${icon.name}`])),
+      items: new Map(items.map(([id, [, item]]) => [id.toLowerCase(), item.components ?? {}])),
+      blocks: new Map(blocks.map(([id, [, { components = {}, permutations = [] }]]) => [id.toLowerCase(), { components, permutations }])),
+      mobs: parts,
+    })
+    made.tags.push(...api.familyTags(code + JSON.stringify([...parts.values()].map(mob => mob.events))))
+    const everyTick = addon.behaviours.flatMap(({ folder }) => (addon.known.has(`${folder}functions/tick.json`) ? (addon.json(`${folder}functions/tick.json`)?.values ?? []) : []))
+    made.worldFiles.push(...api.functionsOf(functions, everyTick, code))
+  }
 
   const languages = [...addon.languages].map(([language, texts]) => ({ language, texts: JSON.stringify(texts) }))
   return { ...made, models: makeBlocks.models, land, sounds: sounds.made, languages }
 }
+
+// What the SDK answers itself, or nobody asks scripts.
+const elsewhere = new Set(['onCommand', 'onComplete', 'onWord', 'onTimer', 'onFormResponse', 'onMenuClick', 'onMenuClose', 'onPlaceFound', 'onHttpResponse', 'onSocket', 'onTcp', 'onJobDone', 'onJobProgress'])
 
 /** The plugin that an add-on with these files is. */
 export function addonOf(files) {
@@ -116,26 +159,54 @@ export function addonOf(files) {
   const uses = new Uses(addon, names)
   const said = text => addon.say(text ?? '') ?? text ?? ''
   const clean = text => said(text).replace(/§./g, '').replace(/\s+/g, ' ').trim()
+  const scripts = addon.behaviours.filter(pack => pack.script)
+  const runs = scripts.length > 0 || functionsIn(addon).length > 0
   let found
+  let broken
   const content = () => {
-    const made = contentOf(addon, names, uses)
+    const made = contentOf(addon, names, uses, scripts)
     found = [plural(made.items.length, 'item'), plural(made.blocks.length, 'block'), plural(made.mobs.length, 'mob'), plural(made.recipes.length, 'recipe')]
-    addon.forget()
+    // (To read what scripts are takes longer than a plugin has to start.)
+    if (scripts.length) {
+      try {
+        api.prepare()
+      } catch (error) {
+        broken = error
+      }
+    }
+    addon.forget(!runs)
     return made
   }
   // (Its things are only known once their files were read. An event none of them needs is not sent again.)
   const event = name => (...given) => (uses.events[name] ? uses.events[name](...given) : 'unhandled')
+  const told = name => (...given) => {
+    const usual = uses.events[name]
+    const does = name === 'onInteract' ? (...click) => api.own.uses.interact?.(...click) ?? usual?.(...click) : usual
+    if (usual || api.isWanted(name)) return api.told(name, given, does)
+    // (The SDK hears of who leaves as well.)
+    return name === 'onQuit' ? undefined : 'unhandled'
+  }
+  const names_ = scripts.length ? Object.keys(known).filter(name => /^on[A-Z]/.test(name) && !elsewhere.has(name)) : ['onInteract', 'onItemRelease', 'onProjectileHit', 'onInteractEntity']
   return {
     name: clean(header.name).replace(/\s*[-|([]*\s*\b(BP|RP|Behaviou?r Pack|Resource Pack|Behaviou?r|Resources?)\b[)\]]*\s*$/i, '') || addon.id,
     description: clean(header.description).slice(0, 200),
     version: versionOf(header.version),
     authors: (metadata.authors ?? []).map(String),
     content: Object.assign(content, { later: true }),
-    ...Object.fromEntries(['onInteract', 'onItemRelease', 'onProjectileHit', 'onInteractEntity'].map(name => [name, event(name)])),
+    ...Object.fromEntries(names_.map(name => [name, scripts.length ? told(name) : event(name)])),
+    ...(runs && { onCommand: api.command, disable: api.stop }),
     enable() {
       if (found) server.log('info', `an add-on for Bedrock, for players of both editions: ${found.join(', ')}`)
       for (const note of [...addon.notes].slice(0, 40)) server.log('warn', note)
       if (addon.notes.size > 40) server.log('warn', `and ${addon.notes.size - 40} more like these`)
+      if (!runs) return
+      // (Without them, the rest of it is there all the same.)
+      try {
+        if (broken) throw broken
+        api.start()
+      } catch (error) {
+        server.log('error', `its scripts do not run: ${trace(error)}`)
+      }
     },
   }
 }

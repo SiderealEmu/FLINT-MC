@@ -399,8 +399,8 @@ test('waiting for ticks, forms and the web', async () => {
 
   events.onJoin(player)
   assert.deepEqual(take()[0][2].val.fields[0], { tag: 'text', val: { label: 'L', placeholder: '', initial: '', maxLength: 64 } })
-  events.onFormResponse(player, 1, { tag: 'values', val: [{ tag: 'text', val: 'x' }, { tag: 'toggle', val: true }] })
-  assert.deepEqual(logged(), ['form ["x",true]'])
+  events.onFormResponse(player, 1, { tag: 'values', val: [{ tag: 'text', val: 'x' }, { tag: 'toggle', val: true }, { tag: 'empty' }, { tag: 'choice', val: 2 }, { tag: 'number', val: 0.5 }] })
+  assert.deepEqual(logged(), ['form ["x",true,null,2,0.5]'])
   events.onJoin(player)
   events.onQuit(player)
   assert.deepEqual(logged(), ['form undefined'], 'whoever leaves answers nothing')

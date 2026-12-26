@@ -4,8 +4,14 @@
 //! What runs scripts makes a plugin of it (plugin-sdk/js/scripts/addon). Here is what it cannot do itself:
 //! read the file, its pictures, and Flint's lists of what Bedrock calls the things that Java has as well.
 
-use crate::game::sim::ZipFile;
+use super::powers::{Power, Powers};
+use crate::data::bedrock_states;
+use crate::data::blocks::registry;
+use crate::game::sim::{ZipFile, state_string};
+use crate::nbt::{Compound, Tag};
 use crate::skin::image::Image;
+use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -199,6 +205,35 @@ impl Pack {
     }
 }
 
+/// What an add-on's scripts may do beyond the game itself, by the names that Bedrock's calls have. Without scripts: nothing.
+pub fn powers(pack: &Pack) -> Powers {
+    const CALLS: [(&str, Power); 8] = [
+        ("runCommand", Power::Commands),
+        ("runCommandAsync", Power::Commands),
+        ("queue_command", Power::Commands),
+        ("addTag", Power::Commands),
+        ("removeTag", Power::Commands),
+        ("setDifficulty", Power::Commands),
+        ("gameRules", Power::Settings),
+        ("transferPlayer", Power::Transfers),
+    ];
+    let mut found = Powers::NONE;
+    if !pack.files.keys().any(|f| f.ends_with(".js")) {
+        return found;
+    }
+    // (What a mob's events do can be a command too, and scripts set them off.)
+    for file in pack.files.keys().filter(|f| f.ends_with(".js") || (f.ends_with(".json") && f.contains("entities/"))) {
+        let text = pack.read(file).unwrap_or_default();
+        let text = String::from_utf8_lossy(&text);
+        for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
+            if let Some((_, power)) = CALLS.iter().find(|(call, _)| *call == word) {
+                let _ = found.add(*power);
+            }
+        }
+    }
+    found
+}
+
 struct About {
     /// One of them is a behaviour pack.
     data: bool,
@@ -260,6 +295,75 @@ fn as_id(name: &str) -> String {
 pub fn java_item(name: &str, data: u32) -> Option<String> {
     let plain = name.strip_prefix("minecraft:").unwrap_or(name).to_lowercase();
     crate::bedrock::java_item(&plain, data as u16).map(|n| format!("minecraft:{n}"))
+}
+
+/// What Bedrock calls one of Java's items (`minecraft:beef`).
+pub fn bedrock_item(name: &str) -> Option<String> {
+    let id = crate::data::items::item_id(name.strip_prefix("minecraft:").unwrap_or(name))?;
+    crate::bedrock::item_name(id).map(str::to_string)
+}
+
+/// Java's block for one of Bedrock's and its states as JSON: `minecraft:oak_log[axis=x]` for `minecraft:oak_log` and
+/// `{"pillar_axis": "x"}`. What the states leave out is as it usually is.
+pub fn java_block(name: &str, states: &str) -> Option<String> {
+    let mut all = Compound::new();
+    if let Ok(Value::Object(given)) = serde_json::from_str(states) {
+        for (state, value) in given {
+            let value = match value {
+                Value::Bool(is) => Tag::Byte(is as i8),
+                Value::Number(n) => Tag::Int(n.as_i64()? as i32),
+                Value::String(s) => Tag::String(s),
+                _ => return None,
+            };
+            all.insert(state, value);
+        }
+    }
+    let mut block = Compound::new();
+    block.insert("name", Tag::String(name.to_string()));
+    block.insert("states", Tag::Compound(all));
+    crate::world::building::state_of_bedrock(&block).map(state_string)
+}
+
+/// An add-on's function whose lines name blocks as Bedrock does, between two marks: `\x01minecraft:oak_log {"pillar_axis":"x"}\x02`,
+/// or without the states where any will do. (What a plugin brings is asked for before there are any blocks, see api/ids.js.)
+pub fn blocks_named(text: Cow<str>) -> Cow<str> {
+    if !text.contains('\x01') {
+        return text;
+    }
+    let line = |line: &str| {
+        let mut out = String::new();
+        let mut rest = line;
+        while let Some((before, (named, after))) = rest.split_once('\x01').and_then(|(b, r)| Some((b, r.split_once('\x02')?))) {
+            let (name, states) = named.split_once(' ').unwrap_or((named, ""));
+            let Some(block) = java_block(name, states) else {
+                log::warn!("a line of an add-on's function is left out, there is no block {name}: {}", line.replace(['\x01', '\x02'], ""));
+                return String::new();
+            };
+            out += before;
+            out += if states.is_empty() { block.split('[').next().unwrap_or_default() } else { &block };
+            rest = after;
+        }
+        out + rest
+    };
+    Cow::Owned(text.lines().map(line).collect::<Vec<_>>().join("\n"))
+}
+
+/// The other way: what Bedrock calls one of the game's blocks, and its states as JSON.
+pub fn bedrock_block(block: &str) -> Option<(String, String)> {
+    let (name, given) = block.split_once('[').unwrap_or((block, "]"));
+    let given: Vec<(&str, &str)> = given.trim_end_matches(']').split(',').filter_map(|p| p.split_once('=')).collect();
+    let state = registry().state(name.strip_prefix("minecraft:").unwrap_or(name), |k| given.iter().find(|p| p.0 == k).map(|p| p.1))?;
+    let found = bedrock_states::named(state)?;
+    let states = found.compound("states")?.0.iter().map(|(state, value)| {
+        let value = match value {
+            Tag::Byte(is) => Value::Bool(*is != 0),
+            Tag::String(s) => Value::String(s.to_string()),
+            n => Value::from(n.as_i64().unwrap_or(0)),
+        };
+        (state.to_string(), value)
+    });
+    let states = Value::Object(states.collect());
+    Some((found.str("name")?.to_string(), states.to_string()))
 }
 
 /// What Java calls a sound of Bedrock's: of several the first.
@@ -466,6 +570,54 @@ mod tests {
         assert_eq!(java_item("minecraft:no_such_thing", 0), None);
         assert_eq!(java_sound("random.orb").as_deref(), Some("minecraft:entity.experience_orb.pickup"));
         assert_eq!(java_sound("no.such.sound"), None);
+        assert_eq!(bedrock_item("minecraft:beef").as_deref(), Some("minecraft:beef"));
+        assert_eq!(bedrock_item("minecraft:end_crystal").as_deref(), Some("minecraft:end_crystal"));
+        assert_eq!(bedrock_item("minecraft:no_such_thing"), None);
+    }
+
+    #[test]
+    fn blocks_have_the_names_of_both_editions() {
+        for (name, states, java) in [
+            ("minecraft:stone", "", "minecraft:stone"),
+            ("minecraft:oak_log", r#"{"pillar_axis": "x"}"#, "minecraft:oak_log[axis=x]"),
+            ("minecraft:unpowered_repeater", r#"{"repeater_delay": 2}"#, "minecraft:repeater[delay=3,facing=south,locked=false,powered=false]"),
+            ("minecraft:light_block_7", "{}", "minecraft:light[level=7,waterlogged=false]"),
+            ("minecraft:snow_layer", r#"{"height": 3}"#, "minecraft:snow[layers=4]"),
+            ("minecraft:lever", r#"{"open_bit": true, "lever_direction": "north"}"#, "minecraft:lever[face=wall,facing=north,powered=true]"),
+        ] {
+            assert_eq!(java_block(name, states).as_deref(), Some(java), "{name} {states}");
+            // And back again, but for what the states left out.
+            let (back, all) = bedrock_block(java).unwrap();
+            assert_eq!(back, name);
+            let (all, given): (Value, Value) = (serde_json::from_str(&all).unwrap(), serde_json::from_str(states).unwrap_or_default());
+            given.as_object().into_iter().flatten().for_each(|(state, value)| assert_eq!(all[state], *value, "{name} {state}"));
+        }
+        assert_eq!((java_block("minecraft:no_such_block", "{}"), bedrock_block("minecraft:no_such_block")), (None, None));
+    }
+
+    #[test]
+    fn functions_name_their_blocks_when_there_are_some() {
+        let named = |text: &str| blocks_named(Cow::Borrowed(text)).into_owned();
+        assert_eq!(named("say hi\r\n"), "say hi\r\n");
+        let text = "say hi\nfill ~ ~ ~ ~ ~2 ~ \x01minecraft:oak_log {\"pillar_axis\":\"z\"}\x02 replace \x01minecraft:oak_log\x02\nsetblock ~ ~ ~ \x01minecraft:nothing {}\x02\nsay bye";
+        assert_eq!(named(text), "say hi\nfill ~ ~ ~ ~ ~2 ~ minecraft:oak_log[axis=z] replace minecraft:oak_log\n\nsay bye");
+    }
+
+    /// Owners hear of what an add-on's scripts may do, as of any plugin's.
+    #[test]
+    fn scripts_may_do_what_their_words_say() {
+        let may = |files: &[(&str, &str)]| {
+            let files: Vec<(&str, &[u8])> = files.iter().map(|(path, text)| (*path, text.as_bytes())).collect();
+            let mut pack = Pack::nothing();
+            pack.add_zip(zip(&files), "", &mut 0).unwrap();
+            let powers = powers(&pack);
+            Power::ALL.into_iter().filter(|p| powers.has(*p)).collect::<Vec<_>>()
+        };
+        assert_eq!(may(&[("p/entities/cow.json", r#"{"queue_command": 1}"#)]), []);
+        assert_eq!(may(&[("p/scripts/main.js", "world.sendMessage('hi')")]), []);
+        assert_eq!(may(&[("p/scripts/main.js", "player.runCommand('say hi')")]), [Power::Commands]);
+        assert_eq!(may(&[("p/scripts/main.js", ""), ("p/entities/cow.json", r#"{"queue_command": 1}"#)]), [Power::Commands]);
+        assert_eq!(may(&[("p/scripts/main.js", "world.gameRules.pvp = false; transferPlayer(player, to)")]), [Power::Settings, Power::Transfers]);
     }
 
     #[test]

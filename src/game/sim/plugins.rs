@@ -4708,7 +4708,15 @@ impl pl::Host for Sim {
         // Forward to the next time the clock shows this, so days never run backwards.
         let total = self.clock_ticks(wt::OVERWORLD);
         let ahead = (ticks as i64 - total.rem_euclid(24000)).rem_euclid(24000);
-        self.set_clock(wt::OVERWORLD, total + ahead);
+        Sim::set_clock(self, wt::OVERWORLD, total + ahead);
+    }
+
+    fn clock(&self) -> i64 {
+        self.clock_ticks(wt::OVERWORLD)
+    }
+
+    fn set_clock(&mut self, ticks: i64) {
+        Sim::set_clock(self, wt::OVERWORLD, ticks);
     }
 
     fn game_time(&self) -> u64 {

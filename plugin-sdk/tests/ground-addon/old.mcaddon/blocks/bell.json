@@ -1,0 +1,11 @@
+{
+  // (Comments, and a comma too many, are nothing to stumble over.)
+  "format_version": "1.20.80",
+  "minecraft:block": {
+    "description": { "identifier": "old:bell", "states": { "old:rung": [0, 1, 2] } },
+    "components": {
+      "minecraft:custom_components": ["old:bell"],
+      "minecraft:destructible_by_mining": { "seconds_to_destroy": 0 },
+    }
+  }
+}

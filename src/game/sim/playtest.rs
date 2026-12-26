@@ -1642,10 +1642,19 @@ mod tests {
         if !crate::plugin::scripts_run_here() {
             return;
         }
-        for script in ["examples/visits.js", "examples/museum.js", "examples/dragon.js", "test/scripts/every.js", "../addons/saltmarsh.mcaddon"] {
+        for script in [
+            "examples/visits.js",
+            "examples/museum.js",
+            "examples/dragon.js",
+            "test/scripts/every.js",
+            "../addons/saltmarsh.mcaddon",
+            "../tests/ground-addon/ground.mcaddon ../tests/ground-addon/tests",
+            "../tests/ground-addon/old.mcaddon ../tests/ground-addon/old-tests",
+        ] {
             let mut said = Vec::new();
-            let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/js").join(script);
-            let good = crate::playtest::test(vec![file.to_string_lossy().into_owned()], |line| said.push(line)).unwrap_or_else(|e| panic!("{script}: {e}"));
+            // (With the folder of its tests, if that is not beside it.)
+            let args = script.split(' ').map(|p| Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/js").join(p).to_string_lossy().into_owned()).collect();
+            let good = crate::playtest::test(args, |line| said.push(line)).unwrap_or_else(|e| panic!("{script}: {e}"));
             assert!(good, "{script}:\n{}", said.join("\n"));
         }
     }

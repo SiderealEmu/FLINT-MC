@@ -716,6 +716,12 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<State>> {
     Bindings::add_to_linker::<State, HasSelf<State>>(&mut linker, |s| s)?;
     java::add_to_linker(&mut linker, |s| &mut s.heap)?;
     scripts::add_to_linker(&mut linker, |s| s.script.as_ref())?;
+    let mut clock = linker.instance("flint:script/clock")?;
+    clock.func_wrap("now", |mut s: wasmtime::StoreContextMut<State>, ()| Ok((s.data_mut().lightly().clock(),)))?;
+    clock.func_wrap("set", |mut s: wasmtime::StoreContextMut<State>, (ticks,): (i64,)| {
+        s.data_mut().host().set_clock(ticks);
+        Ok(())
+    })?;
     no_sleep(&mut linker)?;
     no_links(&mut linker)?;
     Ok(linker)

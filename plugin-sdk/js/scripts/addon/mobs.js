@@ -89,8 +89,8 @@ export class Mobs {
     }))
   }
 
-  /** The components a new one has: its own, and those of the groups that its first event adds. */
-  components(entity) {
+  /** The components a new one has: its own, and those of the groups that its first event adds. `begins`: gets the names of those. */
+  components(entity, begins = []) {
     const groups = entity.component_groups ?? {}
     const events = entity.events ?? {}
     const all = { ...entity.components }
@@ -106,7 +106,10 @@ export class Mobs {
     const comes = step => !step.filters || holds(step.filters)
     const run = (event, depth = 0) => {
       if (!event || depth > 8) return
-      for (const name of list(event.add?.component_groups)) Object.assign(all, groups[name])
+      for (const name of list(event.add?.component_groups)) {
+        Object.assign(all, groups[name])
+        begins.push(name)
+      }
       for (const step of event.sequence ?? []) if (comes(step)) run(step, depth + 1)
       const chances = (event.randomize ?? []).filter(comes)
       if (chances.length) run(chances.reduce((most, one) => ((one.weight ?? 1) > (most.weight ?? 1) ? one : most)), depth + 1)
