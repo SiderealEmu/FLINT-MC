@@ -228,9 +228,11 @@ plugins/
 - **Its id** is the name of its file without the version, so that a newer one is the same plugin: `terralith` for `Terralith_v3.0.0.zip`.
 - **A data pack alone** works there as well. It is only a matter of where you like it better.
 - **After a change of its files** type `/reload`, as with a pack in `datapacks`: functions, recipes, loot tables, predicates, advancements,
-  tags and structure files are read again. If one of them is broken, all stays as it was, and the log says what is wrong. `/plugins reload changed` does
-  the same, and finds packs that are new or gone. What the game itself only reads at the start (land, dimensions, enchantments, dialogs,
-  paintings) and what players see and hear of a pack counts from the next start of the server on. The log tells you when that is so.
+  tags and structure files are read again. If one of them is broken, all stays as it was, and the log says what is wrong. What the game itself
+  only reads at the start (land, dimensions, enchantments, dialogs, paintings) and what players see and hear of a pack counts from the next
+  start of the server on. The log tells you when that is so.
+- **Packs that are new, newer or gone** `/plugins reload changed` puts to use or takes away while the server runs. If the game only reads some of a pack
+  at the start, all of the pack waits for that, and you are told which ones do.
 - **One pack that is too old or broken does not take the others with it.** If its recipes, loot tables, predicates or advancements cannot be read,
   that pack is left out, and the log and `/plugins` say so. (In `datapacks` one such pack switches all of them off, as in Minecraft.)
   Is it land that cannot be read, the server does not start, so that no wrong land is made. `flint --check-plugins` tells all of this
