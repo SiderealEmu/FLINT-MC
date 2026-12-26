@@ -2,17 +2,19 @@
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
 from .generate import Stubs, read_defaults, tables
-from .wit import Api, read_wit
+from .wit import Api, read_wit, snake, wit_of
 
 HERE = Path(__file__).resolve().parent
 SDK = HERE.parent / "flint_plugin"
@@ -100,22 +102,47 @@ class Built:
     version: str
 
 
-def lay_out(made: Path, read: Api, entry: str, info: dict) -> None:
-    """Puts together what goes into a plugin besides its own files."""
+# Calls that the SDK has in it for all plugins (one only in what it says), and what one uses of it that needs them.
+BEHIND: dict[str, list[str]] = {"create_world": [], "http_send": ["fetch"], "socket_open": ["websocket", "WebSocket"], "tcp_connect": ["tcp"], "tcp_listen": ["tcp"]}
+
+
+def named_in(folder: Path) -> Callable[[str], bool]:
+    """Whether the plugin in this folder calls something of the server, by the call's name in Python: its
+    file asks for no more than that. Whoever puts names together (`getattr(server, name)`) asks for everything."""
+    own = {name for file in SDK.glob("*.py") for name in re.findall(r"\bserver\.(\w+)\(", file.read_text("utf-8"))}
+    words: set[str] = set()
+    for at, folders, files in os.walk(folder):
+        # (Nothing can be imported from the others: the copy of the SDK, what is hidden, libraries of this computer.)
+        folders[:] = [name for name in folders if name.isidentifier() and not Path(at, name, "pyvenv.cfg").exists()]
+        for file in files:
+            if file.endswith(".py"):
+                text = Path(at, file).read_text("utf-8", "replace")
+                if re.search(r"\b(getattr|vars|dir)\(\s*server\b|\bserver\.__", text):
+                    return lambda name: True
+                words.update(re.findall(r"\w+", text))
+    return lambda name: name in words or (any(word in words for word in BEHIND[name]) if name in BEHIND else name in own)
+
+
+def lay_out(made: Path, read: Api, entry: str, info: dict, named: Callable[[str], bool] = lambda name: True) -> None:
+    """Puts together what goes into a plugin besides its own files. `named`: which calls its file names."""
+    whole = source("flint.wit").read_text("utf-8")
+    (made / "flint.wit").write_text(wit_of(whole, lambda name: named(snake(name))), "utf-8")
+    unnamed = [snake(f.name) for f in read.functions if not named(snake(f.name))]
+    read.functions = [f for f in read.functions if named(snake(f.name))]
     shutil.copytree(SDK, made / "flint_plugin", ignore=shutil.ignore_patterns("*.pyi", "__pycache__"))
-    (made / "_flint_tables.py").write_text(tables(read, defaults()), "utf-8")
+    (made / "_flint_tables.py").write_text(tables(read, defaults(), unnamed), "utf-8")
     (made / "_flint_project.py").write_text(f"module = {entry!r}\ninfo = {info!r}\n", "utf-8")
     # What componentize-py makes of the server's side, under names without a version in them.
     for name, whole in {"types": "imports.flint_types", "server": "imports.flint_server", "events": "exports.flint_events"}.items():
         (made / f"flint_{name}.py").write_text(f"import sys\n\nimport wit.{whole}\n\nsys.modules[__name__] = wit.{whole}\n", "utf-8")
 
 
-def componentize(read: Api, *args: str | Path) -> subprocess.CompletedProcess:
+def componentize(read: Api, wit: Path, *args: str | Path) -> subprocess.CompletedProcess:
     names = [
         *(f"--import-interface-name=flint:plugin/{name}@{read.version}=flint_{name}" for name in ("types", "server")),
         f"--export-interface-name=flint:plugin/events@{read.version}=flint_events",
     ]
-    tool = [sys.executable, "-c", "import componentize_py; componentize_py.script()", "-q", "-d", source("flint.wit"), "-w", "plugin"]
+    tool = [sys.executable, "-c", "import componentize_py; componentize_py.script()", "-q", "-d", wit, "-w", "plugin"]
     return subprocess.run([*tool, *names, *args], capture_output=True, encoding="utf-8", errors="replace")
 
 
@@ -130,9 +157,9 @@ def build(where: str | Path) -> Built:
     info, impact = info_of(project, folder, entry), impact_of(project)
     read = api()
     with tempfile.TemporaryDirectory(prefix="flint-plugin-") as made:
-        lay_out(Path(made), read, entry, info)
+        lay_out(Path(made), read, entry, info, named_in(folder))
         out = Path(made, "plugin.wasm")
-        run = componentize(read, "componentize", "flint_plugin._run", "-p", made, "-p", folder, "-o", out)
+        run = componentize(read, Path(made, "flint.wit"), "componentize", "flint_plugin._run", "-p", made, "-p", folder, "-o", out)
         if run.returncode or not out.exists():
             raise Problem(told(run.stderr + run.stdout))
         return Built(out.read_bytes() + impact, info["id"], folder, read.version)

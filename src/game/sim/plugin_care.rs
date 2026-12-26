@@ -45,7 +45,7 @@ fn powers_told(p: &Standing) -> Vec<String> {
         Some(may) if !may.is_empty() => out.push(format!("It may {}", may.said())),
         Some(_) => {}
         None => {
-            out.push("§7Its file does not tell what it may do beyond the game itself (a plugin in JavaScript or Python cannot say)".into());
+            out.push("§7Its file does not tell what it may do beyond the game itself (one in JavaScript or Python has to be built anew for that)".into());
             if !p.done.is_empty() {
                 out.push(format!("What it did so far: {}", p.done.said()));
             }
