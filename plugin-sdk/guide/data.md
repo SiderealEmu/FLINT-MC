@@ -155,7 +155,8 @@ fn on_http_response(&mut self, request: u32, response: Result<HttpResponse, Stri
 ```
 
 - A request travels in the background while the game goes on; its answer comes to
-  `on_http_response` with the number `send` returned, also while nobody is online.
+  `on_http_response` with the number `send` returned, also while nobody is online. In a
+  [task](events.md#later-and-waiting-for-an-answer), `tasks::fetch(request).await?` is the answer.
   An error status (404, 500) is still an answer; `Err` means there is none (the host
   could not be reached, it took too long, the answer was too big).
 - `GET`, `POST`, `PUT`, `PATCH`, `DELETE` and `HEAD`, any headers but the few Flint

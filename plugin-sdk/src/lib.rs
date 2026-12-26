@@ -91,9 +91,10 @@ mod building;
 mod command;
 mod land;
 pub mod settings;
+pub mod tasks;
 pub mod tcp;
 pub mod words;
-pub use command::{Command, Given, part};
+pub use command::{Call, Command, Given, part};
 pub use land::{Dice, IntoLandBlock, LandBlock, LandChunk, Noise};
 pub use tcp::{TcpInbox, TcpLine};
 
@@ -301,7 +302,7 @@ impl ChangeRule {
 
 /// Everything a plugin usually needs.
 pub mod prelude {
-    pub use crate::server;
+    pub use crate::{Call, server, tasks};
     pub use crate::{
         AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, AvoidTask, BlockArea, BlockClick, Blow, BoltCause, Border, Breath, Building,
         BuildingFormat, CameraShot, Click, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, DyingOutcome, Ease, EnchantOffer,
@@ -373,7 +374,7 @@ pub mod color {
 /// Flint calls a plugin from its game loop, one call at a time, so a plugin needs no locks.
 /// Keep each call short: a call that runs too long is stopped and the plugin is disabled.
 #[allow(unused_variables)]
-pub trait Plugin: 'static {
+pub trait Plugin: std::any::Any {
     /// Start up: register commands, schedule tasks, read the config. An error stops the
     /// plugin from loading.
     fn enable() -> Result<Self, String>
@@ -6811,9 +6812,19 @@ pub mod rt {
     }
 
     fn with<R>(unhandled: R, f: impl FnOnce(&mut dyn Plugin) -> R) -> R {
-        PLUGIN.with(|p| match p.borrow_mut().as_deref_mut() {
+        let answer = PLUGIN.with(|p| match p.borrow_mut().as_deref_mut() {
             Some(p) => f(p),
             None => unhandled,
+        });
+        tasks::turn();
+        answer
+    }
+
+    /// The plugin, for what it said is to be done later.
+    pub(crate) fn lend<R>(f: impl FnOnce(&mut dyn Plugin) -> R) -> R {
+        PLUGIN.with(|p| match p.try_borrow_mut().ok().as_mut().and_then(|p| p.as_deref_mut()) {
+            Some(p) => f(p),
+            None => panic!("`tasks::with` is for tasks: here the plugin is in use already (it is `self`, or what the function was given)"),
         })
     }
 
@@ -6829,9 +6840,11 @@ pub mod rt {
         fn enable() -> Result<(), String> {
             let p = __flint_plugin_enable()?;
             PLUGIN.with(|s| *s.borrow_mut() = Some(p));
+            tasks::turn();
             Ok(())
         }
         fn disable() {
+            tasks::stop();
             if let Some(mut p) = PLUGIN.with(|s| s.borrow_mut().take()) {
                 p.disable();
             }
@@ -6846,7 +6859,10 @@ pub mod rt {
             with(Outcome::Unhandled, |p| p.on_join(player))
         }
         fn on_quit(player: Player) -> Outcome {
-            with(Outcome::Unhandled, |p| p.on_quit(player))
+            let id = player.id;
+            let answer = with(Outcome::Unhandled, |p| p.on_quit(player));
+            // (`Unhandled` would be the last this plugin hears of anybody who leaves.)
+            if tasks::left(id) && answer == Outcome::Unhandled { Outcome::Allow } else { answer }
         }
         fn on_announce(player: Player, kind: Announcement, message: String) -> ChatOutcome {
             with(ChatOutcome::Unhandled, |p| p.on_announce(player, kind, message))
@@ -6855,6 +6871,9 @@ pub mod rt {
             with(ChatOutcome::Unhandled, |p| p.on_chat(player, message))
         }
         fn on_command(sender: CommandSender, command: String, args: Vec<String>) -> Outcome {
+            if command::runs(&command) {
+                return with(Outcome::Unhandled, |p| command::run(p, sender, command, args));
+            }
             with(Outcome::Unhandled, |p| p.on_command(sender, command, args))
         }
         fn on_complete(sender: CommandSender, command: String, args: Vec<String>) -> Option<Vec<String>> {
@@ -6888,7 +6907,7 @@ pub mod rt {
             with(Outcome::Unhandled, |p| p.on_respawn(player))
         }
         fn on_timer(task: u32) -> Outcome {
-            with(Outcome::Unhandled, |p| p.on_timer(task))
+            tasks::rings(task).unwrap_or_else(|| with(Outcome::Unhandled, |p| p.on_timer(task)))
         }
         fn on_player_command(player: Player, line: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_player_command(player, line))
@@ -7089,6 +7108,9 @@ pub mod rt {
             with(Outcome::Unhandled, |p| p.on_chunks_ready(chunks))
         }
         fn on_land_renewed(number: u32, changed: Result<u32, String>) -> Outcome {
+            if tasks::waits(tasks::Kind::Land, number) {
+                return tasks::answered(tasks::Kind::Land, number, changed);
+            }
             with(Outcome::Unhandled, |p| p.on_land_renewed(number, changed))
         }
         fn on_followed_blocks(blocks: Vec<FollowedBlock>) -> Outcome {
@@ -7273,6 +7295,9 @@ pub mod rt {
             with(None, |p| p.on_word(word, detail, about))
         }
         fn on_form_response(player: Player, form: u32, response: FormResponse) -> Outcome {
+            if tasks::waits(tasks::Kind::Form, form) {
+                return tasks::answered(tasks::Kind::Form, form, Ok(response));
+            }
             with(Outcome::Unhandled, |p| p.on_form_response(player, form, response))
         }
         fn on_menu_entry(player: Player, entry: String) -> Outcome {
@@ -7291,6 +7316,9 @@ pub mod rt {
             with(Outcome::Unhandled, |p| p.on_menu_close(player, menu, items))
         }
         fn on_http_response(request: u32, response: Result<HttpResponse, String>) -> Outcome {
+            if tasks::waits(tasks::Kind::Http, request) {
+                return tasks::answered(tasks::Kind::Http, request, response);
+            }
             with(Outcome::Unhandled, |p| p.on_http_response(request, response))
         }
         fn on_socket(socket: u32, event: SocketEvent) -> Outcome {
@@ -7306,6 +7334,9 @@ pub mod rt {
             with(Outcome::Unhandled, |p| p.on_skin(player, skin, problem))
         }
         fn on_place_found(request: u32, found: Option<FoundPlace>) -> Outcome {
+            if tasks::waits(tasks::Kind::Place, request) {
+                return tasks::answered(tasks::Kind::Place, request, Ok(found));
+            }
             with(Outcome::Unhandled, |p| p.on_place_found(request, found))
         }
         fn run_job(name: String, input: Vec<u8>) -> JobEnd {
@@ -7323,6 +7354,9 @@ pub mod rt {
             }
         }
         fn on_job_done(job: u32, name: String, end: Result<Vec<u8>, String>) -> Outcome {
+            if tasks::waits(tasks::Kind::Job, job) {
+                return tasks::answered(tasks::Kind::Job, job, end);
+            }
             with(Outcome::Unhandled, |p| p.on_job_done(job, name, end))
         }
         fn on_job_progress(job: u32, name: String, data: Vec<u8>) -> Outcome {

@@ -1,0 +1,72 @@
+before every test
+  Alex joins in survival at 0 -60 0
+
+test A diamond, after a countdown
+  Alex runs /wish
+  Alex sees "What do you wish for?" in the form
+  Alex presses "A diamond"
+  Alex sees "3" in the title
+  Alex sees "2" in the title
+  Alex sees "1" in the title
+  Alex has 1 minecraft:diamond
+
+test A number that is worked out on another core
+  Alex runs /wish
+  Alex presses "A lucky number"
+  Alex sees "Your lucky number is*" in chat
+
+test A place that is not there
+  Alex runs /wish
+  Alex presses "The way to the next desert"
+  Alex sees "There is no desert anywhere near." in chat
+
+test Two wish at once, and each only once
+  Bea joins
+  Alex runs /wish
+  Alex presses "A diamond"
+  Alex runs /wish
+  Alex sees "One wish at a time" in chat
+  Bea runs /wish
+  Bea presses "A diamond"
+  Alex has 1 minecraft:diamond
+  Bea has 1 minecraft:diamond
+  Alex runs /wish
+  Alex sees "What do you wish for?" in the form
+
+test A wish that is taken back
+  Alex runs /unwish
+  Alex sees "You have wished for nothing" in chat
+  Alex runs /wish
+  Alex presses "A diamond"
+  Alex sees "2" in the title
+  Alex runs /nevermind
+  Alex sees "Never mind, then." in chat
+  wait 4 seconds
+  Alex has no minecraft:diamond
+
+test The well bubbles until nobody wishes
+  Alex runs /wish
+  Alex sees "The well bubbles (2)." in chat
+  Alex closes
+  Alex sees "The well stays silent." in chat
+  wait 5 seconds
+  Alex does not see "The well bubbles (5)." in chat
+  Alex runs /wish
+  Alex sees "The well bubbles (1)." in chat
+
+test Whoever leaves has wished in vain, before and after the answer
+  Alex runs /wish
+  Alex sees "What do you wish for?" in the form
+  Alex leaves
+  Alex joins
+  Alex runs /wish
+  Alex presses "A diamond"
+  Alex leaves
+  console sees "they left before it came true"
+  Alex joins
+  Alex runs /wish
+  Alex sees "What do you wish for?" in the form
+
+test From the console
+  console runs /wish
+  console sees "Only a player can do that"

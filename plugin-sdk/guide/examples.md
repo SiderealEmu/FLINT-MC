@@ -75,6 +75,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   trembles, and the land is as it was when the world was made, with its ore.
 - [`quests`](../examples/quests/src/lib.rs) gives players something to do, one thing at a time: fell trees,
   strike down zombies, bake, walk, bring iron. A bar says how far they are, and there is something for it.
+- [`wishes`](../examples/wishes/src/lib.rs) is a wishing well: a question, a countdown, and a wish that takes its
+  time to come true, for several players at once. It shows [tasks](events.md#later-and-waiting-for-an-answer).
 - [`hunt`](../examples/hunt/src/lib.rs) hides gold that only the player who typed `/hunt` sees,
   under words that only they can read.
 - [`cinema`](../examples/cinema/src/lib.rs) flies players' cameras along places that somebody chose in the
