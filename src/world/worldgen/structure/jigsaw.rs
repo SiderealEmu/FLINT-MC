@@ -29,6 +29,21 @@ fn ns(s: &str) -> String {
     if s.contains(':') { s.to_string() } else { format!("minecraft:{s}") }
 }
 
+/// What a template pool goes by here where one is asked for: its id, or for one that is written out in that place
+/// the text of it (`StructureTemplatePool.CODEC` takes both).
+fn pool_name(v: &Value) -> Option<String> {
+    match v {
+        Value::String(s) => Some(ns(s)),
+        Value::Object(_) => Some(v.to_string()),
+        _ => None,
+    }
+}
+
+/// How the log names a pool.
+fn told(pool: &str) -> &str {
+    if pool.starts_with('{') { "<unregistered>" } else { pool }
+}
+
 const EMPTY: &str = "minecraft:empty";
 
 // ---------------------------------------------------------------- pools
@@ -505,17 +520,24 @@ pub fn pool(id: &str) -> Option<Arc<Pool>> {
     let p = match load_pool(id) {
         Ok(p) => p.map(Arc::new),
         Err(e) => {
-            log::warn!("template pool {id}: {e}");
+            log::warn!("template pool {}: {e}", told(id));
             None
         }
     };
     cache.write().unwrap().entry(id.to_string()).or_insert(p).clone()
 }
 
+/// A pool's file, or the pool itself if it is written out.
+fn pool_json(id: &str) -> Option<Value> {
+    if id.starts_with('{') {
+        return serde_json::from_str(id).ok();
+    }
+    crate::data::items::datapack_json(&format!("worldgen/template_pool/{}", id.strip_prefix("minecraft:").unwrap_or(id)))
+}
+
 fn load_pool(id: &str) -> Result<Option<Pool>, String> {
-    let path = id.strip_prefix("minecraft:").unwrap_or(id);
-    let Some(j) = crate::data::items::datapack_json(&format!("worldgen/template_pool/{path}")) else { return Ok(None) };
-    let fallback = ns(j.get("fallback").and_then(|f| f.as_str()).unwrap_or(EMPTY));
+    let Some(j) = pool_json(id) else { return Ok(None) };
+    let fallback = j.get("fallback").and_then(pool_name).unwrap_or_else(|| EMPTY.into());
     let mut templates = Vec::new();
     for e in j.get("elements").and_then(|e| e.as_array()).into_iter().flatten() {
         let el = Arc::new(Element::parse(e.get("element").ok_or("element")?, None)?);
@@ -533,23 +555,22 @@ fn load_pool(id: &str) -> Result<Option<Pool>, String> {
 
 /// Whether a data pack's template pool can be used, with everything it names.
 pub fn check_pool(id: &str) -> Result<(), String> {
-    let p = load_pool(&ns(id))?.ok_or("no such pool")?;
-    if p.fallback != EMPTY && !pool_exists(&p.fallback) {
-        return Err(format!("unknown fallback pool {}", p.fallback));
+    let p = load_pool(&if id.starts_with('{') { id.to_string() } else { ns(id) })?.ok_or("no such pool")?;
+    match &p.fallback {
+        f if f.starts_with('{') => check_pool(f),
+        f if f != EMPTY && pool_json(f).is_none() => Err(format!("unknown fallback pool {f}")),
+        _ => Ok(()),
     }
-    Ok(())
-}
-
-fn pool_exists(id: &str) -> bool {
-    crate::data::items::datapack_json(&format!("worldgen/template_pool/{}", id.strip_prefix("minecraft:").unwrap_or(id))).is_some()
 }
 
 /// Whether a data pack's jigsaw structure can be used (`JigsawStructure.CODEC`).
 pub fn check_structure(j: &Value) -> Result<(), String> {
     HeightP::parse(j.get("start_height").ok_or("No key start_height")?)?;
-    let start = j.get("start_pool").ok_or("No key start_pool")?.as_str().ok_or("start_pool has to name a template pool")?;
-    if !pool_exists(&ns(start)) {
-        return Err(format!("unknown template pool {}", ns(start)));
+    let start = pool_name(j.get("start_pool").ok_or("No key start_pool")?).ok_or("start_pool has to be a template pool")?;
+    if start.starts_with('{') {
+        check_pool(&start)?;
+    } else if pool_json(&start).is_none() {
+        return Err(format!("unknown template pool {start}"));
     }
     let size = j.get("size").and_then(|s| s.whole()).ok_or("No key size")?;
     if !(0..=20).contains(&size) {
@@ -905,7 +926,7 @@ impl Placer<'_, '_> {
             }
             let Some(fallback) = pool(&target_pool.fallback) else { continue };
             if fallback.size() == 0 && fallback.id != EMPTY {
-                log::warn!("Empty or non-existent fallback pool: {}", fallback.id);
+                log::warn!("Empty or non-existent fallback pool: {}", told(&fallback.id));
                 continue;
             }
             let children_free = if src_bb.is_inside(target_pos) {
@@ -1099,7 +1120,7 @@ impl LevelGround {
 pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
     let j = &gc.def.json;
     let height = HeightP::parse(j.get("start_height")?).ok()?;
-    let start_pool = ns(j.get("start_pool")?.as_str()?);
+    let start_pool = pool_name(j.get("start_pool")?)?;
     let start_jigsaw = j.get("start_jigsaw_name").and_then(|s| s.as_str()).map(ns);
     let max_depth = j.get("size").and_then(|s| s.whole()).unwrap_or(0) as i32;
     let expansion_hack = j.get("use_expansion_hack").and_then(|b| b.as_bool()).unwrap_or(false);
@@ -1135,7 +1156,7 @@ pub fn generate(gc: &mut Gc) -> Option<Vec<Box<dyn Piece>>> {
             match found {
                 Some(p) => p,
                 None => {
-                    log::error!("No starting jigsaw {name} found in start pool {start_pool}");
+                    log::error!("No starting jigsaw {name} found in start pool {}", told(&start_pool));
                     return None;
                 }
             }

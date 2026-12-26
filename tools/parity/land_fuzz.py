@@ -456,6 +456,13 @@ def structures(rng, van, n, most):
                 files[f'worldgen/template_pool/X{i}'] = mine
                 aliases.append({'type': 'minecraft:direct', 'alias': f'minecraft:{p}', 'target': f't:X{i}'})
                 told.append(f"{p}: {' | '.join(more)}")
+                if rng.random() < 0.3:
+                    mine['fallback'] = copy.deepcopy(pools[rng.choice(near)])
+                    told.append(f'{p}: fallback written out')
+            # (Pools may be written out in the place of their name.)
+            if rng.random() < 0.25:
+                some['start_pool'] = copy.deepcopy(pools[short(s['start_pool'])])
+                told.append('start pool written out')
         place = {'type': 'minecraft:random_spread', 'salt': rng.randint(0, 2 ** 31 - 1), 'separation': 1, 'spacing': rng.randint(3, 6)} if rng.random() < 0.6 else placement(rng)
         told.append(json.dumps(place))
         noise = van.read(f'noise_settings/{where}')
