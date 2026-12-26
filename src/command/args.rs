@@ -2,6 +2,7 @@
 //! are resolved against the world when the command runs.
 
 use super::grammar::Grammar;
+use super::holder::Holder;
 use super::reader::{CResult, CmdError, Reader, java_uuid, short_id, t};
 use super::selector::{self, Range, Selector};
 use super::snbt;
@@ -11,6 +12,7 @@ use crate::game::{codec, component_format, loot_format};
 use crate::nbt::{Compound, Tag};
 use crate::text::Text;
 use uuid::Uuid;
+use std::sync::Arc;
 
 /// Who is parsing (decides whether `@` selectors are allowed).
 #[derive(Clone, Copy, Debug)]
@@ -182,7 +184,8 @@ pub enum MessagePart {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ScoreHolder {
     All,
-    Name(std::sync::Arc<str>),
+    /// (`Holder::Name`, ready to be looked up.)
+    Name(Holder),
     /// A UUID as typed: the entity with it, or that text as a name when there is none.
     Uuid(Uuid, String),
     Selector(Box<Selector>),
@@ -281,7 +284,7 @@ pub enum Arg {
     /// Words, strings and the names of objectives, teams, slots, criteria...
     Str(String),
     /// A resource location, normalised (`minecraft:stone`).
-    Id(String),
+    Id(Arc<str>),
     /// A tag (`#minecraft:logs`), normalised without `#`.
     TagId(String),
     /// (Large things are boxed: most arguments are small, and packs have many.)
@@ -300,7 +303,7 @@ pub enum Arg {
     Message(Vec<MessagePart>),
     Nbt(Tag),
     Compound(Compound),
-    Path(NbtPath),
+    Path(Arc<NbtPath>),
     IntRange(Range<i64>),
     FloatRange(Range<f64>),
     Particle(String, Option<Compound>),
@@ -451,7 +454,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 }
                 Arg::ScoreHolder(ScoreHolder::Selector(s.into()))
             } else if let Some(name) = quoted_name(r, |n| n.contains(' ')) {
-                Arg::ScoreHolder(ScoreHolder::Name(name.into()))
+                Arg::ScoreHolder(ScoreHolder::Name(Holder::Name(name.into())))
             } else {
                 let start = r.pos;
                 while r.can_read() && r.peek() != ' ' {
@@ -463,7 +466,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 } else if let Some(u) = java_uuid(&name) {
                     Arg::ScoreHolder(ScoreHolder::Uuid(u, name))
                 } else {
-                    Arg::ScoreHolder(ScoreHolder::Name(name.into()))
+                    Arg::ScoreHolder(ScoreHolder::Name(Holder::Name(name.into())))
                 }
             }
         }
@@ -509,7 +512,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         Parser::Message => Arg::Message(message(r, ctx)?),
         Parser::NbtCompound => Arg::Compound(snbt::parse_compound(r)?),
         Parser::NbtTag => Arg::Nbt(snbt::parse_tag(r)?),
-        Parser::NbtPath => Arg::Path(nbt_path(r)?),
+        Parser::NbtPath => Arg::Path(nbt_path(r)?.into()),
         Parser::Objective | Parser::Team => Arg::Str(r.read_unquoted()),
         Parser::ObjectiveCriteria => {
             let start = r.pos;
@@ -619,13 +622,13 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
                 None => return Err(CmdError::tr("slot.unknown", vec![t(&s)]).at(r)),
             }
         }
-        Parser::ResourceLocation | Parser::Dimension => Arg::Id(r.read_id()?),
+        Parser::ResourceLocation | Parser::Dimension => Arg::Id(r.read_id()?.into()),
         Parser::Function => {
             if r.can_read() && r.peek() == '#' {
                 r.skip();
                 Arg::TagId(r.read_id()?)
             } else {
-                Arg::Id(r.read_id()?)
+                Arg::Id(r.read_id()?.into())
             }
         }
         Parser::Gamemode => {
@@ -704,7 +707,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         Parser::Resource(reg) => {
             let id = r.read_id()?;
             check_resource(r, reg, &id)?;
-            Arg::Id(id)
+            Arg::Id(id.into())
         }
         Parser::ResourceOrTag(reg) => {
             if r.can_read() && r.peek() == '#' {
@@ -715,7 +718,7 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
             } else {
                 let id = r.read_id()?;
                 check_resource(r, reg, &id)?;
-                Arg::Id(id)
+                Arg::Id(id.into())
             }
         }
         Parser::ResourceSelector(_) => {
@@ -1560,7 +1563,7 @@ mod tests {
         // Quotes are a part of a score holder's name, but for names with blanks.
         let holder = |s| p(Parser::ScoreHolder { multiple: true }, s).unwrap();
         for (given, name) in [("\"q\" 5", "\"q\""), ("\"\"", "\"\""), ("\"q", "\"q"), ("\"a b\" 5", "a b")] {
-            assert_eq!(holder(given), Arg::ScoreHolder(ScoreHolder::Name(name.into())));
+            assert_eq!(holder(given), Arg::ScoreHolder(ScoreHolder::Name(Holder::Name(name.into()))));
         }
         assert_eq!(p(Parser::ItemSlot, "armor.head").unwrap(), Arg::Slots(vec![103]));
         assert_eq!(p(Parser::IntRange, "1..").unwrap(), Arg::IntRange((Some(1), None)));

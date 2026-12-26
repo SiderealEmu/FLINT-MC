@@ -62,6 +62,7 @@ pub(in crate::game::sim) struct Line {
     pub run: Runner,
     /// What that may change (`share`).
     pub changes: super::share::Kinds,
+    pub gates: super::quick::Gates,
 }
 
 /// The commands of a function.
@@ -947,7 +948,7 @@ impl Sim {
                 if f.is_macro() {
                     return Err(CmdError::key("commands.schedule.macro"));
                 }
-                (id.clone(), false)
+                (id.to_string(), false)
             }
             _ => return Err(CmdError::key("arguments.function.unknown")),
         };
@@ -1383,6 +1384,8 @@ mod tests {
                     shared += body.shares.iter().filter(|s| s.same > 0).count();
                     if alone {
                         body.shares = Box::default();
+                        // (Nor does any of them take the quick way.)
+                        body.lines.iter_mut().for_each(|l| (l.gates, l.run) = (Default::default(), super::super::runner(l.stages.last().unwrap().command())));
                     }
                 }
                 for c in ["scoreboard players set #a s 1", "scoreboard players set #b s 3", "data modify storage t:t l set value []"] {
@@ -1407,6 +1410,55 @@ mod tests {
             assert_eq!(a, b, "round {round}, limit {limit}:\n{}", list.iter().map(|(n, t)| format!("--- {n}\n{t}")).collect::<String>());
         }
         assert!(shared > 5000 && passed > 300, "{shared} {passed}");
+    }
+
+    /// Sums with scores come to the same quickly and the long way, mistakes included.
+    #[test]
+    fn sums_come_to_the_same_both_ways() {
+        let mut dice = fastrand::Rng::with_seed(5);
+        let edges = [0, 1, -1, 7, -7, i32::MAX, i32::MIN, 100];
+        let ops = ["=", "+=", "-=", "*=", "/=", "%=", "<", ">", "><"];
+        let mut line = || {
+            let mut one = || ["#a", "#b", "$c", "p1000", "P1000", "none", "@s"][dice.usize(..7)];
+            let (a, b) = (one(), one());
+            let n = edges[dice.usize(..edges.len())];
+            let (x, y) = (["x", "y", "s", "health", "gone"][dice.usize(..5)], ["x", "y"][dice.usize(..2)]);
+            match dice.u8(..7) {
+                0 => format!("scoreboard players set {a} {x} {n}"),
+                1 => format!("scoreboard players add {a} {x} {}", n.max(0)),
+                2 => format!("scoreboard players remove {a} {x} {}", n.max(0)),
+                3 => format!("execute store result score #r y store success score #r x run scoreboard players get {a} {x}"),
+                4 => format!("execute if score {a} {x} matches {}..{} unless score {b} {y} >= {a} {y} run scoreboard players add #hits y 1", n.min(5), n.max(5)),
+                5 => format!("execute unless score {a} {x} = {b} {y} run function t:one"),
+                _ => format!("scoreboard players operation {a} {x} {} {b} {y}", ops[dice.usize(..ops.len())]),
+            }
+        };
+        let text: String = (0..1500).map(|_| line() + "\n").collect();
+        let scores = |quick: bool| {
+            let mut s = with_functions(&format!("sums-{quick}"), &[("t:sums", &text), ("t:one", "scoreboard players add #called s 1\n")]);
+            for l in s.cmd.fns.fns.values_mut().flat_map(|f| Arc::get_mut(f).and_then(|f| Arc::get_mut(f.plain.as_mut()?)).unwrap().lines.iter_mut()).filter(|_| !quick) {
+                (l.gates, l.run) = (Default::default(), super::super::runner(l.stages.last().unwrap().command()));
+            }
+            let (tester, mut events) = crate::game::sim::environment_tests::join(&mut s, [3.5, -60.0, 3.5]);
+            let name = s.players[&tester].snap.name.to_string();
+            for c in ["objectives add x dummy", "objectives add y dummy", "objectives add health health", "objectives setdisplay sidebar x", "objectives setdisplay list y"] {
+                s.console_command(&format!("scoreboard {c}"), false);
+            }
+            s.console_command(&format!("execute as {name} run function t:sums"), false);
+            s.console_command("execute positioned 0 1 0 summon marker run function t:sums", false);
+            assert!(s.players.get(&tester).is_some());
+            let b = &s.cmd.scores;
+            let mut all: Vec<String> = b.objectives.iter().flat_map(|o| o.scores.iter().map(move |(h, v)| (o, h, v.value))).filter(|(_, h, _)| matches!(h, Holder::Name(_))).map(|(o, h, v)| format!("{} {h} {v}", o.name)).collect();
+            all.sort();
+            let mut told = 0;
+            while let Ok(ev) = events.try_recv() {
+                told += matches!(&*ev, crate::game::Event::Cmd(ev) if matches!(&**ev, crate::game::command_out::CmdEvent::Score { .. })) as i32;
+            }
+            (all, s.cmd.chain.left(), told)
+        };
+        let (quick, long) = (scores(true), scores(false));
+        assert_eq!(quick, long);
+        assert!(quick.0.len() > 15 && quick.2 > 300, "{quick:?}");
     }
 
     /// What a function calls is done before its next line, for each of several entities and

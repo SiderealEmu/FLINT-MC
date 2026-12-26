@@ -17,6 +17,10 @@ pub(in crate::game::sim) struct Objective {
     /// `integer` or `hearts`.
     pub hearts: bool,
     pub display_auto_update: bool,
+    /// It stands in a display slot, so clients hear about its scores (`Scoreboard::show`).
+    pub shown: bool,
+    /// No other has this number, not even one of the same name later on.
+    pub born: u32,
     /// Number format (`styled`/`fixed`/`blank`), kept as saved.
     pub format: Option<Tag>,
     /// Who has a score in it.
@@ -94,7 +98,7 @@ impl Score {
 impl Objective {
     pub fn new(name: String, criteria: String, display: Text) -> Objective {
         let read_only = super::READ_ONLY.contains(&criteria.as_str());
-        Objective { name, criteria, read_only, display, hearts: false, display_auto_update: false, format: None, scores: FxHashMap::default() }
+        Objective { name, criteria, read_only, shown: false, born: 0, display, hearts: false, display_auto_update: false, format: None, scores: FxHashMap::default() }
     }
 }
 
@@ -144,8 +148,9 @@ pub(in crate::game::sim) const SLOTS: [&str; 19] = [
 pub(in crate::game::sim) struct Sides {
     /// (Members come and go through `join` and `leave`.)
     pub teams: Vec<Team>,
-    /// The team each holder is on (`teamsByPlayer`).
-    on: rustc_hash::FxHashMap<String, String>,
+    /// The team each holder is on (`teamsByPlayer`), as its place in `teams`: selectors ask it of
+    /// every entity there is, so an entity's is found by its UUID, without writing that out.
+    on: FxHashMap<Holder, usize>,
 }
 
 impl Sides {
@@ -154,7 +159,14 @@ impl Sides {
     }
     /// The team a scoreboard holder is on.
     pub fn team_of(&self, holder: &str) -> Option<&Team> {
-        self.team(self.on.get(holder)?)
+        if self.on.is_empty() { None } else { self.team_with(&Holder::of(holder)) }
+    }
+    pub fn team_with(&self, holder: &Holder) -> Option<&Team> {
+        self.teams.get(*self.on.get(holder)?)
+    }
+    /// Whether anybody is on any team.
+    pub fn any(&self) -> bool {
+        !self.on.is_empty()
     }
 }
 
@@ -182,10 +194,12 @@ pub(in crate::game::sim) struct Scoreboard {
     pub objective_order: super::hashorder::OpenHashOrder<50>,
     pub holder_order: super::hashorder::OpenHashOrder<50>,
     pub team_order: super::hashorder::OpenHashOrder<75>,
-    /// Display slot index -> objective name.
-    pub slots: [Option<String>; 19],
+    /// Display slot index -> objective name (`show`).
+    slots: [Option<String>; 19],
     path: PathBuf,
     pub dirty: bool,
+    /// How many objectives there have been.
+    born: u32,
 }
 
 fn text_tag(t: &Text) -> Tag {
@@ -255,14 +269,15 @@ impl Scoreboard {
                 }
                 sb.team_order.insert(&team.name);
                 let sides = sb.sides();
-                sides.on.extend(team.members.iter().map(|m| (m.clone(), team.name.clone())));
+                let at = sides.teams.len();
+                sides.on.extend(team.members.iter().map(|m| (Holder::of(m), at)));
                 sides.teams.push(team);
             }
         }
         if let Some(slots) = data.compound("DisplaySlots") {
             for (i, slot) in SLOTS.iter().enumerate() {
                 if let Some(o) = slots.str(slot) {
-                    sb.slots[i] = Some(o.to_string());
+                    sb.show(i, Some(o.to_string()));
                 }
             }
         }
@@ -389,6 +404,22 @@ impl Scoreboard {
         }
     }
 
+    /// Display slot index -> objective name.
+    pub fn slots(&self) -> &[Option<String>; 19] {
+        &self.slots
+    }
+    /// Shows an objective in a display slot, or none: the one that was there.
+    pub fn show(&mut self, slot: usize, name: Option<String>) -> Option<String> {
+        let old = std::mem::replace(&mut self.slots[slot], name.clone());
+        for name in [&old, &name].into_iter().flatten() {
+            if let Some(i) = self.place(name) {
+                self.objectives[i].shown = self.slots.iter().flatten().any(|s| s == name);
+            }
+        }
+        self.dirty = true;
+        old
+    }
+
     pub fn objective(&self, name: &str) -> Option<&Objective> {
         self.objectives.get(self.place(name)?)
     }
@@ -415,12 +446,19 @@ impl Scoreboard {
             f
         })
     }
+    /// Where one that was at `at` is now, if it is still there.
+    pub fn still_at(&self, at: usize, born: u32) -> Option<usize> {
+        let is = |o: &Objective| o.born == born;
+        if self.objectives.get(at).is_some_and(is) { Some(at) } else { self.objectives.iter().position(is) }
+    }
     /// Where an objective is in `objectives`.
     pub fn place(&self, name: &str) -> Option<usize> {
         self.places.get(name).copied()
     }
     /// Add an objective whose name is free.
-    pub fn add(&mut self, o: Objective) {
+    pub fn add(&mut self, mut o: Objective) {
+        self.born += 1;
+        o.born = self.born;
         self.places.insert(o.name.clone(), self.objectives.len());
         self.followers.take();
         self.objective_order.insert(&o.name);
@@ -509,22 +547,23 @@ impl Scoreboard {
     /// Put a holder that is on no team on one; false if there is no such team.
     pub fn join(&mut self, holder: &str, team: &str) -> bool {
         let sides = self.sides();
-        let Some(t) = sides.teams.iter_mut().find(|t| t.name == team) else { return false };
-        t.members.push(holder.to_string());
-        sides.on.insert(holder.to_string(), team.to_string());
+        let Some(at) = sides.teams.iter().position(|t| t.name == team) else { return false };
+        sides.teams[at].members.push(holder.to_string());
+        sides.on.insert(Holder::of(holder), at);
         self.dirty = true;
         true
     }
     /// Take a holder off its team: that team's name.
     pub fn leave(&mut self, holder: &str) -> Option<String> {
-        self.sides.on.get(holder)?;
+        let who = Holder::of(holder);
+        let at = *self.sides.on.get(&who)?;
         let sides = self.sides();
-        let name = sides.on.remove(holder)?;
-        if let Some(t) = sides.teams.iter_mut().find(|t| t.name == name)
-            && let Some(i) = t.members.iter().position(|m| m == holder)
-        {
+        sides.on.remove(&who);
+        let t = &mut sides.teams[at];
+        if let Some(i) = t.members.iter().position(|m| m == holder) {
             t.members.remove(i);
         }
+        let name = t.name.clone();
         self.dirty = true;
         Some(name)
     }
@@ -533,7 +572,8 @@ impl Scoreboard {
         let i = self.sides.teams.iter().position(|t| t.name == name)?;
         let sides = self.sides();
         let t = sides.teams.remove(i);
-        t.members.iter().for_each(|m| drop(sides.on.remove(m)));
+        t.members.iter().for_each(|m| drop(sides.on.remove(&Holder::of(m))));
+        sides.on.values_mut().filter(|at| **at > i).for_each(|at| *at -= 1);
         self.team_order.remove(name);
         self.dirty = true;
         Some(t)
@@ -575,18 +615,24 @@ impl Sim {
         if self.no_teams() {
             return None;
         }
-        let scores = self.teams();
-        if scores.on.is_empty() {
+        if !self.teams().any() {
             return None;
         }
         if let Some(p) = self.players.get(&id) {
-            return scores.team_of(&p.snap.name);
+            return self.teams().team_with(&Holder::Name(p.snap.name.clone()));
         }
-        let mob = self.mob_anywhere(id);
-        let uuid = mob.map(|m| m.uuid).or_else(|| Some(self.light_anywhere(id)?.uuid))?;
-        scores.team_of(uuid.hyphenated().encode_lower(&mut uuid::Uuid::encode_buffer())).or_else(|| {
-            let m = mob.filter(|m| m.t.is_a(crate::game::mob::types_gen::base::TAMABLEANIMAL))?;
-            scores.team_of(self.name_and_team(m.owner?)?.0)
+        match self.mob_anywhere(id) {
+            Some(m) => self.mobs_team(m),
+            None => self.teams().team_with(&Holder::Entity(self.light_anywhere(id)?.uuid)),
+        }
+    }
+
+    /// The same of a mob at hand.
+    pub(super) fn mobs_team(&self, m: &crate::game::mob::Mob) -> Option<&Team> {
+        let sides = self.teams();
+        sides.team_with(&Holder::Entity(m.uuid)).or_else(|| {
+            let owner = m.owner.filter(|_| m.t.is_a(crate::game::mob::types_gen::base::TAMABLEANIMAL))?;
+            sides.team_of(self.name_and_team(owner)?.0)
         })
     }
 

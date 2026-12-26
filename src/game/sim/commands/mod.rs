@@ -37,7 +37,6 @@ mod compute;
 pub(in crate::game::sim) mod data;
 mod deaths;
 mod hashorder;
-pub(in crate::game::sim) mod holder;
 mod entity;
 mod entstate;
 mod execute;
@@ -68,6 +67,7 @@ pub(super) use props::face_step;
 pub(in crate::game::sim) use suggest::quoted;
 pub(super) mod predicate;
 pub(super) mod profiling;
+mod quick;
 mod recipecmd;
 mod respawn;
 mod ride;
@@ -75,7 +75,7 @@ mod rules;
 pub(super) mod scoreboard;
 mod scores;
 mod share;
-pub(in crate::game::sim) use holder::{Holder, Holders};
+pub(in crate::game::sim) use crate::command::holder::{self, Holder, Holders};
 pub(in crate::game::sim) use scoreboard::{Objective, Team};
 pub(in crate::game::sim) use scores::{READ_ONLY, valid_criteria};
 pub(super) mod select;
@@ -518,7 +518,8 @@ impl<'a> Args<'a> {
     }
     pub fn str(&self, name: &str) -> Option<&'a str> {
         match self.get(name)? {
-            Arg::Str(s) | Arg::Id(s) | Arg::TagId(s) => Some(s),
+            Arg::Str(s) | Arg::TagId(s) => Some(s),
+            Arg::Id(s) => Some(s),
             _ => None,
         }
     }
