@@ -1,6 +1,7 @@
 // Bedrock's names for Java's things, and the other way round: scripts know only the former.
 import * as host from 'flint:script/source'
 import { full, own, short } from './core.js'
+import { bedrocks, javaMobs } from '../entities.js'
 
 /** Remembers what a function said to a text. */
 function once(find) {
@@ -100,22 +101,15 @@ export const faceOf = number => numbers[number]
 
 // ----- mobs and other entities -----
 
-const others = {
-  zombified_piglin: 'zombie_pigman', evoker: 'evocation_illager', zombie_villager: 'zombie_villager_v2', villager: 'villager_v2', experience_orb: 'xp_orb', experience_bottle: 'xp_bottle',
-  end_crystal: 'ender_crystal', fishing_bobber: 'fishing_hook', firework_rocket: 'fireworks_rocket', tropical_fish: 'tropicalfish', eye_of_ender: 'eye_of_ender_signal', trident: 'thrown_trident',
-  evoker_fangs: 'evocation_fang', spectral_arrow: 'arrow', splash_potion: 'splash_potion', furnace_minecart: 'furnace_minecart', spawner_minecart: 'spawner_minecart',
-}
-const javas = { ...Object.fromEntries(Object.entries(others).map(([java, theirs]) => [theirs, java])), arrow: 'arrow', villager: 'villager', zombie_villager: 'zombie_villager', boat: 'oak_boat', chest_boat: 'oak_chest_boat' }
-
 export const entityId = once(java => {
   const theirs = ownIds().get(java)
   if (theirs) return theirs
   const name = short(java)
-  return java.startsWith('minecraft:') ? `minecraft:${others[name] ?? (/_(chest_)?(boat|raft)$/.test(name) ? (name.includes('chest') ? 'chest_boat' : 'boat') : name)}` : java
+  return java.startsWith('minecraft:') ? `minecraft:${bedrocks[name] ?? (/_(chest_)?(boat|raft)$/.test(name) ? (name.includes('chest') ? 'chest_boat' : 'boat') : name)}` : java
 })
 export function entityOf(id) {
   const plain = String(id).replace(/<.*/, '').toLowerCase()
-  return own.addon.names.mobs.get(full(plain)) ?? (/^minecraft:|^[^:]*$/.test(plain) ? `minecraft:${javas[short(plain)] ?? short(plain)}` : plain)
+  return own.addon.names.mobs.get(full(plain)) ?? (/^minecraft:|^[^:]*$/.test(plain) ? `minecraft:${javaMobs[short(plain)] ?? short(plain)}` : plain)
 }
 
 // ----- effects, enchantments, sounds, particles -----

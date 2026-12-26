@@ -177,7 +177,8 @@ impl Behavior for Ravager {
         if self.immobile(m) {
             m.attrs.set_base(attr::MOVEMENT_SPEED, 0.0);
         } else {
-            let max = if m.target.is_some() { 0.35 } else { 0.3 };
+            let calm = m.told_attr(attr::MOVEMENT_SPEED, 0.3);
+            let max = if m.target.is_some() { calm + 0.05 } else { calm };
             m.attrs.set_base(attr::MOVEMENT_SPEED, base + 0.1 * (max - base));
         }
         if m.h_collision && cx.mob_griefing {

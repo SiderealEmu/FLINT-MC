@@ -60,7 +60,7 @@ pub use bindings::flint::plugin::types::{
     CustomPainting, CustomParticle, CustomRecipe, CustomSkin, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction, DropdownField,
     Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, FullPicture,
     GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
-    LoginOutcome, LootChange, LootEdit, LootEntry, LootOutcome, LootPool, MapMarker, MenuClick, MenuItem, MenuPicture, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
+    LoginOutcome, LootChange, LootEdit, LootEntry, LootOutcome, LootPool, MapMarker, MenuClick, MenuItem, MenuPicture, MobChange, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
     OreSpread, OreTarget, Outcome, PermissionSpec, Picked, PictureMoves, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginEnd, PluginInfo,
     PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
     ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
@@ -320,7 +320,7 @@ pub mod prelude {
         CustomMob, CustomModel, CustomPainting, CustomParticle, CustomRecipe, CustomSong, CustomSound, DbRows, DbValue, Dimension, DimensionInfo, Direction,
         Edition, Effect, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormResponse, FormValue, FullPicture, GameMode, Given, Hand,
         HttpRequest, HttpResponse, ItemMenu, ItemStack, KnownCommand, KnownPlayer, LandAddition, Location, LoginOutcome, LootChange, LootOutcome, LootPool, MapMarker, MenuClick,
-        MobShape, MobState, ModelAxis, ModelPose, Operator, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginEnd, PluginInfo, PluginStanding,
+        MobChange, MobShape, MobState, ModelAxis, ModelPose, Operator, Outcome, Player, PlayerItems, PlayerTime, Plugin, PluginEnd, PluginInfo, PluginStanding,
         PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, ScreenCorner, ScreenPicture, ShieldSpec, ShownBlock, ShownLight, ShownSea, CoveredSea, SignOutcome, SocketEnd, SocketEvent,
         SocketMessage, SoundCategory, StructureBlock, StructureMotion, TcpCaller, TcpEvent, TcpInbox, TcpLine, Toast, ToolKind, ToolLevel, ToolSpec, ToolTier,
         Turn, Vec3, Weather, WeatherArea, WebSocket, Workstation, WornLook,
@@ -2908,6 +2908,7 @@ impl Content {
             world_files: Vec::new(),
             sounds: Vec::new(),
             mobs: Vec::new(),
+            mob_changes: Vec::new(),
             pack_files: Vec::new(),
             look: Vec::new(),
             player_animations: Vec::new(),
@@ -3064,6 +3065,11 @@ impl Content {
     /// A mob of the plugin's own, to spawn with `server::spawn_entity`.
     pub fn mob(mut self, mob: CustomMob) -> Content {
         self.mobs.push(mob);
+        self
+    }
+    /// A change to one of the game's own mobs: `MobChange::new("minecraft:zombie").health(40.0)`.
+    pub fn mob_change(mut self, change: MobChange) -> Content {
+        self.mob_changes.push(change);
         self
     }
     /// Something to put into newly made land: ore, flowers and the like.
@@ -3572,6 +3578,63 @@ impl CustomMob {
     /// `<plugin id>:<name>_spawn_egg`.
     pub fn egg(mut self, texture: &[u8]) -> CustomMob {
         self.egg = Some(texture.to_vec());
+        self
+    }
+}
+
+impl MobChange {
+    /// A change to all of one of the game's own mobs (`"minecraft:zombie"`). Whatever you do not
+    /// name stays as it is. What they drop is changed by a [`LootChange`].
+    pub fn new(mob: &str) -> MobChange {
+        MobChange {
+            mob: mob.to_string(),
+            attributes: Vec::new(),
+            experience: None,
+            fireproof: None,
+            burns_in_daylight: None,
+            sounds: MobSounds { ambient: None, hurt: None, death: None },
+        }
+    }
+    /// The base value of any attribute (`"minecraft:follow_range"`).
+    pub fn attribute(mut self, name: &str, base: f64) -> MobChange {
+        self.attributes.push((name.to_string(), base));
+        self
+    }
+    /// How much it takes to kill one, in half hearts (a zombie has 20).
+    pub fn health(self, half_hearts: f64) -> MobChange {
+        self.attribute("minecraft:max_health", half_hearts)
+    }
+    /// How fast they walk (a zombie 0.23, an iron golem 0.25).
+    pub fn speed(self, speed: f64) -> MobChange {
+        self.attribute("minecraft:movement_speed", speed)
+    }
+    /// How hard they hit with their bare hands, in half hearts, if they do (a zombie 3).
+    pub fn damage(self, half_hearts: f64) -> MobChange {
+        self.attribute("minecraft:attack_damage", half_hearts)
+    }
+    /// How big they are, times their usual size (0.0625 to 16).
+    pub fn size(self, times: f64) -> MobChange {
+        self.attribute("minecraft:scale", times)
+    }
+    /// The experience a player gets for killing one.
+    pub fn experience(mut self, points: u32) -> MobChange {
+        self.experience = Some(points);
+        self
+    }
+    /// Whether fire and lava cannot hurt them.
+    pub fn fireproof(mut self, fireproof: bool) -> MobChange {
+        self.fireproof = Some(fireproof);
+        self
+    }
+    /// Whether daylight sets them on fire, as it does zombies.
+    pub fn burns_in_daylight(mut self, burns: bool) -> MobChange {
+        self.burns_in_daylight = Some(burns);
+        self
+    }
+    /// The sounds they make now and then, when they are hurt and when they die: the game's
+    /// (`"minecraft:entity.villager.ambient"`) or your own (`"gems:growl"`); `""` is silence.
+    pub fn sounds(mut self, ambient: &str, hurt: &str, death: &str) -> MobChange {
+        self.sounds = MobSounds { ambient: Some(ambient.to_string()), hurt: Some(hurt.to_string()), death: Some(death.to_string()) };
         self
     }
 }

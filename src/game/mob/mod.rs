@@ -2280,7 +2280,7 @@ impl Mob {
         }
     }
     pub fn fire_immune(&self) -> bool {
-        self.own.is_some_and(|o| o.fireproof) || self.b.fire_immune(self)
+        self.told_fireproof().unwrap_or_else(|| self.b.fire_immune(self))
     }
     pub fn in_water(&self) -> bool {
         self.water.height > 0.0

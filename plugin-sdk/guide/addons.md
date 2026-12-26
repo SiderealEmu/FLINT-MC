@@ -38,6 +38,7 @@ look at its licence first.
 | States and `permutations` | each way the block can look is there (`marsh:lamp[lit=false]`), and blocks turn to who places them, or lie as logs do |
 | Plants (`minecraft:geometry.cross`) | they stand on what the add-on lets them stand on, and drop when that goes |
 | Mobs | shape, picture, size, health, speed, damage, sounds, drops, experience, a spawn egg, and the biomes where they turn up |
+| The game's own mobs and loot | other strengths, other drops, other things in chests: [more on that](#changes-to-the-games-own-mobs-and-loot) |
 | Animations of mobs | standing, walking, attacking, being hurt and dying, chosen by their names, with their formulas, and the particles and sounds they give off |
 | Recipes | crafting, furnaces, campfires, stonecutters, smithing tables, brewing |
 | What grows and stands in new land | ores, plants, trees, structures (`features`, `feature_rules`): [more on that](#what-grows-and-stands-in-new-land) |
@@ -111,6 +112,23 @@ and rules, mobs and scripts of the add-on go by its tags.
 - **Not taken**: what an add-on changes in a biome of the game's own.
 - **Other plugins** may bring biomes too, and nobody has to know of the others: [how plugins do the same](land.md#a-biome-among-the-games-own).
 
+### Changes to the game's own mobs and loot
+
+Many add-ons change what is in the game already: zombies that hit harder, better treasure in dungeons. Players of both editions
+have these changes:
+
+- **Mobs of the game's** (`entities/zombie.json` with the identifier `minecraft:zombie`): health, speed, damage, how far they see,
+  how hard they are to push, size, experience, whether fire hurts them and daylight burns them, and which loot table they drop from.
+  Such a file is a copy of Mojang's with something different in it, so Flint compares the two and takes what differs. One that walks
+  twice as fast on Bedrock does so on Java too. What else is different in it (how it behaves, its `events`) stays as the game has it, and the
+  log says what.
+- **Loot tables of the game's** (`loot_tables/entities/zombie.json`, `loot_tables/chests/simple_dungeon.json`) stand in for the
+  game's for whatever uses them: mobs, chests, brushes, fishing, bartering. A husk drops what a zombie does, as on Bedrock. Tables that are
+  just as Mojang has them change nothing.
+- When the add-on goes, all of that goes with it: nothing is kept in the world.
+
+[Other plugins do the same](mobs.md#changing-the-games-own-mobs).
+
 ## What is different, and what is left out
 
 - **A mob is made like one of the game's.** An add-on's mob is a list of parts (`minecraft:behavior.melee_attack`,
@@ -128,8 +146,8 @@ and rules, mobs and scripts of the add-on go by its tags.
 - **What is the game's own comes from Mojang.** Flint has none of the game's pictures in it. When an add-on names one, the server
   fetches it from [the files that Mojang publishes for makers of packs](https://github.com/Mojang/bedrock-samples), once, and
   keeps it in `cache/`: for that the first start needs the internet. An item whose picture is nowhere is pink and black.
-- **The game's own things stay as they are.** Changes to `minecraft:zombie`, new pictures for vanilla blocks and
-  screens (`ui/`) are not taken.
+- **Of the game's own things some can be changed**: what [mobs are like and drop, and what chests hold](#changes-to-the-games-own-mobs-and-loot).
+  Its items, blocks, biomes, recipes, pictures and screens (`ui/`) stay as they are.
 - **What one walks against** is one of [the shapes blocks can have](blocks.md#models-and-shapes): a full block, a slab, a
   thin rod, a sheet on the ground, or nothing at all.
 - **Pictures in a block's model** are at most 256 pixels wide. Pictures of blocks move as `flipbook_textures.json` says, but all of

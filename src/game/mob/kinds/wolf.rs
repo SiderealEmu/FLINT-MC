@@ -270,10 +270,11 @@ impl Behavior for Wolf {
     }
     fn apply_taming_side_effects(&self, m: &mut Mob) {
         if m.tame() {
-            m.attrs.set_base(attr::MAX_HEALTH, TAME_HEALTH);
-            m.set_health(TAME_HEALTH as f32);
+            let health = m.told_attr(attr::MAX_HEALTH, TAME_HEALTH).max(TAME_HEALTH);
+            m.attrs.set_base(attr::MAX_HEALTH, health);
+            m.set_health(health as f32);
         } else {
-            m.attrs.set_base(attr::MAX_HEALTH, START_HEALTH);
+            m.attrs.set_base(attr::MAX_HEALTH, m.told_attr(attr::MAX_HEALTH, START_HEALTH));
         }
     }
     fn wants_to_attack(&self, _m: &Mob, t: &Ent, owner: &Ent) -> bool {
@@ -429,7 +430,7 @@ impl Behavior for Wolf {
         }
         // `setTame(false, true)`: a wild wolf's health is its own again, whatever was saved.
         if m.owner.is_none() {
-            m.attrs.set_base(attr::MAX_HEALTH, START_HEALTH);
+            m.attrs.set_base(attr::MAX_HEALTH, m.told_attr(attr::MAX_HEALTH, START_HEALTH));
         }
         sync_anger(m);
     }

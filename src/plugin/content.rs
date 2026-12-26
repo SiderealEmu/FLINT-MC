@@ -69,6 +69,7 @@ use crate::data::sounds::Said;
 use crate::data::leaves::stands_for;
 use crate::data::{items, java_blocks, places};
 use crate::game::ItemStack;
+use crate::game::mob::attrs::Usual;
 use crate::game::mob::spawn::{self, Biomes, Settings};
 use crate::memory::Cold;
 use crate::nbt::{Compound, Tag};
@@ -570,6 +571,8 @@ pub struct Registry {
     sounds: Vec<Sound>,
     /// By id.
     mobs: Vec<OwnMob>,
+    /// The game's own mobs that plugins change.
+    mob_changes: Vec<Usual>,
     extra: Extra,
     /// By id.
     moves: Vec<Move>,
@@ -1158,6 +1161,8 @@ pub struct Declared {
     pub leaves: Option<(String, super::LeavesInWind)>,
     pub sounds: Vec<(String, super::CustomSound)>,
     pub mobs: Vec<(String, super::CustomMob)>,
+    /// To the game's own mobs.
+    pub mob_changes: Vec<(String, super::MobChange)>,
     /// Files of their own for the packs, and what the companion mod is told (`plugin::pack_files`).
     pub pack_files: Vec<(String, super::PackFile)>,
     /// For players' bodies (`plugin::player_moves`).
@@ -1194,6 +1199,7 @@ pub struct Checked {
     looks_of_players: Option<serde_json::Value>,
     sounds: Vec<Sound>,
     mobs: Vec<OwnMob>,
+    mob_changes: Vec<mobs::Change>,
     extra: Extra,
     /// By id.
     moves: Vec<Move>,
@@ -1387,6 +1393,7 @@ pub fn check(mut declared: Declared) -> Checked {
             log::warn!("bone meal does nothing to {id}: there is no block {other} for it to turn into");
         }
     }
+    let mob_changes = mobs::check_changes(std::mem::take(&mut declared.mob_changes));
     let (mut mobs, eggs) = mobs::check(std::mem::take(&mut declared.mobs), &mut left_out);
     declared.items.extend(eggs);
     let mut items: Vec<(String, CustomItem)> = Vec::new();
@@ -1508,7 +1515,7 @@ pub fn check(mut declared: Declared) -> Checked {
         m.wrong_cues(there).iter().for_each(|why| log::warn!("plugin {}: for players: {why}", split(&m.id).0));
     }
     let menu_pictures = menu_pictures::check(declared.menu_pictures, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, looks_of_players, sounds, mobs, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
+    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, looks_of_players, sounds, mobs, mob_changes, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it
@@ -1569,10 +1576,11 @@ fn loot_name(id: &str) -> String {
 
 impl Checked {
     pub fn is_empty(&self) -> bool {
-        self.adds_nothing() && !super::biome_looks::any()
+        self.adds_nothing() && self.mob_changes.is_empty() && !super::biome_looks::any()
     }
 
-    /// Nothing but, maybe, biomes, whose looks Bedrock players need a pack for.
+    /// Nothing but, maybe, biomes, whose looks Bedrock players need a pack for, and changes to the
+    /// game's own mobs, which nobody needs one for.
     fn adds_nothing(&self) -> bool {
         self.items.is_empty()
             && self.blocks.is_empty()
@@ -1730,7 +1738,7 @@ impl Registry {
             return None;
         }
         let only_biomes = checked.adds_nothing();
-        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, mut models, pictures: on_screen, own_body, toasts, leaves, looks_of_players, mut sounds, mut mobs, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
+        let Checked { names, order, items: plain, blocks: declared, icons: pictures, mut menu_pictures, mut models, pictures: on_screen, own_body, toasts, leaves, looks_of_players, mut sounds, mut mobs, mob_changes, extra, moves, mut skins, mut paintings, mut particles, translated, .. } = checked;
         // Items and the blocks' items in one list, by id.
         enum Src<'a> {
             Item(&'a CustomItem),
@@ -2010,6 +2018,7 @@ impl Registry {
             views_on_bedrock,
             sounds,
             mobs,
+            mob_changes: mob_changes.into_iter().map(Usual::changed).collect(),
             extra: extra.packed(),
             moves,
             skins,
@@ -2092,6 +2101,11 @@ impl Registry {
     /// A plugin's own mob by its id (`gems:ruby_knight`).
     pub fn mob(&self, id: &str) -> Option<&OwnMob> {
         self.mobs.binary_search_by(|m| m.id.as_str().cmp(id)).ok().map(|i| &self.mobs[i])
+    }
+
+    /// What all mobs of a type are like, when a plugin changes them.
+    pub fn changed_mob(&self, ty: u16) -> Option<&Usual> {
+        self.mob_changes.iter().find(|u| u.change.as_ref().is_some_and(|c| c.ty == ty))
     }
 
     /// By id.
@@ -2446,7 +2460,7 @@ impl Registry {
     /// Whether two registries hold the same content (a reload found nothing new). The order the
     /// plugins declared it in does not count.
     pub fn same_as(&self, other: &Registry) -> bool {
-        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.extra.look == other.extra.look && self.moves == other.moves && self.skins == other.skins && self.paintings == other.paintings && self.particles == other.particles
+        self.java.sha1 == other.java.sha1 && self.bedrock.sha256 == other.bedrock.sha256 && self.facts() == other.facts() && self.mobs == other.mobs && self.mob_changes == other.mob_changes && self.extra.look == other.extra.look && self.moves == other.moves && self.skins == other.skins && self.paintings == other.paintings && self.particles == other.particles
     }
 
     /// What is not in the packs: how blocks and items behave.
