@@ -257,6 +257,7 @@ impl Generator {
         let noise_max = (settings.min_y + settings.height).min(min_y + height);
         settings.min_y = noise_min;
         settings.height = (noise_max - noise_min).max(0);
+        settings.world_height = height;
         let rs = RandomState::new(&settings, seed);
         let rule_json = settings.json.get("material_rule").cloned().ok_or("noise settings without material_rule")?;
         let rules = Rules::new(&rs, loader, &rule_json, settings.sea_level, settings.anchors())?;
@@ -306,6 +307,7 @@ impl Generator {
         let mut g = Generator::new("overworld", source, seed, min_y, height)?;
         g.settings.min_y = min_y.max(0);
         g.settings.height = height.min(384);
+        (g.settings.own_min_y, g.settings.own_height) = (0, 384);
         g.settings.sea_level = -63;
         // (Structures count the layers there is no room for as well: `getBaseColumn`.)
         let mut column: Vec<u16> = spec.layers.iter().map(|&s| if crate::world::chunk::motion_blocking(s) { s } else { AIR }).collect();
@@ -670,7 +672,15 @@ impl Generator {
     pub fn structure_state(&self) -> &super::structure::State {
         self.structures.get_or_init(|| match self.flat {
             Some(_) => super::structure::State::for_flat(&self.source, self.seed, self.sets.as_deref()),
-            None => super::structure::State::with_sets(&self.source, self.seed, self.sets.as_deref()),
+            None => {
+                let mut state = super::structure::State::with_sets(&self.source, self.seed, self.sets.as_deref());
+                // (Only worked out for packs that place something at the origin.)
+                if state.asks_for_origin() {
+                    let (x, z) = self.spawn_origin();
+                    state.origin = (x >> 4, z >> 4);
+                }
+                state
+            }
         })
     }
 
@@ -707,6 +717,7 @@ impl Generator {
             sea_level: self.settings.sea_level,
             seed: self.seed,
             anchors: self.settings.anchors(),
+            gen_depth: self.settings.own_height,
             random: self.region_random(cx, cz),
             frozen_wg: None,
             floors: Default::default(),
@@ -1274,6 +1285,22 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Heights "below the top" count from the higher bottom and the lesser height, which may be
+    /// above all noise (`VerticalAnchor.Context.from`): caves in a low world keep their roof open.
+    #[test]
+    fn heights_count_from_what_dimension_and_noise_have() {
+        let plains = registry().biome("plains").unwrap();
+        let of = |preset: &str, min_y: i32, height: i32| {
+            let s = Generator::new(preset, Source::Fixed(plains), 1, min_y, height).unwrap().settings;
+            let a = s.anchors();
+            ((s.min_y, s.height), (a.min_y, a.height), (s.own_min_y, s.own_height))
+        };
+        assert_eq!(of("overworld", -64, 384), ((-64, 384), (-64, 384), (-64, 384)));
+        assert_eq!(of("nether", 0, 256), ((0, 128), (0, 128), (0, 128)));
+        assert_eq!(of("caves", 32, 128), ((32, 96), (32, 128), (-64, 192)));
+        assert_eq!(of("nether", 64, 320), ((64, 64), (64, 128), (0, 128)));
     }
 
     /// A pack's density may come to no number at all (the root of less than 0): there is no ground there, but water up to the sea.

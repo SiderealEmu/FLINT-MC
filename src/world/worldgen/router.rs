@@ -27,8 +27,14 @@ pub const AQUIFER_FIELDS: [&str; 6] = ["barrier", "exclusion", "fluid_level_floo
 
 /// `NoiseGeneratorSettings`.
 pub struct NoiseSettings {
+    /// Where there is noise: what the settings say, where the dimension has blocks.
     pub min_y: i32,
     pub height: i32,
+    /// What the settings themselves say (`ChunkGenerator.getMinY`, `getGenDepth`).
+    pub own_min_y: i32,
+    pub own_height: i32,
+    /// How high the dimension is.
+    pub world_height: i32,
     pub sea_level: i32,
     pub legacy: bool,
     pub router: [DfRef; 8],
@@ -69,6 +75,9 @@ impl NoiseSettings {
         Ok(Self {
             min_y: int(noise, "min_y")?,
             height: int(noise, "height")?,
+            own_min_y: int(noise, "min_y")?,
+            own_height: int(noise, "height")?,
+            world_height: i32::MAX,
             sea_level: int(&json, "sea_level")?,
             legacy: json.get("legacy_random_source").and_then(|v| v.as_bool()).unwrap_or(false),
             router: router.try_into().map_err(|_| "router")?,
@@ -83,8 +92,10 @@ impl NoiseSettings {
         !matches!(*self.router[SURFACE_LEVEL], super::df::Df::Const(_))
     }
 
+    /// `VerticalAnchor.Context.from`: the higher bottom of the two and the lesser height, so
+    /// their top may lie above that of the noise and of the dimension.
     pub fn anchors(&self) -> Anchors {
-        Anchors { min_y: self.min_y, height: self.height, sea_level: self.sea_level }
+        Anchors { min_y: self.min_y, height: self.own_height.min(self.world_height), sea_level: self.sea_level }
     }
 }
 

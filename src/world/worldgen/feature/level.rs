@@ -620,6 +620,8 @@ pub struct Region<'a> {
     /// `VerticalAnchor.Context.from(generator, level)`: the generator's noise range clamped
     /// to the dimension, with the generator's sea level.
     pub anchors: super::super::df::Anchors,
+    /// `ChunkGenerator.getGenDepth`.
+    pub gen_depth: i32,
     /// `getRandom()`: the "worldgen_region_random" positional random at the chunk's corner.
     pub random: Random,
     /// Live worlds only (None while chunks generate): the worldgen heightmaps as a full
@@ -1401,6 +1403,7 @@ mod tests {
             sea_level: 32,
             seed: 0,
             anchors: super::super::super::df::Anchors { min_y: 0, height: 64, sea_level: 32 },
+            gen_depth: 64,
             random: Random::legacy(0),
             frozen_wg: None,
             floors: Default::default(),
