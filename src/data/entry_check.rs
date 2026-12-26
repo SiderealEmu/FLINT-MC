@@ -112,6 +112,31 @@ fn check(reg: &str, v: &Value, names: &mut Named) -> Result<(), String> {
     codec::loading_of(regs, names, || codec::of_json(|| codec::read(format, &predicate::json_tag(v)))).result().map(|_| ())
 }
 
+/// Registries that must have something in them (`RegistryValidator.nonEmpty`), if packs take all of it away.
+pub fn left_empty() -> Vec<Wrong> {
+    const NEEDED: [&str; 13] = [
+        "wolf_variant",
+        "wolf_sound_variant",
+        "pig_variant",
+        "pig_sound_variant",
+        "frog_variant",
+        "cat_variant",
+        "cat_sound_variant",
+        "cow_variant",
+        "cow_sound_variant",
+        "chicken_variant",
+        "chicken_sound_variant",
+        "zombie_nautilus_variant",
+        "painting_variant",
+    ];
+    let less: std::collections::BTreeSet<_> = start_files::taken_away().map(|(reg, _)| reg).collect();
+    let empty = |reg: &&str| {
+        let folder = format!("{reg}/");
+        less.contains(reg) && start_files::ids(reg).next().is_none() && crate::vanilla::datapack().names().filter(|n| n.starts_with(&folder)).all(start_files::gone)
+    };
+    NEEDED.into_iter().filter(empty).map(|reg| ("root", reg.to_string(), format!("Registry must be non-empty: minecraft:{reg}"))).collect()
+}
+
 /// `Timeline.validateRegistry`: a clock has each time marker once.
 fn markers_there_twice() -> Vec<Wrong> {
     let mut out = Vec::new();

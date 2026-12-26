@@ -279,6 +279,7 @@ pub fn check() -> Result<(), String> {
         wrong.extend(crate::game::enchant_fx::check_packs().into_iter().map(|(id, e)| ("enchantment", id, e)));
     }
     if wrong.is_empty() {
+        wrong = crate::data::entry_check::left_empty();
         for (biome, why, by_plugin) in crate::world::worldgen::biome::placed_too_far() {
             if by_plugin { &mut passed } else { &mut wrong }.push(("worldgen/biome", biome, why));
         }
@@ -1496,6 +1497,22 @@ mod tests {
         assert!(e.contains(&unbound("enchantment", "minecraft:mending, fl:none, minecraft:sharpness")) && e.contains(&unbound("worldgen/feature", "minecraft:oak")), "{e}");
         // (Dimensions come later, and what items need.)
         assert!(!e.contains("fl:x") && !e.contains("jukebox_song"), "{e}");
+    }
+
+    /// Something has to be left of the kinds of animals, their sounds and the paintings.
+    #[test]
+    fn no_start_without_any_wolf() {
+        let Some(dir) = own_process("no_start_without_any_wolf") else { return };
+        let mut one = changed("pig_variant/cold", json!({}));
+        one["spawn_conditions"] = json!([{"priority": 0}]);
+        pack(&dir, &[("fl/pig_variant/one.json", one)]);
+        let filter = json!({"block": [{"path": "(wolf_sound|pig|cow)_variant/.*"}, {"path": "cat_variant/[a-r].*"}]});
+        std::fs::write(dir.join("datapacks/p/pack.mcmeta"), json!({"pack": {"min_format": 129, "max_format": 129, "description": "test"}, "filter": filter}).to_string()).unwrap();
+        read(&dir, None);
+        let e = check().unwrap_err();
+        let none = |reg: &str| format!("\n>> Errors in element minecraft:{reg}: Registry must be non-empty: minecraft:{reg}");
+        assert!(e.contains("Errors in registry minecraft:root") && e.contains(&(none("cow_variant") + &none("wolf_sound_variant"))), "{e}");
+        assert_eq!(e.matches("non-empty").count(), 2, "{e}");
     }
 
     /// Tags of blocks and kinds of mobs that vanilla's own land, dimensions and enchantments cannot do

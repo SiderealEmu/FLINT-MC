@@ -12,10 +12,11 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 /// So many tags an entity can have (`Entity.addTag`).
 pub const MOST: usize = 1024;
 
-/// Whether two names are the same, which one copy is with itself.
+/// Whether two names are the same, which one copy is with itself. (The names of a pack begin alike: their ends
+/// tell most of them apart.)
 #[inline]
 fn same(a: &str, b: &str) -> bool {
-    a.len() == b.len() && (a.as_ptr() == b.as_ptr() || a == b)
+    a.len() == b.len() && (a.as_ptr() == b.as_ptr() || a.as_bytes().last() == b.as_bytes().last() && a == b)
 }
 
 /// The tags of an entity. The list its entity is in has one copy of each name, for all.
@@ -49,7 +50,9 @@ impl Tags {
 
     /// One less, which is nothing to tell the list.
     pub fn take_away(&mut self, name: &str) {
-        self.names.retain(|t| !same(t, name));
+        if let Some(at) = self.names.iter().position(|t| same(t, name)) {
+            self.names.remove(at);
+        }
     }
 
     /// There are some, and the list its entity comes into knows of none of them.

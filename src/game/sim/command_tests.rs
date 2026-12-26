@@ -35,6 +35,15 @@ fn tags_find_those_that_have_them() {
     assert_eq!(count(&mut s, "@e[x=2.5,y=-60,z=2.5,distance=..1.5,tag=pig]"), 1);
     assert_eq!(count(&mut s, "@e[x=2.5,y=-60,z=2.5,distance=..100,tag=m1]"), 12);
     assert_eq!(cmd(&mut s, "tag @e[type=marker,limit=3] add few"), "Added tag 'few' to 3 entities");
+    // (Those of a few, looked up one by one, and of most, gone through in a row: in any order, some twice or not there.)
+    let all: Vec<i32> = s.mobs.list.keys().copied().collect();
+    let (last, gone) = (*all.last().unwrap(), all.last().unwrap() + 1);
+    let mut set = |ids: &[i32], on: bool| s.mobs.list.set_tags(ids, "odd", on);
+    assert_eq!(set(&[last, all[0], last, gone], true), [Some(true), Some(true), Some(false), None]);
+    let most: Vec<Option<bool>> = all.iter().map(|id| Some(![all[0], last].contains(id))).chain([None]).collect();
+    assert_eq!(set(&[&all[..], &[gone]].concat(), true), most);
+    assert_eq!(set(&all[1..], false), vec![Some(true); all.len() - 1]);
+    assert_eq!((set(&[], false), set(&all, false).iter().filter(|c| **c == Some(true)).count()), (vec![], 1));
     assert_eq!(cmd(&mut s, "tag @e[tag=all] add all"), "Target either already has the tag or has too many tags");
     assert_eq!(count(&mut s, "@e[tag=few,tag=all]"), 3);
     assert_eq!(cmd(&mut s, "tag @e[tag=few] remove all"), "Removed tag 'all' from 3 entities");
