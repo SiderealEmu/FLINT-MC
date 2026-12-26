@@ -127,6 +127,9 @@ fn java_storage(out: &mut Vec<u8>, b: &super::chunk::Blocks, show: impl Fn(u16) 
             palette.iter().for_each(|&s| out.var(show(s) as i32));
             if bits == idx.bits as u32 {
                 idx.longs().iter().for_each(|&l| out.i64_be(l as i64));
+            } else if let Some(all) = idx.bytes() {
+                // (Eight in a long, the first lowest, and the highest byte is sent first.)
+                all.as_chunks::<8>().0.iter().for_each(|&eight| out.i64_be(i64::from_le_bytes(eight)));
             } else {
                 let mut v = [0; 4096];
                 idx.unpack(&mut v);
