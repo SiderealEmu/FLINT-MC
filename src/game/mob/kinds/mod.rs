@@ -859,6 +859,8 @@ pub trait Behavior: Sync + Send {
     fn walk_target_value(&self, m: &Mob, cx: &Cx, p: [i32; 3]) -> f32 {
         if m.t.is_a(base::ANIMAL) {
             if crate::data::blocks::registry().block_of(cx.view.block(p[0], p[1] - 1, p[2])).name == "grass_block" { 10.0 } else { cx.light_cost(p) }
+        } else if m.ty == super::types_gen::id::GIANT {
+            cx.light_cost(p) // (Giants alone among monsters like it bright.)
         } else if m.t.is_a(base::MONSTER) {
             -cx.light_cost(p)
         } else {

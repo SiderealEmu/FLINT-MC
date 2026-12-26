@@ -39,7 +39,7 @@ impl Power {
     /// calls of the plugin API it takes.
     fn about(self) -> (&'static str, &'static str, &'static [&'static str]) {
         match self {
-            Power::Commands => ("commands", "type any command, as the console or as a player", &["run-command", "run-command-as"]),
+            Power::Commands => ("commands", "type any command, as the console or as a player", &["run-command", "run-command-as", "run-quietly"]),
             Power::Operators => ("operators", "make operators and change permissions", &["set-operator", "set-group", "remove-group", "set-member"]),
             Power::Bans => ("bans", "kick and ban players and change the allow list", &["kick", "add-ban", "lift-ban", "set-allowed"]),
             Power::Settings => ("settings", "change server settings and game rules", &["set-server-setting", "set-game-rule"]),

@@ -161,8 +161,7 @@ function completeCommand(sender, name, args) {
   return (found ?? []).map(String).filter(word => word.toLowerCase().startsWith(typed))
 }
 
-const values = { text: String, toggle: Boolean, dropdown: Number, slider: Number }
-const formAnswer = ({ tag, val }) => (tag === 'closed' ? undefined : tag === 'values' ? val.map(value => (value.tag in values ? value.val : undefined)) : val)
+const formAnswer = ({ tag, val }) => (tag === 'closed' ? undefined : tag === 'values' ? val.map(value => (value.tag === 'empty' ? undefined : value.val)) : val)
 
 /** Calls what waits for that. `undefined`: nobody of the SDK's does. */
 function tell(what, listeners) {

@@ -52,6 +52,29 @@ pub fn picture(path: &str) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
+/// Any file by its path in the samples, or `None` if they have none like it, which is kept in mind too (as an empty file).
+/// `ask`: Mojang may be asked for it.
+pub fn file(path: &str, ask: bool) -> Result<Option<Vec<u8>>, String> {
+    if let Some(own) = std::env::var_os("FLINT_BEDROCK_SAMPLES").map(PathBuf::from) {
+        return Ok(fs::read(own.join(path)).ok());
+    }
+    let kept = dir().join("bedrock-samples").join(path);
+    if let Ok(b) = fs::read(&kept) {
+        return Ok(Some(b).filter(|b| !b.is_empty()));
+    }
+    if !ask {
+        return Ok(None);
+    }
+    let url = format!("{SAMPLES_URL}{path}");
+    let bytes = match once(&url).or_else(|e| if missing(&e) { Err(e) } else { once(&url) }) {
+        Ok(b) => b,
+        Err(e) if missing(&e) => Vec::new(),
+        Err(e) => return Err(format!("cannot fetch {url}: {e}")),
+    };
+    keep(&kept, &bytes)?;
+    Ok(Some(bytes).filter(|b| !b.is_empty()))
+}
+
 /// A sound of the Java game by its name and the SHA-1 it goes by at Mojang.
 pub fn sound(name: &str, sha1: &str) -> Result<Vec<u8>, String> {
     let right = |b: &Vec<u8>| super::sha1_of(b) == sha1;
@@ -74,23 +97,28 @@ fn keep(file: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     write_atomic(file, bytes)
 }
 
+fn once(url: &str) -> Result<Vec<u8>, ureq::Error> {
+    let mut resp = get(url, 20).call()?;
+    resp.body_mut().with_config().limit(MAX).read_to_vec()
+}
+
+fn missing(e: &ureq::Error) -> bool {
+    matches!(e, ureq::Error::StatusCode(404))
+}
+
 /// One request in a few hundred goes wrong by chance, and what is not there now is missing
 /// until the next start: so a failed one is made again, but not for each of the files when
 /// there is no network at all.
 fn fetch(url: &str) -> Result<Vec<u8>, String> {
     static MORE_TRIES: AtomicU32 = AtomicU32::new(6);
-    let once = || {
-        let mut resp = get(url, 20).call()?;
-        resp.body_mut().with_config().limit(MAX).read_to_vec()
-    };
-    let mut got = once();
+    let mut got = once(url);
     for wait in [1, 3] {
         // A refusal stays one: the file is not there.
         if got.is_ok() || matches!(got, Err(ureq::Error::StatusCode(400..=428))) || MORE_TRIES.fetch_update(Relaxed, Relaxed, |n| n.checked_sub(1)).is_err() {
             break;
         }
         std::thread::sleep(std::time::Duration::from_secs(wait));
-        got = once();
+        got = once(url);
     }
     got.map_err(|e| format!("cannot fetch {url}: {e}"))
 }

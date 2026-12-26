@@ -212,7 +212,7 @@ impl Sim {
     /// Vanilla `PoiManager.findClosestWithType`: the nearest point of interest within
     /// `radius` (by squared distance; of two as near the one met first, chunk by chunk). Those of
     /// chunks that are not loaded are read from the disk, the nearest chunks first, for as long
-    /// as something nearer can be there.
+    /// as something nearer can be there. Those at the edge that are half made count as well.
     fn find_closest_poi(&mut self, wanted: &[Kind], origin: [i32; 3], radius: i32) -> Option<([i32; 3], Kind)> {
         let (cr, ocx, ocz) = (radius / 16 + 1, origin[0] >> 4, origin[2] >> 4);
         let mut best = ((radius as i64).pow(2), usize::MAX, None);
@@ -242,10 +242,21 @@ impl Sim {
         }
         far.sort_unstable();
         for some in far.chunks(64) {
-            let some: Vec<_> = some.iter().take_while(|f| f.0 <= most).collect();
+            let mut some: Vec<_> = some.iter().take_while(|f| f.0 <= most).collect();
             if some.is_empty() {
                 break;
             }
+            // (Those that are half made are not on the disk.)
+            let mut half = Vec::new();
+            for &&(least, nth, (x, z)) in &some {
+                if least <= most
+                    && let Some(list) = self.world.with_begun_chunk(ChunkPos { x, z }, |c| poi::built_in(c, x, z))
+                {
+                    half.push((x, z));
+                    list.iter().for_each(|r| most = look(nth, r));
+                }
+            }
+            some.retain(|f| f.0 <= most && !half.contains(&f.2));
             for (at, saved) in self.mob_store().read_pois(some.iter().map(|f| f.2).collect()) {
                 let nth = some.iter().find(|f| f.2 == at).map_or(0, |f| f.1);
                 poi::saved_in(&saved, at.0, at.1).iter().for_each(|r| most = look(nth, r));

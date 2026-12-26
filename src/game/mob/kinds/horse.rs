@@ -927,8 +927,7 @@ impl Behavior for Horse {
             // A zombie with an iron spear comes riding it.
             let mut rider = Mob::new(ty::ZOMBIE, 0, m.pos, SpawnReason::Jockey);
             (rider.yaw, rider.head_yaw, rider.body_yaw) = (m.yaw, m.yaw, m.yaw);
-            let b = rider.b;
-            b.finalize_spawn(&mut rider, cx, &mut Group::default());
+            m.finalize_other(&mut rider, cx, &mut Group::default());
             rider.jockey = None;
             if let Some(spear) = crate::data::items::item_id("iron_spear") {
                 rider.set_item(slot::MAINHAND, ItemStack::new(spear, 1));

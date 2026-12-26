@@ -669,7 +669,8 @@ pub fn is_command(line: &str) -> Option<Option<PathBuf>> {
 type Answer = oneshot::Receiver<Vec<String>>;
 
 /// What is typed at the console. Several lines may come at once (someone pastes them, or a
-/// script writes them): they run in their order, and so do their answers come to the log.
+/// script writes them): they run in their order, and so do their answers come to the log (the
+/// game writes its own there while it runs a line).
 pub struct Console {
     game: GameHandle,
     answers: mpsc::UnboundedSender<Answer>,

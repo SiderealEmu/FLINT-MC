@@ -225,6 +225,9 @@ pub(super) struct CmdState {
     pub distances: Option<[i32; 2]>,
     /// Feedback for the console or RCON command being run.
     pub out: Vec<String>,
+    /// That command was typed on the console: its feedback goes to the log at once, so that it
+    /// stands between what else the command tells there (`/say`), as in vanilla.
+    pub typed: bool,
     /// Whether that command failed.
     pub failed: bool,
     /// A plugin runs that command quietly: whether it worked.
@@ -412,6 +415,7 @@ impl CmdState {
             control,
             distances: None,
             out: Vec::new(),
+            typed: false,
             failed: false,
             asked: None,
             nbt_parts: 0,
@@ -663,6 +667,7 @@ impl Sim {
                     p.send(Event::Message { text: Arc::new(msg), overlay: false });
                 }
             }
+            Origin::Console if self.cmd.typed && self.cmd.asked.is_none() => log::info!("{}", msg.to_plain()),
             Origin::Console | Origin::Rcon => self.cmd.out.push(msg.to_plain()),
             Origin::Quiet => {}
             Origin::Trace => {
