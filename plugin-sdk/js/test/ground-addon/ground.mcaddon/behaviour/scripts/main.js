@@ -1,5 +1,5 @@
 // What this add-on does by itself: tests/ground.test plays it with a player of each edition.
-import { CommandPermissionLevel, CustomCommandParamType, CustomCommandStatus, ItemStack, system, world } from '@minecraft/server'
+import { CommandPermissionLevel, CustomCommandParamType, CustomCommandStatus, ItemStack, MolangVariableMap, system, world } from '@minecraft/server'
 import { ActionFormData, MessageFormData, ModalFormData } from '@minecraft/server-ui'
 import { runAll } from './ground.js'
 import './checks.js'
@@ -98,5 +98,12 @@ system.afterEvents.scriptEventReceive.subscribe(({ id, message, sourceEntity }) 
   const [player] = world.getAllPlayers()
   if (id === 'ground:run') runAll(player, line => world.sendMessage(line))
   if (id === 'ground:ask') ask(sourceEntity)
+  if (id === 'ground:puff') {
+    const told = new MolangVariableMap()
+    told.setColorRGBA('variable.tint', { red: 0.5, green: 1, blue: 0.5, alpha: 0.75 })
+    told.setFloat('wide', 0.5)
+    if (message === 'alone') player.spawnParticle('ground:Puff', player.location, told)
+    else player.dimension.spawnParticle('ground:puff', { x: 0, y: -58, z: 0 }, told)
+  }
   if (id === 'ground:say') world.sendMessage(`it says ${message}`)
 }, { namespaces: ['ground'] })

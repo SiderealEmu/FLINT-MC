@@ -27,9 +27,11 @@ use super::data::{Data, Synced, Value, flag};
 use super::track::{MobSpawn, MobUpdate, pack_degrees};
 use super::types_gen::{attr, base, id, meta};
 use super::{Mob, ride, slot, types};
+use crate::game::command_out::CmdEvent;
 use crate::game::{ItemStack, turn};
 use crate::nbt::{Compound, Tag};
 use crate::plugin::content;
+use crate::plugin::cues::Cue;
 use crate::plugin::formula::{Facts, STEP};
 use crate::plugin::mobs::OwnMob;
 use crate::plugin::models::RIGHT_ROTATION;
@@ -187,6 +189,10 @@ pub struct Body {
     lit: ([i32; 3], u32),
     light: i32,
     size: f32,
+    /// What its movements give off in this tick.
+    cues: Vec<&'static Cue>,
+    /// For how many ticks the movement it goes by, and that on top of it, were asked what they give off.
+    told: [u32; 2],
 }
 
 impl Body {
@@ -217,6 +223,8 @@ impl Body {
             lit: ([i32::MIN; 3], 0),
             light: -1,
             size: 1.0,
+            cues: Vec::new(),
+            told: [0; 2],
         }
     }
 
@@ -234,7 +242,7 @@ impl Body {
         };
         let ends = once.then(|| self.age + ((a.length * 20.0).ceil() as u32).max(1));
         self.act = Some(Act { animation, rank, began: self.age, ends });
-        self.clocks[1] = 0.0;
+        (self.clocks[1], self.told[1]) = (0.0, 0);
         self.odd = !self.odd;
         self.changed = true;
     }
@@ -243,6 +251,18 @@ impl Body {
     fn playing(&self) -> [Option<&'static Animation>; 2] {
         let go = self.shape.animation(if self.walks { shapes::WALK } else { shapes::IDLE });
         [go, self.act.map(|a| a.animation)].map(|a| a.map(|a| &self.shape.animations[a as usize]))
+    }
+
+    /// What the movements that go by time give off in this tick.
+    fn give_off(&mut self) {
+        for (i, a) in self.playing().into_iter().enumerate() {
+            let at = self.told[i] as f64;
+            self.told[i] += 1;
+            // (Nobody walks on while it dies.)
+            if let Some(a) = a.filter(|a| a.clock.is_none() && !a.cues.is_empty() && !(self.dying && i == 0)) {
+                self.cues.extend(a.due(at / 20.0, (at + 1.0) / 20.0));
+            }
+        }
     }
 
     /// Whether anything about it changes with time alone.
@@ -368,6 +388,24 @@ fn look(m: &Mob) -> [f32; 2] {
 
 /// How every bone with boxes stands `on` ticks from now, as its display is to be.
 fn stand(m: &Mob, b: &Body, on: u32) -> Vec<Placed> {
+    let mut all = Vec::with_capacity(b.shape.bones.len());
+    bones_of(m, b, on, &mut all);
+    let size = size(m);
+    let riders = m.passengers.len();
+    let bones = b.shape.drawn.iter().map(|&bone| Placed { size: all[bone as usize].size.map(|v| v * b.shape.grow(bone)), ..all[bone as usize] });
+    let hands = b.shape.hands.iter().map(|&(bone, _)| in_hand(&all[bone as usize]));
+    bones
+        .chain(hands)
+        .enumerate()
+        .map(|(k, p)| {
+            let seat = seat(m, riders + k);
+            Placed { at: [0, 1, 2].map(|i| p.at[i] / 16.0 * size - seat[i]), turn: p.turn, size: p.size.map(|v| v * size) }
+        })
+        .collect()
+}
+
+/// How all bones of its shape stand `on` ticks from now.
+fn bones_of(m: &Mob, b: &Body, on: u32, all: &mut Vec<Placed>) {
     let at = b.age + on;
     // How long it has played by then, or what its own clock says.
     let time = |a: u16, since: u32, clock: f32| {
@@ -386,20 +424,7 @@ fn stand(m: &Mob, b: &Body, on: u32) -> Vec<Placed> {
     }
     // `LivingEntityRenderer.setupRotations`.
     let fallen = if b.falls() { 90.0 * ((m.death_time as f32 + on as f32 - 1.0).max(0.0) / 20.0 * 1.6).sqrt().min(1.0) } else { 0.0 };
-    let mut all = Vec::with_capacity(b.shape.bones.len());
-    b.shape.stand(&Doing { plays: &plays[..n], facts: b.facts(on), fallen }, &mut all);
-    let size = size(m);
-    let riders = m.passengers.len();
-    let bones = b.shape.drawn.iter().map(|&bone| Placed { size: all[bone as usize].size.map(|v| v * b.shape.grow(bone)), ..all[bone as usize] });
-    let hands = b.shape.hands.iter().map(|&(bone, _)| in_hand(&all[bone as usize]));
-    bones
-        .chain(hands)
-        .enumerate()
-        .map(|(k, p)| {
-            let seat = seat(m, riders + k);
-            Placed { at: [0, 1, 2].map(|i| p.at[i] / 16.0 * size - seat[i]), turn: p.turn, size: p.size.map(|v| v * size) }
-        })
-        .collect()
+    b.shape.stand(&Doing { plays: &plays[..n], facts: b.facts(on), fallen }, all);
 }
 
 /// How the display of what is held stands, whose bone stands like this. Bedrock's bodies have the bone at
@@ -522,6 +547,7 @@ pub fn tick(m: &mut Mob) {
     });
     let Some(b) = m.rare_mut().and_then(|r| r.body.as_deref_mut()) else { return };
     b.age += 1;
+    b.cues.clear();
     let went = (at[0] - b.at[0]).powi(2) + (at[2] - b.at[2]).powi(2);
     let rose = at[1] - b.at[1];
     b.at = at;
@@ -531,7 +557,7 @@ pub fn tick(m: &mut Mob) {
     let walks = b.still < STANDS && !dead;
     if walks != b.walks {
         (b.walks, b.since, b.changed) = (walks, b.age, true);
-        b.clocks[0] = 0.0;
+        (b.clocks[0], b.told[0]) = (0.0, 0);
     }
     if let Some(now) = asked {
         let went = if by_itself { went.sqrt() as f32 } else { 0.0 };
@@ -548,7 +574,12 @@ pub fn tick(m: &mut Mob) {
     }
     for (i, a) in b.playing().into_iter().enumerate() {
         if let Some(a) = a.filter(|a| a.clock.is_some()) {
-            b.clocks[i] = a.next(b.clocks[i], &b.facts(0));
+            let was = b.clocks[i];
+            b.clocks[i] = a.next(was, &b.facts(0));
+            // (A time that goes by how far it has ever walked jumps there as it begins.)
+            if !(b.dying && i == 0) && b.clocks[i] - was < 1.0 {
+                b.cues.extend(a.due(was as f64, b.clocks[i] as f64));
+            }
         }
     }
     if b.act.is_some_and(|a| a.ends.is_some_and(|e| b.age >= e)) {
@@ -564,7 +595,37 @@ pub fn tick(m: &mut Mob) {
         (b.dying, b.changed) = (true, true);
         b.start(shapes::DEATH, Rank::Death);
     }
+    b.give_off();
     show_bedrock(m);
+}
+
+/// Whether its movements gave something off in the last tick.
+pub fn gives_off(m: &Mob) -> bool {
+    m.body.as_deref().is_some_and(|b| !b.cues.is_empty())
+}
+
+/// What its movements gave off in the last tick, once: what players are told of it, where, and how far away it is seen or
+/// heard.
+pub fn given_off(m: &mut Mob, mut seed: impl FnMut() -> i64) -> Vec<(CmdEvent, [f64; 3], f64)> {
+    let cues = match m.rare_mut().and_then(|r| r.body.as_deref_mut()) {
+        Some(b) if !b.cues.is_empty() => std::mem::take(&mut b.cues),
+        _ => return Vec::new(),
+    };
+    let (m, category) = (&*m, m.b.sound_source(m));
+    let b = m.body.as_deref().unwrap();
+    let mut bones = Vec::new();
+    if cues.iter().any(|c| c.spot.is_some()) {
+        bones_of(m, b, 0, &mut bones);
+    }
+    let size = size(m) as f64 / 16.0;
+    let plugin = b.shape.id.split(':').next().unwrap_or("");
+    let one = |c: &'static Cue| {
+        let away = c.spot.map_or([0.0; 3], |spot| ride::rotate(b.shape.point(&bones, spot).map(|v| v as f64 * size), m.body_yaw));
+        let at = [0, 1, 2].map(|i| m.pos[i] + away[i]);
+        let (event, range) = c.event(plugin, b.facts(0), at, category, seed())?;
+        Some((event, at, range))
+    };
+    cues.into_iter().filter_map(one).collect()
 }
 
 // ---------- Java ----------

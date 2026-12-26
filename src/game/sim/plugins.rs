@@ -3249,6 +3249,24 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn cursor_item(&self, id: i32) -> Option<pl::ItemStack> {
+        api_stack(&self.players.get(&id)?.inv.cursor)
+    }
+
+    fn set_cursor_item(&mut self, id: i32, item: Option<&pl::ItemStack>) -> Result<(), String> {
+        let stack = slot_stack(item)?;
+        self.players.get_mut(&id).ok_or("that player is not online")?.inv.set_cursor(stack);
+        Ok(())
+    }
+
+    fn boost_glide(&mut self, id: i32, rocket: Option<&pl::ItemStack>) -> Result<i32, String> {
+        self.plug_boost_glide(id, rocket)
+    }
+
+    fn attack_strength(&self, id: i32) -> f32 {
+        self.charge_of(id)
+    }
+
     fn held_slot(&self, id: i32) -> Option<u32> {
         self.players.get(&id).map(|p| p.inv.selected as u32)
     }

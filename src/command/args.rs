@@ -672,13 +672,14 @@ pub fn parse(p: &Parser, r: &mut Reader, ctx: &ParseCtx) -> CResult<Arg> {
         Parser::Particle => {
             let id = r.read_id()?;
             let ty = crate::game::particle::by_name(&id);
-            let own = ty.is_none() && crate::plugin::content::get().is_some_and(|c| c.particle(&id).is_some());
-            if ty.is_none() && !own {
+            let content = crate::plugin::content::get().filter(|_| ty.is_none());
+            let own = content.as_ref().and_then(|c| c.particle(&id)).map(|kind| kind.effect.is_some());
+            if ty.is_none() && own.is_none() {
                 return Err(CmdError::tr("particle.notFound", vec![t(&id)]).at(r));
             }
             let opts = if r.can_read() && r.peek() == '{' { Some(snbt::parse_compound(r)?) } else { None };
             let Some(ty) = ty else {
-                return match crate::plugin::sparks::options(opts.as_ref()) {
+                return match crate::plugin::sparks::options(opts.as_ref(), own == Some(true)) {
                     Ok(_) => Ok(Arg::Particle(id, opts)),
                     Err(e) => Err(CmdError::tr("particle.invalidOptions", vec![t(&e)])),
                 };

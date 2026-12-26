@@ -142,7 +142,9 @@ const particles = {
   ink_emitter: 'squid_ink', glow_particle: 'glow', llama_spit_smoke: 'spit', eyeofender_death_explode_particle: 'portal', breeze_wind_explosion_emitter: 'gust_emitter_small', wind_explosion_emitter: 'gust_emitter_large', wind_charged_emitter: 'small_gust', trial_spawner_detection: 'trial_spawner_detection', vault_connection_particle: 'vault_connection', stunned_emitter: 'crit', shulker_bullet: 'end_rod', dolphin_move_particle: 'dolphin', obsidian_glow_dust_particle: 'dripping_obsidian_tear', infested_emitter: 'infested', oozing_emitter: 'item_slime', weaving_emitter: 'item_cobweb', silverfish_grief_emitter: 'poof', camera_shoot_explosion: 'poof', misc_fire_vapor_particle: 'smoke', cauldron_bubble_particle: 'bubble_pop', cauldron_splash_particle: 'splash', falling_border_dust_particle: 'white_ash', guardian_attack_particle: 'bubble', guardian_water_move_particle: 'bubble', phantom_trail_particle: 'mycelium', enchanted_hit_particle: 'enchanted_hit',
 }
 /** Java's particle that looks most like one of Bedrock's. */
-export const particleOf = once(id => {
+export const particleLike = id => {
   const name = short(id)
   return id.includes(':') && !id.startsWith('minecraft:') ? undefined : `minecraft:${particles[name] ?? name.replace(/_(particle|emitter|manual)$/, '')}`
-})
+}
+/** The add-on's own particle, or Java's. */
+export const particleOf = once(id => own.addon.particles?.get(id.toLowerCase()) ?? particleLike(id))

@@ -13,6 +13,7 @@ use super::*;
 use crate::game::menu::{MenuKind, Store};
 use crate::game::mob::errand::{self, Hunt};
 use crate::game::mob::motion::view_vector;
+use crate::plugin::player_moves::Playing;
 use crate::plugin::{self as pl, Ev, News, Picked, Weather, mods};
 use crate::world::dim::Dim;
 
@@ -232,6 +233,20 @@ impl Sim {
         }
     }
 
+    /// A plugin pushes a player who glides, with a rocket that nobody has to have.
+    pub(super) fn plug_boost_glide(&mut self, id: i32, rocket: Option<&pl::ItemStack>) -> Result<i32, String> {
+        let p = self.players.get(&id).ok_or("that player is not online")?;
+        if !p.fall_flying {
+            return Err("that player does not glide".into());
+        }
+        let is_rocket = |s: &ItemStack| !s.is_empty() && s.info().name == "firework_rocket";
+        let stack = match rocket {
+            Some(_) => Some(super::plugins::slot_stack(rocket)?).filter(is_rocket).ok_or("that is no firework rocket")?,
+            None => ItemStack::new(crate::data::items::item_id("firework_rocket").unwrap_or(0), 1),
+        };
+        self.rocket_behind(id, &stack).ok_or_else(|| "that player is not in the world now".into())
+    }
+
     /// A plugin turns a player to another slot of their hotbar.
     pub(super) fn plug_hold_slot(&mut self, id: i32, slot: u32) -> Result<(), String> {
         let p = self.players.get_mut(&id).ok_or("no such player")?;
@@ -275,7 +290,7 @@ impl Sim {
             Some(name) => {
                 let there = crate::plugin::content::get().and_then(|c| Some((c.move_named(name)?, c)));
                 let (at, c) = there.ok_or_else(|| format!("there is no animation for players called {name}"))?;
-                Some((at, c.moves()[at].ticks().map(|t| self.tick + t as u64)))
+                Some(Playing { play: at, until: c.moves()[at].ticks().map(|t| self.tick + t as u64), told: 0 })
             }
         };
         match play {
@@ -283,7 +298,7 @@ impl Sim {
             None if self.plugins.playing.remove(&id).is_none() => return Ok(()),
             None => {}
         }
-        self.broadcast(Event::PlayerMove { id, play: play.map(|p| p.0) });
+        self.broadcast(Event::PlayerMove { id, play: play.map(|p| p.play) });
         Ok(())
     }
 
@@ -291,6 +306,7 @@ impl Sim {
     pub(super) fn plugin_moves_tick(&mut self) {
         let now = self.tick;
         self.end_moves(|until| until.is_some_and(|t| t <= now));
+        self.moves_give_off();
     }
 
     /// End the animations of players which are `over` by the tick they go on until, and of those
@@ -298,7 +314,7 @@ impl Sim {
     pub(super) fn end_moves(&mut self, over: impl Fn(Option<u64>) -> bool) {
         let level = self.dim();
         let ended: Vec<i32> =
-            self.plugins.playing.iter().filter(|(id, (_, until))| over(*until) || !self.players.contains_key(id)).map(|(&id, _)| id).collect();
+            self.plugins.playing.iter().filter(|(id, p)| over(p.until) || !self.players.contains_key(id)).map(|(&id, _)| id).collect();
         ended.into_iter().for_each(|id| self.end_moves_of(id));
         self.enter(level);
     }

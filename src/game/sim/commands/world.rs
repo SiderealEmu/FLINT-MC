@@ -92,12 +92,13 @@ impl Sim {
         }
         let was_auto = self.command_block_auto(pos, state);
         let mut affected = self.set_block_flags(pos, state, flags);
-        let before = if affected || b.nbt.is_none() { None } else { self.block_entity_data(pos) };
         if let Some(nbt) = &b.nbt {
             let now = self.world.get_block(pos[0], pos[1], pos[2]);
             if let Some(ty) = crate::data::block_entities::of_block(registry().block_of(now).name) {
                 // Vanilla loads the block entity from the tag alone: what is missing takes its
                 // default (a vault only reads the parts that are there).
+                let heard = self.data_put_heard(pos, ty);
+                let before = (heard || !affected).then(|| self.block_entity_data(pos));
                 let mut c: Compound = if ty == "vault" { self.world.block_entity(pos[0], pos[1], pos[2]).unwrap_or_default() } else { Compound::new() };
                 for (k, v) in nbt.0.iter() {
                     if !matches!(k.as_str(), "x" | "y" | "z" | "id") {
@@ -111,9 +112,9 @@ impl Sim {
                     "sign" | "hanging_sign" => self.sign_loaded(pos, &mut c),
                     _ => {}
                 }
-                let shelf = (ty == "shelf").then(|| self.block_entity_data(pos));
                 self.containers.remove(&pos);
                 self.world.set_block_entity(pos[0], pos[1], pos[2], ty, c);
+                self.listener_loaded(pos);
                 self.creaking_heart_loaded(pos);
                 if ty == "command_block" {
                     self.command_block_loaded(pos, was_auto);
@@ -125,11 +126,11 @@ impl Sim {
                     // (With the block, at the end of the tick: a function may put another there by then.)
                     self.mark_data(pos);
                 }
-                if shelf.is_some_and(|had| had != self.block_entity_data(pos)) {
-                    self.shelf_heard(pos);
-                }
                 // (The same data again changes nothing.)
-                affected = affected || self.block_entity_data(pos) != before;
+                if before.is_some_and(|had| had != self.block_entity_data(pos)) {
+                    affected = true;
+                    self.data_put(pos);
+                }
             }
         }
         affected
@@ -385,6 +386,7 @@ impl Sim {
                     c.remove(k);
                 }
                 self.world.set_block_entity(i.pos[0], i.pos[1], i.pos[2], ty, c);
+                self.listener_loaded(i.pos);
                 self.creaking_heart_loaded(i.pos);
                 if ty == "command_block" {
                     self.command_block_loaded(i.pos, None);
@@ -394,6 +396,7 @@ impl Sim {
                 } else {
                     self.mark_data(i.pos);
                 }
+                self.data_put(i.pos);
             }
             self.set_block_flags(i.pos, i.state, flags);
         }

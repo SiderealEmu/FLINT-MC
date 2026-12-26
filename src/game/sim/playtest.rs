@@ -1560,7 +1560,7 @@ mod tests {
     /// Example plugins that do nothing without others, or that have more to show with them.
     const BESIDE: [(&str, &[&str]); 2] = [
         ("bakery", &["bank"]),
-        ("tour", &["afk", "claims", "duel", "gallery", "gems", "lounge", "market", "masks", "menus", "parlour", "rigging", "runes", "vats", "wagon", "wardrobe"]),
+        ("tour", &["afk", "claims", "duel", "gallery", "gems", "lounge", "market", "masks", "menus", "parlour", "party", "rigging", "runes", "vats", "wagon", "wardrobe", "js/examples/lamps.js", "addons/saltmarsh.mcaddon"]),
     ];
 
     /// Test a plugin as its author does: whether all went well, and what was said.
@@ -1579,7 +1579,10 @@ mod tests {
             eprintln!("{plugin} is not built, so it is not tested");
             return None;
         }
-        let beside = BESIDE.iter().filter(|b| b.0 == plugin).flat_map(|b| b.1).filter_map(|b| crate::plugin::runtime_tests::built(b));
+        let beside = BESIDE.iter().filter(|b| b.0 == plugin).flat_map(|b| b.1).filter_map(|b| match b.contains('.') {
+            true => crate::plugin::scripts_run_here().then(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk").join(b)),
+            false => crate::plugin::runtime_tests::built(b),
+        });
         let args = [wasm, tests.to_path_buf()].into_iter().chain(beside).map(|p| p.to_string_lossy().into_owned()).collect();
         let mut said = Vec::new();
         let good = crate::playtest::test(args, |line| said.push(line)).unwrap_or_else(|e| panic!("{plugin}: {e}"));
@@ -1634,7 +1637,7 @@ mod tests {
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 
-    /// Plugins that are a file of JavaScript: examples, and one with what is hard on them. And a Bedrock add-on, which the
+    /// Plugins that are a file of JavaScript or TypeScript: examples, and one with what is hard on them. And a Bedrock add-on, which the
     /// same runs.
     #[test]
     fn scripts_pass_their_tests() {
@@ -1646,6 +1649,8 @@ mod tests {
             "examples/visits.js",
             "examples/museum.js",
             "examples/dragon.js",
+            "examples/lamps.js",
+            "examples/quests.ts",
             "test/scripts/every.js",
             "../addons/saltmarsh.mcaddon",
             "test/ground-addon/ground.mcaddon test/ground-addon/tests",

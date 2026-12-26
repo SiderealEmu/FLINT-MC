@@ -250,11 +250,208 @@ impl World {
         if opened.is_empty() { Vec::new() } else { self.bared_by(&opened, false) }
     }
 
-    /// What would lie hidden no more if there were no rock at these places. `too`: with what is hidden there itself.
+    /// What would lie hidden no more if there were no rock at these places, where there is some now or was until
+    /// just now. `too`: with what is hidden there itself.
     pub fn bared_by(&self, opened: &[[i32; 3]], too: bool) -> Vec<SectionChange> {
-        if !self.buries() {
+        if opened.is_empty() || !self.buries() {
             return Vec::new();
         }
+        let tidy = |mut out: BTreeMap<_, Vec<_>>| {
+            for blocks in out.values_mut() {
+                blocks.sort_unstable();
+                blocks.dedup();
+            }
+            out
+        };
+        let out = tidy(self.laid_bare(opened, too));
+        #[cfg(test)]
+        assert_eq!(out, tidy(self.laid_bare_slowly(opened, too)), "without {opened:?}");
+        // The packets made of these chunks so far say something else.
+        let mut last = None;
+        for s in out.keys() {
+            let pos = ChunkPos { x: s[0], z: s[2] };
+            if last.replace(pos) != Some(pos)
+                && let Some(l) = self.loaded(pos)
+            {
+                l.forget_encoded();
+            }
+        }
+        out.into_iter().map(|(section, blocks)| SectionChange::new(section, blocks)).collect()
+    }
+
+    /// What can have been hidden by the rock at `p`, told from as few blocks as will do. Whatever is hidden has
+    /// `DEEP` blocks of rock above and below it, and is that near: most of what pistons push and players build
+    /// with stands free, and has no such thing around it. `rock`: where there is rock, or was. `too`: maybe `p` itself.
+    fn may_hide(p: [i32; 3], too: bool, mut rock: impl FnMut([i32; 3]) -> bool, mut what: impl FnMut([i32; 3])) {
+        for (dx, dz) in (-D..=D).flat_map(|dx| (dx.abs() - D..=D - dx.abs()).map(move |dz| (dx, dz))) {
+            // It is so far above or below at most.
+            let far = D - dx.abs() - dz.abs();
+            let at = |dy: i32| [p[0] + dx, p[1] + dy, p[2] + dz];
+            if far < D && !rock(at(0)) {
+                continue;
+            }
+            let above = (1..=far + D).take_while(|&dy| rock(at(dy))).count() as i32;
+            if above + far < D {
+                continue;
+            }
+            let below = (1..=far + D).take_while(|&dy| rock(at(-dy))).count() as i32;
+            ((-far).max(D - below)..=far.min(above - D)).filter(|&dy| too || far < D || dy != 0).for_each(|dy| what(at(dy)));
+        }
+    }
+
+    /// Where rock is in a box of at most 32 blocks along x: a row of bits for each y and z. (What is
+    /// not loaded may be rock to a client that has it.)
+    fn rock_in(&self, lo: [i32; 3], hi: [i32; 3]) -> Vec<u32> {
+        let deep = (hi[2] - lo[2] + 1) as usize;
+        let mut all = vec![0u32; (hi[1] - lo[1] + 1) as usize * deep];
+        let mut rows = [0; 256];
+        for (cx, cz) in (lo[0] >> 4..=hi[0] >> 4).flat_map(|x| (lo[2] >> 4..=hi[2] >> 4).map(move |z| (x, z))) {
+            let live = self.loaded(ChunkPos { x: cx, z: cz });
+            let chunk = live.as_ref().map(|l| l.chunk.read());
+            // (Beyond the world is air.)
+            for sy in (lo[1] >> 4..=hi[1] >> 4).filter(|sy| self.dim.contains_y(sy * 16)) {
+                let section = [cx, sy, cz];
+                let from: [i32; 3] = std::array::from_fn(|a| lo[a].max(section[a] * 16));
+                let to: [i32; 3] = std::array::from_fn(|a| hi[a].min(section[a] * 16 + 15));
+                let full = !0u32 >> (31 - (to[0] - from[0]));
+                let there = match &chunk {
+                    Some(c) => c.sections[(sy * 16 - min_y()) as usize >> 4].blocks.which_in(rock, from.map(|v| v & 15), to.map(|v| v & 15), &mut rows),
+                    None => Some(true),
+                };
+                if there == Some(false) {
+                    continue;
+                }
+                for y in from[1]..=to[1] {
+                    for z in from[2]..=to[2] {
+                        let bits = if there.is_some() { full } else { rows[((y & 15) << 4 | z & 15) as usize] as u32 >> (from[0] & 15) & full };
+                        all[(y - lo[1]) as usize * deep + (z - lo[2]) as usize] |= bits << (from[0] - lo[0]);
+                    }
+                }
+            }
+        }
+        all
+    }
+
+    /// `bared_by`, by chunk section.
+    fn laid_bare(&self, opened: &[[i32; 3]], too: bool) -> BTreeMap<[i32; 3], Vec<(u16, u16, bool)>> {
+        /// So few places are looked at one by one before anything else, and so few blocks that may be hidden by them.
+        const FEW: usize = 16;
+        const SOME: usize = 8;
+        // The chunk read last.
+        let mut last: Option<(ChunkPos, Option<Arc<super::LiveChunk>>)> = None;
+        // The block at a place, `KEEP` where none is loaded.
+        let mut block = |[x, y, z]: [i32; 3]| {
+            if !self.dim.contains_y(y) {
+                return crate::data::generated::AIR;
+            }
+            let pos = ChunkPos::of_block(x, z);
+            if last.as_ref().is_none_or(|l| l.0 != pos) {
+                last = Some((pos, self.loaded(pos)));
+            }
+            let live = last.as_ref().and_then(|l| l.1.as_ref());
+            live.map_or(KEEP, |l| l.chunk.read().get(x & 15, y - min_y(), z & 15))
+        };
+        let mut by: BTreeMap<[i32; 3], Vec<[i32; 3]>> = BTreeMap::new();
+        for &p in opened {
+            by.entry(SectionChange::section_of(p)).or_default().push(p);
+        }
+        let mut out: BTreeMap<[i32; 3], Vec<(u16, u16, bool)>> = BTreeMap::new();
+        for (&section, list) in &by {
+            let mut rock_at = |q| {
+                let s = block(q);
+                s == KEEP || rock(s) || opened.contains(&q)
+            };
+            if opened.len() <= FEW {
+                let mut some = Vec::new();
+                for &p in list {
+                    if some.len() <= SOME {
+                        Self::may_hide(p, too, &mut rock_at, |q| some.push(q));
+                    }
+                }
+                if some.len() <= SOME {
+                    some.retain(|q| {
+                        // (What is in another chunk does not matter, for the same reason as below.)
+                        let beside = |r: &[i32; 3]| ChunkPos::of_block(r[0], r[2]) != ChunkPos::of_block(q[0], q[2]);
+                        (too || !list.contains(q)) && STEPS.iter().map(|s| [q[0] + s[0], q[1] + s[1], q[2] + s[2]]).all(|r| beside(&r) || rock_at(r))
+                    });
+                    for q in some {
+                        let state = block(q);
+                        if rock(state) {
+                            out.entry(SectionChange::section_of(q)).or_default().push((SectionChange::pack(q), state, false));
+                        }
+                    }
+                    continue;
+                }
+            }
+            // The box around these places in which something may be bared, and what that depends on.
+            let lo: [i32; 3] = std::array::from_fn(|a| list.iter().map(|p| p[a]).min().unwrap() - 2 * D);
+            let hi: [i32; 3] = std::array::from_fn(|a| list.iter().map(|p| p[a]).max().unwrap() + 2 * D);
+            let [h, d] = [1, 2].map(|a| (hi[a] - lo[a] + 1) as usize);
+            let is = self.rock_in(lo, hi);
+            let (mut was, mut gone) = (is.clone(), vec![0u32; h * d]);
+            // (Also those of the sections beside: together they may bare what none does alone.)
+            for beside in (0..27).map(|i| [section[0] + i % 3 - 1, section[1] + i / 3 % 3 - 1, section[2] + i / 9 - 1]) {
+                for p in by.get(&beside).into_iter().flatten().filter(|p| (0..3).all(|a| (lo[a]..=hi[a]).contains(&p[a]))) {
+                    let r = (p[1] - lo[1]) as usize * d + (p[2] - lo[2]) as usize;
+                    was[r] |= 1 << (p[0] - lo[0]);
+                    if beside == section {
+                        gone[r] |= 1 << (p[0] - lo[0]);
+                    }
+                }
+            }
+            // What had rock all around then, and what is near a place that opened.
+            let rock_then = was.clone();
+            let mut near = gone.clone();
+            for _ in 0..DEEP {
+                let (deep, wide) = (was.clone(), near.clone());
+                for y in 0..h {
+                    for z in 0..d {
+                        let at = |v: &[u32], y: usize, z: usize| if y < h && z < d { v[y * d + z] } else { 0 };
+                        let r = y * d + z;
+                        let sides = |v: &[u32]| [at(v, y.wrapping_sub(1), z), at(v, y + 1, z), at(v, y, z.wrapping_sub(1)), at(v, y, z + 1)];
+                        was[r] = sides(&deep).iter().fold(deep[r] & deep[r] << 1 & deep[r] >> 1, |a, b| a & b);
+                        near[r] = sides(&wide).iter().fold(wide[r] | wide[r] << 1 | wide[r] >> 1, |a, b| a | b);
+                    }
+                }
+            }
+            for y in 0..h {
+                for z in 0..d {
+                    let r = y * d + z;
+                    let mut may = near[r] & is[r] & if too { !0 } else { !gone[r] };
+                    let mut bare = may & was[r];
+                    // (What only a chunk beside laid open is still hidden for a client that lacks that one: `Hiding::guess`.)
+                    may &= !was[r];
+                    while may != 0 {
+                        let x = may.trailing_zeros();
+                        may &= may - 1;
+                        let at = [x as i32, y as i32, z as i32];
+                        let hidden = STEPS.iter().all(|s| {
+                            let [bx, by, bz]: [i32; 3] = std::array::from_fn(|a| at[a] + s[a]);
+                            let beside = (lo[0] + bx) >> 4 != (lo[0] + at[0]) >> 4 || (lo[2] + bz) >> 4 != (lo[2] + at[2]) >> 4;
+                            beside || rock_then[by as usize * d + bz as usize] >> bx & 1 != 0
+                        });
+                        bare |= (hidden as u32) << x;
+                    }
+                    while bare != 0 {
+                        let x = bare.trailing_zeros() as usize;
+                        bare &= bare - 1;
+                        let p = [lo[0] + x as i32, lo[1] + y as i32, lo[2] + z as i32];
+                        let state = block(p);
+                        if state != KEEP {
+                            out.entry(SectionChange::section_of(p)).or_default().push((SectionChange::pack(p), state, false));
+                        }
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+impl World {
+    /// `laid_bare` from the blocks one by one, for the tests to hold it to.
+    #[cfg(test)]
+    fn laid_bare_slowly(&self, opened: &[[i32; 3]], too: bool) -> BTreeMap<[i32; 3], Vec<(u16, u16, bool)>> {
         let mut by: BTreeMap<[i32; 3], Vec<[i32; 3]>> = BTreeMap::new();
         for &p in opened {
             by.entry(SectionChange::section_of(p)).or_default().push(p);
@@ -331,23 +528,7 @@ impl World {
                 }
             }
         }
-        // The packets made of these chunks so far say something else.
-        let mut last = None;
-        for s in out.keys() {
-            let pos = ChunkPos { x: s[0], z: s[2] };
-            if last.replace(pos) != Some(pos)
-                && let Some(l) = self.loaded(pos)
-            {
-                l.forget_encoded();
-            }
-        }
-        out.into_iter()
-            .map(|(section, mut blocks)| {
-                blocks.sort_unstable();
-                blocks.dedup();
-                SectionChange::new(section, blocks)
-            })
-            .collect()
+        out
     }
 }
 
@@ -674,6 +855,32 @@ mod tests {
     }
 
     use super::super::chunk::Blocks;
+
+    /// A block that stands free is told from a few looks to hide nothing, one in the rock not to.
+    #[test]
+    fn what_stands_free_hides_nothing() {
+        let mut looks = 0;
+        let mut hides = |too, rock: &dyn Fn(i32, i32, i32) -> bool| {
+            let mut all = Vec::new();
+            looks = 0;
+            World::may_hide([5, 0, 0], too, |[x, y, z]| (looks += 1, rock(x - 5, y, z)).1, |q| all.push([q[0] - 5, q[1], q[2]]));
+            (all, looks)
+        };
+        // A row of stones on a floor two blocks thick, as pistons push them.
+        let (all, looks) = hides(true, &|_, y, z| (-2..0).contains(&y) || y == 0 && z == 0);
+        assert!(all.is_empty() && looks <= 24, "{all:?} after {looks} looks");
+        // The same on rock that goes deeper, and beside a wall.
+        assert_eq!(hides(false, &|_, y, z| y < 0 || y == 0 && z == 0).0, [[0, -2, 0]]);
+        assert!(hides(false, &|_, y, z| (-3..0).contains(&y) || y == 0 && z == 0).0.is_empty());
+        assert_eq!(hides(false, &|_, y, z| z >= 2 && (-2..=2).contains(&y) || [y, z] == [0, 0]).0, [[0, 0, 2]]);
+        assert!(hides(false, &|_, y, z| z >= 2 && (-2..=1).contains(&y) || [y, z] == [0, 0]).0.is_empty());
+        // In a pillar only itself is hidden, as far as can be told from what is above and below.
+        let pillar = |x, y, z| [x, z] == [0, 0] && (-2..=2i32).contains(&y);
+        assert_eq!(hides(true, &pillar).0, [[0, 0, 0]]);
+        assert!(hides(false, &pillar).0.is_empty());
+        // In the rock it is all that is near.
+        assert_eq!(hides(true, &|_, _, _| true).0.len(), STEPS.len());
+    }
 
     /// What is found many blocks at a time is what one finds looking at each.
     #[test]

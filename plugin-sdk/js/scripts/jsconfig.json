@@ -3,11 +3,12 @@
     "checkJs": true,
     "strict": false,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "target": "es2023",
     "lib": ["es2023"],
     "module": "esnext",
     "moduleResolution": "bundler",
     "types": []
   },
-  "include": ["*.js", "*/**/*.js", "flint-plugin.d.ts"]
+  "include": ["*.js", "*.ts", "*/**/*.js", "*/**/*.ts"]
 }
