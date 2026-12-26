@@ -162,7 +162,8 @@ impl Sim {
         if mobs {
             self.stop_dead_spins();
         }
-        let early = if mobs && who != Who::Carrying { self.thought_meanwhile() } else { None };
+        let all = mobs && who != Who::Carrying;
+        let early = if all { self.thought_meanwhile() } else { None };
         let mut t = Turns {
             env: self.mob_env(),
             region: Region::new(&world),
@@ -172,10 +173,16 @@ impl Sim {
             lights: self.light_pass(!lights.is_empty()),
             out: Vec::new(),
             flights: Flights::default(),
-            ahead: Ahead::new(newest, self.mobs.list.len(), &mut self.mobs.luck, early),
+            ahead: Ahead::new(newest, self.mobs.list.busy_ones(), &mut self.mobs.luck, early),
             quiet: self.eng.listeners.is_empty(),
             fx: crate::game::enchant_fx::any(),
         };
+        #[cfg(test)]
+        let all = all && who != Who::Shots;
+        if all {
+            let up = self.mobs.list.rest.turns_begin(|(cx, cz)| t.awake.at(&t.region, [(cx << 4) as f64, 0.0, (cz << 4) as f64]));
+            up.into_iter().for_each(|id| self.mobs.list.wake(id));
+        }
         let outer = self.mobs.updates.replace(Vec::new());
         debug_assert!(outer.is_none());
         let (mut last, mut next) = (i32::MIN, 0);
@@ -199,7 +206,12 @@ impl Sim {
                 }
                 continue;
             }
-            match self.mob_turns(&mut last, upto, &mut t) {
+            let stop = self.mob_turns(&mut last, upto, &mut t);
+            if stop.is_none() {
+                last = last.max(upto);
+            }
+            self.mobs.list.rest.pass(last);
+            match stop {
                 Some(Stop::Turn) => self.turn_of(last, &mut t),
                 Some(Stop::After { act }) => {
                     if act {
@@ -230,10 +242,11 @@ impl Sim {
                 }
             }
         }
+        self.mobs.list.rest.turns_end();
         if mobs {
             self.riders_over();
             if who != Who::Carrying {
-                let n = self.mobs.list.len();
+                let n = self.mobs.list.busy_ones();
                 self.mobs.luck.took(began.elapsed(), n);
             }
         }
@@ -260,10 +273,10 @@ impl Sim {
         if *last >= upto {
             return None;
         }
-        let mut next = self.mobs.list.range((Bound::Excluded(*last), Bound::Included(upto)));
+        let mut next = self.mobs.list.busy_in(*last, upto);
         let (mut seat, mut mount) = (0, None);
         loop {
-            let (&id, m) = next.next()?;
+            let (id, m) = next.next()?;
             if m.removed || !t.awake.at(&t.region, m.pos) {
                 *last = id;
             } else if alone(m, t.fx) && !t.rolls_free(m) {
@@ -285,6 +298,7 @@ impl Sim {
                 break;
             }
         }
+        drop(next);
         let mut kept = self.lend_picture();
         let scene = Arc::make_mut(&mut kept.scene);
         let hives = &self.eng.spawners.hive;
@@ -294,8 +308,8 @@ impl Sim {
         t.ahead.go_on(look.world, &self.mobs.list);
         loop {
             let mut due = false;
-            let (list, sections) = self.mobs.list.turns(*last, upto);
-            for (id, m) in list {
+            let (mut list, sections) = self.mobs.list.turns(*last, upto);
+            while let Some((id, m)) = list.next() {
                 if t.ahead.due(id) {
                     due = true;
                     break;

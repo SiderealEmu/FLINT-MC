@@ -190,7 +190,8 @@ what it sends.
   blocks that take their colour from them (up to 7 blocks beside grass, leaves or water). So the sections more than four above
   the highest one with blocks go out with one biome each, and the client is told what is really there before
   that can be noticed: when its player gets up there, when blocks are placed there or beside it, and when a chunk with blocks
-  that high comes to lie beside it. Chunks get 2 to 11% smaller, depending on how many borders there are (3% in the
+  that high comes to lie beside it. The first time it is told only up to somewhat above what it needs then: most players
+  never get higher. Chunks get 2 to 11% smaller, depending on how many borders there are (3% in the
   Nether). With what is told afterwards, players flying low over natural land are sent 5% fewer bytes for it, and 2.5% fewer at the
   very top of the world, for the same processor time. [`tools/parity/air_watch.py`](../tools/parity/air_watch.py) has a
   spectator go to the same places on a server with it and one without, while blocks are placed in the air, and compares the
@@ -312,7 +313,8 @@ what it sends.
   sent on joining; it was 172, and is 254 to 268 with vanilla. Light can reach a chunk at the edge
   of what a client has from land it does not have. Vanilla sends such a chunk's light every time it
   changes. A client draws a chunk once it has all those around it, so Flint sends the light once, at
-  that moment.
+  that moment, and only of the sections in which it has changed since the client got it
+  (`src/world/relight.rs`): one or two of 26, mostly where water and lava begin to run in new land.
 - **How fast a mob goes is said when it matters.** Vanilla sends the motion of a mob with nearly every
   move, about a seventh of what a Java player in the middle of living land gets besides chunks. The
   game does not move mobs by it. It needs it for the bubbles and drops of who comes into water or
@@ -701,6 +703,11 @@ what it sends.
   tick to tick the same way and only put right: among 3,000 mobs a hit, an effect or a summoning costs
   0.03 ms where it took 1.5, so a blast that reaches 300 of them no longer holds the game up.
   In tests every kept picture is compared with a new one.
+  Item frames, paintings, displays, interactions and markers to whom nothing happens are left out
+  of everything that goes through the mobs (src/game/sim/at_rest.rs) until something is due or
+  somebody asks for one to change it; then it catches up on what it missed. 2,209 item
+  frames take 0.2 ms a tick instead of 4 (vanilla: 0.5), as many text displays 0.16 instead of 1.9
+  (vanilla: 0.6).
   A player's way is made of the moves its client sent since the last tick and of the step the
   server makes with its own copy of the player (src/game/sim/player_blocks.rs), so somebody
   who runs or falls fast sets off every tripwire on the way and is caught by a cobweb between

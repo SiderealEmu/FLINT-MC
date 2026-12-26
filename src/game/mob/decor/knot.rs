@@ -55,7 +55,7 @@ impl Behavior for Knot {
         let Some(h) = hang_mut(m) else { return };
         let t = h.since_check;
         h.since_check += 1;
-        if t >= 100 {
+        if t >= super::LOOKS_EVERY {
             h.since_check = 0;
             if !survives(m, cx) {
                 super::fall(m, cx);

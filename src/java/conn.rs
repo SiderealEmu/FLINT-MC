@@ -2804,10 +2804,10 @@ impl Play {
     fn send_light(&mut self) {
         let change = self.world.edits_begun();
         for (p, known, lost) in self.loaded.surrounded() {
-            if self.far_sent.contains(&p) || !(self.world.light_since(p, known) || lost && self.world.light_from_beside(p)) {
+            if self.far_sent.contains(&p) {
                 continue;
             }
-            let Some(light) = self.world.java_light(p) else { continue };
+            let Some(light) = self.world.java_light_since(p, known, lost) else { continue };
             self.c.send(cb::LIGHT_UPDATE, |b| {
                 b.var(p.x);
                 b.var(p.z);
@@ -2931,19 +2931,28 @@ impl Play {
         for s in self.bared.around(&self.world, eyes) {
             self.blocks_changed(&s);
         }
-        let up = self.high_air.around(eyes);
+        let up = self.high_air.around(&self.world, eyes);
         self.tell_biomes(&up);
     }
 
-    /// Tell the client of all biomes in these of its chunks.
-    fn tell_biomes(&mut self, list: &[ChunkPos]) {
+    /// Tell the client of the biomes in these of its chunks, up to these heights.
+    fn tell_biomes(&mut self, list: &[crate::world::high_air::Tell]) {
         if list.is_empty() {
             return;
         }
-        let there: Vec<_> = list.iter().filter_map(|&p| Some((p, self.world.shown_biomes(p)?))).collect();
+        let (mut there, mut lost) = (Vec::with_capacity(list.len()), Vec::new());
+        for &(p, to) in list {
+            let Some((biomes, from)) = self.world.biomes_told(p, to) else {
+                lost.push(p);
+                continue;
+            };
+            if from == crate::world::high_air::NOWHERE {
+                self.high_air.all_told(p);
+            }
+            there.push((p, biomes));
+        }
         self.send_biomes(there.iter());
-        if there.len() < list.len() {
-            let lost: Vec<_> = list.iter().filter(|p| there.iter().all(|t| t.0 != **p)).copied().collect();
+        if !lost.is_empty() {
             self.chunks_again(&lost);
         }
     }
@@ -2951,7 +2960,7 @@ impl Play {
     /// Before the client is told of blocks at these places: they may take their colour from
     /// biomes it does not know of.
     fn biomes_beside(&mut self, places: impl Iterator<Item = [i32; 3]>) {
-        let up = self.high_air.beside(places);
+        let up = self.high_air.beside(&self.world, places);
         self.tell_biomes(&up);
     }
 

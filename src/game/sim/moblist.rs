@@ -5,11 +5,14 @@
 //! (`sections.rs`).
 
 use super::Entity;
+use super::at_rest::{Either, Rest, Up};
 use super::sections::{Entry, Lives, Reach, Sections, turn};
 use super::tagged::{MOST, Tagged};
 use crate::game::crew::{Shares, crew};
 use crate::game::mob::Mob;
+use crate::game::mob::at_rest::Missed;
 use super::meanwhile::{Loans, back};
+use super::mobs::Mark as Seen;
 use crate::game::physics::Aabb;
 use crate::memory::slim;
 use parking_lot::Mutex;
@@ -107,6 +110,8 @@ macro_rules! logged {
             /// Goes up when all were lent out at once. (Of one lent out alone, its own
             /// `Listed::lent` tells.)
             pub swept: u64,
+            /// Those that are left out of what goes through all of them.
+            pub rest: Rest,
         }
 
         impl Deref for $list {
@@ -134,14 +139,32 @@ macro_rules! logged {
                 }
                 let e = back(&mut self.map, &self.loans).get_mut(id)?;
                 e.listed_mut().lent = self.sections.moment();
+                rouse(e, &mut self.rest);
                 Some(e)
+            }
+            /// Brings one that was left out to where it would be, for those who only look at it.
+            #[inline]
+            pub fn wake(&mut self, id: i32) {
+                if let Some(missed) = self.rest.wake(id) {
+                    let e = self.own().get_mut(&id).expect("who is at rest is here");
+                    e.listed_mut().asleep = false;
+                    e.catch_up(missed);
+                }
+            }
+            #[inline]
+            fn wake_all(&mut self) {
+                if !self.rest.is_empty() {
+                    self.rest.ids().into_iter().for_each(|id| self.wake(id));
+                }
             }
             pub fn insert(&mut self, id: i32, mut e: $of) -> Option<$of> {
                 self.touched.one(id);
+                self.wake(id);
                 let arrived = self.sections.come(id, &mut e);
                 let new = (e.uuid(), e.kind());
                 let tags = e.tags_mut().filter(|t| !t.is_empty() && (arrived || !t.noted())).is_some();
                 let old = self.own().insert(id, e);
+                self.rest.comes(id);
                 if tags {
                     self.note_tags(id);
                 }
@@ -153,6 +176,7 @@ macro_rules! logged {
             /// Out of the list, for good or for its turn: `insert` finds its place kept.
             pub fn remove(&mut self, id: &i32) -> Option<$of> {
                 self.touched.one(*id);
+                self.wake(*id);
                 let e = self.own().remove(id)?;
                 slim(self.own());
                 if self.sections.go(*id, &e) {
@@ -167,6 +191,7 @@ macro_rules! logged {
                 let mut out = Vec::new();
                 for id in ids {
                     self.touched.one(id);
+                    self.wake(id);
                     if let Some(e) = self.own().remove(&id) {
                         self.sections.gives(id, &e);
                         out.push(e);
@@ -184,12 +209,14 @@ macro_rules! logged {
                     self.sections.takes(&mut e);
                     let tags = e.tags_mut().is_some_and(|t| t.unnoted());
                     self.own().insert(id, e);
+                    self.rest.comes(id);
                     if tags {
                         self.note_tags(id);
                     }
                 }
             }
             pub fn clear(&mut self) {
+                self.wake_all();
                 self.swept += 1;
                 self.touched.all();
                 self.own().clear();
@@ -197,6 +224,7 @@ macro_rules! logged {
             }
             /// To change them in ways that move nobody.
             pub fn still_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
+                self.wake_all();
                 self.swept += 1;
                 self.touched.all();
                 self.own().values_mut()
@@ -205,15 +233,19 @@ macro_rules! logged {
             #[allow(dead_code)]
             #[inline]
             pub fn secretly_one(&mut self, id: i32) -> Option<&mut $of> {
-                self.own().get_mut(&id)
+                let e = back(&mut self.map, &self.loans).get_mut(&id)?;
+                rouse(e, &mut self.rest);
+                Some(e)
             }
             /// To change them in ways that nobody else can tell: what was sent to clients.
             #[allow(dead_code)]
             pub fn secretly_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
+                self.wake_all();
                 self.own().values_mut()
             }
             #[allow(dead_code)]
             pub fn values_mut(&mut self) -> $kind::ValuesMut<'_, i32, $of> {
+                self.wake_all();
                 self.swept += 1;
                 self.touched.all();
                 self.sections.adrift = true;
@@ -221,6 +253,7 @@ macro_rules! logged {
             }
             #[allow(dead_code)]
             pub fn retain(&mut self, f: impl FnMut(&i32, &mut $of) -> bool) {
+                self.wake_all();
                 self.swept += 1;
                 self.touched.all();
                 self.own().retain(f);
@@ -488,6 +521,7 @@ macro_rules! logged {
             type IntoIter = $kind::IterMut<'a, i32, $of>;
             fn into_iter(self) -> Self::IntoIter {
                 self.touched.all();
+                self.wake_all();
                 self.swept += 1;
                 self.sections.adrift = true;
                 self.own().iter_mut()
@@ -511,6 +545,16 @@ logged!(
     Entity,
     hash_map
 );
+
+/// One that is about to be changed is awake.
+#[inline]
+fn rouse(e: &mut impl Lives, rest: &mut Rest) {
+    if e.listed().asleep {
+        let missed = rest.wake(e.listed().id).unwrap_or_default();
+        e.listed_mut().asleep = false;
+        e.catch_up(missed);
+    }
+}
 
 fn has_tag(e: &impl Lives, tag: &str) -> bool {
     e.tags().has(tag)
@@ -572,30 +616,114 @@ impl MobList {
         let m = back(&mut self.map, &self.loans).get_mut(&id).filter(|m| !m.removed)?;
         self.touched.one(id);
         m.listed.lent = self.sections.moment();
+        rouse(m, &mut self.rest);
         let was = m.pos;
         let out = f(m);
         debug_assert_eq!(was, m.pos);
         Some(out)
     }
 
-    /// What `f` finds of each mob, in the order of their ids, worked out on every core. What it
-    /// changes nobody else can tell (`secretly_mut`).
-    pub fn of_each<R: Send>(&mut self, f: impl Fn(i32, &mut Box<Mob>, &mut Vec<R>) + Sync) -> Vec<R> {
-        shared_out(self.own().iter_mut().map(|(&id, m)| (id, m)).collect(), |id, m, out| f(id, m, out))
+    /// Those that are not at rest, which are not alive, carry nobody and have not gone.
+    pub fn busy(&self) -> impl Iterator<Item = (i32, &Mob)> {
+        self.busy_in(i32::MIN, i32::MAX).map(|(id, m)| (id, &**m))
+    }
+
+    /// How many those are.
+    pub fn busy_ones(&self) -> usize {
+        self.map.len() - self.rest.len().min(self.map.len())
+    }
+
+    /// The first of them after `last` up to `newest`, and the others.
+    pub fn busy_in(&self, last: i32, newest: i32) -> impl Iterator<Item = (i32, &Box<Mob>)> {
+        let span = (after(last, newest), Bound::Included(newest));
+        match self.rest.few_up(self.map.len()) {
+            None => Either::All(Up { all: self.map.range(span), rest: self.rest.from(last) }),
+            Some(up) => Either::Few(within(up, last, newest).iter().filter_map(|id| Some((*id, self.map.get(id)?)))),
+        }
+    }
+
+    /// What `f` finds of each mob that is not at rest, in the order of their ids, worked out on every
+    /// core. What it changes nobody else can tell (`secretly_mut`).
+    pub fn of_busy<R: Send>(&mut self, f: impl Fn(i32, &mut Box<Mob>, &mut Vec<R>) + Sync) -> Vec<R> {
+        let map = back(&mut self.map, &self.loans);
+        if self.rest.many_gone(map.len()) {
+            self.rest.forget_gone(|id| map.contains_key(id));
+        }
+        if let Some(up) = self.rest.few_up(map.len()).filter(|up| up.len() < FEW) {
+            let mut out = Vec::new();
+            for id in up {
+                if let Some(m) = map.get_mut(id) {
+                    f(*id, m, &mut out);
+                }
+            }
+            return out;
+        }
+        shared_out(Up { all: map.iter_mut(), rest: self.rest.from(i32::MIN) }.collect(), |id, m, out| f(id, m, out))
     }
 
     /// The same without changing any.
-    pub fn seen_of_each<R: Send>(&self, f: impl Fn(i32, &Mob, &mut Vec<R>) + Sync) -> Vec<R> {
-        shared_out(self.map.iter().map(|(&id, m)| (id, &**m)).collect(), |id, m, out| f(id, m, out))
+    pub fn seen_of_busy<R: Send>(&self, f: impl Fn(i32, &Mob, &mut Vec<R>) + Sync) -> Vec<R> {
+        shared_out(self.busy().collect(), |id, m, out| f(id, m, out))
     }
 
-    /// To change those after `last`, up to `newest`, one by one, each being settled
-    /// (`Sections::had_turn`) after it.
-    pub fn turns(&mut self, last: i32, newest: i32) -> (impl Iterator<Item = (i32, &mut Box<Mob>)>, &mut Sections) {
+    /// To change those after `last`, up to `newest`, that are not at rest, one by one, each being
+    /// settled (`Sections::had_turn`) after it.
+    pub fn turns(&mut self, last: i32, newest: i32) -> (Turns<'_>, &mut Sections) {
         self.touched.all();
         self.settle();
-        let after = if last < newest { (Bound::Excluded(last), Bound::Included(newest)) } else { (Bound::Excluded(newest), Bound::Included(newest)) };
-        (back(&mut self.map, &self.loans).range_mut(after).map(|(&id, m)| (id, m)), &mut self.sections)
+        let map = back(&mut self.map, &self.loans);
+        let turns = match self.rest.few_up(map.len()) {
+            None => Turns::All(Up { all: map.range_mut((after(last, newest), Bound::Included(newest))), rest: self.rest.from(last.min(newest)) }),
+            Some(up) => Turns::Few(within(up, last, newest).iter(), map),
+        };
+        (turns, &mut self.sections)
+    }
+
+    /// `turns`, of whom several are held at once.
+    pub fn turns_at_once(&mut self, last: i32, newest: i32) -> impl Iterator<Item = (i32, &mut Box<Mob>)> {
+        self.touched.all();
+        self.settle();
+        Up { all: back(&mut self.map, &self.loans).range_mut((after(last, newest), Bound::Included(newest))), rest: self.rest.from(last.min(newest)) }
+    }
+
+    /// These may miss so much of what comes, and are where things tick or not.
+    pub fn lie_down(&mut self, who: Vec<(Seen, Missed, bool)>) {
+        for (m, ..) in &who {
+            if let Some(m) = self.own().get_mut(&m.id) {
+                m.listed.asleep = true;
+            }
+        }
+        self.rest.lie_down(who, self.map.keys().copied());
+    }
+}
+
+/// Where those after `last` begin, if some may come up to `newest`.
+fn after(last: i32, newest: i32) -> Bound<i32> {
+    Bound::Excluded(last.min(newest))
+}
+
+/// The ids after `last`, up to `newest`.
+fn within(ids: &[i32], last: i32, newest: i32) -> &[i32] {
+    let ids = &ids[ids.partition_point(|id| *id <= last)..];
+    &ids[..ids.partition_point(|id| *id <= newest)]
+}
+
+/// Mobs that have their turns, lent out one by one.
+pub enum Turns<'a> {
+    All(Up<'a, btree_map::RangeMut<'a, i32, Box<Mob>>>),
+    Few(std::slice::Iter<'a, i32>, &'a mut BTreeMap<i32, Box<Mob>>),
+}
+
+impl Turns<'_> {
+    #[inline]
+    pub fn next(&mut self) -> Option<(i32, &mut Box<Mob>)> {
+        match self {
+            Turns::All(all) => all.next(),
+            Turns::Few(ids, map) => {
+                let id = ids.find(|id| map.contains_key(id))?;
+                Some((*id, map.get_mut(id)?))
+            }
+        }
     }
 }
 
