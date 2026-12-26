@@ -189,6 +189,8 @@ pub struct Settings {
     pub watch: bool,
     /// Who may get plugins from the network (`/plugins get`, `update`).
     pub downloads: Downloads,
+    /// Where Modrinth answers those who get packs from there.
+    pub modrinth: String,
     /// The plugins `collect` loaded before the world opened, until the game takes them.
     pub preloaded: Preloaded,
 }
@@ -219,6 +221,7 @@ impl Default for Settings {
             network: Arc::default(),
             watch: false,
             downloads: Downloads::default(),
+            modrinth: updates::modrinth::site(),
             preloaded: Preloaded::default(),
         }
     }
