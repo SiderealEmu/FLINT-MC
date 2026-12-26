@@ -607,7 +607,7 @@ impl Sim {
         m.spawn_reason = SpawnReason::TrialSpawner;
         m.pos = pos;
         m.old_pos = pos;
-        let yaw = mob::wrap_degrees(rng.float() * 360.0);
+        let yaw = rng.float() * 360.0;
         (m.yaw, m.head_yaw, m.body_yaw, m.old_yaw, m.pitch) = (yaw, yaw, yaw, yaw, 0.0);
         if t.is_a(mob::types_gen::base::MOB) {
             let mut cx = env.cx(&region, &scene, &mut out);
