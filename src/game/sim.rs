@@ -889,7 +889,7 @@ impl Entity {
     /// A new one at the origin, at rest.
     fn new(body: Body) -> Entity {
         Entity {
-            uuid: Uuid::from_u128(fastrand::u128(..)),
+            uuid: uuid::Builder::from_random_bytes(fastrand::u128(..).to_be_bytes()).into_uuid(),
             pos: [0.0; 3],
             listed: Default::default(),
             vel: [0.0; 3],
