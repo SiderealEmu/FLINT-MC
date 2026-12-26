@@ -111,9 +111,12 @@ function lying({ bind_pose_rotation: rotation, ...bone }) {
 }
 
 /** All geometry in the files of an add-on, by its name (`geometry.table`). */
-export function geometries(addon) {
+export const geometries = addon => shapesOf(addon.all(addon.resources, 'models').map(([, file]) => file), name => addon.game.shape(name))
+
+/** The geometry in these files. `known`: what is not in them, for those that add to it. */
+export function shapesOf(files, known = () => undefined) {
   const all = new Map()
-  for (const [, file] of addon.all(addon.resources, 'models')) {
+  for (const file of files) {
     for (const one of file['minecraft:geometry'] ?? []) {
       const { identifier, ...about } = one.description ?? {}
       if (identifier) all.set(identifier, { ...one, description: about })
@@ -128,7 +131,7 @@ export function geometries(addon) {
     }
   }
   for (const [name, one] of all) {
-    const like = one.like && all.get(one.like)
+    const like = one.like && (all.get(one.like) ?? known(one.like))
     if (!like) continue
     const own = new Map(one.bones.map(bone => [bone.name, bone]))
     const bones = like.bones.map(bone => ({ ...bone, ...own.get(bone.name) }))

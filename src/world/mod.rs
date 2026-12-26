@@ -2303,6 +2303,12 @@ impl World {
         Some(f(&c))
     }
 
+    /// A look at a chunk at the edge of the land that is there, one that waits to be made whole
+    /// (`Pipeline::with_begun`).
+    pub fn with_begun_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> Option<R> {
+        self.gen_pipeline()?.with_begun(pos, f)
+    }
+
     /// Like `with_loaded_chunk`, reading the chunk from disk when it is not in memory
     /// (never generates one): vanilla's structure lookups load the chunks holding starts.
     pub fn with_existing_chunk<R>(&self, pos: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> Option<R> {

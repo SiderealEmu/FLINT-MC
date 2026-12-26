@@ -480,7 +480,8 @@ impl Sim {
         let push_dir = if extending { dir } else { opposite(dir) };
         // (The clients move the blocks they have there.)
         self.tell_bared();
-        let bared = self.world.bared_by(&r.to_push, true);
+        let stones: Vec<P> = r.to_push.iter().zip(&shapes).filter(|(_, s)| crate::world::buried::rock(**s)).map(|(p, _)| *p).collect();
+        let bared = self.world.bared_by(&stones, true);
         self.tell_these(None, bared);
         // Bedrock draws the move from the arm and the blocks it takes along.
         let attached: Vec<P> = r.to_push.iter().rev().copied().collect();

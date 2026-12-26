@@ -1,0 +1,14 @@
+{
+  "format_version": "1.21.90",
+  "minecraft:block": {
+    "description": {
+      "identifier": "ground:clock",
+      "traits": { "minecraft:placement_direction": { "enabled_states": ["minecraft:cardinal_direction"] } },
+      "states": { "ground:time": [0, 1, 2, 3, 4, 5, 6, 7] }
+    },
+    "components": {
+      "minecraft:tick": { "interval_range": [5, 5], "looping": true },
+      "minecraft:custom_components": ["ground:clock"]
+    }
+  }
+}

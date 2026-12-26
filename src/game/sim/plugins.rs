@@ -3249,6 +3249,24 @@ impl pl::Host for Sim {
         Ok(())
     }
 
+    fn cursor_item(&self, id: i32) -> Option<pl::ItemStack> {
+        api_stack(&self.players.get(&id)?.inv.cursor)
+    }
+
+    fn set_cursor_item(&mut self, id: i32, item: Option<&pl::ItemStack>) -> Result<(), String> {
+        let stack = slot_stack(item)?;
+        self.players.get_mut(&id).ok_or("that player is not online")?.inv.set_cursor(stack);
+        Ok(())
+    }
+
+    fn boost_glide(&mut self, id: i32, rocket: Option<&pl::ItemStack>) -> Result<i32, String> {
+        self.plug_boost_glide(id, rocket)
+    }
+
+    fn attack_strength(&self, id: i32) -> f32 {
+        self.charge_of(id)
+    }
+
     fn held_slot(&self, id: i32) -> Option<u32> {
         self.players.get(&id).map(|p| p.inv.selected as u32)
     }
@@ -4708,7 +4726,15 @@ impl pl::Host for Sim {
         // Forward to the next time the clock shows this, so days never run backwards.
         let total = self.clock_ticks(wt::OVERWORLD);
         let ahead = (ticks as i64 - total.rem_euclid(24000)).rem_euclid(24000);
-        self.set_clock(wt::OVERWORLD, total + ahead);
+        Sim::set_clock(self, wt::OVERWORLD, total + ahead);
+    }
+
+    fn clock(&self) -> i64 {
+        self.clock_ticks(wt::OVERWORLD)
+    }
+
+    fn set_clock(&mut self, ticks: i64) {
+        Sim::set_clock(self, wt::OVERWORLD, ticks);
     }
 
     fn game_time(&self) -> u64 {

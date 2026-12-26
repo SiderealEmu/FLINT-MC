@@ -222,6 +222,11 @@ impl Script {
 
     /// The first instance has made this of it.
     fn keep(&self, made: String) {
+        if self.is_addon() {
+            // (Its things are read again at every start, and its scripts with them.)
+            let _ = self.made.set(made);
+            return;
+        }
         let kept = Kept { runner: runner().into(), files: self.files.lock().clone(), made };
         let text = serde_json::to_vec(&kept).unwrap_or_default();
         // (Whoever reads it meanwhile gets a whole one. One that a power cut left in pieces is made anew.)
@@ -272,8 +277,7 @@ impl Script {
     pub fn asks(&self) -> &Asks {
         self.asks.get_or_init(|| {
             if self.is_addon() {
-                // (What is made of one asks for nothing beyond the game.)
-                return Asks { wants: Some(Powers::of_those(|_| false)), db: false };
+                return Asks { wants: Some(self.pack().map_or(Powers::NONE, |pack| addons::powers(&pack))), db: false };
             }
             let made = self.made.get().and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok());
             // (The first line has all names that scripts are given.)
@@ -319,7 +323,15 @@ pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Optio
     source.func_wrap("png", |_: Of<T>, (width, height, pixels): (u32, u32, Vec<u8>)| {
         Ok((crate::skin::image::Image::from_rgba(width, height, &pixels).map(|i| i.encode_png()),))
     })?;
+    source.func_wrap("game", |_: Of<T>, (path,): (String,)| Ok((addons::game_file(&path),)))?;
+    source.func_wrap("game-picture", |_: Of<T>, (path, how, most): (String, String, u32)| {
+        let found = ["png", "tga"].iter().find_map(|ending| addons::game_file(&format!("{path}.{ending}")));
+        Ok((found.and_then(|found| addons::picture(&found, &how, most).ok()),))
+    })?;
     source.func_wrap("java-item", |_: Of<T>, (name, data): (String, u32)| Ok((addons::java_item(&name, data),)))?;
+    source.func_wrap("bedrock-item", |_: Of<T>, (name,): (String,)| Ok((addons::bedrock_item(&name),)))?;
+    source.func_wrap("java-block", |_: Of<T>, (name, states): (String, String)| Ok((addons::java_block(&name, &states),)))?;
+    source.func_wrap("bedrock-block", |_: Of<T>, (block,): (String,)| Ok((addons::bedrock_block(&block),)))?;
     source.func_wrap("mob-has", |_: Of<T>, (mob, what): (String, String)| Ok((super::mobs::has(&mob, &what),)))?;
     source.func_wrap("java-sound", |_: Of<T>, (name,): (String,)| Ok((addons::java_sound(&name),)))
 }

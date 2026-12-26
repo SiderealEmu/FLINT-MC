@@ -1,0 +1,126 @@
+# The scripts of an add-on for Bedrock, with a player of each edition.
+
+before every test
+  Alex joins as an operator in survival
+
+test Everything that the checks ask for
+  console runs /scriptevent ground:run now
+  wait 3 seconds
+  Alex sees "ground: all is well" in chat
+
+test A welcome, and a word in chat
+  Alex sees "Welcome, Alex" in chat
+  Alex says !coins
+  Alex sees "Alex has 0 coins" in chat
+  Alex does not see "!coins" in chat
+
+test Blocks that are broken, and one that is not
+  console runs /setblock 2 -60 0 minecraft:dirt
+  Alex breaks 2 -60 0
+  Alex sees "a coin for minecraft:dirt" in chat
+  Alex says !coins
+  Alex sees "Alex has 1 coins" in chat
+  console runs /setblock 2 -60 0 minecraft:gold_block
+  console runs /give Alex minecraft:diamond_pickaxe
+  Alex breaks 2 -60 0
+  check block 2 -60 0 minecraft:gold_block
+
+test A lamp that is charged until it is lit
+  console runs /setblock 2 -60 0 ground:lamp
+  Alex sees "a lamp at 2 instead of minecraft:air" in chat
+  Alex uses 2 -60 0
+  check block 2 -60 0 ground:lamp[lit=false,charge=1]
+  wait 1 seconds
+  Alex uses 2 -60 0
+  wait 1 seconds
+  Alex uses 2 -60 0
+  check block 2 -60 0 ground:lamp[lit=false,charge=3]
+  wait 1 seconds
+  Alex uses 2 -60 0
+  check block 2 -60 0 ground:lamp[lit=true,charge=3]
+  Alex breaks 2 -60 0
+  Alex sees "Alex broke a lamp of 3" in chat
+
+test A clock that goes by itself
+  console runs /setblock 2 -60 2 ground:clock
+  check block 2 -60 2 ground:clock[time=3]
+  check block 2 -60 2 ground:clock[time=7]
+  console runs /tp Alex 2.5 -59 2.5
+  Alex sees "tick, tock" in chat
+
+test The wand, in the air and on a block
+  console runs /give Alex ground:wand
+  Alex uses
+  Alex sees "ground:wand of 7" in chat
+  Alex uses 2 -61 0
+  Alex sees "the wand on minecraft:grass_block" in chat
+
+test A command with words of its own
+  Alex runs /paint red Alex 3
+  Alex sees "It is painted" in chat
+  Alex sees "Alex in red, 3 times" in chat
+  Alex runs /ground:paint green @a
+  Alex sees "Alex in green, 1 times" in chat
+
+test A chicken that dies, and one that is safe
+  console runs /summon minecraft:chicken 1 -60 0 {NoAI:1b}
+  console runs /item replace entity Alex weapon.mainhand with minecraft:diamond_sword
+  Alex hits @e[type=minecraft:chicken,limit=1]
+  Alex sees "a chicken died of entityAttack, by Alex" in chat
+  console runs /summon minecraft:pig 1 -60 0 {NoAI:1b,CustomName:"Safe"}
+  Alex hits @e[type=minecraft:pig,limit=1]
+  wait 1 seconds
+  check entity @e[type=minecraft:pig,nbt={Health:10.0f}]
+
+test Forms, one after the other
+  Alex runs /scriptevent ground:ask x
+  Alex sees "What will it be?" in the form
+  Alex presses "Apples"
+  Alex fills "How many" with "6"
+  Alex fills "Kind" with "green"
+  Alex sends
+  Alex sees "6 for Kim" in the form
+  Alex presses "Yes"
+  Alex sees "6 wrapped, kind 1, for Kim: 0" in chat
+  Alex has 6 minecraft:apple
+
+test Functions, one of them every tick
+  console runs /give Alex minecraft:dirt 5
+  console runs /tag Alex add wants_tricks
+  Alex sees "you have Alex" in chat
+  Alex sees "it says done" in chat
+  check block 6 -60 5 ground:lamp[lit=true]
+  Alex has ground:wand
+  Alex has 0 minecraft:dirt
+  check entity @e[type=ground:mole,name=Digger,tag=grown]
+  console runs /setblock 0 -61 0 minecraft:gold_block
+  console runs /tp Alex 0.5 -60 0.5
+  check entity @a[name=Alex,nbt={active_effects:[{id:"minecraft:levitation"}]}]
+
+test A function by its name
+  Alex runs /function ground:tricks/all
+  Alex sees "you have Alex" in chat
+
+test What somebody has in the bag
+  console runs /give Alex minecraft:feather 5
+  console runs /give Alex ground:wand
+  Alex selects ground:wand
+  Alex runs /function ground:bag
+  Alex sees "feathers" in chat
+  Alex sees "five of them" in chat
+  Alex sees "a wand in the hand" in chat
+  Alex sees "no bones" in chat
+  Alex sees "at most nine" in chat
+  Alex does not see "six"
+  Alex does not see "bones here"
+  Alex does not see "a wand on the head"
+
+test An effect of its own, for all and for one
+  Kim joins
+  console runs /scriptevent ground:puff alone
+  Alex sees ground:puff particles
+  Kim does not see ground:puff particles
+  console runs /scriptevent ground:puff all
+  Kim sees ground:puff particles
+  Alex runs /particle ground:puff ~ ~1 ~
+  Alex runs /particle ground:puff{variables:{"wide":2.0}} ~ ~1 ~

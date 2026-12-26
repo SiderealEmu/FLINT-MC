@@ -244,6 +244,17 @@ fn save_living(m: &Mob, c: &mut Picked) {
     }
 }
 
+/// What a mob that comes with new land is like that others are not. Vanilla keeps it in the chunk as
+/// saved data until the land is done, and what is read back has no more health than its maximum, which
+/// `finalizeSpawn` may have made lower (horses, llamas); and a pillager picks up what lies about only
+/// once it was read (`readAdditionalSaveData`).
+pub fn read_back(m: &mut Mob) {
+    m.set_health(m.health);
+    if m.ty == super::types_gen::id::PILLAGER {
+        m.can_pick_up_loot = true;
+    }
+}
+
 /// A saved mob back as a live one with a new entity id. None for types Flint does not keep
 /// as mobs, for players and fishing bobbers, and for broken data.
 pub fn load(c: &Compound, id: i32) -> Option<Mob> {

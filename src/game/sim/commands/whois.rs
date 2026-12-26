@@ -292,7 +292,9 @@ impl Sim {
                 self.player_command(id, &line);
             }
             Job::Server { line, rcon, reply } => {
+                self.cmd.typed = !rcon;
                 let out = self.console_command(&line, rcon);
+                self.cmd.typed = false;
                 let _ = reply.send(out);
             }
             Job::Management { method, param, conn, reply } => {

@@ -78,7 +78,7 @@ server::spin_model(cog, ModelAxis::Y, 0.0)?;
   in its place (the gems example's drive shaft), or put the model beside it (its gem
   cutter's cog).
 - Up to 512 models in all, with 256 boxes and 16 pictures each (square PNG, 8x8 to
-  64x64). A box may be turned up to 45 degrees round one axis, as in Java models.
+  256x256, or [one that moves](blocks.md#pictures-that-move)). A box may be turned up to 45 degrees round one axis, as in Java models.
   Bedrock does not draw pictures turned by a quarter turn on a face.
 - Checked so far with scripted clients of both editions: Java gets the display, the
   pack's files and rotations a quarter turn apart every five ticks; Bedrock gets the

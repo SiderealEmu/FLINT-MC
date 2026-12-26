@@ -1828,6 +1828,13 @@ what it sends.
   (`plugin-sdk/js/scripts/addon`): its JSON becomes what a plugin's `content` is made of, with geometry as the boxes of a Java
   block model. `src/plugin/addons.rs` unpacks it, turns its pictures into what both editions take, and knows Java's names of
   Bedrock's items, blocks of all versions and sounds. All of it is read once, as the server starts, and let go of then.
+  The add-on's scripts run in the same instance: `addon/api` is Mojang's `@minecraft/server` and `@minecraft/server-ui`, written with
+  the SDK. What an add-on names and does not bring is the game's own (`addon/game.js`): those files come from Mojang's samples, one by
+  one, and stay in the cache (`vanilla::bedrock::file`). Commands in Bedrock's words become Java's, or, where there is no such command, a call of the add-on's own that does it.
+  Where a plugin names one of the game's own pictures, it is put in as soon as the plugin's content is there
+  (`src/plugin/game_pictures.rs`), so nothing after that has to know. A picture that moves is cut to its first one at the same
+  place, and that PNG carries the whole column along in a chunk of its own, which only what writes the packs looks for
+  (`src/plugin/moving.rs`): colours, cracks, icons and forms all see an ordinary picture.
   Plugins in C# hold .NET's runtime (Mono), which interprets them. `plugin-sdk/csharp/runner` makes one WebAssembly module of it
   and of what is between it and the server, in Rust, before Flint is built. The SDK's tool (`plugin-sdk/csharp/tool`)
   copies that for each plugin and puts into it the plugin's code, what that uses of .NET's libraries, and only those of the

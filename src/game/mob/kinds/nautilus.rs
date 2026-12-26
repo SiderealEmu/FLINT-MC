@@ -330,8 +330,7 @@ pub fn bring_mount(m: &mut Mob, cx: &mut Cx) {
     let mut n = Mob::new(ty::ZOMBIE_NAUTILUS, 0, m.pos, reason);
     n.persistent = reason == SpawnReason::Structure;
     (n.yaw, n.head_yaw, n.body_yaw) = (m.yaw, m.yaw, m.yaw);
-    let b = n.b;
-    b.finalize_spawn(&mut n, cx, &mut Group::default());
+    m.finalize_other(&mut n, cx, &mut Group::default());
     m.jockey = Some(Jockey::RideNew(Box::new(n)));
 }
 

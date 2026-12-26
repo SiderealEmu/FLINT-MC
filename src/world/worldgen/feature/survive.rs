@@ -86,10 +86,8 @@ pub trait View {
     fn height_at(&self, hm: Hm, x: i32, z: i32) -> i32;
     fn anchors(&self) -> Anchors;
     fn outside_height(&self, y: i32) -> bool;
-    /// `getRawBrightness(pos, 0)`: a chunk that is being made counts as lit by the sky.
-    fn raw_brightness(&self, _p: P) -> i32 {
-        15
-    }
+    /// `getRawBrightness(pos, 0)`.
+    fn raw_brightness(&self, p: P) -> i32;
     /// Nobody stands in the block (`isUnobstructed`): so it is while a world is made.
     fn unobstructed(&self, _p: P) -> bool {
         true
@@ -112,6 +110,13 @@ impl View for Region<'_> {
     }
     fn outside_height(&self, y: i32) -> bool {
         self.is_outside_build_height(y)
+    }
+    /// Land that is being made is dark. (Vanilla says 15 as long as its light engine knows nothing of a
+    /// chunk, but once one of those around was done with `initialize_light` there is empty light up to a
+    /// section above their blocks, and that is so for nearly every chunk but the first.) So no
+    /// wheat stays in the farms of woodland mansions.
+    fn raw_brightness(&self, _p: P) -> i32 {
+        if self.frozen_wg.is_some() { 15 } else { 0 }
     }
 }
 

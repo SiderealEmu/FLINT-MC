@@ -24,3 +24,11 @@ test Its particles work in the game's own command
   Alex joins at 0 -60 0
   console runs /particle party:puff{color:[1.0,0.5,0.5],scale:2.0} 0 -59 0 0.5 0.5 0.5 0 5
   Alex sees party:puff particles
+
+test A fountain plays as its file says
+  Alex joins at 0 -60 0
+  Alex runs /party fountain 5
+  Alex sees "A fountain plays"
+  Alex sees party:fountain particles
+  console runs /particle party:fountain{variables:{high:9}} 0 -60 5
+  Alex sees party:fountain particles
