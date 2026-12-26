@@ -30,6 +30,10 @@ pub struct Files<'a> {
     /// Pictures that are others in other colours (`atlases/*.json`), as with the trims of armour: which one, and the lists of
     /// the colours it has and of those it gets.
     recoloured: BTreeMap<String, [String; 3]>,
+    /// Pictures that models know by another name than their file's (`atlases/*.json` too): single ones, and what stands
+    /// in place of a folder's name.
+    renamed: BTreeMap<String, String>,
+    folders: Vec<[String; 2]>,
 }
 
 /// More pictures made of others are not looked at.
@@ -55,7 +59,21 @@ impl<'a> Files<'a> {
         }
         let atlases = packs.iter().filter(|(path, _)| path.split('/').nth(2) == Some("atlases") && path.ends_with(".json"));
         let read: Vec<Json> = atlases.filter_map(|(_, bytes)| serde_json::from_slice(bytes).ok()).collect();
+        let (mut renamed, mut folders) = (BTreeMap::new(), Vec::new());
         for source in read.iter().filter_map(|a| a["sources"].as_array()).flatten() {
+            let text = |key: &str| source[key].as_str();
+            match text("type").map(|t| t.trim_start_matches("minecraft:")) {
+                Some("directory") => {
+                    let two = text("prefix").zip(text("source")).map(|(name, folder)| [name.to_string(), format!("{}/", folder.trim_end_matches('/'))]);
+                    folders.extend(two.filter(|[name, folder]| name != folder));
+                    continue;
+                }
+                Some("single") => {
+                    renamed.extend(text("sprite").zip(text("resource")).map(|(name, file)| (full(name), full(file))));
+                    continue;
+                }
+                _ => {}
+            }
             let (Some(textures), Some(ways), Some(from)) = (source["textures"].as_array(), source["permutations"].as_object(), source["palette_key"].as_str())
             else {
                 continue;
@@ -69,7 +87,7 @@ impl<'a> Files<'a> {
                 }
             }
         }
-        Files { packs, games, recoloured }
+        Files { packs, games, recoloured, renamed, folders }
     }
 
     fn path(kind: &str, id: &str, end: &str) -> Option<String> {
@@ -88,7 +106,7 @@ impl<'a> Files<'a> {
 
     /// A picture by its name; of one that moves the first that is seen.
     pub fn picture(&self, id: &str) -> Option<Image> {
-        let Some([of, from, to]) = self.recoloured.get(id) else { return self.file(id) };
+        let Some([of, from, to]) = self.recoloured.get(id) else { return self.file(id).or_else(|| self.by_other_name(id)) };
         let mut image = self.file(of)?;
         let colours = |list: &str| {
             let (ns, name) = list.split_once(':')?;
@@ -108,6 +126,14 @@ impl<'a> Files<'a> {
             }
         }
         Some(image)
+    }
+
+    fn by_other_name(&self, id: &str) -> Option<Image> {
+        if let Some(file) = self.renamed.get(id) {
+            return self.file(file);
+        }
+        let (ns, name) = id.split_once(':')?;
+        self.folders.iter().filter_map(|[of, folder]| Some(format!("{ns}:{folder}{}", name.strip_prefix(of.as_str())?))).find_map(|file| self.file(&file))
     }
 
     fn file(&self, id: &str) -> Option<Image> {

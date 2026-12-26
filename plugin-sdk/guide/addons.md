@@ -223,6 +223,9 @@ plugins/
   with their collars and the young ones as well.
 - **Armour trims** of a pack's own are not seen on the armour on Bedrock: what it is trimmed with stands below its name.
 - **Two files**, one with `data/` and one with `assets/`, as many packs come, work the same: put both in `plugins/`.
+- **From Modrinth** Flint gets packs itself, with what they need, and later on their newer versions: `/plugins get modrinth:dungeons-and-taverns`
+  ([more](../README.md#getting-plugins-and-newer-versions)).
+- **Its id** is the name of its file without the version, so that a newer one is the same plugin: `terralith` for `Terralith_v3.0.0.zip`.
 - **A data pack alone** works there as well. It is only a matter of where you like it better.
 - It is read once, when the server starts. After a change of it start the server anew: `/reload` does not look at it again.
 - **One pack that is too old or broken does not take the others with it.** If its recipes, loot tables, predicates or advancements cannot be read,

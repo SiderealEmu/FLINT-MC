@@ -75,10 +75,12 @@ fn plain(text: &str) -> String {
 /// What it is called, as JSON. The pack says nothing of that but a description: its file's name does.
 pub fn about(file: &Path, names: &[String], read: &Files) -> Value {
     let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let stem = stem.split_once('=').map_or(stem.as_str(), |(_, name)| name);
+    let (given, stem) = stem.split_once('=').map_or((false, stem.as_str()), |(_, name)| (true, name));
     let meta = root(names).and_then(|root| loose(&read(&format!("{root}{META}")).ok()?)).unwrap_or_default();
     let description: String = plain(&words(&meta["pack"]["description"])).chars().take(200).collect();
-    json!({ "name": plain(&stem.replace('_', " ")), "description": description, "version": super::updates::version_in(stem).unwrap_or("1.0.0") })
+    // (Where the owner says which one it is, its name need not.)
+    let name = if given { super::updates::without_version(stem).to_string() } else { super::updates::pack_name(stem) };
+    json!({ "name": plain(&name.replace('_', " ")), "description": description, "version": super::updates::version_in(stem).unwrap_or("1.0.0") })
 }
 
 /// JSON as the game reads it, which allows a little more than JSON does: comments, and whatever stands behind the end.
@@ -496,7 +498,7 @@ mod tests {
     fn its_file_says_what_it_is_called() {
         let meta = r#"{"pack": {"description": ["§aGreen ", {"text": "and", "extra": [" more"]}]}}"#;
         let named = |file: &str| about(Path::new(file), &["x/pack.mcmeta".into()], &|_| Ok(meta.as_bytes().to_vec()));
-        assert_eq!(named("plugins/cool=Cool_Pack-1.4.zip"), json!({ "name": "Cool Pack-1.4", "description": "Green and more", "version": "1.4" }));
+        assert_eq!(named("plugins/cool=Cool_Pack-1.4.zip"), json!({ "name": "Cool Pack", "description": "Green and more", "version": "1.4" }));
         assert_eq!(named("plugins/§lCool.zip")["name"], "Cool");
         assert_eq!(named("plugins/§lCool.zip")["version"], "1.0.0");
     }
