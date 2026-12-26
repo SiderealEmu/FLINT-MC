@@ -76,6 +76,23 @@ pub fn read(t: &Tag) -> Option<Transformation> {
     Some(decompose(&m))
 }
 
+/// What `read` makes of `t` written down with some of its four parts put in the place of what they were. None when it
+/// makes nothing of it, and when a part is a compound, which would merge with what is there.
+pub fn change(t: &Transformation, parts: &Compound) -> Option<Transformation> {
+    let mut t = Transformation { left: normalize(t.left), right: normalize(t.right), ..*t };
+    for (k, v) in &parts.0 {
+        match k.as_str() {
+            _ if matches!(v, Tag::Compound(_)) => return None,
+            "translation" => t.translation = floats(v)?,
+            "left_rotation" => t.left = quat(v)?,
+            "scale" => t.scale = floats(v)?,
+            "right_rotation" => t.right = quat(v)?,
+            _ => {}
+        }
+    }
+    Some(t)
+}
+
 pub fn write(t: &Transformation) -> Compound {
     let list = |v: &[f32]| Tag::List(5, v.iter().map(|&x| Tag::Float(x)).collect());
     let mut c = Compound::new();
@@ -284,6 +301,31 @@ mod tests {
 
     fn floats_tag(v: &[f32]) -> Tag {
         Tag::List(5, v.iter().map(|&x| Tag::Float(x)).collect())
+    }
+
+    #[test]
+    fn parts_change_as_if_all_were_written_and_read() {
+        let floats = |v: &[f32]| Tag::List(5, v.iter().map(|x| Tag::Float(*x)).collect());
+        let t = Transformation { translation: [1.0, -2.5, 3.0], left: [0.1, 0.7, -0.2, 0.66], scale: [2.0, 3.0, 4.0], right: [0.0, 0.3827, 0.0, 0.9239] };
+        let some = [
+            ("translation", floats(&[4.0, 5.0, 6.0])),
+            ("left_rotation", floats(&[0.0, 0.5, 0.0, 0.5])),
+            ("scale", floats(&[7.0, 7.0, 7.0])),
+            ("scale", floats(&[7.0, 7.0])),
+            ("scale", floats(&[7.0, 7.0, 7.0, 8.0])),
+            ("right_rotation", floats(&[1.0, 0.0, 0.0, 1.0])),
+            ("else", Tag::Int(3)),
+        ];
+        for n in 0..1 << some.len() {
+            let mut parts = Compound::new();
+            some.iter().enumerate().filter(|(i, _)| n >> i & 1 == 1).for_each(|(_, (k, v))| parts.insert(*k, v.clone()));
+            let mut whole = write(&t);
+            parts.0.iter().for_each(|(k, v)| whole.insert(k, v.clone()));
+            assert_eq!(change(&t, &parts), read(&Tag::Compound(whole)), "{parts:?}");
+        }
+        let mut turn = Compound::new();
+        turn.insert("left_rotation", Tag::Compound(Compound::new()));
+        assert_eq!(change(&t, &turn), None);
     }
 
     #[test]
