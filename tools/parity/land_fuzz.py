@@ -670,7 +670,7 @@ def dimensions(rng, made, van, n, per):
 def kept(e):
     """A block entity without what is only there once it was loaded."""
     text = {'color': 'black', 'has_glowing_text': 0, 'messages': [''] * 4}
-    new = {'countdown': -1, 'last_vibration_frequency': 0, 'warning_level': 0, 'listener': {'event_delay': 0, 'selector': {'tick': -1}},
+    new = {'Age': 0, 'countdown': -1, 'last_vibration_frequency': 0, 'warning_level': 0, 'listener': {'event_delay': 0, 'selector': {'tick': -1}},
            'CookingTimes': [0] * 4, 'CookingTotalTimes': [0] * 4, 'back_text': text, 'front_text': text, 'is_waxed': 0}
     return json.dumps({k: v for k, v in e.items() if k not in ('components', 'keepPacked', *(['LootTableSeed'] if LIVE else [])) and v != [] and new.get(k) != v}, sort_keys=True, default=str)
 

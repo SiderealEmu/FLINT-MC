@@ -119,7 +119,7 @@ impl Sim {
         }
         let mut random = Random::legacy(fastrand::i64(..));
         let placed = feature::configured_ref("minecraft:bonus_chest").ok().and_then(|f| {
-            self.with_gen_region(c.x, c.z, false, |l| f.place(feature::Features::get(), l, &mut random, P::new(at.pos[0], at.pos[1], at.pos[2])))
+            self.with_gen_region(c.x, c.z, |l| f.place(feature::Features::get(), l, &mut random, P::new(at.pos[0], at.pos[1], at.pos[2])))
         });
         if placed != Some(true) {
             log::warn!("There was no place for the bonus chest near the spawn");
