@@ -481,7 +481,12 @@ public final class Generate {
                 out.append("            answer = Inner.plugin().").append(name).append("(").append(given).append(");\n");
             }
             if (!ignored(e.result()).equals("null")) out.append("            if (answer == null) answer = ").append(allowed(e.result())).append(";\n");
-            out.append("        } catch (Throwable t) {\n            Inner.failed(\"").append(name).append("\", t);\n            answer = ").append(allowed(e.result())).append(";\n        }\n");
+            // (Work for somebody else says to them what went wrong.)
+            if (e.result().name().equals("job-end") || e.result().name().equals("chunk-outcome")) {
+                out.append("        } catch (Throwable t) {\n            answer = ").append(names.type(e.result())).append(".failed(Trace.of(t));\n        }\n");
+            } else {
+                out.append("        } catch (Throwable t) {\n            Inner.failed(\"").append(name).append("\", t);\n            answer = ").append(allowed(e.result())).append(";\n        }\n");
+            }
             back(e.result(), back, out);
             out.append("    }\n\n");
         }

@@ -32,6 +32,7 @@
 //! tables are built from it, and clients are told about items, blocks and packs as they
 //! join and cannot be told again.
 
+use super::cracks;
 use super::cuts;
 use super::doors;
 use super::fences;
@@ -52,6 +53,7 @@ use super::arts::{self, Painting};
 use super::skins::{self, OwnSkin};
 use super::sounds::{self, Sound};
 use super::sparks::{self, Kind};
+use super::worn;
 use super::runtime::bindings::flint::plugin::types::{BlockSeat, PlantBoneMeal, Tree as PluginTree, Vec3};
 use super::whole;
 use super::zip::Zip;
@@ -467,6 +469,11 @@ fn java_looks_then(items: &[Item], art: &[Option<ItemArt>], looks: &[String], zi
         zip.file(&format!("assets/{ns}/models/item/{name}.json"), &json(serde_json::json!({ "parent": format!("{ns}:block/{}", &name[LOOKS.len()..]) })));
         overrides.push(serde_json::json!({ "predicate": { "custom_model_data": LOOKS_FROM + i as i32 }, "model": format!("{ns}:item/{name}") }));
     }
+    // The cracks on those (`Registry::cracks_apart`).
+    for (i, cracks) in (items.len() + looks.len()..).zip(cracks::models().filter(|_| !looks.is_empty())) {
+        zip.file(&format!("assets/flint/models/item/cracks/{}.json", i - items.len() - looks.len()), &json(serde_json::json!({ "parent": cracks })));
+        overrides.push(serde_json::json!({ "predicate": { "custom_model_data": LOOKS_FROM + i as i32 }, "model": cracks }));
+    }
     let model = serde_json::json!({ "parent": "item/generated", "textures": { "layer0": format!("item/{CARRIER}_16") }, "overrides": overrides });
     zip.file(&format!("assets/minecraft/models/item/{CARRIER}.json"), &json(model));
 }
@@ -526,6 +533,9 @@ pub struct Registry {
     pub blocks: Vec<Block>,
     /// What entities hold to be the looks of blocks on Java (`Block::look_apart`), by name.
     pub looks: Vec<String>,
+    /// The tint of the cracks in each block that has such a look (`cracks::tint`), by its place in
+    /// `blocks`.
+    crack_tints: HashMap<usize, i32>,
     /// The plugins' categories in Bedrock's creative inventory, by tab and then by name.
     pub categories: Vec<Category>,
     /// By id: the `k`th has the `k`th icon character.
@@ -1948,6 +1958,7 @@ impl Registry {
             .filter_map(|b| Some((b.id.as_str(), whole::icon(&models[b.drawn[0].model?]))))
             .collect();
         let looks = looks_apart(&blocks);
+        let crack_tints = crack_tints(&blocks, &block_textures, &models);
         let java = java_pack(&items, &item_art, &blocks, &block_textures, &looks, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &skins, &paintings, &particles, &menu_pictures, on_screen, toasts, leaves.as_deref(), &translated, &extra.java);
         let views_on_bedrock = looks_of_players.is_some() && super::helmet_view::any(&items);
         let bedrock = bedrock_pack(own_body, leaves.as_deref(), &items, &item_art, &blocks, &block_textures, &slots, &icons, &icon_textures, &models, &sounds, &mobs, &paintings, &particles, &menu_pictures, &categories, &moves, &super::biome_looks::own(), looks_of_players.as_ref(), &translated, &extra.bedrock);
@@ -1967,6 +1978,7 @@ impl Registry {
             categories,
             blocks,
             looks,
+            crack_tints,
             icons,
             menu_pictures,
             models,
@@ -2113,7 +2125,8 @@ impl Registry {
     /// The number by which Java clients older than 1.21.2 know an item's look.
     pub fn look_number(&self, id: &str) -> Option<i32> {
         let apart = || self.looks.binary_search_by(|look| look.as_str().cmp(id)).ok().map(|k| self.items.len() + k);
-        self.by_id.get(id).copied().or_else(apart).map(|i| LOOKS_FROM + i as i32)
+        let cracks = || cracks::stage_of(id).map(|k| self.items.len() + self.looks.len() + k);
+        self.by_id.get(id).copied().or_else(apart).or_else(cracks).map(|i| LOOKS_FROM + i as i32)
     }
 
     /// What an entity holds to be the look of a block in a state, and how far that is turned about
@@ -2130,6 +2143,23 @@ impl Registry {
             stack.set_component("custom_model_data", Tag::Compound(told));
         }
         Some((stack, turned))
+    }
+
+    /// The item whose bits are to fly on Java when a block breaks: that of a fence, a wall or a pane.
+    /// The client takes the bits of all blocks put together from parts from the first part of the
+    /// first of them, which is the game's own.
+    pub fn bits(&self, state: u16) -> Option<ItemStack> {
+        let b = self.block(blocks::registry().block_of(state).name).filter(|b| fences::is_joined(b.shape))?;
+        let mut stack = ItemStack::new(self.carrier, 1);
+        stack.set_component("item_model", Tag::String(self.items[b.item].id.clone()));
+        Some(stack)
+    }
+
+    /// What entities hold to be the cracks in such a block, at a stage of the digging: with its tint
+    /// (`tinted`), or without for clients that would not know it.
+    pub fn cracks_apart(&self, state: u16, stage: u8, tinted: bool) -> ItemStack {
+        let tint = || self.crack_tints.get(self.block_by_id.get(blocks::registry().block_of(state).name)?).copied();
+        cracks::stack(self.carrier, stage, tinted.then(tint).flatten())
     }
 
     /// Whether any plugin block holds items.
@@ -2661,6 +2691,17 @@ fn looks_apart(blocks: &[Block]) -> Vec<String> {
     drawn.map(|((k, stand), _)| blocks[k].look_apart(stand).look).collect::<BTreeSet<_>>().into_iter().collect()
 }
 
+/// The tints of the cracks in the blocks that have such looks, by their places among `blocks`.
+fn crack_tints(blocks: &[Block], textures: &[Vec<(String, &[u8])>], models: &[Model]) -> HashMap<usize, i32> {
+    let states = plugin_states(blocks).into_iter().zip(java_blocks::looks_apart(bodies(blocks)));
+    let apart: BTreeSet<usize> = states.filter(|((k, _), apart)| *apart && blocks[*k].look != blocks::Look::Unseen).map(|((k, _), _)| k).collect();
+    let tint = |k: &usize| match blocks[*k].drawn[0].model {
+        Some(m) => cracks::tint(models[m].textures.iter().map(Vec::as_slice)),
+        None => cracks::tint(textures[*k].iter().map(|(_, png)| *png)),
+    };
+    apart.iter().map(|k| (*k, tint(k))).collect()
+}
+
 /// The box a block smaller than a cube is, in sixteenths, before it is turned any way (its
 /// front on the north, its top up): a rod that turns to face a way runs from north to
 /// south, any other one upright.
@@ -3068,6 +3109,7 @@ fn java_pack(
         zip.file(&format!("assets/flint/models/block/{at}.json"), &json(model));
     }
     if !looks.is_empty() {
+        cracks::java_files(&mut zip);
         // (The bits that fly when such a block breaks are those of nothing, too.)
         let (ns, name) = split(HOLLOW);
         zip.file(&format!("assets/{ns}/models/{name}.json"), &json(serde_json::json!({ "textures": { "particle": HOLLOW } })));
@@ -3163,7 +3205,8 @@ fn java_pack(
         let (ns, name) = split(id);
         zip.picture(&format!("assets/{ns}/textures/item/slot/{name}.png"), png);
     }
-    mobs::java_files(own_mobs, &mut zip);
+    let own_looks = items.iter().zip(item_art).filter_map(|(it, art)| Some((it, art.as_ref()?.worn?.texture.as_slice())));
+    mobs::java_files(own_mobs, own_looks, &mut zip);
     skins::java_files(own_skins, &mut zip);
     arts::java_files(paintings, &mut zip);
     sparks::java_files(particles, &mut zip);
@@ -3187,11 +3230,15 @@ fn java_pack(
         }
     }
     names.java_files(&mut zip);
-    let headings = if toasts { super::toasts::java_files(own_files) } else { Default::default() };
-    for (path, data) in pack_files::beside("Java", own_files, zip.files()).into_iter().filter(|(path, _)| !headings.contains_key(*path)) {
+    // Files that also have what a plugin's own file of the same name says.
+    let mut joined = if toasts { super::toasts::java_files(own_files) } else { Default::default() };
+    if mobs::wear_armour(own_mobs) {
+        joined.insert(worn::ATLAS.into(), worn::atlas(own_files.get(worn::ATLAS).map(Vec::as_slice)));
+    }
+    for (path, data) in pack_files::beside("Java", own_files, zip.files()).into_iter().filter(|(path, _)| !joined.contains_key(*path)) {
         zip.file(path, data);
     }
-    headings.iter().for_each(|(path, data)| zip.file(path, data));
+    joined.iter().for_each(|(path, data)| zip.file(path, data));
     JavaPack::of(zip)
 }
 

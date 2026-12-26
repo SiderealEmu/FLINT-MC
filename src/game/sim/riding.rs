@@ -231,7 +231,7 @@ impl Sim {
                 let Some(pos) = self.seat_position(v, p) else { continue };
                 if let Some(m) = self.mobs.list.get_mut(&p) {
                     m.pos = pos;
-                    m.tracker.base = pos; // riders send no moves: a new viewer gets the seat
+                    m.tracker.rides_at(pos);
                     m.old_pos = pos;
                 } else if let Some(e) = self.entities.get_mut(&p) {
                     e.pos = pos;
@@ -689,7 +689,7 @@ impl Sim {
             e.pos = pos;
         } else if let Some(m) = self.mobs.list.get_mut(&passenger) {
             m.pos = pos;
-            m.tracker.base = pos; // riders send no moves: a new viewer gets the seat
+            m.tracker.rides_at(pos);
             if m.t.has(mob::MobType::LIVING) {
                 m.fall_distance = 0.0;
             }

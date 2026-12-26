@@ -75,6 +75,18 @@ fn blocks_past_the_last_state_are_shown_by_entities() {
     assert!(file("assets/m/models/item/look/window.json").contains("m:block/window"));
     let number = all.look_number("m:look/window").unwrap();
     assert!(file(&format!("assets/minecraft/models/item/{}.json", crate::data::items::ITEMS[stack.id as usize].name)).contains(&number.to_string()));
+    // So are the cracks in it, which have the tint of its picture where the client knows of that.
+    let cracks = all.cracks_apart(state("m:machine", 3), 4, true);
+    let looks = |stack: &ItemStack| stack.component("item_model").and_then(|t| t.as_str()).map(str::to_string);
+    assert_eq!(looks(&cracks).as_deref(), Some("flint:cracks/4"));
+    assert!(cracks.component("custom_model_data").is_some() && all.cracks_apart(state("m:machine", 3), 4, false).component("custom_model_data").is_none());
+    assert!(
+        file("assets/flint/items/cracks/4.json").contains("flint:block/cracks/4")
+            && file("assets/flint/models/item/cracks/9.json").contains("flint:block/cracks/9")
+    );
+    assert!(file("assets/flint/models/block/cracks/4.json").contains("minecraft:block/destroy_stage_4"));
+    let last = all.look_number("flint:cracks/9").unwrap();
+    assert!((all.look_number("m:look/window").unwrap()..last - 9).all(|n| all.looks.iter().any(|l| all.look_number(l) == Some(n))));
     let carrier = file("assets/minecraft/blockstates/note_block.json");
     assert_eq!(carrier.matches("flint:block/hollow").count(), 1);
 
@@ -98,6 +110,13 @@ fn blocks_past_the_last_state_are_shown_by_entities() {
     assert_eq!(one("m:stairs05", &[("facing", "east"), ("half", "top")]).2, [0, 1, 0, 0, 0, 0, 0, 1, 0, 1]);
     assert_eq!(one("m:wall17", &[("up", "true"), ("east", "tall")]), ("m:look/wall17".into(), (0, 0), vec![1, 0, 0, 0, 1, 0, 0, 0, 0]));
     assert_eq!(one("m:pane05", &[("south", "true")]), ("m:look/pane_post/pane05".into(), (0, 0), vec![1, 0, 1, 0, 1, 1, 0, 0, 1]));
+    // The bits that fly when one breaks are its item's where the client would take others, as it
+    // does for all that is put together from parts.
+    let bits = |name: &str| crate::game::particle::of_block(registry().block(name).unwrap().default).crumbs_of();
+    use crate::game::particle::Of;
+    assert!(!is_apart(registry().block("m:wall00").unwrap().default));
+    assert!(["m:wall00", "m:pane00", "m:machine", "m:wall17"].iter().all(|n| matches!(bits(n), Some(Of::Item(_)))));
+    assert!(["m:s0000", "m:door00", "minecraft:stone"].iter().all(|n| matches!(bits(n), Some(Of::Block(_)))));
     // The entity of such a block stands where the block does, and there is another one when it goes
     // on to something else.
     let wall = registry().block("m:wall17").unwrap().default;

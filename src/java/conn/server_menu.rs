@@ -138,6 +138,11 @@ fn tags(all: &[u8], has: Has, links: bool, b: &mut Vec<u8>) -> crate::net::buf::
     Ok(())
 }
 
+/// Whether there may be something in it for anybody.
+pub(super) fn is_any(game: &GameHandle) -> bool {
+    game.control.plugins.load(Ordering::Relaxed) && game.control.menu.load(Ordering::Relaxed)
+}
+
 /// Ask the game what the menu has for somebody who is joining. None: there is nothing in it for
 /// anybody.
 pub(super) fn ask(game: &GameHandle, uuid: Uuid, name: &str, locale: &str) -> Option<tokio::sync::oneshot::Receiver<Menu>> {

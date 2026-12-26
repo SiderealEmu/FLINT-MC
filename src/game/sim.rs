@@ -889,7 +889,7 @@ impl Entity {
     /// A new one at the origin, at rest.
     fn new(body: Body) -> Entity {
         Entity {
-            uuid: Uuid::from_u128(fastrand::u128(..)),
+            uuid: uuid::Builder::from_random_bytes(fastrand::u128(..).to_be_bytes()).into_uuid(),
             pos: [0.0; 3],
             listed: Default::default(),
             vel: [0.0; 3],
@@ -2481,6 +2481,11 @@ impl Sim {
                     p.spawn_protection = 0;
                 }
                 self.plugin_ready(id);
+            }
+            ToGame::Arriving { id, on } => {
+                if let Some(p) = self.players.get_mut(&id) {
+                    p.spawn_protection = if on { u32::MAX } else { 60 };
+                }
             }
             ToGame::RequestStats { id } => self.stats_request(id),
             ToGame::Ask { id, ask } => self.client_asks(id, ask),

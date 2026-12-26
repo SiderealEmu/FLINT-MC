@@ -798,7 +798,7 @@ side ([guide](plugin-sdk/README.md), in chapters).
 - [x] Moving structures one can stand on, ride and bump into: lifts, ships, trains (API 0.55).
   Tried in the official Java game; on Bedrock with scripted clients only.
 - [x] Formulas (Molang) in such mobs' animations, and what they hold in their hands
-- [ ] What such mobs wear, and their shadow on Java
+- [x] What such mobs wear, and their shadow on Java (API 0.136)
 - [x] Shots hit solid moving structures, and arrows stick in them and go along; hoppers, droppers and
   crafters fill and empty the chests on a structure that lets them (API 0.84; tried with scripted
   clients only)
@@ -1085,7 +1085,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
   an example and a guide ([page](plugin-sdk/python/README.md)). Tested with scripted clients of both editions.
 - [x] Plugins in Java and Kotlin: an SDK for Gradle with the whole API as classes, `flint --new-plugin <folder> java`,
   examples and a guide ([page](plugin-sdk/java/README.md)). Small files, compiled like Rust's.
-- [ ] SDKs and tested examples for more languages (C#, Go)
+- [x] Plugins in Go: an SDK for the ordinary Go compiler with the whole API, tasks that wait while the game goes on, commands with
+  parts, settings, `flint --new-plugin <folder> go`, an example and a guide ([page](plugin-sdk/go/README.md)).
+- [ ] SDKs and tested examples for more languages (C#)
 
 ## Performance
 
