@@ -210,8 +210,8 @@ const FEW: usize = 8;
 /// An entity in a section, with its box (a little too big): a search goes through these
 /// without a look at the entities themselves, which are all over the memory.
 #[derive(Clone, Copy, Debug)]
-struct Entry {
-    id: i32,
+pub struct Entry {
+    pub id: i32,
     lo: [f32; 3],
     hi: [f32; 3],
 }
@@ -224,6 +224,15 @@ impl Entry {
     #[inline]
     fn meets(&self, o: &Entry) -> bool {
         (0..3).fold(true, |m, a| m & (self.lo[a] < o.hi[a]) & (self.hi[a] > o.lo[a]))
+    }
+
+    /// How far `p` is at least from where the entity is (squared): it stands in its box.
+    #[inline]
+    pub fn dist_sqr(&self, p: [f64; 3]) -> f64 {
+        (0..3).fold(0.0, |s, a| {
+            let d = (self.lo[a] as f64 - p[a]).max(p[a] - self.hi[a] as f64).max(0.0);
+            s + d * d
+        })
     }
 }
 
@@ -311,6 +320,8 @@ impl Sections {
 
     #[inline]
     fn settle_at(&mut self, l: &mut Listed, at: [f64; 3], bb: &Aabb, aside: bool) {
+        #[cfg(test)]
+        assert!(Entry::new(0, bb).dist_sqr(at) == 0.0, "an entity at {at:?} is not in its box {bb:?}");
         let now = section_of(at);
         if now == l.section
             && let Some(c) = self.cubes.get_mut(&now)
@@ -330,6 +341,8 @@ impl Sections {
 
     fn enter<T: Lives>(&mut self, id: i32, section: i64, since: u64, e: &mut T) {
         let (bb, aside) = (e.bb(), e.aside());
+        #[cfg(test)]
+        assert!(Entry::new(0, &bb).dist_sqr(e.at()) == 0.0, "{:?} at {:?} is not in its box {bb:?}", e.kind(), e.at());
         self.enter_at(id, section, since, e.listed_mut(), &bb, aside);
     }
 
@@ -477,11 +490,11 @@ impl Sections {
         self.uuids.get(&u).copied()
     }
 
-    /// Calls `f` with the ids of those that may touch `area`, until it says so; without those
+    /// Calls `f` with the entries of those that may touch `area`, until it says so; without those
     /// `aside`, if they are not asked for. The loose ones are extra.
-    pub fn ids_in(&self, reach: &Reach, area: &Aabb, aside: bool, mut f: impl FnMut(i32) -> bool) -> bool {
+    pub fn ids_in(&self, reach: &Reach, area: &Aabb, aside: bool, mut f: impl FnMut(&Entry) -> bool) -> bool {
         let area = Entry::new(0, area);
-        let mut look = |c: &Cube| c.0[..=aside as usize].iter().any(|l| l.iter().any(|e| e.meets(&area) && f(e.id)));
+        let mut look = |c: &Cube| c.0[..=aside as usize].iter().any(|l| l.iter().any(|e| e.meets(&area) && f(e)));
         if reach.sections() > self.cubes.len() {
             return self.cubes.iter().filter(|(k, _)| reach.holds_key(**k)).any(|(_, c)| look(c));
         }

@@ -112,8 +112,8 @@ impl Runtime {
     /// The plugins that `stay` go over from the runtime there was, which these take the place of,
     /// as they are. The others of it have been stopped.
     pub fn take_in(&mut self, old: Runtime, stay: &BTreeSet<String>) {
-        let Runtime { plugins, pool, content_notes, stopped, ticks, .. } = old;
-        (self.pool, self.content_notes, self.stopped, self.ticks) = (pool, content_notes, stopped, ticks);
+        let Runtime { plugins, pool, content_notes, pack_troubles, stopped, ticks, .. } = old;
+        (self.pool, self.content_notes, self.pack_troubles, self.stopped, self.ticks) = (pool, content_notes, pack_troubles, stopped, ticks);
         let shelf = Arc::into_inner(plugins).expect("a runtime's shelf is its own");
         let mut had: BTreeMap<String, Loaded> = shelf.all.into_iter().map(RefCell::into_inner).map(|p| (p.info.id.clone(), p)).collect();
         for mut p in self.plugins.iter_mut() {

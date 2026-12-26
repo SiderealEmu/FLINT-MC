@@ -6,13 +6,13 @@
 
 use super::Entity;
 use super::at_rest::{Either, Rest, Up};
-use super::sections::{Lives, Reach, Sections, turn};
+use super::sections::{Entry, Lives, Reach, Sections, turn};
 use super::tagged::{MOST, Tagged};
 use crate::game::crew::{Shares, crew};
-use super::mobs::Mark as Seen;
 use crate::game::mob::Mob;
 use crate::game::mob::at_rest::Missed;
 use super::meanwhile::{Loans, back};
+use super::mobs::Mark as Seen;
 use crate::game::physics::Aabb;
 use crate::memory::slim;
 use parking_lot::Mutex;
@@ -351,14 +351,19 @@ macro_rules! logged {
 
             /// Calls `f` with those whose box touches `area`, in no order, until it says so.
             /// Only those are asked about their box that `want` lets pass.
-            fn look<'a>(&'a self, area: &Aabb, aside: bool, want: impl Fn(&$of) -> bool, mut f: impl FnMut(&'a $of) -> bool) -> bool {
+            fn look<'a>(&'a self, area: &Aabb, aside: bool, want: impl Fn(&$of) -> bool, f: impl FnMut(&'a $of) -> bool) -> bool {
+                self.look_if(area, aside, |_| true, want, f)
+            }
+
+            /// `look`, without those whose box alone tells that they are not `worth` one.
+            fn look_if<'a>(&'a self, area: &Aabb, aside: bool, worth: impl Fn(&Entry) -> bool, want: impl Fn(&$of) -> bool, mut f: impl FnMut(&'a $of) -> bool) -> bool {
                 let reach = Reach::of(area);
                 let touches = |e: &&$of| !e.gone() && want(e) && e.bb().intersects(area) && (aside || !e.aside());
                 if self.sections.adrift {
                     return self.map.values().filter(|e| reach.holds(e.at())).filter(touches).any(f);
                 }
                 let loose = &self.sections.loose;
-                self.sections.ids_in(&reach, area, aside, |id| !loose.contains(&id) && self.map.get(&id).filter(touches).is_some_and(&mut f))
+                self.sections.ids_in(&reach, area, aside, |e| worth(e) && !loose.contains(&e.id) && self.map.get(&e.id).filter(touches).is_some_and(&mut f))
                     || (0..loose.len()).filter(|&i| !loose[..i].contains(&loose[i])).filter_map(|i| self.map.get(&loose[i])).filter(|e| reach.holds(e.at())).filter(touches).any(f)
             }
 
@@ -438,6 +443,49 @@ macro_rules! logged {
                     f(e);
                     false
                 });
+            }
+
+            /// Whether those with this scoreboard tag, or of these types, are so few that it is best to go
+            /// through them one by one, wherever they are.
+            fn few(&self, area: &Aabb, tag: Option<&str>, tys: Option<&[u16]>) -> bool {
+                let few = 16 + self.sections.effort(&Reach::of(area));
+                tag.is_some_and(|t| self.tag_count(t) <= few) || tys.is_some_and(|tys| tys.iter().map(|&t| self.sections.of_kind(t).len()).sum::<usize>() <= few)
+            }
+
+            /// One of those whose box touches `area` that is such a one, whoever it is; `want` is asked before
+            /// its box. With a tag or types those without may be missing.
+            pub fn one_near(&self, area: &Aabb, tag: Option<&str>, tys: Option<&[u16]>, want: impl Fn(&$of) -> bool, f: impl Fn(&$of) -> bool) -> Option<&$of> {
+                let reach = Reach::of(area);
+                let is = |e: &&$of| want(e) && reach.holds(e.at()) && e.bb().intersects(area) && f(e);
+                if let Some(t) = tag.filter(|_| self.few(area, tag, None)) {
+                    return self.with_tag(t).into_iter().find(is);
+                }
+                if let Some(tys) = tys.filter(|_| self.few(area, None, tys)) {
+                    return tys.iter().flat_map(|&t| self.of_kind(t)).find(is);
+                }
+                let mut one = None;
+                self.look(area, true, want, |e| {
+                    if f(e) {
+                        one = Some(e);
+                    }
+                    one.is_some()
+                });
+                one
+            }
+
+            /// Calls `f` with those whose box touches `area`, in no order and without some that are further
+            /// from `from` than `far` says by then (squared). False if nobody was looked at, because those
+            /// with the tag or of the types are so few that another search is as good.
+            pub fn each_nearer<'a>(&'a self, area: &Aabb, tag: Option<&str>, tys: Option<&[u16]>, from: [f64; 3], far: &std::cell::Cell<f64>, mut f: impl FnMut(&'a $of)) -> bool {
+                if self.few(area, tag, tys) {
+                    return false;
+                }
+                let want = |e: &$of| tys.is_none_or(|tys| e.kind().is_some_and(|k| tys.contains(&k)));
+                self.look_if(area, true, |e| e.dist_sqr(from) <= far.get(), want, |e| {
+                    f(e);
+                    false
+                });
+                true
             }
 
             /// Whether one of those is such a one.

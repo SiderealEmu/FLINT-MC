@@ -9,7 +9,7 @@ use serde_json::{Value as Json, json};
 use super::ArmourPiece;
 
 /// The materials the game has colours for.
-const MATERIALS: [&str; 11] = ["amethyst", "copper", "diamond", "emerald", "gold", "iron", "lapis", "netherite", "quartz", "redstone", "resin"];
+pub const MATERIALS: [&str; 11] = ["amethyst", "copper", "diamond", "emerald", "gold", "iron", "lapis", "netherite", "quartz", "redstone", "resin"];
 
 /// The definition of the piece of armour `id` (`gems:ruby_helmet`) that is drawn as `plain` as long as it has no trim.
 /// `file` puts a model into the pack: its name and what is in it.

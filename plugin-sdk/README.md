@@ -63,7 +63,9 @@ permissions included. `/give`, `/setblock` and the like complete plugins' items 
 
 `flint --check-plugins`, with the server's program and in its folder, says whether that Flint
 runs the plugins that are there, without starting the server: ask a new version before you
-update to it. `flint --check-plugins shop.wasm` says the same of a file anywhere, with the plugin's name, version and
+update to it. It also reads the data packs, those among the plugins and those of the world, and
+names each file that this version of the game does not take: every Minecraft version
+changes something about them. `flint --check-plugins shop.wasm` says the same of a file anywhere, with the plugin's name, version and
 what it may do.
 
 ### Looking after plugins in the game
