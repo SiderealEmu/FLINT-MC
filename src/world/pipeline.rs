@@ -1440,11 +1440,16 @@ impl Pipeline {
         Some(r)
     }
 
-    /// A look at a chunk that is half made, if features are in it already: at the edge of the land
-    /// that is there, vanilla knows what villages and trees have put into such chunks.
+    /// A look at a chunk that is half made, has its features and lies beside a whole one: at the
+    /// edge of the land that is there, vanilla knows what villages and trees have put into such
+    /// chunks. (Here those one further out have theirs as well, there they do not.)
     pub fn with_begun<R>(&self, p: ChunkPos, f: impl FnOnce(&Chunk) -> R) -> Option<R> {
-        if !self.inner.lock().half_made(p) {
-            return None;
+        {
+            let g = self.inner.lock();
+            let whole = |q: ChunkPos| g.full_gone.contains(&q) || g.slots.get(&q).is_some_and(|s| s.stage == Stage::Full);
+            if g.slots.get(&p).is_none_or(|s| s.stage != Stage::Featured) || !around(p, 1).any(whole) {
+                return None;
+            }
         }
         self.copy_begun(p, |c, _, _| f(&c), |_, _| {})
     }

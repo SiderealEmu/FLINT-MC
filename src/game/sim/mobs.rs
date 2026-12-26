@@ -859,13 +859,11 @@ impl Sim {
         Some(id)
     }
 
-    /// The same for an entity that comes with new land. Vanilla keeps it in the chunk as saved
-    /// data until the land is done, and what is read back has no more health than its maximum,
-    /// which `finalizeSpawn` may have made lower (horses, llamas).
+    /// The same for an entity that comes with new land (see `save::read_back`).
     pub(crate) fn add_with_land(&mut self, c: &crate::nbt::Compound, dice: &mut LandDice) -> Option<i32> {
         let id = self.add_generated(c, dice)?;
         if let Some(m) = self.mobs.list.get_mut(&id) {
-            m.set_health(m.health);
+            mob::save::read_back(m);
         }
         Some(id)
     }

@@ -3,12 +3,12 @@
 
 usage: land_fuzz.py <work dir> <vanilla server dir> <flint binary> <seed> [dimensions (60)]
   KIND: features (these are placed on normal land with one biome), terrain (noise settings with their density functions, surface
-  rules, noises, carvers and heights; no features), functions (the same, but the density functions and surface rules are made up from all
-  kinds there are) structures (with their pools and processors, close together) or flat (layers of any blocks). PER: features in a dimension (3). CHANGES: at
-  most this many changes to each thing (4).
+  rules, noises, carvers and heights; no features), functions (the same, but the density functions and surface rules are made up
+  from all kinds there are), structures (with their pools and processors, close together), flat (layers of any blocks) or animals
+  (what new land begins with). PER: features in a dimension (3). CHANGES: at most this many changes to each thing (4).
   FLINT_SERVER_JAR, JAVA: as for world_packs.py. XMX: vanilla's memory. KEEP=1 compares again what the last run left, KEEP=v lets
-  Flint make its land again before. ONLY=d3,d7: just these dimensions (of the same
-  pack), VV=1: with a second vanilla server in Flint's place.
+  Flint make its land again before. ONLY=d3,d7: just these dimensions (of the same pack), VV=1: with a second vanilla server in
+  Flint's place. AMONG=mansion: just structures with this in their name.
 
 The changes are such as a data pack could have: other numbers, blocks and parts taken from other features. What vanilla refuses
 (LoadPacks.java tells) is left out before. Then both servers make 4 by 4 (features: 6 by 6) chunks of each dimension, with
@@ -433,7 +433,7 @@ def structures(rng, van, n, most):
     every, pools, processors = van.files('structure'), van.files('template_pool'), van.files('processor_list')
     pool, parts = pool_of(every.values()), pool_of([*pools.values(), *processors.values(), *(p for l in processors.values() for p in l['processors'])])
     for _ in range(n):
-        kind = rng.choice(sorted(every))
+        kind = rng.choice(sorted(k for k in every if re.search(os.environ.get('AMONG', ''), k)))
         s = copy.deepcopy(every[kind])
         some = {k: v for k, v in s.items() if k not in ('biomes', 'start_pool', 'step')}
         told = changes(rng, some, pool, most)
@@ -489,11 +489,33 @@ def flat(rng, van, n, most):
         yield Made(files, told, flat=s, where=where)
 
 
+def animals(rng, van, n, most):
+    """Land with any living things as its first animals (`spawnMobsForChunkGeneration`), many of them."""
+    kinds = sorted(m[1] for m in (re.fullmatch(r'data/minecraft/loot_table/entities/([a-z_]+)\.json', x) for x in van.jar.namelist()) if m)
+    kinds = [k for k in kinds if k not in ('player', 'ender_dragon', 'wither', 'armor_stand')]
+    for i in range(n):
+        where = rng.choice(['overworld', 'overworld', 'nether'])
+        biome = rng.choice(NETHER if where == 'nether' else [b for b in van.names('biome') if b not in NETHER + END])
+        spawns = [{'type': f'minecraft:{k}', 'count': rng.choice([1, 2, 4, {'type': 'minecraft:uniform', 'min_inclusive': 1, 'max_inclusive': 6}]), 'weight': rng.randint(1, 5)}
+                  for k in [kinds[i % len(kinds)], *rng.sample(kinds, rng.randint(0, 2))]]
+        land = van.read(f'biome/{biome}')
+        land.update(features=[], carvers=[])
+        land.setdefault('attributes', {}).update({
+            'minecraft:gameplay/natural_mob_spawns': {'argument': {'spawn_costs': {}, 'spawns_by_category': {'creature': spawns}}, 'modifier': 'overlay'},
+            'minecraft:gameplay/creature_world_gen_spawn_probability': round(rng.uniform(0.3, 0.8), 2)})
+        ty = van.read(f"dimension_type/{rng.choice(['overworld', 'the_nether', 'the_end'])}")
+        ty['has_ceiling'] = where == 'nether'
+        settings = van.read(f'noise_settings/{where}')
+        if where != 'nether' and rng.random() < 0.7:  # (Dry land.)
+            settings.update(sea_level=-64, aquifers_enabled=False)
+        yield Made({'worldgen/biome/X': land, 'dimension_type/X': ty, 'worldgen/noise_settings/X': settings}, [biome, json.dumps(spawns)], where=where)
+
+
 # What flat land is mostly made of here (else any block).
 COMMON = 'short_grass snow stone dirt grass_block sand gravel water lava air snow_block deepslate netherrack end_stone oak_leaves ice glass bedrock'.split()
 
 
-MAKERS = {'flat': flat, 'features': features, 'terrain': terrain, 'functions': functions, 'structures': structures}
+MAKERS = {'animals': animals, 'flat': flat, 'features': features, 'terrain': terrain, 'functions': functions, 'structures': structures}
 
 
 def write(path, files):
