@@ -491,6 +491,16 @@ fn needs(s: &ItemStack) -> Option<&str> {
     (is_unusual(s, &ways) && (ways.worn == slot::HEAD || flat_picture(name).is_none())).then_some(name)
 }
 
+/// Whether Bedrock's players have to be told of a stack for what it says itself, whatever looks packs bring.
+fn is_to_be_told(s: &ItemStack) -> bool {
+    needs(s).is_some() || is_unusual(s, &Ways::of(s, &BTreeMap::new()))
+}
+
+/// Whether data packs give out any such.
+pub fn any_given() -> bool {
+    given::stacks().iter().any(is_to_be_told)
+}
+
 fn slot_named(name: &str) -> u8 {
     match name {
         "head" => slot::HEAD,
@@ -1068,8 +1078,7 @@ pub fn make(packs: &mut Extra, skins: &[OwnSkin], first_id: i32, sent: bool) -> 
     if given::plugins_fill() {
         stacks.extend(bottles::usual());
     }
-    let has_looks = packs.java.keys().filter_map(|path| path.strip_prefix("assets/")).any(is_told_of)
-        || stacks.iter().any(|s| needs(s).is_some() || is_unusual(s, &Ways::of(s, &BTreeMap::new())));
+    let has_looks = packs.java.keys().filter_map(|path| path.strip_prefix("assets/")).any(is_told_of) || stacks.iter().any(is_to_be_told);
     // (Heads that data packs give out are worth a pack; those of players come along with one.)
     let given: Vec<mannequin::Lookup> = stacks.iter().filter_map(heads::profile).collect();
     let none = heads::Known::default();

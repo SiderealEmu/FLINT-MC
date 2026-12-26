@@ -3,6 +3,7 @@ use super::super::zip;
 use super::super::{PackEdition, PackFile};
 use super::*;
 use crate::command::args::item_stack;
+use crate::game::sim::commands::start_packs::own_process;
 use crate::skin::image::Image;
 
 fn picture(colour: [u8; 4]) -> Vec<u8> {
@@ -540,4 +541,21 @@ fn things_of_data_packs_look_and_work_as_they_say() {
     for s in others {
         assert_eq!(own(s), None, "{s}");
     }
+}
+
+/// Without any plugin or resource pack there is a pack for them too, but only if data packs give out such a thing.
+#[test]
+fn data_packs_alone_are_worth_a_pack() {
+    // (What was seen of the packs counts for the whole process.)
+    let Some(_) = own_process(module_path!(), "data_packs_alone_are_worth_a_pack") else { return };
+    let nothing = || check(Declared::default());
+    given::want();
+    given::seen("function/plain.mcfunction", b"give @s apple[custom_model_data={floats:[1f]}]\ngive @s paper[item_model=\"diamond\"]");
+    assert!(Registry::build(nothing(), 900).is_none());
+    given::seen("function/wand.mcfunction", b"give @s stick[consumable={consume_seconds:9999f,animation:\"none\"}]");
+    let _content = with_content(Registry::build(nothing(), 900).expect("a wand"));
+    assert_eq!(seen_as("stick[consumable={consume_seconds:9999f,animation:\"none\"},custom_name=\"Wand\"]"), Some("flint:look_0"));
+    assert_eq!(seen_as("stick[custom_name=\"Wand\"]"), None);
+    let content = get().unwrap();
+    assert!(content.bedrock_pack().is_some() && content.java_pack().is_none());
 }
