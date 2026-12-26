@@ -1789,6 +1789,12 @@ impl World {
         }
     }
 
+    /// The turn of the ticking block entity there.
+    pub fn turn_at(&self, p: [i32; 3]) -> Option<u64> {
+        let chunk = ChunkPos::of_block(p[0], p[2]);
+        self.at(chunk).tickers.lock().get(&chunk)?.iter().find(|t| t.1 == p).map(|t| t.0)
+    }
+
     /// Ticking block entities in loaded chunks, each with its turn (lower ones go first).
     #[cfg(test)]
     pub fn tickers(&self) -> Vec<(ChunkPos, Vec<(u64, [i32; 3])>)> {

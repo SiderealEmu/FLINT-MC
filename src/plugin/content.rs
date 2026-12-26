@@ -1500,6 +1500,13 @@ pub fn check(mut declared: Declared) -> Checked {
     let actors: std::collections::HashSet<&str> = models.iter().map(|m| m.id.as_str()).chain(mobs::shapes_of(&mobs).map(|s| s.actor.as_str())).collect();
     let paintings = arts::settle(declared.paintings, |name| actors.contains(name));
     let particles = sparks::check(declared.particles, &mut left_out);
+    let there = |id: &str, sound: bool| if sound { sounds.iter().any(|s| s.id == id) } else { particles.iter().any(|p| p.id == id) };
+    for shape in mobs::shapes_of(&mobs) {
+        shape.wrong_cues(there).iter().for_each(|why| log::warn!("plugin {}: the mob {}: {why}", split(&shape.id).0, shape.id));
+    }
+    for m in &moves {
+        m.wrong_cues(there).iter().for_each(|why| log::warn!("plugin {}: for players: {why}", split(&m.id).0));
+    }
     let menu_pictures = menu_pictures::check(declared.menu_pictures, &mut left_out);
     Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, looks_of_players, sounds, mobs, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
 }

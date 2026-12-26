@@ -4,7 +4,7 @@ import * as host from 'flint:script/source'
 import { molang } from './molang.js'
 import { title } from './files.js'
 import { Look, controllersOf } from './looks.js'
-import { movement, usualLength, variablesOf } from './moves.js'
+import { cuesOf, movement, usualLength, variablesOf } from './moves.js'
 
 const component = (all, name) => all[`minecraft:${name}`]
 const list = value => (value === undefined ? [] : Array.isArray(value) ? value : [value])
@@ -40,6 +40,9 @@ function together(first, others) {
   return all
 }
 
+/** What two animations give off that play together, by the moment. */
+const both = (first = {}, others = {}) => Object.fromEntries([...new Set([...Object.keys(first), ...Object.keys(others)])].map(time => [time, [...(first[time] ?? []), ...(others[time] ?? [])]]))
+
 /** The biomes that a filter of Bedrock's allows, as far as it names any: none is everywhere in the overworld. */
 export function biomesOf(filter) {
   const found = new Set()
@@ -72,8 +75,8 @@ function solidity(material) {
 }
 
 export class Mobs {
-  constructor(addon, names, shapes, loot, sounds, items) {
-    Object.assign(this, { addon, names, shapes, loot, sounds, items })
+  constructor(addon, names, shapes, loot, sounds, items, particles) {
+    Object.assign(this, { addon, names, shapes, loot, sounds, items, particles })
     const of = (folder, key) => new Map(addon.all(addon.resources, folder).flatMap(([, file]) => Object.entries(file[key] ?? {})))
     this.looks = new Map(addon.all(addon.resources, 'entity').flatMap(([, file]) => {
       const about = file['minecraft:client_entity']?.description
@@ -197,7 +200,7 @@ export class Mobs {
     return { mob, id, seat: like.seat, like: like.mob }
   }
 
-  look(name, id, { animations = {}, scripts = {} }, look) {
+  look(name, id, about, look) {
     const { shape } = look
     const path = look.pictures.find(one => one && this.addon.fileOf(one, ['.png', '.tga'])) ?? look.pictures[0]
     const picture = this.addon.sized(path, solidity(String(look.material)), 512)
@@ -210,7 +213,7 @@ export class Mobs {
     }
     const { like, ...plain } = found
     const bones = look.seen(found.bones ?? []).map(({ poly_mesh: mesh, texture_meshes: flat, ...bone }) => bone)
-    const own = this.movements(name, id, animations, scripts, bones)
+    const own = this.movements(name, id, about, bones)
     return {
       shape: {
         geometry: JSON.stringify({ format_version: '1.12.0', 'minecraft:geometry': [{ ...plain, description: { identifier: `geometry.${name}`, texture_width: picture.width, texture_height: picture.height, ...plain.description }, bones }] }),
@@ -223,8 +226,11 @@ export class Mobs {
   }
 
   /** Its animations by what they are for, which their names say: `walk`, `idle`, `attack`, `hurt`, `death`. */
-  movements(name, id, given, scripts, bones) {
+  movements(name, id, { animations: given = {}, scripts = {}, animation_controllers: more, particle_effects: particles = {}, sound_effects: sounds = {} }, bones) {
     const variables = variablesOf(scripts)
+    // (An effect has a short name here, which stands for its id. Some write that id at once.)
+    const known = (short, ids, make) => (typeof short === 'string' && short ? this.addon.try(`${short}, which ${id} gives off`, () => make(ids[short] ?? short)) : undefined)
+    const named = { particles: short => known(short, particles, one => this.particles.id(one)), sounds: short => known(short, sounds, one => this.sounds.id(one)) }
     const all = Object.entries(given).filter(([short, full]) => typeof full === 'string' && !/baby|look_at/.test(short + full) && this.movement(full))
     const note = why => this.addon.note(`${id} moves a little less than on Bedrock: ${why}`)
     const own = {}
@@ -232,13 +238,15 @@ export class Mobs {
     const put = (role, moves) => {
       if (moves) own[role] = role === 'walk' || role === 'idle' ? { ...moves, loop: true } : moves
     }
-    const made = (full, role) => movement(this.movement(full), bones, variables, { length: usualLength[role], note })
+    const made = (full, role) => movement(this.movement(full), bones, variables, { length: usualLength[role], note, named })
     for (const [role, called] of roles) {
       if (own[role]) continue
       const found = all.find(([short, full]) => !taken.has(full) && called.test(`${short} ${full.split('.').slice(2).join('.')}`.toLowerCase()))
       if (!found) continue
       taken.add(found[1])
       put(role, made(found[1], role))
+      const begins = own[role] && !['walk', 'idle'].includes(role) && this.begins(found[0], [given, ...list(more)], bones, variables, named)
+      if (begins) for (const [kind, some] of Object.entries(begins)) own[role][kind] = both(own[role][kind], some)
     }
     if (!own.walk) {
       // The game's own walk, which the add-on only names: legs and arms that swing by turns.
@@ -258,11 +266,23 @@ export class Mobs {
       if (!moves) continue
       for (const role of ['idle', 'walk']) {
         if (!own[role]) put(role, moves)
-        else own[role].bones = together(own[role].bones, moves.bones)
+        else {
+          own[role].bones = together(own[role].bones, moves.bones)
+          for (const kind of ['particle_effects', 'sound_effects']) own[role][kind] = both(own[role][kind], moves[kind])
+        }
       }
     }
     const names = Object.keys(own)
     return names.length ? Object.fromEntries(names.map(role => [`animation.${name}.${role}`, own[role]])) : undefined
+  }
+
+  /** What a mob gives off as this animation begins, because a state of one of its controllers says so. */
+  begins(short, named, bones, variables, names) {
+    const controllers = named.flatMap(one => (typeof one === 'string' ? [one] : Object.values(one))).map(full => this.controllers.get(full) ?? {})
+    const states = controllers.flatMap(({ states = {} }) => Object.values(states))
+    const plays = states.filter(({ animations }) => list(animations).some(one => one === short || (one && typeof one === 'object' && short in one)))
+    const at = kind => ({ '0.0': plays.flatMap(state => list(state[kind])) })
+    return cuesOf({ particle_effects: at('particle_effects'), sound_effects: at('sound_effects') }, bones, variables, names)
   }
 
   soundsOf(id) {

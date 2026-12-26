@@ -467,7 +467,9 @@ more. An animation fades in and out by itself, and the next one takes over from 
 is, so blows of a combo flow into each other. (It takes 0.15 seconds to fade out: have a whole turn
 of the body done by then, or it turns back.) One that loops, or stays at its end, goes on until
 `Player::stop_playing`. Formulas work as in mobs' animations if they ask for the time only
-(`query.anim_time`) and the animation has a length.
+(`query.anim_time`) and the animation has a length. [Particles and sounds](mobs.md#mobs-of-your-own) work as there
+too: sparks along a blade, a stamp. They come from the player's feet, from one of the bones above, or from
+`rightItem` and `leftItem`, the hands, and every player near sees and hears them, with or without the mod.
 
 - **Bedrock** players see it on others and on themselves from outside. Through their own eyes they
   see the game's own blow.

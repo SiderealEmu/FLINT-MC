@@ -100,6 +100,30 @@
 					}
 				},
 				"body": {"position": {"0.3": [0, 0, 0], "0.6": [0, 4, 0], "1.8": [0, 4, 0], "2.2": [0, 0, 0]}}
+			},
+			"particle_effects": {
+				"0.6": [
+					{"effect": "minecraft:dust{color:[0.9,0.1,0.3],scale:1.0}", "locator": "wing_tip_left", "pre_effect_script": "variable.count = 6; variable.spread = 0.15;"},
+					{"effect": "minecraft:dust{color:[0.9,0.1,0.3],scale:1.0}", "locator": "wing_tip_right", "pre_effect_script": "variable.count = 6; variable.spread = 0.15;"}
+				],
+				"1.0": [
+					{"effect": "minecraft:dust{color:[0.9,0.1,0.3],scale:1.0}", "locator": "wing_tip_left", "pre_effect_script": "variable.count = 6; variable.spread = 0.15;"},
+					{"effect": "minecraft:dust{color:[0.9,0.1,0.3],scale:1.0}", "locator": "wing_tip_right", "pre_effect_script": "variable.count = 6; variable.spread = 0.15;"}
+				],
+				"1.4": [
+					{"effect": "minecraft:dust{color:[0.9,0.1,0.3],scale:1.0}", "locator": "wing_tip_left", "pre_effect_script": "variable.count = 6; variable.spread = 0.15;"},
+					{"effect": "minecraft:dust{color:[0.9,0.1,0.3],scale:1.0}", "locator": "wing_tip_right", "pre_effect_script": "variable.count = 6; variable.spread = 0.15;"}
+				],
+				"1.8": [
+					{"effect": "minecraft:dust{color:[0.9,0.1,0.3],scale:1.0}", "locator": "wing_tip_left", "pre_effect_script": "variable.count = 6; variable.spread = 0.15;"},
+					{"effect": "minecraft:dust{color:[0.9,0.1,0.3],scale:1.0}", "locator": "wing_tip_right", "pre_effect_script": "variable.count = 6; variable.spread = 0.15;"}
+				]
+			},
+			"sound_effects": {
+				"0.6": {"effect": "minecraft:entity.parrot.fly", "pre_effect_script": "variable.volume = 0.6; variable.pitch = 0.7;"},
+				"1.0": {"effect": "minecraft:entity.parrot.fly", "pre_effect_script": "variable.volume = 0.6; variable.pitch = 0.7;"},
+				"1.4": {"effect": "minecraft:entity.parrot.fly", "pre_effect_script": "variable.volume = 0.6; variable.pitch = 0.7;"},
+				"1.8": {"effect": "minecraft:entity.parrot.fly", "pre_effect_script": "variable.volume = 0.6; variable.pitch = 0.7;"}
 			}
 		}
 	}
