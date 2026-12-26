@@ -22,6 +22,13 @@ import argparse, json, os, re, shutil, signal, socket, statistics, struct, subpr
 HERE = os.path.dirname(os.path.abspath(__file__))
 BADLINK, BOT = HERE + '/bench/target/release/badlink', HERE + '/nethernet_bot/nethernet_bot'
 VIEW = 16
+# How long the client's game takes at the end of the configuration, in seconds (about 0.3 on a PC).
+BUSY = float(os.environ.get('LINK_BUSY', '0'))
+# Each round loses other packets; LINK_SEED is where they begin. (Loss at the very start can halve a
+# connection's speed for seconds: take many rounds. LINK_NS=x lets several benches run side by side.)
+SEED = int(os.environ.get('LINK_SEED', '1'))
+NS = os.environ.get('LINK_NS', '')
+NSA, NSB = 'linka' + NS, 'linkb' + NS
 
 # The lines, both ways the same delay and loss. `queue` is how long a full buffer takes to empty.
 LINKS = {
@@ -42,6 +49,8 @@ class Java(javabot.Client):
     """A client that asks for VIEW chunks and confirms the batches they come in."""
 
     def __init__(self, host, port, name='LinkBot'):
+        if os.environ.get('LINK_NEW'):  # (someone the server has not seen)
+            name = f'New{time.time_ns() // 1000 % 10**9}'
         javabot.HOST, javabot.PORT = host, port
         self.t0 = time.time()
         self.chunks, self.lines, self.spawn = [], [], None
@@ -50,6 +59,8 @@ class Java(javabot.Client):
 
     def on_packet(self, pid, data):
         was = self.state
+        if was == 'config' and pid == 3:
+            time.sleep(BUSY)  # (the game reads its registries)
         if was == 'play':
             now = time.time()
             if pid == 47:
@@ -102,7 +113,7 @@ class Server:
 
     def __init__(self, binary, where):
         self.log = open(where + '/server.log', 'wb')
-        self.p = subprocess.Popen(['ip', 'netns', 'exec', 'linka', binary], cwd=where, stdin=subprocess.PIPE, stdout=self.log, stderr=self.log)
+        self.p = subprocess.Popen(['ip', 'netns', 'exec', NSA, binary], cwd=where, stdin=subprocess.PIPE, stdout=self.log, stderr=self.log)
         for _ in range(300):
             time.sleep(0.1)
             if b'eady' in open(where + '/server.log', 'rb').read():
@@ -141,16 +152,16 @@ def play(kind, out, secs):
         cmd = [sys.executable, os.path.abspath(__file__), '--java-player', str(secs)]
     else:
         cmd = [BOT, 'link', {'bedrock': 'http://10.9.0.1:19132', 'raknet': 'raknet:10.9.0.1:19132'}[kind], str(secs)]
-    r = subprocess.run(['ip', 'netns', 'exec', 'linkb'] + cmd, capture_output=True, text=True, timeout=secs + 90)
+    r = subprocess.run(['ip', 'netns', 'exec', NSB] + cmd, capture_output=True, text=True, timeout=secs + 90)
     for l in r.stdout.splitlines():
         if l.startswith('{'):
             return json.loads(l)
     return {'error': (r.stdout + r.stderr)[-300:]}
 
 
-def one(server, kind, link, out, secs):
+def one(server, kind, link, out, secs, seed=1):
     stats = out + '/link.json'
-    b = subprocess.Popen([BADLINK, 'linka', 'linkb', stats] + LINKS[link].split(), stdout=subprocess.PIPE)
+    b = subprocess.Popen([BADLINK, NSA, NSB, stats, f'seed={seed}'] + LINKS[link].split(), stdout=subprocess.PIPE)
     b.stdout.readline()
     r = play(kind, out, secs)
     time.sleep(0.6)
@@ -187,7 +198,7 @@ def main():
     a = a.parse_args()
     out = os.path.abspath(a.out)
     conf = settings(out)
-    for ns in ('linka', 'linkb'):
+    for ns in (NSA, NSB):
         subprocess.run(['ip', 'netns', 'del', ns], stderr=subprocess.DEVNULL)
         subprocess.run(['ip', 'netns', 'add', ns], check=True)
         subprocess.run(['ip', '-n', ns, 'link', 'set', 'lo', 'up'], check=True)
@@ -208,7 +219,7 @@ def main():
                     one(s, 'java', 'free', out, 30)  # makes the world
                 for link in a.links.split(','):
                     for kind in a.players.split(','):
-                        r = one(s, kind, link, out, a.secs * (2 if link == 'slow' else 1))
+                        r = one(s, kind, link, out, a.secs * (2 if link == 'slow' else 1), SEED + n)
                         raw.write(json.dumps({'server': label, 'player': kind, 'line': link, 'round': n, **r}) + '\n'); raw.flush()
                         v = summary(r)
                         if not v:

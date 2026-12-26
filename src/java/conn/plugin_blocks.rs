@@ -176,6 +176,7 @@ impl Play {
         if self.slow_tap.is_none() {
             self.send_break_speed(false);
         }
+        self.apart_cracks(self.id, pos, -1);
         let id = crack_id(self.id);
         self.c.send(cb::BLOCK_DESTRUCTION, |b| {
             b.var(id);
@@ -232,9 +233,10 @@ impl Play {
 
     /// The cracks of this player's own digging, drawn by the server during a slow dig.
     pub(super) fn own_break_progress(&mut self, pos: [i32; 3], stage: i8) {
+        let at = self.cracks_at(pos);
+        self.apart_cracks(self.id, at, stage);
         if self.slow_dig == Some(pos) {
-            let id = crack_id(self.id);
-            let pos = self.cracks_at(pos);
+            let (id, pos) = (crack_id(self.id), at);
             self.c.send(cb::BLOCK_DESTRUCTION, |b| {
                 b.var(id);
                 b.block_pos(pos[0], pos[1], pos[2]);

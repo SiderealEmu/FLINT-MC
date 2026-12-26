@@ -117,6 +117,7 @@ const COG: &str = "gems:cog";
 const CHIME: &str = "gems:chime";
 const RUBY_KNIGHT: &str = "gems:ruby_knight";
 const RUBY_BEETLE: &str = "gems:ruby_beetle";
+const GUARD: &str = "gems:clockwork_guard";
 /// A full turn a second.
 const COG_SPIN: f32 = 18.0;
 /// The model that stands in a drive shaft's place, turning once in three seconds.
@@ -347,6 +348,26 @@ fn axis(block: &str) -> ModelAxis {
         Some('z') => ModelAxis::Z,
         _ => ModelAxis::Y,
     }
+}
+
+/// A clockwork guard beside a player, on that player's side.
+fn guard(p: &Player) -> Result<i32, String> {
+    let id = server::spawn_entity(GUARD, p.location.offset(-4.0, 0.0, 0.0), None)?;
+    server::set_fighter(id, Some(&Fighter::against(["#flint:monsters"]).guarding(&p.uuid).blows(5.0)))?;
+    server::set_task(id, Some(&FollowTask::after(&p.uuid).jumping(16.0).into()))?;
+    Ok(id)
+}
+
+/// Where a piece of armour is worn, by its name.
+fn worn_in(item: &str) -> Option<EquipmentSlot> {
+    let slots = [
+        ("_helmet", EquipmentSlot::Head),
+        ("_crown", EquipmentSlot::Head),
+        ("_chestplate", EquipmentSlot::Chest),
+        ("_leggings", EquipmentSlot::Legs),
+        ("_boots", EquipmentSlot::Feet),
+    ];
+    slots.into_iter().find(|(name, _)| item.ends_with(name)).map(|(_, slot)| slot)
 }
 
 fn rubies(player: i32) -> u32 {
@@ -814,6 +835,22 @@ impl Plugin for Gems {
                     .sounds("minecraft:entity.silverfish.ambient", "minecraft:entity.turtle.hurt", "minecraft:entity.turtle.death")
                     .egg(include_bytes!("../assets/ruby_beetle_egg.png")),
             )
+            // Another, of brass: its arms and legs have the names and the size of a person's, so the
+            // armour it is given is seen on it. The key in its back turns, faster as it walks.
+            .mob(
+                CustomMob::new("clockwork_guard", "Clockwork Guard", "minecraft:zombie")
+                    .shape(
+                        MobShape::new(include_str!("../assets/clockwork_guard.geo.json"), include_bytes!("../assets/clockwork_guard.png"))
+                            .animations(include_str!("../assets/clockwork_guard.animation.json"))
+                            .head("head")
+                            .armour(),
+                    )
+                    .health(30.0)
+                    .burns_in_daylight(false)
+                    .data(r#"{IsBaby:0b,CanPickUpLoot:0b,PersistenceRequired:1b,equipment:{feet:{id:"iron_boots"}}}"#)
+                    .drops("minecraft:copper_ingot", 1, 3)
+                    .sounds("minecraft:block.copper_bulb.turn_on", "minecraft:entity.copper_golem.hurt", "minecraft:entity.copper_golem.death"),
+            )
             // A model: a ruby cog on an iron axle, as a Java block model (Blockbench's
             // export), with the pictures its faces name.
             .model(
@@ -938,8 +975,8 @@ impl Plugin for Gems {
 
     fn enable() -> Result<Self, String> {
         Command::new("gems")
-            .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a knight or a beetle")
-            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|note|bow|lift|swing|ride|steer|keys|crown|knight|beetle|duel|chime|hush]")
+            .description("Get a magic wand and rubies, count your rubies, see a cog spin, or meet a knight, a beetle or a guard")
+            .usage("/gems [count|cog|look|water|pump|serve|take|ore|recipe|note|bow|lift|swing|ride|steer|keys|crown|knight|beetle|guard|duel|chime|hush]")
             .register()?;
         // Who may hand out gems: operators of level 2, unless the server's owner says
         // otherwise (`/perm player Steve add gems.give`).
@@ -1107,6 +1144,16 @@ impl Plugin for Gems {
                 };
                 server::reply(&done.unwrap_or_else(|e| format!("§c{e}")));
             }
+            // A clockwork guard four blocks west, who goes with the player and fights for them, or a
+            // salute of the one that is near.
+            Some("guard") if p.has_permission("gems.give") => {
+                let near = server::entities_near(p.location, 16.0).into_iter().find(|e| e.kind == GUARD);
+                let done = match near {
+                    Some(guard) => guard.play("salute").map(|_| format!("§6The clockwork guard (entity {}) salutes", guard.id)),
+                    None => guard(&p).map(|id| format!("§6A clockwork guard (entity {id}). Give it armour!")),
+                };
+                server::reply(&done.unwrap_or_else(|e| format!("§c{e}")));
+            }
             // The nearest knight goes after the nearest other mob, twice as strong.
             Some("duel") if p.has_permission("gems.give") => {
                 let near = server::entities_near(p.location, 24.0);
@@ -1140,8 +1187,19 @@ impl Plugin for Gems {
         Outcome::Allow
     }
 
-    /// A ruby beetle that is given a ruby spreads its wings, and carries the ruby from then on.
+    /// A ruby beetle that is given a ruby spreads its wings, and carries the ruby from then on. A
+    /// clockwork guard puts on the armour it is given, and gives back what it wore there.
     fn on_interact_entity(&mut self, player: Player, entity: Entity, hand: Hand) -> Outcome {
+        if entity.kind == GUARD && hand == Hand::MainHand {
+            let Some((slot, armour)) = player.held_item.as_ref().and_then(|i| Some((worn_in(&i.id)?, i))) else { return Outcome::Allow };
+            let before = server::equipment(entity.id).get(slot as usize).cloned().flatten();
+            if entity.set_equipment(slot, Some(armour)).is_ok() {
+                server::take_item(player.id, &armour.id, 1);
+                let _ = before.map(|i| player.give_stack(&i));
+                let _ = entity.play("salute");
+            }
+            return Outcome::Cancel;
+        }
         if entity.kind == RUBY_BEETLE && hand == Hand::MainHand && player.held_item.as_ref().is_some_and(|i| i.id == RUBY) && entity.play("flutter").is_ok() {
             server::take_item(player.id, RUBY, 1);
             let _ = entity.set_equipment(EquipmentSlot::MainHand, Some(&ItemStack::new(RUBY, 1)));
@@ -1185,7 +1243,7 @@ impl Plugin for Gems {
         Some(if args.len() == 1 {
             [
                 "count", "cog", "look", "water", "pump", "serve", "take", "ore", "recipe", "note", "bow", "lift", "swing", "cart", "ride", "steer", "keys",
-                "crown", "knight", "beetle", "duel", "chime", "hush",
+                "crown", "knight", "beetle", "guard", "duel", "chime", "hush",
             ]
             .map(String::from)
             .to_vec()
