@@ -724,12 +724,15 @@ impl MapData {
                 // Colours, how often, and Bedrock's own of the first such block.
                 let mut counts: [(u8, u32, u8); 8] = [(0, 0, 0); 8];
                 let mut kinds = 0usize;
+                let mut more: Vec<(u8, u32, u8)> = Vec::new(); // (Hardly ever so many.)
                 let mut add = |c: u8, n: u32, tint: u8| {
-                    if let Some(e) = counts[..kinds].iter_mut().find(|e| e.0 == c) {
+                    if let Some(e) = counts[..kinds].iter_mut().chain(&mut more).find(|e| e.0 == c) {
                         e.1 += n;
                     } else if kinds < counts.len() {
                         counts[kinds] = (c, n, tint);
                         kinds += 1;
+                    } else {
+                        more.push((c, n, tint));
                     }
                 };
                 let mut water_depth = 0i32;
@@ -749,31 +752,32 @@ impl MapData {
                     let mut heights = [0i32; 256];
                     let n = (scale * scale) as usize;
                     world.read_chunk(ChunkPos::of_block(ax, az), |ch| {
+                        let low = ch.dim.min_y() - crate::world::min_y();
                         for k in 0..n {
                             let (bx, bz) = (ax + (k as i32) / scale, az + (k as i32) % scale);
                             let hm = ch.heightmaps.get(crate::world::chunk::HM_WORLD_SURFACE, ((bz & 15) * 16 + (bx & 15)) as usize) as i32;
                             // Vanilla: getHeight (the top non-air block) + 1, then down past
                             // blocks that show nothing.
-                            let mut y = hm; // relative to the world bottom
+                            let mut y = hm; // relative to the bottom of the room for blocks
                             let mut state;
-                            if y <= 0 {
+                            if y <= low {
                                 state = ids::BEDROCK;
-                                y = 0;
+                                y = low;
                             } else {
                                 loop {
                                     y -= 1;
                                     state = ch.get(bx & 15, y, bz & 15);
-                                    if color_of(state) != 0 || y <= 0 {
+                                    if color_of(state) != 0 || y <= low {
                                         break;
                                     }
                                 }
-                                if y > 0 && r.info(state).has(flag::HAS_FLUID) {
+                                if y > low && r.info(state).has(flag::HAS_FLUID) {
                                     let mut solid = y - 1;
                                     loop {
                                         let below = ch.get(bx & 15, solid, bz & 15);
                                         solid -= 1;
                                         depth[k] += 1;
-                                        if !(solid > 0 && r.info(below).has(flag::HAS_FLUID)) {
+                                        if !(solid > low && r.info(below).has(flag::HAS_FLUID)) {
                                             break;
                                         }
                                     }
@@ -801,7 +805,7 @@ impl MapData {
                 // The most common colour; ties go to the first seen.
                 let (mut color, mut tint) = (0u8, 0u8);
                 let mut best = 0u32;
-                for &(c, n, t) in &counts[..kinds] {
+                for &(c, n, t) in counts[..kinds].iter().chain(&more) {
                     if n > best {
                         best = n;
                         (color, tint) = (c, t);
