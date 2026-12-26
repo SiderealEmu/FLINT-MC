@@ -163,8 +163,11 @@ fn pictures_that_texts_name_are_signs() {
     let mut packs = packs(&[("cool/textures/item/wand.png", filled(16, 16, 16, 16))]);
     let wanted = [(Some("minecraft:items".to_string()), "cool:item/wand".to_string()), (None, "block/none".to_string())];
     let gui = (Some("gui".to_string()), "hud/heart/full".to_string());
-    let games = |id: &str| (id == "gui/sprites/hud/heart/full").then(|| filled(9, 9, 9, 5));
-    let fonts = make(&mut packs, 0..0, &wanted.into_iter().chain([gui]).collect(), &games).unwrap();
+    // (The atlas of the menus has the signs of effects as well, which lie in a folder of their own.)
+    let speed = (Some("minecraft:gui".to_string()), "mob_effect/speed".to_string());
+    let games = |id: &str| ["gui/sprites/hud/heart/full", "mob_effect/speed"].contains(&id).then(|| filled(9, 9, 9, 5));
+    let fonts = make(&mut packs, 0..0, &wanted.into_iter().chain([gui, speed]).collect(), &games).unwrap();
+    assert!(fonts.picture(Some("gui"), "mob_effect/speed").is_some());
     let wand = fonts.picture(Some("items"), "cool:item/wand").unwrap();
     assert_eq!(seen(&packs, wand), (8, 8, 0));
     assert!(fonts.picture(Some("minecraft:gui"), "minecraft:hud/heart/full").is_some_and(|c| c != wand));

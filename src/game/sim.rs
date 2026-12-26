@@ -346,6 +346,9 @@ mod plugin_reload;
 mod plugin_config;
 mod plugin_menu;
 mod plugin_server_menu;
+mod dialogs;
+#[cfg(test)]
+mod dialog_tests;
 #[cfg(test)]
 mod plugin_client_tests;
 #[cfg(test)]

@@ -2263,6 +2263,8 @@ pub struct Plugins {
     pub enabled: bool,
     /// Forms, boss bars and sidebars plugins are showing.
     pub screens: Screens,
+    /// The data packs' dialogs on the screens of players on Bedrock.
+    pub dialogs: crate::game::dialog::Dialogs,
     /// What players look like to the others, by their ids.
     pub disguises: std::collections::BTreeMap<i32, crate::game::disguise::Costume>,
     /// The skins that plugins gave players.
@@ -2733,14 +2735,20 @@ impl Plugins {
 
     /// The commands that are there for plugins and by none of them.
     fn own_commands(&self) -> Vec<Extra> {
-        [plugins_command(), perm_command()].into_iter().chain(self.server_menu.any().then(menu_command)).collect()
+        let of_plugins = [plugins_command(), perm_command()].into_iter().filter(|_| self.enabled);
+        of_plugins.chain(self.menu_any().then(menu_command)).collect()
+    }
+
+    /// Whether there may be something in the server's menu for somebody: of a plugin or a pack.
+    pub fn menu_any(&self) -> bool {
+        self.server_menu.any() || !self.dialogs.offered.is_empty()
     }
 
     /// Have `/menu` among the commands if there is anything in the server's menu, and not if there
     /// is nothing. True: that has changed.
     pub fn menu_command(&mut self) -> bool {
         let there = self.tree.as_ref().is_some_and(|t| t.command("menu").is_some()) && !self.commands.contains_key("menu");
-        if self.commands.contains_key("menu") || there == self.server_menu.any() {
+        if self.commands.contains_key("menu") || there == self.menu_any() {
             return false;
         }
         let list = std::collections::BTreeMap::from_iter(self.commands.drain());

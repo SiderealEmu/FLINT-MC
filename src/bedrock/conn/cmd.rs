@@ -758,6 +758,7 @@ impl Conn {
             CmdEvent::StructureExport { name, made } => self.structure_answer(name, made.clone(), 1),
             // Java dialogs have no Bedrock screen yet.
             // Bedrock has no dialogs or post-processing shaders.
+            // (Dialogs come as forms: game/sim/dialogs.rs.)
             CmdEvent::ShowDialog(_) | CmdEvent::ClearDialog | CmdEvent::PostEffects(_) => {}
             CmdEvent::Waypoints { batch, picks } => self.waypoints(batch, picks),
             // Bedrock's Animate only has the plain arm swing.

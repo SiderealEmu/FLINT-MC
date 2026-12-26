@@ -70,3 +70,29 @@ test Signs in a line of the chat
   console runs execute as @a run function frostfall:signs
   Alex sees "Snow a star b tree c wand" in chat
   Kim sees "Snow a star b tree c wand" in chat
+
+test The journal opens windows with buttons and fields on both editions
+  Alex joins on java in survival
+  Kim joins on bedrock in survival speaking de_de
+  console runs dialog show @a frostfall:journal
+  Alex sees "What would you like to do?" in form
+  Alex presses "Read about the wand"
+  Alex sees "Three packed ice above an iron ingot and a stick." in form
+  Alex presses "Back"
+  Alex sees "Order snowballs" in form
+  Kim presses "Schneebälle bestellen"
+  Kim fills "Wie viele" with "7"
+  Kim presses "Abschicken"
+  Kim has 7 snowball
+  Alex presses "Order snowballs"
+  Alex presses "Send"
+  Alex has 4 snowball
+  console runs dialog show @a frostfall:journal
+  Kim presses "Fertig"
+  Kim does not see "Was möchtest du tun?" in form
+
+test Bedrock's players find the journal in the server's menu, as Java's do on their pause screen
+  Kim joins on bedrock
+  Kim runs /menu
+  Kim presses "Frost Journal"
+  Kim sees "What would you like to do?" in form

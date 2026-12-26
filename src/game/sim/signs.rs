@@ -90,11 +90,11 @@ impl SignText {
         })
     }
 
-    /// The click events on this side's lines: (action, command).
-    fn click_events(&self, filter: bool) -> impl Iterator<Item = (&str, Option<&str>)> {
+    /// The click events on this side's lines, by their actions.
+    fn click_events(&self, filter: bool) -> impl Iterator<Item = (&str, &Compound)> {
         self.seen(filter).iter().filter_map(|m| {
             let e = m.as_compound()?.compound("click_event")?;
-            Some((e.str("action")?, e.str("command")))
+            Some((e.str("action")?, e))
         })
     }
 
@@ -319,23 +319,32 @@ impl Sim {
     /// allows them, else tell the player they are off. Returns whether a line had one.
     fn sign_click_commands(&mut self, id: i32, pos: P, be: &Compound, front: bool) -> bool {
         let text = SignText::read(be, front);
+        enum Click {
+            Command(String),
+            Dialog(Tag),
+        }
         let allowed = be.flag("allow_op_features");
         let mut any = false;
         let mut commands = Vec::new();
-        for (action, command) in text.click_events(self.filters(id)) {
+        for (action, event) in text.click_events(self.filters(id)) {
             match action {
                 "run_command" => {
                     any = true;
-                    if let Some(c) = command.filter(|_| allowed) {
-                        commands.push(c.to_string());
-                    }
+                    commands.extend(event.str("command").filter(|_| allowed).map(|c| Click::Command(c.to_string())));
                 }
-                "show_dialog" | "custom" => any = true,
+                "show_dialog" => {
+                    any = true;
+                    commands.extend(event.get("dialog").filter(|_| allowed).map(|d| Click::Dialog(d.clone())));
+                }
+                "custom" => any = true,
                 _ => {}
             }
         }
         for c in commands {
-            self.sign_run_command(id, pos, &c);
+            match c {
+                Click::Command(c) => self.sign_run_command(id, pos, &c),
+                Click::Dialog(d) => self.show_dialog(id, &d),
+            }
         }
         if !allowed && any {
             if let Some(p) = self.players.get(&id) {

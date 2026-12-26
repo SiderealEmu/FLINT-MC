@@ -156,6 +156,8 @@ pub struct CmdSettings {
     pub online_mode: bool,
     /// Where Mojang's names are asked for (`[java] services_server`); empty: nowhere.
     pub services_server: String,
+    /// Where players tell of mistakes (vanilla's `bug-report-link`); empty: nowhere.
+    pub bug_report_link: String,
     /// Players may link their Java and Bedrock accounts to have one save (`game/links.rs`).
     pub cross_save: bool,
     pub log_ips: bool,
@@ -200,6 +202,7 @@ impl Default for CmdSettings {
             difficulty_locked: false,
             online_mode: true,
             services_server: String::new(),
+            bug_report_link: String::new(),
             cross_save: true,
             log_ips: true,
             accepts_transfers: false,

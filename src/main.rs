@@ -423,6 +423,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
             force_gamemode: cfg.force_gamemode,
             online_mode: cfg.online_mode,
             services_server: cfg.java.services_server.clone(),
+            bug_report_link: cfg.bug_report_link.trim().into(),
             cross_save: cfg.cross_save,
             pause_when_empty_seconds: cfg.pause_when_empty_seconds,
             spawn_protection: cfg.spawn_protection,

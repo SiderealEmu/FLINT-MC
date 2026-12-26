@@ -30,6 +30,49 @@ fn client_only(key: &str) -> Option<&'static str> {
         "attribute.name.nameplate_distance" => "Name Tag Distance",
         "effect.duration.infinite" => "∞",
         "effect.none" => "No Effects",
+        // What data packs ask for besides: the names of keys (`{"keybind":"key.sneak"}`) above all.
+        "key.advancements" => "Advancements",
+        "key.attack" => "Attack/Destroy",
+        "key.back" => "Walk Backward",
+        "key.chat" => "Open Chat",
+        "key.command" => "Open Command",
+        "key.drop" => "Drop Selected Item",
+        "key.forward" => "Walk Forward",
+        "key.hotbar.1" => "Hotbar Slot 1",
+        "key.hotbar.2" => "Hotbar Slot 2",
+        "key.hotbar.3" => "Hotbar Slot 3",
+        "key.hotbar.4" => "Hotbar Slot 4",
+        "key.hotbar.5" => "Hotbar Slot 5",
+        "key.hotbar.6" => "Hotbar Slot 6",
+        "key.hotbar.7" => "Hotbar Slot 7",
+        "key.hotbar.8" => "Hotbar Slot 8",
+        "key.hotbar.9" => "Hotbar Slot 9",
+        "key.inventory" => "Open/Close Inventory",
+        "key.jump" => "Jump",
+        "key.left" => "Strafe Left",
+        "key.pickItem" => "Pick Block",
+        "key.playerlist" => "List Players",
+        "key.quickActions" => "Quick Actions",
+        "key.right" => "Strafe Right",
+        "key.sneak" => "Sneak",
+        "key.sprint" => "Sprint",
+        "key.swapOffhand" => "Swap Item With Off Hand",
+        "key.togglePerspective" => "Toggle Perspective",
+        "key.use" => "Use Item/Place Block",
+        "book.byAuthor" => "by %1$s",
+        "book.generation.0" => "Original",
+        "book.generation.1" => "Copy of original",
+        "book.generation.2" => "Copy of a copy",
+        "book.generation.3" => "Tattered",
+        "event.minecraft.raid" => "Raid",
+        "filled_map.buried_treasure" => "Buried Treasure Map",
+        "filled_map.mansion" => "Woodland Explorer Map",
+        "filled_map.monument" => "Ocean Explorer Map",
+        "filled_map.trial_chambers" => "Trial Explorer Map",
+        "options.off" => "OFF",
+        "options.on" => "ON",
+        "selectWorld.dataPacks" => "Data Packs",
+        "known_server_link.report_bug" => "Report Server Bug",
         "item.modifiers.any" | "item.modifiers.body" => "When equipped:",
         "item.modifiers.armor" => "When worn:",
         "item.modifiers.chest" => "When on Chest:",
@@ -592,7 +635,8 @@ fn render(t: &Tag, out: &mut String, way: Way, stack: &mut Vec<Style>) {
                 let fmt = way.word(key).or(c.str("fallback")).unwrap_or(key);
                 format_into(fmt, &args, out, way, stack);
             } else if let Some(k) = c.str("keybind") {
-                out.push_str(k);
+                // (Which key that is only the player's own game knows. Here it is what the key does.)
+                out.push_str(way.word(k).unwrap_or(k));
             } else if let Some(sc) = c.compound("score") {
                 // Resolved before sending when possible; otherwise show the holder.
                 out.push_str(sc.str("value").unwrap_or(""));
@@ -706,7 +750,7 @@ mod tests {
 
     #[test]
     fn a_bedrock_player_reads_in_their_language() {
-        crate::vanilla::languages::put("xx_rd", &[("death.attack.lava", "%1$s wollte in Lava schwimmen"), ("item.minecraft.stick", "Stock")]);
+        crate::vanilla::languages::put("xx_rd", &[("death.attack.lava", "%1$s wollte in Lava schwimmen"), ("item.minecraft.stick", "Stock"), ("key.sneak", "Schleichen")]);
         let t = |s: &str| Text(crate::command::snbt::parse_str(s).ok().unwrap());
         let german: Arc<str> = "xx_rd".into();
         let died = Text::tr("death.attack.lava", vec![Text::plain("Ann").color("red")]);
@@ -721,6 +765,8 @@ mod tests {
             // A word this language lacks is in English, and so is the server's own log.
             assert_eq!(t(r#"[{translate:"item.minecraft.stick"},", ",{translate:"item.minecraft.bow"}]"#).to_bedrock(), "Stock, Bow");
             assert_eq!(died.to_plain(), "Ann tried to swim in lava");
+            // A key of the player's own game is what it does.
+            assert_eq!(t(r#"[{keybind:"key.sneak"},", ",{keybind:"key.jump"},", ",{keybind:"key.cool"}]"#).to_bedrock(), "Schleichen, Jump, key.cool");
             {
                 // What is kept for everybody.
                 let _all = read_by(None);

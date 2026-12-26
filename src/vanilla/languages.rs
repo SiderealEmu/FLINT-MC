@@ -25,6 +25,9 @@ const AGAIN: Duration = Duration::from_secs(600);
 /// How long a plugin's job waits for a language.
 const PATIENCE: Duration = Duration::from_secs(10);
 
+/// What only players' games say, and data packs by its key, besides `LANG_KEEP` (`text::client_only` has the English).
+const ALSO: &[&str] = &["key.", "book.", "event.minecraft.", "options.on", "options.off", "selectWorld.dataPacks", "item.modifiers.", "effect."];
+
 /// The texts of one language, by the game's keys (`block.minecraft.stone`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Words(Vec<(Box<str>, Box<str>)>);
@@ -50,7 +53,7 @@ impl Words {
                 }
             }
         }
-        texts.retain(|k, _| super::LANG_KEEP.iter().any(|p| k.starts_with(p)));
+        texts.retain(|k, _| super::LANG_KEEP.iter().chain(ALSO).any(|p| k.starts_with(p)));
         Ok(Words::of(texts))
     }
 }

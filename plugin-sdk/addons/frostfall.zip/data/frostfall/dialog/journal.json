@@ -1,0 +1,23 @@
+{
+  "type": "minecraft:multi_action",
+  "title": { "translate": "frostfall.journal", "fallback": "Frost Journal" },
+  "body": [
+    {
+      "type": "minecraft:plain_message",
+      "contents": { "translate": "frostfall.journal.about", "fallback": "What would you like to do?" }
+    }
+  ],
+  "actions": [
+    {
+      "label": { "translate": "frostfall.journal.wand", "fallback": "Read about the wand" },
+      "action": { "type": "minecraft:show_dialog", "dialog": "frostfall:wand" }
+    },
+    {
+      "label": { "translate": "frostfall.journal.order", "fallback": "Order snowballs" },
+      "tooltip": { "translate": "frostfall.journal.order.about", "fallback": "They come at once" },
+      "action": { "type": "minecraft:show_dialog", "dialog": "frostfall:order" }
+    }
+  ],
+  "columns": 1,
+  "exit_action": { "label": { "translate": "gui.done" } }
+}

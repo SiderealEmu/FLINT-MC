@@ -3,5 +3,13 @@
   "item.frostfall.traveller": "Schneewanderer",
   "item.minecraft.potion.effect.frost_brew": "Frostgebräu",
   "painting.frostfall.north_lights.title": "Nordlicht",
-  "frostfall.wand.given": "Er liegt kalt in der Hand."
+  "frostfall.wand.given": "Er liegt kalt in der Hand.",
+  "frostfall.journal": "Frosttagebuch",
+  "frostfall.journal.about": "Was möchtest du tun?",
+  "frostfall.journal.wand": "Über den Stab lesen",
+  "frostfall.journal.order": "Schneebälle bestellen",
+  "frostfall.journal.order.about": "Sie kommen sofort",
+  "frostfall.wand.about": "Drei Packeis über einem Eisenbarren und einem Stock.",
+  "frostfall.order.count": "Wie viele",
+  "frostfall.order.send": "Abschicken"
 }

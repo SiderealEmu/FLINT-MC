@@ -1,0 +1,20 @@
+{
+  "type": "minecraft:confirmation",
+  "title": { "translate": "frostfall.journal.order", "fallback": "Order snowballs" },
+  "inputs": [
+    {
+      "type": "minecraft:number_range",
+      "key": "count",
+      "label": { "translate": "frostfall.order.count", "fallback": "How many" },
+      "start": 1,
+      "end": 16,
+      "step": 1,
+      "initial": 4
+    }
+  ],
+  "yes": {
+    "label": { "translate": "frostfall.order.send", "fallback": "Send" },
+    "action": { "type": "minecraft:dynamic/run_command", "template": "trigger frostfall.order set $(count)" }
+  },
+  "no": { "label": { "translate": "gui.back" }, "action": { "type": "minecraft:show_dialog", "dialog": "frostfall:journal" } }
+}

@@ -20,8 +20,13 @@ impl Sim {
         menu.shown(language, |node| self.plugins.perms.has(uuid, level, node))
     }
 
+    /// The same for somebody who is here, with the dialogs of data packs. (Java's game shows those on
+    /// the pause screen by itself.)
     fn server_menu(&self, id: i32) -> Menu {
-        self.players.get(&id).map(|p| self.server_menu_of(p.snap.uuid, &p.snap.name, &p.language)).unwrap_or_default()
+        let Some(p) = self.players.get(&id) else { return Menu::default() };
+        let of_plugins = self.server_menu_of(p.snap.uuid, &p.snap.name, &p.language);
+        let of_packs = self.dialog_entries(id);
+        if of_packs.is_empty() { of_plugins } else { of_plugins.iter().cloned().chain(of_packs).collect() }
     }
 
     /// Something is in the menu, or not, that was not, or was.
@@ -87,6 +92,9 @@ impl Sim {
         let Some((plugin, entry)) = there.and_then(|k| k.split_once(':')) else {
             return self.cmd_server_menu(Some(id), commands::Origin::Player(id));
         };
+        if let Some(dialog) = key.and_then(|k| k.strip_prefix(dialogs::DIALOG)?.strip_prefix(':')) {
+            return self.show_dialog(id, &crate::nbt::Tag::String(dialog.into()));
+        }
         if let Some(p) = self.api_player(id) {
             self.with_plugins(|rt, h| rt.on_menu_entry(h, plugin, &p, entry));
         }

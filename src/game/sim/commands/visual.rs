@@ -73,9 +73,7 @@ impl Sim {
         let ev = Arc::new(ev);
         let mut tr = super::entity::Tracker::new();
         for id in targets {
-            if let Some(p) = self.players.get(&id) {
-                p.send(Event::Cmd(ev.clone()));
-            }
+            self.tell_dialog(id, &ev);
             tr.track(id, 1);
         }
         let (single, multiple) = if show {

@@ -553,6 +553,7 @@ impl Sim {
             rt.packs_left_out(left_out);
             rt.enable_all(h)
         });
+        self.dialogs_offered();
         self.cmd.fns.plugin_commands(self.plugins.quiet_tree());
     }
 
@@ -966,6 +967,9 @@ impl Sim {
         }
         let Some(answer) = open.form.answer(number, &raw) else { return };
         let open = self.plugins.screens.forms.remove(&id).unwrap();
+        if open.plugin == dialogs::DIALOG {
+            return self.dialog_answered(id, Some(answer).filter(|_| !raw.is_closed()));
+        }
         self.plugin_form_answered(id, &open.plugin, number, api_answer(answer));
     }
 
@@ -999,6 +1003,7 @@ impl Sim {
         }
         // One form at a time: the one before is closed, and answered so.
         self.plugin_form_close(id, None);
+        self.plugins.dialogs.open.remove(&id);
         self.plugins.screens.next += 1;
         let number = self.plugins.screens.next;
         if let Some(p) = self.players.get(&id) {
@@ -1010,7 +1015,10 @@ impl Sim {
 
     /// Close the form a player has open, if `plugin` showed it (None: whoever did). Its
     /// plugin hears `closed`.
-    fn plugin_form_close(&mut self, id: i32, plugin: Option<&str>) {
+    pub(super) fn plugin_form_close(&mut self, id: i32, plugin: Option<&str>) {
+        if plugin == Some(dialogs::DIALOG) {
+            self.plugins.dialogs.open.remove(&id);
+        }
         if !self.plugins.screens.forms.get(&id).is_some_and(|f| plugin.is_none_or(|p| p == f.plugin)) {
             return;
         }
@@ -1018,7 +1026,7 @@ impl Sim {
         if let Some(p) = self.players.get(&id) {
             p.send(Event::CloseForm);
         }
-        if [plugin_config::MENU, plugin_menu::MENU, plugin_server_menu::MENU].contains(&&*open.plugin) {
+        if [plugin_config::MENU, plugin_menu::MENU, plugin_server_menu::MENU, dialogs::DIALOG].contains(&&*open.plugin) {
             // (Nobody closed it: they are not to be led back to the page before.)
             return self.plugins.screens.no_pages(id);
         }
@@ -1163,7 +1171,7 @@ impl Sim {
         }
         let mut sc = std::mem::take(&mut self.plugins.screens);
         // (What operators have before them of `/plugins` itself is no plugin's.)
-        let own = |f: &pl::OpenForm| [plugin_config::MENU, plugin_menu::MENU].contains(&&*f.plugin);
+        let own = |f: &pl::OpenForm| [plugin_config::MENU, plugin_menu::MENU, dialogs::DIALOG].contains(&&*f.plugin);
         let (kept, forms) = std::mem::take(&mut sc.forms).into_iter().partition(|(_, f)| own(f));
         sc.forms = forms;
         self.plugins.screens.forms = kept;
@@ -1264,6 +1272,7 @@ impl Sim {
 
     fn plugins_hear_of_quit(&mut self, id: i32) {
         self.plugins.skins.forget(id);
+        self.plugins.dialogs.open.remove(&id);
         // What plugins had on this player's screen went with the connection.
         let sc = &mut self.plugins.screens;
         sc.scenes.remove(&id);
@@ -2073,6 +2082,9 @@ impl Sim {
     /// Run plugin timers that are due (every tick, also while nobody is online).
     pub(super) fn plugin_tick(&mut self) {
         self.plugins.count_tick();
+        if !self.plugins.dialogs.open.is_empty() {
+            self.dialogs_tick();
+        }
         let pl = &self.plugins;
         if pl.running() && !(pl.copies.is_empty() && pl.doomed.is_empty() && pl.breaks.is_empty() && pl.arrived.is_empty()) {
             self.whole_for_plugins();
@@ -2336,7 +2348,7 @@ impl Sim {
             self.cmd_perm(origin, &args);
             return true;
         }
-        if name == "menu" && self.plugins.server_menu.any() && self.plugins.command(name).is_none() {
+        if name == "menu" && self.plugins.menu_any() && self.plugins.command(name).is_none() {
             if !self.plugins.busy() {
                 self.cmd_server_menu(who, origin);
             } else if self.plugins.queue.takes_command() {

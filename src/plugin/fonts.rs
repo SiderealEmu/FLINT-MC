@@ -265,6 +265,7 @@ fn font_of(path: &str) -> Option<String> {
 fn file_of(atlas: &str, sprite: &str) -> String {
     let (ns, name) = sprite.split_once(':').unwrap_or(("minecraft", sprite));
     let folder = match atlas {
+        "gui" if name.starts_with("mob_effect/") => "",
         "gui" => "gui/sprites/",
         "particles" => "particle/",
         "paintings" => "painting/",

@@ -1070,6 +1070,7 @@ impl Sim {
             let recipes = p.book.known.iter().map(|&r| (r, p.book.highlight.contains(&r))).collect();
             p.send(crate::game::Event::RecipeBook { settings: p.book.settings, recipes });
         }
+        self.dialogs_offered();
         self.resend_command_lists();
     }
 
