@@ -7097,7 +7097,7 @@ fn wear_by(p: &mut Player, slot: usize, n: i32) {
     }
 }
 
-/// Experience from mining ores and sculk (vanilla `DropExperienceBlock` ranges).
+/// Experience that comes out of a broken ore, sculk or spawner (vanilla `DropExperienceBlock` ranges).
 fn ore_xp(name: &str) -> i32 {
     let (lo, hi) = match name.strip_prefix("deepslate_").unwrap_or(name) {
         "coal_ore" => (0, 2),
