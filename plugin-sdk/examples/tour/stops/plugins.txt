@@ -444,6 +444,21 @@ see The last line in the chat has small pictures between its words: a snowflake,
 see Each is about as high as the letters beside it, not twice as high, and stands on the same line.
 see On the sign in front of you are the snowflake, the star and the tree.
 
+stop A journal with windows
+needs frostfall
+/dialog show @s frostfall:journal
+see A window called "Frost Journal" asks what you would like to do, with a button for each thing.
+see The first button leads to a page about a wand, and "Back" leads back here.
+see "Order snowballs" asks how many with a slider. After "Send" you have that many.
+
+stop Words to click on in the chat
+needs frostfall
+only bedrock
+types /trigger frostfall.help
+see A window called "Chat Screen" opened by itself. It has a button for the journal and two that order snowballs, 4 or 16.
+see They do what they say.
+see The same buttons are in /menu under "Chat Screen" after you closed the window.
+
 stop Runes on things
 needs runes
 /setblock ~2 ~ ~4 minecraft:enchanting_table
