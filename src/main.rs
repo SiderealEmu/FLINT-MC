@@ -631,7 +631,7 @@ async fn run(mut cfg: config::Config, start: start::Start, plugins: plugin::Sett
         cfg: cfg.clone(),
         io,
         args: std::env::args_os().skip(1).collect(),
-        exe: if cfg.upgrade.binary.is_empty() { std::env::current_exe().unwrap_or_else(|_| PathBuf::from("flint")) } else { PathBuf::from(&cfg.upgrade.binary) },
+        exe: if cfg.upgrade.binary.is_empty() { upgrade::own_file() } else { PathBuf::from(&cfg.upgrade.binary) },
     });
     match takeover {
         Some(t) => {

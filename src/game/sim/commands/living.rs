@@ -248,22 +248,26 @@ impl Sim {
 
     /// Vanilla `Position.getSpawnY`: the top of the highest block with two air blocks above.
     fn spread_y(&self, p: [f64; 2], max_height: i32) -> i32 {
-        let (x, z) = (p[0].floor() as i32, p[1].floor() as i32);
-        let air = |y: i32| crate::data::behavior::air(self.world.get_block(x, y, z));
-        let mut y = max_height + 1;
-        let mut air2 = air(y);
-        y -= 1;
-        let mut air1 = air(y);
-        while y > self.dim().min_y() {
-            y -= 1;
-            let cur = air(y);
-            if !cur && air1 && air2 {
-                return y + 1;
+        let (x, z, dim) = (p[0].floor() as i32, p[1].floor() as i32, self.dim());
+        let bottom = crate::world::min_y();
+        self.world.read_chunk(ChunkPos::of_block(x, z), |c| {
+            let air = |y: i32| !dim.contains_y(y) || crate::data::behavior::air(c.get(x & 15, y - bottom, z & 15));
+            // (Above the highest section with something in it is only air.)
+            let top = bottom + c.highest_non_empty_section().map_or(0, |s| (s as i32 + 1) * 16);
+            let mut y = max_height.min(top);
+            let mut air2 = air(y.wrapping_add(1));
+            let mut air1 = air(y);
+            while y > dim.min_y() {
+                y -= 1;
+                let cur = air(y);
+                if !cur && air1 && air2 {
+                    return y + 1;
+                }
+                air2 = air1;
+                air1 = cur;
             }
-            air2 = air1;
-            air1 = cur;
-        }
-        max_height + 1
+            max_height.wrapping_add(1)
+        })
     }
 
     /// Vanilla `Position.isSafe`.
