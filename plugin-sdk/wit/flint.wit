@@ -50,7 +50,7 @@
 // The tests say when something of this was forgotten (`src/plugin/older.rs`), and the guide has
 // the steps (`README.md`, "Versions of the API").
 
-package flint:plugin@0.138.0;
+package flint:plugin@0.139.0;
 
 /// Shapes the server and plugins share.
 interface types {
@@ -1555,6 +1555,20 @@ interface types {
         baby: option<list<u8>>,
     }
 
+    /// How the pictures of a block or a model move, as those of the sea lantern and of lava do. A picture
+    /// that moves is a column: 2 to 64 square pictures of one size, one below the other in the same
+    /// PNG. Square ones stand still. Where only one picture is shown (in a button, on Bedrock's
+    /// forms) it is the first.
+    record picture-moves {
+        /// How many ticks each is seen, 1 to 1200.
+        ticks: u16,
+        /// Each goes over into the next, in place of jumping to it.
+        blend: bool,
+        /// In which order they come, counted from 0 at the top; one may come more than once (at most
+        /// 256 in all). Empty: from top to bottom.
+        order: list<u16>,
+    }
+
     /// What a block of a plugin's own is made of. In everything not said about the block
     /// itself it behaves like the vanilla block named here: how it sounds, which tool
     /// digs it quickly, whether it burns, how pistons, mobs and maps treat it.
@@ -1622,7 +1636,12 @@ interface types {
         /// The name players see.
         display-name: string,
         /// The picture on its sides: the bytes of a PNG file, square (16x16 is the
-        /// game's own size; up to 512x512).
+        /// game's own size; up to 512x512). For one that moves see `moves`.
+        ///
+        /// In the place of a picture's bytes, here and everywhere else in `content`, the name of one
+        /// of the game's own can stand, as text: `minecraft:block/oak_planks`, which is
+        /// `assets/minecraft/textures/block/oak_planks.png` in Java's resource packs. The server gets it
+        /// from Mojang once and puts it into the packs for both editions.
         texture: list<u8>,
         /// Another picture for its top. Without one the top looks like the sides.
         top: option<list<u8>>,
@@ -1694,6 +1713,8 @@ interface types {
         item-texture: option<list<u8>>,
         /// For a `door` or `trapdoor`: only redstone opens it, no hand, as with those of iron.
         redstone-only: bool,
+        /// Its pictures that are taller than wide move (those for the values of its properties too).
+        moves: option<picture-moves>,
         /// It is a sapling: once it has grown up (at once, if it does not grow) it turns into a
         /// tree, if there is room for it.
         sapling: option<sapling-spec>,
@@ -2363,8 +2384,11 @@ interface types {
         /// Bedrock leaves a model out while none of that is in view. Anything else in the
         /// JSON is left out.
         model: string,
-        /// The pictures the faces name: (`key`, PNG bytes). Square, 16x16 to 64x64.
+        /// The pictures the faces name: (`key`, PNG bytes). Square, 16x16 to 256x256.
         textures: list<tuple<string, list<u8>>>,
+        /// Its pictures that are taller than wide move. (On its own in the world, not as a block,
+        /// it jumps from one to the next on Bedrock, also with `blend`.)
+        moves: option<picture-moves>,
     }
 
     /// One of the three directions a model spins round, in the model's own terms
@@ -5390,6 +5414,11 @@ interface server {
     open-inventory: func(viewer: s32, owner: s32, items: player-items, can-change: bool) -> result<_, string>;
     /// Open an empty chest screen of 1 to 6 rows whose items are gone when it closes.
     open-disposal: func(player: s32, title: string, rows: u8) -> result<_, string>;
+    /// What hangs on a player's mouse pointer (or finger) while a screen is open.
+    cursor-item: func(player: s32) -> option<item-stack>;
+    /// Hang something else there; none: nothing. What was there is gone. When the screen closes it
+    /// goes into their inventory, as ever. Without a screen it shows once they open their inventory.
+    set-cursor-item: func(player: s32, item: option<item-stack>) -> result<_, string>;
 
     // ----- the player's state -----
 
@@ -5411,6 +5440,13 @@ interface server {
     hold-still: func(player: s32, still: bool);
     /// What `set-flight` gave a player, and whether they fly right now.
     get-flight: func(player: s32) -> option<flight>;
+    /// Push a player who glides with an elytra as a firework rocket does, with this rocket (it is not
+    /// taken from them; none: a plain one of flight duration 1). Returns the rocket's id. An error if
+    /// they do not glide.
+    boost-glide: func(player: s32, rocket: option<item-stack>) -> result<s32, string>;
+    /// How far what a player hits with has recharged since their last blow, from 0 to 1 (all of its
+    /// damage). Always 1 where the server's rules have no attack cooldown.
+    attack-strength: func(player: s32) -> f32;
     /// Take a player out of the others' sight: their body, their dot on the locator bar and
     /// their place in the player list are gone for everyone without the permission
     /// `seen-by` (none: for everybody), also for those who join later. The player notices

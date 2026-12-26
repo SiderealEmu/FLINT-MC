@@ -61,7 +61,7 @@ pub use bindings::flint::plugin::types::{
     Edition, Effect, Enchanting, Enchantment, Entity, EquipmentSlot, ExplodeOutcome, Flight, Fluid, FoodSpec, Form, FormField, FormResponse, FormValue, FullPicture,
     GameMode, Hand, HeldKeys, HttpRequest, HttpResponse, InputForm, ItemBehaviour, ItemMenu, ItemStack, LandAddition, LandPart, Location, LogLevel,
     LoginOutcome, LootChange, LootEdit, LootEntry, LootOutcome, LootPool, MapMarker, MenuClick, MenuItem, MenuPicture, MobLook, MobShape, MobSounds, MobSpawn, ModelAxis, ModelPose, Ore,
-    OreSpread, OreTarget, Outcome, PermissionSpec, Picked, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginEnd, PluginInfo,
+    OreSpread, OreTarget, Outcome, PermissionSpec, Picked, PictureMoves, PlantBoneMeal, PlantSpec, Player, PlayerItems, PlayerTime, PluginClash, PluginEnd, PluginInfo,
     PluginNeed, PluginStanding, PluginState, ProjectileHit, RayBlock, RayHit, RayStops, RayTarget, RecipeInput, ScreenCorner, ScreenPicture, ServerInfo, ShapedInput,
     ShieldSpec, SignOutcome, SliderField, SmithingInput, SoundCategory, Structure, StructureBlock, StructureMotion, TextField, Toast, ToggleField, ToolKind,
     ToolLevel, ToolSpec, ToolTier, Turn, Vec3, Weather, WeatherArea, Workstation, WorldFile, WorldFileMode, WornLook,
@@ -309,7 +309,7 @@ pub mod prelude {
         EnchantOutcome, EnchantmentFound, ExperienceOutcome, FightWay, Fighter, FireCause, FishOutcome, FishWaitOutcome, FollowTask, FoundPlace, HealCause,
         HealOutcome, HeldPose, HeldSpec, ItemTraits, ItemUse, KnockbackCause, KnockbackOutcome, KnownTrade, LeadEnd, Leftover, LootCondition, LootLine,
         MachineOutcome, Made, MadeOutcome, Mark, MarkPlace, MenuItem, MessagePart, MobTask, NameTag, Named, NewWorld, Npc, NpcPose, NpcSkin, Objective,
-        Onlookers, OreBed, Origin, PatrolTask, Picked, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, DragonState, FoundWay, SpawnGroup, Spawning, Raid, RaidState, RaidStep, Rarity,
+        Onlookers, OreBed, Origin, PatrolTask, Picked, PictureMoves, PlainMove, PlayerDrops, PlayerDropsOutcome, PortalWay, PressedBy, Product, DragonState, FoundWay, SpawnGroup, Spawning, Raid, RaidState, RaidStep, Rarity,
         RecipeInfo, RecipePlace, Reply, ScorePlace, ScreenSlot, ServerList, Shot, SkinParts, SlotChange, StayTask, StructureClick, StructureClicks,
         StructureHit, StructurePos, Suspicion, SuspicionOutcome, TagKind, Team, TeamSide, TeleportCause, TemplateMirror, TemplatePlacing, TemplateTurn, TextColour, TradeOffer, Tree,
     };
@@ -2396,6 +2396,23 @@ impl Player {
     pub fn held_slot(&self) -> u32 {
         server::held_slot(self.id).unwrap_or(0)
     }
+    /// What hangs on their mouse pointer (or finger) while a screen is open.
+    pub fn cursor_item(&self) -> Option<ItemStack> {
+        server::cursor_item(self.id)
+    }
+    /// Hang something else there, or nothing. What was there is gone.
+    pub fn set_cursor_item(&self, item: Option<&ItemStack>) -> Result<(), String> {
+        server::set_cursor_item(self.id, item)
+    }
+    /// How far what they hit with has recharged since their last blow, from 0 to 1.
+    pub fn attack_strength(&self) -> f32 {
+        server::attack_strength(self.id)
+    }
+    /// Push them as a firework rocket does while they glide; an error if they do not. With
+    /// `None` it is a plain rocket.
+    pub fn boost_glide(&self, rocket: Option<&ItemStack>) -> Result<i32, String> {
+        server::boost_glide(self.id, rocket)
+    }
     /// Turn them to another slot of their hotbar (0 to 8).
     pub fn hold_slot(&self, slot: u32) -> Result<(), String> {
         server::set_held_slot(self.id, slot)
@@ -3584,11 +3601,33 @@ impl CustomModel {
     /// (`include_str!("cog.json")`, as Blockbench exports it). Add the pictures its
     /// faces name with `texture`.
     pub fn new(name: &str, model_json: &str) -> CustomModel {
-        CustomModel { name: name.to_string(), model: model_json.to_string(), textures: Vec::new() }
+        CustomModel { name: name.to_string(), model: model_json.to_string(), textures: Vec::new(), moves: None }
     }
-    /// The picture a face names as `#key`: PNG file bytes, square, 16x16 to 64x64.
+    /// The picture a face names as `#key`: PNG file bytes, square, 16x16 to 256x256.
     pub fn texture(mut self, key: &str, png: &[u8]) -> CustomModel {
         self.textures.push((key.to_string(), png.to_vec()));
+        self
+    }
+    /// Its pictures that are taller than wide move, as those of a block do (`CustomBlock::moves`).
+    pub fn moves(mut self, how: PictureMoves) -> CustomModel {
+        self.moves = Some(how);
+        self
+    }
+}
+
+impl PictureMoves {
+    /// Each picture of the column is seen for so many ticks, from top to bottom and again.
+    pub fn every(ticks: u16) -> PictureMoves {
+        PictureMoves { ticks, blend: false, order: Vec::new() }
+    }
+    /// Each goes over into the next, in place of jumping to it.
+    pub fn blend(mut self) -> PictureMoves {
+        self.blend = true;
+        self
+    }
+    /// In this order, counted from 0 at the top; one may come more than once.
+    pub fn order(mut self, pictures: &[u16]) -> PictureMoves {
+        self.order = pictures.to_vec();
         self
     }
 }
@@ -3787,6 +3826,7 @@ impl CustomBlock {
             growth: None,
             item_texture: None,
             redstone_only: false,
+            moves: None,
             sapling: None,
             decays: false,
             item_traits: None,
@@ -3935,6 +3975,12 @@ impl CustomBlock {
     /// Only redstone opens this door or trapdoor, no hand, as with those of iron.
     pub fn redstone_only(mut self) -> CustomBlock {
         self.redstone_only = true;
+        self
+    }
+    /// Its pictures that are taller than wide move: `PictureMoves::every(4)`. Such a picture is a
+    /// column of square ones, one below the other in the same PNG.
+    pub fn moves(mut self, how: PictureMoves) -> CustomBlock {
+        self.moves = Some(how);
         self
     }
     /// A ladder of this plugin's own, with one picture that has holes between its rungs. It hangs on
@@ -4098,6 +4144,7 @@ impl CustomBlock {
             light: self.light,
             needs: self.needs,
             fireproof: self.fireproof,
+            moves: self.moves.clone(),
             look: if self.look == BlockLook::Unseen { BlockLook::Solid } else { self.look },
             shape,
             waterlogs: true,

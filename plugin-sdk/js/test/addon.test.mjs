@@ -19,6 +19,7 @@ const nothing = [
 ].join(';')
 const hook = `export const resolve = (what, about, next) => (what.startsWith('flint:') ? { url: 'data:text/javascript,${encodeURIComponent(nothing)}', shortCircuit: true } : next(what, about))`
 register(`data:text/javascript,${encodeURIComponent(hook)}`)
+const { Blocks } = await import('../scripts/addon/blocks.js')
 const { lineOf, translated } = await import('../scripts/addon/api/commands.js')
 const { own } = await import('../scripts/addon/api/core.js')
 const { title, versionOf } = await import('../scripts/addon/files.js')
@@ -186,6 +187,30 @@ test('commands of Bedrock as those of Java', () => {
   assert.equal(lineOf('fill 0 0 0 1 1 1 air replace light_block'), 'fill 0 0 0 1 1 1 \x01minecraft:air {}\x02 replace \x01minecraft:light_block\x02')
   assert.match(lineOf('scriptevent marsh:x hi'), /^marsh:add-on-deed f\d+$/)
   assert.match(lineOf('execute as @a run scriptevent marsh:x hi'), /^execute as @a run marsh:add-on-deed f\d+$/)
+})
+
+test('pictures of blocks that move', () => {
+  const lists = {
+    'textures/terrain_texture.json': { lamp: { textures: 'textures/blocks/lamp' }, planks: { textures: ['textures/blocks/planks'] }, odd: { textures: 'textures/blocks/odd' } },
+  }
+  const heights = { 'textures/blocks/lamp': 48, 'textures/blocks/odd': 40 }
+  const blocks = new Blocks({
+    resources: [{ folder: '' }],
+    known: new Set(['textures/flipbook_textures.json']),
+    merged: path => lists[path] ?? {},
+    json: () => [{ atlas_tile: 'lamp', ticks_per_frame: 6, frames: [0, 2, 9, 1] }, { atlas_tile: 'odd' }, null],
+    game: { block: short => (short === 'magma' ? 'textures/blocks/magma' : undefined), flip: short => (short === 'magma' ? { blend_frames: false } : undefined) },
+    picture: (path, how) => `${path} ${how}`,
+    sized: (path, how) => ({ png: `${path} ${how}`, width: 16, height: heights[path] ?? 32 }),
+  })
+  const seen = (...tiles) => {
+    blocks.moves = undefined
+    return [...tiles.map(tile => blocks.picture(blocks.file(tile), 'first', 512).split(' ')[1]), blocks.moves]
+  }
+  assert.deepEqual(seen('planks'), ['first', undefined])
+  assert.deepEqual(seen('planks', 'lamp'), ['first', 'column', { ticks: 6, blend: true, order: [0, 2, 1] }])
+  assert.deepEqual(seen('odd'), ['first', undefined])
+  assert.deepEqual(seen('magma', 'lamp'), ['column', 'column', { ticks: 1, blend: false, order: [] }], "the game's own, and the first has the say")
 })
 
 test("what an add-on names and does not bring is the game's", () => {

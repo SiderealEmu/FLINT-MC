@@ -47,6 +47,11 @@ export class Game {
   block(short) {
     return this.json('textures/terrain_texture.json')?.texture_data?.[short]?.textures
   }
+  /** How its picture of a block moves, if it does. */
+  flip(short) {
+    const all = this.json('textures/flipbook_textures.json')
+    return Array.isArray(all) ? all.find(one => one.atlas_tile === short) : undefined
+  }
 
   /** A picture by its path without an ending, as `Addon.sized` gives it. */
   picture(path, how, most) {

@@ -720,6 +720,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
   real Bedrock game
 - [x] Plugins say how many mobs turn up by themselves in each dimension, find the way a mob or a player would take,
   and call the dragon back (API 0.138)
+- [x] Plugins name the game's own pictures for their items, blocks and mobs in place of bringing some, which makes a plugin with
+  blocks of a single script file, and the pictures of their blocks and models move (API 0.139). Not yet seen in a real Bedrock game
+- [x] What hangs on a player's pointer, a push for who glides, and how ready a weapon is, for plugins (API 0.139)
 - [x] Plugins that let shots fly on through somebody, or keep a target or a bell from minding them
 - [x] Player events: login, join, quit, chat, commands, movement, sneaking, damage, death,
   respawn, game mode and dimension changes
@@ -1069,7 +1072,8 @@ side ([guide](plugin-sdk/README.md), in chapters).
   Java game; on Bedrock tested with a scripted client that reads strictly.
   - [x] Their scripts (`@minecraft/server` and `@minecraft/server-ui`, versions 1 and 2) and functions, for players of both
     editions ([what does nothing here](plugin-sdk/guide/addons.md#scripts-and-functions)). Tested with scripted clients.
-  - [ ] Pictures in block models of more than 64 pixels, pictures that move, particles of their own
+  - [x] Pictures of blocks that move, and larger ones in models
+  - [ ] Particles of their own
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did

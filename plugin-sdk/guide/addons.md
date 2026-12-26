@@ -70,7 +70,8 @@ of the plugin:
   screens (`ui/`) are not taken.
 - **What one walks against** is one of [the shapes blocks can have](blocks.md#models-and-shapes): a full block, a slab, a
   thin rod, a sheet on the ground, or nothing at all.
-- **Pictures in a block's model** are at most 64 pixels wide, and of a picture that moves the first one is shown.
+- **Pictures in a block's model** are at most 256 pixels wide. Pictures of blocks move as `flipbook_textures.json` says, but all of
+  one block at the same pace. Those of items stand still.
 - **Trees, plants and structures** of an add-on's `feature_rules` do not get into the land: only ores do.
 
 ## Scripts and functions

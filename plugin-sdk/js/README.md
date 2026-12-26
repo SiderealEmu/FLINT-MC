@@ -37,7 +37,8 @@ in the log, with its file and line, and until it is mended the plugin does not r
   without an `import`, and with one too: the same file can become a plugin that is built.
 - Pictures, sounds and more code go into a folder with the script's name, where the plugin's own files are as well:
   `import hat from './welcome/hat.png'`, `import { count } from './welcome/counting.js'`. Besides `.js` these can be `.json`,
-  `.txt`, `.html`, `.css`, `.svg`, `.sql` and `.mcfunction` for a text, `.png`, `.ogg`, `.nbt` and `.bin` for bytes.
+  `.txt`, `.html`, `.css`, `.svg`, `.sql` and `.mcfunction` for a text, `.png`, `.ogg`, `.nbt` and `.bin` for bytes. [The game's own
+  pictures](../guide/items.md#the-games-own-pictures) need no file: `texture: 'minecraft:item/amethyst_shard'`.
 - `flint --new-plugin welcome.js` begins a script, with a test for it and with what an editor such as VS Code needs to
   complete names and to tell of mistakes (`flint-plugin.d.ts` and `jsconfig.json`). For a script that is there already it adds
   only those two; with a newer Flint, use it again.
@@ -51,6 +52,7 @@ To hand a script on, give away the file, and its folder if it has one. One witho
 all plugins: `/plugins get https://example.org/welcome.js`. It runs on servers with this version of Flint or a newer one. [`examples/visits.js`](examples/visits.js) greets players, counts their visits and has an item, a setting and a form.
 [`examples/museum.js`](examples/museum.js) shows everything that the plugins of your server bring, in a world of its own, and
 [`examples/dragon.js`](examples/dragon.js) brings the dragon of the End back an hour after it was beaten.
+[`examples/lamps.js`](examples/lamps.js) has blocks of its own in a single file: their pictures are the game's.
 
 ## A first plugin
 
