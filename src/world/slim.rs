@@ -15,10 +15,11 @@ const TAG: usize = 3;
 const CUBES: usize = 0;
 const PLAIN: usize = 1;
 const NUMBER: usize = 2;
+const CELLS: usize = 3;
 
 pub struct Slim<T>(NonNull<u8>, PhantomData<(Box<T>, Bricks)>);
 
-/// SAFETY: it is one of the three, and is as they are.
+/// SAFETY: it is one of the four, and is as they are.
 unsafe impl<T: Send> Send for Slim<T> {}
 unsafe impl<T: Sync> Sync for Slim<T> {}
 
@@ -27,6 +28,8 @@ pub enum Seen<'a, T> {
     Number(u16),
     Plain(&'a T),
     Cubes(&'a Bricks),
+    /// What `zoomed::lay` wrote.
+    Cells(&'a [u16]),
 }
 
 impl<T> Slim<T> {
@@ -49,6 +52,20 @@ impl<T> Slim<T> {
         unsafe { std::mem::transmute_copy(&ManuallyDrop::new(b)) }
     }
 
+    /// Something that lies where cubes lie, but is none (`zoomed`).
+    pub fn cells(b: Bricks) -> Self {
+        let mut s = Self::cubes(b);
+        s.0 = s.0.map_addr(|a| a | CELLS);
+        s
+    }
+
+    /// The place in memory of `cells`.
+    fn place(&self) -> ManuallyDrop<Bricks> {
+        debug_assert_eq!(self.tag(), CELLS);
+        // SAFETY: `cells` got it from a `Bricks`, whose own tag is 0. What this owns is not let go of here.
+        unsafe { std::mem::transmute(self.0.as_ptr().map_addr(|a| a & !TAG)) }
+    }
+
     #[inline(always)]
     fn tag(&self) -> usize {
         self.0.as_ptr().addr() & TAG
@@ -67,6 +84,8 @@ impl<T> Slim<T> {
             CUBES => Seen::Cubes(unsafe { &*(&raw const *self).cast::<Bricks>() }),
             // SAFETY: `plain` got it from a box, which this owns.
             PLAIN => Seen::Plain(unsafe { &*self.boxed() }),
+            // SAFETY: it stays there for as long as this does.
+            CELLS => Seen::Cells(unsafe { &*(self.place().raw() as *const [u16]) }),
             _ => Seen::Number((self.0.as_ptr().addr() >> 8) as u16),
         }
     }
@@ -86,6 +105,7 @@ impl<T> Drop for Slim<T> {
         match self.tag() {
             CUBES => unsafe { (&raw mut *self).cast::<Bricks>().drop_in_place() },
             PLAIN => drop(unsafe { Box::from_raw(self.boxed()) }),
+            CELLS => drop(ManuallyDrop::into_inner(self.place())),
             _ => {}
         }
     }
@@ -97,6 +117,7 @@ impl<T: Clone> Clone for Slim<T> {
             Seen::Number(v) => Self::number(v),
             Seen::Plain(v) => Self::plain(v.clone()),
             Seen::Cubes(b) => Self::cubes(b.clone()),
+            Seen::Cells(_) => Self::cells(Bricks::clone(&self.place())),
         }
     }
 }
@@ -132,5 +153,14 @@ mod tests {
         assert!(c.plain_mut().is_none());
         drop((c, cubes));
         assert!(matches!(d.see(), Seen::Cubes(b) if b.get(100) == 9 && b.get(99) == 7));
+
+        let cells = Bricks::new(&all, 8192).unwrap();
+        let mut c = Slim::<u64>::cells(cells.clone());
+        let d = c.clone();
+        assert!(c.plain_mut().is_none());
+        assert!(matches!(c.see(), Seen::Cells(raw) if std::ptr::eq(raw, cells.raw())));
+        drop((c, cells));
+        let Seen::Cells(raw) = d.see() else { panic!() };
+        assert_eq!(raw, Bricks::new(&all, 8192).unwrap().raw());
     }
 }

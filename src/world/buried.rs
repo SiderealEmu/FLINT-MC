@@ -849,7 +849,7 @@ mod tests {
             }
         }
         if rng.bool() {
-            c.settle();
+            c.settle(None);
         }
         c
     }

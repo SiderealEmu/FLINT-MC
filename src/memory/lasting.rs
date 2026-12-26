@@ -17,6 +17,8 @@
 //!
 //! Java keeps its classes that way (class data sharing), but makes that file beforehand.
 //!
+//! Players who come in before that end it early for what is made from then on ([`enough`]).
+//!
 //! A page of a file for which the disk has no room is a fault that ends the server. So the room is
 //! asked for before it is used, and where the disk is nearly full, or is one that makes no such
 //! promise, all stays in memory.
@@ -43,6 +45,8 @@ const TO_SPARE: u64 = 1 << 30;
 static STATE: AtomicUsize = AtomicUsize::new(0);
 const STARTING: usize = 1;
 const PAUSE: usize = 2;
+/// Nothing more goes there, although the start is not over (`enough`).
+const ENOUGH: usize = 1 << (usize::BITS - 1);
 /// The file, open for as long as the server runs.
 static FILE: AtomicI32 = AtomicI32::new(-1);
 /// How many bytes of it have room on the disk.
@@ -94,9 +98,16 @@ pub fn begin() {
     STATE.fetch_or(STARTING, Ordering::AcqRel);
 }
 
+/// Somebody comes in while the server still starts. What is made for them is not something nobody
+/// will look at: hundreds of megabytes of land would be written to the disk, only to be changed or
+/// thrown away soon.
+pub fn enough() {
+    let _ = STATE.fetch_update(Ordering::AcqRel, Ordering::Relaxed, |s| (s & STARTING != 0).then_some(s | ENOUGH));
+}
+
 /// The start is over.
 pub fn settle() {
-    if STATE.fetch_and(!STARTING, Ordering::AcqRel) & STARTING != 0 {
+    if STATE.fetch_and(!(STARTING | ENOUGH), Ordering::AcqRel) & STARTING != 0 {
         super::trays::settle();
         super::shelf::settle();
     }

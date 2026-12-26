@@ -459,8 +459,8 @@ pub fn piston_moved(m: &mut Mob, cx: &mut Cx, dy: f64) {
 /// `AbstractMinecart.applyEffectsFromBlocks`: only the blocks the cart is in now count. A
 /// cart that has just landed lands here, before the last stretch of its fall is counted.
 fn apply_effects(m: &mut Mob, cx: &mut Cx) {
-    let here = vec![Move::straight(m.pos, m.pos)];
-    motion::block_effects_with(m, cx, Some(here), true);
+    let here = Move::straight(m.pos, m.pos);
+    motion::block_effects_with(m, cx, Some(&[here]), true);
     m.moves.clear();
 }
 
@@ -675,6 +675,37 @@ pub fn activate(m: &mut Mob, c: &mut Cart, cx: &mut Cx, powered: bool) {
         _ => {}
     }
     c.threw = threw;
+}
+
+/// `setOldPosAndRot`, `tickCount++`.
+pub fn turn_begins(m: &mut Mob) {
+    m.old_pos = m.pos;
+    m.old_yaw = m.yaw;
+    m.age = m.age.wrapping_add(1);
+}
+
+/// The turn of a cart nobody rides, if it touches nobody after it has rolled. True: it does, and
+/// its turn is not over (`Sim::cart_met`).
+pub fn rolls(m: &mut Mob, cx: &mut Cx) -> bool {
+    turn_begins(m);
+    if !tick_start(m, cx) {
+        return false;
+    }
+    tick_move(m, cx, None);
+    let all = picks_up(m);
+    if cx.scene.bumps(&reach(m), m.id, |e| all || is_minecart(e.ty)) {
+        return true;
+    }
+    if !m.removed {
+        tick_end(m, cx);
+    }
+    false
+}
+
+/// Whether what a cart carries has something to do after its turn (`Sim::cart_done`).
+#[inline]
+pub fn wants_more(m: &Mob) -> bool {
+    cart(m).is_some_and(|c| !c.explosions.is_empty() || c.run_command || matches!(c.cargo, Cargo::Spawner(_) | Cargo::Hopper { enabled: true, .. }))
 }
 
 /// The start of `AbstractMinecart.tick`: the wobble fades, and a cart that fell out of the

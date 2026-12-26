@@ -2153,7 +2153,8 @@ impl Mob {
         }
         let (w, h, e) = self.b.dimensions(self);
         let s = self.scale();
-        [w, h, e].map(|v| (v as f64 * s) as f32 as f64).into()
+        let scaled = |v: f32| (v as f64 * s) as f32 as f64;
+        (scaled(w), scaled(h), scaled(e))
     }
     /// `Entity.refreshDimensions`: one that has grown moves to where it has room, if there is any.
     pub fn refit(&mut self, v: &dyn BlockView) {

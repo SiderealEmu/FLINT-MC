@@ -820,3 +820,139 @@ fn the_dead_leave_their_seat_at_once() {
     assert!(t.hurt_mob(stand, f32::MAX, DamageKind::Kill, None));
     assert!(t.mobs.list[&m].passengers.is_empty());
 }
+
+/// What the table says does nothing to mobs and carts does nothing to them.
+#[test]
+fn blocks_that_mobs_need_not_mind_do_nothing_to_them() {
+    use crate::game::mob::{blocks, fluid, motion};
+    let mut s = world("minds");
+    let all = crate::data::blocks::registry().info.len() as u32;
+    let mut some = 0;
+    for kind in ["minecart", "oak_boat", "ravager", "bee", "zombie", "spider", "frostbite", "turtle"] {
+        let id = s.summon_nbt(kind, [0.5, GROUND, 0.5], &nbt("{Motion:[0.2d,-0.1d,0.1d]}")).unwrap();
+        s.with_mob(id, |m, cx| {
+            for state in (0..all).map(|b| b as u16) {
+                if blocks::minds_mobs(state) {
+                    some += 1;
+                    continue;
+                }
+                assert!(!motion::feels(m, cx, state), "{kind} in {state}");
+                assert!(!blocks::breaks_fall(state) && fluid::of(state).is_empty(), "{state}");
+            }
+        });
+    }
+    assert!(some > 0);
+    let minds = |name: &str, props: &[(&str, &str)]| blocks::minds_mobs(st(name, props));
+    for name in ["air", "short_grass", "rail", "powered_rail", "activator_rail", "stone", "poppy", "oak_fence", "snow"] {
+        assert!(!minds(name, &[]), "{name}");
+    }
+    for name in ["water", "lava", "cobweb", "ladder", "detector_rail", "stone_pressure_plate", "tripwire", "fire", "cactus", "honey_block", "nether_portal", "lily_pad", "sweet_berry_bush", "powder_snow"] {
+        assert!(minds(name, &[]), "{name}");
+    }
+    assert!(minds("rail", &[("waterlogged", "true")]));
+}
+
+/// A yard full of rails, carts of all kinds, mobs and things in the way, by chance; what is there
+/// after each tick, to the last bit.
+fn yard(seed: u64, apart: bool) -> (Vec<String>, u32) {
+    use crate::game::mob::Rng;
+    let mut s = world(if apart { "yard-apart" } else { "yard" });
+    s.rules.set("spawn_mobs", 0);
+    s.mobs.carts_apart = apart;
+    fastrand::seed(seed);
+    let mut rng = Rng::seeded(seed);
+    let rail = ["rail", "powered_rail", "powered_rail", "detector_rail", "activator_rail"];
+    let shapes = mc::shape::NAMES;
+    let there = ["water", "cobweb", "stone", "slime_block", "ice", "honey_block", "soul_sand", "cactus", "oak_slab", "short_grass", "stone_pressure_plate", "hopper", "lava", "hay_block"];
+    let mut line = |s: &mut Sim, rng: &mut Rng| {
+        // A line of rails, now and then with a bend, a slope or something in it.
+        let (x, z, y, along) = (rng.int(20), rng.int(20), -60 + rng.int(3), rng.int(2));
+        for i in 0..rng.int(14) {
+            let (x, z) = if along == 0 { (x + i, z) } else { (x, z + i) };
+            let kind = rail[rng.int(5) as usize];
+            let bends = if kind == "rail" { 10 } else { 6 };
+            let shape = if rng.int(6) == 0 { rng.int(bends) as usize } else { 1 - along as usize };
+            let mut props = vec![("shape", shapes[shape])];
+            if kind != "rail" {
+                props.push(("powered", if rng.int(3) > 0 { "true" } else { "false" }));
+            }
+            if rng.int(12) == 0 {
+                props.push(("waterlogged", "true"));
+            }
+            s.set_block_flags([x, y - 1, z], st(if rng.int(9) == 0 { "soul_sand" } else { "stone" }, &[]), 2 | 16);
+            s.set_block_flags([x, y, z], st(kind, &props), 2 | 16);
+        }
+    };
+    for _ in 0..24 {
+        line(&mut s, &mut rng);
+    }
+    for _ in 0..16 {
+        let b = st(there[rng.int(there.len() as i32) as usize], &[]);
+        let at = [rng.int(24), -60 + rng.int(2), rng.int(24)];
+        s.set_block_flags(at, b, 2 | 16);
+    }
+    let kinds = ["minecart", "minecart", "minecart", "chest_minecart", "hopper_minecart", "furnace_minecart", "tnt_minecart", "command_block_minecart", "spawner_minecart", "pig", "zombie", "oak_boat", "armor_stand", "iron_golem"];
+    let mut come = |s: &mut Sim, rng: &mut Rng, n: i32| {
+        for _ in 0..n {
+            let kind = kinds[rng.int(kinds.len() as i32) as usize];
+            let at = [rng.int(24) as f64 + 0.5, GROUND + rng.int(4) as f64 * 0.5, rng.int(24) as f64 + 0.5];
+            let v = [rng.double() * 1.2 - 0.6, 0.0, rng.double() * 1.2 - 0.6];
+            let more = match kind {
+                "furnace_minecart" => ",Fuel:200s,PushX:0.3d,PushZ:0.1d",
+                "command_block_minecart" => ",TrackOutput:0b,Command:\"summon item ~ ~1 ~ {Item:{id:stone,count:1}}\"",
+                "chest_minecart" => ",Items:[{Slot:0b,id:\"minecraft:stone\",count:64}]",
+                _ => "",
+            };
+            s.summon_nbt(kind, at, &nbt(&format!("{{Motion:[{:?}d,0.0d,{:?}d]{more}}}", v[0], v[2]))).unwrap();
+        }
+    };
+    come(&mut s, &mut rng, 40);
+    let (mut lines, mut rode) = (Vec::new(), 0);
+    for tick in 0..120 {
+        fastrand::seed(seed * 1000 + tick);
+        if tick % 20 == 19 {
+            come(&mut s, &mut rng, 3);
+            line(&mut s, &mut rng);
+            let at = [rng.int(24) as f64 + 0.5, GROUND + 1.0, rng.int(24) as f64 + 0.5];
+            let stack = ItemStack { id: rng.int(40) as u16 + 1, count: 5, components: None };
+            s.spawn_entity(at, [0.0; 3], Body::Item { stack, pickup_delay: 0 });
+        }
+        step(&mut s, 1);
+        lines.push(format!("tick {tick}"));
+        for m in s.mobs.list.values() {
+            rode += (m.vehicle.is_some()) as u32;
+            lines.push(format!("{} {} {:?} {:?} {} {} {} {} {:?} {:?} {:?} {:?} {:?} {:?}", m.id, m.ty, m.pos, m.vel, m.yaw, m.pitch, m.fall_distance, m.fire_ticks, m.on_ground, m.vehicle, m.passengers, mc::cart(m), m.health, m.rng));
+        }
+        let stack = |e: &Entity| if let Body::Item { stack, .. } = &e.body { (stack.id, stack.count) } else { (0, 0) };
+        let mut items: Vec<_> = s.entities.iter().map(|(id, e)| format!("{id} {:?} {:?} {:?}", e.pos, e.vel, stack(e))).collect();
+        items.sort();
+        lines.extend(items);
+        for (x, z) in (0..38).flat_map(|x| (0..38).map(move |z| (x, z))) {
+            for y in -61..-56 {
+                let b = s.bs([x, y, z]);
+                if b != 0 {
+                    lines.push(format!("{x} {y} {z} {b}"));
+                }
+            }
+        }
+    }
+    (lines, rode)
+}
+
+/// Carts that roll in the mobs' loop until they touch somebody (`mob_turns`) come to the same as
+/// ones that have a turn of their own each.
+#[test]
+fn carts_roll_among_mobs_as_by_themselves() {
+    let mut rode = 0;
+    for seed in std::env::var("CARTS").map_or(1..7, |s| s.parse::<u64>().map_or(1..7, |n| n..n + 60)) {
+        let apart = std::env::var("AGAIN").is_ok();
+        let (a, b) = (yard(seed, true), yard(seed, apart));
+        if let Some(i) = a.0.iter().zip(&b.0).position(|(a, b)| a != b) {
+            let tick = a.0[..=i].iter().rfind(|l| l.starts_with("tick")).unwrap();
+            panic!("seed {seed}, {tick}:\n{}\nagainst\n{}", a.0[i], b.0[i]);
+        }
+        assert_eq!(a.0.len(), b.0.len(), "seed {seed}");
+        rode += a.1;
+    }
+    assert!(rode > 0, "nobody was taken in");
+}

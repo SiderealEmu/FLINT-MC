@@ -13,6 +13,7 @@
 //! all the others that is put right after each. All else goes one by one through `turn_of`.
 //! With more than one core, what these mobs do is thought ahead (`ahead.rs`), and the loop only
 //! has to take it over where nothing has come between.
+//! Carts nobody rides roll in that loop, too, until they touch somebody (`cart_met`).
 //! What a turn only tells clients (sounds, particles, animations) is sent later, in order.
 
 use super::ahead::{Ahead, Look, Taken};
@@ -23,7 +24,7 @@ use super::stacks::LightPass;
 use super::*;
 use crate::game::mob::projectile as pj;
 use crate::game::mob::scene::Ent;
-use crate::game::mob::vehicle::minecart::is_minecart;
+use crate::game::mob::vehicle::minecart::{self as cart, is_minecart};
 use crate::game::mob::view::Region;
 use crate::game::mob::{self, Action, Mob, MobType, slot};
 use std::ops::Bound;
@@ -37,6 +38,8 @@ pub(super) struct Turns<'w> {
     pub awake: Awake,
     /// The `minecart_improvements` experiment is on: how fast its carts may go.
     pub experiment: Option<i32>,
+    /// Each cart has its turn by itself (with the experiment, and to compare in tests).
+    pub carts_apart: bool,
     pub lights: LightPass,
     /// What has been done but not told yet, and the actions of the turn that is on.
     pub out: Vec<Action>,
@@ -55,6 +58,10 @@ enum Stop {
     Turn,
     /// It had its turn: there is something to do now, or it carries somebody.
     After { act: bool },
+    /// A cart that has rolled and now touches somebody. What it did begins at `start`.
+    Met { start: usize },
+    /// A cart that is done but for what it carries. What it did begins at `start`.
+    Cart { start: usize },
 }
 
 /// Whose turns come.
@@ -110,7 +117,24 @@ pub(super) fn only_tells(a: &Action, quiet: bool) -> bool {
     }
 }
 
+impl Turns<'_> {
+    /// Whether it is a cart that the loop through the mobs can let roll: nobody rides or steers
+    /// it, and it stands in no portal.
+    #[inline]
+    fn rolls_free(&self, m: &Mob) -> bool {
+        is_minecart(m.ty) && !self.carts_apart && m.vehicle.is_none() && m.passengers.is_empty() && m.portal.inside.is_none()
+    }
+}
+
 impl Sim {
+    fn carts_apart(&self) -> bool {
+        #[cfg(test)]
+        if self.mobs.carts_apart {
+            return true;
+        }
+        self.cart_experiment().is_some()
+    }
+
     /// Every entity of the level has its turn, but for players (sim.rs).
     pub(super) fn entities_have_their_turns(&mut self, who: Who) {
         let began = std::time::Instant::now();
@@ -144,6 +168,7 @@ impl Sim {
             region: Region::new(&world),
             awake: self.awake(),
             experiment: self.cart_experiment(),
+            carts_apart: self.carts_apart(),
             lights: self.light_pass(!lights.is_empty()),
             out: Vec::new(),
             flights: Flights::default(),
@@ -182,6 +207,15 @@ impl Sim {
                         self.act_now(&mut t);
                     }
                     self.riders_of(last, &mut t, 0);
+                }
+                Some(Stop::Met { start }) => {
+                    self.cart_met(last, &mut t, start);
+                    self.riders_of(last, &mut t, 0);
+                }
+                Some(Stop::Cart { start }) => {
+                    self.plugins.behind = crate::plugin::Behind::who(last);
+                    self.settle_shoves();
+                    self.cart_done(last, &mut t, start);
                 }
                 None => {
                     let Some(id) = light else { break };
@@ -232,7 +266,7 @@ impl Sim {
             let (&id, m) = next.next()?;
             if m.removed || !t.awake.at(&t.region, m.pos) {
                 *last = id;
-            } else if alone(m, t.fx) {
+            } else if alone(m, t.fx) && !t.rolls_free(m) {
                 *last = id;
                 // (Those of a model mostly come in the order of their seats.)
                 if mount.is_none_or(|(v, _)| Some(v) != m.vehicle) {
@@ -270,6 +304,7 @@ impl Sim {
                 let start = t.out.len();
                 let awake = |pos| t.awake.at(&t.region, pos);
                 let ridden;
+                let mut met = false;
                 match t.ahead.turn(id, m, scene, &self.mobs.shoves, &look, &mut self.mobs.luck, &mut t.out, awake) {
                     Taken::Asleep => continue,
                     // Thought ahead: the mob itself need not be looked at, which is most of the
@@ -297,14 +332,19 @@ impl Sim {
                             continue;
                         }
                         if alone(m, t.fx) {
-                            stop = Some(Stop::Turn);
-                            break;
+                            if !t.rolls_free(m) {
+                                stop = Some(Stop::Turn);
+                                break;
+                            }
+                            self.mobs.shoves.give(m);
+                            met = cart::rolls(m, &mut t.env.cx(&t.region, scene, &mut t.out));
+                        } else {
+                            self.mobs.shoves.give(m);
+                            let mut cx = t.env.cx_at(&t.region, scene, &mut t.out, [m.pos[0], m.pos[2]]);
+                            cx.poi = look.poi;
+                            cx.hive_full = &hive_full;
+                            mob::tick::tick(m, &mut cx);
                         }
-                        self.mobs.shoves.give(m);
-                        let mut cx = t.env.cx_at(&t.region, scene, &mut t.out, [m.pos[0], m.pos[2]]);
-                        cx.poi = look.poi;
-                        cx.hive_full = &hive_full;
-                        mob::tick::tick(m, &mut cx);
                         ridden = !m.passengers.is_empty();
                         if mob::decor::display::is_inert(m.ty, m.t.base) && !ridden {
                             // (It only grew older.)
@@ -320,6 +360,14 @@ impl Sim {
                             scene.had_turn(m, ent);
                         }
                     }
+                }
+                if met {
+                    stop = Some(Stop::Met { start });
+                    break;
+                }
+                if is_minecart(m.ty) && cart::wants_more(m) {
+                    stop = Some(Stop::Cart { start });
+                    break;
                 }
                 let act = t.out.len() > start && self.mobs.shoves.collect(&mut t.out, start, t.quiet);
                 if act || ridden {
@@ -434,7 +482,7 @@ impl Sim {
     }
 
     /// Whoever was shoved moves on with it from here.
-    fn settle_shoves(&mut self) {
+    pub(super) fn settle_shoves(&mut self) {
         self.mobs.shoves.rest(&mut self.mobs.list);
     }
 
