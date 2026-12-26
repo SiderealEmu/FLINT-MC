@@ -33,7 +33,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   the nearest is. Its wand rings with a chime of its own (`/gems chime`, `/gems hush`). Its
   ruby knights live in forests: `/gems knight` calls one to you, `/gems duel` sets it on the
   nearest other mob. `/gems beetle` calls a ruby beetle, a mob with a shape and movements made
-  in Blockbench, which spreads its wings for a ruby. `/gems note` leaves words on the pedestal, chest or mob you look at and
+  in Blockbench, which spreads its wings for a ruby. `/gems guard` calls a clockwork guard, who goes with
+  you, fights monsters and wears the armour you use on it. `/gems note` leaves words on the pedestal, chest or mob you look at and
   reads them again. The grate, the rod and the pedestal can stand in water. Who may hand out
   gems is a permission of its own, and its recipes turn rubies into blocks and back,
   smelt ruby ore, make the wand, the tools, the helmet and the sweets, cut rubies
@@ -171,6 +172,8 @@ The [`examples/`](../examples) folder shows all that the guide tells of.
   a medal to win, settings and a bar across the screen.
 - [`homes`](../java/examples/homes/src/main/kotlin/homes/HomesPlugin.kt) is written in Kotlin: `/home`, with a database and a
   menu to choose from.
+- [`course`](../go/examples/course/main.go) is written in Go: races from one pressure plate to another, with a form to choose
+  how, settings, a database of best times and a word other plugins can show.
 - [`misbehave`](../examples/misbehave/src/lib.rs) breaks the rules on purpose and is used by
   Flint's tests.
 

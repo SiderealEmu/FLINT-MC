@@ -245,6 +245,40 @@ An owner writes `Hello {player}, you have {bank.balance|no} coins` in your plugi
 fills it in, with the game's words and those of other plugins
 ([the guide](../guide/texts.md#words-that-stand-for-something) has the rules). `Words.add` makes a word of your own.
 
+## Land, many blocks at once, buildings
+
+A world whose land your plugin makes has an `OwnLand` as its ground, and `makeChunk` makes each of its chunks:
+
+```java
+var land = new OwnLand("gentle").withBiomes("meadow", "cherry_grove").withFeatures(true);
+Dimension hills = Server.createWorld(new NewWorld("hills", WorldGround.own(land)));
+
+@Override
+public ChunkOutcome makeChunk(WantedChunk wanted) {
+    var chunk = new LandChunk(wanted);
+    var hills = new Noise(chunk.seed(), 4);
+    chunk.columns((x, z) -> chunk.fill(x, z, chunk.minY(), 70 + (int) (hills.at(x / 200.0, z / 200.0) * 40), "stone"));
+    chunk.dress(); // grass, earth, deepslate and bedrock
+    return chunk.made();
+}
+```
+
+It runs in copies of the plugin that were never enabled, on several cores, without the game: everything comes from the chunk, its
+`seed()` and its `land()`, the text you gave. `chunk.dice(salt)` falls the same way each time.
+[The guide](../guide/land.md#land-you-make-yourself) says what else is to be known.
+
+`BlockArea.read` takes up to a million blocks at once, which can be changed and put down again, turned or not:
+
+```java
+var house = BlockArea.read(corner, otherCorner);
+house.replace("oak_planks", "birch_planks");
+int changed = house.place(plot, new AreaPlacing().withTurn(TemplateTurn.RIGHT));
+```
+
+`Server.copyBuilding` takes who lives there along, and `Building.read` reads a `.schem`, `.litematic`, `.nbt` or
+`.mcstructure` file; `building.write(BuildingFormat.SCHEMATIC)` makes one. What is large goes down in
+`building.parts(at, how)`, one each tick, so that nobody notices.
+
 ## What there is of Java
 
 TeaVM has its own version of Java's library, with what most plugins need: collections and streams, `String.format`,

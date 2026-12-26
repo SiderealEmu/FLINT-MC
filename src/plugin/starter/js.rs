@@ -15,6 +15,7 @@ const FILES: &[(&str, &str)] = files! {
     "lib/wit.mjs"
     "package.json"
     "sdk/area.js"
+    "sdk/building.js"
     "sdk/convert.js"
     "sdk/globals.js"
     "sdk/index.js"

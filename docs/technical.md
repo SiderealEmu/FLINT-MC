@@ -169,6 +169,20 @@ what it sends.
   places, in the air and in the rock, on a server with it and one without, while holes are made around them, and
   compare every block; random tunnels, blasts, pistons and slow lines are in `game/sim/buried_tests.rs`. Whoever compares
   what a client was sent with the world itself (`chunk_compare.py`) turns it off first.
+- **Java players join in fewer trips** (`quick_join = true` under `[java]`; [`src/java/conn/ahead.rs`](../src/java/conn/ahead.rs)).
+  Vanilla's server says a few words, waits for "understood" and goes on, five times before the first land (seven with
+  accounts checked by Mojang), and each time a player far away waits for a trip there and back. A client reads one packet after the other,
+  and what comes before it is ready it keeps in a queue. So everything that does not depend on an answer goes out at once: the
+  end of the login, the registries, the end of the configuration, and as soon as the client's settings are here (or known from
+  an earlier visit since the start) the world. The answers are heard as they come, and checked as ever. What has to wait
+  still does: encryption, resource packs, the code of conduct, the companion mod, a pause menu in the player's language, and what the
+  game answers from its network thread before it can speak in the world. Who joins over a line with a quarter of
+  a second there and back, for the first time or again, sees the first land after 1.1 seconds instead of 1.9, all near land after 1.8 instead of 2.8 and the
+  whole view of 16 chunks after 5.2 instead of 6.0; at home (30 ms) it is a tenth of a second, over 4 Mbit a third. The same
+  bytes are sent, and other news comes as quickly meanwhile
+  ([`tools/link_bench.py`](../tools/link_bench.py)). A program in between that cannot take this is noticed when
+  its connection ends too early, and its address is asked step by step from then on; players of older versions always are. The packets are vanilla's,
+  the same ones either way: [`tools/quick_join_bot.py`](../tools/quick_join_bot.py) holds the two ways against each other.
 - **Land a Bedrock player already has is only named** (`client_cache = true` under `[bedrock]`, off by
   default until somebody has seen it on a real device; `bedrock/parts.rs`, `bedrock/conn/keep.rs`). Bedrock
   games, but for the Switch's, keep the sub-chunks and biomes they were sent on the device, each under the hash
@@ -1281,7 +1295,7 @@ what it sends.
   which ones both servers refuse. What vanilla's own files, tags and items need and a pack
   took away or broke is missed in the same way. `tools/parity/load_packs.py` loads any number
   of whole packs, each alone, on both and compares which are taken and what the logs say of
-  them.
+  them; `tools/parity/gone_files.py` makes one for each of vanilla's files, which takes it away.
   What a pack's own enchantments do is read from their files too
   (`game/enchant_fx.rs`, `game/sim/enchant_effects.rs`, `game/sim/enchant_fx.rs`): every
   effect vanilla knows, with its conditions and level formulas. An item that carries one goes
@@ -1945,6 +1959,7 @@ bind = "0.0.0.0:25565"
 compression_threshold = 256   # -1 disables compression (good on a LAN)
 lan_visibility = true         # announce the server to LAN games lists (multicast, UDP 4445)
 oldest_version = "1.20"       # the oldest Java version that may join, see docs/older-java.md
+quick_join = true             # do not wait for answers that are known while a player joins
 
 [bedrock]
 enabled = true

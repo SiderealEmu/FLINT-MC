@@ -184,7 +184,9 @@ export class Area implements BlockArea {
   /** An area in which no block is said yet. */
   constructor(width: number, height: number, depth: number)
   /** All the blocks from one corner to the other, with what is in the chests there. */
-  static read(from: BlockPos, to: BlockPos): Area
+  static read(from: BlockPosLike, to: BlockPosLike): Area
+  /** The blocks of a building (`server.readBuilding(file).area`), to look at and to change. */
+  static of(area: BlockAreaLike): Area
   readonly width: number
   readonly height: number
   readonly depth: number
@@ -208,9 +210,17 @@ export class Area implements BlockArea {
   /** What a chest holds, a sign says and the like, as SNBT. */
   dataAt(x: number, y: number, z: number): string | undefined
   setData(x: number, y: number, z: number, data: string): void
+  /** A piece of it, by its corner with the smallest x, y and z and its size: `area.part([0, 0, 0], [16, 4, 16])`. */
+  part(corner: [x: number, y: number, z: number], size: [width: number, height: number, depth: number]): Area
   /** Puts it into the world, its corner with the smallest x, y and z at `at`; how many blocks changed. */
-  place(at: BlockPos, how?: Partial<AreaPlacing>): number
+  place(at: BlockPosLike, how?: Partial<AreaPlacing>): number
 }
+/**
+ * A large building in parts to put down over several ticks, so that the game goes on smoothly: each for
+ * `server.placeBuilding(at, what, how)` with the same `how`, in this order. The last ones hold what lives in
+ * it, which needs its walls.
+ */
+export function buildingParts(at: BlockPosLike, what: BuildingLike, how?: Partial<AreaPlacing>): { at: BlockPosLike; what: { area: Area; entities: BuildingEntity[] } }[]
 /** Gives back what it is given. It is there for editors, which then know what belongs in it. */
 export function plugin<T extends Plugin>(is: T & ThisType<T>): T
 

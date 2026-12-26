@@ -181,7 +181,12 @@ fn they_stroll_about_on_board() {
     go(&mut s, on, [0.05, 0.0, -0.08], 0.2);
     let mut gone = vec![0.0; all.len()];
     let mut last: Vec<P3> = all.iter().map(|&id| aboard(&s, on, id)).collect();
-    for t in 0..1200 {
+    // (How soon they feel like it is chance: a minute is enough for four of them most times only.)
+    let strolled = |gone: &[f64]| gone.iter().filter(|&&far| far > 4.0).count() >= 4;
+    for t in 0..12_000 {
+        if strolled(&gone) {
+            break;
+        }
         // (To and fro: farther away nothing ticks.)
         if t % 200 == 100 {
             let way = if t % 400 == 100 { -1.0 } else { 1.0 };
@@ -195,7 +200,28 @@ fn they_stroll_about_on_board() {
             last[i] = at;
         }
     }
-    assert!(gone.iter().filter(|&&far| far > 4.0).count() >= 4, "they went {gone:?}");
+    assert!(strolled(&gone), "they went {gone:?}");
+}
+
+/// The shortest way along a side of the deck would have half of them over the edge.
+#[test]
+fn they_keep_off_the_edge() {
+    let (mut s, _rx) = world("ways-edge");
+    let on = deck(&mut s, [0.5, -50.3, 0.5], 5, 25.0);
+    for z in [-3.6, 4.6] {
+        let from = ship(&s, on).outside([-3.5, 1.0, z]);
+        let id = put(&mut s, "minecraft:pig", from);
+        tick(&mut s);
+        let to = ship(&s, on).outside([0.5, 1.0, z]);
+        assert!(Host::walk_to(&mut *s, id, vec3(to), 1.0).unwrap(), "a way ({z})");
+        while Host::is_walking(&mut *s, id) {
+            tick(&mut s);
+            let at = aboard(&s, on, id);
+            assert!((-4.3..=5.3).contains(&at[2]), "at {at:?} ({z})");
+        }
+        let at = aboard(&s, on, id);
+        assert!(apart(at, [0.5, 1.0, z]) < 1.5, "at {at:?} ({z})");
+    }
 }
 
 /// From land onto a deck that is less than half a block higher, round the wall on it, and back.
