@@ -99,6 +99,9 @@ const FACES: [(&str, Face); 6] =
     [("down", Face::Down), ("up", Face::Up), ("north", Face::North), ("south", Face::South), ("west", Face::West), ("east", Face::East)];
 
 impl Face {
+    pub fn named(name: &str) -> Option<Face> {
+        FACES.iter().find(|(n, _)| *n == name).map(|(_, f)| *f)
+    }
     pub fn java(self) -> &'static str {
         FACES.iter().find(|(_, f)| *f == self).map_or("north", |(n, _)| n)
     }

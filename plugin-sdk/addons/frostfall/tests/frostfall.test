@@ -7,3 +7,10 @@ test The pack comes with the server, for players of both editions
   Kim has 2 apple
   check block 0 -60 3 oak_planks
   console runs playsound frostfall:chime master @a
+
+test A stick with the look of a wand is a stick to the server
+  Kim joins on bedrock
+  console runs give Kim stick[item_model="frostfall:frost_wand",item_name="Frost Wand"]
+  Kim has 1 stick
+  console runs clear Kim stick 1
+  Kim has 0 stick

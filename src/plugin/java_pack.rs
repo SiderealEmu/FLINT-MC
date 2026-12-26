@@ -19,6 +19,8 @@ pub struct Made {
     pub pictures: usize,
     pub sounds: usize,
     pub texts: usize,
+    /// What the pack says of how items look, which `plugin::item_looks` reads.
+    pub items: usize,
 }
 
 /// The file that says of a folder or an archive that it is a pack of Java's.
@@ -30,7 +32,7 @@ impl Made {
     /// What there is to say of it, as JSON.
     pub fn told(&self) -> Value {
         let java = self.files.iter().filter(|f| f.edition == PackEdition::Java).count();
-        json!({ "java": java, "pictures": self.pictures, "sounds": self.sounds, "texts": self.texts, "notes": self.notes })
+        json!({ "java": java, "pictures": self.pictures, "sounds": self.sounds, "texts": self.texts, "items": self.items, "notes": self.notes })
     }
 }
 
@@ -60,11 +62,17 @@ pub fn about(file: &Path, names: &[String], read: &Files) -> Value {
     json!({ "name": plain(&stem.replace('_', " ")), "description": description, "version": super::updates::version_in(stem).unwrap_or("1.0.0") })
 }
 
-/// JSON as the game reads it, which allows a little more than JSON does.
+/// JSON as the game reads it, which allows a little more than JSON does: comments, and whatever stands behind the end.
 fn loose(bytes: &[u8]) -> Option<Value> {
     let text = String::from_utf8_lossy(bytes);
     let text = text.trim_start_matches('\u{feff}');
-    serde_json::from_str(text).ok().or_else(|| serde_json::from_str(&crate::vanilla::bedrock::without_comments(text)).ok())
+    let first = |text: &str| serde_json::Deserializer::from_str(text).into_iter().next()?.ok();
+    first(text).or_else(|| first(&crate::vanilla::bedrock::without_comments(text)))
+}
+
+/// What the systems of those who make packs leave in them.
+fn is_litter(path: &str) -> bool {
+    path.split('/').any(|part| part.starts_with('.') || matches!(part, "__MACOSX" | "Thumbs.db" | "desktop.ini"))
 }
 
 /// The folder in it that the pack is in: some lie in one of their own.
@@ -87,7 +95,7 @@ fn layers(names: &[String], read: &Files) -> Result<BTreeMap<String, String>, St
     for folder in folders {
         let folder = format!("{folder}assets/");
         for name in names {
-            if let Some(path) = name.strip_prefix(&folder).filter(|p| !p.is_empty() && !p.ends_with('/')) {
+            if let Some(path) = name.strip_prefix(&folder).filter(|p| !p.is_empty() && !p.ends_with('/') && !is_litter(p)) {
                 found.insert(path.to_string(), name.clone());
             }
         }
@@ -124,8 +132,16 @@ fn moves(meta: &Value) -> Option<PictureMoves> {
 
 /// All that players of both editions get of a pack with these files.
 pub fn read(names: &[String], read: &Files) -> Result<Made, String> {
-    let all = layers(names, read)?;
+    let mut all = layers(names, read)?;
     let mut made = Made::default();
+    // (Copies that somebody forgot, for the most part.)
+    let plain = |path: &str| path.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-./".contains(&b));
+    let odd: Vec<String> = all.keys().filter(|path| !plain(path)).cloned().collect();
+    if let Some(first) = odd.first() {
+        let more = if odd.len() > 1 { format!(" and {} more like it", odd.len() - 1) } else { String::new() };
+        made.notes.insert(format!("assets/{first}{more} left out, as Java's game does: it has other letters in its name than small ones"));
+        all.retain(|path, _| plain(path));
+    }
     for (path, file) in &all {
         let contents = match read(file) {
             Ok(contents) => contents,
@@ -187,9 +203,9 @@ pub fn read(names: &[String], read: &Files) -> Result<Made, String> {
 
     sounds(&all, &have, &value, &mut made);
     letters(&have, &value, &mut made);
-    let shapes = all.keys().any(|p| p.starts_with("minecraft/models/") || p.starts_with("minecraft/blockstates/") || p.starts_with("minecraft/items/"));
-    if shapes {
-        made.notes.insert("other shapes for the game's own blocks and items (models/, blockstates/, items/) are for Java players only".into());
+    made.items = all.keys().filter(|p| super::item_looks::is_told_of(p)).count();
+    if all.keys().any(|p| p.starts_with("minecraft/models/block/") || p.starts_with("minecraft/blockstates/")) {
+        made.notes.insert("other shapes for the game's own blocks (models/block/, blockstates/) are for Java players only".into());
     }
     Ok(made)
 }
@@ -401,17 +417,24 @@ mod tests {
             ("pack.mcmeta", "{}"),
             ("assets/minecraft/models/a.json", "// a word\n{\"a\": 1}"),
             ("assets/minecraft/models/b.json", "{\"a\":"),
+            ("assets/minecraft/models/c.json", "{\"a\":2}\n}"),
+            ("assets/minecraft/models/.DS_Store", "x"),
+            ("assets/minecraft/models/d copy.json", "{}"),
             ("assets/minecraft/textures/block/stone.png", "no picture"),
         ])
         .unwrap();
-        assert_eq!(made.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["minecraft/models/a.json", "minecraft/textures/block/stone.png"]);
-        assert_eq!(made.files[0].contents, b"{\"a\":1}");
+        assert_eq!(
+            made.files.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+            ["minecraft/models/a.json", "minecraft/models/c.json", "minecraft/textures/block/stone.png"]
+        );
+        assert_eq!((made.files[0].contents.as_slice(), made.files[1].contents.as_slice()), (b"{\"a\":1}".as_slice(), b"{\"a\":2}".as_slice()));
         let notes = format!("{:?}", made.notes);
         assert!(
             made.notes.len() == 3
                 && notes.contains("b.json is left out")
-                && notes.contains("textures/blocks/stone is not changed")
-                && notes.contains("other shapes"),
+                && notes.contains("models/d copy.json left out")
+                && !notes.contains("DS_Store")
+                && notes.contains("textures/blocks/stone is not changed"),
             "{notes}"
         );
     }

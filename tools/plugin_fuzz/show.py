@@ -4,11 +4,20 @@ commands (`show.js`), and what each server that has them sends along with it.
   python3 tools/plugin_fuzz/show.py target/release/flint plugins --reads tools/bedrock_diff/bedrock_diff
 
 It fails when a packet is wrong, the player is sent away, a plugin does not run, or the server writes an error."""
-import argparse, glob, os, re, shutil, signal, subprocess, sys, time
+import argparse, glob, os, re, shutil, signal, subprocess, sys, time, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # Commands that end what is to be seen: the player's stay, their moves, the server.
 LEAVES = 'kick ban banip ban-ip tempban tempbanip suicide stop restart jail togglejail sudo'
+
+
+def looks(pack):
+    """The looks of items that a resource pack for Java's game (a folder or a .zip) has: `frostfall:frost_wand`."""
+    if os.path.isdir(pack):
+        files = [os.path.relpath(f, pack) for f in glob.glob(f'{pack}/assets/*/items/**/*.json', recursive=True)]
+    else:
+        files = zipfile.ZipFile(pack).namelist()
+    return sorted(':'.join(found.groups()) for f in files if (found := re.fullmatch(r'assets/([^/]+)/items/(.+)\.json', f)))
 
 
 def main():
@@ -59,6 +68,11 @@ def main():
             sys.exit('nobody can join:\n' + log()[-4000:])
         time.sleep(2)
         say('op Listener')
+        for look in [l for f in theirs if f.endswith('.zip') for l in looks(f)]:
+            thing = look.split(':')[1] if look.startswith('minecraft:') else f'stick[item_model="{look}"]'
+            for line in (f'give Listener {thing}', f'item replace entity Listener armor.head with {thing}', f'item replace entity Listener weapon.offhand with {thing}',
+                         f'summon item 0 -58 3 {{Item:{{id:"stick",components:{{item_model:"{look}"}}}}}}'):
+                say(line)
         say(f'show Listener {LEAVES}')
         if not wait(r'\[show\] shown: '):
             wrong.append('it did not come to an end')

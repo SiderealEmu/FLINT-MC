@@ -12,6 +12,7 @@ use crate::world::worldgen::structure::template;
 use crate::game::plugin_packs;
 use crate::game::features::Features;
 use crate::memory::Cold;
+use crate::plugin::item_looks::given;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -134,6 +135,11 @@ fn gather(found: &[Pack], selected: &[String]) -> Gathered {
             continue;
         }
         let Some((at, raw)) = stack.into_iter().next() else { continue };
+        if given::wants(rest)
+            && let Ok(bytes) = raw.read()
+        {
+            given::seen(rest, &bytes);
+        }
         if let Some(name) = rest.strip_prefix("structure/").and_then(|r| r.strip_suffix(".nbt")) {
             structures.extend(raw.keep().map(|file| (format!("{ns}:{name}"), file)));
             continue;

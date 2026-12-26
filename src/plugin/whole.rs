@@ -93,7 +93,7 @@ fn halves(e: &Element, axis: usize, at: f32) -> [Element; 2] {
 
 /// Which axes a picture goes along on a face, first to its right and then down, and whether it
 /// runs against each.
-fn lies(face: Face) -> [(usize, bool); 2] {
+pub(super) fn lies(face: Face) -> [(usize, bool); 2] {
     match face {
         Face::North => [(0, true), (1, true)],
         Face::South => [(0, false), (1, true)],
@@ -138,36 +138,43 @@ const FILLS: f32 = 0.96;
 
 /// A face as it is seen: where its picture's upper left corner is, and how far it goes from there
 /// to the right and down. (To the right, up, and towards who looks.)
-struct Seen<'a> {
-    corner: [f32; 3],
-    right: [f32; 3],
-    down: [f32; 3],
-    shade: f32,
-    tex: &'a FaceTex,
+pub(super) struct Seen<'a> {
+    pub corner: [f32; 3],
+    pub right: [f32; 3],
+    pub down: [f32; 3],
+    pub shade: f32,
+    pub tex: &'a FaceTex,
+}
+
+impl Seen<'_> {
+    fn corners(&self) -> [[f32; 3]; 4] {
+        [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(s, t)| std::array::from_fn(|i| self.corner[i] + self.right[i] * s + self.down[i] * t))
+    }
 }
 
 /// A picture of a model, seen as the game shows blocks in slots: its front to the right, its left
 /// side to the left, from a little above.
 pub fn icon(m: &Model) -> Vec<u8> {
     let pictures: Vec<Image> = m.textures.iter().map(|png| Image::decode_png(png).unwrap_or_else(|_| Image::new(1, 1))).collect();
-    let mut faces: Vec<Seen> = m.elements.iter().flat_map(|e| e.faces.iter().map(move |(face, tex)| see(e, *face, tex))).collect();
-    let corners = |f: &Seen| {
-        [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)].map(|(s, t)| -> [f32; 3] { std::array::from_fn(|i| f.corner[i] + f.right[i] * s + f.down[i] * t) })
-    };
+    let faces: Vec<Seen> = m.elements.iter().flat_map(|e| e.faces.iter().map(move |(face, tex)| see(e, *face, tex))).collect();
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
-    for p in faces.iter().flat_map(corners) {
+    for p in faces.iter().flat_map(Seen::corners) {
         for i in 0..2 {
             (lo[i], hi[i]) = (lo[i].min(p[i]), hi[i].max(p[i]));
         }
     }
-    let n = SIDE * FINER;
     let wide = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(1.0);
-    let scale = n as f32 * FILLS / wide;
-    let middle = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    drawn(faces, &pictures, [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0], wide / FILLS)
+}
+
+/// The picture of what is seen round `middle`, so far to each side that it is `wide`.
+pub(super) fn drawn(mut faces: Vec<Seen>, pictures: &[Image], middle: [f32; 2], wide: f32) -> Vec<u8> {
+    let n = SIDE * FINER;
+    let scale = n as f32 / wide;
     // From a point of the picture to one of the model's, as it is seen.
     let point = |i: u32, flip: f32, middle: f32| (i as f32 + 0.5 - n as f32 / 2.0) * flip / scale + middle;
     // The nearest last: what shows through is drawn over what is behind it.
-    let depth = |f: &Seen| corners(f).iter().map(|p| p[2]).sum::<f32>();
+    let depth = |f: &Seen| f.corners().iter().map(|p| p[2]).sum::<f32>();
     faces.sort_by(|a, b| depth(a).total_cmp(&depth(b)));
     let mut colour = vec![[0.0f32; 4]; (n * n) as usize];
     let mut near = vec![f32::MIN; (n * n) as usize];
@@ -180,8 +187,14 @@ pub fn icon(m: &Model) -> Vec<u8> {
         }
         let picture = &pictures[f.tex.key];
         let [u1, v1, u2, v2] = f.tex.uv;
-        for y in 0..n {
-            for x in 0..n {
+        // (Only as much of the picture as the face covers, and a pixel round it.)
+        let covers = |i: usize, flip: f32| {
+            let at = f.corners().map(|c| (c[i] - middle[i]) * flip * scale + n as f32 / 2.0);
+            let (lo, hi) = at.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(*v), hi.max(*v)));
+            (lo - 1.0).clamp(0.0, n as f32) as u32..(hi + 2.0).clamp(0.0, n as f32) as u32
+        };
+        for y in covers(1, -1.0) {
+            for x in covers(0, 1.0) {
                 let (px, py) = (point(x, 1.0, middle[0]) - f.corner[0], point(y, -1.0, middle[1]) - f.corner[1]);
                 let (s, t) = ((px * dy - py * dx) / turn, (rx * py - ry * px) / turn);
                 if !(0.0..1.0).contains(&s) || !(0.0..1.0).contains(&t) {

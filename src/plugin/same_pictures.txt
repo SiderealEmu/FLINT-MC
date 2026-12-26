@@ -2333,6 +2333,37 @@ item/zombie_spawn_egg items/spawn_eggs/spawn_egg_zombie
 item/zombie_villager_spawn_egg items/spawn_eggs/spawn_egg_zombie_villager
 item/zombified_piglin_spawn_egg items/spawn_eggs/spawn_egg_zombified_piglin
 misc/pumpkinblur
+painting/alban painting/kz at:2,0,1,1
+painting/aztec painting/kz at:1,0,1,1
+painting/aztec2 painting/kz at:3,0,1,1
+painting/back painting/kz at:12,0,1,1
+painting/bomb painting/kz at:4,0,1,1
+painting/burning_skull painting/kz at:8,12,4,4
+painting/bust painting/kz at:2,8,2,2
+painting/courbet painting/kz at:2,2,2,1
+painting/creebet painting/kz at:8,2,2,1
+painting/donkey_kong painting/kz at:12,7,4,3
+painting/earth painting/kz at:0,10,2,2
+painting/fighters painting/kz at:0,6,4,2
+painting/fire painting/kz at:4,10,2,2
+painting/graham painting/kz at:1,4,1,2
+painting/kebab painting/kz at:0,0,1,1
+painting/match painting/kz at:0,8,2,2
+painting/pigscene painting/kz at:4,12,4,4
+painting/plant painting/kz at:5,0,1,1
+painting/pointer painting/kz at:0,12,4,4
+painting/pool painting/kz at:0,2,2,1
+painting/sea painting/kz at:4,2,2,1
+painting/skeleton painting/kz at:12,4,4,3
+painting/skull_and_roses painting/kz at:8,8,2,2
+painting/stage painting/kz at:4,8,2,2
+painting/sunset painting/kz at:6,2,2,1
+painting/void painting/kz at:6,8,2,2
+painting/wanderer painting/kz at:0,4,1,2
+painting/wasteland painting/kz at:6,0,1,1
+painting/water painting/kz at:6,10,2,2
+painting/wind painting/kz at:2,10,2,2
+painting/wither painting/kz at:10,8,2,2
 block/acacia_hanging_sign -
 block/acacia_sign -
 block/bamboo_fence_gate -
@@ -2932,6 +2963,27 @@ misc/underwater -
 misc/unknown_pack -
 misc/unknown_server -
 misc/vignette -
+painting/backyard -
+painting/baroque -
+painting/bouquet -
+painting/cavebird -
+painting/changing -
+painting/cotan -
+painting/dennis -
+painting/endboss -
+painting/fern -
+painting/finding -
+painting/humble -
+painting/lowmist -
+painting/meditative -
+painting/orb -
+painting/owlemons -
+painting/passage -
+painting/pond -
+painting/prairie_ride -
+painting/sunflowers -
+painting/tides -
+painting/unpacked -
 - blocks/azalea_leaves_flowers_opaque
 - blocks/azalea_leaves_opaque
 - blocks/bamboo_fence_gate
@@ -3509,6 +3561,5 @@ misc/vignette -
 - map/map_icons
 - misc/enchanted_item_glint
 - misc/missing_texture
-- painting/kz
 - particle/campfire_smoke
 - particle/particles

@@ -1104,6 +1104,9 @@ side ([guide](plugin-sdk/README.md), in chapters).
   [guide](plugin-sdk/guide/sounds.md#other-pictures-for-the-games-own-things))
 - [x] Resource packs for Java (`.zip`) in the plugins folder, for players of both editions
   ([guide](plugin-sdk/guide/addons.md#resource-packs-for-java))
+  - [x] Items with a look of their own (`item_model`, `custom_model_data`, models of boxes, armour), which Bedrock players
+    are told of as items ([guide](plugin-sdk/guide/addons.md#items-with-a-look-of-their-own))
+  - [ ] Blocks with a look of their own (`blockstates/note_block.json` and the like)
 - [x] `flint --new-plugin <folder>` makes a folder to write a plugin in, in Rust, Java, Kotlin, JavaScript, TypeScript or
   Python, with the SDK and the guide in it, and `[plugins] watch` starts a plugin anew when its file changes
 - [x] One plugin is updated, switched on or off or started anew while all others go on, and what it did

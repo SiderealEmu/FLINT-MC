@@ -156,7 +156,7 @@ For Java's game Flint knows what the same is called there and how it lies in the
 
 | In the pack | On Bedrock | On Java |
 | --- | --- | --- |
-| Pictures by the names of the game's own (`textures/blocks/stone.png`, `textures/entity/pig/pig_v3.tga`) | as they are | nearly all of them: more than 2,000 have a counterpart. Chests, leather, sheep and the like lie otherwise in Java's, and are put right |
+| Pictures by the names of the game's own (`textures/blocks/stone.png`, `textures/entity/pig/pig_v3.tga`) | as they are | nearly all of them: more than 2,000 have a counterpart. Chests, leather, sheep, paintings and the like lie otherwise in Java's, and are put right |
 | Other pictures by its lists (`terrain_texture.json`, `item_texture.json`, `blocks.json`), and how they move (`flipbook_textures.json`) | yes | yes; a block that shares its picture with others stays as it was |
 | Mobs and what is worn or held (`entity/`, `attachables/` with an identifier of the game's), with the shapes and movements they name | yes | another picture, yes. Another shape: no, the mob stays as it was |
 | Sounds, by the names of the game's files, by `sound_definitions.json` or by `sounds.json` | yes | those in `.ogg` files, for what makes a sound in both games |
@@ -188,12 +188,14 @@ Java players get its files as they are. For Bedrock's game Flint knows what the 
 
 | In the pack | On Java | On Bedrock |
 | --- | --- | --- |
-| Pictures of blocks, items, mobs, armour, the sky and colours of leaves and grass (`assets/minecraft/textures/`) | yes | more than 2,300 of about 2,900. What is one picture there and several here (grass at the side of a block, dyed leather, a sheep and its wool, both halves of a chest) is put together, with the game's own for what the pack leaves out |
+| Pictures of blocks, items, mobs, armour, the sky and colours of leaves and grass (`assets/minecraft/textures/`) | yes | more than 2,300 of about 2,900. What is one picture there and several here (grass at the side of a block, dyed leather, a sheep and its wool, both halves of a chest, 31 of the 52 paintings) is put together, with the game's own for what the pack leaves out |
 | How pictures move (`.png.mcmeta`) | yes | those of blocks. Items stand still |
 | Sounds (`sounds.json`, files by the names of the game's own), also new ones for `/playsound cool:chime` | yes | yes |
 | Texts (`lang/`) | yes | what says the same in both games: items, blocks, mobs and much of the menus, in 29 languages |
 | Signs for texts (`font/default.json`, with a picture for `\uE200`) | yes | yes, as tall as a line. From `E000` to `E1FF` Bedrock's game has signs of its own, for the buttons of controllers, which are gone then. Flint's own begin at `E300` |
-| Other shapes (`models/`, `blockstates/`, `items/`), screens (`textures/gui/`), particles, shaders | yes | no |
+| Items with a look of their own (`items/`, `models/`), given out as `minecraft:stick[item_model="cool:wand"]` or with `custom_model_data`, and other shapes for the game's own items | yes | [yes](#items-with-a-look-of-their-own) |
+| What armour looks like when it is worn (`equipment/`), for items whose `equippable` names it | yes | yes, on players |
+| Other shapes for blocks (`blockstates/`, `models/block/`), screens (`textures/gui/`), particles, shaders | yes | no |
 
 - Folders for certain versions of the game (`overlays` in `pack.mcmeta`) count if they are for the newest one.
 - It is a plugin like the others: `/plugins` lists it by its file's name, and what the log says at the start is how much of it Bedrock players have.
@@ -201,6 +203,29 @@ Java players get its files as they are. For Bedrock's game Flint knows what the 
   with 16 to 64 pixels to a block fit easily, and make for a quick join.
 - A data pack is no plugin: it belongs into the world's `datapacks` folder.
 - [`plugin-sdk/addons/frostfall.zip`](../addons/frostfall.zip) is a small one to look at, unpacked: a folder whose name ends in `.zip` works as well.
+
+### Items with a look of their own
+
+A data pack makes a wand of a stick, and a resource pack draws it: `assets/cool/items/wand.json` says which model it is, or
+`assets/minecraft/items/stick.json` picks one by the stick's `custom_model_data`. Bedrock's game knows no such thing. There a look
+belongs to an item, so Flint tells Bedrock players of one more item for each look, and sends them that one:
+
+```text
+/give @s minecraft:stick[item_model="cool:wand",item_name="Wand"]
+```
+
+- **In a slot** it is a picture. A model of boxes is drawn as Java shows it there, once, when the server starts. **In a hand and on a
+  head** it is the model itself, held as its `display` says. Lying on the ground or in an item frame it is its picture.
+- **What a definition asks of the item** (numbers, words and flags in `custom_model_data`, how worn it is, the trim of a piece of armour,
+  its components, such as which enchantment a book holds) is looked up each time it is sent. How many there are does not count, or Bedrock's
+  game would not stack them. What only a player's game knows (the time, whether it is being used, a compass's needle) stays as it is when
+  nothing happens.
+- **What it does stays the same.** It is still a stick to the server, to commands and to data packs. So that a Bedrock player can also
+  draw a bow, eat a cake or wear a hat with such a look, Flint looks through the data packs for what they give out: functions, recipes, loot tables
+  and trades. A look that is found in none of them is taken for that of a plain thing.
+- **A Bedrock player's crafting grid** does not take it for what it was made of.
+- **Some keep the look the game gives them:** shields, crossbows, tridents, spears, spyglasses, elytra, brushes, bundles, maps and books, since
+  Bedrock's game does what they do by their name.
 
 ## What is different, and what is left out
 
