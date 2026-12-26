@@ -151,7 +151,11 @@ const SIDES: [(Dir, &str); 4] = [(Dir::North, "north"), (Dir::East, "east"), (Di
 
 /// `MultifaceBlock.canAttachTo`.
 pub fn can_attach_to(l: &impl super::survive::View, p: P, d: Dir) -> bool {
-    let n = l.get(p.rel(d));
+    holds_face(l.get(p.rel(d)), d)
+}
+
+/// Whether what grows on the face of a block in direction `d` can hold on to this block there.
+pub fn holds_face(n: u16, d: Dir) -> bool {
     let o = d.opposite();
     facts().sturdy(n, o) || facts().collision_face_full(n, o)
 }
