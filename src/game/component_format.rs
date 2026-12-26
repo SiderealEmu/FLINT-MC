@@ -570,7 +570,7 @@ pub(super) fn compound(t: &Tag) -> Read {
     match t {
         Tag::Compound(_) if super::codec::is_json() => Read::ok(smallest(t)),
         Tag::Compound(_) => Read::ok(t.clone()),
-        _ => Read::fail(format!("Not a compound tag: {}", crate::command::snbt::to_snbt(t))),
+        _ => Read::fail(format!("Not a compound tag: {}", crate::command::snbt::to_snbt(&if super::codec::is_json() { smallest(t) } else { t.clone() }))),
     }
 }
 

@@ -11,6 +11,7 @@ use crate::data::reloaded::{BlockTag, Reloaded};
 use super::bricks::{Bricks, Yard};
 use super::extra::Extra;
 use super::heights::Heights;
+use super::lanes;
 use super::slim::{Seen, Slim};
 use super::missing::{self, Missing};
 use super::read;
@@ -262,11 +263,7 @@ impl<'a> Indices<'a> {
         match self.form {
             Form::Bricks(b) => Some(Cow::Owned(b.nibbles())),
             Form::Longs(d) if self.bits == 4 => <&[u64; 256]>::try_from(d).ok().map(Cow::Borrowed),
-            Form::Longs(_) => {
-                let mut all = [0; 4096];
-                self.unpack(&mut all);
-                Some(Cow::Owned(std::array::from_fn(|r| all[r * 16..][..16].iter().rev().fold(0, |row, &v| row << 4 | v as u64))))
-            }
+            Form::Longs(d) => Some(Cow::Owned(lanes::rows(self.bits, d))),
         }
     }
     /// The longs of vanilla's layout.
@@ -292,6 +289,34 @@ impl<'a> Indices<'a> {
             Form::Longs(d) => d.len() * 8,
             Form::Bricks(b) => b.size(),
         }
+    }
+    /// Lays them out in cubes (`Bricks::lay`).
+    fn lay(self, most: usize, out: &mut Vec<u16>) -> bool {
+        match self.form {
+            Form::Longs(d) if (5..=8).contains(&self.bits) => Bricks::lay_bytes(&lanes::bytes(self.bits, d), most, out),
+            _ => match self.rows() {
+                Some(rows) => Bricks::lay_rows(&rows, most, out),
+                None => {
+                    let mut all = [0; 4096];
+                    self.unpack(&mut all);
+                    Bricks::lay(&all, most, out)
+                }
+            },
+        }
+    }
+    /// A byte for each, where they take five to eight bits.
+    pub(super) fn bytes(self) -> Option<[u8; 4096]> {
+        if !(5..=8).contains(&self.bits) {
+            return None;
+        }
+        Some(match self.form {
+            Form::Longs(d) => lanes::bytes(self.bits, d),
+            Form::Bricks(b) => {
+                let mut all = [0; 4096];
+                b.unpack(&mut all);
+                all.map(|v| v as u8)
+            }
+        })
     }
     pub fn unpack(&self, out: &mut [u16; 4096]) {
         match self.form {
@@ -431,33 +456,124 @@ impl Blocks {
     /// Which blocks of some layers are such, a bit each: 4 x 64 a layer, x fastest. (Of the
     /// other layers nothing is said.) None if no block is.
     pub fn which(&self, is: impl Fn(u16) -> bool, layers: std::ops::Range<usize>) -> Option<[[u64; 4]; 16]> {
-        let (palette, idx) = match self.look() {
-            Inside::One(v) => return is(v).then_some([[u64::MAX; 4]; 16]),
-            Inside::Many(palette, idx) => (palette, idx),
-        };
-        let mut out = [[0; 4]; 16];
-        if palette.len() <= 64 {
-            let such = palette.iter().enumerate().fold(0u64, |all, (i, &v)| all | (is(v) as u64) << i);
-            if such == 0 {
+        let mut rows = [0; 256];
+        if let Inside::Many(palette, idx) = self.look()
+            && let Form::Longs(_) = idx.form
+            && layers.len() <= 4
+        {
+            // (Few are looked at one by one.)
+            let such: Vec<bool> = palette.iter().map(|&v| is(v)).collect();
+            if !such.contains(&true) {
                 return None;
-            }
-            if let Some(b) = self.bricks() {
-                b.which(such, layers, &mut out);
-                return Some(out);
             }
             let mut room = [0; 320];
             for y in layers {
-                for (word, idx) in out[y].iter_mut().zip(idx.layer(y, &mut room).as_chunks::<64>().0) {
-                    *word = idx.iter().rev().fold(0, |all, &i| all << 1 | such >> i & 1);
+                for (row, idx) in rows[y << 4..].iter_mut().zip(idx.layer(y, &mut room).as_chunks::<16>().0) {
+                    *row = idx.iter().rev().fold(0, |all, &i| all << 1 | such[i as usize] as u16);
                 }
             }
-            return Some(out);
+        } else {
+            let of = (layers.start / 4..layers.end.div_ceil(4)).fold(0, |all, y| all | 0xffff << (y * 16));
+            match self.which_of(is, of, None, &mut rows) {
+                Some(false) => return None,
+                Some(true) => return Some([[u64::MAX; 4]; 16]),
+                None => {}
+            }
         }
-        let such: Vec<bool> = palette.iter().map(|&v| is(v)).collect();
-        for i in layers.flat_map(|y| y << 8..(y + 1) << 8) {
-            out[i >> 8][i >> 6 & 3] |= (such[idx.get(i) as usize] as u64) << (i & 63);
+        let long = |i: usize| rows[i * 4..i * 4 + 4].iter().rev().fold(0, |all, &r| all << 16 | r as u64);
+        Some(std::array::from_fn(|y| std::array::from_fn(|i| long(y * 4 + i))))
+    }
+
+    /// Which blocks are such, a bit each: rows (y << 4 | z), x lowest. If all are, or none, that is
+    /// the answer, and nothing is written. The section may lie beside what is worked on, so many chunks
+    /// away along x and z: then only the two rows or columns at that side are sure to be right.
+    pub(super) fn which_beside(&self, is: impl Fn(u16) -> bool, [dx, dz]: [i32; 2], rows: &mut lanes::Rows) -> Option<bool> {
+        self.which_of(is, Self::cubes_at([-dx, -dz]), [Some(14), None, Some(0)][(dz + 1) as usize], rows)
+    }
+
+    /// The same where only the four rows or columns are sure to be right that lie at the side to such a chunk.
+    pub(super) fn which_at(&self, is: impl Fn(u16) -> bool, side: [i32; 2], rows: &mut lanes::Rows) -> Option<bool> {
+        self.which_of(is, Self::cubes_at(side), None, rows)
+    }
+
+    /// The cubes of a section at the side to the chunk so many chunks away (`Bricks::which`).
+    fn cubes_at([dx, dz]: [i32; 2]) -> u64 {
+        // Of a layer of them.
+        let x: u64 = [0x1111, 0xffff, 0x8888][(dx + 1) as usize];
+        let z: u64 = [0x000f, 0xffff, 0xf000][(dz + 1) as usize];
+        (x & z) * 0x1_0001_0001_0001
+    }
+
+    /// `of`: which cubes are asked for (`Bricks::which`); `two`: that only two rows of each layer are,
+    /// from this one on.
+    fn which_of(&self, is: impl Fn(u16) -> bool, of: u64, two: Option<usize>, rows: &mut lanes::Rows) -> Option<bool> {
+        let (palette, idx) = match self.look() {
+            Inside::One(v) => return Some(is(v)),
+            Inside::Many(palette, idx) => (palette, idx),
+        };
+        if palette.len() > lanes::KINDS {
+            let such: Vec<bool> = palette.iter().map(|&v| is(v)).collect();
+            for (r, row) in rows.iter_mut().enumerate().filter(|(r, _)| of >> (r >> 6 << 4) & 0xffff != 0) {
+                *row = (0..16).rev().fold(0, |all, x| all << 1 | such[idx.get(r << 4 | x) as usize] as u16);
+            }
+            return None;
         }
-        Some(out)
+        let such = palette.iter().rev().fold(0u64, |all, &v| all << 1 | is(v) as u64);
+        if such == 0 || such.count_ones() as usize == palette.len() {
+            return Some(such != 0);
+        }
+        match (idx.form, two) {
+            (Form::Bricks(b), _) => b.which(such, of, rows),
+            (Form::Longs(longs), None) => lanes::which(idx.bits, longs, such, palette.len(), rows),
+            (Form::Longs(longs), Some(first)) => lanes::which_two(idx.bits, longs, such, palette.len(), first, rows),
+        }
+        None
+    }
+
+    /// The section with the commonest of all blocks of `hidden` (as for `which_beside`) in place of each of
+    /// them, and which that is. None if there is but one kind of them.
+    pub(super) fn leave_out(&self, hidden: &lanes::Rows, min_bits: u8) -> Option<(Blocks, u16)> {
+        let Inside::Many(palette, idx) = self.look() else { return None };
+        if palette.len() > lanes::KINDS || !(4..=6).contains(&idx.bits) {
+            return self.leave_out_slowly(hidden, min_bits);
+        }
+        let left = lanes::leave_out(idx.bits, &idx.longs(), hidden, palette.len(), min_bits)?;
+        let filler = palette[left.filler];
+        if left.kinds.count_ones() == 1 {
+            return Some((Blocks::one(filler), filler));
+        }
+        let palette = palette.iter().enumerate().filter(|(i, _)| left.kinds >> i & 1 != 0).map(|(_, &v)| v).collect();
+        Some((Blocks::many(palette, Packed::from_words(left.bits, left.longs.into())), filler))
+    }
+
+    /// The same block by block, for sections of very many kinds (and for tests).
+    pub(super) fn leave_out_slowly(&self, hidden: &lanes::Rows, min_bits: u8) -> Option<(Blocks, u16)> {
+        let Inside::Many(palette, idx) = self.look() else { return None };
+        let mut at = [0; 4096];
+        idx.unpack(&mut at);
+        let is_hidden = |i: usize| hidden[i >> 4] >> (i & 15) & 1 != 0;
+        // How often each block is there: hidden, and where it can be seen.
+        let (mut deep, mut seen) = (vec![0u32; palette.len()], vec![0u32; palette.len()]);
+        for (i, &p) in at.iter().enumerate() {
+            if is_hidden(i) { deep[p as usize] += 1 } else { seen[p as usize] += 1 }
+        }
+        if deep.iter().filter(|&&n| n > 0).count() < 2 {
+            return None;
+        }
+        let most = (0..deep.len()).max_by_key(|&p| (deep[p], std::cmp::Reverse(p)))?;
+        // (What is not to be seen any more leaves the palette.)
+        let (mut place, mut left) = (vec![0u16; palette.len()], Vec::new());
+        for (p, &state) in palette.iter().enumerate() {
+            if seen[p] > 0 || p == most {
+                place[p] = left.len() as u16;
+                left.push(state);
+            }
+        }
+        for (i, p) in at.iter_mut().enumerate() {
+            *p = place[if is_hidden(i) { most } else { *p as usize }];
+        }
+        let filler = palette[most];
+        Some((if left.len() == 1 { Blocks::one(filler) } else { Blocks::from_compact(left, Some(at.to_vec()), min_bits) }, filler))
     }
 
     pub fn set(&mut self, i: usize, v: u16, min_bits: u8) -> u16 {
@@ -884,21 +1000,17 @@ impl Laid<'_> {
         if let Some(b) = self.bricks() {
             return out.extend_from_slice(b.raw());
         }
-        let mut all = [0; 4096];
         match self {
             Laid::Blocks(b) => {
                 let Inside::Many(palette, idx) = b.look() else { return };
-                idx.unpack(&mut all);
-                if Bricks::lay(&all, Packed::words(idx.bits, 4096) * 8 - 1, out) {
+                if idx.lay(Packed::words(idx.bits, 4096) * 8 - 1, out) {
                     Bricks::with_palette(palette, idx.bits, out);
                 }
             }
             Laid::Light(l) => {
                 let Lit::Array(a) = l.look() else { return };
-                for (two, &b) in all.as_chunks_mut::<2>().0.iter_mut().zip(a) {
-                    *two = [(b & 15) as u16, (b >> 4) as u16];
-                }
-                Bricks::lay(&all, 2047, out);
+                let eight = a.as_chunks::<8>().0;
+                Bricks::lay_rows(&std::array::from_fn(|r| u64::from_le_bytes(eight[r])), 2047, out);
             }
             Laid::Heights(h) => h.lay(out),
         }

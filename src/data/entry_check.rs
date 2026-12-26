@@ -176,6 +176,12 @@ mod tests {
         assert_ne!(told("sulfur_cube_archetype", json!({"items": "#planks"})), "");
         let light = |n: i32| told("trial_spawner", json!({"spawn_potentials": [{"weight": 1, "data": {"entity": {}, "custom_spawn_rules": {"block_light_limit": n}}}]}));
         assert_eq!((light(15).as_str(), light(16).is_empty()), ("", false));
+        // An entity's id that is none is left out and told.
+        let entity = |e: Value| told("trial_spawner", json!({"spawn_potentials": [{"weight": 1, "data": {"entity": e}}]}));
+        assert_eq!((entity(json!("Bad Id")).as_str(), entity(json!(7)).as_str()), ("Not a compound tag: \"Bad Id\"", "Not a compound tag: 7b"));
+        codec::left_out();
+        assert_eq!((entity(json!({"id": 0.5})).as_str(), entity(json!({"id": "pig"})).as_str()), ("", ""));
+        assert_eq!(codec::left_out(), ["Failed to read field (id=0.5f): Not a string"]);
     }
 
     /// Numbers no generator could stand, and other things in the files of the world generation.
@@ -194,6 +200,25 @@ mod tests {
         assert_eq!((corners("all", 8), corners("top", 4)), (String::new(), String::new()));
         assert_ne!(corners("all", 9), "");
         assert_ne!(corners("top", 5), "");
+        // An interval has two ends, and what is wrong with one is told before that there are too few.
+        let erosion = |v: Value| {
+            let point = json!({"temperature": 0, "humidity": 0, "continentalness": 0, "erosion": v, "depth": 0, "weirdness": 0, "offset": 0});
+            let source = json!({"type": "multi_noise", "biomes": [{"parameters": point, "biome": "plains"}]});
+            told("world_preset", json!({"dimensions": {"overworld": {"type": "overworld", "generator": {"type": "noise", "settings": "overworld", "biome_source": source}}}}))
+        };
+        assert_eq!((erosion(json!([-1, 1])), erosion(json!(0.5))), (String::new(), String::new()));
+        assert_eq!(erosion(json!([-1, 3])).matches("Second: Failed to parse either. First: Value 3.0 outside of range [-2.0:2.0]; Input is not a list of 2 elements; Second: Not a JSON object: [-1,3]").count(), 1);
+        assert_eq!(erosion(json!([-1])).matches("First: Input is not a list of 2 elements; Second").count(), 1);
+        let ends = erosion(json!({}));
+        assert!(ends.contains("Second: No key max in MapLike[{}]; No key min in MapLike[{}]"), "{ends}");
+        // A preset can be written out in its place, a biome's name cannot be a tag.
+        let from = |source: Value| told("world_preset", json!({"dimensions": {"overworld": {"type": "overworld", "generator": {"type": "noise", "settings": "overworld", "biome_source": source}}}}));
+        assert_eq!(from(json!({"type": "multi_noise", "preset": {"preset": "nether"}})), "");
+        assert!(from(json!({"type": "multi_noise", "preset": {"preset": "end"}})).starts_with("Unknown preset: minecraft:end; No key biomes"));
+        assert!(from(json!({"type": "fixed", "biome": "#plains"})).starts_with("Not a JSON object: \"#plains\""));
+        // Neither biomes nor a preset: the preset is told first.
+        let nothing = told("world_preset", json!({"dimensions": {"overworld": {"type": "overworld", "generator": {"type": "noise", "settings": "overworld", "biome_source": {"type": "multi_noise"}}}}}));
+        assert!(nothing.starts_with("No key preset in MapLike[{\"type\":\"multi_noise\"}]; No key biomes in MapLike["), "{nothing}");
         // Of a pair the second is looked at only if the first is of any use.
         let one = |e: Value| told("template_pool", json!({"fallback": "empty", "elements": [e]}));
         assert_eq!(one(json!({"element": 3})).matches("No key weight").count(), 0);
