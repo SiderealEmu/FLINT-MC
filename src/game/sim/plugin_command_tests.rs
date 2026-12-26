@@ -314,6 +314,29 @@ fn both_editions_are_shown_how_commands_go_on() {
     assert!(names.contains(&"warp") && !names.contains(&"setwarp") && !names.contains(&"warps:warp"), "{names:?}");
 }
 
+/// The commands a plugin may list: everybody's or one player's, each once with its other names.
+#[test]
+fn plugins_can_list_the_commands() {
+    let Some((mut s, id, _rx)) = world("commands-listed", &["warps", "hello"]) else { return };
+    let (guest, _g) = join(&mut s, [2.5, -60.0, 0.5]);
+    let all = pl::Host::known_commands(&mut *s, None);
+    let named = |list: &[pl::KnownCommand], name: &str| list.iter().find(|c| c.name == name).cloned();
+    let teleport = named(&all, "teleport").unwrap();
+    assert!(teleport.aliases == ["tp"] && teleport.plugin.is_none() && teleport.description.is_empty() && teleport.usage.len() > 1, "{teleport:?}");
+    assert!(teleport.usage.iter().all(|u| u.starts_with("/teleport ")) && named(&all, "tp").is_none());
+    assert_eq!(named(&all, "seed").unwrap().usage, ["/seed"]);
+    let warp = named(&all, "warp").unwrap();
+    assert!(warp.plugin.as_deref() == Some("warps") && !warp.description.is_empty() && warp.usage[0].starts_with("/warp <name>"), "{warp:?}");
+    assert!(named(&all, "warps:warp").is_none() && all.is_sorted_by(|a, b| a.name < b.name));
+    assert!(named(&all, "plugins").is_some_and(|c| c.plugin.is_none() && !c.description.is_empty()));
+    // What a guest may use, and what an operator.
+    let theirs = pl::Host::known_commands(&mut *s, Some(guest));
+    assert!(named(&theirs, "warp").is_some() && named(&theirs, "setwarp").is_none() && named(&theirs, "teleport").is_none() && named(&theirs, "help").is_some());
+    let own = pl::Host::known_commands(&mut *s, Some(id));
+    assert!(named(&own, "setwarp").is_some() && named(&own, "teleport").is_some_and(|c| c.usage == teleport.usage));
+    assert!(pl::Host::known_commands(&mut *s, Some(-5)).is_empty());
+}
+
 /// Commands without forms take any words, as they always did, and run wherever commands do.
 #[test]
 fn commands_of_any_words_run_everywhere_too() {

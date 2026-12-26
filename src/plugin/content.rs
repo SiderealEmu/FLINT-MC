@@ -2093,6 +2093,11 @@ impl Registry {
         &self.paintings
     }
 
+    /// By id.
+    pub fn particles(&self) -> &[Arc<Kind>] {
+        &self.particles
+    }
+
     /// A plugin's own particle by its id (`gems:spark`).
     pub fn particle(&self, id: &str) -> Option<&Arc<Kind>> {
         self.particles.binary_search_by(|p| p.id.as_str().cmp(id)).ok().map(|i| &self.particles[i])

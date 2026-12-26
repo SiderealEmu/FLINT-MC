@@ -10,17 +10,20 @@ import (
 	"log/slog"
 	"math"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 )
 
 // listen joins a running Flint and reads everything it sends for a while, the way a client that
 // tolerates nothing would: packets that do not decode, numbers that are none (NaN, endless) and
-// texts that are no text are printed. It comes back when it is sent away.
+// texts that are no text are printed. It comes back when it is sent away, and says what it found
+// when the time is up or it is told to stop (Ctrl+C).
 //
 //	bedrock_diff listen -url http://127.0.0.1:19132 -for 60s
 //
@@ -34,14 +37,17 @@ func listen(args []string) int {
 	folder := fs.String("keep", "", "a folder for the resource packs and the definitions of blocks and items")
 	_ = fs.Parse(args)
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError + 4}))
-	end := time.Now().Add(*long)
+	until, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	until, done := context.WithTimeout(until, *long)
+	defer done()
 	found, first, seen, joins := map[string]int{}, map[string]string{}, map[string]int{}, 0
 	note := func(what, example string) {
 		if found[what]++; found[what] == 1 {
 			first[what] = time.Now().UTC().Format("15:04:05 ") + example
 		}
 	}
-	for time.Now().Before(end) {
+	for until.Err() == nil {
 		c, err := Dial(context.Background(), "flint", *url, *name, log)
 		if err != nil {
 			fmt.Println("cannot join:", err)
@@ -56,7 +62,7 @@ func listen(args []string) int {
 			*folder = ""
 		}
 		why := ""
-		for time.Now().Before(end) && why == "" {
+		for until.Err() == nil && why == "" {
 			time.Sleep(250 * time.Millisecond)
 			var recs []Rec
 			c.State(func() { recs, c.recs, why = c.recs, nil, c.Disconnect })
