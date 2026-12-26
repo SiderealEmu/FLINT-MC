@@ -219,7 +219,7 @@ fn menus_in_the_chat_are_forms_on_bedrock() {
     let typed = |one: &mut One, line: &str| one.s.handle(ToGame::Command { id, line: line.into(), signed: None });
     typed(&mut one, "menu");
     one.see();
-    assert_eq!(one.seen(), "Server menu: Chat Screen\n§r§7Recoil §r[ON]§r, §r§7Recoil §r[OFF], Advancements, Statistics");
+    assert_eq!(one.seen(), "Server menu: Chat Screen\n§r§7Recoil §r[ON]§r, §r§7Recoil §r[OFF], Advancements, Statistics, Done");
     one.answer(Answer::Button(0));
     assert_eq!(one.seen(), "Chat Screen: §r§7Recoil §r[ON], §r§7Recoil §r[OFF]");
     // It does what a click on it does, and what comes of it is on the screen at once.
@@ -259,7 +259,7 @@ fn menus_in_the_chat_are_forms_on_bedrock() {
     one.ticks(8);
     typed(&mut one, "menu");
     one.see();
-    assert_eq!(one.seen(), "Server menu: Chat Screen\nRead §rmore§r, Say it§r, §r§7Trim §r[ON], Advancements, Statistics");
+    assert_eq!(one.seen(), "Server menu: Chat Screen\nRead §rmore§r, Say it§r, §r§7Trim §r[ON], Advancements, Statistics, Done");
 
     // Java's players click on it.
     let mut one = One::new("menus_in_the_chat_are_forms_on_bedrock_java", Edition::Java);
@@ -335,7 +335,7 @@ fn advancements_and_statistics_are_forms_on_bedrock() {
     // Both are in the server's menu, which is always there for them.
     one.answer(Answer::Closed);
     typed(&mut one, "menu");
-    assert_eq!(one.seen(), "Server menu: Advancements, Statistics");
+    assert_eq!(one.seen(), "Server menu: Advancements, Statistics, Done");
     one.answer(Answer::Button(1));
     assert_eq!(one.seen(), "Statistics: General, Items, Mobs, Done");
 
