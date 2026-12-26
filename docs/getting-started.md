@@ -323,7 +323,7 @@ When Minecraft on your players' devices updates, your server needs a newer Flint
 2. Rename the old file, for example to `flint-old` (`flint-old.exe` on Windows), so that you can go back.
 3. Download the new file into the same folder and rename it, as in [step 1](#1-download-flint). On a Mac, use the `curl` and
    `chmod` lines of [step 2](#mac).
-4. If you use plugins, ask the new version whether they still work: `./flint --check-plugins`, or `.\flint.exe --check-plugins` on Windows.
+4. If you use plugins or data packs, ask the new version whether they still work: `./flint --check-plugins`, or `.\flint.exe --check-plugins` on Windows.
 5. Start the server as always. Your world and settings stay.
 
 If the new version makes trouble, stop it, go back to the old file, and use it to
