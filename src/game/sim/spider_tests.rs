@@ -117,11 +117,11 @@ fn spiders_hunt_only_in_the_dark() {
         }
     }
     assert!(hunted, "hunts the player at night (spider at {:?})", t.mobs.list[&sp].pos);
-    // In bright light the chase ends one time in a hundred that it is asked (and no new target is taken): every other
-    // tick, so that one spider in two thousand still hunts after 1500.
+    // In bright light the chase ends one time in a hundred (and no new target is taken). It is not asked
+    // for every tick: who stands beside the player looks for a new way there once in 20 ticks only.
     noon(&mut t);
     let mut gave_up = false;
-    for _ in 0..5000 {
+    for _ in 0..40000 {
         run(&mut t, 1);
         t.players.get_mut(&p).unwrap().health = 20.0;
         if t.mobs.list[&sp].target.is_none() {

@@ -710,8 +710,7 @@ ledger and the tickets of stage 3, for entities, machines, random ticks and the 
   (`Sim::plugins_may_look`). A plugin that only reads blocks, talks to players or looks at its own notes
   needs none of that, and most questions about one player, one entity or one place are answered by
   the area it is in (`about_to_touch`, `about_to_move`, `about_to_look_around` and the like, set by
-  `State` in
-  plugin/runtime.rs). When plugins look at whole levels in too many ticks they stay whole for a while.
+  `State` in plugin/runtime.rs). When plugins look at whole levels in too many ticks they stay whole for a while.
 - A plugin is one thing for the whole server. So a call into one waits for the areas before. Therefore:
   - what comes by itself in a tick (mobs that spawn, dropped items and orbs, chunks) is kept in lists of the
     area and plugins hear of it when all levels are through (`Sim::ask_of_new`). Until then nobody is shown a
@@ -749,9 +748,9 @@ starting a job and moving a mob a few steps put the areas together, 34 since the
 
 The numbers of small servers differ by less than they vary from run to run; in pairs run at the same
 time, five players together on a single core cost 3 to 5 in 100 more. With 100 players all four
-cores are busy to the end of a tick, so this machine cannot tell how far it goes with more. All of
-this was measured with bots. A crowd in one place is one area: there the thinking ahead above is all
-there is.
+cores are busy to the end of a tick, so this machine cannot tell how far it goes with more
+([another one can](#how-far-it-goes-with-more-cores)). All of this was measured with bots. A crowd in one
+place is one area: there the thinking ahead above is all there is.
 
 **What clients are told of mobs** (`track_mobs`) is worked out on every core too, and the picture
 of all entities is kept from one tick to the next.
@@ -778,6 +777,27 @@ shorter where players are close together. Areas (above) take care of those who a
 
 Light on all cores (stage 2) was measured and left out: it is about 1 in 100 of a tick, also in bases
 full of lamps.
+
+### How far it goes with more cores
+
+One build (4c90d058, no plugins) with one to twelve threads for the tick, on a desktop with 6 cores and
+12 threads (AMD Ryzen 5 5500, Linux), December 26, 2026. Milliseconds a tick, the middle of three runs:
+
+| Threads | 100 players spread out | 30 players far apart | 5 players together |
+|---:|---:|---:|---:|
+| 1 | 84 | 23.2 | 1.6 |
+| 2 | 61 | 12.8 | |
+| 4 | 44 | 8.9 | 1.6 |
+| 6 | 36 | 7.7 | 1.5 |
+| 8 | 37 | 7.0 | |
+| 12 | 33 | 6.8 | 1.6 |
+
+A tick has to stay under 50 ms for the game to run at full speed: one thread cannot keep up with those
+100 players, four can. Most of the gain is there with 6 threads, one for each real core. The runs with 100
+players differed by up to about 15 in 100, so 6 and 8 threads are as good as equal there. Five players
+together gain nothing and lose nothing. An empty cell was not measured. The players were bots on the same
+machine, and took very little of its processor. This table compares numbers of threads with one version of
+Flint. The tables above compare versions, on another machine, so the two do not go together.
 
 ## Build stages
 
