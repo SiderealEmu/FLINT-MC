@@ -8,14 +8,14 @@ use std::sync::Arc;
 use uuid::Uuid;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(in crate::game::sim) enum Holder {
+pub enum Holder {
     Entity(Uuid),
     /// Never the text of a UUID as Java writes it: that is `Entity`, whether there is one or not.
     Name(Arc<str>),
 }
 
 /// Whom a command means: nearly always one.
-pub(in crate::game::sim) type Holders = smallvec::SmallVec<[Holder; 1]>;
+pub type Holders = smallvec::SmallVec<[Holder; 1]>;
 
 impl Holder {
     pub fn of(name: &str) -> Holder {

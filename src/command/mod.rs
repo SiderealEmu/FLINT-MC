@@ -8,5 +8,6 @@ pub mod args;
 pub mod selector;
 pub mod snbt;
 pub mod dispatch;
+pub mod holder;
 pub mod suggest;
 pub mod live;

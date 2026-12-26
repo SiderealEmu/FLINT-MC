@@ -11,6 +11,7 @@
 
 use super::execute::{Store, StoreTarget};
 use super::functions::{Body, Called, Commands, Line, Words};
+use super::quick::Gates;
 use super::share::{self, Keeper, Share, Stamps};
 use super::*;
 use rustc_hash::FxHashMap;
@@ -219,9 +220,10 @@ impl Line {
 
     pub fn of(text: Arc<str>, stages: Arc<[Arc<Stage>]>) -> Line {
         let of_plugin = stages.last().is_some_and(|s| s.own.is_some());
-        let run = if of_plugin { Sim::cmd_of_plugin } else { runner(stages.last().map_or("", |s| s.command())) };
+        let run = if of_plugin { Sim::cmd_of_plugin } else { stages.last().map_or(runner(""), |s| super::quick::runner(s).unwrap_or_else(|| runner(s.command()))) };
         let changes = stages.last().map_or(share::ALL, |s| share::changes(s));
-        Line { text: Words::Own(text), stages, run, changes }
+        let gates = Gates::of(&stages);
+        Line { text: Words::Own(text), stages, run, changes, gates }
     }
 }
 
@@ -479,6 +481,20 @@ impl Sim {
                     self.chain_custom(&frame, only, &src, Some(&src), true, Modes::default());
                     None
                 }
+                _ if self.cmd.chain.forks > 1
+                    && match line.gates {
+                        Gates::Not => false,
+                        Gates::Any => share.is_none(),
+                        // (Unless it is known already that nobody passes.)
+                        Gates::Scores => share.is_none_or(|s| {
+                            let c = &mut self.cmd.chain;
+                            let now = c.stamps;
+                            keeper.find(s, &now, |l| c.done_with(l)).is_none()
+                        }),
+                    } =>
+                {
+                    self.chain_gated(&frame, &body, at, &src, &mut keeper, share)
+                }
                 _ => {
                     let modes = Modes { fresh: true, ..Modes::default() };
                     if let Some(share) = share {
@@ -522,6 +538,41 @@ impl Sim {
         if frame.falls {
             self.tell_result(&frame.told, false, 0);
         }
+    }
+
+    /// A line whose beginning only decides whether its command runs: nobody else comes to run it,
+    /// so there is no need of a list of sources. What is left when something else has to come
+    /// first.
+    fn chain_gated(&mut self, frame: &Arc<Frame>, body: &Body, line: u32, src: &Arc<Source>, keeper: &mut Keeper, share: Option<Share>) -> Option<Task> {
+        let l = &body[line as usize];
+        let (last, gates) = l.stages.split_last().expect("a parse has a stage");
+        let mut modes = Modes::default();
+        for (i, st) in gates.iter().enumerate().filter(|(_, s)| s.step == Step::Modifier) {
+            self.cmd.chain.quota -= 1;
+            modes.forked |= st.fork;
+            // (A mistake is a no: conditions fork.)
+            if self.passes(st, src).unwrap_or(false) {
+                continue;
+            }
+            // What comes after it counts all the same, and so does what other lines share.
+            self.cmd.chain.quota -= gates[i + 1..].iter().filter(|s| s.step == Step::Modifier).count() as i64;
+            if let Some(share) = share
+                && let Some(n) = (i as u32 + 1..=gates.len() as u32).find(|&n| keeper.wants(share, n))
+            {
+                modes.forked |= gates[..n as usize].iter().any(|s| s.fork);
+                self.chain_keep(keeper, body, line, n, modes, &[]);
+            }
+            return None;
+        }
+        if last.custom.is_some() {
+            self.chain_custom(frame, last, src, Some(src), true, modes);
+        } else if self.cmd.chain.free() {
+            self.chain_one(frame, l, last, src, modes.forked);
+        } else {
+            let at = Place { body: body.clone(), line, stage: 0 };
+            return Some(Task::Run { at, sources: self.cmd.chain.list(src), next: 0, forked: modes.forked });
+        }
+        None
     }
 
     /// A line of a function that begins like those around it.
