@@ -226,7 +226,7 @@ impl Entry {
         (0..3).fold(true, |m, a| m & (self.lo[a] < o.hi[a]) & (self.hi[a] > o.lo[a]))
     }
 
-    /// How far `p` is at least from where the entity is (squared): it stands in its box.
+    /// How far `p` is at least from where the entity is (squared): it stands in its box (`with`).
     #[inline]
     pub fn dist_sqr(&self, p: [f64; 3]) -> f64 {
         (0..3).fold(0.0, |s, a| {
@@ -234,6 +234,13 @@ impl Entry {
             s + d * d
         })
     }
+}
+
+/// The box of an entity, made as large as to hold its place. (Nearly always it does: a painting that
+/// rides something is elsewhere than it hangs.)
+#[inline]
+fn with(bb: &Aabb, at: [f64; 3]) -> Aabb {
+    Aabb { min: std::array::from_fn(|k| bb.min[k].min(at[k])), max: std::array::from_fn(|k| bb.max[k].max(at[k])) }
 }
 
 /// Who is in one section: those that matter to others, and those `aside`.
@@ -320,8 +327,7 @@ impl Sections {
 
     #[inline]
     fn settle_at(&mut self, l: &mut Listed, at: [f64; 3], bb: &Aabb, aside: bool) {
-        #[cfg(test)]
-        assert!(Entry::new(0, bb).dist_sqr(at) == 0.0, "an entity at {at:?} is not in its box {bb:?}");
+        let bb = &with(bb, at);
         let now = section_of(at);
         if now == l.section
             && let Some(c) = self.cubes.get_mut(&now)
@@ -340,9 +346,7 @@ impl Sections {
     }
 
     fn enter<T: Lives>(&mut self, id: i32, section: i64, since: u64, e: &mut T) {
-        let (bb, aside) = (e.bb(), e.aside());
-        #[cfg(test)]
-        assert!(Entry::new(0, &bb).dist_sqr(e.at()) == 0.0, "{:?} at {:?} is not in its box {bb:?}", e.kind(), e.at());
+        let (bb, aside) = (with(&e.bb(), e.at()), e.aside());
         self.enter_at(id, section, since, e.listed_mut(), &bb, aside);
     }
 
