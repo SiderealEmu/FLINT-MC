@@ -82,7 +82,7 @@ export default plugin({
     const options = { strict: true, noEmit: true, target: 'es2023', lib: ['es2023'], module: 'esnext', moduleResolution: 'bundler', types: [], paths: { 'flint-plugin': ['../../flint-plugin.d.ts'] } }
     writeFileSync(join(folder, 'tsconfig.json'), JSON.stringify({ compilerOptions: options, files: ['plugin.ts', '../../files.d.ts'] }))
     const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc')
-    for (const project of [folder, join(root, 'examples', 'fortune', 'jsconfig.json')]) {
+    for (const project of [folder, ...['examples/fortune', 'test/ground-js'].map(name => join(root, name, 'jsconfig.json'))]) {
       try {
         execFileSync(process.execPath, [tsc, '-p', project], { encoding: 'utf8' })
       } catch (error) {
