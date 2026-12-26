@@ -302,6 +302,19 @@ fn trade_cost(v: &Value, ctx: &loot::Ctx, additional: i32) -> Option<Cost> {
     Some(Cost { count: (count as i64 + additional as i64).clamp(0, max) as i32, ..one })
 }
 
+/// The parts of a trade that the loot code uses, as vanilla's codecs read them: the numbers in an item's data are
+/// of the smallest kind that holds them.
+pub fn as_read(t: &mut Value) {
+    use super::{loot_format::{A_CONDITION, A_MODIFIER}, predicate::{json_tag, tag_json}};
+    for (field, format) in [("merchant_predicate", &A_CONDITION), ("given_item_modifier", &A_MODIFIER)] {
+        let Some(v) = t.get_mut(field).filter(|v| !v.is_null()) else { continue };
+        if let Ok(read) = codec::of_json(|| codec::read(format, &json_tag(v))).result() {
+            *v = tag_json(&read);
+        }
+    }
+    t.get_mut(ONE_OF).and_then(Value::as_array_mut).into_iter().flatten().for_each(as_read);
+}
+
 /// `VillagerTrade.getOffer`: one trade's offer, or None when the merchant does not qualify
 /// or the item modifiers or prices rule it out.
 pub fn roll_trade(t: &Value, ctx: &loot::Ctx) -> Option<Offer> {
@@ -699,6 +712,25 @@ mod tests {
         // No more than a stack of them.
         t[ONE_OF][0]["wants"]["count"] = 40.into();
         assert_eq!(roll_trade(&t, &loot::Ctx::default()).unwrap().buy.count, 16);
+    }
+
+    /// A number in the data that a modifier gives is as small as it can be, as in the item itself.
+    #[test]
+    fn data_given_by_a_modifier_is_as_vanilla_reads_it() {
+        let data = serde_json::json!({"a": 9, "b": 0.5});
+        let mut t = serde_json::json!({
+            "wants": {"id": "emerald"},
+            "gives": {"id": "stone", "components": {"custom_data": data}},
+            "given_item_modifier": [{"type": "set_count", "count": 2}, {"type": "set_custom_data", "tag": {"c": 300}}],
+        });
+        as_read(&mut t);
+        let sold = roll_trade(&t, &loot::Ctx::default()).unwrap().sell;
+        assert_eq!(sold.count, 2);
+        assert_eq!(crate::command::snbt::to_snbt(sold.component("custom_data").unwrap()), "{a:9b,b:0.5f,c:300s}");
+        // A modifier that nobody can read is left as it is.
+        let mut wrong = serde_json::json!({"given_item_modifier": {"type": "no_such"}});
+        as_read(&mut wrong);
+        assert_eq!(wrong["given_item_modifier"]["type"], "no_such");
     }
 
     #[test]

@@ -372,7 +372,7 @@ def top_keys(snbt):
         c = snbt[i]
         if c in "\"'":
             j = i + 1
-            while snbt[j] != c:
+            while j < len(snbt) and snbt[j] != c:  # (A very long answer ends anywhere.)
                 j += 2 if snbt[j] == "\\" else 1
             if depth == 1 and at is not None and snbt[j + 1:j + 2] == ":":
                 out.append(snbt[i + 1:j])

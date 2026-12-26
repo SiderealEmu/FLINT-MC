@@ -73,8 +73,8 @@ const NBT_PATH: C = C::Own(|t| {
     })
 });
 
-const KEPT_TEXT: C = C::Own(|t| kept(read(&TEXT, t)));
-const ITEM_TEST: C = C::Own(|t| kept(items::item_like(t)));
+pub(super) const KEPT_TEXT: C = C::Own(|t| kept(read(&TEXT, t)));
+pub(super) const ITEM_TEST: C = C::Own(|t| kept(items::item_like(t)));
 
 /// `ListOperation`: what becomes of a list there is already, of at most `MAX`.
 const fn onto<const MAX: i32>() -> F {

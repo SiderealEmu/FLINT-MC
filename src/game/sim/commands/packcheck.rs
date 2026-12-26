@@ -77,6 +77,18 @@ mod tests {
         let recipe = json_tag(&file("recipe", &recipe).unwrap());
         let made = recipe.as_compound().unwrap().compound("result").unwrap().compound("components").unwrap();
         assert_eq!(shown(made.get("minecraft:custom_data")), small);
+        // An advancement's icon, and what its criteria ask of an item.
+        let ask = |more: Value| {
+            let item = json!({"items": "stick", "components": {"custom_data": more}});
+            let look = json!({"icon": {"id": "stick", "components": {"custom_data": more}}, "title": "", "description": "", "background": "a"});
+            let bag = json!({"trigger": "inventory_changed", "conditions": {"items": [item]}});
+            let hit = json!({"trigger": "player_hurt_entity", "conditions": {"damage": {"source_entity": {"equipment": {"mainhand": item}}}}});
+            json_tag(&file("advancement", &json!({"display": look, "criteria": {"bag": bag, "hit": hit}})).unwrap())
+        };
+        for (more, kept) in [(given.clone(), small), (json!("{a:1,b:2.0}"), "{a:1,b:2.0d}")] {
+            let read = crate::command::snbt::to_snbt(&ask(more));
+            assert_eq!(read.matches(&format!("\"minecraft:custom_data\":{kept}")).count(), 3, "{read}");
+        }
     }
 
     /// Real packs have them: a field that is `null` is not there, anything else is a mistake.
