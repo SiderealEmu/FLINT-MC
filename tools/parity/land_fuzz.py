@@ -456,6 +456,13 @@ def structures(rng, van, n, most):
                 files[f'worldgen/template_pool/X{i}'] = mine
                 aliases.append({'type': 'minecraft:direct', 'alias': f'minecraft:{p}', 'target': f't:X{i}'})
                 told.append(f"{p}: {' | '.join(more)}")
+                if rng.random() < 0.3:
+                    mine['fallback'] = copy.deepcopy(pools[rng.choice(near)])
+                    told.append(f'{p}: fallback written out')
+            # (Pools may be written out in the place of their name.)
+            if rng.random() < 0.25:
+                some['start_pool'] = copy.deepcopy(pools[short(s['start_pool'])])
+                told.append('start pool written out')
         place = {'type': 'minecraft:random_spread', 'salt': rng.randint(0, 2 ** 31 - 1), 'separation': 1, 'spacing': rng.randint(3, 6)} if rng.random() < 0.6 else placement(rng)
         told.append(json.dumps(place))
         noise = van.read(f'noise_settings/{where}')
@@ -588,8 +595,10 @@ def taken(made, work, vdir):
     os.makedirs(classes, exist_ok=True)
     os.makedirs(run, exist_ok=True)
     subprocess.run([os.path.join(java, 'javac') if java else 'javac', '-cp', path, '-d', classes, f'{HERE}/LoadPacks.java'], check=True)
+    # (How far off a feature may lie is only asked of those a biome has.)
+    empty = {'temperature': 0.5, 'downfall': 0.5, 'has_precipitation': False, 'effects': {'water_color': 1}, 'spawners': {}, 'spawn_costs': {}, 'carvers': []}
     for _ in range(8):
-        write(pack, entries(made))
+        write(pack, {**entries(made), **{f'worldgen/biome/{k}_try': {**empty, 'features': [[f't:{k}_']]} for k, m in made.items() if hasattr(m, 'step')}})
         log = subprocess.run([W.JAVA, '-Xmx1500M', '-cp', f'{path}:{classes}', 'LoadPacks', run, pack], cwd=run, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode('utf8', 'replace')
         open(f'{work}/tried{_}.txt', 'w').write(log)
         bad = {m for m in re.findall(r'\bt:([a-z]\d+)_', '\n'.join(l for l in log.split('\n') if l.startswith('>') or 'Unbound' in l))}
@@ -846,8 +855,11 @@ def main():
     got = differ(f'{work}/v', f'{work}/f', dims)
     bad = [d for d in dims if got[d][0] or got[d][1]]
     if bad and os.environ.get('KEEP') != '1' and not os.environ.get('VV'):
-        run([('v2', 'v', bad, True)])
-    again = differ(f'{work}/v', f'{work}/v2', bad) if os.path.isdir(f'{work}/v2') else {}
+        run([('v2', 'v', bad, True), ('v3', 'v', bad, -1)])
+    again = {}
+    for w in ('v2', 'v3'):
+        for d, g in differ(f'{work}/v', f'{work}/{w}', bad).items() if os.path.isdir(f'{work}/{w}') else []:
+            again[d] = max(again.get(d, g), g, key=lambda g: g[0])
     # (Features that build on each other come out differently in another order, by as much as this or more.)
     order = [d for d in bad if not got[d][1] and d in again and got[d][0] <= 3 * again[d][0]]
     bad = [d for d in bad if d not in order]

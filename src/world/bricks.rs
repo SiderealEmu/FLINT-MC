@@ -122,7 +122,7 @@ impl Yard {
         let layout = Self::layout(size);
         // SAFETY: the size is not 0; the head is written before anybody reads it.
         unsafe {
-            let Some(start) = NonNull::new(alloc(layout).cast::<Head>()) else { handle_alloc_error(layout) };
+            let Some(start) = NonNull::new(crate::memory::untouched(|| alloc(layout)).cast::<Head>()) else { handle_alloc_error(layout) };
             start.write(Head { users: AtomicU32::new(1), size: u32::try_from(size).expect("a few kilobytes") });
             Yard { start, used: HEAD }
         }
