@@ -166,6 +166,7 @@ its answer comes too late: decide before the first `await`, in a function that i
 | --- | --- |
 | `await sleep(20)` | goes on a second later (20 ticks) |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `true` or `false`, or a list with what each field holds; `undefined` when they closed it or left |
+| `await shop.click()` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `const shop = openMenu(player, menu)` shows: its `slot` and `click`; `undefined` when it is closed |
 | `await fetch(url, { method, headers, body })` | a [web request](../guide/data.md#web-requests), as in a browser, to the hosts the owner allows |
 | `await tcp.connect(host, port)` | [calls a service](#lines-that-stay-open) that speaks a protocol of its own |
 | `await findPlace(near, 'biome', 'minecraft:desert')` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |
@@ -181,10 +182,11 @@ how they are now, or `undefined`.
 
 [Web sockets](../guide/data.md#web-sockets) are as in a browser. Bytes come as a `Uint8Array`, and headers can be sent along:
 
+<!-- code: function open() {} -->
 ```js
 const socket = new WebSocket('wss://chat.example.org/room', { headers: { Authorization: 'Bearer ...' } })
 socket.onopen = () => socket.send('hello')
-socket.onmessage = ({ data }) => server.broadcast(data)
+socket.onmessage = ({ data }) => { if (typeof data === 'string') server.broadcast(data) }   // or bytes
 socket.onclose = ({ code, reason }) => after(200, open)     // try again in ten seconds
 ```
 
@@ -226,7 +228,7 @@ export default plugin({
   jobs: {
     ores({ dimension, x, z }, { progress }) {
       const chunk = server.readChunk({ dimension, x, z })   // what a job can ask is in the guide
-      ...
+      // ... count what is in chunk.blocks ...
       progress('half of it')                                // if you like
       return { iron: 12, gold: 3 }
     },
@@ -284,6 +286,7 @@ export default plugin({
 An `Area` is a box of blocks with what is in its chests: read one, change it, and put it down there or elsewhere. It is
 many times as fast as block after block ([what to know](../guide/events.md#many-blocks-at-once)).
 
+<!-- code: let elsewhere: BlockPos -->
 ```js
 import { Area } from 'flint-plugin'
 
@@ -303,12 +306,12 @@ before.place(elsewhere, { turn: 'right' })
 ([buildings from other programs](../guide/land.md#buildings-from-other-programs)), and `Area.of(building.area)` is what it is built of.
 A large one goes down in parts, so that nobody notices:
 
+<!-- code: let castle: Building -->
 ```js
 import { buildingParts, server, sleep } from 'flint-plugin'
 
-const how = { turn: 'right' }
-for (const { at, what } of buildingParts(corner, castle, how)) {
-  server.placeBuilding(at, what, how)
+for (const { at, what } of buildingParts(corner, castle, { turn: 'right' })) {
+  server.placeBuilding(at, what, { turn: 'right' })
   await sleep(1)
 }
 ```
@@ -318,6 +321,8 @@ for (const { at, what } of buildingParts(corner, castle, how)) {
 Each has its name, a `run` and, if you like, `description`, `usage`, `aliases`, `opLevel`, `permission`
 and `complete`:
 
+<!-- code: function homesOf(who: Player): string[] { return [] } function known(name: string): boolean { return true }
+  function goHome(who: Player, name: string) {} -->
 ```js
 commands: {
   home: {
@@ -327,7 +332,7 @@ commands: {
     run({ player, args: [name = 'home'], reply }) {
       if (!player) return reply('Only for players.')  // the console, a command block
       if (!known(name)) return false                  // shows how it is used
-      ...
+      goHome(player, name)
     },
   },
 }
@@ -398,6 +403,7 @@ An owner writes `Hello {player}, you have {bank.balance|no} coins` in your plugi
 whoever knows it, the game or another plugin, fills it in ([the guide](../guide/texts.md#words-that-stand-for-something)
 has the rules). Words of your own stand under `words`, by what comes behind the plugin's id and a dot:
 
+<!-- code: function coins(who: Player): number { return 0 } function richest(place: number): string { return '' } -->
 ```js
 import { fillIn, plugin, server } from 'flint-plugin'
 
@@ -420,10 +426,11 @@ export default plugin({
 `storage.get(name, otherwise)` and `storage.set(name, value)` keep whatever JSON can say. For more,
 there is the [database](../guide/data.md#a-database):
 
+<!-- code: function reply(line: string) {} -->
 ```js
 db.batch('CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))')
 db.run('INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?, ?)', player.uuid, 'home', at.x, at.y, at.z)
-for (const { name, x } of db.all('SELECT * FROM homes WHERE owner = ?', player.uuid)) ...
+for (const { name, x } of db.all('SELECT * FROM homes WHERE owner = ?', player.uuid)) reply(`${name}: ${x}`)
 const home = db.get('SELECT * FROM homes WHERE owner = ? AND name = ?', player.uuid, 'home')   // or undefined
 ```
 

@@ -186,6 +186,7 @@ The other options are `description`, `usage` and `permission`; `@command("name")
 | --- | --- |
 | `await sleep(20)` | goes on a second later (20 ticks) |
 | `await ask(player, form)` | asks with a [form](../guide/screens.md#menus-and-the-screen): the number of the button, `True` or `False`, or a list with what each field holds; `None` when they closed it or left |
+| `await shop.click()`, `async for click in shop:` | the next click in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop = open_menu(player, menu)` shows: its `slot` and `click`; `None` when it is closed |
 | `await fetch(url, method="POST", headers={...}, body={...})` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows: `.ok`, `.status`, `.headers`, `.text`, `.json()`, `.body` |
 | `await websocket(url)`, `await tcp.connect(host, port)` | [lines that stay open](#lines-that-stay-open) |
 | `await find_place(near, "biome", "minecraft:desert")` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |
@@ -284,6 +285,7 @@ def gentle(chunk):
 An `Area` is a box of blocks with what is in its chests: read one, change it, and put it down there or elsewhere. It is
 many times as fast as block after block ([what to know](../guide/events.md#many-blocks-at-once)).
 
+<!-- code: let elsewhere: BlockPos -->
 ```python
 before = Area.read(corner, other_corner)           # up to 1,048,576 blocks
 now = before.copy()
@@ -300,6 +302,7 @@ before.place(elsewhere, turn="right")
 ([buildings from other programs](../guide/land.md#buildings-from-other-programs)), and `Area.of(building.area)` is what it is built of.
 A large one goes down in parts, so that nobody notices:
 
+<!-- code: let castle: Any -->
 ```python
 for at, part in building_parts(corner, castle, turn="right"):
     server.place_building(at, part, AreaPlacing("right"))
@@ -338,6 +341,7 @@ whoever knows it, the game or another plugin, fills it in ([the guide](../guide/
 has the rules). `@word` before a function makes a word of your own, by what comes behind the plugin's
 id and a dot:
 
+<!-- code: let coins: Any -->
 ```python
 from flint_plugin import fill_in, on, server, word
 
@@ -360,7 +364,7 @@ def welcome(player):
 db.batch("CREATE TABLE IF NOT EXISTS homes (owner TEXT, name TEXT, x REAL, y REAL, z REAL, PRIMARY KEY (owner, name))")
 db.run("INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?, ?)", player.uuid, "home", at.x, at.y, at.z)
 for row in db.all("SELECT name, x FROM homes WHERE owner = ?", player.uuid): ...
-home = db.get("SELECT * FROM homes WHERE owner = ? AND name = ?", player.uuid, "home")   # a dict, or None
+found = db.get("SELECT * FROM homes WHERE owner = ? AND name = ?", player.uuid, "home")  # a dict, or None
 ```
 
 The plugin's folder on the server is the current one: `open("settings.json")` reads the file there.

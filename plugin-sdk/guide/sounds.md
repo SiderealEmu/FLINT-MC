@@ -146,6 +146,7 @@ fn content() -> Content {
 
 Show it like any of the game's:
 
+<!-- code: let spread: Vec3 -->
 ```rust
 // Twenty of them, spread out by half a block, that fly any way.
 server::spawn_particle("party:paper", at, 20, Vec3 { x: 0.5, y: 0.5, z: 0.5 }, 0.05, None)?;

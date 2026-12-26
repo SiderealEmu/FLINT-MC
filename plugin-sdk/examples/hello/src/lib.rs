@@ -7,7 +7,10 @@ struct Hello;
 
 impl Plugin for Hello {
     fn enable() -> Result<Self, String> {
-        Command::new("hello").description("Say hello").usage("/hello [name]").register()?;
+        Command::new("hello").description("Say hello").usage("/hello [name]").run(|_: &mut Hello, call| {
+            let who = call.args.first().map_or(call.sender.name(), String::as_str);
+            server::reply(&format!("§eHello, {who}!"));
+        })?;
         flint_plugin::info!("ready");
         Ok(Hello)
     }
@@ -22,12 +25,6 @@ impl Plugin for Hello {
             Edition::Bedrock => "Bedrock",
         };
         player.send_message(&format!("§aWelcome, {}! §7You joined from {edition} Edition.", player.name));
-        Outcome::Allow
-    }
-
-    fn on_command(&mut self, sender: CommandSender, _command: String, args: Vec<String>) -> Outcome {
-        let who = args.first().map(String::as_str).unwrap_or(sender.name());
-        server::reply(&format!("§eHello, {who}!"));
         Outcome::Allow
     }
 }

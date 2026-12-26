@@ -31,6 +31,7 @@ use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use uuid::Uuid;
 
+mod ahead;
 mod blockfx;
 mod border;
 mod bundle;
@@ -139,6 +140,7 @@ pub struct Shared {
     item_registries: parking_lot::Mutex<BTreeMap<String, Vec<u8>>>,
     biomes: Vec<u8>,
     creative: Vec<u8>,
+    ahead: ahead::Ahead,
 }
 
 impl Shared {
@@ -162,6 +164,7 @@ impl Shared {
             item_registries: Default::default(),
             biomes: compress_one(&mut d, &biomes),
             creative: compress_one(&mut d, &creative),
+            ahead: ahead::Ahead::new(cfg.bedrock.quick_join),
         }
     }
 
@@ -512,6 +515,12 @@ struct Conn {
     tune: tune::Tune,
     /// The client was told to spawn and got the creative and crafting lists.
     spawn_sent: bool,
+    /// It was shown the world before it asked, and has not said yet that it is in.
+    ahead: bool,
+    /// The game has said its first words about the player.
+    told: bool,
+    /// The recipes wait for the land around the player (`ahead`), since when.
+    recipes_due: Option<Instant>,
     /// The recipe table the client has (`recipes::table`), once it has one.
     recipes_sent: usize,
     /// The recipes its player learned that the client is not told of yet.
@@ -562,6 +571,7 @@ async fn drive(mut c: Conn, mut rx: mpsc::Receiver<Datagram>) -> io::Result<()> 
             }
         }
     }
+    c.broke_off();
     if c.joined {
         c.game.send(ToGame::Leave { id: c.id });
     }
@@ -820,6 +830,9 @@ impl Conn {
             reads: None,
             border: Default::default(),
             spawn_sent: false,
+            ahead: false,
+            told: false,
+            recipes_due: None,
             recipes_sent: 0,
             known_recipes: Vec::new(),
             login: None,
@@ -844,7 +857,7 @@ impl Conn {
             // A client that said more than anybody has to say is listened to more slowly.
             let rest = self.pace.wait();
             let (hear, more) = (rest.is_none() && self.inbox.is_empty(), rest.is_none() && !self.inbox.is_empty());
-            let deadline = [rest.map(|d| Instant::now() + d), self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.keep_deadline(), self.screens_deadline(), self.steps_deadline()];
+            let deadline = [rest.map(|d| Instant::now() + d), self.link.next_deadline(), self.tune_deadline(), self.unveil_deadline(), self.keep_deadline(), self.screens_deadline(), self.steps_deadline(), self.recipes_deadline()];
             let deadline = deadline.into_iter().chain(self.split.subs.iter().flatten().flat_map(|s| [s.screens_deadline(), s.unveil_deadline(), s.steps_deadline()])).flatten().min();
             let [sub1, sub2, sub3] = &mut self.split.subs;
             tokio::select! {
@@ -865,6 +878,7 @@ impl Conn {
                     while let Some(Ok(ev)) = self.events.as_mut().map(|r| r.try_recv()) {
                         self.event(&ev);
                     }
+                    self.told = true;
                 }
                 _ = async { match deadline { Some(d) => tokio::time::sleep_until(d.into()).await, None => std::future::pending().await } } => {}
                 got = async { match self.chunks_rx.as_mut() { Some(rx) => rx.recv().await, None => std::future::pending().await } } => self.chunks_ready(got),
@@ -913,6 +927,7 @@ impl Conn {
             self.helmet_view_turn();
             self.pictures_turn();
             self.pieces_turn()?;
+            self.recipes_turn();
             self.split_drain();
             self.flush_batch();
             self.flush_net().await?;
@@ -948,6 +963,7 @@ impl Conn {
                     self.flush_net().await?;
                     return Err(io::Error::other(reason));
                 }
+                self.show_ahead();
             }
             // Split screen: logins and joins of the connection's other players.
             self.split_step().await;
@@ -1534,21 +1550,15 @@ impl Conn {
                 // The most the client can take follows (older clients leave it out).
                 let max = r.u8().map(i32::from).unwrap_or(0);
                 self.chunk_radius_request(want, max);
+                self.shared.ahead.remember(self.own_id, (want, max));
                 if self.stage == Stage::Spawning && !self.spawn_sent {
-                    let known = std::mem::take(&mut self.known_recipes);
-                    self.spawn_sent = true;
-                    self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
-                    self.flush_batch();
-                    let creative = self.shared.creative.clone();
-                    self.send_raw_batch(creative);
-                    let table = super::recipes::table();
-                    self.recipes_sent = table as *const _ as usize;
-                    self.send_raw_batch(table.batch.clone());
-                    self.unlocked(Unlock::All, &known);
+                    self.spawn_words();
+                    self.recipe_words();
                 }
             }
             (Stage::Spawning, SET_LOCAL_PLAYER_AS_INITIALISED) => {
                 self.stage = Stage::Playing;
+                self.took_it();
                 // (Effects that last from the time before: unseen, burning no more, swirls.)
                 if std::mem::take(&mut self.own_late) {
                     self.own_data();
@@ -1783,6 +1793,25 @@ impl Conn {
             _ => {}
         }
         Ok(())
+    }
+
+    /// The client may show itself in the world; and the list of items.
+    fn spawn_words(&mut self) {
+        self.spawn_sent = true;
+        self.send(PLAY_STATUS, |b| b.i32_be(PLAY_STATUS_PLAYER_SPAWN));
+        self.flush_batch();
+        let creative = self.shared.creative.clone();
+        self.send_raw_batch(creative);
+    }
+
+    /// All recipes, and which of them the player knows.
+    fn recipe_words(&mut self) {
+        self.recipes_due = None;
+        let table = super::recipes::table();
+        self.recipes_sent = table as *const _ as usize;
+        self.send_raw_batch(table.batch.clone());
+        let known = std::mem::take(&mut self.known_recipes);
+        self.unlocked(Unlock::All, &known);
     }
 
     fn start_game(&mut self, join: Result<crate::game::JoinInfo, Text>, rx: crate::game::EventRx) -> Result<(), String> {
@@ -3664,7 +3693,7 @@ impl Conn {
 
     /// The player learned or forgot recipes.
     fn unlocked(&mut self, how: Unlock, list: &[u16]) {
-        if !self.spawn_sent {
+        if !self.spawn_sent || self.recipes_due.is_some() {
             match how {
                 Unlock::All => self.known_recipes = list.to_vec(),
                 Unlock::New => self.known_recipes.extend(list),
@@ -3681,7 +3710,7 @@ impl Conn {
     }
 
     fn tell_learned(&mut self) {
-        if self.known_recipes.is_empty() || !self.spawn_sent {
+        if self.known_recipes.is_empty() || !self.spawn_sent || self.recipes_due.is_some() {
             return;
         }
         let list = std::mem::take(&mut self.known_recipes);
@@ -3706,7 +3735,7 @@ impl Conn {
             Event::Kick(reason) => self.kick_event(reason),
             // A data pack reload changed the recipes: the new table replaces the old one (the
             // packet clears the client's recipes first). Before the spawn, the spawn sends it.
-            Event::UpdateRecipes if self.spawn_sent => {
+            Event::UpdateRecipes if self.spawn_sent && self.recipes_due.is_none() => {
                 let table = super::recipes::table();
                 if self.recipes_sent != table as *const _ as usize {
                     self.recipes_sent = table as *const _ as usize;

@@ -91,9 +91,10 @@ mod building;
 mod command;
 mod land;
 pub mod settings;
+pub mod tasks;
 pub mod tcp;
 pub mod words;
-pub use command::{Command, Given, part};
+pub use command::{Call, Command, Given, part};
 pub use land::{Dice, IntoLandBlock, LandBlock, LandChunk, Noise};
 pub use tcp::{TcpInbox, TcpLine};
 
@@ -237,6 +238,7 @@ pub mod server {
     /// `"2027-01-01 00:00"` (once). Give it what the server's owner wrote into a setting: the error says
     /// which of them is no time. Returns the task's number, for [`cancel_task`].
     ///
+    /// <!-- code: self.party: u32 -->
     /// ```ignore
     /// self.party = server::schedule_at(&["fri 20:00", "sat 20:00"])?;
     /// ```
@@ -300,7 +302,7 @@ impl ChangeRule {
 
 /// Everything a plugin usually needs.
 pub mod prelude {
-    pub use crate::server;
+    pub use crate::{Call, server, tasks};
     pub use crate::{
         AmountOutcome, AreaPlacing, ArmMotionKind, AttributeChange, AvoidTask, BlockArea, BlockClick, Blow, BoltCause, Border, Breath, Building,
         BuildingFormat, CameraShot, Click, CustomEnchantment, DamageOutcome, DataHolder, Disguise, Drops, DropsOutcome, DyingOutcome, Ease, EnchantOffer,
@@ -372,7 +374,7 @@ pub mod color {
 /// Flint calls a plugin from its game loop, one call at a time, so a plugin needs no locks.
 /// Keep each call short: a call that runs too long is stopped and the plugin is disabled.
 #[allow(unused_variables)]
-pub trait Plugin: 'static {
+pub trait Plugin: std::any::Any {
     /// Start up: register commands, schedule tasks, read the config. An error stops the
     /// plugin from loading.
     fn enable() -> Result<Self, String>
@@ -777,6 +779,7 @@ pub trait Plugin: 'static {
     /// `minecraft:inventory`): `changes` are the slots that will hold something else, `dropped`
     /// is what they throw out of it. Can be cancelled: nothing moves.
     ///
+    /// <!-- code: impl Shown { fn owner(&self, chest: BlockPos) -> Option<String> { any() } } -->
     /// ```ignore
     /// /// Nobody but its owner takes anything out of a chest.
     /// fn on_move_items(&mut self, player: Player, _: String, block: Option<BlockPos>, _: Option<i32>, changes: Vec<SlotChange>, _: Vec<ItemStack>) -> Outcome {
@@ -2644,6 +2647,8 @@ impl Entity {
     /// their rounds ([`PatrolTask`]) or keep away from others ([`AvoidTask`]) until told otherwise. It
     /// is saved with them.
     ///
+    /// <!-- code: let wolf: Entity; let guard: Entity; let gate: Location; let tower: Location; let well: Location
+    /// -->
     /// ```ignore
     /// wolf.set_task(FollowTask::after(&player.uuid).jumping(12.0))?;
     /// guard.set_task(PatrolTask::round([gate, tower, well]).resting(100))?;
@@ -2661,6 +2666,7 @@ impl Entity {
     /// Say whom a mob or a person fights, and how, until told otherwise (None: as their kind does).
     /// It is saved with them.
     ///
+    /// <!-- code: let guard: Entity -->
     /// ```ignore
     /// guard.set_fighter(Some(&Fighter::against(["#flint:monsters"]).striking_back().blows(6.0)))?;
     /// ```
@@ -3052,6 +3058,7 @@ impl Content {
     /// as vanilla's are crafted. It wants the plugin's id, the block, and what the two are called
     /// before their "stairs" and "slab":
     ///
+    /// <!-- code: let bricks: CustomBlock -->
     /// ```ignore
     /// // `gems:ruby_bricks`, `gems:ruby_brick_stairs` and `gems:ruby_brick_slab`
     /// .block_with_cuts("gems", bricks, "ruby_brick", "Ruby Brick")
@@ -3781,6 +3788,7 @@ impl CustomBlock {
     /// A wall that goes with this block, which joins walls, panes, fence gates and full blocks as
     /// vanilla's do. It has this block's picture for its sides on all of it.
     ///
+    /// <!-- code: let content: Content; let bricks: CustomBlock -->
     /// ```ignore
     /// content.block(bricks.wall("ruby_brick_wall", "Ruby Brick Wall"))
     /// ```
@@ -3823,6 +3831,7 @@ impl CustomBlock {
     /// covers it (the outer pixels are its sides); [`CustomBlock::pressed`] gives it another one
     /// while it is pressed. [`Plugin::on_plate_press`] tells of who gets onto it.
     ///
+    /// <!-- code: let bricks: &'static [u8]; let glowing: &'static [u8] -->
     /// ```ignore
     /// CustomBlock::pressure_plate("ruby_plate", "Ruby Plate", bricks, PressedBy::Mobs).pressed(glowing)
     /// ```
@@ -3867,6 +3876,7 @@ impl CustomBlock {
     /// villagers as vanilla's are. It wants a picture for its lower half and one for its upper,
     /// as they are with the hinge on the left; they may have holes.
     ///
+    /// <!-- code: let lower: &'static [u8]; let upper: &'static [u8] -->
     /// ```ignore
     /// CustomBlock::door("ruby_door", "Ruby Door", lower, upper).material(BlockMaterial::Metal)
     /// ```
@@ -3933,6 +3943,7 @@ impl CustomBlock {
     /// deep and shows whoever placed it its front ([`CustomBlock::front`]). It may have a model, whose
     /// back is to the south, and properties, as any block:
     ///
+    /// <!-- code: let frame: &'static [u8]; let empty: &'static [u8]; let full: &'static [u8] -->
     /// ```ignore
     /// CustomBlock::panel("gauge", "Gauge", frame).property("full", [
     ///     BlockValue::new("no").front(empty),
@@ -3969,6 +3980,7 @@ impl CustomBlock {
     /// row down. It is as bright as vanilla's unless [`CustomBlock::light`] says otherwise, and has no
     /// flame that flickers and no smoke. It may have properties:
     ///
+    /// <!-- code: let burning: &'static [u8]; let out: &'static [u8] -->
     /// ```ignore
     /// CustomBlock::torch("lamp", "Lamp", burning).property("lit", [
     ///     BlockValue::new("true"),
@@ -3988,6 +4000,7 @@ impl CustomBlock {
     /// For any other form, a hammock or a cot, give it a [`CustomBlock::model`] whose foot half is in its
     /// own block and whose head half is in the one to the north:
     ///
+    /// <!-- code: let cloth: &'static [u8] -->
     /// ```ignore
     /// CustomBlock::bed("hammock", "Hammock", cloth, cloth).model("hammock")
     /// ```
@@ -4009,6 +4022,7 @@ impl CustomBlock {
     /// its model stands as made: with its front to the north, so that the east is to the left of who
     /// looks at it. The model goes over all of them.
     ///
+    /// <!-- code: let cloth: &'static [u8] -->
     /// ```ignore
     /// CustomBlock::new("sofa", "Sofa", cloth)
     ///     .model("sofa")
@@ -4039,6 +4053,7 @@ impl CustomBlock {
     }
     /// What it sounds like, where that is not like what it is made of.
     ///
+    /// <!-- code: let texture: &'static [u8] -->
     /// ```ignore
     /// CustomBlock::new("bell_stone", "Bell Stone", texture)
     ///     .sounds(BlockSounds::new().breaks("minecraft:block.bell.use").steps("gems:clink"))
@@ -4070,6 +4085,8 @@ impl CustomBlock {
     ///
     /// A crop has a property `age` with a picture for each value, and grows through them:
     ///
+    /// <!-- code: let small: &'static [u8]; let seeds: &'static [u8]; let big: &'static [u8]; let ripe: &'static [u8]
+    /// -->
     /// ```ignore
     /// CustomBlock::plant("ruby_wheat", "Ruby Seeds", small)
     ///     .item_texture(seeds)
@@ -4220,6 +4237,7 @@ impl CustomBlock {
     /// template; [`CustomBlock::or_tree`] adds others it can become, and [`CustomBlock::big_tree`]
     /// one that four saplings in a square become.
     ///
+    /// <!-- code: let png: &'static [u8] -->
     /// ```ignore
     /// CustomBlock::sapling("ruby_sapling", "Ruby Sapling", png, Tree::template("gems:ruby_tree"))
     ///     .or_tree(Tree::template("gems:tall_ruby_tree"), 3)
@@ -4396,8 +4414,10 @@ impl CustomBlock {
     /// give the block a picture for the same side, a model or a light, the later one has the
     /// say.
     ///
+    /// <!-- code: let bricks: &'static [u8]; let fire: &'static [u8] -->
     /// ```ignore
-    /// .property("lit", [BlockValue::new("false"), BlockValue::new("true").front(FIRE).light(13)])
+    /// CustomBlock::new("oven", "Oven", bricks)
+    ///     .property("lit", [BlockValue::new("false"), BlockValue::new("true").front(fire).light(13)])
     /// ```
     ///
     /// In events and in [`server::get_block`] the block's id says which it has;
@@ -5578,6 +5598,7 @@ impl Splash {
     /// Everybody it reaches gets as much of it as they would, but for those `spared` says yes to (it is
     /// given their ids):
     ///
+    /// <!-- code: impl Shown { fn friends_of(&self, who: Option<i32>) -> Vec<i32> { any() } } -->
     /// ```ignore
     /// fn on_splash(&mut self, splash: Splash) -> SplashOutcome {
     ///     let friends = self.friends_of(splash.thrower);
@@ -6312,6 +6333,7 @@ pub mod template {
 /// is used. Values for the `?` in a statement are [`DbValue`]s; most Rust values turn into
 /// one with `.into()`.
 ///
+/// <!-- code: let uuid: &str; let x: f64; let y: f64; let z: f64 -->
 /// ```ignore
 /// db::batch("CREATE TABLE IF NOT EXISTS homes (player TEXT PRIMARY KEY, x REAL, y REAL, z REAL)")?;
 /// db::execute("INSERT OR REPLACE INTO homes VALUES (?, ?, ?, ?)", &[uuid.into(), x.into(), y.into(), z.into()])?;
@@ -6550,10 +6572,12 @@ pub mod permission {
 /// the gateway a chat bot listens to. It may go where the plugin's web requests may go
 /// ([`http`]). What comes from it is told to [`Plugin::on_socket`].
 ///
+/// <!-- code: self.line: WebSocket -->
 /// ```ignore
-/// fn on_enable(&mut self) {
-///     self.line = WebSocket::open("wss://chat.example.org/room").ok();
+/// fn enable() -> Result<Self, String> {
+///     Ok(Link { line: WebSocket::open("wss://chat.example.org/room")? })
 /// }
+///
 /// fn on_socket(&mut self, socket: WebSocket, event: SocketEvent) -> Outcome {
 ///     match event {
 ///         SocketEvent::Open => { let _ = socket.send("hello"); }
@@ -6788,9 +6812,19 @@ pub mod rt {
     }
 
     fn with<R>(unhandled: R, f: impl FnOnce(&mut dyn Plugin) -> R) -> R {
-        PLUGIN.with(|p| match p.borrow_mut().as_deref_mut() {
+        let answer = PLUGIN.with(|p| match p.borrow_mut().as_deref_mut() {
             Some(p) => f(p),
             None => unhandled,
+        });
+        tasks::turn();
+        answer
+    }
+
+    /// The plugin, for what it said is to be done later.
+    pub(crate) fn lend<R>(f: impl FnOnce(&mut dyn Plugin) -> R) -> R {
+        PLUGIN.with(|p| match p.try_borrow_mut().ok().as_mut().and_then(|p| p.as_deref_mut()) {
+            Some(p) => f(p),
+            None => panic!("`tasks::with` is for tasks: here the plugin is in use already (it is `self`, or what the function was given)"),
         })
     }
 
@@ -6806,9 +6840,11 @@ pub mod rt {
         fn enable() -> Result<(), String> {
             let p = __flint_plugin_enable()?;
             PLUGIN.with(|s| *s.borrow_mut() = Some(p));
+            tasks::turn();
             Ok(())
         }
         fn disable() {
+            tasks::stop();
             if let Some(mut p) = PLUGIN.with(|s| s.borrow_mut().take()) {
                 p.disable();
             }
@@ -6823,7 +6859,10 @@ pub mod rt {
             with(Outcome::Unhandled, |p| p.on_join(player))
         }
         fn on_quit(player: Player) -> Outcome {
-            with(Outcome::Unhandled, |p| p.on_quit(player))
+            let id = player.id;
+            let answer = with(Outcome::Unhandled, |p| p.on_quit(player));
+            // (`Unhandled` would be the last this plugin hears of anybody who leaves.)
+            if tasks::left(id) && answer == Outcome::Unhandled { Outcome::Allow } else { answer }
         }
         fn on_announce(player: Player, kind: Announcement, message: String) -> ChatOutcome {
             with(ChatOutcome::Unhandled, |p| p.on_announce(player, kind, message))
@@ -6832,6 +6871,11 @@ pub mod rt {
             with(ChatOutcome::Unhandled, |p| p.on_chat(player, message))
         }
         fn on_command(sender: CommandSender, command: String, args: Vec<String>) -> Outcome {
+            if command::runs(&command) {
+                let answer = with(Outcome::Unhandled, |p| command::run(p, sender, command, args));
+                command::over();
+                return answer;
+            }
             with(Outcome::Unhandled, |p| p.on_command(sender, command, args))
         }
         fn on_complete(sender: CommandSender, command: String, args: Vec<String>) -> Option<Vec<String>> {
@@ -6865,7 +6909,7 @@ pub mod rt {
             with(Outcome::Unhandled, |p| p.on_respawn(player))
         }
         fn on_timer(task: u32) -> Outcome {
-            with(Outcome::Unhandled, |p| p.on_timer(task))
+            tasks::rings(task).unwrap_or_else(|| with(Outcome::Unhandled, |p| p.on_timer(task)))
         }
         fn on_player_command(player: Player, line: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_player_command(player, line))
@@ -7066,6 +7110,9 @@ pub mod rt {
             with(Outcome::Unhandled, |p| p.on_chunks_ready(chunks))
         }
         fn on_land_renewed(number: u32, changed: Result<u32, String>) -> Outcome {
+            if tasks::waits(tasks::Kind::Land, number) {
+                return tasks::answered(tasks::Kind::Land, number, changed);
+            }
             with(Outcome::Unhandled, |p| p.on_land_renewed(number, changed))
         }
         fn on_followed_blocks(blocks: Vec<FollowedBlock>) -> Outcome {
@@ -7250,12 +7297,18 @@ pub mod rt {
             with(None, |p| p.on_word(word, detail, about))
         }
         fn on_form_response(player: Player, form: u32, response: FormResponse) -> Outcome {
+            if tasks::waits(tasks::Kind::Form, form) {
+                return tasks::answered(tasks::Kind::Form, form, Ok(response));
+            }
             with(Outcome::Unhandled, |p| p.on_form_response(player, form, response))
         }
         fn on_menu_entry(player: Player, entry: String) -> Outcome {
             with(Outcome::Unhandled, |p| p.on_menu_entry(player, entry))
         }
         fn on_menu_click(player: Player, menu: u32, slot: u32, click: MenuClick) -> Outcome {
+            if tasks::menu(menu, Ok(tasks::SlotClick { slot, click })) {
+                return Outcome::Allow;
+            }
             with(Outcome::Unhandled, |p| p.on_menu_click(player, menu, slot, click))
         }
         fn on_menu_take(player: Player, menu: u32, slot: u32, item: ItemStack) -> Outcome {
@@ -7265,9 +7318,15 @@ pub mod rt {
             with(Outcome::Unhandled, |p| p.on_menu_change(player, menu, slots))
         }
         fn on_menu_close(player: Player, menu: u32, items: Vec<MenuItem>) -> Outcome {
+            if tasks::menu(menu, Err(items.clone())) {
+                return Outcome::Allow;
+            }
             with(Outcome::Unhandled, |p| p.on_menu_close(player, menu, items))
         }
         fn on_http_response(request: u32, response: Result<HttpResponse, String>) -> Outcome {
+            if tasks::waits(tasks::Kind::Http, request) {
+                return tasks::answered(tasks::Kind::Http, request, response);
+            }
             with(Outcome::Unhandled, |p| p.on_http_response(request, response))
         }
         fn on_socket(socket: u32, event: SocketEvent) -> Outcome {
@@ -7283,6 +7342,9 @@ pub mod rt {
             with(Outcome::Unhandled, |p| p.on_skin(player, skin, problem))
         }
         fn on_place_found(request: u32, found: Option<FoundPlace>) -> Outcome {
+            if tasks::waits(tasks::Kind::Place, request) {
+                return tasks::answered(tasks::Kind::Place, request, Ok(found));
+            }
             with(Outcome::Unhandled, |p| p.on_place_found(request, found))
         }
         fn run_job(name: String, input: Vec<u8>) -> JobEnd {
@@ -7300,6 +7362,9 @@ pub mod rt {
             }
         }
         fn on_job_done(job: u32, name: String, end: Result<Vec<u8>, String>) -> Outcome {
+            if tasks::waits(tasks::Kind::Job, job) {
+                return tasks::answered(tasks::Kind::Job, job, end);
+            }
             with(Outcome::Unhandled, |p| p.on_job_done(job, name, end))
         }
         fn on_job_progress(job: u32, name: String, data: Vec<u8>) -> Outcome {

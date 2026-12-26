@@ -1908,7 +1908,7 @@ fn plugins_put_forms_and_bars_on_screens() {
     run(&mut rt, &mut g, "toast", &[]);
     assert_eq!(g.take(), ["toast 1 §6Kit ready | Type /kits to pick it | minecraft:chest"]);
     run(&mut rt, &mut g, "toast", &["minecraft:nothing"]);
-    assert_eq!(g.take(), ["msg 1 §cunknown item minecraft:nothing"]);
+    assert_eq!(g.take(), ["refused: unknown item minecraft:nothing"]);
     // A book to read: its pages, nothing given.
     run(&mut rt, &mut g, "rules", &[]);
     assert_eq!(

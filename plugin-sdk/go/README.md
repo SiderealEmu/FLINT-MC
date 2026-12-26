@@ -206,6 +206,7 @@ flint.Go(func() {
 | --- | --- |
 | `flint.Sleep(20)` | waits a second (20 ticks) |
 | `flint.AskForm(player, form)`, `flint.Choose(player, title, text, "Yes", "No")` | shows a [form](../guide/screens.md#menus-and-the-screen) and waits for what they say: which button, yes or no, or what each field holds |
+| `for click := range shop.Clicks()` | the clicks in an [item menu](../guide/screens.md#menus-and-the-screen), which `shop, err := flint.OpenMenu(player, menu)` shows, until it is closed; `shop.Click()` is the next one |
 | `flint.Fetch(flint.NewHTTPRequest(url))` | a [web request](../guide/data.md#web-requests) to the hosts the owner allows |
 | `flint.RunJob("count", input)` | long work [on another core](../guide/events.md#work-on-other-cores), which `flint.OnJob("count", func(input []byte) ([]byte, error) {...})` in an `init` says how to do |
 | `flint.FindNearest(near, flint.PlaceKindBiome, "minecraft:desert")` | the nearest [biome or structure](../guide/players.md#records-borders-and-finding-places) |
@@ -231,7 +232,9 @@ var (
 	wait    = flint.SettingTime("homes.wait", "3s", "How long to stand still before going home.")
 )
 
-if welcome.Get() { ... }
+if welcome.Get() {
+	player.SendMessage(fmt.Sprintf("You may have %d homes.", most.Get()))
+}
 ```
 
 There are `SettingToggle`, `SettingWhole`, `SettingNumber`, `SettingText`, `SettingSecret` (a password or a token, which nobody is
@@ -291,6 +294,7 @@ says what else is to be known.
 
 `flint.ReadBlocks` takes up to a million blocks at once into a `BlockArea`, which can be changed and put down again, turned or not:
 
+<!-- code: let plot: BlockPos -->
 ```go
 house, err := flint.ReadBlocks(corner, otherCorner)
 house.Replace("oak_planks", "birch_planks")

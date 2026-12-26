@@ -25,7 +25,7 @@
     <Optimize>true</Optimize>
     <DebugType>portable</DebugType>
     <!-- (The log names the files of the project as they are named in it.) -->
-    <PathMap>$(MSBuildProjectDirectory)/=./</PathMap>
+    <PathMap>$(MSBuildProjectDirectory)$([System.IO.Path]::DirectorySeparatorChar)=./</PathMap>
     <InvariantGlobalization>true</InvariantGlobalization>
     <!-- (So that packages lie where the plugin's own code does.) -->
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>

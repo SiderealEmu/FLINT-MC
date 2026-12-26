@@ -1355,6 +1355,20 @@ impl World {
         }
     }
 
+    /// `VerticalAnchor.Context.from`: what heights in features count from here.
+    pub fn anchors(&self) -> worldgen::df::Anchors {
+        match self.generator() {
+            Some(g) => g.settings.anchors(),
+            // (`FlatLevelSource`: from 0 on, 384 blocks.)
+            None => worldgen::df::Anchors { min_y: self.dim.min_y().max(0), height: self.dim.height().min(384), sea_level: self.sea_level() },
+        }
+    }
+
+    /// `ChunkGenerator.getGenDepth`.
+    pub fn gen_depth(&self) -> i32 {
+        self.generator().map_or(384, |g| g.settings.own_height)
+    }
+
     /// Vanilla's initial spawn: the climate-based origin, then the first chunk of an 11x11
     /// spiral around it with a dry spot to stand on. In land that plugins shape, a safe spot,
     /// if there is one.
@@ -1422,14 +1436,14 @@ impl World {
         self.pipeline.as_ref().or(self.flat_pipeline.as_ref())
     }
 
-    /// Whether a new chunk of a superflat world must be generated: it holds part of a
+    /// Whether a new chunk of a superflat world must be generated: it may hold part of a
     /// structure, or the world has lakes or features. Every other one is the template
     /// (the fill-layer features only put back blocks the template already has).
     fn flat_needs(&self, fp: &pipeline::Pipeline, pos: ChunkPos) -> bool {
         if self.flat.as_ref().is_some_and(|f| f.lakes || f.features) {
             return true;
         }
-        fp.structures.as_ref().is_some_and(|st| !st.references(&fp.generator, pos.x, pos.z).is_empty())
+        fp.structures.as_ref().is_some_and(|st| st.touch(&fp.generator, pos.x, pos.z))
     }
 
     /// Let go of the session lock so the next server process of a live update can open
@@ -3607,6 +3621,38 @@ mod tests {
         let plain = w.live(ChunkPos { x: 3, z: 3 });
         assert!(Arc::ptr_eq(&plain.chunk.read(), &w.template), "an empty chunk stays the template");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The netherrack around a ruined portal is there as well in chunks the portal's box does not
+    /// reach, whichever chunk is read first.
+    #[test]
+    fn superflat_portals_spill_into_the_chunks_beside_them() {
+        let settings = || {
+            let layers = serde_json::json!([{ "block": "minecraft:bedrock", "height": 1 }, { "block": "minecraft:dirt", "height": 2 }, { "block": "minecraft:grass_block", "height": 1 }]);
+            Some(serde_json::json!({ "biome": "minecraft:swamp", "layers": layers, "structure_overrides": ["minecraft:ruined_portals"] }))
+        };
+        let spilled = |name: &str, beside_first: bool| {
+            let (dir, w) = flat_world(name, true, settings());
+            let g = w.structure_generator().unwrap();
+            let kind = worldgen::structure::registry().def("ruined_portal_swamp").unwrap();
+            let (pos, _) = worldgen::structure::locate::find_nearest(g, &[kind], [0, 0, 0], 100, &mut |_, _| true).unwrap();
+            let st = w.structure_store().unwrap();
+            let around = |r: i32| (-r..=r).flat_map(move |x| (-r..=r).map(move |z| ChunkPos { x: (pos[0] >> 4) + x, z: (pos[2] >> 4) + z }));
+            let (own, beside): (Vec<ChunkPos>, Vec<ChunkPos>) = around(3).partition(|p| !st.references(g, p.x, p.z).is_empty());
+            let in_order = if beside_first { [&beside, &own] } else { [&own, &beside] };
+            in_order.into_iter().flatten().for_each(|p| w.read_chunk(*p, |_| ()));
+            let mut found = Vec::new();
+            for p in &beside {
+                for (x, z) in (0..16).flat_map(|x| (0..16).map(move |z| (p.x * 16 + x, p.z * 16 + z))) {
+                    found.extend((-64..0).filter(|&y| ["netherrack", "magma_block"].contains(&worldgen::feature::level::block_name(w.get_block(x, y, z)))).map(|y| (x, y, z)));
+                }
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+            found
+        };
+        let found = spilled("flat-spill", false);
+        assert!(!found.is_empty());
+        assert_eq!(found, spilled("flat-spill-2", true));
     }
 
     /// The starts of structures far from everybody are forgotten, and a village that was half built

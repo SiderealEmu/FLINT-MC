@@ -1,5 +1,5 @@
 // For Flint's own tests: land of the plugin's own, areas of blocks and buildings, and whether they add up.
-import { Area, Dice, Noise, buildingParts, job, plugin, server, sleep } from 'flint-plugin'
+import { Area, Dice, Noise, buildingParts, job, openMenu, plugin, server, sleep } from 'flint-plugin'
 
 /** @type {(got: unknown, want: unknown) => void} */
 const same = (got, want) => {
@@ -41,6 +41,29 @@ export default plugin({
       async run({ reply }) {
         reply(`job: ${await job('sum', 1000)}`)
         await job('sum', 'many').catch(error => reply(`job: ${error.message.split('\n')[0]}`))
+      },
+    },
+    look: {
+      async run({ player, reply }) {
+        if (!player) return reply('Only a player can do that')
+        /** @type {(...slots: number[]) => { slot: number, item: { id: string } }[]} */
+        const stone = (...slots) => slots.map(slot => ({ slot, item: { id: 'minecraft:stone' } }))
+        const first = openMenu(player, { title: 'First', rows: 1, items: stone(0, 1, 2), open: [{ slot: 8 }], keeping: 'hand-over' })
+        let click
+        while ((click = await first.click()) && click.slot !== 2) {
+          reply(`first: ${click.slot}`)
+          // (What is clicked meanwhile waits.)
+          if (click.slot === 0) await sleep(20)
+          else first.close()
+        }
+        if (!click) return reply(`the first is gone, with ${first.items[0]?.item.count} emeralds`)
+        // Another takes its place, which ends the first.
+        const second = openMenu(player, { title: 'Second', rows: 1, items: stone(0) })
+        const end = await first.click()
+        first.close()
+        reply(`the first is gone: ${!end}, the second is not`)
+        while ((click = await second.click())) reply(`second: ${click.slot} ${click.click}`)
+        server.broadcast('the second is gone')
       },
     },
     land: {
