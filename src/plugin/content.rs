@@ -4488,10 +4488,12 @@ pub mod tests {
         let looks = &parsed(&bedrock, "entity/player.entity.json")["minecraft:client_entity"]["description"];
         assert_eq!(looks["textures"]["flint_view_1"], "textures/flint/view/flint_gems_goggles");
         assert_eq!(file(&bedrock, "textures/flint/view/flint_gems_goggles.png"), header(320, 180));
+        let made = parsed(&bedrock, "textures/flint/view/flint_gems_goggles.texture_set.json");
+        assert_eq!(made["minecraft:texture_set"]["color"], "flint_gems_goggles");
         assert!(looks["render_controllers"][1]["controller.render.flint_helmet_view"].as_str().unwrap().contains("v.is_first_person"));
         let (worn, bare) = (reg.stack(goggles, 1), ItemStack::new(items::item_id("stone").unwrap(), 1));
         let _content = with_content(reg);
-        assert_eq!([worn, bare, ItemStack::EMPTY].map(|s| super::super::helmet_view::expression(&s)), ["v.flint_view=2;", "v.flint_view=0;", "v.flint_view=0;"]);
+        assert_eq!([worn, bare, ItemStack::EMPTY].map(|s| super::super::helmet_view::seen_through(&s)), [2, 0, 0]);
     }
 
     #[test]

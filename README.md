@@ -49,6 +49,8 @@ to install.
 
 - **Light and fast.** Flint needs a fraction of the memory and CPU that vanilla and Paper use
   for the same players, and it starts in under a second.<!-- benchmark-claim:start --> It is the fastest full Minecraft server in [our benchmark](#how-it-compares).<!-- benchmark-claim:end -->
+- **Makes land while it is quiet.** If you like, Flint slowly makes the land around the spawn while
+  there is little else to do, so that players find it ready ([how](docs/technical.md#land-made-ahead)).
 - **Uses your whole processor.** Mobs, redstone, water and lava work on every core, and so do the
   three dimensions and parts of one world that are far apart, with exactly the same results as on one
   core ([how](docs/multicore-ticking.md)).

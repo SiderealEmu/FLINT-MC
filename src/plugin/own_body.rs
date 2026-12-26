@@ -197,18 +197,18 @@ pub struct Seen<'a> {
 }
 
 impl Seen<'_> {
-    /// The expression that sets the player's variables.
-    pub fn expression(&self) -> String {
-        let mut out = format!("v.flint_own={};", self.shown as u8);
+    /// The player's variables and what they are.
+    pub fn variables(&self) -> Vec<(String, String)> {
+        let mut out = vec![("v.flint_own".to_string(), (self.shown as u8).to_string())];
         if !self.shown {
             return out;
         }
-        let colour = |out: &mut String, name: &str, c: [u8; 3]| {
+        let colour = |out: &mut Vec<(String, String)>, name: &str, c: [u8; 3]| {
             for (part, v) in ["r", "g", "b"].iter().zip(c) {
-                let _ = write!(out, "v.flint_own_{name}_{part}={:.3};", v as f32 / 255.0);
+                out.push((format!("v.flint_own_{name}_{part}"), format!("{:.3}", v as f32 / 255.0)));
             }
         };
-        let _ = write!(out, "v.flint_own_plain={};", self.plain.is_some() as u8);
+        out.push(("v.flint_own_plain".into(), (self.plain.is_some() as u8).to_string()));
         if let Some(p) = self.plain {
             for (name, c) in [("shirt", p.shirt), ("trousers", p.trousers), ("shoes", p.shoes)] {
                 colour(&mut out, name, c);
@@ -217,7 +217,7 @@ impl Seen<'_> {
         let content = super::content::get();
         for (name, s) in PIECES.iter().zip(self.armour) {
             let worn = picture_of(s, content.map_or(&[], |c| &c.items), content.and_then(|c| c.of(s)));
-            let _ = write!(out, "v.flint_own_{name}={};", worn.map_or(0, |(at, _)| at + 1));
+            out.push((format!("v.flint_own_{name}"), worn.map_or(0, |(at, _)| at + 1).to_string()));
             if let Some((_, rgb)) = worn {
                 let [_, r, g, b] = rgb.to_be_bytes();
                 colour(&mut out, name, [r, g, b]);
@@ -225,6 +225,22 @@ impl Seen<'_> {
         }
         out
     }
+}
+
+/// The expression that sets variables of a player for good, the `nth` a client gets for these.
+///
+/// A client goes on with every expression it was ever told, on every frame, and one it has already
+/// it does not take again. So with bare assignments the last *new* one wins: a player who puts on
+/// one helmet, another and then the first again keeps the second (seen by a player on Bedrock).
+/// Here each is numbered, the highest number wins whatever order they are gone through in, and the
+/// others end.
+pub fn latest(nth_is: &str, nth: u32, set: &[(String, String)]) -> String {
+    let mut out = format!("{nth_is}=math.max({nth_is}??0,{nth});");
+    for (name, value) in set {
+        let _ = write!(out, "{name}={nth_is}=={nth}?{value}:({name}??0);");
+    }
+    let _ = write!(out, "return {nth_is}>{nth};");
+    out
 }
 
 fn file(v: Value) -> Vec<u8> {
@@ -490,6 +506,26 @@ mod tests {
     }
 
     #[test]
+    fn the_newest_word_wins() {
+        let set = |v: &str| vec![("v.a".to_string(), v.to_string())];
+        assert_eq!(latest("v.n", 3, &set("4")), "v.n=math.max(v.n??0,3);v.a=v.n==3?4:(v.a??0);return v.n>3;");
+        // A client that goes through all it was ever told, in any order, until they end.
+        for order in [[0, 1, 2, 3], [3, 2, 1, 0], [2, 0, 3, 1]] {
+            let told = [(1, 4), (2, 2), (3, 4), (4, 0)];
+            let (mut n, mut a, mut left) = (0, 0, order.to_vec());
+            for _frame in 0..2 {
+                left.retain(|&i| {
+                    let (nth, value) = told[i];
+                    n = n.max(nth);
+                    a = if n == nth { value } else { a };
+                    n <= nth
+                });
+            }
+            assert_eq!((a, left), (0, vec![3]));
+        }
+    }
+
+    #[test]
     fn a_client_is_told_what_its_player_wears() {
         let worn = |name: &str| {
             let id = crate::data::items::ITEMS.iter().position(|i| i.name == name).unwrap();
@@ -497,7 +533,7 @@ mod tests {
         };
         let (iron, leather, none) = (worn("iron_chestplate"), worn("leather_leggings"), ItemStack::EMPTY);
         let elytra = worn("elytra");
-        let of = |shown, plain, armour| Seen { shown, plain, armour }.expression();
+        let of = |shown, plain, armour| Seen { shown, plain, armour }.variables().iter().map(|(n, v)| format!("{n}={v};")).collect::<String>();
         assert_eq!(of(false, None, [&iron, &leather, &none]), "v.flint_own=0;");
         let said = of(true, None, [&iron, &leather, &none]);
         assert!(said.starts_with("v.flint_own=1;v.flint_own_plain=0;v.flint_own_chest=4;v.flint_own_chest_r=1.000;"), "{said}");
