@@ -230,6 +230,64 @@ fn item_commands_leave_the_chest_as_it_is_saved() {
     assert_eq!(count(s.world.block_entity(3, -60, 3)), Some(1), "and was written back");
 }
 
+/// Searches by place that need no look at everybody (every one is held against one that does).
+#[test]
+fn the_nearest_and_anybody_near_are_found_in_a_crowd() {
+    let mut s = sim("command-near");
+    cmd(&mut s, "forceload add -16 -16 31 31");
+    s.run_tick();
+    let mut rng = fastrand::Rng::with_seed(41);
+    for i in 0..120 {
+        let (what, x, z) = (["marker", "pig", "item", "shulker", "item_frame"][i % 5], rng.i32(0..60), rng.i32(0..60));
+        let data = if what == "item" { "{Item:{id:\"stone\"},NoGravity:1b}" } else { "{NoAI:1b,Facing:1b}" };
+        cmd(&mut s, &format!("summon {what} {}.25 -60 {}.75 {data}", x / 2 - 8, z / 2 - 8));
+    }
+    cmd(&mut s, "scoreboard objectives add n dummy");
+    for i in 0..60 {
+        let at = format!("execute positioned {} -60 {}", rng.i32(-10..24), rng.i32(-10..24));
+        let kind = ["type=marker,", "", "type=!pig,", "type=item,", "type=shulker,"][i % 5];
+        let (reach, few) = (rng.i32(1..12), rng.i32(1..11));
+        cmd(&mut s, &format!("{at} as @e[{kind}distance=..{reach},sort=nearest,limit={few}] run scoreboard players add @s n 1"));
+        cmd(&mut s, &format!("{at} as @e[{kind}distance=2..{reach},sort=nearest,limit=1] run scoreboard players add @s n 1"));
+        cmd(&mut s, &format!("{at} if entity @e[{kind}distance=..{few}] unless entity @e[{kind}distance=3..4] run scoreboard players add #some n 1"));
+        cmd(&mut s, &format!("{at} if entity @e[{kind}dx=3,dy=1,dz=3,scores={{n=2..}}] run scoreboard players add #some n 1"));
+    }
+    // Of those as near the first to come is meant, and there is one even where all are far.
+    for c in ["kill @e", "summon marker 3 -60 0 {Tags:[\"a\"]}", "summon marker -3 -60 0 {Tags:[\"b\"]}", "summon marker 0 -60 12 {Tags:[\"c\"]}"] {
+        cmd(&mut s, c);
+    }
+    for _ in 0..20 {
+        cmd(&mut s, "summon marker 0 -60 -9");
+    }
+    let mut first = |c: &str| cmd(&mut s, &format!("execute positioned 0 -60 0 run tag @e[type=marker,{c}] list"));
+    let near = first("distance=..20,sort=nearest,limit=1");
+    assert_eq!(near, "Marker has 1 tag(s): b");
+    let near = first("distance=..20,sort=nearest,limit=2");
+    assert_eq!(near, "The 2 entities have 2 total tag(s): a, b");
+    assert_eq!(first("distance=10..20,sort=nearest,limit=1"), "Marker has 1 tag(s): c");
+}
+
+#[test]
+fn spreadplayers_puts_them_on_the_highest_ground_there_is() {
+    let mut s = sim("command-spread");
+    cmd(&mut s, "forceload add 0 0");
+    s.run_tick();
+    cmd(&mut s, "summon marker 1 -60 1");
+    let mut to = |c: &str, max: &str| {
+        cmd(&mut s, c);
+        let said = cmd(&mut s, &format!("spreadplayers 4.5 4.5 0 1 {max}false @e[type=marker]"));
+        (said.starts_with("Spread 1"), s.mobs.list.values().find(|m| !m.removed).unwrap().pos[1])
+    };
+    assert_eq!(to("fill 2 -50 2 7 -50 7 stone", ""), (true, -49.0));
+    // Below the roof, or on it if it is lower than asked for.
+    assert_eq!(to("fill 2 40 2 7 40 7 glass", "under 40 "), (true, -49.0));
+    assert_eq!(to("say", "under 41 "), (true, 41.0));
+    assert_eq!(to("say", "under 2147483647 "), (true, 41.0));
+    // Nothing but water, and nothing at all.
+    assert_eq!(to("fill 2 41 2 7 41 7 water", ""), (false, 41.0));
+    assert_eq!(to("fill 2 -64 2 7 41 7 air", ""), (false, 41.0));
+}
+
 /// What a function makes and kills again, over and over, is not found any more.
 #[test]
 fn the_killed_are_gone_from_their_tags() {
