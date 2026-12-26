@@ -181,13 +181,53 @@ fn unkey(chunk: ChunkPos, key: u64) -> ([i32; 3], TickType) {
 /// The ticks of a chunk for the same tick with the same priority: their numbers and keys.
 type Row = VecDeque<(u64, u64)>;
 
+/// The rows of a chunk by trigger tick and priority, in order. Nearly always there are one or two, so
+/// they lie side by side in no more room than they need.
+#[derive(Default)]
+struct Rows(VecDeque<((u64, i8), Row)>);
+
+impl Rows {
+    #[inline]
+    fn first(&self) -> Option<u64> {
+        self.0.front().map(|r| r.0.0)
+    }
+    /// The first one, if it is due by `now`.
+    fn take_due(&mut self, now: u64) -> Option<((u64, i8), Row)> {
+        self.first().filter(|t| *t <= now)?;
+        self.0.pop_front()
+    }
+    /// The one of a tick and a priority, `new` if there was none.
+    #[inline]
+    fn of(&mut self, at: (u64, i8), new: impl FnOnce() -> Row) -> &mut Row {
+        // (Mostly it is the last one, or comes behind it.)
+        let i = match self.0.back() {
+            Some(b) if b.0 >= at => self.0.partition_point(|r| r.0 < at),
+            _ => self.0.len(),
+        };
+        if self.0.get(i).is_none_or(|r| r.0 != at) {
+            if self.0.len() == self.0.capacity() {
+                self.0.reserve_exact((self.0.len() / 2).max(1));
+            }
+            self.0.insert(i, (at, new()));
+        }
+        &mut self.0[i].1
+    }
+}
+
+/// The ticks of a chunk. (There are thousands of chunks where nothing ever was scheduled, or nothing
+/// but what they came with.)
 #[derive(Default)]
 struct ChunkTicks {
     /// What the chunk came with, in order, as long as nothing happened to it: most chunks that
-    /// players see are too far away to tick. `rows` and `keys` are empty until then.
+    /// players see are too far away to tick. `live` has none until then.
     waiting: Option<Box<Waiting>>,
-    /// By trigger tick and priority. None of them is empty.
-    rows: BTreeMap<(u64, i8), Row>,
+    live: Option<Box<Live>>,
+}
+
+#[derive(Default)]
+struct Live {
+    /// None of them is empty.
+    rows: Rows,
     /// `WAITS` and `RUNS`.
     keys: FxHashMap<u64, u8>,
 }
@@ -196,10 +236,10 @@ impl ChunkTicks {
     /// The trigger tick of the first.
     #[inline]
     fn next(&self) -> Option<u64> {
-        self.waiting.as_ref().map(|w| w.trigger).or_else(|| self.rows.first_key_value().map(|(k, _)| k.0))
+        self.waiting.as_ref().map(|w| w.trigger).or_else(|| self.live.as_ref()?.rows.first())
     }
     fn iter(&self, chunk: ChunkPos) -> impl Iterator<Item = Scheduled> {
-        self.waiting.iter().flat_map(|w| w.iter()).chain(self.rows.iter().flat_map(move |(&(trigger, priority), row)| {
+        self.waiting.iter().flat_map(|w| w.iter()).chain(self.live.iter().flat_map(|l| &l.rows.0).flat_map(move |&((trigger, priority), ref row)| {
             row.iter().map(move |&(sub, key)| {
                 let (pos, ty) = unkey(chunk, key);
                 Scheduled { trigger, priority, sub, pos, ty }
@@ -207,22 +247,31 @@ impl ChunkTicks {
         }))
     }
     fn len(&self) -> usize {
-        self.waiting.as_ref().map_or(0, |w| w.len as usize) + self.rows.values().map(|r| r.len()).sum::<usize>()
+        self.waiting.as_ref().map_or(0, |w| w.len as usize) + self.live.iter().flat_map(|l| &l.rows.0).map(|r| r.1.len()).sum::<usize>()
+    }
+    /// How many were collected and have not run yet.
+    fn running(&self) -> usize {
+        self.live.iter().flat_map(|l| l.keys.values()).filter(|&v| v & RUNS != 0).count()
     }
     /// Something is about to happen to them.
     #[inline]
-    fn wake(&mut self) {
+    fn wake(&mut self) -> &mut Live {
+        let live = self.live.get_or_insert_default();
         if let Some(w) = self.waiting.take() {
             for t in w.iter() {
-                *self.keys.entry(key(t.pos, t.ty)).or_default() |= WAITS;
-                self.put(&t, &mut Vec::new());
+                *live.keys.entry(key(t.pos, t.ty)).or_default() |= WAITS;
+                live.put(&t, &mut Vec::new());
             }
         }
+        live
     }
+}
+
+impl Live {
     /// Into its row. (Its key says already that it waits.)
     #[inline]
     fn put(&mut self, t: &Scheduled, spare: &mut Vec<Row>) {
-        let row = self.rows.entry((t.trigger, t.priority)).or_insert_with(|| spare.pop().unwrap_or_default());
+        let row = self.rows.of((t.trigger, t.priority), || spare.pop().unwrap_or_default());
         let entry = (t.sub, key(t.pos, t.ty));
         if row.back().is_none_or(|b| b.0 < t.sub) {
             row.push_back(entry);
@@ -273,20 +322,23 @@ impl LevelTicks {
         let c = self.chunks.entry(pos).or_default();
         let mut all: Vec<Scheduled> = c.iter(pos).collect();
         c.waiting = None;
-        c.rows.clear();
         let mut seen: FxHashSet<u64> = all.iter().map(|t| key(t.pos, t.ty)).collect();
         // (Vanilla leaves out those of other chunks too.)
         all.extend(ticks.into_iter().filter(|t| ChunkPos::of_block(t.pos[0], t.pos[2]) == pos && seen.insert(key(t.pos, t.ty))));
         all.sort_unstable();
-        c.keys.retain(|_, v| {
-            *v &= RUNS;
-            *v != 0
-        });
+        if let Some(live) = &mut c.live {
+            live.rows.0.clear();
+            live.keys.retain(|_, v| {
+                *v &= RUNS;
+                *v != 0
+            });
+        }
         c.waiting = Waiting::new(pos, &all).map(Box::new);
-        if c.waiting.is_none() {
+        if c.waiting.is_none() && !all.is_empty() {
+            let live = c.live.get_or_insert_default();
             for t in &all {
-                *c.keys.entry(key(t.pos, t.ty)).or_default() |= WAITS;
-                c.put(t, &mut self.spare);
+                *live.keys.entry(key(t.pos, t.ty)).or_default() |= WAITS;
+                live.put(t, &mut self.spare);
             }
         }
         if let Some(t) = c.next() {
@@ -303,7 +355,7 @@ impl LevelTicks {
                 into.types.clone_from(&self.types);
             }
             let c = self.chunks.remove(&p).expect("it is there");
-            let run = c.keys.values().filter(|&v| v & RUNS != 0).count();
+            let run = c.running();
             self.to_run -= run;
             into.to_run += run;
             into.chunks.insert(p, c);
@@ -325,7 +377,7 @@ impl LevelTicks {
         slim(&mut self.next);
         let c = self.chunks.remove(&pos)?;
         slim(&mut self.chunks);
-        self.to_run -= c.keys.values().filter(|&v| v & RUNS != 0).count();
+        self.to_run -= c.running();
         Some(c.iter(pos).collect())
     }
 
@@ -334,21 +386,21 @@ impl LevelTicks {
     fn schedule(&mut self, t: Scheduled) -> bool {
         let cp = ChunkPos::of_block(t.pos[0], t.pos[2]);
         let Some(c) = self.chunks.get_mut(&cp) else { return false };
-        c.wake();
+        let live = c.wake();
         self.types.insert(t.ty);
-        let now = c.keys.entry(key(t.pos, t.ty)).or_default();
+        let now = live.keys.entry(key(t.pos, t.ty)).or_default();
         if *now & WAITS == 0 {
             *now |= WAITS;
-            if c.next().is_none_or(|n| t.trigger < n) {
+            if live.rows.first().is_none_or(|n| t.trigger < n) {
                 self.next.insert(cp, t.trigger);
             }
-            c.put(&t, &mut self.spare);
+            live.put(&t, &mut self.spare);
         }
         true
     }
 
     fn state(&self, pos: [i32; 3], ty: TickType) -> u8 {
-        self.chunks.get(&ChunkPos::of_block(pos[0], pos[2])).and_then(|c| c.keys.get(&key(pos, ty))).copied().unwrap_or(0)
+        self.chunks.get(&ChunkPos::of_block(pos[0], pos[2])).and_then(|c| c.live.as_ref()?.keys.get(&key(pos, ty)).copied()).unwrap_or(0)
     }
 
     pub fn has(&self, pos: [i32; 3], ty: TickType) -> bool {
@@ -362,8 +414,8 @@ impl LevelTicks {
     }
 
     fn running(&mut self, pos: [i32; 3], ty: TickType) {
-        if let Some(c) = self.chunks.get_mut(&ChunkPos::of_block(pos[0], pos[2]))
-            && c.ran(key(pos, ty))
+        if let Some(live) = self.chunks.get_mut(&ChunkPos::of_block(pos[0], pos[2])).and_then(|c| c.live.as_mut())
+            && live.ran(key(pos, ty))
         {
             self.to_run -= 1;
         }
@@ -373,8 +425,8 @@ impl LevelTicks {
         if self.to_run == 0 {
             return;
         }
-        for c in self.chunks.values_mut() {
-            c.keys.retain(|_, v| {
+        for live in self.chunks.values_mut().filter_map(|c| c.live.as_mut()) {
+            live.keys.retain(|_, v| {
                 *v &= WAITS;
                 *v != 0
             });
@@ -400,22 +452,21 @@ impl LevelTicks {
                 return true;
             }
             let Some(c) = chunks.get_mut(&cp) else { return false };
-            c.wake();
+            let live = c.wake();
             let mut rank = 0;
-            while let Some(first) = c.rows.first_entry().filter(|r| r.key().0 <= now) {
-                let ((trigger, priority), mut row) = first.remove_entry();
+            while let Some(((trigger, priority), mut row)) = live.rows.take_due(now) {
                 due.reserve(row.len());
                 for (sub, k) in row.drain(..) {
                     let (pos, ty) = unkey(cp, k);
                     rank = rank.max(((priority as i64 + 128) as u64) << 56 | sub);
                     due.push((rank, Scheduled { trigger, priority, sub, pos, ty }));
-                    c.keys.insert(k, RUNS);
+                    live.keys.insert(k, RUNS);
                 }
                 if spare.len() < SPARE {
                     spare.push(row);
                 }
             }
-            match c.next() {
+            match live.rows.first() {
                 Some(t) => *next = t,
                 None => return false,
             }
@@ -428,9 +479,9 @@ impl LevelTicks {
         // What is too much waits on. (From the last to the first, as each goes to the front.)
         for (_, t) in due.drain(max.min(due.len())..).rev() {
             let cp = ChunkPos::of_block(t.pos[0], t.pos[2]);
-            let c = chunks.get_mut(&cp).expect("it was there just now");
-            c.keys.insert(key(t.pos, t.ty), WAITS);
-            c.put(&t, spare);
+            let live = chunks.get_mut(&cp).expect("it was there just now").wake();
+            live.keys.insert(key(t.pos, t.ty), WAITS);
+            live.put(&t, spare);
             next.insert(cp, t.trigger);
             *to_run -= 1;
         }
@@ -456,16 +507,16 @@ impl LevelTicks {
                     let (p, _) = unkey(cp, k);
                     (0..3).all(|i| p[i] >= min[i] && p[i] <= max[i])
                 };
-                c.wake();
-                c.rows.retain(|_, row| {
+                let live = c.wake();
+                live.rows.0.retain_mut(|(_, row)| {
                     row.retain(|e| !inside(e.1));
                     !row.is_empty()
                 });
-                c.keys.retain(|&k, v| {
+                live.keys.retain(|&k, v| {
                     self.to_run -= (inside(k) && *v & RUNS != 0) as usize;
                     !inside(k)
                 });
-                match c.next() {
+                match live.rows.first() {
                     Some(t) => {
                         self.next.insert(cp, t);
                     }

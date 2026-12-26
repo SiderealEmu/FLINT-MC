@@ -2909,6 +2909,7 @@ impl Play {
             self.light_sent(*p, now);
             self.apart_in(*p);
         }
+        world.have_gone(ready.iter().map(|r| r.0).filter(|p| !again.contains(p)));
         if again.is_empty() {
             self.send_light();
         } else {

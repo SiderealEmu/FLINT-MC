@@ -6,7 +6,7 @@
 //! fifth full: under load a third of the server's memory was room between such blocks, and after
 //! the players had left more than half.
 //!
-//! Here a block takes as many steps of 1 KiB as it needs, wherever as many lie free beside each
+//! Here a block takes as many steps of 256 bytes as it needs, wherever as many lie free beside each
 //! other, the lowest place first. All sizes and all threads share one row of steps, so what one
 //! thread frees the next one fills. Pages of the system in which nothing is left go back to it
 //! after a second or two ([`tidy`]); until then they are used again without asking it.
@@ -25,14 +25,14 @@ use std::cell::Cell;
 use std::sync::atomic::{AtomicPtr, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, TryLockError};
 
-const STEP: usize = 1024;
+const STEP: usize = 256;
 /// The longest block, in steps.
-const LONGEST: usize = 64;
+const LONGEST: usize = 256;
 /// Steps in a stretch, and words of bits. No block lies across two of them.
-const STRETCH: usize = 1024;
+const STRETCH: usize = 4096;
 const WORDS: usize = STRETCH / 64;
 /// The sizes of the blocks that are kept here.
-const SIZES: std::ops::RangeInclusive<usize> = 2 * STEP..=LONGEST * STEP;
+const SIZES: std::ops::RangeInclusive<usize> = 2048..=LONGEST * STEP;
 
 const ROWS: usize = 8;
 /// And so many more for what the start of the server makes, which lie in a file (see [`lasting`]).
@@ -78,14 +78,15 @@ struct Row {
     start: usize,
     /// 0 before it is there.
     steps: usize,
-    /// Steps in a page of the system: 4, or up to 64.
+    /// Steps in a page of the system: 16, or up to 256.
     per_page: usize,
     /// A bit for each step: taken.
     taken: Bits,
     /// A bit for each page: it takes memory. The other: it was empty when `tidy` came by.
     there: Bits,
     idle: Bits,
-    /// A byte for each stretch: `LONGEST` less the length that no gap in it exceeds.
+    /// A byte for each stretch: `LONGEST` less the length that no gap in it exceeds. (255 is a gap
+    /// of one step or none.)
     tight: *mut u8,
     /// So many words of `taken` were ever used.
     used: usize,
@@ -164,7 +165,7 @@ impl Row {
 
     /// A row of so many bytes from `start` on, on a system with pages of `page` bytes.
     fn new(start: usize, room: usize, page: usize) -> Option<Row> {
-        if !page.is_power_of_two() || !(STEP..=64 * STEP).contains(&page) {
+        if !page.is_power_of_two() || !(STEP..=LONGEST * STEP).contains(&page) {
             return None;
         }
         let (steps, per_page) = (room / STEP, page / STEP);
@@ -191,7 +192,7 @@ impl Row {
             if let Some(at) = self.find_in(stretch, n) {
                 return Some(at);
             }
-            self.tight()[stretch] = (LONGEST + 1 - n) as u8;
+            self.tight()[stretch] = (LONGEST + 1 - n).min(255) as u8;
             stretch += 1;
         }
     }
@@ -204,7 +205,9 @@ impl Row {
             if before + free.trailing_ones() as usize >= n {
                 return Some(i * 64 - before);
             }
-            if let Some(at) = run_in(free, n) {
+            if n <= 64
+                && let Some(at) = run_in(free, n)
+            {
                 return Some(i * 64 + at);
             }
             before = if free == u64::MAX { before + 64 } else { free.leading_ones() as usize };
@@ -245,7 +248,7 @@ impl Row {
             let (first, end) = (at.max(stretch * STRETCH), (at + n).min((stretch + 1) * STRETCH));
             let gap = end - first + self.free_before(first) + self.free_after(end);
             let tight = &mut self.tight()[stretch];
-            *tight = (*tight).min((LONGEST - gap.min(LONGEST)) as u8);
+            *tight = (*tight).min((LONGEST - gap.min(LONGEST)).min(255) as u8);
         }
     }
 
@@ -306,7 +309,7 @@ impl Row {
                 continue;
             }
             // (Most words have no empty page: seen at once.)
-            if p * self.per_page % 64 == 0 && !self.has_empty(p * self.per_page / 64) {
+            if self.per_page <= 64 && p * self.per_page % 64 == 0 && !self.has_empty(p * self.per_page / 64) {
                 *page += 64 / self.per_page;
                 continue;
             }
@@ -343,10 +346,12 @@ impl Row {
 
     fn empty(&mut self, page: usize) -> bool {
         let first = page * self.per_page;
-        self.there.has(page) && {
-            let mask = u64::MAX >> (64 - self.per_page);
-            *self.taken.word(first / 64) >> (first % 64) & mask == 0
-        }
+        self.there.has(page)
+            && if self.per_page < 64 {
+                *self.taken.word(first / 64) >> (first % 64) & ((1 << self.per_page) - 1) == 0
+            } else {
+                (first / 64..(first + self.per_page) / 64).all(|i| *self.taken.word(i) == 0)
+            }
     }
 }
 
@@ -544,7 +549,7 @@ mod tests {
     /// means zero, and only what is empty goes.
     #[test]
     fn the_row_is_what_it_says() {
-        for (seed, room, page) in [(1, 1 << 20, 4), (2, 4 << 20, 4), (3, 40 << 20, 4), (4, 4 << 20, 16), (5, 20 << 20, 64)] {
+        for (seed, room, page) in [(1, 1 << 20, 16), (2, 4 << 20, 16), (3, 10 << 20, 16), (4, 4 << 20, 64), (5, 20 << 20, 256)] {
             let mut rng = fastrand::Rng::with_seed(seed);
             let mut row = Row::new(0, room, page * STEP).unwrap();
             let (steps, per_page) = (room / STEP, row.per_page);
@@ -554,7 +559,7 @@ mod tests {
             for turn in 0..30_000 {
                 // It fills up and empties by turns.
                 if rng.u32(..100) < if turn / 5000 % 2 == 0 { 65 } else { 35 } {
-                    let n = if rng.bool() { rng.usize(1..=LONGEST) } else { rng.usize(1..12) };
+                    let n = if rng.bool() { rng.usize(1..=LONGEST) } else { rng.usize(1..48) };
                     let gap = (0..steps).step_by(STRETCH).find_map(|first| {
                         let mut at = first;
                         marks[first..first + STRETCH].chunk_by(|a, b| a == b).find_map(|c| {
@@ -600,7 +605,7 @@ mod tests {
     /// What stays empty goes back to the system the second time, and is zero when it is taken again.
     #[test]
     fn empty_pages_go_the_second_time() {
-        let mut row = Row::new(0, 1 << 20, 4 * STEP).unwrap();
+        let mut row = Row::new(0, 1 << 20, 4096).unwrap();
         let k = row.per_page;
         assert_eq!(row.take(LONGEST), Some((0, true)));
         assert_eq!(row.take(1), Some((LONGEST, true)));
