@@ -140,7 +140,7 @@ def _ask_all(event: str, *args):
 
 
 def _command(sender, name: str, args: list):
-    command = _commands.commands.get(name)
+    command = _commands.of(name)
     if not command:
         return None
     asked = _commands.CommandCall(sender, name, args)
@@ -152,7 +152,7 @@ def _command(sender, name: str, args: list):
 
 
 def _candidates(sender, name: str, args: list):
-    command = _commands.commands.get(name)
+    command = _commands.of(name)
     if not command:
         return None
     typed = args[-1].lower() if args else ""

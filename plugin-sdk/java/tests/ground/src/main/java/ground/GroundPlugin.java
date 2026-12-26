@@ -16,7 +16,7 @@ public class GroundPlugin extends Plugin {
             sums();
             parts(call, 0);
         });
-        new Command("job").run(call -> {
+        new Command("job").aliases("work").run(call -> {
             Jobs.start("sum", "1000".getBytes(), end -> call.reply("job: " + new String(end.value())));
             Jobs.start("sum", "many".getBytes(), end -> call.reply("job: " + end.error().lines().findFirst().orElse("")));
         });

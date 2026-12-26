@@ -245,6 +245,9 @@ Content::new()
   between the plugin and the game.
 - A file Flint makes itself (a plugin block's model, the list of its pictures) stays as it is, and
   of two plugins that bring the same file the first one counts. The log names what was left out.
+  A few are put together instead: Java's texts (`minecraft/lang/`) and its list of pictures
+  (`minecraft/atlases/blocks.json`), and Bedrock's `ui/chest_screen.json`, which Flint writes if a
+  plugin has [pictures behind menus](screens.md#menus-with-a-picture-of-your-own).
 - The pictures of a plugin block have fixed places: `gems:ruby_block` has its at
   `gems/textures/block/ruby_block.png` on Java and `textures/blocks/gems/ruby_block.png` on
   Bedrock, so files that belong next to them (`ruby_block_n.png`, `ruby_block.texture_set.json`)

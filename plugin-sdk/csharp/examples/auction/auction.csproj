@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../Flint.Plugin.targets" />
+  <PropertyGroup>
+    <Title>Auction</Title>
+    <Version>0.1.0</Version>
+    <Description>Players sell to each other, whoever of them is there</Description>
+    <FlintImpact>2</FlintImpact>
+  </PropertyGroup>
+</Project>

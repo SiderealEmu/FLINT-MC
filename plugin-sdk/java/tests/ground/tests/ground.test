@@ -8,7 +8,7 @@ test the sums are those of the other SDKs
   Alex sees "sums: right"
 
 test long work on another core
-  Alex runs /job
+  Alex runs /work
   Alex sees "job: sum 500500"
   Alex sees "job: java.lang.NumberFormatException"
 

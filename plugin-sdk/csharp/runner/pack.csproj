@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- `dotnet restore pack.csproj` fetches .NET's runtime for WebAssembly, of which `build.rs` makes the runner. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <BaseIntermediateOutputPath>target/pack/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageDownload Include="Microsoft.NETCore.App.Runtime.Mono.wasi-wasm" Version="[$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../dotnet.txt').Trim())]" />
+  </ItemGroup>
+</Project>

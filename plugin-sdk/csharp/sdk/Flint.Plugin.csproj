@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- What plugins are written with. Most of it is made of the plugin API's own text by the tool beside this. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>Flint</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsTrimmable>true</IsTrimmable>
+    <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
+    <Optimize>true</Optimize>
+    <DebugType>portable</DebugType>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- 1591: what has no comment in flint.wit. -->
+    <NoWarn>$(NoWarn);1591;1573;1712</NoWarn>
+    <Api>$(MSBuildThisFileDirectory)../</Api>
+    <Api Condition="!Exists('$(Api)wit')">$(MSBuildThisFileDirectory)../../</Api>
+    <Tool>$(MSBuildThisFileDirectory)../tool/bin/flint-plugin.dll</Tool>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Remove="made/**" />
+    <ProjectReference Include="../tool/Flint.Plugin.Tool.csproj" ReferenceOutputAssembly="false" Private="false" SkipGetTargetFrameworkProperties="true" />
+    <Made Include="made/Types.cs;made/Server.cs;made/Events.cs;made/Codec.cs;made/Entry.cs" />
+  </ItemGroup>
+
+  <Target Name="ReadApi" BeforeTargets="BeforeCompile;CoreCompile" DependsOnTargets="ResolveProjectReferences"
+          Inputs="$(Tool);$(Api)wit/flint.wit;$(Api)defaults.json" Outputs="@(Made)">
+    <Exec Command="dotnet &quot;$(Tool)&quot; generate &quot;$(Api)wit/flint.wit&quot; &quot;$(Api)defaults.json&quot; &quot;$(MSBuildThisFileDirectory)made&quot;" />
+  </Target>
+
+  <Target Name="TakeApi" AfterTargets="ReadApi" BeforeTargets="CoreCompile">
+    <ItemGroup>
+      <Compile Include="@(Made)" />
+    </ItemGroup>
+  </Target>
+</Project>

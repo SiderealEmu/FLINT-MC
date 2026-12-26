@@ -12,6 +12,14 @@ from ._convert import convert
 from .types import BlockPos, CommandSender, CommandTakes, Dimension, Entity, ItemStack, Location, Player
 
 commands: dict[str, "Command"] = {}
+
+
+def of(name: str) -> "Command | None":
+    """The command somebody typed: a command's own name comes before another's alias."""
+    own = (c for c in commands.values() if c.name.lower() == name)
+    return next(own, None) or next((c for c in commands.values() if name in map(str.lower, c.spec.aliases)), None)
+
+
 _EMPTY = inspect.Parameter.empty
 
 
