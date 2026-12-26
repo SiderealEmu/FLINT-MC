@@ -2825,7 +2825,7 @@ identity, so a login naming a player who is already on the console is taken as a
 - **Owners who are elsewhere.** [`tools/parity/far_deeds.py`](../tools/parity/far_deeds.py) plays nearly sixty
   scenes with somebody's arrows, TNT, potions, wolves and pearls on both servers while that player stands beside
   them, is far off, in the Nether, dead or gone from the server, or leaves while the shot is in the air, and
-  compares who gets the kills, scores and advancements.
+  once more with the land saved and read back in the middle, and compares who gets the kills, scores and advancements.
 - **The Nether and the End.** [`tools/parity/odd_dims.py`](../tools/parity/odd_dims.py) gives a world two
   flat dimensions with their rules. With `DIM=fuzz:nether` or `DIM=fuzz:end` most of these random
   tests play there.

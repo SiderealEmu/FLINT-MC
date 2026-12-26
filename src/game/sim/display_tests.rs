@@ -75,7 +75,7 @@ fn an_interaction_remembers_who_hit_and_who_clicked_it() {
     assert_eq!(s.interaction_player(it, true), Some(player));
     assert_eq!(s.interaction_player(it, false), Some(player));
     let out = s.console_command("execute as @e[type=interaction] on attacker run tag @s add hitter", false);
-    assert!(s.ent_tags(player).iter().any(|t| t == "hitter"), "{out:?}");
+    assert!(s.ent_tags(player).contains(&"hitter".into()), "{out:?}");
     // Both are saved with the entity.
     let saved = s.ent_nbt(it).unwrap();
     assert_eq!(saved.compound("attack").and_then(|a| a.long("timestamp")), Some(now));
