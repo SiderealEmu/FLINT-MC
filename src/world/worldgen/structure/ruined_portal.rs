@@ -319,6 +319,10 @@ impl Piece for RuinedPortal {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
+    // (Netherrack, up to 14 blocks from its middle.)
+    fn spills(&self) -> bool {
+        true
+    }
 
     fn save(&self, t: &mut Compound) {
         self.t.save(t);
