@@ -1,0 +1,28 @@
+before every test
+  Alex joins as an operator at 0 -60 0
+
+test A click turns the lamp up, and one while sneaking down
+  console runs setblock 1 -60 2 lamps:lamp
+  check block 1 -60 2 lamps:lamp[level=0]
+  Alex uses 1 -60 2
+  check block 1 -60 2 lamps:lamp[level=1]
+  Alex uses 1 -60 2
+  Alex uses 1 -60 2
+  check block 1 -60 2 lamps:lamp[level=3]
+  Alex uses 1 -60 2
+  check block 1 -60 2 lamps:lamp[level=0]
+  Alex sneaks
+  Alex uses 1 -60 2
+  check block 1 -60 2 lamps:lamp[level=3]
+
+test It shines as bright as it is turned
+  console runs setblock 1 -60 2 lamps:lamp[level=2]
+  check predicate {type:"minecraft:location_check",offsetX:1,offsetZ:1,predicate:{light:{light:{min:9}}}}
+
+test A lava lamp is made of a lamp and magma
+  console runs setblock 2 -60 1 chest
+  console runs setblock 2 -60 2 crafter{Items:[{Slot:0b,id:redstone_lamp,count:1},{Slot:1b,id:magma_block,count:1}]}
+  console runs setblock 2 -60 3 redstone_block
+  check items block 2 -60 1 container.* lamps:lava_lamp
+  console runs setblock 2 -60 4 lamps:lava_lamp
+  check block 2 -60 4 lamps:lava_lamp

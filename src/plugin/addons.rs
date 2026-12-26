@@ -4,6 +4,7 @@
 //! What runs scripts makes a plugin of it (plugin-sdk/js/scripts/addon). Here is what it cannot do itself:
 //! read the file, its pictures, and Flint's lists of what Bedrock calls the things that Java has as well.
 
+use super::moving;
 use super::powers::{Power, Powers};
 use crate::data::bedrock_states;
 use crate::data::blocks::registry;
@@ -394,12 +395,21 @@ pub fn game_file(path: &str) -> Option<Vec<u8>> {
 /// A picture of an add-on, as PNG or TGA, made what Flint can use: a PNG whose sides are at most `most` long. `how` it
 /// gets there: `whole` as it is, `first` of several that lie below one another in it (which the game shows in turn) the
 /// first, `square` that one drawn out to a square, `middle` the same but with nothing around it to make it one; whole
-/// with every pixel there or not, `cut` those that are there by half, `any` those that are there at all, `full` each. And
-/// how large it was.
+/// with every pixel there or not, `cut` those that are there by half, `any` those that are there at all, `full` each.
+/// `column` is all of those that lie below one another, each drawn out to a square (or `first`, where they are too many
+/// for Flint). And how large it was.
 pub fn picture(bytes: &[u8], how: &str, most: u32) -> Result<(Vec<u8>, u32, u32), String> {
-    let was = if bytes.starts_with(b"\x89PNG") { Image::decode_png(bytes)? } else { targa(bytes).ok_or("it is no PNG or TGA file")? };
+    let was =
+        if bytes.starts_with(b"\x89PNG") { Image::decode_png_within(bytes, moving::MAX_HEIGHT)? } else { targa(bytes).ok_or("it is no PNG or TGA file")? };
     let (w, h) = (was.w, was.h);
     let mut now = was;
+    if how == "column" && h > w && h % w == 0 {
+        let side = w.next_power_of_two().clamp(16, most.clamp(16, LARGEST));
+        if h / w <= moving::MAX_PICTURES && side * (h / w) <= moving::MAX_HEIGHT {
+            let all = if side == w { now } else { now.scaled(side, side * (h / w)) };
+            return Ok((all.encode_png(), w, h));
+        }
+    }
     // From how much of a pixel is there it counts as there.
     let there = match how {
         "cut" => Some(128),
@@ -598,7 +608,9 @@ mod tests {
     /// Nobody asks Mojang for what is no file of a resource pack, wherever an add-on's words may lead.
     #[test]
     fn only_files_of_the_resource_pack_are_the_games() {
-        for path in ["", "../x.json", "textures/../../x.png", "entity/cow.entity.json", "https://example.com/textures/a.png", "textures/a b.png", "textures/ä.png"] {
+        for path in
+            ["", "../x.json", "textures/../../x.png", "entity/cow.entity.json", "https://example.com/textures/a.png", "textures/a b.png", "textures/ä.png"]
+        {
             assert_eq!(game_file(path), None, "{path}");
         }
     }

@@ -244,6 +244,7 @@ fn stand_in(name: String, still: Vec<u8>) -> CustomBlock {
     CustomBlock {
         display_name: "Leaves".into(),
         name,
+        moves: None,
         texture: still,
         top: None,
         bottom: None,

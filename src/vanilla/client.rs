@@ -22,38 +22,46 @@ const MAX_PICTURE: u64 = 4 << 20;
 /// The PNG behind a texture id without its namespace (`entity/player/wide/alex`). Blocks: the
 /// first call for a picture goes to the network.
 pub fn texture(id: &str) -> Result<Vec<u8>, String> {
+    find(id, true)?.ok_or_else(|| format!("Minecraft {VERSION} has no texture {id}"))
+}
+
+/// The same; none if the game has no such texture, and an error only if it could not be found out. Without `ask` nothing
+/// goes to the network.
+pub fn find(id: &str, ask: bool) -> Result<Option<Vec<u8>>, String> {
     let fine = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'/' | b'_' | b'-' | b'.');
     if id.is_empty() || id.len() > 200 || !id.bytes().all(fine) || id.split('/').any(|p| p.is_empty() || p.starts_with('.')) {
-        return Err(format!("{id:?} is not a texture's name"));
+        return Ok(None);
     }
     if let Some(jar) = std::env::var_os("FLINT_CLIENT_JAR").map(PathBuf::from) {
         let bytes = fs::read(&jar).map_err(|e| format!("cannot read FLINT_CLIENT_JAR {}: {e}", jar.display()))?;
         let zip = Zip::parse(&bytes)?;
         let name = format!("{ROOT}{id}.png");
-        return zip.read(zip.find(&name).ok_or_else(|| missing(id))?);
+        return zip.find(&name).map(|e| zip.read(e)).transpose();
     }
     let file = dir().join("textures").join(format!("{id}.png"));
     if let Ok(bytes) = fs::read(&file) {
-        return Ok(bytes);
+        return Ok(Some(bytes));
     }
     // One at a time: many may ask for the same picture (or for the first one) at once.
     static LOCK: Mutex<()> = Mutex::new(());
     let _one = LOCK.lock();
     if let Ok(bytes) = fs::read(&file) {
-        return Ok(bytes);
+        return Ok(Some(bytes));
+    }
+    if !ask && !dir().join(INDEX).exists() {
+        return Err("it is not asked again now".into());
     }
     let index = index()?;
-    let line = index.lines().find(|l| l.split(' ').next() == Some(id)).ok_or_else(|| missing(id))?;
+    let Some(line) = index.lines().find(|l| l.split(' ').next() == Some(id)) else { return Ok(None) };
+    if !ask {
+        return Err("it is not asked again now".into());
+    }
     let bytes = picture(line, range)?;
     if let Some(d) = file.parent() {
         fs::create_dir_all(d).map_err(|e| format!("cannot create {}: {e}", d.display()))?;
     }
     write_atomic(&file, &bytes)?;
-    Ok(bytes)
-}
-
-fn missing(id: &str) -> String {
-    format!("Minecraft {VERSION} has no texture {id}")
+    Ok(Some(bytes))
 }
 
 /// Where each texture stands in the jar, a line each: name, method, size, size unpacked, offset.
@@ -165,7 +173,7 @@ mod tests {
     #[test]
     fn only_names_of_textures_are_looked_for() {
         for bad in ["", "../x", "entity/../../x", "/etc/passwd", "a//b", "Entity/x", "a b", "entity/.x"] {
-            assert!(texture(bad).unwrap_err().contains("not a texture's name"), "{bad}");
+            assert_eq!(find(bad, true), Ok(None), "{bad}");
         }
     }
 }

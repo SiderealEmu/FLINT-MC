@@ -13,7 +13,7 @@ use super::alarms::Alarms;
 use super::holding::Holding;
 use super::impact;
 use super::scripts::{self, Script};
-use super::{counts, fill, ground, java, memories, *};
+use super::{counts, fill, game_pictures, ground, java, memories, moving, *};
 use crate::game::stats::Stat;
 use crate::game::plugin_packs::PluginPack;
 use crate::plugin::older;
@@ -49,7 +49,7 @@ use bindings::Plugin as Bindings;
 use bindings::flint::plugin::server;
 
 /// The plugin API version this server runs (the WIT package version).
-pub const API_VERSION: &str = "0.138.0";
+pub const API_VERSION: &str = "0.139.0";
 
 /// How many ticks a player's view shakes at most (`shake-camera`).
 const MOST_SHAKING: u32 = 72_000;
@@ -1196,6 +1196,7 @@ impl Runtime {
         let mut enchantments = Vec::new();
         let mut arts = Vec::new();
         let mut lengths = BTreeMap::new();
+        let mut away = false;
         for mut p in self.plugins.iter_mut() {
             let p = &mut *p;
             // (An add-on is only read now, all of it.)
@@ -1209,7 +1210,9 @@ impl Runtime {
             if let Some(addon) = addon {
                 addon.close();
             }
-            if let Some(c) = told {
+            if let Some(mut c) = told {
+                game_pictures::fill(&p.info.id, &mut c, &crate::vanilla::client::find, &mut away, &mut out.notes);
+                moving::cut(&p.info.id, &mut c, &mut out.notes);
                 out.names.push((p.info.id.clone(), p.info.name.clone()));
                 if !c.languages.is_empty() {
                     let texts = Arc::new(super::languages::read(&p.info.id, c.languages, &mut out.notes));
@@ -5069,6 +5072,22 @@ impl server::Host for State {
 
     fn wear_item(&mut self, player: i32, hand: Hand, amount: u16) -> Result<bool, String> {
         self.host().wear_item(player, hand, amount)
+    }
+
+    fn cursor_item(&mut self, player: i32) -> Option<ItemStack> {
+        self.meeting(player).cursor_item(player)
+    }
+
+    fn set_cursor_item(&mut self, player: i32, item: Option<ItemStack>) -> Result<(), String> {
+        self.meeting(player).set_cursor_item(player, item.as_ref())
+    }
+
+    fn boost_glide(&mut self, player: i32, rocket: Option<ItemStack>) -> Result<i32, String> {
+        self.host().boost_glide(player, rocket.as_ref())
+    }
+
+    fn attack_strength(&mut self, player: i32) -> f32 {
+        self.meeting(player).attack_strength(player)
     }
 
     fn set_item_cooldown(&mut self, player: i32, item: String, ticks: u32) -> Result<(), String> {

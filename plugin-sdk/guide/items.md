@@ -26,7 +26,8 @@ impl Plugin for Gems {
   `drop_item`, `set_slot`, `ItemStack::new("gems:ruby", 3)`), and events report it the
   same way (`stack.id == "gems:ruby"`).
 - **The picture** is a PNG file's bytes: square, 16x16 like the game's own items (up to
-  512x512). Names use lowercase letters, digits and `_`.
+  512x512), or the name of [one of the game's](#the-games-own-pictures). Names use lowercase
+  letters, digits and `_`.
 - **Options:** `max_stack(n)` (64 unless you say otherwise), `handheld()` to hold it
   like a tool, `glint()` for the shimmer of an enchanted item.
 - **What the item does** is up to the plugin. A plain item is inert: it stacks, drops,
@@ -75,6 +76,34 @@ Good to know:
   the plugin still loads.
 - Checked so far with scripted clients of both editions, which read the packs and the
   items as the games would, and seen in the real Java game. Not yet looked at in a real Bedrock game.
+
+## The game's own pictures
+
+Not everything needs a picture that you draw. Wherever `content` takes the bytes of a PNG, for an item, a block,
+a model, an icon, a painting, the name of one of the game's own pictures can stand instead, as text:
+
+```rust
+fn content() -> Content {
+    Content::new()
+        .item(CustomItem::new("charged_shard", "Charged Shard", b"minecraft:item/amethyst_shard").glint())
+        .block(CustomBlock::new("safe", "Safe", b"minecraft:block/netherite_block").front(b"minecraft:block/barrel_top"))
+}
+```
+
+- **The name** is that of the file in Java's resource packs, without `textures/` and `.png`:
+  `minecraft:block/oak_planks` is `assets/minecraft/textures/block/oak_planks.png`. There are
+  `item/...`, `block/...`, `entity/...`, `painting/...`, `mob_effect/...`, `gui/...` and more, for players of
+  both editions.
+- In the other languages: `'minecraft:block/oak_planks'` in JavaScript and Python,
+  `[]byte("minecraft:block/oak_planks")` in Go, `"minecraft:block/oak_planks".getBytes()` in Java,
+  `"minecraft:block/oak_planks"u8.ToArray()` in C#.
+- Neither Flint nor your plugin has these pictures in it. The server gets each from Mojang the first time that a
+  plugin names it, keeps it in its cache folder, and puts it into the packs it sends. If Mojang cannot be reached at that
+  first start, the picture is pink and black, as a missing one is in the game, and comes with the next start. The log
+  says so, and also when the game has no picture of that name.
+- It has to fit where it stands, like one of yours: an item's is square, a skin 64x64. Of one that moves (water, a sea lantern) you
+  get the first picture, or all of them for a block that [moves](blocks.md#pictures-that-move).
+- The script [`lamps`](../js/examples/lamps.js) is a whole plugin in one file that way.
 
 ## Food, tools, armour and shields
 
