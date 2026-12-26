@@ -345,6 +345,7 @@ impl Play {
         self.mirages_turn(now);
         self.bared_turn();
         self.relight_turn(now);
+        self.cracks_over(now);
         self.full_picture_turn(now);
         if !self.tune.tuner.epoch_due(now) {
             return;
