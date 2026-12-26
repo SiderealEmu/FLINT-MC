@@ -410,9 +410,11 @@ impl Bricks {
 
     /// Which of the values are among `such` (a bit for each value below 64), a bit each: rows of
     /// sixteen, x lowest. Only the cubes in `of` are looked at, a bit for each: the lowest is that at
-    /// 0, 0, 0, then those to the east, to the south and above. The rows of the others stay as they are.
+    /// 0, 0, 0, then those to the east, to the south and above. (Of the others nothing is said.)
     pub fn which(&self, such: u64, mut of: u64, out: &mut lanes::Rows) {
         let is = |v: u16| if v < 64 { such >> v & 1 } else { 0 };
+        // Four rows in a long.
+        let mut all = [0u64; 64];
         while of != 0 {
             let n = of.trailing_zeros() as usize;
             of &= of - 1;
@@ -441,11 +443,14 @@ impl Bricks {
                     kind => (0..64).fold(0, |all, i| all | is(self.within(kind, v as usize, i)) << i),
                 }
             };
-            let (y, z, x) = (n >> 4 << 2, n >> 2 & 3, (n & 3) * 4);
-            for row in 0..16 {
-                let to = &mut out[(y | row >> 2) << 4 | z << 2 | row & 3];
-                *to = *to & !(15 << x) | ((bits >> (row * 4) & 15) as u16) << x;
+            for y in 0..4 {
+                let rows = bits >> (y * 16);
+                let rows = rows & 0xf | (rows & 0xf0) << 12 | (rows & 0xf00) << 24 | (rows & 0xf000) << 36;
+                all[(n >> 4 << 2 | y) << 2 | n >> 2 & 3] |= rows << ((n & 3) * 4);
             }
+        }
+        for (four, &w) in out.as_chunks_mut::<4>().0.iter_mut().zip(&all) {
+            *four = [w as u16, (w >> 16) as u16, (w >> 32) as u16, (w >> 48) as u16];
         }
     }
 
@@ -689,10 +694,10 @@ mod tests {
             assert!(out == v, "round {round}");
             let such = rng.u64(..);
             for of in [u64::MAX, rng.u64(..)] {
-                let mut rows = [0x5a5a; 256];
+                let mut rows = [0; 256];
                 b.which(such, of, &mut rows);
-                let is = |i: usize| if of >> place(i).0 & 1 == 0 { 0x5a5a >> (i & 15) & 1 != 0 } else { v[i] < 64 && such >> v[i] & 1 != 0 };
-                assert!((0..4096).all(|i| (rows[i >> 4] >> (i & 15) & 1 != 0) == is(i)), "round {round}");
+                let is = |i: usize| v[i] < 64 && such >> v[i] & 1 != 0;
+                assert!((0..4096).all(|i| of >> place(i).0 & 1 == 0 || (rows[i >> 4] >> (i & 15) & 1 != 0) == is(i)), "round {round}");
             }
             // One by one it is the same cubes in the same places.
             if v.iter().all(|v| *v < 256) {
