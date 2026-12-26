@@ -1,0 +1,3 @@
+# (These tests do as much at once as they can, on machines that have others to run beside them.)
+[plugins]
+timeout_ms = 10000

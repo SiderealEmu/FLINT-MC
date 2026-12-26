@@ -3235,7 +3235,7 @@ fn java_pack(
     if mobs::wear_armour(own_mobs) {
         joined.insert(worn::ATLAS.into(), worn::atlas(own_files.get(worn::ATLAS).map(Vec::as_slice)));
     }
-    for (path, data) in pack_files::beside("Java", own_files, zip.files()).into_iter().filter(|(path, _)| !joined.contains_key(*path)) {
+    for (path, data) in pack_files::beside("Java", own_files, zip.files(), |path| joined.contains_key(path)) {
         zip.file(path, data);
     }
     joined.iter().for_each(|(path, data)| zip.file(path, data));
@@ -3549,7 +3549,7 @@ fn bedrock_pack(
     files.extend(crate::bedrock::hand::files().iter().cloned());
     arts::bedrock_files(paintings, &mut files);
     sparks::bedrock_files(particles, &mut files);
-    menu_pictures::bedrock_files(behind_menus, &mut files);
+    menu_pictures::bedrock_files(behind_menus, own_files.get(menu_pictures::SCREENS).map(Vec::as_slice), &mut files);
     for shape in mobs::shapes_of(own_mobs) {
         shape.bedrock_files(&mut files);
     }
@@ -3566,8 +3566,9 @@ fn bedrock_pack(
         files.push((super::own_body::LOOKS_FILE.into(), json(looks)));
     }
     names.bedrock_files(&lang, &mut files);
-    let made = files.iter().map(|(path, _)| path.clone()).collect();
-    files.extend(pack_files::beside("Bedrock", own_files, &made).into_iter().map(|(path, data)| (path.clone(), data.clone())));
+    let made: BTreeSet<String> = files.iter().map(|(path, _)| path.clone()).collect();
+    let theirs = pack_files::beside("Bedrock", own_files, &made, |path| path == menu_pictures::SCREENS && made.contains(path));
+    files.extend(theirs.into_iter().map(|(path, data)| (path.clone(), data.clone())));
     BedrockPack::seal("Flint plugin content", "What this server's plugins add", &files)
 }
 

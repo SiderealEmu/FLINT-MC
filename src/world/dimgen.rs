@@ -219,8 +219,9 @@ pub fn new_dimensions(preset: &str, generator_settings: Option<&Value>) -> Resul
     if preset == "flat" {
         let empty = json!({});
         let parsed = FlatSettings::from_json(generator_settings.unwrap_or(&empty));
-        // Without settings of its own a superflat world takes the default without a word.
-        if generator_settings.is_some() {
+        // Without settings of its own a superflat world takes the default without a word. ("{}" is
+        // what flint.toml says for that. Vanilla complains of it.)
+        if generator_settings.is_some_and(|g| *g != empty) {
             for e in &parsed.errors {
                 log::error!("{e}");
             }

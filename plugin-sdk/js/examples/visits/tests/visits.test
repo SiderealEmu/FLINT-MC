@@ -1,0 +1,20 @@
+test Whoever comes is greeted, and counted
+  Alex joins
+  Alex sees "Welcome, Alex!"
+  Alex leaves
+  Alex joins
+  Alex sees "Welcome back, Alex: your 2nd visit."
+  Alex runs /visits
+  Alex sees "1. Alex: 2"
+
+test The third visit brings a present
+  Alex joins
+  Alex leaves
+  Alex joins
+  Alex leaves
+  Alex joins
+  Alex sees "your 3rd visit"
+  wait 1 second
+  Alex sees "You come often." in the form
+  Alex presses "Yes!"
+  Alex has 1 visits:ticket

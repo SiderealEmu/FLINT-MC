@@ -302,7 +302,7 @@ impl Stowed {
             for v in [&s.blocks, &s.biomes] {
                 put_with(v, &mut out, &mut cubes);
             }
-            [s.non_air, s.fluids, s.ticking, s.ticking_layers].iter().for_each(|v| out.extend(v.to_le_bytes()));
+            [s.non_air, s.fluids, s.ticking].iter().for_each(|v| out.extend(v.to_le_bytes()));
         }
         for l in c.sky.iter().chain(c.block_light.iter()) {
             match l.look() {
@@ -352,7 +352,7 @@ impl Stowed {
             for v in [&mut s.blocks, &mut s.biomes] {
                 *v = r.blocks();
             }
-            [s.non_air, s.fluids, s.ticking, s.ticking_layers] = std::array::from_fn(|_| r.u16());
+            [s.non_air, s.fluids, s.ticking] = std::array::from_fn(|_| r.u16());
         }
         for l in c.sky.iter_mut().chain(c.block_light.iter_mut()) {
             *l = match r.u8() {

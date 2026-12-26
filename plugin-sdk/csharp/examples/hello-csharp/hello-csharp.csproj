@@ -1,0 +1,8 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../Flint.Plugin.targets" />
+  <PropertyGroup>
+    <Title>Hello C#</Title>
+    <Version>0.1.0</Version>
+    <Description>Greets who joins, and has a command</Description>
+  </PropertyGroup>
+</Project>

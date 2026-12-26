@@ -63,7 +63,7 @@ const CHANGED_BY: [&str; 4] = [include_str!("older.rs"), include_str!("older/shi
 
 /// What the code of a plugin file is made from: the file, the plugin API it is made to fit, what Flint does to
 /// make it fit, and all that wasmtime says matters (its version and settings, and what this processor can do).
-fn made_from(engine: &Engine, wasm: &[u8]) -> String {
+pub fn made_from(engine: &Engine, wasm: &[u8]) -> String {
     let mut sum = Sum(Sha256::new());
     engine.precompile_compatibility_hash().hash(&mut sum);
     // (One for an older version of the plugin API is wrapped up for this one: see `older`.)
@@ -75,6 +75,9 @@ fn made_from(engine: &Engine, wasm: &[u8]) -> String {
 
 /// A plugin's name in the kept files' names.
 fn plugin_of(file: &Path) -> String {
+    if super::scripts::is_one(file) {
+        return super::scripts::KEPT_AS.into();
+    }
     file.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
@@ -84,11 +87,24 @@ fn kept_files(folder: &Path) -> Vec<(PathBuf, String)> {
     dir.filter_map(|e| Some((e.as_ref().ok()?.path(), e.ok()?.file_name().into_string().ok()?))).collect()
 }
 
-/// A plugin file as code this machine runs: what `folder` has of it, or newly made and kept
-/// there for the next time. `making` is called before it is made, which can take long.
+/// A plugin file as code this machine runs.
 pub fn component(engine: &Engine, file: &Path, folder: &Path, making: impl FnOnce()) -> Result<Component, String> {
     let wasm = std::fs::read(file).map_err(|e| format!("cannot be read: {e}"))?;
-    let (plugin, from) = (plugin_of(file), made_from(engine, &wasm));
+    let from = made_from(engine, &wasm);
+    code(engine, &plugin_of(file), &from, folder, making, || Ok(wasm))
+}
+
+/// Code this machine runs: what `folder` has of it, or newly made and kept there for the next time.
+/// `from` says what it is `made_from`, and `wasm` gives the WebAssembly. `making` is called before it is
+/// made, which can take long.
+pub fn code(
+    engine: &Engine,
+    plugin: &str,
+    from: &str,
+    folder: &Path,
+    making: impl FnOnce(),
+    wasm: impl FnOnce() -> Result<Vec<u8>, String>,
+) -> Result<Component, String> {
     let kept = || {
         kept_files(folder).into_iter().find_map(|(path, name)| {
             let k = Kept::read(&name)?;
@@ -99,14 +115,14 @@ pub fn component(engine: &Engine, file: &Path, folder: &Path, making: impl FnOnc
         return Ok(c);
     }
     making();
-    let wasm = super::modules::component(wasm)?;
+    let wasm = super::modules::component(wasm()?)?;
     let wasm = match older::carry(&wasm, API)? {
         Carried::AsItIs => wasm,
         Carried::From(_, wrapped) => wrapped,
     };
     let code = compile(engine, &wasm).map_err(|e| format!("not a WebAssembly component: {e}"))?;
     drop(wasm);
-    match keep(&plugin, &from, &code, folder) {
+    match keep(plugin, from, &code, folder) {
         // From its file from now on: that takes less memory than the code just made.
         Ok(()) => {
             if let Some(c) = kept() {
@@ -178,6 +194,7 @@ fn forget(folder: &Path, which: impl Fn(&Kept, &str) -> bool) {
 pub fn tidy(folder: &Path, plugins: &[PathBuf]) {
     let here: Vec<String> = plugins.iter().map(|p| plugin_of(p)).collect();
     forget(folder, |k, _| !here.iter().any(|p| p == k.plugin));
+    super::scripts::tidy(folder, plugins);
 }
 
 #[cfg(test)]

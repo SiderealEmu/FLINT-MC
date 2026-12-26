@@ -315,16 +315,18 @@ impl Sim {
             let (i, c) = (i as usize, chunks[i as usize]);
             // (A plugin that hears of a new mob may change blocks. The rest is asked anew then.)
             let known = maybe.as_ref().filter(|_| world.edits() == edits).map(|m| m[i].load(Ordering::Relaxed));
-            if known == Some(0) && !cfg!(test) || State::players_near(&players, c).next().is_none() || !open.contains(c) {
+            if known == Some(0) && !cfg!(test) {
                 continue;
             }
             let Some(live) = world.look_in(ChunkPos { x: c.0, z: c.1 }) else { continue };
+            let begins = Begin::new(dice, c);
             for &cat in &cats {
                 let none = known.is_some_and(|k| k >> cat.index() & 1 == 0);
-                if none && !cfg!(test) || !st.local_ok(cat, c) || known.is_none() && !cfg!(test) && ends_at_once(&world, &live, dice, cat, c) || !places.open(c, &region) {
+                if none && !cfg!(test) {
                     continue;
                 }
-                places.search(&region, &mut out, cat, c, |place, rng, group, out| {
+                let Some(begin) = begins.of(&live, cat, || st.local_ok(cat, c) && places.open(c, &region)) else { continue };
+                places.search(&region, &mut out, cat, c, begin, |place, rng, group, out| {
                     assert!(!none, "a place for a mob nobody had found");
                     self.fill(&places, &region, &mut st, place, rng, group, out, &mut fresh)
                 });
@@ -493,17 +495,13 @@ impl Places<'_> {
                 let Some(piece) = left.get(from..left.len().min(from + PIECE)).filter(|p| !p.is_empty()) else { break };
                 for &i in piece {
                     let (c, found, early) = (chunks[i as usize], &found[i as usize], early.map_or(ANY, |e| e[i as usize]));
-                    if State::players_near(self.players, c).next().is_none() || !self.open.contains(c) {
-                        continue;
-                    }
                     let Some(live) = self.world.look_in(ChunkPos { x: c.0, z: c.1 }) else { continue };
+                    let dice = Begin::new(self.dice, c);
                     let mut kinds = 0;
-                    // (Counts only go up while mobs are added: who has no room now gets none.)
-                    for &cat in cats.iter().filter(|&&cat| early >> cat.index() & 1 != 0 && st.local_ok(cat, c)) {
-                        if ends_at_once(self.world, &live, self.dice, cat, c) || !self.open(c, &region) {
-                            continue;
-                        }
-                        self.search(&region, &mut out, cat, c, |_, _, _, _| {
+                    for &cat in cats.iter().filter(|&&cat| early >> cat.index() & 1 != 0) {
+                        // (Counts only go up while mobs are added: who has no room now gets none.)
+                        let Some(begin) = dice.of(&live, cat, || st.local_ok(cat, c) && self.open(c, &region)) else { continue };
+                        self.search(&region, &mut out, cat, c, begin, |_, _, _, _| {
                             kinds |= 1 << cat.index();
                             Then::Stop
                         });
@@ -518,10 +516,10 @@ impl Places<'_> {
 
     /// `NaturalSpawner.spawnCategoryForPosition`: up to three groups around a spot of the chunk.
     /// `fill` is told of each place, and says what became of it.
-    fn search(&self, region: &Region, out: &mut Vec<mob::Action>, cat: Category, chunk: (i32, i32), mut fill: impl FnMut(&Place, &mut Rng, &mut Group, &mut Vec<mob::Action>) -> Then) {
+    fn search(&self, region: &Region, out: &mut Vec<mob::Action>, cat: Category, chunk: (i32, i32), begin: ([i32; 3], Rng), mut fill: impl FnMut(&Place, &mut Rng, &mut Group, &mut Vec<mob::Action>) -> Then) {
         let open = |c| self.open(c, region);
-        let seek = Seek { world: self.world, view: region, players: self.players, open: &open, biomes: self.biomes, spawn_point: self.spawn_point, dice: self.dice, steps: 0.0 };
-        seek.search(cat, chunk, |place, rng, group| {
+        let seek = Seek { world: self.world, view: region, players: self.players, open: &open, biomes: self.biomes, spawn_point: self.spawn_point, steps: 0.0 };
+        seek.search(cat, chunk, begin, |place, rng, group| {
             let (t, p, spot) = (types::get(place.entry.ty), place.at, place.spot);
             if !spawn::check_rules(t, &self.env.cx_at(region, self.scene, out, [p[0] as f64, p[2] as f64]), &self.lv, SpawnReason::Natural, p, rng) || view::has_collision(region, &spawn_box(t, spot[0], p[1] as f64, spot[2])) {
                 return Then::Not;
@@ -541,25 +539,35 @@ struct Seek<'a, V: BlockView> {
     open: &'a dyn Fn((i32, i32)) -> bool,
     biomes: &'a spawn::Biomes,
     spawn_point: [f64; 3],
-    dice: u64,
     /// How far each player may be from where `players` has them. Where that matters, or another
     /// chunk is not open, the search ends (`unsure`).
     steps: f64,
 }
 
-/// Whether a search ends where it begins, inside a solid block: most do. (`Seek::search` throws the
-/// same dice.)
-fn ends_at_once(world: &World, live: &LiveChunk, dice: u64, cat: Category, chunk: (i32, i32)) -> bool {
-    let mut rng = Rng::of(dice, [chunk.0, chunk.1, cat.index() as i32]);
-    let floor = world.dim.min_y();
-    let (x, z) = (rng.int(16), rng.int(16));
-    let y = rng.int(live.read().top(view::HM_WORLD_SURFACE, x, z) - floor + 1) + floor;
-    let section = (y - crate::world::min_y()) >> 4;
-    y < floor + 1 || section >= 0 && live.is_solid(section as usize) || is_conductor(live.read().at(x, y, z))
-}
+/// The dice of a chunk's searches: which of them begin at all (most would end where they begin,
+/// inside of rock), and where.
+#[derive(Clone, Copy)]
+struct Begin(u64);
 
-fn is_conductor(state: u16) -> bool {
-    crate::data::blocks::registry().info(state).has(crate::data::blocks::flag::CONDUCTOR)
+impl Begin {
+    fn new(dice: u64, chunk: (i32, i32)) -> Begin {
+        Begin(Rng::of(dice, [chunk.0, chunk.1, 0]).u64())
+    }
+
+    /// Where the search for a kind begins (x and z in the chunk), and its dice from there on.
+    /// (`Early` and `Places` throw the same.) `room`: whether any of them may come at all; that
+    /// takes longer to tell than that the search ends where it begins.
+    #[inline]
+    fn of(self, live: &LiveChunk, cat: Category, room: impl FnOnce() -> bool) -> Option<([i32; 3], Rng)> {
+        // (The end of SplitMix64.)
+        let own = |n: u64| {
+            let h = self.0.wrapping_add((cat.index() as u64 * 2 + n + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let h = (h ^ h >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            let h = (h ^ h >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+            h ^ h >> 31
+        };
+        live.search_begins(own(0), || room().then(|| Rng::seeded(own(1))))
+    }
 }
 
 impl<V: BlockView> Seek<'_, V> {
@@ -575,24 +583,14 @@ impl<V: BlockView> Seek<'_, V> {
 
     /// `fill` is told of each place, and says what became of it. False: it cannot be told how the
     /// search goes on.
-    fn search(&self, cat: Category, chunk: (i32, i32), mut fill: impl FnMut(&Place, &mut Rng, &mut Group) -> Then) -> bool {
-        let mut rng = Rng::of(self.dice, [chunk.0, chunk.1, cat.index() as i32]);
+    fn search(&self, cat: Category, chunk: (i32, i32), (begin, mut rng): ([i32; 3], Rng), mut fill: impl FnMut(&Place, &mut Rng, &mut Group) -> Then) -> bool {
         let rng = &mut rng;
-        // `getRandomPosWithin`.
-        let floor = self.world.dim.min_y();
-        let start_x = chunk.0 * 16 + rng.int(16);
-        let start_z = chunk.1 * 16 + rng.int(16);
-        let top = self.view.height(view::HM_WORLD_SURFACE, start_x, start_z);
-        let y0 = rng.int(top - floor + 1) + floor;
-        if y0 < floor + 1 {
-            return true;
-        }
-        if is_conductor(self.view.block(start_x, y0, start_z)) {
-            return true;
-        }
+        let [start_x, y0, start_z] = [chunk.0 * 16 + begin[0], begin[1], chunk.1 * 16 + begin[2]];
         // The nearest player to any spot tried below: they all lie close to the start.
         let near = NearestFrom::new(self.players, [start_x as f64 + 0.5, y0 as f64, start_z as f64 + 0.5]);
         let mut cluster = 0;
+        // The last chunk without structures.
+        let mut plain = None;
         for _ in 0..3 {
             let (mut x, mut z) = (start_x, start_z);
             let mut data: Option<Entry> = None;
@@ -620,9 +618,18 @@ impl<V: BlockView> Seek<'_, V> {
                     }
                     continue;
                 }
+                // (Few places are fit for a kind that is known already, which is quick to see.)
+                if data.is_some_and(|e| !spawn::placement_ok(types::get(e.ty), self.view, p)) {
+                    continue;
+                }
                 let biome = self.view.biome(x, y0, z);
-                let mobs = mobs_in_structure(self.world, self.view, cat, p).unwrap_or_else(|| self.biomes[biome as usize].mobs(cat));
-                if data.is_none() {
+                if plain != Some(pc) && self.world.with_sites(ChunkPos { x: pc.0, z: pc.1 }, |sites| sites.is_empty()) != Some(false) {
+                    plain = Some(pc);
+                }
+                let of_structure = if plain == Some(pc) { None } else { mobs_in_structure(self.world, self.view, cat, p) };
+                let mobs = of_structure.unwrap_or_else(|| self.biomes[biome as usize].mobs(cat));
+                let first = data.is_none();
+                if first {
                     // `getRandomSpawnMobAt`.
                     let pick = if cat == Category::WaterAmbient && spawn::biome_in(biome, "reduce_water_ambient_spawns") && rng.float() < 0.98 {
                         None
@@ -640,7 +647,7 @@ impl<V: BlockView> Seek<'_, V> {
                     continue;
                 }
                 let Some(too_far) = self.beyond(&near, spot, t.category.despawn_distance() as f64) else { return false };
-                if !t.has(MobType::FAR) && too_far || !t.has(MobType::SUMMON) || !mobs.contains(&e) || !spawn::placement_ok(t, self.view, p) {
+                if !t.has(MobType::FAR) && too_far || !t.has(MobType::SUMMON) || !mobs.contains(&e) || first && !spawn::placement_ok(t, self.view, p) {
                     continue;
                 }
                 match fill(&Place { entry: e, at: p, spot, biome, too_far, size, near: &near }, rng, &mut group) {
@@ -782,21 +789,26 @@ impl Early {
             let from = piece * PIECE;
             let land = Land::new(&world);
             let is_open = |c: (i32, i32)| open.contains(c) && land.loaded(c.0 * 16, c.1 * 16) && land.edges.contains_chunk(c.0, c.1);
-            let seek = Seek { world: &world, view: &land, players: &players, open: &is_open, biomes: &biomes, spawn_point, dice, steps: STEPS };
+            let seek = Seek { world: &world, view: &land, players: &players, open: &is_open, biomes: &biomes, spawn_point, steps: STEPS };
             for (&c, [found, reach]) in chunks[from..].iter().zip(&maybe[from..]).take(PIECE) {
                 land.begin(c);
                 if !is_open(c) {
                     continue;
                 }
+                let begins = Begin::new(dice, c);
                 let mut kinds = ANY;
                 for &cat in &cats {
+                    let Some(begin) = land.with(c.0 * 16, c.1 * 16, |l| l.and_then(|l| begins.of(l, cat, || true))) else {
+                        kinds &= !(1 << cat.index());
+                        continue;
+                    };
                     // (Where there is no room now there will hardly be any then.)
                     let room = players.by_chunk(c).any(|i| local[i][cat.index()] < cat.max() && State::euclid_sqr(c, players.all[i]) < 129.0 * 129.0);
                     if !room {
                         continue;
                     }
                     let mut place = false;
-                    let sure = land.with(c.0 * 16, c.1 * 16, |l| l.is_some_and(|l| ends_at_once(&world, l, dice, cat, c))) || seek.search(cat, c, |_, _, _| {
+                    let sure = seek.search(cat, c, begin, |_, _, _| {
                         place = true;
                         Then::Stop
                     });
@@ -861,10 +873,11 @@ pub(in crate::game::sim) fn mobs_in_structure<V: BlockView>(world: &World, regio
         if sites.is_empty() {
             return None;
         }
-        // `isInNetherFortressBounds`.
-        if cat == Category::Monster && region.block(p[0], p[1] - 1, p[2]) == crate::game::kind::default_state("nether_bricks") {
-            let fortress = structure::registry().def("fortress");
-            if sites.iter().any(|s| Some(s.def) == fortress && s.holds(p)) {
+        // `isInNetherFortressBounds`. (The block last: hardly any structure is a fortress.)
+        if cat == Category::Monster {
+            static FORTRESS: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+            let fortress = *FORTRESS.get_or_init(|| structure::registry().def("fortress"));
+            if sites.iter().any(|s| Some(s.def) == fortress && s.holds(p)) && region.block(p[0], p[1] - 1, p[2]) == crate::game::kind::default_state("nether_bricks") {
                 return Some(spawn::fortress_enemies());
             }
         }

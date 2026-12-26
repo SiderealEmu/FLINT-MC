@@ -96,6 +96,7 @@ fn problem(f: &PackFile) -> Option<String> {
 pub fn check(files: Vec<(String, PackFile)>, look: Vec<(String, LookSetting)>) -> Extra {
     let mut out = Extra::default();
     let mut bytes = 0;
+    let mut whose = BTreeMap::new();
     for (plugin, f) in files {
         let edition = if f.edition == PackEdition::Java { "Java" } else { "Bedrock" };
         let (into, path) = match f.edition {
@@ -106,7 +107,10 @@ pub fn check(files: Vec<(String, PackFile)>, look: Vec<(String, LookSetting)>) -
             continue;
         }
         let why = problem(&f).or_else(|| match () {
-            _ if into.contains_key(&path) => Some("another one has that path; the first one counts".into()),
+            _ if into.contains_key(&path) => {
+                let first = whose.get(&(edition, path.clone())).map_or("another plugin", String::as_str);
+                Some(format!("{first} brings another one for that path, and the first one counts"))
+            }
             _ if into.len() >= MAX_FILES => Some(format!("a pack holds at most {MAX_FILES} files of plugins")),
             _ if bytes + f.contents.len() > MAX_ALL_BYTES => Some(format!("all plugins' pack files together are at most {} MiB", MAX_ALL_BYTES >> 20)),
             _ => None,
@@ -115,7 +119,8 @@ pub fn check(files: Vec<(String, PackFile)>, look: Vec<(String, LookSetting)>) -
             Some(why) => log::error!("plugin {plugin}: the {edition} pack file \"{}\" is left out: {why}", f.path),
             None => {
                 bytes += f.contents.len();
-                into.insert(path, f.contents);
+                into.insert(path.clone(), f.contents);
+                whose.insert((edition, path), plugin);
             }
         }
     }
@@ -144,9 +149,10 @@ pub fn check(files: Vec<(String, PackFile)>, look: Vec<(String, LookSetting)>) -
     out
 }
 
-/// The files that go into a pack next to those Flint made for it, whose paths are taken.
-pub fn beside<'a>(edition: &str, own: &'a BTreeMap<String, Vec<u8>>, made: &BTreeSet<String>) -> Vec<(&'a String, &'a Vec<u8>)> {
-    let (taken, free): (Vec<_>, Vec<_>) = own.iter().partition(|(path, _)| made.contains(*path));
+/// The files that go into a pack next to those Flint made for it, whose paths are taken. Those that
+/// are a part of Flint's own file already (`joined`) are not among them either.
+pub fn beside<'a>(edition: &str, own: &'a BTreeMap<String, Vec<u8>>, made: &BTreeSet<String>, joined: impl Fn(&str) -> bool) -> Vec<(&'a String, &'a Vec<u8>)> {
+    let (taken, free): (Vec<_>, Vec<_>) = own.iter().filter(|(path, _)| !joined(path)).partition(|(path, _)| made.contains(*path));
     for (path, _) in taken {
         log::error!("plugins: the {edition} pack file \"{path}\" is left out: Flint makes that one from what plugins add");
     }
@@ -187,7 +193,7 @@ mod tests {
         assert_eq!(e.bedrock["lighting/global.json"], b"{\"a\": 1}", "the first one counts");
         assert_eq!(e.look.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect::<Vec<_>>(), [("sun.warmth", "0.5")]);
         let made = BTreeSet::from(["lighting/global.json".to_string()]);
-        assert_eq!(beside("Bedrock", &e.bedrock, &made).len(), 1);
+        assert_eq!(beside("Bedrock", &e.bedrock, &made, |_| false).len(), 1);
         // As the companion mod reads it.
         let data = e.look_payload().unwrap();
         let mut r = Reader::new(&data);

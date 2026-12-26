@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import test from 'node:test'
-import { writeTypes } from '../lib/build.mjs'
-import { strayDefaults } from '../lib/generate.mjs'
+import { namedIn, writeTypes } from '../lib/build.mjs'
+import { strayDefaults, witPath } from '../lib/generate.mjs'
+import { camel, readWit, witOf } from '../lib/wit.mjs'
+import { scriptTypes } from '../scripts/types.mjs'
 import { api, root } from './run.mjs'
 
 test('flint.wit is read whole', () => {
@@ -15,6 +17,30 @@ test('flint.wit is read whole', () => {
   const place = api.types.get('block-pos')
   assert.deepEqual(place.members.map(m => m.name), ['dimension', 'x', 'y', 'z'])
   assert.match(api.functions.find(f => f.name === 'set-block').doc.join(' '), /block/)
+})
+
+test('a plugin asks for what it names', () => {
+  const folder = mkdtempSync(join(root, 'test', 'names-'))
+  const sdk = ['server.js', 'web.js', 'lines.js', 'run.js'].map(file => join(root, 'sdk', file))
+  const asked = code => {
+    writeFileSync(join(folder, 'plugin.js'), code)
+    const named = namedIn([...sdk, join(folder, 'plugin.js')])
+    const read = readWit(witOf(readFileSync(witPath, 'utf8'), name => named(camel(name))))
+    assert.deepEqual([read.events, read.types], [api.events, api.types], 'nothing else goes')
+    return read.functions.map(f => f.name)
+  }
+  try {
+    const little = asked("server.addBan('Eve')")
+    assert.ok(little.includes('add-ban') && little.includes('log') && !little.includes('http-send') && !little.includes('kick') && little.length < 80, String(little))
+    assert.ok(asked('const { kick: out } = server').includes('kick'))
+    assert.ok(asked("fetch('https://a.org')").includes('http-send'))
+    assert.ok(asked("new WebSocket('wss://a.org')").includes('socket-open'))
+    assert.ok(asked("import { tcp } from 'flint-plugin'").includes('tcp-listen'))
+    for (const code of ['server[name]()', 'server?.[name]()', 'for (const name in server) name', 'Object.entries(server)', 'const mine = { ...server }'])
+      assert.deepEqual(asked(code), api.functions.map(f => f.name), code)
+  } finally {
+    rmSync(folder, { recursive: true })
+  }
 })
 
 test('the defaults are of fields the API has', () => {
@@ -80,9 +106,16 @@ export default plugin({
 `,
     )
     const options = { strict: true, noEmit: true, target: 'es2023', lib: ['es2023'], module: 'esnext', moduleResolution: 'bundler', types: [], paths: { 'flint-plugin': ['../../flint-plugin.d.ts'] } }
+    // What scripts go by has everything without an `import`.
+    const scripts = join(folder, 'plugins')
+    cpSync(join(root, 'examples/visits'), join(scripts, 'visits'), { recursive: true })
+    cpSync(join(root, 'examples/visits.js'), join(scripts, 'visits.js'))
+    cpSync(join(root, 'scripts/starter.js'), join(scripts, 'starter.js'))
+    cpSync(join(root, 'scripts/jsconfig.json'), join(scripts, 'jsconfig.json'))
+    writeFileSync(join(scripts, 'flint-plugin.d.ts'), scriptTypes())
     writeFileSync(join(folder, 'tsconfig.json'), JSON.stringify({ compilerOptions: options, files: ['plugin.ts', '../../files.d.ts'] }))
     const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc')
-    for (const project of [folder, ...['examples/fortune', 'test/ground-js'].map(name => join(root, name, 'jsconfig.json'))]) {
+    for (const project of [folder, join(scripts, 'jsconfig.json'), ...['examples/fortune', 'test/ground-js'].map(name => join(root, name, 'jsconfig.json'))]) {
       try {
         execFileSync(process.execPath, [tsc, '-p', project], { encoding: 'utf8' })
       } catch (error) {

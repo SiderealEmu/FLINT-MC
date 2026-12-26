@@ -16,12 +16,15 @@ and reaches the network only where the server's owner allows it (see
 The format is defined in [`wit/flint.wit`](wit/flint.wit) (API version 0.136.0). This folder
 also holds the Rust SDK (`flint-plugin`), one for [Java and Kotlin](java/README.md), one for
 [JavaScript and TypeScript](js/README.md), one for [Python](python/README.md), one for
-[Go](go/README.md), and example plugins.
+[Go](go/README.md), one for [C#](csharp/README.md), and example plugins.
 
 Flint's official plugins are in their own repository,
 [FLINT-MC-PLUGINS](https://github.com/SiderealEmu/FLINT-MC-PLUGINS).
 
 ## Running plugins
+
+(A plugin can also be a single file of JavaScript, which the server runs as it is, with nothing to
+install or build: see [Scripts](js/README.md#scripts).)
 
 Put the files into `plugins/` and restart the server, or type `/plugins reload changed`
 (operator level 4, or the console). There is no load order to work out: every plugin says which others
@@ -110,8 +113,8 @@ commands do not.)
 ### Getting plugins and newer versions
 
 `/plugins get` takes the address of a project on GitHub, `github:owner/name`, whose newest
-release has the plugin's file, or the web address of a plugin's file. Where several plugins live
-in one place, name the one you want after it:
+release has the plugin's file, or the web address of a plugin's file (`.wasm`, or `.js` for a
+[script](js/README.md#scripts)). Where several plugins live in one place, name the one you want after it:
 
 ```
 plugins get github:someone/shop
@@ -179,8 +182,9 @@ plugins allow helper commands
 - What `/plugins get`, `update` and `check` say of a plugin includes what is new in this list, so an
   update that suddenly wants to make operators does not go unnoticed.
 - `commands` is the big one. Who can type `/op` and `/ban` needs neither `operators` nor `bans`.
-- What a plugin is able to ask for is read from its file. The files of plugins in JavaScript and Python do
-  not tell; for those, `/plugins <plugin>` says what they have done of it since they started.
+- What a plugin is able to ask for is read from its file, by the calls it names. One in JavaScript or Python that
+  puts such names together as it runs (`server[name]`, `getattr(server, name)`) asks for everything, and its file
+  does not tell. For those, `/plugins <plugin>` says what they have done of it since they started.
 - A plugin that decides who may log in (`on_login`) sees the addresses too, until you forbid it. It can
   still turn somebody away then.
 - This keeps a plugin to what you got it for. It does not make a plugin harmless that means harm: any
@@ -732,7 +736,7 @@ If you change the API in Flint itself:
    `@older: stone`, or `@older: from plant.picture` for one that was elsewhere before. In the
    comment of a new case that plugins are told, name the one that older plugins see:
    `@older: arrow`. What a number or a choice is when a new plugin leaves it out goes into
-   [`defaults.json`](defaults.json), for the SDKs of Java, JavaScript and Python.
+   [`defaults.json`](defaults.json), for the SDKs of the other languages.
 4. `FLINT_KEEP_API=1 cargo test this_version_is_kept` writes the new version into
    [`older/`](older), where it stays. Commit that file too.
 5. `cargo test plugin::older` makes a plugin of every version since 0.51 that uses all there was
@@ -785,11 +789,20 @@ func init() {
 }
 ```
 
+**C#** has one, too, for the ordinary .NET SDK: `flint --new-plugin my-plugin csharp`, and see [its page](csharp/README.md). .NET's
+runtime is inside its files, which makes them about 3 MB.
+
+```csharp
+public override void Enable()
+{
+    Events.Join += player => player.SendMessage($"§eWelcome, {player.Name}!");
+}
+```
+
 Beyond that, a plugin is a WebAssembly component (WASI 0.2) that targets the `plugin` world in
 [`wit/flint.wit`](wit/flint.wit). Any language with component tooling can produce one, for
-example C and C++ (`wit-bindgen c`) or C# (`componentize-dotnet`). The world
-exports `info`, `content`, `enable`, `disable` and the `events` interface, and imports `server`.
-Nobody has tried those yet. An event that a plugin answers with `unhandled` is not sent to
+example C and C++ (`wit-bindgen c`), which nobody has tried yet. The world
+exports `info`, `content`, `enable`, `disable` and the `events` interface, and imports `server`. An event that a plugin answers with `unhandled` is not sent to
 it again, so answer `allow` for one that is none of its business this time.
 
 A compiler that knows nothing of components will do as well: Flint takes a plain WebAssembly module, too, with functions named as

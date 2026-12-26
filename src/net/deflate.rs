@@ -318,7 +318,7 @@ mod tests {
     /// out as from new ones, and those of the packer, which learns, read back all the same.
     #[test]
     fn tails_do_not_know_of_each_other() {
-        let tails: Vec<Vec<u8>> = [90_000u32, 10, 300_000, 5_000, 0].iter().map(|n| (0..*n).map(|i| (i * i / 97 % (n % 251 + 5)) as u8).collect()).collect();
+        let tails: Vec<Vec<u8>> = [90_000u32, 10, 300_000, 5_000, 0].iter().map(|n| (0..*n).map(|i| (i.wrapping_mul(i) / 97 % (n % 251 + 5)) as u8).collect()).collect();
         for level in [1, 4, 6] {
             for t in &tails {
                 let made = SplicedTail::new(t, level, true);

@@ -8,6 +8,48 @@ Everything in the [plugin guide](../README.md) goes for these plugins too: what 
 know about items, blocks, events, menus and so on is written there once, with examples in Rust.
 This page says how the same things look in JavaScript.
 
+There are two ways to write one. A [script](#scripts) is a file that the server runs as it is, with nothing to install
+or build. A [plugin that is built](#a-first-plugin) can also be written in TypeScript and use packages from npm, and is one
+`.wasm` file with everything in it.
+
+## Scripts
+
+Put this into the server's folder `plugins`, as `welcome.js`, and type `/plugins reload changed`:
+
+```js
+export default {
+  commands: {
+    hello: ({ player, reply }) => reply(`§aHello, ${player?.name ?? 'console'}!`),
+  },
+  async onJoin(player) {
+    await sleep(20)
+    server.sendMessage(player, `§eWelcome, ${player.name}`)
+  },
+}
+```
+
+That is a whole plugin: `/plugins` lists it, and it can do all that others can. Its id is the file's name, so that is
+lowercase letters, digits, `-` and `_`; `version`, `description`, `needs` and the like can stand in the object. While you
+work on it, let the server take every change at once: `watch = true` under `[plugins]` in `flint.toml`. A mistake in it is told
+in the log, with its file and line, and until it is mended the plugin does not run.
+
+- Everything on this page that comes from `flint-plugin` (`server`, `sleep`, `ask`, `storage`, `db`, `settings`, ...) is there
+  without an `import`, and with one too: the same file can become a plugin that is built.
+- Pictures, sounds and more code go into a folder with the script's name, where the plugin's own files are as well:
+  `import hat from './welcome/hat.png'`, `import { count } from './welcome/counting.js'`. Besides `.js` these can be `.json`,
+  `.txt`, `.html`, `.css`, `.svg`, `.sql` and `.mcfunction` for a text, `.png`, `.ogg`, `.nbt` and `.bin` for bytes.
+- `flint --new-plugin welcome.js` begins a script, with a test for it and with what an editor such as VS Code needs to
+  complete names and to tell of mistakes (`flint-plugin.d.ts` and `jsconfig.json`). For a script that is there already it adds
+  only those two; with a newer Flint, use it again.
+- `flint --test-plugin welcome.js` plays the tests in `welcome/tests`.
+- Flint reads a script once, which takes a second or two for thousands of lines, and keeps what it made of it beside its other
+  prepared code. After that it starts as fast as any plugin.
+- There is no TypeScript, no `import` of packages or in the middle of the code, no `async function*`, and no `super` in `async`
+  functions. For these, build it.
+
+To hand a script on, give away the file, and its folder if it has one. One without a folder can also be got from the web, as
+all plugins: `/plugins get https://example.org/welcome.js`. It runs on servers with this version of Flint or a newer one. [`examples/visits.js`](examples/visits.js) greets players, counts their visits and has an item, a setting and a form.
+
 ## A first plugin
 
 You need [Node.js](https://nodejs.org) 20 or newer and the server's program, which makes a folder to
@@ -96,6 +138,8 @@ them: `server::send_message` is `server.sendMessage`, `on_join` is `onJoin`, `ma
 - Where an item stack is asked for, `'minecraft:diamond'` is one diamond.
 - Where the position of a block is asked for, any place in the world will do: `server.getBlock(player.location)`.
   Without a `dimension` it is the overworld.
+- Write the names of calls out, as in `server.addBan(...)`: the plugin's file then asks for these calls only, and
+  [the owner sees](../README.md#what-a-plugin-may-do) that it cannot do more. With `server[name]` it asks for all.
 - A name the API does not have, or a value it cannot take, is an error in the log that says
   what is wrong and in which line of your file. Nothing else stops because of it.
 

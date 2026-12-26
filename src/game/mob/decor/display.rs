@@ -95,15 +95,7 @@ pub fn glide(m: &mut Mob, patch: &Compound) -> bool {
     }
     if let Some(change) = patch.get("transformation") {
         let Tag::Compound(change) = change else { return false };
-        let mut whole = transform::write(&transformation(m));
-        for (k, v) in &change.0 {
-            // (A turn may be written as a compound, which merges with what is there.)
-            if matches!(v, Tag::Compound(_)) {
-                return false;
-            }
-            whole.insert(k, v.clone());
-        }
-        let Some(t) = transform::read(&Tag::Compound(whole)) else { return false };
+        let Some(t) = transform::change(&transformation(m), change) else { return false };
         set_transformation(m, &t);
     }
     if patch.get("interpolation_duration").is_some() {
@@ -642,6 +634,7 @@ mod tests {
         // Anything else is for the long way, and so is what is no display.
         assert!(!glide(&mut short, &patch("{billboard:\"center\",interpolation_duration:3}")));
         assert!(!glide(&mut short, &patch("{transformation:{left_rotation:{angle:1f,axis:[0f,1f,0f]}}}")));
+        assert!(!glide(&mut short, &patch("{transformation:{scale:[1f,1f]}}")));
         assert!(!glide(&mut fresh("pig"), &patch(text)));
         assert_eq!(short.data.int(meta::DISPLAY_TRANSFORMATION_INTERPOLATION_DURATION), 12);
     }

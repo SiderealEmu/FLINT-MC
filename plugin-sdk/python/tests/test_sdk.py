@@ -268,6 +268,7 @@ class Commands(unittest.TestCase):
         steve = V.Player(run.player())
         self.assertEqual(run.command("reward Steve 3 for the bridge", who=steve, count=V.Whole(3), reason=V.Text("for the bridge")), [("reply", "Steve 3 for the bridge")])
         self.assertEqual(run.command("reward Steve", who=steve), [("reply", "Steve 1 for nothing")])
+        self.assertEqual(run.command("prize Steve", who=steve), [("reply", "Steve 1 for nothing")])
         self.assertEqual((run.command("light off", how=V.Text("off")), run.answer), ([("reply", "('off', False)")], t.Outcome.ALLOW))
         self.assertEqual(run.command("light on true", how=V.Text("on"), really=V.YesNo(True)), [("refuse", "no!")])
         self.assertEqual(run.command("go mine", warp=V.Text("mine")), [("reply", "mine None 0")])

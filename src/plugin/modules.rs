@@ -82,7 +82,7 @@ pub(super) mod tests {
     use wit_parser::abi::{FlatTypes, WasmType};
     use wit_parser::{SizeAlign, Type, TypeDefKind};
 
-    /// The SDKs for Java and Go work out by themselves how the API's types lie in memory. Such a list of one says the
+    /// The SDKs for Java, Go and C# work out by themselves how the API's types lie in memory. Such a list of one says the
     /// same as `wit-parser`.
     pub fn in_its_place(file: &str, required: &str, how: &str) {
         let Ok(list) = std::fs::read_to_string(file) else {
@@ -131,6 +131,12 @@ pub(super) mod tests {
     fn the_go_sdk_puts_everything_in_its_place() {
         let list = concat!(env!("CARGO_MANIFEST_DIR"), "/plugin-sdk/go/flint/layout.txt");
         in_its_place(list, "FLINT_REQUIRE_GO_PLUGIN", "cd plugin-sdk/go && go run ./flint-plugin layout > flint/layout.txt");
+    }
+
+    #[test]
+    fn the_csharp_sdk_puts_everything_in_its_place() {
+        let list = concat!(env!("CARGO_MANIFEST_DIR"), "/plugin-sdk/csharp/sdk/made/layout.txt");
+        in_its_place(list, "FLINT_REQUIRE_CSHARP_PLUGIN", "dotnet build plugin-sdk/csharp/examples/hello-csharp");
     }
 
     #[test]

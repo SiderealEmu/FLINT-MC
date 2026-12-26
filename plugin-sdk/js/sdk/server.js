@@ -1,6 +1,6 @@
 // The server's calls, as `server.sendMessage(player, 'hi')`.
 import * as host from 'flint:server'
-import { functions } from 'flint:tables'
+import { functions, unnamed } from 'flint:tables'
 import { converterOfAll } from './convert.js'
 
 const state = { running: false }
@@ -14,7 +14,13 @@ for (const name in functions) {
   const [call, convertAll] = [host[name], converterOfAll(name, functions[name])]
   server[name] = (...values) => {
     const given = convertAll(values)
-    if (!state.running) throw new Error(`server.${name} was called while the plugin was being built. Nothing runs before \`enable\`: call it there or in an event`)
+    if (!state.running) throw new Error(`server.${name} was called before the plugin runs. Nothing can be before \`enable\`: call it there or in an event`)
     return call(...given)
+  }
+}
+// (What the file names is what the server's owner is told that the plugin may do: see lib/build.mjs.)
+for (const name of unnamed) {
+  server[name] = () => {
+    throw new Error(`server.${name} was found nowhere in the plugin's code when it was built, so its file does not ask for it. Write the name out: server.${name}(...)`)
   }
 }

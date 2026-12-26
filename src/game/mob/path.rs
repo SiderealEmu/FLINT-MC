@@ -137,6 +137,8 @@ pub struct Deck {
     pub ship: i32,
     /// The nodes, as places of the structure go.
     cells: Vec<[i32; 3]>,
+    /// Where the middle of the mob goes in each of them (x and z).
+    middles: Vec<[f64; 2]>,
     target: [i32; 3],
     /// How wide the mob was there (`Ship::girth`).
     pub width: f32,
@@ -167,8 +169,10 @@ impl Path {
     }
     /// Where the mob's feet go for node `i` (`getEntityPosAtNode`), with the same in mind.
     pub fn entity_pos_at(&self, width: f64, i: usize) -> [f64; 3] {
+        if let Some(d) = &self.deck {
+            return [d.middles[i][0], d.cells[i][1] as f64, d.middles[i][1]];
+        }
         let [x, y, z] = self.cell(i);
-        let width = self.deck.as_ref().map_or(width, |d| d.width as f64);
         let off = ((width + 1.0) as i32) as f64 * 0.5;
         [x as f64 + off, y as f64, z as f64 + off]
     }
@@ -180,12 +184,14 @@ impl Path {
         self.nodes.truncate(i);
         if let Some(d) = &mut self.deck {
             d.cells.truncate(i);
+            d.middles.truncate(i);
         }
     }
-    /// The same as a way over this structure, whose blocks it was found over for who is that wide there.
-    pub fn over(mut self, ship: &Ship, width: f32) -> Path {
-        let cells = self.nodes.iter().map(Node::pos).collect();
-        self.deck = Some(Box::new(Deck { ship: ship.id, cells, target: self.target, width }));
+    /// The same as a way over this structure, whose blocks (`aboard`) it was found over for this mob.
+    pub fn over(mut self, ship: &Ship, aboard: &dyn BlockView, m: &PathMob) -> Path {
+        let cells: Vec<_> = self.nodes.iter().map(Node::pos).collect();
+        let middles = cells.iter().map(|&c| middle(aboard, c, m)).collect();
+        self.deck = Some(Box::new(Deck { ship: ship.id, cells, middles, target: self.target, width: m.width }));
         self.sail(ship);
         self
     }
@@ -197,6 +203,29 @@ impl Path {
         }
         self.target = ship.block_at(d.target);
     }
+}
+
+/// Where the middle of a mob goes in a place on a structure: that of all blocks it takes. Who takes two side
+/// by side of which one is over nothing would walk along the very edge then, and be overboard with the next
+/// push or turn of the ship: they go over the middle of the other one, if nothing stands behind it.
+fn middle(v: &dyn BlockView, [x, y, z]: [i32; 3], m: &PathMob) -> [f64; 2] {
+    let places = (m.width + 1.0) as i32;
+    let mut at = [x, z].map(|v| v as f64 + places as f64 * 0.5);
+    if places == 2 {
+        let of = |x, y, z| walk_type_of(v, x, y, z, m.min_y);
+        // The two blocks of a row along the edge, `i` places on.
+        let row = |axis: usize, i: i32| [0, 1].map(|k| if axis == 0 { (x + i, z + k) } else { (x + k, z + i) });
+        let over = |axis, i| row(axis, i).iter().all(|&(x, z)| of(x, y, z) == PathType::Open && of(x, y - 1, z) != PathType::Walkable);
+        let free = |axis, i| row(axis, i).iter().all(|&(x, z)| matches!(of(x, y, z), PathType::Open | PathType::Walkable));
+        for (axis, at) in at.iter_mut().enumerate() {
+            match (over(axis, 0), over(axis, 1)) {
+                (false, true) if free(axis, -1) => *at -= 0.5,
+                (true, false) if free(axis, 2) => *at += 0.5,
+                _ => {}
+            }
+        }
+    }
+    at
 }
 
 struct Target {
