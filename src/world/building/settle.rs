@@ -141,6 +141,7 @@ pub fn settle(b: &mut Building, walls: bool) {
                 sea_level: 0,
                 seed: 0,
                 anchors: Anchors { min_y: 0, height, sea_level: 0 },
+                gen_depth: height,
                 random: Random::legacy(0),
                 frozen_wg: None,
                 floors: Default::default(),
