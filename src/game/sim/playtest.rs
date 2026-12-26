@@ -1625,7 +1625,7 @@ mod tests {
         if !crate::plugin::scripts_run_here() {
             return;
         }
-        for script in ["examples/visits.js", "test/scripts/every.js"] {
+        for script in ["examples/visits.js", "examples/museum.js", "test/scripts/every.js"] {
             let mut said = Vec::new();
             let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("plugin-sdk/js").join(script);
             let good = crate::playtest::test(vec![file.to_string_lossy().into_owned()], |line| said.push(line)).unwrap_or_else(|e| panic!("{script}: {e}"));
