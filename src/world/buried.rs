@@ -391,42 +391,70 @@ fn laid_open(p: ChunkPos, c: &Chunk, plain: &Plain, n: ChunkPos, beside: Option<
     }
     // Layers of a section, and those above and below that count.
     const HIGH: usize = 16 + 2 * DEEP;
+    /// Those of section `si` of a chunk's.
+    fn layers(of: &[Layer], si: usize) -> [Layer; HIGH] {
+        std::array::from_fn(|l| (si * 16 + l).checked_sub(DEEP).and_then(|l| of.get(l)).copied().unwrap_or_default())
+    }
+    // Rock at this side of the chunk itself, as far as it was asked for. What is around it counts as
+    // rock.
+    let mut own: Vec<Layer> = Vec::new();
+    let mut asked = vec![false; c.sections.len()];
     for (si, &filler) in plain.iter().enumerate().filter(|(_, p)| **p != NONE) {
-        let mut near: [Layer; HIGH] = std::array::from_fn(|l| (si * 16 + l).checked_sub(DEEP).and_then(|l| open.get(l)).copied().unwrap_or_default());
-        if near.iter().flatten().all(|r| *r == 0) {
+        let open = layers(&open, si);
+        if open.iter().flatten().all(|r| *r == 0) {
             continue;
         }
-        // ... and what is as near to that as counts.
+        // ... and what is as near to that as counts. (With a rim, so as not to ask where it ends.)
+        let mut near = [[0u32; SIDE + 2]; HIGH + 2];
+        near[1..].iter_mut().zip(&open).for_each(|(n, l)| n[1..=SIDE].copy_from_slice(l));
         for _ in 0..DEEP {
             let was = near;
-            for y in 0..HIGH {
-                for z in 0..SIDE {
-                    let at = |y: usize, z: usize| was.get(y).map_or(0, |l| l.get(z).copied().unwrap_or(0));
-                    near[y][z] |= was[y][z] << 1 | was[y][z] >> 1 | at(y.wrapping_sub(1), z) | at(y + 1, z) | at(y, z.wrapping_sub(1)) | at(y, z + 1);
+            for (y, l) in near[1..=HIGH].iter_mut().enumerate() {
+                let (below, here, above) = (&was[y], &was[y + 1], &was[y + 2]);
+                for z in 1..=SIDE {
+                    l[z] = here[z] | here[z] << 1 | here[z] >> 1 | here[z - 1] | here[z + 1] | below[z] | above[z];
                 }
             }
         }
-        if !near[DEEP..][..16].iter().any(|l| l[DEEP..][..16].iter().any(|r| r >> DEEP & 0xffff != 0)) {
+        if !near[1 + DEEP..][..16].iter().any(|l| l[1 + DEEP..][..16].iter().any(|r| r >> DEEP & 0xffff != 0)) {
             continue;
         }
         // Of these the blocks that are another than what was sent. What can be seen from within the
         // chunk itself went out as it is.
-        let another = c.sections[si].blocks.which_beside(|v| v != filler && rock(v), [0, 0], &mut rows);
+        let blocks = &c.sections[si].blocks;
+        let another = blocks.which_at(|v| v != filler && rock(v), to, &mut rows);
         if another == Some(false) {
             continue;
         }
-        let hidden = self::hidden(c, si..si + 1, |_, _| None);
-        let mut blocks = Vec::new();
-        for (l, z) in (0..16).flat_map(|l| (0..16).map(move |z| (l, z))) {
-            let mut row = (near[l + DEEP][z + DEEP] >> DEEP) as u16 & hidden[l][z] & if another.is_none() { rows[l << 4 | z] } else { !0 };
-            while row != 0 {
-                let at = [row.trailing_zeros() as i32, (si * 16 + l) as i32, z as i32];
-                row &= row - 1;
-                blocks.push((SectionChange::pack(at), c.get(at[0], at[1], at[2]), false));
+        if own.is_empty() {
+            own.resize(c.sections.len() * 16, [!0; SIDE]);
+        }
+        let mut rock_there = [0; 256];
+        for s in (si.saturating_sub(1)..=si + 1).filter(|&s| s < c.sections.len()) {
+            if std::mem::replace(&mut asked[s], true) {
+                continue;
+            }
+            let is = c.sections[s].blocks.which_at(rock, to, &mut rock_there);
+            for (l, rows) in own[s * 16..][..16].iter_mut().zip(rock_there.as_chunks::<16>().0) {
+                l[DEEP..].iter_mut().zip(rows).for_each(|(r, &bits)| {
+                    let bits = is.map_or(bits, |all| if all { !0 } else { 0 });
+                    *r = !(0xffff << DEEP) | (bits as u32) << DEEP;
+                });
             }
         }
-        if !blocks.is_empty() {
-            out.push(SectionChange::new([p.x, si as i32 + (min_y() >> 4), p.z], blocks));
+        let mut hidden = layers(&own, si);
+        within(&mut hidden);
+        let mut told = Vec::new();
+        for (l, z) in (0..16).flat_map(|l| (0..16).map(move |z| (l, z))) {
+            let mut row = ((near[1 + l + DEEP][1 + z + DEEP] & hidden[l + DEEP][z + DEEP]) >> DEEP) as u16 & if another.is_none() { rows[l << 4 | z] } else { !0 };
+            while row != 0 {
+                let x = row.trailing_zeros() as usize;
+                row &= row - 1;
+                told.push((SectionChange::pack([x as i32, (si * 16 + l) as i32, z as i32]), blocks.get(l << 8 | z << 4 | x), false));
+            }
+        }
+        if !told.is_empty() {
+            out.push(SectionChange::new([p.x, si as i32 + (min_y() >> 4), p.z], told));
         }
     }
 }
@@ -587,6 +615,25 @@ impl Bared {
     }
 }
 
+/// `leave_out` by looking at every block and all around it, to hold it to.
+#[cfg(test)]
+pub(super) fn leave_out_slowly<'a>(c: &Chunk, near: impl Fn(i32, i32) -> Option<&'a Chunk>) -> Option<(Chunk, Plain)> {
+    let high = c.sections.len() as i32 * 16;
+    let is = |[x, y, z]: [i32; 3]| {
+        let of = if (x >> 4, z >> 4) == (0, 0) { Some(c) } else { near(x >> 4, z >> 4) };
+        (0..high).contains(&y) && of.is_none_or(|c| rock(c.get(x & 15, y, z & 15)))
+    };
+    let (mut out, mut plain) = (c.clone(), vec![NONE; c.sections.len()]);
+    for s in 0..c.sections.len() {
+        let hidden = |x: i32, r: i32| STEPS.iter().all(|d| is([x + d[0], s as i32 * 16 + (r >> 4) + d[1], (r & 15) + d[2]]));
+        let rows = std::array::from_fn(|r| (0..16).fold(0, |row, x| row | (hidden(x, r as i32) as u16) << x));
+        if let Some((blocks, filler)) = c.sections[s].blocks.leave_out_slowly(&rows, BLOCK_MIN_BITS) {
+            (out.sections[s].blocks, plain[s]) = (blocks, filler);
+        }
+    }
+    plain.iter().any(|&p| p != NONE).then(|| (out, plain.into()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::chunk::Packed;
@@ -650,6 +697,11 @@ mod tests {
                 let row = (0..16).fold(0, |r, x| r | (deep([x, (of.start * 16 + l) as i32, z], &|_, _| false) as u16) << x);
                 assert_eq!(found[l][z as usize], row, "round {round}, layer {l}, row {z}");
                 buried += row.count_ones();
+            }
+            let (whole, slowly) = (leave_out(c, near), leave_out_slowly(c, near));
+            assert_eq!(whole.is_some(), slowly.is_some());
+            if let (Some((a, p)), Some((b, q))) = (whole, slowly) {
+                assert!(p == q && a.sections.iter().zip(b.sections.iter()).all(|(a, b)| format!("{:?}", a.blocks) == format!("{:?}", b.blocks)));
             }
             // What a chunk beside it lays open that was taken to be rock.
             let Some((_, plain)) = leave_out(c, |_, _| None) else { continue };

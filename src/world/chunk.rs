@@ -488,10 +488,20 @@ impl Blocks {
     /// the answer, and nothing is written. The section may lie beside what is worked on, so many chunks
     /// away along x and z: then only the two rows or columns at that side are sure to be right.
     pub(super) fn which_beside(&self, is: impl Fn(u16) -> bool, [dx, dz]: [i32; 2], rows: &mut lanes::Rows) -> Option<bool> {
-        // Of a layer of cubes those to look at.
-        let x: u64 = [0x8888, 0xffff, 0x1111][(dx + 1) as usize];
-        let z: u64 = [0xf000, 0xffff, 0x000f][(dz + 1) as usize];
-        self.which_of(is, (x & z) * 0x1_0001_0001_0001, [Some(14), None, Some(0)][(dz + 1) as usize], rows)
+        self.which_of(is, Self::cubes_at([-dx, -dz]), [Some(14), None, Some(0)][(dz + 1) as usize], rows)
+    }
+
+    /// The same where only the four rows or columns are sure to be right that lie at the side to such a chunk.
+    pub(super) fn which_at(&self, is: impl Fn(u16) -> bool, side: [i32; 2], rows: &mut lanes::Rows) -> Option<bool> {
+        self.which_of(is, Self::cubes_at(side), None, rows)
+    }
+
+    /// The cubes of a section at the side to the chunk so many chunks away (`Bricks::which`).
+    fn cubes_at([dx, dz]: [i32; 2]) -> u64 {
+        // Of a layer of them.
+        let x: u64 = [0x1111, 0xffff, 0x8888][(dx + 1) as usize];
+        let z: u64 = [0x000f, 0xffff, 0xf000][(dz + 1) as usize];
+        (x & z) * 0x1_0001_0001_0001
     }
 
     /// `of`: which cubes are asked for (`Bricks::which`); `two`: that only two rows of each layer are,
