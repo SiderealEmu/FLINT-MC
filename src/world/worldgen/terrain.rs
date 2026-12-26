@@ -843,6 +843,9 @@ impl Generator {
         ctx.blender = blender;
         // NoiseChunk: aquifer first, then the density volume and each column's top.
         let mut aquifer = if step > 1 { Aquifer::Disabled(self.picker) } else { Aquifer::new(rs, &mut ctx, &vol, self.picker) };
+        if step == 1 && blender.is_none() {
+            ctx.edges = Some(rs.rim.take([cx, cz]));
+        }
         // Everything above the ground and the water is air, whatever the noise there.
         let ground = super::bound::layers_below_sky(&rs.router[router::FINAL_DENSITY], &mut ctx, &vol);
         let sampled = ground.max(aquifer.air_from() - s.min_y).clamp(1, s.height);
@@ -862,6 +865,8 @@ impl Generator {
             }
         };
         let sy = vol.size_y;
+        // From here up what is not solid is air, without asking the aquifer.
+        let air = (aquifer.air_from() - s.min_y).max(0);
         let mut max_ys = [0i32; 256];
         for z in 0..16 {
             for x in 0..16 {
@@ -869,6 +874,9 @@ impl Generator {
                 let from = density.column(x, z);
                 let mut found = -1;
                 for y in (0..sampled).rev() {
+                    if y >= air && !(density.at(from + y as usize) > 0.0) {
+                        continue;
+                    }
                     if what_is(&mut aquifer, &mut ctx, &mut density, from + y as usize, bx, vol.block_y(y), bz) != AIR {
                         found = y;
                         break;
@@ -911,6 +919,9 @@ impl Generator {
         let top = *max_ys.iter().max().unwrap();
         let with_blocks = Volume { size_y: (vol.block_y(top) - vol.min_y + 1).max(1), ..vol };
         let mut st = if step > 1 { State::without_veins(&self.rules, rs, with_blocks) } else { State::new(&self.rules, rs, &mut ctx, with_blocks) };
+        if let Some(edges) = ctx.edges.take() {
+            rs.rim.leave(*edges);
+        }
         st.see_biomes(&p.biomes);
         let eroded = registry().biome("eroded_badlands");
         let frozen = registry().biome("frozen_ocean");
@@ -930,7 +941,16 @@ impl Generator {
                 let grad_x = (max_y_of((x + 1).min(15), z) - max_y_of((x - 1).max(0), z)) / step;
                 let grad_z = (max_y_of(x, (z + 1).min(15)) - max_y_of(x, (z - 1).max(0))) / step;
                 let from = density.column(x, z);
-                for y in 0..=noise_tops[(x + z * 16) as usize] {
+                let mut y = -1;
+                while y < noise_tops[(x + z * 16) as usize] {
+                    y += 1;
+                    // Most of it is rock.
+                    let rock = density.run(from + y as usize, from + noise_tops[(x + z * 16) as usize] as usize).iter().take_while(|&&d| d > 0.0).count();
+                    if rock > 0 {
+                        column[y as usize..][..rock].fill(SOLID);
+                        y += rock as i32 - 1;
+                        continue;
+                    }
                     let b = what_is(&mut aquifer, &mut ctx, &mut density, from + y as usize, bx, vol.block_y(y), bz);
                     if b != AIR {
                         column[y as usize] = b;
@@ -1087,12 +1107,16 @@ impl Generator {
                 if fluid_height == i32::MIN {
                     fluid_height = by + 1;
                 }
-                let i = idx(x, by, z);
-                blocks.set(i, noise);
-                if fluid_updates[y as usize] {
-                    post.push(i as u32);
+                // All of it that is above each other.
+                let low = (bottom..y).rev().find(|&y| column[y as usize] != noise).map_or(bottom, |y| y + 1);
+                blocks.set_up(idx(x, min_y + low, z), (y - low + 1) as usize, noise);
+                for y in (low..=y).rev() {
+                    if fluid_updates[y as usize] {
+                        post.push(idx(x, min_y + y, z) as u32);
+                    }
                 }
-                carved_top &= carved;
+                carved_top &= mask.is_some_and(|m| (low..=y).all(|y| m.is_carved(x, min_y + y, z)));
+                y = low;
             } else {
                 if y <= next_ceiling {
                     // getCeilingBelowIndex
