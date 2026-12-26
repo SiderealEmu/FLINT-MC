@@ -1,7 +1,7 @@
 // The mobs of an add-on. Each is made like one of the game's, the one that behaves most as its files ask for, and has
 // the add-on's look, movements, strengths, drops, sounds and places.
 import * as host from 'flint:script/source'
-import { biomesOf } from './biomes.js'
+import { biomesOf, eachBiome } from './biomes.js'
 import { molang } from './molang.js'
 import { javaMobs } from './entities.js'
 import { title } from './files.js'
@@ -44,12 +44,49 @@ function solidity(material) {
   return /emissive/.test(material) && !/alpha/.test(material) ? 'full' : 'any'
 }
 
+/** What of a spawn rule for the mob `of` is `id`: a rule can bring others in its place now and then. */
+function share(rule, of, id) {
+  const kinds = list(component(rule, 'permute_type'))
+  if (!kinds.length) return of === id ? 1 : 0
+  const weight = some => some.reduce((all, kind) => all + (kind.weight ?? 0), 0)
+  return weight(kinds.filter(kind => String(kind.entity_type ?? of).replace(/<.*$/, '') === id)) / (weight(kinds) || 1)
+}
+
+/** How many come at once by a spawn rule: the least and the most. */
+function herd(rule) {
+  const { min_size: min = 1, max_size: max = min } = list(component(rule, 'herd'))[0] ?? {}
+  return [min, Math.max(min, max)].map(size => Math.min(64, Math.max(1, Math.round(size))))
+}
+
+/** By biome how often spawn rules for a mob bring it there (all together, and the one that does most) and how many at once. */
+function placesOf(rules, id) {
+  const places = new Map()
+  for (const rule of rules) {
+    const weight = (component(rule, 'weight')?.default ?? 0) * share(rule, id, id)
+    if (weight <= 0) continue
+    for (const biome of eachBiome(component(rule, 'biome_filter'))) {
+      const { sum = 0, most = 0, size } = places.get(biome) ?? {}
+      places.set(biome, { sum: sum + weight, most: Math.max(most, weight), size: weight > most ? herd(rule) : size })
+    }
+  }
+  return places
+}
+
+/** What spawn rules ask for besides the biome, how often and how many, by the name of the condition. */
+function asks(rules) {
+  const all = {}
+  for (const rule of rules) for (const [key, value] of Object.entries(rule)) (all[key.replace(/^minecraft:/, '')] ??= new Set()).add(JSON.stringify(value))
+  for (const taken of ['biome_filter', 'weight', 'herd', 'permute_type']) delete all[taken]
+  return Object.fromEntries(Object.entries(all).map(([key, values]) => [key, [...values].sort()]))
+}
+
 /** Where Mojang's own file of a mob lies. */
 const gamesFile = id => `entities/${id === 'minecraft:cod' ? 'fish' : id.slice('minecraft:'.length)}.json`
+const gamesRules = id => `spawn_rules/${id.slice('minecraft:'.length)}.json`
 
 export class Mobs {
-  constructor(addon, names, shapes, loot, sounds, items, particles) {
-    Object.assign(this, { addon, names, shapes, loot, sounds, items, particles })
+  constructor(addon, names, shapes, loot, sounds, items, particles, trades) {
+    Object.assign(this, { addon, names, shapes, loot, sounds, items, particles, trades })
     const of = (folder, key) => new Map(addon.all(addon.resources, folder).flatMap(([, file]) => Object.entries(file[key] ?? {})))
     this.looks = new Map(addon.all(addon.resources, 'entity').flatMap(([, file]) => {
       const about = file['minecraft:client_entity']?.description
@@ -113,7 +150,9 @@ export class Mobs {
     const { height = 1 } = component(all, 'collision_box') ?? {}
     const seat = component(all, 'rideable')
 
-    if (has('economy_trade_table') || has('trade_table') || has('npc')) return { mob: 'minecraft:villager', friendly: true }
+    if (has('economy_trade_table') || has('trade_table')) return { mob: 'minecraft:villager', friendly: true }
+    // (Somebody to talk to, who looks for no work.)
+    if (has('npc')) return { mob: 'minecraft:villager', data: '{VillagerData:{type:"minecraft:plains",profession:"minecraft:nitwit",level:1}}', friendly: true }
     if (!moves) return { mob: 'minecraft:pig', data: '{NoAI:1b,Silent:1b,PersistenceRequired:1b}', still: true, seat, friendly: true }
     if (does('swell') || does('explode')) return { mob: 'minecraft:creeper' }
     if (does('ranged_attack') || has('shooter')) {
@@ -174,12 +213,60 @@ export class Mobs {
       if (value) this.loot.standIn(`entities/${name}`, value, this.names.id)
       else this.addon.note(`${id} drops nothing: there is no ${table}`)
     }
+    const goods = (component(all, 'economy_trade_table') ?? component(all, 'trade_table'))?.table
+    if (goods) this.trades.own(id, name, goods, JSON.stringify(file).includes('"minecraft:trade_resupply"'))
     return { mob, id, seat: like.seat, like: like.mob }
   }
 
   /** Mojang's own files of these mobs will be asked for. */
   compare(files) {
-    this.addon.game.ready(files.map(({ description }) => `behavior_pack/${gamesFile(description.identifier)}`))
+    this.addon.game.ready([...files.map(({ description }) => gamesFile(description.identifier)), ...this.rulesOfTheGames().map(gamesRules)].map(file => `behavior_pack/${file}`))
+  }
+
+  /** The game's own mobs that the add-on has spawn rules for. */
+  rulesOfTheGames() {
+    return [...this.rules.keys()].filter(id => id?.startsWith('minecraft:'))
+  }
+
+  /**
+   * Where one of the game's own mobs turns up, as far as the add-on's rules for it are not Mojang's: as much more often or more rarely
+   * than in Java as they say it is on Bedrock, biome by biome.
+   */
+  changedPlaces(id) {
+    const short = id.slice('minecraft:'.length)
+    const java = `minecraft:${javaMobs[short] ?? short}`
+    const rules = this.rules.get(id)
+    const before = this.addon.game.behaviour(gamesRules(id))?.['minecraft:spawn_rules']
+    if (before && alike(before.conditions ?? [], rules)) return undefined
+    if (!host.mobHas(java, 'spawns')) return void this.addon.note(`${id}: its spawn rules are not taken, because no such mob turns up by itself in Flint`)
+    this.usualPlaces ??= host.gameSpawns()
+    const usual = new Map()
+    for (const [mob, biome, weight, min, max] of this.usualPlaces) if (mob === java) usual.set(biome, { weight: weight + (usual.get(biome)?.weight ?? 0), size: [min, max] })
+    if (!before && usual.size) return void this.addon.note(`${id} turns up where it did: Mojang's own rules, to compare the add-on's with, are not there`)
+    const both = [rules, before?.conditions ?? []]
+    const [now, was] = both.map(some => placesOf(some, id))
+    const [asked, usually] = both.map(asks)
+    const rest = Object.keys({ ...asked, ...usually }).filter(part => !alike(asked[part], usually[part]))
+    if (before && now.size && rest.length) this.addon.note(`${id}: what its spawn rules change of ${rest.join(', ')} is not taken, only where, how often and how many`)
+    const told = new Map()
+    let elsewhere = 0
+    for (const biome of new Set([...was.keys(), ...now.keys()])) {
+      const [here, there, inJava] = [now.get(biome), was.get(biome), usual.get(biome)]
+      if (alike(here, there)) continue
+      // (In Java it comes there in another way, such as with a structure, or not at all.)
+      if (there && !inJava) {
+        elsewhere++
+        continue
+      }
+      const weight = !here ? 0 : there ? (inJava.weight * here.sum) / there.sum : here.most
+      const size = here && !(there && alike(here.size, there.size)) ? here.size : (inJava?.size ?? [1, 1])
+      const place = JSON.stringify([here ? Math.min(65535, Math.max(1, Math.round(weight))) : 0, ...size])
+      if (!told.has(place)) told.set(place, [])
+      told.get(place).push(biome)
+    }
+    if (elsewhere && !told.size) return void this.addon.note(`${id} turns up as it did: in Java it does not come by its biome`)
+    if (!told.size) return undefined
+    return { mob: java, spawns: [...told].map(([place, biomes]) => [JSON.parse(place), biomes]).map(([[weight, min, max], biomes]) => ({ biomes, weight, min, max })) }
   }
 
   /**
@@ -244,11 +331,12 @@ export class Mobs {
       return void this.addon.note(`${id} looks like the mob it is made like: ${shape} is not in the add-on`)
     }
     const { like, ...plain } = found
+    const width = plain.description?.texture_width ?? picture.width
     const bones = look.seen(found.bones ?? []).map(({ poly_mesh: mesh, texture_meshes: flat, ...bone }) => bone)
     const own = this.movements(name, id, about, bones)
     return {
       shape: {
-        geometry: JSON.stringify({ format_version: '1.12.0', 'minecraft:geometry': [{ ...plain, description: { identifier: `geometry.${name}`, texture_width: picture.width, texture_height: picture.height, ...plain.description }, bones }] }),
+        geometry: JSON.stringify({ format_version: '1.12.0', 'minecraft:geometry': [{ ...plain, description: { identifier: `geometry.${name}`, texture_width: width, texture_height: Math.round((width * picture.height) / picture.width), ...plain.description }, bones }] }),
         texture: picture.png,
         animations: own && JSON.stringify({ format_version: '1.8.0', animations: own }),
         head: bones.find(bone => bone.name.toLowerCase() === 'head')?.name,
@@ -328,17 +416,16 @@ export class Mobs {
   }
 
   spawns(id) {
-    return (this.rules.get(id) ?? []).flatMap(rule => {
-      const { min_size: min = 1, max_size: max = min } = list(component(rule, 'herd'))[0] ?? {}
-      const weight = Math.round(component(rule, 'weight')?.default ?? 0)
+    return [...this.rules].flatMap(([of, rules]) => rules.map(rule => [rule, share(rule, of, id)])).flatMap(([rule, part]) => {
+      const weight = (component(rule, 'weight')?.default ?? 0) * part
       if (weight <= 0) return []
       const biomes = biomesOf(component(rule, 'biome_filter'))
       if (!biomes.length) {
         this.addon.note(`${id} does not turn up by itself: none of the biomes it asks for is there`)
         return []
       }
-      const [least, most] = [min, Math.max(min, max)].map(size => Math.min(64, Math.max(1, Math.round(size))))
-      return [{ biomes, weight: Math.min(weight, 65535), min: least, max: most }]
+      const [min, max] = herd(rule)
+      return [{ biomes, weight: Math.min(Math.max(1, Math.round(weight)), 65535), min, max }]
     })
   }
 

@@ -1156,6 +1156,7 @@ pub async fn run(mut rx: super::post::Rx<ToGame>, worlds: Arc<crate::world::Worl
             clock.restart(tokio::time::Instant::now());
             alarm.as_mut().reset(clock.next);
         } else if !stood && !awake {
+            sim.cmd.control.load.store(0, std::sync::atomic::Ordering::Relaxed);
             sim.plugins.all_away();
         }
         let turn = match &mut due {

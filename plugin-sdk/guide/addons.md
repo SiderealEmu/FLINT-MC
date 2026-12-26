@@ -38,7 +38,8 @@ look at its licence first.
 | States and `permutations` | each way the block can look is there (`marsh:lamp[lit=false]`), and blocks turn to who places them, or lie as logs do |
 | Plants (`minecraft:geometry.cross`) | they stand on what the add-on lets them stand on, and drop when that goes |
 | Mobs | shape, picture, size, health, speed, damage, sounds, drops, experience, a spawn egg, and the biomes where they turn up |
-| The game's own mobs and loot | other strengths, other drops, other things in chests: [more on that](#changes-to-the-games-own-mobs-and-loot) |
+| The game's own mobs and loot | other strengths, other places to turn up, other drops, other things in chests: [more on that](#changes-to-the-games-own-mobs-and-loot) |
+| Traders, and what villagers sell (`trading/`) | mobs of its own that trade, and other goods at the game's villagers: [more on that](#traders-and-what-villagers-sell) |
 | The game's own pictures, sounds and texts | those of the pack in their place, also from a pack that has nothing else in it: [more on that](#texture-packs-and-what-an-add-on-changes-of-the-games-looks) |
 | Animations of mobs | standing, walking, attacking, being hurt and dying, chosen by their names, with their formulas, and the particles and sounds they give off |
 | Recipes | crafting, furnaces, campfires, stonecutters, smithing tables, brewing |
@@ -124,12 +125,28 @@ have these changes:
   Such a file is a copy of Mojang's with something different in it, so Flint compares the two and takes what differs. One that walks
   twice as fast on Bedrock does so on Java too. What else is different in it (how it behaves, its `events`) stays as the game has it, and the
   log says what.
+- **Where they turn up** (`spawn_rules/zombie.json`) is compared in the same way, biome by biome. A mob that turns up twice as often on
+  Bedrock does so among Java's mobs too, one that no longer turns up somewhere is gone from there, and one that is new there comes as often as
+  the rules say. How many come at once (`herd`) is taken as well, and a mob of the add-on that comes in place of some of them (`permute_type`).
+  Its other conditions, such as the light and the height, stay as the game has them.
 - **Loot tables of the game's** (`loot_tables/entities/zombie.json`, `loot_tables/chests/simple_dungeon.json`) stand in for the
   game's for whatever uses them: mobs, chests, brushes, fishing, bartering. A husk drops what a zombie does, as on Bedrock. Tables that are
   just as Mojang has them change nothing.
 - When the add-on goes, all of that goes with it: nothing is kept in the world.
 
 [Other plugins do the same](mobs.md#changing-the-games-own-mobs).
+
+### Traders, and what villagers sell
+
+- **A mob that trades** (`minecraft:economy_trade_table` or `minecraft:trade_table`) opens the game's trade screen for players of both
+  editions. It walks about and opens doors as a villager does, and takes up no job.
+- **Its trade table** (`trading/pedlar.json`) counts with all that is in it: tiers, groups of which some are drawn (`num_to_select`), a `choice` of
+  goods or prices, amounts and prices that differ, enchanted tools and books, potions, arrows, dyed leather, maps. The next
+  tier comes after as many trades as on Bedrock; more than five tiers are not told apart.
+- **New goods** come if the mob has `minecraft:trade_resupply` in its file. If it has not, what is sold out stays sold out.
+- **What the game's own villagers and wandering traders sell** (`trading/economy_trades/farmer_trades.json` and its like) is taken where it is
+  not as Mojang has it, tier by tier. Goods for villagers of one kind of land only (`is_mark_variant`) are for those here too.
+- Someone who has met a player before keeps the offers they had: the new ones are for those who trade for the first time.
 
 ### Texture packs, and what an add-on changes of the game's looks
 
@@ -203,6 +220,7 @@ Java players get its files as they are. For Bedrock's game Flint knows what the 
   fetches it from [the files that Mojang publishes for makers of packs](https://github.com/Mojang/bedrock-samples), once, and
   keeps it in `cache/`: for that the first start needs the internet. An item whose picture is nowhere is pink and black.
 - **Of the game's own things some can be changed**: what [mobs are like and drop, and what chests hold](#changes-to-the-games-own-mobs-and-loot),
+  [what villagers sell](#traders-and-what-villagers-sell),
   and how all of it [looks and sounds](#texture-packs-and-what-an-add-on-changes-of-the-games-looks). What its items, blocks, biomes and recipes
   do stays as it is.
 - **What one walks against** is one of [the shapes blocks can have](blocks.md#models-and-shapes): a full block, a slab, a
@@ -298,7 +316,7 @@ They may also be in a folder `saltmarsh/tests` beside it. Programs such as Block
 belong in there.
 
 The example [`saltmarsh.mcaddon`](../addons/saltmarsh.mcaddon) has one of everything: amber with its ore, tools and
-armour, tea and salted fish, a chair, a lamp and a bundle of reeds, pebbles to throw, a heron, a mudling, a script and a function. In its swamps grow
+armour, tea and salted fish, a chair, a lamp and a bundle of reeds, pebbles to throw, a heron, a mudling, a pedlar who buys salt, a script and a function. In its swamps grow
 cattails and willows, and here and there stands a hide for whoever watches herons, or a whole village on stilts. Its
 [tests](../addons/saltmarsh/tests/saltmarsh.test) show what may be asked. Whoever wants more than an add-on can do
 writes [a plugin](../README.md#writing-a-plugin-in-rust) or [a script of Flint's](../js/README.md#scripts), and

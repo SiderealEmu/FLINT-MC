@@ -1,0 +1,12 @@
+{
+  "format_version": "1.10.0",
+  "minecraft:client_entity": {
+    "description": {
+      "identifier": "ground:hermit",
+      "materials": { "default": "entity_alphatest" },
+      "textures": { "default": "textures/entity/hermit" },
+      "geometry": { "default": "geometry.humanoid.custom" },
+      "render_controllers": ["controller.render.default"]
+    }
+  }
+}

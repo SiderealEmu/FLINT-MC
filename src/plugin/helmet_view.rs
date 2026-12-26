@@ -6,20 +6,32 @@
 //!   the picture is in the pack.
 //! - **Bedrock**: the game does it for the carved pumpkin alone. The model it draws a player's own
 //!   hand with hangs on the camera (`plugin::own_body`), so the pack adds a plate to that, close
-//!   before the eyes, with the picture on it. The server tells each client which picture that is by
-//!   a variable of the player, because a pack cannot ask what is worn.
+//!   before the eyes, with the picture on it. The server tells each client which picture that is,
+//!   because a pack cannot ask what is worn: by a number of the player (`NUMBER`), and by a
+//!   variable for a client that keeps no such number.
 //!
 //! The plate is as big as the screen is at an ordinary field of view. Beyond it the picture's edges
 //! go on, for wider screens and views.
 
 use super::content::Item;
-use super::own_body::EYES;
+use super::own_body::{EYES, latest};
 use crate::game::ItemStack;
 use serde_json::{Value, json};
 
 const SETTER: &str = "animation.flint.helmet_view.set";
 /// What a client plays to be told of its player's helmet (the animation, and a controller).
 pub const TELL: (&str, &str) = (SETTER, "flint.helmet_view");
+
+/// The number of the player that says it too: its key among an actor's numbers (the mark variant,
+/// which no player has), and how the pack reads it. One more than the variable; 0 is no word of it.
+pub const NUMBER: u32 = 43;
+const NUMBER_READ: &str = "q.mark_variant";
+
+/// What the picture is made of with Vibrant Visuals, which takes no notice of `ignore_lighting`:
+/// metal (so that light is not spread by it), rough, and shining by itself by half. Without it the
+/// sun, shadows and the patterns of light under water run over the picture. (All of its own light
+/// would outshine the view in dark water.)
+const MADE_OF: [u8; 4] = [255, 128, 255, 0];
 
 /// How far before the eyes the plate is, in the model's pixels: nearer than hands and what they
 /// hold, which are seen through the hole.
@@ -60,13 +72,19 @@ pub fn any(items: &[Item]) -> bool {
     helmets(items).next().is_some()
 }
 
-/// The expression that tells a client what its player looks through.
-pub fn expression(head: &ItemStack) -> String {
+/// What a player with this on their head looks through: 0 for nothing, else the picture's place
+/// from 1 on.
+pub fn seen_through(head: &ItemStack) -> usize {
     let at = super::content::get().and_then(|c| {
         let worn = c.of(head)?;
         helmets(&c.items).position(|it| it.id == worn.id)
     });
-    format!("v.flint_view={};", at.map_or(0, |at| at + 1))
+    at.map_or(0, |at| at + 1)
+}
+
+/// The expression that tells a client of it, the `nth` one it gets.
+pub fn expression(view: usize, nth: u32) -> String {
+    latest("v.flint_view_nth", nth, &[("v.flint_view".into(), view.to_string())])
 }
 
 /// The plate: the picture, and its edges on all sides.
@@ -108,7 +126,13 @@ pub fn bedrock_files(looks: &mut Value, items: &[Item], files: &mut Vec<(String,
         "animations/flint_helmet_view.animation.json".into(),
         file(json!({ "format_version": "1.8.0", "animations": { SETTER: { "loop": false, "animation_length": 0.05 } } })),
     ));
+    let view = format!("({NUMBER_READ} > 0 ? {NUMBER_READ} - 1 : (v.flint_view ?? 0))");
     let paths: Vec<String> = helmets(items).map(bedrock_path).collect();
+    for path in &paths {
+        let picture = path.rsplit('/').next().unwrap_or(path);
+        let made = json!({ "format_version": "1.21.30", "minecraft:texture_set": { "color": picture, "metalness_emissive_roughness_subsurface": MADE_OF } });
+        files.push((format!("{path}.texture_set.json"), file(made)));
+    }
     let names: Vec<String> = (0..paths.len()).map(|i| format!("Texture.flint_view_{i}")).collect();
     files.push((
         "render_controllers/flint_helmet_view.render_controllers.json".into(),
@@ -116,7 +140,7 @@ pub fn bedrock_files(looks: &mut Value, items: &[Item], files: &mut Vec<(String,
             "arrays": { "textures": { "Array.flint_view": names } },
             "geometry": "Geometry.flint_helmet_view",
             "materials": [{ "*": "Material.flint_helmet_view" }],
-            "textures": ["Array.flint_view[v.flint_view - 1]"],
+            "textures": [format!("Array.flint_view[{view} - 1]")],
             // (As bright at night as by day, like Java's.)
             "ignore_lighting": true
         } } })),
@@ -128,7 +152,7 @@ pub fn bedrock_files(looks: &mut Value, items: &[Item], files: &mut Vec<(String,
     for (i, path) in paths.iter().enumerate() {
         d["textures"][format!("flint_view_{i}")] = json!(path);
     }
-    let seen = "(v.flint_view ?? 0) > 0 && (v.is_first_person ?? 0) && q.is_alive && !q.is_spectator && !q.is_sleeping && !(v.is_paperdoll ?? 0)";
+    let seen = format!("{view} > 0 && (v.is_first_person ?? 0) && q.is_alive && !q.is_spectator && !q.is_sleeping && !(v.is_paperdoll ?? 0)");
     if let Some(list) = d["render_controllers"].as_array_mut() {
         list.push(json!({ "controller.render.flint_helmet_view": seen }));
     }

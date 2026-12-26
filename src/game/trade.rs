@@ -4,6 +4,7 @@
 //! these; the trading screen (menu/work.rs) works on a copy of it.
 
 use super::item::ItemStack;
+use super::mob::Mob;
 use super::{codec, component_format, enchant, loot};
 use crate::data::items;
 use crate::nbt::{Compound, Tag};
@@ -111,7 +112,7 @@ impl Offer {
     /// at most a stack.
     fn modified_cost(&self) -> i32 {
         let base = self.buy.count;
-        let demand = ((base * self.demand) as f32 * self.price_multiplier).floor().max(0.0) as i64;
+        let demand = (base.wrapping_mul(self.demand) as f32 * self.price_multiplier).floor().max(0.0) as i64;
         let max = self.buy.stack().max_stack() as i64;
         (base as i64 + demand + self.special_price as i64).clamp(1, max) as i32
     }
@@ -131,9 +132,12 @@ impl Offer {
         self.buy_b.as_ref().map_or(ItemStack::EMPTY, Cost::stack)
     }
 
-    /// `updateDemand`: more trades than are left raise the price, fewer lower it.
+    /// `updateDemand`: more trades than are left raise the price, fewer lower it. (One that never
+    /// runs out is not in demand.)
     pub fn update_demand(&mut self) {
-        self.demand += self.uses - (self.max_uses - self.uses);
+        if self.max_uses != i32::MAX {
+            self.demand = self.demand.wrapping_add(self.uses.wrapping_sub(self.max_uses.wrapping_sub(self.uses)));
+        }
     }
 
     pub fn out_of_stock(&self) -> bool {
@@ -290,15 +294,28 @@ fn template(v: &Value) -> ItemStack {
 fn trade_cost(v: &Value, ctx: &loot::Ctx, additional: i32) -> Option<Cost> {
     let item = v["id"].as_str().and_then(items::item_id)?;
     let count = if v["count"].is_null() { 1 } else { loot::int_value(&v["count"], ctx) };
-    let max = items::item(item).max_stack as i64;
-    let count = (count as i64 + additional as i64).clamp(0, max) as i32;
     let components = Some(Box::new(codec::of_json(|| component_format::patch_of(&v["components"])))).filter(|c| !c.0.is_empty());
-    Some(Cost { item, count, components })
+    let one = Cost { item, count: 1, components };
+    // (How many of a plugin's item make a stack is one of its components.)
+    let own = one.components.is_some().then(|| one.stack()).filter(|s| crate::plugin::content::item_id_of(s).is_some());
+    let max = own.map_or(items::item(item).max_stack, |s| s.max_stack()) as i64;
+    Some(Cost { count: (count as i64 + additional as i64).clamp(0, max) as i32, ..one })
 }
 
 /// `VillagerTrade.getOffer`: one trade's offer, or None when the merchant does not qualify
 /// or the item modifiers or prices rule it out.
 pub fn roll_trade(t: &Value, ctx: &loot::Ctx) -> Option<Offer> {
+    // Flint's own: one of these is drawn in its place, for each merchant anew.
+    if let Some(others) = t[ONE_OF].as_array() {
+        let mut others: Vec<&Value> = others.iter().collect();
+        while !others.is_empty() {
+            let drawn = others.remove(ctx.random.below(others.len()));
+            if let Some(offer) = roll_trade(drawn, ctx) {
+                return Some(offer);
+            }
+        }
+        return None;
+    }
     if !t["merchant_predicate"].is_null() && !loot::test_condition(&t["merchant_predicate"], ctx) {
         return None;
     }
@@ -334,10 +351,25 @@ pub fn roll_trade(t: &Value, ctx: &loot::Ctx) -> Option<Offer> {
     let max_uses = int("max_uses", 4).max(1);
     let xp = int("xp", 1).max(0);
     let discount = if t["reputation_discount"].is_null() { 0.0 } else { loot::float_value(&t["reputation_discount"], ctx) }.max(0.0);
-    Some(Offer::new(buy, buy_b, result, max_uses, xp, discount))
+    let mut offer = Offer::new(buy, buy_b, result, max_uses, xp, discount);
+    offer.reward_exp = t[REWARD] != Value::Bool(false);
+    Some(offer)
 }
 
-/// The trades a trade set is drawn from.
+/// What Flint's own words in these files are, which other servers pass over: a trade that is one of
+/// several, whether it gives the player experience, a set that is drawn from several groups, and
+/// whether a mob of a plugin's own gets new goods when it has sold out.
+pub const ONE_OF: &str = "flint:one_of";
+pub const REWARD: &str = "flint:reward_experience";
+pub const GROUPS: &str = "flint:groups";
+pub const RESTOCKS: &str = "flint:restocks";
+
+/// The groups a trade set is drawn from, one after the other: usually it is one itself.
+fn groups_of(ts: &Value) -> &[Value] {
+    ts[GROUPS].as_array().map_or(std::slice::from_ref(ts), Vec::as_slice)
+}
+
+/// The trades a trade set, or a group of it, is drawn from.
 fn drawn_from(ts: &Value) -> Vec<String> {
     match &ts["trades"] {
         Value::String(s) => loot::registry_ids("villager_trade", s),
@@ -352,8 +384,14 @@ fn drawn_from(ts: &Value) -> Vec<String> {
 pub fn roll_set(set: &str, ctx: &loot::Ctx, offers: &mut Vec<Offer>) {
     let Some(ts) = loot::json("trade_set", set) else { return };
     ctx.random.begin(&ts);
+    for group in groups_of(&ts) {
+        roll_group(group, ctx, offers);
+    }
+}
+
+fn roll_group(ts: &Value, ctx: &loot::Ctx, offers: &mut Vec<Offer>) {
     let n = loot::int_value(&ts["amount"], ctx);
-    let mut pool = drawn_from(&ts);
+    let mut pool = drawn_from(ts);
     let duplicates = ts["allow_duplicates"].as_bool() == Some(true);
     let mut found = 0;
     while found < n && !pool.is_empty() {
@@ -423,18 +461,24 @@ pub fn known(trader: Option<&str>) -> Vec<Known> {
 /// The trades of one set: whose it is and which part of theirs.
 fn told_set(set: &str, of: &str, part: &str) -> Vec<Known> {
     let Some(ts) = loot::json("trade_set", set) else { return Vec::new() };
-    let pool = drawn_from(&ts);
     let ctx = loot::Ctx { random: loot::Rand::seeded(1), ..Default::default() };
-    let chance = (loot::int_value(&ts["amount"], &ctx).max(0) as f64 / pool.len().max(1) as f64).min(1.0);
     let level = part.strip_prefix("level_").and_then(|n| n.parse().ok()).unwrap_or(0);
-    pool.iter().filter_map(|id| told(id, of, level, chance)).collect()
+    let mut all = Vec::new();
+    for group in groups_of(&ts) {
+        let pool = drawn_from(group);
+        let chance = (loot::int_value(&group["amount"], &ctx).max(0) as f64 / pool.len().max(1) as f64).min(1.0);
+        all.extend(pool.iter().filter_map(|id| told(id, of, level, chance)));
+    }
+    all
 }
 
 /// Whether a trade is the same each time: nothing is done to its goods, and none of its numbers is
 /// drawn (those are objects).
 fn is_fixed(t: &Value) -> bool {
     let count = |k: &str| &t[k]["count"];
-    t["given_item_modifier"].is_null() && [count("wants"), count("additional_wants"), &t["max_uses"], &t["xp"]].iter().all(|v| !v.is_object())
+    t[ONE_OF].is_null()
+        && t["given_item_modifier"].is_null()
+        && [count("wants"), count("additional_wants"), &t["max_uses"], &t["xp"]].iter().all(|v| !v.is_object())
 }
 
 /// One trade as it is told: what its price and its goods are in a number of tries.
@@ -477,6 +521,29 @@ fn told(id: &str, trader: &str, level: u8, chance: f64) -> Option<Known> {
 pub fn profession_set(profession: &str, level: i32) -> Option<String> {
     let set = format!("{profession}/level_{level}");
     loot::exists("trade_set", &set).then_some(set)
+}
+
+/// The trade set of a level of a plugin's own mob: `trade_set/<its name>/level_1.json` in the
+/// plugin's name. A mob made like a villager or a wandering trader that has one for the first level
+/// sells what stands there, whatever its profession.
+pub fn own_set(m: &Mob, level: i32) -> Option<String> {
+    m.own.and_then(|own| profession_set(&own.id, level))
+}
+
+/// How many levels of goods a mob of a plugin's own has in its files; None: it sells what the game's do.
+pub fn own_levels(id: &str) -> Option<i32> {
+    let levels = (1..=5).take_while(|&level| profession_set(id, level).is_some()).count();
+    (levels > 0).then_some(levels as i32)
+}
+
+/// Whether a mob sells what its plugin's files say.
+pub fn has_own(m: &Mob) -> bool {
+    own_set(m, 1).is_some()
+}
+
+/// Whether one that does gets new goods when it has sold out: by itself, for it has no workplace.
+pub fn own_restocks(m: &Mob) -> bool {
+    own_set(m, 1).and_then(|set| loot::json("trade_set", &set)).is_some_and(|ts| ts[RESTOCKS] != Value::Bool(false))
 }
 
 #[cfg(test)]
@@ -579,6 +646,59 @@ mod tests {
         roll_set("farmer/level_1", &ctx, &mut offers);
         assert_eq!(offers.len(), 2);
         assert_ne!(offers[0], offers[1]);
+    }
+
+    #[test]
+    fn a_trade_can_be_one_of_several_and_a_set_have_groups() {
+        let trade = |gives: &str| serde_json::json!({ "wants": { "id": "minecraft:emerald" }, "gives": { "id": gives } });
+        let mut t = trade("minecraft:stick");
+        t[ONE_OF] = serde_json::json!([trade("minecraft:apple"), trade("minecraft:bread"), trade("minecraft:no_such_thing")]);
+        t["max_uses"] = 1.into();
+        let ctx = loot::Ctx { random: loot::Rand::seeded(5), ..Default::default() };
+        let drawn: std::collections::BTreeSet<u16> = (0..60).map(|_| roll_trade(&t, &ctx).unwrap().sell.id).collect();
+        assert_eq!(drawn, [item("apple"), item("bread")].into(), "each of them, and never what others see in its place");
+
+        let set = serde_json::json!({ "amount": 0, "trades": [], GROUPS: [
+            { "amount": 1, "trades": ["farmer/1/wheat_emerald"] },
+            { "amount": 2, "trades": "#minecraft:farmer/level_2" },
+        ] });
+        let mut offers = Vec::new();
+        for group in groups_of(&set) {
+            roll_group(group, &ctx, &mut offers);
+        }
+        assert_eq!(offers.len(), 3);
+        assert_eq!((offers[0].buy.item, offers[0].sell.id), (item("wheat"), item("emerald")));
+
+        // What never runs out never costs more.
+        t = trade("minecraft:stick");
+        t["max_uses"] = i32::MAX.into();
+        t[REWARD] = false.into();
+        let mut o = roll_trade(&t, &ctx).unwrap();
+        (o.uses, o.price_multiplier) = (500, 0.2);
+        o.update_demand();
+        assert_eq!((o.demand, o.cost_a().count, o.reward_exp), (0, 1, false));
+    }
+
+    /// Files name plugins' items by their ids.
+    #[test]
+    fn plugins_goods_are_bought_and_sold() {
+        use crate::plugin::content::{self, Declared, Registry, check, item_id_of};
+        let items = vec![("cool".to_string(), crate::plugin::CustomItem { max_stack: 16, ..content::tests::item("reed", "Reed") })];
+        let _content = content::tests::with_content(Registry::build(check(Declared { items, ..Default::default() }), 900).unwrap());
+        let reeds = |count: u8| serde_json::json!({ "id": "cool:reed", "count": count });
+        let mut t = serde_json::json!({ "wants": reeds(12), "additional_wants": { "id": "minecraft:stick" }, "gives": reeds(3) });
+        t["gives"]["components"] = serde_json::json!({ "minecraft:rarity": "epic" });
+        t[ONE_OF] = serde_json::json!([t.clone()]);
+        crate::plugin::loot::name_own_goods(&mut t);
+        let o = roll_trade(&t, &loot::Ctx::default()).unwrap();
+        let price = o.cost_a();
+        assert_eq!((o.buy.count, o.sell.count), (12, 3));
+        assert_eq!((item_id_of(&price), item_id_of(&o.sell)), (Some("cool:reed"), Some("cool:reed")));
+        assert!(o.sell.component("rarity").is_some());
+        assert!(o.buy.test(&price) && !o.buy.test(&ItemStack::new(price.id, 12)), "a plain one of the item that carries it is not it");
+        // No more than a stack of them.
+        t[ONE_OF][0]["wants"]["count"] = 40.into();
+        assert_eq!(roll_trade(&t, &loot::Ctx::default()).unwrap().buy.count, 16);
     }
 
     #[test]

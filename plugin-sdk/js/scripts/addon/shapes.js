@@ -126,7 +126,8 @@ export function shapesOf(files, known = () => undefined) {
       if (!name.startsWith('geometry.') || !one || typeof one !== 'object') continue
       const [own, like] = name.split(':')
       const { texturewidth, textureheight, visible_bounds_width, visible_bounds_height, visible_bounds_offset, bones = [] } = one
-      const description = { texture_width: texturewidth ?? 64, texture_height: textureheight ?? 32, visible_bounds_width, visible_bounds_height, visible_bounds_offset }
+      const description = { texture_width: texturewidth, texture_height: textureheight, visible_bounds_width, visible_bounds_height, visible_bounds_offset }
+      for (const about of Object.keys(description)) if (description[about] === undefined) delete description[about]
       all.set(own, { description, bones, like })
     }
   }
@@ -135,9 +136,13 @@ export function shapesOf(files, known = () => undefined) {
     if (!like) continue
     const own = new Map(one.bones.map(bone => [bone.name, bone]))
     const bones = like.bones.map(bone => ({ ...bone, ...own.get(bone.name) }))
-    all.set(name, { ...one, bones: [...bones, ...one.bones.filter(bone => !like.bones.some(other => other.name === bone.name))] })
+    all.set(name, { ...one, description: { ...like.description, ...one.description }, bones: [...bones, ...one.bones.filter(bone => !like.bones.some(other => other.name === bone.name))] })
   }
-  for (const one of all.values()) one.bones = (one.bones ?? []).flatMap(lying)
+  for (const one of all.values()) {
+    one.bones = (one.bones ?? []).flatMap(lying)
+    // (How high the picture is taken to be, if the file does not say so, is told by the picture: 64 by 64 for a person, 64 by 32 for their armour.)
+    if ('like' in one) one.description.texture_width ??= 64
+  }
   return all
 }
 
@@ -156,7 +161,7 @@ function hiddenBones(bones, visible) {
  * Also how many boxes are turned in a way that Java cannot show, and so stand a little straighter.
  */
 export function elementsOf(geometry, picture, placed = {}, visible = {}) {
-  const { texture_width: width = 16, texture_height: height = 16 } = geometry.description ?? {}
+  const { texture_width: width = 16, texture_height: height = width } = geometry.description ?? {}
   const bones = new Map((geometry.bones ?? []).map(bone => [bone.name, bone]))
   const hidden = hiddenBones(bones.values(), visible)
   const [elements, uneven] = [[], []]

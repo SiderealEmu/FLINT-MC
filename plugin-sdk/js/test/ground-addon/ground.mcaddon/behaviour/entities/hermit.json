@@ -1,0 +1,13 @@
+{
+  "format_version": "1.21.0",
+  "minecraft:entity": {
+    "description": { "identifier": "ground:hermit", "is_spawnable": true, "is_summonable": true },
+    "components": {
+      "minecraft:health": { "value": 20, "max": 20 },
+      "minecraft:movement": { "value": 0.4 },
+      "minecraft:trade_table": { "display_name": "Hermit", "table": "trading/hermit.json" },
+      "minecraft:behavior.trade_with_player": { "priority": 1 },
+      "minecraft:physics": {}, "minecraft:navigation.walk": {}, "minecraft:movement.basic": {}, "minecraft:jump.static": {}
+    }
+  }
+}

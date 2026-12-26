@@ -155,6 +155,11 @@ impl Far {
         self.pipeline.stats().1 > 2 * radius as usize
     }
 
+    /// Whether somebody waits for chunks of these.
+    pub fn busy(&self) -> bool {
+        self.pipeline.stats().1 > 0
+    }
+
     pub fn stop(&self) {
         self.pipeline.stop();
     }

@@ -308,6 +308,10 @@ impl Behavior for WanderingTrader {
     fn create(&self, m: &mut Mob) {
         villager::st(m);
     }
+    /// (One of a plugin's own may get new goods, which the game's never does.)
+    fn tick(&self, m: &mut Mob, cx: &mut Cx) {
+        villager::resupply_own(m, cx);
+    }
     /// `registerGoals`.
     fn goals(&self, m: &mut Mob) {
         use super::super::blocks::PathType;

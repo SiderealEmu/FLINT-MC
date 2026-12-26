@@ -1,0 +1,11 @@
+{
+  // One of each, once, and nothing more ever: the hermit has no "minecraft:trade_resupply".
+  "tiers": [
+    {
+      "trades": [
+        { "wants": [{ "item": "ground:lamp", "quantity": 2 }, { "item": "minecraft:stick" }], "gives": [{ "item": "ground:wand" }], "max_uses": 1, "reward_exp": false },
+        { "wants": [{ "item": "minecraft:potion:0" }], "gives": [{ "item": "minecraft:arrow", "quantity": 3, "functions": [{ "function": "set_potion", "id": "long_nightvision" }] }], "max_uses": -1 }
+      ]
+    }
+  ]
+}

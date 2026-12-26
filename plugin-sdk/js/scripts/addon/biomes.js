@@ -144,6 +144,12 @@ export function biomesByDimension(filter) {
   })
 }
 
+/** The same, one by one. */
+export function eachBiome(filter) {
+  if (!filter || (Array.isArray(filter) && !filter.length)) return inDimension['minecraft:overworld']
+  return Object.values(inDimension).flat().filter(biome => passes(filter, all.get(biome)))
+}
+
 /** The same in one list, which is empty if there is none. */
 export const biomesOf = filter => biomesByDimension(filter).flatMap(([, biomes]) => biomes)
 

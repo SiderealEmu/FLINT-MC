@@ -18,4 +18,5 @@ tile.marsh:lamp.name=Marsh Lamp
 tile.marsh:cattail.name=Cattail
 entity.marsh:heron.name=Heron
 entity.marsh:mudling.name=Mudling
+entity.marsh:pedlar.name=Marsh Pedlar
 entity.marsh:pebble.name=Pebble

@@ -25,7 +25,9 @@ impl Conn {
         if self.screen != Some((window, MenuKind::Merchant)) {
             return;
         }
-        let merchant = if merchant == crate::game::trade::NOBODY { self.shopkeeper() } else { merchant };
+        // (One who looks like a person is a player to this client, and players sell nothing.)
+        let unseen = merchant == crate::game::trade::NOBODY || self.mannequins.contains_key(&merchant);
+        let merchant = if unseen { self.shopkeeper() } else { merchant };
         let tier = if show_progress { (level - 1).max(0) } else { 0 };
         let mut nbt = Vec::new();
         crate::nbt::write_bedrock_network(&offers_nbt(offers, tier, show_progress && level < 5, show_progress), &mut nbt);
@@ -46,7 +48,8 @@ impl Conn {
 }
 
 impl Conn {
-    /// The unseen villager behind a plugin's trade screen; it comes with the first offers.
+    /// The unseen villager behind a trade screen of a plugin's, or of a merchant who is no villager here; it comes with the first
+    /// offers.
     fn shopkeeper(&mut self) -> i32 {
         let (player, actor) = (self.id, mobs::tag_actor(self.id));
         if !std::mem::replace(&mut self.shopkeeper, true) {

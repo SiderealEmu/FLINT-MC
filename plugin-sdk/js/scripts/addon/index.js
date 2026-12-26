@@ -20,6 +20,7 @@ import { Particles } from './particles.js'
 import { recipesOf } from './recipes.js'
 import { geometries } from './shapes.js'
 import { Sounds } from './sounds.js'
+import { Trades } from './trades.js'
 import { Uses } from './uses.js'
 
 const plural = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`
@@ -71,12 +72,14 @@ function contentOf(addon, names, uses, scripts) {
   const tablesOf = ({ components = {}, component_groups: groups = {} }) => [components, ...Object.values(groups)].map(one => one['minecraft:loot']?.table)
   const loot = new Loot(addon, names, [...mobs.map(([, [, mob]]) => mob), ...changed].flatMap(mob => tablesOf(mob).filter(Boolean)))
   loot.overGames()
+  const trades = new Trades(addon, names, loot)
+  trades.overGames()
   const shapes = geometries(addon)
   const sounds = new Sounds(addon, names)
   const makeItems = new Items(addon, names)
   const makeBlocks = new Blocks(addon, names, shapes, loot, runs)
   const particles = new Particles(addon, names)
-  const makeMobs = new Mobs(addon, names, shapes, loot, sounds, makeItems, particles)
+  const makeMobs = new Mobs(addon, names, shapes, loot, sounds, makeItems, particles, trades)
   const made = { items: [], blocks: [], mobs: [], mobChanges: [], recipes: [], particles: [], tags: [], icons: [], worldFiles: [] }
   const type = { items: 'CustomItem', blocks: 'CustomBlock', mobs: 'CustomMob', mobChanges: 'MobChange', recipes: 'CustomRecipe', particles: 'CustomParticle' }
   // (What is wrong with one is told, and the others are there all the same.)
@@ -120,6 +123,7 @@ function contentOf(addon, names, uses, scripts) {
   }
   makeMobs.compare(changed)
   for (const mob of changed) add('mobChanges', mob.description.identifier, () => makeMobs.change(mob) ?? [])
+  for (const id of makeMobs.rulesOfTheGames()) add('mobChanges', id, () => makeMobs.changedPlaces(id) ?? [])
   const taken = new Set()
   for (const [path, file] of addon.all(addon.behaviours, 'recipes')) {
     const id = Object.values(file).find(one => one?.description)?.description.identifier ?? path
@@ -137,7 +141,7 @@ function contentOf(addon, names, uses, scripts) {
   const structure = file => withOwn(addon.bytes(file), names, makeBlocks.states, path => loot.named(path), pool => jigsaws.own('template_pool', pool))
   const { land, ...features } = landOf(addon, names, makeBlocks.states, structure)
   jigsaws.build(features.template, features.feature, makeBlocks.states, path => loot.named(path))
-  made.worldFiles.push(...[...loot.files, ...features.files, ...jigsaws.files].map(file => convert('WorldFile', file, file.path)))
+  made.worldFiles.push(...[...loot.files, ...trades.files.values(), ...features.files, ...jigsaws.files].map(file => convert('WorldFile', file, file.path)))
   if (runs) {
     const code = [...scripts.flatMap(pack => pack.below('scripts', '.js').map(file => addon.text(pack.folder + file))), ...functions.map(([, text]) => text)].join('\n')
     const parts = new Map(mobs.map(([id, [, entity]]) => {

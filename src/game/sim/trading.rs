@@ -74,7 +74,11 @@ impl Sim {
     /// draws from its three sets in turn (`WanderingTrader.updateTrades`).
     fn update_trades(&mut self, villager: i32) {
         let Some(m) = self.mobs.list.get(&villager) else { return };
-        let sets = if m.ty == ty::WANDERING_TRADER {
+        let level = villager::get(m).level;
+        let sets = if trade::has_own(m) {
+            // (One of a plugin's own, with sets of its own.)
+            trade::own_set(m, level).into_iter().collect()
+        } else if m.ty == ty::WANDERING_TRADER {
             let sets = ["wandering_trader/buying", "wandering_trader/uncommon", "wandering_trader/common"];
             sets.map(String::from).to_vec()
         } else {
@@ -170,8 +174,12 @@ impl Sim {
         let Some(m) = self.mobs.list.get(&villager) else { return };
         let Some(player) = villager::trading(m) else { return };
         let (offers, level, xp) = (villager::offers(m).to_vec(), villager::get(m).level, villager::xp(m));
-        // `showProgressBar` and `canRestock`: villagers only.
-        let villager_bar = m.ty != ty::WANDERING_TRADER;
+        // `showProgressBar` and `canRestock`: villagers only. (One of a plugin's own has a bar as long as
+        // there is a level above.)
+        let (bar, restocks) = match trade::has_own(m) {
+            true => (m.ty != ty::WANDERING_TRADER && trade::own_set(m, level + 1).is_some(), trade::own_restocks(m)),
+            false => (m.ty != ty::WANDERING_TRADER, m.ty != ty::WANDERING_TRADER),
+        };
         let Some(p) = self.players.get_mut(&player) else { return };
         let window = p.menu.window;
         let Some(t) = p.menu.work.trade.as_mut().filter(|t| t.merchant == villager) else { return };
@@ -181,7 +189,7 @@ impl Sim {
         self.with_view(player, |v| v.update_sell_item());
         if let Some(p) = self.players.get(&player) {
             let offers = std::sync::Arc::new(offers);
-            p.send(Event::MerchantOffers { window, merchant: villager, title, offers, level, xp, show_progress: villager_bar, can_restock: villager_bar });
+            p.send(Event::MerchantOffers { window, merchant: villager, title, offers, level, xp, show_progress: bar, can_restock: restocks });
         }
     }
 

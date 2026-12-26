@@ -3600,7 +3600,21 @@ impl MobChange {
             fireproof: None,
             burns_in_daylight: None,
             sounds: MobSounds { ambient: None, hurt: None, death: None },
+            spawns: Vec::new(),
         }
+    }
+    /// They turn up by themselves in these biomes (`"minecraft:plains"`, `"#minecraft:is_forest"`,
+    /// `"*"` for all) so often and so many at once, instead of as the game has it there. `weight`
+    /// is how often they are picked among the others there (a zombie has 90, an enderman 10).
+    /// Other biomes stay as they are; where you name one twice, the last counts.
+    pub fn spawns(mut self, biomes: &[&str], weight: u16, min: u8, max: u8) -> MobChange {
+        self.spawns.push(MobSpawn { biomes: biomes.iter().map(|b| b.to_string()).collect(), weight, min, max });
+        self
+    }
+    /// They do not turn up by themselves in these biomes (`"*"`: nowhere). Spawners, structures,
+    /// eggs and commands still bring them.
+    pub fn never_spawns(self, biomes: &[&str]) -> MobChange {
+        self.spawns(biomes, 0, 1, 1)
     }
     /// The base value of any attribute (`"minecraft:follow_range"`).
     pub fn attribute(mut self, name: &str, base: f64) -> MobChange {

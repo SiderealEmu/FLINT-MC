@@ -323,9 +323,9 @@ fn install(s: &Settings, mut rt: Runtime, mut declared: content::Declared) {
         content::install(reg);
         if mobs > 0 {
             log::info!("Plugins add {mobs} mob(s)");
-            // Made now and not with the first mob, to tell of a biome there is none of.
-            content::get().map(content::Registry::own_spawns);
         }
+        // Made now and not with the first mob, to tell of a biome there is none of.
+        content::get().map(content::Registry::own_spawns);
     }
     // After the content: recipes make plugin items' stacks.
     if !recipes.is_empty() {

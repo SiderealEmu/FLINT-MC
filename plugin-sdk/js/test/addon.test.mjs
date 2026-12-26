@@ -3,6 +3,10 @@ import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import test from 'node:test'
 
+const rulesFor = (mob, conditions) => ({ 'minecraft:spawn_rules': { description: { identifier: `minecraft:${mob}` }, conditions } })
+const bringing = (often, min_size, max_size, ...tags) => ({
+  'minecraft:weight': { default: often }, 'minecraft:herd': { min_size, max_size }, 'minecraft:biome_filter': { any_of: tags.map(value => ({ test: 'has_biome_tag', value })) },
+})
 // (The server reads the files, and here nobody asks it to.)
 const files = {
   'models/entity/cow.geo.json': { 'geometry.cow.v1.8:geometry.box': { bones: [{ name: 'horn' }] } },
@@ -36,16 +40,30 @@ const files = {
   'fogs/plains_fog_setting.json': { 'minecraft:fog_settings': { distance: { water: { fog_end: 60, fog_color: '#44AFF5', render_distance_type: 'fixed' } } } },
   'fogs/the_end_fog_setting.json': { 'minecraft:fog_settings': { distance: { air: { fog_start: 0.92, fog_end: 1, fog_color: '#0B080C', render_distance_type: 'render' } } } },
   'behavior_pack/biomes/forest.biome.json': { 'minecraft:biome': { components: { 'minecraft:climate': { temperature: 0.7, downfall: 0.8 }, 'minecraft:village_type': { type: 'default' }, 'minecraft:tags': { tags: ['forest'] } } } },
+  'behavior_pack/trading/economy_trades/farmer_trades.json': {
+    tiers: [
+      { total_exp_required: 0, groups: [{ num_to_select: 2, trades: [{ wants: [{ item: 'minecraft:wheat', quantity: 20 }], gives: [{ item: 'minecraft:emerald' }] }] }] },
+      { total_exp_required: 10, trades: [{ wants: [{ item: 'minecraft:emerald' }], gives: [{ item: 'minecraft:pumpkin_pie', quantity: 4 }] }] },
+    ],
+  },
+  'behavior_pack/spawn_rules/cow.json': rulesFor('cow', [
+    { ...bringing(8, 2, 3, 'plains'), 'minecraft:brightness_filter': { min: 7, max: 15 } },
+    { ...bringing(4, 2, 3, 'taiga'), 'minecraft:brightness_filter': { min: 7, max: 15 } },
+    bringing(6, 4, 4, 'mooshroom_island'),
+  ]),
   'behavior_pack/loot_tables/entities/fish.json': { pools: [{ rolls: 1, entries: [{ type: 'item', name: 'minecraft:fish' }] }] },
 }
 const nothing = [
-  'export const name = () => "marsh"; export const [packs, picture, png, mobHas, bedrockItem, bedrockBlock, kept, keep, gamePicture] = Array(9).fill(() => undefined)',
+  'export const name = () => "marsh"; export const [packs, picture, png, bedrockItem, bedrockBlock, kept, keep, gamePicture] = Array(8).fill(() => undefined)',
   'export const javaItem = id => id.replace("minecraft:porkchop_raw", "minecraft:porkchop"); export const javaBlock = (id, states) => (id.includes("nothing") ? undefined : id + (states === "{}" ? "[usual=true]" : "[java=true]"))',
   'export const [functions, unnamed, types, events] = [{}, [], {}, []]; export const version = ""; export const now = () => 0; export const set = () => {}',
   // (Some files of the game's.)
   'export const javaHas = path => ["worldgen/template_pool/village/plains/houses", "structure/trail_ruins/tower/one_room_1", "loot_table/archaeology/trail_ruins_common", "loot_table/chests/shipwreck_supply", "loot_table/entities/cod", "loot_table/entities/slime", "loot_table/entities/zombified_piglin"].includes(path)',
   'export const mobUsual = (mob, attribute) => ({ "minecraft:cow": { "minecraft:max_health": 10, "minecraft:movement_speed": 0.2, "minecraft:scale": 1 } })[mob]?.[attribute]',
+  'export const mobHas = (mob, what) => what === "spawns" && mob !== "minecraft:villager"',
+  'export const gameSpawns = () => [["minecraft:cow", "minecraft:plains", 10, 4, 4], ["minecraft:cow", "minecraft:taiga", 10, 4, 4], ["minecraft:cow", "minecraft:river", 1, 1, 1], ["minecraft:pig", "minecraft:plains", 9, 4, 4]]',
   // (The add-on's files, and what of the game's pictures they stand for.)
+  'export const javaPotion = number => ["water", "mundane", "long_mundane", "thick", "awkward", "night_vision"][number]',
   'export const gameReady = paths => { globalThis.asked = paths }',
   'export const read = path => new TextEncoder().encode(globalThis.packed?.[path] ?? "")',
   'export const bedrockHasPicture = name => ["blocks/planks_oak", "items/bread", "items/apple", "blocks/stone", "entity/pig/pig_v3"].includes(name)',
@@ -78,7 +96,8 @@ const { withOwn } = await import('../scripts/addon/nbt.js')
 const { gameBiomes, ownBiomes } = await import('../scripts/addon/own-biomes.js')
 const { Particles } = await import('../scripts/addon/particles.js')
 const { MolangVariableMap, particleText } = await import('../scripts/addon/api/particles.js')
-const { coversGround, cross, elementsOf, geometries, sideAfter, tooLarge, turns } = await import('../scripts/addon/shapes.js')
+const { levelsOf, Trades } = await import('../scripts/addon/trades.js')
+const { coversGround, cross, elementsOf, geometries, shapesOf, sideAfter, tooLarge, turns } = await import('../scripts/addon/shapes.js')
 
 test('JSON as Bedrock reads it', () => {
   assert.deepEqual(looseJson('\uFEFF{ // what\n "a": [1, 2,], /* , } */ "b": "// no, }", }'), { a: [1, 2], b: '// no, }' })
@@ -470,6 +489,67 @@ test('loot of mobs, and of the game\'s own', () => {
   assert.deepEqual(file('cool/loot_table/addon/chests/hut'), { type: 'minecraft:chest', pools: [{ rolls: 1, entries: [{ type: 'minecraft:item', name: 'minecraft:stick', weight: 1 }] }] })
 })
 
+test('what merchants sell', () => {
+  const buy = (item, price, more) => ({ wants: [{ item: 'minecraft:emerald', quantity: price }], gives: [{ item, ...more }] })
+  const farmer = structuredClone(files['behavior_pack/trading/economy_trades/farmer_trades.json'])
+  farmer.tiers[1].trades.push({ ...buy('cool:reed', { min: 2, max: 3 }), max_uses: -1, trader_exp: 4, reward_exp: false })
+  const addon = addonOf({
+    'trading/economy_trades/farmer_trades.json': farmer,
+    // (As the game has it, and one that nobody trades by any more.)
+    'trading/economy_trades/butcher_trades.json': {},
+    'trading/farmer_trades.json': farmer,
+    'trading/pedlar.json': {
+      tiers: [
+        {
+          groups: [
+            { num_to_select: 1, trades: [buy('cool:reed', 2), buy('minecraft:stick', 1, { quantity: { min: 1, max: 5 } }), { ...buy('cool:reed', 1), max_uses: 0 }] },
+            { trades: [{ wants: [{ item: 'minecraft:emerald', price_multiplier: 0.2 }, { item: 'minecraft:book' }], gives: [{ item: 'minecraft:book', functions: [{ function: 'enchant_book_for_trading', base_cost: 6 }] }] }] },
+          ],
+        },
+        { trades: [{ wants: [{ item: 'minecraft:potion:5' }], gives: [{ choice: [{ item: 'cool:reed' }, { item: 'minecraft:arrow', quantity: 5, functions: [{ function: 'set_potion', id: 'long_nightvision' }] }] }] }] },
+        { total_exp_required: -1, trades: [buy('minecraft:map', 9, { functions: [{ function: 'exploration_map', destination: 'monument' }] }), buy('minecraft:map', 9, { functions: [{ function: 'exploration_map', destination: 'nowhere' }] })] },
+        { trades: [buy('cool:gone', 1)] },
+      ],
+    },
+  })
+  addon.game = new Game()
+  const names = namesOf({ 'cool:reed': 'cool:reed' })
+  const trades = new Trades(addon, names, new Loot(addon, names))
+  trades.overGames()
+  const file = path => JSON.parse(trades.files.get(path).contents)
+  const paths = () => [...trades.files.keys()]
+  // Only the level that differs, and only of the tables that count.
+  assert.deepEqual(paths(), ['cool/villager_trade/addon/economy_trades/farmer_trades/2/1_1', 'cool/villager_trade/addon/economy_trades/farmer_trades/2/1_2', 'minecraft/trade_set/farmer/level_2'])
+  assert.deepEqual(file('minecraft/trade_set/farmer/level_2'), { amount: 2, trades: ['cool:addon/economy_trades/farmer_trades/2/1_1', 'cool:addon/economy_trades/farmer_trades/2/1_2'] })
+  assert.deepEqual(file('cool/villager_trade/addon/economy_trades/farmer_trades/2/1_2'), {
+    wants: { id: 'minecraft:emerald', count: { type: 'minecraft:uniform', min: 2, max: 3 } }, gives: { id: 'cool:reed', count: 1 }, max_uses: 2147483647, xp: 4, 'flint:reward_experience': false,
+  })
+
+  trades.files.clear()
+  trades.own('cool:pedlar', 'pedlar', './trading/pedlar.json', false)
+  const [first, second] = ['level_1', 'level_2'].map(level => file(`cool/trade_set/pedlar/${level}`))
+  const trade = (level, name) => file(`cool/villager_trade/addon/pedlar/${level}/${name}`)
+  assert.equal(paths().some(path => path.includes('level_3')), false, 'what comes with the level before it')
+  assert.deepEqual([first.amount, first.trades.length, first['flint:restocks'], first['flint:groups'].map(({ amount }) => amount)], [2, 3, false, [1, 1]])
+  assert.deepEqual(trade(1, '1_2'), {
+    wants: { id: 'minecraft:emerald', count: 1 }, gives: { id: 'minecraft:stick' }, given_item_modifier: [{ type: 'minecraft:set_count', count: { type: 'minecraft:uniform', min: 1, max: 5 } }], max_uses: 7, xp: 10,
+  })
+  const book = trade(1, '2_1')
+  assert.deepEqual([book.wants.count, book.additional_wants, book.gives.id, book.reputation_discount, book.given_item_modifier[0].type], [4, { id: 'minecraft:book', count: 1 }, 'minecraft:enchanted_book', 0.2, 'minecraft:enchant_randomly'])
+  assert.deepEqual(second['flint:groups'].map(({ amount }) => amount), [1, 1], 'the last tier goes with this one')
+  const { 'flint:one_of': ways, ...usual } = trade(2, '1_1')
+  assert.deepEqual(ways.map(({ gives }) => gives), [{ id: 'cool:reed', count: 1 }, { id: 'minecraft:tipped_arrow', count: 5, components: { 'minecraft:potion_contents': { potion: 'minecraft:long_night_vision' } } }])
+  assert.deepEqual([usual, usual.wants], [ways[0], { id: 'minecraft:potion', count: 1, components: { 'minecraft:potion_contents': { potion: 'minecraft:night_vision' } } }])
+  assert.equal(trade(2, '2_1').gives.id, 'minecraft:ocean_monument_map')
+  assert.deepEqual([...addon.notes], ['trading/pedlar.json: there are no maps that lead to nowhere'])
+
+  // One that sells what the game's farmers do.
+  trades.files.clear()
+  trades.own('cool:hand', 'hand', 'trading/economy_trades/cleric_trades.json', true)
+  assert.deepEqual([paths().length, file('cool/trade_set/hand/level_5')], [5, { amount: 2, trades: '#minecraft:cleric/level_5' }])
+  assert.deepEqual(levelsOf({ tiers: [0, 20, 50].map(total_exp_required => ({ total_exp_required, trades: [] })) }).map(({ times }) => times), [0.5, 2, 1])
+})
+
 test("changes to one of the game's own mobs", () => {
   const usual = files['behavior_pack/entities/cow.json']['minecraft:entity']
   const cow = (components, groups = usual.component_groups) => ({ ...usual, description: { identifier: 'minecraft:cow' }, components: { ...usual.components, ...components }, component_groups: groups })
@@ -488,6 +568,40 @@ test("changes to one of the game's own mobs", () => {
   assert.deepEqual(loot.files.map(({ path }) => path), ['cool/loot_table/addon/milk.json', 'minecraft/loot_table/entities/cow.json'])
   assert.deepEqual([...addon.notes], ['minecraft:cow: what its file changes of rideable is not taken'])
   assert.equal(mobs.change({ description: { identifier: 'minecraft:player' } }), undefined)
+})
+
+test("where the game's own mobs turn up", () => {
+  const like = files['behavior_pack/spawn_rules/cow.json']['minecraft:spawn_rules'].conditions
+  const told = (rules, mob = 'cow') => {
+    const addon = addonOf(Object.fromEntries(Object.entries(rules).map(([name, conditions]) => [`spawn_rules/${name}.json`, conditions])))
+    addon.game = new Game()
+    const mobs = new Mobs(Object.assign(addon, { resources: [], merged: () => ({}) }), namesOf(), new Map())
+    return [mobs.changedPlaces(`minecraft:${mob}`), addon.notes, mobs]
+  }
+  const [, plains, taiga, desert] = ['', 'plains', 'taiga', 'desert'].map(name => `minecraft:${name}`)
+  const same = told({ cow: rulesFor('cow', like) })
+  assert.deepEqual([same[0], same[1].length], [undefined, 0], "a copy of the game's file")
+
+  // Three times as often on Bedrock is that on Java; what is gone is gone; and what is new comes as the rules have it.
+  const [changed, notes] = told({ cow: rulesFor('cow', [{ ...like[0], 'minecraft:weight': { default: 24 } }, like[2], bringing(5, 1, 6, 'desert'), bringing(2, 9, 9, 'desert')]) })
+  const at = biome => changed.spawns.filter(({ biomes }) => biomes.includes(biome)).map(({ weight, min, max }) => [weight, min, max])
+  assert.equal(changed.mob, 'minecraft:cow')
+  assert.deepEqual([at(plains), at(desert), at('minecraft:river'), at('minecraft:mushroom_fields')], [[[30, 4, 4]], [[5, 1, 6]], [], []])
+  assert.deepEqual(at(taiga).map(([weight]) => weight), [0])
+  assert.equal(notes.length, 0)
+  // How many come at once, and what is asked for besides.
+  const [more, about] = told({ cow: rulesFor('cow', [{ ...bringing(8, 7, 9, 'plains'), 'minecraft:height_filter': { min: 90, max: 200 } }, like[1], like[2]]) })
+  assert.deepEqual(more.spawns.filter(({ biomes }) => biomes.includes(plains)).map(({ weight, min, max }) => [weight, min, max]), [[10, 7, 9]])
+  assert.deepEqual([...about], ['minecraft:cow: what its spawn rules change of height_filter is not taken, only where, how often and how many'])
+  assert.deepEqual(told({ cow: rulesFor('cow', []) })[0].spawns.map(({ weight }) => weight), [0], 'nowhere')
+  // One of the add-on's own comes in place of some of them.
+  const [fewer, , mobs] = told({ cow: rulesFor('cow', [{ ...like[0], 'minecraft:permute_type': [{ weight: 75 }, { weight: 25, entity_type: 'cool:bull<cool:big>' }] }, like[1], like[2]]) })
+  assert.deepEqual(fewer.spawns.filter(({ biomes }) => biomes.includes(plains)).map(({ weight, min, max }) => [weight, min, max]), [[8, 4, 4]])
+  assert.deepEqual(mobs.spawns('cool:bull').map(({ weight, min, max }) => [weight, min, max]), [[2, 2, 3]])
+  // Mojang has no rules for it, or none that Java's go by, or it is none that comes by itself.
+  assert.deepEqual(told({ goat: rulesFor('goat', [bringing(3, 1, 1, 'desert')]) }, 'goat')[0], { mob: 'minecraft:goat', spawns: [{ biomes: [desert], weight: 3, min: 1, max: 1 }] })
+  assert.match(told({ pig: rulesFor('pig', [bringing(3, 1, 1, 'desert')]) }, 'pig')[1][0], /to compare/)
+  assert.match(told({ villager: rulesFor('villager_v2', [bringing(3, 1, 1, 'desert')]) }, 'villager_v2')[1][0], /no such mob/)
 })
 
 test('structures with the names that things have in Flint', () => {
@@ -822,4 +936,13 @@ test("sounds in place of the game's own", () => {
   })
   assert.deepEqual(Object.keys(java).sort(), ['minecraft/sounds.json', 'minecraft/sounds/marsh/cool/moo.ogg', 'minecraft/sounds/marsh/cool/step.ogg', 'minecraft/sounds/marsh/mob/pig/say1.ogg'])
   assert.match(found[0], /0 pictures and 3 sounds on Java too/)
+})
+
+test('shapes as they were written before 1.12', () => {
+  const box = name => ({ name, cubes: [{ origin: [0, 0, 0], size: [1, 1, 1], uv: [0, 0] }] })
+  const all = shapesOf([{ 'geometry.a': { bones: [box('head')] }, 'geometry.b:geometry.a': { bones: [box('hat')] }, 'geometry.c': { texturewidth: 32, textureheight: 16, bones: [] }, 'geometry.d:geometry.c': { bones: [] } }])
+  const size = name => [all.get(name).description.texture_width, all.get(name).description.texture_height]
+  // (How high a picture is goes by the picture, where nobody says it.)
+  assert.deepEqual(['geometry.a', 'geometry.b', 'geometry.c', 'geometry.d'].map(size), [[64, undefined], [64, undefined], [32, 16], [32, 16]])
+  assert.deepEqual(all.get('geometry.b').bones.map(({ name }) => name), ['head', 'hat'])
 })
