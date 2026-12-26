@@ -12,7 +12,10 @@ public class GroundPlugin extends Plugin {
 
     @Override
     public void onEnable() {
-        new Command("sums").run(call -> call.reply("sums: " + sums()));
+        new Command("sums").run(call -> {
+            sums();
+            parts(call, 0);
+        });
         new Command("job").run(call -> {
             Jobs.start("sum", "1000".getBytes(), end -> call.reply("job: " + new String(end.value())));
             Jobs.start("sum", "many".getBytes(), end -> call.reply("job: " + end.error().lines().findFirst().orElse("")));
@@ -91,7 +94,7 @@ public class GroundPlugin extends Plugin {
     }
 
     /** What the SDKs for other languages work out, too. */
-    private static String sums() {
+    private static void sums() {
         var dice = new Dice(-1, 3, -4, 9);
         same(List.of(dice.roll(), dice.roll(), dice.roll()), List.of((int) 3_256_867_271L, 1_349_137_909, 1_475_694_183));
         same(Math.round(new Noise(1L << 40 | 99, 3).at(1.25, -7.5, 1000.125) * 1e12), -156_054_760_729L);
@@ -107,26 +110,25 @@ public class GroundPlugin extends Plugin {
         same(List.of(b.get(0, 0, 0), b.get(1, 0, 0), b.get(3, 0, 0), b.get(4, 0, 0)), List.of("minecraft:oak_stairs[facing=east]", "minecraft:stone", "", ""));
         same(a.replace("oak_stairs", "stone"), 2);
         same(a.count(), List.of(new Pair<>("minecraft:stone", 2), new Pair<>("minecraft:oak_planks", 1)));
-        parts();
-        return "right";
     }
 
-    /** Pieces lie where the whole would, however it is turned. */
-    private static void parts() {
+    /** Pieces lie where the whole would, however it is turned. (One way in a tick: all at once is much for a slow computer.) */
+    private static void parts(CommandCall call, int way) {
+        int turns = TemplateTurn.values().length;
+        if (way == turns * TemplateMirror.values().length) {
+            call.reply("sums: right");
+            return;
+        }
         var area = new BlockArea(70, 3, 41);
         for (int i = 0; i < area.blocks().length; i++) area.blocks()[i] = area.kind("b" + i % 97);
         area.setContents(69, 2, 40, "{a:1}");
         var whole = new Building(area).withEntities(new BuildingEntity(33.5, 2, 40.9, "{id:\"cow\"}"));
         var at = new BlockPos(-5, 31, 100);
-        for (var turn : TemplateTurn.values()) {
-            for (var mirror : TemplateMirror.values()) {
-                var how = new AreaPlacing().withTurn(turn).withMirror(mirror);
-                var parts = whole.parts(at, how);
-                same(put(parts, how), put(List.of(new Building.Piece(at, whole)), how));
-                var last = parts.get(parts.size() - 1);
-                same(last.what().entities().size(), 1);
-            }
-        }
+        var how = new AreaPlacing().withTurn(TemplateTurn.values()[way % turns]).withMirror(TemplateMirror.values()[way / turns]);
+        var parts = whole.parts(at, how);
+        same(put(parts, how), put(List.of(new Building.Piece(at, whole)), how));
+        same(parts.get(parts.size() - 1).what().entities().size(), 1);
+        Timers.after(1, () -> parts(call, way + 1));
     }
 
     private static Map<BlockPos, String> put(List<Building.Piece> list, AreaPlacing how) {
