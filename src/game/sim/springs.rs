@@ -206,7 +206,8 @@ impl Sim {
                 water - 1 + r.next_int_between(1, 2)
             };
         }
-        left -= 1;
+        // (With no water above, an eruption may have no time at all.)
+        left = (left - 1).max(0);
         self.bx.springs.entry(p).or_default().left = Some(left);
         let mut be = self.world.block_entity(p[0], p[1], p[2]).unwrap_or_default();
         be.insert("countdown", Tag::Int(left));
