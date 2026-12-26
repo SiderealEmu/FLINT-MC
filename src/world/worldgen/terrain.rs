@@ -307,7 +307,8 @@ impl Generator {
         g.settings.min_y = min_y.max(0);
         g.settings.height = height.min(384);
         g.settings.sea_level = -63;
-        let column: Vec<u16> = spec.layers.iter().take(height.max(0) as usize).map(|&s| if crate::world::chunk::motion_blocking(s) { s } else { AIR }).collect();
+        // (Structures count the layers there is no room for as well: `getBaseColumn`.)
+        let mut column: Vec<u16> = spec.layers.iter().map(|&s| if crate::world::chunk::motion_blocking(s) { s } else { AIR }).collect();
         let top = column.iter().rposition(|&s| !super::feature::level::is_air(s)).map_or(0, |i| i + 1);
         let cell = |&s: &u16| {
             if super::feature::level::is_air(s) {
@@ -319,6 +320,7 @@ impl Generator {
             }
         };
         g.flat = Some(column[..top].iter().map(cell).collect());
+        column.truncate(height.max(0) as usize);
         // `FlatLevelGeneratorSettings.adjustGenerationSettings`.
         let void = spec.layers.iter().all(|&s| s == AIR);
         let decoration = spec.features && (!void || registry().biomes.get(spec.biome as usize).is_some_and(|b| b.0.trim_start_matches("minecraft:") == "the_void"));
