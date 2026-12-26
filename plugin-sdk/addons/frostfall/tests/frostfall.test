@@ -14,3 +14,12 @@ test A stick with the look of a wand is a stick to the server
   Kim has 1 stick
   console runs clear Kim stick 1
   Kim has 0 stick
+
+test The data pack in it brings a recipe, a function, and words for both editions
+  Alex joins on java speaking de_de
+  Kim joins on bedrock speaking de_de
+  console runs recipe give Kim frostfall:frost_wand
+  console runs execute as @a run function frostfall:wand
+  Kim has 1 stick
+  Kim sees "Er liegt kalt in der Hand."
+  Alex sees "Er liegt kalt in der Hand."

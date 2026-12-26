@@ -55,6 +55,12 @@ pub fn read(world: &Path, fresh: Option<(&[String], &[String])>) -> Vec<String> 
         }
     };
     log::debug!("starting with the data packs {} ({} experiments)", selected.join(", "), features.names().len() - 1);
+    for pack in found.iter().filter(|p| p.assets && selected.contains(&p.id)) {
+        log::info!(
+            "The data pack {} has pictures, sounds or words for players' games as well (assets/), which nobody is sent. In the folder plugins, instead of the world's datapacks, all of it works, on Java and on Bedrock",
+            pack.id
+        );
+    }
     if old && packs::safe_mode() && !plugin_packs::get().is_empty() {
         log::warn!("Safe mode leaves out what plugins add to the world too: new land will not have it");
     }

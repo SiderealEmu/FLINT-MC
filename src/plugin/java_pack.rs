@@ -1,10 +1,15 @@
 //! A resource pack for Java's game as a plugin (`plugins/cool.zip`): Java players get it as it is, and Bedrock players what
 //! their game can show of it too, under its own names: pictures of the game's own things, sounds, names, signs in texts. It
 //! goes the way of Bedrock's texture packs (plugin-sdk/js/scripts/addon/game-looks.js), the other way round.
+//!
+//! A data pack can be in the same file (`data/`), as many are that bring looks of their own, or alone. The server has it like
+//! one in the world's `datapacks` folder, among the files that plugins bring (`game::plugin_packs`).
 
 use super::addons::game_file;
+use super::languages::Texts;
 use super::repaint::{self, Bedrocks, FLIPBOOKS};
-use super::{PackEdition, PackFile, PictureMoves};
+use super::{PackEdition, PackFile, PictureMoves, WorldFile, WorldFileMode};
+use crate::game::sim::packmeta;
 use crate::skin::image::Image;
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,6 +26,18 @@ pub struct Made {
     pub texts: usize,
     /// What the pack says of how items look, which `plugin::item_looks` reads.
     pub items: usize,
+    pub rest: Rest,
+}
+
+/// What of a pack is for the server itself.
+#[derive(Default)]
+pub struct Rest {
+    /// The files of the data pack in it.
+    pub world: Vec<WorldFile>,
+    /// What that takes away of the packs below it: `pack.mcmeta` with its `filter`.
+    pub filter: Option<Value>,
+    /// The pack's words by their keys. Java's game puts them into texts itself, for Bedrock's the server does.
+    pub words: Texts,
 }
 
 /// The file that says of a folder or an archive that it is a pack of Java's.
@@ -32,7 +49,9 @@ impl Made {
     /// What there is to say of it, as JSON.
     pub fn told(&self) -> Value {
         let java = self.files.iter().filter(|f| f.edition == PackEdition::Java).count();
-        json!({ "java": java, "pictures": self.pictures, "sounds": self.sounds, "texts": self.texts, "items": self.items, "notes": self.notes })
+        let (data, words) = (self.rest.world.len(), self.rest.words.values().map(BTreeMap::len).max());
+        let (pictures, sounds) = (self.pictures, self.sounds);
+        json!({ "java": java, "data": data, "words": words, "pictures": pictures, "sounds": sounds, "texts": self.texts, "items": self.items, "notes": self.notes })
     }
 }
 
@@ -80,27 +99,25 @@ fn root(names: &[String]) -> Option<&str> {
     names.iter().filter_map(|n| n.strip_suffix(META)).filter(|r| r.is_empty() || r.ends_with('/')).min_by_key(|r| r.len())
 }
 
-/// The files below `assets/` that this version of the game takes out of the pack, and where each is: some lie in folders
-/// (`overlays`) that only some versions look into.
-fn layers(names: &[String], read: &Files) -> Result<BTreeMap<String, String>, String> {
-    let root = root(names).ok_or_else(|| format!("there is no {META} in it"))?;
-    let about = loose(&read(&format!("{root}{META}"))?).ok_or_else(|| format!("{META} is not JSON"))?;
-    let mut folders = vec![root.to_string()];
-    for one in about["overlays"]["entries"].as_array().into_iter().flatten() {
-        if let Some(folder) = one["directory"].as_str().filter(|_| is_for(one, crate::java::RESOURCE_PACK_FORMAT.into())) {
-            folders.push(format!("{root}{folder}/"));
-        }
-    }
+/// The files below `inner` (`assets/`, `data/`) that this version of the game takes out of the pack in `root`, and where
+/// each is: some lie in `folders` of their own (`overlays`), which only some versions look into.
+fn layers(names: &[String], root: &str, folders: &[String], inner: &str) -> BTreeMap<String, String> {
     let mut found = BTreeMap::new();
-    for folder in folders {
-        let folder = format!("{folder}assets/");
+    for folder in std::iter::once(format!("{root}{inner}")).chain(folders.iter().map(|f| format!("{root}{f}/{inner}"))) {
         for name in names {
             if let Some(path) = name.strip_prefix(&folder).filter(|p| !p.is_empty() && !p.ends_with('/') && !is_litter(p)) {
                 found.insert(path.to_string(), name.clone());
             }
         }
     }
-    if found.is_empty() { Err("there is nothing in it for players' games (no assets/)".into()) } else { Ok(found) }
+    found
+}
+
+/// The folders of a pack's `overlays` that players' games look into.
+fn for_players(about: &Value) -> Vec<String> {
+    let all = about["overlays"]["entries"].as_array().into_iter().flatten();
+    let fits = all.filter(|one| is_for(one, crate::java::RESOURCE_PACK_FORMAT.into()));
+    fits.filter_map(|one| one["directory"].as_str().map(str::to_string)).collect()
 }
 
 /// Whether a folder is for the game with packs of this format, as `formats` or the newer two words say.
@@ -130,10 +147,19 @@ fn moves(meta: &Value) -> Option<PictureMoves> {
     Some(PictureMoves { ticks: ticks as u16, blend: about["interpolate"].as_bool().unwrap_or(false), order })
 }
 
-/// All that players of both editions get of a pack with these files.
+/// All that there is in a pack with these files: what players of both editions get of it, and what the server has of it.
 pub fn read(names: &[String], read: &Files) -> Result<Made, String> {
-    let mut all = layers(names, read)?;
+    let root = root(names).ok_or_else(|| format!("there is no {META} in it"))?;
+    let about = loose(&read(&format!("{root}{META}"))?).ok_or_else(|| format!("{META} is not JSON"))?;
+    let mut all = layers(names, root, &for_players(&about), "assets/");
     let mut made = Made::default();
+    if names.iter().any(|n| n.strip_prefix(root).is_some_and(|n| n.split('/').take(2).any(|part| part == "data"))) {
+        data(names, root, &about, read, &mut made);
+    }
+    if all.is_empty() && made.rest.world.is_empty() {
+        let why = made.notes.pop_first().unwrap_or_else(|| "no assets/ for players' games, and no data/ for the server".into());
+        return Err(format!("there is nothing in it to use: {why}"));
+    }
     // (Copies that somebody forgot, for the most part.)
     let plain = |path: &str| path.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_-./".contains(&b));
     let odd: Vec<String> = all.keys().filter(|path| !plain(path)).cloned().collect();
@@ -173,6 +199,13 @@ pub fn read(names: &[String], read: &Files) -> Result<Made, String> {
         let bytes = have(&path)?;
         Some((bytes, value(&format!("{path}.mcmeta")).as_ref().and_then(moves)))
     };
+    for path in all.keys() {
+        let Some(language) = path.split_once("/lang/").and_then(|(_, file)| file.strip_suffix(".json")) else { continue };
+        let words = made.rest.words.entry(language.to_string()).or_default();
+        let texts = value(path).unwrap_or_default();
+        words.extend(texts.as_object().into_iter().flatten().filter_map(|(key, text)| Some((key.clone(), text.as_str()?.to_string()))));
+    }
+
     let names: Vec<&str> = all.keys().filter_map(|p| p.strip_prefix("minecraft/textures/")?.strip_suffix(".png")).collect();
     let Bedrocks { files, books, notes } = repaint::bedrock_files(&names, &picture);
     made.pictures = files.len();
@@ -208,6 +241,31 @@ pub fn read(names: &[String], read: &Files) -> Result<Made, String> {
         made.notes.insert("other shapes for the game's own blocks (models/block/, blockstates/) are for Java players only".into());
     }
     Ok(made)
+}
+
+/// The data pack that is in it as well. Vanilla's own reader says which of its folders count (`packmeta`).
+fn data(names: &[String], root: &str, about: &Value, read: &Files, made: &mut Made) {
+    let folders = match packmeta::overlays(about) {
+        Ok(folders) => folders,
+        Err(why) => {
+            made.notes.insert(format!("the data pack in it (data/) is left out: {META} says it wrong: {why}"));
+            return;
+        }
+    };
+    for (path, file) in layers(names, root, &folders, "data/") {
+        match read(&file) {
+            Ok(contents) => made.rest.world.push(WorldFile { path, contents, mode: WorldFileMode::Replace }),
+            Err(why) => {
+                made.notes.insert(why);
+            }
+        }
+    }
+    made.rest.filter = about.get("filter").map(|filter| json!({ "filter": filter }));
+    let experiments = about["features"]["enabled"].as_array().into_iter().flatten().filter_map(Value::as_str);
+    let experiments: Vec<&str> = experiments.filter(|e| !matches!(*e, "vanilla" | "minecraft:vanilla")).collect();
+    if !experiments.is_empty() {
+        made.notes.insert(format!("it is made for a world with experiments: {}", experiments.join(", ")));
+    }
 }
 
 /// What Bedrock calls the texts that Java has under a key: those that say the same in English, of the same kind of thing.
@@ -412,7 +470,8 @@ mod tests {
         let why = |files: &[(&str, &str)]| made(files).err().unwrap_or_default();
         assert!(why(&[("assets/a.txt", "")]).contains("no pack.mcmeta"));
         assert!(why(&[("pack.mcmeta", "{"), ("assets/a/b.txt", "")]).contains("not JSON"));
-        assert!(why(&[("pack.mcmeta", "{}"), ("data/a/b.json", "{}")]).contains("no assets/"));
+        assert!(why(&[("pack.mcmeta", "{}"), ("other/a/b.json", "{}")]).contains("no assets/"));
+        assert!(why(&[("pack.mcmeta", r#"{"overlays": {}}"#), ("data/a/b.json", "{}")]).contains("No key entries"));
         let made = made(&[
             ("pack.mcmeta", "{}"),
             ("assets/minecraft/models/a.json", "// a word\n{\"a\": 1}"),
@@ -437,6 +496,39 @@ mod tests {
                 && notes.contains("textures/blocks/stone is not changed"),
             "{notes}"
         );
+    }
+
+    #[test]
+    fn a_data_pack_can_be_in_it() {
+        let meta = json!({
+            "pack": { "description": "" },
+            "filter": { "block": [{ "namespace": "minecraft", "path": "recipe/.*" }] },
+            "features": { "enabled": ["minecraft:vanilla", "redstone_experiments"] },
+            "overlays": { "entries": [
+                { "directory": "now", "formats": [1, 9999], "min_format": 1, "max_format": 9999 },
+                { "directory": "old", "formats": [1, 30], "min_format": 1, "max_format": 30 },
+            ] },
+        });
+        let meta = meta.to_string();
+        let files = [
+            ("P/pack.mcmeta", meta.as_str()),
+            ("P/data/cool/function/a.mcfunction", "say 1"),
+            ("P/data/cool/function/b.mcfunction", "say 2"),
+            ("P/now/data/cool/function/b.mcfunction", "say 3"),
+            ("P/old/data/cool/function/a.mcfunction", "say 4"),
+            ("P/data/.DS_Store", ""),
+            ("P/assets/cool/lang/en_us.json", r#"{"item.cool.wand": "Wand", "odd": 1}"#),
+            ("P/assets/other/lang/en_us.json", r#"{"item.other": "Other"}"#),
+        ];
+        let Rest { world, filter, words } = made(&files).map(|m| m.rest).unwrap();
+        let world: Vec<(&str, &[u8])> = world.iter().map(|f| (f.path.as_str(), f.contents.as_slice())).collect();
+        assert_eq!(world, [("cool/function/a.mcfunction", b"say 1".as_slice()), ("cool/function/b.mcfunction", b"say 3")]);
+        assert_eq!(filter.unwrap()["filter"]["block"][0]["namespace"], "minecraft");
+        assert_eq!(words["en_us"], BTreeMap::from([("item.cool.wand".to_string(), "Wand".to_string()), ("item.other".into(), "Other".into())]));
+        // It needs no other half.
+        let alone = made(&files[..2]).unwrap();
+        assert_eq!((alone.files.len(), alone.rest.world.len()), (0, 1));
+        assert!(format!("{:?}", alone.notes).contains("experiments: redstone_experiments"));
     }
 
     #[test]

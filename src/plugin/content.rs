@@ -1183,6 +1183,8 @@ pub struct Declared {
     pub look: Vec<(String, super::LookSetting)>,
     /// What each plugin says in several languages (`plugin::languages`).
     pub languages: Vec<(String, Arc<super::languages::Texts>)>,
+    /// The words of packs for Java's game.
+    pub words: super::languages::Texts,
 }
 
 /// What the plugins declared with everything wrong left out, in the order the server
@@ -1520,7 +1522,7 @@ pub fn check(mut declared: Declared) -> Checked {
         m.wrong_cues(there).iter().for_each(|why| log::warn!("plugin {}: for players: {why}", split(&m.id).0));
     }
     let menu_pictures = menu_pictures::check(declared.menu_pictures, &mut left_out);
-    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, looks_of_players, sounds, mobs, mob_changes, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages), left_out }
+    Checked { names: declared.names, order, items, blocks, icons, menu_pictures, models, pictures: declared.pictures, own_body: declared.own_body, toasts: declared.toasts, leaves, looks_of_players, sounds, mobs, mob_changes, extra, moves, skins, paintings, particles, translated: Names::new(declared.languages).with(declared.words), left_out }
 }
 
 /// The plugins' categories in Bedrock's creative inventory: one for each plugin in each tab it

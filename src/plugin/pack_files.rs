@@ -164,8 +164,8 @@ pub fn check(files: Vec<(String, PackFile)>, look: Vec<(String, LookSetting)>) -
     // (Each edition's players download only theirs.)
     let mut bytes = [0; 2];
     let mut whose = BTreeMap::new();
-    // What is left out, by why.
-    let mut not: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
+    // What is left out, by why. (Two packs for the looks of the same things are nothing wrong.)
+    let mut not: BTreeMap<(String, log::Level, String), Vec<String>> = BTreeMap::new();
     for (plugin, f) in files {
         let edition = if f.edition == PackEdition::Java { "Java" } else { "Bedrock" };
         let java = usize::from(f.edition == PackEdition::Java);
@@ -176,19 +176,20 @@ pub fn check(files: Vec<(String, PackFile)>, look: Vec<(String, LookSetting)>) -
         if into.get(&path) == Some(&f.contents) {
             continue;
         }
-        let why = problem(&f).or_else(|| match () {
+        let error = |why: String| Some((log::Level::Error, why));
+        let why = problem(&f).and_then(error).or_else(|| match () {
             _ if into.contains_key(&path) && !is_list(&path) => {
                 let first = whose.get(&(edition, path.clone())).map_or("another plugin", String::as_str);
-                Some(format!("{first} brings another one for that path, and the first one counts"))
+                Some((log::Level::Warn, format!("{first} brings another one for that path, and the first one counts")))
             }
-            _ if into.len() >= MAX_FILES => Some(format!("a pack holds at most {MAX_FILES} files of plugins")),
+            _ if into.len() >= MAX_FILES => error(format!("a pack holds at most {MAX_FILES} files of plugins")),
             _ if bytes[java] + f.contents.len() > MAX_ALL_BYTES => {
-                Some(format!("all plugins' files for one edition are together at most {} MiB", MAX_ALL_BYTES >> 20))
+                error(format!("all plugins' files for one edition are together at most {} MiB", MAX_ALL_BYTES >> 20))
             }
             _ => None,
         });
         match why {
-            Some(why) => not.entry((plugin, why)).or_default().push(format!("the {edition} pack file \"{}\"", f.path)),
+            Some((level, why)) => not.entry((plugin, level, why)).or_default().push(format!("the {edition} pack file \"{}\"", f.path)),
             None => {
                 bytes[java] += f.contents.len();
                 let both = into.get(&path).and_then(|first| joined(&path, first, &f.contents));
@@ -197,11 +198,11 @@ pub fn check(files: Vec<(String, PackFile)>, look: Vec<(String, LookSetting)>) -
             }
         }
     }
-    for ((plugin, why), files) in not {
+    for ((plugin, level, why), files) in not {
         // (Whole packs that change the same things would fill the log.)
         let more = files.len().saturating_sub(4);
         let named = files[..files.len() - more].join(", ") + &if more > 0 { format!(" and {more} more") } else { String::new() };
-        log::error!("plugin {plugin}: {named} {} left out: {why}", if files.len() > 1 { "are" } else { "is" });
+        log::log!(level, "plugin {plugin}: {named} {} left out: {why}", if files.len() > 1 { "are" } else { "is" });
     }
     for (plugin, s) in look {
         let why = if s.name.is_empty()

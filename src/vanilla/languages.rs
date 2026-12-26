@@ -26,6 +26,7 @@ const AGAIN: Duration = Duration::from_secs(600);
 const PATIENCE: Duration = Duration::from_secs(10);
 
 /// The texts of one language, by the game's keys (`block.minecraft.stone`).
+#[derive(Clone, Debug, PartialEq)]
 pub struct Words(Vec<(Box<str>, Box<str>)>);
 
 impl Words {

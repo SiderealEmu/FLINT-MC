@@ -191,7 +191,8 @@ Java players get its files as they are. For Bedrock's game Flint knows what the 
 | Pictures of blocks, items, mobs, armour, the sky and colours of leaves and grass (`assets/minecraft/textures/`) | yes | more than 2,300 of about 2,900. What is one picture there and several here (grass at the side of a block, dyed leather, a sheep and its wool, both halves of a chest, 31 of the 52 paintings) is put together, with the game's own for what the pack leaves out |
 | How pictures move (`.png.mcmeta`) | yes | those of blocks. Items stand still |
 | Sounds (`sounds.json`, files by the names of the game's own), also new ones for `/playsound cool:chime` | yes | yes |
-| Texts (`lang/`) | yes | what says the same in both games: items, blocks, mobs and much of the menus, in 29 languages |
+| Texts of the game (`assets/minecraft/lang/`) | yes | what says the same in both games: items, blocks, mobs and much of the menus, in 29 languages |
+| Words of the pack's own (`assets/cool/lang/`), which commands, books and item names ask for with `{translate:"cool.hello"}` | yes | yes, each player in their own language: the server puts them into the text |
 | Signs for texts (`font/default.json`, with a picture for `\uE200`) | yes | yes, as tall as a line. From `E000` to `E1FF` Bedrock's game has signs of its own, for the buttons of controllers, which are gone then. Flint's own begin at `E300` |
 | Items with a look of their own (`items/`, `models/`), given out as `minecraft:stick[item_model="cool:wand"]` or with `custom_model_data`, and other shapes for the game's own items | yes | [yes](#items-with-a-look-of-their-own) |
 | What armour looks like when it is worn (`equipment/`), for items whose `equippable` names it | yes | yes, on players |
@@ -201,8 +202,25 @@ Java players get its files as they are. For Bedrock's game Flint knows what the 
 - It is a plugin like the others: `/plugins` lists it by its file's name, and what the log says at the start is how much of it Bedrock players have.
 - The limits are those of [other texture packs](#texture-packs-and-what-an-add-on-changes-of-the-games-looks): 64 MB for each edition, 8 MB for one file. Packs
   with 16 to 64 pixels to a block fit easily, and make for a quick join.
-- A data pack is no plugin: it belongs into the world's `datapacks` folder.
 - [`plugin-sdk/addons/frostfall.zip`](../addons/frostfall.zip) is a small one to look at, unpacked: a folder whose name ends in `.zip` works as well.
+
+### Data packs, and packs that are both
+
+Many packs are a data pack and a resource pack in one file, with `data/` beside `assets/`: new structures and the pictures of what
+lies in them, or a wand, its recipe and its look. In the world's `datapacks` folder only the first half counts, as in Minecraft, and
+players have to get the pictures some other way. In `plugins/` the whole of it works, for players of both editions:
+
+```text
+plugins/
+  dungeons-and-taverns.zip
+```
+
+- **What is in `data/`** is read as if it lay in `datapacks`: recipes, loot, functions, advancements, biomes, structures, dimensions. It goes
+  [below the world's own packs](land.md#world-generation-and-other-data-pack-files), like the files that other plugins bring, and `/datapack list` names it `plugin/<id>`.
+- **A data pack alone** works there as well. It is only a matter of where you like it better.
+- It is read once, when the server starts. After a change of it start the server anew: `/reload` does not look at it again.
+- Put a pack that shapes the land there before the world is made, or new land will not fit the old.
+- The log says at the start if a pack in `datapacks` has something for players that they do not get there.
 
 ### Items with a look of their own
 

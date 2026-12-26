@@ -45,6 +45,8 @@ struct Seen {
 struct Guest {
     name: String,
     edition: Edition,
+    /// The language of the player's game (`de_de`), if the test names one.
+    language: Option<Arc<str>>,
     id: i32,
     online: bool,
     events: Option<super::super::EventRx>,
@@ -146,8 +148,9 @@ fn plain(s: &str) -> String {
     strip_codes(s).chars().filter(|c| !('\u{e000}'..='\u{f8ff}').contains(c)).collect()
 }
 
+/// The same of a text that whoever reads it (`text::read_by`) has in a language of their own.
 fn told(t: &Text) -> String {
-    plain(&t.to_plain())
+    plain(&t.to_tested())
 }
 
 /// Whether a line that looks at one part of the screen, or at all of it, sees what is there. (The
@@ -184,6 +187,7 @@ impl Guest {
         Guest {
             name: name.to_string(),
             edition: Edition::Java,
+            language: None,
             id: 0,
             online: false,
             events: None,
@@ -208,6 +212,7 @@ impl Guest {
 
     /// What the connection would send, as a player's client shows it. True: it is over.
     fn take(&mut self, event: &Event, step: usize) -> bool {
+        let _read = crate::text::read_by(self.language.as_ref());
         if event.places().is_some() {
             self.placed += 1;
             (self.speed, self.on_ground) = ([0.0; 3], false);
@@ -825,6 +830,7 @@ impl Play<'_> {
             self.sim.admin_op(uuid, name, None, None);
         }
         let language = crate::vanilla::languages::named(j.language.as_deref().unwrap_or("en_us"));
+        self.guests[i].language = j.language.is_some().then(|| language.as_str().into());
         self.sim.handle(ToGame::Speaks { uuid, language });
         let game = match self.guests[i].edition {
             Edition::Java => PlayedOn { version: crate::java::VERSION_NAME.into(), brand: "vanilla".into(), ..Default::default() },
@@ -963,6 +969,7 @@ impl Play<'_> {
 
     /// What is on a player's screen right now.
     fn screen(&self, g: &Guest) -> Vec<(Spot, String)> {
+        let _read = crate::text::read_by(g.language.as_ref());
         let mut out: Vec<(Spot, String)> = Vec::new();
         out.extend(g.bars.values().map(|b| (Spot::BossBar, b.clone())));
         out.extend(g.sidebar_lines().into_iter().map(|l| (Spot::Sidebar, l)));
@@ -1014,7 +1021,15 @@ impl Play<'_> {
     fn is_meant(&self, pick: &Pick, item: &ItemStack) -> Result<bool, String> {
         Ok(match pick {
             Pick::Slot(_) => false,
-            Pick::Named(name) => !item.is_empty() && self.called(item) == *name,
+            Pick::Named(name) => {
+                // (In the language of anybody who plays.)
+                let languages = std::iter::once(None).chain(self.guests.iter().filter_map(|g| g.language.as_ref()).map(Some));
+                let mut names = languages.map(|language| {
+                    let _read = crate::text::read_by(language);
+                    self.called(item)
+                });
+                !item.is_empty() && names.any(|n| n == *name)
+            }
             Pick::Item(what) => commands::item_matches(&crate::command::args::item_filter(what).map_err(|e| told(&e.msg()))?, item),
         })
     }

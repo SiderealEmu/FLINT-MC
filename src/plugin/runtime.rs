@@ -1209,9 +1209,9 @@ impl Runtime {
             }
             let told = call(p, &mut NoServer, For::Itself, None, |b, s| b.call_content(s));
             p.store.data_mut().timeout = usual;
-            let packed = addon.map(|addon| {
+            let (packed, rest) = addon.map_or_else(Default::default, |addon| {
                 addon.close();
-                addon.packed()
+                (addon.packed(), addon.rest())
             });
             if let Some(mut c) = told {
                 game_pictures::fill(&p.info.id, &mut c, &crate::vanilla::client::find, &mut away, &mut out.notes);
@@ -1246,6 +1246,14 @@ impl Runtime {
                 out.land.extend(c.land.into_iter().map(|l| (p.info.id.clone(), l)));
                 if !c.world_files.is_empty() {
                     out.world_files.push(PluginPack::new(&p.info.id, &p.info.name, c.world_files));
+                } else if !rest.world.is_empty() {
+                    out.world_files.push(PluginPack { filter: rest.filter, ..PluginPack::new(&p.info.id, &p.info.name, rest.world) });
+                }
+                for (language, words) in rest.words {
+                    let all = out.words.entry(language).or_default();
+                    words.into_iter().for_each(|(key, word)| {
+                        all.entry(key).or_insert(word);
+                    });
                 }
                 out.sounds.extend(c.sounds.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.mobs.extend(c.mobs.into_iter().map(|m| (p.info.id.clone(), m)));
@@ -1255,7 +1263,7 @@ impl Runtime {
                 out.own_body |= c.own_body;
                 let maker = p.store.data().pool.as_ref().map(|(_, maker)| maker);
                 out.toasts |= maker.is_some_and(|m| calls_of(m.code.pre.instance_pre().component(), &m.engine).iter().any(|c| c == super::toasts::CALL));
-                out.pack_files.extend(c.pack_files.into_iter().chain(packed.into_iter().flatten()).map(|f| (p.info.id.clone(), f)));
+                out.pack_files.extend(c.pack_files.into_iter().chain(packed).map(|f| (p.info.id.clone(), f)));
                 out.player_animations.extend(c.player_animations.into_iter().map(|a| (p.info.id.clone(), a)));
                 out.skins.extend(c.skins.into_iter().map(|s| (p.info.id.clone(), s)));
                 out.particles.extend(c.particles.into_iter().map(|k| (p.info.id.clone(), k)));
