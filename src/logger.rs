@@ -160,11 +160,6 @@ fn put(line: String, matters: bool) {
     }
 }
 
-/// Show text that is no log line of the server's: what a plugin prints by itself.
-pub fn show(text: String) {
-    put(text, false);
-}
-
 /// From now on what is logged goes into a file too, with what was so far; or none of it does.
 /// `fresh`: a server starts, and does not go on where another one is (a live update).
 pub fn to_file(to: &logfile::Settings, fresh: bool) {

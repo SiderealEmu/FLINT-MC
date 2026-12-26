@@ -80,6 +80,7 @@ pub mod pictures;
 mod pieces;
 pub mod player_moves;
 pub mod powers;
+mod prints;
 pub mod recipes;
 pub mod room;
 mod runtime;

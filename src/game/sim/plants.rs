@@ -684,10 +684,12 @@ impl Sim {
             Meets::Block(draws, state, p) => {
                 self.turn_of_block(p);
                 let mut dice = turn.dice_of(p, &draws);
+                let before = self.world.block_changes();
                 if registry().info(state).has(flag::RANDOM_TICKS) {
                     self.random_tick_with(state, p, &mut dice);
                 }
-                let state = self.bs(p);
+                // (Mostly nothing came of it, and it is still there.)
+                let state = if self.world.block_changes() == before { state } else { self.bs(p) };
                 if behavior::fluid(state).0 == LAVA {
                     self.lava_random_tick(p, &mut dice);
                 }

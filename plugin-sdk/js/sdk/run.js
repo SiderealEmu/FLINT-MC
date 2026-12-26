@@ -69,6 +69,11 @@ for (const [name, command] of Object.entries(plugin.commands ?? {})) {
   commands.set(name, { run, complete, typed: Boolean(forms?.length), spec: convert('CommandSpec', written, `commands.${name}`) })
 }
 
+// The one somebody typed: a command's own name comes before another's alias.
+const lower = name => name.toLowerCase()
+const commandOf = name =>
+  commands.get(name) ?? [...commands].find(([own]) => lower(own) === name)?.[1] ?? [...commands.values()].find(c => c.spec.aliases.some(a => lower(a) === name))
+
 // Words that texts can hold in braces, by what stands behind the plugin's id and a dot.
 const words = new Map()
 for (const [name, word] of Object.entries(plugin.words ?? {})) {
@@ -126,7 +131,7 @@ function answer(event, value) {
 
 // Commands that the plugin object holds.
 function runCommand(sender, name, args) {
-  const command = commands.get(name)
+  const command = commandOf(name)
   if (!command) return undefined
   const player = sender.tag === 'player' ? sender.val : undefined
   let now = true
@@ -145,7 +150,7 @@ function runCommand(sender, name, args) {
   return done === false ? 'cancel' : 'allow'
 }
 function completeCommand(sender, name, args) {
-  const command = commands.get(name)
+  const command = commandOf(name)
   if (!command?.complete) return undefined
   const player = sender.tag === 'player' ? sender.val : undefined
   const typed = (args.at(-1) ?? '').toLowerCase()

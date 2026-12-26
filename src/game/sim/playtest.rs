@@ -1558,6 +1558,7 @@ mod tests {
             "quiz" | "ground-python" => "FLINT_REQUIRE_PYTHON_PLUGIN",
             "contest" | "homes" | "hello-java" | "hello-kotlin" | "ground" => "FLINT_REQUIRE_JAVA_PLUGIN",
             "course" | "hello-go" | "strain" => "FLINT_REQUIRE_GO_PLUGIN",
+            "auction" | "hello-csharp" | "strain-csharp" => "FLINT_REQUIRE_CSHARP_PLUGIN",
             _ => "FLINT_REQUIRE_PLUGIN_TESTS",
         };
         if !wasm.exists() && std::env::var_os(must).is_none() {
@@ -1600,10 +1601,11 @@ mod tests {
         names.retain(|n| !["misbehave", "flood"].contains(&n.as_str()));
         names.sort();
         assert!(names.iter().all(|n| example(n).join("tests").is_dir()), "an example has no tests: {names:?}");
-        // One in JavaScript, one in Python, and those in Java, Kotlin and Go.
+        // One in JavaScript, one in Python, and those in Java, Kotlin, Go and C#.
         names.extend(["../js/examples/fortune", "../python/examples/quiz"].map(String::from));
         names.extend(["examples/contest", "examples/homes", "examples/hello-java", "examples/hello-kotlin", "tests/ground"].map(|n| format!("../java/{n}")));
         names.extend(["examples/course", "examples/hello-go", "tests/strain"].map(|n| format!("../go/{n}")));
+        names.extend(["examples/auction", "examples/hello-csharp", "tests/strain-csharp"].map(|n| format!("../csharp/{n}")));
         names.extend(["../js/test/ground-js", "../python/tests/ground-python"].map(String::from));
         let mut wrong = Vec::new();
         for name in names.iter().skip(quarter).step_by(4) {

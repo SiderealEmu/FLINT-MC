@@ -873,10 +873,11 @@ pub(in crate::game::sim) fn mobs_in_structure<V: BlockView>(world: &World, regio
         if sites.is_empty() {
             return None;
         }
-        // `isInNetherFortressBounds`.
-        if cat == Category::Monster && region.block(p[0], p[1] - 1, p[2]) == crate::game::kind::default_state("nether_bricks") {
-            let fortress = structure::registry().def("fortress");
-            if sites.iter().any(|s| Some(s.def) == fortress && s.holds(p)) {
+        // `isInNetherFortressBounds`. (The block last: hardly any structure is a fortress.)
+        if cat == Category::Monster {
+            static FORTRESS: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+            let fortress = *FORTRESS.get_or_init(|| structure::registry().def("fortress"));
+            if sites.iter().any(|s| Some(s.def) == fortress && s.holds(p)) && region.block(p[0], p[1] - 1, p[2]) == crate::game::kind::default_state("nether_bricks") {
                 return Some(spawn::fortress_enemies());
             }
         }

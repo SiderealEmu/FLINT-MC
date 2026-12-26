@@ -413,20 +413,19 @@ pub enum Made {
     One(u8),
     /// Two numbers, and a bit for each block: it is the second.
     Two([u8; 2], [u16; 4]),
-    /// Up to four in the order they come, and two bits for each block.
-    Four([u8; 4], [u16; 8]),
     More,
+}
+
+/// The number in the first of these lanes.
+#[inline(always)]
+fn first_of<const B: u32, const N: usize>(c: &[u64; N], at: &[u64; N]) -> Option<u64> {
+    let i = at.iter().position(|w| *w != 0)?;
+    Some(c[i] >> (at[i].trailing_zeros() / B * B) & ((1 << B) - 1))
 }
 
 /// The numbers of a cube, x fastest, then z, are of `B` bits: four (and `N` is 4) or eight (8).
 #[inline(always)]
 pub fn cube<const B: u32, const N: usize>(c: &[u64; N]) -> Made {
-    /// The number in the first of these lanes.
-    #[inline(always)]
-    fn first_of<const B: u32, const N: usize>(c: &[u64; N], at: &[u64; N]) -> Option<u64> {
-        let i = at.iter().position(|w| *w != 0)?;
-        Some(c[i] >> (at[i].trailing_zeros() / B * B) & ((1 << B) - 1))
-    }
     let first = c[0] & ((1 << B) - 1);
     let same = first * const { lowest(B) };
     if c.iter().fold(0, |all, w| all | (w ^ same)) == 0 {
@@ -435,50 +434,64 @@ pub fn cube<const B: u32, const N: usize>(c: &[u64; N]) -> Made {
     let not = |v: u64, of: &[u64; N]| -> [u64; N] { std::array::from_fn(|i| other::<B>(c[i], v) & of[i]) };
     let one = not(first, &[highest(B); N]);
     let second = first_of::<B, N>(c, &one).expect("it is not all one");
-    let two = not(second, &one);
-    let Some(third) = first_of::<B, N>(c, &two) else {
-        let half = |i: usize| narrow_one::<B>(one[i] >> (B - 1)) as u16;
-        return Made::Two([first as u8, second as u8], std::array::from_fn(|i| if B == 4 { half(i) } else { half(i * 2) | half(i * 2 + 1) << 8 }));
-    };
-    let three = not(third, &two);
-    let fourth = first_of::<B, N>(c, &three);
-    if fourth.is_some_and(|v| not(v, &three) != [0; N]) {
+    if not(second, &one) != [0; N] {
         return Made::More;
     }
-    let which: [u64; N] = std::array::from_fn(|i| {
-        // The second, third and fourth are 1, 2 and 3.
-        let low = (one[i] & !two[i] | three[i]) >> (B - 1);
-        narrow_two::<B>(low | two[i] >> (B - 2))
-    });
-    let four = std::array::from_fn(|i| if B == 4 { which[i / 2] >> (i % 2 * 16) } else { which[i] } as u16);
-    Made::Four([first, second, third, fourth.unwrap_or(0)].map(|v| v as u8), four)
+    let half = |i: usize| narrow_one::<B>(one[i] >> (B - 1)) as u16;
+    Made::Two([first as u8, second as u8], std::array::from_fn(|i| if B == 4 { half(i) } else { half(i * 2) | half(i * 2 + 1) << 8 }))
 }
 
-/// The numbers of a cube of bytes in the order they come, and each block's place among them in four
-/// bits. None: there are more than sixteen.
-pub fn sixteen(c: &[u64; 8]) -> Option<([u8; 16], [u16; 16])> {
-    let (mut kinds, mut which, mut left) = ([0; 16], [0u64; 8], [highest(8); 8]);
-    let mut n = 0;
-    while let Some(i) = left.iter().position(|w| *w != 0) {
-        if n == 16 {
+/// The numbers of a cube, in the order they come.
+pub struct Kinds<const B: u32, const N: usize> {
+    pub n: usize,
+    pub kinds: [u8; 16],
+    /// How many blocks each is.
+    pub count: [u32; 16],
+    /// For each block which of them it is.
+    pub which: [u64; N],
+    /// Where each is: the highest bits of the lanes.
+    at: [[u64; N]; 16],
+}
+
+impl<const B: u32, const N: usize> Kinds<B, N> {
+    /// A bit for each block that is the `k`-th.
+    pub fn those(&self, k: usize) -> u64 {
+        self.at[k].iter().rev().fold(0, |all, w| all << (64 / B) | narrow_one::<B>(w >> (B - 1)))
+    }
+}
+
+/// None: there are more than sixteen.
+#[inline(always)]
+pub fn kinds<const B: u32, const N: usize>(c: &[u64; N]) -> Option<Kinds<B, N>> {
+    let mut k = Kinds { n: 0, kinds: [0; 16], count: [0; 16], which: [0; N], at: [[0; N]; 16] };
+    let mut left = [highest(B); N];
+    while let Some(v) = first_of::<B, N>(c, &left) {
+        if k.n == 16 {
             return None;
         }
-        let v = c[i] >> (left[i].trailing_zeros() & 56) & 0xff;
-        kinds[n] = v as u8;
-        for ((w, left), &c) in which.iter_mut().zip(&mut left).zip(c) {
-            let not = other::<8>(c, v);
-            *w |= ((*left & !not) >> 7) * n as u64;
-            *left &= not;
+        k.kinds[k.n] = v as u8;
+        let at = &mut k.at[k.n];
+        for i in 0..N {
+            at[i] = left[i] & !other::<B>(c[i], v);
+            left[i] ^= at[i];
+            k.which[i] |= (at[i] >> (B - 1)) * k.n as u64;
         }
-        n += 1;
+        k.count[k.n] = at.iter().map(|w| w.count_ones()).sum();
+        k.n += 1;
     }
-    Some((kinds, nibbles(&which)))
+    Some(k)
 }
 
-/// Bytes below sixteen in four bits each.
+/// A cube's numbers below four in two bits each.
 #[inline(always)]
-pub fn nibbles(c: &[u64; 8]) -> [u16; 16] {
-    std::array::from_fn(|i| (narrow_four::<8>(c[i >> 1]) >> ((i & 1) * 16)) as u16)
+pub fn two_bits<const B: u32, const N: usize>(c: &[u64; N]) -> [u16; 8] {
+    std::array::from_fn(|i| if B == 4 { narrow_two::<B>(c[i / 2]) >> (i % 2 * 16) } else { narrow_two::<B>(c[i]) } as u16)
+}
+
+/// A cube's numbers below sixteen in four bits each.
+#[inline(always)]
+pub fn four_bits<const B: u32, const N: usize>(c: &[u64; N]) -> [u16; 16] {
+    std::array::from_fn(|i| if B == 4 { c[i / 4] >> (i % 4 * 16) } else { narrow_four::<B>(c[i / 2]) >> (i % 2 * 16) } as u16)
 }
 
 /// Which of 32 numbers of two bits are such (a bit for each number).

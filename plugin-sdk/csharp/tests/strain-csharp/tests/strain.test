@@ -1,0 +1,86 @@
+# `flint --test-plugin` plays this, for Java and for Bedrock.
+
+before every test
+  Alex joins as an operator
+
+test memory is tidied up while the server hands things over
+  Alex runs /small
+  Alex sees "small: minecraft:grass_block"
+  Alex runs /large
+  Alex sees "large: 10"
+  Alex runs /garbage
+  Alex sees "garbage: 300000"
+
+test files, waiting and jobs
+  Alex runs /files
+  Alex sees "files: ä 1 2 dir True a file inside"
+  Alex runs /tasks
+  Alex sees "tasks: 8"
+  Alex sees "elsewhere: 499500"
+  # (Its time is the real one, which goes on more slowly than a test's.)
+  wait 1 minute
+  Alex sees "delay: True"
+  Alex runs /jobs
+  Alex sees "jobs: 499999500000, 3 2 1, The input string 'many' was not in a correct format."
+  Alex sees "is no static method"
+
+test the database and the store
+  Alex runs /kept
+  Alex sees "kept: it's'; DROP TABLE homes; -- 1.5 True 2"
+  Alex sees "kept: other 2 False 0"
+  Alex sees "number: 7 5 number"
+
+test settings and words
+  Alex runs /settings
+  Alex sees "settings: Hello 5 Calm 1800 9.5"
+  Alex sees "Alex Calm very Alex else {nobody.knows}"
+
+test forms
+  Alex runs /form
+  Alex presses "Second"
+  Alex sees "chosen: 1"
+  Alex presses "Yes"
+  Alex sees "sure: True"
+
+test commands
+  Alex runs /give @a diamond 3
+  Alex has 3 diamond
+  Alex runs /give nothing
+  Alex sees "nothing is given"
+  Alex runs /pick apple
+  Alex sees "picked apple"
+  Alex runs /refused
+  Alex sees "no_such_block"
+
+test land of its own, areas and buildings
+  Alex runs /land
+  Alex sees "made: "
+  Alex sees "placed: 1682, "
+  Alex sees "built: 1682 in 4 parts, "
+
+test a mistake ends only what it is in
+  Alex says null
+  console sees "NullReferenceException"
+  Alex sees "null"
+  Alex runs /nothing
+  console sees "at Strain.Enable (./Strain.cs:"
+  Alex runs /later
+  wait 1 second
+  console sees "it went wrong later"
+  Alex runs /wrongjob
+  Alex sees "An error occurred"
+  console sees "at Strain.Sum (./Strain.cs:"
+  Alex runs /full
+  console sees "OutOfMemoryException"
+  Alex runs /pick pear
+  Alex sees "picked pear"
+  Alex runs /no
+  console sees "NullReferenceException"
+
+test what a plugin answers
+  Alex says loud
+  Alex sees "LOUD"
+  Alex says second
+  Alex sees "the second one hears it, too"
+  Alex says hush
+  Alex does not see "hush"
