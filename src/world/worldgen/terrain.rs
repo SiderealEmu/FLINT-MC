@@ -589,18 +589,38 @@ impl Generator {
         }
         let mut blocks = land.blocks;
         // What is in chests and the like: nothing, where the plugin says nothing.
-        let holds = blocks.iter().enumerate().filter(|(_, s)| has_block_entity(**s));
-        p.extra.block_entities.extend(holds.map(|(i, _)| (i as u32, None)));
+        // (`plain`: a block that has nothing in it. Mostly the next sixteen are the same.)
+        let mut plain = AIR;
+        for (i, row) in blocks.chunks(16).enumerate() {
+            if *row == [plain; 16] {
+                continue;
+            }
+            for (x, &b) in row.iter().enumerate() {
+                if b == plain {
+                    continue;
+                }
+                if has_block_entity(b) {
+                    p.extra.block_entities.insert((i * 16 + x) as u32, None);
+                } else {
+                    plain = b;
+                }
+            }
+        }
         blocks.resize(self.height as usize * 256, AIR);
         if let Some(beard) = beardifier {
             self.level_ground(&mut blocks, beard, cx, cz, land.dressed.then(|| self.default_block()));
         }
         p.blocks = Layers::from_slice(&blocks);
+        // (Its neighbours have the same noise of ores and caves along their edges.)
+        let mut edges = (land.dressed || own.plan.caves).then(|| self.rs.rim.take([cx, cz]));
         if land.dressed {
-            self.dress(&mut p, &blocks);
+            edges = self.dress(&mut p, &blocks, edges);
         }
         if own.plan.caves {
-            self.dig_caves(own, &mut p, &blocks, beardifier);
+            edges = self.dig_caves(own, &mut p, &blocks, beardifier, edges);
+        }
+        if let Some(edges) = edges {
+            self.rs.rim.leave(*edges);
         }
         p.prime();
         let min_y = self.min_y;
@@ -618,40 +638,64 @@ impl Generator {
 
     /// Give the stone of a plugin's land the ground that belongs to its biomes, as the material
     /// rules do for the game's own: grass, sand or snow where it is open above, deepslate and
-    /// bedrock far down. `blocks` is what the plugin made; its other blocks stay.
-    fn dress(&self, p: &mut Proto, blocks: &[u16]) {
+    /// bedrock far down. `blocks` is what the plugin made; its other blocks stay. `edges`: as in `dig_caves`.
+    fn dress(&self, p: &mut Proto, blocks: &[u16], edges: Option<Box<super::edges::Edges>>) -> Option<Box<super::edges::Edges>> {
         let s = &self.settings;
         let base = ((s.min_y - self.min_y) * 256) as usize;
-        let Some(top) = blocks[base..base + (s.height * 256) as usize].iter().rposition(|&b| b != AIR).map(|i| i as i32 / 256) else { return };
+        let blocks = &blocks[base..base + (s.height * 256) as usize];
+        let used = super::own_ground::used_layers(blocks);
+        if used == 0 {
+            return edges;
+        }
+        let top = used as i32 - 1;
         let vol = Volume::blocks(16, s.height, 16, p.cx << 4, s.min_y, p.cz << 4);
         let with_blocks = Volume::blocks(16, top + 1, 16, vol.min_x, vol.min_y, vol.min_z);
         let mut ctx = Ctx::cached();
+        ctx.edges = edges;
         // (Only carved caves ask it anything, and those come later: `dig_caves`.)
-        let mut aquifer = Aquifer::new(&self.rs, &mut ctx, &vol, self.picker);
+        let mut aquifer = Aquifer::Disabled(self.picker);
         let mut st = State::new(&self.rules, &self.rs, &mut ctx, with_blocks);
         st.open_everywhere();
         st.see_biomes(&p.biomes);
         // The columns as the noise would have left them. A block that is neither stone nor a
         // fluid is nothing to the rules.
         let stone = self.default_block();
-        let cell = |x: i32, y: i32, z: i32| match blocks[base + ((y * 16 + z) * 16 + x) as usize] {
+        let cell = |b: u16| match b {
             b if b == stone => SOLID,
             b if super::feature::level::liquid(b) => b,
             _ => AIR,
         };
-        let tops: [i32; 256] = std::array::from_fn(|i| (0..=top).rev().find(|&y| cell(i as i32 & 15, y, i as i32 >> 4) != AIR).unwrap_or(-1));
+        // Column by column, each from the lowest block up.
+        let mut columns = vec![AIR; used * 256];
+        let mut last = (AIR, cell(AIR));
+        for (y, layer) in blocks.as_chunks::<256>().0[..used].iter().enumerate() {
+            if *layer == [layer[0]; 256] {
+                let is = cell(layer[0]);
+                if is != AIR {
+                    columns[y..].iter_mut().step_by(used).for_each(|to| *to = is);
+                }
+                continue;
+            }
+            for (&b, to) in layer.iter().zip(columns[y..].iter_mut().step_by(used)) {
+                if b != last.0 {
+                    last = (b, cell(b));
+                }
+                *to = last.1;
+            }
+        }
+        let column_of = |x: i32, z: i32| &columns[(x + z * 16) as usize * used..][..used];
+        let tops: [i32; 256] = std::array::from_fn(|i| column_of(i as i32 & 15, i as i32 >> 4).iter().rposition(|&b| b != AIR).map_or(-1, |y| y as i32));
         let top_of = |x: i32, z: i32| tops[(x + z * 16) as usize];
-        let mut column = vec![AIR; top as usize + 1];
-        let still = vec![false; top as usize + 1];
+        let still = vec![false; used];
         for z in 0..16 {
             for x in 0..16 {
-                (0..=top).for_each(|y| column[y as usize] = cell(x, y, z));
                 let grad_x = top_of((x + 1).min(15), z) - top_of((x - 1).max(0), z);
                 let grad_z = top_of(x, (z + 1).min(15)) - top_of(x, (z - 1).max(0));
-                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, &column, &still, top_of(x, z), x, z, grad_x, grad_z, None, None, 0);
+                self.fill_column(p, &mut st, &mut ctx, &mut aquifer, column_of(x, z), &still, top_of(x, z), x, z, grad_x, grad_z, None, None, 0);
             }
         }
         st.release(&mut ctx);
+        ctx.edges.take()
     }
 
     /// `default_block`: what the ground is before the rules see it.
@@ -1154,7 +1198,7 @@ impl Generator {
                     if let Some(c) = mask.and_then(|m| m.highest_carved(x, low, by, z)) {
                         low = c + 1;
                     }
-                    let (biome, low) = st.biome_run(by, low, &biomes);
+                    let (biome, low) = st.biome_run(by, low, all_biomes, pmin);
                     if low < by {
                         let mut stretch = Stretch { low, high: by, stone_above: solid_above, stone_below: solid_below, water_height: fluid_height, biome };
                         if let Ok(found) = st.over(ctx, &mut stretch) {

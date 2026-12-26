@@ -770,16 +770,21 @@ impl<'r> State<'r> {
 
     /// The biome of this column's block at `y`, and how far down, to `low` at most, the blocks
     /// below have the same one.
-    pub fn biome_run(&mut self, y: i32, low: i32, biomes: &dyn Fn(i32, i32, i32) -> BiomeId) -> (BiomeId, i32) {
+    /// (`all`: those of the chunk's blocks, from `min_y` up; beyond them it is as at their end.)
+    pub fn biome_run(&mut self, y: i32, low: i32, all: &super::layers::Layers<BiomeId>, min_y: i32) -> (BiomeId, i32) {
         if let [only] = self.biomes[..] {
             return (only, low);
         }
         let (column, from, to, biome) = self.run;
         // (What is known of a run holds for each part of it.)
         let known = column == self.update_xz && (from..=to).contains(&y);
-        let (biome, mut end) = if known { (biome, from) } else { (biomes(self.block_x, y, self.block_z), y) };
-        while end > low && biomes(self.block_x, end - 1, self.block_z) == biome {
-            end -= 1;
+        let place = |y: i32| ((y.clamp(min_y, min_y + all.len() as i32 / 256 - 1) - min_y) << 8 | (self.block_z & 15) << 4 | self.block_x & 15) as usize;
+        let (biome, mut end) = if known { (biome, from) } else { (all[place(y)], y) };
+        if end > low {
+            let at = place(end);
+            let below = at as i32 >> 8;
+            let same = all.same_below(at, (end - low).min(below) as usize) as i32;
+            end = if same == below { low } else { end - same };
         }
         self.run = (self.update_xz, end, y, biome);
         (biome, end.max(low))
