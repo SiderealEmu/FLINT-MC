@@ -31,6 +31,7 @@
 //! x mirrored, z as the world's, and faces called what Java calls them.
 
 use super::CustomModel;
+use super::moving;
 use super::zip::Zip;
 use crate::game::ItemStack;
 use crate::nbt::{Compound, Tag};
@@ -73,8 +74,8 @@ pub const MAX_MODELS: usize = 512;
 const MAX_ELEMENTS: usize = 256;
 const MAX_KEYS: usize = 16;
 const MAX_JSON: usize = 256 * 1024;
-const MAX_TEXTURE_BYTES: usize = 256 * 1024;
-const TEXTURE_SIDES: std::ops::RangeInclusive<u32> = 8..=64;
+const MAX_TEXTURE_BYTES: usize = 512 * 1024;
+const TEXTURE_SIDES: std::ops::RangeInclusive<u32> = 8..=256;
 /// Fastest spin, degrees a tick (a little under a turn a tick).
 pub const MAX_SPIN: f32 = 360.0;
 /// Bedrock entity runtime ids for models start here (vanilla's go up to 257).
@@ -256,6 +257,9 @@ pub fn check(m: &CustomModel) -> Result<Vec<Element>, String> {
     if m.textures.is_empty() || m.textures.len() > MAX_KEYS {
         return Err(format!("it must have 1 to {MAX_KEYS} pictures"));
     }
+    if let Some(problem) = moving::problem(m.moves.as_ref()) {
+        return Err(problem);
+    }
     let mut keys: Vec<String> = Vec::new();
     for (key, png) in &m.textures {
         if key.is_empty() || key.len() > 32 || !key.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_') {
@@ -270,7 +274,7 @@ pub fn check(m: &CustomModel) -> Result<Vec<Element>, String> {
         match Image::decode_png(png) {
             Err(_) => return Err(format!("its picture \"{key}\" is not a PNG file that can be read")),
             Ok(img) if img.w != img.h || !TEXTURE_SIDES.contains(&img.w) => {
-                return Err(format!("its picture \"{key}\" is {}x{}: it must be square, 8x8 to 64x64", img.w, img.h));
+                return Err(format!("its picture \"{key}\" is {}x{}: it must be square, 8x8 to 256x256", img.w, img.h));
             }
             Ok(_) => {}
         }
@@ -406,7 +410,8 @@ pub fn families(models: &mut [Model]) {
     let mut first: std::collections::HashMap<String, (String, usize)> = std::collections::HashMap::new();
     for m in models {
         let stem = m.id.trim_end_matches(|c: char| c.is_ascii_digit());
-        if stem.len() == m.id.len() {
+        // (One whose pictures move has a list of them where a family has one of its members.)
+        if stem.len() == m.id.len() || m.textures.iter().any(|png| moving::of(png).is_some()) {
             continue;
         }
         let (leader, count) = first.entry(stem.to_string()).or_insert_with(|| (m.id.clone(), 0));
@@ -540,7 +545,7 @@ pub fn java_files(m: &Model, zip: &mut Zip) {
     let model = json!({ "parent": "minecraft:block/block", "textures": m.java_textures(), "elements": java_elements(&m.elements, &m.keys) });
     zip.file(&format!("assets/{ns}/models/model/{name}.json"), &to_bytes(&model));
     for (key, png) in m.keys.iter().zip(&m.textures) {
-        zip.picture(&format!("assets/{ns}/textures/block/model/{name}/{key}.png"), png);
+        super::moving::java(zip, &format!("assets/{ns}/textures/block/model/{name}/{key}.png"), png);
     }
 }
 
@@ -557,11 +562,50 @@ fn bedrock_name(m: &Model) -> String {
 fn atlas(m: &Model) -> (Image, u32) {
     let images: Vec<Image> = m.textures.iter().filter_map(|png| Image::decode_png(png).ok()).collect();
     let side = images.iter().map(|i| i.w).max().unwrap_or(16);
-    let mut sheet = Image::new(side, side * images.len().max(1) as u32);
-    for (k, img) in images.iter().enumerate() {
+    (in_one(images.iter(), side, images.len()), side)
+}
+
+fn in_one<'a>(images: impl Iterator<Item = &'a Image>, side: u32, count: usize) -> Image {
+    let mut sheet = Image::new(side, side * count.max(1) as u32);
+    for (k, img) in images.enumerate() {
         sheet.blit(img, [0, 0, img.w, img.h], [0, k as u32 * side, side, side], false);
     }
-    (sheet, side)
+    sheet
+}
+
+/// What an entity with a model whose pictures move is drawn with: Bedrock moves the pictures of blocks only, so there
+/// is one `atlas` for each step, which come one after the other.
+struct Steps {
+    sheets: Vec<Vec<u8>>,
+    /// Which of them each step shows.
+    order: Vec<usize>,
+    ticks: u16,
+}
+
+/// More pixels than this in all the pictures of one model are too many for a phone; it stands still then.
+const MAX_MOVING: u64 = 4 << 20;
+
+fn steps(m: &Model) -> Option<Steps> {
+    let ticks = m.textures.iter().find_map(|png| moving::of(png))?.ticks;
+    let of = |png: &Vec<u8>| match moving::of(png) {
+        Some(moving) => (moving.pictures(), moving.steps()),
+        None => (Image::decode_png(png).into_iter().collect(), vec![0]),
+    };
+    let all: Vec<(Vec<Image>, Vec<u32>)> = m.textures.iter().map(of).collect();
+    let side = all.iter().filter_map(|(pictures, _)| Some(pictures.first()?.w)).max()?;
+    let (mut seen, mut order) = (Vec::new(), Vec::new());
+    for i in 0..all.iter().map(|(_, steps)| steps.len()).max()? {
+        let now: Vec<&Image> = all.iter().map(|(pictures, steps)| pictures.get(steps[i % steps.len()] as usize)).collect::<Option<_>>()?;
+        order.push(seen.iter().position(|s| *s == now).unwrap_or(seen.len()));
+        if order[i] == seen.len() {
+            seen.push(now);
+        }
+    }
+    if side as u64 * side as u64 * (all.len() * seen.len()) as u64 > MAX_MOVING {
+        return None;
+    }
+    let sheets = seen.into_iter().map(|now| in_one(now.iter().copied(), side, now.len()).encode_png()).collect();
+    Some(Steps { sheets, order, ticks })
 }
 
 /// Where a face's picture starts on Bedrock, and how far it goes. On a block (`flipped`) up
@@ -756,7 +800,7 @@ pub fn bedrock_files(models: &[Model], files: &mut Vec<(String, Vec<u8>)>) {
             all[2].insert(key.into(), json!(material));
             skins[2].push(format!("Material.{key}"));
         }
-        let [textures, shapes, materials] = all;
+        let [mut textures, shapes, materials] = all;
         let (once, each) = glide();
         let mut controller = "controller.render.default".to_string();
         if family.len() > 1 {
@@ -779,6 +823,24 @@ pub fn bedrock_files(models: &[Model], files: &mut Vec<(String, Vec<u8>)>) {
                 }
             });
             files.push((format!("render_controllers/flint_{name}.json"), to_bytes(&json)));
+        } else if let Some(steps) = steps(m) {
+            controller = format!("controller.render.flint.{name}");
+            let pictures: Vec<String> = steps.order.iter().map(|n| format!("Texture.{}", place(*n))).collect();
+            let now = format!("Array.steps[math.mod(math.floor(q.life_time * 20 / {}), {})]", steps.ticks, pictures.len());
+            let json = json!({
+                "format_version": "1.8.0",
+                "render_controllers": {
+                    controller.as_str(): {
+                        "arrays": { "textures": { "Array.steps": pictures } },
+                        "geometry": "Geometry.default",
+                        "materials": [{ "*": "Material.default" }],
+                        "textures": [now],
+                    }
+                }
+            });
+            files.push((format!("render_controllers/flint_{name}.json"), to_bytes(&json)));
+            textures = (0..steps.sheets.len()).map(|n| (place(n), json!(format!("textures/entity/flint/{name}{}", suffix(n))))).collect();
+            sheets = steps.sheets;
         }
         let entity = json!({
             "format_version": "1.10.0",
@@ -1094,7 +1156,7 @@ mod tests {
         let bounds = |more: &str| {
             let json = COG.replacen('{', &format!("{{{more}"), 1);
             let picture = Image::from_rgba(1, 1, &[1, 2, 3, 255]).unwrap().encode_png();
-            let m = CustomModel { name: "cloud".into(), model: json.clone(), textures: keys().into_iter().map(|k| (k, picture.clone())).collect() };
+            let m = CustomModel { name: "cloud".into(), model: json.clone(), textures: keys().into_iter().map(|k| (k, picture.clone())).collect(), moves: None };
             let mut files = Vec::new();
             bedrock_files(&[Model::new("sky:cloud".into(), &m, parse(&json, &keys()).unwrap(), 0)], &mut files);
             let geo: Json = serde_json::from_slice(&files.iter().find(|f| f.0.starts_with("models/")).unwrap().1).unwrap();

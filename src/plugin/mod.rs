@@ -27,6 +27,7 @@ pub mod changes;
 mod compiled;
 pub mod fill;
 mod fit;
+mod game_pictures;
 mod ground;
 pub mod content;
 pub mod config;
@@ -59,11 +60,13 @@ pub mod deeds;
 mod lists;
 pub mod loot;
 pub mod marks;
+pub mod particle_files;
 mod memories;
 pub mod menu;
 pub mod menu_pictures;
 pub mod mobs;
 pub mod mods;
+mod moving;
 pub mod models;
 mod modules;
 pub mod net;
@@ -973,6 +976,21 @@ pub trait Host {
     }
     fn inventory(&self, id: i32) -> Vec<Option<ItemStack>>;
     fn set_slot(&mut self, id: i32, slot: u8, item: Option<&ItemStack>) -> Result<(), String>;
+    /// What hangs on a player's mouse pointer.
+    fn cursor_item(&self, id: i32) -> Option<ItemStack> {
+        None
+    }
+    fn set_cursor_item(&mut self, id: i32, item: Option<&ItemStack>) -> Result<(), String> {
+        Err("no players here".into())
+    }
+    /// Push a gliding player as a rocket does; the rocket's id.
+    fn boost_glide(&mut self, id: i32, rocket: Option<&ItemStack>) -> Result<i32, String> {
+        Err("no players here".into())
+    }
+    /// How far a player's weapon has recharged.
+    fn attack_strength(&self, id: i32) -> f32 {
+        0.0
+    }
     /// The side of a block a player clicked, while that click is handled.
     fn clicked(&self) -> Option<BlockClick> {
         None

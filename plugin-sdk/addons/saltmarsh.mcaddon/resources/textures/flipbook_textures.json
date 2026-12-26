@@ -1,0 +1,3 @@
+[
+  { "flipbook_texture": "textures/blocks/lamp", "atlas_tile": "marsh_lamp", "ticks_per_frame": 6, "frames": [0, 1, 0, 2, 0, 0], "blend_frames": true }
+]

@@ -36,11 +36,16 @@ impl Image {
 
     /// Decode a PNG of any colour type into RGBA.
     pub fn decode_png(bytes: &[u8]) -> Result<Image, String> {
+        Image::decode_png_within(bytes, MAX_SIDE)
+    }
+
+    /// The same for one that may have other limits, in pixels each way.
+    pub fn decode_png_within(bytes: &[u8], most: u32) -> Result<Image, String> {
         let mut dec = png::Decoder::new_with_limits(std::io::Cursor::new(bytes), png::Limits { bytes: 8 << 20 });
         dec.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = dec.read_info().map_err(|e| e.to_string())?;
         let (w, h) = (reader.info().width, reader.info().height);
-        if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
+        if w == 0 || h == 0 || w > most || h > most {
             return Err(format!("image of {w}x{h} is refused"));
         }
         let size = reader.output_buffer_size().ok_or("image too large")?;

@@ -124,7 +124,7 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
 }
 
 /// JSON without its `//` and `/* */` comments.
-fn without_comments(text: &str) -> String {
+pub fn without_comments(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text.trim_start_matches('\u{feff}').chars().peekable();
     let mut quoted = false;
