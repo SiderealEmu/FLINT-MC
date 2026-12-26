@@ -344,4 +344,12 @@ fn structures_make_whole_mobs() {
     plain.remove(FINALIZE);
     let brute = t.add_generated(&plain, &mut Default::default()).unwrap();
     assert!(t.mobs.list[&brute].equipment[slot::MAINHAND].is_empty());
+    // A horse draws its own maximum. One that comes with new land has been read back from the
+    // chunk since, one of `/place` has not.
+    let horse = structure_mob("minecraft:horse", at(8));
+    let placed = t.add_generated(&horse, &mut Default::default()).unwrap();
+    let came = t.add_with_land(&horse, &mut Default::default()).unwrap();
+    let (placed, came) = (&t.mobs.list[&placed], &t.mobs.list[&came]);
+    assert!(placed.health == 53.0 && placed.max_health() <= 30.0);
+    assert!(came.health == came.max_health() && came.max_health() <= 30.0);
 }

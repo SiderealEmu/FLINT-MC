@@ -10,7 +10,7 @@ usage: world_packs.py <work dir> <vanilla server dir> <flint binary> <case>[,<ca
 Cases: see CASES. Two run at a time. A case may also be a pack from elsewhere, with the places to
 compare: PACK.zip@DIMENSION/X/Z[@DIMENSION/X/Z...] (first chunk along x and z; default: the
 overworld at 20, 20)."""
-import collections, gzip, io, json, os, shutil, struct, subprocess, sys, threading, time, zipfile, zlib
+import collections, gzip, io, json, os, re, shutil, struct, subprocess, sys, threading, time, zipfile, zlib
 import numpy as np
 
 JAR = os.environ.get('FLINT_SERVER_JAR', '/tmp/vanilla/server.jar')
@@ -266,10 +266,10 @@ def from_file(case):
     return name
 
 
-def serve(side, d, case, vdir, flint, port, backwards=False, few=False, touch={}):
+def serve(side, d, case, vdir, flint, port, backwards=False, few=False, touch={}, asks={}):
     """Makes the land and stops again. `backwards`: one chunk after the other from the far corner on, so in another order.
     `few`: an area is let go before the next, for many of them. `touch`: the lowest layer of flat dimensions, where each chunk gets
-    another block: Flint does not save flat land that nobody changed."""
+    another block: Flint does not save flat land that nobody changed. `asks`: commands for each dimension; the answers go into answers.json."""
     level, pack, areas = CASES[case]
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(os.path.join(d, 'world'))
@@ -294,7 +294,7 @@ def serve(side, d, case, vdir, flint, port, backwards=False, few=False, touch={}
                  '', '[java]', 'bind = "127.0.0.1:%d"' % port, '', '[bedrock]', 'enabled = false', 'bind = "127.0.0.1:%d"' % (port + 1)]
         open(d + '/flint.toml', 'w').write('\n'.join(lines) + '\n')
         cmd = [flint]
-    log = open(d + '/log.txt', 'wb')
+    log, answers = open(d + '/log.txt', 'wb'), {}
     s = subprocess.Popen(cmd, cwd=d, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT, env=env)
     text = lambda: open(d + '/log.txt', 'rb').read().decode('utf8', 'replace')
 
@@ -314,7 +314,7 @@ def serve(side, d, case, vdir, flint, port, backwards=False, few=False, touch={}
     try:
         if not until(lambda t: 'Done (' in t or 'Flint ready' in t, 400):
             return 'did not start: ' + ' | '.join(text().splitlines()[-6:])[:1500]
-        for c in ('gamerule random_tick_speed 0', 'gamerule spawn_mobs false', 'tick freeze'):
+        for c in ('gamerule random_tick_speed 0', f'gamerule spawn_mobs {str(few).lower()}', 'tick freeze'):
             say(c)
         def ask(dim, x, z):
             for cx, cz in [(cx, cz) for cx in range(x + SIZE - 1, x - 1, -1) for cz in range(z + SIZE - 1, z - 1, -1)] if backwards else []:
@@ -343,7 +343,18 @@ def serve(side, d, case, vdir, flint, port, backwards=False, few=False, touch={}
                     say('say ticked-%d-%d-' % (i, k))
                     until(lambda t: 'ticked-%d-%d-' % (i, k) in t, 60)
                     time.sleep(0.1)
+                told = []
+                for k, c in enumerate(asks.get(dim, [])):
+                    say('say ask-%d-%d-' % (i, k))
+                    say('execute in %s %s' % (dim, c))
+                    say('say answered-%d-%d-' % (i, k))
+                for k, c in enumerate(asks.get(dim, [])):
+                    until(lambda t: 'answered-%d-%d-' % (i, k) in t, 90)
+                    answer = text().split(' ask-%d-%d-' % (i, k), 1)[-1].split('answered-%d-%d-' % (i, k))[0].splitlines()[1:-1]
+                    told.append((c, [re.sub(r'^\[[^]]*\] (\[Server thread/INFO\]: )?(System chat: )?', '', l) for l in answer if 'Locating element' not in l]))
+                answers[dim] = told
                 say('execute in %s run forceload remove all' % dim)
+        json.dump(answers, open(d + '/answers.json', 'w'))
         say('save-all flush')
         time.sleep(1)
         say('stop')

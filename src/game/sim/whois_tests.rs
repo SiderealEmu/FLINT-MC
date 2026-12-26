@@ -48,10 +48,10 @@ fn online(name: &str, down: bool) -> (TestSim, Arc<parking_lot::Mutex<Vec<String
     (s, asked)
 }
 
-/// Send a command as the console does, without waiting for what comes of it.
+/// Send a command as somebody at RCON does, without waiting for what comes of it.
 fn send(s: &mut Sim, line: &str) -> oneshot::Receiver<Vec<String>> {
     let (reply, told) = oneshot::channel();
-    s.handle(ToGame::ServerCommand { line: line.into(), rcon: false, reply });
+    s.handle(ToGame::ServerCommand { line: line.into(), rcon: true, reply });
     told
 }
 
@@ -120,10 +120,10 @@ fn commands_wait_their_turn() {
     let first = send(&mut s, "whitelist add Notch");
     let mut second = send(&mut s, "whitelist list");
     assert!(second.try_recv().is_err(), "it was typed after the other");
-    // Somebody else does not wait for the console.
+    // The console does not wait for somebody else. (Its answers are in the log already.)
     let (reply, mut told) = oneshot::channel();
-    s.handle(ToGame::ServerCommand { line: "whitelist list".into(), rcon: true, reply });
-    assert_eq!(told.try_recv().unwrap(), ["There are no whitelisted players"]);
+    s.handle(ToGame::ServerCommand { line: "whitelist list".into(), rcon: false, reply });
+    assert!(told.try_recv().unwrap().is_empty());
     assert_eq!(hear(&mut s, first), "Added Notch to the whitelist");
     assert_eq!(hear(&mut s, second), "There are 1 whitelisted player(s): Notch");
     // The management server's calls wait as well.
