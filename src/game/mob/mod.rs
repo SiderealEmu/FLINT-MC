@@ -7,6 +7,7 @@
 //! through a snapshot taken at the start of the tick (`scene::Scene`); what a mob does to
 //! anything but itself is queued as an `Action` and applied after every mob has ticked.
 
+pub mod at_rest;
 pub mod attrs;
 pub mod blocks;
 pub mod body;

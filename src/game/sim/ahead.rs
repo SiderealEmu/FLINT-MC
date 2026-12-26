@@ -344,7 +344,7 @@ impl Ahead {
             }
             e.pop_front_if(|t| t.0 == id).map(|t| (t.1, t.2 && since.is_some()))
         };
-        for (id, mob) in list.turns(last, self.newest).0 {
+        for (id, mob) in list.turns_at_once(last, self.newest) {
             if jobs.len() == window {
                 self.upto = jobs.last().map_or(last, |j| j.id);
                 break;

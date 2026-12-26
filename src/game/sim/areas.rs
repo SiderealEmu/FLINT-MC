@@ -823,8 +823,9 @@ impl Sim {
     pub(super) fn has_strays(&self) -> bool {
         let w = &self.world;
         let away = |p: [f64; 3]| !w.is_ours(ChunkPos::of_block(p[0].floor() as i32, p[2].floor() as i32));
+        let mobs = &self.mobs.list;
         // (Whoever rides goes with what they ride.)
-        self.mobs.list.values().any(|m| m.vehicle.is_none() && away(m.pos)) || self.entities.values().any(|e| e.ride.as_ref().is_none_or(|r| r.vehicle.is_none()) && away(e.pos))
+        mobs.busy().any(|(_, m)| m.vehicle.is_none() && away(m.pos)) || mobs.rest.chunks().any(|(x, z)| !w.is_ours(ChunkPos { x, z })) || self.entities.values().any(|e| e.ride.as_ref().is_none_or(|r| r.vehicle.is_none()) && away(e.pos))
     }
 
     /// The level is whole again, if it was in areas. It must not be the active one, and nobody

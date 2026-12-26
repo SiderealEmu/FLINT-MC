@@ -987,9 +987,9 @@ impl Sim {
         want.extend(new.iter().filter(|&c| !self.mobs.chunks.contains_key(&c) && self.world.is_loaded(ChunkPos { x: c.0, z: c.1 })));
         // A mob that walked into a chunk whose entities are not in the world brings them in,
         // so the chunk is saved whole later.
-        for m in self.mobs.list.values() {
-            let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
-            if !m.removed && !self.mobs.chunks.contains_key(&c) && near(c) {
+        let mobs = &self.mobs.list;
+        for c in mobs.busy().filter(|(_, m)| !m.removed).map(|(_, m)| chunk_at(m.pos)).chain(mobs.rest.chunks()) {
+            if !self.mobs.chunks.contains_key(&c) && near(c) {
                 want.push(c);
             }
         }
@@ -1011,13 +1011,15 @@ impl Sim {
         let mut far: Vec<((i32, i32), Saved)> = self.mobs.chunks.iter().filter(|(c, _)| !near(**c)).map(|(c, s)| (*c, *s)).collect();
         far.sort_unstable_by_key(|f| f.0);
         let mut by_chunk: BTreeMap<(i32, i32), Vec<i32>> = BTreeMap::new();
-        for (id, m) in &self.mobs.list {
-            if m.removed {
-                continue;
-            }
-            let c = ((m.pos[0].floor() as i32) >> 4, (m.pos[2].floor() as i32) >> 4);
+        let mobs = &self.mobs.list;
+        for (id, c) in mobs.busy().filter(|(_, m)| !m.removed).map(|(id, m)| (id, chunk_at(m.pos))) {
             if !near(c) {
-                by_chunk.entry(c).or_default().push(*id);
+                by_chunk.entry(c).or_default().push(id);
+            }
+        }
+        if mobs.rest.chunks().any(|c| !near(c)) {
+            for m in mobs.rest.asleep().filter(|m| !near(m.chunk)) {
+                by_chunk.entry(m.chunk).or_default().push(m.id);
             }
         }
         for (id, e) in &self.entities {
@@ -1082,9 +1084,9 @@ impl Sim {
             _ => (away(&before, c) <= view) as u64,
         };
         let mut known: rustc_hash::FxHashMap<(i32, i32), u64> = Default::default();
-        let idle: Vec<(i32, u64)> = (self.mobs.list.iter())
+        let idle: Vec<(i32, u64)> = (self.mobs.list.busy())
             .filter(|(_, m)| !m.removed && (!m.persistent || env.difficulty == mob::Difficulty::Peaceful) && m.t.is_a(mob::types_gen::base::MOB))
-            .map(|(id, m)| (*id, *known.entry(chunk_at(m.pos)).or_insert_with_key(|c| asked(*c))))
+            .map(|(id, m)| (id, *known.entry(chunk_at(m.pos)).or_insert_with_key(|c| asked(*c))))
             .filter(|(_, times)| *times > 0)
             .collect();
         if idle.is_empty() {
@@ -1321,6 +1323,7 @@ impl Sim {
     /// `EntityDataAccessor.setData`).
     #[allow(dead_code)]
     pub(crate) fn load_mob_nbt(&mut self, id: i32, c: &crate::nbt::Compound) -> bool {
+        self.mobs.list.wake(id);
         let Some(old) = self.mobs.list.get(&id) else { return false };
         let uuid = old.uuid;
         let mut c = c.clone();
@@ -2777,7 +2780,7 @@ impl Sim {
     /// Mobs that died, burst or left in the turns of the entities: the block entities do not
     /// meet them any more.
     fn gone_mobs_go(&mut self) {
-        let gone = self.mobs.list.seen_of_each(|id, m, out| {
+        let gone = self.mobs.list.seen_of_busy(|id, m, out| {
             if m.removed {
                 out.push(id);
             }
@@ -2805,11 +2808,15 @@ impl Sim {
     /// Show and hide mobs as they and the players move, drop removed mobs, and send what
     /// changed (vanilla `ChunkMap.tick`: `updatePlayers`, then `sendChanges`).
     pub(super) fn track_mobs(&mut self) {
+        let due = self.mobs.list.rest.round_begins();
+        due.into_iter().for_each(|id| self.mobs.list.wake(id));
         // One look at them all, on every core: most of them only move.
-        let looks = self.mobs.list.of_each(|id, m, out| {
+        let looks = self.mobs.list.of_busy(|id, m, out| {
             let odd = m.removed || m.effects_dirty || !m.passengers.is_empty() || m.vehicle.is_some() || m.seen_by.is_some() || m.unheard;
-            out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd, m.removed, m.effects_dirty));
+            out.push((Mark::new(id, m.pos, m.t.tracking as i32), odd, m.removed, m.effects_dirty, !odd && mob::at_rest::may_rest(m)));
         });
+        let may_rest: Vec<i32> = looks.iter().filter(|l| l.4).map(|l| l.0.id).collect();
+        let at_rest: Vec<Mark> = if self.players.is_empty() { Vec::new() } else { self.mobs.list.rest.asleep().copied().collect() };
         let odd: Vec<i32> = looks.iter().filter(|l| l.1).map(|l| l.0.id).collect();
         let gone: Vec<i32> = looks.iter().filter(|l| l.2).map(|l| l.0.id).collect();
         let mut dirty: Vec<i32> = looks.iter().filter(|l| l.3).map(|l| l.0.id).collect();
@@ -2858,6 +2865,11 @@ impl Sim {
             // (Moved with the structure they stand on.)
             false => self.mobs.list.iter().map(|(&id, m)| Mark::new(id, m.pos, m.t.tracking as i32)).collect(),
         };
+        if still && !at_rest.is_empty() {
+            // (Both are in order: that takes next to no time.)
+            marks.extend(at_rest);
+            marks.sort_by_key(|m| m.id);
+        }
         // `TrackedEntity.getEffectiveRange`: what carries someone is seen as far as they are.
         for (id, far) in carriers {
             if let Ok(i) = marks.binary_search_by_key(&id, |m| m.id) {
@@ -2931,7 +2943,7 @@ impl Sim {
         self.mobs.bodies.retain(|id, _| list.contains_key(id));
         let bedrock = players.iter().any(|w| !w.java);
         let now = self.tick;
-        let mut updates = self.mobs.list.of_each(|_, m, out| {
+        let mut updates = self.mobs.list.of_busy(|_, m, out| {
             if m.unheard {
                 return;
             }
@@ -2942,6 +2954,7 @@ impl Sim {
             }
             track::Tracker::keep_time(m, now);
         });
+        self.mobs.list.rest.round_ends();
         for u in &mut updates {
             if let MobUpdate::Passengers { id, seats, .. } = u {
                 *seats = self.seat_offsets(*id);
@@ -2959,6 +2972,23 @@ impl Sim {
         self.shade_structures(&players);
         self.tell_minds();
         self.track_boss_bars();
+        self.some_lie_down(&may_rest);
+    }
+
+    /// Those of them to whom nothing happens for a while are left out until then (`at_rest.rs`).
+    fn some_lie_down(&mut self, may_rest: &[i32]) {
+        let list = &self.mobs.list;
+        if list.rest.never || may_rest.is_empty() {
+            return;
+        }
+        let can: Vec<_> = may_rest.iter().filter_map(|id| list.get(id)).filter_map(|m| Some((m, mob::at_rest::may_miss(m)?))).collect();
+        if can.is_empty() {
+            return;
+        }
+        let (world, awake) = (self.world.clone(), self.awake());
+        let region = Region::new(&world);
+        let who = can.into_iter().map(|(m, can)| (Mark::new(m.id, m.pos, m.t.tracking as i32), can, awake.at(&region, m.pos))).collect();
+        self.mobs.list.lie_down(who);
     }
 }
 
@@ -3109,10 +3139,11 @@ impl Watcher {
 }
 
 /// What deciding who sees a mob needs of it.
-struct Mark {
-    id: i32,
+#[derive(Clone, Copy)]
+pub(super) struct Mark {
+    pub id: i32,
     tracking: i32,
-    chunk: (i32, i32),
+    pub chunk: (i32, i32),
     x: f64,
     z: f64,
 }
