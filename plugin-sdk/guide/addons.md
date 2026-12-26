@@ -14,7 +14,7 @@ Restart the server, or type `/plugins reload changed`. From then on it is a plug
 `/plugins`, its things are in both editions' lists of items, `/give Alex marsh:amber` and
 `/summon marsh:heron` know them, and `/plugins check` says beforehand whether it runs. Flint reads the
 add-on's files itself and makes of them what [a plugin's content](items.md#items-of-your-own) is made of, once
-at each start. Nothing is sent to anybody that the add-on did not have in it.
+at each start.
 
 An add-on belongs to who made it, and many may not be passed on or used on a server without asking:
 look at its licence first.
@@ -39,6 +39,7 @@ look at its licence first.
 | Ores | `minecraft:ore_feature` and where its rule puts it |
 | Sounds | those that its mobs make, from `.ogg` files |
 | Texts | names in every language the add-on has, for Java players too |
+| The game's own pictures, shapes and movements | an add-on may name them without bringing them (`apple_golden`, `textures/blocks/stone`, `geometry.cow.v2`), as on Bedrock |
 | Scripts | they run, for players of both editions: [Scripts and functions](#scripts-and-functions) |
 | Functions (`.mcfunction`) | `/function marsh:tricks/jump`, and those in `functions/tick.json` every tick |
 
@@ -61,8 +62,10 @@ of the plugin:
   render controllers say, asked for a grown mob that stands still: a saddle bag that shows once a mob has a chest stays
   hidden. Of several variants every one of these mobs has the first.
 - **Formulas know what every player sees.** An animation may ask how fast a mob walks, where it looks and how long it
-  has lived, and the variables of the add-on's `pre_animation` are worked in. Whatever else it asks counts as 0. An item
-  whose picture is not in the add-on gets a pink and black one.
+  has lived, and the variables of the add-on's `pre_animation` are worked in. Whatever else it asks counts as 0.
+- **What is the game's own comes from Mojang.** Flint has none of the game's pictures in it. When an add-on names one, the server
+  fetches it from [the files that Mojang publishes for makers of packs](https://github.com/Mojang/bedrock-samples), once, and
+  keeps it in `cache/`: for that the first start needs the internet. An item whose picture is nowhere is pink and black.
 - **The game's own things stay as they are.** Changes to `minecraft:zombie`, new pictures for vanilla blocks and
   screens (`ui/`) are not taken.
 - **What one walks against** is one of [the shapes blocks can have](blocks.md#models-and-shapes): a full block, a slab, a

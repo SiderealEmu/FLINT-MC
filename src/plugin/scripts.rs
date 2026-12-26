@@ -323,6 +323,11 @@ pub fn add_to_linker<T: 'static>(linker: &mut Linker<T>, script: fn(&T) -> Optio
     source.func_wrap("png", |_: Of<T>, (width, height, pixels): (u32, u32, Vec<u8>)| {
         Ok((crate::skin::image::Image::from_rgba(width, height, &pixels).map(|i| i.encode_png()),))
     })?;
+    source.func_wrap("game", |_: Of<T>, (path,): (String,)| Ok((addons::game_file(&path),)))?;
+    source.func_wrap("game-picture", |_: Of<T>, (path, how, most): (String, String, u32)| {
+        let found = ["png", "tga"].iter().find_map(|ending| addons::game_file(&format!("{path}.{ending}")));
+        Ok((found.and_then(|found| addons::picture(&found, &how, most).ok()),))
+    })?;
     source.func_wrap("java-item", |_: Of<T>, (name, data): (String, u32)| Ok((addons::java_item(&name, data),)))?;
     source.func_wrap("bedrock-item", |_: Of<T>, (name,): (String,)| Ok((addons::bedrock_item(&name),)))?;
     source.func_wrap("java-block", |_: Of<T>, (name, states): (String, String)| Ok((addons::java_block(&name, &states),)))?;

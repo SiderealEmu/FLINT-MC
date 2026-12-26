@@ -37,7 +37,7 @@ export class Items {
   icon(all, id) {
     const icon = component(all, 'icon')
     const short = typeof icon === 'string' ? icon : (icon?.textures?.default ?? icon?.texture ?? Object.values(icon?.textures ?? {})[0] ?? id.split(':').at(-1))
-    const of = this.textures[short]?.textures
+    const of = this.textures[short]?.textures ?? this.addon.game.item(short)
     const first = Array.isArray(of) ? of[typeof icon?.frame === 'number' ? icon.frame : 0] : of
     const path = typeof first === 'string' ? first : (first?.path ?? short)
     return this.addon.picture(path, 'middle', 512)
